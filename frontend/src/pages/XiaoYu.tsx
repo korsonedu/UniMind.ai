@@ -135,7 +135,11 @@ function XiaoYuWorkbench({ projectId }: { projectId: number }) {
           conversationId={chat.conversationId} />
       </section>
       <section id="sidebar-panel-studio" aria-labelledby="sidebar-tab-studio" role="tabpanel" className="um-right-panel-content um-wb-sidebar" hidden={sidebar.view !== 'studio'}>
-        <WorkbenchStudioPane projectId={projectId} selected={selected} />
+        <WorkbenchStudioPane key={projectId} projectId={projectId} sources={query.data?.sources ?? []} selected={selected}
+          onAskXiaoYu={(prompt: string) => {
+            sidebar.close();
+            workspace.ask(prompt);
+          }} />
       </section>
     </>, sidebar.host)}
     <XiaoYuConversation getExtraPayload={getExtraPayload} beforeSend={beforeSend} workbench={{

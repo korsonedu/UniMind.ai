@@ -22,6 +22,8 @@ export const queryKeys = {
     history: ['exams', 'history'] as const,
   },
   workbench: {
+    questionBanks: (projectId: number) => ['workbench', projectId, 'question-banks'] as const,
+    questionBank: (projectId: number, bankId: string) => ['workbench', projectId, 'question-bank', bankId] as const,
     studio: (projectId: number) => ['workbench', projectId, 'studio'] as const,
     notes: (projectId: number) => ['workbench', projectId, 'notes'] as const,
     sources: (projectId: number) => ['workbench', projectId, 'sources'] as const,

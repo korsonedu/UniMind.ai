@@ -1,4 +1,4 @@
-export type ProjectSourceType = 'pdf' | 'pptx' | 'docx' | 'text' | 'web_url' | 'uploaded_media' | 'course' | 'external_video';
+export type ProjectSourceType = 'pdf' | 'pptx' | 'docx' | 'text' | 'image' | 'web_url' | 'uploaded_media' | 'course' | 'external_video';
 export type ProjectSourceStatus = 'pending' | 'processing' | 'ready' | 'failed';
 export type WorkbenchAnchorType = 'page' | 'slide' | 'section' | 'timestamp';
 
@@ -161,4 +161,118 @@ export interface ProjectNote {
   content: string;
   version: number;
   updated_at: string;
+}
+
+export type ProjectQuestionBankStatus = 'pending' | 'processing' | 'ready' | 'partial' | 'failed';
+export type ProjectQuestionType = 'single_choice' | 'multiple_choice' | 'true_false' | 'fill_blank' | 'subjective';
+export type QuestionAnswerValue = string | string[] | null;
+
+export interface ProjectQuestionOption {
+  key: string;
+  text: string;
+}
+
+export interface ProjectQuestionRubricPoint {
+  criterion: string;
+  keywords: string[];
+}
+
+export interface ProjectQuestionProgress {
+  last_answer: QuestionAnswerValue;
+  is_correct: boolean | null;
+  last_score: number | null;
+  last_feedback: string;
+  last_grading_method: string;
+  attempt_count: number;
+  wrong_count: number;
+  is_favorite: boolean;
+  user_note: string;
+  last_answered_at: string | null;
+}
+
+export interface ProjectQuestionItemDetail {
+  id: string;
+  order_index: number;
+  number_label: string;
+  section_title: string;
+  question_type: ProjectQuestionType;
+  material_stem: string;
+  prompt: string;
+  options: ProjectQuestionOption[];
+  correct_answer: QuestionAnswerValue;
+  has_official_answer: boolean;
+  explanation: string;
+  rubric: ProjectQuestionRubricPoint[];
+  has_figure: boolean;
+  figure_url: string | null;
+  figure_caption: string;
+  source_id: string | null;
+  source_chunk_id: number | null;
+  source_page: number | null;
+  source_locator: string;
+  source_quote: string;
+  confidence: number;
+  is_edited: boolean;
+  progress: ProjectQuestionProgress;
+}
+
+export interface ProjectQuestionExamResultRow {
+  item_id: string;
+  answer: QuestionAnswerValue;
+  correct_answer: QuestionAnswerValue;
+  is_correct: boolean | null;
+  score: number | null;
+  max_score: number;
+  grading_method: string;
+  feedback: string;
+}
+
+export interface ProjectQuestionExamDetail {
+  id: string;
+  duration_seconds: number;
+  score: number;
+  max_score: number;
+  correct_count: number;
+  answered_count: number;
+  total_count: number;
+  results: ProjectQuestionExamResultRow[];
+  created_at: string;
+}
+
+export interface ProjectQuestionBankSummary {
+  id: string;
+  project_id: number;
+  title: string;
+  status: ProjectQuestionBankStatus;
+  error_message: string;
+  source_ids: string[];
+  answer_source_ids: string[];
+  total_units: number;
+  processed_units: number;
+  question_count: number;
+  answered_count: number;
+  correct_count: number;
+  wrong_count: number;
+  favorite_count: number;
+  schema_version: string;
+  metadata: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ProjectQuestionBankDetail extends ProjectQuestionBankSummary {
+  items: ProjectQuestionItemDetail[];
+  recent_exams: ProjectQuestionExamDetail[];
+}
+
+export interface QuestionAnswerResponse {
+  item_id: string;
+  is_correct: boolean | null;
+  score: number | null;
+  max_score: number;
+  grading_method: string;
+  feedback: string;
+  correct_answer: QuestionAnswerValue;
+  explanation: string;
+  progress: ProjectQuestionProgress;
 }

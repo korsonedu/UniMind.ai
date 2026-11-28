@@ -5,7 +5,7 @@ import { ArrowUpRight, BookOpen, LinkSimple, MagnifyingGlass, UploadSimple, X } 
 import { t } from '@/i18n';
 import { useWorkbenchCourses } from '@/lib/workbenchApi';
 
-const extensions = ['.pdf', '.pptx', '.docx', '.md', '.txt', '.mp4', '.mov', '.webm', '.mp3', '.m4a', '.wav'];
+const extensions = ['.pdf', '.pptx', '.docx', '.md', '.txt', '.png', '.jpg', '.jpeg', '.webp', '.mp4', '.mov', '.webm', '.mp3', '.m4a', '.wav'];
 const acceptedSourceFiles = extensions.join(',');
 
 export function AddSourceDialog({ projectId, open, setOpen, pending, uploading, error, courseIds, onUpload, onUrl, onCourse }: {
@@ -68,7 +68,7 @@ function SourcePicker({ projectId, pending, courseIds, onUpload, onUrl, onCourse
         onDrop={event => { event.preventDefault(); if (!pending && event.dataTransfer.files.length) onUpload(Array.from(event.dataTransfer.files)); }}>
         <UploadSimple size={23} />
         <strong>{t('选择文件或拖到这里')}</strong>
-        <span>PDF、PPTX、DOCX、MD、TXT、MP4、MOV、WEBM、MP3、M4A、WAV</span>
+        <span>{t('PDF、DOCX、PPTX、MD、TXT、图片（PNG/JPG/WEBP）、音视频')}</span>
       </button>
       <input ref={input} type="file" hidden multiple accept={acceptedSourceFiles} onChange={event => {
         if (event.target.files?.length) onUpload(Array.from(event.target.files));
