@@ -8,6 +8,8 @@ export type BuildArchetype =
   | 'case_synthesis_deduction';
 
 export type BuildStatus = 'PENDING' | 'RUNNING' | 'COMPLETED' | 'FAILED';
+export type MotherTreeBuildTrack = 'auto' | 'fast' | 'full' | 'ungrounded' | 'canonical';
+export type MotherTreeGroundingMode = 'source_grounded' | 'ungrounded' | 'canonical_import';
 
 export interface BuildStats {
   atom_count?: number;
@@ -17,18 +19,24 @@ export interface BuildStats {
   layer_count?: number;
   step_count?: number;
   interface_count?: number;
-  [key: string]: number | string | undefined;
+  [key: string]: unknown;
 }
 
 export interface BuildSummary {
-  requirements?: Record<string, unknown>;
+  requirements: Record<string, unknown>;
   id: string;
   subject: string;
   status: BuildStatus;
-  can_resume?: boolean;
+  can_resume: boolean;
   current_stage: string;
   archetype: string;
   dispatch_profile: Record<string, unknown>;
+  build_track: MotherTreeBuildTrack;
+  grounding_mode: MotherTreeGroundingMode;
+  project_id: number | null;
+  parent_build_id: string | null;
+  source_ids: string[];
+  version: number;
   stats: BuildStats;
   error_message: string;
   created_at: string;
@@ -87,6 +95,14 @@ export interface TreeAtomPoint {
   common_misconceptions: string[];
   branch_condition: string;
   order: number;
+  kind: string;
+  overview_role: 'intro' | 'synthesis' | 'concrete';
+  point_question: string;
+  parent_question: string;
+  covered_concepts: string[];
+  source_support_count: number;
+  core_level: string;
+  coverage_tier: string;
 }
 
 export interface TreeAtomEdge {
@@ -139,6 +155,9 @@ export interface LearningBlock {
   code: string;
   short_title: string;
   narrative_summary: string;
+  core_question: string;
+  structure_type: string;
+  intra_lines: BlockIntraLine[];
   layer: number;
   contraction_group: string;
   is_entry_block: boolean;
@@ -163,9 +182,13 @@ export interface BlockEdge {
 
 export interface CrossBlockInterface {
   id: number;
-  block_edge: number;
+  block_edge: number | null;
+  from_block: number | null;
+  to_block: number | null;
   from_atom: number;
   to_atom: number;
+  target_step: number | null;
+  target_step_index: number | null;
   interface_role: string;
   bridge_explanation: string;
 }

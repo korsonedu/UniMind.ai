@@ -8,11 +8,11 @@ from django.utils import timezone
 from rest_framework import serializers, status
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.permissions import IsAuthenticated
-from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from ai_assistant.models import ProjectSource
+from ai_assistant.models import ConversationProject, ProjectSource
 from ai_assistant.services.facts.workbench_ingest import backfill_source_toc, process_project_source
 from core.authentication import CookieTokenAuthentication
 from users.permissions import is_platform_admin
@@ -28,7 +28,7 @@ from .models import (
     SourceAlignment,
     TreeAtomPoint,
 )
-from .pipeline import create_build
+from .pipeline import GraftConflictError, GraftSourceError, create_build, run_incremental_graft
 from .serializers import (
     AtomMicroLessonRequestSerializer,
     AtomMicroLessonSerializer,
@@ -40,6 +40,7 @@ from .serializers import (
     CreateBuildSerializer,
     CreateTreeSourceSerializer,
     FullKnowledgeTreeSerializer,
+    GraftBuildSerializer,
     PublicAssetCatalogSerializer,
     RequirementIntakeSerializer,
     SourceAlignmentSerializer,
@@ -68,22 +69,63 @@ def _listable_builds(user):
     ).order_by(F('completed_at').desc(nulls_last=True), '-created_at')
 
 
+def _owned_project(user, project_id):
+    return get_object_or_404(ConversationProject, user=user, pk=project_id)
+
+
+def _ready_build_sources(user, source_ids, project_id):
+    if not source_ids:
+        return []
+    sources = ProjectSource.objects.filter(user=user).filter(Q(project__isnull=True) | Q(project__user=user))
+    if project_id is not None:
+        sources = sources.filter(project_id=project_id)
+    by_id = sources.in_bulk(source_ids)
+    if len(by_id) != len(source_ids):
+        raise NotFound('部分资料不存在或无权访问。')
+    ordered = [by_id[source_id] for source_id in source_ids]
+    if any(source.project_id is not None for source in ordered) and learner_identity(user) is not None:
+        raise PermissionDenied('请在本人个人空间中处理项目来源。')
+    if any(source.status != ProjectSource.Status.READY for source in ordered):
+        raise ValidationError({'source_ids': '请使用已解析就绪的资料。'})
+    return ordered
+
+
 class BuildCreateView(APIView):
     authentication_classes = (CookieTokenAuthentication,)
     permission_classes = (IsAuthenticated,)
 
     def get(self, request):
-        builds = _listable_builds(request.user)
+        project_param = request.query_params.get('project')
+        if project_param is None:
+            builds = _listable_builds(request.user)
+        else:
+            project_id = serializers.IntegerField(min_value=1, max_value=2**63 - 1).run_validation(project_param)
+            project = _owned_project(request.user, project_id)
+            builds = _visible_builds(request.user).filter(project=project).order_by('-created_at')
+        builds = builds.prefetch_related('sources')
         return Response(BuildSummarySerializer(builds, many=True, context={'request': request}).data)
 
     def post(self, request):
         serializer = CreateBuildSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        project_id = data.get('project_id')
+        project = _owned_project(request.user, project_id) if project_id is not None else None
+        sources = _ready_build_sources(request.user, data['source_ids'], project_id)
+        subject = data.get('subject')
+        if subject is None:
+            subject = sources[0].title.strip() or (project.name.strip() if project else '')
+            if not subject:
+                raise ValidationError({'subject': '请输入母树主题。'})
+            subject = subject[:200]
         build = create_build(
-            serializer.validated_data['subject'],
-            archetype_override=serializer.validated_data['archetype'],
+            subject,
+            archetype_override=data['archetype'],
             created_by=request.user,
-            requirements=serializer.validated_data.get('requirements') or {},
+            requirements=data['requirements'],
+            project=project,
+            sources=sources,
+            build_track=data['build_track'],
         )
         enqueue_build(build)
         return Response(BuildSummarySerializer(build, context={'request': request}).data, status=status.HTTP_202_ACCEPTED)
@@ -127,7 +169,7 @@ class BuildResumeView(BuildStatusView):
     http_method_names = ['post', 'options']
 
     def post(self, request, build_id):
-        builds = KnowledgeTreeBuild.objects.filter(created_by=request.user).defer('checkpoint')
+        builds = _visible_builds(request.user).filter(created_by=request.user)
         with transaction.atomic():
             build = get_object_or_404(builds, pk=build_id)
             if not (can_resume_build(build) and lock_build_for_resume(build) and reset_for_queue(build)):
@@ -137,13 +179,33 @@ class BuildResumeView(BuildStatusView):
         return Response(self.serializer_class(build, context={'request': request}).data, status=status.HTTP_202_ACCEPTED)
 
 
+class BuildGraftView(BuildStatusView):
+    http_method_names = ('post', 'options')
+
+    def post(self, request, build_id):
+        builds = _visible_builds(request.user).filter(created_by=request.user)
+        build = get_object_or_404(builds, pk=build_id)
+        if build.status != KnowledgeTreeBuild.Status.COMPLETED:
+            return Response({'detail': '只有已完成的母树可以增量更新。'}, status=status.HTTP_409_CONFLICT)
+        serializer = GraftBuildSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        sources = _ready_build_sources(request.user, serializer.validated_data['source_ids'], build.project_id)
+        try:
+            result = run_incremental_graft(build, sources)
+        except GraftConflictError as exc:
+            return Response({'detail': str(exc)}, status=status.HTTP_409_CONFLICT)
+        except GraftSourceError as exc:
+            raise ValidationError({'source_ids': str(exc)}) from exc
+        return Response(result)
+
+
 class BuildDetailView(BuildStatusView):
     serializer_class = FullKnowledgeTreeSerializer
 
     def get(self, request, build_id):
         queryset = _visible_builds(request.user).prefetch_related(
             'modules', 'atoms', 'atom_edges', 'blocks__steps__step_atoms__atom',
-            'block_edges', 'cross_block_interfaces', 'blocks__resources',
+            'block_edges', 'cross_block_interfaces', 'blocks__resources', 'sources',
         )
         build = get_object_or_404(queryset, pk=build_id)
         return Response(self.serializer_class(build, context={'request': request}).data)

@@ -13,6 +13,18 @@ class KnowledgeTreeBuild(models.Model):
         COMPLETED = 'COMPLETED'
         FAILED = 'FAILED'
 
+    class GroundingMode(models.TextChoices):
+        SOURCE_GROUNDED = 'source_grounded', 'source_grounded'
+        UNGROUNDED = 'ungrounded', 'ungrounded'
+        CANONICAL_IMPORT = 'canonical_import', 'canonical_import'
+
+    class BuildTrack(models.TextChoices):
+        AUTO = 'auto', 'auto'
+        FAST = 'fast', 'fast'
+        FULL = 'full', 'full'
+        UNGROUNDED = 'ungrounded', 'ungrounded'
+        CANONICAL = 'canonical', 'canonical'
+
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     subject = models.CharField(max_length=200)
     requirements = models.JSONField(default=dict, blank=True)
@@ -22,6 +34,12 @@ class KnowledgeTreeBuild(models.Model):
     checkpoint = models.JSONField(default=dict, editable=False)
     archetype = models.CharField(max_length=40, default='auto')
     dispatch_profile = models.JSONField(default=dict)
+    grounding_mode = models.CharField(max_length=24, choices=GroundingMode.choices, default=GroundingMode.UNGROUNDED)
+    build_track = models.CharField(max_length=24, choices=BuildTrack.choices, default=BuildTrack.AUTO)
+    parent_build = models.ForeignKey(
+        'self', null=True, blank=True, on_delete=models.SET_NULL, related_name='derived_builds',
+    )
+    version = models.PositiveIntegerField(default=1)
     stats = models.JSONField(default=dict)
     error_message = models.TextField(blank=True)
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name='knowledge_tree_builds')
@@ -58,6 +76,14 @@ class TreeAtomPoint(models.Model):
     module = models.ForeignKey(TreeModule, on_delete=models.CASCADE, related_name='atoms')
     code = models.CharField(max_length=40)
     name = models.CharField(max_length=200)
+    kind = models.CharField(max_length=32, blank=True, default='')
+    overview_role = models.CharField(max_length=16, default='concrete')
+    point_question = models.TextField(blank=True, default='')
+    parent_question = models.TextField(blank=True, default='')
+    covered_concepts = models.JSONField(default=list, blank=True)
+    source_support_count = models.PositiveSmallIntegerField(default=0)
+    core_level = models.CharField(max_length=24, blank=True, default='')
+    coverage_tier = models.CharField(max_length=24, blank=True, default='')
     goal_statement = models.TextField()
     parent_path = models.CharField(max_length=500)
     goal_type = models.CharField(max_length=40)
@@ -96,6 +122,9 @@ class LearningBlock(models.Model):
     code = models.CharField(max_length=32)
     short_title = models.CharField(max_length=120)
     narrative_summary = models.TextField()
+    core_question = models.TextField(blank=True, default='')
+    structure_type = models.CharField(max_length=32, blank=True, default='')
+    intra_lines = models.JSONField(default=list, blank=True)
     layer = models.PositiveSmallIntegerField(default=1)
     contraction_group = models.CharField(max_length=64, blank=True)
     is_entry_block = models.BooleanField(default=False)
@@ -149,14 +178,24 @@ class BlockStepAtom(models.Model):
 
 class CrossBlockInterface(models.Model):
     build = models.ForeignKey(KnowledgeTreeBuild, on_delete=models.CASCADE, related_name='cross_block_interfaces')
-    block_edge = models.ForeignKey(BlockEdge, on_delete=models.CASCADE, related_name='interfaces')
+    block_edge = models.ForeignKey(BlockEdge, null=True, blank=True, on_delete=models.CASCADE, related_name='interfaces')
+    from_block = models.ForeignKey(
+        LearningBlock, null=True, blank=True, on_delete=models.CASCADE, related_name='outgoing_interfaces',
+    )
+    to_block = models.ForeignKey(
+        LearningBlock, null=True, blank=True, on_delete=models.CASCADE, related_name='incoming_interfaces',
+    )
+    target_step = models.ForeignKey(
+        BlockStep, null=True, blank=True, on_delete=models.SET_NULL, related_name='incoming_interfaces',
+    )
+    target_step_index = models.PositiveSmallIntegerField(null=True, blank=True)
     from_atom = models.ForeignKey(TreeAtomPoint, on_delete=models.CASCADE, related_name='exit_interfaces')
     to_atom = models.ForeignKey(TreeAtomPoint, on_delete=models.CASCADE, related_name='entry_interfaces')
     interface_role = models.CharField(max_length=64)
     bridge_explanation = models.TextField()
 
     class Meta:
-        constraints = [models.UniqueConstraint(fields=['block_edge', 'from_atom', 'to_atom'], name='kb_interface_unique')]
+        constraints = [models.UniqueConstraint(fields=['build', 'from_atom', 'to_atom'], name='kb_interface_unique')]
 
 
 class PublicAssetCatalog(models.Model):
@@ -297,8 +336,8 @@ class SourceAlignment(models.Model):
         ordering = ('-is_verified', '-confidence', 'id')
         constraints = [
             models.UniqueConstraint(
-                fields=['build', 'project_source', 'block', 'atom', 'source_node_id'],
-                condition=models.Q(atom__isnull=False),
+                fields=['build', 'project_source', 'block', 'atom', 'source_node_id', 'source_chunk'],
+                condition=models.Q(atom__isnull=False, source_chunk__isnull=False),
                 name='kb_source_alignment_atom_unique',
             ),
             models.UniqueConstraint(

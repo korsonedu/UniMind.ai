@@ -21,13 +21,38 @@ def validate_json_object(value):
     return value
 
 
+def validate_unique_source_ids(ids):
+    if len(set(ids)) != len(ids):
+        raise serializers.ValidationError('资料列表不能包含重复项。')
+    return ids
+
+
 class CreateBuildSerializer(serializers.Serializer):
-    subject = serializers.CharField(max_length=200, allow_blank=False, trim_whitespace=True)
+    subject = serializers.CharField(max_length=200, required=False, trim_whitespace=True)
+    project_id = serializers.IntegerField(min_value=1, max_value=2**63 - 1, required=False)
+    source_ids = serializers.ListField(
+        child=serializers.UUIDField(), required=False, default=list, validators=[validate_unique_source_ids],
+    )
+    build_track = serializers.ChoiceField(choices=('auto', 'fast', 'full'), default='auto')
     archetype = serializers.ChoiceField(choices=('auto', *PROFILES), default='auto')
     requirements = serializers.JSONField(required=False, default=dict, validators=[validate_json_object])
 
+    def validate(self, attrs):
+        if 'subject' not in attrs and not attrs['source_ids']:
+            raise serializers.ValidationError({'subject': '请输入母树主题。'})
+        return attrs
+
     class Meta:
-        fields = ('subject', 'archetype', 'requirements')
+        fields = ('subject', 'project_id', 'source_ids', 'build_track', 'archetype', 'requirements')
+
+
+class GraftBuildSerializer(serializers.Serializer):
+    source_ids = serializers.ListField(
+        child=serializers.UUIDField(), allow_empty=False, validators=[validate_unique_source_ids],
+    )
+
+    class Meta:
+        fields = ('source_ids',)
 
 
 class IntakeMessageSerializer(serializers.Serializer):
@@ -60,10 +85,19 @@ class RequirementIntakeSerializer(serializers.Serializer):
 
 class BuildSummarySerializer(serializers.ModelSerializer):
     can_resume = serializers.SerializerMethodField()
+    project_id = serializers.IntegerField(read_only=True, allow_null=True)
+    parent_build_id = serializers.UUIDField(read_only=True, allow_null=True)
+    source_ids = serializers.PrimaryKeyRelatedField(
+        source='sources', many=True, read_only=True, pk_field=serializers.UUIDField(),
+    )
 
     class Meta:
         model = models.KnowledgeTreeBuild
-        fields = ('id', 'subject', 'requirements', 'status', 'current_stage', 'archetype', 'dispatch_profile', 'stats', 'error_message', 'created_at', 'updated_at', 'completed_at', 'can_resume')
+        fields = (
+            'id', 'subject', 'requirements', 'status', 'current_stage', 'archetype', 'dispatch_profile',
+            'build_track', 'grounding_mode', 'project_id', 'parent_build_id', 'source_ids', 'version',
+            'stats', 'error_message', 'created_at', 'updated_at', 'completed_at', 'can_resume',
+        )
 
     def get_can_resume(self, obj):
         request = self.context.get('request')
@@ -91,7 +125,12 @@ class AtomSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = models.TreeAtomPoint
-        fields = ('id', 'module', 'code', 'name', 'goal_statement', 'parent_path', 'goal_type', 'granularity_minutes', 'cognitive_level', 'key_elements', 'prerequisites_hint', 'common_misconceptions', 'branch_condition', 'order', 'difficulty_tier', 'difficulty_label')
+        fields = (
+            'id', 'module', 'code', 'name', 'goal_statement', 'parent_path', 'goal_type', 'granularity_minutes',
+            'cognitive_level', 'key_elements', 'prerequisites_hint', 'common_misconceptions', 'branch_condition',
+            'order', 'difficulty_tier', 'difficulty_label', 'kind', 'overview_role', 'point_question',
+            'parent_question', 'covered_concepts', 'source_support_count', 'core_level', 'coverage_tier',
+        )
 
 
 class AtomEdgeSerializer(serializers.ModelSerializer):
@@ -243,7 +282,10 @@ class BlockSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = models.LearningBlock
-        fields = ('id', 'code', 'short_title', 'narrative_summary', 'layer', 'contraction_group', 'is_entry_block', 'node_shape', 'order', 'difficulty_summary', 'steps', 'resources')
+        fields = (
+            'id', 'code', 'short_title', 'narrative_summary', 'core_question', 'structure_type', 'intra_lines',
+            'layer', 'contraction_group', 'is_entry_block', 'node_shape', 'order', 'difficulty_summary', 'steps', 'resources',
+        )
 
 
 class BlockEdgeSerializer(serializers.ModelSerializer):
@@ -255,7 +297,10 @@ class BlockEdgeSerializer(serializers.ModelSerializer):
 class InterfaceSerializer(serializers.ModelSerializer):
     class Meta:
         model = models.CrossBlockInterface
-        fields = ('id', 'block_edge', 'from_atom', 'to_atom', 'interface_role', 'bridge_explanation')
+        fields = (
+            'id', 'block_edge', 'from_block', 'to_block', 'from_atom', 'to_atom',
+            'target_step', 'target_step_index', 'interface_role', 'bridge_explanation',
+        )
 
 
 class FullKnowledgeTreeSerializer(BuildSummarySerializer):

@@ -1,6 +1,6 @@
 import api from '@/lib/api';
 import type {
-  CreateMotherTreePayload, GraftMotherTreePayload, MotherTreeGraftResult, ProjectMotherTreeSummary,
+  CreateMotherTreePayload, GraftMotherTreePayload, GraftMotherTreeResponse, ProjectMotherTreeSummary,
 } from '@/types/motherTree';
 
 const motherTreesPath = '/knowledge-builder/';
@@ -32,7 +32,7 @@ export async function resumeMotherTree(buildId: string, signal?: AbortSignal): P
   return requireProjectSources(data);
 }
 
-export async function graftMotherTree(buildId: string, payload: GraftMotherTreePayload, signal?: AbortSignal): Promise<MotherTreeGraftResult> {
-  const { data } = await api.post<MotherTreeGraftResult>(`${motherTreePath(buildId)}graft/`, payload, { signal });
+export async function graftMotherTree(buildId: string, payload: GraftMotherTreePayload, signal?: AbortSignal): Promise<GraftMotherTreeResponse> {
+  const { data } = await api.post<GraftMotherTreeResponse>(`${motherTreePath(buildId)}graft/`, payload, { signal, timeout: 180_000 });
   return data;
 }

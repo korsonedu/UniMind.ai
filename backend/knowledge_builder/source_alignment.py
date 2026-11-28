@@ -20,6 +20,7 @@ logger = logging.getLogger(__name__)
 ALIGN_BATCH_SIZE = 28
 DEFAULT_CONFIDENCE_THRESHOLD = 0.55
 MAX_ALIGNMENTS_PER_ATOM = 2
+MOTHER_TREE_EVIDENCE_REASON = '知识母树引用'
 
 
 def api_source_kind(source: ProjectSource) -> str:
@@ -273,12 +274,12 @@ def align_project_source(
         if current_source.status != ProjectSource.Status.READY or current_source.updated_at != source.updated_at:
             raise ValidationError('该资料在对齐期间已更新，请重新对齐。')
         source_rows = SourceAlignment.objects.filter(build=build, project_source=source)
-        # Preserve manually verified alignments; replace unverified auto alignments for this source.
-        verified_keys = set(
-            source_rows.filter(is_verified=True)
-            .values_list('block_id', 'atom_id', 'source_node_id')
+        # Re-alignment replaces its own suggestions and preserves the tree's original citations.
+        suggestions = source_rows.filter(is_verified=False).exclude(match_reason=MOTHER_TREE_EVIDENCE_REASON)
+        preserved_keys = set(
+            source_rows.exclude(pk__in=suggestions.values('pk')).values_list('block_id', 'atom_id', 'source_node_id')
         )
-        source_rows.filter(is_verified=False).delete()
+        suggestions.delete()
 
         for code, candidates in per_atom_best.items():
             block, atom = atom_meta_by_code[code]
@@ -288,7 +289,7 @@ def align_project_source(
                 dedup.setdefault(cand['source_node_id'], cand)
             for cand in list(dedup.values())[:MAX_ALIGNMENTS_PER_ATOM]:
                 nid = cand['source_node_id']
-                if (block.pk, atom.pk, nid) in verified_keys:
+                if (block.pk, atom.pk, nid) in preserved_keys:
                     continue
                 node = node_by_id[nid]
                 chunk = max(

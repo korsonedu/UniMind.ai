@@ -25,7 +25,7 @@ const source = (id, overrides) => ({
 const tree = (id, overrides) => ({
   id, subject: `主题 ${id}`, status: 'COMPLETED', current_stage: 'completed',
   build_track: 'fast', grounding_mode: 'source_grounded', source_ids: ['a'],
-  stats: { block_count: 4, atom_count: 18, layer_count: 2 }, error_message: '', ...overrides,
+  stats: { block_count: 4, atom_count: 18, layer_count: 2 }, error_message: '', can_resume: false, ...overrides,
 });
 
 function renderPanel(selected, trees = [], projectTitle) {
@@ -75,11 +75,12 @@ test('已完成母树显示资料、细点和块数，只提示纳入所选的�
 
 test('排队和运行中显示进度，构建失败显示错误和可用的续建操作', () => {
   const html = renderPanel([source('b')], [
-    tree('queue', { status: 'PENDING', current_stage: '' }),
+    tree('queue', { status: 'PENDING', build_track: 'auto', current_stage: '' }),
     tree('working', { status: 'RUNNING', current_stage: 'kernel_clustering' }),
-    tree('error', { status: 'FAILED', error_message: '模型调用超时' }),
+    tree('error', { status: 'FAILED', error_message: '模型调用超时', can_resume: true }),
   ]);
   assert.match(html, /等待构建/);
+  assert.match(html, /<span>自动<\/span>/);
   assert.match(html, /多信号核聚块与修补/);
   assert.match(html, /role="alert">模型调用超时/);
   assert.match(html, /断点续建/);
