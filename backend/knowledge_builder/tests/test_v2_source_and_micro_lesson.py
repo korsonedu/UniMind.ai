@@ -1,12 +1,16 @@
-"""Tests for V2 Source-First TOC parsing, Tree-to-Tree alignment, AtomMicroLesson, and fast resource APIs."""
-import zlib
+"""Tests for unified source import, Tree-to-Tree alignment, and grounded micro-lessons."""
+from uuid import UUID
+
 import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import override_settings
 from rest_framework.test import APIClient
 
+from ai_assistant.models import ConversationProject, ProjectSource, ProjectSourceChunk
 from ai_assistant.services.dsh_cards import build_learning_visual
-from knowledge_builder import models, source_parsers
+from ai_assistant.services.facts import workbench_parsers
+from ai_assistant.tests.test_workbench_sources_pipeline import _docx, _pdf, _pptx
+from knowledge_builder import models
 
 pytestmark = pytest.mark.django_db
 
@@ -58,33 +62,11 @@ def sample_tree(user):
 
 def test_clean_resource_excerpt_strips_html_and_markdown():
     raw = '<script>alert(1)</script><div># 标题 **加粗** [外链](https://example.com)   正文内容</div>'
-    cleaned = source_parsers.clean_resource_excerpt(raw)
+    cleaned = workbench_parsers.clean_resource_excerpt(raw)
     assert 'alert' not in cleaned
     assert '<div' not in cleaned
     assert 'https://example.com' not in cleaned
     assert '加粗' in cleaned and '正文内容' in cleaned
-
-
-def test_markdown_and_pdf_parsers():
-    md = (
-        '# 第1章 组织形式\n'
-        '## 1.1 合伙型基金税负规则\n'
-        '合伙型基金实行先分后税原则，自然人LP与法人LP分别适用不同税率，避免双重征税。\n'
-        '## 1.2 估值倍数与IRR计算\n'
-        '常用市盈率倍数、DPI 与 TVPI 以及 IRR 折现率衡量收益。\n'
-    )
-    toc, sections = source_parsers.parse_markdown_or_text(md, title='协会教材')
-    assert len(toc) == 1
-    assert len(toc[0]['children']) == 2
-    assert len(sections) == 3
-
-    # Minimal valid PDF with a FlateDecode text stream
-    stream_body = zlib.compress(b'BT /F1 12 Tf (Chapter 1 Private Equity Tax Rules and IRR Valuation) Tj ET')
-    pdf_bytes = b'%PDF-1.4\n1 0 obj << /Length ' + str(len(stream_body)).encode() + b' >>\nstream\n' + stream_body + b'\nendstream\nendobj\n%%EOF'
-    pdf_toc, pdf_sections = source_parsers.parse_pdf_bytes(pdf_bytes, filename='handbook.pdf')
-    assert len(pdf_toc) == 1
-    assert pdf_toc[0]['locator'] == 'P1'
-    assert 'Private Equity' in next(iter(pdf_sections.values()))
 
 
 @override_settings(ROOT_URLCONF='knowledge_builder.urls')
@@ -111,23 +93,46 @@ def test_sources_create_align_verify_delete_and_micro_lesson_flow(client, sample
         },
         format='json',
     )
-    assert create_resp.status_code == 201
+    assert create_resp.status_code == 201, create_resp.data
     source_data = create_resp.data['source']
     assert source_data['parse_status'] == 'ready'
     assert source_data['node_count'] == 3
+    root, = source_data['toc_tree']
+    assert [node['title'] for node in root['children']] == ['2.1 合伙型基金税负规则', '2.2 估值倍数与IRR推演']
     assert create_resp.data['coverage']['aligned_atom_count'] >= 1
     source_id = source_data['id']
+    assert source_id == source_data['project_source_id']
+    source = ProjectSource.objects.get(pk=UUID(source_id))
+    assert source.source_type == ProjectSource.Type.TEXT
+    assert source.owner_scope == ProjectSource.OwnerScope.STANDALONE_BUILD
+    assert source.project_id is None
+    assert source.user_id == build.created_by_id
+    build.refresh_from_db()
+    assert build.primary_source_id == source.pk
+    assert build.sources.get() == source
 
     # 2. List sources
     list_resp = client.get(f'/{build.pk}/sources/')
     assert list_resp.status_code == 200
-    assert len(list_resp.data['sources']) == 1
+    assert [entry['id'] for entry in list_resp.data['sources']] == [source_id]
+    detail_resp = client.get(f'/{build.pk}/sources/{source_id}/')
+    assert detail_resp.status_code == 200
+    assert detail_resp.data['project_source_id'] == source_id
 
     # 3. Manual re-align & verify/delete an alignment
     align_resp = client.post(f'/{build.pk}/sources/{source_id}/align/', {}, format='json')
     assert align_resp.status_code == 200
     alignments = align_resp.data['alignments']
     assert len(alignments) >= 1
+    atom_alignment = next(item for item in alignments if item['atom'] == atom1.pk)
+    chunk = source.chunks.get(pk=atom_alignment['source_chunk_id'])
+    assert build.source_alignments.get(pk=atom_alignment['id']).source_chunk_id == chunk.pk
+    assert atom_alignment['source_document'] == atom_alignment['project_source_id'] == source_id
+    assert chunk.section_node_id == atom_alignment['source_node_id']
+    assert atom_alignment['heading_path'] == chunk.heading_path == '第2章 组织形式与税负 > 2.1 合伙型基金税负规则'
+    assert atom_alignment['locator'] == chunk.locator_label
+    assert '先分后税' in atom_alignment['full_excerpt']
+    assert atom_alignment['excerpt_quote'] in atom_alignment['full_excerpt']
     first_align_id = alignments[0]['id']
 
     patch_resp = client.patch(
@@ -143,7 +148,9 @@ def test_sources_create_align_verify_delete_and_micro_lesson_flow(client, sample
     assert fast_resp.status_code == 200
     assert fast_resp.data['internal_candidates'] == []
     assert fast_resp.data['wiki_candidates'] == []
-    assert len(fast_resp.data['source_alignments']) >= 1
+    fast_alignment = next(item for item in fast_resp.data['source_alignments'] if item['id'] == atom_alignment['id'])
+    assert fast_alignment['source_chunk_id'] == chunk.pk
+    assert fast_alignment['heading_path'] == chunk.heading_path
 
     # 5. Micro-lesson GET before generation -> exists: False with grounded citations
     get_lesson = client.get(f'/{build.pk}/atoms/{atom1.pk}/micro-lesson/')
@@ -157,6 +164,13 @@ def test_sources_create_align_verify_delete_and_micro_lesson_flow(client, sample
     assert gen_lesson.data['exists'] is True
     assert gen_lesson.data['version'] == 1
     assert gen_lesson.data['is_source_grounded'] is True
+    assert atom_alignment['id'] in gen_lesson.data['grounded_source_ids']
+    citation = next(citation for citation in gen_lesson.data['citations'] if citation['alignment_id'] == atom_alignment['id'])
+    assert citation['source_id'] == citation['project_source_id'] == source_id
+    assert citation['source_chunk_id'] == chunk.pk
+    assert citation['heading_path'] == chunk.heading_path
+    assert citation['locator'] == chunk.locator_label
+    assert '先分后税' in citation['full_excerpt']
     assert len(gen_lesson.data['visuals']) == 1
     assert gen_lesson.data['visuals'][0]['type'] == 'comparison_table'
     assert gen_lesson.data['quick_check']['answer'] in ('A', 'B', 'C', 'D')
@@ -188,17 +202,22 @@ def test_sources_create_align_verify_delete_and_micro_lesson_flow(client, sample
     assert del_align.status_code == 204
     del_source = client.delete(f'/{build.pk}/sources/{source_id}/')
     assert del_source.status_code == 204
-    assert not models.TreeSourceDocument.objects.filter(pk=source_id).exists()
+    build.refresh_from_db()
+    assert build.primary_source_id is None
+    assert not build.sources.filter(pk=source.pk).exists()
+    assert not build.source_alignments.filter(project_source=source).exists()
 
 
 @override_settings(ROOT_URLCONF='knowledge_builder.urls')
-def test_sources_multipart_markdown_file_upload_and_bilibili_outline(client, sample_tree):
+def test_sources_multipart_markdown_file_upload_and_bilibili_outline(client, sample_tree, settings, tmp_path):
+    settings.MEDIA_ROOT = tmp_path
     build, _, _, _ = sample_tree
     uploaded = SimpleUploadedFile('notes.md', '# 第一讲 基金税务\n合伙型基金先分后税。'.encode('utf-8'), content_type='text/markdown')
     resp = client.post(f'/{build.pk}/sources/', {'file': uploaded}, format='multipart')
     assert resp.status_code == 201
     assert resp.data['source']['source_kind'] == 'markdown'
     assert resp.data['source']['node_count'] == 1
+    assert ProjectSource.objects.get(pk=resp.data['source']['id']).source_type == ProjectSource.Type.TEXT
 
     bili_resp = client.post(
         f'/{build.pk}/sources/',
@@ -213,6 +232,99 @@ def test_sources_multipart_markdown_file_upload_and_bilibili_outline(client, sam
     assert bili_resp.status_code == 201
     assert bili_resp.data['source']['node_count'] == 2
     assert bili_resp.data['source']['toc_tree'][0]['locator'] == 'P1'
+
+
+@override_settings(ROOT_URLCONF='knowledge_builder.urls')
+@pytest.mark.parametrize('kind, data_factory, anchor, text', [
+    ('pdf', lambda: _pdf(['Private Equity Tax Rules and IRR Valuation']), 'page', 'Private Equity'),
+    ('pptx', _pptx, 'slide', '分组文本'),
+    ('docx', _docx, 'section', '正文在表格前'),
+])
+def test_sources_infer_office_upload_type_and_create_anchored_chunks(
+    client, sample_tree, settings, tmp_path, kind, data_factory, anchor, text,
+):
+    settings.MEDIA_ROOT = tmp_path
+    build, _, _, _ = sample_tree
+    uploaded = SimpleUploadedFile(f'lecture.{kind}', data_factory())
+    response = client.post(f'/{build.pk}/sources/', {'file': uploaded}, format='multipart')
+    assert response.status_code == 201, response.data
+    source = ProjectSource.objects.get(pk=response.data['source']['id'])
+    assert response.data['source']['source_kind'] == source.source_type == kind
+    assert response.data['source']['parse_status'] == 'ready'
+    chunk = source.chunks.filter(content__contains=text).first()
+    assert chunk is not None
+    assert chunk.anchor_type == anchor
+    assert chunk.locator_label and chunk.heading_path
+    assert chunk.section_node_id in {
+        node['node_id'] for node in workbench_parsers.flatten_toc_nodes(source.toc_tree)
+    }
+
+
+@override_settings(ROOT_URLCONF='knowledge_builder.urls')
+def test_sources_import_web_url_into_toc_and_chunks(client, sample_tree, monkeypatch):
+    build, _, _, _ = sample_tree
+    url = 'https://example.com/handbook'
+    html = '<title>基金教材</title><h1>基金税务</h1><h2>合伙型基金</h2><p>合伙型基金实行先分后税。</p>'
+    monkeypatch.setattr(workbench_parsers.learning_resources, 'public_text', lambda requested_url: (requested_url, html))
+    response = client.post(f'/{build.pk}/sources/', {'source_kind': 'web_url', 'url': url}, format='json')
+    assert response.status_code == 201, response.data
+    source = build.sources.get(pk=response.data['source']['id'])
+    assert source.source_type == ProjectSource.Type.WEB_URL
+    assert response.data['source']['url'] == url
+    chunk = source.chunks.get(content__contains='先分后税')
+    assert chunk.heading_path == '基金税务 > 合伙型基金'
+    assert source.toc_tree[0]['children'][0]['node_id'] == chunk.section_node_id
+
+
+@override_settings(ROOT_URLCONF='knowledge_builder.urls')
+def test_attach_existing_project_source_and_unlink_only_from_current_build(client, sample_tree, user, monkeypatch):
+    monkeypatch.setattr('ai_engine.config._get_api_key', lambda: '')
+    build, _, _, _ = sample_tree
+    project = ConversationProject.objects.create(user=user, name='私募基金资料')
+    build.project = project
+    build.save(update_fields=['project'])
+    second_build = models.KnowledgeTreeBuild.objects.create(subject='复习私募基金', project=project, created_by=user)
+    heading = '合伙型基金税负规则'
+    content = '合伙型基金实行先分后税，自然人LP和法人LP分别计税。'
+    source = ProjectSource.objects.create(
+        project=project, user=user, source_type='text', status='ready', title='基金税务教材',
+        toc_tree=[{
+            'node_id': 'N1', 'parent_id': None, 'title': heading, 'locator': '第1节',
+            'summary': content, 'char_count': len(content), 'url': '', 'children': [],
+        }],
+    )
+    chunk = ProjectSourceChunk.objects.create(
+        source=source, chunk_index=0, anchor_type='section', locator_label='第1节',
+        section_node_id='N1', heading=heading, heading_path=heading, content=content,
+    )
+    for target in (build, second_build):
+        response = client.post(
+            f'/{target.pk}/sources/', {'project_source_id': str(source.pk), 'is_primary': True}, format='json',
+        )
+        assert response.status_code == 201, response.data
+        assert response.data['source']['id'] == str(source.pk)
+        assert response.data['source']['project_source_id'] == str(source.pk)
+        target.refresh_from_db()
+        assert target.primary_source_id == source.pk
+        assert target.sources.get() == source
+    alignment = client.post(f'/{build.pk}/sources/{source.pk}/align/', {}, format='json')
+    assert alignment.status_code == 200, alignment.data
+    alignment_id = alignment.data['alignments'][0]['id']
+    second_source = client.get(f'/{second_build.pk}/sources/{source.pk}/')
+    assert second_source.status_code == 200
+    assert second_source.data['alignments'] == []
+    assert client.patch(
+        f'/{second_build.pk}/sources/{source.pk}/alignments/{alignment_id}/', {'is_verified': True}, format='json',
+    ).status_code == 404
+    assert client.delete(f'/{build.pk}/sources/{source.pk}/').status_code == 204
+    build.refresh_from_db()
+    second_build.refresh_from_db()
+    assert build.primary_source_id is None
+    assert not build.sources.exists()
+    assert not build.source_alignments.exists()
+    assert second_build.primary_source_id == source.pk
+    assert second_build.sources.get() == source
+    assert source.chunks.get().pk == chunk.pk
 
 
 def test_dsh_visual_cards_validate_v2_multimodal_types():

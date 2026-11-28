@@ -25,6 +25,15 @@ class KnowledgeTreeBuild(models.Model):
     stats = models.JSONField(default=dict)
     error_message = models.TextField(blank=True)
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name='knowledge_tree_builds')
+    project = models.ForeignKey(
+        'ai_assistant.ConversationProject', null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='knowledge_tree_builds',
+    )
+    sources = models.ManyToManyField('ai_assistant.ProjectSource', blank=True, related_name='knowledge_tree_builds')
+    primary_source = models.ForeignKey(
+        'ai_assistant.ProjectSource', null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='primary_for_builds',
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
     completed_at = models.DateTimeField(null=True, blank=True)
@@ -253,42 +262,8 @@ class ConceptAssetIndex(models.Model):
         constraints = [models.UniqueConstraint(fields=['subject_domain', 'concept_name', 'public_asset', 'segment_locator'], name='kb_concept_asset_unique')]
 
 
-class TreeSourceDocument(models.Model):
-    """Source-First primary material (Markdown/TXT/PDF/Bilibili series/Course Album/Web Repo) bound to a build."""
-
-    class SourceKind(models.TextChoices):
-        PDF = 'pdf', 'pdf'
-        MARKDOWN = 'markdown', 'markdown'
-        TEXT = 'text', 'text'
-        BILIBILI_SERIES = 'bilibili_series', 'bilibili_series'
-        COURSE_ALBUM = 'course_album', 'course_album'
-        WEB_REPO = 'web_repo', 'web_repo'
-
-    class ParseStatus(models.TextChoices):
-        PENDING = 'pending', 'pending'
-        READY = 'ready', 'ready'
-        FAILED = 'failed', 'failed'
-
-    build = models.ForeignKey(KnowledgeTreeBuild, on_delete=models.CASCADE, related_name='source_documents')
-    source_kind = models.CharField(max_length=24, choices=SourceKind.choices, default=SourceKind.MARKDOWN)
-    title = models.CharField(max_length=240)
-    url = models.CharField(max_length=1000, blank=True, default='')
-    file_key = models.CharField(max_length=500, blank=True, default='')
-    is_primary = models.BooleanField(default=False)
-    parse_status = models.CharField(max_length=16, choices=ParseStatus.choices, default=ParseStatus.PENDING)
-    parse_error = models.TextField(blank=True, default='')
-    toc_tree = models.JSONField(default=list)
-    raw_sections = models.JSONField(default=dict)
-    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name='kb_source_documents')
-    created_at = models.DateTimeField(auto_now_add=True)
-    updated_at = models.DateTimeField(auto_now=True)
-
-    class Meta:
-        ordering = ('-is_primary', '-created_at', '-id')
-
-
 class SourceAlignment(models.Model):
-    """Tree-to-Tree alignment mapping between a TreeSourceDocument node and a block/atom."""
+    """Alignment between a ProjectSource node and a block or atom within a build."""
 
     class AlignmentRole(models.TextChoices):
         PRIMARY_TEXTBOOK = 'primary_textbook', 'primary_textbook'
@@ -296,7 +271,14 @@ class SourceAlignment(models.Model):
         VIDEO_LECTURE = 'video_lecture', 'video_lecture'
         WORKED_EXAMPLE = 'worked_example', 'worked_example'
 
-    source_document = models.ForeignKey(TreeSourceDocument, on_delete=models.CASCADE, related_name='alignments')
+    build = models.ForeignKey(KnowledgeTreeBuild, on_delete=models.CASCADE, related_name='source_alignments')
+    project_source = models.ForeignKey(
+        'ai_assistant.ProjectSource', on_delete=models.CASCADE, related_name='knowledge_alignments',
+    )
+    source_chunk = models.ForeignKey(
+        'ai_assistant.ProjectSourceChunk', null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='knowledge_alignments',
+    )
     block = models.ForeignKey(LearningBlock, on_delete=models.CASCADE, related_name='source_alignments')
     atom = models.ForeignKey(TreeAtomPoint, null=True, blank=True, on_delete=models.CASCADE, related_name='source_alignments')
     source_node_id = models.CharField(max_length=80)
@@ -315,12 +297,12 @@ class SourceAlignment(models.Model):
         ordering = ('-is_verified', '-confidence', 'id')
         constraints = [
             models.UniqueConstraint(
-                fields=['source_document', 'block', 'atom', 'source_node_id'],
+                fields=['build', 'project_source', 'block', 'atom', 'source_node_id'],
                 condition=models.Q(atom__isnull=False),
                 name='kb_source_alignment_atom_unique',
             ),
             models.UniqueConstraint(
-                fields=['source_document', 'block', 'source_node_id'],
+                fields=['build', 'project_source', 'block', 'source_node_id'],
                 condition=models.Q(atom__isnull=True),
                 name='kb_source_alignment_block_unique',
             ),

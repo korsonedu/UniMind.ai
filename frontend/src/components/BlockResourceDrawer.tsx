@@ -186,6 +186,7 @@ export function BlockResourceDrawer({
   const citationExcerpt = focusedCitation
     ? (focusedCitation.full_excerpt || ('excerpt_quote' in focusedCitation ? focusedCitation.excerpt_quote : focusedCitation.quote))
     : '';
+  const citationHeading = focusedCitation?.heading_path || focusedCitation?.section_title;
 
   return (
     <Dialog open={open} onOpenChange={nextOpen => { if (!nextOpen) onClose(); }}>
@@ -205,7 +206,7 @@ export function BlockResourceDrawer({
             <div className="flex flex-wrap items-center gap-2">
               <span className="kb-badge">📌 主线原文切片</span>
               <strong className="text-sm">{citationTitle}</strong>
-              {focusedCitation.section_title && <span className="text-xs text-muted-foreground">· {focusedCitation.section_title}</span>}
+              {citationHeading && <span className="text-xs text-muted-foreground">· {citationHeading}</span>}
               {focusedCitation.locator && <span className="kb-badge kb-resource-locator">{focusedCitation.locator}</span>}
             </div>
             <p className="whitespace-pre-wrap text-sm leading-relaxed">{citationExcerpt || '暂无原文切片文本。'}</p>
@@ -236,7 +237,7 @@ export function BlockResourceDrawer({
                       <span className="kb-badge">{roleLabels[item.alignment_role] ?? item.alignment_role}</span>
                       {item.atom_name && <span className="kb-badge">{item.atom_name}</span>}
                     </div>
-                    <p className="text-xs text-muted-foreground">{item.section_title}{item.match_reason ? ` · ${item.match_reason}` : ''}</p>
+                    <p className="text-xs text-muted-foreground">{item.heading_path || item.section_title}{item.match_reason ? ` · ${item.match_reason}` : ''}</p>
                     {item.excerpt_quote && <p className="text-xs leading-relaxed text-muted-foreground whitespace-pre-wrap">{item.excerpt_quote}</p>}
                     {href && (
                       <a href={href} target="_blank" rel="noopener noreferrer" className="text-xs underline underline-offset-4">

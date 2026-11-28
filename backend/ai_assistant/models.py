@@ -69,6 +69,14 @@ class ProjectSource(models.Model):
         UPLOADED_MEDIA = 'uploaded_media', '本地音视频'
         COURSE = 'course', '站内课程'
         EXTERNAL_VIDEO = 'external_video', '外部视频'
+        BILIBILI_SERIES = 'bilibili_series', 'B站合集'
+        COURSE_ALBUM = 'course_album', '站内课程专辑'
+        WEB_REPO = 'web_repo', '网页/代码仓库目录'
+
+    class OwnerScope(models.TextChoices):
+        PROJECT = 'project', '项目'
+        STANDALONE_BUILD = 'standalone_build', '独立建树'
+        PLATFORM_CORPUS = 'platform_corpus', '平台语料'
 
     class Status(models.TextChoices):
         PENDING = 'pending', '等待处理'
@@ -77,8 +85,13 @@ class ProjectSource(models.Model):
         FAILED = 'failed', '失败'
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    project = models.ForeignKey(ConversationProject, on_delete=models.CASCADE, related_name='workbench_sources')
-    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='workbench_sources')
+    project = models.ForeignKey(
+        ConversationProject, null=True, blank=True, on_delete=models.CASCADE, related_name='workbench_sources',
+    )
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.CASCADE, related_name='workbench_sources',
+    )
+    owner_scope = models.CharField(max_length=24, choices=OwnerScope.choices, default=OwnerScope.PROJECT)
     source_type = models.CharField(max_length=24, choices=Type.choices)
     title = models.CharField(max_length=240)
     file = models.FileField(upload_to=workbench_source_upload_path, max_length=255, blank=True, null=True)
@@ -98,6 +111,7 @@ class ProjectSource(models.Model):
     word_count = models.PositiveIntegerField(default=0)
     duration_seconds = models.PositiveIntegerField(default=0)
     metadata = models.JSONField(default=dict, blank=True)
+    toc_tree = models.JSONField(default=list, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -108,7 +122,8 @@ class ProjectSource(models.Model):
         ]
         constraints = [
             models.UniqueConstraint(
-                fields=['project', 'external_key'], condition=~models.Q(external_key=''),
+                fields=['project', 'external_key'],
+                condition=models.Q(project__isnull=False) & ~models.Q(external_key=''),
                 name='uniq_workbench_project_ext_key',
             ),
         ]
@@ -153,6 +168,8 @@ class ProjectSourceChunk(models.Model):
     anchor_type = models.CharField(max_length=16, choices=Anchor.choices)
     locator_label = models.CharField(max_length=80)
     heading = models.CharField(max_length=240, blank=True, default='')
+    section_node_id = models.CharField(max_length=80, blank=True, default='', db_index=True)
+    heading_path = models.CharField(max_length=500, blank=True, default='')
     content = models.TextField()
     page_number = models.PositiveIntegerField(null=True, blank=True)
     slide_number = models.PositiveIntegerField(null=True, blank=True)

@@ -16,6 +16,7 @@ from ai_engine import config
 from ai_service import AIService
 from ai_assistant.models import LearningResource, LearningResourceVersion
 from ai_assistant.services import learning_resources
+from ai_assistant.services.facts.workbench_parsers import clean_resource_excerpt
 from ai_assistant.services.learning_library import resource_data
 from core.utils import get_content_institution_id
 from quizzes.models import KnowledgePoint
@@ -25,7 +26,6 @@ from quizzes.services.single_generate_pipeline import _check_latex_integrity, _c
 from .intake import _bank_question
 from .models import BlockResource, BlockStepAtom
 from .serializers import BlockResourceSerializer
-from .source_parsers import clean_resource_excerpt
 
 logger = logging.getLogger(__name__)
 _DEFAULT_PUBLIC_TEXT = learning_resources.public_text

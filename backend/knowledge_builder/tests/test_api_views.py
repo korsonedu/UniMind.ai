@@ -7,6 +7,7 @@ from django.test import override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 
+from ai_assistant.models import ConversationProject, ProjectSource
 from knowledge_builder import models, serializers
 from knowledge_builder.build_state import BUILD_RECOVERY_DELAY
 
@@ -32,7 +33,7 @@ def test_serializers_explicit_fields():
         serializers.AttachBlockResourceSerializer, serializers.BlockQuizRequestSerializer,
         serializers.BlockResourceInputSerializer, serializers.BlockResourceUpdateSerializer,
         serializers.PublicAssetCatalogSerializer, serializers.TreePublicAssetImportSerializer,
-        serializers.SourceAlignmentSerializer, serializers.TreeSourceDocumentSerializer,
+        serializers.SourceAlignmentSerializer, serializers.TreeSourceSerializer,
         serializers.CreateTreeSourceSerializer, serializers.SourceAlignmentUpdateSerializer,
         serializers.AtomMicroLessonSerializer, serializers.AtomMicroLessonRequestSerializer,
     ):
@@ -75,6 +76,30 @@ def test_owner_only(client):
     assert client.get(f'/{build.pk}/').status_code == 404
     assert client.get(f'/{build.pk}/status/').status_code == 404
     assert client.post(f'/{build.pk}/resume/').status_code == 404
+
+
+@override_settings(ROOT_URLCONF='knowledge_builder.urls')
+def test_existing_source_attachment_enforces_owner_and_project(client, user):
+    other = get_user_model().objects.create_user(username='other', email='other@example.com')
+    project = ConversationProject.objects.create(user=user, name='当前项目')
+    unrelated_project = ConversationProject.objects.create(user=user, name='其他项目')
+    build = models.KnowledgeTreeBuild.objects.create(subject='基金', project=project, created_by=user)
+    sources = [
+        ProjectSource.objects.create(
+            user=other, owner_scope=ProjectSource.OwnerScope.STANDALONE_BUILD,
+            source_type=ProjectSource.Type.TEXT, title='他人资料', status=ProjectSource.Status.READY,
+        ),
+        ProjectSource.objects.create(
+            user=user, project=unrelated_project, owner_scope=ProjectSource.OwnerScope.PROJECT,
+            source_type=ProjectSource.Type.TEXT, title='另一项目的资料', status=ProjectSource.Status.READY,
+        ),
+    ]
+    for source in sources:
+        response = client.post(f'/{build.pk}/sources/', {'project_source_id': str(source.pk)}, format='json')
+        assert response.status_code == 404
+    assert not build.sources.exists()
+    build.refresh_from_db()
+    assert build.primary_source_id is None
 
 
 @override_settings(ROOT_URLCONF='knowledge_builder.urls', UNIMIND_LEARNING_RUNTIME='ulr')
