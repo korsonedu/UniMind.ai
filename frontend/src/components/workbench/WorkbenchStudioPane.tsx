@@ -9,10 +9,12 @@ import {
   AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
 } from '@/components/ui/alert-dialog';
 import { normalizeApiError } from '@/lib/apiError';
+import { useProjectLearning } from '@/lib/projectLearning';
 import { useWorkbenchNotes, useWorkbenchStudio } from '@/lib/workbenchStudioApi';
 import type { ProjectNote, ProjectSourceSummary, StudioKind } from '@/types/workbench';
 import { FlashcardDeckView } from './FlashcardDeckView';
 import { StudioQuizView } from './StudioQuizView';
+import { WorkbenchKnowledgeTreePanel } from './WorkbenchKnowledgeTreePanel';
 import { WorkbenchCitationContext, workbenchCitationMarkdown } from './workbenchCitations';
 
 const creationCards = [
@@ -58,6 +60,7 @@ export function WorkbenchStudioPane({ projectId, selected }: {
 }) {
   const studio = useWorkbenchStudio(projectId);
   const notes = useWorkbenchNotes(projectId);
+  const { data: project } = useProjectLearning(projectId);
   const citationContext = useContext(WorkbenchCitationContext);
   if (!citationContext) throw new Error('WorkbenchStudioPane requires WorkbenchCitationContext.');
   const [view, navigate] = useState<StudioView | null>(null);
@@ -159,6 +162,7 @@ export function WorkbenchStudioPane({ projectId, selected }: {
             onError: cause => error(cause, '笔记保存失败，请重试。'),
           })} />
       </> : <>
+        <WorkbenchKnowledgeTreePanel key={projectId} projectId={projectId} projectTitle={project?.name} selected={selected} />
         <div className="um-wb-studio-grid">
           {creationCards.map(({ kind, title, description, icon: Icon }) => <div key={kind} title={generateHint} className="um-wb-studio-action">
             <button type="button" disabled={!!generateHint || studio.generate.isPending} aria-describedby={generateHint ? 'wb-studio-source-hint' : undefined}
