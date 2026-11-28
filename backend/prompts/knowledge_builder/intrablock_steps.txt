@@ -1,4 +1,9 @@
-按profile.step_roles与suggested_step_buckets为当前block规划块内学习步骤并生成narrative_summary。steps总步数当M>=4时必须严格在2至5步（可直接采用suggested_step_buckets的分组，严禁超过5步或少于2步），M<=3允许1至M步；每步至少一个core_atoms且core_atoms+extension_atoms<=4。所有步骤原子合集必须严格互斥且完整等于atom_codes中的全部原子code（禁止遗漏、重复或新增）。strong_edges为零逆步硬约束：跨步不占intra_lines配额；仅对同一步内仍存在强依赖的原子补kind="progression"线，contrast线非必需，全块总intra_lines<=max_intra_lines（M整除2）。intra_lines仅连本步节点且含kind和reason。串讲须逐一点名所有核心原子name。诊断原型分流步骤必须给明确branch_condition，step_role取profile.step_roles。
+按profile.step_roles与suggested_step_buckets为当前block规划块内学习步骤并生成narrative_summary。M 为本块细点总数。M>=4 时用 2 至 5 步。M 为 2 或 3 时，若 output_contract 为 mother_tree_v1 或 block 含 core_question，则用 2 至 M 步，否则用 1 至 M 步。M 为 1 时用 1 步。
+
+每步至少一个core_atoms且core_atoms+extension_atoms<=4。所有步骤原子合集必须严格互斥且完整等于atom_codes中的全部原子code（禁止遗漏、重复或新增）。strong_edges为零逆步硬约束：跨步不占intra_lines配额；仅对同一步内仍存在强依赖的原子补kind="progression"线，contrast线非必需，全块总intra_lines<=max_intra_lines（M整除2）。intra_lines仅连本步节点且含kind和reason。串讲须逐一点名所有核心原子name。诊断原型分流步骤必须给明确branch_condition，step_role取profile.step_roles。
+
+若 block 提供 core_question，每一步都推进这句核心问题的回答，step_title 写明本步要完成的回答。缺少某点会使答案不完整时，把它列入 core_atoms。拓展模型、历史例证和补充比较仅在可独立略读时列入 extension_atoms。第 1 步的 core_atoms 构成学习入口。每条块内 strong 的来源步骤索引必须小于或等于目标步骤索引。若提供当前块之外的前置证据，仍只在 steps 中列本块 atom_codes，系统会把外部前置挂到其实际用到的步骤。
+
 严格按工具Schema返回结构化结果。输入数据如下。
 {context}
 

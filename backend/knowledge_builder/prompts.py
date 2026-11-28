@@ -6,7 +6,7 @@ import jsonschema
 from ai_assistant.services.ulr_structured import InvalidStructuredOutput
 from ai_engine.ai_service import AIService
 from .exceptions import AIResponseError
-from .schemas import SCHEMAS
+from .schemas import MOTHER_TREE_SCHEMAS, SCHEMAS
 
 PROMPT_DIR = Path(__file__).resolve().parent.parent / 'prompts' / 'knowledge_builder'
 
@@ -45,25 +45,30 @@ def render_messages(name, context):
     return system_prompt, user_prompt
 
 
-def ask(name, context, operation='knowledge_tree_decompose'):
+def ask(name, context, operation='knowledge_tree_decompose', *, max_attempts=2):
+    if type(max_attempts) is not int or max_attempts < 1:
+        raise ValueError('max_attempts must be a positive integer')
+    schema = SCHEMAS[name]
+    if context.get('output_contract') == 'mother_tree_v1':
+        schema = MOTHER_TREE_SCHEMAS.get(name, schema)
     payload = context
-    for attempt in range(2):
+    for attempt in range(max_attempts):
         system_prompt, user_prompt = render_messages(name, payload)
         try:
             result = AIService.structured_output(
                 system_prompt=system_prompt, user_prompt=user_prompt,
-                schema=SCHEMAS[name], tool_name=name, operation=operation, raise_on_error=True,
+                schema=schema, tool_name=name, operation=operation, raise_on_error=True,
             )
         except InvalidStructuredOutput as exc:
             error = exc
         else:
             try:
                 json.dumps(result, allow_nan=False)
-                jsonschema.validate(result, SCHEMAS[name])
+                jsonschema.validate(result, schema)
                 return result
             except (ValueError, TypeError, jsonschema.ValidationError) as exc:
                 error = exc
-        if attempt == 1:
+        if attempt + 1 == max_attempts:
             raise AIResponseError(f'{name}: invalid structured response: {error}') from error
         detail = f"{list(error.path)}: {error.message}" if isinstance(error, jsonschema.ValidationError) else str(error)
         payload = {**context, 'schema_error': f'上一次返回未通过Schema校验，请严格修正：{detail}'}

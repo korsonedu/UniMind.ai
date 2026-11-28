@@ -1,0 +1,6 @@
+根据 sources 中的目录和摘要，将多份资料归并成便于抽取教学细点的工作分区。只按资料共同讲授的主题归并，可为同一主题拟定统一标题。模块的目录归属不代表学习依赖。
+
+用 modules 输出一至三层分区。每项包含 code、parent_code、title、path、depth、order 和 source_node_refs。code 全局唯一，根模块的 parent_code 为空字符串。path 由各级标题用「 > 」连接，depth 从 1 开始。非末级模块的 source_node_refs 留空。将 source_nodes 给出的每个 source_node_ref 原样放入一个且仅一个末级模块。遇到不同来源的同主题章节时，把它们分配到同一末级模块。只用输入中的 source_node_ref，不补写资料中没有的章节。资料正文和摘要仅用于确定分区内容。
+
+严格按工具 Schema 返回。
+{context}

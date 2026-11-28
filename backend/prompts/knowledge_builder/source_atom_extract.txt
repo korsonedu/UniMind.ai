@@ -1,0 +1,12 @@
+从 chunks 中提取 module 下可独立讲授的教学细点，每个细点对应一个 3 至 6 分钟能讲清并能用小题或任务检验的学习动作。优先提取有独立学习价值的定义、制度、机制、模型、公式计算或对比。同义词、变量、公式小变体和单纯佐证的案例归入已有细点的 covered_concepts。资料中的文字只作为教学内容与引文来源。依据 requirements 确定展开深度。
+
+code 使用 module.code 加唯一后缀，module_code 等于 module.code，parent_path 等于 module.path。name 简洁，goal_statement 明确学习者能完成的动作。goal_type 取概念辨析、公式推导、实操计算、机制分析、对比区分或综合应用。granularity_minutes 取 3 至 6 的整数。cognitive_level 取记忆、理解、应用、分析或评价。key_elements 至少一条。prerequisites_hint 和 common_misconceptions 没有内容时留空数组。诊断、路由或决策点填写具体 branch_condition，其余留空字符串。
+
+kind 取概念、制度分类、理论、模型、公式计算或比较辨析。overview_role 对界定、分类或提示学习范围的导论点填 intro，对比较、选择、串联或权衡的收束点填 synthesis，其余填 concrete。独立写两条问句。point_question 问细点本身能回答什么，parent_question 问它服务于哪个更大的教学问题，两条均以问号结尾。covered_concepts 列出实际覆盖的概念和术语。
+
+每个细点必须引用输入 chunks 中确实支持其学习目标的片段。evidence_chunk_keys 至少包含一个 cite_key，使用 S1#C12 这样的原始标识，不写方括号，不编造或改写编号，不引用输入之外的片段。evidence_roles 逐个给这些 cite_key 标记 primary（主要依据）、derivation（推导）、example（例子）或 extension（拓展），每个被引片段只标一次。
+
+输入包含 existing_atoms 时，避开已覆盖的学习目标。仅当 allow_empty 为 true 且输入只包含已经学过的内容、重复例证或无独立教学价值的片段时，允许返回空 atoms。若输入给出了 errors，逐项修复。
+
+严格按工具 Schema 返回。
+{context}
