@@ -2,11 +2,13 @@
 import json
 from rest_framework import serializers
 
+from ai_assistant.models import ProjectSource
+from ai_assistant.services.facts.workbench_parsers import clean_resource_excerpt, flatten_toc_nodes
 from . import models
 from .archetypes import PROFILES
 from .build_state import can_resume_build, lock_build_for_resume
 from .public_asset_service import compute_atom_difficulty
-from .source_parsers import clean_resource_excerpt
+from .source_alignment import alignment_chunk, api_source_kind
 
 
 def validate_json_object(value):
@@ -275,8 +277,12 @@ class FullKnowledgeTreeSerializer(BuildSummarySerializer):
 
 
 class SourceAlignmentSerializer(serializers.ModelSerializer):
-    source_title = serializers.CharField(source='source_document.title', read_only=True)
-    source_kind = serializers.CharField(source='source_document.source_kind', read_only=True)
+    source_document = serializers.UUIDField(source='project_source_id', read_only=True)
+    project_source_id = serializers.UUIDField(read_only=True)
+    source_chunk_id = serializers.SerializerMethodField()
+    heading_path = serializers.SerializerMethodField()
+    source_title = serializers.CharField(source='project_source.title', read_only=True)
+    source_kind = serializers.SerializerMethodField()
     block_title = serializers.CharField(source='block.short_title', read_only=True)
     atom_name = serializers.SerializerMethodField()
     full_excerpt = serializers.SerializerMethodField()
@@ -284,14 +290,25 @@ class SourceAlignmentSerializer(serializers.ModelSerializer):
     def get_atom_name(self, instance):
         return instance.atom.name if instance.atom_id and instance.atom else ''
 
+    def get_source_kind(self, instance):
+        return api_source_kind(instance.project_source)
+
+    def get_source_chunk_id(self, instance):
+        chunk = alignment_chunk(instance)
+        return chunk.pk if chunk is not None else None
+
+    def get_heading_path(self, instance):
+        chunk = alignment_chunk(instance)
+        return chunk.heading_path if chunk is not None else ''
+
     def get_full_excerpt(self, instance):
-        sections = instance.source_document.raw_sections if isinstance(instance.source_document.raw_sections, dict) else {}
-        return clean_resource_excerpt(sections.get(instance.source_node_id) or instance.excerpt_quote, max_len=1600)
+        chunk = alignment_chunk(instance)
+        return clean_resource_excerpt(chunk.content if chunk is not None else instance.excerpt_quote, max_len=1600)
 
     class Meta:
         model = models.SourceAlignment
         fields = (
-            'id', 'source_document', 'source_title', 'source_kind',
+            'id', 'source_document', 'project_source_id', 'source_chunk_id', 'heading_path', 'source_title', 'source_kind',
             'block', 'block_title', 'atom', 'atom_name',
             'source_node_id', 'section_title', 'locator', 'source_url',
             'excerpt_quote', 'full_excerpt', 'alignment_role', 'match_reason',
@@ -299,29 +316,55 @@ class SourceAlignmentSerializer(serializers.ModelSerializer):
         )
 
 
-class TreeSourceDocumentSerializer(serializers.ModelSerializer):
+class TreeSourceSerializer(serializers.ModelSerializer):
+    project_source_id = serializers.UUIDField(source='pk', read_only=True)
+    build = serializers.SerializerMethodField()
+    source_kind = serializers.SerializerMethodField()
+    url = serializers.CharField(source='source_url', read_only=True)
+    file_key = serializers.SerializerMethodField()
+    is_primary = serializers.SerializerMethodField()
+    parse_status = serializers.CharField(source='status', read_only=True)
+    parse_error = serializers.CharField(source='error_message', read_only=True)
     alignment_count = serializers.SerializerMethodField()
     aligned_block_count = serializers.SerializerMethodField()
     aligned_atom_count = serializers.SerializerMethodField()
     node_count = serializers.SerializerMethodField()
-    alignments = SourceAlignmentSerializer(many=True, read_only=True)
+    alignments = serializers.SerializerMethodField()
+
+    def get_build(self, instance):
+        return str(self.context['build'].pk)
+
+    def get_source_kind(self, instance):
+        return api_source_kind(instance)
+
+    def get_file_key(self, instance):
+        return instance.metadata.get('filename') or ''
+
+    def get_is_primary(self, instance):
+        return self.context['build'].primary_source_id == instance.pk
+
+    def _alignments(self, instance):
+        return self.context['alignments'].get(instance.pk, ())
+
+    def get_alignments(self, instance):
+        return SourceAlignmentSerializer(self._alignments(instance), many=True).data
 
     def get_alignment_count(self, instance):
-        return instance.alignments.count()
+        return len(self._alignments(instance))
 
     def get_aligned_block_count(self, instance):
-        return instance.alignments.values('block_id').distinct().count()
+        return len({row.block_id for row in self._alignments(instance)})
 
     def get_aligned_atom_count(self, instance):
-        return instance.alignments.exclude(atom_id__isnull=True).values('atom_id').distinct().count()
+        return len({row.atom_id for row in self._alignments(instance) if row.atom_id is not None})
 
     def get_node_count(self, instance):
-        return len(instance.raw_sections or {})
+        return len(flatten_toc_nodes(instance.toc_tree))
 
     class Meta:
-        model = models.TreeSourceDocument
+        model = ProjectSource
         fields = (
-            'id', 'build', 'source_kind', 'title', 'url', 'file_key',
+            'id', 'project_source_id', 'build', 'source_kind', 'source_type', 'title', 'url', 'file_key',
             'is_primary', 'parse_status', 'parse_error', 'toc_tree',
             'node_count', 'alignment_count', 'aligned_block_count',
             'aligned_atom_count', 'alignments', 'created_at', 'updated_at',
@@ -329,7 +372,12 @@ class TreeSourceDocumentSerializer(serializers.ModelSerializer):
 
 
 class CreateTreeSourceSerializer(serializers.Serializer):
-    source_kind = serializers.ChoiceField(choices=models.TreeSourceDocument.SourceKind.values, default=models.TreeSourceDocument.SourceKind.MARKDOWN)
+    source_kind = serializers.ChoiceField(choices=(
+        'markdown', ProjectSource.Type.TEXT, ProjectSource.Type.PDF, ProjectSource.Type.PPTX,
+        ProjectSource.Type.DOCX, ProjectSource.Type.WEB_URL, ProjectSource.Type.BILIBILI_SERIES,
+        ProjectSource.Type.COURSE_ALBUM, ProjectSource.Type.WEB_REPO,
+    ), required=False)
+    project_source_id = serializers.UUIDField(required=False)
     title = serializers.CharField(required=False, allow_blank=True, max_length=240)
     url = serializers.URLField(required=False, allow_blank=True, max_length=1000)
     content = serializers.CharField(required=False, allow_blank=True, max_length=300000)
@@ -344,7 +392,10 @@ class CreateTreeSourceSerializer(serializers.Serializer):
         return value
 
     class Meta:
-        fields = ('source_kind', 'title', 'url', 'content', 'outline_text', 'album_id', 'is_primary', 'auto_align')
+        fields = (
+            'source_kind', 'project_source_id', 'title', 'url', 'content', 'outline_text', 'album_id',
+            'is_primary', 'auto_align',
+        )
 
 
 class SourceAlignmentUpdateSerializer(serializers.Serializer):

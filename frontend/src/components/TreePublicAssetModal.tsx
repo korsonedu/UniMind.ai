@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
@@ -26,7 +26,7 @@ import type {
   PublicAssetCatalogItem,
   SourceTocNode,
   TreePublicAssetImportPayload,
-  TreeSourceDocumentItem,
+  TreeSourceItem,
   TreeSourceKind,
 } from '@/types/knowledgeBuilder';
 
@@ -50,11 +50,28 @@ const roleLabels: Record<string, string> = {
 
 const sourceKindLabels: Record<TreeSourceKind, string> = {
   pdf: '📄 PDF 教材/考纲',
+  pptx: 'PPTX 课件',
+  docx: 'Word 文档',
   markdown: '📘 Markdown 讲义',
   text: '📝 纯文本大纲',
+  web_url: '公开网页',
+  uploaded_media: '本地音视频',
+  course: '站内课程',
+  external_video: '外部视频',
   bilibili_series: '📺 B站系列合集',
   course_album: '🏛️ 站内课程专辑',
   web_repo: '📚 开源讲义仓库',
+};
+
+const sourceImportModes = ['markdown', 'pdf', 'pptx', 'docx', 'bilibili_series', 'course_album', 'web_repo', 'web_url', 'text', 'existing'] as const;
+type SourceImportMode = (typeof sourceImportModes)[number];
+
+const sourceFileAccept = {
+  pdf: '.pdf',
+  pptx: '.pptx',
+  docx: '.docx',
+  markdown: '.md,.markdown,.txt',
+  text: '.md,.markdown,.txt',
 };
 
 function errorMessage(error: unknown): string {
@@ -110,15 +127,21 @@ export function TreePublicAssetModal({ tree, onClose, onChanged }: Props) {
   });
 
   // V2 Source import form state
-  const [sourceKind, setSourceKind] = useState<TreeSourceKind>('markdown');
+  const [sourceKind, setSourceKind] = useState<SourceImportMode>('markdown');
+  const [projectSourceId, setProjectSourceId] = useState('');
   const [sourceTitle, setSourceTitle] = useState('');
   const [sourceUrl, setSourceUrl] = useState('');
   const [sourceContent, setSourceContent] = useState('');
   const [sourceOutline, setSourceOutline] = useState('');
   const [selectedAlbumId, setSelectedAlbumId] = useState('');
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const [autoAlignAfterImport, setAutoAlignAfterImport] = useState(true);
-  const [activeSourceId, setActiveSourceId] = useState<number | null>(null);
+  const [activeSourceId, setActiveSourceId] = useState<string | null>(null);
+  const acceptsText = sourceKind === 'markdown' || sourceKind === 'text';
+  const acceptsOutline = sourceKind === 'bilibili_series' || sourceKind === 'web_repo';
+  const acceptsUrl = acceptsOutline || sourceKind === 'web_url';
+  const acceptsFile = sourceKind === 'pdf' || sourceKind === 'pptx' || sourceKind === 'docx' || acceptsText;
 
   // Legacy form state
   const [legacySubTab, setLegacySubTab] = useState<'catalog' | 'import'>('catalog');
@@ -143,24 +166,26 @@ export function TreePublicAssetModal({ tree, onClose, onChanged }: Props) {
 
   const createSourceMutation = useMutation({
     mutationFn: (payload: CreateTreeSourcePayload) => createTreeSource(tree.id, payload),
-    onSuccess: async res => {
+    onSuccess: async (res, payload) => {
       setActiveSourceId(res.source.id);
+      setProjectSourceId('');
       setSourceTitle('');
       setSourceUrl('');
       setSourceContent('');
       setSourceOutline('');
       setSelectedFile(null);
+      if (fileInputRef.current) fileInputRef.current.value = '';
       const alignMsg = res.alignment_result
         ? `并完成树对树对齐（命中 ${res.alignment_result.coverage.aligned_block_count}/${res.alignment_result.coverage.total_block_count} 个知识块）`
         : '，点击「一键树对树语义对齐」即可映射到各知识点';
-      setMessage(`已解析主线资料《${res.source.title}》（共 ${res.source.node_count} 个目录切片）${alignMsg}。`);
+      setMessage(`${payload.project_source_id ? '已绑定' : '已导入'}主线资料《${res.source.title}》（共 ${res.source.node_count} 个目录切片）${alignMsg}。`);
       await invalidateAll();
     },
     onError: err => setError(errorMessage(err)),
   });
 
   const alignSourceMutation = useMutation({
-    mutationFn: (sourceId: number) => alignTreeSource(tree.id, sourceId),
+    mutationFn: (sourceId: string) => alignTreeSource(tree.id, sourceId),
     onSuccess: async res => {
       setMessage(
         `树对树语义对齐完成：覆盖 ${res.coverage.aligned_block_count}/${res.coverage.total_block_count} 个知识块、${res.coverage.aligned_atom_count}/${res.coverage.total_atom_count} 个知识点（共 ${res.coverage.alignment_count} 条锚点）。`
@@ -171,7 +196,7 @@ export function TreePublicAssetModal({ tree, onClose, onChanged }: Props) {
   });
 
   const deleteSourceMutation = useMutation({
-    mutationFn: (sourceId: number) => deleteTreeSource(tree.id, sourceId),
+    mutationFn: (sourceId: string) => deleteTreeSource(tree.id, sourceId),
     onSuccess: async () => {
       setMessage('已解绑该主线资料并清理其对齐锚点。');
       await invalidateAll();
@@ -180,14 +205,14 @@ export function TreePublicAssetModal({ tree, onClose, onChanged }: Props) {
   });
 
   const verifyAlignmentMutation = useMutation({
-    mutationFn: ({ sourceId, alignmentId, isVerified }: { sourceId: number; alignmentId: number; isVerified: boolean }) =>
+    mutationFn: ({ sourceId, alignmentId, isVerified }: { sourceId: string; alignmentId: number; isVerified: boolean }) =>
       updateSourceAlignment(tree.id, sourceId, alignmentId, isVerified),
     onSuccess: async () => { await invalidateAll(); },
     onError: err => setError(errorMessage(err)),
   });
 
   const removeAlignmentMutation = useMutation({
-    mutationFn: ({ sourceId, alignmentId }: { sourceId: number; alignmentId: number }) =>
+    mutationFn: ({ sourceId, alignmentId }: { sourceId: string; alignmentId: number }) =>
       deleteSourceAlignment(tree.id, sourceId, alignmentId),
     onSuccess: async () => { await invalidateAll(); },
     onError: err => setError(errorMessage(err)),
@@ -217,34 +242,33 @@ export function TreePublicAssetModal({ tree, onClose, onChanged }: Props) {
     event.preventDefault();
     setError('');
     setMessage('');
+    const options = { is_primary: true, auto_align: autoAlignAfterImport };
+    if (sourceKind === 'existing') {
+      createSourceMutation.mutate({ ...options, project_source_id: projectSourceId.trim() });
+      return;
+    }
+
     const payload: CreateTreeSourcePayload = {
+      ...options,
       source_kind: sourceKind,
       title: sourceTitle.trim() || undefined,
-      is_primary: true,
-      auto_align: autoAlignAfterImport,
     };
-    if (sourceKind === 'pdf') {
-      if (!selectedFile) {
-        setError('请先选择一个 PDF 文件。');
-        return;
-      }
-      payload.file = selectedFile;
-    } else if (sourceKind === 'markdown' || sourceKind === 'text') {
+    if (acceptsFile) {
       if (selectedFile) {
         payload.file = selectedFile;
-      } else if (sourceContent.trim()) {
+      } else if (acceptsText && sourceContent.trim()) {
         payload.content = sourceContent;
       } else {
-        setError('请粘贴讲义/考纲文本，或选择本地 .md / .txt 文件。');
+        setError(acceptsText ? '请粘贴讲义/考纲文本，或选择本地 .md / .txt 文件。' : '请选择本地文件。');
         return;
       }
-    } else if (sourceKind === 'bilibili_series' || sourceKind === 'web_repo') {
+    } else if (acceptsUrl) {
       if (!sourceUrl.trim()) {
         setError('请填写公开 HTTPS 链接。');
         return;
       }
       payload.url = sourceUrl.trim();
-      if (sourceOutline.trim()) payload.outline_text = sourceOutline;
+      if (acceptsOutline && sourceOutline.trim()) payload.outline_text = sourceOutline;
     } else if (sourceKind === 'course_album') {
       if (!selectedAlbumId) {
         setError('请选择一个站内课程专辑。');
@@ -256,7 +280,7 @@ export function TreePublicAssetModal({ tree, onClose, onChanged }: Props) {
   };
 
   const sourcesData = sourcesQuery.data;
-  const sources: TreeSourceDocumentItem[] = sourcesData?.sources ?? [];
+  const sources: TreeSourceItem[] = sourcesData?.sources ?? [];
   const selectedSource = sources.find(s => s.id === activeSourceId) ?? sources[0] ?? null;
   const coverage = sourcesData?.coverage;
   const blockPct = coverage && coverage.total_block_count > 0
@@ -357,34 +381,56 @@ export function TreePublicAssetModal({ tree, onClose, onChanged }: Props) {
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="font-semibold text-sm">① 导入主线信源（建议每棵树绑定 1~3 份核心资料）</h3>
                 <div className="flex flex-wrap gap-1.5">
-                  {(['markdown', 'pdf', 'bilibili_series', 'course_album', 'web_repo', 'text'] as TreeSourceKind[]).map(kind => (
+                  {sourceImportModes.map(kind => (
                     <Button
                       key={kind}
                       type="button"
                       size="sm"
                       variant={sourceKind === kind ? 'default' : 'outline'}
                       className="h-7 rounded-full text-xs"
-                      onClick={() => { setSourceKind(kind); setSelectedFile(null); setError(''); }}
+                      disabled={busy}
+                      aria-pressed={sourceKind === kind}
+                      onClick={() => {
+                        if (sourceKind !== kind) {
+                          setSourceKind(kind);
+                          setSelectedFile(null);
+                          setError('');
+                        }
+                      }}
                     >
-                      {sourceKindLabels[kind]}
+                      {kind === 'existing' ? '绑定已有资料' : sourceKindLabels[kind]}
                     </Button>
                   ))}
                 </div>
               </div>
 
               <div className="grid gap-3 sm:grid-cols-2">
-                <label className="block text-xs space-y-1">
-                  <span>资料名称（可选，留空自动提取）</span>
-                  <Input
-                    value={sourceTitle}
-                    maxLength={240}
-                    placeholder="如：《基金从业协会教材》或 3Blue1Brown 线代合集"
-                    onChange={e => setSourceTitle(e.target.value)}
-                    disabled={busy}
-                  />
-                </label>
+                {sourceKind === 'existing' ? (
+                  <label className="block text-xs space-y-1">
+                    <span>已有资料 ID（UUID）</span>
+                    <Input
+                      value={projectSourceId}
+                      pattern="[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}"
+                      placeholder="粘贴已有资料的 UUID"
+                      required
+                      onChange={e => setProjectSourceId(e.target.value.trim())}
+                      disabled={busy}
+                    />
+                  </label>
+                ) : (
+                  <label className="block text-xs space-y-1">
+                    <span>资料名称（可选，留空自动提取）</span>
+                    <Input
+                      value={sourceTitle}
+                      maxLength={240}
+                      placeholder="如：《基金从业协会教材》或 3Blue1Brown 线代合集"
+                      onChange={e => setSourceTitle(e.target.value)}
+                      disabled={busy}
+                    />
+                  </label>
+                )}
 
-                {(sourceKind === 'bilibili_series' || sourceKind === 'web_repo') && (
+                {acceptsUrl && (
                   <label className="block text-xs space-y-1">
                     <span>公开 HTTPS 链接</span>
                     <Input
@@ -392,7 +438,7 @@ export function TreePublicAssetModal({ tree, onClose, onChanged }: Props) {
                       required
                       pattern="https://.*"
                       value={sourceUrl}
-                      placeholder={sourceKind === 'bilibili_series' ? 'https://www.bilibili.com/video/BV…' : 'https://github.com/… 或 https://oi-wiki.org/…'}
+                      placeholder={sourceKind === 'bilibili_series' ? 'https://www.bilibili.com/video/BV…' : 'https://…'}
                       onChange={e => setSourceUrl(e.target.value)}
                       disabled={busy}
                     />
@@ -416,12 +462,15 @@ export function TreePublicAssetModal({ tree, onClose, onChanged }: Props) {
                   </label>
                 )}
 
-                {(sourceKind === 'pdf' || sourceKind === 'markdown' || sourceKind === 'text') && (
+                {acceptsFile && (
                   <label className="block text-xs space-y-1">
-                    <span>上传本地文件（{sourceKind === 'pdf' ? '.pdf' : '.md / .txt，可选'}）</span>
+                    <span>上传本地文件（{sourceFileAccept[sourceKind].replaceAll(',', ' / ')}{acceptsText ? '，可选' : ''}）</span>
                     <Input
+                      key={sourceKind}
+                      ref={fileInputRef}
                       type="file"
-                      accept={sourceKind === 'pdf' ? '.pdf,application/pdf' : '.md,.markdown,.txt,text/plain,text/markdown'}
+                      accept={sourceFileAccept[sourceKind]}
+                      required={!acceptsText}
                       onChange={e => setSelectedFile(e.target.files?.[0] ?? null)}
                       disabled={busy}
                     />
@@ -429,7 +478,7 @@ export function TreePublicAssetModal({ tree, onClose, onChanged }: Props) {
                 )}
               </div>
 
-              {(sourceKind === 'markdown' || sourceKind === 'text') && !selectedFile && (
+              {acceptsText && !selectedFile && (
                 <label className="block text-xs space-y-1">
                   <span>直接粘贴 Markdown 讲义 / 教材章节 / 考纲原文</span>
                   <Textarea
@@ -442,7 +491,7 @@ export function TreePublicAssetModal({ tree, onClose, onChanged }: Props) {
                 </label>
               )}
 
-              {(sourceKind === 'bilibili_series' || sourceKind === 'web_repo') && (
+              {acceptsOutline && (
                 <details className="text-xs">
                   <summary className="cursor-pointer font-medium text-muted-foreground">可选：粘贴自定义分 P / 章节目录（每行一集，解析失败时也可直接建树）</summary>
                   <Textarea
@@ -464,10 +513,10 @@ export function TreePublicAssetModal({ tree, onClose, onChanged }: Props) {
                     onChange={e => setAutoAlignAfterImport(e.target.checked)}
                     disabled={busy}
                   />
-                  导入解析完成后，自动执行一次 DeepSeek 树对树语义对齐
+                  绑定后自动对齐到知识点
                 </label>
                 <Button type="submit" size="sm" disabled={busy}>
-                  {createSourceMutation.isPending ? '正在解析并建树…' : '解析并绑定为主线资料'}
+                  {createSourceMutation.isPending ? '正在绑定…' : sourceKind === 'existing' ? '绑定为主线资料' : '解析并绑定为主线资料'}
                 </Button>
               </div>
             </form>
@@ -503,7 +552,7 @@ export function TreePublicAssetModal({ tree, onClose, onChanged }: Props) {
                         <Button
                           size="sm"
                           className="h-7 text-xs"
-                          disabled={busy}
+                          disabled={busy || src.parse_status !== 'ready'}
                           onClick={() => { setError(''); setMessage(''); alignSourceMutation.mutate(src.id); }}
                         >
                           {alignSourceMutation.isPending && alignSourceMutation.variables === src.id ? '对齐中…' : '✨ 一键树对树对齐'}
@@ -531,6 +580,12 @@ export function TreePublicAssetModal({ tree, onClose, onChanged }: Props) {
                         <h3 className="font-semibold text-sm">🌲 目录树预览 · {selectedSource.title}</h3>
                         <span className="text-xs text-muted-foreground">共 {selectedSource.node_count} 个可溯源切片</span>
                       </div>
+                      <p className="text-xs text-muted-foreground">资料 ID：<code className="select-all break-all">{selectedSource.project_source_id}</code></p>
+                      {selectedSource.parse_status !== 'ready' && (
+                        <p className="text-xs text-muted-foreground">
+                          {selectedSource.parse_status === 'failed' ? selectedSource.parse_error || '解析失败。' : '资料尚未解析完毕。'}
+                        </p>
+                      )}
                       <div className="max-h-52 overflow-y-auto pr-1">
                         <TocTreeNodes nodes={selectedSource.toc_tree} />
                       </div>
@@ -545,7 +600,7 @@ export function TreePublicAssetModal({ tree, onClose, onChanged }: Props) {
                           size="sm"
                           variant="outline"
                           className="h-7 text-xs"
-                          disabled={busy}
+                          disabled={busy || selectedSource.parse_status !== 'ready'}
                           onClick={() => { setError(''); setMessage(''); alignSourceMutation.mutate(selectedSource.id); }}
                         >
                           ↻ 重新执行树对树对齐
@@ -561,7 +616,7 @@ export function TreePublicAssetModal({ tree, onClose, onChanged }: Props) {
                                 <div className="flex flex-wrap items-center gap-1.5">
                                   <strong>{item.atom_name || item.block_title}</strong>
                                   <span className="text-muted-foreground">↔</span>
-                                  <span className="kb-badge kb-resource-locator">{item.locator || item.section_title}</span>
+                                  <span className="kb-badge kb-resource-locator">{item.locator || item.heading_path || item.section_title}</span>
                                   <span className="kb-badge">{roleLabels[item.alignment_role] ?? item.alignment_role}</span>
                                   <span className="text-muted-foreground">{Math.round(item.confidence * 100)}%</span>
                                 </div>
@@ -584,6 +639,7 @@ export function TreePublicAssetModal({ tree, onClose, onChanged }: Props) {
                                   </Button>
                                 </div>
                               </div>
+                              {item.locator && item.heading_path && <p className="text-muted-foreground">{item.heading_path}</p>}
                               {item.match_reason && <p className="text-muted-foreground">理由：{item.match_reason}</p>}
                               {item.excerpt_quote && <p className="text-muted-foreground line-clamp-2">{item.excerpt_quote}</p>}
                             </article>

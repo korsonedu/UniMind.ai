@@ -12,17 +12,19 @@ from urllib.parse import urlsplit
 from django.conf import settings
 from rest_framework.exceptions import PermissionDenied
 
-from ai_assistant.models import WORKBENCH_SOURCE_PREFIX
+from ai_assistant.models import WORKBENCH_SOURCE_PREFIX, ProjectSource
+from core.utils import apply_institution_filter
 from courses.access import visible_courses_for
 from courses.asr import (
     ASRProviderRegistry, DummyASRProvider, GLMChunkedASRProvider, MiMoASRProvider,
     OpenAIWhisperProvider, QwenFileTransASRProvider, VoskASRProvider,
 )
-from courses.models import Course, TranscriptSegment, VideoTranscript
+from courses.models import Album, Course, TranscriptSegment, VideoTranscript
 from users.feature_access import has_learning_feature
 
 from .workbench_parsers import (
-    WorkbenchParseError, parse_docx_file, parse_pdf_file, parse_pptx_file, parse_text_content,
+    WorkbenchParseError, _annotate, _chunk, _section, parse_docx_file, parse_pdf_file, parse_pptx_file,
+    parse_text_content,
 )
 
 VIDEO_EXTENSIONS = {'.mp4', '.mov', '.webm'}
@@ -101,14 +103,20 @@ def segments_to_timestamp_chunks(segments):
 
 
 def ingest_station_course(source):
-    if not source.course_id or not has_learning_feature(source.user, 'course.video'):
+    platform_corpus = source.owner_scope == ProjectSource.OwnerScope.PLATFORM_CORPUS
+    if not source.course_id or (not platform_corpus and not has_learning_feature(source.user, 'course.video')):
         raise WorkbenchParseError('该课程不存在或当前账号无权访问。')
     try:
-        course = visible_courses_for(source.user).filter(pk=source.course_id).first()
+        course = visible_courses_for(None if platform_corpus else source.user).filter(pk=source.course_id).first()
     except PermissionDenied as exc:
         raise WorkbenchParseError(str(exc.detail)) from exc
     if course is None:
         raise WorkbenchParseError('该课程不存在或当前账号无权访问。')
+    if platform_corpus:
+        url = f'/course/{course.pk}'
+        path = [_section(f'course-{course.pk}', course.title, '课程简介', url)]
+        chunk = _chunk('section', '课程简介', course.description or course.title, course.title)
+        return MediaIngest([_annotate(chunk, path)], {'source_url': url})
 
     outline = getattr(course, 'outline', None)
     items = list(outline.items.values('title', 'timestamp', 'description')) if outline and outline.status == 'completed' else []
@@ -117,6 +125,8 @@ def ingest_station_course(source):
     if transcript and transcript.asr_status == 'completed':
         chunks = segments_to_timestamp_chunks(transcript.segments.values('start_time', 'end_time', 'text'))
         if chunks:
+            for chunk in chunks:
+                chunk['metadata']['url'] = f'/course/{course.pk}'
             return MediaIngest(chunks, updates)
 
     blocks = [course.description, *(f"## {item['title']}\n{item['description']}" for item in items)]
@@ -134,6 +144,47 @@ def ingest_station_course(source):
     if not chunks:
         raise WorkbenchParseError('课程暂无可读取的字幕、课件、大纲或简介。')
     return MediaIngest(chunks, updates)
+
+
+def ingest_course_album(source):
+    album_id = source.metadata.get('album_id')
+    if isinstance(album_id, bool) or not re.fullmatch(r'[1-9]\d{0,18}', str(album_id)):
+        raise WorkbenchParseError('请选择一个站内课程专辑。')
+    if int(album_id) > 9_223_372_036_854_775_807:
+        raise WorkbenchParseError('请选择一个站内课程专辑。')
+    user = None if source.owner_scope == ProjectSource.OwnerScope.PLATFORM_CORPUS else source.user
+    can_read_course_content = has_learning_feature(user, 'course.video')
+    try:
+        album = apply_institution_filter(Album.objects.filter(pk=album_id), user).first()
+        if album is None:
+            raise WorkbenchParseError('所选站内课程专辑不存在或无权访问。')
+        queryset = visible_courses_for(user).filter(album_obj=album).select_related('knowledge_point')
+        if can_read_course_content:
+            queryset = queryset.select_related('outline', 'transcript').prefetch_related('outline__items')
+        courses = list(queryset.order_by('sort_order', 'pk')[:120])
+    except PermissionDenied as exc:
+        raise WorkbenchParseError(str(exc.detail)) from exc
+    if not courses:
+        raise WorkbenchParseError('当前空间下该专辑暂无可见课程。')
+
+    chunks = []
+    for index, course in enumerate(courses, 1):
+        locator = f'站内第{index}讲'
+        parts = [course.title]
+        if course.knowledge_point:
+            parts.append(f'关联知识点：{course.knowledge_point.name}')
+        if course.description:
+            parts.append(course.description)
+        if can_read_course_content:
+            outline = getattr(course, 'outline', None)
+            if outline and outline.status == 'completed':
+                parts.extend(f'{item.title}\n{item.description}'.strip() for item in list(outline.items.all())[:12])
+            transcript = getattr(course, 'transcript', None)
+            if transcript and transcript.asr_status == 'completed' and transcript.full_text:
+                parts.append(transcript.full_text[:1500])
+        path = [_section(f'course-{course.pk}', course.title, locator, f'/course/{course.pk}')]
+        chunks.append(_annotate(_chunk('section', locator, '\n'.join(parts), course.title), path))
+    return MediaIngest(chunks, {'title': album.name, 'source_url': '/courses'})
 
 
 def external_video_key(platform, external_id, part=1):

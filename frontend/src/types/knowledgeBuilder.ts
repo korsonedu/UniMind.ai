@@ -333,7 +333,9 @@ export interface BlockAssessment {
   items: { task_id: string; atom_id: number; atom_name: string; membership_type: 'core' | 'extension'; q_type: 'objective' | 'subjective'; task: LearningTask }[];
 }
 
-export type TreeSourceKind = 'pdf' | 'markdown' | 'text' | 'bilibili_series' | 'course_album' | 'web_repo';
+export type TreeSourceKind =
+  | 'pdf' | 'pptx' | 'docx' | 'markdown' | 'text' | 'web_url'
+  | 'uploaded_media' | 'course' | 'external_video' | 'bilibili_series' | 'course_album' | 'web_repo';
 export type AlignmentRole = 'primary_textbook' | 'official_syllabus' | 'video_lecture' | 'worked_example';
 export type MicroLessonStyle = 'balanced' | 'intuition' | 'exam' | 'visual';
 
@@ -350,7 +352,10 @@ export interface SourceTocNode {
 
 export interface SourceAlignmentItem {
   id: number;
-  source_document: number;
+  source_document: string;
+  project_source_id: string;
+  source_chunk_id: number | null;
+  heading_path: string;
   source_title: string;
   source_kind: TreeSourceKind;
   block: number;
@@ -371,15 +376,17 @@ export interface SourceAlignmentItem {
   updated_at: string;
 }
 
-export interface TreeSourceDocumentItem {
-  id: number;
+export interface TreeSourceItem {
+  id: string;
+  project_source_id: string;
   build: string;
   source_kind: TreeSourceKind;
+  source_type: Exclude<TreeSourceKind, 'markdown'>;
   title: string;
   url: string;
   file_key: string;
   is_primary: boolean;
-  parse_status: 'pending' | 'ready' | 'failed';
+  parse_status: 'pending' | 'processing' | 'ready' | 'failed';
   parse_error: string;
   toc_tree: SourceTocNode[];
   node_count: number;
@@ -400,25 +407,31 @@ export interface SourceCoverageSummary {
 }
 
 export interface TreeSourcesListResponse {
-  sources: TreeSourceDocumentItem[];
+  sources: TreeSourceItem[];
   coverage: SourceCoverageSummary;
   albums: { id: number; name: string; description: string }[];
 }
 
-export interface CreateTreeSourcePayload {
-  source_kind: TreeSourceKind;
+export type CreateTreeSourcePayload = {
+  is_primary?: boolean;
+  auto_align?: boolean;
+} & ({
+  project_source_id: string;
+  source_kind?: never;
+  file?: never;
+} | {
+  project_source_id?: never;
+  source_kind: Exclude<TreeSourceKind, 'uploaded_media' | 'course' | 'external_video'>;
   title?: string;
   url?: string;
   content?: string;
   outline_text?: string;
   album_id?: number;
-  is_primary?: boolean;
-  auto_align?: boolean;
   file?: File;
-}
+});
 
 export interface TreeSourceAlignResponse {
-  source: TreeSourceDocumentItem;
+  source: TreeSourceItem;
   used_ai: boolean;
   created_count: number;
   coverage: SourceCoverageSummary;
@@ -428,7 +441,10 @@ export interface TreeSourceAlignResponse {
 
 export interface MicroLessonCitation {
   alignment_id: number;
-  source_id: number;
+  source_id: string;
+  project_source_id: string;
+  source_chunk_id: number | null;
+  heading_path: string;
   title: string;
   source_kind: TreeSourceKind;
   section_title: string;

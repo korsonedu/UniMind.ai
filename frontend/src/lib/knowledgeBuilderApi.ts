@@ -2,7 +2,7 @@ import api from '@/lib/api';
 import type { BlockResourceItem, BlockResourcePayload, BlockResourcesResponse, BlockQuizMode, BlockAssessment } from '@/types/knowledgeBuilder';
 import type { BuildArchetype, BuildSummary, KnowledgeTreeBuildDetail, IntakeRequestPayload, IntakeResponsePayload } from '@/types/knowledgeBuilder';
 import type { AssetTrack, BlockResourceUpdatePayload, BlockResourceVotePayload, TreeAutoDiscoverResponse, TreePublicAssetImportPayload, TreePublicAssetsResponse } from '@/types/knowledgeBuilder';
-import type { AtomDifficultyInfo, AtomMicroLessonResponse, CreateTreeSourcePayload, EnsureBlockProjectResponse, MicroLessonStyle, SourceAlignmentItem, SourceCoverageSummary, TreeAtomPoint, TreeSourceAlignResponse, TreeSourceDocumentItem, TreeSourcesListResponse } from '@/types/knowledgeBuilder';
+import type { AtomDifficultyInfo, AtomMicroLessonResponse, CreateTreeSourcePayload, EnsureBlockProjectResponse, MicroLessonStyle, SourceAlignmentItem, SourceCoverageSummary, TreeAtomPoint, TreeSourceAlignResponse, TreeSourceItem, TreeSourcesListResponse } from '@/types/knowledgeBuilder';
 
 export function inferAtomDifficultyTier(
   atom: Pick<TreeAtomPoint, 'goal_type' | 'cognitive_level' | 'granularity_minutes' | 'difficulty_tier' | 'difficulty_label'>
@@ -136,7 +136,7 @@ export async function listTreeSources(buildId: string, signal?: AbortSignal): Pr
 export async function createTreeSource(
   buildId: string,
   payload: CreateTreeSourcePayload
-): Promise<{ source: TreeSourceDocumentItem; coverage: SourceCoverageSummary; alignment_result: { used_ai: boolean; created_count: number; coverage: SourceCoverageSummary } | null }> {
+): Promise<{ source: TreeSourceItem; coverage: SourceCoverageSummary; alignment_result: { used_ai: boolean; created_count: number; coverage: SourceCoverageSummary } | null }> {
   const path = `/knowledge-builder/${encodeURIComponent(buildId)}/sources/`;
   if (payload.file) {
     const form = new FormData();
@@ -153,30 +153,33 @@ export async function createTreeSource(
   const { data } = await api.post(path, jsonBody);
   return data;
 }
-export async function deleteTreeSource(buildId: string, sourceId: number): Promise<void> {
-  await api.delete(`/knowledge-builder/${encodeURIComponent(buildId)}/sources/${sourceId}/`);
+function treeSourcePath(buildId: string, sourceId: string): string {
+  return `/knowledge-builder/${encodeURIComponent(buildId)}/sources/${encodeURIComponent(sourceId)}/`;
 }
-export async function alignTreeSource(buildId: string, sourceId: number): Promise<TreeSourceAlignResponse> {
+export async function deleteTreeSource(buildId: string, sourceId: string): Promise<void> {
+  await api.delete(treeSourcePath(buildId, sourceId));
+}
+export async function alignTreeSource(buildId: string, sourceId: string): Promise<TreeSourceAlignResponse> {
   const { data } = await api.post<TreeSourceAlignResponse>(
-    `/knowledge-builder/${encodeURIComponent(buildId)}/sources/${sourceId}/align/`,
+    `${treeSourcePath(buildId, sourceId)}align/`,
     {}
   );
   return data;
 }
 export async function updateSourceAlignment(
   buildId: string,
-  sourceId: number,
+  sourceId: string,
   alignmentId: number,
   isVerified: boolean
 ): Promise<SourceAlignmentItem> {
   const { data } = await api.patch<SourceAlignmentItem>(
-    `/knowledge-builder/${encodeURIComponent(buildId)}/sources/${sourceId}/alignments/${alignmentId}/`,
+    `${treeSourcePath(buildId, sourceId)}alignments/${alignmentId}/`,
     { is_verified: isVerified }
   );
   return data;
 }
-export async function deleteSourceAlignment(buildId: string, sourceId: number, alignmentId: number): Promise<void> {
-  await api.delete(`/knowledge-builder/${encodeURIComponent(buildId)}/sources/${sourceId}/alignments/${alignmentId}/`);
+export async function deleteSourceAlignment(buildId: string, sourceId: string, alignmentId: number): Promise<void> {
+  await api.delete(`${treeSourcePath(buildId, sourceId)}alignments/${alignmentId}/`);
 }
 export async function getAtomMicroLesson(
   buildId: string,
