@@ -1265,3 +1265,10 @@ def process_project_source_task(source_id):
     from .services.facts.workbench_ingest import process_project_source
 
     process_project_source(source_id)
+
+
+@shared_task(ignore_result=True, soft_time_limit=5100, time_limit=5400)
+def digitize_project_question_bank_task(bank_id):
+    from .services.runtime.workbench_question_bank import digitize_project_question_bank
+
+    digitize_project_question_bank(bank_id)

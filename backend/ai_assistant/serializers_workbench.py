@@ -97,6 +97,10 @@ class ProjectNoteSerializer(serializers.ModelSerializer):
 
 UPLOAD_FORMATS = {
     '.pdf': (ProjectSource.Type.PDF, 'application/pdf'),
+    '.png': (ProjectSource.Type.IMAGE, 'image/png'),
+    '.jpg': (ProjectSource.Type.IMAGE, 'image/jpeg'),
+    '.jpeg': (ProjectSource.Type.IMAGE, 'image/jpeg'),
+    '.webp': (ProjectSource.Type.IMAGE, 'image/webp'),
     '.pptx': (ProjectSource.Type.PPTX, 'application/vnd.openxmlformats-officedocument.presentationml.presentation'),
     '.docx': (ProjectSource.Type.DOCX, 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'),
     '.md': (ProjectSource.Type.TEXT, 'text/markdown'),

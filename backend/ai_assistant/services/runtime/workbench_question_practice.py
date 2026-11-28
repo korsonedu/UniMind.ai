@@ -1,0 +1,256 @@
+"""Grade workbench questions and persist practice and mock exam results."""
+
+import json
+import re
+import unicodedata
+
+from django.db import transaction
+from django.utils import timezone
+from jsonschema import Draft202012Validator
+from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
+
+from ai_assistant.models import (
+    ProjectQuestionBank, ProjectQuestionExamAttempt, ProjectQuestionItem, ProjectQuestionProgress,
+)
+from ai_engine.service import AICallError, AIEngine
+from users.learning import confirm_ai_call, release_ai_call, reserve_ai_call
+
+from .generation_gateway import DshUnavailable
+from .ulr_structured import InvalidStructuredOutput, StructuredProviderFailure
+from .workbench_grounding import workbench_prompt
+
+QuestionType = ProjectQuestionItem.Type
+AI_OUTPUT_ERRORS = (AICallError, DshUnavailable, InvalidStructuredOutput, StructuredProviderFailure)
+_TRUE_FALSE = {
+    'T': 'T', 'TRUE': 'T', '正确': 'T', '对': 'T', '√': 'T',
+    'F': 'F', 'FALSE': 'F', '错误': 'F', '错': 'F', '×': 'F',
+}
+_GRADE_SCHEMA = {
+    'type': 'object',
+    'properties': {
+        'score': {'type': 'number', 'minimum': 0, 'maximum': 1},
+        'feedback': {'type': 'string', 'maxLength': 1500},
+    },
+    'required': ['score', 'feedback'],
+    'additionalProperties': False,
+}
+_GRADE_VALIDATOR = Draft202012Validator(_GRADE_SCHEMA)
+
+
+def option_key(value):
+    return unicodedata.normalize('NFKC', value).strip().upper()
+
+
+def normalize_question_answer(kind, answer):
+    """Return the stored answer shape, or None when the input has no valid answer."""
+    if kind == QuestionType.SINGLE_CHOICE:
+        key = option_key(answer) if isinstance(answer, str) else ''
+        return key if re.fullmatch('[A-Z]', key) else None
+    if kind == QuestionType.MULTIPLE_CHOICE:
+        if isinstance(answer, str):
+            answer = list(re.sub(r'[\s,，、;；]+', '', option_key(answer)))
+        if isinstance(answer, list) and answer and all(isinstance(value, str) for value in answer):
+            keys = {option_key(value) for value in answer}
+            if all(re.fullmatch('[A-Z]', key) for key in keys):
+                return sorted(keys)
+        return None
+    if kind == QuestionType.TRUE_FALSE:
+        return _TRUE_FALSE.get(option_key(answer)) if isinstance(answer, str) else None
+    if kind == QuestionType.FILL_BLANK:
+        if isinstance(answer, str):
+            answer = [answer]
+        if isinstance(answer, list) and answer and all(isinstance(value, str) for value in answer):
+            values = [value.strip() for value in answer]
+            return values if any(values) else None
+        return None
+    return (answer.strip() or None) if isinstance(answer, str) else None
+
+
+def normalize_reference_answer(kind, answer, options):
+    normalized = normalize_question_answer(kind, answer)
+    if kind == QuestionType.FILL_BLANK and normalized and not all(normalized):
+        return None
+    if kind in (QuestionType.SINGLE_CHOICE, QuestionType.MULTIPLE_CHOICE) and normalized and options:
+        if not set(normalized).issubset(option['key'] for option in options):
+            return None
+    return normalized
+
+
+def _normalized_text(value):
+    value = unicodedata.normalize('NFKC', value).casefold()
+    return ''.join(char for char in value if not char.isspace() and not unicodedata.category(char).startswith('P'))
+
+
+def _keyword_grade(item, answer):
+    normalized = _normalized_text(answer)
+    if item.rubric:
+        matched = []
+        for point in item.rubric:
+            keywords = map(_normalized_text, point['keywords'])
+            if any(key and key in normalized for key in keywords):
+                matched.append(point['criterion'])
+        feedback = f'按评分要点关键词匹配，命中 {len(matched)}/{len(item.rubric)} 项。'
+        if matched:
+            feedback += ' 命中要点：' + '；'.join(matched)
+        return len(matched) / len(item.rubric), feedback, 'keyword'
+    reference = _normalized_text(item.correct_answer or '')
+    matched = bool(reference) and reference == normalized
+    return float(matched), '按参考答案文本匹配。', 'keyword'
+
+
+def qbank_ai_output(user, *, validator, **kwargs):
+    reservation = reserve_ai_call(user)
+    try:
+        result = AIEngine.structured_output(**kwargs, schema=validator.schema, raise_on_error=True)
+        # Legacy structured output can return unvalidated data.
+        error = next(validator.iter_errors(result), None)
+        if error is not None:
+            raise InvalidStructuredOutput(f'题库结构化输出未通过 {error.validator} 校验。')
+        json.dumps(result, allow_nan=False)
+        confirm_ai_call(reservation)
+    except Exception:
+        release_ai_call(reservation)
+        raise
+    return result
+
+
+def _grade_subjective(user, item, answer):
+    if answer:
+        try:
+            result = qbank_ai_output(
+                user, validator=_GRADE_VALIDATOR, tool_name='submit_qbank_grade',
+                operation='quizzes.grade.workbench_qbank', temperature=0, max_tokens=1000,
+                messages=[
+                    {'role': 'system', 'content': workbench_prompt('qbank_grade_subjective.txt')},
+                    {'role': 'user', 'content': json.dumps({
+                        'material_stem': item.material_stem, 'prompt': item.prompt, 'answer': answer,
+                        'reference_answer': item.correct_answer, 'rubric': item.rubric,
+                        'source_excerpt': item.source_quote,
+                    }, ensure_ascii=False)},
+                ],
+            )
+            return float(result['score']), result['feedback'], 'ai_rubric'
+        except (PermissionDenied, ValueError, *AI_OUTPUT_ERRORS):
+            pass
+    return _keyword_grade(item, answer or '')
+
+
+def _evaluate(user, item, answer, self_correct=None):
+    kind = item.question_type
+    expected = item.correct_answer
+    normalized = normalize_question_answer(kind, answer)
+    method, feedback = 'answer_key', ''
+    if not item.has_official_answer and self_correct is not None:
+        score, method = float(self_correct), 'self_check'
+    elif kind == QuestionType.SUBJECTIVE and (item.has_official_answer or item.rubric):
+        score, feedback, method = _grade_subjective(user, item, normalized)
+    elif not item.has_official_answer:
+        score, method = None, 'ungraded'
+        feedback = '该题原卷未附标准答案，可核对解析或手动标记对错。'
+    elif kind == QuestionType.FILL_BLANK:
+        answers = normalized or []
+        hits = sum(
+            i < len(answers) and bool(text := _normalized_text(value)) and _normalized_text(answers[i]) == text
+            for i, value in enumerate(expected)
+        )
+        score = hits / len(expected)
+        feedback = f'答对 {hits}/{len(expected)} 个空。'
+    else:
+        score = float(normalized is not None and normalized == expected)
+        if kind == QuestionType.MULTIPLE_CHOICE and not score:
+            feedback = '多选题须选全正确选项，且不能错选。'
+    return {
+        'item_id': str(item.pk), 'is_correct': None if score is None else score == 1.0,
+        'score': score, 'max_score': 0.0 if score is None else 1.0,
+        'grading_method': method, 'feedback': feedback, 'correct_answer': expected,
+    }
+
+
+def _record_progress(user, item, answer, result):
+    progress, _ = ProjectQuestionProgress.objects.get_or_create(user=user, bank_id=item.bank_id, item=item)
+    progress.last_answer = answer
+    progress.is_correct = result['is_correct']
+    progress.last_score = result['score']
+    progress.last_feedback = result['feedback']
+    progress.last_grading_method = result['grading_method']
+    progress.attempt_count += 1
+    progress.wrong_count += int(result['is_correct'] is False)
+    progress.last_answered_at = timezone.now()
+    progress.save()
+    return progress
+
+
+def _lock_bank_for_grades(user, bank_id, items):
+    # All practice mutations and digitization writes acquire the bank row first.
+    bank = ProjectQuestionBank.objects.select_for_update().filter(pk=bank_id, user=user).first()
+    if bank is None:
+        raise NotFound()
+    versions = dict(bank.items.filter(pk__in=[item.pk for item in items]).values_list('pk', 'updated_at'))
+    if any(versions.get(item.pk) != item.updated_at for item in items):
+        raise ValidationError('题目已更新，请刷新后重新提交。')
+    return bank
+
+
+def grade_question_item(user, item, answer, self_correct=None):
+    result = _evaluate(user, item, answer, self_correct)
+    with transaction.atomic():
+        _lock_bank_for_grades(user, item.bank_id, [item])
+        progress = _record_progress(user, item, answer, result)
+    return {**result, 'explanation': item.explanation, 'progress': progress}
+
+
+def submit_question_bank_exam(user, bank, answers, duration_seconds):
+    items = list(bank.items.all())
+    by_id = {item.pk: item for item in items}
+    if answers.keys() - by_id.keys():
+        raise ValidationError({'answers': '含有不属于该题库的题目。'})
+    submitted = [item for item in items if item.pk in answers]
+    results = [{**_evaluate(user, item, answers[item.pk]), 'answer': answers[item.pk]} for item in submitted]
+    with transaction.atomic():
+        bank = _lock_bank_for_grades(user, bank.pk, submitted)
+        for item, result in zip(submitted, results):
+            _record_progress(user, item, answers[item.pk], result)
+        return ProjectQuestionExamAttempt.objects.create(
+            bank=bank, user=user, duration_seconds=duration_seconds,
+            score=round(sum(row['score'] or 0 for row in results), 10),
+            max_score=sum(row['max_score'] for row in results),
+            correct_count=sum(row['is_correct'] is True for row in results),
+            answered_count=len(results), total_count=len(items), results=results,
+        )
+
+
+_EXPORT_FIELDS = (
+    'number_label', 'section_title', 'question_type', 'material_stem', 'prompt', 'options',
+    'correct_answer', 'has_official_answer', 'explanation', 'rubric', 'source_locator', 'source_page',
+)
+
+
+def export_question_bank(bank, fmt='json'):
+    questions = list(bank.items.values(*_EXPORT_FIELDS))
+    if fmt == 'json':
+        return {
+            'schema_version': bank.schema_version, 'title': bank.title, 'exported_at': timezone.now().isoformat(),
+            'question_count': len(questions), 'questions': questions,
+        }
+    if fmt != 'markdown':
+        raise ValueError(f'Unsupported question bank export format: {fmt}')
+    lines = [f'# {bank.title}', '']
+    section = None
+    for index, item in enumerate(questions, 1):
+        if item['section_title'] != section:
+            section = item['section_title']
+            if section:
+                lines += [f'## {section}', '']
+        lines += [f"### {item['number_label'] or index}", '']
+        if item['material_stem']:
+            lines += [item['material_stem'], '']
+        lines += [item['prompt'], '']
+        if item['options']:
+            lines += [f"- {option['key']}. {option['text']}" for option in item['options']] + ['']
+        answer = item['correct_answer']
+        if isinstance(answer, list):
+            answer = '、'.join(answer)
+        lines += [f"答案：{answer or '原卷未附标准答案'}", '']
+        if item['explanation']:
+            lines += [f"解析：{item['explanation']}", '']
+    return '\n'.join(lines)

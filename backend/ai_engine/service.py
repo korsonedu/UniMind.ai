@@ -700,10 +700,11 @@ class AIEngine:
         并通过 prompt 引导模型调用工具，同时保留 content fallback。
         """
         from ai_assistant.services.ulr_config import standalone_ulr
-        if standalone_ulr():
+        from ai_assistant.services.dsh_generation import enabled, generate
+        # The legacy DSH generation collector serializes user messages as text.
+        if standalone_ulr() or (messages_contain_images(messages) and enabled(operation)):
             return cls._native_structured_output(messages, operation=operation, name=tool_name, schema=schema,
                 description=tool_description, max_tokens=max_tokens, temperature=temperature, raise_on_error=raise_on_error)
-        from ai_assistant.services.dsh_generation import enabled, generate
         if enabled(operation):
             return generate(messages, operation, schema=schema, tool_name=tool_name, max_tokens=max_tokens, temperature=temperature)
         # DeepSeek/OpenAI function calling 要求 parameters schema 顶层 type 必须为 object，

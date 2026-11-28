@@ -27,6 +27,12 @@ from .views_workbench import (
     ProjectStudioListView, ProjectStudioSaveNoteView, ProjectStudioSubmitQuizView, ProjectWorkbenchOverviewView,
 )
 
+from .views_workbench_qbank import (
+    ProjectQuestionBankDetailView, ProjectQuestionBankExamView, ProjectQuestionBankExportView,
+    ProjectQuestionBankListView, ProjectQuestionItemAnswerView, ProjectQuestionItemFigureView,
+    ProjectQuestionItemView,
+)
+
 from .views_learning_memory import LearningMemoryGrantsView, LearningMemoryGrantView, LearningMemoryMcpView
 from .views_learning_memory_sources import LearningMemorySourcesView, LearningMemorySourceView
 from .views_mcp_client import ExternalMcpServerDetailView, ExternalMcpServerListCreateView, ExternalMcpServerSyncView
@@ -75,6 +81,13 @@ urlpatterns = [
     path('projects/<int:pk>/studio/<uuid:artifact_id>/', ProjectStudioDetailView.as_view(), name='project-studio-detail'),
     path('projects/<int:pk>/studio/<uuid:artifact_id>/save-note/', ProjectStudioSaveNoteView.as_view(), name='project-studio-save-note'),
     path('projects/<int:pk>/studio/<uuid:artifact_id>/submit-quiz/', ProjectStudioSubmitQuizView.as_view(), name='project-studio-submit-quiz'),
+    path('projects/<int:pk>/question-banks/', ProjectQuestionBankListView.as_view(), name='project-question-bank-list'),
+    path('projects/<int:pk>/question-banks/<uuid:bank_id>/', ProjectQuestionBankDetailView.as_view(), name='project-question-bank-detail'),
+    path('projects/<int:pk>/question-banks/<uuid:bank_id>/items/<uuid:item_id>/', ProjectQuestionItemView.as_view(), name='project-question-item-detail'),
+    path('projects/<int:pk>/question-banks/<uuid:bank_id>/items/<uuid:item_id>/answer/', ProjectQuestionItemAnswerView.as_view(), name='project-question-item-answer'),
+    path('projects/<int:pk>/question-banks/<uuid:bank_id>/items/<uuid:item_id>/figure/', ProjectQuestionItemFigureView.as_view(), name='project-question-item-figure'),
+    path('projects/<int:pk>/question-banks/<uuid:bank_id>/exam-submit/', ProjectQuestionBankExamView.as_view(), name='project-question-bank-exam-submit'),
+    path('projects/<int:pk>/question-banks/<uuid:bank_id>/export/', ProjectQuestionBankExportView.as_view(), name='project-question-bank-export'),
     path('projects/<int:pk>/notes/', ProjectNoteListView.as_view(), name='project-note-list'),
     path('projects/<int:pk>/sources/', ProjectSourceListView.as_view(), name='project-source-list'),
     path('projects/<int:pk>/sources/upload/', ProjectSourceUploadView.as_view(), name='project-source-upload'),
