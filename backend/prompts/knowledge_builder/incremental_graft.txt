@@ -1,0 +1,8 @@
+根据 new_atoms 的学习目标与 existing_blocks 的核心问题，把新细点嫁接到现有母树。优先加入确实能回答同一核心问题且仍有容量的现有块。只有新细点能共同回答独立的核心问题时才新建块。结合 block_size_bounds 确保接收细点的原块和新块成员数均符合 min_size 及 max_size。
+
+assignments 为每个 new_atoms.code 指定且仅指定一个 block_code。new_blocks 仅列出这些分配用到的新块，为每块填写唯一 code、short_title、一句以问号结尾的 core_question 和 is_entry_block。保持已有块和细点的编号、成员归属及已有细点之间的连线。
+
+atom_edges 只列与新细点有关的新增关系，端点限于 existing_atoms 与 new_atoms。strong 只用于目标直接使用来源的定义、公式、结论或机制的硬前置，并检查 strong 关系不成环。综合点只能接收来自至少两个不同非综合点的强前置。跨模块公式计算工具只有在具体计算步骤确实依赖时才连强前置。相关但不必要的前置可记为 weak，写明具体帮助。易混内容可记为 contrast，写明对比维度，避免与同点对的前置关系重复。没有新关系时返回空数组。
+
+严格按工具 Schema 返回。
+{context}

@@ -1,0 +1,158 @@
+"""Read-only, ORM-independent snapshots of the source material used for a build."""
+
+from copy import deepcopy
+from dataclasses import dataclass, field
+import re
+from typing import Any
+
+from .exceptions import InvariantViolationError
+
+
+FAST_MAX_SOURCES = 2
+FAST_MAX_CHUNKS = 30
+FAST_MAX_CHARS = 25_000
+CITE_KEY_PATTERN = re.compile(r"S[1-9][0-9]*#C(?:0|[1-9][0-9]*)\Z")
+
+
+@dataclass(frozen=True)
+class SourceChunkItem:
+    cite_key: str
+    source_id: str
+    source_title: str
+    source_type: str
+    chunk_index: int
+    section_node_id: str
+    heading_path: tuple[str, ...]
+    locator_label: str
+    content: str
+    char_count: int
+    start_seconds: float | None = None
+    end_seconds: float | None = None
+    page_number: int | None = None
+    slide_number: int | None = None
+
+
+@dataclass(frozen=True)
+class SourceDocumentItem:
+    source_id: str
+    alias: str
+    title: str
+    source_type: str
+    toc_tree: list[dict[str, Any]] = field(default_factory=list)
+    chunks: tuple[SourceChunkItem, ...] = ()
+    summary: str = ""
+
+    def to_ref_dict(self):
+        return {
+            "source_id": self.source_id,
+            "alias": self.alias,
+            "title": self.title,
+            "source_type": self.source_type,
+            "toc_tree": deepcopy(self.toc_tree),
+            "cite_keys": [chunk.cite_key for chunk in self.chunks],
+        }
+
+
+@dataclass(frozen=True)
+class SourceCorpus:
+    documents: tuple[SourceDocumentItem, ...] = ()
+
+    def __post_init__(self):
+        object.__setattr__(self, "documents", tuple(self.documents))
+        source_ids = set()
+        aliases = set()
+        seen_keys = set()
+        for document in self.documents:
+            if not document.source_id or document.source_id in source_ids:
+                raise InvariantViolationError("source IDs must be nonempty and unique")
+            if not re.fullmatch(r"S[1-9][0-9]*", document.alias) or document.alias in aliases:
+                raise InvariantViolationError(f"duplicate or invalid source alias: {document.alias}")
+            source_ids.add(document.source_id)
+            aliases.add(document.alias)
+            for chunk in document.chunks:
+                expected = f"{document.alias}#C{chunk.chunk_index}"
+                if (type(chunk.chunk_index) is not int or chunk.source_id != document.source_id or chunk.cite_key != expected
+                        or not CITE_KEY_PATTERN.fullmatch(expected) or expected in seen_keys):
+                    raise InvariantViolationError(f"invalid or duplicate source chunk: {chunk.cite_key}")
+                if not isinstance(chunk.content, str) or not chunk.content.strip():
+                    raise InvariantViolationError(f"{expected}: source chunk has no text")
+                if type(chunk.char_count) is not int or chunk.char_count != len(chunk.content):
+                    raise InvariantViolationError(f"{expected}: char_count differs from its source text")
+                seen_keys.add(expected)
+
+    @property
+    def chunks(self):
+        return tuple(chunk for document in self.documents for chunk in document.chunks)
+
+    @property
+    def chunk_index_map(self):
+        return {chunk.cite_key: chunk for chunk in self.chunks}
+
+    @property
+    def source_count(self):
+        return sum(bool(document.chunks) for document in self.documents)
+
+    @property
+    def total_chunks(self):
+        return sum(len(document.chunks) for document in self.documents)
+
+    @property
+    def total_chars(self):
+        return sum(chunk.char_count for chunk in self.chunks)
+
+
+def build_corpus_from_project_sources(sources):
+    """Snapshot an iterable of ProjectSource-like objects and their related chunks."""
+    documents = []
+    for index, source in enumerate(sources, 1):
+        source_id = getattr(source, "pk", None)
+        if source_id is None:
+            source_id = getattr(source, "id", None)
+        if source_id is None:
+            raise InvariantViolationError("source must have an ID")
+        source_id = str(source_id)
+        alias = f"S{index}"
+        chunks = getattr(source, "chunks")
+        if hasattr(chunks, "all"):
+            chunks = chunks.all()
+        items = []
+        for chunk in sorted(chunks, key=lambda row: row.chunk_index):
+            if not chunk.content.strip():
+                continue
+            heading_path = getattr(chunk, "heading_path", None)
+            if not heading_path:
+                heading_path = getattr(chunk, "heading", "") or ()
+            if isinstance(heading_path, str):
+                heading_path = (heading_path,)
+            section_id = getattr(chunk, "section_node_id", None)
+            items.append(SourceChunkItem(
+                cite_key=f"{alias}#C{chunk.chunk_index}",
+                source_id=source_id, source_title=source.title, source_type=source.source_type,
+                chunk_index=chunk.chunk_index,
+                section_node_id=str(chunk.chunk_index if section_id in (None, "") else section_id),
+                heading_path=tuple(heading_path),
+                locator_label=getattr(chunk, "locator_label", "") or f"Chunk {chunk.chunk_index}",
+                content=chunk.content, char_count=len(chunk.content),
+                start_seconds=getattr(chunk, "start_seconds", None),
+                end_seconds=getattr(chunk, "end_seconds", None),
+                page_number=getattr(chunk, "page_number", None),
+                slide_number=getattr(chunk, "slide_number", None),
+            ))
+        documents.append(SourceDocumentItem(
+            source_id, alias, source.title, source.source_type,
+            deepcopy(getattr(source, "toc_tree", None) or []), tuple(items), getattr(source, "summary", "") or "",
+        ))
+    return SourceCorpus(tuple(documents))
+
+
+def select_build_track(corpus, requested_track="auto"):
+    if requested_track not in {"auto", "fast", "full"}:
+        raise InvariantViolationError(f"unsupported requested track: {requested_track!r}")
+    if corpus is None or not corpus.total_chunks:
+        return "ungrounded"
+    if requested_track != "auto":
+        return requested_track
+    if (corpus.source_count <= FAST_MAX_SOURCES and corpus.total_chunks <= FAST_MAX_CHUNKS
+            and corpus.total_chars <= FAST_MAX_CHARS):
+        return "fast"
+    return "full"
