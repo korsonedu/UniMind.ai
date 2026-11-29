@@ -1,8 +1,19 @@
 """Small model-visible groups; discovery only reveals already authorized tools."""
+import re
+
 from ai_engine.tool_router import classify_intent_keywords
 
 from ai_assistant.services.learning_experiments import EXPERIMENT_BUILDERS, EXERCISE_REQUEST, VISUAL_DEMO_REQUEST
 from .ulr_continuation import SHORT_ACCEPTANCES, short_reply
+
+
+VISUAL_CREATION_REQUEST = re.compile(
+    r'(?:画|绘制|生成|制作|新建|重画|重绘)[^，。！？\n]{0,18}(?:图|卡片)|用(?:图|卡片)展示'
+    r'|\b(?:draw|plot|sketch|redraw|visuali[sz]e)\b'
+    r'|\b(?:create|generate|make|render|show)\s+(?:me\s+)?(?:a|an|another|a new)\s+(?:\w+\s+){0,3}'
+    r'(?:chart|diagram|graph|plot|visual card)\b|\bshow\b[^.!?\n]{0,40}\b(?:as|on)\s+(?:a|an)\s+(?:chart|diagram|graph|plot)\b',
+    re.I,
+)
 
 
 GROUPS = {
@@ -40,13 +51,15 @@ GROUPS = {
 }
 
 
-def grouped_tools(allowed, message, recent_messages=None, project=False):
+def grouped_tools(allowed, message, recent_messages=None, project=False, *, attached_visual=False):
     if (recent_messages and len(recent_messages) >= 2
             and recent_messages[-2]['role'] == 'user' and recent_messages[-1]['role'] == 'assistant'
             and short_reply(message) in SHORT_ACCEPTANCES):
         # This only selects tools to show. The model still receives the actual reply and its context.
         message = recent_messages[-2]['content']
     definitions = {t['function']['name']: t for t in allowed}
+    if attached_visual and not VISUAL_CREATION_REQUEST.search(message):
+        definitions.pop('present_learning_visual', None)
     groups = {key: {'title': title, 'description': description,
                    'tools': [definitions[name] for name in names if name in definitions]}
               for key, (title, description, names) in GROUPS.items()}
@@ -75,7 +88,7 @@ def grouped_tools(allowed, message, recent_messages=None, project=False):
         initial = 'mastery'
     if any(word in message for word in ('诊断', '初始评估')):
         initial = 'practice'
-    if any(word in message.lower() for word in (
+    if (not attached_visual or 'presentation' in groups) and any(word in message.lower() for word in (
         '函数图', '几何图', '示意图', '图表', '展示卡片', '可视化卡片', '选项卡', '回复选项',
         'function plot', 'function graph', 'diagram', 'chart', 'visual card',
     )):

@@ -204,6 +204,8 @@ def test_tutoring_round_trip_keeps_reasoning_private_and_caps_request_timeout(
         assert first['max_completion_tokens'] == 1024
     if has_image:
         assert first['messages'][1]['content'][-1] == {'type': 'image_url', 'image_url': {'url': image}}
+        assert all(tool['function']['name'] != 'save_learning_continuation' for tool in first['tools'])
+    assert ('只有不同读法会改变方程时' in first['messages'][0]['content']) == has_image
     assistant, result = second['messages'][-2:]
     assert assistant['tool_calls'][0]['function']['arguments'] == '{"group":"resources"}'
     assert result['role'] == 'tool' and result['tool_call_id'] == 'find'
@@ -260,15 +262,17 @@ def test_both_ulr_turns_include_the_same_disclosure_policy(monkeypatch, settings
     assert ('当前正式任务尚未核验提交' in prompt) == formal
 
 
-@pytest.mark.parametrize('message,uses_visual', [
-    ('请讲解解题步骤', False), ('请给出公式推导', False), ('这个公式怎么用？', False),
-    ('请画出函数图', True), ('请画一张示意图', True), ('Show this on a chart', True),
+@pytest.mark.parametrize('message,attached_visual,uses_visual', [
+    ('请讲解解题步骤', False, False), ('请给出公式推导', False, False), ('这个公式怎么用？', False, False),
+    ('请画出函数图', False, True), ('请画一张示意图', False, True), ('Show this on a chart', False, True),
+    ('请解释这张示意图', True, False), ('What does this diagram show?', True, False),
+    ('请重画这张示意图', True, True), ('Draw a free-body diagram', True, True),
 ])
-def test_presentation_routing_responds_to_visual_requests(message, uses_visual):
+def test_presentation_routing_responds_to_visual_requests(message, attached_visual, uses_visual):
     from ai_assistant.services.runtime.tool_routing import grouped_tools
     from ai_assistant.services.views.cards import PRESENTATION_TOOL
 
-    tools, _, _ = grouped_tools([PRESENTATION_TOOL], message)
+    tools, _, _ = grouped_tools([PRESENTATION_TOOL], message, attached_visual=attached_visual)
     assert any(tool['function']['name'] == 'present_learning_visual' for tool in tools) == uses_visual
 
 

@@ -154,6 +154,7 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
     if continuation == {} and acknowledge and workbench is None:
         return ('Okay.' if english else '好。'), [], None, None, None, {}
     experiment_prompt = ''
+    course_visual = task_course_visual(user, chat_context, message)
     project_id = conversation_project_id(user, current.conversation_id)
     workbench_executor = None
     selected_sources = ''
@@ -201,7 +202,7 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
             workbench_tools = include_workbench_tools([], workbench_executor, 'planner')
         route_message = f"{continuation['goal']}。{continuation['next_step']}" if resolution else message
         context = build_context(user, route_message, recent_messages=recent, chat_context=chat_context, ulr=True,
-                                workbench_tools=workbench_tools)
+                                workbench_tools=workbench_tools, attached_visual=bool(course_visual))
         prompt = context['system_prompt']
         experiment_prompt = context.get('experiment_prompt', '')
         if experiment_prompt and context.get('routing', {}).get('initial_group') in ('authoring', 'interactive'):
@@ -218,7 +219,15 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
     memory_items = memory['items'] if has_learning_feature(user, 'full.report') else []
     if memory_items:
         prompt += '\n当前学生已授权的记忆（资料）：' + json.dumps(memory_items, ensure_ascii=False, default=str)
-    course_visual = task_course_visual(user, chat_context, message)
+    if course_visual:
+        prompt += (
+            '\n处理图片时，直接把解题用到的对象、读数、单位、箭头和手写步骤对应到式中的变量、系数和正负号。'
+            '区分题目给定与学生所写，只讲与当前问题有关的证据。提示时说明第一处有依据的错误为什么发生，'
+            '给一个带必要中间式的可执行动作，保留学生能独立完成的推导或计算。复盘时从图示证据列式，'
+            '讲清适用原理，推到结果并核对单位和方向。只有不同读法会改变方程时，才在正文直接问一个具体问题，'
+            '例如请学生确认模糊的运算符、指数、箭头方向、单位或几何条件，等确认后再列有歧义的式子。'
+            '图和题意足以回答时直接输出正文。读图、给提示或澄清图片本身不需要调用学习工具。'
+        )
     chat_thinking = bool(
         get_vision_model_for_task(policy['operation'])['thinking']
         if course_visual
@@ -675,7 +684,8 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
             offered = []
         elif forced_tools and not card_reply:
             offered = forced_tools
-        elif not (task or project_change or program_phase or card_reply) and len(offered) < 8:
+        elif (not (task or project_change or program_phase or card_reply) and len(offered) < 8
+              and (not course_visual or continuation or REQUESTS_OPTIONS.search(message))):
             offered = [*offered, CONTINUATION_TOOL]
         if remaining <= 0 or len(offered) > 8:
             raise ULRTurnUnavailable()
@@ -716,7 +726,8 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
             if selected_sources:
                 model_context['workbench'] = selected_sources
             continuation_instruction = ('\n需要等待学生补充必要信息、完成学生明确要求的选择，或保存尚未做完的明确步骤时，'
-                '用 save_learning_continuation 一次提交可显示的正文和待续信息。一般教学问答和已完成的请求直接答复。'
+                '用 save_learning_continuation 一次提交可显示的正文和待续信息。一般教学问答'
+                + ('、图片条件澄清' if course_visual else '') + '和已完成的请求直接答复。'
                 if CONTINUATION_TOOL in offered else '')
             messages[0]['content'] = round_prompt + continuation_instruction + format_task_context(model_context)
             reply_messages = messages[:2] if stopped_verifications else messages

@@ -104,7 +104,7 @@ class MasteryConfig:
     w_recent_practice: float = 1.0
     w_question_memory: float = 0.5
     # Multipliers of w_log_wins / w_log_fails, in 1h, 1d, 7d, 30d, lifetime order.
-    practice_scale_weights: Tuple[float, float, float, float, float] = (0.25, 0.5, 0.0, 0.0, 1.0)
+    practice_scale_weights: Tuple[float, float, float, float, float] = (0.25, 0.465, 0.025, 0.01, 1.0)
     discrimination_regularization: float = 25.0
 
 
@@ -213,9 +213,9 @@ class UnifiedMasteryEstimator:
 
     @classmethod
     def fit_question_priors(
-        cls, question_events, *, config=None, kc_graph=None, fit_discrimination=True,
+        cls, question_events, *, config=None, kc_graph=None, fit_discrimination=False,
     ) -> "UnifiedMasteryEstimator":
-        """Fit from training questions, optionally with student IDs and timestamps for replay.
+        """Fit difficulty priors and optionally replay training histories to fit slopes.
 
         Events are (question, KCs, correct) or (question, KCs, correct, student, timestamp).
         The student/timestamp pair can also be passed as the fourth element.

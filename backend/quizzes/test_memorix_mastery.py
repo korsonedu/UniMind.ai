@@ -111,8 +111,10 @@ def test_recent_practice_reweights_equal_cumulative_history(correct):
     model.update(old, "kc", correct, ts_sec=0)
     recent_score = model.predict(recent, "kc", ts_sec=20 * DAY)
     old_score = model.predict(old, "kc", ts_sec=20 * DAY)
-    assert (recent_score - old_score) * (1 if correct else -1) > 0
-    assert model.predict(recent, "kc", ts_sec=100 * DAY) == pytest.approx(model.predict(old, "kc", ts_sec=100 * DAY))
+    direction = 1 if correct else -1
+    late_delta = model.predict(recent, "kc", ts_sec=100 * DAY) - model.predict(old, "kc", ts_sec=100 * DAY)
+    assert 0 < late_delta * direction < (recent_score - old_score) * direction
+    assert model.predict(recent, "kc", ts_sec=500 * DAY) == pytest.approx(model.predict(old, "kc", ts_sec=500 * DAY))
 
 
 @pytest.mark.parametrize("correct", [True, False])
@@ -223,8 +225,7 @@ def test_question_level_prior_counts_split_one_observation_across_distinct_kcs()
     assert model.predict_question(state, ["b", "a"], question_id="shared") == pytest.approx(
         (1 + parent_a + parent_b) / 3,
     )
-    # Each student contributes only their first answer. Their pre-answer ability is zero.
-    assert model.question_discriminations == {"shared": 1.0, "single": 1.0}
+    assert model.question_discriminations == {}
 
 
 def test_discrimination_replay_is_isolated_from_the_students_future_answers(monkeypatch):
@@ -244,7 +245,7 @@ def test_discrimination_replay_is_isolated_from_the_students_future_answers(monk
             ("future", ("a",), future_answer, "first", DAY),
             ("start", ("a",), 0, "second", 0),
             ("future", ("a",), 1, "second", DAY),
-        ])
+        ], fit_discrimination=True)
         # The only one-point item is the probe.
         return next(points[0][0] for points in points_by_item if len(points) == 1)
 
@@ -349,3 +350,70 @@ def test_service_shrinks_and_bounds_opt_in_item_discrimination(user):
     state = StudentMasteryState()
     model.update(state, kc.id, True, question_id=history.id, ts_sec=now.timestamp())
     assert opted_in[clamped.id] == round(model.predict(state, kc.id, question_id=clamped.id, ts_sec=now.timestamp()), 4)
+
+
+@pytest.mark.django_db
+def test_scheduler_uses_item_level_mastery_without_a_graph(user, monkeypatch):
+    from django.utils import timezone
+    from quizzes.memorix.service import estimate_user_mastery
+    from quizzes.models import ExamQuestionResult, KnowledgePoint, Question, QuizExam
+    from quizzes.services import memorix_scheduler
+    from users.models import Institution
+
+    primary, secondary = KnowledgePoint.objects.bulk_create([
+        KnowledgePoint(name='债券定价'), KnowledgePoint(name='折现'),
+    ])
+    other = Institution.objects.create(name='Other', slug='other-memorix-kc')
+    foreign_kc = KnowledgePoint.objects.create(name='利率期限结构', institution=other)
+    practiced = Question.objects.create(knowledge_point=primary, text='折现计价')
+    practiced.secondary_knowledge_points.set([primary, secondary])
+    # A bulk import bypasses the related manager's validation.
+    Question.secondary_knowledge_points.through.objects.create(question=practiced, knowledgepoint=foreign_kc)
+    transfer = Question.objects.create(knowledge_point=secondary, text='现金流折现')
+    novel = Question.objects.create(text='未关联知识点的题目')
+    exam = QuizExam.objects.create(user=user, status='graded', total_questions=1, graded_count=1)
+    now = timezone.now()
+    graded_at = now - timezone.timedelta(days=10)
+    ExamQuestionResult.objects.create(
+        exam=exam, question=practiced, position=1, status='graded', is_correct=True,
+        score=10, max_score=10, graded_at=graded_at,
+    )
+    candidates = [transfer.id, novel.id]
+
+    estimator = UnifiedMasteryEstimator()
+    state = StudentMasteryState()
+    estimator.update_question(
+        state, [primary.id, secondary.id], True, question_id=practiced.id, ts_sec=graded_at.timestamp(),
+    )
+    expected = {
+        qid: round(estimator.predict_question(state, kcs, question_id=qid, ts_sec=now.timestamp()), 4)
+        for qid, kcs in [(transfer.id, (secondary.id,)), (novel.id, (f'q:{novel.id}',))]
+    }
+    assert estimator.config.practice_scale_weights[2] > 0
+    assert estimator.config.practice_scale_weights[3] > 0
+    assert estimate_user_mastery(user, candidates, now=now)['predictions'] == expected
+    assert expected[transfer.id] > expected[novel.id]
+
+    monkeypatch.setattr(memorix_scheduler, '_build_adjacency_from_edges', lambda: {})
+    assert memorix_scheduler._field_rerank(candidates, user, now) == [novel.id, transfer.id]
+
+
+@pytest.mark.django_db
+def test_secondary_knowledge_point_related_managers_require_shared_institution():
+    from django.core.exceptions import ValidationError
+    from django.db import transaction
+    from quizzes.models import KnowledgePoint, Question
+    from users.models import Institution
+
+    institution = Institution.objects.create(name='Partner', slug='memorix-partner')
+    question = Question.objects.create(text='折现计价', institution=institution)
+    valid_kc = KnowledgePoint.objects.create(name='债券定价', institution=institution)
+    foreign_kc = KnowledgePoint.objects.create(name='公共知识点')
+    question.secondary_knowledge_points.add(valid_kc)
+
+    with pytest.raises(ValidationError), transaction.atomic():
+        question.secondary_knowledge_points.set([foreign_kc])
+    with pytest.raises(ValidationError), transaction.atomic():
+        foreign_kc.secondary_questions.add(question)
+
+    assert list(question.secondary_knowledge_points.all()) == [valid_kc]

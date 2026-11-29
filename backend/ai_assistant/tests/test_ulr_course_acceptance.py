@@ -314,6 +314,7 @@ def capture_acceptance(case_name, official, auth_client, user, settings, request
                 scope.enter_context(patch.object(module, 'build_context',
                     partial(bounded_context, module.build_context, limit, config['model'])))
             scope.enter_context(patch('ai_engine.service.get_model_for_task', return_value={**config, 'thinking': False}))
+            scope.enter_context(patch.object(ulr_runtime, 'get_model_for_task', return_value={**config, 'thinking': False}))
             scope.enter_context(patch('ai_assistant.services.dsh_xiaoyu.extract_memories_async'))
             if runtime == 'ulr_individual':
                 scope.enter_context(patch.object(ulr_runtime, 'PROGRAM_OPS', {}))
@@ -396,8 +397,8 @@ def capture_acceptance(case_name, official, auth_client, user, settings, request
                     assert tool['tool_quality'](legacy, trace) is None
             if case_name == 'course' and not delivery and record['runtime'] == 'ulr':
                 initial = trace['operations'][0]
-                assert initial['tool_aliases'] == initial['submitted_tools'] == ['run_course_tools']
-                assert 'run_course_tools' not in initial['offered_tools']
+                assert initial['submitted_tools'] == ['run_course_tools']
+                assert 'run_course_tools' in initial['offered_tools']
             if project_case:
                 result = record['review']['result']
                 assert result == {'completed': True, 'pending_plan': proposal, 'plan_before_confirmation': initial,

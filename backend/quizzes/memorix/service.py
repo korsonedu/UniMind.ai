@@ -18,7 +18,7 @@ from typing import Optional
 
 import numpy as np
 from django.conf import settings
-from django.db import transaction
+from django.db import models, transaction
 from django.utils import timezone
 
 from quizzes.models import UserQuestionStatus, MemorixProfile, ReviewLog
@@ -237,11 +237,11 @@ def estimate_user_mastery(
 ) -> dict:
     """Compute calibrated per-question P(correct) and global student ability using UnifiedMasteryEstimator.
 
-    Reads persisted answers, IRT difficulties, and opt-in institution item slopes
-    with zero schema migrations and O(history + candidates) complexity.
+    Replays persisted answers using each question's tagged KCs, IRT difficulty,
+    and opt-in institution item slope.
     """
     from quizzes.memorix.mastery import MasteryConfig, StudentMasteryState, UnifiedMasteryEstimator, _sigmoid
-    from quizzes.models import ExamQuestionResult, ItemParameter, Question
+    from quizzes.models import ExamQuestionResult, ItemParameter, KnowledgePoint, Question
 
     now = now or timezone.now()
     now_ts = now.timestamp()
@@ -253,19 +253,26 @@ def estimate_user_mastery(
             status='graded',
             is_correct__isnull=False,
         )
-        .select_related('question')
-        .order_by('-graded_at', '-id')[:max_history]
+        .order_by('-graded_at', '-id')
+        .values_list('question_id', 'is_correct', 'graded_at')[:max_history]
     )
     history_rows.reverse()
 
     involved_qids = set(candidate_ids)
-    for row in history_rows:
-        if row.question_id:
-            involved_qids.add(row.question_id)
+    involved_qids.update(qid for qid, _, _ in history_rows if qid is not None)
 
-    q_to_kp = dict(
-        Question.objects.filter(id__in=involved_qids).values_list('id', 'knowledge_point_id')
+    questions = Question.objects.filter(id__in=involved_qids).only(
+        'id', 'knowledge_point_id', 'institution_id',
+    ).prefetch_related(
+        models.Prefetch('secondary_knowledge_points', queryset=KnowledgePoint.objects.only('id', 'institution_id')),
     )
+    q_to_kcs = {}
+    for question in questions:
+        secondary = tuple(
+            kp.id for kp in question.secondary_knowledge_points.all()
+            if kp.institution_id == question.institution_id
+        )
+        q_to_kcs[question.id] = ((question.knowledge_point_id,) if question.knowledge_point_id else ()) + secondary
     # Map IRT ItemParameter difficulty b ∈ [-3, 3] to empirical prior P(correct) = sigmoid(-b)
     config = MasteryConfig()
     q_priors, q_discriminations = {}, {}
@@ -292,23 +299,19 @@ def estimate_user_mastery(
         kc_graph=kc_graph,
     )
     state = StudentMasteryState()
-    for row in history_rows:
-        qid = row.question_id
-        kp_id = q_to_kp.get(qid) or f"q:{qid}"
-        ts_sec = (row.graded_at or now).timestamp()
-        estimator.update(
+    for qid, is_correct, graded_at in history_rows:
+        estimator.update_question(
             state,
-            kp_id,
-            bool(row.is_correct),
+            q_to_kcs.get(qid) or (f"q:{qid}",),
+            bool(is_correct),
             question_id=qid,
-            ts_sec=ts_sec,
+            ts_sec=(graded_at or now).timestamp(),
         )
 
     predictions = {}
     for qid in candidate_ids:
-        kp_id = q_to_kp.get(qid) or f"q:{qid}"
         predictions[qid] = round(
-            estimator.predict(state, kp_id, question_id=qid, ts_sec=now_ts),
+            estimator.predict_question(state, q_to_kcs.get(qid) or (f"q:{qid}",), question_id=qid, ts_sec=now_ts),
             4,
         )
 

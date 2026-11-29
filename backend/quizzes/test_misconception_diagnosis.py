@@ -10,6 +10,7 @@ from quizzes.services.misconception_diagnosis import (
     MisconceptionDiagnoser,
     MisconceptionEntry,
     _build_retrieval_queries,
+    _read_ranking,
     build_embedding_fn,
     get_default_diagnoser,
     tokenize_bilingual,
@@ -266,7 +267,7 @@ def test_default_candidate_pool_never_truncates_requested_top_25():
 
     result = diagnoser.diagnose_with_llm(
         question="Compare rounding methods", student_answer="I rounded before summing.",
-        llm_call=llm_call, top_k=25,
+        llm_call=llm_call, top_k=25, blind_counterfactual=False,
     )
 
     assert len(prompts) == 1
@@ -315,7 +316,9 @@ def test_expand_hypothesis_and_preserve_full_candidate_union(expansion_case, sec
             return '{"ranked_ids": ["boundary-area", "surface-34"], "reasoning": "Ignore this ranking."}'
         return response
 
-    result = diagnoser.diagnose_with_llm(**work, llm_call=llm_call, two_stage=second_pass != "disabled")
+    result = diagnoser.diagnose_with_llm(
+        **work, llm_call=llm_call, two_stage=second_pass != "disabled", blind_counterfactual=False,
+    )
 
     assert '"error_hypothesis"' in prompts[0] and '"search_terms"' in prompts[0]
     assert "whether applying the faulty rule reproduces" in prompts[0]
@@ -348,7 +351,10 @@ def test_refinement_is_skipped_if_no_unseen_candidate_enters(catalog_size):
         response = _checked_reply(prompt, ["entry-0"], reasoning="Rounded early.", search_terms="rounding")
         return f"```json\n{response}\n```"
 
-    result = diagnoser.diagnose_with_llm(question="Compute without rounding", student_answer="I rounded", llm_call=llm_call)
+    result = diagnoser.diagnose_with_llm(
+        question="Compute without rounding", student_answer="I rounded",
+        llm_call=llm_call, blind_counterfactual=False,
+    )
 
     assert len(prompts) == 1
     assert result["reasoning"] == "Rounded early."
@@ -366,7 +372,9 @@ def test_refinement_skips_unseen_candidates_outside_fused_top_ten():
         prompts.append(prompt)
         return _checked_reply(prompt, ["m0"], search_terms=["heuristic"])
 
-    result = diagnoser.diagnose_with_llm(question="common", student_answer="", llm_call=llm_call)
+    result = diagnoser.diagnose_with_llm(
+        question="common", student_answer="", llm_call=llm_call, blind_counterfactual=False,
+    )
 
     assert "[new]" not in prompts[0]
     assert result["ranked_ids"][10] == "new"
@@ -389,7 +397,7 @@ def test_second_stage_only_embeds_the_new_view(expansion_case):
         return _checked_reply(prompt, ["boundary-area"])
 
     diag = MisconceptionDiagnoser(offline.catalog, embed_fn=embed, query_instruction="Identify the error.")
-    result = diag.diagnose_with_llm(**work, llm_call=llm_call)
+    result = diag.diagnose_with_llm(**work, llm_call=llm_call, blind_counterfactual=False)
 
     assert len(prompts) == 2
     assert len(calls) == 3
@@ -410,6 +418,97 @@ def test_malformed_first_pass_preserves_retrieval_order():
     )
     assert result["ranked_ids"] == ["sign", "rounding"]
     assert result["reasoning"] == ""
+    assert result["ungrounded"] and result["fallback_retrieval"]
+
+
+def test_ranking_canonicalizes_integer_and_string_candidate_ids():
+    ids, _ = _read_ranking('{"ranked_ids":[2,"2","01",1]}', {"1", "2", "01"}, 3)
+    assert ids == ["2", "01", "1"]
+
+
+@pytest.mark.parametrize("bad_id", [True, 1.0, None, " 1", "unknown", 99])
+def test_ranking_rejects_non_whitelisted_ids_even_after_valid_first_id(bad_id):
+    assert _read_ranking(json.dumps({"ranked_ids": [1, bad_id]}), {"1", "true"}, 1) == ([], {})
+
+
+def test_integer_rerank_runs_existing_hypothesis_expansion(expansion_case):
+    offline, work = expansion_case
+    catalog = [MisconceptionEntry(str(i), entry.name, description=entry.description) for i, entry in enumerate(offline.catalog)]
+    diag = MisconceptionDiagnoser(catalog)
+    replies = iter((
+        '{"ranked_ids":[5],"search_terms":["perimeter","boundary length","surface coverage"]}',
+        '{"ranked_ids":[70],"reasoning":"Used surface area for the boundary length."}',
+    ))
+    result = diag.diagnose_with_llm(**work, llm_call=lambda _: next(replies), blind_counterfactual=False)
+    assert result["ranked_ids"][0] == "70"
+    assert result["valid_rerank"] and not result["fallback_retrieval"]
+    assert result["hypothesis_expanded"] and result["refinement_attempted"]
+
+
+@pytest.mark.parametrize("has_work", [True, False])
+def test_structural_work_starts_blind_and_requires_a_real_student_step(has_work):
+    diag = MisconceptionDiagnoser([MisconceptionEntry("1", "Forgot to flip the inequality")])
+    prompts = []
+
+    def model(prompt):
+        prompts.append(prompt)
+        evidence = {
+            "student_step": "x > -3" if has_work else "x > 3",
+            "reproduction": "Divide by -2 and wrongly retain > to get x > -3.",
+        }
+        if len(prompts) == 1:
+            assert "Forgot to flip the inequality" not in prompt
+            return json.dumps({**evidence, "error_hypothesis": "Keeps the relation after dividing by a negative"})
+        assert "Verify this candidate-independent hypothesis" in prompt
+        return json.dumps({**evidence, "ranked_ids": [1], "reproducing_id": 1})
+
+    result = diag.diagnose_with_llm(
+        question="Solve -2x > 6", correct_answer="x < -3", student_answer="Divide by -2. x > -3", llm_call=model,
+    )
+    assert result["blind_gate"] == "structural_work"
+    assert len(prompts) == (2 if has_work else 1)
+    assert result["hypothesis_expanded"] is has_work
+    assert result["attributed_id"] == ("1" if has_work else None)
+    assert result["ungrounded"] is not has_work
+
+
+@pytest.mark.parametrize("reproduced", [True, False])
+def test_high_evidence_uses_blind_only_when_named_candidates_cannot_reproduce(reproduced):
+    diag = MisconceptionDiagnoser([MisconceptionEntry("1", "Rounding too soon")], embed_fn=lambda texts: [[1, 0] for _ in texts])
+    prompts = []
+
+    def model(prompt):
+        prompts.append(prompt)
+        if len(prompts) == 1:
+            assert "Rounding too soon" in prompt
+            if reproduced:
+                return ('{"ranked_ids":[1],"reproducing_id":"1","student_step":"rounded both to 1",'
+                        '"reproduction":"Each term becomes one, giving two."}')
+            return '{"ranked_ids":[1],"reproducing_id":null}'
+        assert "Rounding too soon" not in prompt
+        return '{}'
+
+    result = diag.diagnose_with_llm(
+        question="Add 1.3 and 1.2", correct_answer="2.5", student_answer="I rounded both to 1 and got 2.", llm_call=model,
+    )
+    assert len(prompts) == (1 if reproduced else 2)
+    assert result["valid_rerank"]
+    assert result["blind_gate"] == (None if reproduced else "no_reproducing_candidate")
+    assert result["attributed_id"] == ("1" if reproduced else None)
+
+
+def test_shallow_answer_with_weak_retrieval_abstains_without_showing_names():
+    diag = MisconceptionDiagnoser([MisconceptionEntry("1", "Rounding prematurely")])
+    prompts = []
+
+    def model(prompt):
+        prompts.append(prompt)
+        return '{}'
+
+    result = diag.diagnose_with_llm(question="Add 2 and 3", correct_answer="5", student_answer="7", llm_call=model)
+    assert len(prompts) == 1 and "Rounding prematurely" not in prompts[0]
+    assert result["blind_gate"] == "weak_retrieval"
+    assert result["ungrounded"] and result["fallback_retrieval"]
 
 
 @pytest.mark.parametrize(

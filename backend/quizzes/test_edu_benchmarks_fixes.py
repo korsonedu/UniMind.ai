@@ -117,10 +117,13 @@ def test_misconception_diagnoser_bilingual_bm25_and_llm_rerank():
         question="Solve -2x > 6",
         correct_answer="x < -3",
         student_answer="x > -3",
-        llm_call=lambda _p: '{"reasoning": "Did not flip inequality sign", "ranked_ids": ["m2"]}',
+        llm_call=lambda _p: ('{"reasoning": "Did not flip inequality sign", "ranked_ids": ["m2"],'
+                             '"student_step": "x > -3", "reproduction": "Divide by -2 without reversing >.",'
+                             '"error_hypothesis": "Keeps the relation on division by -2", "reproducing_id": "m2"}'),
         top_k=2,
     )
     assert reranked["candidates"][0]["misconception_id"] == "m2"
+    assert reranked["attributed_id"] == "m2"
 
 
 def test_multimodal_vision_routing_and_image_validation():

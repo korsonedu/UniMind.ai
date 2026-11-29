@@ -60,6 +60,9 @@ class Question(models.Model):
     }
     
     knowledge_point = models.ForeignKey(KnowledgePoint, on_delete=models.SET_NULL, null=True, blank=True, related_name='questions')
+    secondary_knowledge_points = models.ManyToManyField(
+        KnowledgePoint, blank=True, related_name='secondary_questions', verbose_name='次要知识点',
+    )
     text = models.TextField(verbose_name="题目内容")
     q_type = models.CharField(max_length=20, choices=QUESTION_TYPES, default='objective', db_index=True)
     subjective_type = models.CharField(max_length=20, choices=SUBJECTIVE_TYPES, blank=True, null=True, verbose_name="主观题类型")

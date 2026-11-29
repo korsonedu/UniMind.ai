@@ -1,5 +1,6 @@
+from django import forms
 from django.contrib import admin, messages
-from core.admin_base import InstitutionContentAdmin, PlatformModelAdmin
+from core.admin_base import InstitutionContentAdmin, InstitutionContentForm, PlatformModelAdmin
 from .models import (KnowledgePoint, Question, QuizAttempt, UserQuestionStatus, QuizExam, ExamQuestionResult,
                      KnowledgeEdge, ContentPipelineTask, PromptTemplateVersion, MemorixFieldConfig)
 
@@ -54,12 +55,30 @@ class KnowledgePointAdmin(InstitutionContentAdmin):
         except Exception as e:
             self.message_user(request, f"生题过程发生错误：{str(e)}", level=messages.ERROR)
 
+
+class QuestionAdminForm(InstitutionContentForm):
+    def clean(self):
+        data = super().clean()
+        institution = data.get('institution', self.instance.institution)
+        institution_id = institution.pk if institution else None
+        if any(kp.institution_id != institution_id for kp in data.get('secondary_knowledge_points', ())):
+            raise forms.ValidationError('次要知识点必须与题目属于同一教学机构。')
+        return data
+
+
 @admin.register(Question)
 class QuestionAdmin(InstitutionContentAdmin):
+    form = QuestionAdminForm
     list_display = ('id', 'text', 'q_type', 'difficulty_level', 'knowledge_point', 'created_at')
     list_filter = ('q_type', 'difficulty_level', 'knowledge_point__prefix_category')
     search_fields = ('text', 'knowledge_point__name', 'knowledge_point__code')
     raw_id_fields = ('knowledge_point',)
+    autocomplete_fields = ('secondary_knowledge_points',)
+
+    def formfield_for_manytomany(self, db_field, request, **kwargs):
+        if db_field.name == 'secondary_knowledge_points' and not request.user.is_superuser:
+            kwargs['queryset'] = KnowledgePoint.objects.filter(institution_id=request.user.institution_id)
+        return super().formfield_for_manytomany(db_field, request, **kwargs)
 
 # 注册其他模型
 admin.site.register([QuizAttempt, UserQuestionStatus, QuizExam, ExamQuestionResult,

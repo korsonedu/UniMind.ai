@@ -361,17 +361,17 @@ def _field_rerank(question_ids, user, now, _alpha_unused=None):
     from quizzes.memorix.field import get_u_vector, compute_field_score, ensure_u_entry, get_field_params
 
     adj = _build_adjacency_from_edges()
+    mastery_snapshot = estimate_user_mastery(user, question_ids, now=now, kc_graph=adj)
+    calibrated_preds = mastery_snapshot['predictions']
+    has_history = mastery_snapshot['history_count'] > 0
     if not adj:
-        return question_ids
+        return sorted(question_ids, key=calibrated_preds.__getitem__) if has_history else question_ids
 
     q_to_kp = dict(Question.objects.filter(
         id__in=question_ids
     ).values_list('id', 'knowledge_point_id'))
 
     kp_ids = set(q_to_kp.values())
-    mastery_snapshot = estimate_user_mastery(user, question_ids, now=now, kc_graph=adj)
-    calibrated_preds = mastery_snapshot.get('predictions', {})
-
     # 加载 u 向量（扩散状态估计器）
     u = get_u_vector(user.id)
 
@@ -400,7 +400,6 @@ def _field_rerank(question_ids, user, now, _alpha_unused=None):
 
     # 评分：将校准的 1 - P(correct) 与图扩散分融合，优先攻克低掌握且高中心性节点
     scored = []
-    has_history = mastery_snapshot.get('history_count', 0) > 0
     for qid in question_ids:
         kp_id = q_to_kp.get(qid)
         if kp_id and kp_id in u:

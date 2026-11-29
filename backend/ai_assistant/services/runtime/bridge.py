@@ -134,7 +134,7 @@ def context_memory(user, chat_context=None):
     return question_facts(user, chat_context) if active() else memory_snapshot(user)
 
 
-def build_context(user, message, recent_messages=None, chat_context=None, *, ulr=False, workbench_tools=()):
+def build_context(user, message, recent_messages=None, chat_context=None, *, ulr=False, workbench_tools=(), attached_visual=False):
     from users.learning import cohort_info
     from ai_assistant.services.learning_experiments import VISUAL_DEMO_REQUEST
     cohort = cohort_info(user)
@@ -166,7 +166,8 @@ def build_context(user, message, recent_messages=None, chat_context=None, *, ulr
         allowed = [tool for tool in allowed if tool['function']['name'] not in PROJECT_LEARNING_NAMES]
     visual_request = executor.interaction_request if executor else ''
     routing_message = visual_request if VISUAL_DEMO_REQUEST.search(visual_request) else message
-    selected, groups, initial = grouped_tools(allowed, routing_message, recent_messages, project=planning)
+    selected, groups, initial = grouped_tools(allowed, routing_message, recent_messages, project=planning,
+                                              attached_visual=attached_visual)
     context = {
         'protocol': 'unimind.dsh.m0.v1',
         'student': {'id': user.pk, 'name': user.nickname or user.username, 'cohort': cohort},

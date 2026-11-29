@@ -3,13 +3,10 @@ import os
 from typing import Dict, List
 
 from quizzes.models import ExamQuestionResult, UserQuestionStatus
+from quizzes.services.misconception_diagnosis import has_misconception_evidence
 
 
 DEFAULT_CAUSE = "expression"
-_MIN_BM25_SCORE = 8.0
-_MIN_DENSE_COSINE = 0.72
-_MIN_DENSE_MARGIN = 0.08
-_HIGH_CONFIDENCE_COSINE = 0.88
 
 # 内联自 quizzes.services.review_insights（该模块在 B2 删除）
 CAUSE_RULES = [
@@ -47,18 +44,6 @@ def _diagnosis_query(question, *, snapshot=None, student_answer="", feedback="",
     return (
         f"Topic: {topic}\nQuestion: {text[:240]}\nCorrect answer: {correct_answer}\n"
         f"Student answer: {student_answer}\nFeedback: {feedback}\nExplanation: {analysis}"
-    )
-
-
-def _has_misconception_evidence(hit) -> bool:
-    if hit["bm25_score"] >= _MIN_BM25_SCORE:
-        return True
-    if hit["retrieval_mode"] != "hybrid":
-        return False
-    cosine = hit["dense_score"]
-    margin = hit["dense_margin"]
-    return cosine >= _MIN_DENSE_COSINE and (
-        cosine >= _HIGH_CONFIDENCE_COSINE or (margin is not None and margin >= _MIN_DENSE_MARGIN)
     )
 
 
@@ -144,7 +129,7 @@ def build_wrong_question_insights(user, top_k: int = 3) -> Dict[str, object]:
             # Use the same offline fallback for the rest of this report if the endpoint is down.
             diagnoser = get_default_diagnoser()
             use_embeddings = False
-        if hits and _has_misconception_evidence(hits[0]):
+        if hits and has_misconception_evidence(hits[0]):
             hit = hits[0]
             mid = hit["misconception_id"]
             if mid not in misc_bucket:

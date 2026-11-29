@@ -8,10 +8,20 @@
 
 变更为 SEC/CH/SUB 层级时不触发（它们不参与边生成）。
 """
-from django.db.models.signals import pre_save, post_save, post_delete
+from django.core.exceptions import ValidationError
+from django.db.models.signals import m2m_changed, pre_save, post_save, post_delete
 from django.dispatch import receiver
-from quizzes.models import KnowledgePoint
+from quizzes.models import KnowledgePoint, Question
 from quizzes.services.knowledge_edge_sync import sync_kp_neighborhood
+
+
+@receiver(m2m_changed, sender=Question.secondary_knowledge_points.through)
+def validate_secondary_knowledge_point_institution(sender, instance, action, model, pk_set, using, **kwargs):
+    if action != 'pre_add' or not pk_set:
+        return
+    institution_id = type(instance).objects.using(using).values_list('institution_id', flat=True).get(pk=instance.pk)
+    if model.objects.using(using).filter(pk__in=pk_set).exclude(institution_id=institution_id).exists():
+        raise ValidationError('次要知识点必须与题目属于同一教学机构。')
 
 
 @receiver(pre_save, sender=KnowledgePoint)
