@@ -352,6 +352,10 @@ def _build_stages(build, progress, *, native):
         checkpoint = BuildCheckpoint(build) if native else None
         sources = _linked_sources(build)
         corpus = source_corpus.build_corpus_from_project_sources(sources)
+        if build.grounding_mode == 'source_grounded' and (
+            not sources or any(not document.chunks for document in corpus.documents)
+        ):
+            raise InvariantViolationError(source_corpus.MISSING_SOURCE_TEXT)
         result = mother_tree_engine.run_mother_tree_pipeline(
             subject=build.subject, corpus=corpus, requirements=build.requirements,
             archetype=build.archetype, requested_track=build.build_track,
@@ -481,7 +485,7 @@ def run_incremental_graft(build, new_sources, *, ask_fn=None, embed_fn=None):
 
     new_corpus = source_corpus.build_corpus_from_project_sources(new_sources)
     if any(not document.chunks for document in new_corpus.documents):
-        raise GraftSourceError('追加资料须包含可供构建的文本。')
+        raise GraftSourceError(source_corpus.MISSING_SOURCE_TEXT)
     old_evidence = {atom['code']: set(atom['evidence_chunk_keys']) for atom in existing_ir['atoms']}
     native = ulr_enabled()
     if original.requires_ulr and not native:

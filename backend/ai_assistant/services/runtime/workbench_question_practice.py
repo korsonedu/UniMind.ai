@@ -78,7 +78,7 @@ def normalize_reference_answer(kind, answer, options):
 
 def _normalized_text(value):
     value = unicodedata.normalize('NFKC', value).casefold()
-    return ''.join(char for char in value if not char.isspace() and not unicodedata.category(char).startswith('P'))
+    return ''.join(value.split()).rstrip('.!?。')
 
 
 def _keyword_grade(item, answer):
@@ -135,6 +135,10 @@ def _grade_subjective(user, item, answer):
     return _keyword_grade(item, answer or '')
 
 
+def _can_auto_grade(item):
+    return item.has_official_answer or (item.question_type == QuestionType.SUBJECTIVE and bool(item.rubric))
+
+
 def _evaluate(user, item, answer, self_correct=None):
     kind = item.question_type
     expected = item.correct_answer
@@ -142,7 +146,7 @@ def _evaluate(user, item, answer, self_correct=None):
     method, feedback = 'answer_key', ''
     if not item.has_official_answer and self_correct is not None:
         score, method = float(self_correct), 'self_check'
-    elif kind == QuestionType.SUBJECTIVE and (item.has_official_answer or item.rubric):
+    elif kind == QuestionType.SUBJECTIVE and _can_auto_grade(item):
         score, feedback, method = _grade_subjective(user, item, normalized)
     elif not item.has_official_answer:
         score, method = None, 'ungraded'
@@ -180,13 +184,14 @@ def _record_progress(user, item, answer, result):
     return progress
 
 
-def _lock_bank_for_grades(user, bank_id, items):
+def _lock_bank_for_grades(user, bank_id, items, *, whole_bank=False):
     # All practice mutations and digitization writes acquire the bank row first.
     bank = ProjectQuestionBank.objects.select_for_update().filter(pk=bank_id, user=user).first()
     if bank is None:
         raise NotFound()
-    versions = dict(bank.items.filter(pk__in=[item.pk for item in items]).values_list('pk', 'updated_at'))
-    if any(versions.get(item.pk) != item.updated_at for item in items):
+    expected = {item.pk: item.updated_at for item in items}
+    current = bank.items.all() if whole_bank else bank.items.filter(pk__in=expected)
+    if dict(current.values_list('pk', 'updated_at')) != expected:
         raise ValidationError('题目已更新，请刷新后重新提交。')
     return bank
 
@@ -207,13 +212,13 @@ def submit_question_bank_exam(user, bank, answers, duration_seconds):
     submitted = [item for item in items if item.pk in answers]
     results = [{**_evaluate(user, item, answers[item.pk]), 'answer': answers[item.pk]} for item in submitted]
     with transaction.atomic():
-        bank = _lock_bank_for_grades(user, bank.pk, submitted)
+        bank = _lock_bank_for_grades(user, bank.pk, items, whole_bank=True)
         for item, result in zip(submitted, results):
             _record_progress(user, item, answers[item.pk], result)
         return ProjectQuestionExamAttempt.objects.create(
             bank=bank, user=user, duration_seconds=duration_seconds,
             score=round(sum(row['score'] or 0 for row in results), 10),
-            max_score=sum(row['max_score'] for row in results),
+            max_score=sum(_can_auto_grade(item) for item in items),
             correct_count=sum(row['is_correct'] is True for row in results),
             answered_count=len(results), total_count=len(items), results=results,
         )

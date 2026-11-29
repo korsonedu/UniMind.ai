@@ -310,6 +310,17 @@ def delete_workbench_qbank_figure(sender, instance, using, **kwargs):
         transaction.on_commit(lambda: figure.storage.delete(figure.name), using=using, robust=True)
 
 
+@receiver(pre_delete, sender=ProjectSource)
+def clear_workbench_question_provenance(sender, instance, using, **kwargs):
+    items = ProjectQuestionItem.objects.using(using).filter(source=instance)
+    for item in items.exclude(figure_image__isnull=True).exclude(figure_image='').only('bank_id', 'figure_image'):
+        delete_workbench_qbank_figure(ProjectQuestionItem, item, using)
+    items.update(
+        has_figure=False, figure_image=None, figure_caption='', source_chunk_id=None,
+        source_page=None, source_locator='', source_quote='', updated_at=timezone.now(),
+    )
+
+
 class ProjectQuestionProgress(models.Model):
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='project_question_progress')
     bank = models.ForeignKey(ProjectQuestionBank, on_delete=models.CASCADE, related_name='progress_records')

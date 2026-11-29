@@ -315,7 +315,7 @@ class SourceAlignment(models.Model):
         'ai_assistant.ProjectSource', on_delete=models.CASCADE, related_name='knowledge_alignments',
     )
     source_chunk = models.ForeignKey(
-        'ai_assistant.ProjectSourceChunk', null=True, blank=True, on_delete=models.SET_NULL,
+        'ai_assistant.ProjectSourceChunk', null=True, blank=True, on_delete=models.CASCADE,
         related_name='knowledge_alignments',
     )
     block = models.ForeignKey(LearningBlock, on_delete=models.CASCADE, related_name='source_alignments')

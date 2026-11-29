@@ -12,6 +12,13 @@ FAST_MAX_SOURCES = 2
 FAST_MAX_CHUNKS = 30
 FAST_MAX_CHARS = 25_000
 CITE_KEY_PATTERN = re.compile(r"S[1-9][0-9]*#C(?:0|[1-9][0-9]*)\Z")
+VISUAL_PLACEHOLDER = r"\[(扫描页|图片资料) P\.[1-9][0-9]*\]"
+MISSING_SOURCE_TEXT = '所选资料缺少可读正文。请先识别扫描件或图片中的文字，或更换资料。'
+
+
+def has_readable_text(chunk):
+    content = chunk.content.strip()
+    return bool(content) and re.fullmatch(VISUAL_PLACEHOLDER, content) is None
 
 
 @dataclass(frozen=True)
@@ -117,7 +124,7 @@ def build_corpus_from_project_sources(sources):
             chunks = chunks.all()
         items = []
         for chunk in sorted(chunks, key=lambda row: row.chunk_index):
-            if not chunk.content.strip():
+            if not has_readable_text(chunk):
                 continue
             heading_path = getattr(chunk, "heading_path", None)
             if not heading_path:

@@ -9,7 +9,7 @@ from ai_engine import config
 from . import prompts
 from .models import AtomMicroLesson, BlockStepAtom, KnowledgeTreeBuild, SourceAlignment, TreeAtomPoint
 from .public_asset_service import compute_atom_difficulty
-from .source_alignment import alignment_chunk, api_source_kind, build_alignments, linked_sources
+from .source_alignment import alignment_chunk, api_source_kind, build_alignments
 
 logger = logging.getLogger(__name__)
 
@@ -363,11 +363,11 @@ def get_or_generate_micro_lesson(
     alignments = collect_atom_alignments(build, atom)
     citations, excerpts = _citations_and_excerpts(alignments)
     existing = AtomMicroLesson.objects.filter(build=build, atom=atom).first()
-    cached_sources_visible = True
-    if existing and existing.citations:
-        cached_sources = {str(citation.get('source_id')) for citation in existing.citations}
-        visible_sources = {str(source_id) for source_id in linked_sources(build).values_list('pk', flat=True)}
-        cached_sources_visible = cached_sources <= visible_sources
+    current_evidence = {(row.pk, str(row.project_source_id), row.source_chunk_id) for row in alignments}
+    cached_sources_visible = not existing or all(
+        (citation.get('alignment_id'), str(citation.get('source_id')), citation.get('source_chunk_id')) in current_evidence
+        for citation in existing.citations
+    )
 
     if not generate:
         return existing if cached_sources_visible else None, citations
