@@ -223,24 +223,9 @@ class AIEngine:
             body["stream"] = True
         if tools is not None:
             body["tools"] = tools
-        if config.get('thinking'):
-            body["thinking"] = {"type": "enabled"}
-        elif tool_choice == "required":
-            # thinking 模式不支持 required → 关 thinking
-            # xiaoyu 用 auto 不受影响，工作台 required 走此分支
-            body["thinking"] = {"type": "disabled"}
-        else:
-            # 显式设 disabled，防止 DeepSeek 默认启用 thinking，
-            # 导致 reasoning_content 进入消息历史后与后续请求不一致
-            body["thinking"] = {"type": "disabled"}
-        # DeepSeek API 完整支持 tool_choice="required"（2025.06 文档确认）。
-        # 思考模式下 reasoning_content 必须完整回传，我们的代码已在
-        # call_ai_with_tools / call_ai_with_streaming_tools 中正确处理。
-        # _preserve_tool_choice 保留用于 structured_output 的特殊场景。
-        #
-        # 防御：thinking=disabled 时，剥离消息历史中残留的 reasoning_content，
-        # 防止 DeepSeek API 因 thinking 状态与消息内容不一致而报 400
-        if body.get("thinking", {}).get("type") == "disabled":
+        thinking = config.get('thinking') and tool_choice != 'required'
+        body["thinking"] = {"type": "enabled" if thinking else "disabled"}
+        if not thinking:
             body["messages"] = [
                 {k: v for k, v in m.items() if k != "reasoning_content"}
                 for m in messages
@@ -403,7 +388,7 @@ class AIEngine:
 
                 logger.info(
                     "ai.call_ai request: model=%s operation=%s tool_choice=%s thinking=%s",
-                    config['model'], operation, tool_choice, config.get('thinking'),
+                    config['model'], operation, tool_choice, body['thinking']['type'],
                 )
 
                 r = _session.post(
@@ -695,9 +680,7 @@ class AIEngine:
         强制模型输出符合 JSON Schema 的结构化数据。
         替代 regex-based extract_json()，消除 JSON 解析失败风险。
 
-        DeepSeek thinking mode 不支持 tool_choice="required"，只支持默认的
-        "auto"（即不传 tool_choice）。当 thinking 开启时自动降级为 "auto"，
-        并通过 prompt 引导模型调用工具，同时保留 content fallback。
+        强制工具调用时保留 tool_choice="required"，并对该请求关闭思考模式。
         """
         from ai_assistant.services.ulr_config import standalone_ulr
         from ai_assistant.services.dsh_generation import enabled, generate
@@ -717,16 +700,11 @@ class AIEngine:
                 'required': ['items'],
             }
 
-        # DeepSeek thinking mode rejects explicit tool_choice — handled in call_ai.
-        # When thinking is on, tool_choice is stripped from the request body.
-        # Use "required" for non-thinking tasks to enforce structured output.
-        _tool_choice = "required"
-
         tools = [cls._tool_def(tool_name, tool_description, schema)]
         response = cls.call_ai(
             messages=messages,
             tools=tools,
-            tool_choice=_tool_choice,
+            tool_choice="required",
             temperature=temperature,
             max_tokens=max_tokens,
             operation=operation,
@@ -1319,10 +1297,9 @@ class AIEngine:
                     return {'content': '', 'run_id': coordinator.run_id, 'finish_reason': 'incomplete'}
             final_text = ""
             if final_resp and isinstance(final_resp, dict):
-                # 优先读 content，fallback 到 reasoning_content（V4 默认 thinking ON 时回复可能在这里）
                 msg = (final_resp.get('choices', [{}])[0].get('message', {}) 
                        if 'choices' in final_resp else final_resp)
-                final_text = msg.get('content') or ('' if execution else msg.get('reasoning_content')) or ""
+                final_text = msg.get('content') or ""
             if final_text:
                 final_text = cls._strip_dsml(final_text)
                 if on_step:
@@ -1469,15 +1446,7 @@ class AIEngine:
                 yield None
                 return
 
-            body = {
-                "model": config['model'],
-                "messages": messages,
-                "temperature": temperature,
-                "max_completion_tokens": max_tokens,
-                "stream": True,
-            }
-            if config.get('thinking'):
-                body["thinking"] = {"type": "enabled"}
+            body = cls._build_body(config, messages, temperature, max_tokens, None, None, stream=True)
 
             try:
                 r = _session.post(

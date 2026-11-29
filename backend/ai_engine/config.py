@@ -61,6 +61,16 @@ _TASK_THINKING = {
     'pipeline.reviewer':       'high',
 }
 
+_CHAT_THINKING_OPERATIONS = frozenset({
+    'assistant.chat.planner',
+    'assistant.chat.planner.learning',
+    'assistant.chat.planner.prototype',
+})
+
+
+def _thinking_allowed(env_key: str) -> bool:
+    return os.getenv(env_key, 'true').strip().lower() not in {'false', '0', 'no', 'off'}
+
 
 def get_model_tier_for_operation(operation: str = 'general') -> str | None:
     """根据 operation 返回模型等级（'fast' / 'pro' / None）。"""
@@ -94,6 +104,8 @@ def get_model_for_task(operation: str = 'general'):
                 model = os.getenv(env_key) or os.getenv(tier_env) or tier_fallback
                 thinking = _TASK_THINKING.get(prefix)
                 break
+        if op_lower in _CHAT_THINKING_OPERATIONS and _thinking_allowed('AI_CHAT_THINKING'):
+            thinking = 'high'
 
     return {
         "api_key": _get_api_key(),
@@ -128,7 +140,7 @@ def get_vision_model_for_task(operation: str = 'general'):
         "api_key": vision_api_key,
         "base_url": vision_base_url,
         "model": vision_model,
-        "thinking": None,
+        "thinking": base_cfg['thinking'] if _thinking_allowed('AI_VISION_THINKING') else None,
     }
 
 
