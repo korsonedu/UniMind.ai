@@ -1,10 +1,15 @@
 from collections import defaultdict
+import os
 from typing import Dict, List
 
 from quizzes.models import ExamQuestionResult, UserQuestionStatus
 
 
 DEFAULT_CAUSE = "expression"
+_MIN_BM25_SCORE = 8.0
+_MIN_DENSE_COSINE = 0.72
+_MIN_DENSE_MARGIN = 0.08
+_HIGH_CONFIDENCE_COSINE = 0.88
 
 # 内联自 quizzes.services.review_insights（该模块在 B2 删除）
 CAUSE_RULES = [
@@ -34,6 +39,29 @@ def infer_primary_cause(feedback: str, analysis: str) -> str:
     return "expression"
 
 
+def _diagnosis_query(question, *, snapshot=None, student_answer="", feedback="", analysis="") -> str:
+    snapshot = snapshot or {}
+    topic = snapshot.get("kp_name") or (question.knowledge_point.name if question.knowledge_point_id else "")
+    text = snapshot.get("text", question.text) or ""
+    correct_answer = snapshot.get("correct_answer", question.correct_answer) or ""
+    return (
+        f"Topic: {topic}\nQuestion: {text[:240]}\nCorrect answer: {correct_answer}\n"
+        f"Student answer: {student_answer}\nFeedback: {feedback}\nExplanation: {analysis}"
+    )
+
+
+def _has_misconception_evidence(hit) -> bool:
+    if hit["bm25_score"] >= _MIN_BM25_SCORE:
+        return True
+    if hit["retrieval_mode"] != "hybrid":
+        return False
+    cosine = hit["dense_score"]
+    margin = hit["dense_margin"]
+    return cosine >= _MIN_DENSE_COSINE and (
+        cosine >= _HIGH_CONFIDENCE_COSINE or (margin is not None and margin >= _MIN_DENSE_MARGIN)
+    )
+
+
 def _pick_latest_wrong_details_by_question(user, question_ids: List[int]) -> Dict[int, Dict[str, str]]:
     latest_results = (
         ExamQuestionResult.objects.filter(
@@ -49,17 +77,14 @@ def _pick_latest_wrong_details_by_question(user, question_ids: List[int]) -> Dic
     for row in latest_results:
         if row.question_id in details:
             continue
-        kp_name = row.question.knowledge_point.name if row.question and row.question.knowledge_point_id else ""
         details[row.question_id] = {
             "cause": infer_primary_cause(row.feedback, row.analysis),
-            "query": " ".join(
-                part for part in (
-                    kp_name,
-                    (row.question.text[:240] if row.question and row.question.text else ""),
-                    row.feedback or "",
-                    row.analysis or "",
-                )
-                if part
+            "query": _diagnosis_query(
+                row.question,
+                snapshot=row.question_snapshot,
+                student_answer=row.user_answer,
+                feedback=row.feedback,
+                analysis=row.analysis,
             ),
         }
     return details
@@ -97,7 +122,9 @@ def build_wrong_question_insights(user, top_k: int = 3) -> Dict[str, object]:
     misc_bucket = {}
 
     from quizzes.services.misconception_diagnosis import get_default_diagnoser
-    diagnoser = get_default_diagnoser()
+
+    use_embeddings = os.getenv("AI_MISCONCEPTION_USE_EMBEDDINGS", "").strip().lower() in {"1", "true", "yes", "on"}
+    diagnoser = get_default_diagnoser(use_embeddings=use_embeddings)
 
     total_wrong_attempts = 0
     for status in statuses:
@@ -111,9 +138,13 @@ def build_wrong_question_insights(user, top_k: int = 3) -> Dict[str, object]:
         cause_item["question_count"] += 1
 
         kp = status.question.knowledge_point
-        query = detail["query"] if detail else f"{kp.name if kp else ''} {status.question.text[:240] if status.question.text else ''}"
+        query = detail["query"] if detail else _diagnosis_query(status.question)
         hits = diagnoser.retrieve(query, top_k=1)
-        if hits and hits[0]["score"] > 0.0:
+        if use_embeddings and hits and hits[0]["retrieval_mode"] == "bm25":
+            # Use the same offline fallback for the rest of this report if the endpoint is down.
+            diagnoser = get_default_diagnoser()
+            use_embeddings = False
+        if hits and _has_misconception_evidence(hits[0]):
             hit = hits[0]
             mid = hit["misconception_id"]
             if mid not in misc_bucket:

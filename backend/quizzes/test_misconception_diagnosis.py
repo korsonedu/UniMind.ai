@@ -1,13 +1,16 @@
 import json
 import re
 
+import httpx
 import pytest
 
 from quizzes.services.misconception_diagnosis import (
     CORE_SUBJECT_MISCONCEPTIONS,
+    EmbeddingValidationError,
     MisconceptionDiagnoser,
     MisconceptionEntry,
     _build_retrieval_queries,
+    build_embedding_fn,
     get_default_diagnoser,
     tokenize_bilingual,
 )
@@ -57,7 +60,9 @@ def test_tokenize_bilingual_math_cues_and_chinese_bigrams():
 def test_contrast_view_keeps_divergent_operations_and_numbers_without_story_terms():
     question = "A gardener marks a flower bed with stakes."
     views = _build_retrieval_queries(question, "12 + 3 = 15", "The gardener marks 12 * 3 = 36.")
-    assert views[0][0] == f"{question}\n12 + 3 = 15\nThe gardener marks 12 * 3 = 36."
+    assert views[0][0] == (
+        f"Question: {question}\nCorrect answer: 12 + 3 = 15\nStudent answer: The gardener marks 12 * 3 = 36."
+    )
     contrast = set(views[1][0].split())
     assert {"+", "*", "add", "multipli", "15", "36"} <= contrast
     assert not {"12", "3", "gardener", "marks"} & contrast
@@ -89,9 +94,156 @@ def test_weighted_rrf_uses_dense_matches_when_enabled():
     assert _ids(diagnoser.retrieve_multi(views, top_k=1, rrf_k=1, dense_weight=0.0)) == ["lexical"]
 
 
+def test_embed_fn_uses_asymmetric_queries_and_exposes_raw_scores():
+    calls = []
+
+    def embed(texts):
+        calls.append(texts)
+        return [[0, 2] if "rotation" in text else [5, 0] for text in texts]
+
+    diagnoser = MisconceptionDiagnoser([
+        MisconceptionEntry("direction", "Reverses rotation", "Geometry", "Angles", "Swaps clockwise and anticlockwise"),
+        MisconceptionEntry("unit", "Mismatches units"),
+    ], embed_fn=embed, query_instruction="Match the error to a misconception.")
+
+    first = diagnoser.retrieve("rotation")
+    second = diagnoser.retrieve_multi([("rotation", 1.0), ("anticlockwise", 0.5)])
+
+    assert calls == [
+        ["Reverses rotation Swaps clockwise and anticlockwise Angles", "Mismatches units"],
+        ["Instruct: Match the error to a misconception.\nQuery: rotation"],
+        [
+            "Instruct: Match the error to a misconception.\nQuery: rotation",
+            "Instruct: Match the error to a misconception.\nQuery: anticlockwise",
+        ],
+    ]
+    assert _ids(first)[0] == _ids(second)[0] == "direction"
+    assert first[0]["dense_score"] == second[0]["dense_score"] == 1.0
+    assert first[0]["dense_margin"] == 1.0
+    assert second[0]["bm25_score"] >= first[0]["bm25_score"] > first[0]["score"]
+    assert all(hit["retrieval_mode"] == "hybrid" for hit in first + second)
+    assert first[1]["bm25_score"] == first[1]["dense_score"] == 0.0
+
+
+@pytest.mark.parametrize("during_catalog", [True, False])
+def test_unavailable_embedding_degrades_to_bm25(during_catalog, caplog):
+    def embed(texts):
+        if during_catalog or texts == ["radius"]:
+            raise RuntimeError("endpoint unavailable")
+        return [[1, 1] for _ in texts]
+
+    diag = MisconceptionDiagnoser([MisconceptionEntry("m", "Confuses radius and diameter")], embed_fn=embed)
+    for hit in [diag.retrieve("radius")[0], diag.retrieve_multi([("radius", 1.0)])[0]]:
+        assert hit["misconception_id"] == "m"
+        assert hit["retrieval_mode"] == "bm25"
+        assert hit["bm25_score"] > 0
+        assert hit["dense_score"] is None
+    assert "Using BM25" in caplog.text
+
+
+@pytest.mark.parametrize(("vectors", "message"), [
+    ([], "count"),
+    ([[1, float("nan")]], "finite"),
+    ([[1, float("inf")]], "finite"),
+    ([[0, 0]], "nonzero"),
+    ([[1, 2, 3]], "dimensions"),
+])
+def test_embed_fn_validation_errors_are_not_downgraded(vectors, message):
+    diag = MisconceptionDiagnoser(
+        [MisconceptionEntry("m", "Swaps inputs")],
+        embed_fn=lambda texts: [[1, 2]] if texts == ["Swaps inputs"] else vectors,
+    )
+    with pytest.raises(EmbeddingValidationError, match=message):
+        diag.retrieve("arguments")
+
+
+@pytest.fixture
+def embedding_env(monkeypatch):
+    monkeypatch.setenv("AI_EMBEDDING_BASE_URL", "https://embedding.example/v1/")
+    monkeypatch.setenv("AI_EMBEDDING_MODEL", "Qwen/Qwen3-Embedding-0.6B")
+    monkeypatch.setenv("AI_EMBEDDING_API_KEY", "example-key")
+    monkeypatch.setenv("AI_EMBEDDING_DIMENSIONS", "2")
+    monkeypatch.setenv("AI_EMBEDDING_SEND_DIMENSIONS", "auto")
+
+
+def test_embedding_client_batches_orders_and_caches_catalog(embedding_env, monkeypatch, tmp_path):
+    calls = []
+
+    def post(_client, endpoint, *, headers, json):
+        assert endpoint == "https://embedding.example/v1/embeddings"
+        assert headers["Authorization"] == "Bearer example-key"
+        assert json["model"] == "Qwen/Qwen3-Embedding-0.6B"
+        assert json["dimensions"] == 2
+        calls.append(json["input"])
+        rows = [
+            {"index": i, "embedding": [3, 4] if "charge" in text else [-4, 3]}
+            for i, text in enumerate(json["input"])
+        ]
+        return httpx.Response(200, json={"data": rows[::-1]}, request=httpx.Request("POST", endpoint))
+
+    monkeypatch.setattr(httpx.Client, "post", post)
+    entries = [MisconceptionEntry(mid, text) for mid, text in [
+        ("a", "charge flow"), ("b", "fluid flow"), ("c", "magnetic flux"),
+    ]]
+    query = "moving charge"
+    formatted = (
+        "Instruct: Retrieve the misconception that best explains the student's observed error."
+        "\nQuery: moving charge"
+    )
+
+    first = MisconceptionDiagnoser(entries, embed_fn=build_embedding_fn(cache_dir=tmp_path, batch_size=2))
+    assert first.retrieve(query)[0]["dense_score"] == pytest.approx(1.0)
+    assert first.retrieve(query)[0]["misconception_id"] == "a"
+    assert calls == [["charge flow", "fluid flow"], ["magnetic flux"], [formatted]]
+
+    second_embedder = build_embedding_fn(cache_dir=tmp_path, batch_size=2)
+    second = MisconceptionDiagnoser(entries[::-1], embed_fn=second_embedder)
+    assert second.retrieve(query)[0]["misconception_id"] == "a"
+    edits = [MisconceptionEntry("a", "potential difference"), *entries[1:]]
+    changed = MisconceptionDiagnoser(edits, embed_fn=second_embedder)
+    assert changed.retrieve(query)[0]["dense_score"] == pytest.approx(0.0)
+    assert calls[3:] == [[formatted], ["potential difference"]]
+
+
+@pytest.mark.parametrize(("data", "message"), [
+    ([], "count"),
+    ([{"index": 1, "embedding": [1, 1]}], "indices"),
+    ([{"index": 0, "embedding": [1]}], "dimensions"),
+    ([{"index": 0, "embedding": [1, "0"]}], "numbers"),
+])
+def test_embedding_client_rejects_malformed_api_responses(embedding_env, monkeypatch, data, message):
+    def post(_client, endpoint, **kwargs):
+        return httpx.Response(200, json={"data": data}, request=httpx.Request("POST", endpoint))
+
+    monkeypatch.setattr(httpx.Client, "post", post)
+    with pytest.raises(EmbeddingValidationError, match=message):
+        build_embedding_fn()(["misconception"])
+
+
+def test_default_embedding_opt_in_falls_back_on_http_error(embedding_env, monkeypatch, caplog):
+    from quizzes.services.misconception_diagnosis import _default_diagnoser
+
+    def post(_client, endpoint, **kwargs):
+        return httpx.Response(503, request=httpx.Request("POST", endpoint))
+
+    monkeypatch.setattr(httpx.Client, "post", post)
+    _default_diagnoser.cache_clear()
+    try:
+        offline = get_default_diagnoser()
+        query = "净现值 第0期不折现"
+        assert offline.retrieve(query, top_k=1)[0]["retrieval_mode"] == "bm25"
+        assert not caplog.records
+        enabled = get_default_diagnoser(use_embeddings=True)
+        assert enabled is get_default_diagnoser(use_embeddings=True)
+        assert enabled.retrieve(query, top_k=1) == offline.retrieve(query, top_k=1)
+        assert "HTTP 503" in caplog.text
+    finally:
+        _default_diagnoser.cache_clear()
+
+
 def _checked_reply(prompt, ranked_ids, **analysis):
     shown_ids = re.findall(r"^- \[([^\]]+)\] ", prompt, re.MULTILINE)
-    assert 0 < len(shown_ids) <= 40
+    assert 0 < len(shown_ids) <= 35
     assert 'valid JSON' in prompt and '"reasoning"' in prompt
     assert '"ranked_ids"' in prompt and 'non-empty' in prompt
     assert 'only from the supplied candidates' in prompt
@@ -104,7 +256,7 @@ def _checked_reply(prompt, ranked_ids, **analysis):
 
 def test_default_candidate_pool_never_truncates_requested_top_25():
     diagnoser = MisconceptionDiagnoser([
-        MisconceptionEntry(f"entry-{index}", "rounding") for index in range(60)
+        MisconceptionEntry(f"entry-{index}", "rounding") for index in range(70)
     ])
     prompts = []
 
@@ -119,15 +271,15 @@ def test_default_candidate_pool_never_truncates_requested_top_25():
 
     assert len(prompts) == 1
     assert '1 to 25 IDs' in prompts[0]
-    assert "[entry-39]" in prompts[0] and "[entry-40]" not in prompts[0]
-    assert result["ranked_ids"] == [f"entry-{index}" for index in range(50)]
+    assert "[entry-34]" in prompts[0] and "[entry-35]" not in prompts[0]
+    assert result["ranked_ids"] == [f"entry-{index}" for index in range(64)]
     assert _ids(result["candidates"]) == result["ranked_ids"][:25]
 
 
 @pytest.fixture
 def expansion_case():
     diagnoser = MisconceptionDiagnoser([
-        *[MisconceptionEntry(f"surface-{index}", "Gardener marks a vegetable plot") for index in range(55)],
+        *[MisconceptionEntry(f"surface-{index}", "Gardener marks a vegetable plot") for index in range(70)],
         MisconceptionEntry("boundary-area", "Confuses perimeter with area", description="Uses surface coverage for a boundary length"),
     ])
     work = {
@@ -160,19 +312,21 @@ def test_expand_hypothesis_and_preserve_full_candidate_union(expansion_case, sec
         if second_pass == "malformed":
             return "{"
         if second_pass == "unknown_id":
-            return '{"ranked_ids": ["surface-20"], "reasoning": "Ignore this ranking."}'
+            return '{"ranked_ids": ["boundary-area", "surface-34"], "reasoning": "Ignore this ranking."}'
         return response
 
     result = diagnoser.diagnose_with_llm(**work, llm_call=llm_call, two_stage=second_pass != "disabled")
 
     assert '"error_hypothesis"' in prompts[0] and '"search_terms"' in prompts[0]
+    assert "whether applying the faulty rule reproduces" in prompts[0]
     assert len(prompts) == (1 if second_pass == "disabled" else 2)
     if len(prompts) == 2:
         assert "[surface-5]" in prompts[1] and "[boundary-area]" in prompts[1]
-        assert "[surface-20]" not in prompts[1]
+        assert "[surface-34]" not in prompts[1]
+        assert len(re.findall(r"^- \[", prompts[1], re.MULTILINE)) == 25
         assert "perimeter boundary length" in prompts[1]
-    assert len(result["ranked_ids"]) == 41
-    assert set(result["ranked_ids"]) == {"boundary-area", *(f"surface-{index}" for index in range(40))}
+    assert len(result["ranked_ids"]) == 64
+    assert set(result["ranked_ids"]) == {"boundary-area", *(f"surface-{index}" for index in range(63))}
     assert _ids(result["candidates"]) == result["ranked_ids"][:5]
     if second_pass in {"success", "terms_only"}:
         assert result["ranked_ids"][0] == "boundary-area"
@@ -198,7 +352,51 @@ def test_refinement_is_skipped_if_no_unseen_candidate_enters(catalog_size):
 
     assert len(prompts) == 1
     assert result["reasoning"] == "Rounded early."
-    assert len(result["ranked_ids"]) == min(catalog_size, 40)
+    assert len(result["ranked_ids"]) == min(catalog_size, 64)
+
+
+def test_refinement_skips_unseen_candidates_outside_fused_top_ten():
+    diagnoser = MisconceptionDiagnoser([
+        *[MisconceptionEntry(f"m{i}", f"common {'heuristic' if i < 10 else 'practice'}") for i in range(70)],
+        MisconceptionEntry("new", "heuristic"),
+    ])
+    prompts = []
+
+    def llm_call(prompt):
+        prompts.append(prompt)
+        return _checked_reply(prompt, ["m0"], search_terms=["heuristic"])
+
+    result = diagnoser.diagnose_with_llm(question="common", student_answer="", llm_call=llm_call)
+
+    assert "[new]" not in prompts[0]
+    assert result["ranked_ids"][10] == "new"
+    assert len(prompts) == 1
+
+
+def test_second_stage_only_embeds_the_new_view(expansion_case):
+    offline, work = expansion_case
+    calls = []
+    prompts = []
+
+    def embed(texts):
+        calls.append(texts)
+        return [[1, 0] for _ in texts]
+
+    def llm_call(prompt):
+        prompts.append(prompt)
+        if len(prompts) == 1:
+            return _checked_reply(prompt, ["surface-5"], search_terms=["perimeter", "boundary length"])
+        return _checked_reply(prompt, ["boundary-area"])
+
+    diag = MisconceptionDiagnoser(offline.catalog, embed_fn=embed, query_instruction="Identify the error.")
+    result = diag.diagnose_with_llm(**work, llm_call=llm_call)
+
+    assert len(prompts) == 2
+    assert len(calls) == 3
+    assert len(calls[0]) == len(diag.catalog)
+    assert len(calls[1]) == 2 and calls[1][0].startswith("Instruct: Identify the error.\nQuery: Question:")
+    assert calls[2] == ["Instruct: Identify the error.\nQuery: perimeter boundary length"]
+    assert result["ranked_ids"][0] == "boundary-area"
 
 
 def test_malformed_first_pass_preserves_retrieval_order():
@@ -227,3 +425,92 @@ def test_core_chinese_catalog_retrieves_relevant_misconception(question, correct
     assert tuple(diagnoser.catalog) == CORE_SUBJECT_MISCONCEPTIONS
     assert _ids(diagnoser.retrieve(f"{question}\n{correct}\n{answer}", top_k=1)) == [expected_id]
     assert _ids(diagnoser.retrieve_multi(_build_retrieval_queries(question, correct, answer), top_k=1)) == [expected_id]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(("first_cosine", "second_cosine", "attributed"), [
+    (0.50, 0.10, False),
+    (0.79, 0.78, False),
+    (0.79, 0.65, True),
+    (0.91, 0.90, True),
+])
+def test_wrong_question_retrieval_uses_saved_work_and_requires_raw_evidence(
+    user, monkeypatch, first_cosine, second_cosine, attributed,
+):
+    from quizzes.models import ExamQuestionResult, Question, QuizExam, UserQuestionStatus
+    from quizzes.services import misconception_diagnosis, wrong_question_insights
+
+    question = Question.objects.create(text="Revised question", correct_answer="C")
+    exam = QuizExam.objects.create(user=user, status="completed")
+    ExamQuestionResult.objects.create(
+        exam=exam, question=question, is_correct=False, score=0, max_score=10,
+        question_snapshot={"text": "Select the darker patch.", "correct_answer": "B"},
+        user_answer="I chose option A.", feedback="Read the legend carefully.", analysis="Compare those shades.",
+    )
+    UserQuestionStatus.objects.create(user=user, question=question, wrong_count=1)
+
+    calls = []
+
+    def embed(texts):
+        calls.append(texts)
+        vectors = {
+            "Premature rounding": [first_cosine, (1 - first_cosine ** 2) ** 0.5],
+            "Inverse operation": [second_cosine, (1 - second_cosine ** 2) ** 0.5],
+        }
+        return [vectors.get(text, [1, 0]) for text in texts]
+
+    diagnoser = MisconceptionDiagnoser([
+        MisconceptionEntry("rounding", "Premature rounding"),
+        MisconceptionEntry("inverse", "Inverse operation"),
+    ], embed_fn=embed)
+
+    def get_diagnoser(*, use_embeddings):
+        assert use_embeddings
+        return diagnoser
+
+    monkeypatch.setenv("AI_MISCONCEPTION_USE_EMBEDDINGS", "true")
+    monkeypatch.setattr(misconception_diagnosis, "get_default_diagnoser", get_diagnoser)
+    result = wrong_question_insights.build_wrong_question_insights(user)
+
+    query, = calls[1]
+    assert query.splitlines()[1:] == [
+        "Question: Select the darker patch.",
+        "Correct answer: B",
+        "Student answer: I chose option A.",
+        "Feedback: Read the legend carefully.",
+        "Explanation: Compare those shades.",
+    ]
+    hit = diagnoser.retrieve(query, top_k=1)[0]
+    assert hit["score"] > 0 and hit["bm25_score"] == 0 and hit["retrieval_mode"] == "hybrid"
+    assert _ids(result["misconception_breakdown"]) == (["rounding"] if attributed else [])
+
+
+@pytest.mark.django_db
+def test_wrong_question_report_falls_back_once_when_embedding_endpoint_is_unavailable(user, monkeypatch):
+    from quizzes.models import Question, UserQuestionStatus
+    from quizzes.services import misconception_diagnosis, wrong_question_insights
+
+    question_texts = [
+        "把初始现金流放到第1期才计入，计算净现值时忽略第0期期初投资",
+        "混淆麦考利久期与修正久期，认为利率上升时债券价格会上涨",
+    ]
+    for text in question_texts:
+        question = Question.objects.create(text=text)
+        UserQuestionStatus.objects.create(user=user, question=question, wrong_count=1)
+
+    attempts = []
+
+    def unavailable(texts):
+        attempts.append(texts)
+        raise RuntimeError("endpoint unavailable")
+
+    enabled = MisconceptionDiagnoser(CORE_SUBJECT_MISCONCEPTIONS, embed_fn=unavailable)
+    monkeypatch.setenv("AI_MISCONCEPTION_USE_EMBEDDINGS", "true")
+    monkeypatch.setattr(
+        misconception_diagnosis, "get_default_diagnoser",
+        lambda *, use_embeddings=False: enabled if use_embeddings else get_default_diagnoser(),
+    )
+    result = wrong_question_insights.build_wrong_question_insights(user)
+
+    assert len(attempts) == 1
+    assert set(_ids(result["misconception_breakdown"])) == {"fin_cashflow_t0_discount", "fin_duration_convexity_sign"}
