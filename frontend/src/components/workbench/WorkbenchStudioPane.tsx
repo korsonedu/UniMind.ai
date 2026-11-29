@@ -9,6 +9,7 @@ import {
   AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
 } from '@/components/ui/alert-dialog';
 import { normalizeApiError } from '@/lib/apiError';
+import { useProjectLearning } from '@/lib/projectLearning';
 import { useWorkbenchNotes, useWorkbenchStudio } from '@/lib/workbenchStudioApi';
 import { useWorkbenchQuestionBanks } from '@/lib/workbenchQuestionBankApi';
 import type { ProjectNote, ProjectQuestionBankSummary, ProjectSourceSummary, StudioKind } from '@/types/workbench';
@@ -17,6 +18,7 @@ import { QuestionBankModal } from './qbank/QuestionBankModal';
 import { QuestionBankSection } from './qbank/QuestionBankSection';
 import { FlashcardDeckView } from './FlashcardDeckView';
 import { StudioQuizView } from './StudioQuizView';
+import { WorkbenchKnowledgeTreePanel } from './WorkbenchKnowledgeTreePanel';
 import { WorkbenchCitationContext, workbenchCitationMarkdown } from './workbenchCitations';
 
 const creationCards = [
@@ -64,6 +66,7 @@ export function WorkbenchStudioPane({ projectId, sources, selected, onAskXiaoYu 
 }) {
   const studio = useWorkbenchStudio(projectId);
   const notes = useWorkbenchNotes(projectId);
+  const { data: project } = useProjectLearning(projectId);
   const questionBanks = useWorkbenchQuestionBanks(projectId);
   const [creatingBank, setCreatingBank] = useState(false);
   const [createBankError, setCreateBankError] = useState<string>();
@@ -174,6 +177,7 @@ export function WorkbenchStudioPane({ projectId, sources, selected, onAskXiaoYu 
             onError: cause => error(cause, '笔记保存失败，请重试。'),
           })} />
       </> : <>
+        <WorkbenchKnowledgeTreePanel key={projectId} projectId={projectId} projectTitle={project?.name} selected={selected} />
         <div className="um-wb-studio-grid">
           {creationCards.map(({ kind, title, description, icon: Icon }) => <div key={kind} title={generateHint} className="um-wb-studio-action">
             <button type="button" disabled={!!generateHint || studio.generate.isPending} aria-describedby={generateHint ? 'wb-studio-source-hint' : undefined}

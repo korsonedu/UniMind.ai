@@ -43,15 +43,24 @@ class SemanticFixture:
             ])
         return result
 
-    def atoms(self, module):
+    def atoms(self, module, rich):
         group = int(module['code'][1])
-        return [dict(code=f'A{(group - 1) * 3 + offset}', module_code=module['code'],
+        atoms = [dict(code=f'A{(group - 1) * 3 + offset}', module_code=module['code'],
                      name=f'{self.titles[group - 1]}能力{offset}', goal_statement=f'解释{self.titles[group - 1]}的步骤{offset}',
                      parent_path=module['path'], goal_type='机制分析' if self.diagnostic else '公式推导',
-                     granularity_minutes=8 if self.invalid_atoms else 4, cognitive_level='理解',
+                     granularity_minutes=4, cognitive_level='理解',
                      key_elements=[f'{self.titles[group - 1]}要素{offset}'], prerequisites_hint=[],
                      common_misconceptions=[], branch_condition='若出现危险征象则升级检查' if self.diagnostic else '', order=offset)
                 for offset in range(1, 4)]
+        if rich:
+            for atom in atoms:
+                atom.update(
+                    kind='理论' if self.diagnostic else '模型', overview_role='concrete',
+                    point_question=atom['name'] if self.invalid_atoms else f'如何掌握{atom["name"]}？',
+                    parent_question=f'如何理解{module["title"]}？', covered_concepts=[atom['name']],
+                    evidence_chunk_keys=[], evidence_roles=[],
+                )
+        return atoms
 
     @staticmethod
     def edge(source, target, kind):
@@ -72,7 +81,7 @@ class SemanticFixture:
         if name == 'outline_decompose':
             return {'modules': self.modules()}
         if name == 'atom_generate':
-            return {'atoms': self.atoms(payload['module'])}
+            return {'atoms': self.atoms(payload['module'], payload.get('output_contract') == 'mother_tree_v1')}
         if name == 'atom_repair':
             return {'atoms': payload['current']}
         if name == 'edge_classify':
@@ -88,6 +97,19 @@ class SemanticFixture:
         if name == 'edge_cycle_resolve':
             return {'edges': [{key: value for key, value in edge.items() if key != 'similarity'}
                               for edge in payload['current']]}
+        if name == 'r1_shortcut_audit':
+            return {'decisions': [
+                dict(from_atom=edge['from_atom'], to_atom=edge['to_atom'], keep=True, reason='核对直接前置')
+                for edge in payload['candidates']
+            ]}
+        if name == 'block_semantic_repair':
+            by_code = {atom['code']: atom for atom in payload['atoms']}
+            return {'actions': [], 'blocks': [
+                dict(code=block['code'], atom_codes=block['atom_codes'],
+                     short_title=f'学习{by_code[block["atom_codes"][0]]["name"]}',
+                     core_question=f'如何理解第{index + 1}组学习目标？', is_entry_block=index == 0)
+                for index, block in enumerate(payload['blocks'])
+            ]}
         if name == 'block_naming':
             return {'blocks': [dict(code=block['code'], short_title=f'学习{block["atoms"][0]["name"]}',
                                     is_entry_block=index == 0, rationale='从基本目标开始')
@@ -183,7 +205,9 @@ def test_subject_only_six_stage_tree(monkeypatch, subject, diagnostic):
     payload = FullKnowledgeTreeSerializer(build).data
     encoded = json.dumps(payload, allow_nan=False)
     assert 'question_ids' not in encoded
-    assert 'cooccurrence' not in encoded
+    assert 'exam_cooccurrence' in payload['stats']['signal_report']
+    signal = payload['stats']['signal_report']['exam_cooccurrence']
+    assert not signal['active'] and signal['edge_count'] == signal['contribution'] == 0
     assert set(('modules', 'atoms', 'atom_edges', 'blocks', 'block_edges', 'interfaces')) <= set(payload)
     counts = (build.atoms.count(), build.blocks.count(), build.cross_block_interfaces.count())
     with pytest.raises(InvariantViolationError, match='PENDING'):
@@ -223,7 +247,7 @@ def test_ulr_build_resumes_validated_stages_and_publishes_once(monkeypatch, sett
         embeddings.append(url)
         return fixture.http(url, **kwargs)
 
-    def interrupted_publish(*args):
+    def interrupted_publish(*args, **kwargs):
         raise RuntimeError('本次构建中断')
 
     def provider(messages, *, tools, raise_on_error, **kwargs):
@@ -267,11 +291,13 @@ def test_ulr_build_resumes_validated_stages_and_publishes_once(monkeypatch, sett
         build_knowledge_tree(str(build.pk))
     build.refresh_from_db()
     assert build.status == 'FAILED'
-    assert build.current_stage == ('interblock_graph' if failure_at == 'interblock_review' else 'intrablock_steps_and_interfaces')
+    assert build.current_stage == ('publication' if failure_at == 'publication' else 'intrablock_steps_and_interfaces')
     assert not build.modules.exists() and not build.blocks.exists()
     status = api_client.get(f'/{build.pk}/status/').data
     assert status['can_resume'] and 'checkpoint' not in status
-    assert ('intrablock_steps_and_interfaces' in build.checkpoint) == (failure_at == 'publication')
+    stages = build.checkpoint['mother_tree_v1']['stages']
+    assert ('learning_graph' in stages) == (failure_at == 'publication')
+    assert set(stages) >= {'dispatch', 'skeleton', 'atoms', 'atom_edges', 'blocks'}
 
     count, embedding_count = len(requests), len(embeddings)
     monkeypatch.setattr(pipeline, '_persist', persist)
@@ -295,9 +321,8 @@ def test_ulr_build_resumes_validated_stages_and_publishes_once(monkeypatch, sett
     build.refresh_from_db()
     assert build.status == 'COMPLETED' and build.current_stage == 'completed'
     assert build.checkpoint == {} and len(embeddings) == embedding_count
-    expected = {'intrablock_steps', 'interface_bind'} if failure_at != 'publication' else set()
-    if failure_at == 'interblock_review':
-        expected.add('interblock_review')
+    expected = {'interblock_review', 'intrablock_steps'} if failure_at != 'publication' else set()
+    if failure_at != 'publication':
         assert len(reviews) == 2 and reviews[0] == reviews[1]
     assert set(requests[count:]) == expected
     request_id = f'build:{build.pk}'
@@ -310,7 +335,7 @@ def test_ulr_build_resumes_validated_stages_and_publishes_once(monkeypatch, sett
                       and row.args[0] == 'knowledge_tree.embedding']
     assert all(row[1] and row[3] == 'none' for row in embedding_logs)
     embedded = [row[4] for row in embedding_logs]
-    assert len(embedded) == embedding_count == 3
+    assert len(embedded) == embedding_count == 1
     assert {row['request_id'] for row in embedded} == {request_id}
     assert {row['attempt_id'] for row in embedded} == {str(observations[0]['attempt_id'])}
     assert all(row['kind'] == 'embedding' and row['stage'] == 'atom_edges' for row in embedded)
@@ -426,10 +451,10 @@ def test_strong_cycle_repairs_stop_after_two_rounds(monkeypatch, semantic_fixtur
 def test_atom_repairs_stop_after_two_rounds(semantic_fixture):
     semantic_fixture.invalid_atoms = True
     build = create_build('微积分极限与连续性')
-    with pytest.raises(PipelineRepairExhaustedError, match='granularity_minutes'):
+    with pytest.raises(PipelineRepairExhaustedError, match='point_question'):
         run_build(build.pk)
     assert semantic_fixture.calls['atom_repair'] == 2
-    assert_failed(build, 'granularity_minutes')
+    assert_failed(build, 'point_question')
 
 
 def test_service_failure_becomes_typed_domain_error(monkeypatch):

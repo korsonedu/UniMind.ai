@@ -1,4 +1,5 @@
 import json
+from math import inf, nan
 
 import pytest
 from django.contrib.auth import get_user_model
@@ -7,6 +8,7 @@ from django.test import override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 
+from ai_assistant.models import ConversationProject, ProjectSource
 from knowledge_builder import models, serializers
 from knowledge_builder.build_state import BUILD_RECOVERY_DELAY
 
@@ -22,7 +24,7 @@ def client(user):
 
 def test_serializers_explicit_fields():
     for serializer in (
-        serializers.CreateBuildSerializer, serializers.BuildSummarySerializer,
+        serializers.CreateBuildSerializer, serializers.GraftBuildSerializer, serializers.BuildSummarySerializer,
         serializers.RequirementIntakeSerializer, serializers.IntakeMessageSerializer,
         serializers.ModuleSerializer, serializers.AtomSerializer, serializers.AtomEdgeSerializer,
         serializers.StepAtomSerializer, serializers.StepSerializer, serializers.BlockSerializer,
@@ -32,7 +34,7 @@ def test_serializers_explicit_fields():
         serializers.AttachBlockResourceSerializer, serializers.BlockQuizRequestSerializer,
         serializers.BlockResourceInputSerializer, serializers.BlockResourceUpdateSerializer,
         serializers.PublicAssetCatalogSerializer, serializers.TreePublicAssetImportSerializer,
-        serializers.SourceAlignmentSerializer, serializers.TreeSourceDocumentSerializer,
+        serializers.SourceAlignmentSerializer, serializers.TreeSourceSerializer,
         serializers.CreateTreeSourceSerializer, serializers.SourceAlignmentUpdateSerializer,
         serializers.AtomMicroLessonSerializer, serializers.AtomMicroLessonRequestSerializer,
     ):
@@ -75,6 +77,30 @@ def test_owner_only(client):
     assert client.get(f'/{build.pk}/').status_code == 404
     assert client.get(f'/{build.pk}/status/').status_code == 404
     assert client.post(f'/{build.pk}/resume/').status_code == 404
+
+
+@override_settings(ROOT_URLCONF='knowledge_builder.urls')
+def test_existing_source_attachment_enforces_owner_and_project(client, user):
+    other = get_user_model().objects.create_user(username='other', email='other@example.com')
+    project = ConversationProject.objects.create(user=user, name='当前项目')
+    unrelated_project = ConversationProject.objects.create(user=user, name='其他项目')
+    build = models.KnowledgeTreeBuild.objects.create(subject='基金', project=project, created_by=user)
+    sources = [
+        ProjectSource.objects.create(
+            user=other, owner_scope=ProjectSource.OwnerScope.STANDALONE_BUILD,
+            source_type=ProjectSource.Type.TEXT, title='他人资料', status=ProjectSource.Status.READY,
+        ),
+        ProjectSource.objects.create(
+            user=user, project=unrelated_project, owner_scope=ProjectSource.OwnerScope.PROJECT,
+            source_type=ProjectSource.Type.TEXT, title='另一项目的资料', status=ProjectSource.Status.READY,
+        ),
+    ]
+    for source in sources:
+        response = client.post(f'/{build.pk}/sources/', {'project_source_id': str(source.pk)}, format='json')
+        assert response.status_code == 404
+    assert not build.sources.exists()
+    build.refresh_from_db()
+    assert build.primary_source_id is None
 
 
 @override_settings(ROOT_URLCONF='knowledge_builder.urls', UNIMIND_LEARNING_RUNTIME='ulr')
@@ -444,18 +470,24 @@ def test_create_requirements_persist_and_return(client, monkeypatch):
     assert build.requirements == requirements
     for path in (f'/{build.pk}/status/', f'/{build.pk}/'):
         assert client.get(path).data['requirements'] == requirements
-    for value in ([], 'invalid', {'accuracy': float('nan')}, {'accuracy': float('inf')}):
+    for value in ([], 'invalid', {'accuracy': nan}, {'accuracy': inf}):
         serializer = serializers.CreateBuildSerializer(data={'subject': '主题', 'requirements': value})
         assert not serializer.is_valid()
 
 
-def test_requirements_in_all_six_pipeline_stages(monkeypatch):
+@pytest.mark.parametrize('with_requirements', [True, False])
+def test_requirements_in_all_six_pipeline_stages(monkeypatch, with_requirements):
     from knowledge_builder.tests.test_pipeline_e2e import SemanticFixture
-    from knowledge_builder.pipeline import create_build, run_build, base_context
+    from knowledge_builder.pipeline import create_build, run_build
     from ai_engine import config
     from ai_engine.ai_service import AIService
     fixture = SemanticFixture()
-    requirements = dict(learning_goal='期末复习', scope_inclusions=['极限'], scope_exclusions=['级数'], depth_preference='逐步推导', learner_background='基础薄弱', baseline_summary={'accuracy': .5}, suggested_entry_topics=['极限'], seed_modules=[], seed_edges=[{'source': '极限', 'target': '连续性', 'edge_type': 'prerequisite'}])
+    requirements = dict(
+        learning_goal='期末复习', scope_inclusions=['极限'], scope_exclusions=['级数'],
+        depth_preference='逐步推导', learner_background='基础薄弱', baseline_summary={'accuracy': .5},
+        suggested_entry_topics=['极限'], seed_modules=[],
+        seed_edges=[{'source': '极限', 'target': '连续性', 'edge_type': 'prerequisite'}],
+    ) if with_requirements else {}
     seen = set()
     def ai(**kwargs):
         system, prompt = kwargs['system_prompt'], kwargs['user_prompt']
@@ -473,9 +505,12 @@ def test_requirements_in_all_six_pipeline_stages(monkeypatch):
     result = run_build(build.pk, progress=stages.append)
     assert result.status == 'COMPLETED'
     assert len(stages) == 6
-    assert {'archetype_classify', 'outline_decompose', 'atom_generate', 'edge_classify', 'block_naming', 'interblock_review', 'intrablock_steps', 'interface_bind'} <= seen
+    assert {
+        'archetype_classify', 'outline_decompose', 'atom_generate', 'edge_classify', 'r1_shortcut_audit',
+        'block_semantic_repair', 'interblock_review', 'intrablock_steps',
+    } <= seen
+    assert result.cross_block_interfaces.exists()
     assert result.requirements == requirements
-    assert base_context(create_build('默认主题')) == {'subject': '默认主题'}
 
 
 @pytest.mark.parametrize('content,answer', [
@@ -687,6 +722,8 @@ def test_atom_serializer_exposes_difficulty(study_block, goal, cognitive, expect
         'id', 'module', 'code', 'name', 'goal_statement', 'parent_path', 'goal_type',
         'granularity_minutes', 'cognitive_level', 'key_elements', 'prerequisites_hint',
         'common_misconceptions', 'branch_condition', 'order', 'difficulty_tier', 'difficulty_label',
+        'kind', 'overview_role', 'point_question', 'parent_question', 'covered_concepts',
+        'source_support_count', 'core_level', 'coverage_tier',
     )
 
 
@@ -704,7 +741,8 @@ def test_block_difficulty_summary_counts_distinct_atoms(study_block):
     empty = models.LearningBlock.objects.create(build=study_block.build, code='empty', short_title='空块')
     assert serializers.BlockSerializer(empty).data['difficulty_summary'] == {'L1': 0, 'L2': 0, 'L3': 0}
     assert serializers.BlockSerializer.Meta.fields == (
-        'id', 'code', 'short_title', 'narrative_summary', 'layer', 'contraction_group',
+        'id', 'code', 'short_title', 'narrative_summary', 'core_question', 'structure_type', 'intra_lines',
+        'layer', 'contraction_group',
         'is_entry_block', 'node_shape', 'order', 'difficulty_summary', 'steps', 'resources',
     )
 

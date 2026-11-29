@@ -13,6 +13,18 @@ class KnowledgeTreeBuild(models.Model):
         COMPLETED = 'COMPLETED'
         FAILED = 'FAILED'
 
+    class GroundingMode(models.TextChoices):
+        SOURCE_GROUNDED = 'source_grounded', 'source_grounded'
+        UNGROUNDED = 'ungrounded', 'ungrounded'
+        CANONICAL_IMPORT = 'canonical_import', 'canonical_import'
+
+    class BuildTrack(models.TextChoices):
+        AUTO = 'auto', 'auto'
+        FAST = 'fast', 'fast'
+        FULL = 'full', 'full'
+        UNGROUNDED = 'ungrounded', 'ungrounded'
+        CANONICAL = 'canonical', 'canonical'
+
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     subject = models.CharField(max_length=200)
     requirements = models.JSONField(default=dict, blank=True)
@@ -22,9 +34,24 @@ class KnowledgeTreeBuild(models.Model):
     checkpoint = models.JSONField(default=dict, editable=False)
     archetype = models.CharField(max_length=40, default='auto')
     dispatch_profile = models.JSONField(default=dict)
+    grounding_mode = models.CharField(max_length=24, choices=GroundingMode.choices, default=GroundingMode.UNGROUNDED)
+    build_track = models.CharField(max_length=24, choices=BuildTrack.choices, default=BuildTrack.AUTO)
+    parent_build = models.ForeignKey(
+        'self', null=True, blank=True, on_delete=models.SET_NULL, related_name='derived_builds',
+    )
+    version = models.PositiveIntegerField(default=1)
     stats = models.JSONField(default=dict)
     error_message = models.TextField(blank=True)
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name='knowledge_tree_builds')
+    project = models.ForeignKey(
+        'ai_assistant.ConversationProject', null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='knowledge_tree_builds',
+    )
+    sources = models.ManyToManyField('ai_assistant.ProjectSource', blank=True, related_name='knowledge_tree_builds')
+    primary_source = models.ForeignKey(
+        'ai_assistant.ProjectSource', null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='primary_for_builds',
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
     completed_at = models.DateTimeField(null=True, blank=True)
@@ -49,6 +76,14 @@ class TreeAtomPoint(models.Model):
     module = models.ForeignKey(TreeModule, on_delete=models.CASCADE, related_name='atoms')
     code = models.CharField(max_length=40)
     name = models.CharField(max_length=200)
+    kind = models.CharField(max_length=32, blank=True, default='')
+    overview_role = models.CharField(max_length=16, default='concrete')
+    point_question = models.TextField(blank=True, default='')
+    parent_question = models.TextField(blank=True, default='')
+    covered_concepts = models.JSONField(default=list, blank=True)
+    source_support_count = models.PositiveSmallIntegerField(default=0)
+    core_level = models.CharField(max_length=24, blank=True, default='')
+    coverage_tier = models.CharField(max_length=24, blank=True, default='')
     goal_statement = models.TextField()
     parent_path = models.CharField(max_length=500)
     goal_type = models.CharField(max_length=40)
@@ -87,6 +122,9 @@ class LearningBlock(models.Model):
     code = models.CharField(max_length=32)
     short_title = models.CharField(max_length=120)
     narrative_summary = models.TextField()
+    core_question = models.TextField(blank=True, default='')
+    structure_type = models.CharField(max_length=32, blank=True, default='')
+    intra_lines = models.JSONField(default=list, blank=True)
     layer = models.PositiveSmallIntegerField(default=1)
     contraction_group = models.CharField(max_length=64, blank=True)
     is_entry_block = models.BooleanField(default=False)
@@ -140,14 +178,24 @@ class BlockStepAtom(models.Model):
 
 class CrossBlockInterface(models.Model):
     build = models.ForeignKey(KnowledgeTreeBuild, on_delete=models.CASCADE, related_name='cross_block_interfaces')
-    block_edge = models.ForeignKey(BlockEdge, on_delete=models.CASCADE, related_name='interfaces')
+    block_edge = models.ForeignKey(BlockEdge, null=True, blank=True, on_delete=models.CASCADE, related_name='interfaces')
+    from_block = models.ForeignKey(
+        LearningBlock, null=True, blank=True, on_delete=models.CASCADE, related_name='outgoing_interfaces',
+    )
+    to_block = models.ForeignKey(
+        LearningBlock, null=True, blank=True, on_delete=models.CASCADE, related_name='incoming_interfaces',
+    )
+    target_step = models.ForeignKey(
+        BlockStep, null=True, blank=True, on_delete=models.SET_NULL, related_name='incoming_interfaces',
+    )
+    target_step_index = models.PositiveSmallIntegerField(null=True, blank=True)
     from_atom = models.ForeignKey(TreeAtomPoint, on_delete=models.CASCADE, related_name='exit_interfaces')
     to_atom = models.ForeignKey(TreeAtomPoint, on_delete=models.CASCADE, related_name='entry_interfaces')
     interface_role = models.CharField(max_length=64)
     bridge_explanation = models.TextField()
 
     class Meta:
-        constraints = [models.UniqueConstraint(fields=['block_edge', 'from_atom', 'to_atom'], name='kb_interface_unique')]
+        constraints = [models.UniqueConstraint(fields=['build', 'from_atom', 'to_atom'], name='kb_interface_unique')]
 
 
 class PublicAssetCatalog(models.Model):
@@ -253,42 +301,8 @@ class ConceptAssetIndex(models.Model):
         constraints = [models.UniqueConstraint(fields=['subject_domain', 'concept_name', 'public_asset', 'segment_locator'], name='kb_concept_asset_unique')]
 
 
-class TreeSourceDocument(models.Model):
-    """Source-First primary material (Markdown/TXT/PDF/Bilibili series/Course Album/Web Repo) bound to a build."""
-
-    class SourceKind(models.TextChoices):
-        PDF = 'pdf', 'pdf'
-        MARKDOWN = 'markdown', 'markdown'
-        TEXT = 'text', 'text'
-        BILIBILI_SERIES = 'bilibili_series', 'bilibili_series'
-        COURSE_ALBUM = 'course_album', 'course_album'
-        WEB_REPO = 'web_repo', 'web_repo'
-
-    class ParseStatus(models.TextChoices):
-        PENDING = 'pending', 'pending'
-        READY = 'ready', 'ready'
-        FAILED = 'failed', 'failed'
-
-    build = models.ForeignKey(KnowledgeTreeBuild, on_delete=models.CASCADE, related_name='source_documents')
-    source_kind = models.CharField(max_length=24, choices=SourceKind.choices, default=SourceKind.MARKDOWN)
-    title = models.CharField(max_length=240)
-    url = models.CharField(max_length=1000, blank=True, default='')
-    file_key = models.CharField(max_length=500, blank=True, default='')
-    is_primary = models.BooleanField(default=False)
-    parse_status = models.CharField(max_length=16, choices=ParseStatus.choices, default=ParseStatus.PENDING)
-    parse_error = models.TextField(blank=True, default='')
-    toc_tree = models.JSONField(default=list)
-    raw_sections = models.JSONField(default=dict)
-    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name='kb_source_documents')
-    created_at = models.DateTimeField(auto_now_add=True)
-    updated_at = models.DateTimeField(auto_now=True)
-
-    class Meta:
-        ordering = ('-is_primary', '-created_at', '-id')
-
-
 class SourceAlignment(models.Model):
-    """Tree-to-Tree alignment mapping between a TreeSourceDocument node and a block/atom."""
+    """Alignment between a ProjectSource node and a block or atom within a build."""
 
     class AlignmentRole(models.TextChoices):
         PRIMARY_TEXTBOOK = 'primary_textbook', 'primary_textbook'
@@ -296,7 +310,14 @@ class SourceAlignment(models.Model):
         VIDEO_LECTURE = 'video_lecture', 'video_lecture'
         WORKED_EXAMPLE = 'worked_example', 'worked_example'
 
-    source_document = models.ForeignKey(TreeSourceDocument, on_delete=models.CASCADE, related_name='alignments')
+    build = models.ForeignKey(KnowledgeTreeBuild, on_delete=models.CASCADE, related_name='source_alignments')
+    project_source = models.ForeignKey(
+        'ai_assistant.ProjectSource', on_delete=models.CASCADE, related_name='knowledge_alignments',
+    )
+    source_chunk = models.ForeignKey(
+        'ai_assistant.ProjectSourceChunk', null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='knowledge_alignments',
+    )
     block = models.ForeignKey(LearningBlock, on_delete=models.CASCADE, related_name='source_alignments')
     atom = models.ForeignKey(TreeAtomPoint, null=True, blank=True, on_delete=models.CASCADE, related_name='source_alignments')
     source_node_id = models.CharField(max_length=80)
@@ -315,12 +336,12 @@ class SourceAlignment(models.Model):
         ordering = ('-is_verified', '-confidence', 'id')
         constraints = [
             models.UniqueConstraint(
-                fields=['source_document', 'block', 'atom', 'source_node_id'],
-                condition=models.Q(atom__isnull=False),
+                fields=['build', 'project_source', 'block', 'atom', 'source_node_id', 'source_chunk'],
+                condition=models.Q(atom__isnull=False, source_chunk__isnull=False),
                 name='kb_source_alignment_atom_unique',
             ),
             models.UniqueConstraint(
-                fields=['source_document', 'block', 'source_node_id'],
+                fields=['build', 'project_source', 'block', 'source_node_id'],
                 condition=models.Q(atom__isnull=True),
                 name='kb_source_alignment_block_unique',
             ),

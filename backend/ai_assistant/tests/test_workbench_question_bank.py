@@ -149,8 +149,11 @@ def test_invalid_image_is_rejected_by_ingestion(auth_client, project, django_cap
 
 @pytest.mark.parametrize('content', ['raster', 'vector', 'blank', 'encrypted'])
 def test_pdf_ingestion_distinguishes_visual_pages_from_blank_and_encrypted(
-    auth_client, project, django_capture_on_commit_callbacks, content,
+    auth_client, project, django_capture_on_commit_callbacks, content, settings, monkeypatch,
 ):
+    settings.DOC_PARSER_ENDPOINT = 'https://parser.example.test/convert'
+    endpoint = Mock(side_effect=AssertionError('Project PDFs require page anchors'))
+    monkeypatch.setattr('ai_assistant.services.facts.workbench_parsers._pdf_endpoint_chunks', endpoint)
     if content == 'raster':
         file = BytesIO()
         with Image.open(BytesIO(_picture())) as image:
@@ -161,6 +164,7 @@ def test_pdf_ingestion_distinguishes_visual_pages_from_blank_and_encrypted(
     else:
         data = _pdf([]) if content == 'blank' else _pdf(['Encrypted'], encrypted=True)
     source = _upload(auth_client, project, '试卷.pdf', data, django_capture_on_commit_callbacks)
+    endpoint.assert_not_called()
     if content in ('blank', 'encrypted'):
         assert source.status == 'failed'
         assert source.error_message == PDF_NO_TEXT
@@ -170,8 +174,10 @@ def test_pdf_ingestion_distinguishes_visual_pages_from_blank_and_encrypted(
         assert source.unit_count == 1
         assert source.metadata == {'has_scanned_pages': True, 'scanned_pages': [1]}
         chunk = source.chunks.get()
-        assert chunk.metadata == {'is_scanned': True, 'needs_vision': True}
+        assert chunk.metadata['is_scanned'] is True
+        assert chunk.metadata['needs_vision'] is True
         assert chunk.page_number == 1
+        assert chunk.section_node_id == 'page-1'
 
 
 def test_overlap_live_persistence_and_backfill(

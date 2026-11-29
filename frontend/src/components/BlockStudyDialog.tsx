@@ -374,6 +374,9 @@ export function BlockStudyDialog({ tree, block, initialAtomId, project, onClose,
       .map<MicroLessonCitation>(a => ({
         alignment_id: a.id,
         source_id: a.source_document,
+        project_source_id: a.project_source_id,
+        source_chunk_id: a.source_chunk_id,
+        heading_path: a.heading_path,
         title: a.source_title,
         source_kind: a.source_kind,
         section_title: a.section_title,
@@ -709,7 +712,7 @@ export function BlockStudyDialog({ tree, block, initialAtomId, project, onClose,
                       <span className="font-semibold shrink-0">📚 权威出处与延伸资源（{totalSourceCount}）</span>
                       <span className="truncate text-xs text-muted-foreground">
                         {atomCitations.length > 0
-                          ? atomCitations.slice(0, 2).map(c => `《${c.title}》${c.locator || c.section_title}`).join(' · ')
+                          ? atomCitations.slice(0, 2).map(c => `《${c.title}》${c.locator || c.heading_path || c.section_title}`).join(' · ')
                           : atomResources.length > 0
                             ? atomResources.slice(0, 2).map(r => r.title).join(' · ')
                             : '点击查看或补充外部参考'}
@@ -725,13 +728,14 @@ export function BlockStudyDialog({ tree, block, initialAtomId, project, onClose,
                             <div className="grid gap-2">
                               {atomCitations.map(citation => {
                                 const href = citation.url ? resolvePublicAssetLink(citation.url, citation.locator) : undefined;
+                                const heading = citation.heading_path || citation.section_title;
                                 return (
                                   <article key={citation.alignment_id} className="rounded-lg border bg-muted/20 p-2.5 text-xs space-y-1">
                                     <div className="flex flex-wrap items-center justify-between gap-2">
                                       <div className="flex flex-wrap items-center gap-1.5">
                                         <strong>《{citation.title}》</strong>
                                         {citation.locator && <span className="kb-badge kb-resource-locator">{citation.locator}</span>}
-                                        {citation.section_title && <span className="text-muted-foreground">{citation.section_title}</span>}
+                                        {heading && <span className="text-muted-foreground">{heading}</span>}
                                       </div>
                                       <div className="flex items-center gap-2">
                                         <Button
