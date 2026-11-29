@@ -10,7 +10,13 @@ import requests
 from requests.adapters import HTTPAdapter
 from django.conf import settings
 from . import AIExecutionCancelled
-from .config import get_model_for_task, get_vision_model_for_task, messages_contain_images
+from .config import (
+    get_model_for_task,
+    get_vision_model_for_task,
+    mark_api_key_unavailable,
+    messages_contain_images,
+    ordered_api_keys,
+)
 from .observability import model_token_counts, record_ai_operation, runtime_observation
 from .tool_policy import READ_ONLY_TOOLS
 
@@ -354,7 +360,10 @@ class AIEngine:
             if messages_contain_images(messages)
             else get_model_for_task(operation)
         )
-        if not config['api_key']:
+        candidate_keys = ordered_api_keys(
+            config.get('api_keys') or ([config['api_key']] if config.get('api_key') else ())
+        )
+        if not candidate_keys:
             msg = "LLM_API_KEY 未设置，AI 调用被跳过。"
             logger.error(msg)
             duration_ms = int((time.monotonic() - started_at) * 1000)
@@ -374,7 +383,10 @@ class AIEngine:
         if max_retries is None:
             max_retries = max(0, int(getattr(settings, "LLM_REQUEST_MAX_RETRIES", 1) or 1))
 
-        for attempt in range(max_retries + 1):
+        attempt = 0
+        key_index = 0
+        while True:
+            active_key = candidate_keys[key_index]
             request_metadata = {'model': config['model']}
             try:
                 attempt_started_at = time.monotonic()
@@ -394,7 +406,7 @@ class AIEngine:
                 r = _session.post(
                     config['base_url'],
                     headers={
-                        "Authorization": f"Bearer {config['api_key'].strip()}",
+                        "Authorization": f"Bearer {active_key.strip()}",
                         "Content-Type": "application/json"
                     },
                     json=body,
@@ -449,6 +461,7 @@ class AIEngine:
                 )
                 if attempt < max_retries:
                     time.sleep(min(2 ** attempt, 4))
+                    attempt += 1
                     continue
                 msg = f"AI 服务响应超时（>{timeout_seconds}s），请稍后重试。"
                 duration_ms = int((time.monotonic() - started_at) * 1000)
@@ -468,14 +481,24 @@ class AIEngine:
                     ) from e
                 return None
             except requests.HTTPError as e:
-                AICircuitBreaker.record_failure(operation, model_tier=get_model_tier_for_operation(operation))
                 response = getattr(e, "response", None)
                 status = response.status_code if response is not None else 502
                 detail = (response.text or "")[:500] if response is not None else ""
+                if status in {401, 402, 429}:
+                    mark_api_key_unavailable(active_key, status_code=status)
+                    if key_index + 1 < len(candidate_keys):
+                        key_index += 1
+                        logger.warning(
+                            "AI API key failover: status=%s operation=%s switching to backup key (%s/%s)",
+                            status, operation, key_index + 1, len(candidate_keys),
+                        )
+                        continue
+                AICircuitBreaker.record_failure(operation, model_tier=get_model_tier_for_operation(operation))
                 retryable = status in {408, 409, 425, 429} or status >= 500
                 logger.error("AI HTTP异常: status=%s retryable=%s detail=%s", status, retryable, detail)
                 if retryable and attempt < max_retries:
                     time.sleep(min(2 ** attempt, 4))
+                    attempt += 1
                     continue
                 if status == 429:
                     error_category = 'rate_limit'
@@ -508,6 +531,7 @@ class AIEngine:
                 logger.warning("AI 网络异常: attempt=%s/%s err=%s", attempt + 1, max_retries + 1, e)
                 if attempt < max_retries:
                     time.sleep(min(2 ** attempt, 4))
+                    attempt += 1
                     continue
                 msg = "AI 网络连接异常，请稍后重试。"
                 duration_ms = int((time.monotonic() - started_at) * 1000)
@@ -1428,7 +1452,10 @@ class AIEngine:
             if messages_contain_images(messages)
             else get_model_for_task(operation)
         )
-        if not config['api_key']:
+        candidate_keys = ordered_api_keys(
+            config.get('api_keys') or ([config['api_key']] if config.get('api_key') else ())
+        )
+        if not candidate_keys:
             record_ai_operation(operation=operation, success=False, duration_ms=0, error_category='config',
                                 metadata={'reason': 'missing_api_key'})
             yield None
@@ -1436,7 +1463,10 @@ class AIEngine:
 
         timeout_seconds = max(30, int(getattr(settings, "LLM_REQUEST_TIMEOUT_SECONDS", 120) or 120))
 
-        for attempt in range(max_retries + 1):
+        attempt = 0
+        key_index = 0
+        while True:
+            active_key = candidate_keys[key_index]
             started_at = time.monotonic()
 
             try:
@@ -1452,7 +1482,7 @@ class AIEngine:
                 r = _session.post(
                     config['base_url'],
                     headers={
-                        "Authorization": f"Bearer {config['api_key'].strip()}",
+                        "Authorization": f"Bearer {active_key.strip()}",
                         "Content-Type": "application/json",
                     },
                     json=body,
@@ -1486,17 +1516,30 @@ class AIEngine:
                     backoff = 2.0 ** attempt
                     logger.warning("call_ai_stream timeout retry %s/%s in %.1fs", attempt + 1, max_retries, backoff)
                     time.sleep(backoff)
+                    attempt += 1
                     continue
                 duration_ms = int((time.monotonic() - started_at) * 1000)
                 record_ai_operation(operation=operation, success=False, duration_ms=duration_ms, error_category='timeout', metadata={'stream': True})
                 yield None
                 return
-            except requests.HTTPError:
+            except requests.HTTPError as e:
+                response = getattr(e, "response", None)
+                status = response.status_code if response is not None else 502
+                if status in {401, 402, 429}:
+                    mark_api_key_unavailable(active_key, status_code=status)
+                    if key_index + 1 < len(candidate_keys):
+                        key_index += 1
+                        logger.warning(
+                            "call_ai_stream API key failover: status=%s operation=%s switching to backup key (%s/%s)",
+                            status, operation, key_index + 1, len(candidate_keys),
+                        )
+                        continue
                 AICircuitBreaker.record_failure(operation, model_tier=get_model_tier_for_operation(operation))
                 if attempt < max_retries:
                     backoff = 2.0 ** attempt
                     logger.warning("call_ai_stream HTTP error retry %s/%s in %.1fs", attempt + 1, max_retries, backoff)
                     time.sleep(backoff)
+                    attempt += 1
                     continue
                 duration_ms = int((time.monotonic() - started_at) * 1000)
                 record_ai_operation(operation=operation, success=False, duration_ms=duration_ms, error_category='upstream_http', metadata={'stream': True})
@@ -1508,6 +1551,7 @@ class AIEngine:
                     backoff = 2.0 ** attempt
                     logger.warning("call_ai_stream request error retry %s/%s in %.1fs", attempt + 1, max_retries, backoff)
                     time.sleep(backoff)
+                    attempt += 1
                     continue
                 duration_ms = int((time.monotonic() - started_at) * 1000)
                 record_ai_operation(operation=operation, success=False, duration_ms=duration_ms, error_category='network', metadata={'stream': True})

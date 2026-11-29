@@ -174,6 +174,10 @@ def test_tutoring_round_trip_keeps_reasoning_private_and_caps_request_timeout(
     (first, first_timeout), (second, second_timeout) = requests
     assert first_timeout == initial_timeout and second_timeout == 7
     assert first['thinking'] == second['thinking'] == {'type': 'enabled' if thinking else 'disabled'}
+    if thinking:
+        assert first['max_completion_tokens'] >= 4096
+    else:
+        assert first['max_completion_tokens'] == 1024
     if has_image:
         assert first['messages'][1]['content'][-1] == {'type': 'image_url', 'image_url': {'url': image}}
     assistant, result = second['messages'][-2:]
@@ -186,3 +190,54 @@ def test_tutoring_round_trip_keeps_reasoning_private_and_caps_request_timeout(
     visible_events = json.dumps(events, ensure_ascii=False)
     assert '核对条件。' not in visible_events and '检查单位。' not in visible_events
     assert content == '这是核对后的讲解。'
+
+
+def test_api_key_pool_round_robin_and_failover_on_402(monkeypatch):
+    from unittest.mock import Mock
+    import requests as req
+    from ai_engine.circuit_breaker import AICircuitBreaker
+    from ai_engine.config import get_model_for_task, ordered_api_keys, reset_api_key_pool_state
+
+    reset_api_key_pool_state()
+    AICircuitBreaker._reset_all() if hasattr(AICircuitBreaker, '_reset_all') else None
+    monkeypatch.setenv('LLM_API_KEYS', 'sk-key-alpha, sk-key-beta')
+    monkeypatch.setenv('LLM_API_KEY', 'sk-key-alpha')
+
+    cfg = get_model_for_task('answer')
+    assert cfg['api_keys'] == ('sk-key-alpha', 'sk-key-beta')
+    assert ordered_api_keys(cfg['api_keys']) == ['sk-key-alpha', 'sk-key-beta']
+    assert ordered_api_keys(cfg['api_keys']) == ['sk-key-beta', 'sk-key-alpha']
+
+    reset_api_key_pool_state()
+    seen_auths = []
+
+    def fake_post(url, *, headers, json, timeout, **kwargs):
+        auth = headers['Authorization']
+        seen_auths.append(auth)
+        resp = Mock()
+        if auth == 'Bearer sk-key-alpha':
+            resp.status_code = 402
+            resp.text = '{"error":{"type":"insufficient_balance_error"}}'
+            resp.raise_for_status.side_effect = req.HTTPError('402 Payment Required', response=resp)
+            return resp
+        resp.status_code = 200
+        resp.raise_for_status.return_value = None
+        resp.json.return_value = {
+            'choices': [{'finish_reason': 'stop', 'message': {'content': 'ok-from-beta'}}],
+            'usage': {},
+        }
+        return resp
+
+    monkeypatch.setattr('ai_engine.service._session.post', fake_post)
+    monkeypatch.setattr('ai_engine.service.record_ai_operation', Mock())
+
+    res1 = AIEngine.call_provider([{'role': 'user', 'content': 'hi'}], operation='answer', max_retries=0, raise_on_error=True)
+    assert res1['choices'][0]['message']['content'] == 'ok-from-beta'
+    assert seen_auths == ['Bearer sk-key-alpha', 'Bearer sk-key-beta']
+
+    # Next call should skip cooled-down sk-key-alpha immediately
+    seen_auths.clear()
+    res2 = AIEngine.call_provider([{'role': 'user', 'content': 'hi2'}], operation='answer', max_retries=0, raise_on_error=True)
+    assert res2['choices'][0]['message']['content'] == 'ok-from-beta'
+    assert seen_auths == ['Bearer sk-key-beta']
+    reset_api_key_pool_state()

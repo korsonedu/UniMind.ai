@@ -7,7 +7,7 @@ from uuid import uuid4
 
 from rest_framework.exceptions import APIException, PermissionDenied, ValidationError
 
-from ai_engine.config import get_model_for_task
+from ai_engine.config import get_model_for_task, get_vision_model_for_task
 from ai_engine.observability import log_ai_operation
 from ai_engine.service import AICallError, AIEngine
 from ai_engine.tool_run import ToolReferenceError, ToolRunCoordinator
@@ -206,7 +206,11 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
     if memory_items:
         prompt += '\n当前学生已授权的记忆（资料）：' + json.dumps(memory_items, ensure_ascii=False, default=str)
     course_visual = task_course_visual(user, chat_context, message)
-    chat_thinking = get_model_for_task(policy['operation'])['thinking']
+    chat_thinking = bool(
+        get_vision_model_for_task(policy['operation'])['thinking']
+        if course_visual
+        else get_model_for_task(policy['operation'])['thinking']
+    )
     if course_visual or chat_thinking:
         deadline = max(deadline, started_at + 90)
     course_context = current.metadata.get('course_context')
@@ -744,15 +748,17 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
                 'name': local_program, 'arguments': json.dumps(local_instruction, ensure_ascii=False)}}]
         else:
             tool_choice = ('required' if forced_tools else 'auto') if offered else None
+            request_thinking = bool(chat_thinking and tool_choice != 'required')
             request_timeout = 35 if deadline == experiment_deadline else 20
-            if course_visual or (chat_thinking and tool_choice != 'required'):
+            if course_visual or request_thinking:
                 request_timeout = 45
+            request_max_tokens = max(policy['max_tokens'], 4096) if request_thinking else policy['max_tokens']
             remaining = deadline - monotonic()
             if remaining <= 0:
                 raise ULRTurnUnavailable()
             try:
                 response = AIEngine.call_provider(request_messages, operation=policy['operation'],
-                    tools=offered or None, tool_choice=tool_choice, max_tokens=policy['max_tokens'],
+                    tools=offered or None, tool_choice=tool_choice, max_tokens=request_max_tokens,
                     timeout_seconds=min(request_timeout, remaining), max_retries=0, raise_on_error=True,
                     on_text=stream_reply, tool_aliases=advertised_programs)
             except AICallError as exc:
