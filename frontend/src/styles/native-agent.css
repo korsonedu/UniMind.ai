@@ -717,9 +717,9 @@
     min-height: var(--um-composer-control-size);
     max-height: min(160px, calc(var(--um-viewport-height, 100dvh) * .30));
     padding-block: 9px;
-    font-size: 16px;
+    font-size: 14px;
     font-weight: 400;
-    line-height: 22px;
+    line-height: 20px;
     color: var(--m-ink);
     caret-color: var(--m-accent);
   }
@@ -799,7 +799,7 @@
     border: 0;
     box-shadow: none;
     background: transparent;
-    font-size: 16px;
+    font-size: 14px;
     color: var(--m-ink);
   }
   .um-agent-mobile-picker .um-agent-project-picker-search:focus-within { outline: 2px solid var(--um-color-focus); outline-offset: -2px; }

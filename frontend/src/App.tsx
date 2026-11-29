@@ -263,6 +263,10 @@ function InstitutionCourses() {
   return <PersonalCourseRedirect />;
 }
 
+function InstitutionPractice() {
+  return activeWorkspace() === 'personal' ? <Navigate to={HOME_PATH} replace /> : <Outlet />;
+}
+
 const lazyPage = (Component: React.ComponentType) => (
   <ErrorBoundary>
     <Suspense fallback={<PageLoader />}><Component /></Suspense>
@@ -285,10 +289,13 @@ const router = createBrowserRouter([
         element: <WorkspaceEntry />,
         children: [
           { path: "courses", element: <InstitutionCourses /> },
-          { path: "tests", element: <FeatureGuard feature={FEATURES.QUIZ_EXAM}>{workspacePage(TestLadder)}</FeatureGuard> },
-          { path: "tests/session", element: <FeatureGuard feature={FEATURES.QUIZ_EXAM}>{workspacePage(TestSessionPage)}</FeatureGuard> },
+          { element: <InstitutionPractice />, children: [
+            { path: "tests", element: <FeatureGuard feature={FEATURES.QUIZ_EXAM}>{workspacePage(TestLadder)}</FeatureGuard> },
+            { path: "tests/session", element: <FeatureGuard feature={FEATURES.QUIZ_EXAM}>{workspacePage(TestSessionPage)}</FeatureGuard> },
+            { path: "tests/history", element: <FeatureGuard feature={FEATURES.QUIZ_EXAM}>{workspacePage(ExamHistoryPage)}</FeatureGuard> },
+            { path: "tests/review", element: <FeatureGuard feature={FEATURES.WRONG_REVIEW}>{workspacePage(WrongQuestionReviewPage)}</FeatureGuard> },
+          ] },
           { path: "tests/results/:examId", element: <FeatureGuard feature={FEATURES.QUIZ_EXAM}>{workspacePage(ExamResultPage)}</FeatureGuard> },
-          { path: "tests/history", element: <FeatureGuard feature={FEATURES.QUIZ_EXAM}>{workspacePage(ExamHistoryPage)}</FeatureGuard> },
           { path: "notes", element: workspacePage(NotesPage) },
           { path: "notes/:id", element: workspacePage(NotesPage) },
           { path: "article/:id", element: workspacePage(CitedArticle) },
@@ -303,7 +310,6 @@ const router = createBrowserRouter([
           { path: "settings/institution", element: workspacePage(InstitutionManagement) },
           { path: "billing", element: workspacePage(BillingPage) },
           { path: "course/:id", element: <InstitutionCourses /> },
-          { path: "tests/review", element: <FeatureGuard feature={FEATURES.WRONG_REVIEW}>{workspacePage(WrongQuestionReviewPage)}</FeatureGuard> },
           { path: "*", element: workspacePage(NotFound) },
         ],
       },

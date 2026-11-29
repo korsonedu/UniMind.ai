@@ -179,7 +179,7 @@ export const TestLadder: React.FC = () => {
   return (
     <PageWrapper title={t('习题训练')}>
       <div className="um-practice-home">
-        <section className="um-memorix-intro" aria-label={t('Memorix-Field 产品介绍')}>
+        {!isMobile && <section className="um-memorix-intro" aria-label={t('Memorix-Field 产品介绍')}>
           <div className="um-memorix-copy">
             <h1>{t('由')} <span>Memorix-Field</span> <span className="um-memorix-drive">{t('驱动。')}</span><br />{t('持续进化的调度算法，')}<br />{t('为强化记忆而打造。')}</h1>
             <Dialog>
@@ -196,9 +196,9 @@ export const TestLadder: React.FC = () => {
             </Dialog>
           </div>
           <dl className="um-memorix-stats" aria-label={t('复习状态')}><div><dt>{t('今日待复习')}</dt><dd>{loadingStates.goals ? '—' : goals.review_goal}<small> {t('题')}</small></dd></div><div><dt>{t('接近遗忘')}</dt><dd>{loadingStates.goals ? '—' : goals.at_risk_count || 0}<small> {t('题')}</small></dd></div><div><dt>{t('尚未练习')}</dt><dd>{loadingStates.goals ? '—' : goals.new_questions}<small> {t('题')}</small></dd></div></dl>
-        </section>
+        </section>}
         <section className="um-practice-setup" aria-label={t('练习设置')}>
-        <header className="um-practice-heading"><div><h2>{t('本轮训练')}</h2><p>{loadingStates.goals ? t('正在读取练习建议…') : t('建议 {0} 题，预计 {1} 分钟，含 {2} 题薄弱强化。', { 0: goals.recommended_questions, 1: goals.estimated_minutes, 2: goals.weak_focus_count })}</p></div><div className="um-practice-heading-actions"><Button variant="ghost" onClick={() => navigate('/tests/history')}>{t('最近练习')}<ArrowRight size={15} /></Button><Button variant="ghost" onClick={() => navigate('/tests/review')}>{t('错题复盘')}<ArrowRight size={15} /></Button>{isMobile && <Popover><PopoverTrigger asChild><Button variant="ghost" size="icon" aria-label={t('提醒设置')}><Bell size={16} /></Button></PopoverTrigger><PopoverContent className="um-practice-popover" align="end"><h2>{t('提醒设置')}</h2><Label>{t('题型提醒')}<Switch checked={reminderSettings.questionType} onCheckedChange={enabled => setReminderSettings(updateLearningReminderSetting('questionType', enabled))} /></Label><Label>{t('做题结果提醒')}<Switch checked={reminderSettings.testResult} onCheckedChange={enabled => setReminderSettings(updateLearningReminderSetting('testResult', enabled))} /></Label></PopoverContent></Popover>}</div></header>
+        <header className="um-practice-heading"><div><h2>{t('本轮训练')}</h2><p>{loadingStates.goals ? t('正在读取练习建议…') : t('建议 {0} 题，预计 {1} 分钟，含 {2} 题薄弱强化。', { 0: goals.recommended_questions, 1: goals.estimated_minutes, 2: goals.weak_focus_count })}</p></div><div className="um-practice-heading-actions"><Button variant="ghost" onClick={() => navigate('/tests/history')}>{t('最近练习')}<ArrowRight size={15} /></Button><Button variant="ghost" onClick={() => navigate('/tests/review')}>{t('错题复盘')}<ArrowRight size={15} /></Button>{isMobile && <Popover><PopoverTrigger asChild><Button variant="ghost" size="icon" aria-label={t('提醒设置')}><Bell size={16} /></Button></PopoverTrigger><PopoverContent className="um-practice-popover" align="end"><h2>{t('提醒设置')}</h2><Label>{t('做题结果提醒')}<Switch checked={reminderSettings.testResult} onCheckedChange={enabled => setReminderSettings(updateLearningReminderSetting('testResult', enabled))} /></Label></PopoverContent></Popover>}</div></header>
           <div className="um-practice-controls">
             <label className="um-practice-count"><span>{t('题数')}</span><SelectField aria-label={t('题数')} value={isCustomCount ? 'custom' : qCount} onValueChange={value => {
               setQCountEdited(true);

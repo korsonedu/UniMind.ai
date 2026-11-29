@@ -324,7 +324,7 @@ export const MainLayout: React.FC = () => {
   }, [pendingTourDismiss, updateUser]);
 
   const personalSpace = activeWorkspace() === 'personal';
-  const visibleNavItems = personalSpace ? navItems.filter(item => item.to !== '/courses') : navItems;
+  const visibleNavItems = personalSpace ? navItems.filter(item => item.to !== '/courses' && item.to !== '/tests') : navItems;
   const canEnter = (item: NavItem) => {
     return !item.feature || (!featuresLoading && hasFeature(item.feature));
   };
@@ -384,8 +384,8 @@ export const MainLayout: React.FC = () => {
   const mobileDrawerOrder = ['/xiaoyu', '/notes', '/courses', '/tests'];
   const mobileNavItems = isMobile
     ? mobileDrawerOrder
-      .map(path => navItems.find(item => item.to === path))
-      .filter((item): item is NavItem => !!item && canEnter(item) && !(personalSpace && item.to === '/courses'))
+      .map(path => visibleNavItems.find(item => item.to === path))
+      .filter((item): item is NavItem => !!item && canEnter(item))
     : [];
   const mobileNavLinks = (
     <nav className="um-m-drawer-nav" aria-label={t('功能导航')}>
