@@ -333,3 +333,5 @@ textarea.um-wb-studio-input { resize: vertical; }
 .um-wb-quiz-feedback .um-wb-citation { justify-self: start; }
 .um-wb-quiz-points { align-self: start; color: var(--um-color-text-muted); }
 .um-wb-quiz-points[data-full='true'] { color: var(--um-color-accent); }
+
+.um-wb-image-preview { display: block; width: 100%; max-height: 68vh; object-fit: contain; border-radius: var(--um-radius-control); }

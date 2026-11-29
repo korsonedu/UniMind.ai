@@ -64,6 +64,28 @@ def run_collector(prompt, *, instruction, operation, name, schema, max_tokens, t
         deadline=deadline)
 
 
+def _within_request_budget(messages, tools):
+    # Count inline images separately from text and tool schemas. Preserve the original
+    # messages sent to the provider, including the full image payload.
+    text_messages, image_bytes = [], 0
+    for message in messages:
+        content = message.get('content')
+        if not isinstance(content, list):
+            text_messages.append(message)
+            continue
+        parts = []
+        for part in content:
+            if isinstance(part, dict) and part.get('type') == 'image_url':
+                image = part.get('image_url')
+                url = image.get('url') if isinstance(image, dict) else None
+                if isinstance(url, str) and url.startswith(('data:image/png;base64,', 'data:image/jpeg;base64,')):
+                    image_bytes += len(url)
+                    part = {**part, 'image_url': {**image, 'url': ''}}
+            parts.append(part)
+        text_messages.append({**message, 'content': parts})
+    return image_bytes <= 16 * 1024 * 1024 and len(json.dumps([text_messages, tools], ensure_ascii=False).encode()) <= 65536
+
+
 def collect_messages(messages, *, operation, name, schema, max_tokens, temperature,
                      repair=False, research_tools=(), executor=None, max_requests=1, array_key='items',
                      description='提交本次结构化结果', deadline=None):
@@ -90,7 +112,7 @@ def collect_messages(messages, *, operation, name, schema, max_tokens, temperatu
     for attempt in range(budget):
         offered = [*research_tools, tool] if attempt < budget - 1 else [tool]
         remaining = deadline - monotonic()
-        if remaining <= 0 or len(json.dumps([messages, offered], ensure_ascii=False).encode()) > 65536:
+        if remaining <= 0 or not _within_request_budget(messages, offered):
             raise ValueError('结构化任务超出执行预算。')
         check_scope()
         try:

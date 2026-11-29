@@ -413,7 +413,7 @@ class ProjectSourceFileView(ProjectSourceView):
             raise Http404
         suffix = Path(name).suffix.lower()
         _, mime_type = UPLOAD_FORMATS.get(suffix, (None, 'application/octet-stream'))
-        inline = mime_type == 'application/pdf' or mime_type.startswith(('video/', 'audio/'))
+        inline = mime_type == 'application/pdf' or mime_type.startswith(('video/', 'audio/', 'image/'))
         try:
             file = source.file.open('rb')
         except FileNotFoundError as exc:

@@ -2,6 +2,7 @@
 
 import http.client
 import re
+from contextlib import ExitStack
 from html.parser import HTMLParser
 from io import BytesIO
 
@@ -10,10 +11,13 @@ from docx.text.paragraph import Paragraph
 from pptx import Presentation
 from pptx.enum.shapes import MSO_SHAPE_TYPE
 from pypdf import PdfReader
+from pypdfium2 import PdfiumError
 from pypdf.errors import PyPdfError
 from rest_framework.exceptions import ValidationError
 
 from ai_assistant.services.runtime import learning_resources
+
+from .workbench_pdf_render import open_pdf, pdf_page_has_visual_content
 
 
 class WorkbenchParseError(ValueError):
@@ -56,27 +60,41 @@ def parse_pdf_file(file):
 def parse_pdf_document(file):
     """Return readable chunks and the page count, including blank pages."""
     try:
-        reader = PdfReader(file)
-        if reader.is_encrypted:
-            raise WorkbenchParseError(PDF_NO_TEXT)
+        with ExitStack() as stack:
+            reader = PdfReader(file)
+            if reader.is_encrypted:
+                raise WorkbenchParseError(PDF_NO_TEXT)
 
-        chunks = []
-        for page_number, page in enumerate(reader.pages, 1):
-            content = (page.extract_text() or '').strip()
-            if not content:
-                continue
-            first_line = content.splitlines()[0].strip()
-            heading = first_line if len(first_line) <= 100 else ''
-            offset = 0
-            for part, piece in enumerate(_split_text(content, 1800), 1):
-                label = f'P.{page_number}' if part == 1 else f'P.{page_number} ({part})'
-                offset = content.index(piece, offset)
-                first = content.count('\n', 0, offset) + 1
-                line_numbers = list(range(first, first + piece.count('\n') + 1))
-                chunks.append(_chunk('page', label, piece, heading, page_number=page_number,
-                                     metadata={'line_numbers': line_numbers}))
-                offset += len(piece)
-    except PyPdfError as exc:
+            chunks = []
+            document = None
+            for page_number, page in enumerate(reader.pages, 1):
+                content = (page.extract_text() or '').strip()
+                scan = {}
+                if len(content) < 30:
+                    has_visual = bool(page.images)
+                    if not has_visual:
+                        if document is None:
+                            document = stack.enter_context(open_pdf(file))
+                        has_visual = pdf_page_has_visual_content(document, page_number)
+                    if has_visual:
+                        scan = {'is_scanned': True, 'needs_vision': True}
+                if not content:
+                    if scan:
+                        chunks.append(_chunk('page', f'P.{page_number}', f'[扫描页 P.{page_number}]',
+                                             page_number=page_number, metadata=scan))
+                    continue
+                first_line = content.splitlines()[0].strip()
+                heading = first_line if len(first_line) <= 100 else ''
+                offset = 0
+                for part, piece in enumerate(_split_text(content, 1800), 1):
+                    label = f'P.{page_number}' if part == 1 else f'P.{page_number} ({part})'
+                    offset = content.index(piece, offset)
+                    first = content.count('\n', 0, offset) + 1
+                    line_numbers = list(range(first, first + piece.count('\n') + 1))
+                    chunks.append(_chunk('page', label, piece, heading, page_number=page_number,
+                                         metadata={'line_numbers': line_numbers, **scan}))
+                    offset += len(piece)
+    except (PyPdfError, PdfiumError) as exc:
         raise WorkbenchParseError('无法读取该 PDF，请检查文件是否完整后重新上传。') from exc
 
     if not chunks:

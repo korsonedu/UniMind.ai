@@ -4,12 +4,14 @@ import logging
 import math
 import re
 from datetime import timedelta
+from pathlib import Path
 
 from django.conf import settings
 from django.core.files.storage import FileSystemStorage
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 from kombu.exceptions import OperationalError
+from PIL import Image
 
 from ai_assistant.models import WORKBENCH_SOURCE_PREFIX, ProjectSource, ProjectSourceChunk
 from courses.models import VideoTranscript
@@ -19,6 +21,7 @@ from .workbench_media import (
     ingest_external_video, ingest_station_course, ingest_uploaded_media,
     prepare_companion_course, save_companion_subtitles,
 )
+from .workbench_pdf_render import IMAGE_FORMATS, uploaded_image_dimensions
 from .workbench_parsers import (
     WorkbenchParseError, parse_docx_file, parse_pdf_document, parse_pptx_document,
     parse_text_content, parse_web_url,
@@ -34,7 +37,7 @@ PAGED_DOCUMENT_PARSERS = {
     ProjectSource.Type.PDF: parse_pdf_document,
     ProjectSource.Type.PPTX: parse_pptx_document,
 }
-DOCUMENT_TYPES = {*PAGED_DOCUMENT_PARSERS, ProjectSource.Type.DOCX, ProjectSource.Type.TEXT}
+DOCUMENT_TYPES = {*PAGED_DOCUMENT_PARSERS, ProjectSource.Type.DOCX, ProjectSource.Type.TEXT, ProjectSource.Type.IMAGE}
 INLINE_DOCUMENT_BYTES = 15 * 1024 * 1024
 SOURCE_TASK_TIME_LIMIT = 5400
 WORD = re.compile(r'[\u3400-\u9fff]|[^\W_\u3400-\u9fff]+')
@@ -52,6 +55,19 @@ def _parse_source(source, asr_provider):
                 if kind in PAGED_DOCUMENT_PARSERS:
                     chunks, updates['unit_count'] = PAGED_DOCUMENT_PARSERS[kind](file)
                     return chunks, updates, None
+                if kind == ProjectSource.Type.IMAGE:
+                    image_format = IMAGE_FORMATS.get(Path(file.name).suffix.lower())
+                    if image_format is None:
+                        raise WorkbenchParseError('请上传 PNG、JPEG 或 WebP 图片。')
+                    try:
+                        width, height = uploaded_image_dimensions(file, image_format)
+                    except (OSError, ValueError, Image.DecompressionBombError) as exc:
+                        raise WorkbenchParseError('无法读取该图片，请检查图片格式、大小和完整性。') from exc
+                    updates['metadata'] = {'width': width, 'height': height, 'is_scanned': True}
+                    return [{
+                        'anchor_type': 'page', 'locator_label': 'P.1', 'page_number': 1,
+                        'content': '[图片资料 P.1]', 'metadata': {'is_scanned': True, 'needs_vision': True},
+                    }], updates, None
                 if kind == ProjectSource.Type.DOCX:
                     return parse_docx_file(file), updates, None
                 try:
@@ -96,6 +112,11 @@ def _publish(source, chunks, updates, media):
         status=ProjectSource.Status.READY,
         error_message='',
     )
+    if source.source_type == ProjectSource.Type.PDF:
+        scanned_pages = sorted({chunk['page_number'] for chunk in chunks if chunk['metadata'].get('is_scanned')})
+        updates['metadata'] = {'has_scanned_pages': bool(scanned_pages), 'scanned_pages': scanned_pages}
+    if 'metadata' in updates:
+        updates['metadata'] = {**source.metadata, **updates['metadata']}
     if source.source_type in (ProjectSource.Type.WEB_URL, ProjectSource.Type.EXTERNAL_VIDEO):
         # Read the title from the locked row so edits during parsing take effect.
         title = source.metadata.get('title')

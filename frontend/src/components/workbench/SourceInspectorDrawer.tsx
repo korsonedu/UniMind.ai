@@ -1,41 +1,28 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ArrowUpRight, Spinner } from '@phosphor-icons/react';
 import { t } from '@/i18n';
-import api from '@/lib/api';
 import { sourceIsProcessing, useWorkbenchSourceDetail } from '@/lib/workbenchApi';
 import type { ProjectSourceSummary, SourceAnchor } from '@/types/workbench';
 import { WorkbenchPlaybackLink } from './CitationPill';
+import { useWorkbenchBlob } from './useWorkbenchBlob';
 import { findAnchoredChunk, formatTimestamp, sourcePlaybackHref, sourceTypeLabel } from './workbenchSourcePresentation';
 
 function PdfPreview({ path, page, title }: { path: string; page: number; title: string }) {
-  const [blobUrl, setBlobUrl] = useState('');
-  const [failed, setFailed] = useState(false);
-  const [attempt, setAttempt] = useState(0);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    let objectUrl: string | undefined;
-    // The serializer returns a Django-reversed /api path. The authenticated client already prefixes /api.
-    api.get<Blob>(path.replace(/^\/api(?=\/)/, ''), { responseType: 'blob', timeout: 120_000, signal: controller.signal }).then(({ data }) => {
-      if (controller.signal.aborted) return;
-      objectUrl = URL.createObjectURL(data);
-      setBlobUrl(objectUrl);
-    }).catch(() => {
-      if (!controller.signal.aborted) setFailed(true);
-    });
-    return () => {
-      controller.abort();
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
-    };
-  }, [path, attempt]);
-
-  if (failed) return <button className="um-agent-button" onClick={() => { setFailed(false); setAttempt(value => value + 1); }}>{t('原文件加载失败，重试')}</button>;
+  const { url: blobUrl, retry } = useWorkbenchBlob(path);
+  if (blobUrl === null) return <button className="um-agent-button" onClick={retry}>{t('原文件加载失败，重试')}</button>;
   if (!blobUrl) return <p className="um-wb-muted" role="status">{t('正在打开 PDF…')}</p>;
   const href = `${blobUrl}#page=${page}`;
   return <div className="um-wb-pdf">
     <a href={href} target="_blank" rel="noopener noreferrer">{t('在新窗口打开 PDF')}<ArrowUpRight size={13} /></a>
     <iframe src={href} title={title} />
   </div>;
+}
+
+function ImagePreview({ path, title }: { path: string; title: string }) {
+  const { url, retry } = useWorkbenchBlob(path);
+  if (url === null) return <button className="um-agent-button" onClick={retry}>{t('原文件加载失败，重试')}</button>;
+  if (!url) return <p className="um-wb-muted" role="status">{t('正在打开图片…')}</p>;
+  return <img className="um-wb-image-preview" src={url} alt={title} />;
 }
 
 function excerpt(text: string, quote?: string) {
@@ -53,13 +40,15 @@ export function SourceInspectorDrawer({ projectId, activeAnchor, summary, conver
 }) {
   const detail = useWorkbenchSourceDetail(projectId, activeAnchor.sourceId, summary);
   const source = detail.data;
-  const [previewAnchor, setPreviewAnchor] = useState<SourceAnchor | null>(null);
-  const preview = previewAnchor === activeAnchor;
+  const [previewChoice, setPreviewChoice] = useState<{ anchor: SourceAnchor; pdf: boolean }>();
   const backButton = useRef<HTMLButtonElement>(null);
   const activeChunkRef = useRef<HTMLElement>(null);
   const activeChunk = source && (activeAnchor.chunkLine
     ? source.chunks.find(chunk => chunk.id === activeAnchor.chunkId)
     : findAnchoredChunk(source.chunks, activeAnchor));
+  const pdfPath = source?.source_type === 'pdf' ? source.file_preview_url : null;
+  const preview = !!pdfPath && (previewChoice?.anchor === activeAnchor ? previewChoice.pdf
+    : activeAnchor.pageNumber != null && (activeAnchor.chunkId == null || !activeChunk));
   useEffect(() => { backButton.current?.focus({ preventScroll: true }); }, []);
   useEffect(() => {
     if (!preview) activeChunkRef.current?.scrollIntoView({
@@ -79,9 +68,9 @@ export function SourceInspectorDrawer({ projectId, activeAnchor, summary, conver
     </header>
     <div className="um-wb-reader-heading">
       <h2>{source?.title ?? summary?.title ?? t('资料原文')}</h2>
-      {source?.file_preview_url && source.source_type === 'pdf' && <div className="um-wb-segments" role="group" aria-label={t('PDF 阅读方式')}>
-        <button type="button" aria-pressed={!preview} onClick={() => setPreviewAnchor(null)}>{t('文本定位视图')}</button>
-        <button type="button" aria-pressed={preview} onClick={() => setPreviewAnchor(activeAnchor)}>{t('原文件预览')}</button>
+      {pdfPath && <div className="um-wb-segments" role="group" aria-label={t('PDF 阅读方式')}>
+        <button type="button" aria-pressed={!preview} onClick={() => setPreviewChoice({ anchor: activeAnchor, pdf: false })}>{t('文本定位视图')}</button>
+        <button type="button" aria-pressed={preview} onClick={() => setPreviewChoice({ anchor: activeAnchor, pdf: true })}>{t('原文件预览')}</button>
       </div>}
       {topPlayback && <WorkbenchPlaybackLink href={topPlayback}>
         {seconds === null ? t('去伴学观看') : t('去伴学观看 ({0})', { 0: formatTimestamp(seconds) })}
@@ -90,9 +79,11 @@ export function SourceInspectorDrawer({ projectId, activeAnchor, summary, conver
     <div className="um-wb-reader-content">
       {detail.isPending && <p className="um-wb-muted" role="status"><Spinner size={16} className="um-wb-spin" />{t('正在读取资料…')}</p>}
       {detail.isError && <button className="um-agent-button" onClick={() => void detail.refetch()}>{t('资料读取失败，重试')}</button>}
-      {preview && source?.file_preview_url
-        ? <PdfPreview path={source.file_preview_url} page={activeChunk?.page_number ?? activeAnchor.pageNumber ?? 1} title={source.title} />
+      {preview && pdfPath && source
+        ? <PdfPreview path={pdfPath} page={activeChunk?.page_number ?? activeAnchor.pageNumber ?? 1} title={source.title} />
         : source && <>
+          {source.source_type === 'image' && source.file_preview_url &&
+            <ImagePreview path={source.file_preview_url} title={source.title} />}
           {sourceIsProcessing(source) && <p className="um-wb-muted" role="status"><Spinner size={16} className="um-wb-spin" />{t('正在解析资料…')}</p>}
           {source.status === 'failed' && <p className="um-wb-error">{source.error_message}</p>}
           {source.status === 'ready' && source.chunks.length === 0 && <p className="um-wb-muted">{t('这份资料暂无可读文本。')}</p>}

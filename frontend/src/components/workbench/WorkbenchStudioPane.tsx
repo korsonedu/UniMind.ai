@@ -1,6 +1,6 @@
 import { useContext, useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowLeft, ArrowUpRight, BookOpenText, Cards, ClipboardText, Copy, FileText, NotePencil, Plus, Sparkle, Trash } from '@phosphor-icons/react';
+import { ArrowLeft, ArrowUpRight, BookOpenText, Cards, ClipboardText, Copy, Exam, FileText, NotePencil, Plus, Sparkle, Trash } from '@phosphor-icons/react';
 import { toast } from 'sonner';
 import { t } from '@/i18n';
 import { MarkdownContent } from '@/components/MarkdownContent';
@@ -10,7 +10,11 @@ import {
 } from '@/components/ui/alert-dialog';
 import { normalizeApiError } from '@/lib/apiError';
 import { useWorkbenchNotes, useWorkbenchStudio } from '@/lib/workbenchStudioApi';
-import type { ProjectNote, ProjectSourceSummary, StudioKind } from '@/types/workbench';
+import { useWorkbenchQuestionBanks } from '@/lib/workbenchQuestionBankApi';
+import type { ProjectNote, ProjectQuestionBankSummary, ProjectSourceSummary, StudioKind } from '@/types/workbench';
+import { CreateQuestionBankDialog } from './qbank/CreateQuestionBankDialog';
+import { QuestionBankModal } from './qbank/QuestionBankModal';
+import { QuestionBankSection } from './qbank/QuestionBankSection';
 import { FlashcardDeckView } from './FlashcardDeckView';
 import { StudioQuizView } from './StudioQuizView';
 import { WorkbenchCitationContext, workbenchCitationMarkdown } from './workbenchCitations';
@@ -52,12 +56,23 @@ function StudioNoteEditor({ note, saving, onSave, onBack }: {
   </form>;
 }
 
-export function WorkbenchStudioPane({ projectId, selected }: {
+export function WorkbenchStudioPane({ projectId, sources, selected, onAskXiaoYu }: {
   projectId: number;
+  sources: ProjectSourceSummary[];
   selected: ProjectSourceSummary[];
+  onAskXiaoYu: (prompt: string) => void;
 }) {
   const studio = useWorkbenchStudio(projectId);
   const notes = useWorkbenchNotes(projectId);
+  const questionBanks = useWorkbenchQuestionBanks(projectId);
+  const [creatingBank, setCreatingBank] = useState(false);
+  const [createBankError, setCreateBankError] = useState<string>();
+  const [activeBank, setActiveBank] = useState<ProjectQuestionBankSummary>();
+  const bankOpener = useRef<HTMLElement>(null);
+  const closeBank = (restoreFocus = true) => {
+    setActiveBank(undefined);
+    if (restoreFocus) requestAnimationFrame(() => bankOpener.current?.focus());
+  };
   const citationContext = useContext(WorkbenchCitationContext);
   if (!citationContext) throw new Error('WorkbenchStudioPane requires WorkbenchCitationContext.');
   const [view, navigate] = useState<StudioView | null>(null);
@@ -166,8 +181,22 @@ export function WorkbenchStudioPane({ projectId, selected }: {
               <Icon size={20} weight="duotone" /><strong>{t(title)}</strong><small>{t(description)}</small>
             </button>
           </div>)}
+          <div className="um-wb-studio-action qbank-create-card">
+            <button type="button" onClick={event => {
+              bankOpener.current = event.currentTarget;
+              setCreateBankError(undefined);
+              setCreatingBank(true);
+            }}>
+              <Exam size={21} weight="duotone" /><strong>{t('电子题库')}</strong>
+              <small>{t('将上传的题库/试卷资料 1:1 电子化，支持刷题、背题、模考与错题重刷')}</small>
+            </button>
+          </div>
         </div>
         {generateHint && <p id="wb-studio-source-hint" className="um-wb-muted">{generateHint}</p>}
+        <QuestionBankSection projectId={projectId} banks={questionBanks} onOpen={(bank, opener) => {
+          bankOpener.current = opener;
+          setActiveBank(bank);
+        }} />
         <section className="um-wb-studio-section">
           <h3>{t('生成记录')}</h3>
           {studio.list.isPending ? <p role="status" className="um-wb-muted">{t('正在读取生成记录…')}</p>
@@ -189,5 +218,18 @@ export function WorkbenchStudioPane({ projectId, selected }: {
         </section>
       </>}
     </div>
+    {creatingBank && <CreateQuestionBankDialog sources={sources} selected={selected} busy={questionBanks.create.isPending}
+      error={createBankError} onClose={() => {
+        setCreatingBank(false);
+        requestAnimationFrame(() => bankOpener.current?.focus());
+      }} onCreate={draft => {
+        setCreateBankError(undefined);
+        questionBanks.create.mutate(draft, {
+          onSuccess: bank => { setCreatingBank(false); setActiveBank(bank); },
+          onError: cause => setCreateBankError(normalizeApiError(cause, t('题库创建失败，请重试。')).message),
+        });
+      }} />}
+    {activeBank && <QuestionBankModal key={activeBank.id} projectId={projectId} bankId={activeBank.id} title={activeBank.title}
+      onClose={closeBank} onSelectSource={citationContext.onSelect} onAskXiaoYu={onAskXiaoYu} />}
   </>;
 }

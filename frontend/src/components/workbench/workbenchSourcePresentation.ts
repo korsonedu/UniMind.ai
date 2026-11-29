@@ -6,6 +6,7 @@ export function sourceTypeLabel(source: ProjectSourceSummary) {
     case 'pdf': return 'PDF';
     case 'pptx': return 'PPT';
     case 'docx': return 'Word';
+    case 'image': return t('图片');
     case 'text': return t('文本');
     case 'web_url': return t('网页');
     case 'course': return t('课程');
@@ -21,6 +22,7 @@ export function sourceUnitLabel(source: ProjectSourceSummary) {
   const values = { 0: source.unit_count };
   switch (source.source_type) {
     case 'pdf': return t('{0} 页', values);
+    case 'image': return t('{0} 张图片', values);
     case 'pptx': return t('{0} 页 PPT', values);
     case 'uploaded_media':
     case 'external_video': return t('{0} 段字幕', values);

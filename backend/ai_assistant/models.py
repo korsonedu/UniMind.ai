@@ -5,7 +5,7 @@ from django.db import models, transaction
 from django.conf import settings
 from django.db.models.fields.json import KeyTextTransform
 from django.db.models.functions import Cast
-from django.db.models.signals import pre_delete
+from django.db.models.signals import post_delete, pre_delete
 from django.dispatch import receiver
 from django.utils import timezone
 from django.utils.text import get_valid_filename
@@ -62,6 +62,7 @@ def workbench_source_upload_path(instance, filename):
 class ProjectSource(models.Model):
     class Type(models.TextChoices):
         PDF = 'pdf', 'PDF'
+        IMAGE = 'image', '图片'
         PPTX = 'pptx', 'PPT'
         DOCX = 'docx', 'Word'
         TEXT = 'text', '文本/Markdown'
@@ -203,6 +204,130 @@ class ProjectStudioArtifact(models.Model):
     )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-created_at']
+
+
+class ProjectQuestionBank(models.Model):
+    class Status(models.TextChoices):
+        PENDING = 'pending', '等待处理'
+        PROCESSING = 'processing', '识别中'
+        READY = 'ready', '就绪'
+        PARTIAL = 'partial', '部分完成'
+        FAILED = 'failed', '失败'
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    project = models.ForeignKey(ConversationProject, on_delete=models.CASCADE, related_name='question_banks')
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='project_question_banks')
+    title = models.CharField(max_length=240)
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.PENDING)
+    error_message = models.TextField(blank=True, default='')
+    source_ids = models.JSONField(default=list, blank=True)
+    answer_source_ids = models.JSONField(default=list, blank=True)
+    total_units = models.PositiveIntegerField(default=0)
+    processed_units = models.PositiveIntegerField(default=0)
+    question_count = models.PositiveIntegerField(default=0)
+    schema_version = models.CharField(max_length=16, default='1.0')
+    metadata = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-created_at']
+        indexes = [models.Index(fields=['project', 'created_at'])]
+
+
+WORKBENCH_FIGURE_PREFIX = 'workbench_qbank_figures/'
+
+
+def workbench_qbank_figure_upload_path(instance, filename):
+    return f'{WORKBENCH_FIGURE_PREFIX}{instance.bank_id}/{instance.pk}.png'
+
+
+class ProjectQuestionItem(models.Model):
+    class Type(models.TextChoices):
+        SINGLE_CHOICE = 'single_choice', '单选题'
+        MULTIPLE_CHOICE = 'multiple_choice', '多选题'
+        TRUE_FALSE = 'true_false', '判断题'
+        FILL_BLANK = 'fill_blank', '填空题'
+        SUBJECTIVE = 'subjective', '主观题'
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    bank = models.ForeignKey(ProjectQuestionBank, on_delete=models.CASCADE, related_name='items')
+    order_index = models.PositiveIntegerField(default=0)
+    number_label = models.CharField(max_length=40, blank=True, default='')
+    section_title = models.CharField(max_length=200, blank=True, default='')
+    question_type = models.CharField(max_length=24, choices=Type.choices)
+    material_stem = models.TextField(blank=True, default='')
+    prompt = models.TextField()
+    options = models.JSONField(default=list, blank=True)
+    correct_answer = models.JSONField(null=True, blank=True)
+    has_official_answer = models.BooleanField(default=False)
+    explanation = models.TextField(blank=True, default='')
+    rubric = models.JSONField(default=list, blank=True)
+    has_figure = models.BooleanField(default=False)
+    figure_image = models.FileField(upload_to=workbench_qbank_figure_upload_path, max_length=255,
+                                    blank=True, null=True)
+    figure_caption = models.CharField(max_length=240, blank=True, default='')
+    source = models.ForeignKey(ProjectSource, null=True, blank=True, on_delete=models.SET_NULL,
+                               related_name='question_items')
+    source_chunk_id = models.PositiveIntegerField(null=True, blank=True)
+    source_page = models.PositiveIntegerField(null=True, blank=True)
+    source_locator = models.CharField(max_length=120, blank=True, default='')
+    source_quote = models.TextField(blank=True, default='')
+    confidence = models.FloatField(default=1.0)
+    is_edited = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['order_index', 'created_at']
+        indexes = [models.Index(fields=['bank', 'order_index'])]
+
+
+@receiver(post_delete, sender=ProjectQuestionItem)
+def delete_workbench_qbank_figure(sender, instance, using, **kwargs):
+    figure = instance.figure_image
+    if figure and figure.name.startswith(f'{WORKBENCH_FIGURE_PREFIX}{instance.bank_id}/'):
+        transaction.on_commit(lambda: figure.storage.delete(figure.name), using=using, robust=True)
+
+
+class ProjectQuestionProgress(models.Model):
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='project_question_progress')
+    bank = models.ForeignKey(ProjectQuestionBank, on_delete=models.CASCADE, related_name='progress_records')
+    item = models.ForeignKey(ProjectQuestionItem, on_delete=models.CASCADE, related_name='progress_records')
+    last_answer = models.JSONField(null=True, blank=True)
+    is_correct = models.BooleanField(null=True, blank=True)
+    last_score = models.FloatField(null=True, blank=True)
+    last_feedback = models.TextField(blank=True, default='')
+    last_grading_method = models.CharField(max_length=32, blank=True, default='')
+    attempt_count = models.PositiveIntegerField(default=0)
+    wrong_count = models.PositiveIntegerField(default=0)
+    is_favorite = models.BooleanField(default=False)
+    user_note = models.TextField(blank=True, default='')
+    last_answered_at = models.DateTimeField(null=True, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=['user', 'item'], name='uniq_wb_qbank_user_item_progress'),
+        ]
+
+
+class ProjectQuestionExamAttempt(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    bank = models.ForeignKey(ProjectQuestionBank, on_delete=models.CASCADE, related_name='exam_attempts')
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE,
+                             related_name='project_question_exam_attempts')
+    duration_seconds = models.PositiveIntegerField(default=0)
+    score = models.FloatField(default=0)
+    max_score = models.FloatField(default=0)
+    correct_count = models.PositiveIntegerField(default=0)
+    answered_count = models.PositiveIntegerField(default=0)
+    total_count = models.PositiveIntegerField(default=0)
+    results = models.JSONField(default=list, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
         ordering = ['-created_at']
