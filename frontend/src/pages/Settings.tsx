@@ -15,7 +15,6 @@ import { Switch } from '@/components/ui/switch';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { Portal as TooltipPortal } from '@radix-ui/react-tooltip';
-import { getLearningReminderSettings, updateLearningReminderSetting } from '@/lib/learningReminders';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { useAuthStore, flushNativeToken } from '@/store/useAuthStore';
 import { useInstitutionStore } from '@/store/useInstitutionStore';
@@ -64,7 +63,6 @@ export const Settings: React.FC = () => {
     : requestedSection === 'advanced' ? 'agent-connections' : requestedSection;
   const setSection = (value: string) => setParams(previous => { const next = new URLSearchParams(previous); next.set('section', value); return next; }, { replace: true });
   const [editing, setEditing] = useState<'profile' | 'email' | 'password' | null>(null);
-  const [reminders, setReminders] = useState(getLearningReminderSettings);
   const [accountError, setAccountError] = useState(false);
   const [query, setQuery] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
