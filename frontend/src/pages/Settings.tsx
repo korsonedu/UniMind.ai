@@ -205,7 +205,6 @@ export const Settings: React.FC = () => {
         {current?.id === 'notifications' && <>
           <h3 className="um-settings-group-title">{t("练习提醒")}</h3>
           <section className="um-settings-group">
-            <div className="um-settings-row"><div><label htmlFor="settings-question-reminder">{t("题型提醒")}</label></div><Switch id="settings-question-reminder" checked={reminders.questionType} onCheckedChange={value => setReminders(updateLearningReminderSetting('questionType', value))} /></div>
           </section>
           <DesktopSettings key="notifications" section="notifications" />
         </>}
