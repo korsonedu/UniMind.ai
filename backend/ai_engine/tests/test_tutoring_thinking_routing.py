@@ -266,14 +266,17 @@ def test_both_ulr_turns_include_the_same_disclosure_policy(monkeypatch, settings
     ('请讲解解题步骤', False, False), ('请给出公式推导', False, False), ('这个公式怎么用？', False, False),
     ('请画出函数图', False, True), ('请画一张示意图', False, True), ('Show this on a chart', False, True),
     ('请解释这张示意图', True, False), ('What does this diagram show?', True, False),
-    ('请重画这张示意图', True, True), ('Draw a free-body diagram', True, True),
+    ('Use the sketch to explain the diagram.', True, False), ('What does the function plot show?', True, False),
+    ('请重画这张示意图', True, True), ('Draw a free-body diagram', True, True), ('Please sketch another graph.', True, True),
 ])
 def test_presentation_routing_responds_to_visual_requests(message, attached_visual, uses_visual):
     from ai_assistant.services.runtime.tool_routing import grouped_tools
     from ai_assistant.services.views.cards import PRESENTATION_TOOL
 
-    tools, _, _ = grouped_tools([PRESENTATION_TOOL], message, attached_visual=attached_visual)
+    tools, groups, _ = grouped_tools([PRESENTATION_TOOL], message, attached_visual=attached_visual)
     assert any(tool['function']['name'] == 'present_learning_visual' for tool in tools) == uses_visual
+    if attached_visual:
+        assert ('presentation' in groups) == uses_visual
 
 
 @pytest.fixture

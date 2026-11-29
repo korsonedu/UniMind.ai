@@ -9,7 +9,8 @@ from .ulr_continuation import SHORT_ACCEPTANCES, short_reply
 
 VISUAL_CREATION_REQUEST = re.compile(
     r'(?:画|绘制|生成|制作|新建|重画|重绘)[^，。！？\n]{0,18}(?:图|卡片)|用(?:图|卡片)展示'
-    r'|\b(?:draw|plot|sketch|redraw|visuali[sz]e)\b'
+    r'|(?:^|[.!?]\s+|\b(?:please|can you|could you|would you)\s+)(?:draw|plot|sketch|redraw|visuali[sz]e)\b'
+    r'|\b(?:draw|plot|sketch|redraw|visuali[sz]e)\s+(?:me\s+)?(?:a|an|another|this|it)\b'
     r'|\b(?:create|generate|make|render|show)\s+(?:me\s+)?(?:a|an|another|a new)\s+(?:\w+\s+){0,3}'
     r'(?:chart|diagram|graph|plot|visual card)\b|\bshow\b[^.!?\n]{0,40}\b(?:as|on)\s+(?:a|an)\s+(?:chart|diagram|graph|plot)\b',
     re.I,
@@ -58,7 +59,8 @@ def grouped_tools(allowed, message, recent_messages=None, project=False, *, atta
         # This only selects tools to show. The model still receives the actual reply and its context.
         message = recent_messages[-2]['content']
     definitions = {t['function']['name']: t for t in allowed}
-    if attached_visual and not VISUAL_CREATION_REQUEST.search(message):
+    visual_creation = attached_visual and VISUAL_CREATION_REQUEST.search(message)
+    if attached_visual and not visual_creation:
         definitions.pop('present_learning_visual', None)
     groups = {key: {'title': title, 'description': description,
                    'tools': [definitions[name] for name in names if name in definitions]}
@@ -88,7 +90,7 @@ def grouped_tools(allowed, message, recent_messages=None, project=False, *, atta
         initial = 'mastery'
     if any(word in message for word in ('诊断', '初始评估')):
         initial = 'practice'
-    if (not attached_visual or 'presentation' in groups) and any(word in message.lower() for word in (
+    if visual_creation or not attached_visual and any(word in message.lower() for word in (
         '函数图', '几何图', '示意图', '图表', '展示卡片', '可视化卡片', '选项卡', '回复选项',
         'function plot', 'function graph', 'diagram', 'chart', 'visual card',
     )):
