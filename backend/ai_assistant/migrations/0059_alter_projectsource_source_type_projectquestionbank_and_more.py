@@ -10,7 +10,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ("ai_assistant", "0057_merge_workbench_and_rsi"),
+        ("ai_assistant", "0058_learning_component_template"),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
 
