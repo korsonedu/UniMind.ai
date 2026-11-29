@@ -160,3 +160,192 @@ def test_large_graph_retains_only_its_strongest_normalized_neighbors():
     state = StudentMasteryState()
     model.update(state, "kc", True)
     assert set(state.theta_kc) == {"kc", *range(37, 101)}
+
+
+def test_question_credit_is_order_invariant_with_overlapping_graph_edges():
+    config = MasteryConfig(global_prior=0.5)
+    model = UnifiedMasteryEstimator(
+        config,
+        kc_priors={"a": 0.4, "b": 0.6},
+        kc_graph={"a": [("b", 1), ("neighbor", 1)], "b": [("a", 1), ("neighbor", 2)]},
+    )
+    states = [StudentMasteryState(theta_kc={"a": 0.35, "b": -0.2, "neighbor": 3.99}) for _ in range(2)]
+    weights = {"a": 1, "b": 3}
+    p = model.predict_question(states[0], ["a", "b"], question_id="q", ts_sec=0, kc_weights=weights)
+    for state, kcs in zip(states, (["a", "b"], ["b", "a"])):
+        before = state.to_dict()
+        assert model.predict_question(state, kcs, question_id="q", ts_sec=0, kc_weights=weights) == p
+        assert state.to_dict() == before
+        assert model.update_question(
+            state, kcs, True, question_id="q", ts_sec=0, assistance="hint", kc_weights=weights,
+        ) == p
+    assert states[0] == states[1]
+    state = states[0]
+    residual = 0.35 * (1 - p)
+    assert state.total_attempts == state.question_attempts["q"] == 0.35
+    assert state.last_ts_sec == 0
+    assert state.theta_global == pytest.approx(config.lr_global * residual)
+    assert state.theta_question["q"] == pytest.approx(residual)
+    assert state.kc_wins == pytest.approx({"a": 0.35 / 4, "b": 0.35 * 3 / 4})
+    assert json.loads(json.dumps(state.to_dict(), allow_nan=False))["question_memory"]["a"]["q"] == [
+        round(residual, 6), 0,
+    ]
+
+
+def test_single_kc_and_duplicate_labels_use_identical_state_updates():
+    model = UnifiedMasteryEstimator(question_discriminations={"q": 1.5}, kc_graph={"a": [("b", 1)]})
+    states = [StudentMasteryState() for _ in range(3)]
+    for ts_sec, label in ((0, True), (3600, False), (None, True), (DAY, True)):
+        options = {"question_id": "q", "ts_sec": ts_sec}
+        score = model.predict(states[0], "a", **options)
+        assert model.update(states[0], "a", label, **options) == score
+        for state, kcs in zip(states[1:], (["a"], ["a", "a"])):
+            assert model.predict_question(state, kcs, **options) == score
+            assert model.update_question(state, kcs, label, **options) == score
+        assert states[0] == states[1] == states[2]
+
+
+def test_question_level_prior_counts_split_one_observation_across_distinct_kcs():
+    config = MasteryConfig(prior_strength=2.0)
+    model = UnifiedMasteryEstimator.fit_question_priors(
+        [
+            ("shared", ("a", "a", "b"), 1, "first", 0),
+            ("single", ("a",), 0, ("second", 0)),
+        ],
+        config=config,
+    )
+    state = StudentMasteryState()
+    parent_a = 1.5 / 3.5
+    parent_b = 1.5 / 2.5
+    assert model.config.global_prior == 0.5
+    assert model.predict(state, "a") == pytest.approx(parent_a)
+    assert model.predict(state, "b") == pytest.approx(parent_b)
+    assert model.predict_question(state, ["b", "a"], question_id="shared") == pytest.approx(
+        (1 + parent_a + parent_b) / 3,
+    )
+    # Each student contributes only their first answer. Their pre-answer ability is zero.
+    assert model.question_discriminations == {"shared": 1.0, "single": 1.0}
+
+
+def test_discrimination_replay_is_isolated_from_the_students_future_answers(monkeypatch):
+    points_by_item = []
+
+    def record_points(points, intercept, regularization):
+        points_by_item.append(points)
+        return 1.0
+
+    monkeypatch.setattr(UnifiedMasteryEstimator, "_fit_discrimination", staticmethod(record_points))
+
+    def fit(future_answer):
+        points_by_item.clear()
+        UnifiedMasteryEstimator.fit_question_priors([
+            ("start", ("a",), 1, "first", 0),
+            ("probe", ("a",), 0, "first", None),
+            ("future", ("a",), future_answer, "first", DAY),
+            ("start", ("a",), 0, "second", 0),
+            ("future", ("a",), 1, "second", DAY),
+        ])
+        # The only one-point item is the probe.
+        return next(points[0][0] for points in points_by_item if len(points) == 1)
+
+    assert fit(0) == fit(1) > 0
+
+
+@pytest.mark.parametrize("scale,half_life", enumerate((3600, DAY, 7 * DAY, 30 * DAY, None)))
+def test_each_practice_scale_decays_lazily_and_keeps_only_timed_finite_evidence(scale, half_life):
+    config = MasteryConfig(
+        global_prior=0.5, w_global=0, w_recent=0, w_kc=0, w_question_memory=0,
+        practice_scale_weights=tuple(float(index == scale) for index in range(5)),
+    )
+    model = UnifiedMasteryEstimator(config)
+    state = StudentMasteryState()
+    model.update_question(state, ["a", "b"], True, ts_sec=0)
+    model.update_question(state, ["a", "b"], False, ts_sec=None, assistance="hint")
+    assert state.kc_practice_buckets["a"] == ((0.5, 0.0),) * 4
+    assert state.kc_recent["a"] == (0.5, 0.0)
+    assert state.kc_wins["a"] == 0.5
+    assert state.kc_fails["a"] == 0.175
+    assert state.last_practice_ts_sec["a"] == 0
+
+    before = state.to_dict()
+    t = half_life or 100 * DAY
+    p = model.predict(state, "a", ts_sec=t)
+    logit = math.log(p / (1 - p))
+    if half_life is None:
+        assert logit == pytest.approx(config.w_log_wins * math.log1p(0.5) - config.w_log_fails * math.log1p(0.175))
+    else:
+        assert logit == pytest.approx(config.w_log_wins * math.log1p(0.25))
+    assert state.to_dict() == before
+    assert model.update_question(state, ["a"], False, ts_sec=t) == p
+    if half_life is not None:
+        assert state.kc_practice_buckets["a"][scale] == (0.25, 1.0)
+
+
+def test_bounded_discrimination_finds_nll_minimum_and_leaves_cold_default():
+    intercept, strength = 0.3, 25.0
+    separation = [(-1.0, False), (1.0, True)] * 25
+    noisy = [(-0.75, True), (0.75, False), (-0.75, False), (0.75, True)] * 8
+
+    def objective(slope, points):
+        values = [(intercept + slope * ability, label) for ability, label in points]
+        return sum(math.log1p(math.exp(z)) - label * z for z, label in values) + strength / 2 * (slope - 1) ** 2
+
+    fit = UnifiedMasteryEstimator._fit_discrimination
+    steep, flat = fit(separation, intercept, strength), fit(noisy, intercept, strength)
+    assert 0.5 < flat < 1 < steep < 2
+    for slope, points in ((steep, separation), (flat, noisy)):
+        assert objective(slope, points) < min(objective(slope - 0.0001, points), objective(slope + 0.0001, points))
+    assert fit(separation * 100, intercept, strength) == 2.0
+    assert fit(noisy * 100, intercept, strength) == 0.5
+    assert fit([], intercept, strength) == 1.0
+    assert abs(fit(separation[:1], intercept, strength) - 1.0) < abs(steep - 1.0)
+
+    config = MasteryConfig(w_global=1)
+    model = UnifiedMasteryEstimator(
+        config, question_priors={"steep": 0.2, "cold": 0.2}, question_discriminations={"steep": 10.0},
+    )
+    state = StudentMasteryState(theta_global=0.5)
+    for qid, slope in (("steep", 2.0), ("cold", 1.0)):
+        score = model.predict_question(state, ["a", "b"], question_id=qid)
+        assert math.log(score / (1 - score)) == pytest.approx(math.log(0.2 / 0.8) + slope * 0.5)
+
+
+@pytest.mark.django_db
+def test_service_shrinks_and_bounds_opt_in_item_discrimination(user):
+    from django.utils import timezone
+    from quizzes.memorix.service import estimate_user_mastery
+    from quizzes.models import ExamQuestionResult, ItemParameter, KnowledgePoint, Question, QuizExam
+    from users.models import Institution
+
+    inst = Institution.objects.create(name="Memorix", slug="memorix")
+    other = Institution.objects.create(name="Other", slug="other")
+    user.institution = inst
+    user.save(update_fields=["institution"])
+
+    kc = KnowledgePoint.objects.create(name="Memorix KC", subject="数学")
+    history, supported, weak, clamped, cold = [
+        Question.objects.create(knowledge_point=kc, text=label, correct_answer="A")
+        for label in ("history", "supported", "weak", "clamped", "cold")
+    ]
+    ItemParameter.objects.create(question=supported, institution=inst, discrimination=2, responses_count=200)
+    ItemParameter.objects.create(question=weak, institution=inst, discrimination=2, responses_count=1)
+    ItemParameter.objects.create(question=clamped, institution=inst, discrimination=10, responses_count=200)
+    ItemParameter.objects.create(question=cold, institution=inst, discrimination=2, responses_count=0)
+    ItemParameter.objects.create(question=cold, institution=other, discrimination=2, responses_count=1000)
+    exam = QuizExam.objects.create(user=user, status="graded", total_questions=1, graded_count=1)
+    now = timezone.now()
+    ExamQuestionResult.objects.create(
+        exam=exam, question=history, position=1, status="graded", is_correct=True, graded_at=now,
+        score=1, max_score=1,
+    )
+    ids = [question.id for question in (supported, weak, clamped, cold)]
+    default = estimate_user_mastery(user, ids, now=now)["predictions"]
+    opted_in = estimate_user_mastery(user, ids, now=now, use_item_discrimination=True)["predictions"]
+    assert len(set(default.values())) == 1
+    assert opted_in[cold.id] == default[cold.id]
+    assert opted_in[cold.id] < opted_in[weak.id] < opted_in[supported.id] < opted_in[clamped.id]
+
+    model = UnifiedMasteryEstimator(question_priors={clamped.id: 0.5}, question_discriminations={clamped.id: 2.0})
+    state = StudentMasteryState()
+    model.update(state, kc.id, True, question_id=history.id, ts_sec=now.timestamp())
+    assert opted_in[clamped.id] == round(model.predict(state, kc.id, question_id=clamped.id, ts_sec=now.timestamp()), 4)
