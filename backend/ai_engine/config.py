@@ -1,4 +1,7 @@
 import os
+import re
+import threading
+import time
 
 # ── Model provider defaults ──
 FALLBACK_FAST = 'deepseek-v4-flash'     # 轻量任务：对话、分类、解析、schema修复（原生支持多模态视觉）
@@ -107,8 +110,10 @@ def get_model_for_task(operation: str = 'general'):
         if op_lower in _CHAT_THINKING_OPERATIONS and _thinking_allowed('AI_CHAT_THINKING'):
             thinking = 'high'
 
+    api_keys = _get_api_keys()
     return {
-        "api_key": _get_api_key(),
+        "api_key": api_keys[0] if api_keys else "",
+        "api_keys": api_keys,
         "base_url": _get_base_url(),
         "model": model,
         "thinking": thinking,
@@ -135,17 +140,88 @@ def get_vision_model_for_task(operation: str = 'general'):
     base_cfg = get_model_for_task(operation)
     vision_model = os.getenv('AI_MODEL_VISION') or FALLBACK_VISION
     vision_base_url = os.getenv('AI_VISION_BASE_URL') or base_cfg['base_url']
-    vision_api_key = os.getenv('AI_VISION_API_KEY') or base_cfg['api_key']
+    vision_keys = _parse_api_keys(os.getenv('AI_VISION_API_KEYS', ''), os.getenv('AI_VISION_API_KEY', ''))
+    if not vision_keys:
+        vision_keys = list(base_cfg.get('api_keys') or ([base_cfg['api_key']] if base_cfg.get('api_key') else []))
     return {
-        "api_key": vision_api_key,
+        "api_key": vision_keys[0] if vision_keys else "",
+        "api_keys": tuple(vision_keys),
         "base_url": vision_base_url,
         "model": vision_model,
         "thinking": base_cfg['thinking'] if _thinking_allowed('AI_VISION_THINKING') else None,
     }
 
 
+_KEY_SPLIT_RE = re.compile(r'[\s,;]+')
+_KEY_POOL_LOCK = threading.Lock()
+_KEY_COOLDOWN_UNTIL: dict[str, float] = {}
+_KEY_RR_CURSOR = 0
+
+
+def _parse_api_keys(*raw_values: str) -> list[str]:
+    keys: list[str] = []
+    seen: set[str] = set()
+    for raw in raw_values:
+        if not raw:
+            continue
+        for token in _KEY_SPLIT_RE.split(str(raw).strip()):
+            cleaned = token.strip()
+            if cleaned and cleaned not in seen:
+                seen.add(cleaned)
+                keys.append(cleaned)
+    return keys
+
+
+def _get_api_keys() -> tuple[str, ...]:
+    return tuple(_parse_api_keys(os.getenv('LLM_API_KEYS', ''), os.getenv('LLM_API_KEY', '')))
+
+
 def _get_api_key():
-    return os.getenv('LLM_API_KEY', '')
+    keys = _get_api_keys()
+    return keys[0] if keys else ''
+
+
+def ordered_api_keys(keys) -> list[str]:
+    """Return candidate API keys with healthy keys first (round-robin), cooled-down keys last."""
+    global _KEY_RR_CURSOR
+    cleaned = _parse_api_keys(*([keys] if isinstance(keys, str) else list(keys or ())))
+    if len(cleaned) <= 1:
+        return cleaned
+    now = time.monotonic()
+    with _KEY_POOL_LOCK:
+        healthy = [k for k in cleaned if _KEY_COOLDOWN_UNTIL.get(k, 0.0) <= now]
+        cooled = sorted(
+            (k for k in cleaned if _KEY_COOLDOWN_UNTIL.get(k, 0.0) > now),
+            key=lambda k: _KEY_COOLDOWN_UNTIL.get(k, 0.0),
+        )
+        if healthy:
+            offset = _KEY_RR_CURSOR % len(healthy)
+            _KEY_RR_CURSOR += 1
+            healthy = healthy[offset:] + healthy[:offset]
+        return healthy + cooled
+
+
+def mark_api_key_unavailable(api_key: str, *, status_code: int) -> None:
+    """Cool down an API key after auth/quota/rate-limit failure so subsequent calls fail over."""
+    cleaned = (api_key or '').strip()
+    if not cleaned:
+        return
+    if status_code in {401, 402}:
+        cooldown = 1800.0
+    elif status_code == 429:
+        cooldown = 60.0
+    else:
+        return
+    with _KEY_POOL_LOCK:
+        _KEY_COOLDOWN_UNTIL[cleaned] = max(_KEY_COOLDOWN_UNTIL.get(cleaned, 0.0), time.monotonic() + cooldown)
+
+
+def reset_api_key_pool_state() -> None:
+    """Clear in-memory key cooldown and round-robin state (for tests)."""
+    global _KEY_RR_CURSOR
+    with _KEY_POOL_LOCK:
+        _KEY_COOLDOWN_UNTIL.clear()
+        _KEY_RR_CURSOR = 0
 
 
 def _get_base_url():
