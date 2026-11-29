@@ -1,13 +1,25 @@
 """Bilingual misconception retrieval and optional cognitive error-diff diagnosis."""
 
-from collections import Counter, defaultdict
-from dataclasses import dataclass
+from collections import Counter, OrderedDict, defaultdict
+from dataclasses import asdict, dataclass
+from functools import lru_cache
+from hashlib import sha256
 import json
+import logging
 import math
+import os
+from pathlib import Path
 import re
-from typing import Callable, Dict, Iterable, List, Optional, Sequence, Tuple
+from tempfile import NamedTemporaryFile
+from threading import Lock
+from typing import Callable, Dict, Iterable, List, Sequence, Tuple
 from unicodedata import normalize
 
+import httpx
+import numpy as np
+
+
+logger = logging.getLogger(__name__)
 
 _EN_STOPWORDS = frozenset(
     "a an and are as at be by for from has have how in is it of on or that the this to was were "
@@ -43,8 +55,157 @@ _LEFT_OPERAND = re.compile(r"(?:[\d)\]]|\b[a-z])\s*\Z")
 _MATH_HINT_WEIGHT = 0.25
 _CONTRAST_WEIGHT = 0.01
 _HYPOTHESIS_WEIGHT = 3.0
-_PROMPT_CANDIDATES = 40
+_PROMPT_CANDIDATES = 35
+_REFINEMENT_CANDIDATES = 25
 _PROMPT_RANKED_IDS = 25
+_EMBEDDING_FORMAT_VERSION = "misconception-v1"
+_QWEN_QUERY_INSTRUCTION = "Retrieve the misconception that best explains the student's observed error."
+_STRUCTURED_FIELDS = re.compile(
+    r"^(?:Question|Correct answer|Student answer|Feedback|Explanation|Topic):[ \t]*",
+    re.MULTILINE,
+)
+
+
+class EmbeddingValidationError(ValueError):
+    """An embedding response violates the vector contract."""
+
+
+class EmbeddingUnavailable(RuntimeError):
+    """The embedding service could not fulfill a request."""
+
+
+def _text_hash(text: str) -> str:
+    return sha256(text.encode("utf-8")).hexdigest()
+
+
+def _normalize_vectors(vectors, count: int, dimensions: int | None = None) -> np.ndarray:
+    try:
+        matrix = np.asarray(vectors)
+    except (TypeError, ValueError, OverflowError) as error:
+        raise EmbeddingValidationError("Embedding dimensions are inconsistent") from error
+    if matrix.ndim == 0 or len(matrix) != count:
+        raise EmbeddingValidationError("Embedding count differs from input count")
+    if matrix.ndim != 2 or not matrix.shape[1] or (dimensions and matrix.shape[1] != dimensions):
+        raise EmbeddingValidationError("Embedding dimensions differ from expected dimensions")
+    if matrix.dtype.kind not in "iuf":
+        raise EmbeddingValidationError("Embedding coordinates must be numbers")
+    matrix = matrix.astype(np.float64, copy=False)
+    norms = np.linalg.norm(matrix, axis=1)
+    if not np.isfinite(matrix).all() or not np.isfinite(norms).all() or np.any(norms <= 0):
+        raise EmbeddingValidationError("Embedding vectors must be finite and have nonzero L2 norms")
+    return matrix / norms[:, None]
+
+
+class _EmbeddingClient:
+    def __init__(self, base_url, model, api_key, dimensions, batch_size, cache_dir):
+        from knowledge_builder.embedding_client import _embeddings_endpoint, _should_send_dimensions
+
+        self._endpoint = _embeddings_endpoint(base_url)
+        self._headers = {"Authorization": f"Bearer {api_key}"}
+        self._body = {"model": model}
+        if _should_send_dimensions(model, dimensions):
+            self._body["dimensions"] = dimensions
+        self._dimensions = dimensions
+        self._batch_size = batch_size
+        self.query_instruction = _QWEN_QUERY_INSTRUCTION if "qwen3-embedding" in model.casefold() else ""
+
+        namespace = _text_hash(json.dumps([base_url, model, dimensions, _EMBEDDING_FORMAT_VERSION]))
+        self._cache_dir = Path(cache_dir) / namespace if cache_dir else None
+        self._vectors = OrderedDict()
+        self._lock = Lock()
+
+    def _request(self, client: httpx.Client, texts: list[str]) -> np.ndarray:
+        from knowledge_builder.embedding_client import _validated_matrix
+        from knowledge_builder.exceptions import EmbeddingError
+
+        try:
+            response = client.post(self._endpoint, headers=self._headers, json={**self._body, "input": texts})
+            response.raise_for_status()
+        except httpx.HTTPStatusError as error:
+            raise EmbeddingUnavailable(f"HTTP {error.response.status_code}") from error
+        except httpx.RequestError as error:
+            raise EmbeddingUnavailable(type(error).__name__) from error
+        try:
+            return _validated_matrix(response.json(), len(texts), self._dimensions)
+        except (EmbeddingError, ValueError, OverflowError) as error:
+            raise EmbeddingValidationError(f"Invalid embedding response: {error}") from error
+
+    def _save_vector(self, key: str, vector: np.ndarray) -> None:
+        self._cache_dir.mkdir(parents=True, exist_ok=True)
+        with NamedTemporaryFile(dir=self._cache_dir, delete=False) as temp:
+            path = Path(temp.name)
+            try:
+                np.save(temp, vector, allow_pickle=False)
+                temp.close()
+                path.replace(self._cache_dir / f"{key}.npy")
+            finally:
+                path.unlink(missing_ok=True)
+
+    def __call__(self, texts: list[str]) -> np.ndarray:
+        return self._embed(texts, persist=False)
+
+    @lru_cache(maxsize=4)
+    def catalog_matrix(self, catalog_hash: str, texts: tuple[str, ...]) -> np.ndarray:
+        # The hash includes the full entries in ID order. Only catalog vectors go to disk.
+        return self._embed(texts, persist=True)
+
+    def _embed(self, texts: Sequence[str], *, persist: bool) -> np.ndarray:
+        if not texts:
+            return np.empty((0, self._dimensions))
+        keys = [_text_hash(text) for text in texts]
+        use_disk = persist and self._cache_dir is not None
+        found, missing = {}, {}
+        with self._lock:
+            for key, text in zip(keys, texts):
+                if key in found or key in missing:
+                    continue
+                vector = self._vectors.get(key)
+                if vector is not None:
+                    self._vectors.move_to_end(key)
+                elif use_disk:
+                    path = self._cache_dir / f"{key}.npy"
+                    try:
+                        with path.open("rb") as file:
+                            vector = _normalize_vectors([np.load(file, allow_pickle=False)], 1, self._dimensions)[0]
+                    except FileNotFoundError:
+                        pass
+                if vector is None:
+                    missing[key] = text
+                else:
+                    found[key] = vector
+
+            if missing:
+                pending = list(missing)
+                with httpx.Client(timeout=5.0) as client:
+                    for start in range(0, len(pending), self._batch_size):
+                        batch = pending[start:start + self._batch_size]
+                        vectors = self._request(client, [missing[key] for key in batch])
+                        for key, vector in zip(batch, vectors):
+                            if use_disk:
+                                self._save_vector(key, vector)
+                            found[key] = vector
+                            self._vectors[key] = vector
+                            if len(self._vectors) > 4096:
+                                self._vectors.popitem(last=False)
+        return np.stack([found[key] for key in keys])
+
+
+def build_embedding_fn(*, cache_dir: str | Path | None = None, batch_size: int | None = None) -> _EmbeddingClient:
+    """Build a batched OpenAI-compatible embedder from the current embedding settings."""
+    from ai_engine import config
+    from knowledge_builder.embedding_client import _default_batch_size
+
+    base_url = (os.getenv("AI_EMBEDDING_BASE_URL") or config.EMBEDDING_BASE_URL).strip().rstrip("/")
+    model = (os.getenv("AI_EMBEDDING_MODEL") or config.EMBEDDING_MODEL).strip()
+    api_key = os.getenv("AI_EMBEDDING_API_KEY") or config.EMBEDDING_API_KEY
+    dimensions = int(os.getenv("AI_EMBEDDING_DIMENSIONS") or config.EMBEDDING_DIMENSIONS)
+    batch_size = _default_batch_size() if batch_size is None else batch_size
+    if dimensions <= 0 or type(batch_size) is not int or batch_size <= 0:
+        raise ValueError("Embedding dimensions and batch size must be positive integers")
+    return _EmbeddingClient(
+        base_url, model, api_key, dimensions, batch_size,
+        cache_dir if cache_dir is not None else os.getenv("AI_EMBEDDING_CACHE_DIR"),
+    )
 
 
 def _stem_english(word: str) -> str:
@@ -112,11 +273,15 @@ def tokenize_bilingual(text: str) -> List[str]:
     return [token for token, _ in _token_features(text)]
 
 
+def _structured_work(question: str, correct_answer: str, student_answer: str) -> str:
+    return f"Question: {question}\nCorrect answer: {correct_answer}\nStudent answer: {student_answer}"
+
+
 def _build_retrieval_queries(
     question: str, correct_answer: str, student_answer: str,
 ) -> List[Tuple[str, float]]:
     """Use answer differences as a secondary signal alongside the complete work."""
-    queries = [("\n".join((question, correct_answer, student_answer)), 1.0)]
+    queries = [(_structured_work(question, correct_answer, student_answer), 1.0)]
     question_words = {
         token for token, is_math_hint in _token_features(question)
         if not is_math_hint and not token[0].isdigit()
@@ -143,7 +308,9 @@ def _read_ranking(raw: str, valid_ids: set[str], limit: int) -> Tuple[List[str],
         return [], {}
     if not isinstance(parsed, dict) or not isinstance(parsed.get("ranked_ids"), list):
         return [], {}
-    ids = list(dict.fromkeys(str(mid) for mid in parsed["ranked_ids"] if str(mid) in valid_ids))[:limit]
+    if any(not isinstance(mid, str) or mid not in valid_ids for mid in parsed["ranked_ids"]):
+        return [], {}
+    ids = list(dict.fromkeys(parsed["ranked_ids"]))[:limit]
     return (ids, parsed) if ids else ([], {})
 
 
@@ -169,6 +336,9 @@ class MisconceptionEntry:
         parts = [self.name, self.description, self.topic, self.subject]
         return " ".join(p.strip() for p in parts if p and p.strip())
 
+    def dense_text(self) -> str:
+        return " ".join(part.strip() for part in (self.name, self.description, self.topic) if part.strip())
+
 
 class MisconceptionDiagnoser:
     """Hybrid BM25 + optional dense embedding + optional LLM error-diff misconception diagnoser."""
@@ -179,14 +349,17 @@ class MisconceptionDiagnoser:
         *,
         k1: float = 1.5,
         b: float = 0.75,
-        embed_fn: Optional[Callable[[List[str]], List[List[float]]]] = None,
+        embed_fn: Callable[[list[str]], Sequence[Sequence[float]] | np.ndarray] | None = None,
+        query_instruction: str | None = None,
     ):
-        self.catalog = list(catalog)
+        self._catalog = tuple(catalog)
         self.k1 = k1
         self.b = b
         self._embed_fn = embed_fn
-        self._doc_texts = [e.index_text() for e in self.catalog]
-        self._tfs = [Counter(tokenize_bilingual(t)) for t in self._doc_texts]
+        if query_instruction is None and isinstance(embed_fn, _EmbeddingClient):
+            query_instruction = embed_fn.query_instruction
+        self._query_instruction = query_instruction
+        self._tfs = [Counter(tokenize_bilingual(entry.index_text())) for entry in self.catalog]
         self._doc_lens = [sum(c.values()) for c in self._tfs]
         self._avgdl = (sum(self._doc_lens) / len(self._doc_lens)) if self._doc_lens else 1.0
         self._n = len(self.catalog)
@@ -202,22 +375,43 @@ class MisconceptionDiagnoser:
             for tok, freq in df.items()
         }
 
-        self._doc_vecs: Optional[List[List[float]]] = None
-        if self._embed_fn is not None and self._doc_texts:
-            self._doc_vecs = self._normalize_vecs(self._embed_fn(self._doc_texts))
+        self._doc_vecs: np.ndarray | None = None
+        self._doc_lock = Lock()
 
-    @staticmethod
-    def _normalize_vecs(vecs: Sequence[Sequence[float]]) -> List[List[float]]:
-        normed = []
-        for v in vecs:
-            n = math.sqrt(sum(float(x) * float(x) for x in v)) or 1.0
-            normed.append([float(x) / n for x in v])
-        return normed
+    @property
+    def catalog(self) -> tuple[MisconceptionEntry, ...]:
+        return self._catalog
+
+    def format_query(self, query: str) -> str:
+        if self._query_instruction:
+            return f"Instruct: {self._query_instruction}\nQuery: {query}"
+        return query
+
+    def _embed_texts(self, texts: list[str]) -> Sequence[Sequence[float]] | np.ndarray:
+        if isinstance(self._embed_fn, _EmbeddingClient):
+            return self._embed_fn(texts)
+        try:
+            return self._embed_fn(texts)
+        except EmbeddingUnavailable:
+            raise
+        except (RuntimeError, OSError, httpx.HTTPError) as error:
+            raise EmbeddingUnavailable(type(error).__name__) from error
+
+    def _catalog_vectors(self) -> np.ndarray:
+        with self._doc_lock:
+            if self._doc_vecs is None:
+                texts = [entry.dense_text() for entry in self.catalog]
+                if isinstance(self._embed_fn, _EmbeddingClient):
+                    catalog_hash = _text_hash(json.dumps([asdict(entry) for entry in self.catalog]))
+                    self._doc_vecs = self._embed_fn.catalog_matrix(catalog_hash, tuple(texts))
+                else:
+                    self._doc_vecs = _normalize_vectors(self._embed_texts(texts), self._n)
+            return self._doc_vecs
 
     def _bm25_scores(self, query: str) -> List[float]:
         scores = [0.0] * self._n
         weights: Dict[str, float] = {}
-        for tok, is_math_hint in _token_features(query):
+        for tok, is_math_hint in _token_features(_STRUCTURED_FIELDS.sub("", query)):
             if not is_math_hint:
                 weights[tok] = 1.0
             elif tok not in weights:
@@ -231,11 +425,19 @@ class MisconceptionDiagnoser:
                 scores[idx] += weight * idf * (tf * (self.k1 + 1.0) / denom)
         return scores
 
-    def _dense_scores(self, query: str) -> Optional[List[float]]:
-        if self._embed_fn is None or not self._doc_vecs:
-            return None
-        q_vec = self._normalize_vecs(self._embed_fn([query]))[0]
-        return [sum(a * b for a, b in zip(q_vec, d_vec)) for d_vec in self._doc_vecs]
+    def _score_dense_views(self, queries: Sequence[str], cache: dict[str, np.ndarray | None]) -> None:
+        missing = list(dict.fromkeys(query for query in queries if query not in cache))
+        if not missing or self._embed_fn is None:
+            return
+        try:
+            docs = self._catalog_vectors()
+            vectors = self._embed_texts([self.format_query(query) for query in missing])
+        except EmbeddingUnavailable as error:
+            logger.warning("Misconception embeddings unavailable (%s). Using BM25 for affected views.", error)
+            cache.update(dict.fromkeys(missing))
+            return
+        queries_matrix = _normalize_vectors(vectors, len(missing), docs.shape[1])
+        cache.update(zip(missing, np.clip(queries_matrix @ docs.T, -1, 1)))
 
     @staticmethod
     def _add_rrf_scores(
@@ -248,17 +450,29 @@ class MisconceptionDiagnoser:
                 break
             fused[idx] += weight / (rrf_k + rank)
 
-    def _candidate_rows(self, ranked: Iterable[Tuple[int, float]]) -> List[Dict[str, object]]:
-        return [
-            {
+    def _candidate_rows(
+        self, ranked: Iterable[Tuple[int, float]], bm25: Sequence[float], dense: np.ndarray | None,
+    ) -> List[Dict[str, object]]:
+        semantic_top = sorted(range(self._n), key=lambda idx: -dense[idx])[:2] if dense is not None else []
+        rows = []
+        for idx, score in ranked:
+            margin = None
+            if len(semantic_top) == 2:
+                best, runner_up = semantic_top
+                competitor = runner_up if idx == best else best
+                margin = float(dense[idx] - dense[competitor])
+            rows.append({
                 "misconception_id": self.catalog[idx].misconception_id,
                 "name": self.catalog[idx].name,
                 "subject": self.catalog[idx].subject,
                 "topic": self.catalog[idx].topic,
                 "score": round(score, 6),
-            }
-            for idx, score in ranked
-        ]
+                "bm25_score": float(bm25[idx]),
+                "dense_score": float(dense[idx]) if dense is not None else None,
+                "dense_margin": margin,
+                "retrieval_mode": "hybrid" if dense is not None else "bm25",
+            })
+        return rows
 
     def retrieve(
         self,
@@ -273,16 +487,19 @@ class MisconceptionDiagnoser:
         if not self.catalog:
             return []
         bm25 = self._bm25_scores(query)
-        dense = self._dense_scores(query)
+        dense_views = {}
+        if dense_weight > 0:
+            self._score_dense_views([query], dense_views)
+        dense = dense_views.get(query)
         if dense is None:
             order = sorted(range(self._n), key=lambda idx: -bm25[idx])
-            return self._candidate_rows((idx, bm25[idx]) for idx in order[:top_k])
+            return self._candidate_rows(((idx, bm25[idx]) for idx in order[:top_k]), bm25, dense)
 
         fused: Dict[int, float] = defaultdict(float)
         pool = min(self._n, max(50, top_k * 3))
         self._add_rrf_scores(fused, bm25, bm25_weight, pool, rrf_k, positive_only=True)
         self._add_rrf_scores(fused, dense, dense_weight, pool, rrf_k)
-        return self._candidate_rows(sorted(fused.items(), key=lambda item: -item[1])[:top_k])
+        return self._candidate_rows(sorted(fused.items(), key=lambda item: -item[1])[:top_k], bm25, dense)
 
     def retrieve_multi(
         self,
@@ -291,22 +508,31 @@ class MisconceptionDiagnoser:
         top_k: int = 10,
         rrf_k: int = 60,
         dense_weight: float = 1.0,
+        _dense_cache: dict[str, np.ndarray | None] | None = None,
     ) -> List[Dict[str, object]]:
-        """Fuse weighted lexical and optional dense rankings across query views."""
+        """Fuse weighted rankings, reporting each component's best raw score across views."""
         if not self.catalog or not queries:
             return []
+        active = [(query, weight) for query, weight in queries if weight > 0]
+        dense_views = {} if _dense_cache is None else _dense_cache
+        if dense_weight > 0:
+            self._score_dense_views([query for query, _ in active], dense_views)
         fused: Dict[int, float] = defaultdict(float)
         pool = min(self._n, max(50, top_k * 3))
-        for query, weight in queries:
-            if weight <= 0:
-                continue
-            self._add_rrf_scores(fused, self._bm25_scores(query), weight, pool, rrf_k, positive_only=True)
-            if dense_weight > 0:
-                dense = self._dense_scores(query)
-                if dense is not None:
-                    self._add_rrf_scores(fused, dense, weight * dense_weight, pool, rrf_k)
+        best_bm25 = np.zeros(self._n)
+        best_dense = None
+        for query, weight in active:
+            bm25 = self._bm25_scores(query)
+            np.maximum(best_bm25, bm25, out=best_bm25)
+            self._add_rrf_scores(fused, bm25, weight, pool, rrf_k, positive_only=True)
+            dense = dense_views.get(query) if dense_weight > 0 else None
+            if dense is not None:
+                best_dense = dense if best_dense is None else np.maximum(best_dense, dense)
+                self._add_rrf_scores(fused, dense, weight * dense_weight, pool, rrf_k)
         order = sorted(range(self._n), key=lambda idx: -fused.get(idx, 0.0))
-        return self._candidate_rows((idx, fused.get(idx, 0.0)) for idx in order[:top_k])
+        return self._candidate_rows(
+            ((idx, fused.get(idx, 0.0)) for idx in order[:top_k]), best_bm25, best_dense,
+        )
 
     def diagnose_with_llm(
         self,
@@ -320,18 +546,19 @@ class MisconceptionDiagnoser:
         two_stage: bool = True,
     ) -> Dict[str, object]:
         """Diagnose the student's error, then refine the ranking when new evidence adds candidates."""
-        effective_pool = min(self._n, max(candidate_pool, top_k * 2, 40))
+        effective_pool = min(self._n, max(candidate_pool, top_k * 2, 64))
         if not effective_pool:
             return {"candidates": [], "ranked_ids": [], "reasoning": ""}
 
         queries = _build_retrieval_queries(question, correct_answer, student_answer)
-        initial = self.retrieve_multi(queries, top_k=effective_pool)
+        dense_cache = {}
+        initial = self.retrieve_multi(queries, top_k=effective_pool, _dense_cache=dense_cache)
         initial_by_id = {candidate["misconception_id"]: candidate for candidate in initial}
+        shown_in_first_pass = list(initial_by_id)[:_PROMPT_CANDIDATES]
         entries = {entry.misconception_id: entry for entry in self.catalog}
-        context = f"Question: {question}\nCorrect answer: {correct_answer}\nStudent answer: {student_answer}\n"
+        context = _structured_work(question, correct_answer, student_answer)
 
-        def rerank(candidate_ids: Sequence[str], error_analysis: str = "") -> Tuple[List[str], Dict[str, object]]:
-            shown_ids = candidate_ids[:_PROMPT_CANDIDATES]
+        def rerank(shown_ids: Sequence[str], error_analysis: str = "") -> Tuple[List[str], Dict[str, object]]:
             limit = max(1, min(top_k, _PROMPT_RANKED_IDS, len(shown_ids)))
             lines = []
             for mid in shown_ids:
@@ -342,18 +569,19 @@ class MisconceptionDiagnoser:
                 lines.append(f"- [{mid}] {text}")
             prompt = (
                 "You diagnose misconceptions across subjects in Chinese and English. "
-                "Compare the student's steps with the correct solution step by step. "
+                "Compare the question, correct answer, and student's answer step by step. "
                 "Identify the first supported divergence and distinguish a misused or omitted rule "
                 "from an arithmetic slip. If steps are missing, do not invent them. "
                 "Rank by evidence in the student's work, not by overlap with the problem's story.\n"
-                f"{context}{error_analysis}\nCandidate misconceptions:\n" + "\n".join(lines) + "\n\n"
+                f"{context}\n{error_analysis}\nCandidate misconceptions:\n" + "\n".join(lines) + "\n\n"
                 'Return only valid JSON with "reasoning" (one short sentence in the problem\'s language) and "ranked_ids" '
                 f'(a non-empty list of 1 to {limit} IDs copied only from the supplied candidates). '
             )
             if not error_analysis:
                 prompt += (
-                    'Also include "error_hypothesis" (one short, generalizable pedagogical sentence '
-                    'about the operation or concept misused or omitted, independent of the candidate names) '
+                    'Also include "error_hypothesis" (one short sentence identifying the first divergence '
+                    'and whether applying the faulty rule reproduces the student\'s wrong answer. '
+                    'Use an empty string if the work lacks steps needed to support it.) '
                     'and "search_terms" (up to five short conceptual keywords or synonyms in the problem\'s language). '
                 )
             try:
@@ -364,26 +592,28 @@ class MisconceptionDiagnoser:
                 return [], {}
             return _read_ranking(raw, set(shown_ids), limit)
 
-        ranked_ids, diagnosis = rerank(list(initial_by_id))
+        ranked_ids, diagnosis = rerank(shown_in_first_pass)
         evidence = " ".join(filter(None, (
             _analysis_text(diagnosis.get("error_hypothesis")),
             _search_terms(diagnosis.get("search_terms")) or _search_terms(diagnosis.get("search_keywords")),
         )))
-        expanded_by_id = {}
-        if evidence and self._n > effective_pool:
-            expanded = self.retrieve_multi([*queries, (evidence, _HYPOTHESIS_WEIGHT)], top_k=effective_pool)
-            expanded_by_id = {candidate["misconception_id"]: candidate for candidate in expanded}
-            new_ids = [mid for mid in expanded_by_id if mid not in initial_by_id]
-            if new_ids and two_stage:
-                merged_ids = [*ranked_ids, *new_ids][:effective_pool]
+        fused_by_id = initial_by_id
+        if evidence:
+            expanded = self.retrieve_multi(
+                [*queries, (evidence, _HYPOTHESIS_WEIGHT)], top_k=effective_pool, _dense_cache=dense_cache,
+            )
+            fused_by_id = {candidate["misconception_id"]: candidate for candidate in expanded}
+            fused_ids = list(fused_by_id)
+            if two_stage and set(fused_ids[:10]).difference(shown_in_first_pass):
+                merged_ids = list(dict.fromkeys([*ranked_ids[:5], *fused_ids]))[:_REFINEMENT_CANDIDATES]
                 previous_reasoning = _analysis_text(diagnosis.get("reasoning"))
                 analysis = f"Review this provisional error analysis against the work:\n{previous_reasoning}\n{evidence}\n"
                 refined_ids, refinement = rerank(merged_ids, error_analysis=analysis)
                 if refined_ids:
                     ranked_ids, diagnosis = refined_ids, refinement
 
-        by_id = {**initial_by_id, **expanded_by_id}
-        ranked_ids = list(dict.fromkeys([*ranked_ids, *expanded_by_id, *initial_by_id]))
+        by_id = {**initial_by_id, **fused_by_id}
+        ranked_ids = list(dict.fromkeys([*ranked_ids, *fused_by_id]))
         return {
             "reasoning": str(diagnosis.get("reasoning", "")).strip(),
             "ranked_ids": ranked_ids,
@@ -520,12 +750,13 @@ CORE_SUBJECT_MISCONCEPTIONS: Tuple[MisconceptionEntry, ...] = (
     ),
 )
 
-_DEFAULT_DIAGNOSER: Optional[MisconceptionDiagnoser] = None
+@lru_cache(maxsize=2)
+def _default_diagnoser(use_embeddings: bool) -> MisconceptionDiagnoser:
+    return MisconceptionDiagnoser(
+        CORE_SUBJECT_MISCONCEPTIONS, embed_fn=build_embedding_fn() if use_embeddings else None,
+    )
 
 
-def get_default_diagnoser() -> MisconceptionDiagnoser:
-    """Return cached bilingual BM25 diagnoser over UniMind's core subject misconception catalog."""
-    global _DEFAULT_DIAGNOSER
-    if _DEFAULT_DIAGNOSER is None:
-        _DEFAULT_DIAGNOSER = MisconceptionDiagnoser(CORE_SUBJECT_MISCONCEPTIONS)
-    return _DEFAULT_DIAGNOSER
+def get_default_diagnoser(*, use_embeddings: bool = False) -> MisconceptionDiagnoser:
+    """Return the cached core-curriculum diagnoser, with embeddings only by explicit opt-in."""
+    return _default_diagnoser(use_embeddings)
