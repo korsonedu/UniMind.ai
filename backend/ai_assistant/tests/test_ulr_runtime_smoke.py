@@ -1780,12 +1780,13 @@ def test_ulr_recovers_a_course_program_missing_from_the_initial_tools(auth_clien
                 captured.append({'elapsed_ms': round((monotonic() - started) * 1000), 'event': json.loads(frame[6:])})
         return [sample['event'] for sample in captured]
 
+    # A visual request keeps the opening tool group separate from course resources.
     request = {'bot_id': bot.pk, 'conversation_id': str(uuid4()), 'request_id': str(uuid4()),
-               'message': sample['case']['prompt']}
+               'message': sample['case']['prompt'] + ' 请配函数图。'}
     if mode == 'inline_missing_rank':
         request['message'] = request['message'].replace('第一门', '第２门')
     if mode == 'inline_excluded_rank':
-        request['message'] = '请讲一下折现率的公式推导。不要第１门相关课程。'
+        request['message'] = '请讲一下折现率的公式推导，配一张函数图。不要第１门相关课程。'
     started = monotonic()
     with patch('ai_engine.service.AIEngine.call_provider', side_effect=model), \
             patch('ai_assistant.services.ulr_runtime.execute_tool', wraps=execute_tool) as reads, \

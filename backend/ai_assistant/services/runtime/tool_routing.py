@@ -25,7 +25,7 @@ GROUPS = {
     'authoring': ('编写交互与计算工具', '当用户想亲手操作内容、改变条件并观察结果，或修订这种演示时使用；无需用户说出工具或卡片名称。也可注册会话计算工具。', (
         'compose_learning_component', 'build_learning_experiment', 'read_learning_experiment',
         'register_session_tool', 'read_session_tool')),
-    'presentation': ('教学展示与回复选项', '展示公式推导、解题步骤、函数采样图和回复选项，不改变学生数据。', ('present_learning_visual',)),
+    'presentation': ('教学图示与互动卡片', '按需展示函数图、教学图表或互动卡片；公式、推导与计算步骤写在正文。', ('present_learning_visual',)),
     'resources': ('课程与知识来源', '查课程、视频讲稿、文章及知识点。', (
         'search_courses', 'search_asr', 'search_articles', 'read_web_article', 'search_knowledge_tree')),
     'practice': ('题目与复习', '查错题、题目、到期复习、练习题和同类题，准备首次诊断作答卡。', (
@@ -75,7 +75,10 @@ def grouped_tools(allowed, message, recent_messages=None, project=False):
         initial = 'mastery'
     if any(word in message for word in ('诊断', '初始评估')):
         initial = 'practice'
-    if any(word in message for word in ('公式推导', '函数图', '解题步骤', '选项卡')):
+    if any(word in message.lower() for word in (
+        '函数图', '几何图', '示意图', '图表', '展示卡片', '可视化卡片', '选项卡', '回复选项',
+        'function plot', 'function graph', 'diagram', 'chart', 'visual card',
+    )):
         initial = 'presentation'
     exercise_request = EXERCISE_REQUEST.search(message)
     if 'authoring' in groups and not exercise_request and any(word in message for word in ('计算工具', '会话工具', '交互实验', '注册工具')):
