@@ -9,7 +9,7 @@ from django.db.migrations.executor import MigrationExecutor
 
 
 LEGACY = ('knowledge_builder', '0007_atommicrolesson_treesourcedocument_sourcealignment')
-UNIFIED = ('knowledge_builder', '0008_unify_project_sources')
+UNIFIED = ('knowledge_builder', '0010_cascade_deleted_source_chunks')
 PRE_L1_WORKBENCH = ('ai_assistant', '0057_merge_workbench_and_rsi')
 
 

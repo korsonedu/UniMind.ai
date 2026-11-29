@@ -114,15 +114,17 @@ jobs:
           DB_PORT: ${{ job.services.postgres.ports[5432] }}
           ULR_QUEUE_SMOKE: "1"
           PYTEST_DISABLE_PLUGIN_AUTOLOAD: "1"
-        run: >-
-          python -m pytest -p pytest_django.plugin -x -W error::pytest.PytestWarning
-          ai_assistant/tests/test_ulr_process_smoke.py
-          ai_assistant/tests/test_ulr_queue_smoke.py
-          ai_assistant/tests/test_ulr_restore_smoke.py
-          knowledge_builder/tests/test_block_learning_smoke.py::BlockLearningSmoke::test_postgresql_cutover_requeues_interrupted_legacy_assessment
-          knowledge_builder/tests/test_block_learning_smoke.py::BlockLearningSmoke::test_postgresql_cutover_settles_assessment_for_replaced_version
-          ai_assistant/tests/test_chat_recovery_smoke.py
-          ai_assistant/tests/test_project_learning_smoke.py::test_followup_yields_to_concurrent_project_turn
+        run: |
+          PGPASSWORD="$DB_PASSWORD" createdb -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" unimind_legacy_migration
+          DB_NAME=unimind_legacy_migration python -m knowledge_builder.tests.test_l1_source_migration
+          python -m pytest -p pytest_django.plugin -x -W error::pytest.PytestWarning \
+          ai_assistant/tests/test_ulr_process_smoke.py \
+          ai_assistant/tests/test_ulr_queue_smoke.py \
+          ai_assistant/tests/test_ulr_restore_smoke.py \
+          knowledge_builder/tests/test_block_learning_smoke.py::BlockLearningSmoke::test_postgresql_cutover_requeues_interrupted_legacy_assessment \
+          knowledge_builder/tests/test_block_learning_smoke.py::BlockLearningSmoke::test_postgresql_cutover_settles_assessment_for_replaced_version \
+          ai_assistant/tests/test_chat_recovery_smoke.py \
+          ai_assistant/tests/test_project_learning_smoke.py::test_followup_yields_to_concurrent_project_turn \
           quizzes/tests_exam_async.py::test_ulr_exam_waits_for_the_question_edit_before_settlement
 
       - name: QA smoke check

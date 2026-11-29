@@ -12,7 +12,7 @@ from ai_assistant.models import ProjectSource
 from ai_assistant.services.facts.workbench_ingest import backfill_source_toc
 from ai_assistant.services.facts.workbench_parsers import clean_resource_excerpt, flatten_toc_nodes
 from ai_engine import config
-from . import prompts
+from . import prompts, source_corpus
 from .models import BlockStepAtom, KnowledgeTreeBuild, SourceAlignment
 
 logger = logging.getLogger(__name__)
@@ -46,7 +46,12 @@ def linked_sources(build: KnowledgeTreeBuild):
 
 def build_alignments(build: KnowledgeTreeBuild):
     return (
-        SourceAlignment.objects.filter(build=build, project_source__in=linked_sources(build), block__build=build)
+        SourceAlignment.objects.filter(
+            build=build, block__build=build,
+            project_source__in=linked_sources(build).filter(status=ProjectSource.Status.READY),
+        )
+        .exclude(project_source__owner_scope=ProjectSource.OwnerScope.PROJECT, source_chunk__isnull=True)
+        .exclude(source_chunk__content__regex=f'^{source_corpus.VISUAL_PLACEHOLDER}$')
         .filter(Q(atom__isnull=True) | Q(atom__build=build))
         .select_related('project_source', 'source_chunk', 'block', 'atom')
         .order_by(
@@ -180,7 +185,8 @@ def align_project_source(
     source_nodes = flatten_toc_nodes(source.toc_tree)
     chunks_by_node = defaultdict(list)
     for chunk in source.chunks.exclude(section_node_id=''):
-        chunks_by_node[chunk.section_node_id].append(chunk)
+        if source_corpus.has_readable_text(chunk):
+            chunks_by_node[chunk.section_node_id].append(chunk)
     node_by_id = {n['node_id']: n for n in source_nodes}
     descendant_chunks = defaultdict(list)
     for node in reversed(source_nodes):
@@ -297,6 +303,8 @@ def align_project_source(
                     key=lambda entry: len(atom_tokens & _tokenize(entry.content)),
                     default=None,
                 )
+                if chunk is None and source.owner_scope == ProjectSource.OwnerScope.PROJECT:
+                    continue
                 section_text = chunk.content if chunk else node.get('summary') or node['title']
                 excerpt = clean_resource_excerpt(section_text, max_len=300)
                 cited_node = node_by_id[chunk.section_node_id] if chunk else node

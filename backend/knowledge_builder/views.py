@@ -48,7 +48,7 @@ from .serializers import (
     TreePublicAssetImportSerializer,
     TreeSourceSerializer,
 )
-from . import block_study, intake, micro_lesson_service, public_asset_service, source_alignment
+from . import block_study, intake, micro_lesson_service, public_asset_service, source_alignment, source_corpus
 from .tasks import build_knowledge_tree
 
 logger = logging.getLogger(__name__)
@@ -79,7 +79,7 @@ def _ready_build_sources(user, source_ids, project_id):
     sources = ProjectSource.objects.filter(user=user).filter(Q(project__isnull=True) | Q(project__user=user))
     if project_id is not None:
         sources = sources.filter(project_id=project_id)
-    by_id = sources.in_bulk(source_ids)
+    by_id = sources.prefetch_related('chunks').in_bulk(source_ids)
     if len(by_id) != len(source_ids):
         raise NotFound('部分资料不存在或无权访问。')
     ordered = [by_id[source_id] for source_id in source_ids]
@@ -87,6 +87,8 @@ def _ready_build_sources(user, source_ids, project_id):
         raise PermissionDenied('请在本人个人空间中处理项目来源。')
     if any(source.status != ProjectSource.Status.READY for source in ordered):
         raise ValidationError({'source_ids': '请使用已解析就绪的资料。'})
+    if any(not any(map(source_corpus.has_readable_text, source.chunks.all())) for source in ordered):
+        raise ValidationError({'source_ids': source_corpus.MISSING_SOURCE_TEXT})
     return ordered
 
 

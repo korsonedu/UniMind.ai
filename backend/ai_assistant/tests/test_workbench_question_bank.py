@@ -274,11 +274,27 @@ def test_vision_figure_download_and_cleanup(
         assert response.status_code == 200
         assert response['Content-Type'] == 'image/png'
         assert response['X-Content-Type-Options'] == 'nosniff'
-        assert response['Cache-Control'] == 'private, max-age=3600'
+        assert response['Cache-Control'] == 'private, no-store'
         with Image.open(BytesIO(b''.join(response.streaming_content))) as image:
             assert image.size == (tuple(round(x * 0.8) for x in dimensions[0]) if position == 0 else dimensions[0])
         response.close()
     figures = [item.figure_image for item in ProjectQuestionItem.objects.filter(bank_id=bank_id)]
+    if image_source:
+        with django_capture_on_commit_callbacks(execute=True):
+            source_url = reverse('project-source-detail', args=[project.pk, source.pk])
+            assert auth_client.delete(source_url).status_code == 204
+        detached = auth_client.get(_url(project, bank_id)).json()
+        assert detached['question_count'] == 2
+        for item in detached['items']:
+            assert not item['has_figure']
+            assert item['figure_url'] is None
+            assert item['source_chunk_id'] is None
+            assert item['source_page'] is None
+            assert item['source_locator'] == ''
+            assert item['source_quote'] == ''
+        for item in detail['items']:
+            assert auth_client.get(item['figure_url']).status_code == 404
+        assert all(not figure.storage.exists(figure.name) for figure in figures)
     with django_capture_on_commit_callbacks(execute=True):
         assert auth_client.delete(_url(project, bank_id)).status_code == 204
     assert all(not figure.storage.exists(figure.name) for figure in figures)
@@ -292,6 +308,8 @@ def test_vision_figure_download_and_cleanup(
     ('true_false', 'T', 'true', 1.0, True),
     ('fill_blank', ['Hello world', '北京'], ['ＨＥＬＬＯ　world！', '上 海'], 0.5, False),
     ('fill_blank', ['ABC', '中央财经大学'], ['ａｂｃ！', '中央 财经大学'], 1.0, True),
+    ('fill_blank', ['1.5', '-3', '1/2'], ['15', '3', '12'], 0.0, False),
+    ('fill_blank', ['1.5', '-3', '1/2'], ['１．５！', '－３', '１／２'], 1.0, True),
 ])
 def test_objective_grading(auth_client, bank, kind, reference, answer, expected, correct):
     item = _item(bank, kind, reference)
@@ -393,6 +411,19 @@ def test_item_patch_exam_history_and_reset(auth_client, bank):
     assert auth_client.get(url).json()['recent_exams'] == []
     assert auth_client.delete(f'{url}items/{first.pk}/').status_code == 204
     assert auth_client.get(url).json()['question_count'] == 2
+
+
+def test_exam_max_score_includes_unanswered_gradable_questions(auth_client, bank):
+    first = _item(bank)
+    _item(bank, 'fill_blank', ['1.5'])
+    _item(bank, 'subjective', None, rubric=[{'criterion': '指出方向', 'keywords': ['下降']}])
+    _item(bank, correct=None)
+    exam = auth_client.post(_url(bank.project, bank.pk, 'exam-submit/'), {
+        'duration_seconds': 60, 'answers': [{'item_id': str(first.pk), 'answer': 'A'}],
+    }, format='json')
+    assert exam.status_code == 201, exam.data
+    assert [exam.data[k] for k in ('score', 'max_score', 'answered_count', 'total_count')] == [1.0, 3.0, 1, 4]
+    assert ProjectQuestionProgress.objects.filter(bank=bank).count() == 1
 
 
 def test_json_and_markdown_download(auth_client, bank):

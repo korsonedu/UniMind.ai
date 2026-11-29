@@ -796,6 +796,10 @@ cd ../frontend && npm ci && npm run build
 没有改依赖可跳过 `pip install`，没有 migration 可跳过 `migrate`，没改前端可跳过前端构建。
 定时服务定义有变更时，先按上文重新安装服务文件并执行 `sudo systemctl daemon-reload`，再重启服务。
 
+首次执行知识树迁移 `knowledge_builder.0008_unify_project_sources` 前，暂停写入并停止旧版后端和 Celery worker，再备份 PostgreSQL。备份应能在独立数据库恢复，并读到旧知识树资料、对齐和微课引用。新版本完成迁移后，检查这三类数据并再恢复写入。
+
+`0008` 搬迁数据后会删除旧资料表。需要回到迁移前的版本时，恢复迁移前的数据库备份及匹配的应用版本。如果迁移后已恢复写入，先备份当前库并评估如何保留新增数据，再决定是否恢复旧库。
+
 ---
 
 ## 安全注意事项

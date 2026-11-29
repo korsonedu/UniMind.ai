@@ -169,7 +169,7 @@ class ProjectQuestionItemFigureView(ProjectQuestionBankView):
         bank = self.get_bank(pk, bank_id)
         item = get_object_or_404(bank.items, pk=item_id)
         figure = item.figure_image
-        if not figure or not figure.name.startswith(f'{WORKBENCH_FIGURE_PREFIX}{bank.pk}/'):
+        if item.source_id is None or not figure or not figure.name.startswith(f'{WORKBENCH_FIGURE_PREFIX}{bank.pk}/'):
             raise Http404
         try:
             file = figure.open('rb')
@@ -177,7 +177,7 @@ class ProjectQuestionItemFigureView(ProjectQuestionBankView):
             raise Http404 from exc
         response = FileResponse(file, content_type='image/png')
         response['X-Content-Type-Options'] = 'nosniff'
-        response['Cache-Control'] = 'private, max-age=3600'
+        response['Cache-Control'] = 'private, no-store'
         return response
 
 

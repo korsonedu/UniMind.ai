@@ -344,12 +344,17 @@ def test_project_filter_and_source_write_boundaries(auth_client, user, admin_use
     empty = ProjectSource.objects.create(
         project=project, user=user, source_type='text', title='空资料', status='ready',
     )
+    scan = ProjectSource.objects.create(project=project, user=user, source_type='pdf', title='扫描件', status='ready')
+    scan.chunks.create(
+        chunk_index=0, anchor_type='page', locator_label='P.1', page_number=1,
+        content='[扫描页 P.1]', metadata={'needs_vision': True},
+    )
     foreign_source = ProjectSource.objects.create(
         project=foreign_project, user=admin_user, source_type='text', title='他人资料', status='ready',
     )
     assert auth_client.get(BUILD_LIST, {'project': foreign_project.pk}).status_code == 404
     for source_id, expected in [
-        (other_source.pk, 404), (foreign_source.pk, 404), (pending.pk, 400), (uuid4(), 404),
+        (other_source.pk, 404), (foreign_source.pk, 404), (pending.pk, 400), (scan.pk, 400), (uuid4(), 404),
     ]:
         response = auth_client.post(BUILD_LIST, {
             'project_id': project.pk, 'subject': '主题', 'source_ids': [str(source_id)],
@@ -363,7 +368,7 @@ def test_project_filter_and_source_write_boundaries(auth_client, user, admin_use
     response = auth_client.post(build_url(first, 'graft/'), {'source_ids': [str(pending.pk)]}, format='json')
     assert response.status_code == 409, response.data
     build_knowledge_tree(first)
-    for source, expected in [(pending, 400), (empty, 400), (other_source, 404), (foreign_source, 404)]:
+    for source, expected in [(pending, 400), (empty, 400), (scan, 400), (other_source, 404), (foreign_source, 404)]:
         response = auth_client.post(build_url(first, 'graft/'), {'source_ids': [str(source.pk)]}, format='json')
         assert response.status_code == expected, response.data
     foreign_client = APIClient()
@@ -372,6 +377,32 @@ def test_project_filter_and_source_write_boundaries(auth_client, user, admin_use
         'source_ids': [str(foreign_source.pk)],
     }, format='json').status_code == 404
     assert KnowledgeTreeBuild.objects.get(pk=first).version == 1
+
+
+def test_workbench_reparse_invalidates_published_and_cached_citations(auth_client, project, worker):
+    _, submissions = worker
+    source = workbench_source(auth_client, project, '教材', '货币与银行。')
+    build_id = request_build(auth_client, project, [source], submissions)['id']
+    build_knowledge_tree(build_id)
+    evidence = SourceAlignment.objects.filter(build_id=build_id, project_source=source)
+    row = evidence.first()
+    lesson_url = build_url(build_id, f'atoms/{row.atom_id}/micro-lesson/')
+    lesson = auth_client.get(lesson_url).data
+    assert lesson['is_source_grounded']
+    AtomMicroLesson.objects.create(build_id=build_id, atom_id=row.atom_id, citations=lesson['citations'])
+    assert auth_client.get(lesson_url).data['exists']
+
+    # Emulate a dangling citation written before the new chunk deletion policy.
+    evidence.filter(pk=row.pk).update(source_chunk_id=None)
+    source_url = reverse('project-source-detail', args=[project.pk, source.pk])
+    assert auth_client.patch(source_url, {'action': 'retry'}, format='json').status_code == 200
+    source.refresh_from_db()
+    assert source.status == 'ready'
+    assert evidence.count() == 1
+    sources = auth_client.get(build_url(build_id, 'sources/')).data['sources']
+    assert sources[0]['alignments'] == []
+    lesson = auth_client.get(lesson_url).data
+    assert not lesson['exists'] and not lesson['citations']
 
 
 @pytest.mark.parametrize('retained', [True, False])
