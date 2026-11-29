@@ -106,6 +106,8 @@
   .um-visual-result-metrics { gap: 16px; }
   .um-visual-result-metrics dd { font-size: 24px; }
   .um-visual-link, .um-visual-actions button, .um-visual-actions .um-visual-choice { min-height: 44px; }
+  .um-visual-actions .um-visual-choice[aria-pressed] { min-height: 38px; align-items: center; }
+  .um-visual-actions .um-visual-choice[aria-pressed] > :is(span, svg) { margin-block-start: 0; }
   .um-visual-card .um-visual-body :is(input, textarea) { font-size: 16px; }
   .um-visual-card .um-inline-practice-nav button { width: 44px; height: 44px; }
   .um-visual-card .um-inline-practice-footer button { min-height: 44px; }
