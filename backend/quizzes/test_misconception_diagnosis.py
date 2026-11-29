@@ -4,6 +4,7 @@ import re
 import httpx
 import pytest
 
+from quizzes.services.misconception_counterfactual import has_structural_work
 from quizzes.services.misconception_diagnosis import (
     CORE_SUBJECT_MISCONCEPTIONS,
     EmbeddingValidationError,
@@ -414,11 +415,11 @@ def test_malformed_first_pass_preserves_retrieval_order():
     ])
     result = diagnoser.diagnose_with_llm(
         question="Should the result have a negative sign?", student_answer="positive",
-        llm_call=lambda _prompt: '{"ranked_ids": "rounding"}', top_k=1,
+        llm_call=lambda _prompt: '{"ranked_ids": "rounding"}', top_k=1, blind_counterfactual=False,
     )
     assert result["ranked_ids"] == ["sign", "rounding"]
     assert result["reasoning"] == ""
-    assert result["ungrounded"] and result["fallback_retrieval"]
+    assert result["ungrounded"] is None and result["fallback_retrieval"]
 
 
 def test_ranking_canonicalizes_integer_and_string_candidate_ids():
@@ -445,70 +446,99 @@ def test_integer_rerank_runs_existing_hypothesis_expansion(expansion_case):
     assert result["hypothesis_expanded"] and result["refinement_attempted"]
 
 
-@pytest.mark.parametrize("has_work", [True, False])
-def test_structural_work_starts_blind_and_requires_a_real_student_step(has_work):
-    diag = MisconceptionDiagnoser([MisconceptionEntry("1", "Forgot to flip the inequality")])
-    prompts = []
+@pytest.mark.parametrize(
+    ("work", "structured"),
+    [("x+2", True), ("x+2]", False), ("x >= -3", True), ("(x + 2)", True), ("3.5", False)],
+)
+def test_structural_work_requires_balanced_expression(work, structured):
+    assert has_structural_work(work) is structured
 
-    def model(prompt):
-        prompts.append(prompt)
-        evidence = {
-            "student_step": "x > -3" if has_work else "x > 3",
-            "reproduction": "Divide by -2 and wrongly retain > to get x > -3.",
-        }
-        if len(prompts) == 1:
-            assert "Forgot to flip the inequality" not in prompt
-            return json.dumps({**evidence, "error_hypothesis": "Keeps the relation after dividing by a negative"})
-        assert "Verify this candidate-independent hypothesis" in prompt
-        return json.dumps({**evidence, "ranked_ids": [1], "reproducing_id": 1})
 
-    result = diag.diagnose_with_llm(
-        question="Solve -2x > 6", correct_answer="x < -3", student_answer="Divide by -2. x > -3", llm_call=model,
+@pytest.mark.parametrize(
+    ("question", "student_answer", "rule", "expected_id"),
+    [
+        ("Compute 2/7 + 3/5.", "(2 + 3)/(7 + 5) = 5/12.", "fraction_parts", "gen_fraction_add_denom"),
+        ("Compute −2/9 − 3/5.", "(−2 − 3)/(9 − 5) = −5/4", "fraction_parts", "gen_fraction_add_denom"),
+        ("Evaluate 11 − 3 × 7.", "11-3=8, then 8×7=56", "left_to_right", "gen_order_of_operations"),
+        ("解 −3x+2≤11。", "−3x≤9。两边同除以−3，x≤−3。", "negative_divisor", "math_inequality_sign_flip"),
+        ("展开 −(4x−3)。", "得到 −4x−3。", "negate_first", "gen_sign_distribution"),
+        ("Expand (2y − 5)².", "I get 4y² + 25.", "drop_cross_term", "gen_sign_distribution"),
+    ],
+)
+def test_computable_misconception_replays_observed_rule_without_provider(question, student_answer, rule, expected_id):
+    result = get_default_diagnoser().diagnose_with_llm(
+        question=question, student_answer=student_answer, llm_call=lambda _: pytest.fail("Expected local calculation"),
     )
-    assert result["blind_gate"] == "structural_work"
-    assert len(prompts) == (2 if has_work else 1)
-    assert result["hypothesis_expanded"] is has_work
-    assert result["attributed_id"] == ("1" if has_work else None)
-    assert result["ungrounded"] is not has_work
+    assert result["attributed_id"] == expected_id
+    assert result["error_rule"] == rule
+    assert result["student_step"]
+    assert result["diagnosis_status"] == "attributed"
+    assert result["diagnosis_stage"] == "counterfactual"
+    assert not result["needs_distinguishing_step"]
 
 
-@pytest.mark.parametrize("reproduced", [True, False])
-def test_high_evidence_uses_blind_only_when_named_candidates_cannot_reproduce(reproduced):
-    diag = MisconceptionDiagnoser([MisconceptionEntry("1", "Rounding too soon")], embed_fn=lambda texts: [[1, 0] for _ in texts])
-    prompts = []
-
-    def model(prompt):
-        prompts.append(prompt)
-        if len(prompts) == 1:
-            assert "Rounding too soon" in prompt
-            if reproduced:
-                return ('{"ranked_ids":[1],"reproducing_id":"1","student_step":"rounded both to 1",'
-                        '"reproduction":"Each term becomes one, giving two."}')
-            return '{"ranked_ids":[1],"reproducing_id":null}'
-        assert "Rounding too soon" not in prompt
-        return '{}'
-
-    result = diag.diagnose_with_llm(
-        question="Add 1.3 and 1.2", correct_answer="2.5", student_answer="I rounded both to 1 and got 2.", llm_call=model,
+@pytest.mark.parametrize(
+    ("question", "student_answer", "reason"),
+    [
+        ("Compute 2/7 + 3/5.", "5/12", "no_rule_matches"),
+        ("Compute 2/7 + 3/5.", "(2 + 3)/(7 + 5) = 5/18.", "no_rule_matches"),
+        ("Compute 2/7 + 3/5.", "I took the top number first and got (2 + 3)/(7 + 5) = 5/18.", "no_rule_matches"),
+        ("Compute 18 − 2 × 5.", "80", "no_rule_matches"),
+        ("Solve -2x > 6.", "-2x>6, x<-3", "no_rule_matches"),
+        ("Expand −(4x−3).", "−4x−3, 4x+3", "multiple_rules_match"),
+    ],
+)
+def test_unconfirmed_computable_work_abstains(question, student_answer, reason):
+    result = get_default_diagnoser().diagnose_with_llm(
+        question=question, student_answer=student_answer, llm_call=lambda _: pytest.fail("Expected local abstention"),
     )
-    assert len(prompts) == (1 if reproduced else 2)
-    assert result["valid_rerank"]
-    assert result["blind_gate"] == (None if reproduced else "no_reproducing_candidate")
-    assert result["attributed_id"] == ("1" if reproduced else None)
+    assert result["attributed_id"] is None
+    assert result["diagnosis_status"] == "abstained"
+    assert result["abstention_reason"] == reason
+    assert result["needs_distinguishing_step"]
 
 
-def test_shallow_answer_with_weak_retrieval_abstains_without_showing_names():
-    diag = MisconceptionDiagnoser([MisconceptionEntry("1", "Rounding prematurely")])
-    prompts = []
+@pytest.mark.parametrize(
+    ("response", "status", "expected"),
+    [
+        ({"attributed_id": "inertia", "student_step": "Without force the moving object must stop",
+          "correct_step": "Without force velocity stays constant"}, "attributed", "inertia"),
+        ({"attributed_id": "inertia", "student_step": "An invented student premise",
+          "correct_step": "Without force velocity stays constant"}, "abstained", None),
+        ({"attributed_id": "inertia", "student_step": "Without force the moving object must stop",
+          "correct_step": "An invented reference premise"}, "abstained", None),
+        ({"attributed_id": None}, "abstained", None),
+        ({"attributed_id": "unknown"}, "parse_failure", None),
+    ],
+)
+def test_conceptual_diagnosis_requires_first_divergence_evidence(response, status, expected, caplog):
+    diagnoser = MisconceptionDiagnoser([MisconceptionEntry("inertia", "Constant velocity requires force", conceptual=True)])
+    with caplog.at_level("INFO"):
+        result = diagnoser.diagnose_with_llm(
+            question="Predict the motion on a frictionless surface.",
+            correct_answer="Without force velocity stays constant.",
+            student_answer="Without force the moving object must stop.",
+            llm_call=lambda _: json.dumps(response),
+        )
+    assert result["attributed_id"] == expected
+    assert result["diagnosis_status"] == status
+    assert f"stage=conceptual_evidence status={status}" in caplog.text
 
-    def model(prompt):
-        prompts.append(prompt)
-        return '{}'
 
-    result = diag.diagnose_with_llm(question="Add 2 and 3", correct_answer="5", student_answer="7", llm_call=model)
-    assert len(prompts) == 1 and "Rounding prematurely" not in prompts[0]
-    assert result["blind_gate"] == "weak_retrieval"
-    assert result["ungrounded"] and result["fallback_retrieval"]
+def test_conceptual_provider_error_is_logged_separately(caplog):
+    diagnoser = MisconceptionDiagnoser([MisconceptionEntry("inertia", "Constant velocity requires force", conceptual=True)])
+
+    def model(_prompt):
+        raise RuntimeError("upstream unavailable")
+
+    with pytest.raises(RuntimeError, match="upstream unavailable"):
+        diagnoser.diagnose_with_llm(
+            question="What happens after the push?",
+            student_answer="The object stops because there is no force.",
+            correct_answer="The object keeps going at the same speed by inertia.",
+            llm_call=model,
+        )
+    assert "stage=conceptual_evidence status=provider_error" in caplog.text
 
 
 @pytest.mark.parametrize(

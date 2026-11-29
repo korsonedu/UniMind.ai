@@ -168,6 +168,8 @@ class StudentMasteryState:
 class UnifiedMasteryEstimator:
     """Online mastery predictor with constant-size evidence updates and bounded graph fan-out."""
 
+    config_class = MasteryConfig
+
     def __init__(
         self,
         config: Optional[MasteryConfig] = None,
@@ -176,7 +178,7 @@ class UnifiedMasteryEstimator:
         kc_graph: Optional[Dict[Hashable, List[Tuple[Hashable, float]]]] = None,
         question_discriminations: Optional[Dict[Hashable, float]] = None,
     ):
-        self.config = config or MasteryConfig()
+        self.config = config or self.config_class()
         self.g_logit = _logit(self.config.global_prior)
         self.kc_bias: Dict[Hashable, float] = {
             k: _logit(p) - self.g_logit for k, p in (kc_priors or {}).items()
@@ -239,7 +241,7 @@ class UnifiedMasteryEstimator:
 
     @classmethod
     def _fit_question_intercepts(cls, events, *, config, kc_graph) -> "UnifiedMasteryEstimator":
-        cfg = config or MasteryConfig()
+        cfg = config or cls.config_class()
         q_cnt: Dict[Hashable, List[int]] = defaultdict(lambda: [0, 0])
         c_cnt: Dict[Hashable, List[float]] = defaultdict(lambda: [0.0, 0.0])
         q_parents: Dict[Hashable, set[Hashable]] = defaultdict(set)

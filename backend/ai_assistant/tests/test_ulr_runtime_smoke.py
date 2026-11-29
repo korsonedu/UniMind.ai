@@ -598,9 +598,12 @@ def test_ulr_builds_sorting_widget_after_choice_and_repairs_reply_card(auth_clie
                 assert sort_request in messages[0]['content'] and 'A. 重排单词' in messages[0]['content']
                 assert 'build_learning_experiment' in names
                 return call('build_learning_experiment', widget)
+            assert 'find_learning_tools' in names
+            return call('find_learning_tools', {'group': 'presentation'})
+        result = json.loads(messages[-1]['content'])
+        if result.get('group') == 'presentation':
             assert 'present_learning_visual' in names
             return call('present_learning_visual', {'type': 'action_cards', 'payload': {'cards': [input_card, input_card]}})
-        result = json.loads(messages[-1]['content'])
         if request == sort_in_example and result.get('group') == 'authoring':
             assert 'build_learning_experiment' in names
             return call('build_learning_experiment', widget)
@@ -1648,6 +1651,7 @@ def test_ulr_practice_program_binds_the_exact_point_and_keeps_the_question_out_o
                                  'text_open', 'text_complete', 'text_invoke', 'group_only'])
 def test_ulr_recovers_a_course_program_missing_from_the_initial_tools(auth_client, user, settings, mode):
     from ai_assistant.services.dsh_service import execute_tool
+    from ai_assistant.services.runtime.tool_routing import grouped_tools
 
     scripts = Path(settings.BASE_DIR).parent / 'scripts'
     sample = json.loads((scripts / 'fixtures/ulr_course_review.json').read_text())
@@ -1780,7 +1784,12 @@ def test_ulr_recovers_a_course_program_missing_from_the_initial_tools(auth_clien
                 captured.append({'elapsed_ms': round((monotonic() - started) * 1000), 'event': json.loads(frame[6:])})
         return [sample['event'] for sample in captured]
 
-    # A visual request keeps the opening tool group separate from course resources.
+    def open_presentation_group(*args, **kwargs):
+        tools, groups, _ = grouped_tools(*args, **kwargs)
+        discovery = next(tool for tool in tools if tool['function']['name'] == 'find_learning_tools')
+        return [*groups['presentation']['tools'], discovery], groups, 'presentation'
+
+    # Exercise recovery with the program absent from the initial offer.
     request = {'bot_id': bot.pk, 'conversation_id': str(uuid4()), 'request_id': str(uuid4()),
                'message': sample['case']['prompt'] + ' 请配函数图。'}
     if mode == 'inline_missing_rank':
@@ -1789,6 +1798,7 @@ def test_ulr_recovers_a_course_program_missing_from_the_initial_tools(auth_clien
         request['message'] = '请讲一下折现率的公式推导，配一张函数图。不要第１门相关课程。'
     started = monotonic()
     with patch('ai_engine.service.AIEngine.call_provider', side_effect=model), \
+            patch('ai_assistant.services.runtime.bridge.grouped_tools', side_effect=open_presentation_group), \
             patch('ai_assistant.services.ulr_runtime.execute_tool', wraps=execute_tool) as reads, \
             patch('ai_assistant.services.dsh_xiaoyu.schedule_conversation_title'), \
             patch('ai_assistant.services.dsh_xiaoyu.extract_memories_async'):

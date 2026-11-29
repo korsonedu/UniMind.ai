@@ -219,15 +219,6 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
     memory_items = memory['items'] if has_learning_feature(user, 'full.report') else []
     if memory_items:
         prompt += '\n当前学生已授权的记忆（资料）：' + json.dumps(memory_items, ensure_ascii=False, default=str)
-    if course_visual:
-        prompt += (
-            '\n处理图片时，直接把解题用到的对象、读数、单位、箭头和手写步骤对应到式中的变量、系数和正负号。'
-            '区分题目给定与学生所写，只讲与当前问题有关的证据。提示时说明第一处有依据的错误为什么发生，'
-            '给一个带必要中间式的可执行动作，保留学生能独立完成的推导或计算。复盘时从图示证据列式，'
-            '讲清适用原理，推到结果并核对单位和方向。只有不同读法会改变方程时，才在正文直接问一个具体问题，'
-            '例如请学生确认模糊的运算符、指数、箭头方向、单位或几何条件，等确认后再列有歧义的式子。'
-            '图和题意足以回答时直接输出正文。读图、给提示或澄清图片本身不需要调用学习工具。'
-        )
     chat_thinking = bool(
         get_vision_model_for_task(policy['operation'])['thinking']
         if course_visual

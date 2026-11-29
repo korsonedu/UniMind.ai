@@ -103,7 +103,8 @@ def test_unified_mastery_estimator_calibration_decay_and_graph_transfer():
 def test_misconception_diagnoser_bilingual_bm25_and_llm_rerank():
     catalog = [
         MisconceptionEntry("m1", "Adds numerators and denominators directly when adding fractions", "Math", "Fractions"),
-        MisconceptionEntry("m2", "Forgets to flip inequality sign when multiplying by a negative number", "Math", "Algebra"),
+        MisconceptionEntry("m2", "Forgets to flip inequality sign when multiplying by a negative number",
+                           "Math", "Algebra", error_rules=("negative_divisor",)),
         MisconceptionEntry("m3", "计算久期时把票息现金流当成终值直接相加，忽略折现因子", "Finance", "Duration"),
     ]
     diag = MisconceptionDiagnoser(catalog)
@@ -116,10 +117,8 @@ def test_misconception_diagnoser_bilingual_bm25_and_llm_rerank():
     reranked = diag.diagnose_with_llm(
         question="Solve -2x > 6",
         correct_answer="x < -3",
-        student_answer="x > -3",
-        llm_call=lambda _p: ('{"reasoning": "Did not flip inequality sign", "ranked_ids": ["m2"],'
-                             '"student_step": "x > -3", "reproduction": "Divide by -2 without reversing >.",'
-                             '"error_hypothesis": "Keeps the relation on division by -2", "reproducing_id": "m2"}'),
+        student_answer="-2x > 6. x > -3",
+        llm_call=lambda _: pytest.fail("Expected local calculation"),
         top_k=2,
     )
     assert reranked["candidates"][0]["misconception_id"] == "m2"

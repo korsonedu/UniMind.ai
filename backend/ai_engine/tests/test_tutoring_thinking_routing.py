@@ -205,7 +205,7 @@ def test_tutoring_round_trip_keeps_reasoning_private_and_caps_request_timeout(
     if has_image:
         assert first['messages'][1]['content'][-1] == {'type': 'image_url', 'image_url': {'url': image}}
         assert all(tool['function']['name'] != 'save_learning_continuation' for tool in first['tools'])
-    assert ('只有不同读法会改变方程时' in first['messages'][0]['content']) == has_image
+    assert '只有不同读法会改变方程时' in first['messages'][0]['content']
     assistant, result = second['messages'][-2:]
     assert assistant['tool_calls'][0]['function']['arguments'] == '{"group":"resources"}'
     assert result['role'] == 'tool' and result['tool_call_id'] == 'find'
@@ -257,26 +257,23 @@ def test_both_ulr_turns_include_the_same_disclosure_policy(monkeypatch, settings
     assert shared_section in prompt
     assert all(requirement in shared_section for requirement in (
         '未经核验的尝试', '单步作答', '第一处错误', '任何等价形式', '一个可立即执行的下一步',
-        '研究对象、坐标与正方向', '任务状态允许', '正文、卡片及其图中标记遵守同一披露尺度',
+        '核对：', '后续步骤', '明确判断学生原答案是否成立', '完整解析：',
+        '服务端给出的提交状态', '正文、卡片及其图中标记遵守同一披露尺度',
     ))
     assert ('当前正式任务尚未核验提交' in prompt) == formal
 
 
-@pytest.mark.parametrize('message,attached_visual,uses_visual', [
-    ('请讲解解题步骤', False, False), ('请给出公式推导', False, False), ('这个公式怎么用？', False, False),
-    ('请画出函数图', False, True), ('请画一张示意图', False, True), ('Show this on a chart', False, True),
-    ('请解释这张示意图', True, False), ('What does this diagram show?', True, False),
-    ('Use the sketch to explain the diagram.', True, False), ('What does the function plot show?', True, False),
-    ('请重画这张示意图', True, True), ('Draw a free-body diagram', True, True), ('Please sketch another graph.', True, True),
+@pytest.mark.parametrize('message', [
+    '请讲解解题步骤', 'What does this diagram show?',
+    'Please do not draw a diagram.', 'Could you illustrate the force directions separately?',
 ])
-def test_presentation_routing_responds_to_visual_requests(message, attached_visual, uses_visual):
+def test_presentation_tool_is_available_for_model_native_routing(message):
     from ai_assistant.services.runtime.tool_routing import grouped_tools
     from ai_assistant.services.views.cards import PRESENTATION_TOOL
 
-    tools, groups, _ = grouped_tools([PRESENTATION_TOOL], message, attached_visual=attached_visual)
-    assert any(tool['function']['name'] == 'present_learning_visual' for tool in tools) == uses_visual
-    if attached_visual:
-        assert ('presentation' in groups) == uses_visual
+    tools, _, _ = grouped_tools([PRESENTATION_TOOL], message, attached_visual=True)
+    assert [tool['function']['name'] for tool in tools] == ['present_learning_visual', 'find_learning_tools']
+    assert not grouped_tools([], message, attached_visual=True)[0]
 
 
 @pytest.fixture
