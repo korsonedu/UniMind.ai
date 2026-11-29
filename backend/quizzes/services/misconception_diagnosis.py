@@ -1,10 +1,4 @@
-"""Fine-grained misconception diagnosis & hybrid retrieval service (BM25 + Dense RRF + optional LLM rerank).
-
-Addresses the limitation of coarse 5-bucket keyword rules in wrong_question_insights.py by
-indexing structured misconception catalogs (e.g., Eedi, MathDial, or curriculum misconception banks)
-and matching student errors using lexical BM25, optional semantic embeddings, and optional
-LLM error-diff reranking.
-"""
+"""Bilingual misconception retrieval and optional cognitive error-diff diagnosis."""
 
 from collections import Counter, defaultdict
 from dataclasses import dataclass
@@ -12,34 +6,155 @@ import json
 import math
 import re
 from typing import Callable, Dict, Iterable, List, Optional, Sequence, Tuple
+from unicodedata import normalize
 
 
 _EN_STOPWORDS = frozenset(
     "a an and are as at be by for from has have how in is it of on or that the this to was were "
     "what when where which who with".split()
 )
+_EN_ROOTS = {
+    "addition": "add",
+    "confuse": "confus",
+    "confusion": "confus",
+    "conversion": "convert",
+    "division": "divid",
+    "divide": "divid",
+    "forgot": "forget",
+    "forgotten": "forget",
+    "fraction": "fraction",
+    "multiplication": "multipli",
+    "multiply": "multipli",
+    "percentage": "percent",
+}
+_MATH_TRANSLATION = str.maketrans({"×": "*", "÷": "/", "⁄": "/", "−": "-"})
+_OPERATOR_TERMS = {
+    "+": "add", "-": "subtract", "*": "multipli", "/": "divid",
+    "%": "percent", "=": "equal", "!=": "unequal", "≠": "unequal",
+    "<": "inequality", ">": "inequality", "<=": "inequality", ">=": "inequality",
+    "≤": "inequality", "≥": "inequality",
+}
+_TOKEN_PATTERN = re.compile(r"[a-z][a-z0-9]*|\d+(?:\.\d+)?|[\u4e00-\u9fff]+|[!<>]=|[+*/%=<>≤≥≠-]")
+_FRACTION_PATTERN = re.compile(
+    r"(?<![a-z0-9])(?:\d+(?:\.\d+)?|[a-z])\s*/\s*(?:\d+(?:\.\d+)?|[a-z])(?![a-z0-9]|\.\d)"
+)
+_WORD_HYPHEN = re.compile(r"(?<=[a-z]{2})-(?=[a-z]{2})")
+_LEFT_OPERAND = re.compile(r"(?:[\d)\]]|\b[a-z])\s*\Z")
+_MATH_HINT_WEIGHT = 0.25
+_CONTRAST_WEIGHT = 0.01
+_HYPOTHESIS_WEIGHT = 3.0
+_PROMPT_CANDIDATES = 40
+_PROMPT_RANKED_IDS = 25
+
+
+def _stem_english(word: str) -> str:
+    if len(word) > 4 and word.endswith("ies"):
+        word = word[:-3] + "y"
+    elif len(word) > 4 and word.endswith(("ches", "shes", "sses", "xes", "zzes")):
+        word = word[:-2]
+    elif len(word) > 3 and word.endswith("s") and not word.endswith(("ss", "us", "is")):
+        word = word[:-1]
+
+    root = _EN_ROOTS.get(word)
+    if root is not None:
+        return root
+    if len(word) > 5 and word.endswith("ly"):
+        word = word[:-2]
+    for suffix in ("ing", "ed", "est", "er"):
+        if len(word) < len(suffix) + 3 or not word.endswith(suffix):
+            continue
+        root = word[:-len(suffix)]
+        if suffix == "er" and not (root.endswith("i") or root[-1] == root[-2]):
+            continue
+        if len(root) >= 4 and root[-1] == root[-2] and root[-1] in "bdgmnprt":
+            root = root[:-1]
+        if root.endswith("i"):
+            root = root[:-1] + "y"
+        return _EN_ROOTS.get(root, root)
+    for suffix, replacement in (("ation", ""), ("tion", "t"), ("ment", "")):
+        if len(word) >= len(suffix) + 4 and word.endswith(suffix):
+            return word[:-len(suffix)] + replacement
+    return word
+
+
+def _token_features(text: str) -> Iterable[Tuple[str, bool]]:
+    """Yield tokens with a flag for indirect or weak mathematical cues."""
+    normalized = normalize("NFKC", text or "").lower().translate(_MATH_TRANSLATION)
+    normalized = _WORD_HYPHEN.sub(" ", normalized)
+    for match in _TOKEN_PATTERN.finditer(normalized):
+        token = match[0]
+        if token in _OPERATOR_TERMS:
+            term = _OPERATOR_TERMS[token]
+            if token == "-" and not _LEFT_OPERAND.search(normalized, 0, match.start()):
+                term = "negative"
+            yield token, True
+            yield term, True
+        elif token[0].isdigit():
+            yield token, len(token) == 1
+        elif "a" <= token[0] <= "z":
+            if len(token) > 1 and token not in _EN_STOPWORDS:
+                yield token, False
+                root = _stem_english(token)
+                if root != token:
+                    yield root, False
+        else:
+            for index, char in enumerate(token):
+                yield char, False
+                if index + 1 < len(token):
+                    yield token[index:index + 2], False
+    if "/" in normalized:
+        for _ in _FRACTION_PATTERN.finditer(normalized):
+            yield "fraction", True
 
 
 def tokenize_bilingual(text: str) -> List[str]:
-    """Tokenize English words + Chinese character unigrams/bigrams for bilingual BM25."""
-    if not text:
-        return []
-    low = text.lower()
-    tokens: List[str] = []
-    # English / numeric tokens
-    for w in re.findall(r"[a-z0-9]+", low):
-        if len(w) > 1 and w not in _EN_STOPWORDS:
-            tokens.append(w)
-    # Chinese character sequences -> unigrams + bigrams
-    for seg in re.findall(r"[\u4e00-\u9fff]+", low):
-        if len(seg) == 1:
-            tokens.append(seg)
-        else:
-            for i in range(len(seg)):
-                tokens.append(seg[i])
-                if i + 1 < len(seg):
-                    tokens.append(seg[i : i + 2])
-    return tokens
+    """Tokenize exact words and roots, Chinese character n-grams, and mathematical notation."""
+    return [token for token, _ in _token_features(text)]
+
+
+def _build_retrieval_queries(
+    question: str, correct_answer: str, student_answer: str,
+) -> List[Tuple[str, float]]:
+    """Use answer differences as a secondary signal alongside the complete work."""
+    queries = [("\n".join((question, correct_answer, student_answer)), 1.0)]
+    question_words = {
+        token for token, is_math_hint in _token_features(question)
+        if not is_math_hint and not token[0].isdigit()
+    }
+    student_tokens = dict.fromkeys(tokenize_bilingual(student_answer))
+    correct_tokens = dict.fromkeys(tokenize_bilingual(correct_answer))
+    contrast = [token for token in student_tokens if token not in correct_tokens]
+    contrast.extend(token for token in correct_tokens if token not in student_tokens)
+    contrast_text = " ".join(token for token in contrast if token != "-" and token not in question_words)
+    if contrast_text:
+        queries.append((contrast_text, _CONTRAST_WEIGHT))
+    return queries
+
+
+def _read_ranking(raw: str, valid_ids: set[str], limit: int) -> Tuple[List[str], Dict[str, object]]:
+    if not isinstance(raw, str):
+        return [], {}
+    cleaned = raw.strip()
+    if cleaned.startswith("```"):
+        cleaned = cleaned.split("```")[1].removeprefix("json").strip()
+    try:
+        parsed = json.loads(cleaned)
+    except (ValueError, RecursionError):
+        return [], {}
+    if not isinstance(parsed, dict) or not isinstance(parsed.get("ranked_ids"), list):
+        return [], {}
+    ids = list(dict.fromkeys(str(mid) for mid in parsed["ranked_ids"] if str(mid) in valid_ids))[:limit]
+    return (ids, parsed) if ids else ([], {})
+
+
+def _analysis_text(value: object) -> str:
+    return " ".join(value.split())[:400] if isinstance(value, str) else ""
+
+
+def _search_terms(value: object) -> str:
+    if isinstance(value, list):
+        value = " ".join(term for term in value if isinstance(term, str))
+    return _analysis_text(value)
 
 
 @dataclass(frozen=True)
@@ -101,13 +216,19 @@ class MisconceptionDiagnoser:
 
     def _bm25_scores(self, query: str) -> List[float]:
         scores = [0.0] * self._n
-        for tok in set(tokenize_bilingual(query)):
+        weights: Dict[str, float] = {}
+        for tok, is_math_hint in _token_features(query):
+            if not is_math_hint:
+                weights[tok] = 1.0
+            elif tok not in weights:
+                weights[tok] = _MATH_HINT_WEIGHT
+        for tok, weight in weights.items():
             idf = self._idf.get(tok)
             if not idf:
                 continue
             for idx, tf in self._postings[tok]:
                 denom = tf + self.k1 * (1.0 - self.b + self.b * self._doc_lens[idx] / self._avgdl)
-                scores[idx] += idf * (tf * (self.k1 + 1.0) / denom)
+                scores[idx] += weight * idf * (tf * (self.k1 + 1.0) / denom)
         return scores
 
     def _dense_scores(self, query: str) -> Optional[List[float]]:
@@ -115,6 +236,29 @@ class MisconceptionDiagnoser:
             return None
         q_vec = self._normalize_vecs(self._embed_fn([query]))[0]
         return [sum(a * b for a, b in zip(q_vec, d_vec)) for d_vec in self._doc_vecs]
+
+    @staticmethod
+    def _add_rrf_scores(
+        fused: Dict[int, float], scores: Sequence[float], weight: float, pool: int, rrf_k: int,
+        *, positive_only: bool = False,
+    ) -> None:
+        order = sorted(range(len(scores)), key=lambda idx: -scores[idx])
+        for rank, idx in enumerate(order[:pool], 1):
+            if positive_only and scores[idx] <= 0:
+                break
+            fused[idx] += weight / (rrf_k + rank)
+
+    def _candidate_rows(self, ranked: Iterable[Tuple[int, float]]) -> List[Dict[str, object]]:
+        return [
+            {
+                "misconception_id": self.catalog[idx].misconception_id,
+                "name": self.catalog[idx].name,
+                "subject": self.catalog[idx].subject,
+                "topic": self.catalog[idx].topic,
+                "score": round(score, 6),
+            }
+            for idx, score in ranked
+        ]
 
     def retrieve(
         self,
@@ -129,34 +273,40 @@ class MisconceptionDiagnoser:
         if not self.catalog:
             return []
         bm25 = self._bm25_scores(query)
-        bm25_order = sorted(range(self._n), key=lambda i: -bm25[i])
         dense = self._dense_scores(query)
-
         if dense is None:
-            ranked_indices = bm25_order[:top_k]
-            final_scores = {i: bm25[i] for i in ranked_indices}
-        else:
-            dense_order = sorted(range(self._n), key=lambda i: -dense[i])
-            rrf: Dict[int, float] = defaultdict(float)
-            pool = min(self._n, max(50, top_k * 3))
-            for rank, idx in enumerate(bm25_order[:pool], 1):
-                if bm25[idx] > 0:
-                    rrf[idx] += bm25_weight / (rrf_k + rank)
-            for rank, idx in enumerate(dense_order[:pool], 1):
-                rrf[idx] += dense_weight / (rrf_k + rank)
-            ranked_indices = [idx for idx, _ in sorted(rrf.items(), key=lambda x: -x[1])[:top_k]]
-            final_scores = dict(rrf)
+            order = sorted(range(self._n), key=lambda idx: -bm25[idx])
+            return self._candidate_rows((idx, bm25[idx]) for idx in order[:top_k])
 
-        return [
-            {
-                "misconception_id": self.catalog[idx].misconception_id,
-                "name": self.catalog[idx].name,
-                "subject": self.catalog[idx].subject,
-                "topic": self.catalog[idx].topic,
-                "score": round(float(final_scores.get(idx, 0.0)), 6),
-            }
-            for idx in ranked_indices
-        ]
+        fused: Dict[int, float] = defaultdict(float)
+        pool = min(self._n, max(50, top_k * 3))
+        self._add_rrf_scores(fused, bm25, bm25_weight, pool, rrf_k, positive_only=True)
+        self._add_rrf_scores(fused, dense, dense_weight, pool, rrf_k)
+        return self._candidate_rows(sorted(fused.items(), key=lambda item: -item[1])[:top_k])
+
+    def retrieve_multi(
+        self,
+        queries: Sequence[Tuple[str, float]],
+        *,
+        top_k: int = 10,
+        rrf_k: int = 60,
+        dense_weight: float = 1.0,
+    ) -> List[Dict[str, object]]:
+        """Fuse weighted lexical and optional dense rankings across query views."""
+        if not self.catalog or not queries:
+            return []
+        fused: Dict[int, float] = defaultdict(float)
+        pool = min(self._n, max(50, top_k * 3))
+        for query, weight in queries:
+            if weight <= 0:
+                continue
+            self._add_rrf_scores(fused, self._bm25_scores(query), weight, pool, rrf_k, positive_only=True)
+            if dense_weight > 0:
+                dense = self._dense_scores(query)
+                if dense is not None:
+                    self._add_rrf_scores(fused, dense, weight * dense_weight, pool, rrf_k)
+        order = sorted(range(self._n), key=lambda idx: -fused.get(idx, 0.0))
+        return self._candidate_rows((idx, fused.get(idx, 0.0)) for idx in order[:top_k])
 
     def diagnose_with_llm(
         self,
@@ -167,54 +317,77 @@ class MisconceptionDiagnoser:
         llm_call: Callable[[str], str],
         top_k: int = 5,
         candidate_pool: int = 20,
+        two_stage: bool = True,
     ) -> Dict[str, object]:
-        """Two-stage diagnosis: hybrid retrieval -> LLM error-diff reranking over candidate pool."""
-        query = f"Question: {question}\nCorrect answer: {correct_answer}\nStudent wrong answer: {student_answer}"
-        candidates = self.retrieve(query, top_k=candidate_pool)
-        if not candidates:
+        """Diagnose the student's error, then refine the ranking when new evidence adds candidates."""
+        effective_pool = min(self._n, max(candidate_pool, top_k * 2, 40))
+        if not effective_pool:
             return {"candidates": [], "ranked_ids": [], "reasoning": ""}
 
-        cand_lines = "\n".join(
-            f"- [{c['misconception_id']}] {c['name']}" for c in candidates
-        )
-        prompt = (
-            "You are a math/education misconception diagnostician.\n"
-            "Analyze WHY the student produced the wrong answer compared to the correct answer, "
-            "then rank the most likely misconception IDs from the candidate list.\n"
-            f"Question: {question}\n"
-            f"Correct answer: {correct_answer}\n"
-            f"Student answer: {student_answer}\n\n"
-            f"Candidate misconceptions:\n{cand_lines}\n\n"
-            'Return ONLY valid JSON: {"reasoning": "1 sentence error diff", '
-            '"ranked_ids": ["id1", "id2", ...]} (up to ' + str(top_k) + ' IDs from candidates only).'
-        )
-        raw = llm_call(prompt)
-        valid_ids = {c["misconception_id"] for c in candidates}
-        by_id = {c["misconception_id"]: c for c in candidates}
-        reasoning = ""
-        ranked_ids: List[str] = []
-        try:
-            cleaned = raw.strip()
-            if "```" in cleaned:
-                cleaned = cleaned.split("```")[1].removeprefix("json").strip()
-            parsed = json.loads(cleaned)
-            reasoning = str(parsed.get("reasoning", "")).strip()
-            for mid in parsed.get("ranked_ids", []):
-                mid_s = str(mid)
-                if mid_s in valid_ids and mid_s not in ranked_ids:
-                    ranked_ids.append(mid_s)
-        except Exception:
-            pass
+        queries = _build_retrieval_queries(question, correct_answer, student_answer)
+        initial = self.retrieve_multi(queries, top_k=effective_pool)
+        initial_by_id = {candidate["misconception_id"]: candidate for candidate in initial}
+        entries = {entry.misconception_id: entry for entry in self.catalog}
+        context = f"Question: {question}\nCorrect answer: {correct_answer}\nStudent answer: {student_answer}\n"
 
-        # Append remaining hybrid candidates to preserve recall beyond top_k
-        for c in candidates:
-            if c["misconception_id"] not in ranked_ids:
-                ranked_ids.append(c["misconception_id"])
-        ordered = [by_id[mid] for mid in ranked_ids[:top_k]]
+        def rerank(candidate_ids: Sequence[str], error_analysis: str = "") -> Tuple[List[str], Dict[str, object]]:
+            shown_ids = candidate_ids[:_PROMPT_CANDIDATES]
+            limit = max(1, min(top_k, _PROMPT_RANKED_IDS, len(shown_ids)))
+            lines = []
+            for mid in shown_ids:
+                entry = entries[mid]
+                text = _analysis_text(entry.name)[:160]
+                if entry.description and entry.description != entry.name:
+                    text += " — " + _analysis_text(entry.description)[:100]
+                lines.append(f"- [{mid}] {text}")
+            prompt = (
+                "You diagnose misconceptions across subjects in Chinese and English. "
+                "Compare the student's steps with the correct solution step by step. "
+                "Identify the first supported divergence and distinguish a misused or omitted rule "
+                "from an arithmetic slip. If steps are missing, do not invent them. "
+                "Rank by evidence in the student's work, not by overlap with the problem's story.\n"
+                f"{context}{error_analysis}\nCandidate misconceptions:\n" + "\n".join(lines) + "\n\n"
+                'Return only valid JSON with "reasoning" (one short sentence in the problem\'s language) and "ranked_ids" '
+                f'(a non-empty list of 1 to {limit} IDs copied only from the supplied candidates). '
+            )
+            if not error_analysis:
+                prompt += (
+                    'Also include "error_hypothesis" (one short, generalizable pedagogical sentence '
+                    'about the operation or concept misused or omitted, independent of the candidate names) '
+                    'and "search_terms" (up to five short conceptual keywords or synonyms in the problem\'s language). '
+                )
+            try:
+                raw = llm_call(prompt + "Do not include a full derivation or any text outside the JSON.")
+            except Exception:
+                if not error_analysis:
+                    raise
+                return [], {}
+            return _read_ranking(raw, set(shown_ids), limit)
+
+        ranked_ids, diagnosis = rerank(list(initial_by_id))
+        evidence = " ".join(filter(None, (
+            _analysis_text(diagnosis.get("error_hypothesis")),
+            _search_terms(diagnosis.get("search_terms")) or _search_terms(diagnosis.get("search_keywords")),
+        )))
+        expanded_by_id = {}
+        if evidence and self._n > effective_pool:
+            expanded = self.retrieve_multi([*queries, (evidence, _HYPOTHESIS_WEIGHT)], top_k=effective_pool)
+            expanded_by_id = {candidate["misconception_id"]: candidate for candidate in expanded}
+            new_ids = [mid for mid in expanded_by_id if mid not in initial_by_id]
+            if new_ids and two_stage:
+                merged_ids = [*ranked_ids, *new_ids][:effective_pool]
+                previous_reasoning = _analysis_text(diagnosis.get("reasoning"))
+                analysis = f"Review this provisional error analysis against the work:\n{previous_reasoning}\n{evidence}\n"
+                refined_ids, refinement = rerank(merged_ids, error_analysis=analysis)
+                if refined_ids:
+                    ranked_ids, diagnosis = refined_ids, refinement
+
+        by_id = {**initial_by_id, **expanded_by_id}
+        ranked_ids = list(dict.fromkeys([*ranked_ids, *expanded_by_id, *initial_by_id]))
         return {
-            "reasoning": reasoning,
+            "reasoning": str(diagnosis.get("reasoning", "")).strip(),
             "ranked_ids": ranked_ids,
-            "candidates": ordered,
+            "candidates": [by_id[mid] for mid in ranked_ids[:top_k]],
         }
 
 
