@@ -231,10 +231,13 @@ class MemorixService:
             _save_weights(profile, _get_optimizer(user_id, profile=profile))
 
 
-def estimate_user_mastery(user, question_ids=None, *, now=None, kc_graph=None, max_history: int = 300) -> dict:
+def estimate_user_mastery(
+    user, question_ids=None, *, now=None, kc_graph=None, max_history: int = 300,
+    use_item_discrimination: bool = False,
+) -> dict:
     """Compute calibrated per-question P(correct) and global student ability using UnifiedMasteryEstimator.
 
-    Reads persisted ExamQuestionResult history + optional ItemParameter IRT difficulties
+    Reads persisted answers, IRT difficulties, and opt-in institution item slopes
     with zero schema migrations and O(history + candidates) complexity.
     """
     from quizzes.memorix.mastery import MasteryConfig, StudentMasteryState, UnifiedMasteryEstimator, _sigmoid
@@ -264,17 +267,28 @@ def estimate_user_mastery(user, question_ids=None, *, now=None, kc_graph=None, m
         Question.objects.filter(id__in=involved_qids).values_list('id', 'knowledge_point_id')
     )
     # Map IRT ItemParameter difficulty b ∈ [-3, 3] to empirical prior P(correct) = sigmoid(-b)
-    q_priors = {}
+    config = MasteryConfig()
+    q_priors, q_discriminations = {}, {}
     inst_id = getattr(user, 'institution_id', None)
     ip_qs = ItemParameter.objects.filter(question_id__in=involved_qids)
     if inst_id is not None:
         ip_qs = ip_qs.filter(institution_id=inst_id)
-    for qid, diff_b in ip_qs.values_list('question_id', 'difficulty'):
-        q_priors[qid] = _sigmoid(-float(diff_b))
+    if use_item_discrimination and inst_id is not None:
+        for qid, difficulty, discrimination, count in ip_qs.values_list(
+            'question_id', 'difficulty', 'discrimination', 'responses_count',
+        ):
+            q_priors[qid] = _sigmoid(-float(difficulty))
+            if count > 0:
+                support = count / (count + config.discrimination_regularization)
+                q_discriminations[qid] = 1.0 + support * (discrimination - 1.0)
+    else:
+        for qid, difficulty in ip_qs.values_list('question_id', 'difficulty'):
+            q_priors[qid] = _sigmoid(-float(difficulty))
 
     estimator = UnifiedMasteryEstimator(
-        config=MasteryConfig(),
+        config=config,
         question_priors=q_priors,
+        question_discriminations=q_discriminations,
         kc_graph=kc_graph,
     )
     state = StudentMasteryState()
