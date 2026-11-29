@@ -143,70 +143,9 @@
     max-width: 600px;
   }
 
-  /* ── Memorix Hero & Status Floating Card ── */
-  .um-memorix-intro {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 16px;
-    padding: 16px;
-    border: 0;
-    border-radius: var(--m-radius-card);
-    background: var(--m-surface);
-    box-shadow: var(--m-shadow-card);
-  }
-  .um-practice-home .um-memorix-copy h1 {
-    margin: 0 0 12px;
-    font-size: 19px;
-    font-weight: 500;
-    line-height: 1.45;
-    letter-spacing: -0.02em;
-    color: var(--m-ink);
-  }
-  .um-memorix-copy h1 span { color: var(--m-accent); }
-  .um-memorix-copy h1 .um-memorix-drive { color: var(--m-ink); }
-  .um-practice-home .um-memorix-about {
-    height: 30px;
-    min-height: 30px;
-    min-width: 0;
-    padding: 0 11px;
-    border-radius: var(--m-radius-pill);
-    background: var(--m-accent-wash);
-    color: var(--m-accent);
-    font-size: 12.5px;
-    font-weight: 500;
-    gap: 5px;
-  }
-  .um-practice-home .um-memorix-about:active { opacity: 0.85; }
-  .um-memorix-stats {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 0;
-    padding: 14px 0 0;
-    border-left: 0;
-    border-top: 0.5px solid var(--m-hairline);
-  }
-  .um-memorix-stats > div {
-    display: block;
-    min-width: 0;
-    padding: 0 10px;
-    border-left: 0.5px solid var(--m-hairline);
-  }
-  .um-memorix-stats > div:first-child { padding-left: 0; border-left: 0; }
-  .um-memorix-stats dt { font-size: 11.5px; color: var(--m-ink-muted); white-space: nowrap; }
-  .um-memorix-stats dd { margin-top: 5px; font-size: 20px; font-weight: 600; line-height: 1.2; color: var(--m-ink); }
-  .um-memorix-stats small { font-size: 11px; color: var(--m-ink-muted); }
-  .um-memorix-explanation {
-    padding: 20px;
-    border: 0;
-    border-radius: 18px;
-    background: var(--m-surface);
-    color: var(--m-ink);
-    box-shadow: var(--m-shadow-drawer);
-    font-family: var(--m-font-sans);
-  }
-
   /* ── Session Setup Card ── */
   .um-practice-setup {
-    margin-top: 10px;
+    margin-top: 0;
     padding: 16px;
     border: 0;
     border-radius: var(--m-radius-card);

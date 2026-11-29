@@ -120,6 +120,9 @@ api.defaults.adapter = async config => {
   const payload = typeof config.data === 'string' ? JSON.parse(config.data || '{}') : config.data;
   const url = new URL(config.url || '', location.origin);
   const path = url.pathname;
+  if (config.headers.get('X-UniMind-Workspace') === 'personal' && path === '/quizzes/questions/') {
+    return { data: [], status: 200, statusText: 'OK', headers: {}, config };
+  }
   if (path.startsWith('/users/workspace/')) {
     try {
       const result = workspacePreview(path, config.method, payload);

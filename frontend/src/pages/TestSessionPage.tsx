@@ -3,7 +3,7 @@ import { useSystemStore } from '@/store/useSystemStore';
 import { formatApiErrorToast } from '@/lib/apiError';
 import type { QuizQuestion } from '@/types/api';
 import '@/styles/practice.css';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Bell, CaretDown, CheckCircle, CaretLeft, CaretRight, Spinner, Star } from '@phosphor-icons/react';
 import { WorkspaceToolbar } from '@/components/WorkspaceToolbar';
@@ -15,7 +15,6 @@ import api from '@/lib/api';
 import { MarkdownContent } from '@/components/MarkdownContent';
 import {
   getLearningReminderSettings,
-  sendLearningReminder,
   updateLearningReminderSetting,
   type LearningReminderSettings,
 } from '@/lib/learningReminders';
@@ -44,7 +43,6 @@ export const TestSessionPage: React.FC = () => {
   const [navOpen, setNavOpen] = useState(false);
   const [empty, setEmpty] = useState(false);
   const [reminderSettings, setReminderSettings] = useState<LearningReminderSettings>(getLearningReminderSettings());
-  const lastTypeReminderQidRef = useRef<number | null>(null);
 
   useNotesSidebarAvailability(!loading && questions.length > 0);
   useLearningSession({ enabled: isMobile && !loading && !isSubmitting && questions.length > 0,
@@ -107,22 +105,6 @@ export const TestSessionPage: React.FC = () => {
   const currentQ = questions[currentIdx];
   const totalNeedAnswer = questions.filter((q) => !q.is_mastered).length;
   const answeredCount = questions.filter((q) => !q.is_mastered && hasAnswer(answers[q.id])).length;
-
-  useEffect(() => {
-    if (!isMobile || !currentQ?.id || !reminderSettings.questionType) return;
-    if (lastTypeReminderQidRef.current === currentQ.id) return;
-    lastTypeReminderQidRef.current = currentQ.id;
-
-    const typeLabel = currentQ.q_type === 'objective'
-      ? t('客观选择')
-      : currentQ.subjective_type === 'calculate'
-        ? t('主观计算')
-        : currentQ.subjective_type === 'noun'
-          ? t('名词解释')
-          : t('主观论述');
-
-    sendLearningReminder(t('题型提醒'), t('当前题型：{0}', { 0: typeLabel }));
-  }, [currentQ, isMobile, reminderSettings.questionType]);
 
   const toggleFavorite = async (qId: number) => {
     try {
@@ -281,15 +263,6 @@ export const TestSessionPage: React.FC = () => {
             </PopoverTrigger>
             <PopoverContent side="bottom" align="end" sideOffset={8} className="um-practice-popover">
               <h2>{t('提醒设置')}</h2>
-              <Label>
-                {t('题型提醒')}
-                <Switch
-                  checked={reminderSettings.questionType}
-                  onCheckedChange={(enabled) => {
-                    setReminderSettings(updateLearningReminderSetting('questionType', enabled));
-                  }}
-                />
-              </Label>
               <Label>
                 {t('做题结果提醒')}
                 <Switch
