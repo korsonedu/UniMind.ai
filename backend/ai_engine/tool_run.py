@@ -400,7 +400,7 @@ class ToolRunCoordinator:
             self._terminal_call_ids.add(call.call_id)
         if error:
             # Generated artifacts and programs need their structured execution diagnostics.
-            if not instruction and call.name not in {'build_learning_experiment', 'register_session_tool'}:
+            if not instruction and call.name not in {'build_learning_experiment', 'compose_learning_component', 'register_session_tool'}:
                 result = self._error_result(error)
             self._emit(
                 call,

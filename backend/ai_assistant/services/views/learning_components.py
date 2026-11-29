@@ -29,7 +29,11 @@ SPEC = fields({
     'outputs': rows(fields({**IDENTITY, 'unit': {'type': 'string', 'maxLength': 20},
         'expression': {'description': '数字、控件ID、{"count":"分区ID"}、{"in_zone":["对象ID","分区ID"]}（1或0），或 {"op":"add|sub|mul|div","args":[左,右]}。'}},
         ['id', 'label', 'expression']), 4),
-}, []) | {'description': '自由组合整数滑块、按钮参数选择、分区间移动的对象、计算或计数输出。'}
+}, []) | {
+    'anyOf': [{'required': ['sliders']}, {'required': ['choices']}, {'required': ['items']}],
+    'description': ('至少使用一种操作：整数滑块 sliders、参数选择 choices，或分区间移动的 items。'
+                    '滑块和选择合计最多三个；移动对象写在 items，每个对象须指定 zones 中的初始分区。省略不用的数组。'),
+}
 
 
 def catalog(user, query=''):
@@ -99,8 +103,10 @@ def compile_component(specification, saved_state):
     for collection in (sliders + choices, zones, items, outputs):
         if len({row['id'] for row in collection}) != len(collection):
             raise ValidationError('同一类组件中的 ID 必须唯一。')
-    if len(sliders) + len(choices) > 3 or not (sliders or choices or items):
-        raise ValidationError('交互规格至少需要一个操作，数字控件合计最多三个。')
+    if not (sliders or choices or items):
+        raise ValidationError('需要可操作的 sliders、choices 或 items。')
+    if len(sliders) + len(choices) > 3:
+        raise ValidationError(f'滑块和选择控件合计最多三个，当前有 {len(sliders)} 个滑块、{len(choices)} 个选择控件。')
     zone_ids = {row['id'] for row in zones}
     if bool(zones) != bool(items) or (items and (len(zones) < 2 or any(row['zone'] not in zone_ids for row in items))):
         raise ValidationError('移动对象需要至少两个分区，每个对象都要指定有效的初始分区。')

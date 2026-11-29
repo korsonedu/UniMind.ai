@@ -1,7 +1,7 @@
 """Small model-visible groups; discovery only reveals already authorized tools."""
 from ai_engine.tool_router import classify_intent_keywords
 
-from ai_assistant.services.learning_experiments import EXERCISE_REQUEST, VISUAL_DEMO_REQUEST
+from ai_assistant.services.learning_experiments import EXPERIMENT_BUILDERS, EXERCISE_REQUEST, VISUAL_DEMO_REQUEST
 from .ulr_continuation import SHORT_ACCEPTANCES, short_reply
 
 
@@ -20,10 +20,11 @@ GROUPS = {
         'read_learning_project', 'manage_learning_tasks', 'record_learning_progress', 'set_learning_followup',
         'get_practice_questions', 'lookup_question', 'plan_learning_project')),
     'interactive': ('交互讲题', '取题并编写交互实验，在同一分组内完成题目讲解和可操作实验。', (
-        'get_practice_questions', 'lookup_question', 'search_knowledge_tree', 'build_learning_experiment',
-        'read_learning_experiment', 'register_session_tool', 'read_session_tool')),
+        'get_practice_questions', 'lookup_question', 'search_knowledge_tree', 'compose_learning_component',
+        'build_learning_experiment', 'read_learning_experiment', 'read_session_tool')),
     'authoring': ('编写交互与计算工具', '当用户想亲手操作内容、改变条件并观察结果，或修订这种演示时使用；无需用户说出工具或卡片名称。也可注册会话计算工具。', (
-        'build_learning_experiment', 'read_learning_experiment', 'register_session_tool', 'read_session_tool')),
+        'compose_learning_component', 'build_learning_experiment', 'read_learning_experiment',
+        'register_session_tool', 'read_session_tool')),
     'presentation': ('教学展示与回复选项', '展示公式推导、解题步骤、函数采样图和回复选项，不改变学生数据。', ('present_learning_visual',)),
     'resources': ('课程与知识来源', '查课程、视频讲稿、文章及知识点。', (
         'search_courses', 'search_asr', 'search_articles', 'read_web_article', 'search_knowledge_tree')),
@@ -50,7 +51,8 @@ def grouped_tools(allowed, message, recent_messages=None, project=False):
                    'tools': [definitions[name] for name in names if name in definitions]}
               for key, (title, description, names) in GROUPS.items()}
     groups = {key: group for key, group in groups.items() if group['tools']}
-    if 'build_learning_experiment' not in definitions:
+    can_build = EXPERIMENT_BUILDERS & definitions.keys()
+    if not can_build:
         groups.pop('interactive', None)
         if 'authoring' in groups:
             groups['authoring'].update(title='会话计算工具与实验读取',
@@ -88,7 +90,7 @@ def grouped_tools(allowed, message, recent_messages=None, project=False):
         initial = 'project'
     if project and initial not in ('interactive', 'authoring', 'presentation', 'knowledge') and any(word in message for word in ('任务', '原作答', '评价', '成果', '复盘', '补救', '复测', '提交')):
         initial = 'tasks'
-    if 'build_learning_experiment' in definitions and not exercise_request and VISUAL_DEMO_REQUEST.search(message):
+    if can_build and not exercise_request and VISUAL_DEMO_REQUEST.search(message):
         initial = 'interactive' if '题' in message else 'authoring'
     if 'external_mcp' in groups and not exercise_request and any(word in message.lower() for word in (
         'notion', 'obsidian', 'github', 'google drive', 'onedrive', 'dropbox', 'zotero', 'anki',
@@ -107,9 +109,10 @@ def grouped_tools(allowed, message, recent_messages=None, project=False):
         initial = 'workbench'
     initial = initial if initial in groups else ''
     selected = list(groups[initial]['tools']) if initial else []
-    if intent == 'general' and initial in ('', 'project') and 'build_learning_experiment' in definitions:
+    if intent == 'general' and initial in ('', 'project') and can_build:
         # Keep a first-round choice for open-ended goals within the eight-tool budget.
-        selected = [*selected[:6], definitions['build_learning_experiment']]
+        builders = [tool for name, tool in definitions.items() if name in EXPERIMENT_BUILDERS]
+        selected = [*selected[:7 - len(builders)], *builders]
     if groups:
         selected.append({'type': 'function', 'function': {
             'name': 'find_learning_tools',

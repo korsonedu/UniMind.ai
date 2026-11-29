@@ -16,12 +16,19 @@ from ai_assistant.services.views import learning_components
 from ai_engine.observability import log_ai_operation
 
 
-VISUAL_DEMO_REQUEST = re.compile(r'可视化|演示|互动|可交互|交互(?:实验|组件)|图解|示意图|画(?:一个|一张|一|个)?图|用图片|动态(?:展示|图)'
+EXPERIMENT_BUILDERS = frozenset({'compose_learning_component', 'build_learning_experiment'})
+VISUAL_DEMO_REQUEST = re.compile(r'可视化|演示|互动|可交互|可操作|交互(?:实验|组件)|图解|示意图|画(?:一个|一张|一|个)?图|用图片|动态(?:展示|图)'
                                  r'|交互卡片.{0,24}(?:排序|重排)|(?:排序|重排).{0,24}交互卡片')
 EXERCISE_REQUEST = re.compile(r'出题|出(?:一|几|两|\d+)道|来(?:一|几|两|\d+)道|做(?:一|几|两|\d+)道|刷题|练一练|练练|'
                               r'给(?:我)?(?:一|几|两|\d+)道(?:练习)?题|(?:生成|抽取).{0,8}(?:题目|练习题)')
 INTERACTION_CONTINUATIONS = ('继续', '再详细一点', '再讲细一点')
 OPTION_REPLY = re.compile(r'^\s*(?:(?:我)?选\s*)?[A-Za-zＡ-Ｚａ-ｚ1-9１-９][.。！!、]?\s*$')
+SAVE_AS_TEMPLATE = re.compile(
+    r'(?:保存|存|收录)(?:为|成|到|入)[^。！？；，\n]{0,14}模板|保存(?:一个|一份|我的|这个)?(?:交互|可复用)?模板'
+    r'|\bsave\b[^.!?;\n]{0,65}\bas (?:a |my )?(?:reusable )?template\b', re.I)
+DECLINE_TEMPLATE_SAVE = re.compile(
+    r'(?:别|不要|不想|不必|不用|无需|不需要)[^。！？；，\n]{0,18}(?:保存|存为|存成|收录)[^。！？；，\n]{0,18}模板'
+    r"|\b(?:do not|don't|no need to) save\b[^.!?;\n]{0,65}\btemplate\b", re.I)
 
 
 class ExperimentConflict(APIException):
@@ -75,7 +82,7 @@ def attach_to_chat(user, current, messages, tools, executor):
         conversation_experiments(user, current.conversation_id), ensure_ascii=False)
     messages[0]['content'] += (prompt_dir / 'session_tool_prototype.txt').read_text()
     fixed = [*[tool for tool in EXPERIMENT_TOOLS
-        if tool['function']['name'] != 'build_learning_experiment' or interactive], *SESSION_TOOLS]
+        if tool['function']['name'] not in EXPERIMENT_BUILDERS or interactive], *SESSION_TOOLS]
     if not interactive:
         messages[0]['content'] += '\n本轮按用户要求用文字回答，不生成交互卡片。'
     set_permitted_tools(executor, [*executor._permitted_tool_definitions.values(), *fixed])
@@ -208,7 +215,8 @@ def execute(user, name, arguments, chat_context, *, artifacts=None):
         conversation_id=claims.get('conversation_id'), bot_id=claims.get('bot_id')).first()
     if not current:
         raise PermissionDenied('学习实验需要当前对话授权。')
-    if name == 'build_learning_experiment' and not allows_interaction(current):
+    request = interaction_request(current) if name in EXPERIMENT_BUILDERS else ''
+    if name in EXPERIMENT_BUILDERS and not request:
         raise PermissionDenied('本轮要求用文字回答，不能生成交互卡片。')
     anchor = anchor_for(user, current.conversation_id, artifacts=artifacts)
     experiment_id = arguments.get('experiment_id')
@@ -235,7 +243,7 @@ def execute(user, name, arguments, chat_context, *, artifacts=None):
     if 'template_id' in arguments:
         template = learning_components.template_for(user, arguments['template_id'])
         component, title = template['component'], title or template['title']
-    if component is not None:
+    if name == 'compose_learning_component':
         html, checks, initial_selector = learning_components.compile_component(component, state)
         report = preview(html, state, checks, current=current, initial_selector=initial_selector)
     else:
@@ -265,8 +273,10 @@ def execute(user, name, arguments, chat_context, *, artifacts=None):
         'revision': previous['revision'] + 1 if previous else 1,
         'state': latest['state'] if latest else {}, 'state_version': latest['state_version'] if latest else 0,
         'checks': checks, 'preview': report}
-    if component is not None:
-        experiment.update(component=component, save_template=arguments.get('save_template', False))
+    if name == 'compose_learning_component':
+        save_template = not DECLINE_TEMPLATE_SAVE.search(request) and (
+            arguments.get('save_template', False) or bool(SAVE_AS_TEMPLATE.search(request)))
+        experiment.update(component=component, save_template=save_template)
     if 'template_id' in arguments:
         experiment['template_id'] = arguments['template_id']
     if artifacts is None and experiment.get('save_template'):
@@ -292,22 +302,23 @@ def conversation_experiments(user, conversation_id):
             for item in anchor.metadata.get('learning_experiments', {}).values()]
 
 
+CARD_FIELDS = {
+    'title': {'type': 'string', 'minLength': 1, 'maxLength': 100},
+    'fallback_text': {'type': 'string', 'minLength': 1, 'maxLength': 5000, 'pattern': r'\S',
+        'description': '卡片无法交付时可直接显示的正文。完成当前目标可做的部分，保留已选参数和原题材，无需询问或提到内部检查。'},
+    'experiment_id': {'type': 'string', 'format': 'uuid',
+        'description': '仅修改已有实验时提供，必须来自本对话。新建时省略。'},
+    'base_revision': {'type': 'integer', 'minimum': 1,
+        'description': '仅修改时提供读取到的当前版本号。'},
+}
+
 EXPERIMENT_TOOLS = [
     {'type': 'function', 'function': {
         'name': 'build_learning_experiment',
-        'description': '为当前目标创建可操作的演示、模拟或探索卡片。优先用 title 和 component 组合基础交互，平台负责渲染和检查。可用 template_id 调用本人已通过的规格。基础能力覆盖不到时，用 title、html、checks 写自包含的自定义实验，无外部资源。正式作答、计分、统计和计划使用对应工具。修改前读取已有实验并沿用 ID 和版本。',
+        'description': '仅用于基础组件无法覆盖的交互，编写自包含 HTML/CSS/JavaScript 并提交浏览器操作检查。无外部资源。修改前读取已有实验并沿用 ID 和版本。',
         'parameters': {'type': 'object', 'additionalProperties': False, 'properties': {
-            'title': {'type': 'string', 'minLength': 1, 'maxLength': 100},
-            'component': learning_components.SPEC,
-            'template_id': {'type': 'integer', 'minimum': 1, 'description': '本人模板目录提供的 ID。'},
-            'save_template': {'type': 'boolean', 'description': '仅对经验证的结构化组件生效。可复用且不含私密材料时设为 true。'},
+            **CARD_FIELDS,
             'html': {'type': 'string', 'minLength': 1, 'maxLength': 24000},
-            'fallback_text': {'type': 'string', 'minLength': 1, 'maxLength': 5000, 'pattern': r'\S',
-                'description': '卡片无法交付时可直接显示的正文。完成当前目标可做的部分，保留已选参数和原题材，无需询问或提到内部检查。'},
-            'experiment_id': {'type': 'string', 'format': 'uuid',
-                'description': '仅修改已有实验时提供，必须来自本对话已有实验；新建时省略，由平台生成，不得自行编造 ID。'},
-            'base_revision': {'type': 'integer', 'minimum': 1,
-                'description': '仅修改时提供读取到的当前版本号；新建时省略。'},
             'checks': {'type': 'array', 'minItems': 1, 'maxItems': 5, 'items': {
                 'type': 'object', 'additionalProperties': False, 'properties': {
                     'selector': {'type': 'string', 'maxLength': 160},
@@ -318,10 +329,17 @@ EXPERIMENT_TOOLS = [
                     'expect_text': {'type': 'string', 'maxLength': 300,
                         'description': '可选。目标应包含的实际文字；空字符串检查目标文字为空。'}},
                 'required': ['selector', 'action', 'expect_selector']}}},
-            'oneOf': [{'required': ['title', 'html', 'checks']}, {'required': ['title', 'component']},
-                      {'required': ['template_id']}],
-            'dependentRequired': {'html': ['checks'], 'checks': ['html']},
-            'dependentSchemas': {'html': {'not': {'required': ['save_template']}}}}}},
+            'required': ['title', 'html', 'checks']}}},
+    {'type': 'function', 'function': {
+        'name': 'compose_learning_component',
+        'description': '优先用于能用滑块、参数选择、移动对象或实时计算完成的交互。新建填 title 和 component，复用本人模板填 template_id。平台负责渲染和检查。用户要求保存时为新组件填 save_template=true。',
+        'parameters': {'type': 'object', 'additionalProperties': False, 'properties': {
+            **CARD_FIELDS,
+            'component': learning_components.SPEC,
+            'template_id': {'type': 'integer', 'minimum': 1, 'description': '本人模板目录提供的 ID。'},
+            'save_template': {'type': 'boolean', 'description': '保存通过检查的组件为本人模板。重试时保留保存要求。'}},
+            'oneOf': [{'required': ['title', 'component'], 'not': {'required': ['template_id']}},
+                      {'required': ['template_id'], 'not': {'required': ['component']}}]}}},
     {'type': 'function', 'function': {'name': 'read_learning_experiment',
         'description': '用 experiment_id 读取本对话实验。用 template_id 读取本人已通过的模板规格，或用 template_query 按标题查找自己的模板（空字符串列最近的模板）。',
         'parameters': {'type': 'object', 'additionalProperties': False,

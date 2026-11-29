@@ -19,6 +19,7 @@ def generate_step_label(tool_name: str, args: dict) -> str:
         'register_session_tool': lambda a: '编写并注册会话计算工具',
         'read_session_tool': lambda a: '读取会话工具代码与版本',
         'build_learning_experiment': lambda a: f"编写并检查「{a.get('title', '交互实验')}」",
+        'compose_learning_component': lambda a: f"组合并检查「{a.get('title', '交互组件')}」",
         'read_learning_experiment': lambda a: "读取实验代码和当前操作状态",
         'search_knowledge_tree': lambda a: f"检索「{a.get('query', '')}」相关知识点",
         'get_user_weak_points': lambda a: "分析你的薄弱知识点",
