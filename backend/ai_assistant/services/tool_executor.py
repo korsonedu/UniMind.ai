@@ -214,6 +214,9 @@ class BaseToolExecutor:
     def _handle_build_learning_experiment(self, args: Dict) -> Dict:
         return self._learning_experiment('build_learning_experiment', args)
 
+    def _handle_compose_learning_component(self, args: Dict) -> Dict:
+        return self._learning_experiment('compose_learning_component', args)
+
     def _handle_read_learning_experiment(self, args: Dict) -> Dict:
         return self._learning_experiment('read_learning_experiment', args)
 

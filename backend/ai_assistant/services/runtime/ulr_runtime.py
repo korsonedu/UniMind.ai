@@ -17,7 +17,7 @@ from ai_assistant.services.dsh_cards import data_card, item
 from ai_assistant.services.dsh_service import build_context, context_memory, execute_tool, permitted_tools, prototype_executor
 from ai_assistant.services.course_context import require_course_transcript, require_current_transcript_sources, transcript_source
 from ai_assistant.services.language import language_instruction, message_language
-from ai_assistant.services.learning_experiments import EXERCISE_REQUEST, VISUAL_DEMO_REQUEST
+from ai_assistant.services.learning_experiments import EXPERIMENT_BUILDERS, EXERCISE_REQUEST, VISUAL_DEMO_REQUEST
 from ai_assistant.services.learning_knowledge import probe_question_in_reply
 from ai_assistant.services.project_learning_tools import PROGRESS_STRATEGY_TOOL, planning_for_chat
 from ai_assistant.services.views.ulr_artifacts import TurnArtifacts
@@ -46,7 +46,7 @@ PROGRESS_TOOL = 'record_learning_progress'
 STRATEGY_TOOL = 'manage_learning_strategies'
 TASK_TOOL = 'manage_learning_tasks'
 KNOWLEDGE_TOOL = 'manage_learning_knowledge'
-VERIFICATION_TOOLS = frozenset({'build_learning_experiment', 'present_learning_visual', 'register_session_tool'})
+VERIFICATION_TOOLS = EXPERIMENT_BUILDERS | {'present_learning_visual', 'register_session_tool'}
 INTERACTION_ACTION = re.compile(r'排序|(?:重|重新)排|配对|匹配|模拟|拖拽|点击|调节|观察|计算|比较|变化|测算|切换|探索')
 INTERACTION_REQUEST_START = re.compile(r'^(?:(?:请|帮我|麻烦|我想|我要).{0,8})?(?:做|生成|制作|创建|形成|设计|构建|给|把|用)')
 REQUESTS_OPTIONS = re.compile(r'先.{0,16}(?:选择|确认|方案|选[一两三四二个])|让我选|问我|给.{0,12}选项')
@@ -208,14 +208,13 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
     current_course_id = course_context['course_id'] if course_context else None
     scoped_sources = source_context['notes'] or course_context
     pace = None
-    direct_interaction = None
+    direct_interaction = []
     if not (task or scoped_sources or course_visual or workbench
             or re.search(r'题库|讲稿|课件|笔记|站内|transcript|question bank|(?:用|按|基于).{0,10}(?:我[的给发贴]|原文|附件|指定材料)', message, re.I)):
         if VISUAL_DEMO_REQUEST.search(message):
             if (INTERACTION_REQUEST_START.match(message)
                     and INTERACTION_ACTION.search(message) and not REQUESTS_OPTIONS.search(message)):
-                direct_interaction = next((tool for tool in tools
-                    if tool['function']['name'] == 'build_learning_experiment'), None)
+                direct_interaction = [tool for tool in tools if tool['function']['name'] in EXPERIMENT_BUILDERS]
         else:
             pace = paced_step(message, continuation, resolution)
     buffer_reply = bool(review or scoped_sources or memory_items or continuation or workbench is not None)
@@ -454,14 +453,14 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
             program_phase = 'answer'
         if outcome.failed:
             if name in VERIFICATION_TOOLS:
-                if name == 'build_learning_experiment' and isinstance(fallback := submitted.get('fallback_text'), str):
+                if name in EXPERIMENT_BUILDERS and isinstance(fallback := submitted.get('fallback_text'), str):
                     experiment_fallback = fallback.strip()[:5000] or experiment_fallback
                 result = json.loads(outcome.result)
                 visual_status = result.get('preview', {}).get('visual_review', {}).get('status')
                 if (name in failed_verifications or outcome.error['code'] == 'timeout'
                         or visual_status in {'unavailable', 'budget_exhausted'}):
                     stopped_verifications.add(name)
-                    if name == 'build_learning_experiment' and experiment_fallback:
+                    if name in EXPERIMENT_BUILDERS and experiment_fallback:
                         notice = 'The interactive card could not be displayed.' if english else '交互卡片本轮未能显示。'
                         card_reply = f'{notice}\n\n{experiment_fallback}'
                 failed_verifications.add(name)
@@ -532,7 +531,7 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
                 active_program, program_phase = program, 'selected'
             else:
                 pending_tools = groups[result['group']]['tools']
-                if any(tool['function']['name'] == 'build_learning_experiment' for tool in pending_tools):
+                if any(tool['function']['name'] in EXPERIMENT_BUILDERS for tool in pending_tools):
                     deadline = started_at + 120
         if prepares_project_change(name, outcome.call.arguments):
             arguments = bind_task_strategy(outcome.call.arguments) if name == TASK_TOOL else outcome.call.arguments
@@ -646,24 +645,24 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
         if len(strategy_use_ids) == 1:
             offered = [task_tool_with_strategy_ref(tool) if tool['function']['name'] == TASK_TOOL else tool for tool in offered]
         local_round = index == 0 and local_program is not None
-        forced_tool = (direct_interaction if index == 0 else None) or (CONTINUATION_TOOL if pace else None)
+        forced_tools = direct_interaction if index == 0 and direct_interaction else [CONTINUATION_TOOL] if pace else []
         if local_round:
             offered = [available_programs[local_program]]
         elif stopped_verifications:
             offered = []
-        elif forced_tool and not card_reply:
-            offered = [forced_tool]
+        elif forced_tools and not card_reply:
+            offered = forced_tools
         elif not (task or project_change or program_phase or card_reply) and len(offered) < 8:
             offered = [*offered, CONTINUATION_TOOL]
         if remaining <= 0 or len(offered) > 8:
             raise ULRTurnUnavailable()
         offered = [{**tool, 'function': {**tool['function'], 'parameters': {
             **tool['function']['parameters'], 'required': [*tool['function']['parameters'].get('required', []), 'fallback_text'],
-        }}} if tool['function']['name'] == 'build_learning_experiment' else tool for tool in offered]
+        }}} if tool['function']['name'] in EXPERIMENT_BUILDERS else tool for tool in offered]
         round_prompt = prompt
         if any(row['kind'] != 'note' for row in citation_rows):
             round_prompt += workbench_prompt('asset_citations.txt')
-        if experiment_prompt and any(tool['function']['name'] == 'build_learning_experiment' for tool in offered):
+        if experiment_prompt and any(tool['function']['name'] in EXPERIMENT_BUILDERS for tool in offered):
             round_prompt += experiment_prompt
         if stopped_verifications:
             round_prompt += ('\n本轮已结束以下工具的校验：' + '、'.join(sorted(stopped_verifications))
@@ -741,7 +740,7 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
         else:
             try:
                 response = AIEngine.call_provider(request_messages, operation=policy['operation'],
-                    tools=offered or None, tool_choice=('required' if forced_tool and not local_round else 'auto') if offered else None,
+                    tools=offered or None, tool_choice=('required' if forced_tools and not local_round else 'auto') if offered else None,
                     max_tokens=policy['max_tokens'],
                     timeout_seconds=min(35 if deadline > started_at + 60 else 20, remaining), max_retries=0, raise_on_error=True,
                     on_text=stream_reply, tool_aliases=advertised_programs)
@@ -751,8 +750,8 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
             finish = choice.get('finish_reason')
             assistant = choice.get('message') or {}
             calls = AIEngine._extract_tool_calls(response)
-        if (any(tool['function']['name'] == 'build_learning_experiment' for tool in offered)
-                and any(call.get('function', {}).get('name') == 'build_learning_experiment' for call in calls)):
+        if (any(tool['function']['name'] in EXPERIMENT_BUILDERS for tool in offered)
+                and any(call.get('function', {}).get('name') in EXPERIMENT_BUILDERS for call in calls)):
             deadline = started_at + 120
         check_active()
         require_current_transcript_sources(transcript_sources)

@@ -7,11 +7,12 @@ from uuid import uuid4
 
 from asgiref.sync import async_to_sync
 from django.contrib.auth import get_user_model
+from jsonschema import Draft202012Validator
 import pytest
 from rest_framework.exceptions import ValidationError
 
 from ai_assistant.models import AIChatMessage, Bot, LearningComponentTemplate
-from ai_assistant.services.learning_experiments import preview
+from ai_assistant.services.learning_experiments import EXPERIMENT_TOOLS, preview
 from ai_assistant.services.views.learning_components import compile_component, template_for
 from users.models import CourseStudentStatus, WeeklyAIQuotaConfig
 
@@ -27,23 +28,24 @@ def test_cross_subject_components_and_private_reuse(auth_client, user, settings)
     WeeklyAIQuotaConfig.objects.update_or_create(pk=1, defaults={'course_calls': 20})
     bot, _ = Bot.objects.get_or_create(is_xiaoyu=True, defaults={'name': '小宇'})
     examples = [
-        ('同一物体换到两个星球时，让我改变质量，看重力有何差别。', {
+        ('同一物体换到两个星球时，让我改变质量，看重力有何差别。把通过检查的组件保存为我的模板。', {
             'sliders': [{'id': 'mass', 'label': '质量（kg）', 'min': 1, 'max': 10, 'value': 2}],
             'choices': [{'id': 'gravity', 'label': '星球', 'options': [
                 {'label': '甲星（4 N/kg）', 'value': 4}, {'label': '乙星（9 N/kg）', 'value': 9}]}],
             'outputs': [{'id': 'force', 'label': '重力', 'unit': 'N',
                          'expression': {'op': 'mul', 'args': ['mass', 'gravity']}}],
         }, 3),
-        ('让我把传粉昆虫移到试验花圃，并调节每只产生的种子数，总数随之变化。', {
-            'sliders': [{'id': 'yield', 'label': '每只昆虫产生的种子数', 'min': 1, 'max': 12, 'value': 3}],
-            'zones': [{'id': 'outside', 'label': '待入花圃'}, {'id': 'garden', 'label': '试验花圃'}],
-            'items': [{'id': 'bee', 'label': '蜜蜂', 'zone': 'outside'},
-                      {'id': 'fly', 'label': '食蚜蝇', 'zone': 'outside'}],
-            'outputs': [{'id': 'seeds', 'label': '种子总数',
-                         'expression': {'op': 'mul', 'args': ['yield', {'count': 'garden'}]}},
-                        {'id': 'bee_seeds', 'label': '蜜蜂在花圃贡献的种子',
-                         'expression': {'op': 'mul', 'args': ['yield', {'in_zone': ['bee', 'garden']}]}}],
-        }, 3),
+        ('做个可操作练习帮我安排借阅室的书箱。每个箱子能移动，也能调节本数，显示借阅室的总本数。', {
+            'sliders': [{'id': 'books_a', 'label': '甲箱本数', 'min': 1, 'max': 30, 'value': 7},
+                        {'id': 'books_b', 'label': '乙箱本数', 'min': 1, 'max': 30, 'value': 13}],
+            'zones': [{'id': 'storage', 'label': '库房'}, {'id': 'reading', 'label': '借阅室'}],
+            'items': [{'id': 'box_a', 'label': '甲箱', 'zone': 'reading'},
+                      {'id': 'box_b', 'label': '乙箱', 'zone': 'storage'}],
+            'outputs': [{'id': 'total', 'label': '借阅室总本数', 'expression': {'op': 'add', 'args': [
+                {'op': 'mul', 'args': ['books_a', {'in_zone': ['box_a', 'reading']}]},
+                {'op': 'mul', 'args': ['books_b', {'in_zone': ['box_b', 'reading']}]},
+            ]}}],
+        }, 4),
         ('让我分别改变溶质和水的质量，观察溶液的质量分数。', {
             'sliders': [{'id': 'solute', 'label': '溶质（g）', 'min': 0, 'max': 10, 'value': 2},
                         {'id': 'water', 'label': '水（g）', 'min': 0, 'max': 20, 'value': 8}],
@@ -73,16 +75,17 @@ def test_cross_subject_components_and_private_reuse(auth_client, user, settings)
                 assert not LearningComponentTemplate.objects.filter(owner=user).exists()
             pending.append(result['experiment_id'])
             return {'choices': [{'finish_reason': 'stop', 'message': {'content': '可以开始操作了。'}}]}
-        if 'build_learning_experiment' not in offered:
+        if message == examples[1][0]:
+            assert 'compose_learning_component' in offered  # Available before tool discovery.
+        if 'compose_learning_component' not in offered:
             return tool('find_learning_tools', {'group': 'authoring'})
         if message == reuse:
             template = LearningComponentTemplate.objects.get(owner=user)
             assert str(template.pk) in messages[0]['content']
-            return tool('build_learning_experiment', {'template_id': template.pk,
+            return tool('compose_learning_component', {'template_id': template.pk,
                 'fallback_text': '想一想同一物体换到另一颗星球时，质量和重力分别怎么变。'})
-        return tool('build_learning_experiment', {'title': message[:25], 'component': specs[message],
-            'fallback_text': '先用默认参数算一遍，再改变一个条件比较结果。',
-            'save_template': message == examples[0][0]})
+        return tool('compose_learning_component', {'title': message[:25], 'component': specs[message],
+            'fallback_text': '先用默认参数算一遍，再改变一个条件比较结果。'})
 
     async def consume(response):
         return [json.loads(row[6:]) async for row in response.streaming_content if row.startswith(b'data: ')]
@@ -123,6 +126,23 @@ def test_component_requires_actual_worker_layout_check(settings):
     assert '尚未同步组件检查协议' in report['errors'][0]
 
 
+def test_component_and_html_validate_separately():
+    schemas = {tool['function']['name']: Draft202012Validator(tool['function']['parameters'])
+               for tool in EXPERIMENT_TOOLS}
+    structured = schemas['compose_learning_component']
+    html = schemas['build_learning_experiment']
+    component = {'title': '测试', 'component': {'sliders': [
+        {'id': 'n', 'label': '数量', 'min': 1, 'max': 5, 'value': 2}]}}
+    standalone = {'title': '测试', 'html': '<button>运行</button>', 'checks': [
+        {'selector': 'button', 'action': 'click', 'expect_selector': 'output'}]}
+    assert structured.is_valid(component) and structured.is_valid({'template_id': 1})
+    assert html.is_valid(standalone)
+    assert not structured.is_valid(standalone) and not html.is_valid(component)
+    assert not structured.is_valid({**component, 'checks': standalone['checks']})
+    assert not structured.is_valid({**component, 'template_id': 1})
+    assert not structured.is_valid({**component, 'component': {}})
+
+
 @pytest.mark.django_db(transaction=True)
 def test_authoring_stays_connected_past_original_deadline(auth_client, user, settings):
     settings.DEBUG = True
@@ -147,7 +167,7 @@ def test_authoring_stays_connected_past_original_deadline(auth_client, user, set
             result = json.loads(messages[-1]['content'])
             assert result['preview']['layout_checked'] and result['preview']['ok'], result
             return {'choices': [{'finish_reason': 'stop', 'message': {'content': '可以开始操作了。'}}]}
-        assert 'build_learning_experiment' in {tool['function']['name'] for tool in kwargs['tools']}
+        assert 'compose_learning_component' in {tool['function']['name'] for tool in kwargs['tools']}
         arguments = {'title': '书签计数', 'fallback_text': '每本需要两张书签，三本一共需要六张。', 'component': {
             'sliders': [{'id': 'books', 'label': '书的数量', 'min': 1, 'max': 10, 'value': 3}],
             'outputs': [{'id': 'bookmarks', 'label': '书签数量',
@@ -155,7 +175,7 @@ def test_authoring_stays_connected_past_original_deadline(auth_client, user, set
         }}
         return {'choices': [{'finish_reason': 'tool_calls', 'message': {'tool_calls': [{
             'id': str(uuid4()), 'type': 'function',
-            'function': {'name': 'build_learning_experiment', 'arguments': json.dumps(arguments)},
+            'function': {'name': 'compose_learning_component', 'arguments': json.dumps(arguments)},
         }]}}]}
 
     async def consume(response):

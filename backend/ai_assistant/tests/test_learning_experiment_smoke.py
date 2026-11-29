@@ -173,7 +173,8 @@ def test_experiment_attachment_and_disabled_default(user, settings):
     messages = [{'role': 'system', 'content': '小宇'}]
     tools = experiments.attach_to_chat(user, current, messages, [], executor)
     assert {item['function']['name'] for item in tools} == {
-        'build_learning_experiment', 'read_learning_experiment', 'register_session_tool', 'read_session_tool'}
+        'build_learning_experiment', 'compose_learning_component', 'read_learning_experiment',
+        'register_session_tool', 'read_session_tool'}
     assert '自主交互讲解' in messages[0]['content']
     assert executor.experiment_context['message_id'] == current.pk
     arguments = {'title': '已有实验', 'html': '<button id="run">运行</button>',

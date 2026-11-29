@@ -12,6 +12,7 @@ from ai_engine.tool_run import validate_arguments
 from ai_engine.config import get_model_for_task
 from ai_engine.tools import get_planner_tools
 from ai_assistant.models import AIChatMessage, Conversation
+from ai_assistant.services.learning_experiments import EXPERIMENT_BUILDERS
 from ai_assistant.services.state.sdtm.memory_core import fact_snapshot
 from ai_assistant.services.tool_executor import PlannerToolExecutor, set_permitted_tools
 from ai_assistant.services.views.cards import build_tool_card, build_learning_visual, PRESENTATION_TOOL
@@ -115,7 +116,7 @@ def prototype_executor(user, chat_context, *, artifacts=None):
     executor.turn_artifacts = artifacts
     executor.interaction_request = interaction_request(current)
     experiments = [tool for tool in EXPERIMENT_TOOLS
-        if tool['function']['name'] != 'build_learning_experiment' or executor.interaction_request]
+        if tool['function']['name'] not in EXPERIMENT_BUILDERS or executor.interaction_request]
     set_permitted_tools(executor, [*experiments, *SESSION_TOOLS])
     executor._allowed_tool_names = set(executor._permitted_tool_definitions)
     refresh(executor, [])
@@ -212,7 +213,7 @@ def build_context(user, message, recent_messages=None, chat_context=None, *, ulr
         context['learning_experiments'] = conversation_experiments(user, chat_context['conversation_id'])
         context['model_policy'].update(operation='assistant.chat.planner.prototype', max_requests=6, max_tokens=8192)
         prompt_dir = Path(settings.BASE_DIR) / 'prompts/ai_assistant/bots/xiaoyu'
-        can_build = 'build_learning_experiment' in executor._permitted_tool_definitions
+        can_build = bool(EXPERIMENT_BUILDERS & executor._permitted_tool_definitions.keys())
         authoring_hint = '读取已有实验或注册和读取会话计算工具'
         if can_build:
             from ai_assistant.services.views.learning_components import catalog
@@ -262,7 +263,7 @@ def execute_tool(user, name, arguments, memory_version, source=None, chat_contex
         observe(record_tool_result, user, chat_context, name, arguments, result, channel=observation_channel)
         return result
 
-    prototype_names = {'build_learning_experiment', 'read_learning_experiment', 'register_session_tool', 'read_session_tool'}
+    prototype_names = EXPERIMENT_BUILDERS | {'read_learning_experiment', 'register_session_tool', 'read_session_tool'}
     if name in prototype_names or name.startswith('session_'):
         executor = prototype_executor(user, chat_context, artifacts=artifacts)
         if not executor or name not in executor._permitted_tool_definitions:
@@ -274,7 +275,7 @@ def execute_tool(user, name, arguments, memory_version, source=None, chat_contex
             from ai_assistant.services.learning_experiments import ExperimentConflict
             raise ExperimentConflict('工具版本已变化，请重新读取后调用。')
         result = json.loads(executor(name, arguments))
-        if source and name == 'build_learning_experiment' and result.get('error'):
+        if source and name in EXPERIMENT_BUILDERS and result.get('error'):
             from users.models import AIUsageReservation
             failure = {'tool': name, 'arguments': arguments, 'result': result}
             if len(json.dumps(failure, ensure_ascii=False).encode()) <= 131072:
