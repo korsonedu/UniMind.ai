@@ -6,8 +6,9 @@ import { Button } from '@/components/ui/button';
 import { Portal as TooltipPortal } from '@radix-ui/react-tooltip';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
-import { PaperPlaneTilt, Spinner, ArrowCounterClockwise, Lightbulb, ClockCounterClockwise, Trash, Sparkle, Plus, ArrowUp, MagnifyingGlass, Folder, Check, CaretDown } from '@phosphor-icons/react';
+import { PaperPlaneTilt, Spinner, ArrowCounterClockwise, Lightbulb, ClockCounterClockwise, Trash, Sparkle, Plus, ArrowUp, ArrowDown, MagnifyingGlass, Folder, Check, CaretDown } from '@phosphor-icons/react';
 import api from '@/lib/api';
+import { useIsMobile } from '@/lib/useIsMobile';
 import { reportMessageExposure } from '@/lib/learningExposure';
 import { cn } from '@/lib/utils';
 import { useTypewriter } from '@/hooks/useTypewriter';
@@ -17,6 +18,7 @@ import { ToolStepMessage } from '@/components/AgentStepCard';
 import { DshToolCard, type DshCard } from '@/components/DshToolCard';
 import { InlineVisualCard } from '@/components/InlineVisualCard';
 import {
+  CHAT_FOLLOW_DISTANCE,
   type Bot,
   type Message,
   type ConversationSession,
@@ -156,6 +158,8 @@ export interface AgentChatLayoutProps {
 
 export default function AgentChatLayout(props: AgentChatLayoutProps) {
   useLocale();
+  const isMobile = useIsMobile();
+  const composerFrameRef = useRef<HTMLDivElement>(null);
   const sendShortcut = useSystemStore(state => state.sendShortcut);
   const shouldSend = (event: React.KeyboardEvent<HTMLTextAreaElement>) => event.key === 'Enter' && !event.shiftKey
     && (sendShortcut === 'enter' || event.ctrlKey || event.metaKey);
@@ -198,11 +202,12 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
   const [quotaError, setQuotaError] = useState(false);
   const [quotaOpen, setQuotaOpen] = useState(false);
   const [contactOpen, setContactOpen] = useState(false);
+  const [awayFromLatestConversation, setAwayFromLatestConversation] = useState<string | null>(null);
 
   const {
     bot, messages, input, loading, waitingForReply, generatingIds, isComposing, initialized, skillOpen,
     sessions, activeSessionId, sessionOpen, chatWidth, dragging, hasConversation, conversationId, taskList,
-    scrollRef, projectId, setProjectId,
+    scrollRef, bindScrollPane, scrollToLatest, projectId, setProjectId,
     setInput, setSkillOpen, setSessionOpen, setIsComposition, setSessions,
     handleDragStart, handleLoadSession, handleRefreshSessions, handleDeleteSession, handleUpdateSession, handleReset,
     handleSkillSelect, groupIntoSessions, doSend, recoverMissingConversation,
@@ -213,6 +218,35 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
     if (!initialized || !hasConversation) return;
     for (const message of messages) reportMessageExposure(message, layout === 'inline');
   }, [initialized, hasConversation, messages, layout]);
+
+  const hasNativeTimeline = initialized && appearance === 'native' && layout === 'inline' && (hasConversation || !!workbench);
+  const timelineInSidebar = !!workspace?.active;
+  useEffect(() => {
+    const pane = scrollRef.current;
+    if (!hasNativeTimeline || !pane) return;
+    const update = () => {
+      if (!pane.clientHeight) return;
+      const distance = pane.scrollHeight - pane.clientHeight - pane.scrollTop;
+      setAwayFromLatestConversation(distance >= CHAT_FOLLOW_DISTANCE ? conversationId : null);
+    };
+    const observer = new ResizeObserver(update);
+    observer.observe(pane);
+    if (pane.firstElementChild) observer.observe(pane.firstElementChild);
+    pane.addEventListener('scroll', update, { passive: true });
+    return () => {
+      observer.disconnect();
+      pane.removeEventListener('scroll', update);
+    };
+  }, [hasNativeTimeline, timelineInSidebar, conversationId, scrollRef]);
+
+  const jumpToLatestReply = () => {
+    const pane = scrollRef.current;
+    if (!pane) return;
+    pane.focus({ preventScroll: true });
+    const reduced = document.documentElement.dataset.reduceMotion === 'true'
+      || window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    scrollToLatest(loading || reduced ? 'instant' : 'smooth');
+  };
 
   useLayoutEffect(() => {
     setPageHooks({
@@ -239,12 +273,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
     const last = [...messages].reverse().find(message => message.metadata?.all_visuals?.length || message.metadata?.visual);
     const restored = last?.metadata?.all_visuals?.length ? last.metadata.all_visuals : last?.metadata?.visual;
     setVisual(restored ? restored as VisualData | VisualData[] : null);
-    if (messages.length) {
-      requestAnimationFrame(() => {
-        if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
-      });
-    }
-  }, [conversationId, messages, scrollRef]);
+  }, [conversationId, messages]);
 
   const noteMentions = useNoteMentions({
     enabled: enableNoteMentions, disabled: loading, botId: bot?.id, conversationId,
@@ -253,7 +282,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
   useLayoutEffect(() => { noteMentionsRef.current = noteMentions; }, [noteMentions]);
   const projectControls = useConversationProjects(appearance === 'native', projectId, setProjectId, setSessions, openProject);
   const selectedProjectName = projectControls.projects.find(project => project.id === projectId)?.name;
-  const mobileLayout = Boolean(landingShortcuts);
+  const mobileLayout = Boolean(landingShortcuts) || (isMobile && !!workbench);
   const markdownComponents = useMemo(() => {
     const components = projectCourseLinks(projectId, conversationId);
     if (mobileLayout) {
@@ -417,8 +446,49 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
   const quotaLow = aiUsage && !aiUsage.unlimited && aiUsage.remaining !== null && aiUsage.remaining > 0 && aiUsage.remaining <= 5;
   const compactComposer = appearance === 'native';
   const canSend = !loading && !!bot && (workbench?.canSend ?? true);
+  const sendDraft = () => {
+    void doSend(input, false, {
+      onDraftSent: isMobile && compactComposer ? () => {
+        const frame = composerFrameRef.current;
+        const textarea = nativeInputRef.current;
+        if (!frame?.animate || !textarea || document.documentElement.dataset.reduceMotion === 'true'
+          || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+
+        const bounds = frame.getBoundingClientRect();
+        const inputBounds = textarea.getBoundingClientRect();
+        const style = getComputedStyle(frame);
+        const singleLineHeight = bounds.height - Math.max(0, inputBounds.height - parseFloat(style.getPropertyValue('--um-composer-control-size')));
+        const duration = 400;
+        const isRtl = style.direction === 'rtl';
+        const echo = textarea.cloneNode(false) as HTMLTextAreaElement;
+        echo.removeAttribute('id');
+        echo.setAttribute('aria-hidden', 'true');
+        echo.disabled = false;
+        echo.inert = true;
+        echo.classList.add('um-agent-composer-echo');
+        echo.style.width = `${inputBounds.width}px`;
+        echo.style.height = `${inputBounds.height}px`;
+        echo.value = textarea.value;
+        frame.append(echo);
+        frame.dataset.composerCompressing = 'true';
+        echo.scrollTop = textarea.scrollTop;
+        const removeEcho = () => { echo.remove(); delete frame.dataset.composerCompressing; };
+        echo.animate([
+          { transform: 'scale(1)', opacity: 1 },
+          { transform: `translateX(${isRtl ? -24 : 24}px) scale(.06, .34)`, opacity: 0 },
+        ], { duration: 210, easing: 'cubic-bezier(.45,0,.72,1)', fill: 'forwards' }).finished.then(removeEcho, removeEcho);
+        textarea.animate([{ opacity: 0 }, { opacity: 0, offset: .5 }, { opacity: 1 }], duration);
+        frame.animate([
+          { height: `${bounds.height}px`, transform: 'scale(1)' },
+          { height: `${singleLineHeight - 2}px`, transform: 'scale(.965, .96)', offset: .5, easing: 'cubic-bezier(.2,.8,.3,1)' },
+          { height: `${singleLineHeight + 1}px`, transform: 'scale(1.012, 1.025)', offset: .77 },
+          { height: `${singleLineHeight}px`, transform: 'scale(1)' },
+        ], { duration, easing: 'cubic-bezier(.22,.7,.26,1)' });
+      } : undefined,
+    });
+  };
   const compactSendButton = <button type="button" className="um-agent-compact-send" disabled={!canSend || !input.trim()}
-    onClick={() => doSend(input)} aria-label={t('发送消息')}>
+    onClick={sendDraft} aria-label={t('发送消息')}>
     <span aria-hidden="true">{loading ? <Spinner size={18} className="animate-spin motion-reduce:animate-none" /> : <ArrowUp size={18} weight="bold" />}</span>
   </button>;
   const quotaText = quotaError ? t('AI 额度暂时无法读取，请稍后查看。') : !aiUsage ? t('正在读取 AI 额度…') : aiUsage.unlimited ? t('AI 问答不限次数') : (
@@ -471,11 +541,11 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
 
   const nativeComposer = <>
     {noteMentions.panel}
-    <div data-tour={inputTourClass} className="um-agent-composer um-agent-compact-composer">
+    <div ref={composerFrameRef} data-tour={inputTourClass} className="um-agent-composer um-agent-compact-composer">
       <textarea id={composerId} ref={nativeInputRef} rows={1} value={input} className="scrollbar-none"
         onChange={event => { setInput(event.target.value); noteMentions.updateQuery(event.target.value, event.target.selectionStart); }}
         onCompositionStart={() => setIsComposition(true)} onCompositionEnd={() => setIsComposition(false)}
-        onKeyDown={event => { if (noteMentions.onKeyDown(event, isComposing)) return; if (shouldSend(event) && !isComposing && !event.nativeEvent.isComposing && canSend && input.trim()) { event.preventDefault(); doSend(input); } }}
+        onKeyDown={event => { if (noteMentions.onKeyDown(event, isComposing)) return; if (shouldSend(event) && !isComposing && !event.nativeEvent.isComposing && canSend && input.trim()) { event.preventDefault(); sendDraft(); } }}
         placeholder={chatPlaceholder} aria-label={t('和{0}对话', { 0: botDisplayName })} disabled={!bot || (!mobileLayout && loading)} />
       <footer>{quotaIndicator}{compactSendButton}</footer>
     </div>
@@ -496,7 +566,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
             <CaretDown size={13} weight="regular" className="um-m-header-caret" />
           </button>
         </PopoverTrigger>
-        <PopoverContent side="bottom" align="start" sideOffset={8} className="um-native-agent um-native-menu um-agent-project-picker" aria-label={t('切换学习项目')} onCloseAutoFocus={event => { if (!mobileLayout) { event.preventDefault(); nativeInputRef.current?.focus(); } }}>
+        <PopoverContent side="bottom" align="start" sideOffset={8} className="um-native-agent um-native-menu um-agent-project-picker um-agent-mobile-picker" aria-label={t('切换学习项目')} onCloseAutoFocus={event => { if (!mobileLayout) { event.preventDefault(); nativeInputRef.current?.focus(); } }}>
           <label className="um-agent-project-picker-search"><MagnifyingGlass size={16} /><input autoFocus aria-label={t('搜索项目')} placeholder={t('搜索项目')} value={projectQuery} onChange={event => setProjectQuery(event.target.value)} /></label>
           <div className="um-agent-project-picker-list" role="group" aria-label={t('切换学习项目')}>{projectControls.projects.filter(project => project.name.toLowerCase().includes(projectQuery.trim().toLowerCase())).map(project => <button key={project.id} aria-pressed={project.id === projectId} onClick={() => selectNewProject(project.id)}><Folder size={16} /><span>{project.name}</span>{project.id === projectId && <Check size={16} />}</button>)}</div>
           {!projectControls.projects.some(project => project.name.toLowerCase().includes(projectQuery.trim().toLowerCase())) && <p className="um-agent-project-picker-empty">{t('没有匹配的项目')}</p>}
@@ -725,7 +795,8 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
 
           {/* Messages — 内联视觉卡片 */}
           <AgentReplyContext.Provider value={{ onReply: onActionReply, projectId, conversationId }}>
-            <div ref={scrollRef} className="um-agent-scroll flex-1 overflow-y-auto min-h-0">
+            <div className="relative flex min-h-0 flex-1 flex-col">
+            <div ref={bindScrollPane} tabIndex={-1} className="um-agent-scroll flex-1 overflow-y-auto min-h-0">
               <div className={cn('max-w-3xl mx-auto p-4', appearance === 'native' ? 'um-agent-message-list' : 'space-y-4')}>
                 {!messages.length && workbench?.renderEmpty(text => { void doSend(text, false, { preserveDraft: true }); }, canSend)}
                 {messages.filter(m => m.role === 'user' || m.visible !== false).map((msg, i) => {
@@ -777,6 +848,14 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
                 )}
               </div>
             </div>
+            {hasNativeTimeline && awayFromLatestConversation === conversationId && (
+              <button type="button" className="um-agent-latest-reply" data-generating={loading}
+                aria-label={loading ? t('正在生成，跳到最新回复') : t('跳到最新回复')} onClick={jumpToLatestReply}>
+                {loading && <ThinkingSphere />}
+                <ArrowDown size={14} weight="bold" className="um-agent-latest-arrow" aria-hidden="true" />
+              </button>
+            )}
+            </div>
           </AgentReplyContext.Provider>
 
           {/* Task progress — above input */}
@@ -792,14 +871,14 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
           {!useMobileDock && <div className={cn("shrink-0 px-4 pb-4 pt-2", appearance === 'native' && 'um-agent-chat-input')}>
             <div className={cn('mx-auto', compactComposer ? 'max-w-[680px]' : 'max-w-3xl')}>
               {compactComposer && noteMentions.panel}
-              <div data-tour={inputTourClass} className={compactComposer ? 'um-agent-composer um-agent-compact-composer' : 'rounded-2xl border border-border bg-white shadow-[0_2px_12px_rgba(0,0,0,0.06),0_0_0_1px_rgba(0,0,0,0.02)] overflow-hidden focus-within:border-primary/40 focus-within:ring-1 focus-within:ring-primary/20 transition-all'}>
+              <div ref={compactComposer ? composerFrameRef : undefined} data-tour={inputTourClass} className={compactComposer ? 'um-agent-composer um-agent-compact-composer' : 'rounded-2xl border border-border bg-white shadow-[0_2px_12px_rgba(0,0,0,0.06),0_0_0_1px_rgba(0,0,0,0.02)] overflow-hidden focus-within:border-primary/40 focus-within:ring-1 focus-within:ring-primary/20 transition-all'}>
                 {!compactComposer && noteMentions.panel}
                 <textarea id={composerId} ref={nativeInputRef} rows={1}
                   value={input}
                   onChange={e => { setInput(e.target.value); noteMentions.updateQuery(e.target.value, e.target.selectionStart); }}
                   onCompositionStart={() => setIsComposition(true)}
                   onCompositionEnd={() => setIsComposition(false)}
-                  onKeyDown={e => { if (noteMentions.onKeyDown(e, isComposing)) return; if (shouldSend(e) && !isComposing && !e.nativeEvent.isComposing && canSend && input.trim()) { e.preventDefault(); doSend(input); } }}
+                  onKeyDown={e => { if (noteMentions.onKeyDown(e, isComposing)) return; if (shouldSend(e) && !isComposing && !e.nativeEvent.isComposing && canSend && input.trim()) { e.preventDefault(); sendDraft(); } }}
                   placeholder={chatPlaceholder}
                   aria-label={t('和{0}对话', { 0: botDisplayName })}
                   autoComplete="off"
@@ -943,7 +1022,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
             </Button>
           </div>
 
-          <div ref={scrollRef} className="um-agent-scroll flex-1 overflow-y-auto min-h-0">
+          <div ref={bindScrollPane} className="um-agent-scroll flex-1 overflow-y-auto min-h-0">
             <div className="p-2.5 space-y-3">
               {messages.filter(m => m.role === 'user' || m.visible !== false).map((msg, i) => (
                 msg.toolStep ? (

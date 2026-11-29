@@ -31,7 +31,7 @@ export const AgentStepCard: React.FC<{ step: AgentStep; compact?: boolean; statu
   const mode = /analy[sz]|weak_points|mastery|diagnos|grade/.test(step.name) ? 'analysis' : 'call';
   const icon = statusLine ? (
     <span className="um-agent-step-icon" aria-hidden="true">
-      {step.status === 'failed' ? <X size={16} /> : <ToolStepSphere mode={mode} step={step} live={live} />}
+      {step.status === 'failed' ? <X size={16} /> : step.status === 'succeeded' ? <span className="um-agent-step-dot" /> : <ToolStepSphere mode={mode} step={step} live={live} />}
     </span>
   ) : step.status === 'succeeded' ? (
     <Check className={cn(compact ? "h-3 w-3" : "h-3.5 w-3.5", "text-emerald-500 um-motion-surface animate-in fade-in duration-[180ms] ease-out")} />
@@ -79,7 +79,7 @@ export const AgentStepCard: React.FC<{ step: AgentStep; compact?: boolean; statu
         )}
       </div>
       {step.status === 'succeeded' && step.actions && step.actions.length > 0 && (
-        <div className={statusLine ? 'flex flex-wrap gap-1 pl-7' : 'flex flex-wrap gap-1 px-3 pb-2'}>
+        <div className={statusLine ? 'flex flex-wrap gap-1 ps-3.5' : 'flex flex-wrap gap-1 px-3 pb-2'}>
           {step.actions.map((a, i) => (
             <button
               key={i}

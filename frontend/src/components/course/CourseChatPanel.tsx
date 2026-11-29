@@ -70,7 +70,7 @@ function CourseChatSession({ courseId, videoRef, onSeek, mode, visible, onModeCh
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const floating = mode === 'floating';
   const { setBot, setInitialized, groupIntoSessions, setSessions, handleLoadSession,
-    conversationId, input, setInput, messages, loading, initialized, scrollRef, doSend,
+    conversationId, input, setInput, messages, loading, initialized, bindScrollPane, scrollToLatest, doSend,
     handleReset, sessions, handleRefreshSessions,
     coursePosition, setCoursePosition } = useAgentConversation({
     courseId,
@@ -179,8 +179,8 @@ function CourseChatSession({ courseId, videoRef, onSeek, mode, visible, onModeCh
   useEffect(() => {
     if (!visible || (floating && !open)) return;
     composerRef.current?.focus();
-    if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
-  }, [open, floating, visible, initialized, scrollRef]);
+    scrollToLatest('instant');
+  }, [open, floating, visible, initialized, scrollToLatest]);
 
   const close = () => {
     setOpen(false);
@@ -234,7 +234,7 @@ function CourseChatSession({ courseId, videoRef, onSeek, mode, visible, onModeCh
       : !initialized ? <p className="um-course-chat-status" role="status">{t('正在加载课程问答…')}</p>
       : <>
         <AgentReplyContext.Provider value={{ onReply: send }}>
-          <div className="um-course-chat-messages" ref={scrollRef} aria-live="polite">
+          <div className="um-course-chat-messages" ref={bindScrollPane} aria-live="polite">
             {!messages.length && <div className="um-course-chat-empty"><p>{t('哪里没听懂，直接问我')}</p>
               <div className="um-course-chat-suggestions"><button type="button" onClick={() => send(t('请解释一下这里的核心概念。'))}>{t('解释这一步')}</button><button type="button" onClick={() => send(t('结合这里的讲解，举一个简单的例子。'))}>{t('举个例子')}</button></div>
             </div>}

@@ -11,8 +11,8 @@ import '@/styles/notes.css';
 
 const blankNote = (): Note => ({ id: 0, title: '', content: '', notebook: null, tags: [], is_favorite: false, version: 1, deleted_at: null, updated_at: '', backlinks: [] });
 
-export default function NotesSidebar({ userId, initialNoteId, openRequest, visible, onSelect, onClose }: {
-  userId: number; initialNoteId: number | null; openRequest?: { id: number; sequence: number } | null; visible: boolean; onSelect: (id: number | null, title?: string) => void; onClose: () => void;
+export default function NotesSidebar({ userId, initialNoteId, openRequest, visible, fullScreen, onSelect, onClose }: {
+  userId: number; initialNoteId: number | null; openRequest?: { id: number; sequence: number } | null; visible: boolean; fullScreen: boolean; onSelect: (id: number | null, title?: string) => void; onClose: () => void;
 }) {
   useLocale();
   const navigate = useNavigate();
@@ -35,6 +35,7 @@ export default function NotesSidebar({ userId, initialNoteId, openRequest, visib
   const firstNoteId = useRef(initialNoteId);
   const active = useRef(true);
   const content = useRef<HTMLDivElement>(null);
+  const backButton = useRef<HTMLButtonElement>(null);
   const onSaved = useCallback((value: Note) => {
     setMessage('');
     setItems(current => [value, ...current.filter(item => item.id !== value.id)]);
@@ -46,8 +47,11 @@ export default function NotesSidebar({ userId, initialNoteId, openRequest, visib
   const ownsSession = () => active.current && useAuthStore.getState().user?.id === userId;
   useEffect(() => { active.current = true; return () => { active.current = false; }; }, []);
   useEffect(() => {
-    if (visible && !pickerOpen) content.current?.querySelector<HTMLElement>('[contenteditable=true]')?.focus({ preventScroll: true });
-  }, [visible, pickerOpen]);
+    if (visible && fullScreen) backButton.current?.focus({ preventScroll: true });
+  }, [visible, fullScreen]);
+  useEffect(() => {
+    if (visible && !fullScreen && !pickerOpen) content.current?.querySelector<HTMLElement>('[contenteditable=true]')?.focus({ preventScroll: true });
+  }, [visible, fullScreen, pickerOpen]);
   useEffect(() => {
     const protect = (event: BeforeUnloadEvent) => {
       if (creation.current || (!currentId.current && (draftRef.current.content.trim() || draftRef.current.title.trim()))) { event.preventDefault(); event.returnValue = ''; }
@@ -175,10 +179,21 @@ export default function NotesSidebar({ userId, initialNoteId, openRequest, visib
   }, [blocker, switching]);
   const disabled = loading || switching || creating || blocker.state !== 'unblocked';
   const displayed = note ?? draft;
+  const togglePicker = () => {
+    setPickerOpen(!pickerOpen);
+    if (!pickerOpen) setRefresh(value => value + 1);
+  };
   const matches = [ ...(note ? [note] : []), ...items.filter(item => item.id !== note?.id) ]
     .filter(item => (!favorites || item.is_favorite) && `${item.title}\n${item.content}`.toLowerCase().includes(query.trim().toLowerCase()));
 
-  return <aside className="um-notes-sidebar notes-workspace" aria-label={t('笔记侧栏')} onKeyDown={event => { if (event.key === 'Escape' && pickerOpen && !event.defaultPrevented) { event.preventDefault(); event.stopPropagation(); setPickerOpen(false); } }}>
+  return <aside className="um-notes-sidebar notes-workspace" aria-label={fullScreen ? undefined : t('笔记侧栏')} onKeyDown={event => { if (event.key === 'Escape' && pickerOpen && !event.defaultPrevented) { event.preventDefault(); event.stopPropagation(); setPickerOpen(false); } }}>
+    {fullScreen ? <header className="um-notes-screen-header">
+      <button type="button" ref={backButton} data-native-back-close={visible || undefined} aria-label={t('返回')} onClick={onClose}><ArrowLeft size={21} /></button>
+      <button type="button" className="um-notes-screen-title" aria-label={pickerOpen ? t('返回当前笔记') : t('切换笔记')} aria-expanded={pickerOpen} aria-controls="um-notes-picker" disabled={disabled} onClick={togglePicker}>
+        <span>{pickerOpen ? t('选择笔记') : t('笔记')}</span><CaretDown size={13} weight="bold" />
+      </button>
+      <button type="button" aria-label={t('新建笔记')} disabled={disabled} onClick={() => void newNote()}><Plus size={21} /></button>
+    </header> : <>
     <header className="um-notes-sidebar-header">
       <strong>{t('笔记')}</strong>
       <button type="button" aria-label={t('新建笔记')} title={t('新建笔记')} disabled={disabled} onClick={() => void newNote()}><Plus size={18} /></button>
@@ -186,17 +201,17 @@ export default function NotesSidebar({ userId, initialNoteId, openRequest, visib
       <button type="button" onClick={onClose} aria-label={t('收起笔记')} title={t('收起笔记，保留当前内容')}><X size={18} /></button>
     </header>
     <div className="um-notes-document-bar">
-      <button type="button" className="um-notes-switch" aria-label={pickerOpen ? t('返回当前笔记') : t('切换笔记')} aria-expanded={pickerOpen} aria-controls="um-notes-picker" disabled={disabled} onClick={() => { setPickerOpen(value => !value); if (!pickerOpen) setRefresh(value => value + 1); }}>
+      <button type="button" className="um-notes-switch" aria-label={pickerOpen ? t('返回当前笔记') : t('切换笔记')} aria-expanded={pickerOpen} aria-controls="um-notes-picker" disabled={disabled} onClick={togglePicker}>
         <span>{pickerOpen ? t('返回当前笔记') : displayed.title || t('随手记')}</span>{pickerOpen ? <ArrowLeft size={14} /> : <CaretDown size={14} />}
       </button>
       <span>{pickerOpen ? t('切换笔记') : note ? t('继续记录') : t('输入后自动保存')}</span>
-    </div>
+    </div></>}
     {(message || error) && <div role="alert" className="notes-save-error">{error || message}<button type="button" disabled={disabled} onClick={() => void run(() => {})}>{t('重试保存')}</button></div>}
     <div ref={content} className="um-notes-sidebar-content" hidden={pickerOpen} inert={switching || loading || blocker.state !== 'unblocked'} aria-busy={switching || loading}>
-      {loading ? <div className="um-notes-skeleton" role="status" aria-label={t('正在加载笔记')}><i /><i /><i /></div> : <NoteEditor compact autoFocus={visible} key={editorKey} note={displayed} notebooks={[]} onChange={edit} onOpen={id => void open(id)} />}
+      {loading ? <div className="um-notes-skeleton" role="status" aria-label={t('正在加载笔记')}><i /><i /><i /></div> : <NoteEditor compact autoFocus={visible && !fullScreen} key={editorKey} note={displayed} notebooks={[]} onChange={edit} onOpen={id => void open(id)} />}
     </div>
     {pickerOpen && <section id="um-notes-picker" className="um-notes-picker" aria-label={t('选择笔记')}>
-      <label className="um-notes-search"><MagnifyingGlass size={16} /><input autoFocus aria-label={t('搜索笔记')} placeholder={t('搜索标题或正文')} value={query} onChange={event => setQuery(event.target.value)} />{query && <button type="button" aria-label={t('清空搜索')} onClick={() => setQuery('')}><X size={14} /></button>}</label>
+      <label className="um-notes-search"><MagnifyingGlass size={16} /><input autoFocus={!fullScreen} aria-label={t('搜索笔记')} placeholder={t('搜索标题或正文')} value={query} onChange={event => setQuery(event.target.value)} />{query && <button type="button" aria-label={t('清空搜索')} onClick={() => setQuery('')}><X size={14} /></button>}</label>
       <div className="um-notes-picker-heading"><span>{query.trim() ? t('{0} 篇匹配', { 0: matches.length }) : favorites ? t('收藏的笔记') : t('最近编辑')}</span><button type="button" aria-pressed={favorites} onClick={() => setFavorites(value => !value)}><Star size={14} weight={favorites ? 'fill' : 'regular'} />{t('收藏')}</button></div>
       {listError && <p className="um-notes-list-error" role="status">{listError}<button type="button" onClick={() => setRefresh(value => value + 1)}>{t('刷新')}</button></p>}
       <div className="um-notes-results">{matches.map(item => <button type="button" className="um-notes-result" key={item.id} aria-current={note?.id === item.id ? 'true' : undefined} disabled={disabled} onClick={() => void open(item.id)}>
@@ -205,6 +220,6 @@ export default function NotesSidebar({ userId, initialNoteId, openRequest, visib
       </button>)}{!matches.length && <div className="um-notes-picker-empty"><FileText size={28} /><p>{query.trim() ? t('没有找到相关笔记') : favorites ? t('还没有收藏的笔记') : t('还没有笔记')}</p><span>{query.trim() ? t('换个关键词，或新建一篇记录。') : t('点击右上角的 +，开始记录。')}</span></div>}</div>
     </section>}
     {!pickerOpen && listError && <p className="um-notes-list-error">{listError}<button type="button" onClick={() => setRefresh(value => value + 1)}>{t('刷新')}</button></p>}
-    <footer className="um-notes-sidebar-footer"><span role="status" data-error={!!(message || error)}><i />{loading ? t('正在加载…') : creating ? t('正在创建…') : message || error ? t('内容已保留，尚未保存') : note ? t(status) : t('尚未创建笔记')}</span><span>{t('关闭侧栏可继续学习')}</span></footer>
+    <footer className="um-notes-sidebar-footer"><span role="status" data-error={!!(message || error)}><i />{loading ? t('正在加载…') : creating ? t('正在创建…') : message || error ? t('内容已保留，尚未保存') : note ? t(status) : t('尚未创建笔记')}</span>{!fullScreen && <span>{t('关闭侧栏可继续学习')}</span>}</footer>
   </aside>;
 }

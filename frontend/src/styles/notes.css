@@ -697,6 +697,71 @@
     border-left: 0;
     box-shadow: var(--m-shadow-drawer);
   }
+  .um-notes-sidebar-host.um-unified-sidebar[data-mobile-note-screen] {
+    inset: 0 0 auto;
+    width: 100%;
+    height: var(--um-mobile-visual-height, 100dvh);
+    max-width: none;
+    max-height: none;
+    border: 0;
+    box-shadow: none;
+    animation: um-notes-screen-in 200ms cubic-bezier(.22, 1, .36, 1);
+  }
+  @keyframes um-notes-screen-in { from { transform: translateX(100%); } }
+  [data-mobile-note-screen] > .um-right-panel-header { display: none; }
+  [data-mobile-note-screen] .um-notes-sidebar.notes-workspace {
+    width: 100%;
+    border: 0;
+    background: var(--m-chat-canvas);
+    font-variant-numeric: normal;
+  }
+  .um-notes-screen-header {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex: none;
+    padding: calc(3px + var(--safe-area-inset-top, env(safe-area-inset-top, 0px))) max(12px, env(safe-area-inset-right, 0px)) 3px max(12px, env(safe-area-inset-left, 0px));
+    border-bottom: 1px solid var(--m-hairline);
+  }
+  .um-notes-screen-header > button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 44px;
+    min-height: 44px;
+    border-radius: 10px;
+    color: var(--m-ink-secondary);
+  }
+  .um-notes-screen-header .um-notes-screen-title {
+    justify-content: flex-start;
+    gap: 6px;
+    flex: 1;
+    color: var(--m-ink);
+    font-size: 17px;
+    font-weight: 600;
+  }
+  [data-mobile-note-screen] .um-notes-sidebar-content { padding: 6px 20px 32px; }
+  [data-mobile-note-screen] .notes-title { margin-block: 16px 12px; }
+  [data-mobile-note-screen] .notes-editor-toolbar {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+    margin-bottom: 14px;
+    padding-block: 2px;
+    border: 0;
+    border-bottom: 1px solid var(--m-hairline);
+  }
+  [data-mobile-note-screen] .notes-editor-toolbar > div { flex-wrap: nowrap; }
+  [data-mobile-note-screen] .notes-editor-toolbar button { flex: 0 0 auto; min-width: 44px; min-height: 44px; }
+  [data-mobile-note-screen] .notes-prose,
+  [data-mobile-note-screen] .notes-prose p { font-size: 16px; line-height: 1.72; }
+  [data-mobile-note-screen] .um-notes-search { min-height: 44px; background: var(--m-surface-inset); border-color: transparent; }
+  [data-mobile-note-screen] .um-notes-sidebar .um-notes-search input { font-size: 16px; }
+  [data-mobile-note-screen] .um-notes-search button,
+  [data-mobile-note-screen] .um-notes-picker-heading button { min-width: 44px; min-height: 44px; }
+  [data-mobile-note-screen] .um-notes-result strong { font-size: 15px; }
+  [data-mobile-note-screen] .um-notes-sidebar-footer { min-height: 34px; padding-bottom: max(8px, var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px))); font-size: 11px; }
   .um-right-panel-header {
     height: 48px;
     padding: 6px 10px;
