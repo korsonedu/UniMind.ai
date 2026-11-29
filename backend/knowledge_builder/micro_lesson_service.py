@@ -4,11 +4,12 @@ import re
 
 from django.db import transaction
 
+from ai_assistant.services.facts.workbench_parsers import clean_resource_excerpt
 from ai_engine import config
 from . import prompts
 from .models import AtomMicroLesson, BlockStepAtom, KnowledgeTreeBuild, SourceAlignment, TreeAtomPoint
 from .public_asset_service import compute_atom_difficulty
-from .source_parsers import clean_resource_excerpt
+from .source_alignment import alignment_chunk, api_source_kind, build_alignments, linked_sources
 
 logger = logging.getLogger(__name__)
 
@@ -303,48 +304,44 @@ def _build_fallback_lesson(atom: TreeAtomPoint, tier: str, citations: list[dict]
 
 def collect_atom_alignments(build: KnowledgeTreeBuild, atom: TreeAtomPoint) -> list[SourceAlignment]:
     """Return atom-level alignments first, falling back to block-level alignments if none exist."""
-    atom_rows = list(
-        SourceAlignment.objects.filter(source_document__build=build, atom=atom)
-        .select_related('source_document', 'block', 'atom')
-        .order_by('-is_verified', '-source_document__is_primary', '-confidence', 'id')
-    )
+    rows = build_alignments(build)
+    atom_rows = list(rows.filter(atom=atom))
     if atom_rows:
         return atom_rows
     assignment = BlockStepAtom.objects.filter(atom=atom, step__block__build=build).select_related('step__block').first()
     if not assignment:
         return []
-    return list(
-        SourceAlignment.objects.filter(source_document__build=build, block=assignment.step.block, atom__isnull=True)
-        .select_related('source_document', 'block')
-        .order_by('-is_verified', '-source_document__is_primary', '-confidence', 'id')[:3]
-    )
+    return list(rows.filter(block=assignment.step.block, atom__isnull=True)[:3])
 
 
 def _citations_and_excerpts(alignments: list[SourceAlignment]) -> tuple[list[dict], list[dict]]:
     citations = []
     excerpts = []
     for row in alignments[:4]:
-        doc = row.source_document
-        raw_sections = doc.raw_sections if isinstance(doc.raw_sections, dict) else {}
-        full_excerpt = clean_resource_excerpt(raw_sections.get(row.source_node_id) or row.excerpt_quote, max_len=1200)
+        source = row.project_source
+        chunk = alignment_chunk(row)
+        full_excerpt = clean_resource_excerpt(chunk.content if chunk is not None else row.excerpt_quote, max_len=1200)
         quote = clean_resource_excerpt(row.excerpt_quote or full_excerpt, max_len=300)
         citations.append({
             'alignment_id': row.pk,
-            'source_id': doc.pk,
-            'title': doc.title,
-            'source_kind': doc.source_kind,
+            'source_id': str(source.pk),
+            'project_source_id': str(source.pk),
+            'source_chunk_id': chunk.pk if chunk is not None else None,
+            'heading_path': chunk.heading_path if chunk is not None else '',
+            'title': source.title,
+            'source_kind': api_source_kind(source),
             'section_title': row.section_title,
             'locator': row.locator,
             'quote': quote,
             'full_excerpt': full_excerpt,
-            'url': row.source_url or doc.url or '',
+            'url': row.source_url or source.source_url,
             'alignment_role': row.alignment_role,
             'match_reason': row.match_reason,
             'is_verified': row.is_verified,
         })
         if full_excerpt:
             excerpts.append({
-                'source_title': doc.title,
+                'source_title': source.title,
                 'locator': row.locator,
                 'section_title': row.section_title,
                 'excerpt': full_excerpt,
@@ -366,11 +363,17 @@ def get_or_generate_micro_lesson(
     alignments = collect_atom_alignments(build, atom)
     citations, excerpts = _citations_and_excerpts(alignments)
     existing = AtomMicroLesson.objects.filter(build=build, atom=atom).first()
+    cached_sources_visible = True
+    if existing and existing.citations:
+        cached_sources = {str(citation.get('source_id')) for citation in existing.citations}
+        visible_sources = {str(source_id) for source_id in linked_sources(build).values_list('pk', flat=True)}
+        cached_sources_visible = cached_sources <= visible_sources
 
     if not generate:
-        return existing, citations
+        return existing if cached_sources_visible else None, citations
 
-    if existing and existing.status == AtomMicroLesson.Status.READY and not regenerate and existing.style == style:
+    if (existing and cached_sources_visible and existing.status == AtomMicroLesson.Status.READY
+            and not regenerate and existing.style == style):
         # Refresh citations if new source alignments were added since generation without regenerating LLM text unless requested.
         if not existing.citations and citations:
             existing.citations = citations

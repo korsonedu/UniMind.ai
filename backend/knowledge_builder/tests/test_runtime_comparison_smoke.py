@@ -11,7 +11,7 @@ import pytest
 
 from ai_assistant.services.dsh_runtime import DshUnavailable
 from ai_engine import config
-from knowledge_builder import pipeline
+from knowledge_builder import mother_tree_engine
 from knowledge_builder.models import BlockStepAtom, KnowledgeTreeBuild
 from knowledge_builder.prompts import ask
 from knowledge_builder.tasks import build_knowledge_tree
@@ -77,7 +77,7 @@ def test_full_build_restart_and_resume_share_the_same_graph(auth_client, setting
         assert reply.status_code == 202, reply.data
         return KnowledgeTreeBuild.objects.get(pk=reply.data['id'])
 
-    def stop(*_args):
+    def stop(*_args, **_kwargs):
         raise RuntimeError('synthetic interruption at stage six')
 
     def graph(build):
@@ -121,34 +121,35 @@ def test_full_build_restart_and_resume_share_the_same_graph(auth_client, setting
             original = create()
             before = len(embedding_calls)
             with monkeypatch.context() as failure:
-                failure.setattr(pipeline, '_plan_blocks', stop)
+                failure.setattr(mother_tree_engine, '_plan_block', stop)
                 with pytest.raises(RuntimeError, match='interruption'):
                     build_knowledge_tree(str(original.pk))
             original.refresh_from_db()
             assert original.status == 'FAILED' and not original.blocks.exists() and not original.atoms.exists()
-            assert len(inputs[engine]) == 7 and len(embedding_calls) - before == 3
+            assert len(inputs[engine]) == 8 and len(embedding_calls) - before == 1
             queued = auth_client.post(f'/api/knowledge-builder/{original.pk}/resume/')
             assert queued.status_code == (202 if engine == 'ulr' else 409)
             retry = original if engine == 'ulr' else create()
             before = len(embedding_calls)
             assert build_knowledge_tree(str(retry.pk)) == str(retry.pk)
-            assert len(embedding_calls) - before == (0 if engine == 'ulr' else 3)
+            assert len(embedding_calls) - before == (0 if engine == 'ulr' else 1)
             retry.refresh_from_db()
             assert retry.status == 'COMPLETED'
             graphs.append(graph(retry))
             assert paths[-1] == str(retry.pk)
 
-        assert inputs['legacy'][:7] == inputs['ulr'][:7]
-        assert inputs['legacy'][7:] == inputs['ulr']
-        assert len(dsh_requests) == 17 and len(inputs['ulr']) == 10
+        assert inputs['legacy'][:8] == inputs['ulr'][:8]
+        assert inputs['ulr'][7] == inputs['ulr'][8]
+        assert inputs['legacy'][8:] == inputs['ulr'][:8] + inputs['ulr'][9:]
+        assert len(dsh_requests) == 18 and len(inputs['ulr']) == 11
         assert graphs[0] == graphs[1] and tuple(map(len, graphs[0])) == (4, 6, 5, 2, 1, 6, 1)
 
         settings.UNIMIND_LEARNING_RUNTIME = 'legacy'
         emit_invalid = True
         with pytest.raises(DshUnavailable):
             ask('outline_decompose', {'subject': '合成微积分'})
-        assert len(dsh_requests) == 18 and dsh_requests[-1]['tools'][0]['name'] == 'outline_decompose'
+        assert len(dsh_requests) == 19 and dsh_requests[-1]['tools'][0]['name'] == 'outline_decompose'
         settings.UNIMIND_LEARNING_RUNTIME = 'ulr'
         assert ask('outline_decompose', {'subject': '合成微积分'}) == {'modules': fixture.modules()}
-        assert len(inputs['ulr']) == 12
+        assert len(inputs['ulr']) == 13
         assert 'minItems' in inputs['ulr'][-1][2]['schema_error']

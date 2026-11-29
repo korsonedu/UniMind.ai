@@ -1,24 +1,73 @@
 """Tree-to-Tree semantic alignment engine (PageIndex-inspired)."""
 import logging
 import re
+from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 
 from django.db import transaction
+from django.db.models import Case, Q, When
+from rest_framework.exceptions import ValidationError
 
+from ai_assistant.models import ProjectSource
+from ai_assistant.services.facts.workbench_ingest import backfill_source_toc
+from ai_assistant.services.facts.workbench_parsers import clean_resource_excerpt, flatten_toc_nodes
 from ai_engine import config
 from . import prompts
-from .models import BlockStepAtom, KnowledgeTreeBuild, SourceAlignment, TreeSourceDocument
-from .source_parsers import clean_resource_excerpt, flatten_toc_nodes
+from .models import BlockStepAtom, KnowledgeTreeBuild, SourceAlignment
 
 logger = logging.getLogger(__name__)
 
 ALIGN_BATCH_SIZE = 28
 DEFAULT_CONFIDENCE_THRESHOLD = 0.55
 MAX_ALIGNMENTS_PER_ATOM = 2
+MOTHER_TREE_EVIDENCE_REASON = '知识母树引用'
 
 
-def _default_role_for_source(source_kind: str) -> str:
-    if source_kind in (TreeSourceDocument.SourceKind.BILIBILI_SERIES, TreeSourceDocument.SourceKind.COURSE_ALBUM):
+def api_source_kind(source: ProjectSource) -> str:
+    if source.source_type == ProjectSource.Type.TEXT and source.metadata.get('source_kind') == 'markdown':
+        return 'markdown'
+    return source.source_type
+
+
+def accessible_sources(build: KnowledgeTreeBuild):
+    public = Q(owner_scope=ProjectSource.OwnerScope.PLATFORM_CORPUS, project__isnull=True)
+    if build.created_by_id is None:
+        return ProjectSource.objects.filter(public)
+    owned_projects = Q(owner_scope=ProjectSource.OwnerScope.PROJECT, project__user_id=build.created_by_id)
+    if build.project_id is not None:
+        owned_projects &= Q(project_id=build.project_id)
+    standalone = Q(owner_scope=ProjectSource.OwnerScope.STANDALONE_BUILD, project__isnull=True)
+    return ProjectSource.objects.filter(public | (Q(user_id=build.created_by_id) & (standalone | owned_projects)))
+
+
+def linked_sources(build: KnowledgeTreeBuild):
+    return accessible_sources(build).filter(knowledge_tree_builds=build)
+
+
+def build_alignments(build: KnowledgeTreeBuild):
+    return (
+        SourceAlignment.objects.filter(build=build, project_source__in=linked_sources(build), block__build=build)
+        .filter(Q(atom__isnull=True) | Q(atom__build=build))
+        .select_related('project_source', 'source_chunk', 'block', 'atom')
+        .order_by(
+            '-is_verified', Case(When(project_source_id=build.primary_source_id, then=0), default=1),
+            '-confidence', 'id',
+        )
+    )
+
+
+def alignment_chunk(alignment: SourceAlignment):
+    chunk = alignment.source_chunk
+    if chunk is not None and chunk.source_id == alignment.project_source_id:
+        return chunk
+    return None
+
+
+def _default_role_for_source(source_type: str) -> str:
+    if source_type in (
+        ProjectSource.Type.BILIBILI_SERIES, ProjectSource.Type.COURSE_ALBUM, ProjectSource.Type.COURSE,
+        ProjectSource.Type.EXTERNAL_VIDEO, ProjectSource.Type.UPLOADED_MEDIA,
+    ):
         return SourceAlignment.AlignmentRole.VIDEO_LECTURE
     return SourceAlignment.AlignmentRole.PRIMARY_TEXTBOOK
 
@@ -79,11 +128,11 @@ def _heuristic_align_batch(
     return results
 
 
-def _align_batch_via_llm(build: KnowledgeTreeBuild, source_doc: TreeSourceDocument, source_nodes: list[dict], batch: list[dict]) -> list[dict]:
+def _align_batch_via_llm(build: KnowledgeTreeBuild, source: ProjectSource, source_nodes: list[dict], batch: list[dict]) -> list[dict]:
     context = {
         'subject': build.subject,
-        'source_title': source_doc.title,
-        'source_kind': source_doc.source_kind,
+        'source_title': source.title,
+        'source_kind': api_source_kind(source),
         'source_nodes': [
             {
                 'node_id': n['node_id'],
@@ -99,13 +148,13 @@ def _align_batch_via_llm(build: KnowledgeTreeBuild, source_doc: TreeSourceDocume
     return response.get('alignments') or []
 
 
-def build_source_coverage_summary(build: KnowledgeTreeBuild, source_doc: TreeSourceDocument | None = None) -> dict:
+def build_source_coverage_summary(build: KnowledgeTreeBuild, source: ProjectSource | None = None) -> dict:
     """Compute block and atom coverage statistics for a build or a specific source document."""
     total_blocks = build.blocks.count()
     total_atoms = build.atoms.count()
-    qs = SourceAlignment.objects.filter(source_document__build=build)
-    if source_doc is not None:
-        qs = qs.filter(source_document=source_doc)
+    qs = build_alignments(build).order_by()
+    if source is not None:
+        qs = qs.filter(project_source=source)
     aligned_block_ids = set(qs.values_list('block_id', flat=True))
     aligned_atom_ids = set(qs.exclude(atom_id__isnull=True).values_list('atom_id', flat=True))
     return {
@@ -117,20 +166,32 @@ def build_source_coverage_summary(build: KnowledgeTreeBuild, source_doc: TreeSou
     }
 
 
-def align_source_document(
-    source_doc: TreeSourceDocument,
+def align_project_source(
+    build: KnowledgeTreeBuild,
+    source: ProjectSource,
     *,
     confidence_threshold: float = DEFAULT_CONFIDENCE_THRESHOLD,
 ) -> dict:
-    """Align a TreeSourceDocument's TOC tree against all atoms in its KnowledgeTreeBuild."""
-    build = source_doc.build
-    source_nodes = flatten_toc_nodes(source_doc.toc_tree)
-    raw_sections = source_doc.raw_sections if isinstance(source_doc.raw_sections, dict) else {}
+    """Align this build's atoms with the linked source's TOC and chunks."""
+    if source.status != ProjectSource.Status.READY or not linked_sources(build).filter(pk=source.pk).exists():
+        raise ValidationError('只可对齐当前构建中已解析就绪的主线资料。')
+    if source.owner_scope == ProjectSource.OwnerScope.PROJECT:
+        source = backfill_source_toc(source)
+    source_nodes = flatten_toc_nodes(source.toc_tree)
+    chunks_by_node = defaultdict(list)
+    for chunk in source.chunks.exclude(section_node_id=''):
+        chunks_by_node[chunk.section_node_id].append(chunk)
     node_by_id = {n['node_id']: n for n in source_nodes}
-    default_role = _default_role_for_source(source_doc.source_kind)
+    descendant_chunks = defaultdict(list)
+    for node in reversed(source_nodes):
+        node_id = node['node_id']
+        if node['parent_id'] is not None:
+            descendant_chunks[node['parent_id']].extend(chunks_by_node[node_id] + descendant_chunks[node_id])
+    raw_sections = {node_id: chunks[0].content for node_id, chunks in chunks_by_node.items() if chunks}
+    default_role = _default_role_for_source(source.source_type)
 
     assignments = list(
-        BlockStepAtom.objects.filter(step__block__build=build)
+        BlockStepAtom.objects.filter(step__block__build=build, atom__build=build)
         .select_related('atom', 'step__block')
         .order_by('step__block__order', 'step__step_index', 'position', 'pk')
     )
@@ -151,10 +212,10 @@ def align_source_document(
 
     if not source_nodes or not atom_payloads:
         return {
-            'source_id': source_doc.pk,
+            'source_id': str(source.pk),
             'used_ai': False,
             'created_count': 0,
-            'coverage': build_source_coverage_summary(build, source_doc),
+            'coverage': build_source_coverage_summary(build, source),
             'alignments': [],
         }
 
@@ -165,7 +226,7 @@ def align_source_document(
     if used_ai:
         def _run_batch(batch):
             try:
-                return _align_batch_via_llm(build, source_doc, source_nodes, batch)
+                return _align_batch_via_llm(build, source, source_nodes, batch)
             except Exception as exc:
                 logger.warning('Tree-to-Tree LLM align batch failed, using lexical fallback: %s', exc)
                 return _heuristic_align_batch(batch, source_nodes, raw_sections, default_role)
@@ -191,7 +252,7 @@ def align_source_document(
             conf = float(item.get('confidence', 0.0))
         except (TypeError, ValueError):
             continue
-        if conf < confidence_threshold or conf > 1.0:
+        if not confidence_threshold <= conf <= 1.0:
             continue
         role = str(item.get('alignment_role') or default_role).strip()
         if role not in SourceAlignment.AlignmentRole.values:
@@ -206,33 +267,49 @@ def align_source_document(
 
     created_rows: list[SourceAlignment] = []
     with transaction.atomic():
-        # Preserve manually verified alignments; replace unverified auto alignments for this source.
-        verified_keys = set(
-            SourceAlignment.objects.filter(source_document=source_doc, is_verified=True)
-            .values_list('block_id', 'atom_id', 'source_node_id')
+        build = KnowledgeTreeBuild.objects.select_for_update().defer('checkpoint').get(pk=build.pk)
+        current_source = linked_sources(build).select_for_update(of=('self',)).filter(pk=source.pk).first()
+        if current_source is None:
+            raise ValidationError('该资料已从当前构建移除。')
+        if current_source.status != ProjectSource.Status.READY or current_source.updated_at != source.updated_at:
+            raise ValidationError('该资料在对齐期间已更新，请重新对齐。')
+        source_rows = SourceAlignment.objects.filter(build=build, project_source=source)
+        # Re-alignment replaces its own suggestions and preserves the tree's original citations.
+        suggestions = source_rows.filter(is_verified=False).exclude(match_reason=MOTHER_TREE_EVIDENCE_REASON)
+        preserved_keys = set(
+            source_rows.exclude(pk__in=suggestions.values('pk')).values_list('block_id', 'atom_id', 'source_node_id')
         )
-        SourceAlignment.objects.filter(source_document=source_doc, is_verified=False).delete()
+        suggestions.delete()
 
         for code, candidates in per_atom_best.items():
             block, atom = atom_meta_by_code[code]
+            atom_tokens = _tokenize(f"{atom.name} {atom.goal_statement} {' '.join(atom.key_elements or [])}")
             dedup = {}
             for cand in sorted(candidates, key=lambda c: -c['confidence']):
                 dedup.setdefault(cand['source_node_id'], cand)
             for cand in list(dedup.values())[:MAX_ALIGNMENTS_PER_ATOM]:
                 nid = cand['source_node_id']
-                if (block.pk, atom.pk, nid) in verified_keys:
+                if (block.pk, atom.pk, nid) in preserved_keys:
                     continue
                 node = node_by_id[nid]
-                section_text = raw_sections.get(nid) or node.get('summary') or node['title']
+                chunk = max(
+                    chunks_by_node[nid] or descendant_chunks[nid],
+                    key=lambda entry: len(atom_tokens & _tokenize(entry.content)),
+                    default=None,
+                )
+                section_text = chunk.content if chunk else node.get('summary') or node['title']
                 excerpt = clean_resource_excerpt(section_text, max_len=300)
-                source_url = node.get('url') or source_doc.url or ''
+                cited_node = node_by_id[chunk.section_node_id] if chunk else node
+                source_url = cited_node.get('url') or source.source_url
                 row = SourceAlignment.objects.create(
-                    source_document=source_doc,
+                    build=build,
+                    project_source=source,
+                    source_chunk=chunk,
                     block=block,
                     atom=atom,
                     source_node_id=nid,
                     section_title=node['title'][:240],
-                    locator=(node.get('locator') or node['title'])[:160],
+                    locator=((chunk.locator_label if chunk else '') or node.get('locator') or node['title'])[:160],
                     source_url=source_url[:1000],
                     excerpt_quote=excerpt,
                     alignment_role=cand['alignment_role'],
@@ -242,15 +319,11 @@ def align_source_document(
                 )
                 created_rows.append(row)
 
-    all_rows = list(
-        SourceAlignment.objects.filter(source_document=source_doc)
-        .select_related('source_document', 'block', 'atom')
-        .order_by('-is_verified', '-confidence', 'id')
-    )
+    all_rows = list(build_alignments(build).filter(project_source=source))
     return {
-        'source_id': source_doc.pk,
+        'source_id': str(source.pk),
         'used_ai': used_ai,
         'created_count': len(created_rows),
-        'coverage': build_source_coverage_summary(build, source_doc),
+        'coverage': build_source_coverage_summary(build, source),
         'alignments': all_rows,
     }

@@ -1,17 +1,22 @@
 import logging
+from collections import defaultdict
 
 from django.db import transaction
-from django.db.models import F, Q
+from django.db.models import Case, F, Q, When
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import serializers, status
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.permissions import IsAuthenticated
-from rest_framework.exceptions import ValidationError
+from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from ai_assistant.models import ConversationProject, ProjectSource
+from ai_assistant.services.facts.workbench_ingest import backfill_source_toc, process_project_source
 from core.authentication import CookieTokenAuthentication
+from users.permissions import is_platform_admin
+from users.workspaces.identity import learner_identity
 from .build_state import can_resume_build, lock_build_for_resume, reset_for_queue
 from .models import (
     BlockResourceFeedback,
@@ -22,9 +27,8 @@ from .models import (
     PublicAssetCatalog,
     SourceAlignment,
     TreeAtomPoint,
-    TreeSourceDocument,
 )
-from .pipeline import create_build
+from .pipeline import GraftConflictError, GraftSourceError, create_build, run_incremental_graft
 from .serializers import (
     AtomMicroLessonRequestSerializer,
     AtomMicroLessonSerializer,
@@ -36,14 +40,15 @@ from .serializers import (
     CreateBuildSerializer,
     CreateTreeSourceSerializer,
     FullKnowledgeTreeSerializer,
+    GraftBuildSerializer,
     PublicAssetCatalogSerializer,
     RequirementIntakeSerializer,
     SourceAlignmentSerializer,
     SourceAlignmentUpdateSerializer,
     TreePublicAssetImportSerializer,
-    TreeSourceDocumentSerializer,
+    TreeSourceSerializer,
 )
-from . import block_study, intake, micro_lesson_service, public_asset_service, source_alignment, source_parsers
+from . import block_study, intake, micro_lesson_service, public_asset_service, source_alignment
 from .tasks import build_knowledge_tree
 
 logger = logging.getLogger(__name__)
@@ -51,15 +56,38 @@ logger = logging.getLogger(__name__)
 
 def _visible_builds(user):
     """Builds created by the user or shared system/CLI builds with no owner."""
-    return KnowledgeTreeBuild.objects.filter(Q(created_by=user) | Q(created_by__isnull=True)).defer('checkpoint')
+    return KnowledgeTreeBuild.objects.filter(
+        Q(created_by=user) & (Q(project__isnull=True) | Q(project__user=user))
+        | Q(created_by__isnull=True, project__isnull=True)
+    ).defer('checkpoint')
 
 
 def _listable_builds(user):
     """Show all own builds plus completed unowned (CLI/curated) builds."""
-    return KnowledgeTreeBuild.objects.filter(
-        Q(created_by=user)
-        | Q(created_by__isnull=True, status=KnowledgeTreeBuild.Status.COMPLETED)
-    ).defer('checkpoint').order_by(F('completed_at').desc(nulls_last=True), '-created_at')
+    return _visible_builds(user).filter(
+        Q(created_by=user) | Q(status=KnowledgeTreeBuild.Status.COMPLETED),
+    ).order_by(F('completed_at').desc(nulls_last=True), '-created_at')
+
+
+def _owned_project(user, project_id):
+    return get_object_or_404(ConversationProject, user=user, pk=project_id)
+
+
+def _ready_build_sources(user, source_ids, project_id):
+    if not source_ids:
+        return []
+    sources = ProjectSource.objects.filter(user=user).filter(Q(project__isnull=True) | Q(project__user=user))
+    if project_id is not None:
+        sources = sources.filter(project_id=project_id)
+    by_id = sources.in_bulk(source_ids)
+    if len(by_id) != len(source_ids):
+        raise NotFound('部分资料不存在或无权访问。')
+    ordered = [by_id[source_id] for source_id in source_ids]
+    if any(source.project_id is not None for source in ordered) and learner_identity(user) is not None:
+        raise PermissionDenied('请在本人个人空间中处理项目来源。')
+    if any(source.status != ProjectSource.Status.READY for source in ordered):
+        raise ValidationError({'source_ids': '请使用已解析就绪的资料。'})
+    return ordered
 
 
 class BuildCreateView(APIView):
@@ -67,17 +95,37 @@ class BuildCreateView(APIView):
     permission_classes = (IsAuthenticated,)
 
     def get(self, request):
-        builds = _listable_builds(request.user)
+        project_param = request.query_params.get('project')
+        if project_param is None:
+            builds = _listable_builds(request.user)
+        else:
+            project_id = serializers.IntegerField(min_value=1, max_value=2**63 - 1).run_validation(project_param)
+            project = _owned_project(request.user, project_id)
+            builds = _visible_builds(request.user).filter(project=project).order_by('-created_at')
+        builds = builds.prefetch_related('sources')
         return Response(BuildSummarySerializer(builds, many=True, context={'request': request}).data)
 
     def post(self, request):
         serializer = CreateBuildSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        project_id = data.get('project_id')
+        project = _owned_project(request.user, project_id) if project_id is not None else None
+        sources = _ready_build_sources(request.user, data['source_ids'], project_id)
+        subject = data.get('subject')
+        if subject is None:
+            subject = sources[0].title.strip() or (project.name.strip() if project else '')
+            if not subject:
+                raise ValidationError({'subject': '请输入母树主题。'})
+            subject = subject[:200]
         build = create_build(
-            serializer.validated_data['subject'],
-            archetype_override=serializer.validated_data['archetype'],
+            subject,
+            archetype_override=data['archetype'],
             created_by=request.user,
-            requirements=serializer.validated_data.get('requirements') or {},
+            requirements=data['requirements'],
+            project=project,
+            sources=sources,
+            build_track=data['build_track'],
         )
         enqueue_build(build)
         return Response(BuildSummarySerializer(build, context={'request': request}).data, status=status.HTTP_202_ACCEPTED)
@@ -121,7 +169,7 @@ class BuildResumeView(BuildStatusView):
     http_method_names = ['post', 'options']
 
     def post(self, request, build_id):
-        builds = KnowledgeTreeBuild.objects.filter(created_by=request.user).defer('checkpoint')
+        builds = _visible_builds(request.user).filter(created_by=request.user)
         with transaction.atomic():
             build = get_object_or_404(builds, pk=build_id)
             if not (can_resume_build(build) and lock_build_for_resume(build) and reset_for_queue(build)):
@@ -131,13 +179,33 @@ class BuildResumeView(BuildStatusView):
         return Response(self.serializer_class(build, context={'request': request}).data, status=status.HTTP_202_ACCEPTED)
 
 
+class BuildGraftView(BuildStatusView):
+    http_method_names = ('post', 'options')
+
+    def post(self, request, build_id):
+        builds = _visible_builds(request.user).filter(created_by=request.user)
+        build = get_object_or_404(builds, pk=build_id)
+        if build.status != KnowledgeTreeBuild.Status.COMPLETED:
+            return Response({'detail': '只有已完成的母树可以增量更新。'}, status=status.HTTP_409_CONFLICT)
+        serializer = GraftBuildSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        sources = _ready_build_sources(request.user, serializer.validated_data['source_ids'], build.project_id)
+        try:
+            result = run_incremental_graft(build, sources)
+        except GraftConflictError as exc:
+            return Response({'detail': str(exc)}, status=status.HTTP_409_CONFLICT)
+        except GraftSourceError as exc:
+            raise ValidationError({'source_ids': str(exc)}) from exc
+        return Response(result)
+
+
 class BuildDetailView(BuildStatusView):
     serializer_class = FullKnowledgeTreeSerializer
 
     def get(self, request, build_id):
         queryset = _visible_builds(request.user).prefetch_related(
             'modules', 'atoms', 'atom_edges', 'blocks__steps__step_atoms__atom',
-            'block_edges', 'cross_block_interfaces', 'blocks__resources',
+            'block_edges', 'cross_block_interfaces', 'blocks__resources', 'sources',
         )
         build = get_object_or_404(queryset, pk=build_id)
         return Response(self.serializer_class(build, context={'request': request}).data)
@@ -153,11 +221,7 @@ class BlockResourceView(BuildStatusView):
         region = public_asset_service.get_region_preference(request.user, request)
         include_candidates = request.query_params.get('include_candidates', '1') not in ('0', 'false', 'False')
         resources = block_study.visible_block_resources(request.user, block, request=request, explicit_region=region)
-        alignments = (
-            SourceAlignment.objects.filter(block=block, source_document__build=block.build)
-            .select_related('source_document', 'block', 'atom')
-            .order_by('-is_verified', '-source_document__is_primary', '-confidence', 'id')
-        )
+        alignments = source_alignment.build_alignments(block.build).filter(block=block)
         internal_candidates = []
         wiki_candidates = []
         catalog_candidates = []
@@ -396,14 +460,107 @@ class BlockQuizView(BlockResourceView):
         return Response(block_assessment(request.user, block, **payload))
 
 
-class TreeSourceListView(BuildStatusView):
+TREE_SOURCE_FILE_TYPES = {
+    '.pdf': ProjectSource.Type.PDF,
+    '.pptx': ProjectSource.Type.PPTX,
+    '.docx': ProjectSource.Type.DOCX,
+    '.md': 'markdown',
+    '.markdown': 'markdown',
+    '.txt': ProjectSource.Type.TEXT,
+}
+TREE_SOURCE_BINARY_TYPES = {ProjectSource.Type.PDF, ProjectSource.Type.PPTX, ProjectSource.Type.DOCX}
+TREE_SOURCE_URL_TYPES = {ProjectSource.Type.WEB_URL, ProjectSource.Type.BILIBILI_SERIES, ProjectSource.Type.WEB_REPO}
+
+
+def _create_project_source(build, user, payload, uploaded):
+    filename = uploaded.name if uploaded is not None else ''
+    stem, _, extension = filename.rpartition('.')
+    source_kind = payload.get('source_kind') or (
+        TREE_SOURCE_FILE_TYPES.get(f'.{extension.lower()}', ProjectSource.Type.TEXT) if uploaded else 'markdown'
+    )
+    source_type = ProjectSource.Type.TEXT if source_kind == 'markdown' else source_kind
+    title = payload.get('title') or (stem or filename)[:240]
+    url = payload.get('url', '')
+    metadata = {key: payload[key] for key in ('title', 'outline_text', 'album_id') if payload.get(key)}
+    if source_kind == 'markdown':
+        metadata['source_kind'] = 'markdown'
+    if filename:
+        metadata['filename'] = filename[:500]
+    source_file = None
+    if source_type in TREE_SOURCE_BINARY_TYPES:
+        if uploaded is None:
+            raise ValidationError({'file': '请上传要解析的文档。'})
+        source_file = uploaded
+    elif source_type == ProjectSource.Type.TEXT:
+        content = payload.get('content', '')
+        if not content and uploaded is not None:
+            if uploaded.size > 10 * 1024 * 1024:
+                raise ValidationError({'file': '单个文档文件不能超过 10MB。'})
+            source_file = uploaded
+        elif not content:
+            raise ValidationError({'content': '请输入或上传文本内容。'})
+        else:
+            metadata['text'] = content
+    elif uploaded is not None:
+        raise ValidationError({'file': '该来源类型不接受文件上传。'})
+
+    if source_file is not None and source_file.size > 25 * 1024 * 1024:
+        raise ValidationError({'file': '单个文档文件不能超过 25MB。'})
+    if source_type in TREE_SOURCE_URL_TYPES and not url:
+        raise ValidationError({'url': '请提供公开 HTTPS 链接。'})
+    if source_type == ProjectSource.Type.COURSE_ALBUM and not payload.get('album_id'):
+        raise ValidationError({'album_id': '请选择一个站内课程专辑。'})
+
+    if build.project_id is not None:
+        scope = ProjectSource.OwnerScope.PROJECT
+    elif build.created_by_id is None:
+        scope = ProjectSource.OwnerScope.PLATFORM_CORPUS
+    else:
+        scope = ProjectSource.OwnerScope.STANDALONE_BUILD
+    source = ProjectSource.objects.create(
+        project_id=build.project_id, user=user, owner_scope=scope, source_type=source_type,
+        title=title or ('' if source_type in TREE_SOURCE_URL_TYPES else '主线文档'),
+        source_url=url, file=source_file, metadata=metadata,
+        mime_type=uploaded.content_type[:120] if uploaded and uploaded.content_type else '',
+        file_size=uploaded.size if uploaded else 0,
+    )
+    source = process_project_source(source.pk)
+    if source.status == ProjectSource.Status.FAILED:
+        error = source.error_message
+        source.delete()
+        raise ValidationError(error)
+    if not title and source_type == ProjectSource.Type.TEXT and source.toc_tree:
+        source.title = source.toc_tree[0]['title'][:240]
+        source.save(update_fields=('title', 'updated_at'))
+    return source
+
+
+class TreeSourceView(BuildStatusView):
+    def get_build(self, request, build_id, *, write=False, lock=False):
+        builds = _visible_builds(request.user)
+        if write and not is_platform_admin(request.user):
+            builds = builds.filter(created_by=request.user)
+        if lock:
+            builds = builds.select_for_update(of=('self',))
+        return get_object_or_404(builds, pk=build_id)
+
+    def serialize_sources(self, build, sources, *, many=False):
+        alignments = defaultdict(list)
+        rows = source_alignment.build_alignments(build)
+        if not many:
+            rows = rows.filter(project_source=sources)
+        for row in rows:
+            alignments[row.project_source_id].append(row)
+        return TreeSourceSerializer(sources, many=many, context={'build': build, 'alignments': alignments}).data
+
+
+class TreeSourceListView(TreeSourceView):
     parser_classes = (JSONParser, MultiPartParser, FormParser)
 
     def get(self, request, build_id):
-        build = get_object_or_404(_visible_builds(request.user), pk=build_id)
-        sources = (
-            TreeSourceDocument.objects.filter(build=build)
-            .prefetch_related('alignments__source_document', 'alignments__block', 'alignments__atom')
+        build = self.get_build(request, build_id)
+        sources = source_alignment.linked_sources(build).order_by(
+            Case(When(pk=build.primary_source_id, then=0), default=1), '-created_at', '-pk',
         )
         albums = []
         try:
@@ -414,130 +571,80 @@ class TreeSourceListView(BuildStatusView):
         except Exception:
             logger.warning('album_candidates failed for build %s', build.pk, exc_info=True)
         return Response({
-            'sources': TreeSourceDocumentSerializer(sources, many=True).data,
+            'sources': self.serialize_sources(build, sources, many=True),
             'coverage': source_alignment.build_source_coverage_summary(build),
             'albums': albums,
         })
 
     def post(self, request, build_id):
-        build = get_object_or_404(_visible_builds(request.user), pk=build_id)
+        build = self.get_build(request, build_id, write=True)
         uploaded = request.FILES.get('file')
-        raw_data = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
-        if uploaded is not None:
-            filename = getattr(uploaded, 'name', '') or 'document'
-            lower_name = filename.lower()
-            if not raw_data.get('source_kind'):
-                if lower_name.endswith('.pdf'):
-                    raw_data['source_kind'] = TreeSourceDocument.SourceKind.PDF
-                elif lower_name.endswith(('.md', '.markdown')):
-                    raw_data['source_kind'] = TreeSourceDocument.SourceKind.MARKDOWN
-                else:
-                    raw_data['source_kind'] = TreeSourceDocument.SourceKind.TEXT
-            if not raw_data.get('title'):
-                raw_data['title'] = filename.rsplit('.', 1)[0][:240]
-
-        serializer = CreateTreeSourceSerializer(data=raw_data)
+        serializer = CreateTreeSourceSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         payload = serializer.validated_data
-        source_kind = payload['source_kind']
-        title = (payload.get('title') or '').strip()
-        url = (payload.get('url') or '').strip()
-        file_key = ''
-
-        if source_kind == TreeSourceDocument.SourceKind.PDF:
-            if uploaded is None:
-                raise ValidationError('上传 PDF 主线资料时请附带 PDF 文件。')
-            file_bytes = uploaded.read()
-            if len(file_bytes) > 25 * 1024 * 1024:
-                raise ValidationError('单个 PDF 文件不能超过 25MB。')
-            file_key = getattr(uploaded, 'name', '')[:500]
-            toc_tree, raw_sections = source_parsers.parse_pdf_bytes(file_bytes, filename=file_key)
-            title = title or file_key.rsplit('.', 1)[0] or 'PDF 主线教材'
-        elif source_kind in (TreeSourceDocument.SourceKind.MARKDOWN, TreeSourceDocument.SourceKind.TEXT):
-            content = payload.get('content') or ''
-            if uploaded is not None and not content:
-                raw_bytes = uploaded.read()
-                if len(raw_bytes) > 10 * 1024 * 1024:
-                    raise ValidationError('单个文档文件不能超过 10MB。')
-                file_key = getattr(uploaded, 'name', '')[:500]
-                try:
-                    content = raw_bytes.decode('utf-8')
-                except UnicodeDecodeError:
-                    content = raw_bytes.decode('gb18030', errors='ignore')
-            toc_tree, raw_sections = source_parsers.parse_markdown_or_text(content, title=title, kind=source_kind)
-            title = title or (toc_tree[0]['title'] if toc_tree else '主线文档')
-        elif source_kind == TreeSourceDocument.SourceKind.BILIBILI_SERIES:
-            title, url, toc_tree, raw_sections = source_parsers.parse_bilibili_series(
-                url, title=title, outline_text=payload.get('outline_text') or '',
-            )
-        elif source_kind == TreeSourceDocument.SourceKind.COURSE_ALBUM:
-            album_id = payload.get('album_id')
-            if not album_id:
-                raise ValidationError('请选择一个站内课程专辑。')
-            title, url, toc_tree, raw_sections = source_parsers.parse_course_album(album_id, request.user)
-        elif source_kind == TreeSourceDocument.SourceKind.WEB_REPO:
-            title, url, toc_tree, raw_sections = source_parsers.parse_web_repo(
-                url, title=title, outline_text=payload.get('outline_text') or '',
-            )
+        source_id = payload.get('project_source_id')
+        if source_id is not None:
+            new_fields = ('source_kind', 'title', 'url', 'content', 'outline_text', 'album_id')
+            if uploaded is not None or any(payload.get(field) for field in new_fields):
+                raise ValidationError({'project_source_id': '关联已有资料时请勿同时提交新资料内容。'})
         else:
-            raise ValidationError('不支持的主线信源类型。')
+            if build.project_id is not None and learner_identity(request.user) is not None:
+                raise PermissionDenied('请在本人个人空间中处理项目来源。')
+            source_id = _create_project_source(build, request.user, payload, uploaded).pk
 
         with transaction.atomic():
-            if payload.get('is_primary', True):
-                TreeSourceDocument.objects.filter(build=build, is_primary=True).update(is_primary=False)
-            source_doc = TreeSourceDocument.objects.create(
-                build=build,
-                source_kind=source_kind,
-                title=title[:240],
-                url=url[:1000],
-                file_key=file_key,
-                is_primary=bool(payload.get('is_primary', True)),
-                parse_status=TreeSourceDocument.ParseStatus.READY,
-                parse_error='',
-                toc_tree=toc_tree,
-                raw_sections=raw_sections,
-                created_by=request.user,
-            )
+            build = self.get_build(request, build_id, write=True, lock=True)
+            source = get_object_or_404(source_alignment.accessible_sources(build), pk=source_id)
+            if source.project_id is not None and learner_identity(request.user) is not None:
+                raise PermissionDenied('请在本人个人空间中处理项目来源。')
+            if payload['auto_align'] and source.status != ProjectSource.Status.READY:
+                raise ValidationError('该主线资料尚未解析就绪，暂时无法执行语义对齐。')
+            if source.owner_scope == ProjectSource.OwnerScope.PROJECT:
+                source = backfill_source_toc(source)
+            build.sources.add(source)
+            if payload['is_primary'] and build.primary_source_id != source.pk:
+                build.primary_source = source
+                build.save(update_fields=('primary_source', 'updated_at'))
 
         alignment_result = None
-        if payload.get('auto_align'):
-            alignment_result = source_alignment.align_source_document(source_doc)
-
-        source_doc.refresh_from_db()
+        if payload['auto_align']:
+            result = source_alignment.align_project_source(build, source)
+            alignment_result = {key: result[key] for key in ('used_ai', 'created_count', 'coverage')}
         return Response({
-            'source': TreeSourceDocumentSerializer(source_doc).data,
+            'source': self.serialize_sources(build, source),
             'coverage': source_alignment.build_source_coverage_summary(build),
-            'alignment_result': (
-                {
-                    'used_ai': alignment_result['used_ai'],
-                    'created_count': alignment_result['created_count'],
-                    'coverage': alignment_result['coverage'],
-                }
-                if alignment_result is not None else None
-            ),
+            'alignment_result': alignment_result,
         }, status=status.HTTP_201_CREATED)
 
 
-class TreeSourceDetailView(BuildStatusView):
+class TreeSourceDetailView(TreeSourceView):
+    def get(self, request, build_id, source_id):
+        build = self.get_build(request, build_id)
+        source = get_object_or_404(source_alignment.linked_sources(build), pk=source_id)
+        return Response(self.serialize_sources(build, source))
+
     def delete(self, request, build_id, source_id):
-        build = get_object_or_404(_visible_builds(request.user), pk=build_id)
-        qs = TreeSourceDocument.objects.filter(build=build)
-        if build.created_by_id != request.user.pk:
-            qs = qs.filter(created_by=request.user)
-        get_object_or_404(qs, pk=source_id).delete()
+        with transaction.atomic():
+            build = self.get_build(request, build_id, write=True, lock=True)
+            source = get_object_or_404(source_alignment.linked_sources(build), pk=source_id)
+            SourceAlignment.objects.filter(build=build, project_source=source).delete()
+            if build.primary_source_id == source.pk:
+                build.primary_source = None
+                build.save(update_fields=('primary_source', 'updated_at'))
+            build.sources.remove(source)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
-class TreeSourceAlignView(BuildStatusView):
+class TreeSourceAlignView(TreeSourceView):
+    http_method_names = ('post', 'options')
+
     def post(self, request, build_id, source_id):
-        build = get_object_or_404(_visible_builds(request.user), pk=build_id)
-        source_doc = get_object_or_404(TreeSourceDocument, build=build, pk=source_id)
-        if source_doc.parse_status != TreeSourceDocument.ParseStatus.READY:
-            raise ValidationError('该主线资料尚未解析就绪，暂时无法执行语义对齐。')
-        result = source_alignment.align_source_document(source_doc)
-        source_doc.refresh_from_db()
+        build = self.get_build(request, build_id, write=True)
+        source = get_object_or_404(source_alignment.linked_sources(build), pk=source_id)
+        result = source_alignment.align_project_source(build, source)
+        build.refresh_from_db(fields=('primary_source',))
         return Response({
-            'source': TreeSourceDocumentSerializer(source_doc).data,
+            'source': self.serialize_sources(build, source),
             'used_ai': result['used_ai'],
             'created_count': result['created_count'],
             'coverage': result['coverage'],
@@ -546,30 +653,28 @@ class TreeSourceAlignView(BuildStatusView):
         }, status=status.HTTP_200_OK)
 
 
-class SourceAlignmentDetailView(BuildStatusView):
+class SourceAlignmentDetailView(TreeSourceView):
+    http_method_names = ('patch', 'delete', 'options')
+
     def patch(self, request, build_id, source_id, alignment_id):
-        build = get_object_or_404(_visible_builds(request.user), pk=build_id)
-        alignment = get_object_or_404(
-            SourceAlignment.objects.select_related('source_document', 'block', 'atom'),
-            source_document__build=build,
-            source_document_id=source_id,
-            pk=alignment_id,
-        )
         serializer = SourceAlignmentUpdateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        alignment.is_verified = serializer.validated_data['is_verified']
-        alignment.save(update_fields=('is_verified', 'updated_at'))
+        with transaction.atomic():
+            build = self.get_build(request, build_id, write=True, lock=True)
+            alignment = get_object_or_404(
+                source_alignment.build_alignments(build), project_source_id=source_id, pk=alignment_id,
+            )
+            alignment.is_verified = serializer.validated_data['is_verified']
+            alignment.save(update_fields=('is_verified', 'updated_at'))
         return Response(SourceAlignmentSerializer(alignment).data, status=status.HTTP_200_OK)
 
     def delete(self, request, build_id, source_id, alignment_id):
-        build = get_object_or_404(_visible_builds(request.user), pk=build_id)
-        alignment = get_object_or_404(
-            SourceAlignment,
-            source_document__build=build,
-            source_document_id=source_id,
-            pk=alignment_id,
-        )
-        alignment.delete()
+        with transaction.atomic():
+            build = self.get_build(request, build_id, write=True, lock=True)
+            alignment = get_object_or_404(
+                source_alignment.build_alignments(build), project_source_id=source_id, pk=alignment_id,
+            )
+            alignment.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 

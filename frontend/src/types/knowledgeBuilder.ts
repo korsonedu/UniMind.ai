@@ -8,6 +8,8 @@ export type BuildArchetype =
   | 'case_synthesis_deduction';
 
 export type BuildStatus = 'PENDING' | 'RUNNING' | 'COMPLETED' | 'FAILED';
+export type MotherTreeBuildTrack = 'auto' | 'fast' | 'full' | 'ungrounded' | 'canonical';
+export type MotherTreeGroundingMode = 'source_grounded' | 'ungrounded' | 'canonical_import';
 
 export interface BuildStats {
   atom_count?: number;
@@ -17,18 +19,24 @@ export interface BuildStats {
   layer_count?: number;
   step_count?: number;
   interface_count?: number;
-  [key: string]: number | string | undefined;
+  [key: string]: unknown;
 }
 
 export interface BuildSummary {
-  requirements?: Record<string, unknown>;
+  requirements: Record<string, unknown>;
   id: string;
   subject: string;
   status: BuildStatus;
-  can_resume?: boolean;
+  can_resume: boolean;
   current_stage: string;
   archetype: string;
   dispatch_profile: Record<string, unknown>;
+  build_track: MotherTreeBuildTrack;
+  grounding_mode: MotherTreeGroundingMode;
+  project_id: number | null;
+  parent_build_id: string | null;
+  source_ids: string[];
+  version: number;
   stats: BuildStats;
   error_message: string;
   created_at: string;
@@ -87,6 +95,14 @@ export interface TreeAtomPoint {
   common_misconceptions: string[];
   branch_condition: string;
   order: number;
+  kind: string;
+  overview_role: 'intro' | 'synthesis' | 'concrete';
+  point_question: string;
+  parent_question: string;
+  covered_concepts: string[];
+  source_support_count: number;
+  core_level: string;
+  coverage_tier: string;
 }
 
 export interface TreeAtomEdge {
@@ -139,6 +155,9 @@ export interface LearningBlock {
   code: string;
   short_title: string;
   narrative_summary: string;
+  core_question: string;
+  structure_type: string;
+  intra_lines: BlockIntraLine[];
   layer: number;
   contraction_group: string;
   is_entry_block: boolean;
@@ -163,9 +182,13 @@ export interface BlockEdge {
 
 export interface CrossBlockInterface {
   id: number;
-  block_edge: number;
+  block_edge: number | null;
+  from_block: number | null;
+  to_block: number | null;
   from_atom: number;
   to_atom: number;
+  target_step: number | null;
+  target_step_index: number | null;
   interface_role: string;
   bridge_explanation: string;
 }
@@ -333,7 +356,9 @@ export interface BlockAssessment {
   items: { task_id: string; atom_id: number; atom_name: string; membership_type: 'core' | 'extension'; q_type: 'objective' | 'subjective'; task: LearningTask }[];
 }
 
-export type TreeSourceKind = 'pdf' | 'markdown' | 'text' | 'bilibili_series' | 'course_album' | 'web_repo';
+export type TreeSourceKind =
+  | 'pdf' | 'pptx' | 'docx' | 'markdown' | 'text' | 'web_url'
+  | 'uploaded_media' | 'course' | 'external_video' | 'bilibili_series' | 'course_album' | 'web_repo';
 export type AlignmentRole = 'primary_textbook' | 'official_syllabus' | 'video_lecture' | 'worked_example';
 export type MicroLessonStyle = 'balanced' | 'intuition' | 'exam' | 'visual';
 
@@ -350,7 +375,10 @@ export interface SourceTocNode {
 
 export interface SourceAlignmentItem {
   id: number;
-  source_document: number;
+  source_document: string;
+  project_source_id: string;
+  source_chunk_id: number | null;
+  heading_path: string;
   source_title: string;
   source_kind: TreeSourceKind;
   block: number;
@@ -371,15 +399,17 @@ export interface SourceAlignmentItem {
   updated_at: string;
 }
 
-export interface TreeSourceDocumentItem {
-  id: number;
+export interface TreeSourceItem {
+  id: string;
+  project_source_id: string;
   build: string;
   source_kind: TreeSourceKind;
+  source_type: Exclude<TreeSourceKind, 'markdown'>;
   title: string;
   url: string;
   file_key: string;
   is_primary: boolean;
-  parse_status: 'pending' | 'ready' | 'failed';
+  parse_status: 'pending' | 'processing' | 'ready' | 'failed';
   parse_error: string;
   toc_tree: SourceTocNode[];
   node_count: number;
@@ -400,25 +430,31 @@ export interface SourceCoverageSummary {
 }
 
 export interface TreeSourcesListResponse {
-  sources: TreeSourceDocumentItem[];
+  sources: TreeSourceItem[];
   coverage: SourceCoverageSummary;
   albums: { id: number; name: string; description: string }[];
 }
 
-export interface CreateTreeSourcePayload {
-  source_kind: TreeSourceKind;
+export type CreateTreeSourcePayload = {
+  is_primary?: boolean;
+  auto_align?: boolean;
+} & ({
+  project_source_id: string;
+  source_kind?: never;
+  file?: never;
+} | {
+  project_source_id?: never;
+  source_kind: Exclude<TreeSourceKind, 'uploaded_media' | 'course' | 'external_video'>;
   title?: string;
   url?: string;
   content?: string;
   outline_text?: string;
   album_id?: number;
-  is_primary?: boolean;
-  auto_align?: boolean;
   file?: File;
-}
+});
 
 export interface TreeSourceAlignResponse {
-  source: TreeSourceDocumentItem;
+  source: TreeSourceItem;
   used_ai: boolean;
   created_count: number;
   coverage: SourceCoverageSummary;
@@ -428,7 +464,10 @@ export interface TreeSourceAlignResponse {
 
 export interface MicroLessonCitation {
   alignment_id: number;
-  source_id: number;
+  source_id: string;
+  project_source_id: string;
+  source_chunk_id: number | null;
+  heading_path: string;
   title: string;
   source_kind: TreeSourceKind;
   section_title: string;

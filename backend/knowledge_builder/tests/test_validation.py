@@ -234,9 +234,9 @@ def test_knowledge_builder_tasks_all_use_flash_tier(monkeypatch):
 
 def test_outline_normalization_derives_canonical_paths_and_rejects_broken_trees():
     from knowledge_builder.exceptions import InvariantViolationError
-    from knowledge_builder.pipeline import _normalize_outline
+    from knowledge_builder.canonical_ir import normalize_modules
 
-    normalized = _normalize_outline([
+    normalized = normalize_modules([
         {"code": "M1.1", "parent_code": "M1", "title": "第二节", "path": "x/y", "depth": 0, "order": 1},
         {"code": "M1", "parent_code": "", "title": "第一章", "path": "ignored", "depth": 9, "order": 1},
     ])
@@ -245,104 +245,90 @@ def test_outline_normalization_derives_canonical_paths_and_rejects_broken_trees(
     assert normalized[1]["depth"] == 2 and normalized[1]["path"] == "第一章 > 第二节"
 
     with pytest.raises(InvariantViolationError, match="cycle"):
-        _normalize_outline([
+        normalize_modules([
             {"code": "A", "parent_code": "B", "title": "A", "path": "A", "depth": 1, "order": 1},
             {"code": "B", "parent_code": "A", "title": "B", "path": "B", "depth": 2, "order": 2},
         ])
 
 
-def test_edge_batch_retries_only_missing_pairs_then_fails_fast(monkeypatch):
+def _rich_atoms(count):
+    return [
+        {**atom, "kind": "概念", "overview_role": "concrete",
+         "point_question": f"怎样理解{atom['name']}？", "parent_question": "如何计算？"}
+        for atom in atoms_fixture(count)
+    ]
+
+
+def test_edge_batch_rejects_missing_pairs_before_graph_construction():
     from knowledge_builder.exceptions import InvariantViolationError
-    from knowledge_builder.pipeline import _classify_edge_batch
+    from knowledge_builder.mother_tree_engine import _classify_edges
 
-    atoms = atoms_fixture(3)
-    profile = get_profile("institution_mechanism_theory").as_dict()
-    calls = []
+    atoms = _rich_atoms(3)
+    profile = get_profile("institution_mechanism_theory")
+    views = {"namegoal": np.eye(3)}
 
-    def fake_ask(name, context, operation):
-        calls.append([tuple(item["code"] for item in pair) for pair in context["pairs"]])
-        if len(calls) == 1:
-            return {"edges": [{"from_atom": "A0", "to_atom": "A1", "edge_strength": "strong", "relation_label": "先修", "rationale": "依赖", "confidence": 0.9}]}
-        return {"edges": [{"from_atom": "A1", "to_atom": "A2", "edge_strength": "none", "relation_label": "", "rationale": "无关", "confidence": 0.5}]}
+    def ask(name, context, operation):
+        assert name == "edge_classify"
+        supplied = {frozenset(row["code"] for row in pair) for pair in context["pairs"]}
+        assert frozenset(("A0", "A1")) in supplied and len(supplied) > 1
+        return {"edges": [edge("A0", "A1")]}
 
-    monkeypatch.setattr("knowledge_builder.pipeline.ask", fake_ask)
-    edges = _classify_edge_batch(atoms, [(0, 1), (1, 2)], profile)
-    assert calls == [[("A0", "A1"), ("A1", "A2")], [("A1", "A2")]]
-    assert len(edges) == 1 and edges[0]["from_atom"] == "A0"
-
-    monkeypatch.setattr("knowledge_builder.pipeline.ask", lambda *args, **kwargs: {"edges": []})
-    with pytest.raises(InvariantViolationError, match="cover each candidate pair"):
-        _classify_edge_batch(atoms, [(0, 1)], profile)
+    with pytest.raises(InvariantViolationError, match="exactly one row for each supplied item"):
+        _classify_edges(ask, {}, atoms, views, profile, "fast")
 
 
-def test_block_naming_chunks_and_retries_missing_codes(monkeypatch):
-    from knowledge_builder.pipeline import _name_blocks
+def test_block_naming_batches_exact_results():
+    from knowledge_builder.exceptions import InvariantViolationError
+    from knowledge_builder.mother_tree_engine import _name_blocks
 
-    atoms = atoms_fixture(14)
-    blocks = [{"code": f"B{i + 1:02d}", "atoms": [atoms[i]]} for i in range(14)]
-    seen_batches = []
+    atoms = _rich_atoms(14)
+    blocks = [{"code": f"B{i + 1:02d}", "atom_codes": [atom["code"]]} for i, atom in enumerate(atoms)]
+    index = {atom["code"]: atom for atom in atoms}
+    seen = []
+    remove_last = False
 
-    def fake_ask(name, context, operation):
+    def ask(name, context, operation):
         assert name == "block_naming"
-        assert "block_outline" in context
-        seen_batches.append([b["code"] for b in context["blocks"]])
-        assert all("common_misconceptions" not in a for b in context["blocks"] for a in b["atoms"])
-        rows = context["blocks"][:-1] if len(seen_batches) == 1 else context["blocks"]
-        return {"blocks": [{"code": b["code"], "short_title": f"学{b['code']}", "is_entry_block": b["code"] == "B01", "rationale": "清晰"} for b in rows]}
+        seen.append([block["code"] for block in context["blocks"]])
+        assert all("common_misconceptions" not in atom for block in context["blocks"] for atom in block["atoms"])
+        rows = context["blocks"][:-1] if remove_last else context["blocks"]
+        return {"blocks": [
+            {"code": block["code"], "short_title": f"学{block['code']}", "core_question": "如何学习？"}
+            for block in rows
+        ]}
 
-    monkeypatch.setattr("knowledge_builder.pipeline.ask", fake_ask)
-    _name_blocks(blocks, {"subject": "私募", "profile": get_profile("institution_mechanism_theory").as_dict()})
-    assert seen_batches[0] == [f"B{i + 1:02d}" for i in range(12)]
-    assert seen_batches[1] == ["B12"]
-    assert seen_batches[2] == ["B13", "B14"]
-    assert all(b["short_title"] == f"学{b['code']}" for b in blocks)
+    named = _name_blocks(ask, {}, blocks, index)
+    assert seen == [[block["code"] for block in blocks[:12]], ["B13", "B14"]]
+    assert all(block["short_title"] == f"学{block['code']}" for block in named)
+    remove_last = True
+    with pytest.raises(InvariantViolationError, match="exactly one row"):
+        _name_blocks(ask, {}, blocks, index)
 
 
-def test_review_blocks_recovers_orphan_block_with_targeted_pass(monkeypatch):
-    import numpy as np
-    from knowledge_builder.pipeline import _review_blocks
+def test_review_blocks_recovers_orphan_block_after_validation():
+    from knowledge_builder.mother_tree_engine import _build_block_graph
 
     profile = get_profile("institution_mechanism_theory")
-    atoms = atoms_fixture(3)
-    blocks = [{"code": f"B{i + 1:02d}", "short_title": f"块{i}", "is_entry_block": i == 0, "atoms": [atoms[i]]} for i in range(3)]
-    views = {"namegoal": np.eye(3, 6)}
-    calls = []
+    atoms = _rich_atoms(3)
+    blocks = [
+        {"code": f"B{i + 1:02d}", "short_title": f"块{i}", "is_entry_block": i == 0, "atom_codes": [atom["code"]]}
+        for i, atom in enumerate(atoms)
+    ]
+    reviews = []
 
-    def fake_ask(name, context, operation):
-        calls.append((context.get("repair_reason", ""), [(e["from_block"], e["to_block"]) for e in context["evidence"]]))
-        if "repair_reason" not in context:
-            edges = [{"from_block": e["from_block"], "to_block": e["to_block"],
-                      "edge_kind": "unidirectional" if e["to_block"] == "B02" else "none",
-                      "directness_score": 4, "rationale": "局部"} for e in context["evidence"]]
-            return {"entry_blocks": ["B01"], "edges": edges}
-        return {"entry_blocks": ["B01"], "edges": [{"from_block": e["from_block"], "to_block": e["to_block"],
-                                                     "edge_kind": "unidirectional", "directness_score": 4, "rationale": "补全"} for e in context["evidence"]]}
+    def ask(name, context, operation):
+        reviews.append(context.get("repair_reason", ""))
+        return {"entry_blocks": ["B01"], "edges": [
+            {"from_block": row["from_block"], "to_block": row["to_block"],
+             "edge_kind": "unidirectional" if reviews[-1] or row["to_block"] == "B02" else "none",
+             "directness_score": 4, "rationale": "补全"}
+            for row in context["evidence"]
+        ]}
 
-    monkeypatch.setattr("knowledge_builder.pipeline.ask", fake_ask)
-    graph = _review_blocks(blocks, [[0], [1], [2]], atoms, [], views, profile)
-    assert len(calls) == 2
-    assert "B03" in calls[1][0]
+    graph = _build_block_graph(ask, {}, blocks, atoms, [], {"parent": np.eye(3)}, profile)
+    assert len(reviews) == 2
+    assert reviews[0] == "" and "B03" in reviews[1]
     assert graph["layers"]["B03"] > graph["layers"]["B01"]
-
-
-def test_interfaces_retries_invalid_selection_then_succeeds(monkeypatch):
-    import numpy as np
-    from knowledge_builder.pipeline import _interfaces
-
-    profile = get_profile("institution_mechanism_theory")
-    atoms = atoms_fixture(2)
-    calls = []
-
-    def fake_ask(name, context, operation):
-        calls.append(context.get("error", ""))
-        if len(calls) == 1:
-            return {"interfaces": [{"from_atom": "A1", "to_atom": "A0", "interface_role": "prerequisite_handoff", "bridge_explanation": "反向"}]}
-        return {"interfaces": [{"from_atom": "A0", "to_atom": "A1", "interface_role": "prerequisite_handoff", "bridge_explanation": "正向"}]}
-
-    monkeypatch.setattr("knowledge_builder.pipeline.ask", fake_ask)
-    result = _interfaces({"from_block": "B01", "to_block": "B02"}, {"A0": atoms[0]}, {"A1": atoms[1]}, [], np.eye(2), {"A0": 0, "A1": 1}, profile)
-    assert len(calls) == 2 and calls[1]
-    assert result[0]["from_atom"] == "A0"
 
 
 def test_ask_retries_once_on_schema_error_and_then_raises(monkeypatch):
@@ -425,25 +411,34 @@ def test_call_ai_logs_cached_tokens_from_usage(monkeypatch):
     assert not {"prompt_tokens", "completion_tokens"} & events[1]["metadata"].keys()
 
 
-def test_strong_topo_order_respects_internal_strong_edges():
-    from knowledge_builder.pipeline import _strong_topo_order, _suggest_step_buckets
+def test_step_planner_preserves_internal_strong_edge_order():
+    from knowledge_builder.mother_tree_engine import _plan_block
 
-    atoms = atoms_fixture(4)
-    local_edges = [edge("A3", "A1", "strong"), edge("A1", "A0", "strong"), edge("A0", "A2", "contrast")]
-    order = _strong_topo_order(atoms, local_edges)
-    assert set(order) == {"A0", "A1", "A2", "A3"}
-    assert order.index("A3") < order.index("A1") < order.index("A0")
+    atoms = _rich_atoms(12)
+    edges = [edge("A3", "A1"), edge("A1", "A0"), edge("A2", "A0", "contrast"),
+             edge("A6", "A7")]
+    block = {"code": "B01", "atom_codes": [atom["code"] for atom in atoms]}
+    profile = get_profile("institution_mechanism_theory").as_dict()
 
-    dense_atoms = atoms_fixture(12)
-    dense_edges = [
-        edge("A0", "A1", "strong"), edge("A1", "A2", "strong"),
-        edge("A3", "A4", "strong"), edge("A4", "A5", "strong"),
-        edge("A6", "A7", "strong"),
-    ]
-    buckets = _suggest_step_buckets(dense_atoms, dense_edges)
-    assert 2 <= len(buckets) <= 5
-    assert all(1 <= len(b) <= 4 for b in buckets)
-    flat = [code for b in buckets for code in b]
-    assert set(flat) == {a["code"] for a in dense_atoms} and len(flat) == 12
-    pos = {code: idx for idx, b in enumerate(buckets) for code in b}
-    assert all(pos[e["from_atom"]] <= pos[e["to_atom"]] for e in dense_edges)
+    def ask(name, context, operation):
+        assert name == "intrablock_steps"
+        order = context["topological_order"]
+        assert set(order) == set(block["atom_codes"])
+        assert order.index("A3") < order.index("A1") < order.index("A0")
+        buckets = context["suggested_step_buckets"]
+        assert 2 <= len(buckets) <= 5
+        assert all(1 <= len(codes) <= 4 for codes in buckets)
+        assert [code for codes in buckets for code in codes] == order
+        pos = {code: index for index, codes in enumerate(buckets) for code in codes}
+        assert all(pos[src] <= pos[dst] for src, dst in context["strong_edges"])
+        return {"steps": [
+            {"step_title": "计算", "step_role": "计算", "branch_condition": "", "core_atoms": codes,
+             "extension_atoms": [], "intra_lines": [
+                 {"from_atom_code": src, "to_atom_code": dst, "kind": "progression", "reason": "需要前置计算"}
+                 for src, dst in context["strong_edges"] if src in codes and dst in codes
+             ]}
+            for codes in buckets
+        ], "narrative_summary": "、".join(atom["name"] for atom in atoms)}
+
+    plan = _plan_block(ask, {"profile": profile}, block, atoms, edges)
+    assert [row["step_index"] for row in plan["steps"]] == list(range(1, 6))

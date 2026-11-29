@@ -216,19 +216,17 @@ export function adaptKnowledgeTree(
   const rawBlockById = new Map(tree.blocks.map(b => [b.id, b]));
   const rawEdgeById = new Map(tree.block_edges.map(e => [e.id, e]));
 
-  // Map every atom -> owning LearningBlock so cross-block interfaces resolve source block reliably.
-  const blockByAtomId = new Map<number, LearningBlock>();
+  const placementByAtomId = new Map<number, { block: LearningBlock; stepId: number }>();
   for (const block of tree.blocks) {
     for (const step of block.steps) {
       for (const sa of step.step_atoms) {
-        blockByAtomId.set(sa.atom, block);
+        placementByAtomId.set(sa.atom, { block, stepId: step.id });
       }
     }
   }
 
   const interfaceAtomIds = new Set<number>();
-  // Map to_atom ID -> list of prerequisite handoffs targeting that atom inside its block.
-  const incomingInterfacesByToAtom = new Map<number, StepDependencyItem[]>();
+  const incomingInterfacesByStep = new Map<number, StepDependencyItem[]>();
   const seenDepKeys = new Set<string>();
 
   for (const ifc of tree.interfaces) {
@@ -236,19 +234,25 @@ export function adaptKnowledgeTree(
     interfaceAtomIds.add(ifc.to_atom);
     const fromAtom = atomById.get(ifc.from_atom);
     const toAtom = atomById.get(ifc.to_atom);
-    const sourceBlock = blockByAtomId.get(ifc.from_atom);
-    const targetBlock = blockByAtomId.get(ifc.to_atom);
-    const edge = rawEdgeById.get(ifc.block_edge);
+    const sourceBlock = ifc.from_block == null
+      ? placementByAtomId.get(ifc.from_atom)?.block
+      : rawBlockById.get(ifc.from_block);
+    const targetPlacement = placementByAtomId.get(ifc.to_atom);
+    const targetBlock = ifc.to_block == null ? targetPlacement?.block : rawBlockById.get(ifc.to_block);
+    const edge = ifc.block_edge == null ? undefined : rawEdgeById.get(ifc.block_edge);
     if (!fromAtom || !toAtom || !sourceBlock || !targetBlock) continue;
     if (sourceBlock.id === targetBlock.id) continue;
-    // Skip reverse direction unless explicit edge aligns from sourceBlock -> targetBlock.
-    if (edge && edge.from_block !== sourceBlock.id) continue;
+    if (ifc.from_block == null && edge && edge.from_block !== sourceBlock.id) continue;
+    const stepId = ifc.target_step
+      ?? targetBlock.steps.find(step => step.step_index === ifc.target_step_index)?.id
+      ?? targetPlacement?.stepId;
+    if (stepId === undefined) continue;
 
     const depKey = `${sourceBlock.id}:${fromAtom.id}:${toAtom.id}`;
     if (seenDepKeys.has(depKey)) continue;
     seenDepKeys.add(depKey);
 
-    const list = incomingInterfacesByToAtom.get(toAtom.id) ?? [];
+    const list = incomingInterfacesByStep.get(stepId) ?? [];
     list.push({
       key: depKey,
       sourceBlockId: sourceBlock.id,
@@ -259,7 +263,7 @@ export function adaptKnowledgeTree(
       role: formatInterfaceRole(ifc.interface_role, translate),
       explanation: ifc.bridge_explanation,
     });
-    incomingInterfacesByToAtom.set(toAtom.id, list);
+    incomingInterfacesByStep.set(stepId, list);
   }
 
   const usedRootIds = new Set<number>();
@@ -275,6 +279,13 @@ export function adaptKnowledgeTree(
         const sortedAtoms = [...step.step_atoms].sort((a, b) => a.position - b.position);
         const stepDeps: StepDependencyItem[] = [];
         const stepDepDedupe = new Set<string>();
+        for (const dep of incomingInterfacesByStep.get(step.id) ?? []) {
+          const stepDepKey = `${dep.sourceBlockId}:${dep.fromAtomName}`;
+          if (!stepDepDedupe.has(stepDepKey)) {
+            stepDepDedupe.add(stepDepKey);
+            stepDeps.push(dep);
+          }
+        }
 
         const atomItems: AdaptedAtomItem[] = sortedAtoms
           .map(sa => {
@@ -286,15 +297,6 @@ export function adaptKnowledgeTree(
             const root = rootOfModuleId.get(atom.module);
             if (root) {
               domainCounts.set(root.id, (domainCounts.get(root.id) ?? 0) + 1);
-            }
-
-            const atomDeps = incomingInterfacesByToAtom.get(atom.id) ?? [];
-            for (const dep of atomDeps) {
-              const stepDepKey = `${dep.sourceBlockId}:${dep.fromAtomName}`;
-              if (!stepDepDedupe.has(stepDepKey)) {
-                stepDepDedupe.add(stepDepKey);
-                stepDeps.push(dep);
-              }
             }
 
             return {

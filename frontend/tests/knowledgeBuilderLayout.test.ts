@@ -14,9 +14,17 @@ function makeSampleTree(): KnowledgeTreeBuildDetail {
     id: 'build-1',
     subject: '私募股权基金基础知识',
     status: 'COMPLETED',
+    can_resume: false,
     current_stage: 'done',
     archetype: 'institution_mechanism_theory',
     dispatch_profile: {},
+    requirements: {},
+    build_track: 'ungrounded',
+    grounding_mode: 'ungrounded',
+    project_id: null,
+    parent_build_id: null,
+    source_ids: [],
+    version: 1,
     stats: {},
     error_message: '',
     created_at: '2026-11-15T00:00:00Z',
@@ -43,6 +51,14 @@ function makeSampleTree(): KnowledgeTreeBuildDetail {
         prerequisites_hint: [],
         common_misconceptions: ['混同公募'],
         branch_condition: '',
+        kind: '',
+        overview_role: 'concrete',
+        point_question: '',
+        parent_question: '',
+        covered_concepts: [],
+        source_support_count: 0,
+        core_level: '',
+        coverage_tier: '',
         order: 1,
       },
       {
@@ -59,6 +75,14 @@ function makeSampleTree(): KnowledgeTreeBuildDetail {
         prerequisites_hint: [],
         common_misconceptions: [],
         branch_condition: '',
+        kind: '',
+        overview_role: 'concrete',
+        point_question: '',
+        parent_question: '',
+        covered_concepts: [],
+        source_support_count: 0,
+        core_level: '',
+        coverage_tier: '',
         order: 2,
       },
       {
@@ -75,6 +99,14 @@ function makeSampleTree(): KnowledgeTreeBuildDetail {
         prerequisites_hint: [],
         common_misconceptions: [],
         branch_condition: '',
+        kind: '',
+        overview_role: 'concrete',
+        point_question: '',
+        parent_question: '',
+        covered_concepts: [],
+        source_support_count: 0,
+        core_level: '',
+        coverage_tier: '',
         order: 3,
       },
     ],
@@ -85,6 +117,9 @@ function makeSampleTree(): KnowledgeTreeBuildDetail {
         code: 'B1',
         short_title: '私募股权基金如何界定？',
         narrative_summary: '从定义到门槛',
+        core_question: '',
+        structure_type: '',
+        intra_lines: [],
         layer: 1,
         contraction_group: 'G1',
         is_entry_block: true,
@@ -118,6 +153,9 @@ function makeSampleTree(): KnowledgeTreeBuildDetail {
         code: 'B2',
         short_title: '募集与设立如何合规开展？',
         narrative_summary: '依门槛开展特定对象募集',
+        core_question: '',
+        structure_type: '',
+        intra_lines: [],
         layer: 2,
         contraction_group: 'G2',
         is_entry_block: false,
@@ -168,14 +206,38 @@ function makeSampleTree(): KnowledgeTreeBuildDetail {
       {
         id: 900,
         block_edge: 500,
+        from_block: null,
+        to_block: null,
         from_atom: 102,
         to_atom: 103,
+        target_step: null,
+        target_step_index: null,
         interface_role: '准入前置',
         bridge_explanation: '只有识别合格投资者，才能合法完成特定对象确定与推介',
       },
     ],
   };
 }
+
+test('跨块前置没有导航边时仍显示在接口指定的学习步骤', () => {
+  const tree = makeSampleTree();
+  const target = tree.blocks[1];
+  const targetStep = target.steps[0];
+  target.steps = [
+    { ...targetStep, id: 2001, step_atoms: [] },
+    { ...targetStep, step_index: 2 },
+  ];
+  tree.block_edges = [];
+  tree.interfaces[0] = {
+    ...tree.interfaces[0], block_edge: null, from_block: 10, to_block: 20,
+    target_step: targetStep.id, target_step_index: 2,
+  };
+
+  const { steps } = adaptKnowledgeTree(tree).blockById.get(20)!;
+  assert.equal(steps[0].dependencies.length, 0);
+  assert.equal(steps[1].dependencies[0].sourceBlockId, 10);
+  assert.equal(steps[1].dependencies[0].toAtomName, '基金募集流程');
+});
 
 test('adaptKnowledgeTree resolves root domains, sorted steps, interface jumps, and counts', () => {
   const adapted = adaptKnowledgeTree(makeSampleTree());

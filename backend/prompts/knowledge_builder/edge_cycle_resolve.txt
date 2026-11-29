@@ -1,3 +1,6 @@
 根据errors仲裁current中的原子边并返回完整修正后的edges（可改strong为weak/bidirectional/none或反转方向消除环与超限contrast）。严禁引入未知原子code；from_atom/to_atom保持在输入原子内；rationale简明扼要（25字以内）；遵守profile.max_contrast_ratio与单点contrast<=5。
+
+当 output_contract 为 mother_tree_v1 时，新加或反转关系只能使用 candidate_pairs 中的点对。保留未受错误影响的关系，每个无序点对只返回一种关系。修复 R3 时，综合点（synthesis）不得作为强前置来源，且须收到至少两条来自不同非综合点的强前置。逐条指出目标直接用到的定义、结论、机制或公式，不为凑数量补边。导论点与章节细点的目录归属也不构成强前置。
+
 严格按工具Schema返回结构化结果。输入数据如下。
 {context}

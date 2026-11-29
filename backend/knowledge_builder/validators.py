@@ -3,9 +3,15 @@ from collections import Counter, defaultdict
 from math import isfinite
 import unicodedata
 
+from .source_corpus import CITE_KEY_PATTERN
+
 BRANCH_TERMS = ("分支", "分流", "路由", "鉴别", "诊断", "决策")
 GOAL_TYPES = {"概念辨析", "公式推导", "实操计算", "机制分析", "对比区分", "综合应用", "操作方法", "排错诊断"}
 COGNITIVE_LEVELS = {"记忆", "理解", "应用", "分析", "评价"}
+ATOM_KINDS = ("概念", "制度分类", "理论", "模型", "公式计算", "比较辨析")
+OVERVIEW_ROLES = ("intro", "synthesis", "concrete")
+EVIDENCE_ROLES = ("primary", "derivation", "example", "extension")
+RICH_ATOM_FIELDS = ("kind", "overview_role", "point_question", "parent_question", "covered_concepts")
 
 
 def _nonempty(value):
@@ -16,10 +22,10 @@ def _branch_role(value):
     return any(term in value for term in BRANCH_TERMS)
 
 
-def validate_atoms(atoms, modules, profile):
+def validate_atoms(atoms, modules, profile, *, min_atoms=6, require_rich=False):
     errors = []
-    if len(atoms) < 6:
-        errors.append("atoms: total atom count must be at least 6")
+    if len(atoms) < min_atoms:
+        errors.append(f"atoms: total atom count must be at least {min_atoms}")
     module_map = {module["code"]: module for module in modules}
     codes = Counter(atom["code"] for atom in atoms)
     names = Counter(unicodedata.normalize("NFKC", atom["name"]).strip().casefold() for atom in atoms)
@@ -43,6 +49,19 @@ def validate_atoms(atoms, modules, profile):
                 errors.append(f"{code}: {field} must contain nonempty strings")
         if not atom.get("key_elements"):
             errors.append(f"{code}: key_elements must be nonempty")
+        if require_rich:
+            errors.extend(f"{code}: missing {field}" for field in RICH_ATOM_FIELDS if field not in atom)
+        if "kind" in atom and atom["kind"] not in ATOM_KINDS:
+            errors.append(f"{code}: unsupported kind")
+        if atom.get("overview_role", "concrete") not in OVERVIEW_ROLES:
+            errors.append(f"{code}: unsupported overview_role")
+        for field in ("point_question", "parent_question"):
+            if field in atom and (not _nonempty(atom[field]) or not atom[field].rstrip().endswith(("?", "？"))):
+                errors.append(f"{code}: {field} must be a nonempty question")
+        if "covered_concepts" in atom:
+            concepts = atom["covered_concepts"]
+            if not isinstance(concepts, list) or any(not _nonempty(value) for value in concepts):
+                errors.append(f"{code}: covered_concepts must contain nonempty strings")
         if atom.get("goal_type") not in GOAL_TYPES:
             errors.append(f"{code}: unsupported goal_type")
         if atom.get("cognitive_level") not in COGNITIVE_LEVELS:
@@ -101,12 +120,14 @@ def find_strong_cycle(edges):
     return []
 
 
-def validate_edges(edges, atoms, profile):
+def validate_edges(edges, atoms, profile, *, strict_rules=False):
     errors = []
     atom_map = {atom["code"]: atom for atom in atoms}
     seen = set()
     contrast_degree = Counter()
     contrast_count = 0
+    pair_strengths = defaultdict(set)
+    strong_incoming = defaultdict(set)
     for edge in edges:
         source, target = edge["from_atom"], edge["to_atom"]
         pair = (source, target)
@@ -121,6 +142,17 @@ def validate_edges(edges, atoms, profile):
         seen.add(pair)
         if strength not in {"strong", "weak", "contrast", "bidirectional"}:
             errors.append(f"R3 {pair}: invalid edge_strength")
+        if strict_rules:
+            unordered = frozenset(pair)
+            kinds = pair_strengths[unordered]
+            if (strength == "contrast" and kinds & {"strong", "weak", "contrast"}
+                    or strength in {"strong", "weak"} and "contrast" in kinds):
+                errors.append(f"R3 {pair}: contrast and prerequisite are mutually exclusive on an unordered pair")
+            kinds.add(strength)
+            if strength == "strong" and source != target:
+                strong_incoming[target].add(source)
+                if atom_map[source].get("overview_role") == "synthesis":
+                    errors.append(f"R3 {pair}: synthesis atom cannot be a strong prerequisite source")
         for field, low, high in (("confidence", 0, 1), ("similarity", -1, 1)):
             value = edge.get(field)
             if type(value) not in (int, float) or not isfinite(value) or not low <= value <= high:
@@ -138,6 +170,14 @@ def validate_edges(edges, atoms, profile):
             errors.append(f"R3 {code}: contrast degree {degree} exceeds 5")
     if edges and contrast_count / len(edges) > profile.max_contrast_ratio:
         errors.append(f"R3 contrast ratio exceeds profile maximum {profile.max_contrast_ratio}")
+    if strict_rules:
+        for code, atom in atom_map.items():
+            incoming = strong_incoming[code]
+            if len(incoming) > 4:
+                errors.append(f"R1 {code}: strong prerequisite count exceeds 4")
+            concrete = sum(atom_map[parent].get("overview_role") != "synthesis" for parent in incoming)
+            if atom.get("overview_role") == "synthesis" and concrete < 2:
+                errors.append(f"R3 {code}: synthesis atom requires at least 2 non-synthesis strong prerequisites")
     cycle = find_strong_cycle(edges)
     if cycle:
         errors.append("R1 strong prerequisite cycle: " + " -> ".join([cycle[0]["from_atom"]] + [edge["to_atom"] for edge in cycle]))
@@ -238,4 +278,90 @@ def validate_steps(plan, atoms, edges, profile):
     for code in core_codes:
         if code in atom_map and atom_map[code]["name"] not in summary:
             errors.append(f"narrative_summary: missing core atom name {atom_map[code]['name']}")
+    return errors
+
+
+def flag_tool_cross_module_strong_edges(edges, atoms):
+    by_code = {atom["code"]: atom for atom in atoms}
+    return [
+        edge for edge in edges
+        if edge["edge_strength"] == "strong"
+        and edge["from_atom"] in by_code and edge["to_atom"] in by_code
+        and by_code[edge["from_atom"]].get("kind") == "公式计算"
+        and by_code[edge["from_atom"]].get("module_code") != by_code[edge["to_atom"]].get("module_code")
+    ]
+
+
+def validate_grounded_citations(atoms, valid_cite_keys):
+    errors = []
+    valid = set(valid_cite_keys)
+    for atom in atoms:
+        code = atom["code"]
+        keys = atom.get("evidence_chunk_keys")
+        if not isinstance(keys, list) or not keys:
+            errors.append(f"{code}: evidence_chunk_keys must be a nonempty list")
+            continue
+        if any(not isinstance(key, str) or not CITE_KEY_PATTERN.fullmatch(key) for key in keys):
+            errors.append(f"{code}: invalid citation key in {keys!r}")
+            continue
+        if len(set(keys)) != len(keys):
+            errors.append(f"{code}: duplicate citations")
+        if unknown := sorted(set(keys) - valid):
+            errors.append(f"{code}: unknown citation keys {unknown}")
+        if "evidence_roles" in atom:
+            roles = atom["evidence_roles"]
+            if (not isinstance(roles, list)
+                    or any(not isinstance(role, dict) or role.get("role") not in EVIDENCE_ROLES
+                           or not isinstance(role.get("cite_key"), str) for role in roles)
+                    or Counter(role["cite_key"] for role in roles) != Counter(keys)):
+                errors.append(f"{code}: each citation must have exactly one valid evidence role")
+    return errors
+
+
+def validate_block_repair_plan(repair_result, current_blocks, all_atom_codes, size_bounds):
+    blocks = repair_result.get("blocks")
+    if not isinstance(blocks, list):
+        return ["block repair: blocks must be a list"]
+    errors = []
+    if not size_bounds["min_blocks"] <= len(blocks) <= size_bounds["max_blocks"]:
+        errors.append("block repair: block count outside size bounds")
+    expected = set(all_atom_codes)
+    membership = Counter()
+    block_codes = set()
+    for block in blocks:
+        if not isinstance(block, dict) or not _nonempty(block.get("code")):
+            errors.append("block repair: every block needs a code")
+            continue
+        code = block["code"]
+        if code in block_codes:
+            errors.append(f"{code}: duplicate block code")
+        block_codes.add(code)
+        if not _nonempty(block.get("core_question")):
+            errors.append(f"{code}: core_question must be nonempty")
+        if not _nonempty(block.get("short_title")) or type(block.get("is_entry_block")) is not bool:
+            errors.append(f"{code}: block needs short_title and is_entry_block")
+        members = block.get("atom_codes")
+        if not isinstance(members, list) or any(not _nonempty(atom) for atom in members):
+            errors.append(f"{code}: atom_codes must be a list of nonempty strings")
+            continue
+        if not size_bounds["min_size"] <= len(members) <= size_bounds["max_size"]:
+            errors.append(f"{code}: atom count outside size bounds")
+        membership.update(members)
+    if membership != Counter(expected):
+        errors.append(f"block repair: atom coverage must be exclusive and complete "
+                      f"(missing={sorted(expected - membership.keys())}, "
+                      f"duplicate={sorted(code for code, count in membership.items() if count > 1)}, "
+                      f"unknown={sorted(membership.keys() - expected)})")
+    all_blocks = block_codes | {block["code"] for block in current_blocks}
+    actions = repair_result.get("actions", [])
+    if not isinstance(actions, list):
+        return [*errors, "block repair: actions must be a list"]
+    for row in actions:
+        if not isinstance(row, dict) or row.get("action") not in ("split", "merge", "move") or not _nonempty(row.get("reason")):
+            errors.append("block repair: action must provide its type and reason")
+            continue
+        for key, allowed in (("from_blocks", all_blocks), ("to_blocks", all_blocks), ("atom_codes", expected)):
+            refs = row.get(key)
+            if not isinstance(refs, list) or not refs or any(not isinstance(ref, str) or ref not in allowed for ref in refs):
+                errors.append(f"block repair: action {key} must reference known items")
     return errors

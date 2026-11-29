@@ -115,9 +115,10 @@ RETRY_ONCE_OPERATIONS = {'quizzes.grade_question', 'assistant.prism_observe', 'a
 def wire_schema(schema):
     """Translate unsupported SDK schema constraints without changing server validation."""
     result = deepcopy(schema)
-    bounds = {key: result.pop(key) for key in ('minimum', 'maximum', 'minLength', 'minItems', 'maxItems', 'maxLength') if key in result}
-    if bounds:
-        result['description'] = (result.get('description', '') + ' ' + json.dumps(bounds)).strip()
+    constraints = ('minimum', 'maximum', 'minLength', 'minItems', 'maxItems', 'maxLength', 'pattern', 'uniqueItems')
+    descriptions = {key: result.pop(key) for key in constraints if key in result}
+    if descriptions:
+        result['description'] = (result.get('description', '') + ' ' + json.dumps(descriptions)).strip()
     if isinstance(result.get('type'), list):
         types = result.pop('type')
         return {'oneOf': [wire_schema({**result, 'type': kind}) if kind != 'null' else {'type': 'null'} for kind in types]}

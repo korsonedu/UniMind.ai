@@ -1320,7 +1320,7 @@ def test_ulr_and_dsh_course_source(auth_client, user, settings, tmp_path, live_s
         with patch.object(config, 'EMBEDDING_BASE_URL', 'http://127.0.0.1:8012/v1'), \
                 patch.object(config, 'EMBEDDING_MODEL', 'Qwen/Qwen3-Embedding-0.6B'), \
                 patch.object(config, 'EMBEDDING_DIMENSIONS', 24), \
-                patch('knowledge_builder.pipeline.ask', side_effect=scripted_stage), \
+                patch('knowledge_builder.mother_tree_engine._default_ask', side_effect=scripted_stage), \
                 patch('knowledge_builder.embedding_client.httpx.post', side_effect=semantic.http), \
                 patch.object(build_knowledge_tree, 'delay') as enqueue:
             for runtime, calls in (('dsh', anthropic_calls), ('ulr', openai_calls)):
@@ -1386,7 +1386,7 @@ def test_ulr_and_dsh_course_source(auth_client, user, settings, tmp_path, live_s
                     assert [row[0] for row in local] == (['knowledge_tree.checkpoint_publication'] if interrupt and native else [])
                     embeddings = sum(row[4].get('kind') == 'embedding' for row in provider)
                     model_requests = len(provider) - embeddings
-                    assert model_requests == 10 and embeddings == 3
+                    assert model_requests == 10 and embeddings == 1
                     completed = task_id == build_id
                     records.append({**sample, 'runtime': runtime, 'trial': 1, 'revision': revision,
                         'request_id': request_id, 'completed': completed, 'evidence': 'protocol_smoke',
@@ -1401,7 +1401,7 @@ def test_ulr_and_dsh_course_source(auth_client, user, settings, tmp_path, live_s
                     'modules': len(raw['modules']), 'atoms': len(raw['atoms']), 'blocks': len(raw['blocks'])}
                 if interrupt:
                     totals[runtime].update(original_id=original_id, completed_id=build_id, resume_http_status=available.status_code,
-                        model_requests_after_interruption=len(calls) - after_failure, embedding_requests_after_interruption=total_embeddings - 3)
+                        model_requests_after_interruption=len(calls) - after_failure, embedding_requests_after_interruption=total_embeddings - 1)
         completed = [record for record in records if record['completed']]
         assert completed[0]['review'] == completed[1]['review']
         operations = prepare_capture(repo, output, records, caplog, tool, () if interrupt else ('dsh',))

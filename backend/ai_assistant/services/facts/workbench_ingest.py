@@ -18,12 +18,13 @@ from courses.models import VideoTranscript
 from users.workspaces.identity import learner_identity
 
 from .workbench_media import (
-    ingest_external_video, ingest_station_course, ingest_uploaded_media,
+    ingest_course_album, ingest_external_video, ingest_station_course, ingest_uploaded_media,
     prepare_companion_course, save_companion_subtitles,
 )
 from .workbench_pdf_render import IMAGE_FORMATS, uploaded_image_dimensions
 from .workbench_parsers import (
-    WorkbenchParseError, parse_docx_file, parse_pdf_document, parse_pptx_document,
+    WorkbenchParseError, build_toc_from_chunks, parse_docx_file, parse_pdf_document, parse_pptx_document,
+    parse_public_outline,
     parse_text_content, parse_web_url,
 )
 
@@ -33,11 +34,10 @@ def is_personal_space(user):
 
 logger = logging.getLogger(__name__)
 
-PAGED_DOCUMENT_PARSERS = {
-    ProjectSource.Type.PDF: parse_pdf_document,
-    ProjectSource.Type.PPTX: parse_pptx_document,
+DOCUMENT_TYPES = {
+    ProjectSource.Type.PDF, ProjectSource.Type.PPTX, ProjectSource.Type.DOCX,
+    ProjectSource.Type.TEXT, ProjectSource.Type.IMAGE,
 }
-DOCUMENT_TYPES = {*PAGED_DOCUMENT_PARSERS, ProjectSource.Type.DOCX, ProjectSource.Type.TEXT, ProjectSource.Type.IMAGE}
 INLINE_DOCUMENT_BYTES = 15 * 1024 * 1024
 SOURCE_TASK_TIME_LIMIT = 5400
 WORD = re.compile(r'[\u3400-\u9fff]|[^\W_\u3400-\u9fff]+')
@@ -52,8 +52,13 @@ def _parse_source(source, asr_provider):
                 raise WorkbenchParseError('未找到当前账号上传的文档。')
             with source.file.open('rb') as file:
                 updates = {'file_size': file.size}
-                if kind in PAGED_DOCUMENT_PARSERS:
-                    chunks, updates['unit_count'] = PAGED_DOCUMENT_PARSERS[kind](file)
+                if kind == ProjectSource.Type.PDF:
+                    chunks, updates['unit_count'] = parse_pdf_document(
+                        file, preserve_page_anchors=source.owner_scope == ProjectSource.OwnerScope.PROJECT,
+                    )
+                    return chunks, updates, None
+                if kind == ProjectSource.Type.PPTX:
+                    chunks, updates['unit_count'] = parse_pptx_document(file)
                     return chunks, updates, None
                 if kind == ProjectSource.Type.IMAGE:
                     image_format = IMAGE_FORMATS.get(Path(file.name).suffix.lower())
@@ -70,10 +75,16 @@ def _parse_source(source, asr_provider):
                     }], updates, None
                 if kind == ProjectSource.Type.DOCX:
                     return parse_docx_file(file), updates, None
+                data = file.read()
                 try:
-                    content = file.read().decode('utf-8-sig')
+                    content = data.decode('utf-8-sig')
                 except UnicodeDecodeError as exc:
-                    raise WorkbenchParseError('请将文本文件保存为 UTF-8 编码后重新上传。') from exc
+                    if source.owner_scope == ProjectSource.OwnerScope.PROJECT:
+                        raise WorkbenchParseError('请将文本文件保存为 UTF-8 编码后重新上传。') from exc
+                    try:
+                        content = data.decode('gb18030')
+                    except UnicodeDecodeError as gb_exc:
+                        raise WorkbenchParseError('请上传 UTF-8 或 GB18030 编码的文本文件。') from gb_exc
         elif kind == ProjectSource.Type.TEXT:
             content = source.metadata.get('text', '')
             updates = {}
@@ -85,8 +96,17 @@ def _parse_source(source, asr_provider):
     if kind == ProjectSource.Type.WEB_URL:
         chunks, url, title = parse_web_url(source.metadata.get('url') or source.source_url)
         return chunks, {'source_url': url, 'title': title}, None
+    if kind in (ProjectSource.Type.BILIBILI_SERIES, ProjectSource.Type.WEB_REPO):
+        chunks, url, title = parse_public_outline(
+            source.metadata.get('url') or source.source_url,
+            kind=kind, title=source.metadata.get('title') or source.title,
+            outline_text=source.metadata.get('outline_text', ''),
+        )
+        return chunks, {'source_url': url, 'title': title}, None
     if kind == ProjectSource.Type.COURSE:
         result = ingest_station_course(source)
+    elif kind == ProjectSource.Type.COURSE_ALBUM:
+        result = ingest_course_album(source)
     elif kind == ProjectSource.Type.EXTERNAL_VIDEO:
         result = ingest_external_video(source)
     elif kind == ProjectSource.Type.UPLOADED_MEDIA:
@@ -122,6 +142,9 @@ def _publish(source, chunks, updates, media):
         title = source.metadata.get('title')
         if isinstance(title, str) and title:
             updates['title'] = title[:240]
+    updates['toc_tree'] = build_toc_from_chunks(
+        chunks, title=updates.get('title', source.title), url=updates.get('source_url', source.source_url),
+    )
 
     entries = []
     for index, chunk in enumerate(chunks):
@@ -138,8 +161,52 @@ def _publish(source, chunks, updates, media):
     source.save(update_fields=[*updates, 'updated_at'])
 
 
+def backfill_source_toc(source):
+    """Populate missing structural fields for a ready source without re-extracting it."""
+    if source.toc_tree or source.status != ProjectSource.Status.READY:
+        return source
+    with transaction.atomic():
+        source = ProjectSource.objects.select_for_update().get(pk=source.pk)
+        if source.toc_tree or source.status != ProjectSource.Status.READY:
+            return source
+        entries = list(source.chunks.all())
+        chunks = [
+            {
+                'anchor_type': entry.anchor_type, 'locator_label': entry.locator_label,
+                'heading': entry.heading, 'content': entry.content, 'page_number': entry.page_number,
+                'slide_number': entry.slide_number, 'metadata': entry.metadata,
+            }
+            for entry in entries
+        ]
+        source.toc_tree = build_toc_from_chunks(chunks, title=source.title, url=source.source_url)
+        if source.toc_tree:
+            for entry, chunk in zip(entries, chunks, strict=True):
+                entry.section_node_id = chunk['section_node_id']
+                entry.heading_path = chunk['heading_path']
+            ProjectSourceChunk.objects.bulk_update(entries, ['section_node_id', 'heading_path'], batch_size=1000)
+            source.save(update_fields=['toc_tree'])
+        return source
+
+
+def _validate_owner(source):
+    scope = source.owner_scope
+    user = source.user
+    if scope == ProjectSource.OwnerScope.PROJECT:
+        if (source.project_id is None or not user or source.project.user_id != source.user_id
+                or not user.is_active or learner_identity(user) is not None):
+            raise WorkbenchParseError('请在本人个人空间中处理项目来源。')
+    elif scope in (ProjectSource.OwnerScope.STANDALONE_BUILD, ProjectSource.OwnerScope.PLATFORM_CORPUS):
+        if (source.project_id is not None or (user and not user.is_active)
+                or (scope == ProjectSource.OwnerScope.STANDALONE_BUILD and not user)):
+            raise WorkbenchParseError('来源的所属范围或创建人无效。')
+    else:
+        raise WorkbenchParseError('不支持的来源所属范围。')
+
+
 def process_project_source(source_id, *, asr_provider=None):
     """Process a pending or failed source. Set it to pending to reprocess edited input."""
+    if isinstance(source_id, ProjectSource):
+        source_id = source_id.pk
     with transaction.atomic():
         source = ProjectSource.objects.select_for_update().filter(pk=source_id).first()
         if source is None or source.status == ProjectSource.Status.READY:
@@ -156,10 +223,8 @@ def process_project_source(source_id, *, asr_provider=None):
     )
     updates = {}
     try:
-        if (source.project.user_id != source.user_id or not source.user.is_active
-                or learner_identity(source.user) is not None):
-            raise WorkbenchParseError('请在本人个人空间中处理项目来源。')
-        if source.source_type == ProjectSource.Type.UPLOADED_MEDIA:
+        _validate_owner(source)
+        if source.source_type == ProjectSource.Type.UPLOADED_MEDIA and source.project_id:
             with transaction.atomic():
                 if not owned.select_for_update().exists():
                     return None
@@ -173,7 +238,7 @@ def process_project_source(source_id, *, asr_provider=None):
     except WorkbenchParseError as exc:
         message = str(exc)
     except IntegrityError:
-        if updates.get('external_key') and ProjectSource.objects.filter(
+        if source.project_id and updates.get('external_key') and ProjectSource.objects.filter(
             project_id=source.project_id, external_key=updates['external_key'],
         ).exclude(pk=source_id).exists():
             message = '该视频已在当前项目中，请更新已有来源。'
