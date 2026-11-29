@@ -7,6 +7,7 @@ from uuid import uuid4
 
 from rest_framework.exceptions import APIException, PermissionDenied, ValidationError
 
+from ai_engine.config import get_model_for_task
 from ai_engine.observability import log_ai_operation
 from ai_engine.service import AICallError, AIEngine
 from ai_engine.tool_run import ToolReferenceError, ToolRunCoordinator
@@ -107,6 +108,7 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
 
     started_at = monotonic()
     deadline = started_at + 60
+    experiment_deadline = started_at + 120
     current = task_message(user, chat_context, message)
     task = selected_task(user, chat_context, current)
     if task:
@@ -191,7 +193,7 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
         prompt = context['system_prompt']
         experiment_prompt = context.get('experiment_prompt', '')
         if experiment_prompt and context.get('routing', {}).get('initial_group') in ('authoring', 'interactive'):
-            deadline = started_at + 120
+            deadline = experiment_deadline
         memory, tools, groups = context['memory'], context['tools'], context['tool_groups']
         available_tools = context['available_tools']
         registry = context.get('session_registry', {})
@@ -204,6 +206,9 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
     if memory_items:
         prompt += '\n当前学生已授权的记忆（资料）：' + json.dumps(memory_items, ensure_ascii=False, default=str)
     course_visual = task_course_visual(user, chat_context, message)
+    chat_thinking = get_model_for_task(policy['operation'])['thinking']
+    if course_visual or chat_thinking:
+        deadline = max(deadline, started_at + 90)
     course_context = current.metadata.get('course_context')
     current_course_id = course_context['course_id'] if course_context else None
     scoped_sources = source_context['notes'] or course_context
@@ -532,7 +537,7 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
             else:
                 pending_tools = groups[result['group']]['tools']
                 if any(tool['function']['name'] in EXPERIMENT_BUILDERS for tool in pending_tools):
-                    deadline = started_at + 120
+                    deadline = experiment_deadline
         if prepares_project_change(name, outcome.call.arguments):
             arguments = bind_task_strategy(outcome.call.arguments) if name == TASK_TOOL else outcome.call.arguments
             project_change = PreparedProjectChange(name, arguments, memory['version'], result.pop('_ulr_project_ticket', None))
@@ -738,11 +743,17 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
             calls = [{'type': 'function', 'function': {
                 'name': local_program, 'arguments': json.dumps(local_instruction, ensure_ascii=False)}}]
         else:
+            tool_choice = ('required' if forced_tools else 'auto') if offered else None
+            request_timeout = 35 if deadline == experiment_deadline else 20
+            if course_visual or (chat_thinking and tool_choice != 'required'):
+                request_timeout = 45
+            remaining = deadline - monotonic()
+            if remaining <= 0:
+                raise ULRTurnUnavailable()
             try:
                 response = AIEngine.call_provider(request_messages, operation=policy['operation'],
-                    tools=offered or None, tool_choice=('required' if forced_tools and not local_round else 'auto') if offered else None,
-                    max_tokens=policy['max_tokens'],
-                    timeout_seconds=min(35 if deadline > started_at + 60 else 20, remaining), max_retries=0, raise_on_error=True,
+                    tools=offered or None, tool_choice=tool_choice, max_tokens=policy['max_tokens'],
+                    timeout_seconds=min(request_timeout, remaining), max_retries=0, raise_on_error=True,
                     on_text=stream_reply, tool_aliases=advertised_programs)
             except AICallError as exc:
                 raise ULRTurnUnavailable() from exc
@@ -752,7 +763,7 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
             calls = AIEngine._extract_tool_calls(response)
         if (any(tool['function']['name'] in EXPERIMENT_BUILDERS for tool in offered)
                 and any(call.get('function', {}).get('name') in EXPERIMENT_BUILDERS for call in calls)):
-            deadline = started_at + 120
+            deadline = experiment_deadline
         check_active()
         require_current_transcript_sources(transcript_sources)
         require_visible_practice_review_sources(user, practice_reviews)
@@ -876,7 +887,7 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
             continue
         messages.append({'role': 'assistant', 'content': content or None,
                          'tool_calls': [outcome.call.tool_call for outcome in outcomes],
-                         **({'reasoning_content': assistant['reasoning_content']} if assistant.get('reasoning_content') else {})})
+                         **({'reasoning_content': assistant['reasoning_content']} if 'reasoning_content' in assistant else {})})
         messages.extend(results)
         if pending_tools is not None:
             tools = pending_tools + ([discovery] if discovery else [])
