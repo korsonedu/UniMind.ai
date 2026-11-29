@@ -4,11 +4,14 @@ import ssl
 import logging
 import time
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
+from contextlib import contextmanager, nullcontext
 from functools import wraps
+from threading import Timer
 
 import requests
-from requests.adapters import HTTPAdapter
+from requests.adapters import HTTPAdapter, TimeoutSauce
 from django.conf import settings
+from urllib3.response import HTTPResponse
 from . import AIExecutionCancelled
 from .config import (
     get_model_for_task,
@@ -24,19 +27,69 @@ from .tool_policy import READ_ONLY_TOOLS
 logger = logging.getLogger(__name__)
 
 
+class _ProviderAdapter(HTTPAdapter):
+    def send(self, request, *, timeout=None, **kwargs):
+        if isinstance(timeout, (int, float)):
+            # Charge connection setup against the wait for response headers.
+            timeout = TimeoutSauce(total=timeout)
+        return super().send(request, timeout=timeout, **kwargs)
+
+
 def _create_deepseek_session() -> requests.Session:
     """创建强制 TLS 1.2 的 session。"""
     ctx = ssl.create_default_context()
     ctx.minimum_version = ssl.TLSVersion.TLSv1_2
-    adapter = HTTPAdapter(pool_connections=30, pool_maxsize=100)
+    adapter = _ProviderAdapter(pool_connections=30, pool_maxsize=100)
     session = requests.Session()
     session.mount('https://', adapter)
+    session.mount('http://', _ProviderAdapter())
     # 覆盖 adapter 的 SSL context
     adapter.poolmanager.connection_pool_kw['ssl_context'] = ctx
     return session
 
 
 _session = _create_deepseek_session()
+
+
+def _remaining_provider_time(deadline):
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise requests.Timeout('Model call exceeded its deadline')
+    return remaining
+
+
+def _wait_to_retry(deadline, delay):
+    if deadline - time.monotonic() <= delay:
+        return False
+    time.sleep(delay)
+    return True
+
+
+@contextmanager
+def _provider_response_budget(response, deadline):
+    raw = getattr(response, 'raw', None)
+
+    def abort_read():
+        try:
+            raw.shutdown()
+        except (OSError, RuntimeError, ValueError):
+            pass  # The connection has already closed or returned to the pool.
+
+    with response if isinstance(response, requests.Response) else nullcontext():
+        if not isinstance(raw, HTTPResponse):
+            yield
+            return
+        # An inactivity timeout alone allows partial SSE lines to keep a read open.
+        timer = Timer(_remaining_provider_time(deadline), abort_read)
+        timer.daemon = True
+        timer.start()
+        try:
+            yield
+        except requests.RequestException:
+            _remaining_provider_time(deadline)
+            raise
+        finally:
+            timer.cancel()
 
 
 def _scope_tool_agent(method):
@@ -291,18 +344,25 @@ class AIEngine:
             tool_choice, _preserve_tool_choice, _response_format,
         )
 
+    @staticmethod
+    def _read_provider_stream(response, deadline):
+        _remaining_provider_time(deadline)
+        for line in response.iter_lines(chunk_size=128):
+            _remaining_provider_time(deadline)
+            if isinstance(line, str):
+                line = line.encode()
+            if line.startswith(b'data: '):
+                data = line[6:]
+                if data.strip() == b'[DONE]':
+                    break
+                yield data
+        _remaining_provider_time(deadline)
+
     @classmethod
-    def _read_provider_stream(cls, response, on_text, deadline):
+    def _collect_provider_stream(cls, response, on_text, deadline):
         text, reasoning, sent = '', '', 0
         calls, usage, finish, model = {}, {}, None, None
-        for line in response.iter_lines(chunk_size=128):
-            if time.monotonic() >= deadline:
-                raise requests.Timeout('Model stream exceeded its deadline')
-            if not line.startswith(b'data: '):
-                continue
-            data = line[6:]
-            if data == b'[DONE]':
-                break
+        for data in cls._read_provider_stream(response, deadline):
             packet = json.loads(data)
             model = packet.get('model') or model
             choices = packet.get('choices') or []
@@ -380,6 +440,7 @@ class AIEngine:
 
         if timeout_seconds is None:
             timeout_seconds = max(10, int(getattr(settings, "LLM_REQUEST_TIMEOUT_SECONDS", 120) or 120))
+        call_deadline = started_at + timeout_seconds
         if max_retries is None:
             max_retries = max(0, int(getattr(settings, "LLM_REQUEST_MAX_RETRIES", 1) or 1))
 
@@ -388,8 +449,8 @@ class AIEngine:
         while True:
             active_key = candidate_keys[key_index]
             request_metadata = {'model': config['model']}
+            detail = ''
             try:
-                attempt_started_at = time.monotonic()
                 body = cls._build_body(config, messages, temperature, max_tokens, tools, tool_choice,
                     stream=on_text is not None, _preserve_tool_choice=_preserve_tool_choice, _response_format=_response_format)
                 if runtime_observation.get():
@@ -403,6 +464,7 @@ class AIEngine:
                     config['model'], operation, tool_choice, body['thinking']['type'],
                 )
 
+                remaining_timeout = _remaining_provider_time(call_deadline)
                 r = _session.post(
                     config['base_url'],
                     headers={
@@ -410,15 +472,18 @@ class AIEngine:
                         "Content-Type": "application/json"
                     },
                     json=body,
-                    timeout=timeout_seconds, **({'stream': True} if on_text is not None else {}),
+                    timeout=min(remaining_timeout, timeout_seconds), stream=True,
                 )
-                if on_text is None:
-                    r.raise_for_status()
-                    payload = r.json()
-                else:
-                    with r:
+                with _provider_response_budget(r, call_deadline):
+                    _remaining_provider_time(call_deadline)
+                    try:
                         r.raise_for_status()
-                        payload = cls._read_provider_stream(r, on_text, attempt_started_at + timeout_seconds)
+                    except requests.HTTPError:
+                        detail = (r.text or "")[:500]
+                        raise
+                    payload = (r.json() if on_text is None
+                               else cls._collect_provider_stream(r, on_text, call_deadline))
+                    _remaining_provider_time(call_deadline)
                 AICircuitBreaker.record_success(operation, model_tier=get_model_tier_for_operation(operation))
                 duration_ms = int((time.monotonic() - started_at) * 1000)
                 usage = payload.get('usage', {}) if isinstance(payload, dict) else {}
@@ -459,8 +524,7 @@ class AIEngine:
                     timeout_seconds,
                     e,
                 )
-                if attempt < max_retries:
-                    time.sleep(min(2 ** attempt, 4))
+                if attempt < max_retries and _wait_to_retry(call_deadline, min(2 ** attempt, 4)):
                     attempt += 1
                     continue
                 msg = f"AI 服务响应超时（>{timeout_seconds}s），请稍后重试。"
@@ -483,7 +547,6 @@ class AIEngine:
             except requests.HTTPError as e:
                 response = getattr(e, "response", None)
                 status = response.status_code if response is not None else 502
-                detail = (response.text or "")[:500] if response is not None else ""
                 if status in {401, 402, 429}:
                     mark_api_key_unavailable(active_key, status_code=status)
                     if key_index + 1 < len(candidate_keys):
@@ -496,8 +559,7 @@ class AIEngine:
                 AICircuitBreaker.record_failure(operation, model_tier=get_model_tier_for_operation(operation))
                 retryable = status in {408, 409, 425, 429} or status >= 500
                 logger.error("AI HTTP异常: status=%s retryable=%s detail=%s", status, retryable, detail)
-                if retryable and attempt < max_retries:
-                    time.sleep(min(2 ** attempt, 4))
+                if retryable and attempt < max_retries and _wait_to_retry(call_deadline, min(2 ** attempt, 4)):
                     attempt += 1
                     continue
                 if status == 429:
@@ -529,8 +591,7 @@ class AIEngine:
             except requests.RequestException as e:
                 AICircuitBreaker.record_failure(operation, model_tier=get_model_tier_for_operation(operation))
                 logger.warning("AI 网络异常: attempt=%s/%s err=%s", attempt + 1, max_retries + 1, e)
-                if attempt < max_retries:
-                    time.sleep(min(2 ** attempt, 4))
+                if attempt < max_retries and _wait_to_retry(call_deadline, min(2 ** attempt, 4)):
                     attempt += 1
                     continue
                 msg = "AI 网络连接异常，请稍后重试。"
@@ -1437,7 +1498,8 @@ class AIEngine:
 
     @classmethod
     def call_ai_stream(cls, messages, temperature=0.7, max_tokens=8192, operation='general', max_retries=None):
-        """流式 AI 调用，yield 每个 delta.content 片段。支持重试。"""
+        """流式返回 delta.content。只在输出首个片段前重试。"""
+        started_at = time.monotonic()
         from ai_assistant.services.dsh_generation import enabled, generate
         if enabled(operation):
             yield generate(messages, operation, max_tokens=max_tokens, temperature=temperature)['text']
@@ -1462,12 +1524,13 @@ class AIEngine:
             return
 
         timeout_seconds = max(30, int(getattr(settings, "LLM_REQUEST_TIMEOUT_SECONDS", 120) or 120))
+        call_deadline = started_at + timeout_seconds
 
         attempt = 0
         key_index = 0
+        yielded_content = False
         while True:
             active_key = candidate_keys[key_index]
-            started_at = time.monotonic()
 
             try:
                 AICircuitBreaker.check(operation, model_tier=get_model_tier_for_operation(operation))
@@ -1479,6 +1542,7 @@ class AIEngine:
             body = cls._build_body(config, messages, temperature, max_tokens, None, None, stream=True)
 
             try:
+                remaining_timeout = _remaining_provider_time(call_deadline)
                 r = _session.post(
                     config['base_url'],
                     headers={
@@ -1486,48 +1550,42 @@ class AIEngine:
                         "Content-Type": "application/json",
                     },
                     json=body,
-                    timeout=timeout_seconds,
+                    timeout=min(remaining_timeout, timeout_seconds),
                     stream=True,
                 )
-                r.raise_for_status()
-
-                for line in r.iter_lines(decode_unicode=True):
-                    if not line or not line.startswith('data: '):
-                        continue
-                    data_str = line[6:]
-                    if data_str.strip() == '[DONE]':
-                        break
-                    try:
-                        data = json.loads(data_str)
-                        delta = data.get('choices', [{}])[0].get('delta', {})
-                        content = delta.get('content', '')
+                with _provider_response_budget(r, call_deadline):
+                    _remaining_provider_time(call_deadline)
+                    r.raise_for_status()
+                    for packet in cls._read_provider_stream(r, call_deadline):
+                        try:
+                            data = json.loads(packet)
+                        except json.JSONDecodeError:
+                            continue
+                        choices = data.get('choices') or [{}]
+                        content = (choices[0].get('delta') or {}).get('content')
                         if content:
+                            yielded_content = True
                             yield content
-                    except json.JSONDecodeError:
-                        continue
 
                 AICircuitBreaker.record_success(operation, model_tier=get_model_tier_for_operation(operation))
                 duration_ms = int((time.monotonic() - started_at) * 1000)
                 record_ai_operation(operation=operation, success=True, duration_ms=duration_ms, metadata={'stream': True})
                 return
-            except requests.Timeout:
+            except requests.Timeout as exc:
                 AICircuitBreaker.record_failure(operation, model_tier=get_model_tier_for_operation(operation))
-                if attempt < max_retries:
-                    backoff = 2.0 ** attempt
-                    logger.warning("call_ai_stream timeout retry %s/%s in %.1fs", attempt + 1, max_retries, backoff)
-                    time.sleep(backoff)
+                if not yielded_content and attempt < max_retries and _wait_to_retry(call_deadline, 2.0 ** attempt):
                     attempt += 1
                     continue
                 duration_ms = int((time.monotonic() - started_at) * 1000)
                 record_ai_operation(operation=operation, success=False, duration_ms=duration_ms, error_category='timeout', metadata={'stream': True})
-                yield None
-                return
+                raise AICallError('AI 服务响应超时，请稍后重试。', status_code=504,
+                                  retryable=not yielded_content, error_category='timeout') from exc
             except requests.HTTPError as e:
                 response = getattr(e, "response", None)
                 status = response.status_code if response is not None else 502
                 if status in {401, 402, 429}:
                     mark_api_key_unavailable(active_key, status_code=status)
-                    if key_index + 1 < len(candidate_keys):
+                    if not yielded_content and key_index + 1 < len(candidate_keys):
                         key_index += 1
                         logger.warning(
                             "call_ai_stream API key failover: status=%s operation=%s switching to backup key (%s/%s)",
@@ -1535,10 +1593,7 @@ class AIEngine:
                         )
                         continue
                 AICircuitBreaker.record_failure(operation, model_tier=get_model_tier_for_operation(operation))
-                if attempt < max_retries:
-                    backoff = 2.0 ** attempt
-                    logger.warning("call_ai_stream HTTP error retry %s/%s in %.1fs", attempt + 1, max_retries, backoff)
-                    time.sleep(backoff)
+                if not yielded_content and attempt < max_retries and _wait_to_retry(call_deadline, 2.0 ** attempt):
                     attempt += 1
                     continue
                 duration_ms = int((time.monotonic() - started_at) * 1000)
@@ -1547,10 +1602,7 @@ class AIEngine:
                 return
             except requests.RequestException:
                 AICircuitBreaker.record_failure(operation, model_tier=get_model_tier_for_operation(operation))
-                if attempt < max_retries:
-                    backoff = 2.0 ** attempt
-                    logger.warning("call_ai_stream request error retry %s/%s in %.1fs", attempt + 1, max_retries, backoff)
-                    time.sleep(backoff)
+                if not yielded_content and attempt < max_retries and _wait_to_retry(call_deadline, 2.0 ** attempt):
                     attempt += 1
                     continue
                 duration_ms = int((time.monotonic() - started_at) * 1000)

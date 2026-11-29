@@ -109,6 +109,8 @@ def get_model_for_task(operation: str = 'general'):
                 break
         if op_lower in _CHAT_THINKING_OPERATIONS and _thinking_allowed('AI_CHAT_THINKING'):
             thinking = 'high'
+        if op_lower == 'answer' and os.getenv('AI_ANSWER_THINKING', 'false').strip().lower() in {'true', '1', 'yes', 'on'}:
+            thinking = 'high'
 
     api_keys = _get_api_keys()
     return {

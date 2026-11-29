@@ -1,11 +1,17 @@
 import json
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from threading import Event, Thread
+from time import monotonic
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 from uuid import uuid4
 
 import pytest
+import requests
 
 from ai_engine.config import FALLBACK_FAST, get_model_for_task, get_vision_model_for_task
-from ai_engine.service import AIEngine
+from ai_engine.service import AICallError, AIEngine
 
 
 PLANNER = 'assistant.chat.planner'
@@ -44,6 +50,19 @@ def test_vision_override_and_chat_opt_out_preserve_other_routes(monkeypatch, swi
     assert get_vision_model_for_task('pipeline.reviewer')['thinking'] == 'high'
     assert get_vision_model_for_task('quizzes.grade')['model'] == FALLBACK_FAST
     assert get_vision_model_for_task('quizzes.grade')['thinking'] is None
+
+
+@pytest.mark.parametrize('switch,expected', [(None, None), ('false', None), ('unknown', None),
+                                             (' true ', 'high'), ('1', 'high'), ('YES', 'high'), ('on', 'high')])
+def test_answer_thinking_is_opt_in_and_matches_only_the_exact_operation(monkeypatch, switch, expected):
+    if switch is None:
+        monkeypatch.delenv('AI_ANSWER_THINKING', raising=False)
+    else:
+        monkeypatch.setenv('AI_ANSWER_THINKING', switch)
+    assert get_model_for_task('answer')['thinking'] == expected
+    for operation in ('answer.review', 'quizzes.grade'):
+        assert get_model_for_task(operation)['thinking'] is None
+        assert get_vision_model_for_task(operation)['thinking'] is None
 
 
 @pytest.mark.parametrize('preserve_choice', [False, True])
@@ -125,15 +144,16 @@ def test_legacy_tool_stream_does_not_show_reasoning_only_final_reply(monkeypatch
 
 @pytest.mark.django_db
 @pytest.mark.parametrize('has_image,thinking,turn_budget,initial_timeout', [
-    (False, True, 90, 45),
-    (True, True, 90, 45),
-    (True, False, 90, 45),
+    (False, True, 120, 75),
+    (True, True, 120, 75),
+    (True, False, 120, 75),
     (False, False, 60, 20),
 ])
 def test_tutoring_round_trip_keeps_reasoning_private_and_caps_request_timeout(
         monkeypatch, settings, user, has_image, thinking, turn_budget, initial_timeout):
     from ai_assistant.models import AIChatMessage, Bot, Conversation
     from ai_assistant.services.runtime import ulr_runtime
+    from ai_engine import service
     from users.models import CourseStudentStatus
 
     settings.UNIMIND_LEARNING_RUNTIME = 'ulr'
@@ -152,12 +172,11 @@ def test_tutoring_round_trip_keeps_reasoning_private_and_caps_request_timeout(
     requests, events = [], []
     elapsed = 0
     monkeypatch.setattr(ulr_runtime, 'monotonic', lambda: elapsed)
+    monkeypatch.setattr(service, 'time', SimpleNamespace(monotonic=lambda: elapsed))
 
     def post(url, *, json, timeout, **kwargs):
-        nonlocal elapsed
         requests.append((json, timeout))
         if len(requests) == 1:
-            elapsed = turn_budget - 7
             return stream_response(([
                 {'reasoning_content': '核对条件。'}, {'reasoning_content': '检查单位。'},
             ] if thinking else []) + [
@@ -167,9 +186,14 @@ def test_tutoring_round_trip_keeps_reasoning_private_and_caps_request_timeout(
             ], 'tool_calls')
         return stream_response([{'content': '这是核对后的讲解。'}], 'stop')
 
+    def check_active():
+        nonlocal elapsed
+        if len(requests) == 1:
+            elapsed = turn_budget - 7
+
     monkeypatch.setattr('ai_engine.service._session.post', post)
     content, *_ = ulr_runtime.run_turn(user, question.content, claims, events.append, source=question.pk,
-                                       check_active=lambda: None)
+                                       check_active=check_active)
 
     (first, first_timeout), (second, second_timeout) = requests
     assert first_timeout == initial_timeout and second_timeout == 7
@@ -190,6 +214,220 @@ def test_tutoring_round_trip_keeps_reasoning_private_and_caps_request_timeout(
     visible_events = json.dumps(events, ensure_ascii=False)
     assert '核对条件。' not in visible_events and '检查单位。' not in visible_events
     assert content == '这是核对后的讲解。'
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('formal', [False, True])
+def test_both_ulr_turns_include_the_same_disclosure_policy(monkeypatch, settings, user, formal):
+    from ai_assistant.models import AIChatMessage, Bot, Conversation, ConversationProject, ProjectLearning
+    from ai_assistant.services.learning_tasks import create_task
+    from ai_assistant.services.runtime.ulr_runtime import run_turn
+    from users.models import CourseStudentStatus
+
+    settings.UNIMIND_LEARNING_RUNTIME = 'ulr'
+    settings.UNIMIND_CONTENT_INSTITUTION_ID = 'global'
+    settings.USE_MEM0 = False
+    CourseStudentStatus.objects.create(user=user, is_course_student=True)
+    bot = Bot.objects.create(name='小宇', is_xiaoyu=True)
+    project = None
+    metadata = {}
+    if formal:
+        project = ConversationProject.objects.create(user=user, name='算术练习')
+        ProjectLearning.objects.create(project=project, planning_enabled=True)
+        task = create_task(project, {'stage_id': '', 'purpose': 'diagnostic', 'title': '算术练习',
+            'instructions': '写出计算过程。', 'definition': {
+                'prompt': '计算两个整数的差。', 'response_type': 'explanation', 'criteria': ['正确应用减法']}})
+        metadata['learning_activity'] = {'task': {'id': str(task.pk)}}
+    room = Conversation.objects.create(user=user, bot=bot, project=project, conversation_id=uuid4())
+    question = AIChatMessage.objects.create(user=user, bot=bot, conversation_id=room.conversation_id,
+        role='user', content='我算完了，能看看这一步吗？', metadata=metadata)
+    claims = {'message_id': question.pk, 'conversation_id': str(room.conversation_id), 'bot_id': bot.pk}
+    provider = MagicMock(return_value={'choices': [{'finish_reason': 'stop', 'message': {'content': '请验算这一步。'}}]})
+    monkeypatch.setattr(AIEngine, 'call_provider', provider)
+
+    _, _, task_id, *_ = run_turn(user, question.content, claims, lambda event: None,
+                                source=question.pk, check_active=lambda: None)
+
+    assert task_id == (str(task.pk) if formal else None)
+    prompt = provider.call_args.args[0][0]['content']
+    prompt_file = Path(settings.BASE_DIR) / 'prompts/ai_assistant/bots/xiaoyu/dsh_system_prompt.txt'
+    shared_section = prompt_file.read_text(encoding='utf-8').split('教学辅导与答案披露\n', 1)[1].split('\n\n', 1)[0]
+    assert shared_section in prompt
+    assert all(requirement in shared_section for requirement in (
+        '未经核验的尝试', '单步作答', '第一处错误', '任何等价形式', '一个可立即执行的下一步',
+        '研究对象、坐标与正方向', '任务状态允许', '正文、卡片及其图中标记遵守同一披露尺度',
+    ))
+    assert ('当前正式任务尚未核验提交' in prompt) == formal
+
+
+@pytest.mark.parametrize('message,uses_visual', [
+    ('请讲解解题步骤', False), ('请给出公式推导', False), ('这个公式怎么用？', False),
+    ('请画出函数图', True), ('请画一张示意图', True), ('Show this on a chart', True),
+])
+def test_presentation_routing_responds_to_visual_requests(message, uses_visual):
+    from ai_assistant.services.runtime.tool_routing import grouped_tools
+    from ai_assistant.services.views.cards import PRESENTATION_TOOL
+
+    tools, _, _ = grouped_tools([PRESENTATION_TOOL], message)
+    assert any(tool['function']['name'] == 'present_learning_visual' for tool in tools) == uses_visual
+
+
+@pytest.fixture
+def provider_transport(monkeypatch, settings):
+    from ai_engine import service
+    from ai_engine.circuit_breaker import AICircuitBreaker
+
+    settings.UNIMIND_DSH_GENERATION_ENABLED = False
+    monkeypatch.setattr(AICircuitBreaker, 'record_failure', MagicMock())
+    return service
+
+
+@pytest.mark.parametrize('transport', ['json', 'callback', 'generator'])
+@pytest.mark.parametrize('first_key_elapsed', [11, 30])
+def test_key_failover_uses_one_call_deadline(monkeypatch, settings, provider_transport, transport, first_key_elapsed):
+    service = provider_transport
+    settings.LLM_REQUEST_TIMEOUT_SECONDS = 30
+    monkeypatch.setattr(service, 'ordered_api_keys', lambda keys: ['first', 'backup'])
+    monkeypatch.setattr(service, 'mark_api_key_unavailable', MagicMock())
+    elapsed = 0
+    monkeypatch.setattr(service, 'time', SimpleNamespace(monotonic=lambda: elapsed))
+    declined = MagicMock(status_code=402, text='Quota exhausted')
+
+    def reject_key():
+        nonlocal elapsed
+        elapsed = first_key_elapsed
+        raise requests.HTTPError(response=declined)
+
+    declined.raise_for_status.side_effect = reject_key
+    reply = stream_response([{'content': '答复'}], 'stop')
+    reply.json.return_value = {'choices': [{'message': {'content': '答复'}}]}
+    requests_seen = []
+
+    def post(url, *, headers, timeout, **kwargs):
+        requests_seen.append((headers['Authorization'], timeout))
+        return declined if len(requests_seen) == 1 else reply
+
+    monkeypatch.setattr(service._session, 'post', post)
+
+    def call():
+        if transport == 'generator':
+            return list(AIEngine.call_ai_stream([], max_retries=2))
+        return AIEngine.call_provider([], timeout_seconds=30, max_retries=2, raise_on_error=True,
+                                      on_text=MagicMock() if transport == 'callback' else None)
+
+    if first_key_elapsed == 30:
+        with pytest.raises(AICallError) as error:
+            call()
+        assert (error.value.status_code, error.value.error_category) == (504, 'timeout')
+        assert requests_seen == [('Bearer first', 30)]
+    else:
+        assert call()
+        assert requests_seen == [('Bearer first', 30), ('Bearer backup', 19)]
+
+
+@pytest.mark.parametrize('transport', ['callback', 'generator'])
+def test_stream_checks_original_deadline_after_key_failover(monkeypatch, settings, provider_transport, transport):
+    service = provider_transport
+    settings.LLM_REQUEST_TIMEOUT_SECONDS = 30
+    monkeypatch.setattr(service, 'ordered_api_keys', lambda keys: ['first', 'backup'])
+    monkeypatch.setattr(service, 'mark_api_key_unavailable', MagicMock())
+    elapsed = 0
+    monkeypatch.setattr(service, 'time', SimpleNamespace(monotonic=lambda: elapsed))
+    declined = MagicMock(status_code=429, text='Rate limit')
+    declined.raise_for_status.side_effect = requests.HTTPError(response=declined)
+    reply = MagicMock(status_code=200)
+
+    def lines(**kwargs):
+        nonlocal elapsed
+        elapsed = 30
+        yield b'data: {"choices":[{"delta":{"content":"late"}}]}'
+
+    reply.iter_lines.side_effect = lines
+
+    def failover():
+        nonlocal elapsed
+        elapsed = 12
+        yield declined
+        yield reply
+
+    post = MagicMock(side_effect=failover())
+    monkeypatch.setattr(service._session, 'post', post)
+    on_text = MagicMock()
+    with pytest.raises(AICallError) as error:
+        if transport == 'generator':
+            next(AIEngine.call_ai_stream([], max_retries=2))
+        else:
+            AIEngine.call_provider([], timeout_seconds=30, max_retries=2, raise_on_error=True, on_text=on_text)
+    assert (error.value.status_code, error.value.error_category) == (504, 'timeout')
+    assert [call.kwargs['timeout'] for call in post.call_args_list] == [30, 18]
+    on_text.assert_not_called()
+
+
+@pytest.mark.parametrize('trickle_body', [False, True])
+def test_provider_deadline_interrupts_slow_first_byte_and_partial_event(monkeypatch, provider_transport, trickle_body):
+    service = provider_transport
+    stop = Event()
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers['Content-Length']))
+            if not trickle_body:
+                stop.wait(2)
+                return
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/event-stream')
+            self.end_headers()
+            try:
+                self.wfile.write(b'data: ')
+                while not stop.wait(0.02):
+                    self.wfile.write(b' ')
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+
+    with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server:
+        worker = Thread(target=server.serve_forever, daemon=True, kwargs={'poll_interval': 0.02})
+        worker.start()
+        try:
+            monkeypatch.setattr(service._session, 'trust_env', False)
+            monkeypatch.setattr(service, 'get_model_for_task', lambda operation: {
+                'api_key': 'local-key', 'base_url': f'http://127.0.0.1:{server.server_port}', 'model': 'local',
+            })
+            on_text = MagicMock()
+            started = monotonic()
+            with pytest.raises(AICallError) as error:
+                AIEngine.call_provider([], timeout_seconds=0.25, max_retries=0, raise_on_error=True, on_text=on_text)
+            assert monotonic() - started < 0.85
+            assert (error.value.status_code, error.value.error_category) == (504, 'timeout')
+            on_text.assert_not_called()
+        finally:
+            stop.set()
+            server.shutdown()
+            worker.join()
+
+
+@pytest.mark.parametrize('error', [requests.Timeout(), requests.HTTPError(response=MagicMock(status_code=429)),
+                                   requests.ConnectionError()])
+def test_generator_does_not_replay_after_yielding(monkeypatch, provider_transport, error):
+    service = provider_transport
+    monkeypatch.setattr(service, 'ordered_api_keys', lambda keys: ['first', 'backup'])
+    monkeypatch.setattr(service, 'mark_api_key_unavailable', MagicMock())
+
+    def lines(**kwargs):
+        yield b'data: {"choices":[{"delta":{"content":"first"}}]}'
+        raise error
+
+    response = MagicMock(status_code=200)
+    response.iter_lines.side_effect = lines
+    post = MagicMock(return_value=response)
+    monkeypatch.setattr(service._session, 'post', post)
+    stream = AIEngine.call_ai_stream([], max_retries=2)
+    assert next(stream) == 'first'
+    if isinstance(error, requests.Timeout):
+        with pytest.raises(AICallError, match='响应超时'):
+            next(stream)
+    else:
+        assert list(stream) == [None]
+    post.assert_called_once()
 
 
 def test_api_key_pool_round_robin_and_failover_on_402(monkeypatch):

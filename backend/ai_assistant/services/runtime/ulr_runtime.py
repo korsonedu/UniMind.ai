@@ -2,9 +2,11 @@
 import json
 import re
 from dataclasses import dataclass, field
+from pathlib import Path
 from time import monotonic
 from uuid import uuid4
 
+from django.conf import settings
 from rest_framework.exceptions import APIException, PermissionDenied, ValidationError
 
 from ai_engine.config import get_model_for_task, get_vision_model_for_task
@@ -103,12 +105,20 @@ class ULRTurnUnavailable(APIException):
     default_detail = '小宇本轮未完成，请稍后恢复同一请求。'
 
 
+def pedagogical_guidance():
+    # Selected tasks share this section with free chat, without inheriting its tool rules.
+    prompt = Path(settings.BASE_DIR) / 'prompts/ai_assistant/bots/xiaoyu/dsh_system_prompt.txt'
+    return next(section for section in prompt.read_text(encoding='utf-8').split('\n\n')
+                if section.startswith('教学辅导与答案披露\n'))
+
+
 def run_turn(user, message, chat_context, emit, *, source, check_active, workbench=None):
     from ai_assistant.services.dsh_xiaoyu import format_task_context, task_context_data, task_course_visual, task_message
 
     started_at = monotonic()
     deadline = started_at + 60
     experiment_deadline = started_at + 120
+    standard_request_timeout = 20
     current = task_message(user, chat_context, message)
     task = selected_task(user, chat_context, current)
     if task:
@@ -152,7 +162,6 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
         '一般学科问题可以直接讲解。只在需要站内资料时查找；查无匹配就停止同类检索，'
         '根据已有的题目、作答或通用知识继续讲解，不虚构课程、知识点或来源。'
         '学生接受上一轮的具体建议时，沿用已有信息直接推进；只有缺少必要信息时才追问。'
-        '若学生请求提示且当前是未提交的原练习，只给一个概念提示，保留独立作答机会。'
         '以实际提交和既有评价为准。请勿自行宣称完成判分、创建任务或更新掌握度。'
     )
     if supports_objective_evidence(user, task):
@@ -172,6 +181,9 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
             [item('Graded items' if english else '已评阅得分', f'{score:g}/{maximum:g}')],
             ('Open original task' if english else '打开原任务', href), provenance))
     if task:
+        prompt += '\n\n' + pedagogical_guidance()
+        if not review:
+            prompt += '\n当前正式任务尚未核验提交。保留独立作答机会，可讲概念或给一个提示；完整答案留到提交后复盘。'
         prompt += language_instruction(user, chat_context)
         memory = context_memory(user, chat_context)
         tools = course_tools(user)
@@ -194,6 +206,7 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
         experiment_prompt = context.get('experiment_prompt', '')
         if experiment_prompt and context.get('routing', {}).get('initial_group') in ('authoring', 'interactive'):
             deadline = experiment_deadline
+            standard_request_timeout = 35
         memory, tools, groups = context['memory'], context['tools'], context['tool_groups']
         available_tools = context['available_tools']
         registry = context.get('session_registry', {})
@@ -212,7 +225,7 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
         else get_model_for_task(policy['operation'])['thinking']
     )
     if course_visual or chat_thinking:
-        deadline = max(deadline, started_at + 90)
+        deadline = max(deadline, started_at + 120)
     course_context = current.metadata.get('course_context')
     current_course_id = course_context['course_id'] if course_context else None
     scoped_sources = source_context['notes'] or course_context
@@ -411,7 +424,7 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
         return json.dumps(result, ensure_ascii=False)
 
     def accept_tool_result(outcome, call):
-        nonlocal card_reply, buffer_reply, deadline, next_continuation, experiment_fallback
+        nonlocal card_reply, buffer_reply, deadline, standard_request_timeout, next_continuation, experiment_fallback
         nonlocal artifacts, registry, pending_tools, project_change, program_phase, active_program, practice_point, program_repair
         name = outcome.call.name
         submitted = outcome.call.arguments
@@ -542,6 +555,7 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
                 pending_tools = groups[result['group']]['tools']
                 if any(tool['function']['name'] in EXPERIMENT_BUILDERS for tool in pending_tools):
                     deadline = experiment_deadline
+                    standard_request_timeout = 35
         if prepares_project_change(name, outcome.call.arguments):
             arguments = bind_task_strategy(outcome.call.arguments) if name == TASK_TOOL else outcome.call.arguments
             project_change = PreparedProjectChange(name, arguments, memory['version'], result.pop('_ulr_project_ticket', None))
@@ -749,9 +763,7 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
         else:
             tool_choice = ('required' if forced_tools else 'auto') if offered else None
             request_thinking = bool(chat_thinking and tool_choice != 'required')
-            request_timeout = 35 if deadline == experiment_deadline else 20
-            if course_visual or request_thinking:
-                request_timeout = 45
+            request_timeout = 75 if course_visual or request_thinking else standard_request_timeout
             request_max_tokens = max(policy['max_tokens'], 4096) if request_thinking else policy['max_tokens']
             remaining = deadline - monotonic()
             if remaining <= 0:
@@ -770,6 +782,7 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
         if (any(tool['function']['name'] in EXPERIMENT_BUILDERS for tool in offered)
                 and any(call.get('function', {}).get('name') in EXPERIMENT_BUILDERS for call in calls)):
             deadline = experiment_deadline
+            standard_request_timeout = 35
         check_active()
         require_current_transcript_sources(transcript_sources)
         require_visible_practice_review_sources(user, practice_reviews)
