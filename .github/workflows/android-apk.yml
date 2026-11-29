@@ -46,6 +46,8 @@ jobs:
 
       - name: Build web bundle
         working-directory: frontend
+        env:
+          VITE_API_ORIGIN: ${{ inputs.build_type == 'release' && 'https://unimind-ai.com' || '' }}
         run: npm run build
 
       - name: Sync Capacitor Android project

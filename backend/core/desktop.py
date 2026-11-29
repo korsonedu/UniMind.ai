@@ -1,4 +1,4 @@
-"""Public desktop downloads, following published desktop releases (including prereleases)."""
+"""Public client downloads from published GitHub releases."""
 
 import re
 
@@ -27,10 +27,29 @@ class DesktopReleaseView(APIView):
             )
             response.raise_for_status()
             releases = []
+            android_builds = []
             for release in response.json():
-                match = re.fullmatch(r'desktop-v(\d+)\.(\d+)\.(\d+)', release.get('tag_name', ''))
-                if match and not release.get('draft') and release.get('published_at'):
-                    releases.append((tuple(map(int, match.groups())), release))
+                if release.get('draft') or not release.get('published_at'):
+                    continue
+                match = re.fullmatch(r'(desktop|android)-v(\d+\.\d+\.\d+)', release.get('tag_name', ''))
+                if not match:
+                    continue
+                platform, version = match.groups()
+                order = tuple(map(int, version.split('.')))
+                if platform == 'desktop':
+                    releases.append((order, release))
+                    continue
+                filename = f'UniMind-{version}-android.apk'
+                asset_url = next((asset['browser_download_url'] for asset in release.get('assets', [])
+                                  if asset.get('state') == 'uploaded' and asset.get('name') == filename), None)
+                site_url = f'https://unimind-ai.com/static/android/{version}/{filename}'
+                url = site_url if site_url in (release.get('body') or '').split() else asset_url
+                if url:
+                    android_builds.append((order, {
+                        'version': version,
+                        'prerelease': release.get('prerelease', False),
+                        'url': url,
+                    }))
             if not releases:
                 return Response({'detail': '暂无桌面版本'}, status=503)
 
@@ -55,6 +74,8 @@ class DesktopReleaseView(APIView):
                 'prerelease': release.get('prerelease', False),
                 'packages': packages,
             }
+            if android_builds:
+                data['android'] = max(android_builds, key=lambda item: item[0])[1]
             cache.set('desktop-release', data, 300)
             return Response(data)
         except (requests.RequestException, ValueError):
