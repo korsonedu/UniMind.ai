@@ -20,6 +20,7 @@ import {
 
 /** 24 hours in ms — used to decide if a session is "recent" for auto-restore */
 export const RECENT_SESSION_MS = 24 * 60 * 60 * 1000;
+export const CHAT_FOLLOW_DISTANCE = 8;
 
 // ── Shared interfaces ──
 
@@ -140,6 +141,7 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const followScrollRef = useRef(true);
+  const lastScrollTop = useRef(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const isDragging = useRef(false);
   const dragStartX = useRef(0);
@@ -523,27 +525,57 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
 
   // ── Auto-scroll ──
 
-  useEffect(() => {
-    const pane = scrollRef.current;
+  const bindScrollPane = useCallback((pane: HTMLDivElement | null) => {
     if (!pane) return;
+    scrollRef.current = pane;
+    if (followScrollRef.current) pane.scrollTop = pane.scrollHeight;
+    lastScrollTop.current = pane.scrollTop;
     const onScroll = () => {
-      followScrollRef.current = pane.scrollHeight - pane.clientHeight - pane.scrollTop < 80;
+      if (!pane.clientHeight) return;
+      lastScrollTop.current = pane.scrollTop;
+      followScrollRef.current = pane.scrollHeight - pane.clientHeight - pane.scrollTop < CHAT_FOLLOW_DISTANCE;
     };
     pane.addEventListener('scroll', onScroll, { passive: true });
-    return () => pane.removeEventListener('scroll', onScroll);
-  }, [messages.length > 0]);
+    return () => {
+      pane.removeEventListener('scroll', onScroll);
+      if (scrollRef.current === pane) scrollRef.current = null;
+    };
+  }, []);
 
-  useEffect(() => { followScrollRef.current = true; }, [conversationId]);
-
-  useEffect(() => {
-    if (scrollRef.current && followScrollRef.current) {
-      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+  const scrollToLatest = useCallback((behavior: ScrollBehavior) => {
+    const pane = scrollRef.current;
+    if (!pane) return;
+    pane.scrollTo({ top: pane.scrollHeight, behavior });
+    if (behavior === 'instant') {
+      followScrollRef.current = true;
+      lastScrollTop.current = pane.scrollTop;
     }
-  }, [messages, loading]);
+  }, []);
+
+  useLayoutEffect(() => {
+    followScrollRef.current = true;
+    lastScrollTop.current = 0;
+  }, [conversationId]);
+
+  useLayoutEffect(() => {
+    const pane = scrollRef.current;
+    if (!pane?.clientHeight || !followScrollRef.current) return;
+    const bottom = Math.max(0, pane.scrollHeight - pane.clientHeight);
+    // A new stream chunk can arrive before the browser dispatches the user's scroll event.
+    if (Math.min(lastScrollTop.current, bottom) - pane.scrollTop >= CHAT_FOLLOW_DISTANCE) {
+      followScrollRef.current = false;
+      return;
+    }
+    pane.scrollTop = bottom;
+    lastScrollTop.current = pane.scrollTop;
+  }, [conversationId, messages, loading]);
 
   // ── SSE streaming ──
 
-  const doSend = useCallback(async (text: string, silent = false, { preserveDraft = false } = {}) => {
+  const doSend = useCallback(async (text: string, silent = false, { preserveDraft = false, onDraftSent }: {
+    preserveDraft?: boolean;
+    onDraftSent?: () => void;
+  } = {}) => {
     if (!bot) return;
 
     const requestConversationId = conversationIdRef.current;
@@ -606,13 +638,13 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
     pending.userMessageId = userMessageId;
     saveRecovery(requestScope, requestConversationId, { pending }, isVisible());
     if (!silent) {
-      if (isVisible()) followScrollRef.current = true;
       const userMsg: Message = { _id: userMessageId, role: 'user', content: text, timestamp: new Date().toISOString(), conversation_id: requestConversationId,
         metadata: { course_context: body.course_context, learning_activity: body.learning_activity } };
       updateConversationMessages(requestConversationId, previous => previous.some(row => row._id === userMessageId || (pending.serverMessageId && row.id === pending.serverMessageId)) ? previous : [...previous, userMsg]);
       syncSession(requestConversationId, messageBuffersRef.current.get(requestConversationId) ?? [], projectIdRef.current);
     }
     if (!preserveDraft && isVisible() && inputRevisionRef.current === sentInputRevision) {
+      onDraftSent?.();
       setInput('');
     }
 
@@ -936,6 +968,8 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
     taskList,
     // Refs
     scrollRef,
+    bindScrollPane,
+    scrollToLatest,
     inputRef,
 
     // Setters

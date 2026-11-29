@@ -10,6 +10,7 @@ import { ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem, C
 import type { SessionSidebarProps } from './SessionSidebar';
 import type { ConversationPatch, ConversationSession } from '@/hooks/useAgentConversation';
 import { isPersonalWorkspace } from '@/lib/workbenchMode';
+import { useIsMobile } from '@/lib/useIsMobile';
 import type { ConversationProjectControls } from '@/hooks/useConversationProjects';
 
 interface Props extends SessionSidebarProps {
@@ -22,9 +23,11 @@ interface Props extends SessionSidebarProps {
 
 export default function NativeSessionSidebar({ sessions, activeSessionId, thinkingIds, unreadIds, onSelect, onDelete, onNew, projectControls: controls, onNewInProject, onUpdate, claimMenuRequest, initialInstructions }: Props) {
   useLocale();
+  const isMobile = useIsMobile();
   const [query, setQuery] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
-  const [editing, setEditing] = useState<{ id?: number; name: string; instructions: string; planning?: boolean } | null>(null);
+  const [editing, setEditing] = useState<{ id?: number; name: string; instructions: string; planning?: boolean; closed?: boolean } | null>(null);
+  const closeProjectEditor = () => setEditing(current => current && { ...current, closed: true });
   const [deleting, setDeleting] = useState<{ projectId: number; name: string } | { session: ConversationSession; name: string } | null>(null);
   const [deletingPending, setDeletingPending] = useState(false);
   const [closedProjects, setClosedProjects] = useState<number[]>([]);
@@ -110,7 +113,7 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
             <div className="um-agent-project-heading" data-current={controls.projectId === project.id}>
               <button className="um-learning-project-disclosure" aria-label={t('{0}项目目录：{1}', { 0: closed ? t('展开') : t('收起'), 1: project.name })} aria-expanded={!closed} aria-controls={`${projectsId}-${project.id}`} onClick={() => setClosedProjects(previous => closed ? previous.filter(id => id !== project.id) : [...previous, project.id])}><CaretRight size={12} className="um-disclosure-chevron" /></button><button className="um-learning-project-entry" data-session-open title={project.name} onClick={() => controls.open(project.id)} aria-label={t('进入项目：{0}', { 0: project.name })}><Folder size={16} /><span>{project.name}</span></button>
               <button className="um-agent-icon-button" data-session-new aria-label={t('在项目「{0}」中新建对话', { 0: project.name })} title={t('新建对话')} onClick={() => { setClosedProjects(previous => previous.filter(id => id !== project.id)); onNewInProject(project.id); }}><NotePencil size={17} /></button>
-              <DropdownMenu><DropdownMenuTrigger asChild><button className="um-agent-icon-button" aria-label={t('项目菜单：{0}', { 0: project.name })}><DotsThree size={18} /></button></DropdownMenuTrigger><DropdownMenuContent className="um-native-menu" align="start" onCloseAutoFocus={event => { if (editing) event.preventDefault(); }}>
+              <DropdownMenu><DropdownMenuTrigger asChild><button className="um-agent-icon-button" aria-label={t('项目菜单：{0}', { 0: project.name })}><DotsThree size={18} /></button></DropdownMenuTrigger><DropdownMenuContent className="um-native-menu" align="start" onCloseAutoFocus={event => { if (editing && !editing.closed) event.preventDefault(); }}>
                 <DropdownMenuItem data-session-new onSelect={() => { setClosedProjects(previous => previous.filter(id => id !== project.id)); onNewInProject(project.id); }}><NotePencil size={15} />{t('在项目中新建对话')}</DropdownMenuItem>
                 <DropdownMenuItem onSelect={() => setEditing({ id: project.id, name: project.name, instructions: project.instructions || '' })}><PencilSimple size={15} />{t('项目设置')}</DropdownMenuItem>
                 <DropdownMenuSeparator /><DropdownMenuItem className="um-agent-menu-danger" disabled={controls.pending} onSelect={() => setDeleting({ projectId: project.id, name: project.name })}><Trash size={15} />{t('删除项目')}</DropdownMenuItem>
@@ -133,23 +136,27 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
         </form>}
       </Dialog.Content></Dialog.Portal>
     </Dialog.Root>
-    <Dialog.Root open={editing !== null} onOpenChange={open => { if (!open && !controls.pending) setEditing(null); }}>
-      <Dialog.Portal><Dialog.Overlay className="um-agent-project-overlay" /><Dialog.Content className="um-native-agent um-agent-project-dialog">
-        <Dialog.Title>{editing?.id === undefined ? t('新建项目') : t('项目设置')}</Dialog.Title>
-        <Dialog.Description className="sr-only">{t('项目设置')}</Dialog.Description>
+    <Dialog.Root open={!!editing && !editing.closed} onOpenChange={open => { if (!open && !controls.pending) closeProjectEditor(); }}>
+      <Dialog.Portal><Dialog.Overlay className="um-agent-project-overlay um-agent-project-sheet-overlay" /><Dialog.Content className="um-native-agent um-agent-project-dialog um-agent-project-sheet um-agent-project-editor" aria-describedby={undefined}>
+        <header className="um-agent-project-sheet-header">
+          <Dialog.Title>{editing?.id === undefined ? t('新建项目') : t('项目设置')}</Dialog.Title>
+          {isMobile && <Dialog.Close asChild><button className="um-agent-icon-button" aria-label={t('关闭')} disabled={controls.pending}><X size={18} /></button></Dialog.Close>}
+        </header>
         {editing && <form onSubmit={async event => {
           event.preventDefault();
           const saved = editing.id === undefined ? await controls.create(editing.name, editing.instructions, !!editing.planning) : await controls.update(editing.id, editing.name, editing.instructions);
-          if (saved) setEditing(null);
+          if (saved) closeProjectEditor();
         }}>
-          <label>{t('项目名称')}<input autoFocus required aria-label={t('项目名称')} placeholder={t('例如：金融学考研复习')} maxLength={60} value={editing.name} disabled={controls.pending} onChange={event => setEditing({ ...editing, name: event.target.value })} /></label>
-          <label>{t('项目背景与要求（选填）')}<textarea aria-label={t('项目背景与要求')} maxLength={4000} rows={5} value={editing.instructions} disabled={controls.pending} onChange={event => setEditing({ ...editing, instructions: event.target.value })} /></label>
-          {editing.id === undefined && <fieldset className="um-project-mode" disabled={controls.pending}>
-            <legend>{t('项目模式')}</legend>
-            <label><input type="radio" name="project-mode" checked={!editing.planning} onChange={() => setEditing({ ...editing, planning: false })} />{t('自由对话')}</label>
-            <label><input type="radio" name="project-mode" checked={!!editing.planning} onChange={() => setEditing({ ...editing, planning: true })} />{t('规划模式')}</label>
-          </fieldset>}
-          <footer><button className="um-agent-button" type="button" onClick={() => setEditing(null)} disabled={controls.pending}>{t('取消')}</button><button className="um-agent-button um-agent-button-primary" type="submit" disabled={controls.pending || !editing.name.trim()}>{controls.pending ? t('保存中…') : editing.id === undefined ? t('创建项目') : t('保存')}</button></footer>
+          <div className="um-agent-project-fields">
+            <label>{t('项目名称')}<input autoFocus={!isMobile} required aria-label={t('项目名称')} placeholder={t('例如：金融学考研复习')} maxLength={60} value={editing.name} disabled={controls.pending} onChange={event => setEditing({ ...editing, name: event.target.value })} /></label>
+            <label>{t('项目背景与要求（选填）')}<textarea aria-label={t('项目背景与要求')} maxLength={4000} rows={isMobile ? 2 : 5} value={editing.instructions} disabled={controls.pending} onChange={event => setEditing({ ...editing, instructions: event.target.value })} /></label>
+            {editing.id === undefined && <fieldset className="um-project-mode" disabled={controls.pending}>
+              <legend>{t('项目模式')}</legend>
+              <label><input type="radio" name="project-mode" checked={!editing.planning} onChange={() => setEditing({ ...editing, planning: false })} />{t('自由对话')}</label>
+              <label><input type="radio" name="project-mode" checked={!!editing.planning} onChange={() => setEditing({ ...editing, planning: true })} />{t('规划模式')}</label>
+            </fieldset>}
+          </div>
+          <footer><button className="um-agent-button" type="button" onClick={closeProjectEditor} disabled={controls.pending}>{t('取消')}</button><button className="um-agent-button um-agent-button-primary" type="submit" disabled={controls.pending || !editing.name.trim()}>{controls.pending ? t('保存中…') : editing.id === undefined ? t('创建项目') : t('保存')}</button></footer>
         </form>}
       </Dialog.Content></Dialog.Portal>
     </Dialog.Root>
