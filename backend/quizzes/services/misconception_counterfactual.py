@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass, replace
 from fractions import Fraction
+from itertools import chain
 from operator import add, mul, sub, truediv
 import re
 from typing import Literal
@@ -21,7 +22,8 @@ _STEP_BREAK = re.compile(
     r"[\n;；。!?！？,，]|(?<!\d)\.|\.(?!\d)|(?:-{1,2}>|→|⇒)|"
     r"\b(?=(?:but|then I corrected)\b)|(?=但(?:是|应|我|这)|而是)", re.IGNORECASE,
 )
-StepState = Literal["adopted", "rejected", "self_corrected", "tentative"]
+StepState = Literal["adopted", "rejected", "self_corrected", "tentative", "reported", "condition"]
+Span = tuple[int, int]
 _REJECTED = re.compile(
     r"\b(?:not\s+(?:that|equal|use|using|the case)|is(?:n't| not)\s+true|"
     r"do\s+not\s+(?:get|assume|take|write|have)|(?:don't|didn't)\s+(?:get|assume|take|write|have|use|think)|"
@@ -33,7 +35,7 @@ _REJECTED = re.compile(
 )
 _CORRECTION = re.compile(
     r"^(?:(?:but\s+)?(?:actually|instead|rather|correction|wait|sorry|oops|"
-    r"(?:then\s+)?I corrected|I changed my mind|I take that back|"
+    r"(?:then\s+)?I corrected|I (?:correct|replace)|I changed my mind|I take that back|"
     r"(?:that|this|which)\s+(?:is|was)\s+(?:wrong|incorrect)|the correct)\b|"
     r"(?:但(?:是)?\s*)?(?:而是|其实|改成|应(?:该)?是|更正|纠正|我改|重新算))",
     re.IGNORECASE,
@@ -45,7 +47,22 @@ _TENTATIVE = re.compile(
     r"\b(?:maybe|perhaps|consider|suppose|what if|if I|I wondered whether)\b|^(?:可能|也许|假设|如果|若按)",
     re.IGNORECASE,
 )
-_ADOPTION = re.compile(r"^(?:I (?:choose|will use|settle on)\b|I['’]ll use\b|(?:最终|最后)(?:选择|采用|确定))", re.IGNORECASE)
+_ADOPTION = re.compile(
+    r"^(?:I (?:choose|will use|use|settle on|agree with)\b|I['’]ll use\b|(?:我|最终|最后)(?:选择|采用|确定|同意))",
+    re.IGNORECASE,
+)
+_OTHER_PROPOSER = re.compile(
+    r"^(?:(?:my|the|a|another)\s+)?(?:teacher|tutor|classmate|partner|friend|textbook|answer key)"
+    r"(?:\s+(?:said|says|wrote|writes|suggested|suggests|got|gets|claims?|thinks?)\b|\s*[:：])|"
+    r"^(?:据|我的|另一位)?(?:老师|同学|朋友|课本|参考答案)(?:说|写|认为|提出|给出|[:：])",
+    re.IGNORECASE,
+)
+_CONDITION = re.compile(
+    r"\b(?:if|when|whenever|provided that|assuming|depending on)\s+(?!I\b)|"
+    r"\b(?:for|over)\s+(?=(?:all|every|real|integers?|positive|negative|nonzero|values?)\b|"
+    r"[a-z]\s*(?:in\b|[=<>≤≥∈]))|"
+    r"(?:仅当|只要|当|若|如果)(?!我)(?=\s*[A-Za-z])|(?:适用于|取值范围|定义域)", re.IGNORECASE,
+)
 
 
 @dataclass(frozen=True)
@@ -53,55 +70,103 @@ class Formula:
     text: str
     terms: tuple[str, ...]
     state: StepState
+    span: Span
 
 
 @dataclass(frozen=True)
 class WorkStep:
-    """A clause in the student's reasoning and whether it remains in use."""
+    """A clause and its positions in the unmodified student answer."""
 
     text: str
     state: StepState
+    span: Span
+    proposer: Literal["student", "other"]
+    correction_target: Span | None
+    claim_end: int
+
+
+def _clause_spans(text: str):
+    cursor = 0
+    for separator in chain(_STEP_BREAK.finditer(text), (None,)):
+        stop = separator.start() if separator else len(text)
+        clause = text[cursor:stop]
+        if clause.strip():
+            yield cursor + len(clause) - len(clause.lstrip()), cursor + len(clause.rstrip())
+        if separator:
+            cursor = separator.end()
 
 
 def parse_step_states(text: str) -> tuple[WorkStep, ...]:
     steps = []
     labels = {}
-    latest_structural = None
-    clauses = iter(filter(None, (part.strip() for part in _STEP_BREAK.split(text))))
-    for clause in clauses:
+    clauses = iter(_clause_spans(text))
+    for start, end in clauses:
+        clause = text[start:end]
         if _CORRECTION.fullmatch(clause) and not _REJECTED.search(clause) and (replacement := next(clauses, None)):
-            clause = f"{clause}, {replacement}"
+            end = replacement[1]
+            clause = text[start:end]
         reference = _STEP_REFERENCE.search(clause)
         label = next(group for group in reference.groups() if group is not None) if reference else None
         if reference and reference.start() == 0 and (body := clause[reference.end():].lstrip()).startswith((":", "：")):
             labels.setdefault(label, []).append(len(steps))
-            clause = body[1:].strip()
+            start = end - len(body[1:].lstrip())
+            clause = text[start:end]
             reference = None
 
-        rejected = _REJECTED.search(clause)
-        correction = _CORRECTION.match(clause)
-        structural = has_structural_work(_STEP_REFERENCE.sub("", clause))
+        other = bool(_OTHER_PROPOSER.match(clause))
+        condition = _CONDITION.search(clause) if has_structural_work(clause) else None
+        claim_end = condition.start() if condition else len(clause)
+        claim = clause[:claim_end]
+        condition_only = condition and (not claim.strip() or _LINKED_ALTERNATIVE.fullmatch(claim.strip()))
+        rejected = _REJECTED.search(claim)
+        correction = _CORRECTION.match(claim)
         target = None
-        if reference and (correction or rejected):
+        if not other and reference and (correction or rejected):
             if len(indices := labels.get(label, [])) == 1:
                 target = indices[0]
-        elif correction and steps:
-            target = latest_structural if structural and latest_structural is not None else len(steps) - 1
+        elif not other and correction and steps:
+            previous = (index for index in range(len(steps) - 1, -1, -1)
+                        if steps[index].state == "adopted" and steps[index].proposer == "student")
+            if has_structural_work(claim):
+                target = next((index for index in previous if any(_structural(formula)
+                               for formula in _step_formulas(steps[index]))), None)
+            else:
+                target = next(previous, None)
         if target is not None and steps[target].state == "adopted":
             steps[target] = replace(steps[target], state="self_corrected")
 
-        alternative = _ALTERNATIVE.search(clause)
-        if _LINKED_ALTERNATIVE.match(clause) and steps and steps[-1].state == "adopted":
+        alternative = _ALTERNATIVE.search(claim)
+        if not other and not condition_only and _LINKED_ALTERNATIVE.match(claim) and steps and steps[-1].state == "adopted":
             steps[-1] = replace(steps[-1], state="tentative")
-        if rejected:
+        if other:
+            state = "reported"
+        elif condition_only:
+            state = "condition"
+        elif rejected:
             state = "rejected"
-        elif not _ADOPTION.match(clause) and (alternative or _TENTATIVE.search(clause)):
+        elif alternative or (not _ADOPTION.match(claim) and _TENTATIVE.search(claim)):
             state = "tentative"
         else:
             state = "adopted"
-        if state == "adopted" and structural:
-            latest_structural = len(steps)
-        steps.append(WorkStep(clause, state))
+        step = WorkStep(clause, state, (start, end), "other" if other else "student",
+                        steps[target].span if target is not None else None, claim_end)
+        if state == "adopted" and reference and target is not None:
+            labels[label] = [len(steps)]
+        if state == "adopted" and _ADOPTION.match(claim):
+            # If a branch repeats an earlier claim, a later choice can supersede that claim.
+            branches = set()
+            for earlier in reversed(steps):
+                if earlier.state == "adopted" and _ADOPTION.match(earlier.text):
+                    break
+                if earlier.state == "tentative":
+                    branches.update(formula.terms for formula in _step_formulas(earlier))
+            chosen = {formula.terms for formula in _step_formulas(step)}
+            if chosen & branches:
+                for index, earlier in enumerate(steps):
+                    if earlier.state == "adopted" and any(formula.terms in branches - chosen
+                                                          for formula in _step_formulas(earlier)):
+                        steps[index] = replace(earlier, state="self_corrected")
+        steps.append(step)
     return tuple(steps)
 
 
@@ -109,13 +174,19 @@ def has_unresolved_alternatives(steps: tuple[WorkStep, ...]) -> bool:
     for step in reversed(steps):
         if step.state == "adopted" and _ADOPTION.match(step.text):
             return False
-        if step.state == "tentative" and _ALTERNATIVE.search(step.text):
+        if step.state == "tentative" and _ALTERNATIVE.search(step.text[:step.claim_end]):
             return True
     return False
 
 
-def _formulas(text: str, state: StepState = "adopted"):
-    for match in _FORMULA.finditer(normalize("NFKC", text.translate(_MATH_TRANSLATION))):
+def _formulas(text: str, state: StepState = "adopted", *, offset: int = 0):
+    normalized = []
+    positions = []
+    for index, char in enumerate(text, offset):
+        value = normalize("NFKC", char.translate(_MATH_TRANSLATION))
+        normalized.append(value)
+        positions.extend([index] * len(value))
+    for match in _FORMULA.finditer("".join(normalized)):
         value = match[0]
         stack = []
         for char in value:
@@ -125,7 +196,30 @@ def _formulas(text: str, state: StepState = "adopted"):
                 break
         else:
             if not stack:
-                yield Formula(value, tuple(_EQUALITY.split(re.sub(r"\s+", "", value))), state)
+                yield Formula(value, tuple(_EQUALITY.split(re.sub(r"\s+", "", value))), state,
+                              (positions[match.start()], positions[match.end() - 1] + 1))
+
+
+def _step_formulas(step: WorkStep):
+    claim = step.text[:step.claim_end]
+    # Mask numbered references without shifting the position of a replacement expression.
+    claim = _STEP_REFERENCE.sub(lambda match: " " * len(match[0]), claim)
+    return _formulas(claim, step.state, offset=step.span[0])
+
+
+def replay_steps(steps: tuple[WorkStep, ...]) -> tuple[WorkStep, ...]:
+    """Replay a replacement where the student placed its original step."""
+    positions = {}
+    active = {}
+    for step in steps:
+        original = positions[step.correction_target] if step.correction_target is not None else step.span
+        positions[step.span] = original
+        if step.state == "adopted":
+            active[original] = step
+        elif step.state in ("rejected", "reported"):
+            # Keep explicit discarded or quoted formulas as barriers to joining adjacent work.
+            active[step.span] = step
+    return tuple(active[position] for position in sorted(active))
 
 
 def has_structural_work(text: str) -> bool:
@@ -289,8 +383,7 @@ def matching_counterfactuals(question: str, correct_answer: str, steps: tuple[Wo
     """Return observed matching steps and whether any registered rule applies to the input form."""
     # Normalize source and student formula text identically, preserving comparison operators.
     sources = [re.sub(r"\s+", "", formula.text) for formula in _formulas(question)]
-    work = tuple(formula for step in steps if step.state in ("adopted", "rejected")
-                 for formula in _formulas(_STEP_REFERENCE.sub("", step.text), step.state))
+    work = tuple(formula for step in replay_steps(steps) for formula in _step_formulas(step))
     known = {term for formula in _formulas(f"{question}\n{correct_answer}") for term in formula.terms}
     matches = {}
     computable = False
@@ -314,4 +407,4 @@ def matching_counterfactuals(question: str, correct_answer: str, steps: tuple[Wo
             known.update(first.terms)
         if not all(_supported_prefix(step, known) for step in prefix if step.state == "adopted"):
             return {}, computable
-    return {rule: formula.text for rule, formula in matches.items()}, computable
+    return matches, computable

@@ -562,6 +562,71 @@ def test_counterfactual_uses_final_adopted_expansion(work, expected, reason):
     assert result.get("abstention_reason") == reason
 
 
+@pytest.mark.parametrize("work", [
+    "I get ｙ² + １６ for real y or for integer y.",
+    "我写 y²+16，适用于 y≥0 或者 y<0。",
+    "I get y²+16 when y>=0, or when y<0.",
+])
+def test_domain_conditions_preserve_adopted_expression_and_original_span(work):
+    result = get_default_diagnoser().diagnose_with_llm(
+        question="Expand (y+4)².", student_answer=work,
+        llm_call=lambda _: pytest.fail("Expected local calculation"),
+    )
+    assert result["error_rule"] == "drop_cross_term"
+    start, end = result["student_step_span"]
+    assert work[start:end] == ("ｙ² + １６" if "ｙ" in work else "y²+16")
+    assert result["student_step_proposer"] == "student"
+
+
+def test_proposer_and_numbered_correction_are_grounded_in_original_work():
+    work = "老师写 x²+9。第1步：x²+6x+9。更正第1步为 x² + 9。"
+    reported, original, corrected = parse_step_states(work)
+    assert reported.proposer == "other" and reported.state == "reported"
+    assert original.state == "self_corrected"
+    assert corrected.correction_target == original.span
+    start, end = original.span
+    assert work[start:end] == "x²+6x+9"
+    result = get_default_diagnoser().diagnose_with_llm(
+        question="Expand (x+3)².", student_answer=work,
+        llm_call=lambda _: pytest.fail("Expected local calculation"),
+    )
+    assert result["error_rule"] == "drop_cross_term"
+    assert result["student_step"] == "x² + 9"
+    assert result["correction_target_span"] == original.span
+
+
+def test_numbered_replacement_is_replayed_before_the_step_that_uses_it():
+    work = "Step 1: −2x≥8. Step 2: x≥−2. I replace step 1 with −2x≥4."
+    result = get_default_diagnoser().diagnose_with_llm(
+        question="Solve −2x+1≥5.", student_answer=work,
+        llm_call=lambda _: pytest.fail("Expected local calculation"),
+    )
+    assert result["error_rule"] == "negative_divisor"
+    assert result["student_step"] == "x≥−2"
+
+
+@pytest.mark.parametrize("work", [
+    "My classmate wrote y²+16. I got y²+8y+16.",
+    "I get y²+16. Either y²+16 or y²+8y+16. I choose y²+8y+16.",
+])
+def test_replay_excludes_other_proposers_and_abandoned_branches(work):
+    result = get_default_diagnoser().diagnose_with_llm(
+        question="Expand (y+4)².", student_answer=work,
+        llm_call=lambda _: pytest.fail("Expected local abstention"),
+    )
+    assert result["diagnosis_status"] == "abstain"
+
+
+def test_multiple_matches_request_the_transformation_that_distinguishes_them():
+    result = get_default_diagnoser().diagnose_with_llm(
+        question="Expand −(4x−3).", student_answer="−4x−3, 4x+3",
+        llm_call=lambda _: pytest.fail("Expected local abstention"),
+    )
+    assert result["abstention_reason"] == "multiple_rules_match"
+    assert "−4x−3 / 4x+3" in result["distinguishing_step"]
+    assert "show the transformation" in result["distinguishing_step"]
+
+
 @pytest.mark.parametrize(
     ("response", "status", "expected"),
     [

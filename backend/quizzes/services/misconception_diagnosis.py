@@ -19,7 +19,8 @@ import httpx
 import numpy as np
 
 from .misconception_counterfactual import (
-    has_structural_work, has_unresolved_alternatives, matching_counterfactuals, parse_step_states, validate_rules,
+    has_structural_work, has_unresolved_alternatives, matching_counterfactuals, parse_step_states, replay_steps,
+    validate_rules,
 )
 
 
@@ -358,9 +359,11 @@ def has_misconception_evidence(hit: dict) -> bool:
     )
 
 
-def _quoted_step(value: object, source: str) -> str:
+def _quoted_step(value: object, source: str) -> re.Match | None:
     quote = _analysis_text(value)
-    return quote if quote and quote in " ".join(source.split()) else ""
+    if quote:
+        return re.search(r"\s+".join(map(re.escape, quote.split())), source)
+    return None
 
 
 def _has_prose(text: str) -> bool:
@@ -594,24 +597,44 @@ class MisconceptionDiagnoser:
             question, correct_answer, steps, self._rule_entries,
         )
         if len(matches) == 1:
-            rule, step = next(iter(matches.items()))
+            rule, expression = next(iter(matches.items()))
+            start, end = expression.span
+            step = next(step for step in steps if step.span[0] <= start < step.span[1])
             return {
-                "attributed_id": self._rule_entries[rule], "student_step": step, "error_rule": rule,
+                "attributed_id": self._rule_entries[rule], "student_step": student_answer[start:end],
+                "student_step_span": expression.span, "student_step_proposer": step.proposer,
+                "correction_target_span": step.correction_target, "error_rule": rule,
                 "diagnosis_status": "attributed", "diagnosis_stage": "counterfactual",
                 "needs_distinguishing_step": False,
             }
 
+        chinese = bool(re.search(r"[\u4e00-\u9fff]", question + student_answer))
+        if unresolved:
+            distinguishing_step = "请标明最终采用的是哪条解法，并写出该解法的第一步。" if chinese else (
+                "Mark the method you used in your final answer and show its first transformation."
+            )
+        elif matches:
+            alternatives = " / ".join(dict.fromkeys(student_answer[start:end]
+                                                    for start, end in (formula.span for formula in matches.values())))
+            distinguishing_step = f"请标明最终用了哪个式子（{alternatives}），并写出得到它的上一行。" if chinese else (
+                f"Identify the result you used ({alternatives}) and show the transformation that produced it."
+            )
+        else:
+            distinguishing_step = "请写出从原式或原条件得到当前结论的第一步，并注明使用的规则。" if chinese else (
+                "Show the first transformation or inference from the original problem and the rule you applied."
+            )
         outcome = {
             "attributed_id": None, "student_step": "", "error_rule": None,
             "diagnosis_status": "abstain", "diagnosis_stage": "counterfactual",
             "needs_distinguishing_step": True,
+            "distinguishing_step": distinguishing_step,
             "abstention_reason": ("unresolved_alternatives" if unresolved else
                                   "multiple_rules_match" if matches else "no_rule_matches"),
         }
         concepts = {entry.misconception_id: entry.name for entry in self.catalog if entry.conceptual}
         # Mathematical traces with no unique rule match cannot be promoted by a text claim.
-        adopted = [step.text for step in steps if step.state == "adopted"]
-        adopted_work = "\n".join(adopted)
+        adopted = [step for step in replay_steps(steps) if step.state == "adopted"]
+        adopted_work = "\n".join(step.text for step in adopted)
         if unresolved or computable or not concepts or not correct_answer.strip() or not _has_prose(adopted_work):
             return outcome
 
@@ -633,6 +656,7 @@ class MisconceptionDiagnoser:
             raw = llm_call(prompt)
         except Exception as error:
             outcome.pop("abstention_reason")
+            outcome.pop("distinguishing_step")
             return {
                 **outcome, "diagnosis_status": "provider_error", "error_type": type(error).__name__,
                 "needs_distinguishing_step": False,
@@ -643,17 +667,23 @@ class MisconceptionDiagnoser:
             outcome["abstention_reason"] = "missing_first_divergence"
         elif candidate is None:
             outcome.pop("abstention_reason")
+            outcome.pop("distinguishing_step")
             outcome.update(diagnosis_status="parse_error", error_reason="invalid_concept_response",
                            needs_distinguishing_step=False)
         else:
-            step = next((quote for source in adopted
-                         if (quote := _quoted_step(parsed.get("student_step"), source))), "")
-            correct_step = _quoted_step(parsed.get("correct_step"), correct_answer)
-            if (_has_prose(step) and _has_prose(correct_step) and not has_structural_work(step)
-                    and tokenize_bilingual(step) != tokenize_bilingual(correct_step)):
-                outcome.update(attributed_id=candidate, student_step=step, diagnosis_status="attributed",
+            evidence = next(((step, quote) for step in adopted
+                             if (quote := _quoted_step(parsed.get("student_step"), step.text))), None)
+            reference = _quoted_step(parsed.get("correct_step"), correct_answer)
+            if (evidence and reference and _has_prose(evidence[1][0]) and _has_prose(reference[0])
+                    and not has_structural_work(evidence[1][0])
+                    and tokenize_bilingual(evidence[1][0]) != tokenize_bilingual(reference[0])):
+                step, quote = evidence
+                outcome.update(attributed_id=candidate, student_step=quote[0], diagnosis_status="attributed",
+                               student_step_span=(step.span[0] + quote.start(), step.span[0] + quote.end()),
+                               student_step_proposer=step.proposer, correction_target_span=step.correction_target,
                                needs_distinguishing_step=False)
                 outcome.pop("abstention_reason")
+                outcome.pop("distinguishing_step")
             else:
                 outcome["abstention_reason"] = "missing_first_divergence"
         return outcome
