@@ -765,7 +765,7 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
         else:
             tool_choice = ('required' if forced_tools else 'auto') if offered else None
             request_thinking = chat_thinking and tool_choice != 'required'
-            request_timeout = 75 if course_visual else standard_request_timeout
+            request_timeout = 75 if course_visual or request_thinking else standard_request_timeout
             request_max_tokens = max(policy['max_tokens'], 2048) if request_thinking else policy['max_tokens']
             remaining = deadline - monotonic()
             if remaining <= 0:

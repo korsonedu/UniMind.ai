@@ -18,7 +18,9 @@ from unicodedata import normalize
 import httpx
 import numpy as np
 
-from .misconception_counterfactual import has_structural_work, matching_counterfactuals, parse_step_states, validate_rules
+from .misconception_counterfactual import (
+    has_structural_work, has_unresolved_alternatives, matching_counterfactuals, parse_step_states, validate_rules,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -587,7 +589,10 @@ class MisconceptionDiagnoser:
     def _attribute(self, question, correct_answer, student_answer, llm_call) -> dict:
         """Separate deterministic mathematical evidence from explicit conceptual evidence."""
         steps = parse_step_states(student_answer)
-        matches, computable = matching_counterfactuals(question, correct_answer, steps, self._rule_entries)
+        unresolved = has_unresolved_alternatives(steps)
+        matches, computable = ({}, False) if unresolved else matching_counterfactuals(
+            question, correct_answer, steps, self._rule_entries,
+        )
         if len(matches) == 1:
             rule, step = next(iter(matches.items()))
             return {
@@ -600,13 +605,14 @@ class MisconceptionDiagnoser:
             "attributed_id": None, "student_step": "", "error_rule": None,
             "diagnosis_status": "abstain", "diagnosis_stage": "counterfactual",
             "needs_distinguishing_step": True,
-            "abstention_reason": "multiple_rules_match" if matches else "no_rule_matches",
+            "abstention_reason": ("unresolved_alternatives" if unresolved else
+                                  "multiple_rules_match" if matches else "no_rule_matches"),
         }
         concepts = {entry.misconception_id: entry.name for entry in self.catalog if entry.conceptual}
         # Mathematical traces with no unique rule match cannot be promoted by a text claim.
         adopted = [step.text for step in steps if step.state == "adopted"]
         adopted_work = "\n".join(adopted)
-        if computable or not concepts or not correct_answer.strip() or not _has_prose(adopted_work):
+        if unresolved or computable or not concepts or not correct_answer.strip() or not _has_prose(adopted_work):
             return outcome
 
         lines = "\n".join(f"- [{mid}] {name}" for mid, name in concepts.items())

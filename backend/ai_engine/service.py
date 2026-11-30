@@ -27,6 +27,10 @@ from .tool_policy import READ_ONLY_TOOLS
 logger = logging.getLogger(__name__)
 
 
+class _IncompleteProviderStream(ValueError):
+    """The provider ended the stream without a terminal finish reason."""
+
+
 class _ProviderAdapter(HTTPAdapter):
     def send(self, request, *, timeout=None, **kwargs):
         if isinstance(timeout, (int, float)):
@@ -392,7 +396,7 @@ class AIEngine:
                 for field in ('name', 'arguments'):
                     call['function'][field] += function.get(field) or ''
         if not finish:
-            raise ValueError('Incomplete model stream')
+            raise _IncompleteProviderStream('Incomplete model stream')
         return {'choices': [{'finish_reason': finish, 'message': {
             'content': text, 'reasoning_content': reasoning, 'tool_calls': [calls[key] for key in sorted(calls)],
         }}], 'usage': usage, **({'model': model} if model else {})}
@@ -615,14 +619,15 @@ class AIEngine:
                     ) from e
                 return None
             except ValueError as e:
-                logger.exception("AI 返回 JSON 解析失败: %s", e)
+                category = 'incomplete' if isinstance(e, _IncompleteProviderStream) else 'invalid_json'
+                logger.exception("AI 返回异常: category=%s error=%s", category, e)
                 msg = "AI 服务返回格式异常，请稍后重试。"
                 duration_ms = int((time.monotonic() - started_at) * 1000)
                 record_ai_operation(
                     operation=operation,
                     success=False,
                     duration_ms=duration_ms,
-                    error_category='invalid_json',
+                    error_category=category,
                     metadata={**request_metadata, 'attempts': attempt + 1},
                 )
                 if raise_on_error:
@@ -630,7 +635,7 @@ class AIEngine:
                         msg,
                         status_code=502,
                         retryable=True,
-                        error_category='invalid_json',
+                        error_category=category,
                     ) from e
                 return None
             except AIExecutionCancelled:

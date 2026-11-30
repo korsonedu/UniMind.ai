@@ -505,6 +505,11 @@ def test_unconfirmed_computable_work_abstains(question, student_answer, reason):
         ("I first wrote x²+9, but actually x²+6x+9", ["self_corrected", "adopted"]),
         ("x²+9 is incorrect; x²+6x+9", ["rejected", "adopted"]),
         ("I first wrote x²+9. This is incorrect. x²+6x+9", ["self_corrected", "rejected", "adopted"]),
+        ("I wrote x²+9. The two terms are squared separately. Actually, x²+6x+9.",
+         ["self_corrected", "adopted", "adopted"]),
+        ("第1步：x²+9。第2步：x=3。第1步作废。更正第1步为 x²+6x+9。",
+         ["self_corrected", "adopted", "rejected", "adopted"]),
+        ("I have x²+9; or x²+6x+9.", ["tentative", "tentative"]),
         ("I got 2.5 + 3.7 = 6.2", ["adopted"]),
     ],
 )
@@ -539,6 +544,22 @@ def test_arithmetic_rule_does_not_bridge_rejected_intermediate_steps():
         llm_call=lambda _: pytest.fail("Expected local abstention"),
     )
     assert result["diagnosis_status"] == "abstain"
+
+
+@pytest.mark.parametrize(("work", "expected", "reason"), [
+    ("I wrote y²+16. Squaring each term seemed reasonable. Actually y²+8y+16.", None, "no_rule_matches"),
+    ("I get y²+16. I am deciding between either y²+16 or y²+8y+16.", None, "unresolved_alternatives"),
+    ("Either y²+16 or y²+8y+16. I choose y²+16.", "drop_cross_term", None),
+])
+def test_counterfactual_uses_final_adopted_expansion(work, expected, reason):
+    result = get_default_diagnoser().diagnose_with_llm(
+        question="Expand (y+4)².",
+        correct_answer="(y+4)²=y²+8y+16",
+        student_answer=work,
+        llm_call=lambda _: pytest.fail("Expected local diagnosis"),
+    )
+    assert result["error_rule"] == expected
+    assert result.get("abstention_reason") == reason
 
 
 @pytest.mark.parametrize(

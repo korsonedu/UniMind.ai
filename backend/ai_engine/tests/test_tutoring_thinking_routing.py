@@ -144,7 +144,7 @@ def test_legacy_tool_stream_does_not_show_reasoning_only_final_reply(monkeypatch
 
 @pytest.mark.django_db
 @pytest.mark.parametrize('has_image,thinking,turn_budget,initial_timeout', [
-    (False, True, 60, 20),
+    (False, True, 60, 60),
     (True, True, 120, 75),
     (True, False, 120, 75),
     (False, False, 60, 20),
@@ -267,6 +267,10 @@ def test_both_ulr_turns_include_the_same_disclosure_policy(monkeypatch, settings
         '服务端给出的提交状态', '正文、卡片及其图中标记遵守同一披露尺度',
     ))
     assert ('当前正式任务尚未核验提交' in prompt) == formal
+    if formal:
+        assert 'present_learning_visual' not in {
+            tool['function']['name'] for tool in provider.call_args.kwargs['tools']
+        }
 
 
 @pytest.mark.parametrize('message,attached,expected', [
@@ -274,8 +278,12 @@ def test_both_ulr_turns_include_the_same_disclosure_policy(monkeypatch, settings
     ('What does this diagram show?', True, True),
     ('Can you draw a graph of this function?', False, True),
     ('把结构画成一张示意图。', False, True),
-    ('Please do not draw a diagram.', True, False),
-    ('只用文字解释，请不要画图。', False, False),
+    ('Please do not draw a diagram.', True, True),
+    ('不要画柱状图，请画折线图。', True, True),
+    ('Do not draw a bar chart. Plot a line chart instead.', False, True),
+    ('只用文字解释这个函数。', False, False),
+    ('Text only, please. Describe the trend.', True, False),
+    ('先只用文字解释，再画一张示意图。', True, True),
 ])
 def test_presentation_tool_respects_the_requested_format(message, attached, expected):
     from ai_assistant.services.runtime.tool_routing import grouped_tools
@@ -288,6 +296,40 @@ def test_presentation_tool_respects_the_requested_format(message, attached, expe
     assert not grouped_tools([], message, attached_visual=attached)[0]
 
 
+@pytest.mark.django_db
+def test_chart_type_switch_executes_the_initial_tool_and_returns_line_card(monkeypatch, settings, user):
+    from ai_assistant.models import AIChatMessage, Bot, Conversation
+    from ai_assistant.services.runtime.ulr_runtime import run_turn
+    from users.models import CourseStudentStatus
+
+    settings.UNIMIND_LEARNING_RUNTIME = 'ulr'
+    settings.UNIMIND_CONTENT_INSTITUTION_ID = 'global'
+    settings.USE_MEM0 = False
+    CourseStudentStatus.objects.create(user=user, is_course_student=True)
+    bot = Bot.objects.create(name='小宇', is_xiaoyu=True)
+    room = Conversation.objects.create(user=user, bot=bot, conversation_id=uuid4())
+    message = '不要画柱状图，请画一张连接 (1, 2) 和 (2, 5) 的折线图。'
+    question = AIChatMessage.objects.create(user=user, bot=bot, conversation_id=room.conversation_id,
+                                            role='user', content=message)
+    claims = {'message_id': question.pk, 'conversation_id': str(room.conversation_id), 'bot_id': bot.pk}
+    points = [{'x': 1, 'y': 2}, {'x': 2, 'y': 5}]
+    visual = {'type': 'function_graph', 'payload': {'expressions': [{'points': points}]}}
+    provider = MagicMock(side_effect=[
+        {'choices': [{'finish_reason': 'tool_calls', 'message': {'tool_calls': [{
+            'id': 'line-chart', 'type': 'function',
+            'function': {'name': 'present_learning_visual', 'arguments': json.dumps(visual)},
+        }]}}]},
+        {'choices': [{'finish_reason': 'stop', 'message': {'content': '折线经过两点。'}}]},
+    ])
+    monkeypatch.setattr(AIEngine, 'call_provider', provider)
+
+    _, cards, *_ = run_turn(user, message, claims, lambda event: None, source=question.pk, check_active=lambda: None)
+
+    assert 'present_learning_visual' in {tool['function']['name'] for tool in provider.call_args_list[0].kwargs['tools']}
+    assert len(cards) == 1 and cards[0]['type'] == 'function_graph'
+    assert cards[0]['payload']['expressions'][0]['points'] == points
+
+
 @pytest.fixture
 def provider_transport(monkeypatch, settings):
     from ai_engine import service
@@ -296,6 +338,22 @@ def provider_transport(monkeypatch, settings):
     settings.UNIMIND_DSH_GENERATION_ENABLED = False
     monkeypatch.setattr(AICircuitBreaker, 'record_failure', MagicMock())
     return service
+
+
+@pytest.mark.parametrize('invalid_json', [False, True])
+def test_provider_stream_distinguishes_missing_finish_from_invalid_json(
+        monkeypatch, provider_transport, invalid_json):
+    monkeypatch.setenv('LLM_API_KEY', 'test-key')
+    response = stream_response([{'content': '未完成'}], None)
+    if invalid_json:
+        response.iter_lines.return_value = iter([b'data: invalid-json'])
+    monkeypatch.setattr(provider_transport._session, 'post', MagicMock(return_value=response))
+
+    with pytest.raises(AICallError) as caught:
+        AIEngine.call_provider([], operation=PLANNER, raise_on_error=True,
+                               on_text=lambda text: None, max_retries=0)
+
+    assert caught.value.error_category == ('invalid_json' if invalid_json else 'incomplete')
 
 
 @pytest.mark.parametrize('transport', ['json', 'callback', 'generator'])
