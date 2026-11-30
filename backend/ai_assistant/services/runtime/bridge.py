@@ -16,7 +16,7 @@ from ai_assistant.services.learning_experiments import EXPERIMENT_BUILDERS
 from ai_assistant.services.state.sdtm.memory_core import fact_snapshot
 from ai_assistant.services.tool_executor import PlannerToolExecutor, set_permitted_tools
 from ai_assistant.services.views.cards import build_tool_card, build_learning_visual, PRESENTATION_TOOL
-from ai_assistant.services.runtime.tool_routing import grouped_tools
+from ai_assistant.services.runtime.tool_routing import DRAWING_TOOLS, blocks_visuals, grouped_tools
 from ai_assistant.services.facts import learning_diagnostics
 from ai_assistant.services.facts.learning_recall import RECALL_TOOL, SOURCE_TOOL, read_learning_source, recall, record_recall_sources
 from ai_assistant.services.runtime.mcp_client import call_external_mcp_tool, external_mcp_tools_for_user, mcp_client_enabled
@@ -134,7 +134,8 @@ def context_memory(user, chat_context=None):
     return question_facts(user, chat_context) if active() else memory_snapshot(user)
 
 
-def build_context(user, message, recent_messages=None, chat_context=None, *, ulr=False, workbench_tools=(), attached_visual=False):
+def build_context(user, message, recent_messages=None, chat_context=None, *, ulr=False, workbench_tools=(),
+                  attached_visual=False, block_visuals=False):
     from users.learning import cohort_info
     from ai_assistant.services.learning_experiments import VISUAL_DEMO_REQUEST
     cohort = cohort_info(user)
@@ -164,10 +165,13 @@ def build_context(user, message, recent_messages=None, chat_context=None, *, ulr
     planning = planning_for_chat(user, chat_context)
     if not planning:
         allowed = [tool for tool in allowed if tool['function']['name'] not in PROJECT_LEARNING_NAMES]
+    block_visuals = block_visuals or blocks_visuals(message)
+    if block_visuals:
+        allowed = [tool for tool in allowed if tool['function']['name'] not in DRAWING_TOOLS]
     visual_request = executor.interaction_request if executor else ''
     routing_message = visual_request if VISUAL_DEMO_REQUEST.search(visual_request) else message
     selected, groups, initial = grouped_tools(allowed, routing_message, recent_messages, project=planning,
-                                              attached_visual=attached_visual)
+                                              attached_visual=attached_visual, block_visuals=block_visuals)
     context = {
         'protocol': 'unimind.dsh.m0.v1',
         'student': {'id': user.pk, 'name': user.nickname or user.username, 'cohort': cohort},
@@ -214,7 +218,7 @@ def build_context(user, message, recent_messages=None, chat_context=None, *, ulr
         context['learning_experiments'] = conversation_experiments(user, chat_context['conversation_id'])
         context['model_policy'].update(operation='assistant.chat.planner.prototype', max_requests=6, max_tokens=8192)
         prompt_dir = Path(settings.BASE_DIR) / 'prompts/ai_assistant/bots/xiaoyu'
-        can_build = bool(EXPERIMENT_BUILDERS & executor._permitted_tool_definitions.keys())
+        can_build = not block_visuals and bool(EXPERIMENT_BUILDERS & executor._permitted_tool_definitions.keys())
         authoring_hint = '读取已有实验或注册和读取会话计算工具'
         if can_build:
             from ai_assistant.services.views.learning_components import catalog
@@ -263,6 +267,15 @@ def execute_tool(user, name, arguments, memory_version, source=None, chat_contex
         from ai_assistant.services.facts.teaching_sidecar import observe, record_tool_result
         observe(record_tool_result, user, chat_context, name, arguments, result, channel=observation_channel)
         return result
+
+    if name in DRAWING_TOOLS and chat_context and practice_questions is None:
+        # Remote DSH tool calls authorize against the persisted student message.
+        current = AIChatMessage.objects.filter(
+            pk=chat_context.get('message_id'), user=user, role='user',
+            conversation_id=chat_context.get('conversation_id'), bot_id=chat_context.get('bot_id'),
+        ).values_list('content', flat=True).first()
+        if current is None or blocks_visuals(current):
+            raise PermissionDenied('当前学生请求不允许生成图示。')
 
     prototype_names = EXPERIMENT_BUILDERS | {'read_learning_experiment', 'register_session_tool', 'read_session_tool'}
     if name in prototype_names or name.startswith('session_'):

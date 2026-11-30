@@ -8,15 +8,36 @@ from .ulr_continuation import SHORT_ACCEPTANCES, short_reply
 
 
 _DIAGRAM_REQUEST = re.compile(
-    r"(?:画|绘制|生成|给我|做一张).{0,12}(?:图示|图解|示意图|图表|曲线|草图|图)"
-    r"|\b(?:draw|sketch|plot|make|create|generate|give|show|illustrate)\b[^.!?\n]{0,35}"
+    r"(?:画|绘制|生成|给我|做一张|改成|换成|改用|替换为|切换为)[^。！？；\n]{0,48}(?:图示|图解|示意图|图表|曲线|草图|图)"
+    r"|\b(?:draw|sketch|plot|make|create|generate|give|show|illustrate|replace|switch)\b[^.!?\n]{0,35}"
     r"\b(?:diagram|figure|graph|chart|sketch|plot)\b"
     r"|\b(?:draw|sketch|plot)\s+(?:it|this|them)\b", re.I,
 )
 _TEXT_ONLY = re.compile(
-    r"(?:只(?:用|要|写)|仅(?:用|需|限)).{0,4}(?:文字|文本|正文)"
-    r"|\b(?:text only|words only|only (?:in )?(?:text|words))\b", re.I,
+    r"(?:只(?:用|要|写)|仅(?:用|需|限)).{0,4}(?:文字|文本|正文)|纯(?:文字|文本)"
+    r"|\b(?:(?:text|words)[ -]only|only (?:in )?(?:text|words)|(?:just|in) (?:plain )?text)\b", re.I,
 )
+_DRAW_CLAUSE = re.compile(r"[!?;。！？；\n]+|\.(?!\d)|(?<!\d)[,，]|\b(?:but|instead)\s+(?=\w)|(?:但是|而是)", re.I)
+_NO_DIAGRAM = re.compile(
+    r"(?:不(?:要|用|必|需要)|别|无需).{0,5}(?:画|绘制|作图|图示|图表|示意图|配图|插图)"
+    r"|\b(?:do not|don['’]t|never|no need to)\s+(?:draw|sketch|plot|generate|make|show|include|use)\b"
+    r"[^.!?\n]{0,35}\b(?:diagram|figure|graph|chart|sketch|plot|it|this|them)s?\b"
+    r"|\b(?:no|without)\s+(?:(?:a|an|any)\s+)?(?:diagram|figure|graph|chart|sketch|plot)s?\b", re.I,
+)
+_AFTER_TEXT = re.compile(r"\b(?:then|afterwards)\b|(?:再|然后)", re.I)
+DRAWING_TOOLS = EXPERIMENT_BUILDERS | {'present_learning_visual'}
+
+
+def blocks_visuals(message):
+    """Use the current request to keep explicitly excluded visuals out of the turn."""
+    if mode := _TEXT_ONLY.search(message):
+        # A request can deliberately scope text-only to the first part of a turn.
+        clauses = _AFTER_TEXT.split(message[mode.end():])[1:]
+    elif _NO_DIAGRAM.search(message):
+        clauses = _DRAW_CLAUSE.split(message)
+    else:
+        return False
+    return not any(_DIAGRAM_REQUEST.search(clause) and not _NO_DIAGRAM.search(clause) for clause in clauses)
 
 
 GROUPS = {
@@ -54,18 +75,18 @@ GROUPS = {
 }
 
 
-def grouped_tools(allowed, message, recent_messages=None, project=False, *, attached_visual=False):
+def grouped_tools(allowed, message, recent_messages=None, project=False, *, attached_visual=False, block_visuals=False):
     if (recent_messages and len(recent_messages) >= 2
             and recent_messages[-2]['role'] == 'user' and recent_messages[-1]['role'] == 'assistant'
             and short_reply(message) in SHORT_ACCEPTANCES):
         # This only selects tools to show. The model still receives the actual reply and its context.
         message = recent_messages[-2]['content']
     diagram_request = _DIAGRAM_REQUEST.search(message)
-    # Leave mixed instructions to the teaching call. An exclusion can concern only one chart type.
-    text_only = bool(_TEXT_ONLY.search(message)) and not diagram_request
+    block_visuals = block_visuals or blocks_visuals(message)
     definitions = {t['function']['name']: t for t in allowed}
-    if text_only:
-        definitions.pop('present_learning_visual', None)
+    if block_visuals:
+        for name in DRAWING_TOOLS:
+            definitions.pop(name, None)
     groups = {key: {'title': title, 'description': description,
                    'tools': [definitions[name] for name in names if name in definitions]}
               for key, (title, description, names) in GROUPS.items()}
@@ -107,7 +128,7 @@ def grouped_tools(allowed, message, recent_messages=None, project=False, *, atta
         initial = 'project'
     if project and initial not in ('interactive', 'authoring', 'presentation', 'knowledge') and any(word in message for word in ('任务', '原作答', '评价', '成果', '复盘', '补救', '复测', '提交')):
         initial = 'tasks'
-    if can_build and not text_only and not exercise_request and VISUAL_DEMO_REQUEST.search(message):
+    if can_build and not exercise_request and VISUAL_DEMO_REQUEST.search(message):
         initial = 'interactive' if '题' in message else 'authoring'
     if 'external_mcp' in groups and not exercise_request and any(word in message.lower() for word in (
         'notion', 'obsidian', 'github', 'google drive', 'onedrive', 'dropbox', 'zotero', 'anki',

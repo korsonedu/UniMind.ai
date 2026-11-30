@@ -225,7 +225,11 @@ def test_tutoring_round_trip_keeps_reasoning_private_and_caps_request_timeout(
 
 @pytest.mark.django_db
 @pytest.mark.parametrize('formal', [False, True])
-def test_both_ulr_turns_include_the_same_disclosure_policy(monkeypatch, settings, user, formal):
+@pytest.mark.parametrize('student_request', [
+    '我已经算出结果了，只给我一个提示。',
+    '我已经在聊天里提交了。请核对做完的解法和最终结论。',
+])
+def test_both_ulr_turns_include_the_same_disclosure_policy(monkeypatch, settings, user, formal, student_request):
     from ai_assistant.models import AIChatMessage, Bot, Conversation, ConversationProject, ProjectLearning
     from ai_assistant.services.learning_tasks import create_task
     from ai_assistant.services.runtime.ulr_runtime import run_turn
@@ -247,7 +251,7 @@ def test_both_ulr_turns_include_the_same_disclosure_policy(monkeypatch, settings
         metadata['learning_activity'] = {'task': {'id': str(task.pk)}}
     room = Conversation.objects.create(user=user, bot=bot, project=project, conversation_id=uuid4())
     question = AIChatMessage.objects.create(user=user, bot=bot, conversation_id=room.conversation_id,
-        role='user', content='我算完了，能看看这一步吗？', metadata=metadata)
+        role='user', content=student_request, metadata=metadata)
     claims = {'message_id': question.pk, 'conversation_id': str(room.conversation_id), 'bot_id': bot.pk}
     provider = MagicMock(return_value={'choices': [{'finish_reason': 'stop', 'message': {'content': '请验算这一步。'}}]})
     monkeypatch.setattr(AIEngine, 'call_provider', provider)
@@ -265,7 +269,10 @@ def test_both_ulr_turns_include_the_same_disclosure_policy(monkeypatch, settings
         '核对：', '后续步骤', '明确判断学生原答案是否成立', '完整解析：', '独立的致命错误',
         '只给明确判断、第一处分歧和一个可立即执行的修正步骤',
         '服务端给出的提交状态', '正文、卡片及其图中标记遵守同一披露尺度',
+        '即使已经写出了结果，也按提示处理', '让学生自己完成这一步', '沿已展示的推导算到需要核对的结论',
     ))
+    assert provider.call_args.args[0][1]['content'] == student_request
+    assert provider.call_count == 1
     assert ('当前正式任务尚未核验提交' in prompt) == formal
     if formal:
         assert 'present_learning_visual' not in {
@@ -278,9 +285,14 @@ def test_both_ulr_turns_include_the_same_disclosure_policy(monkeypatch, settings
     ('What does this diagram show?', True, True),
     ('Can you draw a graph of this function?', False, True),
     ('把结构画成一张示意图。', False, True),
-    ('Please do not draw a diagram.', True, True),
+    ('Please do not draw a diagram.', True, False),
+    ('Use text only. Do not draw a diagram.', True, False),
+    ('Just describe it in text. No graph, chart or plot please.', True, False),
+    ('只用文字说明，别画图。', True, False),
     ('不要画柱状图，请画折线图。', True, True),
     ('Do not draw a bar chart. Plot a line chart instead.', False, True),
+    ("Don't draw a bar chart; switch to a line chart instead.", False, True),
+    ('换成折线图。', False, True),
     ('只用文字解释这个函数。', False, False),
     ('Text only, please. Describe the trend.', True, False),
     ('先只用文字解释，再画一张示意图。', True, True),
@@ -294,6 +306,51 @@ def test_presentation_tool_respects_the_requested_format(message, attached, expe
         ['present_learning_visual', 'find_learning_tools'] if expected else [])
     assert ('presentation' in groups) is expected
     assert not grouped_tools([], message, attached_visual=attached)[0]
+
+
+@pytest.mark.django_db
+def test_explicit_text_only_rejects_unoffered_drawing_in_both_executors(monkeypatch, settings, user):
+    from rest_framework.exceptions import PermissionDenied
+    from ai_assistant.models import AIChatMessage, Bot, Conversation
+    from ai_assistant.services.runtime.bridge import build_context, execute_tool
+    from ai_assistant.services.runtime.ulr_runtime import run_turn
+    from users.models import CourseStudentStatus
+
+    settings.UNIMIND_LEARNING_RUNTIME = 'ulr'
+    settings.UNIMIND_CONTENT_INSTITUTION_ID = 'global'
+    settings.USE_MEM0 = False
+    CourseStudentStatus.objects.create(user=user, is_course_student=True)
+    bot = Bot.objects.create(name='小宇', is_xiaoyu=True)
+    room = Conversation.objects.create(user=user, bot=bot, conversation_id=uuid4())
+    message = 'Use text only. Do not draw a diagram. Describe the graph in my sketch.'
+    current = AIChatMessage.objects.create(user=user, bot=bot, conversation_id=room.conversation_id,
+        role='user', content=message, metadata={'chat_images': [{'url': 'https://example.invalid/diagram.png'}]})
+    claims = {'message_id': current.pk, 'conversation_id': str(room.conversation_id), 'bot_id': bot.pk}
+    graph = {'type': 'function_graph', 'payload': {'expressions': [{'points': [{'x': 0, 'y': 1}, {'x': 1, 'y': 2}]}]}}
+    context = build_context(user, message, chat_context=claims, attached_visual=True)
+    for tools in (context['tools'], context['available_tools']):
+        assert 'present_learning_visual' not in {tool['function']['name'] for tool in tools}
+    assert 'presentation' not in context['tool_groups']
+    with pytest.raises(PermissionDenied, match='不允许生成图示'):
+        execute_tool(user, 'present_learning_visual', graph, context['memory']['version'], chat_context=claims)
+
+    provider = MagicMock(side_effect=[
+        {'choices': [{'finish_reason': 'tool_calls', 'message': {'tool_calls': [{
+            'id': 'unsolicited-chart', 'type': 'function',
+            'function': {'name': 'present_learning_visual', 'arguments': json.dumps(graph)},
+        }]}}]},
+        {'choices': [{'finish_reason': 'stop', 'message': {'content': 'The line rises.'}}]},
+    ])
+    monkeypatch.setattr(AIEngine, 'call_provider', provider)
+    content, cards, *_ = run_turn(user, message, claims, lambda event: None,
+                                source=current.pk, check_active=lambda: None)
+
+    assert content == 'The line rises.'
+    assert cards == []
+    assert all('present_learning_visual' not in {tool['function']['name'] for tool in call.kwargs['tools'] or []}
+               for call in provider.call_args_list)
+    reply_to_tool = json.loads(provider.call_args_list[1].args[0][-1]['content'])
+    assert reply_to_tool['error']['code'] == 'unknown_tool'
 
 
 @pytest.mark.django_db

@@ -24,6 +24,7 @@ from ai_assistant.services.learning_experiments import EXPERIMENT_BUILDERS, EXER
 from ai_assistant.services.learning_knowledge import probe_question_in_reply
 from ai_assistant.services.project_learning_tools import PROGRESS_STRATEGY_TOOL, planning_for_chat
 from ai_assistant.services.views.ulr_artifacts import TurnArtifacts
+from ai_assistant.services.runtime.tool_routing import blocks_visuals
 from ai_assistant.services.runtime.ulr_continuation import (
     ACKNOWLEDGEMENTS, CONTINUATION_NAME, CONTINUATION_TOOL, checkpoint_question, paced_step, prepare_checkpoint, resolve_reply, short_reply,
 )
@@ -120,6 +121,7 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
     experiment_deadline = started_at + 120
     standard_request_timeout = 20
     current = task_message(user, chat_context, message)
+    block_visuals = blocks_visuals(current.content)
     task = selected_task(user, chat_context, current)
     if task:
         # Selected tasks bypass the project prompt, including its provenance freeze.
@@ -202,7 +204,8 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
             workbench_tools = include_workbench_tools([], workbench_executor, 'planner')
         route_message = f"{continuation['goal']}。{continuation['next_step']}" if resolution else message
         context = build_context(user, route_message, recent_messages=recent, chat_context=chat_context, ulr=True,
-                                workbench_tools=workbench_tools, attached_visual=bool(course_visual))
+                                workbench_tools=workbench_tools, attached_visual=bool(course_visual),
+                                block_visuals=block_visuals)
         prompt = context['system_prompt']
         experiment_prompt = context.get('experiment_prompt', '')
         if experiment_prompt and context.get('routing', {}).get('initial_group') in ('authoring', 'interactive'):
