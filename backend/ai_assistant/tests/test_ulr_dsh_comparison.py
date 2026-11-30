@@ -873,7 +873,9 @@ def test_ulr_and_dsh_course_source(auth_client, user, settings, tmp_path, live_s
             assert len({row['attempt_id'] for row in observed}) == int(bool(observed))
             for row, call in zip(observed, model_calls[prior:count], strict=True):
                 assert row['model'] == call['model'] and row['reported_model'] == 'deepseek-flash'
-                assert int(row['max_output_tokens']) == call['max_tokens' if engine == 'dsh' else 'max_completion_tokens']
+                assert int(row['max_output_tokens']) == (
+                    call['max_tokens'] if 'max_tokens' in call else call['max_completion_tokens']
+                )
                 tool_list = [tool['name'] if engine == 'dsh' else tool['function']['name'] for tool in call.get('tools', [])]
                 assert row['offered_tools'] == ','.join(tool_list)
             assert stats['first_visible_text_ms'] <= stats['elapsed_ms']

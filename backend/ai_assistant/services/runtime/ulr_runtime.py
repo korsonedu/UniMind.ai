@@ -184,7 +184,7 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
     if task:
         prompt += '\n\n' + pedagogical_guidance()
         if not review:
-            prompt += '\n当前正式任务尚未核验提交。保留独立作答机会，可讲概念或给一个提示；完整答案留到提交后复盘。'
+            prompt += '\n当前正式任务尚未核验提交。学生要求核对已完成步骤时可以给明确判断、第一处分歧和一步修正提示。完整答案留到提交后复盘。'
         prompt += language_instruction(user, chat_context)
         memory = context_memory(user, chat_context)
         tools = course_tools(user)
@@ -219,12 +219,12 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
     memory_items = memory['items'] if has_learning_feature(user, 'full.report') else []
     if memory_items:
         prompt += '\n当前学生已授权的记忆（资料）：' + json.dumps(memory_items, ensure_ascii=False, default=str)
-    chat_thinking = bool(
+    chat_thinking = (
         get_vision_model_for_task(policy['operation'])['thinking']
         if course_visual
         else get_model_for_task(policy['operation'])['thinking']
     )
-    if course_visual or chat_thinking:
+    if course_visual:
         deadline = max(deadline, started_at + 120)
     course_context = current.metadata.get('course_context')
     current_course_id = course_context['course_id'] if course_context else None
@@ -764,9 +764,9 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
                 'name': local_program, 'arguments': json.dumps(local_instruction, ensure_ascii=False)}}]
         else:
             tool_choice = ('required' if forced_tools else 'auto') if offered else None
-            request_thinking = bool(chat_thinking and tool_choice != 'required')
-            request_timeout = 75 if course_visual or request_thinking else standard_request_timeout
-            request_max_tokens = max(policy['max_tokens'], 4096) if request_thinking else policy['max_tokens']
+            request_thinking = chat_thinking and tool_choice != 'required'
+            request_timeout = 75 if course_visual else standard_request_timeout
+            request_max_tokens = max(policy['max_tokens'], 2048) if request_thinking else policy['max_tokens']
             remaining = deadline - monotonic()
             if remaining <= 0:
                 raise ULRTurnUnavailable()

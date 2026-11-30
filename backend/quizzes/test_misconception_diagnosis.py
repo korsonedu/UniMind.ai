@@ -4,7 +4,7 @@ import re
 import httpx
 import pytest
 
-from quizzes.services.misconception_counterfactual import has_structural_work
+from quizzes.services.misconception_counterfactual import has_structural_work, parse_step_states
 from quizzes.services.misconception_diagnosis import (
     CORE_SUBJECT_MISCONCEPTIONS,
     EmbeddingValidationError,
@@ -493,9 +493,52 @@ def test_unconfirmed_computable_work_abstains(question, student_answer, reason):
         question=question, student_answer=student_answer, llm_call=lambda _: pytest.fail("Expected local abstention"),
     )
     assert result["attributed_id"] is None
-    assert result["diagnosis_status"] == "abstained"
+    assert result["diagnosis_status"] == "abstain"
     assert result["abstention_reason"] == reason
     assert result["needs_distinguishing_step"]
+
+
+@pytest.mark.parametrize(
+    ("work", "states"),
+    [
+        ("不是 x²+9，而是 x²+6x+9", ["rejected", "adopted"]),
+        ("I first wrote x²+9, but actually x²+6x+9", ["self_corrected", "adopted"]),
+        ("x²+9 is incorrect; x²+6x+9", ["rejected", "adopted"]),
+        ("I first wrote x²+9. This is incorrect. x²+6x+9", ["self_corrected", "rejected", "adopted"]),
+        ("I got 2.5 + 3.7 = 6.2", ["adopted"]),
+    ],
+)
+def test_student_step_states_are_ordered(work, states):
+    assert [step.state for step in parse_step_states(work)] == states
+
+
+@pytest.mark.parametrize(
+    "work",
+    [
+        "不是 x²+9，而是 x²+6x+9",
+        "I first wrote x²+9, but actually x²+6x+9",
+        "I substituted x = 3, then x² + 9",
+        "I have x²+9 = 18 from an earlier problem",
+    ],
+)
+def test_expansion_rule_requires_adopted_first_divergence(work):
+    result = get_default_diagnoser().diagnose_with_llm(
+        question="Expand (x+3)².",
+        correct_answer="(x+3)² = x²+6x+9",
+        student_answer=work,
+        llm_call=lambda _: pytest.fail("Expected local abstention"),
+    )
+    assert result["attributed_id"] is None
+    assert result["diagnosis_status"] == "abstain"
+
+
+def test_arithmetic_rule_does_not_bridge_rejected_intermediate_steps():
+    result = get_default_diagnoser().diagnose_with_llm(
+        question="Evaluate 11 − 3 × 7.",
+        student_answer="11−3=8. I do not use 8×5=40. 8×7=56.",
+        llm_call=lambda _: pytest.fail("Expected local abstention"),
+    )
+    assert result["diagnosis_status"] == "abstain"
 
 
 @pytest.mark.parametrize(
@@ -504,11 +547,11 @@ def test_unconfirmed_computable_work_abstains(question, student_answer, reason):
         ({"attributed_id": "inertia", "student_step": "Without force the moving object must stop",
           "correct_step": "Without force velocity stays constant"}, "attributed", "inertia"),
         ({"attributed_id": "inertia", "student_step": "An invented student premise",
-          "correct_step": "Without force velocity stays constant"}, "abstained", None),
+          "correct_step": "Without force velocity stays constant"}, "abstain", None),
         ({"attributed_id": "inertia", "student_step": "Without force the moving object must stop",
-          "correct_step": "An invented reference premise"}, "abstained", None),
-        ({"attributed_id": None}, "abstained", None),
-        ({"attributed_id": "unknown"}, "parse_failure", None),
+          "correct_step": "An invented reference premise"}, "abstain", None),
+        ({"attributed_id": None}, "abstain", None),
+        ({"attributed_id": "unknown"}, "parse_error", None),
     ],
 )
 def test_conceptual_diagnosis_requires_first_divergence_evidence(response, status, expected, caplog):
@@ -531,14 +574,37 @@ def test_conceptual_provider_error_is_logged_separately(caplog):
     def model(_prompt):
         raise RuntimeError("upstream unavailable")
 
-    with pytest.raises(RuntimeError, match="upstream unavailable"):
-        diagnoser.diagnose_with_llm(
-            question="What happens after the push?",
-            student_answer="The object stops because there is no force.",
-            correct_answer="The object keeps going at the same speed by inertia.",
-            llm_call=model,
-        )
+    result = diagnoser.diagnose_with_llm(
+        question="What happens after the push?",
+        student_answer="The object stops because there is no force.",
+        correct_answer="The object keeps going at the same speed by inertia.",
+        llm_call=model,
+    )
+    assert result["diagnosis_status"] == "provider_error"
+    assert result["error_type"] == "RuntimeError"
+    assert result["attributed_id"] is None
+    assert "abstention_reason" not in result
     assert "stage=conceptual_evidence status=provider_error" in caplog.text
+
+
+def test_conceptual_quote_cannot_use_self_corrected_work():
+    diag = MisconceptionDiagnoser([MisconceptionEntry("inertia", "Constant velocity requires force", conceptual=True)])
+
+    def model(prompt):
+        assert "Without force the moving object must stop" not in prompt
+        return json.dumps({
+            "attributed_id": "inertia",
+            "student_step": "Without force the moving object must stop",
+            "correct_step": "Without force velocity stays constant",
+        })
+
+    result = diag.diagnose_with_llm(
+        question="Predict the motion on a frictionless surface.",
+        correct_answer="Without force velocity stays constant.",
+        student_answer="Without force the moving object must stop. Actually the velocity stays constant.",
+        llm_call=model,
+    )
+    assert result["diagnosis_status"] == "abstain"
 
 
 @pytest.mark.parametrize(

@@ -282,8 +282,11 @@ class AIEngine:
             body["stream"] = True
         if tools is not None:
             body["tools"] = tools
-        thinking = config.get('thinking') and tool_choice != 'required'
+        thinking = config.get('thinking') if tool_choice != 'required' else None
         body["thinking"] = {"type": "enabled" if thinking else "disabled"}
+        if thinking == 'low' and config['model'].lower().startswith(('deepseek-v4-', 'deepseek-flash')):
+            body["reasoning_effort"] = "low"
+            body["max_tokens"] = body.pop("max_completion_tokens")
         if not thinking:
             body["messages"] = [
                 {k: v for k, v in m.items() if k != "reasoning_content"}
@@ -457,7 +460,7 @@ class AIEngine:
                     request_metadata['offered_tools'] = ','.join(tool['function']['name'] for tool in body.get('tools', ()))
                     if tool_aliases:
                         request_metadata['tool_aliases'] = ','.join(tool_aliases)
-                    request_metadata['max_output_tokens'] = body['max_completion_tokens']
+                    request_metadata['max_output_tokens'] = max_tokens
 
                 logger.info(
                     "ai.call_ai request: model=%s operation=%s tool_choice=%s thinking=%s",

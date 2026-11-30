@@ -18,11 +18,11 @@ PLANNER = 'assistant.chat.planner'
 
 
 @pytest.mark.parametrize('operation', [PLANNER, f'{PLANNER}.learning', f'{PLANNER}.prototype'])
-def test_tutoring_thinking_is_enabled_for_text_and_vision(monkeypatch, operation):
+def test_tutoring_uses_low_reasoning_effort_for_text_and_vision(monkeypatch, operation):
     monkeypatch.delenv('AI_CHAT_THINKING', raising=False)
     monkeypatch.delenv('AI_VISION_THINKING', raising=False)
-    assert get_model_for_task(operation)['thinking'] == 'high'
-    assert get_vision_model_for_task(operation)['thinking'] == 'high'
+    assert get_model_for_task(operation)['thinking'] == 'low'
+    assert get_vision_model_for_task(operation)['thinking'] == 'low'
 
 
 @pytest.mark.parametrize('operation', [f'{PLANNER}.workbench_overview', f'{PLANNER}.workbench.qbank_extract',
@@ -39,7 +39,7 @@ def test_vision_override_and_chat_opt_out_preserve_other_routes(monkeypatch, swi
     monkeypatch.delenv('AI_CHAT_THINKING', raising=False)
     monkeypatch.delenv('AI_MODEL_VISION', raising=False)
     monkeypatch.setenv('AI_VISION_THINKING', switch)
-    assert get_model_for_task(PLANNER)['thinking'] == 'high'
+    assert get_model_for_task(PLANNER)['thinking'] == 'low'
     assert get_vision_model_for_task(PLANNER)['thinking'] is None
 
     monkeypatch.setenv('AI_CHAT_THINKING', switch)
@@ -144,7 +144,7 @@ def test_legacy_tool_stream_does_not_show_reasoning_only_final_reply(monkeypatch
 
 @pytest.mark.django_db
 @pytest.mark.parametrize('has_image,thinking,turn_budget,initial_timeout', [
-    (False, True, 120, 75),
+    (False, True, 60, 20),
     (True, True, 120, 75),
     (True, False, 120, 75),
     (False, False, 60, 20),
@@ -154,6 +154,7 @@ def test_tutoring_round_trip_keeps_reasoning_private_and_caps_request_timeout(
     from ai_assistant.models import AIChatMessage, Bot, Conversation
     from ai_assistant.services.runtime import ulr_runtime
     from ai_engine import service
+    from ai_engine.observability import observe_runtime
     from users.models import CourseStudentStatus
 
     settings.UNIMIND_LEARNING_RUNTIME = 'ulr'
@@ -192,16 +193,20 @@ def test_tutoring_round_trip_keeps_reasoning_private_and_caps_request_timeout(
             elapsed = turn_budget - 7
 
     monkeypatch.setattr('ai_engine.service._session.post', post)
-    content, *_ = ulr_runtime.run_turn(user, question.content, claims, events.append, source=question.pk,
-                                       check_active=check_active)
+    with observe_runtime('ulr', claims['conversation_id']):
+        content, *_ = ulr_runtime.run_turn(user, question.content, claims, events.append, source=question.pk,
+                                           check_active=check_active)
 
     (first, first_timeout), (second, second_timeout) = requests
     assert first_timeout == initial_timeout and second_timeout == 7
     assert first['thinking'] == second['thinking'] == {'type': 'enabled' if thinking else 'disabled'}
     if thinking:
-        assert first['max_completion_tokens'] >= 4096
+        assert first['max_tokens'] == second['max_tokens'] == 2048
+        assert 'max_completion_tokens' not in first and 'max_completion_tokens' not in second
+        assert first['reasoning_effort'] == second['reasoning_effort'] == 'low'
     else:
         assert first['max_completion_tokens'] == 1024
+        assert 'reasoning_effort' not in first and 'reasoning_effort' not in second
     if has_image:
         assert first['messages'][1]['content'][-1] == {'type': 'image_url', 'image_url': {'url': image}}
         assert all(tool['function']['name'] != 'save_learning_continuation' for tool in first['tools'])
@@ -256,24 +261,31 @@ def test_both_ulr_turns_include_the_same_disclosure_policy(monkeypatch, settings
     shared_section = prompt_file.read_text(encoding='utf-8').split('教学辅导与答案披露\n', 1)[1].split('\n\n', 1)[0]
     assert shared_section in prompt
     assert all(requirement in shared_section for requirement in (
-        '未经核验的尝试', '单步作答', '第一处错误', '任何等价形式', '一个可立即执行的下一步',
-        '核对：', '后续步骤', '明确判断学生原答案是否成立', '完整解析：',
+        '第一处错误', '任何等价形式', '一个可立即执行的下一步',
+        '核对：', '后续步骤', '明确判断学生原答案是否成立', '完整解析：', '独立的致命错误',
+        '只给明确判断、第一处分歧和一个可立即执行的修正步骤',
         '服务端给出的提交状态', '正文、卡片及其图中标记遵守同一披露尺度',
     ))
     assert ('当前正式任务尚未核验提交' in prompt) == formal
 
 
-@pytest.mark.parametrize('message', [
-    '请讲解解题步骤', 'What does this diagram show?',
-    'Please do not draw a diagram.', 'Could you illustrate the force directions separately?',
+@pytest.mark.parametrize('message,attached,expected', [
+    ('请讲解解题步骤', True, True),
+    ('What does this diagram show?', True, True),
+    ('Can you draw a graph of this function?', False, True),
+    ('把结构画成一张示意图。', False, True),
+    ('Please do not draw a diagram.', True, False),
+    ('只用文字解释，请不要画图。', False, False),
 ])
-def test_presentation_tool_is_available_for_model_native_routing(message):
+def test_presentation_tool_respects_the_requested_format(message, attached, expected):
     from ai_assistant.services.runtime.tool_routing import grouped_tools
     from ai_assistant.services.views.cards import PRESENTATION_TOOL
 
-    tools, _, _ = grouped_tools([PRESENTATION_TOOL], message, attached_visual=True)
-    assert [tool['function']['name'] for tool in tools] == ['present_learning_visual', 'find_learning_tools']
-    assert not grouped_tools([], message, attached_visual=True)[0]
+    tools, groups, _ = grouped_tools([PRESENTATION_TOOL], message, attached_visual=attached)
+    assert [tool['function']['name'] for tool in tools] == (
+        ['present_learning_visual', 'find_learning_tools'] if expected else [])
+    assert ('presentation' in groups) is expected
+    assert not grouped_tools([], message, attached_visual=attached)[0]
 
 
 @pytest.fixture

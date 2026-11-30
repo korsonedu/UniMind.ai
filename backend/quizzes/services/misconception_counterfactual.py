@@ -1,9 +1,10 @@
 """Deterministic checks for explicitly supported mathematical error rules."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from fractions import Fraction
 from operator import add, mul, sub, truediv
 import re
+from typing import Literal
 from unicodedata import normalize
 
 
@@ -16,15 +17,59 @@ _EQUALITY = re.compile(r"(?<![<>])=")
 _NUMBER_EXPRESSION = re.compile(rf"\(?({_NUMBER})([+\-*/])({_NUMBER})\)?")
 _LINEAR_INEQUALITY = re.compile(rf"({_NUMBER})([a-z])({_SIGNED_CONSTANT})?(<=?|>=?)({_NUMBER})")
 _OPERATIONS = {"+": add, "-": sub, "*": mul, "/": truediv}
+_STEP_BREAK = re.compile(
+    r"[\n;；。!?！？,，]|(?<!\d)\.|\.(?!\d)|(?:-{1,2}>|→|⇒)|"
+    r"\b(?=(?:but|then I corrected)\b)|(?=但(?:是|应|我|这)|而是)", re.IGNORECASE,
+)
+StepState = Literal["adopted", "rejected", "self_corrected"]
+_REJECTED = re.compile(
+    r"\b(?:not\s+(?:that|equal|use|using|the case)|is(?:n't| not)\s+true|"
+    r"do\s+not\s+(?:get|assume|take|write|have)|(?:don't|didn't)\s+(?:get|assume|take|write|have|use|think)|"
+    r"(?:is|was|that's|this is)\s+(?:wrong|incorrect|invalid)|"
+    r"(?:reject|rule[sd]? out|discard|never used)|(?:cannot|can't)\s+(?:be|use|write)|"
+    r"(?:consider|suppose|what if|if I|I wondered whether))\b|\bnot\s*(?=[\d(+-]|[a-z]\s*[=<>^])|"
+    r"并非|不是|不等于|不能(?:写|用|取|是)|不应(?:写|用)|不成立|不对|错误|作废|划掉|排除|假设|如果|若按",
+    re.IGNORECASE,
+)
+_CORRECTION = re.compile(
+    r"^(?:(?:but\s+)?(?:actually|instead|rather|correction|wait|sorry|oops|"
+    r"(?:then\s+)?I corrected|I changed my mind|I take that back|"
+    r"(?:that|this|which)\s+(?:is|was)\s+(?:wrong|incorrect)|the correct)\b|"
+    r"(?:但(?:是)?\s*)?(?:而是|其实|改成|应(?:该)?是|更正|纠正|我改|重新算))",
+    re.IGNORECASE,
+)
 
 
 @dataclass(frozen=True)
 class Formula:
     text: str
     terms: tuple[str, ...]
+    state: StepState
 
 
-def _formulas(text: str):
+@dataclass(frozen=True)
+class WorkStep:
+    """A clause in the student's reasoning and whether it remains in use."""
+
+    text: str
+    state: StepState
+
+
+def parse_step_states(text: str) -> tuple[WorkStep, ...]:
+    steps = []
+    for part in _STEP_BREAK.split(text):
+        clause = part.strip()
+        if not clause:
+            continue
+        correction = _CORRECTION.match(clause)
+        if correction and steps and steps[-1].state == "adopted":
+            steps[-1] = replace(steps[-1], state="self_corrected")
+        state = "rejected" if _REJECTED.search(clause) else "adopted"
+        steps.append(WorkStep(clause, state))
+    return tuple(steps)
+
+
+def _formulas(text: str, state: StepState = "adopted"):
     for match in _FORMULA.finditer(normalize("NFKC", text.translate(_MATH_TRANSLATION))):
         value = match[0]
         stack = []
@@ -35,16 +80,12 @@ def _formulas(text: str):
                 break
         else:
             if not stack:
-                yield Formula(value, tuple(_EQUALITY.split(re.sub(r"\s+", "", value))))
+                yield Formula(value, tuple(_EQUALITY.split(re.sub(r"\s+", "", value))), state)
 
 
 def has_structural_work(text: str) -> bool:
     """Recognize balanced expressions, including a variable followed by an operator."""
-    return any(
-        re.search(r"[0-9a-z)](?:[<>]=?|[-+*/^])[(0-9a-z+\-]", formula.terms[0], re.IGNORECASE)
-        or len(formula.terms) > 1 and all(formula.terms)
-        for formula in _formulas(text)
-    )
+    return any(_structural(formula) for formula in _formulas(text))
 
 
 def _number_result(term: str):
@@ -58,9 +99,11 @@ def _number_result(term: str):
 
 def _joins_to(work, inputs, result):
     for formula in work:
+        if formula.state != "adopted":
+            continue
         for lhs, rhs in zip(formula.terms, formula.terms[1:]):
             if lhs in inputs and _number_result(rhs) == result:
-                return formula.text
+                return formula
     return None
 
 
@@ -87,7 +130,7 @@ def _left_to_right(match, work):
         return None
     for index, formula in enumerate(work):
         if _joins_to((formula,), {match[0], f"({a}{op}{b}){next_op}{c}"}, incorrect):
-            return formula.text
+            return formula
         partial_step = _joins_to((formula,), {f"{a}{op}{b}"}, partial)
         if partial_step and index + 1 < len(work):
             successor = work[index + 1]
@@ -95,7 +138,7 @@ def _left_to_right(match, work):
             if (first_term and first_term[2] == next_op
                     and Fraction(first_term[1]) == partial and Fraction(first_term[3]) == Fraction(c)
                     and _joins_to((successor,), {successor.terms[0]}, incorrect)):
-                return formula.text
+                return formula
     return None
 
 
@@ -108,6 +151,8 @@ def _negative_divisor(match, work):
     # Each confirmed step must still be the original inequality or its affine rearrangement.
     comparisons = [formula for formula in work if "<" in formula.text or ">" in formula.text]
     for first, second in zip(comparisons, comparisons[1:]):
+        if first.state != "adopted" or second.state != "adopted":
+            continue
         candidate = _LINEAR_INEQUALITY.fullmatch(first.terms[0])
         if candidate and candidate[2] == variable and candidate[4] == relation:
             ratio = Fraction(candidate[1]) / coefficient
@@ -116,7 +161,7 @@ def _negative_divisor(match, work):
                 found = re.fullmatch(rf"{variable}{re.escape(relation)}({_NUMBER}(?:/{_NUMBER})?)",
                                      re.sub(r"\s+", "", second.text))
                 if found and _number_result(found[1]) == expected / coefficient:
-                    return second.text
+                    return second
     return None
 
 
@@ -126,10 +171,10 @@ def _distribution(match, work, *, first_only):
         return None
     incorrect = (-coefficient, constant) if first_only else (coefficient, -constant)
     for formula in work:
-        for term in formula.terms:
-            student = re.fullmatch(rf"({_NUMBER}|-)?{variable}({_SIGNED_CONSTANT})", term)
-            if student and (_coefficient(student[1]), Fraction(student[2])) == incorrect:
-                return formula.text
+        term = _expansion_result(match, formula)
+        student = re.fullmatch(rf"({_NUMBER}|-)?{variable}({_SIGNED_CONSTANT})", term)
+        if student and (_coefficient(student[1]), Fraction(student[2])) == incorrect:
+            return formula
     return None
 
 
@@ -142,11 +187,21 @@ def _drop_cross_term(match, work):
     if not coefficient or not constant:
         return None
     for formula in work:
-        for term in formula.terms:
-            student = re.fullmatch(rf"({_NUMBER})?{variable}\^2({_SIGNED_CONSTANT})", term)
-            if student and (_coefficient(student[1]), Fraction(student[2])) == (coefficient ** 2, constant ** 2):
-                return formula.text
+        term = _expansion_result(match, formula)
+        student = re.fullmatch(rf"({_NUMBER})?{variable}\^2({_SIGNED_CONSTANT})", term)
+        if student and (_coefficient(student[1]), Fraction(student[2])) == (coefficient ** 2, constant ** 2):
+            return formula
     return None
+
+
+def _expansion_result(source, formula):
+    if formula.state != "adopted":
+        return ""
+    if len(formula.terms) == 1:
+        return formula.terms[0]
+    if formula.terms[0] == source[0]:
+        return formula.terms[1]
+    return ""
 
 
 _NEGATED_SUM = re.compile(rf"-\(({_NUMBER}|-)?([a-z])({_SIGNED_CONSTANT})\)")
@@ -166,11 +221,31 @@ def validate_rules(rules):
             raise ValueError(f"Unknown misconception error rule: {rule}")
 
 
-def matching_counterfactuals(question: str, student_answer: str, rules):
+def _structural(formula):
+    return re.search(r"[0-9a-z)](?:[<>]=?|[-+*/^])[(0-9a-z+\-]", formula.terms[0], re.IGNORECASE) or (
+        len(formula.terms) > 1 and all(formula.terms)
+    )
+
+
+def _supported_prefix(formula, known):
+    if not _structural(formula) or all(term in known for term in formula.terms):
+        return True
+    left, *rest = formula.terms
+    expression = _NUMBER_EXPRESSION.fullmatch(left)
+    if len(rest) != 1 or not expression:
+        return False
+    lhs, operator, rhs = expression.groups()
+    if operator == "/" and not Fraction(rhs):
+        return False
+    return _OPERATIONS[operator](Fraction(lhs), Fraction(rhs)) == _number_result(rest[0])
+
+
+def matching_counterfactuals(question: str, correct_answer: str, steps: tuple[WorkStep, ...], rules):
     """Return observed matching steps and whether any registered rule applies to the input form."""
     # Normalize source and student formula text identically, preserving comparison operators.
     sources = [re.sub(r"\s+", "", formula.text) for formula in _formulas(question)]
-    work = tuple(_formulas(student_answer))
+    work = tuple(formula for step in steps for formula in _formulas(step.text, step.state))
+    known = {term for formula in _formulas(f"{question}\n{correct_answer}") for term in formula.terms}
     matches = {}
     computable = False
     for rule in rules:
@@ -184,4 +259,13 @@ def matching_counterfactuals(question: str, student_answer: str, rules):
             if evidence:
                 matches[rule] = evidence
                 break
-    return matches, computable
+    if len(matches) == 1:
+        rule, evidence = next(iter(matches.items()))
+        prefix = work[:next(index for index, step in enumerate(work) if step is evidence)]
+        # The preceding affine state is independently verified by the inequality rule.
+        if rule == "negative_divisor":
+            first = next(step for step in reversed(prefix) if "<" in step.text or ">" in step.text)
+            known.update(first.terms)
+        if not all(_supported_prefix(step, known) for step in prefix if step.state == "adopted"):
+            return {}, computable
+    return {rule: formula.text for rule, formula in matches.items()}, computable

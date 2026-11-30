@@ -1,8 +1,25 @@
 """Small model-visible groups; discovery only reveals already authorized tools."""
+import re
+
 from ai_engine.tool_router import classify_intent_keywords
 
 from ai_assistant.services.learning_experiments import EXPERIMENT_BUILDERS, EXERCISE_REQUEST, VISUAL_DEMO_REQUEST
 from .ulr_continuation import SHORT_ACCEPTANCES, short_reply
+
+
+_DIAGRAM_REQUEST = re.compile(
+    r"(?:画|绘制|生成|给我|做一张).{0,12}(?:图示|图解|示意图|图表|曲线|草图|图)"
+    r"|\b(?:draw|sketch|plot|make|create|generate|give|show|illustrate)\b[^.!?\n]{0,35}"
+    r"\b(?:diagram|figure|graph|chart|sketch|plot)\b"
+    r"|\b(?:draw|sketch|plot)\s+(?:it|this|them)\b", re.I,
+)
+_TEXT_ONLY = re.compile(
+    r"(?:只(?:用|要|写)|仅(?:用|需|限)).{0,4}(?:文字|文本|正文)"
+    r"|(?:不要|不用|别|无需|禁止).{0,6}(?:画|绘图|用图|示意图|图表)"
+    r"|\b(?:text only|words only|only (?:in )?(?:text|words)|without (?:a |any )?(?:diagram|drawing|graph|chart))\b"
+    r"|\b(?:don't|do not|no need to|never)\s+(?:draw|plot|sketch|generate (?:a |any )?(?:diagram|figure|graph|chart))\b"
+    r"|\bno (?:diagrams?|drawings?|sketches|graphs?|charts?)\b", re.I,
+)
 
 
 GROUPS = {
@@ -46,7 +63,10 @@ def grouped_tools(allowed, message, recent_messages=None, project=False, *, atta
             and short_reply(message) in SHORT_ACCEPTANCES):
         # This only selects tools to show. The model still receives the actual reply and its context.
         message = recent_messages[-2]['content']
+    text_only = bool(_TEXT_ONLY.search(message))
     definitions = {t['function']['name']: t for t in allowed}
+    if text_only:
+        definitions.pop('present_learning_visual', None)
     groups = {key: {'title': title, 'description': description,
                    'tools': [definitions[name] for name in names if name in definitions]}
               for key, (title, description, names) in GROUPS.items()}
@@ -88,7 +108,7 @@ def grouped_tools(allowed, message, recent_messages=None, project=False, *, atta
         initial = 'project'
     if project and initial not in ('interactive', 'authoring', 'presentation', 'knowledge') and any(word in message for word in ('任务', '原作答', '评价', '成果', '复盘', '补救', '复测', '提交')):
         initial = 'tasks'
-    if can_build and not exercise_request and VISUAL_DEMO_REQUEST.search(message):
+    if can_build and not text_only and not exercise_request and VISUAL_DEMO_REQUEST.search(message):
         initial = 'interactive' if '题' in message else 'authoring'
     if 'external_mcp' in groups and not exercise_request and any(word in message.lower() for word in (
         'notion', 'obsidian', 'github', 'google drive', 'onedrive', 'dropbox', 'zotero', 'anki',
@@ -111,9 +131,9 @@ def grouped_tools(allowed, message, recent_messages=None, project=False, *, atta
         # Keep a first-round choice for open-ended goals within the eight-tool budget.
         builders = [tool for name, tool in definitions.items() if name in EXPERIMENT_BUILDERS]
         selected = [*selected[:7 - len(builders)], *builders]
-    if attached_visual and (visual := definitions.get('present_learning_visual')):
-        # Offer the authorized tool in the first call, regardless of the wording of the request.
-        selected = [visual, *selected[:6]]
+    if (attached_visual or _DIAGRAM_REQUEST.search(message)) and (visual := definitions.get('present_learning_visual')):
+        # Retain the current task tools within the first-call tool budget.
+        selected = [visual, *[tool for tool in selected if tool != visual][:6]]
     if groups:
         selected.append({'type': 'function', 'function': {
             'name': 'find_learning_tools',
