@@ -1,43 +1,9 @@
 """Small model-visible groups; discovery only reveals already authorized tools."""
-import re
-
 from ai_engine.tool_router import classify_intent_keywords
 
 from ai_assistant.services.learning_experiments import EXPERIMENT_BUILDERS, EXERCISE_REQUEST, VISUAL_DEMO_REQUEST
+from .tutoring_policy import resolve_tutoring_turn
 from .ulr_continuation import SHORT_ACCEPTANCES, short_reply
-
-
-_DIAGRAM_REQUEST = re.compile(
-    r"(?:画|绘制|生成|给我|做一张|改成|换成|改用|替换为|切换为)[^。！？；\n]{0,48}(?:图示|图解|示意图|图表|曲线|草图|图)"
-    r"|\b(?:draw|sketch|plot|make|create|generate|give|show|illustrate|replace|switch)\b[^.!?\n]{0,35}"
-    r"\b(?:diagram|figure|graph|chart|sketch|plot)\b"
-    r"|\b(?:draw|sketch|plot)\s+(?:it|this|them)\b", re.I,
-)
-_TEXT_ONLY = re.compile(
-    r"(?:只(?:用|要|写)|仅(?:用|需|限)).{0,4}(?:文字|文本|正文)|纯(?:文字|文本)"
-    r"|\b(?:(?:text|words)[ -]only|only (?:in )?(?:text|words)|(?:just|in) (?:plain )?text)\b", re.I,
-)
-_DRAW_CLAUSE = re.compile(r"[!?;。！？；\n]+|\.(?!\d)|(?<!\d)[,，]|\b(?:but|instead)\s+(?=\w)|(?:但是|而是)", re.I)
-_NO_DIAGRAM = re.compile(
-    r"(?:不(?:要|用|必|需要)|别|无需).{0,5}(?:画|绘制|作图|图示|图表|示意图|配图|插图)"
-    r"|\b(?:do not|don['’]t|never|no need to)\s+(?:draw|sketch|plot|generate|make|show|include|use)\b"
-    r"[^.!?\n]{0,35}\b(?:diagram|figure|graph|chart|sketch|plot|it|this|them)s?\b"
-    r"|\b(?:no|without)\s+(?:(?:a|an|any)\s+)?(?:diagram|figure|graph|chart|sketch|plot)s?\b", re.I,
-)
-_AFTER_TEXT = re.compile(r"\b(?:then|afterwards)\b|(?:再|然后)", re.I)
-DRAWING_TOOLS = EXPERIMENT_BUILDERS | {'present_learning_visual'}
-
-
-def blocks_visuals(message):
-    """Use the current request to keep explicitly excluded visuals out of the turn."""
-    if mode := _TEXT_ONLY.search(message):
-        # A request can deliberately scope text-only to the first part of a turn.
-        clauses = _AFTER_TEXT.split(message[mode.end():])[1:]
-    elif _NO_DIAGRAM.search(message):
-        clauses = _DRAW_CLAUSE.split(message)
-    else:
-        return False
-    return not any(_DIAGRAM_REQUEST.search(clause) and not _NO_DIAGRAM.search(clause) for clause in clauses)
 
 
 GROUPS = {
@@ -75,18 +41,17 @@ GROUPS = {
 }
 
 
-def grouped_tools(allowed, message, recent_messages=None, project=False, *, attached_visual=False, block_visuals=False):
+def grouped_tools(allowed, message, recent_messages=None, project=False, *, attached_visual=False, turn_policy=None):
+    turn_policy = turn_policy or resolve_tutoring_turn(message, attached_visual=attached_visual)
+    promotes_chart = turn_policy.promotes_chart_tool
     if (recent_messages and len(recent_messages) >= 2
             and recent_messages[-2]['role'] == 'user' and recent_messages[-1]['role'] == 'assistant'
             and short_reply(message) in SHORT_ACCEPTANCES):
         # This only selects tools to show. The model still receives the actual reply and its context.
         message = recent_messages[-2]['content']
-    diagram_request = _DIAGRAM_REQUEST.search(message)
-    block_visuals = block_visuals or blocks_visuals(message)
-    definitions = {t['function']['name']: t for t in allowed}
-    if block_visuals:
-        for name in DRAWING_TOOLS:
-            definitions.pop(name, None)
+        promotes_chart |= (turn_policy.allows_tool('present_learning_visual')
+                           and resolve_tutoring_turn(message).allowed_output_modalities == 'chart_requested')
+    definitions = {t['function']['name']: t for t in allowed if turn_policy.allows_tool(t['function']['name'])}
     groups = {key: {'title': title, 'description': description,
                    'tools': [definitions[name] for name in names if name in definitions]}
               for key, (title, description, names) in GROUPS.items()}
@@ -151,7 +116,7 @@ def grouped_tools(allowed, message, recent_messages=None, project=False, *, atta
         # Keep a first-round choice for open-ended goals within the eight-tool budget.
         builders = [tool for name, tool in definitions.items() if name in EXPERIMENT_BUILDERS]
         selected = [*selected[:7 - len(builders)], *builders]
-    if (attached_visual or diagram_request) and (visual := definitions.get('present_learning_visual')):
+    if promotes_chart and (visual := definitions.get('present_learning_visual')):
         # Retain the current task tools within the first-call tool budget.
         selected = [visual, *[tool for tool in selected if tool != visual][:6]]
     if groups:

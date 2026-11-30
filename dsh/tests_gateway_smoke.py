@@ -44,6 +44,24 @@ def slow_fixture():
 
 
 class GatewaySmoke(unittest.TestCase):
+    def test_tutoring_budget_caps_the_existing_stream(self):
+        upstream, calls = model_fixture()
+        context = {'model_policy': {'operation': 'assistant.chat.planner', 'tier': 'fast',
+                   'model': 'deepseek-v4-flash', 'max_requests': 1, 'max_tokens': 1024, 'max_request_bytes': 4096},
+                   'tools': [], 'turn_token_budget': 384}
+        try:
+            with task_gateway(context, f'http://127.0.0.1:{upstream.server_port}/v1/messages',
+                              'SYNTHETIC_SECRET', 'local-protocol-smoke') as gateway:
+                body = {'model': 'deepseek-v4-flash', 'stream': True, 'max_tokens': 1024, 'messages': []}
+                with urlopen(Request(gateway['url'] + '/messages', json.dumps(body).encode(),
+                                     {'x-api-key': gateway['credential']}), timeout=5) as response:
+                    response.read()
+                self.assertEqual([call['max_output_tokens'] for call in gateway['requests']], [384])
+            self.assertEqual([call['max_tokens'] for call in calls], [384])
+        finally:
+            upstream.shutdown()
+            upstream.server_close()
+
     def test_prism_observation_admission_uses_the_fixed_task_budget(self):
         for operation, tokens in [('assistant.prism_observe', 2400), ('assistant.prism_complete', 3200)]:
             context = {'model_policy': {'operation': operation, 'tier': 'fast',

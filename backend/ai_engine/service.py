@@ -406,6 +406,7 @@ class AIEngine:
         cls, messages, temperature=0.7, max_tokens=8192, raise_on_error=False,
         operation='general', tools=None, tool_choice=None, _preserve_tool_choice=False,
         _response_format=None, *, timeout_seconds=None, max_retries=None, on_text=None, tool_aliases=(),
+        disable_thinking=False,
     ):
         """Use the configured model transport after the caller has selected an executor."""
         from .circuit_breaker import AICircuitBreaker, CircuitBreakerError
@@ -427,6 +428,8 @@ class AIEngine:
             if messages_contain_images(messages)
             else get_model_for_task(operation)
         )
+        if disable_thinking:
+            config = {**config, 'thinking': None}
         candidate_keys = ordered_api_keys(
             config.get('api_keys') or ([config['api_key']] if config.get('api_key') else ())
         )

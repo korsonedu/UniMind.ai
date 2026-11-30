@@ -190,6 +190,9 @@ def task_gateway(context, upstream_url, upstream_key, mode, audit_path=None, on_
                     'model', 'max_tokens', 'messages', 'system', 'tools', 'tool_choice',
                     'stream', 'temperature', 'top_p', 'stop_sequences',
                 }}
+                if (turn_budget := context.get('turn_token_budget')) is not None and not any(
+                        tool['name'] in {'build_learning_experiment', 'compose_learning_component'} for tool in tools):
+                    body['max_tokens'] = min(body['max_tokens'], turn_budget)
                 try:
                     body = attach_course_visual(body, context)
                     if len(json.dumps(body).encode()) > COURSE_VISUAL_REQUEST_BYTES:

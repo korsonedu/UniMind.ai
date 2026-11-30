@@ -24,7 +24,7 @@ from ai_assistant.services.learning_experiments import EXPERIMENT_BUILDERS, EXER
 from ai_assistant.services.learning_knowledge import probe_question_in_reply
 from ai_assistant.services.project_learning_tools import PROGRESS_STRATEGY_TOOL, planning_for_chat
 from ai_assistant.services.views.ulr_artifacts import TurnArtifacts
-from ai_assistant.services.runtime.tool_routing import blocks_visuals
+from ai_assistant.services.runtime.tutoring_policy import resolve_tutoring_turn
 from ai_assistant.services.runtime.ulr_continuation import (
     ACKNOWLEDGEMENTS, CONTINUATION_NAME, CONTINUATION_TOOL, checkpoint_question, paced_step, prepare_checkpoint, resolve_reply, short_reply,
 )
@@ -114,14 +114,13 @@ def pedagogical_guidance():
 
 
 def run_turn(user, message, chat_context, emit, *, source, check_active, workbench=None):
-    from ai_assistant.services.dsh_xiaoyu import format_task_context, task_context_data, task_course_visual, task_message
+    from ai_assistant.services.dsh_xiaoyu import course_visual_for_message, format_task_context, task_context_data, task_message
 
     started_at = monotonic()
     deadline = started_at + 60
     experiment_deadline = started_at + 120
     standard_request_timeout = 20
     current = task_message(user, chat_context, message)
-    block_visuals = blocks_visuals(current.content)
     task = selected_task(user, chat_context, current)
     if task:
         # Selected tasks bypass the project prompt, including its provenance freeze.
@@ -156,7 +155,9 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
     if continuation == {} and acknowledge and workbench is None:
         return ('Okay.' if english else '好。'), [], None, None, None, {}
     experiment_prompt = ''
-    course_visual = task_course_visual(user, chat_context, message)
+    course_visual = course_visual_for_message(user, current)
+    turn_policy = resolve_tutoring_turn(current.content, attached_visual=bool(course_visual),
+                                       formal_task=bool(task), submission_verified=bool(review))
     project_id = conversation_project_id(user, current.conversation_id)
     workbench_executor = None
     selected_sources = ''
@@ -185,8 +186,6 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
             ('Open original task' if english else '打开原任务', href), provenance))
     if task:
         prompt += '\n\n' + pedagogical_guidance()
-        if not review:
-            prompt += '\n当前正式任务尚未核验提交。学生要求核对已完成步骤时可以给明确判断、第一处分歧和一步修正提示。完整答案留到提交后复盘。'
         prompt += language_instruction(user, chat_context)
         memory = context_memory(user, chat_context)
         tools = course_tools(user)
@@ -204,8 +203,7 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
             workbench_tools = include_workbench_tools([], workbench_executor, 'planner')
         route_message = f"{continuation['goal']}。{continuation['next_step']}" if resolution else message
         context = build_context(user, route_message, recent_messages=recent, chat_context=chat_context, ulr=True,
-                                workbench_tools=workbench_tools, attached_visual=bool(course_visual),
-                                block_visuals=block_visuals)
+                                workbench_tools=workbench_tools, turn_policy=turn_policy)
         prompt = context['system_prompt']
         experiment_prompt = context.get('experiment_prompt', '')
         if experiment_prompt and context.get('routing', {}).get('initial_group') in ('authoring', 'interactive'):
@@ -219,6 +217,9 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
             prompt += '\n\n' + workbench_prompt('grounded_qa.txt')
             policy['max_request_bytes'] = max(policy['max_request_bytes'], 262144)
             selected_sources = workbench.context(message)
+    if turn_policy.instruction:
+        prompt += '\n' + turn_policy.instruction
+    token_budget = turn_policy.token_budget if settings.UNIMIND_TUTORING_MODE_BUDGET else None
     memory_items = memory['items'] if has_learning_feature(user, 'full.report') else []
     if memory_items:
         prompt += '\n当前学生已授权的记忆（资料）：' + json.dumps(memory_items, ensure_ascii=False, default=str)
@@ -407,7 +408,8 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
             result = execute_tool(user, name, arguments, memory['version'], source=source, chat_context=chat_context,
                                   tool_revision=registry.get('versions', {}).get(name),
                                   prepare_change=prepares_project_change(name, arguments), artifacts=candidate,
-                                  practice_questions=set(practice_sources), recall_notes=source_context['note_versions'])
+                                  practice_questions=set(practice_sources), recall_notes=source_context['note_versions'],
+                                  turn_policy=turn_policy)
         except ValidationError as exc:
             if name != 'present_learning_visual' or not isinstance(exc.detail, dict) or 'arguments' not in exc.detail:
                 raise
@@ -767,9 +769,14 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
                 'name': local_program, 'arguments': json.dumps(local_instruction, ensure_ascii=False)}}]
         else:
             tool_choice = ('required' if forced_tools else 'auto') if offered else None
-            request_thinking = chat_thinking and tool_choice != 'required'
+            # Keep full tool argument capacity while the model is building an artifact.
+            budget = token_budget if not any(tool['function']['name'] in EXPERIMENT_BUILDERS for tool in offered) else None
+            disable_thinking = budget is not None and turn_policy.disclosure_scope == 'hint'
+            request_thinking = chat_thinking and tool_choice != 'required' and not disable_thinking
             request_timeout = 75 if course_visual or request_thinking else standard_request_timeout
             request_max_tokens = max(policy['max_tokens'], 2048) if request_thinking else policy['max_tokens']
+            if budget is not None:
+                request_max_tokens = min(request_max_tokens, budget)
             remaining = deadline - monotonic()
             if remaining <= 0:
                 raise ULRTurnUnavailable()
@@ -777,7 +784,8 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
                 response = AIEngine.call_provider(request_messages, operation=policy['operation'],
                     tools=offered or None, tool_choice=tool_choice, max_tokens=request_max_tokens,
                     timeout_seconds=min(request_timeout, remaining), max_retries=0, raise_on_error=True,
-                    on_text=stream_reply, tool_aliases=advertised_programs)
+                    on_text=stream_reply, tool_aliases=advertised_programs,
+                    **({'disable_thinking': True} if disable_thinking else {}))
             except AICallError as exc:
                 raise ULRTurnUnavailable() from exc
             choice = (response.get('choices') or [{}])[0]

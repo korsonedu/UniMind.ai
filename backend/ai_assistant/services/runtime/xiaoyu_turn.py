@@ -81,7 +81,10 @@ def task_message(user, claims, message):
 
 
 def task_course_visual(user, claims, message):
-    current = task_message(user, claims, message)
+    return course_visual_for_message(user, task_message(user, claims, message))
+
+
+def course_visual_for_message(user, current):
     user_images = chat_image_messages(current.metadata.get('chat_images'))
     course = current.metadata.get('course_context')
     if not course:

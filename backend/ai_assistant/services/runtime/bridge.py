@@ -16,7 +16,8 @@ from ai_assistant.services.learning_experiments import EXPERIMENT_BUILDERS
 from ai_assistant.services.state.sdtm.memory_core import fact_snapshot
 from ai_assistant.services.tool_executor import PlannerToolExecutor, set_permitted_tools
 from ai_assistant.services.views.cards import build_tool_card, build_learning_visual, PRESENTATION_TOOL
-from ai_assistant.services.runtime.tool_routing import DRAWING_TOOLS, blocks_visuals, grouped_tools
+from ai_assistant.services.runtime.tool_routing import grouped_tools
+from ai_assistant.services.runtime.tutoring_policy import DRAWING_TOOLS, resolve_tutoring_turn
 from ai_assistant.services.facts import learning_diagnostics
 from ai_assistant.services.facts.learning_recall import RECALL_TOOL, SOURCE_TOOL, read_learning_source, recall, record_recall_sources
 from ai_assistant.services.runtime.mcp_client import call_external_mcp_tool, external_mcp_tools_for_user, mcp_client_enabled
@@ -102,13 +103,29 @@ def permitted_tools(user, chat_context=None, *, ulr=False):
     return [*allowed, presentation_tool(user, chat_context)] if allowed else []
 
 
+def student_message(user, chat_context):
+    return AIChatMessage.objects.filter(user=user, pk=chat_context.get('message_id'), role='user',
+        conversation_id=chat_context.get('conversation_id'), bot_id=chat_context.get('bot_id')).first()
+
+
+def persisted_tutoring_turn(user, chat_context, current, attached_visual=False):
+    from ai_assistant.services.decision.ulr_teaching import selected_task
+    from ai_assistant.services.runtime.ulr_capabilities import task_review
+    from ai_assistant.services.runtime.xiaoyu_turn import course_visual_for_message
+
+    task = selected_task(user, chat_context, current)
+    review = task_review(user, task) if task and task.exam_id else None
+    visual = attached_visual or bool(course_visual_for_message(user, current))
+    return resolve_tutoring_turn(current.content, attached_visual=visual, formal_task=bool(task),
+                                 submission_verified=bool(review and review.get('results')))
+
+
 def prototype_executor(user, chat_context, *, artifacts=None):
     from ai_assistant.services.learning_experiments import available_to, interaction_request, EXPERIMENT_TOOLS
     from ai_assistant.services.runtime.session_tools import SESSION_TOOLS, refresh
     if not chat_context or not available_to(user):
         return None
-    current = AIChatMessage.objects.filter(user=user, pk=chat_context.get('message_id'), role='user',
-        conversation_id=chat_context.get('conversation_id'), bot_id=chat_context.get('bot_id')).first()
+    current = student_message(user, chat_context)
     if not current:
         return None
     executor = PlannerToolExecutor(user)
@@ -135,9 +152,13 @@ def context_memory(user, chat_context=None):
 
 
 def build_context(user, message, recent_messages=None, chat_context=None, *, ulr=False, workbench_tools=(),
-                  attached_visual=False, block_visuals=False):
+                  attached_visual=False, turn_policy=None):
     from users.learning import cohort_info
     from ai_assistant.services.learning_experiments import VISUAL_DEMO_REQUEST
+    if turn_policy is None:
+        current = student_message(user, chat_context) if chat_context else None
+        turn_policy = (persisted_tutoring_turn(user, chat_context, current, attached_visual)
+                       if current else resolve_tutoring_turn(message, attached_visual=attached_visual))
     cohort = cohort_info(user)
     catalog = student_catalog(user, ulr=ulr)
     candidates = route_tools(message, catalog, recent_messages=recent_messages,
@@ -165,19 +186,19 @@ def build_context(user, message, recent_messages=None, chat_context=None, *, ulr
     planning = planning_for_chat(user, chat_context)
     if not planning:
         allowed = [tool for tool in allowed if tool['function']['name'] not in PROJECT_LEARNING_NAMES]
-    block_visuals = block_visuals or blocks_visuals(message)
-    if block_visuals:
-        allowed = [tool for tool in allowed if tool['function']['name'] not in DRAWING_TOOLS]
+    allowed = [tool for tool in allowed if turn_policy.allows_tool(tool['function']['name'])]
     visual_request = executor.interaction_request if executor else ''
     routing_message = visual_request if VISUAL_DEMO_REQUEST.search(visual_request) else message
     selected, groups, initial = grouped_tools(allowed, routing_message, recent_messages, project=planning,
-                                              attached_visual=attached_visual, block_visuals=block_visuals)
+                                              turn_policy=turn_policy)
     context = {
         'protocol': 'unimind.dsh.m0.v1',
         'student': {'id': user.pk, 'name': user.nickname or user.username, 'cohort': cohort},
         'memory': context_memory(user, chat_context),
         'tools': selected,
         'available_tools': allowed, 'tool_groups': groups,
+        'turn_policy': turn_policy.payload(),
+        'turn_policy_instruction': turn_policy.instruction,
         'permitted_tool_count': len(allowed),
         'permissions_version': hashlib.sha256(json.dumps({'tools': authorization, 'cohort': cohort}, sort_keys=True).encode()).hexdigest(),
         'route': 'grouped-native-tool-discovery',
@@ -218,7 +239,7 @@ def build_context(user, message, recent_messages=None, chat_context=None, *, ulr
         context['learning_experiments'] = conversation_experiments(user, chat_context['conversation_id'])
         context['model_policy'].update(operation='assistant.chat.planner.prototype', max_requests=6, max_tokens=8192)
         prompt_dir = Path(settings.BASE_DIR) / 'prompts/ai_assistant/bots/xiaoyu'
-        can_build = not block_visuals and bool(EXPERIMENT_BUILDERS & executor._permitted_tool_definitions.keys())
+        can_build = bool(EXPERIMENT_BUILDERS & {tool['function']['name'] for tool in allowed})
         authoring_hint = '读取已有实验或注册和读取会话计算工具'
         if can_build:
             from ai_assistant.services.views.learning_components import catalog
@@ -235,8 +256,6 @@ def build_context(user, message, recent_messages=None, chat_context=None, *, ulr
                 context['system_prompt'] += instructions
             authoring_hint = '组合交互组件、复用本人模板、' + authoring_hint
         context['system_prompt'] += (prompt_dir / 'session_tool_prototype.txt').read_text()
-        if not can_build:
-            context['system_prompt'] += '\n本轮按用户要求用文字回答，不生成交互卡片。'
         context['system_prompt'] += (
             '\n已有工具直接调用，不重复发现。仅当所需工具不在当前列表时，才通过 find_learning_tools 选择分组：'
             f'{authoring_hint}选 authoring；调用已有会话工具选 session。尚未注册工具时不要进入 session。每次最多使用一个分组。')
@@ -257,24 +276,24 @@ def build_context(user, message, recent_messages=None, chat_context=None, *, ulr
     from ai_assistant.services.state.sdtm.fact_evidence import active, CONTEXT_POLICY
     if active():
         context['system_prompt'] += '\n' + CONTEXT_POLICY
+    if settings.UNIMIND_TUTORING_MODE_BUDGET and turn_policy.token_budget is not None:
+        context['turn_token_budget'] = turn_policy.token_budget
     return context
 
 
 def execute_tool(user, name, arguments, memory_version, source=None, chat_context=None, tool_revision=None,
                  *, prepare_change=False, project_ticket=None, artifacts=None, practice_questions=None,
-                 exact_lookup=False, recall_notes=None, observation_channel=None):
+                 exact_lookup=False, recall_notes=None, observation_channel=None, turn_policy=None):
     def observed(result):
         from ai_assistant.services.facts.teaching_sidecar import observe, record_tool_result
         observe(record_tool_result, user, chat_context, name, arguments, result, channel=observation_channel)
         return result
 
-    if name in DRAWING_TOOLS and chat_context and practice_questions is None:
-        # Remote DSH tool calls authorize against the persisted student message.
-        current = AIChatMessage.objects.filter(
-            pk=chat_context.get('message_id'), user=user, role='user',
-            conversation_id=chat_context.get('conversation_id'), bot_id=chat_context.get('bot_id'),
-        ).values_list('content', flat=True).first()
-        if current is None or blocks_visuals(current):
+    if name in DRAWING_TOOLS and chat_context:
+        # The remote executor reconstructs the decision from the signed turn.
+        if turn_policy is None and (current := student_message(user, chat_context)):
+            turn_policy = persisted_tutoring_turn(user, chat_context, current)
+        if turn_policy is None or not turn_policy.allows_tool(name):
             raise PermissionDenied('当前学生请求不允许生成图示。')
 
     prototype_names = EXPERIMENT_BUILDERS | {'read_learning_experiment', 'register_session_tool', 'read_session_tool'}

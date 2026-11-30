@@ -18,17 +18,14 @@ _EQUALITY = re.compile(r"(?<![<>])=")
 _NUMBER_EXPRESSION = re.compile(rf"\(?({_NUMBER})([+\-*/])({_NUMBER})\)?")
 _LINEAR_INEQUALITY = re.compile(rf"({_NUMBER})([a-z])({_SIGNED_CONSTANT})?(<=?|>=?)({_NUMBER})")
 _OPERATIONS = {"+": add, "-": sub, "*": mul, "/": truediv}
-_STEP_BREAK = re.compile(
-    r"[\n;；。!?！？,，]|(?<!\d)\.|\.(?!\d)|(?:-{1,2}>|→|⇒)|"
-    r"\b(?=(?:but|then I corrected)\b)|(?=但(?:是|应|我|这)|而是)", re.IGNORECASE,
-)
-StepState = Literal["adopted", "rejected", "self_corrected", "tentative", "reported", "condition"]
+Speaker = Literal["student", "teacher", "peer", "reference", "unknown"]
+CommitmentStatus = Literal["adopted", "quoted", "retracted", "self_corrected"]
 Span = tuple[int, int]
 _REJECTED = re.compile(
     r"\b(?:not\s+(?:that|equal|use|using|the case)|is(?:n't| not)\s+true|"
     r"do\s+not\s+(?:get|assume|take|write|have)|(?:don't|didn't)\s+(?:get|assume|take|write|have|use|think)|"
     r"(?:is|was|that's|this is)\s+(?:wrong|incorrect|invalid)|"
-    r"(?:reject|retract|rule[sd]? out|discard|never used)|(?:cannot|can't)\s+(?:be|use|write))\b|"
+    r"(?:reject|retract|rule[sd]? out|discard|never used|I take that back)|(?:cannot|can't)\s+(?:be|use|write))\b|"
     r"\bnot\s*(?=[\d(+-]|[a-z]\s*[=<>^])|"
     r"并非|不是|不等于|不能(?:写|用|取|是)|不应(?:写|用)|不成立|不对|错误|撤回|作废|划掉|排除",
     re.IGNORECASE,
@@ -51,12 +48,34 @@ _ADOPTION = re.compile(
     r"^(?:I (?:choose|will use|use|settle on|agree with)\b|I['’]ll use\b|(?:我|最终|最后)(?:选择|采用|确定|同意))",
     re.IGNORECASE,
 )
-_OTHER_PROPOSER = re.compile(
-    r"^(?:(?:my|the|a|another)\s+)?(?:teacher|tutor|classmate|partner|friend|textbook|answer key)"
-    r"(?:\s+(?:said|says|wrote|writes|suggested|suggests|got|gets|claims?|thinks?)\b|\s*[:：])|"
-    r"^(?:据|我的|另一位)?(?:老师|同学|朋友|课本|参考答案)(?:说|写|认为|提出|给出|[:：])",
+_OTHER_SUBJECT = (
+    r"(?:(?:my|the|a|another)\s+)?(?:teacher|tutor|classmate|partner|friend|textbook|answer key)\b|"
+    r"(?:我的|另一位)?(?:老师|教师|同学|朋友|课本|参考答案)"
+)
+_REPORT_VERB = r"(?:said|says|told|wrote|writes|suggested|suggests|got|gets|claims?|thinks?|showed|shows|noted|notes)\b"
+_OTHER_REPORT = re.compile(
+    rf"^(?:(?:but|and|whereas|while)\s+|但(?:是)?|而)?(?:(?:actually|instead|其实)[,，]\s*)?"
+    rf"(?:(?:according to|I (?:copied|quoted|transcribed)(?: down)?)\s+|据|我(?:抄录|引用)(?:了)?)?"
+    rf"(?P<reporter>{_OTHER_SUBJECT})", re.IGNORECASE,
+)
+_REPORT_TAIL = rf"\s*(?P<reporter>{_OTHER_SUBJECT})\s+(?:(?:first|then)\s+)?{_REPORT_VERB}\s*(?=[.!?\n]|$)"
+_TRAILING_REPORT = re.compile(_REPORT_TAIL, re.IGNORECASE)
+_STUDENT_VOICE = re.compile(
+    r"^(?:(?:but|and|whereas|while|then)\s+|但(?:是)?|而)?(?:I\s+(?=[A-Za-z])|(?:me|student)\s*[:：]|我|学生\s*[:：])",
     re.IGNORECASE,
 )
+_STUDENT_ASSERTION = re.compile(
+    r"^(?:(?:but|and|then)\s+|但(?:是)?|而)?(?:I\s+(?:first\s+|initially\s+)?"
+    r"(?:wrote|write|got|get|used|use|chose|choose|will use|settled on)\s*:?\s*|"
+    r"我(?:先|最后|最终)?(?:写(?:成|了)?|得(?:到|出)?|算出|采用|选了|选择)\s*[:：]?\s*)$", re.IGNORECASE,
+)
+_QUOTATION = re.compile(r'"[^"\n]*"|“[^”]*”|‘[^’]*’|「[^」]*」|『[^』]*』|(?<!\w)\'[^\'\n]+\'(?!\w)')
+_STEP_BREAK = re.compile(
+    rf"[\n;；。!?！？]|[,，](?!{_REPORT_TAIL})|(?<!\d)\.|\.(?!\d)|(?:-{{1,2}}>|→|⇒)|"
+    rf"\b(?=(?:but|then I corrected)\b)|\b(?=(?:and|while|whereas)\s+(?:I\b|{_OTHER_SUBJECT}))|"
+    r"(?=但(?:是|应|我|这)|而是|而(?:我|老师|同学))", re.IGNORECASE,
+)
+_SENTENCE_END = frozenset("\n.!?。！？")
 _CONDITION = re.compile(
     r"\b(?:if|when|whenever|provided that|assuming|depending on)\s+(?!I\b)|"
     r"\b(?:for|over)\s+(?=(?:all|every|real|integers?|positive|negative|nonzero|values?)\b|"
@@ -66,120 +85,176 @@ _CONDITION = re.compile(
 
 
 @dataclass(frozen=True)
-class Formula:
-    text: str
-    terms: tuple[str, ...]
-    state: StepState
-    span: Span
-
-
-@dataclass(frozen=True)
 class WorkStep:
     """A clause and its positions in the unmodified student answer."""
 
     text: str
-    state: StepState
     span: Span
-    proposer: Literal["student", "other"]
+    speaker: Speaker
+    commitment_status: CommitmentStatus | None
     correction_target: Span | None
-    claim_end: int
+    claim: str
+    alternative: bool = False
+
+    @property
+    def is_adopted(self):
+        return self.speaker == "student" and self.commitment_status == "adopted"
 
 
-def _clause_spans(text: str):
+@dataclass(frozen=True)
+class Formula:
+    text: str
+    terms: tuple[str, ...]
+    span: Span
+    step: WorkStep | None = None
+
+    @property
+    def is_adopted(self):
+        return self.step is not None and self.step.is_adopted
+
+
+def _clause_spans(text: str, surface: str):
     cursor = 0
-    for separator in chain(_STEP_BREAK.finditer(text), (None,)):
+    for separator in chain(_STEP_BREAK.finditer(surface), (None,)):
         stop = separator.start() if separator else len(text)
         clause = text[cursor:stop]
         if clause.strip():
-            yield cursor + len(clause) - len(clause.lstrip()), cursor + len(clause.rstrip())
+            yield cursor + len(clause) - len(clause.lstrip()), cursor + len(clause.rstrip()), bool(
+                separator and separator[0] in _SENTENCE_END,
+            )
         if separator:
             cursor = separator.end()
 
 
+def _reporter_speaker(reporter: str) -> Speaker:
+    if re.search(r"teacher|tutor|老师|教师", reporter, re.IGNORECASE):
+        return "teacher"
+    if re.search(r"classmate|partner|friend|同学|朋友", reporter, re.IGNORECASE):
+        return "peer"
+    return "reference"
+
+
 def parse_step_states(text: str) -> tuple[WorkStep, ...]:
+    """Bind original claims to their speaker before resolving the student's commitments."""
+    quotes = list(_QUOTATION.finditer(text))
+    surface = _QUOTATION.sub(lambda match: " " * len(match[0]), text)
     steps = []
     labels = {}
-    clauses = iter(_clause_spans(text))
-    for start, end in clauses:
-        clause = text[start:end]
-        if _CORRECTION.fullmatch(clause) and not _REJECTED.search(clause) and (replacement := next(clauses, None)):
-            end = replacement[1]
-            clause = text[start:end]
-        reference = _STEP_REFERENCE.search(clause)
+    reported_speaker = None
+    speaker_label = False
+    clauses = iter(_clause_spans(text, surface))
+    for start, end, sentence_end in clauses:
+        unquoted = surface[start:end]
+        if (reported_speaker is None and _CORRECTION.fullmatch(unquoted) and not _REJECTED.search(unquoted)
+                and (replacement := next(clauses, None))):
+            _, end, sentence_end = replacement
+            unquoted = surface[start:end]
+        reference = _STEP_REFERENCE.search(unquoted)
         label = next(group for group in reference.groups() if group is not None) if reference else None
-        if reference and reference.start() == 0 and (body := clause[reference.end():].lstrip()).startswith((":", "：")):
-            labels.setdefault(label, []).append(len(steps))
+        numbered = reference and reference.start() == 0 and (
+            body := unquoted[reference.end():].lstrip()
+        ).startswith((":", "："))
+        if numbered:
+            body = text[start:end][reference.end():].lstrip()
             start = end - len(body[1:].lstrip())
-            clause = text[start:end]
+            unquoted = surface[start:end]
             reference = None
 
-        other = bool(_OTHER_PROPOSER.match(clause))
-        condition = _CONDITION.search(clause) if has_structural_work(clause) else None
-        claim_end = condition.start() if condition else len(clause)
-        claim = clause[:claim_end]
+        clause = text[start:end]
+        report = _OTHER_REPORT.match(unquoted) or _TRAILING_REPORT.search(unquoted)
+        speaker: Speaker = "student"
+        if report:
+            speaker = _reporter_speaker(report["reporter"])
+            reported_speaker = speaker
+            speaker_label = unquoted[report.end():].lstrip().startswith((":", "："))
+        elif _STUDENT_VOICE.match(unquoted):
+            reported_speaker = None
+            speaker_label = False
+        elif reported_speaker is not None:
+            speaker = reported_speaker
+        if sentence_end and not speaker_label:
+            reported_speaker = None
+
+        # Only an explicit first-person assertion licenses the literal content of a quote.
+        claim = unquoted
+        quote = next((match for match in quotes if start <= match.start() and match.end() <= end), None)
+        if speaker == "student" and quote and _STUDENT_ASSERTION.fullmatch(text[start:quote.start()]):
+            quote_start, quote_end = quote.start() - start, quote.end() - start
+            claim = unquoted[:quote_start + 1] + quote[0][1:-1] + unquoted[quote_end - 1:]
+        if speaker == "student" and not claim.strip() and quote:
+            speaker = "unknown"
+
+        condition = _CONDITION.search(claim) if has_structural_work(claim) else None
+        claim = claim[:condition.start()] if condition else claim
         condition_only = condition and (not claim.strip() or _LINKED_ALTERNATIVE.fullmatch(claim.strip()))
         rejected = _REJECTED.search(claim)
         correction = _CORRECTION.match(claim)
         target = None
-        if not other and reference and (correction or rejected):
+        if speaker == "student" and reference and (correction or rejected):
             if len(indices := labels.get(label, [])) == 1:
                 target = indices[0]
-        elif not other and correction and steps:
+        elif speaker == "student" and correction and steps:
             previous = (index for index in range(len(steps) - 1, -1, -1)
-                        if steps[index].state == "adopted" and steps[index].proposer == "student")
+                        if steps[index].is_adopted)
             if has_structural_work(claim):
                 target = next((index for index in previous if any(_structural(formula)
                                for formula in _step_formulas(steps[index]))), None)
             else:
                 target = next(previous, None)
-        if target is not None and steps[target].state == "adopted":
-            steps[target] = replace(steps[target], state="self_corrected")
+        if target is not None and steps[target].is_adopted:
+            steps[target] = replace(steps[target], commitment_status="self_corrected")
 
-        alternative = _ALTERNATIVE.search(claim)
-        if not other and not condition_only and _LINKED_ALTERNATIVE.match(claim) and steps and steps[-1].state == "adopted":
-            steps[-1] = replace(steps[-1], state="tentative")
-        if other:
-            state = "reported"
-        elif condition_only:
-            state = "condition"
+        alternative = bool(speaker == "student" and not condition_only and _ALTERNATIVE.search(claim))
+        if alternative and _LINKED_ALTERNATIVE.match(claim) and steps and steps[-1].is_adopted:
+            steps[-1] = replace(steps[-1], commitment_status=None, alternative=True)
+        if speaker != "student":
+            commitment = "quoted"
         elif rejected:
-            state = "rejected"
-        elif alternative or (not _ADOPTION.match(claim) and _TENTATIVE.search(claim)):
-            state = "tentative"
+            commitment = "retracted"
+        elif condition_only or alternative or (not _ADOPTION.match(claim) and _TENTATIVE.search(claim)):
+            commitment = None
         else:
-            state = "adopted"
-        step = WorkStep(clause, state, (start, end), "other" if other else "student",
-                        steps[target].span if target is not None else None, claim_end)
-        if state == "adopted" and reference and target is not None:
+            commitment = "adopted"
+        step = WorkStep(clause, (start, end), speaker, commitment,
+                        steps[target].span if target is not None else None, claim, alternative)
+        if numbered and speaker == "student":
+            labels.setdefault(label, []).append(len(steps))
+        if step.is_adopted and reference and target is not None:
             labels[label] = [len(steps)]
-        if state == "adopted" and _ADOPTION.match(claim):
+        if step.is_adopted and _ADOPTION.match(claim):
             # If a branch repeats an earlier claim, a later choice can supersede that claim.
             branches = set()
             for earlier in reversed(steps):
-                if earlier.state == "adopted" and _ADOPTION.match(earlier.text):
+                if earlier.is_adopted and _ADOPTION.match(earlier.claim):
                     break
-                if earlier.state == "tentative":
+                if earlier.alternative:
                     branches.update(formula.terms for formula in _step_formulas(earlier))
             chosen = {formula.terms for formula in _step_formulas(step)}
             if chosen & branches:
                 for index, earlier in enumerate(steps):
-                    if earlier.state == "adopted" and any(formula.terms in branches - chosen
-                                                          for formula in _step_formulas(earlier)):
-                        steps[index] = replace(earlier, state="self_corrected")
+                    if earlier.is_adopted and any(formula.terms in branches - chosen
+                                                for formula in _step_formulas(earlier)):
+                        steps[index] = replace(earlier, commitment_status="self_corrected")
         steps.append(step)
     return tuple(steps)
 
 
 def has_unresolved_alternatives(steps: tuple[WorkStep, ...]) -> bool:
-    for step in reversed(steps):
-        if step.state == "adopted" and _ADOPTION.match(step.text):
-            return False
-        if step.state == "tentative" and _ALTERNATIVE.search(step.text[:step.claim_end]):
-            return True
-    return False
+    pending = False
+    branches = set()
+    for step in steps:
+        if step.alternative:
+            pending = True
+            branches.update(formula.terms for formula in _step_formulas(step) if _structural(formula))
+        elif pending and step.is_adopted and _ADOPTION.match(step.claim) and any(
+            formula.terms in branches for formula in _step_formulas(step)
+        ):
+            pending = False
+            branches.clear()
+    return pending
 
 
-def _formulas(text: str, state: StepState = "adopted", *, offset: int = 0):
+def _formulas(text: str, *, offset: int = 0, step: WorkStep | None = None):
     normalized = []
     positions = []
     for index, char in enumerate(text, offset):
@@ -196,15 +271,15 @@ def _formulas(text: str, state: StepState = "adopted", *, offset: int = 0):
                 break
         else:
             if not stack:
-                yield Formula(value, tuple(_EQUALITY.split(re.sub(r"\s+", "", value))), state,
-                              (positions[match.start()], positions[match.end() - 1] + 1))
+                yield Formula(value, tuple(_EQUALITY.split(re.sub(r"\s+", "", value))),
+                              (positions[match.start()], positions[match.end() - 1] + 1), step)
 
 
 def _step_formulas(step: WorkStep):
-    claim = step.text[:step.claim_end]
+    claim = step.text if step.commitment_status == "quoted" else step.claim
     # Mask numbered references without shifting the position of a replacement expression.
     claim = _STEP_REFERENCE.sub(lambda match: " " * len(match[0]), claim)
-    return _formulas(claim, step.state, offset=step.span[0])
+    return _formulas(claim, offset=step.span[0], step=step)
 
 
 def replay_steps(steps: tuple[WorkStep, ...]) -> tuple[WorkStep, ...]:
@@ -214,9 +289,9 @@ def replay_steps(steps: tuple[WorkStep, ...]) -> tuple[WorkStep, ...]:
     for step in steps:
         original = positions[step.correction_target] if step.correction_target is not None else step.span
         positions[step.span] = original
-        if step.state == "adopted":
+        if step.is_adopted:
             active[original] = step
-        elif step.state in ("rejected", "reported"):
+        elif step.commitment_status in ("retracted", "quoted"):
             # Keep explicit discarded or quoted formulas as barriers to joining adjacent work.
             active[step.span] = step
     return tuple(active[position] for position in sorted(active))
@@ -238,7 +313,7 @@ def _number_result(term: str):
 
 def _joins_to(work, inputs, result):
     for formula in work:
-        if formula.state != "adopted":
+        if not formula.is_adopted:
             continue
         for lhs, rhs in zip(formula.terms, formula.terms[1:]):
             if lhs in inputs and _number_result(rhs) == result:
@@ -290,7 +365,7 @@ def _negative_divisor(match, work):
     # Each confirmed step must still be the original inequality or its affine rearrangement.
     comparisons = [formula for formula in work if "<" in formula.text or ">" in formula.text]
     for first, second in zip(comparisons, comparisons[1:]):
-        if first.state != "adopted" or second.state != "adopted":
+        if not first.is_adopted or not second.is_adopted:
             continue
         candidate = _LINEAR_INEQUALITY.fullmatch(first.terms[0])
         if candidate and candidate[2] == variable and candidate[4] == relation:
@@ -334,7 +409,7 @@ def _drop_cross_term(match, work):
 
 
 def _expansion_result(source, formula):
-    if formula.state != "adopted":
+    if not formula.is_adopted:
         return ""
     if len(formula.terms) == 1:
         return formula.terms[0]
@@ -405,6 +480,6 @@ def matching_counterfactuals(question: str, correct_answer: str, steps: tuple[Wo
         if rule == "negative_divisor":
             first = next(step for step in reversed(prefix) if "<" in step.text or ">" in step.text)
             known.update(first.terms)
-        if not all(_supported_prefix(step, known) for step in prefix if step.state == "adopted"):
+        if not all(_supported_prefix(step, known) for step in prefix if step.is_adopted):
             return {}, computable
     return matches, computable

@@ -19,7 +19,7 @@ import httpx
 import numpy as np
 
 from .misconception_counterfactual import (
-    has_structural_work, has_unresolved_alternatives, matching_counterfactuals, parse_step_states, replay_steps,
+    Span, WorkStep, has_structural_work, has_unresolved_alternatives, matching_counterfactuals, parse_step_states, replay_steps,
     validate_rules,
 )
 
@@ -370,6 +370,18 @@ def _has_prose(text: str) -> bool:
     return len(re.findall(r"[\u4e00-\u9fff]", text)) >= 6 or len(re.findall(r"[a-zA-Z]{2,}", text)) >= 4
 
 
+def _step_evidence(student_answer: str, step: WorkStep, span: Span) -> dict:
+    start, end = span
+    return {
+        "student_step": student_answer[start:end],
+        "student_step_span": span,
+        "student_step_speaker": step.speaker,
+        "student_step_commitment_status": step.commitment_status,
+        "student_step_proposer": step.speaker,
+        "correction_target_span": step.correction_target,
+    }
+
+
 @dataclass(frozen=True)
 class MisconceptionEntry:
     misconception_id: str
@@ -598,12 +610,9 @@ class MisconceptionDiagnoser:
         )
         if len(matches) == 1:
             rule, expression = next(iter(matches.items()))
-            start, end = expression.span
-            step = next(step for step in steps if step.span[0] <= start < step.span[1])
             return {
-                "attributed_id": self._rule_entries[rule], "student_step": student_answer[start:end],
-                "student_step_span": expression.span, "student_step_proposer": step.proposer,
-                "correction_target_span": step.correction_target, "error_rule": rule,
+                **_step_evidence(student_answer, expression.step, expression.span),
+                "attributed_id": self._rule_entries[rule], "error_rule": rule,
                 "diagnosis_status": "attributed", "diagnosis_stage": "counterfactual",
                 "needs_distinguishing_step": False,
             }
@@ -633,8 +642,8 @@ class MisconceptionDiagnoser:
         }
         concepts = {entry.misconception_id: entry.name for entry in self.catalog if entry.conceptual}
         # Mathematical traces with no unique rule match cannot be promoted by a text claim.
-        adopted = [step for step in replay_steps(steps) if step.state == "adopted"]
-        adopted_work = "\n".join(step.text for step in adopted)
+        adopted = [step for step in replay_steps(steps) if step.is_adopted]
+        adopted_work = "\n".join(step.claim.strip() for step in adopted)
         if unresolved or computable or not concepts or not correct_answer.strip() or not _has_prose(adopted_work):
             return outcome
 
@@ -672,16 +681,16 @@ class MisconceptionDiagnoser:
                            needs_distinguishing_step=False)
         else:
             evidence = next(((step, quote) for step in adopted
-                             if (quote := _quoted_step(parsed.get("student_step"), step.text))), None)
+                             if (quote := _quoted_step(parsed.get("student_step"), step.claim))
+                             and quote[0] == step.text[quote.start():quote.end()]), None)
             reference = _quoted_step(parsed.get("correct_step"), correct_answer)
             if (evidence and reference and _has_prose(evidence[1][0]) and _has_prose(reference[0])
                     and not has_structural_work(evidence[1][0])
                     and tokenize_bilingual(evidence[1][0]) != tokenize_bilingual(reference[0])):
                 step, quote = evidence
-                outcome.update(attributed_id=candidate, student_step=quote[0], diagnosis_status="attributed",
-                               student_step_span=(step.span[0] + quote.start(), step.span[0] + quote.end()),
-                               student_step_proposer=step.proposer, correction_target_span=step.correction_target,
-                               needs_distinguishing_step=False)
+                span = (step.span[0] + quote.start(), step.span[0] + quote.end())
+                outcome.update(_step_evidence(student_answer, step, span), attributed_id=candidate,
+                               diagnosis_status="attributed", needs_distinguishing_step=False)
                 outcome.pop("abstention_reason")
                 outcome.pop("distinguishing_step")
             else:

@@ -501,20 +501,20 @@ def test_unconfirmed_computable_work_abstains(question, student_answer, reason):
 @pytest.mark.parametrize(
     ("work", "states"),
     [
-        ("不是 x²+9，而是 x²+6x+9", ["rejected", "adopted"]),
+        ("不是 x²+9，而是 x²+6x+9", ["retracted", "adopted"]),
         ("I first wrote x²+9, but actually x²+6x+9", ["self_corrected", "adopted"]),
-        ("x²+9 is incorrect; x²+6x+9", ["rejected", "adopted"]),
-        ("I first wrote x²+9. This is incorrect. x²+6x+9", ["self_corrected", "rejected", "adopted"]),
+        ("x²+9 is incorrect; x²+6x+9", ["retracted", "adopted"]),
+        ("I first wrote x²+9. This is incorrect. x²+6x+9", ["self_corrected", "retracted", "adopted"]),
         ("I wrote x²+9. The two terms are squared separately. Actually, x²+6x+9.",
          ["self_corrected", "adopted", "adopted"]),
         ("第1步：x²+9。第2步：x=3。第1步作废。更正第1步为 x²+6x+9。",
-         ["self_corrected", "adopted", "rejected", "adopted"]),
-        ("I have x²+9; or x²+6x+9.", ["tentative", "tentative"]),
+         ["self_corrected", "adopted", "retracted", "adopted"]),
+        ("I have x²+9; or x²+6x+9.", [None, None]),
         ("I got 2.5 + 3.7 = 6.2", ["adopted"]),
     ],
 )
 def test_student_step_states_are_ordered(work, states):
-    assert [step.state for step in parse_step_states(work)] == states
+    assert [step.commitment_status for step in parse_step_states(work)] == states
 
 
 @pytest.mark.parametrize(
@@ -576,13 +576,15 @@ def test_domain_conditions_preserve_adopted_expression_and_original_span(work):
     start, end = result["student_step_span"]
     assert work[start:end] == ("ｙ² + １６" if "ｙ" in work else "y²+16")
     assert result["student_step_proposer"] == "student"
+    assert result["student_step_speaker"] == "student"
+    assert result["student_step_commitment_status"] == "adopted"
 
 
 def test_proposer_and_numbered_correction_are_grounded_in_original_work():
     work = "老师写 x²+9。第1步：x²+6x+9。更正第1步为 x² + 9。"
     reported, original, corrected = parse_step_states(work)
-    assert reported.proposer == "other" and reported.state == "reported"
-    assert original.state == "self_corrected"
+    assert reported.speaker == "teacher" and reported.commitment_status == "quoted"
+    assert original.commitment_status == "self_corrected"
     assert corrected.correction_target == original.span
     start, end = original.span
     assert work[start:end] == "x²+6x+9"
@@ -615,6 +617,46 @@ def test_replay_excludes_other_proposers_and_abandoned_branches(work):
         llm_call=lambda _: pytest.fail("Expected local abstention"),
     )
     assert result["diagnosis_status"] == "abstain"
+
+
+@pytest.mark.parametrize("work", [
+    "老师先把底数平方，接着写 z²+49。我展开得到 z²+14z+49。",
+    "I get z²+14z+49 while my classmate wrote z²+49.",
+    "“z²+49”, my partner wrote. I wrote z²+14z+49.",
+    "I saw the example “z²+49” on the whiteboard. I get z²+14z+49.",
+    "I get z²+14z+49. Actually, my tutor writes z²+49.",
+    "I copied my tutor's example z²+49. I get z²+14z+49.",
+    "Tutor: An example of a missing term.\nz²+49\nStudent: I get z²+14z+49.",
+    "I wrote z²+49. I take that back.",
+])
+def test_other_speaker_or_retracted_work_cannot_support_replay(work):
+    result = get_default_diagnoser().diagnose_with_llm(
+        question="Expand (z+7)².", student_answer=work,
+        llm_call=lambda _: pytest.fail("Expected local abstention"),
+    )
+    assert result["diagnosis_status"] == "abstain"
+
+
+def test_replay_uses_the_student_occurrence_of_a_shared_literal():
+    work = "My partner wrote z²+49. I wrote “z²+49” on the board."
+    result = get_default_diagnoser().diagnose_with_llm(
+        question="Expand (z+7)².", student_answer=work,
+        llm_call=lambda _: pytest.fail("Expected local calculation"),
+    )
+    assert result["error_rule"] == "drop_cross_term"
+    assert result["student_step_span"] == (work.rindex("z²+49"), work.rindex("z²+49") + len("z²+49"))
+    assert result["student_step_speaker"] == "student"
+    assert result["student_step_commitment_status"] == "adopted"
+
+
+def test_unrelated_choice_does_not_settle_conflicting_transformations():
+    result = get_default_diagnoser().diagnose_with_llm(
+        question="Expand (z+7)².",
+        student_answer="Either z²+49 or z²+14z+49. I choose z=2 for a numerical check.",
+        llm_call=lambda _: pytest.fail("Expected local abstention"),
+    )
+    assert result["abstention_reason"] == "unresolved_alternatives"
+    assert result["distinguishing_step"]
 
 
 def test_multiple_matches_request_the_transformation_that_distinguishes_them():
@@ -689,6 +731,23 @@ def test_conceptual_quote_cannot_use_self_corrected_work():
         correct_answer="Without force velocity stays constant.",
         student_answer="Without force the moving object must stop. Actually the velocity stays constant.",
         llm_call=model,
+    )
+    assert result["diagnosis_status"] == "abstain"
+
+
+def test_conceptual_quote_does_not_leak_another_speakers_claim():
+    diag = MisconceptionDiagnoser([MisconceptionEntry("inertia", "Constant velocity requires force", conceptual=True)])
+    quoted = "Without force the moving object must stop"
+    reference = "Without force velocity stays constant"
+    work = f'I saw the example “{quoted}” on the board. I concluded that the object continues at the same speed.'
+
+    def model(prompt):
+        assert quoted not in prompt
+        return json.dumps({"attributed_id": "inertia", "student_step": quoted, "correct_step": reference})
+
+    result = diag.diagnose_with_llm(
+        question="Predict the motion on a frictionless surface.", correct_answer=reference,
+        student_answer=work, llm_call=model,
     )
     assert result["diagnosis_status"] == "abstain"
 
