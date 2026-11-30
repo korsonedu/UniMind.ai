@@ -1,9 +1,7 @@
-from dataclasses import replace
-
 import pytest
 
-from quizzes.memorix.mastery import StudentMasteryState
-from quizzes.memorix.retention import MonotonicRetentionEstimator, RetentionConfig
+from quizzes.memorix.mastery import MasteryConfig, StudentMasteryState, UnifiedMasteryEstimator
+from quizzes.memorix.retention import MonotonicRetentionEstimator, RepeatLagResidual
 
 
 DAY = 86_400
@@ -15,6 +13,7 @@ def test_retention_is_nonincreasing_for_fixed_history_and_refreshes_on_practice(
         ("item", ("kc", "secondary"), 0),
         ("item", ("kc", "secondary"), 1),
     ])
+    estimator.retention = RepeatLagResidual.fit([("item", 0.8, 0.8, 0)] * 30)
     state = StudentMasteryState()
     kcs = ("kc", "secondary")
     estimator.update_question(state, kcs, correct, question_id="item", ts_sec=0)
@@ -35,9 +34,9 @@ def test_retention_is_nonincreasing_for_fixed_history_and_refreshes_on_practice(
 
 
 def test_cold_item_and_zero_forgetting_are_independent_of_elapsed_time():
-    config = RetentionConfig()
-    estimator = MonotonicRetentionEstimator(config)
-    zero = MonotonicRetentionEstimator(replace(config, forgetting_logit=0))
+    estimator = MonotonicRetentionEstimator()
+    estimator.retention = RepeatLagResidual.fit([("known", 0.8, 0.8, 0)] * 30)
+    zero = MonotonicRetentionEstimator()
     state = StudentMasteryState()
     estimator.update(state, "kc", False, question_id="known", ts_sec=0)
     assert zero.predict(state, "kc", question_id="known", ts_sec=0) == estimator.predict(
@@ -49,3 +48,25 @@ def test_cold_item_and_zero_forgetting_are_independent_of_elapsed_time():
     assert estimator.predict(state, "kc", question_id="new", ts_sec=0) == estimator.predict(
         state, "kc", question_id="new", ts_sec=30 * DAY,
     )
+
+
+def test_repeat_support_shrinks_the_residual_toward_zero():
+    residual = RepeatLagResidual.fit([("sparse", 0.5, 0.8, 0)] + [("dense", 0.5, 0.8, 0)] * 30)
+    assert residual.repeat_support == {"sparse": 1, "dense": 30}
+    assert 0 < residual.magnitudes["sparse"] < residual.magnitudes["dense"]
+    assert "unseen" not in residual.magnitudes
+    assert RepeatLagResidual.fit([]).prior_variance == 0
+
+
+def test_retention_does_not_change_r1_features_or_observations():
+    model = MonotonicRetentionEstimator()
+    baseline = UnifiedMasteryEstimator()
+    model.retention = RepeatLagResidual.fit([("known", 0.8, 0.8, 0)] * 30)
+    assert model.config.practice_scale_weights == MasteryConfig().practice_scale_weights
+    actual, expected = StudentMasteryState(), StudentMasteryState()
+    for question, correct, stamp in (("known", True, 0), ("other", False, DAY), ("known", False, 8 * DAY)):
+        params = {"question_id": question, "ts_sec": stamp}
+        predicted = model.predict_question(actual, ("kc", "secondary"), **params)
+        assert model.update_question(actual, ("kc", "secondary"), correct, **params) == predicted
+        baseline.update_question(expected, ("kc", "secondary"), correct, **params)
+        assert actual.to_dict() == expected.to_dict()
