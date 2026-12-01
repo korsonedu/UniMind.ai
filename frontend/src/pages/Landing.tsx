@@ -109,7 +109,7 @@ export function Landing() {
       <section className="landing-hero landing-wrap" id="agent">
         <div className="landing-hero-copy">
           <h1 aria-label={t('和小宇一起，将人工智能转化为人类智慧')}><span className="landing-hero-invitation">{t('和小宇一起')}</span><span className="landing-hero-statement"><span data-text={t('将人工智能')}>{t('将人工智能')}</span><span data-text={t('转化为人类智慧')}>{t('转化为人类智慧')}</span></span></h1>
-          <p className="landing-hero-description"><span>{t('查资料、画图讲解、练习与复习，')}</span><span>{t('和小宇一起把问题弄清楚。')}</span></p>
+          <p className="landing-hero-description"><span>{t('小宇是 UniMind.ai 的 AI 学习助手。')}</span>{' '}<span>{t('和小宇一起查资料、理解难点、做练习和复习。')}</span></p>
           <LandingDownload entry={entry} />
         </div>
       </section>
@@ -135,6 +135,6 @@ export function Landing() {
 
     </main>
 
-    <footer className="landing-footer landing-wrap"><span>© {COPYRIGHT_YEAR} {t('北京融知高科 · UniMind.ai')}</span><div><a href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer">{t('京ICP备2023012726号-2')}</a><Link to="/terms">{t('用户协议')}</Link><Link to="/privacy">{t('隐私政策')}</Link></div></footer>
+    <footer className="landing-footer landing-wrap"><span>© {COPYRIGHT_YEAR} {t('北京融知高科 · UniMind.ai')}</span><div><a href="/about.html">{locale === 'en' ? t('关于 UniMind.ai（中文）') : t('关于 UniMind.ai')}</a><a href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer">{t('京ICP备2023012726号-2')}</a><Link to="/terms">{t('用户协议')}</Link><Link to="/privacy">{t('隐私政策')}</Link></div></footer>
   </div>;
 }

@@ -1,6 +1,6 @@
 # CLAUDE.md — UniMind.ai
 
-科晟教育 Agent 学习平台。当前入口与业务边界以 `README.md`、`admin-extension/README.md` 和 `docs/tech/architecture/SINGLE_PLATFORM_TRANSITION.md` 为准。本地清理不等于生产发布。
+面向个人学习者和教育机构的 AI 学习平台。当前入口与业务边界以 `README.md`、`admin-extension/README.md` 和 `docs/tech/architecture/SINGLE_PLATFORM_TRANSITION.md` 为准。本地清理不等于生产发布。
 
 ## Agent 架构
 

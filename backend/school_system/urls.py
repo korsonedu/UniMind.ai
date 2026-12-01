@@ -1,4 +1,3 @@
-import re
 from django.contrib import admin
 from django.urls import path, include, re_path
 from django.conf import settings
@@ -6,23 +5,6 @@ from django.contrib.staticfiles.urls import staticfiles_urlpatterns
 from django.http import FileResponse, Http404, HttpResponse, JsonResponse
 from school_system.media_serve import media_serve
 from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView, SpectacularRedocView
-
-_DEFAULT_META = {
-    'title': 'UniMind.ai 智能学习平台',
-    'description': 'UniMind.ai 智能学习平台，提供练习、错题复习、学习记录和 AI 对话。',
-}
-
-
-def _build_meta_html(meta: dict) -> str:
-    lines = [f'    <title>{meta["title"]}</title>']
-    lines.append(f'    <meta name="description" content="{meta["description"]}">')
-    lines.append(f'    <meta property="og:title" content="{meta["title"]}">')
-    lines.append(f'    <meta property="og:description" content="{meta["description"]}">')
-    lines.append(f'    <meta property="og:type" content="website">')
-    if meta.get('og_image'):
-        lines.append(f'    <meta property="og:image" content="{meta["og_image"]}">')
-    return '\n'.join(lines)
-
 
 def serve_spa(request, path):
     """Serve the current Vite build and support client-side routing."""
@@ -39,11 +21,7 @@ def serve_spa(request, path):
     if not index_path.exists():
         return HttpResponse('SPA entrypoint not found.', status=404)
 
-    html = index_path.read_text()
-
-    meta_html = _build_meta_html(_DEFAULT_META)
-    html = re.sub(r'^\s*<title>.*?</title>\s*$', meta_html, html, flags=re.MULTILINE)
-
+    html = index_path.read_text(encoding='utf-8')
     response = HttpResponse(html, content_type='text/html')
     response.allow_blob_frames = True  # Inline preview of PDFs fetched through the authenticated client.
     return response

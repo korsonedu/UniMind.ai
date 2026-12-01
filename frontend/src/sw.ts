@@ -16,7 +16,7 @@ precacheAndRoute(self.__WB_MANIFEST);
 
 // Offline navigation for the app shell; APIs stay network-only below.
 registerRoute(new NavigationRoute(createHandlerBoundToURL('/index.html'), {
-  denylist: [/^\/api\//, /^\/accounts\//, /^\/account-api\//, /^\/admin\//, /^\/media\//, /^\/static\//, /^\/assets\//, /^\/health\//],
+  denylist: [/^\/api\//, /^\/accounts\//, /^\/account-api\//, /^\/admin\//, /^\/media\//, /^\/static\//, /^\/assets\//, /^\/health\//, /^\/about\.html(?:\?|$)/],
 }));
 
 // Private API data stays out of shared browser caches. Desktop offline data is account-bound.
