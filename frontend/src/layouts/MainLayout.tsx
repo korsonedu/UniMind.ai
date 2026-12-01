@@ -441,7 +441,7 @@ export const MainLayout: React.FC = () => {
           />
         )}
         {isMobile && !isMobileTopLevel && (
-          <Link className="um-mobile-back-button" to={mobileBackTarget} aria-label={t('返回')}>
+          <Link className="um-mobile-back-button" to={mobileBackTarget} aria-label={t('返回')} data-native-back-target>
             <ArrowLeft size={20} />
           </Link>
         )}

@@ -362,9 +362,13 @@ function App() {
       }
       const close = document.querySelector<HTMLButtonElement>('[data-native-back-close]');
       if (close) { close.click(); return; }
-      const route = router.state.location.pathname;
-      if (route !== HOME_PATH && route !== '/login' && window.history.state?.idx > 0) { void router.navigate(-1); return; }
-      void NativeApp.minimizeApp();
+      const { pathname } = router.state.location;
+      if (pathname === '/' || pathname === HOME_PATH || pathname === '/login') return;
+      if (window.history.state?.idx > 0) { void router.navigate(-1); return; }
+
+      const parent = document.querySelector('a[data-native-back-target]')?.getAttribute('href');
+      const fallback = useAuthStore.getState().token ? HOME_PATH : '/login';
+      void router.navigate(parent || fallback, { replace: true });
     });
     return () => {
       window.removeEventListener('online', refreshSession);

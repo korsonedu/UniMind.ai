@@ -141,7 +141,8 @@ try {
   assert.equal(token,null,'switching server deletes old token before reload');
   assert.equal(await page.evaluate(()=>localStorage.getItem('unimind:server-origin')),'http://192.168.1.99:8000');
   await page.evaluate(()=>window.__nativeBack({canGoBack:false}));
-  await page.waitForFunction(()=>window.__minimizeCount===1);
+  assert.equal(await page.evaluate(()=>window.__minimizeCount), 0);
+  assert.equal(new URL(page.url()).pathname, '/login');
   assert.ok(!requests.some(r=>r.origin==='http://192.168.1.99:8000' && r.headers.authorization),'old credentials never reach new server');
   for(const r of requests.filter(r=>r.path.startsWith('/api/') && r.method!=='OPTIONS')) {
     assert.equal(r.headers['x-csrftoken'],undefined,'native request has no CSRF header');
@@ -186,5 +187,5 @@ try {
   assert.ok(webRequests.every(r=>!r.headers.authorization),'Web uses cookie auth');
   await web.close();
   assert.deepEqual(errors,[]);
-  console.log(JSON.stringify({pass:true, checks:['delayed Preferences hydration','Authorization and omitted cookies/CSRF','SSE fetch Authorization and credentials omit','WS ticket','protected media ticket','real MP4 playback and 240-second ticket renewal preserve playback','password token rotation and restart','user-only localStorage','Web login keeps Cookie+CSRF and never persists token','health check','server switch logout','Android back closes modal and backgrounds the root screen'],requests:requests.length, errors}));
+  console.log(JSON.stringify({pass:true, checks:['delayed Preferences hydration','Authorization and omitted cookies/CSRF','SSE fetch Authorization and credentials omit','WS ticket','protected media ticket','real MP4 playback and 240-second ticket renewal preserve playback','password token rotation and restart','user-only localStorage','Web login keeps Cookie+CSRF and never persists token','health check','server switch logout','Android back closes the modal and stays on the sign-in screen'],requests:requests.length, errors}));
 } catch(error) { console.log('BROWSER STATE', await page.locator('body').innerText()); console.log('ERRORS', errors); console.log('RECENT REQUESTS', requests.slice(-15)); const artifactDir = path.resolve('releases/test-artifacts'); mkdirSync(artifactDir,{recursive:true}); await page.screenshot({path:path.join(artifactDir,'native-auth-failure.png')}); throw error; } finally {await browser.close();}

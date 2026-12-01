@@ -31,7 +31,7 @@ The corresponding backend must enable `CORS_ALLOW_CAPACITOR_ORIGINS=true` or exp
 
 ## Session recovery and verification
 
-Sign-in requires a working backend. An authenticated account can use its own cached data after a connection failure. Resuming the app or coming back online revalidates the session. An explicit authentication rejection revokes access. Pressing Back at the root puts the app in the background.
+Sign-in requires a working backend. An authenticated account can use its own cached data after a connection failure. Resuming the app or coming back online revalidates the session. An explicit authentication rejection revokes access. Android Back closes the active overlay or navigates within UniMind. On the workspace home and sign-in screen, Back keeps the current screen open.
 
 ```sh
 node --test tests/serverConfig.test.ts tests/offlineCache.test.ts tests/offlineSession.test.ts
