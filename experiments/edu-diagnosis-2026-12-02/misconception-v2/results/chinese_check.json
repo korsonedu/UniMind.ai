@@ -1,0 +1,1149 @@
+{
+  "fingerprint": "91c6484587a874bb48fc8ad798e5d4e1826b1f4e37ad066f5517107656351818",
+  "reporting_code_sha256": {
+    "evaluate.py": "d1ab2d4b65ce69a082f79d87a023602f4ac9441ebbe1282498c3b993af044d61",
+    "reporting.py": "f6abbf141f5f1a56785acca2056fe71d62530678ad46617eafb459c31b55df60"
+  },
+  "complete": true,
+  "passed": true,
+  "correct_derivation": "1/2 + (1/3 × 3) = 1/2 + 1 = 3/2",
+  "catalog": [
+    {
+      "id": "fin_cashflow_t0_discount",
+      "text": "把第0期初始现金流误当成第1期进行折现，或在NPV计算中遗漏期初投入的负号"
+    },
+    {
+      "id": "fin_duration_convexity_sign",
+      "text": "混淆麦考利久期与修正久期，或忽略利率上升时债券价格下跌的反向关系与凸性二阶项"
+    },
+    {
+      "id": "fin_capm_beta_risk",
+      "text": "混淆系统性风险(β)与总风险(标准差σ)，在CAPM中错误使用标准差替代贝塔系数"
+    },
+    {
+      "id": "fin_wacc_tax_shield",
+      "text": "计算WACC加权平均资本成本时忘记对债务成本乘以(1-T)税盾，或误用账面价值替代市场价值权重"
+    },
+    {
+      "id": "fin_mm_leverage_value",
+      "text": "混淆无税MM定理与有税MM定理，错误认为财务杠杆在无税条件下能提升公司总价值"
+    },
+    {
+      "id": "fin_money_multiplier",
+      "text": "计算货币乘数时遗漏超额准备金率或现金漏损率，误用简单存款乘数1/rd"
+    },
+    {
+      "id": "fin_ppp_irp_parity",
+      "text": "混淆购买力平价(PPP)与利率平价(IRP)的升贴水方向，把高利率货币误判为远期升水"
+    },
+    {
+      "id": "math_domain_neglected",
+      "text": "求解函数单调性、极值或对数/分式方程时忽略定义域限制，导致增根或区间错误"
+    },
+    {
+      "id": "math_derivative_extremum",
+      "text": "误把导数为零(f'(x0)=0)当成极值点的充分条件，未检验左右两侧导数变号"
+    },
+    {
+      "id": "math_inequality_sign_flip",
+      "text": "不等式两边同乘或同除负数时忘记改变不等号方向，或未对含参系数分类讨论正负"
+    },
+    {
+      "id": "math_sequence_n1_check",
+      "text": "由前n项和Sn求通项an=Sn-S(n-1)时忘记单独验证n=1的情况"
+    },
+    {
+      "id": "math_probability_independence",
+      "text": "混淆互斥事件与相互独立事件，误将P(A∪B)=P(A)+P(B)用于非互斥事件或误用乘法公式"
+    },
+    {
+      "id": "math_vector_angle_projection",
+      "text": "混淆向量数量积正负与夹角钝锐角关系，漏掉反向共线(180°)或同向共线(0°)的边界情形"
+    },
+    {
+      "id": "phys_force_motion_aristotle",
+      "text": "误以为物体维持匀速直线运动需要外力作用，或混淆速度方向与加速度/合外力方向"
+    },
+    {
+      "id": "phys_friction_direction_max",
+      "text": "误把动摩擦因数直接用于静摩擦力计算，或误认为摩擦力方向总与物体运动方向相反"
+    },
+    {
+      "id": "phys_conservation_condition",
+      "text": "忽略动量守恒或机械能守恒的适用条件，在有外力做功或非弹性碰撞时误套守恒公式"
+    },
+    {
+      "id": "phys_em_lenz_direction",
+      "text": "应用楞次定律或左手/右手定则时混淆磁场方向与磁通量变化方向，导致感应电流或安培力方向反向"
+    },
+    {
+      "id": "gen_order_of_operations",
+      "text": "违反四则运算优先级(先乘除后加减/括号优先)，按从左到右顺序直接计算"
+    },
+    {
+      "id": "gen_fraction_add_denom",
+      "text": "分数相加减时未先通分，直接把分子与分子、分母与分母分别相加"
+    },
+    {
+      "id": "gen_sign_distribution",
+      "text": "去括号或移项时漏改负号，或展开(a+b)^2时遗漏交叉项2ab"
+    }
+  ],
+  "ranking_limit": 20,
+  "catalog_cache": {
+    "model": "Qwen/Qwen3-Embedding-8B",
+    "catalog_sha256": "c7946e8b52c7a02ab3e30c8b2ab2b16324a3d540bc45f190fde52b9fe0185817",
+    "cache_key": "1a9b44c3e252e3e47373915295cddd4833305e33fb7585a9c5f792c87847f929",
+    "catalog_size": 20,
+    "cached_entries": 0,
+    "new_entries": 20,
+    "usage": {
+      "prompt_tokens": 586,
+      "completion_tokens": 0,
+      "total_tokens": 586
+    },
+    "new_usage": {
+      "prompt_tokens": 586,
+      "completion_tokens": 0,
+      "total_tokens": 586
+    },
+    "seconds": 0.6630903750010475,
+    "batches": [
+      {
+        "start": 0,
+        "size": 20,
+        "cached": false,
+        "content_sha256": "c7946e8b52c7a02ab3e30c8b2ab2b16324a3d540bc45f190fde52b9fe0185817",
+        "seconds": 0.6599959169998328,
+        "usage": {
+          "prompt_tokens": 586,
+          "completion_tokens": 0,
+          "total_tokens": 586
+        }
+      }
+    ]
+  },
+  "provider_evidence": {
+    "available": true,
+    "reasoning_verified": true,
+    "rerank_verified": true,
+    "preflight": {
+      "chat": {
+        "model": "deepseek-flash",
+        "requested_model": "deepseek-v4-flash",
+        "usage": {
+          "prompt_tokens": 69,
+          "completion_tokens": 26,
+          "total_tokens": 95,
+          "prompt_tokens_details": {
+            "cached_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 19
+          },
+          "prompt_cache_hit_tokens": 0,
+          "prompt_cache_miss_tokens": 69
+        },
+        "seconds": 0.8246955410000001,
+        "status_code": 200,
+        "response_fields": [
+          "choices",
+          "created",
+          "id",
+          "model",
+          "object",
+          "system_fingerprint",
+          "usage"
+        ],
+        "response_id": "b732e4c3-299d-4d68-bef9-a8c6a55eda32",
+        "transport_failures": [],
+        "request_options": {
+          "thinking": {
+            "type": "enabled"
+          },
+          "reasoning_effort": "medium",
+          "max_tokens": 65536,
+          "response_format": {
+            "type": "json_object"
+          }
+        },
+        "finish_reason": "stop",
+        "message_fields": [
+          "content",
+          "reasoning_content",
+          "role"
+        ],
+        "reasoning_content_present": true,
+        "ok": true,
+        "synthetic_answer": {
+          "answer": 5
+        }
+      },
+      "vision": {
+        "model": "deepseek-flash",
+        "requested_model": "deepseek-v4-flash",
+        "usage": {
+          "prompt_tokens": 257,
+          "completion_tokens": 49,
+          "total_tokens": 306,
+          "prompt_tokens_details": {
+            "cached_tokens": 123
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 38
+          },
+          "prompt_cache_hit_tokens": 123,
+          "prompt_cache_miss_tokens": 134
+        },
+        "seconds": 0.6394467500000001,
+        "status_code": 200,
+        "response_fields": [
+          "choices",
+          "created",
+          "id",
+          "model",
+          "object",
+          "system_fingerprint",
+          "usage"
+        ],
+        "response_id": "e4a35468-6fa0-4eaf-8f6d-817d95ea1b39",
+        "transport_failures": [],
+        "request_options": {
+          "thinking": {
+            "type": "enabled"
+          },
+          "reasoning_effort": "medium",
+          "max_tokens": 65536,
+          "response_format": {
+            "type": "json_object"
+          }
+        },
+        "finish_reason": "stop",
+        "message_fields": [
+          "content",
+          "reasoning_content",
+          "role"
+        ],
+        "reasoning_content_present": true,
+        "ok": true,
+        "synthetic_image_marker_matches": true
+      },
+      "embedding": {
+        "model": "Qwen/Qwen3-Embedding-8B",
+        "requested_model": "Qwen/Qwen3-Embedding-8B",
+        "usage": {
+          "prompt_tokens": 38,
+          "completion_tokens": 0,
+          "total_tokens": 38
+        },
+        "seconds": 1.9554982090000002,
+        "status_code": 200,
+        "response_fields": [
+          "data",
+          "model",
+          "object",
+          "usage"
+        ],
+        "transport_failures": [],
+        "ok": true,
+        "dimensions": [
+          4096,
+          4096
+        ]
+      },
+      "rerank": {
+        "model": null,
+        "requested_model": "Qwen/Qwen3-Reranker-8B",
+        "usage": {
+          "input_tokens": 5634,
+          "output_tokens": 0,
+          "image_tokens": 0,
+          "prompt_tokens": 5634,
+          "completion_tokens": 0,
+          "total_tokens": 5634
+        },
+        "seconds": 1.096202417,
+        "status_code": 200,
+        "response_fields": [
+          "id",
+          "meta",
+          "results"
+        ],
+        "response_id": "01a2325f99c97daf9e533941c5a47693",
+        "transport_failures": [],
+        "ok": true,
+        "documents_count": 64,
+        "results_count": 25,
+        "top_results": [
+          [
+            37,
+            0.9767733812332153
+          ],
+          [
+            8,
+            0.0032352835405617952
+          ],
+          [
+            16,
+            0.0032352835405617952
+          ],
+          [
+            32,
+            0.0032352835405617952
+          ],
+          [
+            40,
+            0.0032352835405617952
+          ]
+        ]
+      },
+      "observations": {
+        "timestamp_utc": "2026-12-01T16:10:57.122514+00:00",
+        "synthetic_input_only": true,
+        "deepseek_documented_effort": "The API accepts medium and maps it to high.",
+        "deepseek_documented_effort_url": "https://api-docs.deepseek.com/api/create-chat-completion/",
+        "deepseek_documented_model": "The API accepts deepseek-v4-flash and serves it using DeepSeek-V4.1-Flash-1017.",
+        "deepseek_documented_model_url": "https://api-docs.deepseek.com/quick_start/pricing/",
+        "siliconflow_rerank_url": "https://docs.siliconflow.cn/docs/api/rerank-post"
+      }
+    }
+  },
+  "cases": [
+    {
+      "key": "chinese-fraction_B",
+      "question_id": "chinese-fraction",
+      "option": "B",
+      "gold_id": "gen_order_of_operations",
+      "input": {
+        "subject": "通用数学",
+        "construct": "分数混合运算",
+        "question": "下面哪项给出算式 1/2 + 1/3 × 3 的正确结果？",
+        "correct_answer": "A",
+        "student_answer": "B",
+        "options": {
+          "A": "3/2",
+          "B": "5/2",
+          "C": "2/3",
+          "D": "1/2"
+        },
+        "images": [],
+        "catalog": {
+          "path_from_output_root": "catalogs/da7bbe38beb02d67fb3d8b3be490e1c76ce16e3a581621d3697af0036ae26010.json",
+          "sha256": "da7bbe38beb02d67fb3d8b3be490e1c76ce16e3a581621d3697af0036ae26010",
+          "entries": 20,
+          "hash_format": "UTF-8 JSON, ensure_ascii=false, sorted object keys"
+        }
+      },
+      "result": {
+        "ranked_ids": [
+          "gen_order_of_operations",
+          "gen_fraction_add_denom",
+          "gen_sign_distribution",
+          "math_inequality_sign_flip",
+          "math_sequence_n1_check",
+          "math_probability_independence",
+          "math_domain_neglected",
+          "math_derivative_extremum",
+          "fin_money_multiplier",
+          "math_vector_angle_projection",
+          "phys_force_motion_aristotle",
+          "phys_friction_direction_max",
+          "fin_wacc_tax_shield",
+          "phys_conservation_condition",
+          "fin_cashflow_t0_discount",
+          "fin_mm_leverage_value",
+          "fin_duration_convexity_sign",
+          "fin_capm_beta_risk",
+          "phys_em_lenz_direction",
+          "fin_ppp_irp_parity"
+        ],
+        "top1_id": "gen_order_of_operations",
+        "catalog_match": true,
+        "confidence": "high",
+        "error_derivation": "按从左到右先算加法：(1/2 + 1/3) × 3 = (5/6) × 3 = 5/2，与学生所选 B 一致。",
+        "reproduces_wrong_answer": true,
+        "error_operation": "混合运算中未遵循先乘除后加减，而是按从左到右的顺序先算加法。",
+        "alternative_hypothesis": "",
+        "first_error_quote": "",
+        "distinguishing_probe": "计算 2 + 3 × 4 时，你会先算 2 + 3 还是先算 3 × 4？",
+        "rescue_triggered": false,
+        "l1_retried": false,
+        "stage_traces": {
+          "rescue": null,
+          "l1": {
+            "attempts": [
+              {
+                "model": "deepseek-flash",
+                "requested_model": "deepseek-v4-flash",
+                "usage": {
+                  "prompt_tokens": 639,
+                  "completion_tokens": 886,
+                  "total_tokens": 1525,
+                  "prompt_tokens_details": {
+                    "cached_tokens": 384
+                  },
+                  "completion_tokens_details": {
+                    "reasoning_tokens": 731
+                  },
+                  "prompt_cache_hit_tokens": 384,
+                  "prompt_cache_miss_tokens": 255
+                },
+                "seconds": 7.256985833000726,
+                "status_code": 200,
+                "response_fields": [
+                  "choices",
+                  "created",
+                  "id",
+                  "model",
+                  "object",
+                  "system_fingerprint",
+                  "usage"
+                ],
+                "response_id": "a6102406-f57b-4835-8e92-8d58275b3eca",
+                "transport_failures": [],
+                "request_options": {
+                  "thinking": {
+                    "type": "enabled"
+                  },
+                  "reasoning_effort": "medium",
+                  "max_tokens": 65536,
+                  "response_format": {
+                    "type": "json_object"
+                  }
+                },
+                "finish_reason": "stop",
+                "message_fields": [
+                  "content",
+                  "reasoning_content",
+                  "role"
+                ],
+                "reasoning_content_present": true,
+                "raw": "{\"first_error_quote\":\"\",\"error_derivation\":\"按从左到右先算加法：(1/2 + 1/3) × 3 = (5/6) × 3 = 5/2，与学生所选 B 一致。\",\"reproduces_wrong_answer\":true,\"error_operation\":\"混合运算中未遵循先乘除后加减，而是按从左到右的顺序先算加法。\",\"alternative_hypothesis\":\"\",\"search_terms\":[\"运算顺序\",\"先乘除后加减\",\"从左到右\",\"混合运算\"],\"distinguishing_probe\":\"计算 2 + 3 × 4 时，你会先算 2 + 3 还是先算 3 × 4？\"}",
+                "parse_error": null
+              }
+            ],
+            "seconds": 7.2580822500003705,
+            "retried": false,
+            "retry_recovered": false,
+            "output": {
+              "first_error_quote": "",
+              "error_derivation": "按从左到右先算加法：(1/2 + 1/3) × 3 = (5/6) × 3 = 5/2，与学生所选 B 一致。",
+              "reproduces_wrong_answer": true,
+              "error_operation": "混合运算中未遵循先乘除后加减，而是按从左到右的顺序先算加法。",
+              "alternative_hypothesis": "",
+              "search_terms": [
+                "运算顺序",
+                "先乘除后加减",
+                "从左到右",
+                "混合运算"
+              ],
+              "distinguishing_probe": "计算 2 + 3 × 4 时，你会先算 2 + 3 还是先算 3 × 4？"
+            }
+          },
+          "l2": {
+            "seconds": 0.3901582080015942,
+            "usage": {
+              "prompt_tokens": 98,
+              "completion_tokens": 0,
+              "total_tokens": 98
+            },
+            "provider": {
+              "model": "Qwen/Qwen3-Embedding-8B",
+              "requested_model": "Qwen/Qwen3-Embedding-8B",
+              "usage": {
+                "prompt_tokens": 98,
+                "completion_tokens": 0,
+                "total_tokens": 98
+              },
+              "seconds": 0.3892111249988375,
+              "status_code": 200,
+              "response_fields": [
+                "data",
+                "model",
+                "object",
+                "usage"
+              ],
+              "transport_failures": []
+            },
+            "top64_ids": [
+              "gen_order_of_operations",
+              "gen_fraction_add_denom",
+              "phys_force_motion_aristotle",
+              "math_probability_independence",
+              "fin_cashflow_t0_discount",
+              "phys_friction_direction_max",
+              "phys_em_lenz_direction",
+              "math_inequality_sign_flip",
+              "math_derivative_extremum",
+              "fin_wacc_tax_shield",
+              "fin_money_multiplier",
+              "fin_mm_leverage_value",
+              "phys_conservation_condition",
+              "fin_capm_beta_risk",
+              "fin_duration_convexity_sign",
+              "math_vector_angle_projection",
+              "fin_ppp_irp_parity",
+              "math_sequence_n1_check",
+              "math_domain_neglected",
+              "gen_sign_distribution"
+            ],
+            "views": [
+              {
+                "name": "hypothesis",
+                "query": "混合运算中未遵循先乘除后加减，而是按从左到右的顺序先算加法。\nKeywords: 运算顺序, 先乘除后加减, 从左到右, 混合运算",
+                "weight": 0.85
+              },
+              {
+                "name": "context",
+                "query": "分数混合运算 | 通用数学",
+                "weight": 0.15
+              }
+            ],
+            "excluded_ids": [],
+            "ids": [
+              "gen_order_of_operations",
+              "gen_fraction_add_denom",
+              "phys_force_motion_aristotle",
+              "math_probability_independence",
+              "fin_cashflow_t0_discount",
+              "phys_friction_direction_max",
+              "phys_em_lenz_direction",
+              "math_inequality_sign_flip",
+              "math_derivative_extremum",
+              "fin_wacc_tax_shield",
+              "fin_money_multiplier",
+              "fin_mm_leverage_value",
+              "phys_conservation_condition",
+              "fin_capm_beta_risk",
+              "fin_duration_convexity_sign",
+              "math_vector_angle_projection",
+              "fin_ppp_irp_parity",
+              "math_sequence_n1_check",
+              "math_domain_neglected",
+              "gen_sign_distribution"
+            ]
+          },
+          "l3": {
+            "ids": [
+              "gen_order_of_operations",
+              "gen_fraction_add_denom",
+              "gen_sign_distribution",
+              "math_inequality_sign_flip",
+              "math_sequence_n1_check",
+              "math_probability_independence",
+              "math_domain_neglected",
+              "math_derivative_extremum",
+              "fin_money_multiplier",
+              "math_vector_angle_projection",
+              "phys_force_motion_aristotle",
+              "phys_friction_direction_max",
+              "fin_wacc_tax_shield",
+              "phys_conservation_condition",
+              "fin_cashflow_t0_discount",
+              "fin_mm_leverage_value",
+              "fin_duration_convexity_sign",
+              "fin_capm_beta_risk",
+              "phys_em_lenz_direction",
+              "fin_ppp_irp_parity"
+            ],
+            "scores": [
+              0.997776448726654,
+              0.003134332364425063,
+              0.00018140111933462322,
+              7.543715764768422e-05,
+              3.503738480503671e-05,
+              3.485582419671118e-05,
+              2.5321851353510283e-05,
+              1.5454368622158654e-05,
+              1.5386838640552014e-05,
+              1.4370206372404937e-05,
+              8.387810339627322e-06,
+              7.262703093147138e-06,
+              5.286934538162313e-06,
+              5.051116659160471e-06,
+              4.184260887996061e-06,
+              3.0553273973055184e-06,
+              1.8419827938487288e-06,
+              1.575631017658452e-06,
+              1.3075716651655966e-06,
+              8.869669159139448e-07
+            ],
+            "seconds": 0.47575879099895246,
+            "usage": {
+              "input_tokens": 4364,
+              "output_tokens": 0,
+              "image_tokens": 0,
+              "prompt_tokens": 4364,
+              "completion_tokens": 0,
+              "total_tokens": 4364
+            },
+            "attempts": [
+              {
+                "model": null,
+                "requested_model": "Qwen/Qwen3-Reranker-8B",
+                "usage": {
+                  "input_tokens": 4364,
+                  "output_tokens": 0,
+                  "image_tokens": 0,
+                  "prompt_tokens": 4364,
+                  "completion_tokens": 0,
+                  "total_tokens": 4364
+                },
+                "seconds": 0.47564445799980604,
+                "status_code": 200,
+                "response_fields": [
+                  "id",
+                  "meta",
+                  "results"
+                ],
+                "response_id": "01a23264a0b9762da30fbab7af90d26d",
+                "transport_failures": [],
+                "error": null
+              }
+            ],
+            "fallback": false,
+            "query": "Student error operation: 混合运算中未遵循先乘除后加减，而是按从左到右的顺序先算加法。\nAlternative error: \nKey terms: 运算顺序, 先乘除后加减, 从左到右, 混合运算\nTopic: 分数混合运算 | Question: 下面哪项给出算式 1/2 + 1/3 × 3 的正确结果？ | Correct: A. 3/2 | Student wrong answer: B. 5/2"
+          },
+          "l4": {
+            "candidate_ids": [
+              "gen_order_of_operations",
+              "gen_fraction_add_denom",
+              "gen_sign_distribution",
+              "math_inequality_sign_flip",
+              "math_sequence_n1_check",
+              "math_probability_independence",
+              "math_domain_neglected",
+              "math_derivative_extremum",
+              "fin_money_multiplier",
+              "math_vector_angle_projection",
+              "phys_force_motion_aristotle",
+              "phys_friction_direction_max",
+              "fin_wacc_tax_shield",
+              "phys_conservation_condition",
+              "fin_cashflow_t0_discount"
+            ],
+            "attempts": [
+              {
+                "model": "deepseek-flash",
+                "requested_model": "deepseek-v4-flash",
+                "usage": {
+                  "prompt_tokens": 1084,
+                  "completion_tokens": 947,
+                  "total_tokens": 2031,
+                  "prompt_tokens_details": {
+                    "cached_tokens": 256
+                  },
+                  "completion_tokens_details": {
+                    "reasoning_tokens": 894
+                  },
+                  "prompt_cache_hit_tokens": 256,
+                  "prompt_cache_miss_tokens": 828
+                },
+                "seconds": 5.840402333000384,
+                "status_code": 200,
+                "response_fields": [
+                  "choices",
+                  "created",
+                  "id",
+                  "model",
+                  "object",
+                  "system_fingerprint",
+                  "usage"
+                ],
+                "response_id": "a70ec3b3-5a11-44f5-bbec-fdeddd75e83a",
+                "transport_failures": [],
+                "request_options": {
+                  "thinking": {
+                    "type": "enabled"
+                  },
+                  "reasoning_effort": "medium",
+                  "max_tokens": 65536,
+                  "response_format": {
+                    "type": "json_object"
+                  }
+                },
+                "finish_reason": "stop",
+                "message_fields": [
+                  "content",
+                  "reasoning_content",
+                  "role"
+                ],
+                "reasoning_content_present": true,
+                "raw": "{\"ranked_indices\":[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15],\"catalog_match\":true,\"confidence\":\"high\",\"rescue_query\":\"\"}",
+                "parse_error": null
+              }
+            ],
+            "seconds": 5.840586250000342,
+            "ids": [
+              "gen_order_of_operations",
+              "gen_fraction_add_denom",
+              "gen_sign_distribution",
+              "math_inequality_sign_flip",
+              "math_sequence_n1_check",
+              "math_probability_independence",
+              "math_domain_neglected",
+              "math_derivative_extremum",
+              "fin_money_multiplier",
+              "math_vector_angle_projection",
+              "phys_force_motion_aristotle",
+              "phys_friction_direction_max",
+              "fin_wacc_tax_shield",
+              "phys_conservation_condition",
+              "fin_cashflow_t0_discount"
+            ],
+            "ranked_ids": [
+              "gen_order_of_operations",
+              "gen_fraction_add_denom",
+              "gen_sign_distribution",
+              "math_inequality_sign_flip",
+              "math_sequence_n1_check",
+              "math_probability_independence",
+              "math_domain_neglected",
+              "math_derivative_extremum",
+              "fin_money_multiplier",
+              "math_vector_angle_projection",
+              "phys_force_motion_aristotle",
+              "phys_friction_direction_max",
+              "fin_wacc_tax_shield",
+              "phys_conservation_condition",
+              "fin_cashflow_t0_discount",
+              "fin_mm_leverage_value",
+              "fin_duration_convexity_sign",
+              "fin_capm_beta_risk",
+              "phys_em_lenz_direction",
+              "fin_ppp_irp_parity"
+            ],
+            "catalog_match": true,
+            "confidence": "high",
+            "rescue_query": ""
+          }
+        }
+      },
+      "gold_ranks": {
+        "l2": 1,
+        "l3": 1,
+        "l4": 1
+      },
+      "matched_gold_at_1": true,
+      "reference_error_derivation": "(1/2 + 1/3) × 3 = (5/6) × 3 = 5/2"
+    },
+    {
+      "key": "chinese-fraction_C",
+      "question_id": "chinese-fraction",
+      "option": "C",
+      "gold_id": "gen_fraction_add_denom",
+      "input": {
+        "subject": "通用数学",
+        "construct": "分数混合运算",
+        "question": "下面哪项给出算式 1/2 + 1/3 × 3 的正确结果？",
+        "correct_answer": "A",
+        "student_answer": "C",
+        "options": {
+          "A": "3/2",
+          "B": "5/2",
+          "C": "2/3",
+          "D": "1/2"
+        },
+        "images": [],
+        "catalog": {
+          "path_from_output_root": "catalogs/da7bbe38beb02d67fb3d8b3be490e1c76ce16e3a581621d3697af0036ae26010.json",
+          "sha256": "da7bbe38beb02d67fb3d8b3be490e1c76ce16e3a581621d3697af0036ae26010",
+          "entries": 20,
+          "hash_format": "UTF-8 JSON, ensure_ascii=false, sorted object keys"
+        }
+      },
+      "result": {
+        "ranked_ids": [
+          "gen_fraction_add_denom",
+          "gen_order_of_operations",
+          "math_inequality_sign_flip",
+          "gen_sign_distribution",
+          "math_domain_neglected",
+          "math_sequence_n1_check",
+          "math_probability_independence",
+          "phys_friction_direction_max",
+          "fin_money_multiplier",
+          "fin_wacc_tax_shield",
+          "math_vector_angle_projection",
+          "phys_conservation_condition",
+          "fin_duration_convexity_sign",
+          "phys_force_motion_aristotle",
+          "math_derivative_extremum",
+          "fin_cashflow_t0_discount",
+          "phys_em_lenz_direction",
+          "fin_mm_leverage_value",
+          "fin_capm_beta_risk",
+          "fin_ppp_irp_parity"
+        ],
+        "top1_id": "gen_fraction_add_denom",
+        "catalog_match": true,
+        "confidence": "high",
+        "error_derivation": "按规定先算乘法：1/3 × 3 = 1，把 1 写成 1/1；若把分数加法误作分子加分子、分母加分母，则 1/2 + 1/1 = (1+1)/(2+1) = 2/3，正好得到选项 C。",
+        "reproduces_wrong_answer": true,
+        "error_operation": "将分数相加时直接把分子相加、分母相加。",
+        "alternative_hypothesis": "",
+        "first_error_quote": "",
+        "distinguishing_probe": "把 1 写成 1/1，计算 1/2 + 1/1 时你会得到 2/3 还是 3/2？",
+        "rescue_triggered": false,
+        "l1_retried": false,
+        "stage_traces": {
+          "rescue": null,
+          "l1": {
+            "attempts": [
+              {
+                "model": "deepseek-flash",
+                "requested_model": "deepseek-v4-flash",
+                "usage": {
+                  "prompt_tokens": 639,
+                  "completion_tokens": 1381,
+                  "total_tokens": 2020,
+                  "prompt_tokens_details": {
+                    "cached_tokens": 384
+                  },
+                  "completion_tokens_details": {
+                    "reasoning_tokens": 1204
+                  },
+                  "prompt_cache_hit_tokens": 384,
+                  "prompt_cache_miss_tokens": 255
+                },
+                "seconds": 7.457049165999706,
+                "status_code": 200,
+                "response_fields": [
+                  "choices",
+                  "created",
+                  "id",
+                  "model",
+                  "object",
+                  "system_fingerprint",
+                  "usage"
+                ],
+                "response_id": "86ca2d2c-769f-4ee9-85b3-f55f89aa7819",
+                "transport_failures": [],
+                "request_options": {
+                  "thinking": {
+                    "type": "enabled"
+                  },
+                  "reasoning_effort": "medium",
+                  "max_tokens": 65536,
+                  "response_format": {
+                    "type": "json_object"
+                  }
+                },
+                "finish_reason": "stop",
+                "message_fields": [
+                  "content",
+                  "reasoning_content",
+                  "role"
+                ],
+                "reasoning_content_present": true,
+                "raw": "{\"first_error_quote\":\"\",\"error_derivation\":\"按规定先算乘法：1/3 × 3 = 1，把 1 写成 1/1；若把分数加法误作分子加分子、分母加分母，则 1/2 + 1/1 = (1+1)/(2+1) = 2/3，正好得到选项 C。\",\"reproduces_wrong_answer\":true,\"error_operation\":\"将分数相加时直接把分子相加、分母相加。\",\"alternative_hypothesis\":\"\",\"search_terms\":[\"分数加法\",\"分子相加\",\"分母相加\",\"先乘后加\"],\"distinguishing_probe\":\"把 1 写成 1/1，计算 1/2 + 1/1 时你会得到 2/3 还是 3/2？\"}",
+                "parse_error": null
+              }
+            ],
+            "seconds": 7.45714662499995,
+            "retried": false,
+            "retry_recovered": false,
+            "output": {
+              "first_error_quote": "",
+              "error_derivation": "按规定先算乘法：1/3 × 3 = 1，把 1 写成 1/1；若把分数加法误作分子加分子、分母加分母，则 1/2 + 1/1 = (1+1)/(2+1) = 2/3，正好得到选项 C。",
+              "reproduces_wrong_answer": true,
+              "error_operation": "将分数相加时直接把分子相加、分母相加。",
+              "alternative_hypothesis": "",
+              "search_terms": [
+                "分数加法",
+                "分子相加",
+                "分母相加",
+                "先乘后加"
+              ],
+              "distinguishing_probe": "把 1 写成 1/1，计算 1/2 + 1/1 时你会得到 2/3 还是 3/2？"
+            }
+          },
+          "l2": {
+            "seconds": 8.205779040999914,
+            "usage": {
+              "prompt_tokens": 83,
+              "completion_tokens": 0,
+              "total_tokens": 83
+            },
+            "provider": {
+              "model": "Qwen/Qwen3-Embedding-8B",
+              "requested_model": "Qwen/Qwen3-Embedding-8B",
+              "usage": {
+                "prompt_tokens": 83,
+                "completion_tokens": 0,
+                "total_tokens": 83
+              },
+              "seconds": 8.204786582999077,
+              "status_code": 200,
+              "response_fields": [
+                "data",
+                "model",
+                "object",
+                "usage"
+              ],
+              "transport_failures": []
+            },
+            "top64_ids": [
+              "gen_fraction_add_denom",
+              "gen_order_of_operations",
+              "math_probability_independence",
+              "phys_friction_direction_max",
+              "math_domain_neglected",
+              "phys_force_motion_aristotle",
+              "math_inequality_sign_flip",
+              "fin_money_multiplier",
+              "math_derivative_extremum",
+              "fin_wacc_tax_shield",
+              "fin_cashflow_t0_discount",
+              "phys_conservation_condition",
+              "phys_em_lenz_direction",
+              "gen_sign_distribution",
+              "fin_capm_beta_risk",
+              "fin_ppp_irp_parity",
+              "math_vector_angle_projection",
+              "math_sequence_n1_check",
+              "fin_duration_convexity_sign",
+              "fin_mm_leverage_value"
+            ],
+            "views": [
+              {
+                "name": "hypothesis",
+                "query": "将分数相加时直接把分子相加、分母相加。\nKeywords: 分数加法, 分子相加, 分母相加, 先乘后加",
+                "weight": 0.85
+              },
+              {
+                "name": "context",
+                "query": "分数混合运算 | 通用数学",
+                "weight": 0.15
+              }
+            ],
+            "excluded_ids": [],
+            "ids": [
+              "gen_fraction_add_denom",
+              "gen_order_of_operations",
+              "math_probability_independence",
+              "phys_friction_direction_max",
+              "math_domain_neglected",
+              "phys_force_motion_aristotle",
+              "math_inequality_sign_flip",
+              "fin_money_multiplier",
+              "math_derivative_extremum",
+              "fin_wacc_tax_shield",
+              "fin_cashflow_t0_discount",
+              "phys_conservation_condition",
+              "phys_em_lenz_direction",
+              "gen_sign_distribution",
+              "fin_capm_beta_risk",
+              "fin_ppp_irp_parity",
+              "math_vector_angle_projection",
+              "math_sequence_n1_check",
+              "fin_duration_convexity_sign",
+              "fin_mm_leverage_value"
+            ]
+          },
+          "l3": {
+            "ids": [
+              "gen_fraction_add_denom",
+              "gen_order_of_operations",
+              "math_inequality_sign_flip",
+              "gen_sign_distribution",
+              "math_domain_neglected",
+              "math_sequence_n1_check",
+              "math_probability_independence",
+              "phys_friction_direction_max",
+              "fin_money_multiplier",
+              "fin_wacc_tax_shield",
+              "math_vector_angle_projection",
+              "phys_conservation_condition",
+              "fin_duration_convexity_sign",
+              "phys_force_motion_aristotle",
+              "math_derivative_extremum",
+              "fin_cashflow_t0_discount",
+              "phys_em_lenz_direction",
+              "fin_mm_leverage_value",
+              "fin_capm_beta_risk",
+              "fin_ppp_irp_parity"
+            ],
+            "scores": [
+              0.9880557060241699,
+              0.5415051579475403,
+              0.0004392902192194015,
+              0.0004083602980244905,
+              0.0001651772327022627,
+              0.00013261458661872894,
+              0.00010600539098959416,
+              7.645169534953311e-05,
+              5.36725674464833e-05,
+              2.3506283469032496e-05,
+              2.264929389639292e-05,
+              2.1582040062639862e-05,
+              1.2077965038770344e-05,
+              8.75651039677905e-06,
+              7.575731615361292e-06,
+              6.24707581664552e-06,
+              5.662499916070374e-06,
+              5.4990359785733745e-06,
+              2.1150920019863406e-06,
+              1.4399468000192428e-06
+            ],
+            "seconds": 0.6652163340004336,
+            "usage": {
+              "input_tokens": 4064,
+              "output_tokens": 0,
+              "image_tokens": 0,
+              "prompt_tokens": 4064,
+              "completion_tokens": 0,
+              "total_tokens": 4064
+            },
+            "attempts": [
+              {
+                "model": null,
+                "requested_model": "Qwen/Qwen3-Reranker-8B",
+                "usage": {
+                  "input_tokens": 4064,
+                  "output_tokens": 0,
+                  "image_tokens": 0,
+                  "prompt_tokens": 4064,
+                  "completion_tokens": 0,
+                  "total_tokens": 4064
+                },
+                "seconds": 0.665125249999619,
+                "status_code": 200,
+                "response_fields": [
+                  "id",
+                  "meta",
+                  "results"
+                ],
+                "response_id": "01a23264c0517f6ab9fa76a6fd3f6e38",
+                "transport_failures": [],
+                "error": null
+              }
+            ],
+            "fallback": false,
+            "query": "Student error operation: 将分数相加时直接把分子相加、分母相加。\nAlternative error: \nKey terms: 分数加法, 分子相加, 分母相加, 先乘后加\nTopic: 分数混合运算 | Question: 下面哪项给出算式 1/2 + 1/3 × 3 的正确结果？ | Correct: A. 3/2 | Student wrong answer: C. 2/3"
+          },
+          "l4": {
+            "candidate_ids": [
+              "gen_fraction_add_denom",
+              "gen_order_of_operations",
+              "math_inequality_sign_flip",
+              "gen_sign_distribution",
+              "math_domain_neglected",
+              "math_sequence_n1_check",
+              "math_probability_independence",
+              "phys_friction_direction_max",
+              "fin_money_multiplier",
+              "fin_wacc_tax_shield",
+              "math_vector_angle_projection",
+              "phys_conservation_condition",
+              "fin_duration_convexity_sign",
+              "phys_force_motion_aristotle",
+              "math_derivative_extremum"
+            ],
+            "attempts": [
+              {
+                "model": "deepseek-flash",
+                "requested_model": "deepseek-v4-flash",
+                "usage": {
+                  "prompt_tokens": 1103,
+                  "completion_tokens": 521,
+                  "total_tokens": 1624,
+                  "prompt_tokens_details": {
+                    "cached_tokens": 384
+                  },
+                  "completion_tokens_details": {
+                    "reasoning_tokens": 468
+                  },
+                  "prompt_cache_hit_tokens": 384,
+                  "prompt_cache_miss_tokens": 719
+                },
+                "seconds": 5.593174208999699,
+                "status_code": 200,
+                "response_fields": [
+                  "choices",
+                  "created",
+                  "id",
+                  "model",
+                  "object",
+                  "system_fingerprint",
+                  "usage"
+                ],
+                "response_id": "e70c0f6e-3d65-4a0f-b70c-085ca8d5b543",
+                "transport_failures": [],
+                "request_options": {
+                  "thinking": {
+                    "type": "enabled"
+                  },
+                  "reasoning_effort": "medium",
+                  "max_tokens": 65536,
+                  "response_format": {
+                    "type": "json_object"
+                  }
+                },
+                "finish_reason": "stop",
+                "message_fields": [
+                  "content",
+                  "reasoning_content",
+                  "role"
+                ],
+                "reasoning_content_present": true,
+                "raw": "{\"ranked_indices\":[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15],\"catalog_match\":true,\"confidence\":\"high\",\"rescue_query\":\"\"}",
+                "parse_error": null
+              }
+            ],
+            "seconds": 5.5933208749993355,
+            "ids": [
+              "gen_fraction_add_denom",
+              "gen_order_of_operations",
+              "math_inequality_sign_flip",
+              "gen_sign_distribution",
+              "math_domain_neglected",
+              "math_sequence_n1_check",
+              "math_probability_independence",
+              "phys_friction_direction_max",
+              "fin_money_multiplier",
+              "fin_wacc_tax_shield",
+              "math_vector_angle_projection",
+              "phys_conservation_condition",
+              "fin_duration_convexity_sign",
+              "phys_force_motion_aristotle",
+              "math_derivative_extremum"
+            ],
+            "ranked_ids": [
+              "gen_fraction_add_denom",
+              "gen_order_of_operations",
+              "math_inequality_sign_flip",
+              "gen_sign_distribution",
+              "math_domain_neglected",
+              "math_sequence_n1_check",
+              "math_probability_independence",
+              "phys_friction_direction_max",
+              "fin_money_multiplier",
+              "fin_wacc_tax_shield",
+              "math_vector_angle_projection",
+              "phys_conservation_condition",
+              "fin_duration_convexity_sign",
+              "phys_force_motion_aristotle",
+              "math_derivative_extremum",
+              "fin_cashflow_t0_discount",
+              "phys_em_lenz_direction",
+              "fin_mm_leverage_value",
+              "fin_capm_beta_risk",
+              "fin_ppp_irp_parity"
+            ],
+            "catalog_match": true,
+            "confidence": "high",
+            "rescue_query": ""
+          }
+        }
+      },
+      "gold_ranks": {
+        "l2": 1,
+        "l3": 1,
+        "l4": 1
+      },
+      "matched_gold_at_1": true,
+      "reference_error_derivation": "1/3 × 3 = 1 = 1/1；(1 + 1)/(2 + 1) = 2/3"
+    }
+  ]
+}

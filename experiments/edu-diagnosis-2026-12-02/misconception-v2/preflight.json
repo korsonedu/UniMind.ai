@@ -1,0 +1,180 @@
+{
+  "chat": {
+    "model": "deepseek-flash",
+    "requested_model": "deepseek-v4-flash",
+    "usage": {
+      "prompt_tokens": 69,
+      "completion_tokens": 26,
+      "total_tokens": 95,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 19
+      },
+      "prompt_cache_hit_tokens": 0,
+      "prompt_cache_miss_tokens": 69
+    },
+    "seconds": 0.8246955410000001,
+    "status_code": 200,
+    "response_fields": [
+      "choices",
+      "created",
+      "id",
+      "model",
+      "object",
+      "system_fingerprint",
+      "usage"
+    ],
+    "response_id": "b732e4c3-299d-4d68-bef9-a8c6a55eda32",
+    "transport_failures": [],
+    "request_options": {
+      "thinking": {
+        "type": "enabled"
+      },
+      "reasoning_effort": "medium",
+      "max_tokens": 65536,
+      "response_format": {
+        "type": "json_object"
+      }
+    },
+    "finish_reason": "stop",
+    "message_fields": [
+      "content",
+      "reasoning_content",
+      "role"
+    ],
+    "reasoning_content_present": true,
+    "ok": true,
+    "synthetic_answer": {
+      "answer": 5
+    }
+  },
+  "vision": {
+    "model": "deepseek-flash",
+    "requested_model": "deepseek-v4-flash",
+    "usage": {
+      "prompt_tokens": 257,
+      "completion_tokens": 49,
+      "total_tokens": 306,
+      "prompt_tokens_details": {
+        "cached_tokens": 123
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 38
+      },
+      "prompt_cache_hit_tokens": 123,
+      "prompt_cache_miss_tokens": 134
+    },
+    "seconds": 0.6394467500000001,
+    "status_code": 200,
+    "response_fields": [
+      "choices",
+      "created",
+      "id",
+      "model",
+      "object",
+      "system_fingerprint",
+      "usage"
+    ],
+    "response_id": "e4a35468-6fa0-4eaf-8f6d-817d95ea1b39",
+    "transport_failures": [],
+    "request_options": {
+      "thinking": {
+        "type": "enabled"
+      },
+      "reasoning_effort": "medium",
+      "max_tokens": 65536,
+      "response_format": {
+        "type": "json_object"
+      }
+    },
+    "finish_reason": "stop",
+    "message_fields": [
+      "content",
+      "reasoning_content",
+      "role"
+    ],
+    "reasoning_content_present": true,
+    "ok": true,
+    "synthetic_image_marker_matches": true
+  },
+  "embedding": {
+    "model": "Qwen/Qwen3-Embedding-8B",
+    "requested_model": "Qwen/Qwen3-Embedding-8B",
+    "usage": {
+      "prompt_tokens": 38,
+      "completion_tokens": 0,
+      "total_tokens": 38
+    },
+    "seconds": 1.9554982090000002,
+    "status_code": 200,
+    "response_fields": [
+      "data",
+      "model",
+      "object",
+      "usage"
+    ],
+    "transport_failures": [],
+    "ok": true,
+    "dimensions": [
+      4096,
+      4096
+    ]
+  },
+  "rerank": {
+    "model": null,
+    "requested_model": "Qwen/Qwen3-Reranker-8B",
+    "usage": {
+      "input_tokens": 5634,
+      "output_tokens": 0,
+      "image_tokens": 0,
+      "prompt_tokens": 5634,
+      "completion_tokens": 0,
+      "total_tokens": 5634
+    },
+    "seconds": 1.096202417,
+    "status_code": 200,
+    "response_fields": [
+      "id",
+      "meta",
+      "results"
+    ],
+    "response_id": "01a2325f99c97daf9e533941c5a47693",
+    "transport_failures": [],
+    "ok": true,
+    "documents_count": 64,
+    "results_count": 25,
+    "top_results": [
+      [
+        37,
+        0.9767733812332153
+      ],
+      [
+        8,
+        0.0032352835405617952
+      ],
+      [
+        16,
+        0.0032352835405617952
+      ],
+      [
+        32,
+        0.0032352835405617952
+      ],
+      [
+        40,
+        0.0032352835405617952
+      ]
+    ]
+  },
+  "observations": {
+    "timestamp_utc": "2026-12-01T16:10:57.122514+00:00",
+    "synthetic_input_only": true,
+    "deepseek_documented_effort": "The API accepts medium and maps it to high.",
+    "deepseek_documented_effort_url": "https://api-docs.deepseek.com/api/create-chat-completion/",
+    "deepseek_documented_model": "The API accepts deepseek-v4-flash and serves it using DeepSeek-V4.1-Flash-1017.",
+    "deepseek_documented_model_url": "https://api-docs.deepseek.com/quick_start/pricing/",
+    "siliconflow_rerank_url": "https://docs.siliconflow.cn/docs/api/rerank-post"
+  }
+}

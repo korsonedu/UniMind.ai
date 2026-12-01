@@ -1,0 +1,6436 @@
+{
+  "coverage": {
+    "cases": 201,
+    "questions": 86,
+    "case_keys": [
+      "1117_D",
+      "782_A",
+      "782_C",
+      "241_A",
+      "241_B",
+      "472_C",
+      "469_B",
+      "469_C",
+      "688_A",
+      "688_B",
+      "688_D",
+      "498_B",
+      "498_C",
+      "498_D",
+      "404_A",
+      "404_C",
+      "404_D",
+      "151_A",
+      "151_C",
+      "151_D",
+      "862_A",
+      "862_B",
+      "335_A",
+      "335_B",
+      "335_D",
+      "519_C",
+      "519_D",
+      "1833_A",
+      "1833_B",
+      "1833_D",
+      "1253_A",
+      "1253_C",
+      "1253_D",
+      "896_B",
+      "896_C",
+      "896_D",
+      "1248_B",
+      "1248_C",
+      "1248_D",
+      "497_A",
+      "497_B",
+      "497_D",
+      "773_B",
+      "773_C",
+      "773_D",
+      "1262_A",
+      "1262_B",
+      "1262_C",
+      "1716_A",
+      "1716_C",
+      "1716_D",
+      "890_C",
+      "890_D",
+      "1205_A",
+      "1205_C",
+      "1205_D",
+      "1577_A",
+      "1577_B",
+      "1577_D",
+      "1756_A",
+      "1756_C",
+      "1756_D",
+      "868_A",
+      "868_C",
+      "868_D",
+      "1328_A",
+      "1328_C",
+      "852_A",
+      "852_B",
+      "1163_D",
+      "31_B",
+      "31_C",
+      "31_D",
+      "1212_A",
+      "1212_C",
+      "1212_D",
+      "427_B",
+      "427_C",
+      "1777_A",
+      "1777_C",
+      "1815_A",
+      "1815_B",
+      "1815_D",
+      "1732_A",
+      "1732_C",
+      "1732_D",
+      "499_A",
+      "499_B",
+      "499_D",
+      "1736_A",
+      "1736_B",
+      "1736_D",
+      "181_A",
+      "181_B",
+      "1569_B",
+      "1569_C",
+      "444_A",
+      "444_C",
+      "365_B",
+      "365_C",
+      "365_D",
+      "1728_A",
+      "1728_B",
+      "1343_B",
+      "1343_C",
+      "663_B",
+      "795_B",
+      "1476_A",
+      "1476_B",
+      "1476_C",
+      "716_A",
+      "716_C",
+      "790_A",
+      "1181_B",
+      "1181_C",
+      "1181_D",
+      "315_A",
+      "315_B",
+      "315_D",
+      "19_A",
+      "19_B",
+      "19_D",
+      "584_A",
+      "584_D",
+      "628_A",
+      "628_B",
+      "628_C",
+      "1232_A",
+      "1232_C",
+      "1232_D",
+      "386_A",
+      "386_B",
+      "386_C",
+      "314_A",
+      "314_C",
+      "314_D",
+      "1347_A",
+      "1347_B",
+      "1347_D",
+      "88_A",
+      "1640_B",
+      "1640_C",
+      "1640_D",
+      "83_B",
+      "83_C",
+      "1120_A",
+      "1120_B",
+      "1120_C",
+      "1807_A",
+      "1807_B",
+      "1807_D",
+      "267_B",
+      "267_C",
+      "267_D",
+      "881_A",
+      "881_B",
+      "390_C",
+      "390_D",
+      "1490_A",
+      "1490_B",
+      "1490_D",
+      "1653_B",
+      "4_D",
+      "865_B",
+      "865_C",
+      "865_D",
+      "1501_B",
+      "1501_C",
+      "1681_A",
+      "1681_C",
+      "1681_D",
+      "832_B",
+      "832_C",
+      "832_D",
+      "1144_B",
+      "1144_C",
+      "1144_D",
+      "1840_B",
+      "1337_D",
+      "1525_D",
+      "401_A",
+      "401_C",
+      "434_A",
+      "434_B",
+      "1297_B",
+      "1297_D",
+      "122_B",
+      "122_C",
+      "122_D",
+      "1309_A",
+      "1182_A",
+      "1182_C",
+      "721_A",
+      "721_C",
+      "1509_A",
+      "176_C",
+      "1668_A",
+      "1668_D",
+      "979_A",
+      "979_B",
+      "979_D"
+    ],
+    "same_question_different_gold_pairs": 117,
+    "reused_forward": 20,
+    "new_forward": 181,
+    "reverse": 20,
+    "paid_new": 201
+  },
+  "baseline": {
+    "source": "misconception-v2/results/traces.jsonl",
+    "catalog_size": 2587,
+    "scores": {
+      "recall_at_1": {
+        "count": 72,
+        "denominator": 201,
+        "rate": 0.3582089552238806
+      },
+      "recall_at_5": {
+        "count": 121,
+        "denominator": 201,
+        "rate": 0.6019900497512438
+      },
+      "recall_at_25": {
+        "count": 139,
+        "denominator": 201,
+        "rate": 0.6915422885572139
+      },
+      "map_at_25": 0.46783905715493906,
+      "different_gold_pairs": {
+        "same_top1": {
+          "count": 3,
+          "denominator": 117,
+          "rate": 0.02564102564102564
+        },
+        "both_correct_at_1": {
+          "count": 19,
+          "denominator": 117,
+          "rate": 0.1623931623931624
+        }
+      }
+    },
+    "reliability": {
+      "json_valid": {
+        "count": 432,
+        "denominator": 432,
+        "rate": 1.0
+      },
+      "schema_valid": {
+        "count": 432,
+        "denominator": 432,
+        "rate": 1.0
+      },
+      "returns_truncated": 0,
+      "out_of_range_indices": 0,
+      "responses_with_out_of_range_indices": 0,
+      "catalog_match_true": {
+        "count": 178,
+        "denominator": 201,
+        "rate": 0.8855721393034826
+      },
+      "duplicate_indices": 0,
+      "cases_with_duplicate_indices": 0
+    },
+    "efficiency": {
+      "seconds": {
+        "mean": 59.33619436827344,
+        "total": 11926.575068022961,
+        "observed": 201,
+        "denominator": 201
+      },
+      "tokens": {
+        "prompt_tokens": {
+          "mean": 1775.318407960199,
+          "total": 356839,
+          "observed": 201,
+          "denominator": 201
+        },
+        "reasoning_tokens": {
+          "mean": 8565.358208955224,
+          "total": 1721637,
+          "observed": 201,
+          "denominator": 201
+        },
+        "completion_tokens": {
+          "mean": 8810.432835820895,
+          "total": 1770897,
+          "observed": 201,
+          "denominator": 201
+        },
+        "cached_prompt_tokens": {
+          "mean": 732.3383084577115,
+          "total": 147200,
+          "observed": 201,
+          "denominator": 201
+        },
+        "uncached_prompt_tokens": {
+          "mean": 1042.9800995024875,
+          "total": 209639,
+          "observed": 201,
+          "denominator": 201
+        },
+        "total_tokens": {
+          "mean": 10585.751243781095,
+          "total": 2127736,
+          "observed": 201,
+          "denominator": 201
+        }
+      }
+    },
+    "efficiency_by_stage": {
+      "l1": {
+        "seconds": {
+          "mean": 12.71296074209953,
+          "total": 2555.3051091620055,
+          "observed": 201,
+          "denominator": 201
+        },
+        "tokens": {
+          "prompt_tokens": {
+            "mean": 689.4626865671642,
+            "total": 138582,
+            "observed": 201,
+            "denominator": 201
+          },
+          "reasoning_tokens": {
+            "mean": 1698.2686567164178,
+            "total": 341352,
+            "observed": 201,
+            "denominator": 201
+          },
+          "completion_tokens": {
+            "mean": 1874.358208955224,
+            "total": 376746,
+            "observed": 201,
+            "denominator": 201
+          },
+          "cached_prompt_tokens": {
+            "mean": 354.0696517412935,
+            "total": 71168,
+            "observed": 201,
+            "denominator": 201
+          },
+          "uncached_prompt_tokens": {
+            "mean": 335.39303482587064,
+            "total": 67414,
+            "observed": 201,
+            "denominator": 201
+          },
+          "total_tokens": {
+            "mean": 2563.820895522388,
+            "total": 515328,
+            "observed": 201,
+            "denominator": 201
+          }
+        }
+      },
+      "l2": {
+        "seconds": {
+          "mean": 1.519803889900383,
+          "total": 305.48058186997696,
+          "observed": 201,
+          "denominator": 201
+        },
+        "tokens": {
+          "prompt_tokens": {
+            "mean": 122.33333333333333,
+            "total": 24589,
+            "observed": 201,
+            "denominator": 201
+          },
+          "reasoning_tokens": {
+            "mean": null,
+            "total": null,
+            "observed": 0,
+            "denominator": 201
+          },
+          "completion_tokens": {
+            "mean": 0.0,
+            "total": 0,
+            "observed": 201,
+            "denominator": 201
+          },
+          "cached_prompt_tokens": {
+            "mean": null,
+            "total": null,
+            "observed": 0,
+            "denominator": 201
+          },
+          "uncached_prompt_tokens": {
+            "mean": null,
+            "total": null,
+            "observed": 0,
+            "denominator": 201
+          },
+          "total_tokens": {
+            "mean": 122.33333333333333,
+            "total": 24589,
+            "observed": 201,
+            "denominator": 201
+          }
+        }
+      },
+      "l3": {
+        "seconds": {
+          "mean": 1.4630513112835108,
+          "total": 294.0733135679857,
+          "observed": 201,
+          "denominator": 201
+        },
+        "tokens": {
+          "prompt_tokens": {
+            "mean": 17183.766169154227,
+            "total": 3453937,
+            "observed": 201,
+            "denominator": 201
+          },
+          "reasoning_tokens": {
+            "mean": null,
+            "total": null,
+            "observed": 0,
+            "denominator": 201
+          },
+          "completion_tokens": {
+            "mean": 0.0,
+            "total": 0,
+            "observed": 201,
+            "denominator": 201
+          },
+          "cached_prompt_tokens": {
+            "mean": null,
+            "total": null,
+            "observed": 0,
+            "denominator": 201
+          },
+          "uncached_prompt_tokens": {
+            "mean": null,
+            "total": null,
+            "observed": 0,
+            "denominator": 201
+          },
+          "total_tokens": {
+            "mean": 17183.766169154227,
+            "total": 3453937,
+            "observed": 201,
+            "denominator": 201
+          }
+        }
+      },
+      "l4": {
+        "seconds": {
+          "mean": 43.64037842499002,
+          "total": 8771.716063422993,
+          "observed": 201,
+          "denominator": 201
+        },
+        "tokens": {
+          "prompt_tokens": {
+            "mean": 1085.8557213930349,
+            "total": 218257,
+            "observed": 201,
+            "denominator": 201
+          },
+          "reasoning_tokens": {
+            "mean": 6867.089552238806,
+            "total": 1380285,
+            "observed": 201,
+            "denominator": 201
+          },
+          "completion_tokens": {
+            "mean": 6936.074626865671,
+            "total": 1394151,
+            "observed": 201,
+            "denominator": 201
+          },
+          "cached_prompt_tokens": {
+            "mean": 378.2686567164179,
+            "total": 76032,
+            "observed": 201,
+            "denominator": 201
+          },
+          "uncached_prompt_tokens": {
+            "mean": 707.5870646766169,
+            "total": 142225,
+            "observed": 201,
+            "denominator": 201
+          },
+          "total_tokens": {
+            "mean": 8021.9303482587065,
+            "total": 1612408,
+            "observed": 201,
+            "denominator": 201
+          }
+        }
+      }
+    },
+    "strata": {},
+    "cache": {
+      "weighted_hit_rate": 0.41251096432845064,
+      "mean_request_hit_rate": 0.4108931286478524,
+      "cache_hit_tokens": 147200,
+      "prompt_tokens": 356839,
+      "mean_cache_hit_tokens": 732.3383084577115
+    },
+    "chat_list_price_cny": {
+      "mean": 0.036299358208955225,
+      "total": 7.296171000000004,
+      "observed": 201,
+      "denominator": 201,
+      "cny_per_million_tokens": {
+        "cached_prompt_tokens": 0.02,
+        "uncached_prompt_tokens": 1,
+        "completion_tokens": 4
+      },
+      "source": "https://api-docs.deepseek.com/zh-cn/quick_start/pricing/",
+      "basis": "DeepSeek L1/L4 token usage valued at off-peak list rates, including rescue. Embedding and reranking excluded."
+    },
+    "rate_limits": {
+      "attempts": 1
+    }
+  },
+  "forward": {
+    "scores": {
+      "recall_at_1": {
+        "count": 95,
+        "denominator": 201,
+        "rate": 0.472636815920398
+      },
+      "recall_at_5": {
+        "count": 150,
+        "denominator": 201,
+        "rate": 0.746268656716418
+      },
+      "recall_at_25": {
+        "count": 162,
+        "denominator": 201,
+        "rate": 0.8059701492537313
+      },
+      "map_at_25": 0.5799315664987307,
+      "different_gold_pairs": {
+        "same_top1": {
+          "count": 4,
+          "denominator": 117,
+          "rate": 0.03418803418803419
+        },
+        "both_correct_at_1": {
+          "count": 32,
+          "denominator": 117,
+          "rate": 0.27350427350427353
+        }
+      }
+    },
+    "cases": 201,
+    "efficiency": {
+      "seconds": {
+        "mean": 18.751966659392934,
+        "total": 3769.14529853798,
+        "observed": 201,
+        "denominator": 201
+      },
+      "tokens": {
+        "prompt_tokens": {
+          "mean": 47871.82587064677,
+          "total": 9622237,
+          "observed": 201,
+          "denominator": 201
+        },
+        "reasoning_tokens": {
+          "mean": 2864.2985074626868,
+          "total": 575724,
+          "observed": 201,
+          "denominator": 201
+        },
+        "completion_tokens": {
+          "mean": 3121.4875621890546,
+          "total": 627419,
+          "observed": 201,
+          "denominator": 201
+        },
+        "cached_prompt_tokens": {
+          "mean": 47424.9552238806,
+          "total": 9532416,
+          "observed": 201,
+          "denominator": 201
+        },
+        "uncached_prompt_tokens": {
+          "mean": 446.87064676616916,
+          "total": 89821,
+          "observed": 201,
+          "denominator": 201
+        },
+        "total_tokens": {
+          "mean": 50993.31343283582,
+          "total": 10249656,
+          "observed": 201,
+          "denominator": 201
+        }
+      }
+    },
+    "cache": {
+      "weighted_hit_rate": 0.9906652683778211,
+      "mean_request_hit_rate": 0.9906643643048502,
+      "cache_hit_tokens": 9532416,
+      "prompt_tokens": 9622237,
+      "mean_cache_hit_tokens": 47424.9552238806
+    },
+    "chat_list_price_cny": {
+      "mean": 0.01388132,
+      "total": 2.7901453200000015,
+      "observed": 201,
+      "denominator": 201,
+      "cny_per_million_tokens": {
+        "cached_prompt_tokens": 0.02,
+        "uncached_prompt_tokens": 1,
+        "completion_tokens": 4
+      },
+      "source": "https://api-docs.deepseek.com/zh-cn/quick_start/pricing/",
+      "basis": "Common off-peak list rates as requested, applied to measured token usage."
+    },
+    "reliability": {
+      "json_valid": {
+        "count": 201,
+        "denominator": 201,
+        "rate": 1.0
+      },
+      "schema_valid": {
+        "count": 195,
+        "denominator": 201,
+        "rate": 0.9701492537313433
+      },
+      "catalog_match_true": {
+        "count": 198,
+        "denominator": 201,
+        "rate": 0.9850746268656716
+      },
+      "catalog_match_false": {
+        "count": 3,
+        "denominator": 201,
+        "rate": 0.014925373134328358
+      },
+      "catalog_match_missing": 0,
+      "returns_truncated": 0,
+      "out_of_range_indices": 0,
+      "responses_with_out_of_range_indices": 0,
+      "duplicate_indices": 23,
+      "filtered_ranked_ids": {
+        "mean": 12.890547263681592,
+        "total": 2591,
+        "observed": 201,
+        "denominator": 201
+      },
+      "statuses": {
+        "ok": 201
+      },
+      "cases_with_duplicate_indices": 6,
+      "valid_usage": {
+        "count": 201,
+        "denominator": 201,
+        "rate": 1.0
+      },
+      "finish_reasons": {
+        "stop": 201
+      }
+    },
+    "latency_percentiles_seconds": {
+      "p50": 13.959659125001053,
+      "p95": 47.682831874997646,
+      "p99": 61.51951116700002,
+      "max": 72.09142379100012
+    },
+    "provider_service_seconds": {
+      "mean": 18.69272847888551,
+      "total": 3757.2384242559874,
+      "observed": 201,
+      "denominator": 201
+    },
+    "prompt_tokens_min": 47818,
+    "prompt_tokens_max": 48118,
+    "with_cache_hits": {
+      "count": 200,
+      "denominator": 201,
+      "rate": 0.9950248756218906
+    },
+    "rate_limits": {
+      "attempts": 0,
+      "affected_cases": 0
+    },
+    "first_api_timestamp": "2026-12-02T01:23:09+08:00",
+    "last_api_timestamp": "2026-12-02T01:48:48+08:00",
+    "returned_models": {
+      "deepseek-flash": 201
+    },
+    "returned_system_fingerprints": {
+      "bc19ba97cbe016479903222bb1578db6": 201
+    },
+    "prefix_sha256": "91884c84b6851d029785a52a9d24a33698c2554d571cfcd2d138000299e83fbb",
+    "prefix_bytes": 203868,
+    "catalog_sha256": "5fc9d4bbe0b36845f22b9a3a3a3599a55927be84bab190994bdf16c7a5f1309c",
+    "catalog_bytes": 201722
+  },
+  "baseline_paired": {
+    "cases": 201,
+    "direct_only_at_1": 36,
+    "baseline_only_at_1": 13,
+    "both_at_1": 59,
+    "neither_at_1": 93,
+    "delta_recall_at_1": 0.11442786069651742,
+    "delta_recall_at_5": 0.14427860696517414,
+    "delta_recall_at_25": 0.11442786069651742,
+    "delta_map_at_25": 0.11209250934379164,
+    "question_bootstrap": {
+      "questions": 86,
+      "resamples": 5000,
+      "seed": 20261202,
+      "delta_recall_at_1_ci_95": [
+        0.04591836734693878,
+        0.178743961352657
+      ],
+      "delta_map_at_25_ci_95": [
+        0.04998321217735579,
+        0.17123869008186546
+      ]
+    }
+  },
+  "strata": {
+    "seen": {
+      "cases": 142,
+      "questions": 72,
+      "forward": {
+        "recall_at_1": {
+          "count": 68,
+          "denominator": 142,
+          "rate": 0.4788732394366197
+        },
+        "recall_at_5": {
+          "count": 108,
+          "denominator": 142,
+          "rate": 0.7605633802816901
+        },
+        "recall_at_25": {
+          "count": 114,
+          "denominator": 142,
+          "rate": 0.8028169014084507
+        },
+        "map_at_25": 0.5880950622147805,
+        "different_gold_pairs": {
+          "same_top1": {
+            "count": 2,
+            "denominator": 67,
+            "rate": 0.029850746268656716
+          },
+          "both_correct_at_1": {
+            "count": 20,
+            "denominator": 67,
+            "rate": 0.29850746268656714
+          }
+        }
+      },
+      "baseline": {
+        "recall_at_1": {
+          "count": 51,
+          "denominator": 142,
+          "rate": 0.3591549295774648
+        },
+        "recall_at_5": {
+          "count": 82,
+          "denominator": 142,
+          "rate": 0.5774647887323944
+        },
+        "recall_at_25": {
+          "count": 92,
+          "denominator": 142,
+          "rate": 0.647887323943662
+        },
+        "map_at_25": 0.4566030606699076,
+        "different_gold_pairs": {
+          "same_top1": {
+            "count": 2,
+            "denominator": 67,
+            "rate": 0.029850746268656716
+          },
+          "both_correct_at_1": {
+            "count": 10,
+            "denominator": 67,
+            "rate": 0.14925373134328357
+          }
+        }
+      },
+      "paired": {
+        "cases": 142,
+        "direct_only_at_1": 24,
+        "baseline_only_at_1": 7,
+        "both_at_1": 44,
+        "neither_at_1": 67,
+        "delta_recall_at_1": 0.11971830985915492,
+        "delta_recall_at_5": 0.18309859154929578,
+        "delta_recall_at_25": 0.15492957746478872,
+        "delta_map_at_25": 0.13149200154487295,
+        "question_bootstrap": {
+          "questions": 72,
+          "resamples": 5000,
+          "seed": 20261202,
+          "delta_recall_at_1_ci_95": [
+            0.04603767942583732,
+            0.1891891891891892
+          ],
+          "delta_map_at_25_ci_95": [
+            0.06357415419498957,
+            0.19717881007209473
+          ]
+        }
+      }
+    },
+    "unseen": {
+      "cases": 59,
+      "questions": 38,
+      "forward": {
+        "recall_at_1": {
+          "count": 27,
+          "denominator": 59,
+          "rate": 0.4576271186440678
+        },
+        "recall_at_5": {
+          "count": 42,
+          "denominator": 59,
+          "rate": 0.711864406779661
+        },
+        "recall_at_25": {
+          "count": 48,
+          "denominator": 59,
+          "rate": 0.8135593220338984
+        },
+        "map_at_25": 0.5602838310465429,
+        "different_gold_pairs": {
+          "same_top1": {
+            "count": 1,
+            "denominator": 11,
+            "rate": 0.09090909090909091
+          },
+          "both_correct_at_1": {
+            "count": 3,
+            "denominator": 11,
+            "rate": 0.2727272727272727
+          }
+        }
+      },
+      "baseline": {
+        "recall_at_1": {
+          "count": 21,
+          "denominator": 59,
+          "rate": 0.3559322033898305
+        },
+        "recall_at_5": {
+          "count": 39,
+          "denominator": 59,
+          "rate": 0.6610169491525424
+        },
+        "recall_at_25": {
+          "count": 47,
+          "denominator": 59,
+          "rate": 0.7966101694915254
+        },
+        "map_at_25": 0.4948816249663707,
+        "different_gold_pairs": {
+          "same_top1": {
+            "count": 1,
+            "denominator": 11,
+            "rate": 0.09090909090909091
+          },
+          "both_correct_at_1": {
+            "count": 5,
+            "denominator": 11,
+            "rate": 0.45454545454545453
+          }
+        }
+      },
+      "paired": {
+        "cases": 59,
+        "direct_only_at_1": 12,
+        "baseline_only_at_1": 6,
+        "both_at_1": 15,
+        "neither_at_1": 26,
+        "delta_recall_at_1": 0.1016949152542373,
+        "delta_recall_at_5": 0.05084745762711865,
+        "delta_recall_at_25": 0.01694915254237288,
+        "delta_map_at_25": 0.06540220608017218,
+        "question_bootstrap": {
+          "questions": 38,
+          "resamples": 5000,
+          "seed": 20261202,
+          "delta_recall_at_1_ci_95": [
+            -0.058823529411764705,
+            0.25
+          ],
+          "delta_map_at_25_ci_95": [
+            -0.07981668123935075,
+            0.2020320089515003
+          ]
+        }
+      }
+    }
+  },
+  "lost_in_middle": {
+    "front": {
+      "cases": 73,
+      "questions": 44,
+      "forward": {
+        "recall_at_1": {
+          "count": 44,
+          "denominator": 73,
+          "rate": 0.6027397260273972
+        },
+        "recall_at_5": {
+          "count": 66,
+          "denominator": 73,
+          "rate": 0.9041095890410958
+        },
+        "recall_at_25": {
+          "count": 70,
+          "denominator": 73,
+          "rate": 0.958904109589041
+        },
+        "map_at_25": 0.7246735000159658,
+        "different_gold_pairs": {
+          "same_top1": {
+            "count": 1,
+            "denominator": 22,
+            "rate": 0.045454545454545456
+          },
+          "both_correct_at_1": {
+            "count": 7,
+            "denominator": 22,
+            "rate": 0.3181818181818182
+          }
+        }
+      },
+      "baseline": {
+        "recall_at_1": {
+          "count": 32,
+          "denominator": 73,
+          "rate": 0.4383561643835616
+        },
+        "recall_at_5": {
+          "count": 45,
+          "denominator": 73,
+          "rate": 0.6164383561643836
+        },
+        "recall_at_25": {
+          "count": 54,
+          "denominator": 73,
+          "rate": 0.7397260273972602
+        },
+        "map_at_25": 0.5267475414915934,
+        "different_gold_pairs": {
+          "same_top1": {
+            "count": 0,
+            "denominator": 22,
+            "rate": 0.0
+          },
+          "both_correct_at_1": {
+            "count": 3,
+            "denominator": 22,
+            "rate": 0.13636363636363635
+          }
+        }
+      },
+      "paired": {
+        "cases": 73,
+        "direct_only_at_1": 15,
+        "baseline_only_at_1": 3,
+        "both_at_1": 29,
+        "neither_at_1": 26,
+        "delta_recall_at_1": 0.1643835616438356,
+        "delta_recall_at_5": 0.2876712328767123,
+        "delta_recall_at_25": 0.2191780821917808,
+        "delta_map_at_25": 0.19792595852437236,
+        "question_bootstrap": {
+          "questions": 44,
+          "resamples": 5000,
+          "seed": 20261202,
+          "delta_recall_at_1_ci_95": [
+            0.07042253521126761,
+            0.2647058823529412
+          ],
+          "delta_map_at_25_ci_95": [
+            0.12482581544917072,
+            0.2790006477707696
+          ]
+        }
+      }
+    },
+    "middle": {
+      "cases": 70,
+      "questions": 43,
+      "forward": {
+        "recall_at_1": {
+          "count": 32,
+          "denominator": 70,
+          "rate": 0.45714285714285713
+        },
+        "recall_at_5": {
+          "count": 52,
+          "denominator": 70,
+          "rate": 0.7428571428571429
+        },
+        "recall_at_25": {
+          "count": 54,
+          "denominator": 70,
+          "rate": 0.7714285714285715
+        },
+        "map_at_25": 0.5676190476190476,
+        "different_gold_pairs": {
+          "same_top1": {
+            "count": 1,
+            "denominator": 22,
+            "rate": 0.045454545454545456
+          },
+          "both_correct_at_1": {
+            "count": 5,
+            "denominator": 22,
+            "rate": 0.22727272727272727
+          }
+        }
+      },
+      "baseline": {
+        "recall_at_1": {
+          "count": 21,
+          "denominator": 70,
+          "rate": 0.3
+        },
+        "recall_at_5": {
+          "count": 42,
+          "denominator": 70,
+          "rate": 0.6
+        },
+        "recall_at_25": {
+          "count": 46,
+          "denominator": 70,
+          "rate": 0.6571428571428571
+        },
+        "map_at_25": 0.42644257703081234,
+        "different_gold_pairs": {
+          "same_top1": {
+            "count": 0,
+            "denominator": 22,
+            "rate": 0.0
+          },
+          "both_correct_at_1": {
+            "count": 2,
+            "denominator": 22,
+            "rate": 0.09090909090909091
+          }
+        }
+      },
+      "paired": {
+        "cases": 70,
+        "direct_only_at_1": 14,
+        "baseline_only_at_1": 3,
+        "both_at_1": 18,
+        "neither_at_1": 35,
+        "delta_recall_at_1": 0.15714285714285714,
+        "delta_recall_at_5": 0.14285714285714285,
+        "delta_recall_at_25": 0.11428571428571428,
+        "delta_map_at_25": 0.1411764705882353,
+        "question_bootstrap": {
+          "questions": 43,
+          "resamples": 5000,
+          "seed": 20261202,
+          "delta_recall_at_1_ci_95": [
+            0.043478260869565216,
+            0.27146103896103846
+          ],
+          "delta_map_at_25_ci_95": [
+            0.03965496691819124,
+            0.24467195719751295
+          ]
+        }
+      }
+    },
+    "back": {
+      "cases": 58,
+      "questions": 41,
+      "forward": {
+        "recall_at_1": {
+          "count": 19,
+          "denominator": 58,
+          "rate": 0.3275862068965517
+        },
+        "recall_at_5": {
+          "count": 32,
+          "denominator": 58,
+          "rate": 0.5517241379310345
+        },
+        "recall_at_25": {
+          "count": 38,
+          "denominator": 58,
+          "rate": 0.6551724137931034
+        },
+        "map_at_25": 0.41261631089217293,
+        "different_gold_pairs": {
+          "same_top1": {
+            "count": 0,
+            "denominator": 5,
+            "rate": 0.0
+          },
+          "both_correct_at_1": {
+            "count": 0,
+            "denominator": 5,
+            "rate": 0.0
+          }
+        }
+      },
+      "baseline": {
+        "recall_at_1": {
+          "count": 19,
+          "denominator": 58,
+          "rate": 0.3275862068965517
+        },
+        "recall_at_5": {
+          "count": 34,
+          "denominator": 58,
+          "rate": 0.5862068965517241
+        },
+        "recall_at_25": {
+          "count": 39,
+          "denominator": 58,
+          "rate": 0.6724137931034483
+        },
+        "map_at_25": 0.44365688908792356,
+        "different_gold_pairs": {
+          "same_top1": {
+            "count": 0,
+            "denominator": 5,
+            "rate": 0.0
+          },
+          "both_correct_at_1": {
+            "count": 2,
+            "denominator": 5,
+            "rate": 0.4
+          }
+        }
+      },
+      "paired": {
+        "cases": 58,
+        "direct_only_at_1": 7,
+        "baseline_only_at_1": 7,
+        "both_at_1": 12,
+        "neither_at_1": 32,
+        "delta_recall_at_1": 0.0,
+        "delta_recall_at_5": -0.034482758620689655,
+        "delta_recall_at_25": -0.017241379310344827,
+        "delta_map_at_25": -0.03104057819575061,
+        "question_bootstrap": {
+          "questions": 41,
+          "resamples": 5000,
+          "seed": 20261202,
+          "delta_recall_at_1_ci_95": [
+            -0.15,
+            0.14754098360655737
+          ],
+          "delta_map_at_25_ci_95": [
+            -0.17428114270786685,
+            0.10404445479931589
+          ]
+        }
+      }
+    }
+  },
+  "sensitivity": {
+    "new_forward_only": {
+      "cases": 181,
+      "questions": 79,
+      "forward": {
+        "recall_at_1": {
+          "count": 85,
+          "denominator": 181,
+          "rate": 0.4696132596685083
+        },
+        "recall_at_5": {
+          "count": 135,
+          "denominator": 181,
+          "rate": 0.7458563535911602
+        },
+        "recall_at_25": {
+          "count": 145,
+          "denominator": 181,
+          "rate": 0.8011049723756906
+        },
+        "map_at_25": 0.5785782050975421,
+        "different_gold_pairs": {
+          "same_top1": {
+            "count": 4,
+            "denominator": 103,
+            "rate": 0.038834951456310676
+          },
+          "both_correct_at_1": {
+            "count": 27,
+            "denominator": 103,
+            "rate": 0.2621359223300971
+          }
+        }
+      },
+      "baseline": {
+        "recall_at_1": {
+          "count": 62,
+          "denominator": 181,
+          "rate": 0.3425414364640884
+        },
+        "recall_at_5": {
+          "count": 109,
+          "denominator": 181,
+          "rate": 0.6022099447513812
+        },
+        "recall_at_25": {
+          "count": 125,
+          "denominator": 181,
+          "rate": 0.6906077348066298
+        },
+        "map_at_25": 0.4589313289970971,
+        "different_gold_pairs": {
+          "same_top1": {
+            "count": 2,
+            "denominator": 103,
+            "rate": 0.019417475728155338
+          },
+          "both_correct_at_1": {
+            "count": 16,
+            "denominator": 103,
+            "rate": 0.1553398058252427
+          }
+        }
+      },
+      "paired": {
+        "cases": 181,
+        "direct_only_at_1": 34,
+        "baseline_only_at_1": 11,
+        "both_at_1": 51,
+        "neither_at_1": 85,
+        "delta_recall_at_1": 0.1270718232044199,
+        "delta_recall_at_5": 0.143646408839779,
+        "delta_recall_at_25": 0.11049723756906077,
+        "delta_map_at_25": 0.11964687610044503,
+        "question_bootstrap": {
+          "questions": 79,
+          "resamples": 5000,
+          "seed": 20261202,
+          "delta_recall_at_1_ci_95": [
+            0.05434782608695652,
+            0.196723491454482
+          ],
+          "delta_map_at_25_ci_95": [
+            0.05303773088896576,
+            0.1836692328488869
+          ]
+        }
+      }
+    },
+    "outside_baseline_development": {
+      "cases": 95,
+      "questions": 46,
+      "forward": {
+        "recall_at_1": {
+          "count": 43,
+          "denominator": 95,
+          "rate": 0.45263157894736844
+        },
+        "recall_at_5": {
+          "count": 67,
+          "denominator": 95,
+          "rate": 0.7052631578947368
+        },
+        "recall_at_25": {
+          "count": 75,
+          "denominator": 95,
+          "rate": 0.7894736842105263
+        },
+        "map_at_25": 0.5555973266499582,
+        "different_gold_pairs": {
+          "same_top1": {
+            "count": 0,
+            "denominator": 35,
+            "rate": 0.0
+          },
+          "both_correct_at_1": {
+            "count": 8,
+            "denominator": 35,
+            "rate": 0.22857142857142856
+          }
+        }
+      },
+      "baseline": {
+        "recall_at_1": {
+          "count": 31,
+          "denominator": 95,
+          "rate": 0.3263157894736842
+        },
+        "recall_at_5": {
+          "count": 56,
+          "denominator": 95,
+          "rate": 0.5894736842105263
+        },
+        "recall_at_25": {
+          "count": 61,
+          "denominator": 95,
+          "rate": 0.6421052631578947
+        },
+        "map_at_25": 0.44312781954887215,
+        "different_gold_pairs": {
+          "same_top1": {
+            "count": 0,
+            "denominator": 35,
+            "rate": 0.0
+          },
+          "both_correct_at_1": {
+            "count": 7,
+            "denominator": 35,
+            "rate": 0.2
+          }
+        }
+      },
+      "paired": {
+        "cases": 95,
+        "direct_only_at_1": 19,
+        "baseline_only_at_1": 7,
+        "both_at_1": 24,
+        "neither_at_1": 45,
+        "delta_recall_at_1": 0.12631578947368421,
+        "delta_recall_at_5": 0.11578947368421053,
+        "delta_recall_at_25": 0.14736842105263157,
+        "delta_map_at_25": 0.11246950710108605,
+        "question_bootstrap": {
+          "questions": 46,
+          "resamples": 5000,
+          "seed": 20261202,
+          "delta_recall_at_1_ci_95": [
+            0.030303030303030304,
+            0.2222222222222222
+          ],
+          "delta_map_at_25_ci_95": [
+            0.0182171797992057,
+            0.20455428144164062
+          ]
+        }
+      }
+    }
+  },
+  "reverse20": {
+    "cases": 20,
+    "case_keys": [
+      "1117_D",
+      "782_A",
+      "782_C",
+      "241_A",
+      "241_B",
+      "469_C",
+      "688_D",
+      "404_A",
+      "404_C",
+      "404_D",
+      "335_A",
+      "335_B",
+      "335_D",
+      "1833_A",
+      "1833_D",
+      "1253_D",
+      "1248_B",
+      "773_B",
+      "773_C",
+      "1205_A"
+    ],
+    "selection": {
+      "forward_misses": 10,
+      "forward_hits": 10
+    },
+    "forward": {
+      "scores": {
+        "recall_at_1": {
+          "count": 10,
+          "denominator": 20,
+          "rate": 0.5
+        },
+        "recall_at_5": {
+          "count": 15,
+          "denominator": 20,
+          "rate": 0.75
+        },
+        "recall_at_25": {
+          "count": 16,
+          "denominator": 20,
+          "rate": 0.8
+        },
+        "map_at_25": 0.5847222222222223,
+        "different_gold_pairs": {
+          "same_top1": {
+            "count": 0,
+            "denominator": 3,
+            "rate": 0.0
+          },
+          "both_correct_at_1": {
+            "count": 1,
+            "denominator": 3,
+            "rate": 0.3333333333333333
+          }
+        }
+      },
+      "cases": 20,
+      "efficiency": {
+        "seconds": {
+          "mean": 21.03100851669951,
+          "total": 420.62017033399025,
+          "observed": 20,
+          "denominator": 20
+        },
+        "tokens": {
+          "prompt_tokens": {
+            "mean": 47864.85,
+            "total": 957297,
+            "observed": 20,
+            "denominator": 20
+          },
+          "reasoning_tokens": {
+            "mean": 3209.6,
+            "total": 64192,
+            "observed": 20,
+            "denominator": 20
+          },
+          "completion_tokens": {
+            "mean": 3476.45,
+            "total": 69529,
+            "observed": 20,
+            "denominator": 20
+          },
+          "cached_prompt_tokens": {
+            "mean": 47654.4,
+            "total": 953088,
+            "observed": 20,
+            "denominator": 20
+          },
+          "uncached_prompt_tokens": {
+            "mean": 210.45,
+            "total": 4209,
+            "observed": 20,
+            "denominator": 20
+          },
+          "total_tokens": {
+            "mean": 51341.3,
+            "total": 1026826,
+            "observed": 20,
+            "denominator": 20
+          }
+        }
+      },
+      "cache": {
+        "weighted_hit_rate": 0.995603245387795,
+        "mean_request_hit_rate": 0.9956030081707107,
+        "cache_hit_tokens": 953088,
+        "prompt_tokens": 957297,
+        "mean_cache_hit_tokens": 47654.4
+      },
+      "chat_list_price_cny": {
+        "mean": 0.015069337999999998,
+        "total": 0.30138676,
+        "observed": 20,
+        "denominator": 20,
+        "cny_per_million_tokens": {
+          "cached_prompt_tokens": 0.02,
+          "uncached_prompt_tokens": 1,
+          "completion_tokens": 4
+        },
+        "source": "https://api-docs.deepseek.com/zh-cn/quick_start/pricing/",
+        "basis": "Common off-peak list rates as requested, applied to measured token usage."
+      },
+      "reliability": {
+        "json_valid": {
+          "count": 20,
+          "denominator": 20,
+          "rate": 1.0
+        },
+        "schema_valid": {
+          "count": 20,
+          "denominator": 20,
+          "rate": 1.0
+        },
+        "catalog_match_true": {
+          "count": 20,
+          "denominator": 20,
+          "rate": 1.0
+        },
+        "catalog_match_false": {
+          "count": 0,
+          "denominator": 20,
+          "rate": 0.0
+        },
+        "catalog_match_missing": 0,
+        "returns_truncated": 0,
+        "out_of_range_indices": 0,
+        "responses_with_out_of_range_indices": 0,
+        "duplicate_indices": 0,
+        "filtered_ranked_ids": {
+          "mean": 13.7,
+          "total": 274,
+          "observed": 20,
+          "denominator": 20
+        },
+        "statuses": {
+          "ok": 20
+        },
+        "cases_with_duplicate_indices": 0,
+        "valid_usage": {
+          "count": 20,
+          "denominator": 20,
+          "rate": 1.0
+        },
+        "finish_reasons": {
+          "stop": 20
+        }
+      },
+      "latency_percentiles_seconds": {
+        "p50": 19.01697127099942,
+        "p95": 40.56553343924952,
+        "p99": 40.98055015424889,
+        "max": 41.08430433299873
+      },
+      "provider_service_seconds": {
+        "mean": 20.85043783759993,
+        "total": 417.0087567519986,
+        "observed": 20,
+        "denominator": 20
+      },
+      "prompt_tokens_min": 47820,
+      "prompt_tokens_max": 47941,
+      "with_cache_hits": {
+        "count": 20,
+        "denominator": 20,
+        "rate": 1.0
+      },
+      "rate_limits": {
+        "attempts": 0,
+        "affected_cases": 0
+      },
+      "first_api_timestamp": "2026-12-02T01:23:40+08:00",
+      "last_api_timestamp": "2026-12-02T01:39:40+08:00",
+      "returned_models": {
+        "deepseek-flash": 20
+      },
+      "returned_system_fingerprints": {
+        "bc19ba97cbe016479903222bb1578db6": 20
+      }
+    },
+    "reverse": {
+      "scores": {
+        "recall_at_1": {
+          "count": 7,
+          "denominator": 20,
+          "rate": 0.35
+        },
+        "recall_at_5": {
+          "count": 14,
+          "denominator": 20,
+          "rate": 0.7
+        },
+        "recall_at_25": {
+          "count": 16,
+          "denominator": 20,
+          "rate": 0.8
+        },
+        "map_at_25": 0.5003787878787879,
+        "different_gold_pairs": {
+          "same_top1": {
+            "count": 0,
+            "denominator": 3,
+            "rate": 0.0
+          },
+          "both_correct_at_1": {
+            "count": 1,
+            "denominator": 3,
+            "rate": 0.3333333333333333
+          }
+        }
+      },
+      "cases": 20,
+      "efficiency": {
+        "seconds": {
+          "mean": 20.817497199950047,
+          "total": 416.34994399900097,
+          "observed": 20,
+          "denominator": 20
+        },
+        "tokens": {
+          "prompt_tokens": {
+            "mean": 47864.85,
+            "total": 957297,
+            "observed": 20,
+            "denominator": 20
+          },
+          "reasoning_tokens": {
+            "mean": 3138.0,
+            "total": 62760,
+            "observed": 20,
+            "denominator": 20
+          },
+          "completion_tokens": {
+            "mean": 3403.55,
+            "total": 68071,
+            "observed": 20,
+            "denominator": 20
+          },
+          "cached_prompt_tokens": {
+            "mean": 45273.6,
+            "total": 905472,
+            "observed": 20,
+            "denominator": 20
+          },
+          "uncached_prompt_tokens": {
+            "mean": 2591.25,
+            "total": 51825,
+            "observed": 20,
+            "denominator": 20
+          },
+          "total_tokens": {
+            "mean": 51268.4,
+            "total": 1025368,
+            "observed": 20,
+            "denominator": 20
+          }
+        }
+      },
+      "cache": {
+        "weighted_hit_rate": 0.9458631960614104,
+        "mean_request_hit_rate": 0.9458485620776301,
+        "cache_hit_tokens": 905472,
+        "prompt_tokens": 957297,
+        "mean_cache_hit_tokens": 45273.6
+      },
+      "chat_list_price_cny": {
+        "mean": 0.017110922,
+        "total": 0.34221844,
+        "observed": 20,
+        "denominator": 20,
+        "cny_per_million_tokens": {
+          "cached_prompt_tokens": 0.02,
+          "uncached_prompt_tokens": 1,
+          "completion_tokens": 4
+        },
+        "source": "https://api-docs.deepseek.com/zh-cn/quick_start/pricing/",
+        "basis": "Common off-peak list rates as requested, applied to measured token usage."
+      },
+      "reliability": {
+        "json_valid": {
+          "count": 20,
+          "denominator": 20,
+          "rate": 1.0
+        },
+        "schema_valid": {
+          "count": 20,
+          "denominator": 20,
+          "rate": 1.0
+        },
+        "catalog_match_true": {
+          "count": 20,
+          "denominator": 20,
+          "rate": 1.0
+        },
+        "catalog_match_false": {
+          "count": 0,
+          "denominator": 20,
+          "rate": 0.0
+        },
+        "catalog_match_missing": 0,
+        "returns_truncated": 0,
+        "out_of_range_indices": 0,
+        "responses_with_out_of_range_indices": 0,
+        "duplicate_indices": 0,
+        "filtered_ranked_ids": {
+          "mean": 12.75,
+          "total": 255,
+          "observed": 20,
+          "denominator": 20
+        },
+        "statuses": {
+          "ok": 20
+        },
+        "cases_with_duplicate_indices": 0,
+        "valid_usage": {
+          "count": 20,
+          "denominator": 20,
+          "rate": 1.0
+        },
+        "finish_reasons": {
+          "stop": 20
+        }
+      },
+      "latency_percentiles_seconds": {
+        "p50": 18.13667518750117,
+        "p95": 33.10317127710187,
+        "p99": 42.70703898901882,
+        "max": 45.10800591699808
+      },
+      "provider_service_seconds": {
+        "mean": 20.73745303330052,
+        "total": 414.74906066601034,
+        "observed": 20,
+        "denominator": 20
+      },
+      "prompt_tokens_min": 47820,
+      "prompt_tokens_max": 47941,
+      "with_cache_hits": {
+        "count": 19,
+        "denominator": 20,
+        "rate": 0.95
+      },
+      "rate_limits": {
+        "attempts": 0,
+        "affected_cases": 0
+      },
+      "first_api_timestamp": "2026-12-02T01:49:24+08:00",
+      "last_api_timestamp": "2026-12-02T01:51:44+08:00",
+      "returned_models": {
+        "deepseek-flash": 20
+      },
+      "returned_system_fingerprints": {
+        "bc19ba97cbe016479903222bb1578db6": 20
+      }
+    },
+    "paired": {
+      "cases": 20,
+      "direct_only_at_1": 1,
+      "baseline_only_at_1": 4,
+      "both_at_1": 6,
+      "neither_at_1": 9,
+      "delta_recall_at_1": -0.15,
+      "delta_recall_at_5": -0.05,
+      "delta_recall_at_25": 0.0,
+      "delta_map_at_25": -0.08434343434343435,
+      "question_bootstrap": {
+        "questions": 12,
+        "resamples": 5000,
+        "seed": 20261202,
+        "delta_recall_at_1_ci_95": [
+          -0.38104395604395597,
+          0.05
+        ],
+        "delta_map_at_25_ci_95": [
+          -0.24580362448009505,
+          0.04147228867623599
+        ]
+      }
+    },
+    "by_original_position": {
+      "middle": {
+        "cases": 12,
+        "questions": 7,
+        "forward": {
+          "recall_at_1": {
+            "count": 6,
+            "denominator": 12,
+            "rate": 0.5
+          },
+          "recall_at_5": {
+            "count": 9,
+            "denominator": 12,
+            "rate": 0.75
+          },
+          "recall_at_25": {
+            "count": 9,
+            "denominator": 12,
+            "rate": 0.75
+          },
+          "map_at_25": 0.5694444444444444,
+          "different_gold_pairs": {
+            "same_top1": {
+              "count": 0,
+              "denominator": 3,
+              "rate": 0.0
+            },
+            "both_correct_at_1": {
+              "count": 1,
+              "denominator": 3,
+              "rate": 0.3333333333333333
+            }
+          }
+        },
+        "paired": {
+          "cases": 12,
+          "direct_only_at_1": 1,
+          "baseline_only_at_1": 3,
+          "both_at_1": 3,
+          "neither_at_1": 5,
+          "delta_recall_at_1": -0.16666666666666666,
+          "delta_recall_at_5": 0.0,
+          "delta_recall_at_25": 0.0,
+          "delta_map_at_25": -0.06944444444444443,
+          "question_bootstrap": {
+            "questions": 7,
+            "resamples": 5000,
+            "seed": 20261202,
+            "delta_recall_at_1_ci_95": [
+              -0.5,
+              0.18181818181818182
+            ],
+            "delta_map_at_25_ci_95": [
+              -0.22916666666666666,
+              0.12500000000000003
+            ]
+          }
+        },
+        "reverse": {
+          "recall_at_1": {
+            "count": 4,
+            "denominator": 12,
+            "rate": 0.3333333333333333
+          },
+          "recall_at_5": {
+            "count": 9,
+            "denominator": 12,
+            "rate": 0.75
+          },
+          "recall_at_25": {
+            "count": 9,
+            "denominator": 12,
+            "rate": 0.75
+          },
+          "map_at_25": 0.5,
+          "different_gold_pairs": {
+            "same_top1": {
+              "count": 0,
+              "denominator": 3,
+              "rate": 0.0
+            },
+            "both_correct_at_1": {
+              "count": 1,
+              "denominator": 3,
+              "rate": 0.3333333333333333
+            }
+          }
+        }
+      },
+      "back": {
+        "cases": 8,
+        "questions": 5,
+        "forward": {
+          "recall_at_1": {
+            "count": 4,
+            "denominator": 8,
+            "rate": 0.5
+          },
+          "recall_at_5": {
+            "count": 6,
+            "denominator": 8,
+            "rate": 0.75
+          },
+          "recall_at_25": {
+            "count": 7,
+            "denominator": 8,
+            "rate": 0.875
+          },
+          "map_at_25": 0.6076388888888888,
+          "different_gold_pairs": {
+            "same_top1": {
+              "count": 0,
+              "denominator": 0,
+              "rate": null
+            },
+            "both_correct_at_1": {
+              "count": 0,
+              "denominator": 0,
+              "rate": null
+            }
+          }
+        },
+        "paired": {
+          "cases": 8,
+          "direct_only_at_1": 0,
+          "baseline_only_at_1": 1,
+          "both_at_1": 3,
+          "neither_at_1": 4,
+          "delta_recall_at_1": -0.125,
+          "delta_recall_at_5": -0.125,
+          "delta_recall_at_25": 0.0,
+          "delta_map_at_25": -0.1066919191919192,
+          "question_bootstrap": {
+            "questions": 5,
+            "resamples": 5000,
+            "seed": 20261202,
+            "delta_recall_at_1_ci_95": [
+              -0.5,
+              0.0
+            ],
+            "delta_map_at_25_ci_95": [
+              -0.48484848484848486,
+              0.03282828282828283
+            ]
+          }
+        },
+        "reverse": {
+          "recall_at_1": {
+            "count": 3,
+            "denominator": 8,
+            "rate": 0.375
+          },
+          "recall_at_5": {
+            "count": 5,
+            "denominator": 8,
+            "rate": 0.625
+          },
+          "recall_at_25": {
+            "count": 7,
+            "denominator": 8,
+            "rate": 0.875
+          },
+          "map_at_25": 0.5009469696969697,
+          "different_gold_pairs": {
+            "same_top1": {
+              "count": 0,
+              "denominator": 0,
+              "rate": null
+            },
+            "both_correct_at_1": {
+              "count": 0,
+              "denominator": 0,
+              "rate": null
+            }
+          }
+        }
+      }
+    },
+    "by_transition": {
+      "back_to_front": {
+        "cases": 8,
+        "questions": 5,
+        "forward": {
+          "recall_at_1": {
+            "count": 4,
+            "denominator": 8,
+            "rate": 0.5
+          },
+          "recall_at_5": {
+            "count": 6,
+            "denominator": 8,
+            "rate": 0.75
+          },
+          "recall_at_25": {
+            "count": 7,
+            "denominator": 8,
+            "rate": 0.875
+          },
+          "map_at_25": 0.6076388888888888,
+          "different_gold_pairs": {
+            "same_top1": {
+              "count": 0,
+              "denominator": 0,
+              "rate": null
+            },
+            "both_correct_at_1": {
+              "count": 0,
+              "denominator": 0,
+              "rate": null
+            }
+          }
+        },
+        "paired": {
+          "cases": 8,
+          "direct_only_at_1": 0,
+          "baseline_only_at_1": 1,
+          "both_at_1": 3,
+          "neither_at_1": 4,
+          "delta_recall_at_1": -0.125,
+          "delta_recall_at_5": -0.125,
+          "delta_recall_at_25": 0.0,
+          "delta_map_at_25": -0.1066919191919192,
+          "question_bootstrap": {
+            "questions": 5,
+            "resamples": 5000,
+            "seed": 20261202,
+            "delta_recall_at_1_ci_95": [
+              -0.5,
+              0.0
+            ],
+            "delta_map_at_25_ci_95": [
+              -0.48484848484848486,
+              0.03282828282828283
+            ]
+          }
+        },
+        "reverse": {
+          "recall_at_1": {
+            "count": 3,
+            "denominator": 8,
+            "rate": 0.375
+          },
+          "recall_at_5": {
+            "count": 5,
+            "denominator": 8,
+            "rate": 0.625
+          },
+          "recall_at_25": {
+            "count": 7,
+            "denominator": 8,
+            "rate": 0.875
+          },
+          "map_at_25": 0.5009469696969697,
+          "different_gold_pairs": {
+            "same_top1": {
+              "count": 0,
+              "denominator": 0,
+              "rate": null
+            },
+            "both_correct_at_1": {
+              "count": 0,
+              "denominator": 0,
+              "rate": null
+            }
+          }
+        }
+      },
+      "middle_to_middle": {
+        "cases": 12,
+        "questions": 7,
+        "forward": {
+          "recall_at_1": {
+            "count": 6,
+            "denominator": 12,
+            "rate": 0.5
+          },
+          "recall_at_5": {
+            "count": 9,
+            "denominator": 12,
+            "rate": 0.75
+          },
+          "recall_at_25": {
+            "count": 9,
+            "denominator": 12,
+            "rate": 0.75
+          },
+          "map_at_25": 0.5694444444444444,
+          "different_gold_pairs": {
+            "same_top1": {
+              "count": 0,
+              "denominator": 3,
+              "rate": 0.0
+            },
+            "both_correct_at_1": {
+              "count": 1,
+              "denominator": 3,
+              "rate": 0.3333333333333333
+            }
+          }
+        },
+        "paired": {
+          "cases": 12,
+          "direct_only_at_1": 1,
+          "baseline_only_at_1": 3,
+          "both_at_1": 3,
+          "neither_at_1": 5,
+          "delta_recall_at_1": -0.16666666666666666,
+          "delta_recall_at_5": 0.0,
+          "delta_recall_at_25": 0.0,
+          "delta_map_at_25": -0.06944444444444443,
+          "question_bootstrap": {
+            "questions": 7,
+            "resamples": 5000,
+            "seed": 20261202,
+            "delta_recall_at_1_ci_95": [
+              -0.5,
+              0.18181818181818182
+            ],
+            "delta_map_at_25_ci_95": [
+              -0.22916666666666666,
+              0.12500000000000003
+            ]
+          }
+        },
+        "reverse": {
+          "recall_at_1": {
+            "count": 4,
+            "denominator": 12,
+            "rate": 0.3333333333333333
+          },
+          "recall_at_5": {
+            "count": 9,
+            "denominator": 12,
+            "rate": 0.75
+          },
+          "recall_at_25": {
+            "count": 9,
+            "denominator": 12,
+            "rate": 0.75
+          },
+          "map_at_25": 0.5,
+          "different_gold_pairs": {
+            "same_top1": {
+              "count": 0,
+              "denominator": 3,
+              "rate": 0.0
+            },
+            "both_correct_at_1": {
+              "count": 1,
+              "denominator": 3,
+              "rate": 0.3333333333333333
+            }
+          }
+        }
+      }
+    },
+    "rank_changes": [
+      {
+        "case_key": "1117_D",
+        "question_id": "1117",
+        "gold_id": 1184,
+        "label_seen_in_development": true,
+        "forward_position": 1185,
+        "reverse_position": 1403,
+        "forward_bin": "middle",
+        "reverse_bin": "middle",
+        "forward_rank": null,
+        "reverse_rank": null,
+        "forward_top1": "1243",
+        "reverse_top1": "717",
+        "rank_gain": 0
+      },
+      {
+        "case_key": "782_A",
+        "question_id": "782",
+        "gold_id": 1825,
+        "label_seen_in_development": true,
+        "forward_position": 1826,
+        "reverse_position": 762,
+        "forward_bin": "back",
+        "reverse_bin": "front",
+        "forward_rank": 1,
+        "reverse_rank": 1,
+        "forward_top1": "1825",
+        "reverse_top1": "1825",
+        "rank_gain": 0
+      },
+      {
+        "case_key": "782_C",
+        "question_id": "782",
+        "gold_id": 1825,
+        "label_seen_in_development": true,
+        "forward_position": 1826,
+        "reverse_position": 762,
+        "forward_bin": "back",
+        "reverse_bin": "front",
+        "forward_rank": 1,
+        "reverse_rank": 1,
+        "forward_top1": "1825",
+        "reverse_top1": "1825",
+        "rank_gain": 0
+      },
+      {
+        "case_key": "241_A",
+        "question_id": "241",
+        "gold_id": 2042,
+        "label_seen_in_development": false,
+        "forward_position": 2043,
+        "reverse_position": 545,
+        "forward_bin": "back",
+        "reverse_bin": "front",
+        "forward_rank": 4,
+        "reverse_rank": 4,
+        "forward_top1": "1487",
+        "reverse_top1": "1487",
+        "rank_gain": 0
+      },
+      {
+        "case_key": "241_B",
+        "question_id": "241",
+        "gold_id": 2042,
+        "label_seen_in_development": false,
+        "forward_position": 2043,
+        "reverse_position": 545,
+        "forward_bin": "back",
+        "reverse_bin": "front",
+        "forward_rank": 9,
+        "reverse_rank": 6,
+        "forward_top1": "1487",
+        "reverse_top1": "1487",
+        "rank_gain": 3
+      },
+      {
+        "case_key": "469_C",
+        "question_id": "469",
+        "gold_id": 1166,
+        "label_seen_in_development": false,
+        "forward_position": 1167,
+        "reverse_position": 1421,
+        "forward_bin": "middle",
+        "reverse_bin": "middle",
+        "forward_rank": 3,
+        "reverse_rank": 1,
+        "forward_top1": "2075",
+        "reverse_top1": "1166",
+        "rank_gain": 2
+      },
+      {
+        "case_key": "688_D",
+        "question_id": "688",
+        "gold_id": 2362,
+        "label_seen_in_development": true,
+        "forward_position": 2363,
+        "reverse_position": 225,
+        "forward_bin": "back",
+        "reverse_bin": "front",
+        "forward_rank": 1,
+        "reverse_rank": 1,
+        "forward_top1": "2362",
+        "reverse_top1": "2362",
+        "rank_gain": 0
+      },
+      {
+        "case_key": "404_A",
+        "question_id": "404",
+        "gold_id": 1198,
+        "label_seen_in_development": true,
+        "forward_position": 1199,
+        "reverse_position": 1389,
+        "forward_bin": "middle",
+        "reverse_bin": "middle",
+        "forward_rank": 4,
+        "reverse_rank": null,
+        "forward_top1": "1111",
+        "reverse_top1": "438",
+        "rank_gain": -22
+      },
+      {
+        "case_key": "404_C",
+        "question_id": "404",
+        "gold_id": 1198,
+        "label_seen_in_development": true,
+        "forward_position": 1199,
+        "reverse_position": 1389,
+        "forward_bin": "middle",
+        "reverse_bin": "middle",
+        "forward_rank": null,
+        "reverse_rank": null,
+        "forward_top1": "1072",
+        "reverse_top1": "438",
+        "rank_gain": 0
+      },
+      {
+        "case_key": "404_D",
+        "question_id": "404",
+        "gold_id": 1164,
+        "label_seen_in_development": true,
+        "forward_position": 1165,
+        "reverse_position": 1423,
+        "forward_bin": "middle",
+        "reverse_bin": "middle",
+        "forward_rank": 1,
+        "reverse_rank": 1,
+        "forward_top1": "1164",
+        "reverse_top1": "1164",
+        "rank_gain": 0
+      },
+      {
+        "case_key": "335_A",
+        "question_id": "335",
+        "gold_id": 1338,
+        "label_seen_in_development": true,
+        "forward_position": 1339,
+        "reverse_position": 1249,
+        "forward_bin": "middle",
+        "reverse_bin": "middle",
+        "forward_rank": null,
+        "reverse_rank": 4,
+        "forward_top1": "1858",
+        "reverse_top1": "2271",
+        "rank_gain": 22
+      },
+      {
+        "case_key": "335_B",
+        "question_id": "335",
+        "gold_id": 1338,
+        "label_seen_in_development": true,
+        "forward_position": 1339,
+        "reverse_position": 1249,
+        "forward_bin": "middle",
+        "reverse_bin": "middle",
+        "forward_rank": 4,
+        "reverse_rank": 4,
+        "forward_top1": "1514",
+        "reverse_top1": "2225",
+        "rank_gain": 0
+      },
+      {
+        "case_key": "335_D",
+        "question_id": "335",
+        "gold_id": 1338,
+        "label_seen_in_development": true,
+        "forward_position": 1339,
+        "reverse_position": 1249,
+        "forward_bin": "middle",
+        "reverse_bin": "middle",
+        "forward_rank": 1,
+        "reverse_rank": 2,
+        "forward_top1": "1338",
+        "reverse_top1": "1361",
+        "rank_gain": -1
+      },
+      {
+        "case_key": "1833_A",
+        "question_id": "1833",
+        "gold_id": 2504,
+        "label_seen_in_development": true,
+        "forward_position": 2505,
+        "reverse_position": 83,
+        "forward_bin": "back",
+        "reverse_bin": "front",
+        "forward_rank": 2,
+        "reverse_rank": 2,
+        "forward_top1": "1866",
+        "reverse_top1": "1680",
+        "rank_gain": 0
+      },
+      {
+        "case_key": "1833_D",
+        "question_id": "1833",
+        "gold_id": 2504,
+        "label_seen_in_development": true,
+        "forward_position": 2505,
+        "reverse_position": 83,
+        "forward_bin": "back",
+        "reverse_bin": "front",
+        "forward_rank": null,
+        "reverse_rank": 11,
+        "forward_top1": "1205",
+        "reverse_top1": "2389",
+        "rank_gain": 15
+      },
+      {
+        "case_key": "1253_D",
+        "question_id": "1253",
+        "gold_id": 1761,
+        "label_seen_in_development": false,
+        "forward_position": 1762,
+        "reverse_position": 826,
+        "forward_bin": "back",
+        "reverse_bin": "front",
+        "forward_rank": 1,
+        "reverse_rank": null,
+        "forward_top1": "1761",
+        "reverse_top1": "1184",
+        "rank_gain": -25
+      },
+      {
+        "case_key": "1248_B",
+        "question_id": "1248",
+        "gold_id": 1148,
+        "label_seen_in_development": true,
+        "forward_position": 1149,
+        "reverse_position": 1439,
+        "forward_bin": "middle",
+        "reverse_bin": "middle",
+        "forward_rank": 1,
+        "reverse_rank": 2,
+        "forward_top1": "1148",
+        "reverse_top1": "1527",
+        "rank_gain": -1
+      },
+      {
+        "case_key": "773_B",
+        "question_id": "773",
+        "gold_id": 1120,
+        "label_seen_in_development": true,
+        "forward_position": 1121,
+        "reverse_position": 1467,
+        "forward_bin": "middle",
+        "reverse_bin": "middle",
+        "forward_rank": 1,
+        "reverse_rank": 1,
+        "forward_top1": "1120",
+        "reverse_top1": "1120",
+        "rank_gain": 0
+      },
+      {
+        "case_key": "773_C",
+        "question_id": "773",
+        "gold_id": 1645,
+        "label_seen_in_development": true,
+        "forward_position": 1646,
+        "reverse_position": 942,
+        "forward_bin": "middle",
+        "reverse_bin": "middle",
+        "forward_rank": 1,
+        "reverse_rank": 1,
+        "forward_top1": "1645",
+        "reverse_top1": "1645",
+        "rank_gain": 0
+      },
+      {
+        "case_key": "1205_A",
+        "question_id": "1205",
+        "gold_id": 1089,
+        "label_seen_in_development": false,
+        "forward_position": 1090,
+        "reverse_position": 1498,
+        "forward_bin": "middle",
+        "reverse_bin": "middle",
+        "forward_rank": 1,
+        "reverse_rank": 2,
+        "forward_top1": "1089",
+        "reverse_top1": "2367",
+        "rank_gain": -1
+      }
+    ],
+    "rank_change_summary": {
+      "mean_rank_gain": -0.4,
+      "median_rank_gain": 0.0,
+      "improved": 4,
+      "worsened": 5,
+      "unchanged": 11,
+      "null_rank_encoding": 26
+    },
+    "prefix_sha256": "0f40a282e337358e555124157819c7da31bf0343a16ee0942751a19035994b86",
+    "prefix_bytes": 203868,
+    "catalog_sha256": "46ebf2bd53ca8598d87cf3d95fa7f5caec5fe8aeeabaa42cba0945ded8015d9e",
+    "catalog_bytes": 201722
+  },
+  "engineering": {
+    "reused_forward": {
+      "cases": 20,
+      "efficiency": {
+        "seconds": {
+          "mean": 21.668285053999718,
+          "total": 433.3657010799943,
+          "observed": 20,
+          "denominator": 20
+        },
+        "tokens": {
+          "prompt_tokens": {
+            "mean": 47867.7,
+            "total": 957354,
+            "observed": 20,
+            "denominator": 20
+          },
+          "reasoning_tokens": {
+            "mean": 3302.55,
+            "total": 66051,
+            "observed": 20,
+            "denominator": 20
+          },
+          "completion_tokens": {
+            "mean": 3568.5,
+            "total": 71370,
+            "observed": 20,
+            "denominator": 20
+          },
+          "cached_prompt_tokens": {
+            "mean": 45267.2,
+            "total": 905344,
+            "observed": 20,
+            "denominator": 20
+          },
+          "uncached_prompt_tokens": {
+            "mean": 2600.5,
+            "total": 52010,
+            "observed": 20,
+            "denominator": 20
+          },
+          "total_tokens": {
+            "mean": 51436.2,
+            "total": 1028724,
+            "observed": 20,
+            "denominator": 20
+          }
+        }
+      },
+      "cache": {
+        "weighted_hit_rate": 0.9456731783645339,
+        "mean_request_hit_rate": 0.9456691540888025,
+        "cache_hit_tokens": 905344,
+        "prompt_tokens": 957354,
+        "mean_cache_hit_tokens": 45267.2
+      },
+      "chat_list_price_cny": {
+        "mean": 0.017779844,
+        "total": 0.35559688,
+        "observed": 20,
+        "denominator": 20,
+        "cny_per_million_tokens": {
+          "cached_prompt_tokens": 0.02,
+          "uncached_prompt_tokens": 1,
+          "completion_tokens": 4
+        },
+        "source": "https://api-docs.deepseek.com/zh-cn/quick_start/pricing/",
+        "basis": "Common off-peak list rates as requested, applied to measured token usage."
+      },
+      "reliability": {
+        "json_valid": {
+          "count": 20,
+          "denominator": 20,
+          "rate": 1.0
+        },
+        "schema_valid": {
+          "count": 19,
+          "denominator": 20,
+          "rate": 0.95
+        },
+        "catalog_match_true": {
+          "count": 20,
+          "denominator": 20,
+          "rate": 1.0
+        },
+        "catalog_match_false": {
+          "count": 0,
+          "denominator": 20,
+          "rate": 0.0
+        },
+        "catalog_match_missing": 0,
+        "returns_truncated": 0,
+        "out_of_range_indices": 0,
+        "responses_with_out_of_range_indices": 0,
+        "duplicate_indices": 2,
+        "filtered_ranked_ids": {
+          "mean": 14.0,
+          "total": 280,
+          "observed": 20,
+          "denominator": 20
+        },
+        "statuses": {
+          "ok": 20
+        },
+        "cases_with_duplicate_indices": 1,
+        "valid_usage": {
+          "count": 20,
+          "denominator": 20,
+          "rate": 1.0
+        },
+        "finish_reasons": {
+          "stop": 20
+        }
+      },
+      "latency_percentiles_seconds": {
+        "p50": 19.52564539549985,
+        "p95": 41.21042075179958,
+        "p99": 51.42772461755975,
+        "max": 53.98205058399981
+      },
+      "provider_service_seconds": {
+        "mean": 21.600334654299605,
+        "total": 432.0066930859921,
+        "observed": 20,
+        "denominator": 20
+      },
+      "prompt_tokens_min": 47818,
+      "prompt_tokens_max": 47917,
+      "with_cache_hits": {
+        "count": 19,
+        "denominator": 20,
+        "rate": 0.95
+      },
+      "rate_limits": {
+        "attempts": 0,
+        "affected_cases": 0
+      },
+      "first_api_timestamp": "2026-12-02T01:23:09+08:00",
+      "last_api_timestamp": "2026-12-02T01:25:47+08:00",
+      "returned_models": {
+        "deepseek-flash": 20
+      },
+      "returned_system_fingerprints": {
+        "bc19ba97cbe016479903222bb1578db6": 20
+      }
+    },
+    "new_forward": {
+      "cases": 181,
+      "efficiency": {
+        "seconds": {
+          "mean": 18.42972153291705,
+          "total": 3335.779597457986,
+          "observed": 181,
+          "denominator": 181
+        },
+        "tokens": {
+          "prompt_tokens": {
+            "mean": 47872.2817679558,
+            "total": 8664883,
+            "observed": 181,
+            "denominator": 181
+          },
+          "reasoning_tokens": {
+            "mean": 2815.8729281767955,
+            "total": 509673,
+            "observed": 181,
+            "denominator": 181
+          },
+          "completion_tokens": {
+            "mean": 3072.0939226519336,
+            "total": 556049,
+            "observed": 181,
+            "denominator": 181
+          },
+          "cached_prompt_tokens": {
+            "mean": 47663.38121546961,
+            "total": 8627072,
+            "observed": 181,
+            "denominator": 181
+          },
+          "uncached_prompt_tokens": {
+            "mean": 208.90055248618785,
+            "total": 37811,
+            "observed": 181,
+            "denominator": 181
+          },
+          "total_tokens": {
+            "mean": 50944.37569060773,
+            "total": 9220932,
+            "observed": 181,
+            "denominator": 181
+          }
+        }
+      },
+      "cache": {
+        "weighted_hit_rate": 0.9956362942234765,
+        "mean_request_hit_rate": 0.9956362107375625,
+        "cache_hit_tokens": 8627072,
+        "prompt_tokens": 8664883,
+        "mean_cache_hit_tokens": 47663.38121546961
+      },
+      "chat_list_price_cny": {
+        "mean": 0.013450543867403315,
+        "total": 2.4345484399999995,
+        "observed": 181,
+        "denominator": 181,
+        "cny_per_million_tokens": {
+          "cached_prompt_tokens": 0.02,
+          "uncached_prompt_tokens": 1,
+          "completion_tokens": 4
+        },
+        "source": "https://api-docs.deepseek.com/zh-cn/quick_start/pricing/",
+        "basis": "Common off-peak list rates as requested, applied to measured token usage."
+      },
+      "reliability": {
+        "json_valid": {
+          "count": 181,
+          "denominator": 181,
+          "rate": 1.0
+        },
+        "schema_valid": {
+          "count": 176,
+          "denominator": 181,
+          "rate": 0.9723756906077348
+        },
+        "catalog_match_true": {
+          "count": 178,
+          "denominator": 181,
+          "rate": 0.9834254143646409
+        },
+        "catalog_match_false": {
+          "count": 3,
+          "denominator": 181,
+          "rate": 0.016574585635359115
+        },
+        "catalog_match_missing": 0,
+        "returns_truncated": 0,
+        "out_of_range_indices": 0,
+        "responses_with_out_of_range_indices": 0,
+        "duplicate_indices": 21,
+        "filtered_ranked_ids": {
+          "mean": 12.767955801104973,
+          "total": 2311,
+          "observed": 181,
+          "denominator": 181
+        },
+        "statuses": {
+          "ok": 181
+        },
+        "cases_with_duplicate_indices": 5,
+        "valid_usage": {
+          "count": 181,
+          "denominator": 181,
+          "rate": 1.0
+        },
+        "finish_reasons": {
+          "stop": 181
+        }
+      },
+      "latency_percentiles_seconds": {
+        "p50": 13.299287833997369,
+        "p95": 47.682831874997646,
+        "p99": 61.53202781679938,
+        "max": 72.09142379100012
+      },
+      "provider_service_seconds": {
+        "mean": 18.37144602856351,
+        "total": 3325.2317311699953,
+        "observed": 181,
+        "denominator": 181
+      },
+      "prompt_tokens_min": 47820,
+      "prompt_tokens_max": 48118,
+      "with_cache_hits": {
+        "count": 181,
+        "denominator": 181,
+        "rate": 1.0
+      },
+      "rate_limits": {
+        "attempts": 0,
+        "affected_cases": 0
+      },
+      "first_api_timestamp": "2026-12-02T01:37:37+08:00",
+      "last_api_timestamp": "2026-12-02T01:48:48+08:00",
+      "returned_models": {
+        "deepseek-flash": 181
+      },
+      "returned_system_fingerprints": {
+        "bc19ba97cbe016479903222bb1578db6": 181
+      }
+    },
+    "new_forward_first": {
+      "cases": 1,
+      "efficiency": {
+        "seconds": {
+          "mean": 20.125859499999933,
+          "total": 20.125859499999933,
+          "observed": 1,
+          "denominator": 1
+        },
+        "tokens": {
+          "prompt_tokens": {
+            "mean": 47851.0,
+            "total": 47851,
+            "observed": 1,
+            "denominator": 1
+          },
+          "reasoning_tokens": {
+            "mean": 3191.0,
+            "total": 3191,
+            "observed": 1,
+            "denominator": 1
+          },
+          "completion_tokens": {
+            "mean": 3437.0,
+            "total": 3437,
+            "observed": 1,
+            "denominator": 1
+          },
+          "cached_prompt_tokens": {
+            "mean": 47616.0,
+            "total": 47616,
+            "observed": 1,
+            "denominator": 1
+          },
+          "uncached_prompt_tokens": {
+            "mean": 235.0,
+            "total": 235,
+            "observed": 1,
+            "denominator": 1
+          },
+          "total_tokens": {
+            "mean": 51288.0,
+            "total": 51288,
+            "observed": 1,
+            "denominator": 1
+          }
+        }
+      },
+      "cache": {
+        "weighted_hit_rate": 0.9950889218616121,
+        "mean_request_hit_rate": 0.9950889218616121,
+        "cache_hit_tokens": 47616,
+        "prompt_tokens": 47851,
+        "mean_cache_hit_tokens": 47616.0
+      },
+      "chat_list_price_cny": {
+        "mean": 0.01493532,
+        "total": 0.01493532,
+        "observed": 1,
+        "denominator": 1,
+        "cny_per_million_tokens": {
+          "cached_prompt_tokens": 0.02,
+          "uncached_prompt_tokens": 1,
+          "completion_tokens": 4
+        },
+        "source": "https://api-docs.deepseek.com/zh-cn/quick_start/pricing/",
+        "basis": "Common off-peak list rates as requested, applied to measured token usage."
+      },
+      "reliability": {
+        "json_valid": {
+          "count": 1,
+          "denominator": 1,
+          "rate": 1.0
+        },
+        "schema_valid": {
+          "count": 1,
+          "denominator": 1,
+          "rate": 1.0
+        },
+        "catalog_match_true": {
+          "count": 1,
+          "denominator": 1,
+          "rate": 1.0
+        },
+        "catalog_match_false": {
+          "count": 0,
+          "denominator": 1,
+          "rate": 0.0
+        },
+        "catalog_match_missing": 0,
+        "returns_truncated": 0,
+        "out_of_range_indices": 0,
+        "responses_with_out_of_range_indices": 0,
+        "duplicate_indices": 0,
+        "filtered_ranked_ids": {
+          "mean": 10.0,
+          "total": 10,
+          "observed": 1,
+          "denominator": 1
+        },
+        "statuses": {
+          "ok": 1
+        },
+        "cases_with_duplicate_indices": 0,
+        "valid_usage": {
+          "count": 1,
+          "denominator": 1,
+          "rate": 1.0
+        },
+        "finish_reasons": {
+          "stop": 1
+        }
+      },
+      "latency_percentiles_seconds": {
+        "p50": 20.125859499999933,
+        "p95": 20.125859499999933,
+        "p99": 20.125859499999933,
+        "max": 20.125859499999933
+      },
+      "provider_service_seconds": {
+        "mean": 20.12580374999743,
+        "total": 20.12580374999743,
+        "observed": 1,
+        "denominator": 1
+      },
+      "prompt_tokens_min": 47851,
+      "prompt_tokens_max": 47851,
+      "with_cache_hits": {
+        "count": 1,
+        "denominator": 1,
+        "rate": 1.0
+      },
+      "rate_limits": {
+        "attempts": 0,
+        "affected_cases": 0
+      },
+      "first_api_timestamp": "2026-12-02T01:37:37+08:00",
+      "last_api_timestamp": "2026-12-02T01:37:37+08:00",
+      "returned_models": {
+        "deepseek-flash": 1
+      },
+      "returned_system_fingerprints": {
+        "bc19ba97cbe016479903222bb1578db6": 1
+      }
+    },
+    "new_forward_followups": {
+      "cases": 180,
+      "efficiency": {
+        "seconds": {
+          "mean": 18.420298544211033,
+          "total": 3315.653737957986,
+          "observed": 180,
+          "denominator": 180
+        },
+        "tokens": {
+          "prompt_tokens": {
+            "mean": 47872.4,
+            "total": 8617032,
+            "observed": 180,
+            "denominator": 180
+          },
+          "reasoning_tokens": {
+            "mean": 2813.788888888889,
+            "total": 506482,
+            "observed": 180,
+            "denominator": 180
+          },
+          "completion_tokens": {
+            "mean": 3070.0666666666666,
+            "total": 552612,
+            "observed": 180,
+            "denominator": 180
+          },
+          "cached_prompt_tokens": {
+            "mean": 47663.64444444444,
+            "total": 8579456,
+            "observed": 180,
+            "denominator": 180
+          },
+          "uncached_prompt_tokens": {
+            "mean": 208.75555555555556,
+            "total": 37576,
+            "observed": 180,
+            "denominator": 180
+          },
+          "total_tokens": {
+            "mean": 50942.46666666667,
+            "total": 9169644,
+            "observed": 180,
+            "denominator": 180
+          }
+        }
+      },
+      "cache": {
+        "weighted_hit_rate": 0.9956393338216686,
+        "mean_request_hit_rate": 0.9956392512313177,
+        "cache_hit_tokens": 8579456,
+        "prompt_tokens": 8617032,
+        "mean_cache_hit_tokens": 47663.64444444444
+      },
+      "chat_list_price_cny": {
+        "mean": 0.013442295111111112,
+        "total": 2.41961312,
+        "observed": 180,
+        "denominator": 180,
+        "cny_per_million_tokens": {
+          "cached_prompt_tokens": 0.02,
+          "uncached_prompt_tokens": 1,
+          "completion_tokens": 4
+        },
+        "source": "https://api-docs.deepseek.com/zh-cn/quick_start/pricing/",
+        "basis": "Common off-peak list rates as requested, applied to measured token usage."
+      },
+      "reliability": {
+        "json_valid": {
+          "count": 180,
+          "denominator": 180,
+          "rate": 1.0
+        },
+        "schema_valid": {
+          "count": 175,
+          "denominator": 180,
+          "rate": 0.9722222222222222
+        },
+        "catalog_match_true": {
+          "count": 177,
+          "denominator": 180,
+          "rate": 0.9833333333333333
+        },
+        "catalog_match_false": {
+          "count": 3,
+          "denominator": 180,
+          "rate": 0.016666666666666666
+        },
+        "catalog_match_missing": 0,
+        "returns_truncated": 0,
+        "out_of_range_indices": 0,
+        "responses_with_out_of_range_indices": 0,
+        "duplicate_indices": 21,
+        "filtered_ranked_ids": {
+          "mean": 12.783333333333333,
+          "total": 2301,
+          "observed": 180,
+          "denominator": 180
+        },
+        "statuses": {
+          "ok": 180
+        },
+        "cases_with_duplicate_indices": 5,
+        "valid_usage": {
+          "count": 180,
+          "denominator": 180,
+          "rate": 1.0
+        },
+        "finish_reasons": {
+          "stop": 180
+        }
+      },
+      "latency_percentiles_seconds": {
+        "p50": 13.277704125497621,
+        "p95": 47.73279456664785,
+        "p99": 61.53265364928935,
+        "max": 72.09142379100012
+      },
+      "provider_service_seconds": {
+        "mean": 18.361699596777765,
+        "total": 3305.105927419998,
+        "observed": 180,
+        "denominator": 180
+      },
+      "prompt_tokens_min": 47820,
+      "prompt_tokens_max": 48118,
+      "with_cache_hits": {
+        "count": 180,
+        "denominator": 180,
+        "rate": 1.0
+      },
+      "rate_limits": {
+        "attempts": 0,
+        "affected_cases": 0
+      },
+      "first_api_timestamp": "2026-12-02T01:37:58+08:00",
+      "last_api_timestamp": "2026-12-02T01:48:48+08:00",
+      "returned_models": {
+        "deepseek-flash": 180
+      },
+      "returned_system_fingerprints": {
+        "bc19ba97cbe016479903222bb1578db6": 180
+      }
+    },
+    "forward_followup_batches": [
+      {
+        "batch": 1,
+        "first_case": "782_A",
+        "last_case": "1716_D",
+        "cases": 30,
+        "efficiency": {
+          "seconds": {
+            "mean": 17.95837793056659,
+            "total": 538.7513379169977,
+            "observed": 30,
+            "denominator": 30
+          },
+          "tokens": {
+            "prompt_tokens": {
+              "mean": 47867.23333333333,
+              "total": 1436017,
+              "observed": 30,
+              "denominator": 30
+            },
+            "reasoning_tokens": {
+              "mean": 2749.5,
+              "total": 82485,
+              "observed": 30,
+              "denominator": 30
+            },
+            "completion_tokens": {
+              "mean": 3007.3333333333335,
+              "total": 90220,
+              "observed": 30,
+              "denominator": 30
+            },
+            "cached_prompt_tokens": {
+              "mean": 47667.2,
+              "total": 1430016,
+              "observed": 30,
+              "denominator": 30
+            },
+            "uncached_prompt_tokens": {
+              "mean": 200.03333333333333,
+              "total": 6001,
+              "observed": 30,
+              "denominator": 30
+            },
+            "total_tokens": {
+              "mean": 50874.566666666666,
+              "total": 1526237,
+              "observed": 30,
+              "denominator": 30
+            }
+          }
+        },
+        "cache": {
+          "weighted_hit_rate": 0.9958210801125613,
+          "mean_request_hit_rate": 0.9958208331201541,
+          "cache_hit_tokens": 1430016,
+          "prompt_tokens": 1436017,
+          "mean_cache_hit_tokens": 47667.2
+        },
+        "chat_list_price_cny": {
+          "mean": 0.013182710666666668,
+          "total": 0.3954813199999999,
+          "observed": 30,
+          "denominator": 30,
+          "cny_per_million_tokens": {
+            "cached_prompt_tokens": 0.02,
+            "uncached_prompt_tokens": 1,
+            "completion_tokens": 4
+          },
+          "source": "https://api-docs.deepseek.com/zh-cn/quick_start/pricing/",
+          "basis": "Common off-peak list rates as requested, applied to measured token usage."
+        },
+        "reliability": {
+          "json_valid": {
+            "count": 30,
+            "denominator": 30,
+            "rate": 1.0
+          },
+          "schema_valid": {
+            "count": 29,
+            "denominator": 30,
+            "rate": 0.9666666666666667
+          },
+          "catalog_match_true": {
+            "count": 30,
+            "denominator": 30,
+            "rate": 1.0
+          },
+          "catalog_match_false": {
+            "count": 0,
+            "denominator": 30,
+            "rate": 0.0
+          },
+          "catalog_match_missing": 0,
+          "returns_truncated": 0,
+          "out_of_range_indices": 0,
+          "responses_with_out_of_range_indices": 0,
+          "duplicate_indices": 6,
+          "filtered_ranked_ids": {
+            "mean": 12.666666666666666,
+            "total": 380,
+            "observed": 30,
+            "denominator": 30
+          },
+          "statuses": {
+            "ok": 30
+          },
+          "cases_with_duplicate_indices": 1,
+          "valid_usage": {
+            "count": 30,
+            "denominator": 30,
+            "rate": 1.0
+          },
+          "finish_reasons": {
+            "stop": 30
+          }
+        },
+        "latency_percentiles_seconds": {
+          "p50": 13.338021604498863,
+          "p95": 40.322416664398766,
+          "p99": 44.043325153179545,
+          "max": 45.25193929099987
+        },
+        "provider_service_seconds": {
+          "mean": 17.78015370423333,
+          "total": 533.404611127,
+          "observed": 30,
+          "denominator": 30
+        },
+        "prompt_tokens_min": 47820,
+        "prompt_tokens_max": 47941,
+        "with_cache_hits": {
+          "count": 30,
+          "denominator": 30,
+          "rate": 1.0
+        },
+        "rate_limits": {
+          "attempts": 0,
+          "affected_cases": 0
+        },
+        "first_api_timestamp": "2026-12-02T01:37:58+08:00",
+        "last_api_timestamp": "2026-12-02T01:39:30+08:00",
+        "returned_models": {
+          "deepseek-flash": 30
+        },
+        "returned_system_fingerprints": {
+          "bc19ba97cbe016479903222bb1578db6": 30
+        }
+      },
+      {
+        "batch": 2,
+        "first_case": "890_C",
+        "last_case": "1815_A",
+        "cases": 30,
+        "efficiency": {
+          "seconds": {
+            "mean": 14.915314791733424,
+            "total": 447.4594437520027,
+            "observed": 30,
+            "denominator": 30
+          },
+          "tokens": {
+            "prompt_tokens": {
+              "mean": 47868.46666666667,
+              "total": 1436054,
+              "observed": 30,
+              "denominator": 30
+            },
+            "reasoning_tokens": {
+              "mean": 2177.1,
+              "total": 65313,
+              "observed": 30,
+              "denominator": 30
+            },
+            "completion_tokens": {
+              "mean": 2415.733333333333,
+              "total": 72472,
+              "observed": 30,
+              "denominator": 30
+            },
+            "cached_prompt_tokens": {
+              "mean": 47650.13333333333,
+              "total": 1429504,
+              "observed": 30,
+              "denominator": 30
+            },
+            "uncached_prompt_tokens": {
+              "mean": 218.33333333333334,
+              "total": 6550,
+              "observed": 30,
+              "denominator": 30
+            },
+            "total_tokens": {
+              "mean": 50284.2,
+              "total": 1508526,
+              "observed": 30,
+              "denominator": 30
+            }
+          }
+        },
+        "cache": {
+          "weighted_hit_rate": 0.99543889018101,
+          "mean_request_hit_rate": 0.9954388124454634,
+          "cache_hit_tokens": 1429504,
+          "prompt_tokens": 1436054,
+          "mean_cache_hit_tokens": 47650.13333333333
+        },
+        "chat_list_price_cny": {
+          "mean": 0.010834269333333334,
+          "total": 0.3250280799999999,
+          "observed": 30,
+          "denominator": 30,
+          "cny_per_million_tokens": {
+            "cached_prompt_tokens": 0.02,
+            "uncached_prompt_tokens": 1,
+            "completion_tokens": 4
+          },
+          "source": "https://api-docs.deepseek.com/zh-cn/quick_start/pricing/",
+          "basis": "Common off-peak list rates as requested, applied to measured token usage."
+        },
+        "reliability": {
+          "json_valid": {
+            "count": 30,
+            "denominator": 30,
+            "rate": 1.0
+          },
+          "schema_valid": {
+            "count": 30,
+            "denominator": 30,
+            "rate": 1.0
+          },
+          "catalog_match_true": {
+            "count": 29,
+            "denominator": 30,
+            "rate": 0.9666666666666667
+          },
+          "catalog_match_false": {
+            "count": 1,
+            "denominator": 30,
+            "rate": 0.03333333333333333
+          },
+          "catalog_match_missing": 0,
+          "returns_truncated": 0,
+          "out_of_range_indices": 0,
+          "responses_with_out_of_range_indices": 0,
+          "duplicate_indices": 0,
+          "filtered_ranked_ids": {
+            "mean": 12.0,
+            "total": 360,
+            "observed": 30,
+            "denominator": 30
+          },
+          "statuses": {
+            "ok": 30
+          },
+          "cases_with_duplicate_indices": 0,
+          "valid_usage": {
+            "count": 30,
+            "denominator": 30,
+            "rate": 1.0
+          },
+          "finish_reasons": {
+            "stop": 30
+          }
+        },
+        "latency_percentiles_seconds": {
+          "p50": 12.753743000001123,
+          "p95": 23.00289087689925,
+          "p99": 41.8867986181809,
+          "max": 49.340578416002245
+        },
+        "provider_service_seconds": {
+          "mean": 14.863895823733158,
+          "total": 445.91687471199475,
+          "observed": 30,
+          "denominator": 30
+        },
+        "prompt_tokens_min": 47824,
+        "prompt_tokens_max": 47976,
+        "with_cache_hits": {
+          "count": 30,
+          "denominator": 30,
+          "rate": 1.0
+        },
+        "rate_limits": {
+          "attempts": 0,
+          "affected_cases": 0
+        },
+        "first_api_timestamp": "2026-12-02T01:39:32+08:00",
+        "last_api_timestamp": "2026-12-02T01:41:01+08:00",
+        "returned_models": {
+          "deepseek-flash": 30
+        },
+        "returned_system_fingerprints": {
+          "bc19ba97cbe016479903222bb1578db6": 30
+        }
+      },
+      {
+        "batch": 3,
+        "first_case": "1815_B",
+        "last_case": "716_A",
+        "cases": 30,
+        "efficiency": {
+          "seconds": {
+            "mean": 20.77748576663289,
+            "total": 623.3245729989867,
+            "observed": 30,
+            "denominator": 30
+          },
+          "tokens": {
+            "prompt_tokens": {
+              "mean": 47869.53333333333,
+              "total": 1436086,
+              "observed": 30,
+              "denominator": 30
+            },
+            "reasoning_tokens": {
+              "mean": 3124.3,
+              "total": 93729,
+              "observed": 30,
+              "denominator": 30
+            },
+            "completion_tokens": {
+              "mean": 3382.8333333333335,
+              "total": 101485,
+              "observed": 30,
+              "denominator": 30
+            },
+            "cached_prompt_tokens": {
+              "mean": 47645.86666666667,
+              "total": 1429376,
+              "observed": 30,
+              "denominator": 30
+            },
+            "uncached_prompt_tokens": {
+              "mean": 223.66666666666666,
+              "total": 6710,
+              "observed": 30,
+              "denominator": 30
+            },
+            "total_tokens": {
+              "mean": 51252.36666666667,
+              "total": 1537571,
+              "observed": 30,
+              "denominator": 30
+            }
+          }
+        },
+        "cache": {
+          "weighted_hit_rate": 0.9953275778748627,
+          "mean_request_hit_rate": 0.9953276315531202,
+          "cache_hit_tokens": 1429376,
+          "prompt_tokens": 1436086,
+          "mean_cache_hit_tokens": 47645.86666666667
+        },
+        "chat_list_price_cny": {
+          "mean": 0.014707917333333332,
+          "total": 0.44123752,
+          "observed": 30,
+          "denominator": 30,
+          "cny_per_million_tokens": {
+            "cached_prompt_tokens": 0.02,
+            "uncached_prompt_tokens": 1,
+            "completion_tokens": 4
+          },
+          "source": "https://api-docs.deepseek.com/zh-cn/quick_start/pricing/",
+          "basis": "Common off-peak list rates as requested, applied to measured token usage."
+        },
+        "reliability": {
+          "json_valid": {
+            "count": 30,
+            "denominator": 30,
+            "rate": 1.0
+          },
+          "schema_valid": {
+            "count": 28,
+            "denominator": 30,
+            "rate": 0.9333333333333333
+          },
+          "catalog_match_true": {
+            "count": 29,
+            "denominator": 30,
+            "rate": 0.9666666666666667
+          },
+          "catalog_match_false": {
+            "count": 1,
+            "denominator": 30,
+            "rate": 0.03333333333333333
+          },
+          "catalog_match_missing": 0,
+          "returns_truncated": 0,
+          "out_of_range_indices": 0,
+          "responses_with_out_of_range_indices": 0,
+          "duplicate_indices": 4,
+          "filtered_ranked_ids": {
+            "mean": 12.133333333333333,
+            "total": 364,
+            "observed": 30,
+            "denominator": 30
+          },
+          "statuses": {
+            "ok": 30
+          },
+          "cases_with_duplicate_indices": 2,
+          "valid_usage": {
+            "count": 30,
+            "denominator": 30,
+            "rate": 1.0
+          },
+          "finish_reasons": {
+            "stop": 30
+          }
+        },
+        "latency_percentiles_seconds": {
+          "p50": 15.406435979499292,
+          "p95": 55.74266971045086,
+          "p99": 61.56394527378776,
+          "max": 61.582094415996835
+        },
+        "provider_service_seconds": {
+          "mean": 20.772056706966758,
+          "total": 623.1617012090028,
+          "observed": 30,
+          "denominator": 30
+        },
+        "prompt_tokens_min": 47827,
+        "prompt_tokens_max": 48048,
+        "with_cache_hits": {
+          "count": 30,
+          "denominator": 30,
+          "rate": 1.0
+        },
+        "rate_limits": {
+          "attempts": 0,
+          "affected_cases": 0
+        },
+        "first_api_timestamp": "2026-12-02T01:41:06+08:00",
+        "last_api_timestamp": "2026-12-02T01:43:00+08:00",
+        "returned_models": {
+          "deepseek-flash": 30
+        },
+        "returned_system_fingerprints": {
+          "bc19ba97cbe016479903222bb1578db6": 30
+        }
+      },
+      {
+        "batch": 4,
+        "first_case": "716_C",
+        "last_case": "1640_B",
+        "cases": 30,
+        "efficiency": {
+          "seconds": {
+            "mean": 18.041392045900164,
+            "total": 541.2417613770049,
+            "observed": 30,
+            "denominator": 30
+          },
+          "tokens": {
+            "prompt_tokens": {
+              "mean": 47885.6,
+              "total": 1436568,
+              "observed": 30,
+              "denominator": 30
+            },
+            "reasoning_tokens": {
+              "mean": 2793.2,
+              "total": 83796,
+              "observed": 30,
+              "denominator": 30
+            },
+            "completion_tokens": {
+              "mean": 3058.633333333333,
+              "total": 91759,
+              "observed": 30,
+              "denominator": 30
+            },
+            "cached_prompt_tokens": {
+              "mean": 47680.0,
+              "total": 1430400,
+              "observed": 30,
+              "denominator": 30
+            },
+            "uncached_prompt_tokens": {
+              "mean": 205.6,
+              "total": 6168,
+              "observed": 30,
+              "denominator": 30
+            },
+            "total_tokens": {
+              "mean": 50944.23333333333,
+              "total": 1528327,
+              "observed": 30,
+              "denominator": 30
+            }
+          }
+        },
+        "cache": {
+          "weighted_hit_rate": 0.9957064336669061,
+          "mean_request_hit_rate": 0.9957067223010987,
+          "cache_hit_tokens": 1430400,
+          "prompt_tokens": 1436568,
+          "mean_cache_hit_tokens": 47680.0
+        },
+        "chat_list_price_cny": {
+          "mean": 0.013393733333333333,
+          "total": 0.40181200000000006,
+          "observed": 30,
+          "denominator": 30,
+          "cny_per_million_tokens": {
+            "cached_prompt_tokens": 0.02,
+            "uncached_prompt_tokens": 1,
+            "completion_tokens": 4
+          },
+          "source": "https://api-docs.deepseek.com/zh-cn/quick_start/pricing/",
+          "basis": "Common off-peak list rates as requested, applied to measured token usage."
+        },
+        "reliability": {
+          "json_valid": {
+            "count": 30,
+            "denominator": 30,
+            "rate": 1.0
+          },
+          "schema_valid": {
+            "count": 30,
+            "denominator": 30,
+            "rate": 1.0
+          },
+          "catalog_match_true": {
+            "count": 30,
+            "denominator": 30,
+            "rate": 1.0
+          },
+          "catalog_match_false": {
+            "count": 0,
+            "denominator": 30,
+            "rate": 0.0
+          },
+          "catalog_match_missing": 0,
+          "returns_truncated": 0,
+          "out_of_range_indices": 0,
+          "responses_with_out_of_range_indices": 0,
+          "duplicate_indices": 0,
+          "filtered_ranked_ids": {
+            "mean": 13.1,
+            "total": 393,
+            "observed": 30,
+            "denominator": 30
+          },
+          "statuses": {
+            "ok": 30
+          },
+          "cases_with_duplicate_indices": 0,
+          "valid_usage": {
+            "count": 30,
+            "denominator": 30,
+            "rate": 1.0
+          },
+          "finish_reasons": {
+            "stop": 30
+          }
+        },
+        "latency_percentiles_seconds": {
+          "p50": 12.305454082999859,
+          "p95": 49.53867394009937,
+          "p99": 53.9702319164998,
+          "max": 54.3529574589993
+        },
+        "provider_service_seconds": {
+          "mean": 18.01648662356638,
+          "total": 540.4945987069914,
+          "observed": 30,
+          "denominator": 30
+        },
+        "prompt_tokens_min": 47833,
+        "prompt_tokens_max": 48118,
+        "with_cache_hits": {
+          "count": 30,
+          "denominator": 30,
+          "rate": 1.0
+        },
+        "rate_limits": {
+          "attempts": 0,
+          "affected_cases": 0
+        },
+        "first_api_timestamp": "2026-12-02T01:43:04+08:00",
+        "last_api_timestamp": "2026-12-02T01:44:55+08:00",
+        "returned_models": {
+          "deepseek-flash": 30
+        },
+        "returned_system_fingerprints": {
+          "bc19ba97cbe016479903222bb1578db6": 30
+        }
+      },
+      {
+        "batch": 5,
+        "first_case": "1640_C",
+        "last_case": "1681_D",
+        "cases": 30,
+        "efficiency": {
+          "seconds": {
+            "mean": 25.13869785550014,
+            "total": 754.1609356650042,
+            "observed": 30,
+            "denominator": 30
+          },
+          "tokens": {
+            "prompt_tokens": {
+              "mean": 47875.63333333333,
+              "total": 1436269,
+              "observed": 30,
+              "denominator": 30
+            },
+            "reasoning_tokens": {
+              "mean": 4012.6,
+              "total": 120378,
+              "observed": 30,
+              "denominator": 30
+            },
+            "completion_tokens": {
+              "mean": 4285.966666666666,
+              "total": 128579,
+              "observed": 30,
+              "denominator": 30
+            },
+            "cached_prompt_tokens": {
+              "mean": 47667.2,
+              "total": 1430016,
+              "observed": 30,
+              "denominator": 30
+            },
+            "uncached_prompt_tokens": {
+              "mean": 208.43333333333334,
+              "total": 6253,
+              "observed": 30,
+              "denominator": 30
+            },
+            "total_tokens": {
+              "mean": 52161.6,
+              "total": 1564848,
+              "observed": 30,
+              "denominator": 30
+            }
+          }
+        },
+        "cache": {
+          "weighted_hit_rate": 0.9956463587252806,
+          "mean_request_hit_rate": 0.9956462012322718,
+          "cache_hit_tokens": 1430016,
+          "prompt_tokens": 1436269,
+          "mean_cache_hit_tokens": 47667.2
+        },
+        "chat_list_price_cny": {
+          "mean": 0.018305644,
+          "total": 0.54916932,
+          "observed": 30,
+          "denominator": 30,
+          "cny_per_million_tokens": {
+            "cached_prompt_tokens": 0.02,
+            "uncached_prompt_tokens": 1,
+            "completion_tokens": 4
+          },
+          "source": "https://api-docs.deepseek.com/zh-cn/quick_start/pricing/",
+          "basis": "Common off-peak list rates as requested, applied to measured token usage."
+        },
+        "reliability": {
+          "json_valid": {
+            "count": 30,
+            "denominator": 30,
+            "rate": 1.0
+          },
+          "schema_valid": {
+            "count": 28,
+            "denominator": 30,
+            "rate": 0.9333333333333333
+          },
+          "catalog_match_true": {
+            "count": 29,
+            "denominator": 30,
+            "rate": 0.9666666666666667
+          },
+          "catalog_match_false": {
+            "count": 1,
+            "denominator": 30,
+            "rate": 0.03333333333333333
+          },
+          "catalog_match_missing": 0,
+          "returns_truncated": 0,
+          "out_of_range_indices": 0,
+          "responses_with_out_of_range_indices": 0,
+          "duplicate_indices": 11,
+          "filtered_ranked_ids": {
+            "mean": 14.133333333333333,
+            "total": 424,
+            "observed": 30,
+            "denominator": 30
+          },
+          "statuses": {
+            "ok": 30
+          },
+          "cases_with_duplicate_indices": 2,
+          "valid_usage": {
+            "count": 30,
+            "denominator": 30,
+            "rate": 1.0
+          },
+          "finish_reasons": {
+            "stop": 30
+          }
+        },
+        "latency_percentiles_seconds": {
+          "p50": 20.51345672900061,
+          "p95": 54.00649623544996,
+          "p99": 66.94571033629056,
+          "max": 72.09142379100012
+        },
+        "provider_service_seconds": {
+          "mean": 25.068947111200153,
+          "total": 752.0684133360046,
+          "observed": 30,
+          "denominator": 30
+        },
+        "prompt_tokens_min": 47823,
+        "prompt_tokens_max": 48028,
+        "with_cache_hits": {
+          "count": 30,
+          "denominator": 30,
+          "rate": 1.0
+        },
+        "rate_limits": {
+          "attempts": 0,
+          "affected_cases": 0
+        },
+        "first_api_timestamp": "2026-12-02T01:44:58+08:00",
+        "last_api_timestamp": "2026-12-02T01:47:13+08:00",
+        "returned_models": {
+          "deepseek-flash": 30
+        },
+        "returned_system_fingerprints": {
+          "bc19ba97cbe016479903222bb1578db6": 30
+        }
+      },
+      {
+        "batch": 6,
+        "first_case": "832_B",
+        "last_case": "979_D",
+        "cases": 30,
+        "efficiency": {
+          "seconds": {
+            "mean": 13.690522874932988,
+            "total": 410.71568624798965,
+            "observed": 30,
+            "denominator": 30
+          },
+          "tokens": {
+            "prompt_tokens": {
+              "mean": 47867.933333333334,
+              "total": 1436038,
+              "observed": 30,
+              "denominator": 30
+            },
+            "reasoning_tokens": {
+              "mean": 2026.0333333333333,
+              "total": 60781,
+              "observed": 30,
+              "denominator": 30
+            },
+            "completion_tokens": {
+              "mean": 2269.9,
+              "total": 68097,
+              "observed": 30,
+              "denominator": 30
+            },
+            "cached_prompt_tokens": {
+              "mean": 47671.46666666667,
+              "total": 1430144,
+              "observed": 30,
+              "denominator": 30
+            },
+            "uncached_prompt_tokens": {
+              "mean": 196.46666666666667,
+              "total": 5894,
+              "observed": 30,
+              "denominator": 30
+            },
+            "total_tokens": {
+              "mean": 50137.833333333336,
+              "total": 1504135,
+              "observed": 30,
+              "denominator": 30
+            }
+          }
+        },
+        "cache": {
+          "weighted_hit_rate": 0.9958956517863733,
+          "mean_request_hit_rate": 0.9958953067357984,
+          "cache_hit_tokens": 1430144,
+          "prompt_tokens": 1436038,
+          "mean_cache_hit_tokens": 47671.46666666667
+        },
+        "chat_list_price_cny": {
+          "mean": 0.010229496000000001,
+          "total": 0.30688488,
+          "observed": 30,
+          "denominator": 30,
+          "cny_per_million_tokens": {
+            "cached_prompt_tokens": 0.02,
+            "uncached_prompt_tokens": 1,
+            "completion_tokens": 4
+          },
+          "source": "https://api-docs.deepseek.com/zh-cn/quick_start/pricing/",
+          "basis": "Common off-peak list rates as requested, applied to measured token usage."
+        },
+        "reliability": {
+          "json_valid": {
+            "count": 30,
+            "denominator": 30,
+            "rate": 1.0
+          },
+          "schema_valid": {
+            "count": 30,
+            "denominator": 30,
+            "rate": 1.0
+          },
+          "catalog_match_true": {
+            "count": 30,
+            "denominator": 30,
+            "rate": 1.0
+          },
+          "catalog_match_false": {
+            "count": 0,
+            "denominator": 30,
+            "rate": 0.0
+          },
+          "catalog_match_missing": 0,
+          "returns_truncated": 0,
+          "out_of_range_indices": 0,
+          "responses_with_out_of_range_indices": 0,
+          "duplicate_indices": 0,
+          "filtered_ranked_ids": {
+            "mean": 12.666666666666666,
+            "total": 380,
+            "observed": 30,
+            "denominator": 30
+          },
+          "statuses": {
+            "ok": 30
+          },
+          "cases_with_duplicate_indices": 0,
+          "valid_usage": {
+            "count": 30,
+            "denominator": 30,
+            "rate": 1.0
+          },
+          "finish_reasons": {
+            "stop": 30
+          }
+        },
+        "latency_percentiles_seconds": {
+          "p50": 11.236292749499626,
+          "p95": 28.041279431099962,
+          "p99": 36.96590516624955,
+          "max": 39.774584999999206
+        },
+        "provider_service_seconds": {
+          "mean": 13.668657610966815,
+          "total": 410.05972832900443,
+          "observed": 30,
+          "denominator": 30
+        },
+        "prompt_tokens_min": 47828,
+        "prompt_tokens_max": 47918,
+        "with_cache_hits": {
+          "count": 30,
+          "denominator": 30,
+          "rate": 1.0
+        },
+        "rate_limits": {
+          "attempts": 0,
+          "affected_cases": 0
+        },
+        "first_api_timestamp": "2026-12-02T01:47:19+08:00",
+        "last_api_timestamp": "2026-12-02T01:48:48+08:00",
+        "returned_models": {
+          "deepseek-flash": 30
+        },
+        "returned_system_fingerprints": {
+          "bc19ba97cbe016479903222bb1578db6": 30
+        }
+      }
+    ],
+    "reverse_first": {
+      "cases": 1,
+      "efficiency": {
+        "seconds": {
+          "mean": 13.803026666999358,
+          "total": 13.803026666999358,
+          "observed": 1,
+          "denominator": 1
+        },
+        "tokens": {
+          "prompt_tokens": {
+            "mean": 47851.0,
+            "total": 47851,
+            "observed": 1,
+            "denominator": 1
+          },
+          "reasoning_tokens": {
+            "mean": 2082.0,
+            "total": 2082,
+            "observed": 1,
+            "denominator": 1
+          },
+          "completion_tokens": {
+            "mean": 2310.0,
+            "total": 2310,
+            "observed": 1,
+            "denominator": 1
+          },
+          "cached_prompt_tokens": {
+            "mean": 0.0,
+            "total": 0,
+            "observed": 1,
+            "denominator": 1
+          },
+          "uncached_prompt_tokens": {
+            "mean": 47851.0,
+            "total": 47851,
+            "observed": 1,
+            "denominator": 1
+          },
+          "total_tokens": {
+            "mean": 50161.0,
+            "total": 50161,
+            "observed": 1,
+            "denominator": 1
+          }
+        }
+      },
+      "cache": {
+        "weighted_hit_rate": 0.0,
+        "mean_request_hit_rate": 0.0,
+        "cache_hit_tokens": 0,
+        "prompt_tokens": 47851,
+        "mean_cache_hit_tokens": 0.0
+      },
+      "chat_list_price_cny": {
+        "mean": 0.057091,
+        "total": 0.057091,
+        "observed": 1,
+        "denominator": 1,
+        "cny_per_million_tokens": {
+          "cached_prompt_tokens": 0.02,
+          "uncached_prompt_tokens": 1,
+          "completion_tokens": 4
+        },
+        "source": "https://api-docs.deepseek.com/zh-cn/quick_start/pricing/",
+        "basis": "Common off-peak list rates as requested, applied to measured token usage."
+      },
+      "reliability": {
+        "json_valid": {
+          "count": 1,
+          "denominator": 1,
+          "rate": 1.0
+        },
+        "schema_valid": {
+          "count": 1,
+          "denominator": 1,
+          "rate": 1.0
+        },
+        "catalog_match_true": {
+          "count": 1,
+          "denominator": 1,
+          "rate": 1.0
+        },
+        "catalog_match_false": {
+          "count": 0,
+          "denominator": 1,
+          "rate": 0.0
+        },
+        "catalog_match_missing": 0,
+        "returns_truncated": 0,
+        "out_of_range_indices": 0,
+        "responses_with_out_of_range_indices": 0,
+        "duplicate_indices": 0,
+        "filtered_ranked_ids": {
+          "mean": 12.0,
+          "total": 12,
+          "observed": 1,
+          "denominator": 1
+        },
+        "statuses": {
+          "ok": 1
+        },
+        "cases_with_duplicate_indices": 0,
+        "valid_usage": {
+          "count": 1,
+          "denominator": 1,
+          "rate": 1.0
+        },
+        "finish_reasons": {
+          "stop": 1
+        }
+      },
+      "latency_percentiles_seconds": {
+        "p50": 13.803026666999358,
+        "p95": 13.803026666999358,
+        "p99": 13.803026666999358,
+        "max": 13.803026666999358
+      },
+      "provider_service_seconds": {
+        "mean": 13.802980666001531,
+        "total": 13.802980666001531,
+        "observed": 1,
+        "denominator": 1
+      },
+      "prompt_tokens_min": 47851,
+      "prompt_tokens_max": 47851,
+      "with_cache_hits": {
+        "count": 0,
+        "denominator": 1,
+        "rate": 0.0
+      },
+      "rate_limits": {
+        "attempts": 0,
+        "affected_cases": 0
+      },
+      "first_api_timestamp": "2026-12-02T01:49:24+08:00",
+      "last_api_timestamp": "2026-12-02T01:49:24+08:00",
+      "returned_models": {
+        "deepseek-flash": 1
+      },
+      "returned_system_fingerprints": {
+        "bc19ba97cbe016479903222bb1578db6": 1
+      }
+    },
+    "reverse_followups": {
+      "cases": 19,
+      "efficiency": {
+        "seconds": {
+          "mean": 21.186679859579034,
+          "total": 402.5469173320016,
+          "observed": 19,
+          "denominator": 19
+        },
+        "tokens": {
+          "prompt_tokens": {
+            "mean": 47865.57894736842,
+            "total": 909446,
+            "observed": 19,
+            "denominator": 19
+          },
+          "reasoning_tokens": {
+            "mean": 3193.5789473684213,
+            "total": 60678,
+            "observed": 19,
+            "denominator": 19
+          },
+          "completion_tokens": {
+            "mean": 3461.1052631578946,
+            "total": 65761,
+            "observed": 19,
+            "denominator": 19
+          },
+          "cached_prompt_tokens": {
+            "mean": 47656.42105263158,
+            "total": 905472,
+            "observed": 19,
+            "denominator": 19
+          },
+          "uncached_prompt_tokens": {
+            "mean": 209.1578947368421,
+            "total": 3974,
+            "observed": 19,
+            "denominator": 19
+          },
+          "total_tokens": {
+            "mean": 51326.68421052631,
+            "total": 975207,
+            "observed": 19,
+            "denominator": 19
+          }
+        }
+      },
+      "cache": {
+        "weighted_hit_rate": 0.995630306802163,
+        "mean_request_hit_rate": 0.9956300653448737,
+        "cache_hit_tokens": 905472,
+        "prompt_tokens": 909446,
+        "mean_cache_hit_tokens": 47656.42105263158
+      },
+      "chat_list_price_cny": {
+        "mean": 0.015006707368421053,
+        "total": 0.28512744,
+        "observed": 19,
+        "denominator": 19,
+        "cny_per_million_tokens": {
+          "cached_prompt_tokens": 0.02,
+          "uncached_prompt_tokens": 1,
+          "completion_tokens": 4
+        },
+        "source": "https://api-docs.deepseek.com/zh-cn/quick_start/pricing/",
+        "basis": "Common off-peak list rates as requested, applied to measured token usage."
+      },
+      "reliability": {
+        "json_valid": {
+          "count": 19,
+          "denominator": 19,
+          "rate": 1.0
+        },
+        "schema_valid": {
+          "count": 19,
+          "denominator": 19,
+          "rate": 1.0
+        },
+        "catalog_match_true": {
+          "count": 19,
+          "denominator": 19,
+          "rate": 1.0
+        },
+        "catalog_match_false": {
+          "count": 0,
+          "denominator": 19,
+          "rate": 0.0
+        },
+        "catalog_match_missing": 0,
+        "returns_truncated": 0,
+        "out_of_range_indices": 0,
+        "responses_with_out_of_range_indices": 0,
+        "duplicate_indices": 0,
+        "filtered_ranked_ids": {
+          "mean": 12.789473684210526,
+          "total": 243,
+          "observed": 19,
+          "denominator": 19
+        },
+        "statuses": {
+          "ok": 19
+        },
+        "cases_with_duplicate_indices": 0,
+        "valid_usage": {
+          "count": 19,
+          "denominator": 19,
+          "rate": 1.0
+        },
+        "finish_reasons": {
+          "stop": 19
+        }
+      },
+      "latency_percentiles_seconds": {
+        "p50": 18.17995279200113,
+        "p95": 33.73500467920164,
+        "p99": 42.833405669438804,
+        "max": 45.10800591699808
+      },
+      "provider_service_seconds": {
+        "mean": 21.10242526315836,
+        "total": 400.9460800000088,
+        "observed": 19,
+        "denominator": 19
+      },
+      "prompt_tokens_min": 47820,
+      "prompt_tokens_max": 47941,
+      "with_cache_hits": {
+        "count": 19,
+        "denominator": 19,
+        "rate": 1.0
+      },
+      "rate_limits": {
+        "attempts": 0,
+        "affected_cases": 0
+      },
+      "first_api_timestamp": "2026-12-02T01:49:38+08:00",
+      "last_api_timestamp": "2026-12-02T01:51:44+08:00",
+      "returned_models": {
+        "deepseek-flash": 19
+      },
+      "returned_system_fingerprints": {
+        "bc19ba97cbe016479903222bb1578db6": 19
+      }
+    },
+    "new_forward_cny": 2.4345484399999995,
+    "new_reverse_cny": 0.34221844,
+    "new_paid_total_cny": 2.7767668799999994,
+    "forward_including_reused_cny": 2.7901453200000015,
+    "per_request": {
+      "forward": [
+        {
+          "case_key": "1117_D",
+          "reused_pilot": false,
+          "seconds": 20.125859499999933,
+          "prompt_tokens": 47851,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 3191,
+          "completion_tokens": 3437,
+          "chat_list_price_cny": 0.01493532
+        },
+        {
+          "case_key": "782_A",
+          "reused_pilot": false,
+          "seconds": 5.056029750001471,
+          "prompt_tokens": 47840,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 561,
+          "completion_tokens": 828,
+          "chat_list_price_cny": 0.00448832
+        },
+        {
+          "case_key": "782_C",
+          "reused_pilot": false,
+          "seconds": 39.39122062499882,
+          "prompt_tokens": 47840,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 6526,
+          "completion_tokens": 6815,
+          "chat_list_price_cny": 0.02843632
+        },
+        {
+          "case_key": "241_A",
+          "reused_pilot": false,
+          "seconds": 12.095863083999575,
+          "prompt_tokens": 47820,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 1487,
+          "completion_tokens": 1735,
+          "chat_list_price_cny": 0.008096319999999999
+        },
+        {
+          "case_key": "241_B",
+          "reused_pilot": false,
+          "seconds": 12.51764079199711,
+          "prompt_tokens": 47820,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 1374,
+          "completion_tokens": 1591,
+          "chat_list_price_cny": 0.00752032
+        },
+        {
+          "case_key": "472_C",
+          "reused_pilot": false,
+          "seconds": 15.34094287499829,
+          "prompt_tokens": 47867,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 2039,
+          "completion_tokens": 2306,
+          "chat_list_price_cny": 0.01042732
+        },
+        {
+          "case_key": "469_B",
+          "reused_pilot": true,
+          "seconds": 31.133959708000475,
+          "prompt_tokens": 47864,
+          "prompt_cache_hit_tokens": 0,
+          "reasoning_tokens": 5564,
+          "completion_tokens": 5830,
+          "chat_list_price_cny": 0.071184
+        },
+        {
+          "case_key": "469_C",
+          "reused_pilot": true,
+          "seconds": 17.22628791599891,
+          "prompt_tokens": 47864,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 2673,
+          "completion_tokens": 2950,
+          "chat_list_price_cny": 0.01300032
+        },
+        {
+          "case_key": "688_A",
+          "reused_pilot": true,
+          "seconds": 10.183769457999006,
+          "prompt_tokens": 47868,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 1144,
+          "completion_tokens": 1364,
+          "chat_list_price_cny": 0.00666032
+        },
+        {
+          "case_key": "688_B",
+          "reused_pilot": true,
+          "seconds": 20.233100833000208,
+          "prompt_tokens": 47868,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 2993,
+          "completion_tokens": 3252,
+          "chat_list_price_cny": 0.01421232
+        },
+        {
+          "case_key": "688_D",
+          "reused_pilot": true,
+          "seconds": 9.530100582998784,
+          "prompt_tokens": 47868,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 1283,
+          "completion_tokens": 1476,
+          "chat_list_price_cny": 0.00710832
+        },
+        {
+          "case_key": "498_B",
+          "reused_pilot": true,
+          "seconds": 53.98205058399981,
+          "prompt_tokens": 47818,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 8864,
+          "completion_tokens": 9106,
+          "chat_list_price_cny": 0.03757832
+        },
+        {
+          "case_key": "498_C",
+          "reused_pilot": true,
+          "seconds": 8.661641916000008,
+          "prompt_tokens": 47818,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 1196,
+          "completion_tokens": 1384,
+          "chat_list_price_cny": 0.00669032
+        },
+        {
+          "case_key": "498_D",
+          "reused_pilot": true,
+          "seconds": 30.712488457998916,
+          "prompt_tokens": 47818,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 4865,
+          "completion_tokens": 5101,
+          "chat_list_price_cny": 0.02155832
+        },
+        {
+          "case_key": "404_A",
+          "reused_pilot": true,
+          "seconds": 33.00733837500047,
+          "prompt_tokens": 47859,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 4703,
+          "completion_tokens": 5022,
+          "chat_list_price_cny": 0.02128332
+        },
+        {
+          "case_key": "404_C",
+          "reused_pilot": true,
+          "seconds": 23.19554879200041,
+          "prompt_tokens": 47859,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 3443,
+          "completion_tokens": 3765,
+          "chat_list_price_cny": 0.01625532
+        },
+        {
+          "case_key": "404_D",
+          "reused_pilot": true,
+          "seconds": 23.2321979999997,
+          "prompt_tokens": 47859,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 3179,
+          "completion_tokens": 3475,
+          "chat_list_price_cny": 0.015095319999999999
+        },
+        {
+          "case_key": "151_A",
+          "reused_pilot": false,
+          "seconds": 8.913131291999889,
+          "prompt_tokens": 47891,
+          "prompt_cache_hit_tokens": 47744,
+          "reasoning_tokens": 1273,
+          "completion_tokens": 1508,
+          "chat_list_price_cny": 0.00713388
+        },
+        {
+          "case_key": "151_C",
+          "reused_pilot": false,
+          "seconds": 9.400470584001596,
+          "prompt_tokens": 47891,
+          "prompt_cache_hit_tokens": 47744,
+          "reasoning_tokens": 1393,
+          "completion_tokens": 1627,
+          "chat_list_price_cny": 0.00760988
+        },
+        {
+          "case_key": "151_D",
+          "reused_pilot": false,
+          "seconds": 9.99600533299963,
+          "prompt_tokens": 47891,
+          "prompt_cache_hit_tokens": 47744,
+          "reasoning_tokens": 1419,
+          "completion_tokens": 1681,
+          "chat_list_price_cny": 0.00782588
+        },
+        {
+          "case_key": "862_A",
+          "reused_pilot": true,
+          "seconds": 8.377610542000184,
+          "prompt_tokens": 47867,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 1201,
+          "completion_tokens": 1453,
+          "chat_list_price_cny": 0.007015319999999999
+        },
+        {
+          "case_key": "862_B",
+          "reused_pilot": true,
+          "seconds": 13.82325079200018,
+          "prompt_tokens": 47867,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 1929,
+          "completion_tokens": 2199,
+          "chat_list_price_cny": 0.009999319999999999
+        },
+        {
+          "case_key": "335_A",
+          "reused_pilot": false,
+          "seconds": 13.299287833997369,
+          "prompt_tokens": 47889,
+          "prompt_cache_hit_tokens": 47744,
+          "reasoning_tokens": 1863,
+          "completion_tokens": 2156,
+          "chat_list_price_cny": 0.009723879999999999
+        },
+        {
+          "case_key": "335_B",
+          "reused_pilot": false,
+          "seconds": 41.08430433299873,
+          "prompt_tokens": 47889,
+          "prompt_cache_hit_tokens": 47744,
+          "reasoning_tokens": 6517,
+          "completion_tokens": 6855,
+          "chat_list_price_cny": 0.02851988
+        },
+        {
+          "case_key": "335_D",
+          "reused_pilot": false,
+          "seconds": 25.398593042002176,
+          "prompt_tokens": 47889,
+          "prompt_cache_hit_tokens": 47744,
+          "reasoning_tokens": 3716,
+          "completion_tokens": 4004,
+          "chat_list_price_cny": 0.01711588
+        },
+        {
+          "case_key": "519_C",
+          "reused_pilot": true,
+          "seconds": 13.149995707999551,
+          "prompt_tokens": 47887,
+          "prompt_cache_hit_tokens": 47744,
+          "reasoning_tokens": 1921,
+          "completion_tokens": 2173,
+          "chat_list_price_cny": 0.009789879999999999
+        },
+        {
+          "case_key": "519_D",
+          "reused_pilot": true,
+          "seconds": 17.319802791000257,
+          "prompt_tokens": 47887,
+          "prompt_cache_hit_tokens": 47744,
+          "reasoning_tokens": 2347,
+          "completion_tokens": 2654,
+          "chat_list_price_cny": 0.01171388
+        },
+        {
+          "case_key": "1833_A",
+          "reused_pilot": true,
+          "seconds": 40.53822970799956,
+          "prompt_tokens": 47917,
+          "prompt_cache_hit_tokens": 47744,
+          "reasoning_tokens": 6900,
+          "completion_tokens": 7157,
+          "chat_list_price_cny": 0.029755880000000002
+        },
+        {
+          "case_key": "1833_B",
+          "reused_pilot": true,
+          "seconds": 18.818189957999493,
+          "prompt_tokens": 47917,
+          "prompt_cache_hit_tokens": 47744,
+          "reasoning_tokens": 2645,
+          "completion_tokens": 2918,
+          "chat_list_price_cny": 0.01279988
+        },
+        {
+          "case_key": "1833_D",
+          "reused_pilot": true,
+          "seconds": 24.576012374998754,
+          "prompt_tokens": 47917,
+          "prompt_cache_hit_tokens": 47744,
+          "reasoning_tokens": 4134,
+          "completion_tokens": 4437,
+          "chat_list_price_cny": 0.01887588
+        },
+        {
+          "case_key": "1253_A",
+          "reused_pilot": false,
+          "seconds": 34.247182292001526,
+          "prompt_tokens": 47871,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 5786,
+          "completion_tokens": 6039,
+          "chat_list_price_cny": 0.025363319999999998
+        },
+        {
+          "case_key": "1253_C",
+          "reused_pilot": false,
+          "seconds": 12.126235125000676,
+          "prompt_tokens": 47871,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 1817,
+          "completion_tokens": 2086,
+          "chat_list_price_cny": 0.00955132
+        },
+        {
+          "case_key": "1253_D",
+          "reused_pilot": false,
+          "seconds": 21.268246958999953,
+          "prompt_tokens": 47871,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 3502,
+          "completion_tokens": 3731,
+          "chat_list_price_cny": 0.01613132
+        },
+        {
+          "case_key": "896_B",
+          "reused_pilot": true,
+          "seconds": 25.16108695799994,
+          "prompt_tokens": 47866,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 3629,
+          "completion_tokens": 3935,
+          "chat_list_price_cny": 0.01694232
+        },
+        {
+          "case_key": "896_C",
+          "reused_pilot": true,
+          "seconds": 10.503037624999706,
+          "prompt_tokens": 47866,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 1438,
+          "completion_tokens": 1719,
+          "chat_list_price_cny": 0.00807832
+        },
+        {
+          "case_key": "896_D",
+          "reused_pilot": false,
+          "seconds": 17.990992582999752,
+          "prompt_tokens": 47866,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 2504,
+          "completion_tokens": 2771,
+          "chat_list_price_cny": 0.01228632
+        },
+        {
+          "case_key": "1248_B",
+          "reused_pilot": false,
+          "seconds": 17.908083041998907,
+          "prompt_tokens": 47941,
+          "prompt_cache_hit_tokens": 47744,
+          "reasoning_tokens": 2768,
+          "completion_tokens": 2979,
+          "chat_list_price_cny": 0.013067879999999999
+        },
+        {
+          "case_key": "1248_C",
+          "reused_pilot": false,
+          "seconds": 27.432921832998545,
+          "prompt_tokens": 47941,
+          "prompt_cache_hit_tokens": 47744,
+          "reasoning_tokens": 4468,
+          "completion_tokens": 4735,
+          "chat_list_price_cny": 0.02009188
+        },
+        {
+          "case_key": "1248_D",
+          "reused_pilot": false,
+          "seconds": 10.833431125000061,
+          "prompt_tokens": 47941,
+          "prompt_cache_hit_tokens": 47744,
+          "reasoning_tokens": 1722,
+          "completion_tokens": 1957,
+          "chat_list_price_cny": 0.008979879999999999
+        },
+        {
+          "case_key": "497_A",
+          "reused_pilot": false,
+          "seconds": 11.443596875000367,
+          "prompt_tokens": 47825,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 1579,
+          "completion_tokens": 1794,
+          "chat_list_price_cny": 0.00833732
+        },
+        {
+          "case_key": "497_B",
+          "reused_pilot": false,
+          "seconds": 13.376755375000357,
+          "prompt_tokens": 47825,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 1790,
+          "completion_tokens": 2017,
+          "chat_list_price_cny": 0.00922932
+        },
+        {
+          "case_key": "497_D",
+          "reused_pilot": false,
+          "seconds": 8.826850541001477,
+          "prompt_tokens": 47825,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 1006,
+          "completion_tokens": 1259,
+          "chat_list_price_cny": 0.00619732
+        },
+        {
+          "case_key": "773_B",
+          "reused_pilot": false,
+          "seconds": 11.755776250000054,
+          "prompt_tokens": 47828,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 1836,
+          "completion_tokens": 2080,
+          "chat_list_price_cny": 0.00948432
+        },
+        {
+          "case_key": "773_C",
+          "reused_pilot": false,
+          "seconds": 14.744761666002887,
+          "prompt_tokens": 47828,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 2345,
+          "completion_tokens": 2591,
+          "chat_list_price_cny": 0.01152832
+        },
+        {
+          "case_key": "773_D",
+          "reused_pilot": false,
+          "seconds": 8.892992665998463,
+          "prompt_tokens": 47828,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 1366,
+          "completion_tokens": 1597,
+          "chat_list_price_cny": 0.0075523199999999995
+        },
+        {
+          "case_key": "1262_A",
+          "reused_pilot": false,
+          "seconds": 20.51284937499804,
+          "prompt_tokens": 47854,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 3397,
+          "completion_tokens": 3626,
+          "chat_list_price_cny": 0.01569432
+        },
+        {
+          "case_key": "1262_B",
+          "reused_pilot": false,
+          "seconds": 29.596726666000905,
+          "prompt_tokens": 47854,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 4936,
+          "completion_tokens": 5225,
+          "chat_list_price_cny": 0.02209032
+        },
+        {
+          "case_key": "1262_C",
+          "reused_pilot": false,
+          "seconds": 19.68433533300049,
+          "prompt_tokens": 47854,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 3251,
+          "completion_tokens": 3482,
+          "chat_list_price_cny": 0.01511832
+        },
+        {
+          "case_key": "1716_A",
+          "reused_pilot": false,
+          "seconds": 9.265040292000776,
+          "prompt_tokens": 47889,
+          "prompt_cache_hit_tokens": 47744,
+          "reasoning_tokens": 1435,
+          "completion_tokens": 1711,
+          "chat_list_price_cny": 0.00794388
+        },
+        {
+          "case_key": "1716_C",
+          "reused_pilot": false,
+          "seconds": 11.099131083999964,
+          "prompt_tokens": 47889,
+          "prompt_cache_hit_tokens": 47744,
+          "reasoning_tokens": 1530,
+          "completion_tokens": 1820,
+          "chat_list_price_cny": 0.00837988
+        },
+        {
+          "case_key": "1716_D",
+          "reused_pilot": false,
+          "seconds": 45.25193929099987,
+          "prompt_tokens": 47889,
+          "prompt_cache_hit_tokens": 47744,
+          "reasoning_tokens": 7279,
+          "completion_tokens": 7614,
+          "chat_list_price_cny": 0.03155588
+        },
+        {
+          "case_key": "890_C",
+          "reused_pilot": false,
+          "seconds": 7.995179959001689,
+          "prompt_tokens": 47852,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 1097,
+          "completion_tokens": 1340,
+          "chat_list_price_cny": 0.00654832
+        },
+        {
+          "case_key": "890_D",
+          "reused_pilot": false,
+          "seconds": 12.01468350000141,
+          "prompt_tokens": 47852,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 1840,
+          "completion_tokens": 2058,
+          "chat_list_price_cny": 0.00942032
+        },
+        {
+          "case_key": "1205_A",
+          "reused_pilot": false,
+          "seconds": 14.668787707996671,
+          "prompt_tokens": 47848,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 2191,
+          "completion_tokens": 2445,
+          "chat_list_price_cny": 0.01096432
+        },
+        {
+          "case_key": "1205_C",
+          "reused_pilot": false,
+          "seconds": 8.522769084000174,
+          "prompt_tokens": 47848,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 1010,
+          "completion_tokens": 1243,
+          "chat_list_price_cny": 0.00615632
+        },
+        {
+          "case_key": "1205_D",
+          "reused_pilot": false,
+          "seconds": 8.185458291998657,
+          "prompt_tokens": 47848,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 1054,
+          "completion_tokens": 1280,
+          "chat_list_price_cny": 0.0063043199999999995
+        },
+        {
+          "case_key": "1577_A",
+          "reused_pilot": false,
+          "seconds": 18.89541916699818,
+          "prompt_tokens": 47838,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 2977,
+          "completion_tokens": 3201,
+          "chat_list_price_cny": 0.013978319999999999
+        },
+        {
+          "case_key": "1577_B",
+          "reused_pilot": false,
+          "seconds": 7.109028209000826,
+          "prompt_tokens": 47838,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 926,
+          "completion_tokens": 1139,
+          "chat_list_price_cny": 0.00573032
+        },
+        {
+          "case_key": "1577_D",
+          "reused_pilot": false,
+          "seconds": 20.237864167000225,
+          "prompt_tokens": 47838,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 3434,
+          "completion_tokens": 3671,
+          "chat_list_price_cny": 0.01585832
+        },
+        {
+          "case_key": "1756_A",
+          "reused_pilot": false,
+          "seconds": 10.815348291998816,
+          "prompt_tokens": 47832,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 1961,
+          "completion_tokens": 2152,
+          "chat_list_price_cny": 0.00977632
+        },
+        {
+          "case_key": "1756_C",
+          "reused_pilot": false,
+          "seconds": 7.266995624999254,
+          "prompt_tokens": 47832,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 1047,
+          "completion_tokens": 1225,
+          "chat_list_price_cny": 0.0060683199999999994
+        },
+        {
+          "case_key": "1756_D",
+          "reused_pilot": false,
+          "seconds": 10.162245791001624,
+          "prompt_tokens": 47832,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 1600,
+          "completion_tokens": 1816,
+          "chat_list_price_cny": 0.00843232
+        },
+        {
+          "case_key": "868_A",
+          "reused_pilot": false,
+          "seconds": 17.14551616600147,
+          "prompt_tokens": 47976,
+          "prompt_cache_hit_tokens": 47744,
+          "reasoning_tokens": 2474,
+          "completion_tokens": 2713,
+          "chat_list_price_cny": 0.012038879999999998
+        },
+        {
+          "case_key": "868_C",
+          "reused_pilot": false,
+          "seconds": 16.632686832999752,
+          "prompt_tokens": 47976,
+          "prompt_cache_hit_tokens": 47744,
+          "reasoning_tokens": 2209,
+          "completion_tokens": 2486,
+          "chat_list_price_cny": 0.01113088
+        },
+        {
+          "case_key": "868_D",
+          "reused_pilot": false,
+          "seconds": 22.22678150000138,
+          "prompt_tokens": 47976,
+          "prompt_cache_hit_tokens": 47744,
+          "reasoning_tokens": 3377,
+          "completion_tokens": 3645,
+          "chat_list_price_cny": 0.01576688
+        },
+        {
+          "case_key": "1328_A",
+          "reused_pilot": false,
+          "seconds": 19.382244625001476,
+          "prompt_tokens": 47859,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 2717,
+          "completion_tokens": 3005,
+          "chat_list_price_cny": 0.01321532
+        },
+        {
+          "case_key": "1328_C",
+          "reused_pilot": false,
+          "seconds": 18.209731750001083,
+          "prompt_tokens": 47859,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 2774,
+          "completion_tokens": 3050,
+          "chat_list_price_cny": 0.01339532
+        },
+        {
+          "case_key": "852_A",
+          "reused_pilot": false,
+          "seconds": 9.58775874999992,
+          "prompt_tokens": 47905,
+          "prompt_cache_hit_tokens": 47744,
+          "reasoning_tokens": 1280,
+          "completion_tokens": 1542,
+          "chat_list_price_cny": 0.00728388
+        },
+        {
+          "case_key": "852_B",
+          "reused_pilot": false,
+          "seconds": 12.370673792000161,
+          "prompt_tokens": 47905,
+          "prompt_cache_hit_tokens": 47744,
+          "reasoning_tokens": 1741,
+          "completion_tokens": 2001,
+          "chat_list_price_cny": 0.009119879999999999
+        },
+        {
+          "case_key": "1163_D",
+          "reused_pilot": false,
+          "seconds": 13.256120416997874,
+          "prompt_tokens": 47947,
+          "prompt_cache_hit_tokens": 47744,
+          "reasoning_tokens": 1893,
+          "completion_tokens": 2229,
+          "chat_list_price_cny": 0.010073879999999999
+        },
+        {
+          "case_key": "31_B",
+          "reused_pilot": false,
+          "seconds": 12.308444458998565,
+          "prompt_tokens": 47824,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 1927,
+          "completion_tokens": 2118,
+          "chat_list_price_cny": 0.00963232
+        },
+        {
+          "case_key": "31_C",
+          "reused_pilot": false,
+          "seconds": 12.578354041001148,
+          "prompt_tokens": 47824,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 1794,
+          "completion_tokens": 2021,
+          "chat_list_price_cny": 0.00924432
+        },
+        {
+          "case_key": "31_D",
+          "reused_pilot": false,
+          "seconds": 12.929131959001097,
+          "prompt_tokens": 47824,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 1925,
+          "completion_tokens": 2094,
+          "chat_list_price_cny": 0.00953632
+        },
+        {
+          "case_key": "1212_A",
+          "reused_pilot": false,
+          "seconds": 21.07236108300276,
+          "prompt_tokens": 47848,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 2842,
+          "completion_tokens": 3122,
+          "chat_list_price_cny": 0.01367232
+        },
+        {
+          "case_key": "1212_C",
+          "reused_pilot": false,
+          "seconds": 49.340578416002245,
+          "prompt_tokens": 47848,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 7285,
+          "completion_tokens": 7544,
+          "chat_list_price_cny": 0.03136032
+        },
+        {
+          "case_key": "1212_D",
+          "reused_pilot": false,
+          "seconds": 11.586454167001648,
+          "prompt_tokens": 47848,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 1483,
+          "completion_tokens": 1684,
+          "chat_list_price_cny": 0.00792032
+        },
+        {
+          "case_key": "427_B",
+          "reused_pilot": false,
+          "seconds": 15.017991749999055,
+          "prompt_tokens": 47942,
+          "prompt_cache_hit_tokens": 47744,
+          "reasoning_tokens": 2097,
+          "completion_tokens": 2396,
+          "chat_list_price_cny": 0.010736879999999999
+        },
+        {
+          "case_key": "427_C",
+          "reused_pilot": false,
+          "seconds": 23.637889457997517,
+          "prompt_tokens": 47942,
+          "prompt_cache_hit_tokens": 47744,
+          "reasoning_tokens": 3443,
+          "completion_tokens": 3704,
+          "chat_list_price_cny": 0.015968879999999998
+        },
+        {
+          "case_key": "1777_A",
+          "reused_pilot": false,
+          "seconds": 9.827152207999461,
+          "prompt_tokens": 47833,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 1246,
+          "completion_tokens": 1446,
+          "chat_list_price_cny": 0.00695332
+        },
+        {
+          "case_key": "1777_C",
+          "reused_pilot": false,
+          "seconds": 16.98648020899782,
+          "prompt_tokens": 47833,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 2631,
+          "completion_tokens": 2887,
+          "chat_list_price_cny": 0.012717319999999999
+        },
+        {
+          "case_key": "1815_A",
+          "reused_pilot": false,
+          "seconds": 7.489312375000736,
+          "prompt_tokens": 47827,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 1038,
+          "completion_tokens": 1215,
+          "chat_list_price_cny": 0.0060233199999999995
+        },
+        {
+          "case_key": "1815_B",
+          "reused_pilot": false,
+          "seconds": 7.669944042001589,
+          "prompt_tokens": 47827,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 1040,
+          "completion_tokens": 1228,
+          "chat_list_price_cny": 0.0060753199999999995
+        },
+        {
+          "case_key": "1815_D",
+          "reused_pilot": false,
+          "seconds": 11.621005459001026,
+          "prompt_tokens": 47827,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 1652,
+          "completion_tokens": 1832,
+          "chat_list_price_cny": 0.00849132
+        },
+        {
+          "case_key": "1732_A",
+          "reused_pilot": false,
+          "seconds": 7.095537624998542,
+          "prompt_tokens": 47843,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 942,
+          "completion_tokens": 1189,
+          "chat_list_price_cny": 0.00593532
+        },
+        {
+          "case_key": "1732_C",
+          "reused_pilot": false,
+          "seconds": 9.371409916999255,
+          "prompt_tokens": 47843,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 1296,
+          "completion_tokens": 1510,
+          "chat_list_price_cny": 0.0072193199999999996
+        },
+        {
+          "case_key": "1732_D",
+          "reused_pilot": false,
+          "seconds": 7.50364479199925,
+          "prompt_tokens": 47843,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 909,
+          "completion_tokens": 1116,
+          "chat_list_price_cny": 0.005643319999999999
+        },
+        {
+          "case_key": "499_A",
+          "reused_pilot": false,
+          "seconds": 11.886158582998178,
+          "prompt_tokens": 47898,
+          "prompt_cache_hit_tokens": 47744,
+          "reasoning_tokens": 1719,
+          "completion_tokens": 1941,
+          "chat_list_price_cny": 0.00887288
+        },
+        {
+          "case_key": "499_B",
+          "reused_pilot": false,
+          "seconds": 23.86766408299809,
+          "prompt_tokens": 47898,
+          "prompt_cache_hit_tokens": 47744,
+          "reasoning_tokens": 3591,
+          "completion_tokens": 3851,
+          "chat_list_price_cny": 0.01651288
+        },
+        {
+          "case_key": "499_D",
+          "reused_pilot": false,
+          "seconds": 17.032305832999555,
+          "prompt_tokens": 47898,
+          "prompt_cache_hit_tokens": 47744,
+          "reasoning_tokens": 2422,
+          "completion_tokens": 2714,
+          "chat_list_price_cny": 0.011964879999999999
+        },
+        {
+          "case_key": "1736_A",
+          "reused_pilot": false,
+          "seconds": 16.067605291998916,
+          "prompt_tokens": 47874,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 2242,
+          "completion_tokens": 2564,
+          "chat_list_price_cny": 0.01146632
+        },
+        {
+          "case_key": "1736_B",
+          "reused_pilot": false,
+          "seconds": 61.51951116700002,
+          "prompt_tokens": 47874,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 9773,
+          "completion_tokens": 10086,
+          "chat_list_price_cny": 0.04155432
+        },
+        {
+          "case_key": "1736_D",
+          "reused_pilot": false,
+          "seconds": 33.28057262499715,
+          "prompt_tokens": 47874,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 5139,
+          "completion_tokens": 5455,
+          "chat_list_price_cny": 0.02303032
+        },
+        {
+          "case_key": "181_A",
+          "reused_pilot": false,
+          "seconds": 14.745266666999669,
+          "prompt_tokens": 47871,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 2202,
+          "completion_tokens": 2387,
+          "chat_list_price_cny": 0.01075532
+        },
+        {
+          "case_key": "181_B",
+          "reused_pilot": false,
+          "seconds": 13.161809540997638,
+          "prompt_tokens": 47871,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 1839,
+          "completion_tokens": 2128,
+          "chat_list_price_cny": 0.00971932
+        },
+        {
+          "case_key": "1569_B",
+          "reused_pilot": false,
+          "seconds": 12.36032270799842,
+          "prompt_tokens": 47853,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 1711,
+          "completion_tokens": 1944,
+          "chat_list_price_cny": 0.008965319999999999
+        },
+        {
+          "case_key": "1569_C",
+          "reused_pilot": false,
+          "seconds": 41.2579790000018,
+          "prompt_tokens": 47853,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 6758,
+          "completion_tokens": 6981,
+          "chat_list_price_cny": 0.029113319999999998
+        },
+        {
+          "case_key": "444_A",
+          "reused_pilot": false,
+          "seconds": 48.68208570800198,
+          "prompt_tokens": 47864,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 7655,
+          "completion_tokens": 7927,
+          "chat_list_price_cny": 0.03290832
+        },
+        {
+          "case_key": "444_C",
+          "reused_pilot": false,
+          "seconds": 19.63726004199998,
+          "prompt_tokens": 47864,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 2828,
+          "completion_tokens": 3055,
+          "chat_list_price_cny": 0.01342032
+        },
+        {
+          "case_key": "365_B",
+          "reused_pilot": false,
+          "seconds": 27.051177582998207,
+          "prompt_tokens": 47872,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 3854,
+          "completion_tokens": 4156,
+          "chat_list_price_cny": 0.01783232
+        },
+        {
+          "case_key": "365_C",
+          "reused_pilot": false,
+          "seconds": 8.788229249999858,
+          "prompt_tokens": 47872,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 1050,
+          "completion_tokens": 1333,
+          "chat_list_price_cny": 0.00654032
+        },
+        {
+          "case_key": "365_D",
+          "reused_pilot": false,
+          "seconds": 12.83851012499872,
+          "prompt_tokens": 47872,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 1740,
+          "completion_tokens": 1972,
+          "chat_list_price_cny": 0.00909632
+        },
+        {
+          "case_key": "1728_A",
+          "reused_pilot": false,
+          "seconds": 61.582094415996835,
+          "prompt_tokens": 47857,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 10438,
+          "completion_tokens": 10758,
+          "chat_list_price_cny": 0.04422532
+        },
+        {
+          "case_key": "1728_B",
+          "reused_pilot": false,
+          "seconds": 7.609545708000951,
+          "prompt_tokens": 47857,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 1108,
+          "completion_tokens": 1362,
+          "chat_list_price_cny": 0.00664132
+        },
+        {
+          "case_key": "1343_B",
+          "reused_pilot": false,
+          "seconds": 23.56208141600291,
+          "prompt_tokens": 47836,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 3576,
+          "completion_tokens": 3816,
+          "chat_list_price_cny": 0.01643632
+        },
+        {
+          "case_key": "1343_C",
+          "reused_pilot": false,
+          "seconds": 7.756227374997252,
+          "prompt_tokens": 47836,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 986,
+          "completion_tokens": 1200,
+          "chat_list_price_cny": 0.00597232
+        },
+        {
+          "case_key": "663_B",
+          "reused_pilot": false,
+          "seconds": 22.792321750002884,
+          "prompt_tokens": 48048,
+          "prompt_cache_hit_tokens": 47744,
+          "reasoning_tokens": 3545,
+          "completion_tokens": 3830,
+          "chat_list_price_cny": 0.01657888
+        },
+        {
+          "case_key": "795_B",
+          "reused_pilot": false,
+          "seconds": 17.128453542001807,
+          "prompt_tokens": 47847,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 2601,
+          "completion_tokens": 2815,
+          "chat_list_price_cny": 0.012443319999999999
+        },
+        {
+          "case_key": "1476_A",
+          "reused_pilot": false,
+          "seconds": 14.58432916700258,
+          "prompt_tokens": 47891,
+          "prompt_cache_hit_tokens": 47744,
+          "reasoning_tokens": 2063,
+          "completion_tokens": 2344,
+          "chat_list_price_cny": 0.010477879999999998
+        },
+        {
+          "case_key": "1476_B",
+          "reused_pilot": false,
+          "seconds": 33.15281487499669,
+          "prompt_tokens": 47891,
+          "prompt_cache_hit_tokens": 47744,
+          "reasoning_tokens": 5008,
+          "completion_tokens": 5363,
+          "chat_list_price_cny": 0.022553880000000002
+        },
+        {
+          "case_key": "1476_C",
+          "reused_pilot": false,
+          "seconds": 19.353668957999616,
+          "prompt_tokens": 47891,
+          "prompt_cache_hit_tokens": 47744,
+          "reasoning_tokens": 2803,
+          "completion_tokens": 3095,
+          "chat_list_price_cny": 0.01348188
+        },
+        {
+          "case_key": "716_A",
+          "reused_pilot": false,
+          "seconds": 10.365035749997332,
+          "prompt_tokens": 47841,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 1239,
+          "completion_tokens": 1533,
+          "chat_list_price_cny": 0.007309319999999999
+        },
+        {
+          "case_key": "716_C",
+          "reused_pilot": false,
+          "seconds": 10.838628290999623,
+          "prompt_tokens": 47841,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 1393,
+          "completion_tokens": 1652,
+          "chat_list_price_cny": 0.00778532
+        },
+        {
+          "case_key": "790_A",
+          "reused_pilot": false,
+          "seconds": 11.725208792002377,
+          "prompt_tokens": 48118,
+          "prompt_cache_hit_tokens": 47744,
+          "reasoning_tokens": 1632,
+          "completion_tokens": 1922,
+          "chat_list_price_cny": 0.00901688
+        },
+        {
+          "case_key": "1181_B",
+          "reused_pilot": false,
+          "seconds": 9.862560624998878,
+          "prompt_tokens": 47833,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 1230,
+          "completion_tokens": 1454,
+          "chat_list_price_cny": 0.00698532
+        },
+        {
+          "case_key": "1181_C",
+          "reused_pilot": false,
+          "seconds": 11.990388833000907,
+          "prompt_tokens": 47833,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 1625,
+          "completion_tokens": 1882,
+          "chat_list_price_cny": 0.00869732
+        },
+        {
+          "case_key": "1181_D",
+          "reused_pilot": false,
+          "seconds": 15.250432042001194,
+          "prompt_tokens": 47833,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 1988,
+          "completion_tokens": 2252,
+          "chat_list_price_cny": 0.01017732
+        },
+        {
+          "case_key": "315_A",
+          "reused_pilot": false,
+          "seconds": 10.30017208299978,
+          "prompt_tokens": 47937,
+          "prompt_cache_hit_tokens": 47744,
+          "reasoning_tokens": 1452,
+          "completion_tokens": 1712,
+          "chat_list_price_cny": 0.00799588
+        },
+        {
+          "case_key": "315_B",
+          "reused_pilot": false,
+          "seconds": 25.213378959000693,
+          "prompt_tokens": 47937,
+          "prompt_cache_hit_tokens": 47744,
+          "reasoning_tokens": 4205,
+          "completion_tokens": 4513,
+          "chat_list_price_cny": 0.019199880000000003
+        },
+        {
+          "case_key": "315_D",
+          "reused_pilot": false,
+          "seconds": 53.03321420900102,
+          "prompt_tokens": 47937,
+          "prompt_cache_hit_tokens": 47744,
+          "reasoning_tokens": 8442,
+          "completion_tokens": 8803,
+          "chat_list_price_cny": 0.03635988
+        },
+        {
+          "case_key": "19_A",
+          "reused_pilot": false,
+          "seconds": 9.999444375000166,
+          "prompt_tokens": 47882,
+          "prompt_cache_hit_tokens": 47744,
+          "reasoning_tokens": 1328,
+          "completion_tokens": 1578,
+          "chat_list_price_cny": 0.00740488
+        },
+        {
+          "case_key": "19_B",
+          "reused_pilot": false,
+          "seconds": 24.60757858299985,
+          "prompt_tokens": 47882,
+          "prompt_cache_hit_tokens": 47744,
+          "reasoning_tokens": 3877,
+          "completion_tokens": 4175,
+          "chat_list_price_cny": 0.01779288
+        },
+        {
+          "case_key": "19_D",
+          "reused_pilot": false,
+          "seconds": 6.777589499997703,
+          "prompt_tokens": 47882,
+          "prompt_cache_hit_tokens": 47744,
+          "reasoning_tokens": 824,
+          "completion_tokens": 1093,
+          "chat_list_price_cny": 0.00546488
+        },
+        {
+          "case_key": "584_A",
+          "reused_pilot": false,
+          "seconds": 8.454977166999015,
+          "prompt_tokens": 47880,
+          "prompt_cache_hit_tokens": 47744,
+          "reasoning_tokens": 1110,
+          "completion_tokens": 1332,
+          "chat_list_price_cny": 0.00641888
+        },
+        {
+          "case_key": "584_D",
+          "reused_pilot": false,
+          "seconds": 8.351222166998923,
+          "prompt_tokens": 47880,
+          "prompt_cache_hit_tokens": 47744,
+          "reasoning_tokens": 1103,
+          "completion_tokens": 1355,
+          "chat_list_price_cny": 0.00651088
+        },
+        {
+          "case_key": "628_A",
+          "reused_pilot": false,
+          "seconds": 54.3529574589993,
+          "prompt_tokens": 47863,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 9743,
+          "completion_tokens": 9970,
+          "chat_list_price_cny": 0.04107932
+        },
+        {
+          "case_key": "628_B",
+          "reused_pilot": false,
+          "seconds": 30.895073792002222,
+          "prompt_tokens": 47863,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 5301,
+          "completion_tokens": 5546,
+          "chat_list_price_cny": 0.02338332
+        },
+        {
+          "case_key": "628_C",
+          "reused_pilot": false,
+          "seconds": 19.95166770799915,
+          "prompt_tokens": 47863,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 3152,
+          "completion_tokens": 3426,
+          "chat_list_price_cny": 0.01490332
+        },
+        {
+          "case_key": "1232_A",
+          "reused_pilot": false,
+          "seconds": 25.094934249998914,
+          "prompt_tokens": 47846,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 3996,
+          "completion_tokens": 4336,
+          "chat_list_price_cny": 0.01852632
+        },
+        {
+          "case_key": "1232_C",
+          "reused_pilot": false,
+          "seconds": 22.702261042002647,
+          "prompt_tokens": 47846,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 3837,
+          "completion_tokens": 4123,
+          "chat_list_price_cny": 0.01767432
+        },
+        {
+          "case_key": "1232_D",
+          "reused_pilot": false,
+          "seconds": 10.680299708001257,
+          "prompt_tokens": 47846,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 1579,
+          "completion_tokens": 1789,
+          "chat_list_price_cny": 0.00833832
+        },
+        {
+          "case_key": "386_A",
+          "reused_pilot": false,
+          "seconds": 10.230427916998451,
+          "prompt_tokens": 47906,
+          "prompt_cache_hit_tokens": 47744,
+          "reasoning_tokens": 1385,
+          "completion_tokens": 1704,
+          "chat_list_price_cny": 0.00793288
+        },
+        {
+          "case_key": "386_B",
+          "reused_pilot": false,
+          "seconds": 17.412920583003142,
+          "prompt_tokens": 47906,
+          "prompt_cache_hit_tokens": 47744,
+          "reasoning_tokens": 2761,
+          "completion_tokens": 3033,
+          "chat_list_price_cny": 0.01324888
+        },
+        {
+          "case_key": "386_C",
+          "reused_pilot": false,
+          "seconds": 12.62051933299881,
+          "prompt_tokens": 47906,
+          "prompt_cache_hit_tokens": 47744,
+          "reasoning_tokens": 1785,
+          "completion_tokens": 2055,
+          "chat_list_price_cny": 0.009336879999999999
+        },
+        {
+          "case_key": "314_A",
+          "reused_pilot": false,
+          "seconds": 16.464673167,
+          "prompt_tokens": 47859,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 2529,
+          "completion_tokens": 2799,
+          "chat_list_price_cny": 0.012391319999999999
+        },
+        {
+          "case_key": "314_C",
+          "reused_pilot": false,
+          "seconds": 13.45036995800183,
+          "prompt_tokens": 47859,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 2068,
+          "completion_tokens": 2299,
+          "chat_list_price_cny": 0.010391319999999999
+        },
+        {
+          "case_key": "314_D",
+          "reused_pilot": false,
+          "seconds": 45.26756916699742,
+          "prompt_tokens": 47859,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 7315,
+          "completion_tokens": 7580,
+          "chat_list_price_cny": 0.03151532
+        },
+        {
+          "case_key": "1347_A",
+          "reused_pilot": false,
+          "seconds": 8.93016870900101,
+          "prompt_tokens": 47920,
+          "prompt_cache_hit_tokens": 47744,
+          "reasoning_tokens": 1197,
+          "completion_tokens": 1473,
+          "chat_list_price_cny": 0.0070228800000000004
+        },
+        {
+          "case_key": "1347_B",
+          "reused_pilot": false,
+          "seconds": 10.648938958001963,
+          "prompt_tokens": 47920,
+          "prompt_cache_hit_tokens": 47744,
+          "reasoning_tokens": 1438,
+          "completion_tokens": 1669,
+          "chat_list_price_cny": 0.00780688
+        },
+        {
+          "case_key": "1347_D",
+          "reused_pilot": false,
+          "seconds": 13.963052582999808,
+          "prompt_tokens": 47920,
+          "prompt_cache_hit_tokens": 47744,
+          "reasoning_tokens": 2213,
+          "completion_tokens": 2487,
+          "chat_list_price_cny": 0.01107888
+        },
+        {
+          "case_key": "88_A",
+          "reused_pilot": false,
+          "seconds": 10.615129500001785,
+          "prompt_tokens": 47876,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 1563,
+          "completion_tokens": 1770,
+          "chat_list_price_cny": 0.008292319999999999
+        },
+        {
+          "case_key": "1640_B",
+          "reused_pilot": false,
+          "seconds": 11.556001916997047,
+          "prompt_tokens": 47835,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 1725,
+          "completion_tokens": 1977,
+          "chat_list_price_cny": 0.00907932
+        },
+        {
+          "case_key": "1640_C",
+          "reused_pilot": false,
+          "seconds": 8.861052167001617,
+          "prompt_tokens": 47835,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 1240,
+          "completion_tokens": 1445,
+          "chat_list_price_cny": 0.0069513199999999995
+        },
+        {
+          "case_key": "1640_D",
+          "reused_pilot": false,
+          "seconds": 39.365500791998784,
+          "prompt_tokens": 47835,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 6255,
+          "completion_tokens": 6467,
+          "chat_list_price_cny": 0.02703932
+        },
+        {
+          "case_key": "83_B",
+          "reused_pilot": false,
+          "seconds": 37.214661916001205,
+          "prompt_tokens": 47834,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 5940,
+          "completion_tokens": 6223,
+          "chat_list_price_cny": 0.02606232
+        },
+        {
+          "case_key": "83_C",
+          "reused_pilot": false,
+          "seconds": 14.144337166999321,
+          "prompt_tokens": 47834,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 2151,
+          "completion_tokens": 2405,
+          "chat_list_price_cny": 0.010790319999999999
+        },
+        {
+          "case_key": "1120_A",
+          "reused_pilot": false,
+          "seconds": 34.52169462500024,
+          "prompt_tokens": 47858,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 5711,
+          "completion_tokens": 5958,
+          "chat_list_price_cny": 0.02502632
+        },
+        {
+          "case_key": "1120_B",
+          "reused_pilot": false,
+          "seconds": 9.073469124999974,
+          "prompt_tokens": 47858,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 1237,
+          "completion_tokens": 1469,
+          "chat_list_price_cny": 0.00707032
+        },
+        {
+          "case_key": "1120_C",
+          "reused_pilot": false,
+          "seconds": 12.54287262499929,
+          "prompt_tokens": 47858,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 2112,
+          "completion_tokens": 2362,
+          "chat_list_price_cny": 0.01064232
+        },
+        {
+          "case_key": "1807_A",
+          "reused_pilot": false,
+          "seconds": 11.400158125001326,
+          "prompt_tokens": 47823,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 1695,
+          "completion_tokens": 1884,
+          "chat_list_price_cny": 0.00869532
+        },
+        {
+          "case_key": "1807_B",
+          "reused_pilot": false,
+          "seconds": 7.515481999998883,
+          "prompt_tokens": 47823,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 1077,
+          "completion_tokens": 1281,
+          "chat_list_price_cny": 0.006283319999999999
+        },
+        {
+          "case_key": "1807_D",
+          "reused_pilot": false,
+          "seconds": 7.8774510829971405,
+          "prompt_tokens": 47823,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 1179,
+          "completion_tokens": 1370,
+          "chat_list_price_cny": 0.00663932
+        },
+        {
+          "case_key": "267_B",
+          "reused_pilot": false,
+          "seconds": 12.964355249998334,
+          "prompt_tokens": 47837,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 1912,
+          "completion_tokens": 2090,
+          "chat_list_price_cny": 0.00953332
+        },
+        {
+          "case_key": "267_C",
+          "reused_pilot": false,
+          "seconds": 54.34758429200156,
+          "prompt_tokens": 47837,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 9236,
+          "completion_tokens": 9565,
+          "chat_list_price_cny": 0.03943332
+        },
+        {
+          "case_key": "267_D",
+          "reused_pilot": false,
+          "seconds": 47.682831874997646,
+          "prompt_tokens": 47837,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 7628,
+          "completion_tokens": 7902,
+          "chat_list_price_cny": 0.03278132
+        },
+        {
+          "case_key": "881_A",
+          "reused_pilot": false,
+          "seconds": 21.965798000001087,
+          "prompt_tokens": 47880,
+          "prompt_cache_hit_tokens": 47744,
+          "reasoning_tokens": 3496,
+          "completion_tokens": 3757,
+          "chat_list_price_cny": 0.01611888
+        },
+        {
+          "case_key": "881_B",
+          "reused_pilot": false,
+          "seconds": 12.099374625002383,
+          "prompt_tokens": 47880,
+          "prompt_cache_hit_tokens": 47744,
+          "reasoning_tokens": 1550,
+          "completion_tokens": 1889,
+          "chat_list_price_cny": 0.00864688
+        },
+        {
+          "case_key": "390_C",
+          "reused_pilot": false,
+          "seconds": 10.437155290997907,
+          "prompt_tokens": 47832,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 1597,
+          "completion_tokens": 1800,
+          "chat_list_price_cny": 0.00836832
+        },
+        {
+          "case_key": "390_D",
+          "reused_pilot": false,
+          "seconds": 7.375696874998539,
+          "prompt_tokens": 47832,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 1171,
+          "completion_tokens": 1438,
+          "chat_list_price_cny": 0.00692032
+        },
+        {
+          "case_key": "1490_A",
+          "reused_pilot": false,
+          "seconds": 30.900643584001955,
+          "prompt_tokens": 48028,
+          "prompt_cache_hit_tokens": 47744,
+          "reasoning_tokens": 4940,
+          "completion_tokens": 5317,
+          "chat_list_price_cny": 0.02250688
+        },
+        {
+          "case_key": "1490_B",
+          "reused_pilot": false,
+          "seconds": 20.58972870800062,
+          "prompt_tokens": 48028,
+          "prompt_cache_hit_tokens": 47872,
+          "reasoning_tokens": 3142,
+          "completion_tokens": 3483,
+          "chat_list_price_cny": 0.01504544
+        },
+        {
+          "case_key": "1490_D",
+          "reused_pilot": false,
+          "seconds": 41.66424870800256,
+          "prompt_tokens": 48028,
+          "prompt_cache_hit_tokens": 47872,
+          "reasoning_tokens": 6551,
+          "completion_tokens": 6898,
+          "chat_list_price_cny": 0.02870544
+        },
+        {
+          "case_key": "1653_B",
+          "reused_pilot": false,
+          "seconds": 31.247690917,
+          "prompt_tokens": 47998,
+          "prompt_cache_hit_tokens": 47744,
+          "reasoning_tokens": 5150,
+          "completion_tokens": 5504,
+          "chat_list_price_cny": 0.02322488
+        },
+        {
+          "case_key": "4_D",
+          "reused_pilot": false,
+          "seconds": 13.15250583300076,
+          "prompt_tokens": 47913,
+          "prompt_cache_hit_tokens": 47744,
+          "reasoning_tokens": 1857,
+          "completion_tokens": 2069,
+          "chat_list_price_cny": 0.00939988
+        },
+        {
+          "case_key": "865_B",
+          "reused_pilot": false,
+          "seconds": 37.71738958399874,
+          "prompt_tokens": 47884,
+          "prompt_cache_hit_tokens": 47744,
+          "reasoning_tokens": 6181,
+          "completion_tokens": 6622,
+          "chat_list_price_cny": 0.02758288
+        },
+        {
+          "case_key": "865_C",
+          "reused_pilot": false,
+          "seconds": 20.437184750000597,
+          "prompt_tokens": 47884,
+          "prompt_cache_hit_tokens": 47744,
+          "reasoning_tokens": 2947,
+          "completion_tokens": 3240,
+          "chat_list_price_cny": 0.014054879999999999
+        },
+        {
+          "case_key": "865_D",
+          "reused_pilot": false,
+          "seconds": 72.09142379100012,
+          "prompt_tokens": 47884,
+          "prompt_cache_hit_tokens": 47744,
+          "reasoning_tokens": 11555,
+          "completion_tokens": 11865,
+          "chat_list_price_cny": 0.048554879999999995
+        },
+        {
+          "case_key": "1501_B",
+          "reused_pilot": false,
+          "seconds": 28.309634708002704,
+          "prompt_tokens": 47851,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 4801,
+          "completion_tokens": 5098,
+          "chat_list_price_cny": 0.02157932
+        },
+        {
+          "case_key": "1501_C",
+          "reused_pilot": false,
+          "seconds": 53.589610832998005,
+          "prompt_tokens": 47851,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 9009,
+          "completion_tokens": 9370,
+          "chat_list_price_cny": 0.03866732
+        },
+        {
+          "case_key": "1681_A",
+          "reused_pilot": false,
+          "seconds": 10.510614333001286,
+          "prompt_tokens": 47868,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 1706,
+          "completion_tokens": 1978,
+          "chat_list_price_cny": 0.009116319999999999
+        },
+        {
+          "case_key": "1681_C",
+          "reused_pilot": false,
+          "seconds": 13.959659125001053,
+          "prompt_tokens": 47868,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 2002,
+          "completion_tokens": 2231,
+          "chat_list_price_cny": 0.01012832
+        },
+        {
+          "case_key": "1681_D",
+          "reused_pilot": false,
+          "seconds": 30.601124958000582,
+          "prompt_tokens": 47868,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 5350,
+          "completion_tokens": 5599,
+          "chat_list_price_cny": 0.02360032
+        },
+        {
+          "case_key": "832_B",
+          "reused_pilot": false,
+          "seconds": 14.814051207999,
+          "prompt_tokens": 47848,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 2284,
+          "completion_tokens": 2509,
+          "chat_list_price_cny": 0.011220319999999999
+        },
+        {
+          "case_key": "832_C",
+          "reused_pilot": false,
+          "seconds": 8.06098933300018,
+          "prompt_tokens": 47848,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 1132,
+          "completion_tokens": 1335,
+          "chat_list_price_cny": 0.00652432
+        },
+        {
+          "case_key": "832_D",
+          "reused_pilot": false,
+          "seconds": 8.110955916999956,
+          "prompt_tokens": 47848,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 1038,
+          "completion_tokens": 1252,
+          "chat_list_price_cny": 0.006192319999999999
+        },
+        {
+          "case_key": "1144_B",
+          "reused_pilot": false,
+          "seconds": 11.804073416999017,
+          "prompt_tokens": 47828,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 1903,
+          "completion_tokens": 2137,
+          "chat_list_price_cny": 0.00971232
+        },
+        {
+          "case_key": "1144_C",
+          "reused_pilot": false,
+          "seconds": 13.159061291997205,
+          "prompt_tokens": 47828,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 2072,
+          "completion_tokens": 2252,
+          "chat_list_price_cny": 0.01017232
+        },
+        {
+          "case_key": "1144_D",
+          "reused_pilot": false,
+          "seconds": 6.842324749999534,
+          "prompt_tokens": 47828,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 849,
+          "completion_tokens": 1076,
+          "chat_list_price_cny": 0.00546832
+        },
+        {
+          "case_key": "1840_B",
+          "reused_pilot": false,
+          "seconds": 21.29880004200095,
+          "prompt_tokens": 47839,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 3332,
+          "completion_tokens": 3595,
+          "chat_list_price_cny": 0.01555532
+        },
+        {
+          "case_key": "1337_D",
+          "reused_pilot": false,
+          "seconds": 9.147445624999818,
+          "prompt_tokens": 47869,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 1043,
+          "completion_tokens": 1362,
+          "chat_list_price_cny": 0.00665332
+        },
+        {
+          "case_key": "1525_D",
+          "reused_pilot": false,
+          "seconds": 22.512063291997038,
+          "prompt_tokens": 47862,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 3720,
+          "completion_tokens": 4015,
+          "chat_list_price_cny": 0.01725832
+        },
+        {
+          "case_key": "401_A",
+          "reused_pilot": false,
+          "seconds": 16.001950624999154,
+          "prompt_tokens": 47918,
+          "prompt_cache_hit_tokens": 47744,
+          "reasoning_tokens": 2280,
+          "completion_tokens": 2592,
+          "chat_list_price_cny": 0.01149688
+        },
+        {
+          "case_key": "401_C",
+          "reused_pilot": false,
+          "seconds": 16.798624415998347,
+          "prompt_tokens": 47918,
+          "prompt_cache_hit_tokens": 47744,
+          "reasoning_tokens": 2355,
+          "completion_tokens": 2668,
+          "chat_list_price_cny": 0.01180088
+        },
+        {
+          "case_key": "434_A",
+          "reused_pilot": false,
+          "seconds": 7.294873208000354,
+          "prompt_tokens": 47856,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 884,
+          "completion_tokens": 1131,
+          "chat_list_price_cny": 0.0057163199999999996
+        },
+        {
+          "case_key": "434_B",
+          "reused_pilot": false,
+          "seconds": 11.672399040999153,
+          "prompt_tokens": 47856,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 1548,
+          "completion_tokens": 1800,
+          "chat_list_price_cny": 0.00839232
+        },
+        {
+          "case_key": "1297_B",
+          "reused_pilot": false,
+          "seconds": 7.856350250000105,
+          "prompt_tokens": 47830,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 1003,
+          "completion_tokens": 1192,
+          "chat_list_price_cny": 0.00593432
+        },
+        {
+          "case_key": "1297_D",
+          "reused_pilot": false,
+          "seconds": 5.773500832998252,
+          "prompt_tokens": 47830,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 640,
+          "completion_tokens": 842,
+          "chat_list_price_cny": 0.00453432
+        },
+        {
+          "case_key": "122_B",
+          "reused_pilot": false,
+          "seconds": 9.571807416999945,
+          "prompt_tokens": 47906,
+          "prompt_cache_hit_tokens": 47744,
+          "reasoning_tokens": 1173,
+          "completion_tokens": 1418,
+          "chat_list_price_cny": 0.00678888
+        },
+        {
+          "case_key": "122_C",
+          "reused_pilot": false,
+          "seconds": 5.206370000003517,
+          "prompt_tokens": 47906,
+          "prompt_cache_hit_tokens": 47744,
+          "reasoning_tokens": 636,
+          "completion_tokens": 814,
+          "chat_list_price_cny": 0.00437288
+        },
+        {
+          "case_key": "122_D",
+          "reused_pilot": false,
+          "seconds": 8.659442666998075,
+          "prompt_tokens": 47906,
+          "prompt_cache_hit_tokens": 47744,
+          "reasoning_tokens": 1113,
+          "completion_tokens": 1356,
+          "chat_list_price_cny": 0.00654088
+        },
+        {
+          "case_key": "1309_A",
+          "reused_pilot": false,
+          "seconds": 16.932433333000517,
+          "prompt_tokens": 47864,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 2791,
+          "completion_tokens": 3047,
+          "chat_list_price_cny": 0.01338832
+        },
+        {
+          "case_key": "1182_A",
+          "reused_pilot": false,
+          "seconds": 25.537920582999504,
+          "prompt_tokens": 47885,
+          "prompt_cache_hit_tokens": 47744,
+          "reasoning_tokens": 4209,
+          "completion_tokens": 4487,
+          "chat_list_price_cny": 0.019043880000000003
+        },
+        {
+          "case_key": "1182_C",
+          "reused_pilot": false,
+          "seconds": 7.417222291001963,
+          "prompt_tokens": 47885,
+          "prompt_cache_hit_tokens": 47744,
+          "reasoning_tokens": 897,
+          "completion_tokens": 1145,
+          "chat_list_price_cny": 0.00567588
+        },
+        {
+          "case_key": "721_A",
+          "reused_pilot": false,
+          "seconds": 8.43766133399913,
+          "prompt_tokens": 47839,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 1124,
+          "completion_tokens": 1381,
+          "chat_list_price_cny": 0.00669932
+        },
+        {
+          "case_key": "721_C",
+          "reused_pilot": false,
+          "seconds": 9.411188833000779,
+          "prompt_tokens": 47839,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 1169,
+          "completion_tokens": 1397,
+          "chat_list_price_cny": 0.00676332
+        },
+        {
+          "case_key": "1509_A",
+          "reused_pilot": false,
+          "seconds": 30.08948212500036,
+          "prompt_tokens": 47853,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 5091,
+          "completion_tokens": 5330,
+          "chat_list_price_cny": 0.02250932
+        },
+        {
+          "case_key": "176_C",
+          "reused_pilot": false,
+          "seconds": 19.318744249998417,
+          "prompt_tokens": 47894,
+          "prompt_cache_hit_tokens": 47744,
+          "reasoning_tokens": 2956,
+          "completion_tokens": 3216,
+          "chat_list_price_cny": 0.01396888
+        },
+        {
+          "case_key": "1668_A",
+          "reused_pilot": false,
+          "seconds": 15.15081545800058,
+          "prompt_tokens": 47909,
+          "prompt_cache_hit_tokens": 47744,
+          "reasoning_tokens": 2016,
+          "completion_tokens": 2257,
+          "chat_list_price_cny": 0.01014788
+        },
+        {
+          "case_key": "1668_D",
+          "reused_pilot": false,
+          "seconds": 10.800186458000098,
+          "prompt_tokens": 47909,
+          "prompt_cache_hit_tokens": 47744,
+          "reasoning_tokens": 1479,
+          "completion_tokens": 1718,
+          "chat_list_price_cny": 0.00799188
+        },
+        {
+          "case_key": "979_A",
+          "reused_pilot": false,
+          "seconds": 14.404174125000281,
+          "prompt_tokens": 47879,
+          "prompt_cache_hit_tokens": 47744,
+          "reasoning_tokens": 2195,
+          "completion_tokens": 2431,
+          "chat_list_price_cny": 0.01081388
+        },
+        {
+          "case_key": "979_B",
+          "reused_pilot": false,
+          "seconds": 39.774584999999206,
+          "prompt_tokens": 47879,
+          "prompt_cache_hit_tokens": 47744,
+          "reasoning_tokens": 6605,
+          "completion_tokens": 6868,
+          "chat_list_price_cny": 0.02856188
+        },
+        {
+          "case_key": "979_D",
+          "reused_pilot": false,
+          "seconds": 8.856189124999219,
+          "prompt_tokens": 47879,
+          "prompt_cache_hit_tokens": 47744,
+          "reasoning_tokens": 1244,
+          "completion_tokens": 1474,
+          "chat_list_price_cny": 0.00698588
+        }
+      ],
+      "reverse": [
+        {
+          "case_key": "1117_D",
+          "reused_pilot": false,
+          "seconds": 13.803026666999358,
+          "prompt_tokens": 47851,
+          "prompt_cache_hit_tokens": 0,
+          "reasoning_tokens": 2082,
+          "completion_tokens": 2310,
+          "chat_list_price_cny": 0.057091
+        },
+        {
+          "case_key": "782_A",
+          "reused_pilot": false,
+          "seconds": 9.34145958299996,
+          "prompt_tokens": 47840,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 1269,
+          "completion_tokens": 1489,
+          "chat_list_price_cny": 0.007132319999999999
+        },
+        {
+          "case_key": "782_C",
+          "reused_pilot": false,
+          "seconds": 27.379414667000674,
+          "prompt_tokens": 47840,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 4148,
+          "completion_tokens": 4385,
+          "chat_list_price_cny": 0.018716319999999998
+        },
+        {
+          "case_key": "241_A",
+          "reused_pilot": false,
+          "seconds": 10.626068041998224,
+          "prompt_tokens": 47820,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 1285,
+          "completion_tokens": 1540,
+          "chat_list_price_cny": 0.007316319999999999
+        },
+        {
+          "case_key": "241_B",
+          "reused_pilot": false,
+          "seconds": 9.79176441600066,
+          "prompt_tokens": 47820,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 1361,
+          "completion_tokens": 1563,
+          "chat_list_price_cny": 0.0074083199999999995
+        },
+        {
+          "case_key": "469_C",
+          "reused_pilot": false,
+          "seconds": 27.857714124998893,
+          "prompt_tokens": 47864,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 4342,
+          "completion_tokens": 4636,
+          "chat_list_price_cny": 0.01974432
+        },
+        {
+          "case_key": "688_D",
+          "reused_pilot": false,
+          "seconds": 6.7448010410007555,
+          "prompt_tokens": 47868,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 866,
+          "completion_tokens": 1047,
+          "chat_list_price_cny": 0.00539232
+        },
+        {
+          "case_key": "404_A",
+          "reused_pilot": false,
+          "seconds": 30.915459167001245,
+          "prompt_tokens": 47859,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 4618,
+          "completion_tokens": 4989,
+          "chat_list_price_cny": 0.02115132
+        },
+        {
+          "case_key": "404_C",
+          "reused_pilot": false,
+          "seconds": 22.62591941699793,
+          "prompt_tokens": 47859,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 3838,
+          "completion_tokens": 4169,
+          "chat_list_price_cny": 0.01787132
+        },
+        {
+          "case_key": "404_D",
+          "reused_pilot": false,
+          "seconds": 18.093397583001206,
+          "prompt_tokens": 47859,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 2339,
+          "completion_tokens": 2684,
+          "chat_list_price_cny": 0.01193132
+        },
+        {
+          "case_key": "335_A",
+          "reused_pilot": false,
+          "seconds": 18.17995279200113,
+          "prompt_tokens": 47889,
+          "prompt_cache_hit_tokens": 47744,
+          "reasoning_tokens": 2674,
+          "completion_tokens": 2917,
+          "chat_list_price_cny": 0.012767879999999999
+        },
+        {
+          "case_key": "335_B",
+          "reused_pilot": false,
+          "seconds": 27.39011254199795,
+          "prompt_tokens": 47889,
+          "prompt_cache_hit_tokens": 47744,
+          "reasoning_tokens": 3902,
+          "completion_tokens": 4238,
+          "chat_list_price_cny": 0.01805188
+        },
+        {
+          "case_key": "335_D",
+          "reused_pilot": false,
+          "seconds": 30.922221667002304,
+          "prompt_tokens": 47889,
+          "prompt_cache_hit_tokens": 47744,
+          "reasoning_tokens": 4304,
+          "completion_tokens": 4566,
+          "chat_list_price_cny": 0.01936388
+        },
+        {
+          "case_key": "1833_A",
+          "reused_pilot": false,
+          "seconds": 32.471337875002064,
+          "prompt_tokens": 47917,
+          "prompt_cache_hit_tokens": 47744,
+          "reasoning_tokens": 5220,
+          "completion_tokens": 5525,
+          "chat_list_price_cny": 0.02322788
+        },
+        {
+          "case_key": "1833_D",
+          "reused_pilot": false,
+          "seconds": 45.10800591699808,
+          "prompt_tokens": 47917,
+          "prompt_cache_hit_tokens": 47744,
+          "reasoning_tokens": 7464,
+          "completion_tokens": 7737,
+          "chat_list_price_cny": 0.03207588
+        },
+        {
+          "case_key": "1253_D",
+          "reused_pilot": false,
+          "seconds": 32.38024595800016,
+          "prompt_tokens": 47871,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 4971,
+          "completion_tokens": 5216,
+          "chat_list_price_cny": 0.02207132
+        },
+        {
+          "case_key": "1248_B",
+          "reused_pilot": false,
+          "seconds": 9.844205416000477,
+          "prompt_tokens": 47941,
+          "prompt_cache_hit_tokens": 47744,
+          "reasoning_tokens": 1378,
+          "completion_tokens": 1626,
+          "chat_list_price_cny": 0.00765588
+        },
+        {
+          "case_key": "773_B",
+          "reused_pilot": false,
+          "seconds": 15.959857916001056,
+          "prompt_tokens": 47828,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 2877,
+          "completion_tokens": 3114,
+          "chat_list_price_cny": 0.01362032
+        },
+        {
+          "case_key": "773_C",
+          "reused_pilot": false,
+          "seconds": 16.088364332998026,
+          "prompt_tokens": 47828,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 2500,
+          "completion_tokens": 2731,
+          "chat_list_price_cny": 0.01208832
+        },
+        {
+          "case_key": "1205_A",
+          "reused_pilot": false,
+          "seconds": 10.826614875000814,
+          "prompt_tokens": 47848,
+          "prompt_cache_hit_tokens": 47616,
+          "reasoning_tokens": 1322,
+          "completion_tokens": 1589,
+          "chat_list_price_cny": 0.00754032
+        }
+      ]
+    }
+  },
+  "methodology": {
+    "sampling": "Whole questions in the existing seeded QuestionId SHA-256 order through the first cumulative count at least 200.",
+    "strata_source": "eedi/official-r6/rankings.jsonl",
+    "strata": "Official-r6 label_seen_in_development is matched by question_choice_id, with question and gold ID verified.",
+    "sensitivity": "Repeat the paired comparison on new forward trials only and, separately, outside the earlier four-layer development questions.",
+    "positions": {
+      "front": [
+        1,
+        862
+      ],
+      "middle": [
+        863,
+        1724
+      ],
+      "back": [
+        1725,
+        2587
+      ]
+    },
+    "scoring": "Single Eedi gold per wrong option. MAP@25 equals the mean reciprocal rank through position 25. Missing gold in ranking contributes zero.",
+    "paired_intervals": "5,000 paired percentile bootstrap replicates sample whole QuestionId clusters with replacement. Each replicate scores wrong options equally.",
+    "reverse_selection": "Within original middle/back, take the first ten misses and first ten hits by deterministic sample order, then fill any shortage in sample order.",
+    "reverse_interpretation": "Reversal reflects position p to 2588 - p. Original middle mostly remains middle. Rank gain uses rank 26 for unreturned gold. Post-outcome sampling bounds the inference to selected cases.",
+    "cost": "DeepSeek monitored usage valued at off-peak yuan list rates. Completion includes reasoning. Historic four-layer embedding and reranking usage are separate.",
+    "cache": "Weighted hit rate is the sum of API prompt_cache_hit_tokens divided by the sum of prompt_tokens.",
+    "latency": "Direct seconds include local pacing/retry waits. Baseline sums the stage timings including rescue.",
+    "batching": "Forward follow-ups are shown in 30-case windows of the deterministic submission queue. API timestamps are in Asia/Shanghai.",
+    "rate_limits": "New 429 counts use the append-only event logs, including rejected attempts across resumes.",
+    "quality": "Baseline JSON counts use L1/L4 model responses. Direct JSON counts use one response per trial. Rankings filter repeated and out-of-range indices without padding."
+  }
+}

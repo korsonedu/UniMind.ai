@@ -1,0 +1,1845 @@
+{
+  "coverage": {
+    "cases": 20,
+    "questions": 8,
+    "same_question_different_gold_pairs": 12,
+    "case_keys": [
+      "469_B",
+      "469_C",
+      "688_A",
+      "688_B",
+      "688_D",
+      "498_B",
+      "498_C",
+      "498_D",
+      "404_A",
+      "404_C",
+      "404_D",
+      "862_A",
+      "862_B",
+      "519_C",
+      "519_D",
+      "1833_A",
+      "1833_B",
+      "1833_D",
+      "896_B",
+      "896_C"
+    ],
+    "matched_trials_per_condition": 20
+  },
+  "baseline": {
+    "source": "misconception-v2/results/traces.jsonl",
+    "catalog_size": 2587,
+    "scores": {
+      "recall_at_1": {
+        "count": 10,
+        "denominator": 20,
+        "rate": 0.5
+      },
+      "recall_at_5": {
+        "count": 12,
+        "denominator": 20,
+        "rate": 0.6
+      },
+      "recall_at_25": {
+        "count": 14,
+        "denominator": 20,
+        "rate": 0.7
+      },
+      "map_at_25": 0.5484539969834088,
+      "different_gold_pairs": {
+        "same_top1": {
+          "count": 1,
+          "denominator": 12,
+          "rate": 0.08333333333333333
+        },
+        "both_correct_at_1": {
+          "count": 3,
+          "denominator": 12,
+          "rate": 0.25
+        }
+      }
+    },
+    "reliability": {
+      "json_valid": {
+        "count": 40,
+        "denominator": 40,
+        "rate": 1.0
+      },
+      "schema_valid": {
+        "count": 40,
+        "denominator": 40,
+        "rate": 1.0
+      },
+      "returns_truncated": 0,
+      "out_of_range_indices": 0,
+      "responses_with_out_of_range_indices": 0,
+      "catalog_match_true": {
+        "count": 20,
+        "denominator": 20,
+        "rate": 1.0
+      }
+    },
+    "efficiency": {
+      "seconds": {
+        "mean": 57.2146604768498,
+        "total": 1144.293209536996,
+        "observed": 20,
+        "denominator": 20
+      },
+      "tokens": {
+        "prompt_tokens": {
+          "mean": 1638.1,
+          "total": 32762,
+          "observed": 20,
+          "denominator": 20
+        },
+        "reasoning_tokens": {
+          "mean": 8836.2,
+          "total": 176724,
+          "observed": 20,
+          "denominator": 20
+        },
+        "completion_tokens": {
+          "mean": 9078.5,
+          "total": 181570,
+          "observed": 20,
+          "denominator": 20
+        },
+        "cached_prompt_tokens": {
+          "mean": 326.4,
+          "total": 6528,
+          "observed": 20,
+          "denominator": 20
+        },
+        "uncached_prompt_tokens": {
+          "mean": 1311.7,
+          "total": 26234,
+          "observed": 20,
+          "denominator": 20
+        },
+        "total_tokens": {
+          "mean": 10716.6,
+          "total": 214332,
+          "observed": 20,
+          "denominator": 20
+        }
+      }
+    },
+    "efficiency_by_stage": {
+      "l1": {
+        "seconds": {
+          "mean": 17.00363603524993,
+          "total": 340.0727207049986,
+          "observed": 20,
+          "denominator": 20
+        },
+        "tokens": {
+          "prompt_tokens": {
+            "mean": 679.7,
+            "total": 13594,
+            "observed": 20,
+            "denominator": 20
+          },
+          "reasoning_tokens": {
+            "mean": 2575.95,
+            "total": 51519,
+            "observed": 20,
+            "denominator": 20
+          },
+          "completion_tokens": {
+            "mean": 2759.55,
+            "total": 55191,
+            "observed": 20,
+            "denominator": 20
+          },
+          "cached_prompt_tokens": {
+            "mean": 0.0,
+            "total": 0,
+            "observed": 20,
+            "denominator": 20
+          },
+          "uncached_prompt_tokens": {
+            "mean": 679.7,
+            "total": 13594,
+            "observed": 20,
+            "denominator": 20
+          },
+          "total_tokens": {
+            "mean": 3439.25,
+            "total": 68785,
+            "observed": 20,
+            "denominator": 20
+          }
+        }
+      },
+      "l2": {
+        "seconds": {
+          "mean": 1.3828627167497871,
+          "total": 27.65725433499574,
+          "observed": 20,
+          "denominator": 20
+        },
+        "tokens": {
+          "prompt_tokens": {
+            "mean": 119.85,
+            "total": 2397,
+            "observed": 20,
+            "denominator": 20
+          },
+          "reasoning_tokens": {
+            "mean": null,
+            "total": null,
+            "observed": 0,
+            "denominator": 20
+          },
+          "completion_tokens": {
+            "mean": 0.0,
+            "total": 0,
+            "observed": 20,
+            "denominator": 20
+          },
+          "cached_prompt_tokens": {
+            "mean": null,
+            "total": null,
+            "observed": 0,
+            "denominator": 20
+          },
+          "uncached_prompt_tokens": {
+            "mean": null,
+            "total": null,
+            "observed": 0,
+            "denominator": 20
+          },
+          "total_tokens": {
+            "mean": 119.85,
+            "total": 2397,
+            "observed": 20,
+            "denominator": 20
+          }
+        }
+      },
+      "l3": {
+        "seconds": {
+          "mean": 1.3057385435500692,
+          "total": 26.114770871001383,
+          "observed": 20,
+          "denominator": 20
+        },
+        "tokens": {
+          "prompt_tokens": {
+            "mean": 15381.05,
+            "total": 307621,
+            "observed": 20,
+            "denominator": 20
+          },
+          "reasoning_tokens": {
+            "mean": null,
+            "total": null,
+            "observed": 0,
+            "denominator": 20
+          },
+          "completion_tokens": {
+            "mean": 0.0,
+            "total": 0,
+            "observed": 20,
+            "denominator": 20
+          },
+          "cached_prompt_tokens": {
+            "mean": null,
+            "total": null,
+            "observed": 0,
+            "denominator": 20
+          },
+          "uncached_prompt_tokens": {
+            "mean": null,
+            "total": null,
+            "observed": 0,
+            "denominator": 20
+          },
+          "total_tokens": {
+            "mean": 15381.05,
+            "total": 307621,
+            "observed": 20,
+            "denominator": 20
+          }
+        }
+      },
+      "l4": {
+        "seconds": {
+          "mean": 37.52242318130002,
+          "total": 750.4484636260004,
+          "observed": 20,
+          "denominator": 20
+        },
+        "tokens": {
+          "prompt_tokens": {
+            "mean": 958.4,
+            "total": 19168,
+            "observed": 20,
+            "denominator": 20
+          },
+          "reasoning_tokens": {
+            "mean": 6260.25,
+            "total": 125205,
+            "observed": 20,
+            "denominator": 20
+          },
+          "completion_tokens": {
+            "mean": 6318.95,
+            "total": 126379,
+            "observed": 20,
+            "denominator": 20
+          },
+          "cached_prompt_tokens": {
+            "mean": 326.4,
+            "total": 6528,
+            "observed": 20,
+            "denominator": 20
+          },
+          "uncached_prompt_tokens": {
+            "mean": 632.0,
+            "total": 12640,
+            "observed": 20,
+            "denominator": 20
+          },
+          "total_tokens": {
+            "mean": 7277.35,
+            "total": 145547,
+            "observed": 20,
+            "denominator": 20
+          }
+        }
+      }
+    },
+    "strata": {},
+    "chat_list_price_cny": {
+      "mean": 0.037632228000000004,
+      "total": 0.75264456,
+      "observed": 20,
+      "denominator": 20,
+      "cny_per_million_tokens": {
+        "cached_prompt_tokens": 0.02,
+        "uncached_prompt_tokens": 1,
+        "completion_tokens": 4
+      },
+      "source": "https://api-docs.deepseek.com/zh-cn/quick_start/pricing/",
+      "basis": "Chat usage valued at the common off-peak rate. Embedding and reranking excluded."
+    }
+  },
+  "scale": {
+    "20": {
+      "cases": 20,
+      "scores": {
+        "recall_at_1": {
+          "count": 15,
+          "denominator": 20,
+          "rate": 0.75
+        },
+        "recall_at_5": {
+          "count": 18,
+          "denominator": 20,
+          "rate": 0.9
+        },
+        "recall_at_25": {
+          "count": 20,
+          "denominator": 20,
+          "rate": 1.0
+        },
+        "map_at_25": 0.8152777777777779,
+        "different_gold_pairs": {
+          "same_top1": {
+            "count": 0,
+            "denominator": 12,
+            "rate": 0.0
+          },
+          "both_correct_at_1": {
+            "count": 6,
+            "denominator": 12,
+            "rate": 0.5
+          }
+        }
+      },
+      "reliability": {
+        "json_valid": {
+          "count": 20,
+          "denominator": 20,
+          "rate": 1.0
+        },
+        "schema_valid": {
+          "count": 20,
+          "denominator": 20,
+          "rate": 1.0
+        },
+        "catalog_match_true": {
+          "count": 19,
+          "denominator": 20,
+          "rate": 0.95
+        },
+        "catalog_match_false": {
+          "count": 1,
+          "denominator": 20,
+          "rate": 0.05
+        },
+        "catalog_match_missing": 0,
+        "returns_truncated": 0,
+        "out_of_range_indices": 0,
+        "responses_with_out_of_range_indices": 0,
+        "duplicate_indices": 0,
+        "filtered_ranked_ids": {
+          "mean": 17.7,
+          "total": 354,
+          "observed": 20,
+          "denominator": 20
+        },
+        "statuses": {
+          "ok": 20
+        }
+      },
+      "efficiency": {
+        "seconds": {
+          "mean": 21.44347270620001,
+          "total": 428.8694541240002,
+          "observed": 20,
+          "denominator": 20
+        },
+        "tokens": {
+          "prompt_tokens": {
+            "mean": 981.95,
+            "total": 19639,
+            "observed": 20,
+            "denominator": 20
+          },
+          "reasoning_tokens": {
+            "mean": 3265.7,
+            "total": 65314,
+            "observed": 20,
+            "denominator": 20
+          },
+          "completion_tokens": {
+            "mean": 3572.3,
+            "total": 71446,
+            "observed": 20,
+            "denominator": 20
+          },
+          "cached_prompt_tokens": {
+            "mean": 396.8,
+            "total": 7936,
+            "observed": 20,
+            "denominator": 20
+          },
+          "uncached_prompt_tokens": {
+            "mean": 585.15,
+            "total": 11703,
+            "observed": 20,
+            "denominator": 20
+          },
+          "total_tokens": {
+            "mean": 4554.25,
+            "total": 91085,
+            "observed": 20,
+            "denominator": 20
+          }
+        }
+      },
+      "cache": {
+        "weighted_hit_rate": 0.404093894801161,
+        "mean_request_hit_rate": 0.4036528503103921,
+        "cache_hit_tokens": 7936,
+        "prompt_tokens": 19639,
+        "mean_cache_hit_tokens": 396.8
+      },
+      "chat_list_price_cny": {
+        "mean": 0.014882286,
+        "total": 0.29764572000000006,
+        "observed": 20,
+        "denominator": 20,
+        "cny_per_million_tokens": {
+          "cached_prompt_tokens": 0.02,
+          "uncached_prompt_tokens": 1,
+          "completion_tokens": 4
+        },
+        "source": "https://api-docs.deepseek.com/zh-cn/quick_start/pricing/",
+        "first_api_timestamp": "2026-12-02T01:11:48+08:00",
+        "last_api_timestamp": "2026-12-02T01:15:44+08:00"
+      },
+      "baseline_paired": {
+        "cases": 20,
+        "direct_only_at_1": 7,
+        "baseline_only_at_1": 2,
+        "both_at_1": 8,
+        "neither_at_1": 3,
+        "delta_recall_at_1": 0.25,
+        "delta_recall_at_5": 0.3,
+        "delta_recall_at_25": 0.3,
+        "delta_map_at_25": 0.266823780794369,
+        "question_bootstrap": {
+          "questions": 8,
+          "resamples": 5000,
+          "seed": 20261202,
+          "delta_recall_at_1_ci_95": [
+            -0.047619047619047616,
+            0.5557971014492719
+          ],
+          "delta_map_at_25_ci_95": [
+            -0.0009251954830515121,
+            0.5603552493258369
+          ]
+        }
+      }
+    },
+    "50": {
+      "cases": 20,
+      "scores": {
+        "recall_at_1": {
+          "count": 12,
+          "denominator": 20,
+          "rate": 0.6
+        },
+        "recall_at_5": {
+          "count": 18,
+          "denominator": 20,
+          "rate": 0.9
+        },
+        "recall_at_25": {
+          "count": 19,
+          "denominator": 20,
+          "rate": 0.95
+        },
+        "map_at_25": 0.7333333333333333,
+        "different_gold_pairs": {
+          "same_top1": {
+            "count": 1,
+            "denominator": 12,
+            "rate": 0.08333333333333333
+          },
+          "both_correct_at_1": {
+            "count": 3,
+            "denominator": 12,
+            "rate": 0.25
+          }
+        }
+      },
+      "reliability": {
+        "json_valid": {
+          "count": 20,
+          "denominator": 20,
+          "rate": 1.0
+        },
+        "schema_valid": {
+          "count": 20,
+          "denominator": 20,
+          "rate": 1.0
+        },
+        "catalog_match_true": {
+          "count": 19,
+          "denominator": 20,
+          "rate": 0.95
+        },
+        "catalog_match_false": {
+          "count": 1,
+          "denominator": 20,
+          "rate": 0.05
+        },
+        "catalog_match_missing": 0,
+        "returns_truncated": 0,
+        "out_of_range_indices": 0,
+        "responses_with_out_of_range_indices": 0,
+        "duplicate_indices": 0,
+        "filtered_ranked_ids": {
+          "mean": 16.35,
+          "total": 327,
+          "observed": 20,
+          "denominator": 20
+        },
+        "statuses": {
+          "ok": 20
+        }
+      },
+      "efficiency": {
+        "seconds": {
+          "mean": 30.535297320700103,
+          "total": 610.705946414002,
+          "observed": 20,
+          "denominator": 20
+        },
+        "tokens": {
+          "prompt_tokens": {
+            "mean": 1515.4,
+            "total": 30308,
+            "observed": 20,
+            "denominator": 20
+          },
+          "reasoning_tokens": {
+            "mean": 4827.05,
+            "total": 96541,
+            "observed": 20,
+            "denominator": 20
+          },
+          "completion_tokens": {
+            "mean": 5132.2,
+            "total": 102644,
+            "observed": 20,
+            "denominator": 20
+          },
+          "cached_prompt_tokens": {
+            "mean": 409.6,
+            "total": 8192,
+            "observed": 20,
+            "denominator": 20
+          },
+          "uncached_prompt_tokens": {
+            "mean": 1105.8,
+            "total": 22116,
+            "observed": 20,
+            "denominator": 20
+          },
+          "total_tokens": {
+            "mean": 6647.6,
+            "total": 132952,
+            "observed": 20,
+            "denominator": 20
+          }
+        }
+      },
+      "cache": {
+        "weighted_hit_rate": 0.27029167216576483,
+        "mean_request_hit_rate": 0.27009234468978666,
+        "cache_hit_tokens": 8192,
+        "prompt_tokens": 30308,
+        "mean_cache_hit_tokens": 409.6
+      },
+      "chat_list_price_cny": {
+        "mean": 0.021642792,
+        "total": 0.43285583999999994,
+        "observed": 20,
+        "denominator": 20,
+        "cny_per_million_tokens": {
+          "cached_prompt_tokens": 0.02,
+          "uncached_prompt_tokens": 1,
+          "completion_tokens": 4
+        },
+        "source": "https://api-docs.deepseek.com/zh-cn/quick_start/pricing/",
+        "first_api_timestamp": "2026-12-02T01:11:49+08:00",
+        "last_api_timestamp": "2026-12-02T01:15:45+08:00"
+      },
+      "baseline_paired": {
+        "cases": 20,
+        "direct_only_at_1": 4,
+        "baseline_only_at_1": 2,
+        "both_at_1": 8,
+        "neither_at_1": 6,
+        "delta_recall_at_1": 0.1,
+        "delta_recall_at_5": 0.3,
+        "delta_recall_at_25": 0.25,
+        "delta_map_at_25": 0.1848793363499246,
+        "question_bootstrap": {
+          "questions": 8,
+          "resamples": 5000,
+          "seed": 20261202,
+          "delta_recall_at_1_ci_95": [
+            -0.13043478260869565,
+            0.35294117647058826
+          ],
+          "delta_map_at_25_ci_95": [
+            -0.012944408532643817,
+            0.39705882352941174
+          ]
+        }
+      },
+      "vs_previous_n": {
+        "previous_n": 20,
+        "same_prompt_layout": true,
+        "cases": 20,
+        "direct_only_at_1": 1,
+        "baseline_only_at_1": 4,
+        "both_at_1": 11,
+        "neither_at_1": 4,
+        "delta_recall_at_1": -0.15,
+        "delta_recall_at_5": 0.0,
+        "delta_recall_at_25": -0.05,
+        "delta_map_at_25": -0.08194444444444446,
+        "question_bootstrap": {
+          "questions": 8,
+          "resamples": 5000,
+          "seed": 20261202,
+          "delta_recall_at_1_ci_95": [
+            -0.35,
+            0.10013157894736652
+          ],
+          "delta_map_at_25_ci_95": [
+            -0.225,
+            0.08950617283950617
+          ]
+        }
+      }
+    },
+    "100": {
+      "cases": 20,
+      "scores": {
+        "recall_at_1": {
+          "count": 11,
+          "denominator": 20,
+          "rate": 0.55
+        },
+        "recall_at_5": {
+          "count": 17,
+          "denominator": 20,
+          "rate": 0.85
+        },
+        "recall_at_25": {
+          "count": 19,
+          "denominator": 20,
+          "rate": 0.95
+        },
+        "map_at_25": 0.6749621212121213,
+        "different_gold_pairs": {
+          "same_top1": {
+            "count": 1,
+            "denominator": 12,
+            "rate": 0.08333333333333333
+          },
+          "both_correct_at_1": {
+            "count": 3,
+            "denominator": 12,
+            "rate": 0.25
+          }
+        }
+      },
+      "reliability": {
+        "json_valid": {
+          "count": 20,
+          "denominator": 20,
+          "rate": 1.0
+        },
+        "schema_valid": {
+          "count": 20,
+          "denominator": 20,
+          "rate": 1.0
+        },
+        "catalog_match_true": {
+          "count": 19,
+          "denominator": 20,
+          "rate": 0.95
+        },
+        "catalog_match_false": {
+          "count": 1,
+          "denominator": 20,
+          "rate": 0.05
+        },
+        "catalog_match_missing": 0,
+        "returns_truncated": 0,
+        "out_of_range_indices": 0,
+        "responses_with_out_of_range_indices": 0,
+        "duplicate_indices": 0,
+        "filtered_ranked_ids": {
+          "mean": 17.6,
+          "total": 352,
+          "observed": 20,
+          "denominator": 20
+        },
+        "statuses": {
+          "ok": 20
+        }
+      },
+      "efficiency": {
+        "seconds": {
+          "mean": 20.33863090634968,
+          "total": 406.7726181269936,
+          "observed": 20,
+          "denominator": 20
+        },
+        "tokens": {
+          "prompt_tokens": {
+            "mean": 2406.5,
+            "total": 48130,
+            "observed": 20,
+            "denominator": 20
+          },
+          "reasoning_tokens": {
+            "mean": 3154.8,
+            "total": 63096,
+            "observed": 20,
+            "denominator": 20
+          },
+          "completion_tokens": {
+            "mean": 3467.5,
+            "total": 69350,
+            "observed": 20,
+            "denominator": 20
+          },
+          "cached_prompt_tokens": {
+            "mean": 416.0,
+            "total": 8320,
+            "observed": 20,
+            "denominator": 20
+          },
+          "uncached_prompt_tokens": {
+            "mean": 1990.5,
+            "total": 39810,
+            "observed": 20,
+            "denominator": 20
+          },
+          "total_tokens": {
+            "mean": 5874.0,
+            "total": 117480,
+            "observed": 20,
+            "denominator": 20
+          }
+        }
+      },
+      "cache": {
+        "weighted_hit_rate": 0.17286515686681903,
+        "mean_request_hit_rate": 0.17279989063090434,
+        "cache_hit_tokens": 8320,
+        "prompt_tokens": 48130,
+        "mean_cache_hit_tokens": 416.0
+      },
+      "chat_list_price_cny": {
+        "mean": 0.01586882,
+        "total": 0.3173764,
+        "observed": 20,
+        "denominator": 20,
+        "cny_per_million_tokens": {
+          "cached_prompt_tokens": 0.02,
+          "uncached_prompt_tokens": 1,
+          "completion_tokens": 4
+        },
+        "source": "https://api-docs.deepseek.com/zh-cn/quick_start/pricing/",
+        "first_api_timestamp": "2026-12-02T01:11:48+08:00",
+        "last_api_timestamp": "2026-12-02T01:15:48+08:00"
+      },
+      "baseline_paired": {
+        "cases": 20,
+        "direct_only_at_1": 2,
+        "baseline_only_at_1": 1,
+        "both_at_1": 9,
+        "neither_at_1": 8,
+        "delta_recall_at_1": 0.05,
+        "delta_recall_at_5": 0.25,
+        "delta_recall_at_25": 0.25,
+        "delta_map_at_25": 0.12650812422871247,
+        "question_bootstrap": {
+          "questions": 8,
+          "resamples": 5000,
+          "seed": 20261202,
+          "delta_recall_at_1_ci_95": [
+            -0.1,
+            0.2222222222222222
+          ],
+          "delta_map_at_25_ci_95": [
+            0.004741228070175424,
+            0.24016991780149674
+          ]
+        }
+      },
+      "vs_previous_n": {
+        "previous_n": 50,
+        "same_prompt_layout": true,
+        "cases": 20,
+        "direct_only_at_1": 1,
+        "baseline_only_at_1": 2,
+        "both_at_1": 10,
+        "neither_at_1": 7,
+        "delta_recall_at_1": -0.05,
+        "delta_recall_at_5": -0.05,
+        "delta_recall_at_25": 0.0,
+        "delta_map_at_25": -0.058371212121212115,
+        "question_bootstrap": {
+          "questions": 8,
+          "resamples": 5000,
+          "seed": 20261202,
+          "delta_recall_at_1_ci_95": [
+            -0.2222222222222222,
+            0.1
+          ],
+          "delta_map_at_25_ci_95": [
+            -0.18671426218708823,
+            0.058771929824561406
+          ]
+        }
+      }
+    },
+    "300": {
+      "cases": 20,
+      "scores": {
+        "recall_at_1": {
+          "count": 11,
+          "denominator": 20,
+          "rate": 0.55
+        },
+        "recall_at_5": {
+          "count": 13,
+          "denominator": 20,
+          "rate": 0.65
+        },
+        "recall_at_25": {
+          "count": 19,
+          "denominator": 20,
+          "rate": 0.95
+        },
+        "map_at_25": 0.6129511322011323,
+        "different_gold_pairs": {
+          "same_top1": {
+            "count": 0,
+            "denominator": 12,
+            "rate": 0.0
+          },
+          "both_correct_at_1": {
+            "count": 3,
+            "denominator": 12,
+            "rate": 0.25
+          }
+        }
+      },
+      "reliability": {
+        "json_valid": {
+          "count": 20,
+          "denominator": 20,
+          "rate": 1.0
+        },
+        "schema_valid": {
+          "count": 20,
+          "denominator": 20,
+          "rate": 1.0
+        },
+        "catalog_match_true": {
+          "count": 20,
+          "denominator": 20,
+          "rate": 1.0
+        },
+        "catalog_match_false": {
+          "count": 0,
+          "denominator": 20,
+          "rate": 0.0
+        },
+        "catalog_match_missing": 0,
+        "returns_truncated": 0,
+        "out_of_range_indices": 0,
+        "responses_with_out_of_range_indices": 0,
+        "duplicate_indices": 0,
+        "filtered_ranked_ids": {
+          "mean": 19.85,
+          "total": 397,
+          "observed": 20,
+          "denominator": 20
+        },
+        "statuses": {
+          "ok": 20
+        }
+      },
+      "efficiency": {
+        "seconds": {
+          "mean": 23.750356385350187,
+          "total": 475.00712770700375,
+          "observed": 20,
+          "denominator": 20
+        },
+        "tokens": {
+          "prompt_tokens": {
+            "mean": 6040.8,
+            "total": 120816,
+            "observed": 20,
+            "denominator": 20
+          },
+          "reasoning_tokens": {
+            "mean": 3702.85,
+            "total": 74057,
+            "observed": 20,
+            "denominator": 20
+          },
+          "completion_tokens": {
+            "mean": 4015.05,
+            "total": 80301,
+            "observed": 20,
+            "denominator": 20
+          },
+          "cached_prompt_tokens": {
+            "mean": 416.0,
+            "total": 8320,
+            "observed": 20,
+            "denominator": 20
+          },
+          "uncached_prompt_tokens": {
+            "mean": 5624.8,
+            "total": 112496,
+            "observed": 20,
+            "denominator": 20
+          },
+          "total_tokens": {
+            "mean": 10055.85,
+            "total": 201117,
+            "observed": 20,
+            "denominator": 20
+          }
+        }
+      },
+      "cache": {
+        "weighted_hit_rate": 0.0688650509866243,
+        "mean_request_hit_rate": 0.06895559320242148,
+        "cache_hit_tokens": 8320,
+        "prompt_tokens": 120816,
+        "mean_cache_hit_tokens": 416.0
+      },
+      "chat_list_price_cny": {
+        "mean": 0.02169332,
+        "total": 0.4338664000000001,
+        "observed": 20,
+        "denominator": 20,
+        "cny_per_million_tokens": {
+          "cached_prompt_tokens": 0.02,
+          "uncached_prompt_tokens": 1,
+          "completion_tokens": 4
+        },
+        "source": "https://api-docs.deepseek.com/zh-cn/quick_start/pricing/",
+        "first_api_timestamp": "2026-12-02T01:11:49+08:00",
+        "last_api_timestamp": "2026-12-02T01:15:56+08:00"
+      },
+      "baseline_paired": {
+        "cases": 20,
+        "direct_only_at_1": 2,
+        "baseline_only_at_1": 1,
+        "both_at_1": 9,
+        "neither_at_1": 8,
+        "delta_recall_at_1": 0.05,
+        "delta_recall_at_5": 0.05,
+        "delta_recall_at_25": 0.25,
+        "delta_map_at_25": 0.06449713521772346,
+        "question_bootstrap": {
+          "questions": 8,
+          "resamples": 5000,
+          "seed": 20261202,
+          "delta_recall_at_1_ci_95": [
+            -0.1,
+            0.2222222222222222
+          ],
+          "delta_map_at_25_ci_95": [
+            -0.050926591234077875,
+            0.1773796379059537
+          ]
+        }
+      },
+      "vs_previous_n": {
+        "previous_n": 100,
+        "same_prompt_layout": true,
+        "cases": 20,
+        "direct_only_at_1": 0,
+        "baseline_only_at_1": 0,
+        "both_at_1": 11,
+        "neither_at_1": 9,
+        "delta_recall_at_1": 0.0,
+        "delta_recall_at_5": -0.2,
+        "delta_recall_at_25": 0.0,
+        "delta_map_at_25": -0.06201098901098902,
+        "question_bootstrap": {
+          "questions": 8,
+          "resamples": 5000,
+          "seed": 20261202,
+          "delta_recall_at_1_ci_95": [
+            0.0,
+            0.0
+          ],
+          "delta_map_at_25_ci_95": [
+            -0.12439263596252233,
+            -0.008771929824561403
+          ]
+        }
+      }
+    },
+    "600": {
+      "cases": 20,
+      "scores": {
+        "recall_at_1": {
+          "count": 12,
+          "denominator": 20,
+          "rate": 0.6
+        },
+        "recall_at_5": {
+          "count": 13,
+          "denominator": 20,
+          "rate": 0.65
+        },
+        "recall_at_25": {
+          "count": 18,
+          "denominator": 20,
+          "rate": 0.9
+        },
+        "map_at_25": 0.6537698412698413,
+        "different_gold_pairs": {
+          "same_top1": {
+            "count": 1,
+            "denominator": 12,
+            "rate": 0.08333333333333333
+          },
+          "both_correct_at_1": {
+            "count": 3,
+            "denominator": 12,
+            "rate": 0.25
+          }
+        }
+      },
+      "reliability": {
+        "json_valid": {
+          "count": 20,
+          "denominator": 20,
+          "rate": 1.0
+        },
+        "schema_valid": {
+          "count": 20,
+          "denominator": 20,
+          "rate": 1.0
+        },
+        "catalog_match_true": {
+          "count": 20,
+          "denominator": 20,
+          "rate": 1.0
+        },
+        "catalog_match_false": {
+          "count": 0,
+          "denominator": 20,
+          "rate": 0.0
+        },
+        "catalog_match_missing": 0,
+        "returns_truncated": 0,
+        "out_of_range_indices": 0,
+        "responses_with_out_of_range_indices": 0,
+        "duplicate_indices": 0,
+        "filtered_ranked_ids": {
+          "mean": 17.3,
+          "total": 346,
+          "observed": 20,
+          "denominator": 20
+        },
+        "statuses": {
+          "ok": 20
+        }
+      },
+      "efficiency": {
+        "seconds": {
+          "mean": 27.76424015829998,
+          "total": 555.2848031659996,
+          "observed": 20,
+          "denominator": 20
+        },
+        "tokens": {
+          "prompt_tokens": {
+            "mean": 11552.15,
+            "total": 231043,
+            "observed": 20,
+            "denominator": 20
+          },
+          "reasoning_tokens": {
+            "mean": 4394.15,
+            "total": 87883,
+            "observed": 20,
+            "denominator": 20
+          },
+          "completion_tokens": {
+            "mean": 4710.3,
+            "total": 94206,
+            "observed": 20,
+            "denominator": 20
+          },
+          "cached_prompt_tokens": {
+            "mean": 416.0,
+            "total": 8320,
+            "observed": 20,
+            "denominator": 20
+          },
+          "uncached_prompt_tokens": {
+            "mean": 11136.15,
+            "total": 222723,
+            "observed": 20,
+            "denominator": 20
+          },
+          "total_tokens": {
+            "mean": 16262.45,
+            "total": 325249,
+            "observed": 20,
+            "denominator": 20
+          }
+        }
+      },
+      "cache": {
+        "weighted_hit_rate": 0.036010612743082454,
+        "mean_request_hit_rate": 0.036011647140956234,
+        "cache_hit_tokens": 8320,
+        "prompt_tokens": 231043,
+        "mean_cache_hit_tokens": 416.0
+      },
+      "chat_list_price_cny": {
+        "mean": 0.02998567,
+        "total": 0.5997134,
+        "observed": 20,
+        "denominator": 20,
+        "cny_per_million_tokens": {
+          "cached_prompt_tokens": 0.02,
+          "uncached_prompt_tokens": 1,
+          "completion_tokens": 4
+        },
+        "source": "https://api-docs.deepseek.com/zh-cn/quick_start/pricing/",
+        "first_api_timestamp": "2026-12-02T01:11:50+08:00",
+        "last_api_timestamp": "2026-12-02T01:15:56+08:00"
+      },
+      "baseline_paired": {
+        "cases": 20,
+        "direct_only_at_1": 3,
+        "baseline_only_at_1": 1,
+        "both_at_1": 9,
+        "neither_at_1": 7,
+        "delta_recall_at_1": 0.1,
+        "delta_recall_at_5": 0.05,
+        "delta_recall_at_25": 0.2,
+        "delta_map_at_25": 0.10531584428643252,
+        "question_bootstrap": {
+          "questions": 8,
+          "resamples": 5000,
+          "seed": 20261202,
+          "delta_recall_at_1_ci_95": [
+            -0.08695652173913043,
+            0.29411764705882354
+          ],
+          "delta_map_at_25_ci_95": [
+            -0.05016929863437217,
+            0.25097670647206255
+          ]
+        }
+      },
+      "vs_previous_n": {
+        "previous_n": 300,
+        "same_prompt_layout": true,
+        "cases": 20,
+        "direct_only_at_1": 1,
+        "baseline_only_at_1": 0,
+        "both_at_1": 11,
+        "neither_at_1": 8,
+        "delta_recall_at_1": 0.05,
+        "delta_recall_at_5": 0.0,
+        "delta_recall_at_25": -0.05,
+        "delta_map_at_25": 0.04081870906870907,
+        "question_bootstrap": {
+          "questions": 8,
+          "resamples": 5000,
+          "seed": 20261202,
+          "delta_recall_at_1_ci_95": [
+            0.0,
+            0.15
+          ],
+          "delta_map_at_25_ci_95": [
+            -0.015058407201264345,
+            0.13453081310224166
+          ]
+        }
+      }
+    },
+    "2587": {
+      "cases": 20,
+      "scores": {
+        "recall_at_1": {
+          "count": 10,
+          "denominator": 20,
+          "rate": 0.5
+        },
+        "recall_at_5": {
+          "count": 15,
+          "denominator": 20,
+          "rate": 0.75
+        },
+        "recall_at_25": {
+          "count": 17,
+          "denominator": 20,
+          "rate": 0.85
+        },
+        "map_at_25": 0.5921794871794872,
+        "different_gold_pairs": {
+          "same_top1": {
+            "count": 0,
+            "denominator": 12,
+            "rate": 0.0
+          },
+          "both_correct_at_1": {
+            "count": 4,
+            "denominator": 12,
+            "rate": 0.3333333333333333
+          }
+        }
+      },
+      "reliability": {
+        "json_valid": {
+          "count": 20,
+          "denominator": 20,
+          "rate": 1.0
+        },
+        "schema_valid": {
+          "count": 19,
+          "denominator": 20,
+          "rate": 0.95
+        },
+        "catalog_match_true": {
+          "count": 20,
+          "denominator": 20,
+          "rate": 1.0
+        },
+        "catalog_match_false": {
+          "count": 0,
+          "denominator": 20,
+          "rate": 0.0
+        },
+        "catalog_match_missing": 0,
+        "returns_truncated": 0,
+        "out_of_range_indices": 0,
+        "responses_with_out_of_range_indices": 0,
+        "duplicate_indices": 2,
+        "filtered_ranked_ids": {
+          "mean": 14.0,
+          "total": 280,
+          "observed": 20,
+          "denominator": 20
+        },
+        "statuses": {
+          "ok": 20
+        }
+      },
+      "efficiency": {
+        "seconds": {
+          "mean": 21.668285053999718,
+          "total": 433.3657010799943,
+          "observed": 20,
+          "denominator": 20
+        },
+        "tokens": {
+          "prompt_tokens": {
+            "mean": 47867.7,
+            "total": 957354,
+            "observed": 20,
+            "denominator": 20
+          },
+          "reasoning_tokens": {
+            "mean": 3302.55,
+            "total": 66051,
+            "observed": 20,
+            "denominator": 20
+          },
+          "completion_tokens": {
+            "mean": 3568.5,
+            "total": 71370,
+            "observed": 20,
+            "denominator": 20
+          },
+          "cached_prompt_tokens": {
+            "mean": 45267.2,
+            "total": 905344,
+            "observed": 20,
+            "denominator": 20
+          },
+          "uncached_prompt_tokens": {
+            "mean": 2600.5,
+            "total": 52010,
+            "observed": 20,
+            "denominator": 20
+          },
+          "total_tokens": {
+            "mean": 51436.2,
+            "total": 1028724,
+            "observed": 20,
+            "denominator": 20
+          }
+        }
+      },
+      "cache": {
+        "weighted_hit_rate": 0.9456731783645339,
+        "mean_request_hit_rate": 0.9456691540888025,
+        "cache_hit_tokens": 905344,
+        "prompt_tokens": 957354,
+        "mean_cache_hit_tokens": 45267.2
+      },
+      "chat_list_price_cny": {
+        "mean": 0.017779844,
+        "total": 0.35559688,
+        "observed": 20,
+        "denominator": 20,
+        "cny_per_million_tokens": {
+          "cached_prompt_tokens": 0.02,
+          "uncached_prompt_tokens": 1,
+          "completion_tokens": 4
+        },
+        "source": "https://api-docs.deepseek.com/zh-cn/quick_start/pricing/",
+        "first_api_timestamp": "2026-12-02T01:23:09+08:00",
+        "last_api_timestamp": "2026-12-02T01:25:47+08:00"
+      },
+      "baseline_paired": {
+        "cases": 20,
+        "direct_only_at_1": 2,
+        "baseline_only_at_1": 2,
+        "both_at_1": 8,
+        "neither_at_1": 8,
+        "delta_recall_at_1": 0.0,
+        "delta_recall_at_5": 0.15,
+        "delta_recall_at_25": 0.15,
+        "delta_map_at_25": 0.04372549019607843,
+        "question_bootstrap": {
+          "questions": 8,
+          "resamples": 5000,
+          "seed": 20261202,
+          "delta_recall_at_1_ci_95": [
+            -0.21052631578947367,
+            0.19047619047619047
+          ],
+          "delta_map_at_25_ci_95": [
+            -0.17636738906088753,
+            0.2468389724310775
+          ]
+        }
+      },
+      "vs_previous_n": {
+        "previous_n": 600,
+        "same_prompt_layout": false,
+        "cases": 20,
+        "direct_only_at_1": 1,
+        "baseline_only_at_1": 3,
+        "both_at_1": 9,
+        "neither_at_1": 7,
+        "delta_recall_at_1": -0.1,
+        "delta_recall_at_5": 0.1,
+        "delta_recall_at_25": -0.05,
+        "delta_map_at_25": -0.06159035409035409,
+        "question_bootstrap": {
+          "questions": 8,
+          "resamples": 5000,
+          "seed": 20261202,
+          "delta_recall_at_1_ci_95": [
+            -0.3888888888888889,
+            0.09523809523809523
+          ],
+          "delta_map_at_25_ci_95": [
+            -0.2580860805860806,
+            0.069551571616789
+          ]
+        }
+      }
+    }
+  },
+  "lost_in_middle": {
+    "20": {
+      "front": {
+        "cases": 11,
+        "recall_at_1": {
+          "count": 7,
+          "denominator": 11,
+          "rate": 0.6363636363636364
+        },
+        "map_at_25": 0.7449494949494949
+      },
+      "middle": {
+        "cases": 2,
+        "recall_at_1": {
+          "count": 2,
+          "denominator": 2,
+          "rate": 1.0
+        },
+        "map_at_25": 1.0
+      },
+      "back": {
+        "cases": 7,
+        "recall_at_1": {
+          "count": 6,
+          "denominator": 7,
+          "rate": 0.8571428571428571
+        },
+        "map_at_25": 0.8730158730158729
+      }
+    },
+    "50": {
+      "front": {
+        "cases": 3,
+        "recall_at_1": {
+          "count": 2,
+          "denominator": 3,
+          "rate": 0.6666666666666666
+        },
+        "map_at_25": 0.8333333333333334
+      },
+      "middle": {
+        "cases": 10,
+        "recall_at_1": {
+          "count": 5,
+          "denominator": 10,
+          "rate": 0.5
+        },
+        "map_at_25": 0.6666666666666667
+      },
+      "back": {
+        "cases": 7,
+        "recall_at_1": {
+          "count": 5,
+          "denominator": 7,
+          "rate": 0.7142857142857143
+        },
+        "map_at_25": 0.7857142857142857
+      }
+    },
+    "100": {
+      "front": {
+        "cases": 7,
+        "recall_at_1": {
+          "count": 4,
+          "denominator": 7,
+          "rate": 0.5714285714285714
+        },
+        "map_at_25": 0.6369047619047619
+      },
+      "middle": {
+        "cases": 8,
+        "recall_at_1": {
+          "count": 3,
+          "denominator": 8,
+          "rate": 0.375
+        },
+        "map_at_25": 0.5988636363636364
+      },
+      "back": {
+        "cases": 5,
+        "recall_at_1": {
+          "count": 4,
+          "denominator": 5,
+          "rate": 0.8
+        },
+        "map_at_25": 0.85
+      }
+    },
+    "300": {
+      "front": {
+        "cases": 9,
+        "recall_at_1": {
+          "count": 6,
+          "denominator": 9,
+          "rate": 0.6666666666666666
+        },
+        "map_at_25": 0.6910866910866911
+      },
+      "middle": {
+        "cases": 5,
+        "recall_at_1": {
+          "count": 2,
+          "denominator": 5,
+          "rate": 0.4
+        },
+        "map_at_25": 0.5581818181818182
+      },
+      "back": {
+        "cases": 6,
+        "recall_at_1": {
+          "count": 3,
+          "denominator": 6,
+          "rate": 0.5
+        },
+        "map_at_25": 0.5413888888888889
+      }
+    },
+    "600": {
+      "front": {
+        "cases": 11,
+        "recall_at_1": {
+          "count": 7,
+          "denominator": 11,
+          "rate": 0.6363636363636364
+        },
+        "map_at_25": 0.6996753246753247
+      },
+      "middle": {
+        "cases": 4,
+        "recall_at_1": {
+          "count": 3,
+          "denominator": 4,
+          "rate": 0.75
+        },
+        "map_at_25": 0.78125
+      },
+      "back": {
+        "cases": 5,
+        "recall_at_1": {
+          "count": 2,
+          "denominator": 5,
+          "rate": 0.4
+        },
+        "map_at_25": 0.4507936507936508
+      }
+    },
+    "2587": {
+      "front": {
+        "cases": 13,
+        "recall_at_1": {
+          "count": 8,
+          "denominator": 13,
+          "rate": 0.6153846153846154
+        },
+        "map_at_25": 0.6738658777120315
+      },
+      "middle": {
+        "cases": 4,
+        "recall_at_1": {
+          "count": 1,
+          "denominator": 4,
+          "rate": 0.25
+        },
+        "map_at_25": 0.3958333333333333
+      },
+      "back": {
+        "cases": 3,
+        "recall_at_1": {
+          "count": 1,
+          "denominator": 3,
+          "rate": 0.3333333333333333
+        },
+        "map_at_25": 0.5
+      }
+    }
+  },
+  "full_catalog": {
+    "prefix_sha256": "91884c84b6851d029785a52a9d24a33698c2554d571cfcd2d138000299e83fbb",
+    "prefix_bytes": 203868,
+    "catalog_sha256": "5fc9d4bbe0b36845f22b9a3a3a3599a55927be84bab190994bdf16c7a5f1309c",
+    "catalog_bytes": 201722,
+    "cases": 20,
+    "efficiency": {
+      "seconds": {
+        "mean": 21.668285053999718,
+        "total": 433.3657010799943,
+        "observed": 20,
+        "denominator": 20
+      },
+      "tokens": {
+        "prompt_tokens": {
+          "mean": 47867.7,
+          "total": 957354,
+          "observed": 20,
+          "denominator": 20
+        },
+        "reasoning_tokens": {
+          "mean": 3302.55,
+          "total": 66051,
+          "observed": 20,
+          "denominator": 20
+        },
+        "completion_tokens": {
+          "mean": 3568.5,
+          "total": 71370,
+          "observed": 20,
+          "denominator": 20
+        },
+        "cached_prompt_tokens": {
+          "mean": 45267.2,
+          "total": 905344,
+          "observed": 20,
+          "denominator": 20
+        },
+        "uncached_prompt_tokens": {
+          "mean": 2600.5,
+          "total": 52010,
+          "observed": 20,
+          "denominator": 20
+        },
+        "total_tokens": {
+          "mean": 51436.2,
+          "total": 1028724,
+          "observed": 20,
+          "denominator": 20
+        }
+      }
+    },
+    "provider_service_seconds": {
+      "mean": 21.600334654299605,
+      "total": 432.0066930859921,
+      "observed": 20,
+      "denominator": 20
+    },
+    "prompt_tokens_min": 47818,
+    "prompt_tokens_max": 47917,
+    "cache": {
+      "weighted_hit_rate": 0.9456731783645339,
+      "mean_request_hit_rate": 0.9456691540888025,
+      "cache_hit_tokens": 905344,
+      "prompt_tokens": 957354,
+      "mean_cache_hit_tokens": 45267.2
+    },
+    "chat_list_price_cny": {
+      "mean": 0.017779844,
+      "total": 0.35559688,
+      "observed": 20,
+      "denominator": 20,
+      "cny_per_million_tokens": {
+        "cached_prompt_tokens": 0.02,
+        "uncached_prompt_tokens": 1,
+        "completion_tokens": 4
+      },
+      "source": "https://api-docs.deepseek.com/zh-cn/quick_start/pricing/",
+      "first_api_timestamp": "2026-12-02T01:23:09+08:00",
+      "last_api_timestamp": "2026-12-02T01:25:47+08:00"
+    },
+    "first": {
+      "case_key": "469_B",
+      "cases": 1,
+      "efficiency": {
+        "seconds": {
+          "mean": 31.133959708000475,
+          "total": 31.133959708000475,
+          "observed": 1,
+          "denominator": 1
+        },
+        "tokens": {
+          "prompt_tokens": {
+            "mean": 47864.0,
+            "total": 47864,
+            "observed": 1,
+            "denominator": 1
+          },
+          "reasoning_tokens": {
+            "mean": 5564.0,
+            "total": 5564,
+            "observed": 1,
+            "denominator": 1
+          },
+          "completion_tokens": {
+            "mean": 5830.0,
+            "total": 5830,
+            "observed": 1,
+            "denominator": 1
+          },
+          "cached_prompt_tokens": {
+            "mean": 0.0,
+            "total": 0,
+            "observed": 1,
+            "denominator": 1
+          },
+          "uncached_prompt_tokens": {
+            "mean": 47864.0,
+            "total": 47864,
+            "observed": 1,
+            "denominator": 1
+          },
+          "total_tokens": {
+            "mean": 53694.0,
+            "total": 53694,
+            "observed": 1,
+            "denominator": 1
+          }
+        }
+      },
+      "provider_service_seconds": {
+        "mean": 31.133863041999575,
+        "total": 31.133863041999575,
+        "observed": 1,
+        "denominator": 1
+      },
+      "prompt_tokens_min": 47864,
+      "prompt_tokens_max": 47864,
+      "cache": {
+        "weighted_hit_rate": 0.0,
+        "mean_request_hit_rate": 0.0,
+        "cache_hit_tokens": 0,
+        "prompt_tokens": 47864,
+        "mean_cache_hit_tokens": 0.0
+      },
+      "chat_list_price_cny": {
+        "mean": 0.071184,
+        "total": 0.071184,
+        "observed": 1,
+        "denominator": 1,
+        "cny_per_million_tokens": {
+          "cached_prompt_tokens": 0.02,
+          "uncached_prompt_tokens": 1,
+          "completion_tokens": 4
+        },
+        "source": "https://api-docs.deepseek.com/zh-cn/quick_start/pricing/",
+        "first_api_timestamp": "2026-12-02T01:23:09+08:00",
+        "last_api_timestamp": "2026-12-02T01:23:09+08:00"
+      }
+    },
+    "warm": {
+      "cases": 19,
+      "efficiency": {
+        "seconds": {
+          "mean": 21.17009165115757,
+          "total": 402.23174137199385,
+          "observed": 19,
+          "denominator": 19
+        },
+        "tokens": {
+          "prompt_tokens": {
+            "mean": 47867.89473684211,
+            "total": 909490,
+            "observed": 19,
+            "denominator": 19
+          },
+          "reasoning_tokens": {
+            "mean": 3183.5263157894738,
+            "total": 60487,
+            "observed": 19,
+            "denominator": 19
+          },
+          "completion_tokens": {
+            "mean": 3449.4736842105262,
+            "total": 65540,
+            "observed": 19,
+            "denominator": 19
+          },
+          "cached_prompt_tokens": {
+            "mean": 47649.68421052631,
+            "total": 905344,
+            "observed": 19,
+            "denominator": 19
+          },
+          "uncached_prompt_tokens": {
+            "mean": 218.21052631578948,
+            "total": 4146,
+            "observed": 19,
+            "denominator": 19
+          },
+          "total_tokens": {
+            "mean": 51317.36842105263,
+            "total": 975030,
+            "observed": 19,
+            "denominator": 19
+          }
+        }
+      },
+      "provider_service_seconds": {
+        "mean": 21.098570002315395,
+        "total": 400.8728300439925,
+        "observed": 19,
+        "denominator": 19
+      },
+      "prompt_tokens_min": 47818,
+      "prompt_tokens_max": 47917,
+      "cache": {
+        "weighted_hit_rate": 0.9954414012248622,
+        "mean_request_hit_rate": 0.9954412148303184,
+        "cache_hit_tokens": 905344,
+        "prompt_tokens": 909490,
+        "mean_cache_hit_tokens": 47649.68421052631
+      },
+      "chat_list_price_cny": {
+        "mean": 0.01496909894736842,
+        "total": 0.28441288,
+        "observed": 19,
+        "denominator": 19,
+        "cny_per_million_tokens": {
+          "cached_prompt_tokens": 0.02,
+          "uncached_prompt_tokens": 1,
+          "completion_tokens": 4
+        },
+        "source": "https://api-docs.deepseek.com/zh-cn/quick_start/pricing/",
+        "first_api_timestamp": "2026-12-02T01:23:40+08:00",
+        "last_api_timestamp": "2026-12-02T01:25:47+08:00"
+      }
+    }
+  },
+  "methodology": {
+    "case_selection": "First 20 wrong options of the original deterministic sample.",
+    "full_catalog_design": "An identical fixed-order, numbered 2,587-entry catalog appears in the same leading message of all 20 requests. The first request completed before the remaining 19 were launched.",
+    "paired_delta": "All columns use the same 20 wrong options. N=600 versus N=2587 also changes prompt layout, order, and pool construction. Its difference compares two measured configurations.",
+    "cache_rates": "Weighted hit fraction is sum(hit tokens) / sum(prompt tokens). Mean request hit fraction gives each request equal weight. First and warm describe the launch sequence, and hit counts are taken from API usage.",
+    "price": "The CNY estimates use the observed non-peak window for direct trials and the same reference rates for the four-layer chat usage. Reasoning is included in completion.",
+    "context": "Measured prompt token minima and maxima describe the exercised context window."
+  }
+}
