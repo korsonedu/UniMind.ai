@@ -23,22 +23,21 @@ The package is `com.korsonedu.unimind`, app name `UniMind`, minSdk 24 and target
 
 ## Server and authentication
 
-Android login/register screens and Settings → General expose the server selector and `/health/` check. Presets support emulator (`10.0.2.2:8000`), USB (`127.0.0.1:8000`, with `adb reverse tcp:8000 tcp:8000`) and HTTPS production. Changing the server cancels queries, clears the session/query cache and reloads login before new requests can carry credentials.
+Android defaults to the UniMind production server at `https://unimind-ai.com`. Login, registration and Settings → General expose the server selector and `/health/` check. The emulator (`10.0.2.2:8000`) and USB (`127.0.0.1:8000`, with `adb reverse tcp:8000 tcp:8000`) presets require a running UniMind backend with a database. Changing the server cancels queries, clears the session/query cache and reloads login before new requests can carry credentials.
 
 Native tokens live in Capacitor Preferences and are restored before authenticated requests. Web/Electron retain Cookie + CSRF behavior and only persist user information in localStorage. Native REST/SSE use Authorization, WebSockets use one-use 30-second tickets, and protected media use path-bound 300-second tickets. Video renews its ticket while preserving playback position. Preferences uses app-private platform storage; this is not a keystore-backed secret vault.
 
 The corresponding backend must enable `CORS_ALLOW_CAPACITOR_ORIGINS=true` or explicitly allow the configured native origin in both CORS and `WS_ALLOWED_ORIGINS`. Use shared Redis cache for one-use WebSocket tickets across backend workers. Existing institution/course authorization still applies when media tickets are redeemed.
 
-## Offline trial and verification
+## Session recovery and verification
 
-Login offers a server-free trial with local notes, a practice sample and a learning calendar. Demo data, real users and server origins have separate cache partitions. Demo edits never sync to a real account. A cached real session can read available offline data after network failure; an explicit authentication rejection revokes access. Server-dependent actions require reconnection.
+Sign-in requires a working backend. An authenticated account can use its own cached data after a connection failure. Resuming the app or coming back online revalidates the session. An explicit authentication rejection revokes access. Pressing Back at the root puts the app in the background.
 
 ```sh
 node --test tests/serverConfig.test.ts tests/offlineCache.test.ts tests/offlineSession.test.ts
 npm run preview -- --host 127.0.0.1 --port 4173
 node tests/mobile-touch.e2e.mjs
 node tests/native-auth.e2e.mjs
-node tests/offline-native.e2e.mjs
 ```
 
 Browser checks require a local Playwright installation and Chromium. Optional `PLAYWRIGHT_MODULE` and `CHROMIUM_PATH` select existing installations. The offline test uses an ESM module URL; the other runners accept a package/directory path. `MOBILE_LOCALE=en` runs the layout suite in English. Test evidence is written to ignored `releases/test-artifacts/`.

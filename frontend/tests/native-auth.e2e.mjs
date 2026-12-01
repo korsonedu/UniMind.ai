@@ -28,7 +28,7 @@ await context.exposeBinding('nativePreferences', async (_, operation, options) =
 await context.addInitScript(() => {
   if (!localStorage.getItem('unimind:server-origin')) localStorage.setItem('unimind:server-origin', 'http://127.0.0.1:8000');
   window.androidBridge = {};
-  window.__ws = []; window.__hydrated = false; window.__xhr = []; window.__exitCount = 0; window.__fetch = [];
+  window.__ws = []; window.__hydrated = false; window.__xhr = []; window.__minimizeCount = 0; window.__fetch = [];
   const originalFetch = window.fetch;
   window.fetch = function(input, init) { window.__fetch.push({url:String(input), credentials:init?.credentials, headers:init?.headers}); return originalFetch.call(this,input,init); };
   const send = XMLHttpRequest.prototype.send;
@@ -36,17 +36,20 @@ await context.addInitScript(() => {
   window.Capacitor = {
     PluginHeaders:[
       {name:'Preferences',methods:['get','set','remove'].map(name=>({name,rtype:'promise'}))},
-      {name:'App',methods:[{name:'addListener',rtype:'callback'},{name:'removeListener',rtype:'promise'},{name:'exitApp',rtype:'promise'}]},
+      {name:'App',methods:[{name:'addListener',rtype:'callback'},{name:'removeListener',rtype:'promise'},{name:'minimizeApp',rtype:'promise'}]},
     ],
     nativePromise: async (plugin, method, options) => {
-      if (plugin === 'App' && method === 'exitApp') window.__exitCount += 1;
+      if (plugin === 'App' && method === 'minimizeApp') window.__minimizeCount += 1;
       if (plugin !== 'Preferences') return {};
       const result = await window.nativePreferences(method, options);
       if (method === 'get') window.__hydrated = true;
       if (method === 'set') window.__nativeWrite = options.value;
       return result;
     },
-    nativeCallback: (plugin, method, options, callback) => { window.__nativeBack = callback; return 'back-1'; },
+    nativeCallback: (plugin, method, options, callback) => {
+      if (options.eventName === 'backButton') window.__nativeBack = callback;
+      return options.eventName;
+    },
   };
   window.WebSocket = class {
     static OPEN = 1; readyState=1;
@@ -137,8 +140,8 @@ try {
   await page.waitForFunction(()=>window.__hydrated && typeof window.__nativeBack === 'function');
   assert.equal(token,null,'switching server deletes old token before reload');
   assert.equal(await page.evaluate(()=>localStorage.getItem('unimind:server-origin')),'http://192.168.1.99:8000');
-  await page.evaluate(()=>{ window.__nativeBack({canGoBack:false}); window.__nativeBack({canGoBack:false}); });
-  await page.waitForFunction(()=>window.__exitCount===1);
+  await page.evaluate(()=>window.__nativeBack({canGoBack:false}));
+  await page.waitForFunction(()=>window.__minimizeCount===1);
   assert.ok(!requests.some(r=>r.origin==='http://192.168.1.99:8000' && r.headers.authorization),'old credentials never reach new server');
   for(const r of requests.filter(r=>r.path.startsWith('/api/') && r.method!=='OPTIONS')) {
     assert.equal(r.headers['x-csrftoken'],undefined,'native request has no CSRF header');
@@ -183,5 +186,5 @@ try {
   assert.ok(webRequests.every(r=>!r.headers.authorization),'Web uses cookie auth');
   await web.close();
   assert.deepEqual(errors,[]);
-  console.log(JSON.stringify({pass:true, checks:['delayed Preferences hydration','Authorization and omitted cookies/CSRF','SSE fetch Authorization and credentials omit','WS ticket','protected media ticket','real MP4 playback and 240-second ticket renewal preserve playback','password token rotation and restart','user-only localStorage','Web login keeps Cookie+CSRF and never persists token','health check','server switch logout','Android back closes modal and double-back exits'],requests:requests.length, errors}));
+  console.log(JSON.stringify({pass:true, checks:['delayed Preferences hydration','Authorization and omitted cookies/CSRF','SSE fetch Authorization and credentials omit','WS ticket','protected media ticket','real MP4 playback and 240-second ticket renewal preserve playback','password token rotation and restart','user-only localStorage','Web login keeps Cookie+CSRF and never persists token','health check','server switch logout','Android back closes modal and backgrounds the root screen'],requests:requests.length, errors}));
 } catch(error) { console.log('BROWSER STATE', await page.locator('body').innerText()); console.log('ERRORS', errors); console.log('RECENT REQUESTS', requests.slice(-15)); const artifactDir = path.resolve('releases/test-artifacts'); mkdirSync(artifactDir,{recursive:true}); await page.screenshot({path:path.join(artifactDir,'native-auth-failure.png')}); throw error; } finally {await browser.close();}

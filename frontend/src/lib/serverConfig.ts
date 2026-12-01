@@ -2,12 +2,12 @@ import { Capacitor } from '@capacitor/core';
 export const SERVER_ORIGIN_STORAGE_KEY = 'unimind:server-origin';
 export const SERVER_ORIGIN_CHANGED_EVENT = 'unimind:server-origin-changed';
 
-const DEFAULT_FALLBACK_ORIGIN = 'http://10.0.2.2:8000';
+const PRODUCTION_ORIGIN = 'https://unimind-ai.com';
 
 export const SERVER_ORIGIN_PRESETS = [
   { label: 'USB 调试 (adb reverse)', origin: 'http://127.0.0.1:8000' },
   { label: 'Android 模拟器', origin: 'http://10.0.2.2:8000' },
-  { label: '线上生产环境', origin: 'https://unimind-ai.com' },
+  { label: '线上生产环境', origin: PRODUCTION_ORIGIN },
 ] as const;
 
 let _authTokenAccessor: (() => string | null) | null = null;
@@ -60,7 +60,7 @@ export function normalizeServerOrigin(
 
 export function getDefaultNativeOrigin(): string {
   const envOrigin = typeof import.meta !== 'undefined' ? import.meta.env?.VITE_API_ORIGIN : undefined;
-  return normalizeServerOrigin(envOrigin || '') ?? DEFAULT_FALLBACK_ORIGIN;
+  return normalizeServerOrigin(envOrigin || '') ?? PRODUCTION_ORIGIN;
 }
 
 export function getStoredServerOrigin(): string | null {

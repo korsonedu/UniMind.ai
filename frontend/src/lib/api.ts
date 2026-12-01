@@ -1,7 +1,7 @@
 import { getLocale, t } from '@/i18n';
 import axios, { type AxiosRequestConfig } from 'axios';
 import { Preferences } from '@capacitor/preferences';
-import { DEMO_USER, isOfflineDemo, isNativeOffline, setNativeOffline, OFFLINE_MESSAGE } from './offlineSession';
+import { isNativeOffline, setNativeOffline, OFFLINE_MESSAGE } from './offlineSession';
 import { getServerOrigin } from './serverConfig';
 import { toast } from 'sonner';
 import { getLoginPath } from './routing';
@@ -38,26 +38,9 @@ api.interceptors.request.use(async (config) => {
   if (!config.headers.has('Accept-Language')) config.headers.set('Accept-Language', getLocale());
   const native = isNativePlatform();
   const background = 'background' in config && config.background === true;
-  if (background && native && (isOfflineDemo() || isNativeOffline())) throw new axios.CanceledError();
-  if (native && isOfflineDemo()) {
-    config.adapter = async request => {
-      const path = (request.url || '').replace(/^\/api/, '').split('?')[0];
-      const method = request.method?.toUpperCase() || 'GET';
-      let data: unknown;
-      if (path === '/users/me/' && method === 'GET') data = { ...DEMO_USER, nickname: t(DEMO_USER.nickname), bio: t(DEMO_USER.bio) };
-      else if (path === '/users/institution/me/features/') data = { features: ['ai.assistant','quiz.exam','knowledge.graph','full.report'], is_platform_admin: false, institution: null };
-      else if (path === '/users/learning/access/') data = { is_course_student: false, ai_usage: { used: 0, limit: 0, remaining: 0, base_remaining: 0, addon_remaining: 0, configured: true, unlimited: false }, addons: [] };
-      else if (path === '/notifications/unread-count/') data = { count: 0 };
-      else if (path === '/notifications/') data = [];
-      else {
-        try { data = await (await import('./offlineDemoApi')).demoRequest(method, path, typeof request.data === 'string' ? JSON.parse(request.data) : request.data, request.params); } catch (error) { if (error instanceof Error && error.message === t(OFFLINE_MESSAGE)) toast.info(t(OFFLINE_MESSAGE), { id: 'offline-action' }); throw error; }
-      }
-      return { data, status: 200, statusText: 'OK', headers: {}, config: request };
-    };
-    config.headers.delete('Authorization');
-    return config;
-  }
-  if (native && isNativeOffline() && !['get','head','options'].includes(config.method || 'get')) { toast.info(t(OFFLINE_MESSAGE), { id: 'offline-action' }); throw new Error(t(OFFLINE_MESSAGE)); }
+  const token = native ? getRegisteredAuthToken() : null;
+  if (background && native && isNativeOffline()) throw new axios.CanceledError();
+  if (token && isNativeOffline() && !['get','head','options'].includes(config.method || 'get')) { toast.info(t(OFFLINE_MESSAGE), { id: 'offline-action' }); throw new Error(t(OFFLINE_MESSAGE)); }
   if (native && (config.method || 'get') === 'get' && /^\/(users\/me\/|users\/institution\/me\/features\/|notes\/)/.test(config.url || '')) config.timeout = Math.min(config.timeout || 5000, 5000);
   config.baseURL = getApiBaseUrl();
   config.withCredentials = !native;
@@ -66,7 +49,6 @@ api.interceptors.request.use(async (config) => {
     config.withXSRFToken = false;
     config.headers.delete('X-CSRFToken');
     // Native Capacitor builds authenticate via Authorization Token without cookies to skip CSRF enforcement.
-    const token = getRegisteredAuthToken();
     if (token) {
       config.headers.set('Authorization', `Token ${token}`);
     } else {
@@ -85,7 +67,7 @@ api.interceptors.request.use(async (config) => {
 
 api.interceptors.response.use(
   async (response) => {
-    if (isNativePlatform() && !isOfflineDemo()) {
+    if (isNativePlatform()) {
       setNativeOffline(false);
       const id = JSON.parse(localStorage.getItem(spaceStorageKey('auth-storage')) || '{}').state?.user?.id;
       if (id > 0 && ['/users/me/','/users/institution/me/features/'].includes(response.config.url || '')) {
@@ -101,8 +83,8 @@ api.interceptors.response.use(
       window.location.replace('/xiaoyu');
       return Promise.reject(error);
     }
-    if (isNativePlatform() && !isOfflineDemo() && !error.response && !axios.isCancel(error)) {
-      setNativeOffline(true);
+    if (isNativePlatform() && !error.response && !axios.isCancel(error)) {
+      if (getRegisteredAuthToken()) setNativeOffline(true);
       const id = JSON.parse(localStorage.getItem(spaceStorageKey('auth-storage')) || '{}').state?.user?.id;
       if (id > 0 && ['/users/me/','/users/institution/me/features/'].includes(error.config?.url || '')) {
         const { value } = await Preferences.get({ key: `unimind:identity:${getServerOrigin()}:${id}:${error.config.url}` });
@@ -110,7 +92,7 @@ api.interceptors.response.use(
       }
       return Promise.reject(error);
     }
-    if (!isOfflineDemo() && error.response?.status === 401 && error.config?.url !== '/users/login/' && error.config?.url !== '/users/login-by-code/') {
+    if (error.response?.status === 401 && error.config?.url !== '/users/login/' && error.config?.url !== '/users/login-by-code/') {
       localStorage.removeItem(spaceStorageKey('auth-storage'));
       window.dispatchEvent(new Event('auth:logout'));
       if (isNativePlatform()) {
@@ -140,7 +122,7 @@ api.interceptors.response.use(
       await new Promise(r => setTimeout(r, delay));
       return api(config);
     }
-    if (!isOfflineDemo() && !isNativeOffline() && navigator.onLine && axios.isAxiosError(error) && error.code === 'ERR_NETWORK') {
+    if (!isNativeOffline() && navigator.onLine && axios.isAxiosError(error) && error.code === 'ERR_NETWORK') {
       toast.error(t('网络连接失败'), {
         id: 'network-connection-error',
         description: t('再试一次，反正时间是一种幻觉。——《银河搭车客指南》'),
@@ -167,7 +149,7 @@ export async function streamFetch(
   signal?: AbortSignal,
   extraHeaders?: Record<string, string>,
 ): Promise<{ url: string; init: RequestInit }> {
-  if (isOfflineDemo() || isNativeOffline()) { toast.info(t(OFFLINE_MESSAGE)); throw new Error(t(OFFLINE_MESSAGE)); }
+  if (isNativeOffline()) { toast.info(t(OFFLINE_MESSAGE)); throw new Error(t(OFFLINE_MESSAGE)); }
   const native = isNativePlatform();
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',

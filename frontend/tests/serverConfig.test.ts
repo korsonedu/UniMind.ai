@@ -20,6 +20,7 @@ test('原生 API、WS 和媒体跟随当前服务器，静态资源留在包内'
   } });
   mock.method(Capacitor, 'isNativePlatform', () => true);
   try {
+    assert.equal(getApiBaseUrl(), 'https://unimind-ai.com/api');
     setServerOrigin('http://127.0.0.1:8000/');
     assert.equal(data.get(SERVER_ORIGIN_STORAGE_KEY), 'http://127.0.0.1:8000');
     assert.equal(getApiBaseUrl(), 'http://127.0.0.1:8000/api');

@@ -4,8 +4,6 @@ import axios from 'axios';
 import { Preferences } from '@capacitor/preferences';
 import { isNativePlatform, getServerOrigin } from './serverConfig';
 import { nativeCacheKey } from './offlineCacheKey';
-import { createDemoNotes, createDemoNotebooks } from './demoSeed';
-import { DEMO_USER_ID } from './offlineSession';
 import api from './api';
 import type { Note, NoteDraft, Notebook } from './notes';
 
@@ -81,7 +79,7 @@ export function resetOfflineCache() {
 }
 
 export async function loadOfflineCache(userId?: number): Promise<OfflineCache | null> {
-  if (!userId || !Number.isSafeInteger(userId)) return null;
+  if (!userId || userId < 0 || !Number.isSafeInteger(userId)) return null;
   const origin = getServerOrigin();
   const desktop = storage(userId, origin);
   if (!desktop) return null;
@@ -97,8 +95,7 @@ export async function loadOfflineCache(userId?: number): Promise<OfflineCache | 
     if (epoch !== cacheEpoch || origin !== getServerOrigin()) return null;
     const next: OfflineCache = isValid(value) && value.userId === userId ? value : {
       version: 1, userId,
-      notes: userId === DEMO_USER_ID ? createDemoNotes() : [],
-      notebooks: userId === DEMO_USER_ID ? createDemoNotebooks() : [],
+      notes: [], notebooks: [],
       tags: [], practice: {}, outbox: [], updatedAt: now(),
     };
     cache = next; cacheUserId = userId; cacheOrigin = origin;
@@ -220,7 +217,7 @@ export function flushOfflineOutbox(userId: number) {
 async function syncOutbox(userId: number, signal: AbortSignal): Promise<{ synced: number; conflicts: number; notes: Note[]; cacheError?: boolean }> {
   const value = await loadOfflineCache(userId);
   const notes: Note[] = [];
-  if (!value || userId === DEMO_USER_ID || !navigator.onLine || !value.outbox.length) return { synced: 0, conflicts: 0, notes };
+  if (!value || !navigator.onLine || !value.outbox.length) return { synced: 0, conflicts: 0, notes };
   let synced = 0;
   let conflicts = 0;
   const writeConfig = { timeout: 30000, signal, __retryCount: 2 };
@@ -269,12 +266,4 @@ async function syncOutbox(userId: number, signal: AbortSignal): Promise<{ synced
     window.dispatchEvent(new CustomEvent('unimind:offline-sync', { detail: { synced, conflicts } }));
   }
   return { synced, conflicts, notes, cacheError };
-}
-
-/** Demo edits never enter the real account sync outbox. */
-export async function updateLocalDemo(update: (value: OfflineCache) => void) {
-  const value = await mutate(DEMO_USER_ID, update);
-  if (!value) throw new Error(t('离线存储不可用。'));
-  await scheduleWrite(true);
-  return value;
 }

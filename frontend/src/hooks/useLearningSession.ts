@@ -2,7 +2,7 @@ import { useEffect, type RefObject } from 'react';
 import { getCsrfToken } from '@/lib/api';
 import { getApiBaseUrl, getRegisteredAuthToken, isNativePlatform } from '@/lib/serverConfig';
 import { getLocale } from '@/i18n';
-import { isOfflineDemo, isNativeOffline } from '@/lib/offlineSession';
+import { isNativeOffline } from '@/lib/offlineSession';
 
 type Options = {
   enabled: boolean;
@@ -33,7 +33,7 @@ export function useLearningSession({ enabled, kind, courseId, questionIds, video
     let lastSent = '';
 
     const flush = () => {
-      if (!session || session.active < 1 || isOfflineDemo() || isNativeOffline()) return;
+      if (!session || session.active < 1 || isNativeOffline()) return;
       const body = JSON.stringify({
         session_id: session.id, kind, course_id: courseId || null,
         question_ids: JSON.parse(questionKey),
