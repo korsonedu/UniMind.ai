@@ -1,6 +1,6 @@
 # UniMind Android
 
-This native shell tracks the current web application (v1.5.1), including language preferences, account settings, institution workspaces, course authorization and saved courses. The unmerged KnowledgeBuilder implementation is not included.
+This native shell uses the shared web application, including language preferences, account settings, institution workspaces, course authorization and saved courses.
 
 ## Build
 
@@ -32,6 +32,8 @@ The corresponding backend must enable `CORS_ALLOW_CAPACITOR_ORIGINS=true` or exp
 ## Session recovery and verification
 
 Sign-in requires a working backend. An authenticated account can use its own cached data after a connection failure. Resuming the app or coming back online revalidates the session. An explicit authentication rejection revokes access. Android Back closes the active overlay or navigates within UniMind. On the workspace home and sign-in screen, Back keeps the current screen open.
+
+Settings → General → App updates shows the installed Android version and checks the official UniMind release feed. A newer release opens its APK download in the device browser. Android handles installation confirmation. Published updates must increment the Android version code and use the same release signing certificate as the previous APK.
 
 ```sh
 node --test tests/serverConfig.test.ts tests/offlineCache.test.ts tests/offlineSession.test.ts

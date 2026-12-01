@@ -8,6 +8,7 @@ import { useAgentConversation, type Bot, type Message } from '@/hooks/useAgentCo
 import { useAuthStore } from '@/store/useAuthStore';
 import { useChatUnreadStore } from '@/store/useChatUnreadStore';
 import { readRecovery, recoveryScope } from '@/lib/conversationRecovery';
+import { isNativePlatform } from '@/lib/serverConfig';
 import { queryClient } from '@/lib/queryClient';
 import { learningKey, type ProjectLearning } from '@/lib/projectLearning';
 import { activeWorkspace } from '@/lib/activeWorkspace';
@@ -27,6 +28,8 @@ export function XiaoYuChatProvider({ children }: { children: ReactNode }) {
   const restored = useRef<string>('');
   const recoveryProject = useRef<{ userId: number; projectId: number; conversationId: string } | null>(null);
   const [activated, setActivated] = useState(false);
+  const [initError, setInitError] = useState(false);
+  const [initAttempt, setInitAttempt] = useState(0);
   const pageHooksRef = useRef<PageChatHooks>({});
   const viewedRef = useRef<string | null>(null);
   const loadedUserIdRef = useRef<number | null>(null);
@@ -69,11 +72,15 @@ export function XiaoYuChatProvider({ children }: { children: ReactNode }) {
     initializingUserIdRef.current = userId;
     let cancelled = false;
     const init = async () => {
+      setInitError(false);
+      const native = isNativePlatform();
+      const config = native ? { timeout: 10000 } : {};
       try {
-        const { data: [found] } = await api.get<Bot[]>('/ai/bots/');
+        const { data: [found] } = await api.get<Bot[]>('/ai/bots/', config);
         if (cancelled) return;
         if (!found) {
-          toast.error(t('未找到小宇 bot'));
+          if (native) setInitError(true);
+          else toast.error(t('未找到小宇 bot'));
           return;
         }
         const saved = readRecovery(recoveryScope(userId, found.id));
@@ -81,7 +88,7 @@ export function XiaoYuChatProvider({ children }: { children: ReactNode }) {
         const lastProject = lastId && saved.conversations[lastId]?.projectId;
         recoveryProject.current = lastId && lastProject ? { userId, projectId: lastProject, conversationId: lastId } : null;
         setBot(found);
-        const hRes = await api.get('/ai/history/', { params: { bot_id: found.id } });
+        const hRes = await api.get('/ai/history/', { ...config, params: { bot_id: found.id } });
         if (cancelled) return;
         if (Array.isArray(hRes.data) && hRes.data.length > 0) {
           const allMsgs: Message[] = restoreVisualSteps(
@@ -92,7 +99,10 @@ export function XiaoYuChatProvider({ children }: { children: ReactNode }) {
           setSessions(groupIntoSessions(allMsgs));
         }
       } catch {
-        if (!cancelled) toast.error(t('小宇加载失败'));
+        if (!cancelled) {
+          if (native) setInitError(true);
+          else toast.error(t('小宇加载失败'));
+        }
       } finally {
         if (initializingUserIdRef.current === userId) initializingUserIdRef.current = null;
         if (!cancelled) {
@@ -106,7 +116,7 @@ export function XiaoYuChatProvider({ children }: { children: ReactNode }) {
       cancelled = true;
       if (initializingUserIdRef.current === userId) initializingUserIdRef.current = null;
     };
-  }, [shouldActivate, userId, setBot, setInitialized, setSessions, groupIntoSessions]);
+  }, [shouldActivate, userId, initAttempt, setBot, setInitialized, setSessions, groupIntoSessions]);
 
 
   const viewed = location.pathname === '/xiaoyu' ? conversationId : null;
@@ -119,6 +129,12 @@ export function XiaoYuChatProvider({ children }: { children: ReactNode }) {
   useEffect(() => () => resetUnread(), [resetUnread]);
 
   const activate = useCallback(() => setActivated(true), []);
+  const retryInitialization = useCallback(() => {
+    loadedUserIdRef.current = null;
+    setInitialized(false);
+    setInitError(false);
+    setInitAttempt(value => value + 1);
+  }, [setInitialized]);
   const setPageHooks = useCallback((hooks: PageChatHooks | null) => {
     pageHooksRef.current = hooks ?? {};
   }, []);
@@ -219,8 +235,8 @@ export function XiaoYuChatProvider({ children }: { children: ReactNode }) {
   useEffect(() => () => { ++openSequence.current; }, [userId]);
 
   const value = useMemo(
-    () => ({ chat, unreadIds, activate, setPageHooks, openProject, openingProject }),
-    [chat, unreadIds, activate, setPageHooks, openProject, openingProject],
+    () => ({ chat, unreadIds, activate, initError, retryInitialization, setPageHooks, openProject, openingProject }),
+    [chat, unreadIds, activate, initError, retryInitialization, setPageHooks, openProject, openingProject],
   );
   return <XiaoYuChatContext.Provider value={value}>{children}</XiaoYuChatContext.Provider>;
 }

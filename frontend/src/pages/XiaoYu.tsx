@@ -17,6 +17,7 @@ import NativeSessionSidebar from '@/components/NativeSessionSidebar';
 import { useNotesSidebarAvailability, WorkbenchSidebarContext } from '@/components/WorkspaceContext';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useXiaoYuChat } from './xiaoyu/xiaoYuChatContext';
+import { Button } from '@/components/ui/button';
 import '@/components/workbench/workbench.css';
 import { WorkbenchOverviewBanner } from '@/components/workbench/WorkbenchOverviewBanner';
 import { WorkbenchSourcesPane } from '@/components/workbench/WorkbenchSourcesPane';
@@ -44,10 +45,14 @@ const SKILLS = [
 
 export const XiaoYu = () => {
   useLocale();
-  const { chat } = useXiaoYuChat();
+  const { chat, initError, retryInitialization } = useXiaoYuChat();
   const userId = useAuthStore(state => state.user?.id);
   const projectId = personalWorkbenchProjectId(chat.projectId);
   const key = `${userId}:${chat.projectId}`;
+  if (initError) return <div className="flex h-full flex-col items-center justify-center gap-3 p-4">
+    <p role="status" className="text-sm text-muted-foreground">{t('小宇加载失败')}</p>
+    <Button variant="outline" onClick={retryInitialization}>{t('重试')}</Button>
+  </div>;
   return projectId === null ? <XiaoYuProject key={key} /> : <XiaoYuWorkbench key={key} projectId={projectId} />;
 };
 

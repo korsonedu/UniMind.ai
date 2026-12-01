@@ -1,4 +1,4 @@
-import { activeWorkspace } from '@/lib/activeWorkspace';
+import { activeWorkspace, spaceStorageKey } from '@/lib/activeWorkspace';
 import { companionProjectId, companionReturnHref } from '@/lib/companionVideo';
 import { useXiaoYuChat } from '@/pages/xiaoyu/xiaoYuChatContext';
 import { getLocale, t, useLocale } from '@/i18n';
@@ -11,7 +11,7 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { useQuery } from '@tanstack/react-query';
 import { queryClient } from '@/lib/queryClient';
 import { queryKeys } from '@/lib/queryKeys';
-import { HOME_PATH, LEARNING_MEMORY_AUTHORIZE_PATH, getLoginPath } from '@/lib/routing';
+import { HOME_PATH, LEARNING_MEMORY_AUTHORIZE_PATH, getLoginPath, getReturnTo } from '@/lib/routing';
 import { FEATURES } from './store/useInstitutionStore';
 const MainLayout = lazy(() => import('./layouts/MainLayout').then(m => ({ default: m.MainLayout })));
 import { useAuthStore } from './store/useAuthStore';
@@ -23,7 +23,7 @@ import api from '@/lib/api';
 import { Toaster, toast } from 'sonner';
 import { App as NativeApp } from '@capacitor/app';
 import { isNativeOffline, keepNativeSession } from '@/lib/offlineSession';
-import { isNativePlatform } from '@/lib/serverConfig';
+import { getServerOrigin, isNativePlatform } from '@/lib/serverConfig';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { XiaoYuChatHost } from './pages/xiaoyu/XiaoYuChatProvider';
 import { useWorkspace } from '@/lib/workspace';
@@ -88,7 +88,17 @@ const RequireAuth = ({ children }: { children: ReactNode }) => {
   return children;
 };
 
-const HomeRedirect = () => <Navigate to={HOME_PATH} replace />;
+const resumablePath = /^\/(?:xiaoyu(?:\/practice\/[\da-f-]+)?|courses|course\/\d+|notes(?:\/\d+)?)\/?$/i;
+const resumeKey = (userId: number) => spaceStorageKey(`mobile-resume:${getServerOrigin()}:${userId}`);
+const HomeRedirect = () => {
+  const userId = useAuthStore(state => state.user?.id);
+  let target = HOME_PATH;
+  if (isNativePlatform() && userId) {
+    const saved = getReturnTo(localStorage.getItem(resumeKey(userId)));
+    if (resumablePath.test(saved.split(/[?#]/, 1)[0])) target = saved;
+  }
+  return <Navigate to={target} replace />;
+};
 
 const LegacyRedirect = ({ to }: { to: string }) => {
   const { search, hash } = useLocation();
@@ -199,15 +209,24 @@ const RootRedirect = () => {
   return <Suspense fallback={<div className="min-h-dvh bg-[#080b0f]" aria-hidden="true" />}><Landing /></Suspense>;
 };
 
-// Keep the initial workspace hidden until its configuration and chat are ready.
 const WorkspaceEntry = () => {
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
+  const native = isNativePlatform();
+  const userId = useAuthStore(state => state.user?.id);
   const { chat, activate } = useXiaoYuChat();
   const { loading, hasFeature, fetchFeatures } = useInstitutionStore();
   const [entered, setEntered] = useState(false);
   const needsChat = pathname === '/xiaoyu' && hasFeature('ai.assistant');
   const waiting = loading || (needsChat && !chat.initialized);
 
+  useEffect(() => {
+    if (!native || !userId || !resumablePath.test(pathname)) return;
+    const params = new URLSearchParams(search);
+    params.delete('new');
+    if (pathname.startsWith('/course/')) params.delete('t');
+    const query = params.toString();
+    localStorage.setItem(resumeKey(userId), query ? `${pathname}?${query}` : pathname);
+  }, [native, pathname, search, userId]);
   useEffect(() => {
     if (useInstitutionStore.getState().loading) void fetchFeatures();
   }, [fetchFeatures]);
@@ -221,7 +240,7 @@ const WorkspaceEntry = () => {
   return <RequireAuth>
     {!entered && <PageLoader />}
     <Suspense fallback={entered ? <PageLoader /> : null}>
-      {(entered || !waiting) && <div className="contents" ref={reveal}><MainLayout /></div>}
+      {(native || entered || !waiting) && <div className="contents" ref={reveal}><MainLayout /></div>}
     </Suspense>
   </RequireAuth>;
 };

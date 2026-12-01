@@ -11,6 +11,7 @@ import { ArrowUUpLeft, CodeBlock, Function as FunctionIcon, Link as LinkIcon, Li
 import { NoteMath } from './NoteMath';
 import NoteDialog, { type NoteDialogOptions } from './NoteDialog';
 import { notebookPath, notesApi, type Note, type NoteDraft, type Notebook } from '@/lib/notes';
+import { useIsMobile } from '@/lib/useIsMobile';
 
 interface Props {
   note: Note; notebooks: Notebook[]; onChange: (patch: Partial<NoteDraft>) => void;
@@ -19,6 +20,7 @@ interface Props {
 export default function NoteEditor({ note, notebooks, onChange, onOpen, autoFocus = false, compact = false }: Props) {
   const locale = useLocale();
   const navigate = useNavigate();
+  const isMobile = useIsMobile();
   const [dialog, setDialog] = useState<NoteDialogOptions | null>(null);
   const [linkQuery, setLinkQuery] = useState<{ from: number; to: number; query: string } | null>(null);
   const [tagInput, setTagInput] = useState(note.tags.join(', '));
@@ -98,10 +100,11 @@ export default function NoteEditor({ note, notebooks, onChange, onOpen, autoFocu
     {showOutline && <nav className="notes-outline" aria-label={t('笔记目录')}>{headings.length ? headings.map(heading => <button type="button" key={heading.pos} style={{ paddingLeft: `${(heading.level - 1) * 12 + 8}px` }} onClick={() => { if (!editor) return; editor.commands.setTextSelection(heading.pos + 1); editor.view.domAtPos(heading.pos + 1).node.parentElement?.scrollIntoView({ block: 'center', behavior: 'smooth' }); editor.commands.focus(); }}>{heading.text || t('无标题')}</button>) : <span>{t('暂无标题')}</span>}</nav>}
     <div className="notes-editor-body" onClick={event => {
       const anchor = (event.target as HTMLElement).closest('a');
+      const follow = isMobile || event.metaKey || event.ctrlKey;
       const match = anchor?.getAttribute('href')?.match(/^\/notes\/(\d+)$/);
-      if (match) { event.preventDefault(); if (event.metaKey || event.ctrlKey) onOpen(Number(match[1])); }
+      if (match) { event.preventDefault(); if (follow) onOpen(Number(match[1])); }
       const courseLink = anchor?.getAttribute('href')?.match(/^\/course\/[1-9]\d*\?t=\d+(?:\.\d+)?$/);
-      if (courseLink && (event.metaKey || event.ctrlKey)) { event.preventDefault(); navigate(courseLink[0]); }
+      if (courseLink && follow) { event.preventDefault(); navigate(courseLink[0]); }
     }}>
       <EditorContent editor={editor} />
       {linkQuery && <div className="notes-link-picker" role="dialog" aria-label={t('链接笔记')}>

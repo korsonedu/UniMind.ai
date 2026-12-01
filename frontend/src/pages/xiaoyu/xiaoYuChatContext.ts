@@ -17,6 +17,8 @@ export interface XiaoYuChatContextValue {
   openProject: (id: number, conversationId?: string, draft?: string) => Promise<void>;
   openingProject: boolean;
   activate: () => void;
+  initError: boolean;
+  retryInitialization: () => void;
   setPageHooks: (hooks: PageChatHooks | null) => void;
 }
 

@@ -11,6 +11,8 @@ import { useLearningSession } from '@/hooks/useLearningSession';
 import { cachePractice, getCachedPractice, offlineCacheSupported } from '@/lib/offlineData';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useNotesSidebarAvailability } from '@/components/WorkspaceContext';
+import { isNativeOffline, subscribeOffline } from '@/lib/offlineSession';
+import axios from 'axios';
 
 interface QuestionItem {
   id: number;
@@ -76,7 +78,12 @@ const PracticeSessionContent: React.FC<{ sessionId?: string }> = ({ sessionId })
 
   const [phase, setPhase] = useState<Phase>('loading');
   const [questions, setQuestions] = useState<QuestionItem[]>([]);
-  const [currentIdx, setCurrentIdx] = useState(0);
+  const progressKey = `practice:${sessionId}:index`;
+  const pendingKey = `practice:${sessionId}:pending`;
+  const [savedIndex, setCurrentIdx] = useState(() => Math.max(0, Number.parseInt(localStorage.getItem(progressKey) || '', 10) || 0));
+  const currentIdx = Math.min(savedIndex, Math.max(0, questions.length - 1));
+  const [submissionPending, setSubmissionPending] = useState(() => localStorage.getItem(pendingKey) === '1');
+  const checking = React.useRef(false);
   const [answers, setAnswers] = useState<Record<number, string>>(() => {
     if (!sessionId) return {};
     const saved = localStorage.getItem(`practice:${sessionId}:answers`);
@@ -88,7 +95,7 @@ const PracticeSessionContent: React.FC<{ sessionId?: string }> = ({ sessionId })
   const [startTime] = useState(Date.now);
   const [isMobile, setIsMobile] = useState(() => window.matchMedia('(max-width: 767px)').matches);
   const [elapsed, setElapsed] = useState(0);
-  useNotesSidebarAvailability((questions.length > 0 || !!submitResult?.results.length) && !error && phase !== 'loading');
+  useNotesSidebarAvailability((questions.length > 0 || !!submitResult?.results.length) && phase !== 'loading');
   useLearningSession({ enabled: phase === 'answering' && !offline && questions.length > 0,
     kind: 'practice', questionIds: questions.map(question => question.id) });
   useEffect(() => {
@@ -96,6 +103,19 @@ const PracticeSessionContent: React.FC<{ sessionId?: string }> = ({ sessionId })
     const timer = setInterval(() => setElapsed(Math.floor((Date.now() - startTime) / 1000)), 1000);
     return () => clearInterval(timer);
   }, [phase, startTime]);
+  useEffect(() => {
+    if (sessionId && questions.length) localStorage.setItem(progressKey, String(currentIdx));
+  }, [sessionId, questions.length, currentIdx, progressKey]);
+
+  const recordResult = useCallback((result: SubmitResponse, items: QuestionItem[]) => {
+    setSubmitResult(result);
+    setSubmissionPending(false);
+    setPhase('results');
+    setError('');
+    localStorage.removeItem(pendingKey);
+    localStorage.removeItem(`practice:${sessionId}:answers`);
+    if (userId && sessionId && offlineCacheSupported()) void cachePractice(userId, sessionId, items, result);
+  }, [pendingKey, sessionId, userId]);
 
   // ── Mobile detection ─────────────────────────────────
   useEffect(() => {
@@ -124,10 +144,10 @@ const PracticeSessionContent: React.FC<{ sessionId?: string }> = ({ sessionId })
       .then((res) => {
         const questions = res.data.questions || [];
         const result = res.data.result || null;
-        if (userId && offlineCacheSupported()) void cachePractice(userId, sessionId, questions, result);
         if (result) {
-          setSubmitResult(result); setPhase('results');
+          recordResult(result, questions);
         } else if (questions.length) {
+          if (userId && offlineCacheSupported()) void cachePractice(userId, sessionId, questions, null);
           setQuestions(questions);
           setPhase('answering');
         } else {
@@ -145,7 +165,7 @@ const PracticeSessionContent: React.FC<{ sessionId?: string }> = ({ sessionId })
         }
         setError(formatApiErrorToast(err, t('加载题目失败')));
       });
-  }, [sessionId, userId]);
+  }, [sessionId, userId, recordResult]);
 
   // ── Keyboard navigation ──────────────────────────────
   const handleKeyDown = useCallback((e: KeyboardEvent) => {
@@ -206,9 +226,46 @@ const PracticeSessionContent: React.FC<{ sessionId?: string }> = ({ sessionId })
     persistAnswers(updated);
   };
 
-  // ── Submit ───────────────────────────────────────────
+  const checkSubmission = useCallback(async () => {
+    if (!sessionId || !submissionPending || phase !== 'answering' || checking.current) return;
+    checking.current = true;
+    setError(t('正在检查提交结果…'));
+    try {
+      const { data } = await api.get(`/ai/practice/session/${sessionId}/`, { timeout: 10000 });
+      setOffline(false);
+      if (data.result) {
+        recordResult(data.result, questions);
+      } else {
+        // Leave the idempotent submission under the learner's control.
+        localStorage.removeItem(pendingKey);
+        setSubmissionPending(false);
+        setError(t('暂未查到提交结果，可以重试提交。'));
+      }
+    } catch {
+      setError(t('暂时无法确认提交结果，请联网后再检查。'));
+    } finally {
+      checking.current = false;
+    }
+  }, [sessionId, submissionPending, phase, recordResult, questions, pendingKey]);
+  useEffect(() => {
+    if (!submissionPending || phase !== 'answering') return;
+    const reconnect = () => { if (navigator.onLine && !isNativeOffline()) void checkSubmission(); };
+    const resume = () => { if (document.visibilityState === 'visible') reconnect(); };
+    window.addEventListener('online', reconnect);
+    document.addEventListener('visibilitychange', resume);
+    const unsubscribe = subscribeOffline(reconnect);
+    return () => {
+      window.removeEventListener('online', reconnect);
+      document.removeEventListener('visibilitychange', resume);
+      unsubscribe();
+    };
+  }, [submissionPending, phase, checkSubmission]);
+
   const handleSubmit = async () => {
-    if (offline) return;
+    if (offline || submissionPending || !sessionId) return;
+    localStorage.setItem(pendingKey, '1');
+    setSubmissionPending(true);
+    setError('');
     setPhase('submitting');
     const answerList: AnswerEntry[] = questions.map((q) => ({
       question_id: q.id,
@@ -220,13 +277,16 @@ const PracticeSessionContent: React.FC<{ sessionId?: string }> = ({ sessionId })
         session_id: sessionId,
         answers: answerList,
       }, { timeout: Math.max(1, questions.length) * 130000 });
-      setSubmitResult(res.data);
-      setPhase('results');
-      if (userId && sessionId && offlineCacheSupported()) void cachePractice(userId, sessionId, questions, res.data);
-      // Clean up localStorage
-      localStorage.removeItem(`practice:${sessionId}:answers`);
+      recordResult(res.data, questions);
     } catch (err: unknown) {
-      setError(formatApiErrorToast(err, t('提交失败')));
+      const status = axios.isAxiosError(err) ? err.response?.status : undefined;
+      if (status && status < 500 && status !== 409) {
+        localStorage.removeItem(pendingKey);
+        setSubmissionPending(false);
+        setError(formatApiErrorToast(err, t('提交失败')));
+      } else {
+        setError(t('暂时无法确认提交结果，请联网后再检查。'));
+      }
       setPhase('answering');
     }
   };
@@ -235,13 +295,19 @@ const PracticeSessionContent: React.FC<{ sessionId?: string }> = ({ sessionId })
   const timeStr = t('{0}分{1}秒', { 0: Math.floor(timeSpent / 60), 1: timeSpent % 60 });
 
   // ── Touch swipe ──────────────────────────────────────
-  const touchStartRef = React.useRef(0);
+  const touchStartRef = React.useRef<{ x: number; y: number } | null>(null);
   const onTouchStart = (e: React.TouchEvent) => {
-    touchStartRef.current = e.touches[0].clientX;
+    touchStartRef.current = null;
+    if (e.touches.length !== 1 || (e.target instanceof Element && e.target.closest('input, textarea, [contenteditable], a'))) return;
+    const { clientX: x, clientY: y } = e.touches[0];
+    if (x >= 24 && x <= window.innerWidth - 24) touchStartRef.current = { x, y };
   };
   const onTouchEnd = (e: React.TouchEvent) => {
-    if (phase !== 'answering') return;
-    const diff = touchStartRef.current - e.changedTouches[0].clientX;
+    const start = touchStartRef.current;
+    touchStartRef.current = null;
+    if (!start || phase !== 'answering') return;
+    const diff = start.x - e.changedTouches[0].clientX;
+    if (Math.abs(diff) <= Math.abs(start.y - e.changedTouches[0].clientY) * 1.5) return;
     if (diff > 50 && currentIdx < questions.length - 1) setCurrentIdx(currentIdx + 1);
     if (diff < -50 && currentIdx > 0) setCurrentIdx(currentIdx - 1);
   };
@@ -391,12 +457,17 @@ const PracticeSessionContent: React.FC<{ sessionId?: string }> = ({ sessionId })
       </div>
 
       {offline && <div className="mx-4 mt-3 rounded-xl bg-amber-50 px-4 py-2 text-xs leading-5 text-amber-700" role="status">{t('离线只读：可查看已缓存的题目和结果，暂不能作答或提交。')}</div>}
+      {(error || submissionPending) && <div className="mx-4 mt-3 text-sm text-muted-foreground" role="status">
+        {error || t('上次提交结果待确认。')}
+        {submissionPending && <button type="button" className="ml-2 min-h-11 underline" onClick={() => void checkSubmission()}>{t('检查提交结果')}</button>}
+      </div>}
 
       {/* Question area */}
       <div
         className="um-xy-practice-scroll flex-1 overflow-y-auto px-4 py-6"
         onTouchStart={onTouchStart}
         onTouchEnd={onTouchEnd}
+        onTouchCancel={() => { touchStartRef.current = null; }}
       >
         <div className="max-w-lg mx-auto">
           {/* KP tag */}
@@ -488,7 +559,7 @@ const PracticeSessionContent: React.FC<{ sessionId?: string }> = ({ sessionId })
             <button
               type="button"
               onClick={handleSubmit}
-              disabled={offline || !allAnswered}
+              disabled={offline || submissionPending || !allAnswered}
               className="um-xy-practice-submit flex items-center gap-1.5 px-4 py-2 text-sm font-medium bg-stone-900 text-white rounded-lg disabled:bg-stone-300 disabled:cursor-not-allowed hover:bg-stone-800 transition-colors"
             >
               <Check className="w-4 h-4" />

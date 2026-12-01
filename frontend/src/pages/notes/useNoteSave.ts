@@ -5,6 +5,7 @@ import { noteDraft, notesApi, type Note, type NoteDraft } from '@/lib/notes';
 import { flushOfflineOutbox, offlineCacheSupported, queueNoteSave, removeQueuedNote } from '@/lib/offlineData';
 import { isNativeOffline } from '@/lib/offlineSession';
 import { useAuthStore } from '@/store/useAuthStore';
+import { isNativePlatform } from '@/lib/serverConfig';
 
 export function useNoteSave(onSaved: (note: Note) => void) {
   useLocale();
@@ -94,7 +95,14 @@ export function useNoteSave(onSaved: (note: Note) => void) {
   useEffect(() => {
     if (!dirty || error) return;
     const timer = window.setTimeout(() => { void flush().catch(() => {}); }, 700);
-    return () => window.clearTimeout(timer);
+    const saveOnHide = () => {
+      if (document.visibilityState === 'hidden') void flush().catch(() => {});
+    };
+    if (isNativePlatform()) document.addEventListener('visibilitychange', saveOnHide);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', saveOnHide);
+    };
   }, [note, dirty, error, flush]);
   useEffect(() => {
     const protect = (event: BeforeUnloadEvent) => {

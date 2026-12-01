@@ -188,6 +188,7 @@
 @media (max-width: 767px) {
   .um-app-shell[data-mobile-notes] {
     --um-font-family: var(--m-font-sans);
+    height: var(--um-mobile-visual-height, 100dvh);
     font-family: var(--m-font-sans);
     font-variant-numeric: normal;
   }
@@ -629,6 +630,10 @@
   }
   .notes-page .notes-tags input::placeholder { color: var(--m-ink-muted); }
   .notes-page .notes-editor-toolbar {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background: var(--m-chat-canvas);
     flex-wrap: nowrap;
     justify-content: flex-start;
     align-items: center;
@@ -645,8 +650,8 @@
   .notes-page .notes-editor-toolbar > :is(button, div) { flex: none; }
   .notes-page .notes-editor-toolbar > button {
     min-width: 0;
-    min-height: 36px;
-    height: 36px;
+    min-height: 44px;
+    height: 44px;
     padding: 0 10px;
     border-radius: 8px;
     font-size: 12.5px;
@@ -654,10 +659,10 @@
   }
   .notes-page .notes-editor-toolbar > div { flex-wrap: nowrap; gap: 2px; }
   .notes-page .notes-editor-toolbar .notes-icon-button {
-    width: 36px;
-    height: 36px;
-    min-width: 36px;
-    min-height: 36px;
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
     padding: 0;
     border-radius: 8px;
     color: var(--m-ink-secondary);
@@ -667,6 +672,14 @@
     color: var(--m-accent);
   }
   .notes-page .notes-editor-toolbar button:focus-visible { outline: 2px solid var(--m-accent); outline-offset: -3px; }
+  .notes-phone-done {
+    min-height: 44px;
+    min-width: 44px;
+    padding-inline: 8px;
+    color: var(--m-accent);
+    font-weight: 600;
+    white-space: nowrap;
+  }
   .notes-page .notes-prose,
   .notes-page .notes-prose p {
     font-size: var(--um-font-notes, 16px);

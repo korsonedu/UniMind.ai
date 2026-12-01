@@ -1,4 +1,4 @@
-import { isNativeOffline } from '@/lib/offlineSession';
+import { isNativeOffline, subscribeOffline } from '@/lib/offlineSession';
 import { getLocale, t, useLocale } from '@/i18n';
 import { SelectField, SelectOption } from '@/components/ui/select';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
@@ -138,8 +138,14 @@ export default function NotesPage() {
       } catch { /* keep queued for the next online event */ }
     };
     void sync();
-    window.addEventListener('online', sync);
-    return () => { active = false; window.removeEventListener('online', sync); };
+    const reconnect = () => {
+      if (!navigator.onLine || isNativeOffline()) return;
+      reload();
+      void sync();
+    };
+    window.addEventListener('online', reconnect);
+    const unsubscribe = subscribeOffline(reconnect);
+    return () => { active = false; window.removeEventListener('online', reconnect); unsubscribe(); };
   }, [userId, reload, syncSaved]);
   const listKey = JSON.stringify([query, folder, tag, view, refresh]);
   const [previousListKey, setPreviousListKey] = useState(listKey);
@@ -462,6 +468,11 @@ export default function NotesPage() {
             {note ? `${t(status)}${dirty && status === '已保存' ? t(' · 未保存') : ''}` : ''}
           </span>
           <div className="notes-phone-toolbar-actions">
+            {note && !pageError && !note.deleted_at && !citedLine && <button type="button" className="notes-phone-done"
+              onMouseDown={event => event.preventDefault()} disabled={busy} onClick={() => {
+                if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+                void flush().catch(() => {});
+              }}>{t('完成')}</button>}
             {note && !pageError && !note.deleted_at && (
               <button type="button" className="um-agent-icon-button" aria-label={note.is_favorite ? t('取消收藏') : t('收藏')} aria-pressed={note.is_favorite} disabled={busy} onClick={() => change({ is_favorite: !note.is_favorite })}>
                 <Star size={18} weight={note.is_favorite ? 'fill' : 'regular'} className={note.is_favorite ? 'notes-phone-star-active' : undefined} />

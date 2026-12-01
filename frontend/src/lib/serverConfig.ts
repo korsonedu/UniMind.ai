@@ -2,7 +2,7 @@ import { Capacitor } from '@capacitor/core';
 export const SERVER_ORIGIN_STORAGE_KEY = 'unimind:server-origin';
 export const SERVER_ORIGIN_CHANGED_EVENT = 'unimind:server-origin-changed';
 
-const PRODUCTION_ORIGIN = 'https://unimind-ai.com';
+export const PRODUCTION_ORIGIN = 'https://unimind-ai.com';
 
 export const SERVER_ORIGIN_PRESETS = [
   { label: 'USB 调试 (adb reverse)', origin: 'http://127.0.0.1:8000' },

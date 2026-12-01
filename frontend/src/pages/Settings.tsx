@@ -4,6 +4,8 @@ import { LanguageSelect } from '@/components/LanguageSelect';
 import { t, useLocale } from '@/i18n';
 import { SelectField, SelectOption } from '@/components/ui/select';
 import { DesktopSettings } from '@/components/DesktopSettings';
+import { AndroidUpdateSettings } from '@/components/AndroidUpdateSettings';
+import { Capacitor } from '@capacitor/core';
 import { ThemeSceneSwitch } from '@/components/settings/ThemeSceneSwitch';
 import { APP_VERSION, APP_BUILD } from '@/constants/version';
 import NoteAISettings from './notes/NoteAISettings';
@@ -246,6 +248,7 @@ export const Settings: React.FC = () => {
           <footer className="um-settings-footer"><Button type="button" variant="outline" onClick={() => { setTheme('system'); setExperience({ readingSize: DEFAULT_EXPERIENCE.readingSize, density: DEFAULT_EXPERIENCE.density, reduceMotion: DEFAULT_EXPERIENCE.reduceMotion }); toast.success(t("已恢复外观默认设置")); }}><ArrowCounterClockwise size={16} />{t("恢复外观默认")}</Button></footer>
         </>}
         {current?.id === 'general' && <>
+          {Capacitor.getPlatform() === 'android' && <AndroidUpdateSettings />}
           {nativePlatform && <>
             <h3 className="um-settings-group-title">{t('服务器连接')}</h3>
             <section className="um-settings-group" aria-label={t('服务器连接')}>

@@ -68,7 +68,7 @@ export const MainLayout: React.FC = () => {
   const navItems = NAV_ITEMS.map(item => ({ ...item, label: t(item.label), mobileLabel: t(item.mobileLabel) }));
   const tourSteps = TOUR_STEPS.map(step => ({ ...step, title: t(step.title), content: t(step.content) }));
   const location = useLocation();
-  const { chat: projectChat } = useXiaoYuChat();
+  const { chat: projectChat, initError } = useXiaoYuChat();
   const routeFor = (path: string) => ['/notes', '/xiaoyu'].includes(path)
     ? learningUrl(path, projectChat.projectId, projectChat.activeSessionId !== null ? projectChat.conversationId : undefined) : path;
   const navigationType = useNavigationType();
@@ -432,7 +432,7 @@ export const MainLayout: React.FC = () => {
     <div ref={shellRef} data-mobile-xiaoyu={mobileXiaoyu || undefined} data-mobile-notes={(isMobile && inNotesPage) || undefined} data-mobile-canvas={isMobilePracticeCanvas || undefined} data-mobile-immersive={isMobileImmersivePage || undefined} className="um-app-shell flex flex-col h-dvh bg-background text-foreground overflow-hidden font-sans selection:bg-primary selection:text-primary-foreground" data-nav-history={historyIndex > 0 || historyIndex < historyEnd ? 'true' : undefined}>
       <header className="um-window-toolbar" aria-label={t('工作区功能区')} inert={mobileNoteScreen}>
         {!isMobile && <SpaceSwitcher />}
-        {isMobile && !mobileXiaoyu && isMobileTopLevel && (
+        {isMobile && isMobileTopLevel && (!mobileXiaoyu || !projectChat.initialized || initError) && (
           <GlobalMobileDrawer
             open={mobileMenuOpen}
             onOpenChange={open => { if (open && sidebarVisible) closeNotes(); setMobileMenuOpen(open); }}
