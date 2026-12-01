@@ -5,6 +5,7 @@ import { useBlocker, useNavigate } from 'react-router-dom';
 import { noteDraft, notesApi, type Note, type NoteDraft } from '@/lib/notes';
 import { cacheNote, cacheNotes, loadOfflineCache } from '@/lib/offlineData';
 import { useAuthStore } from '@/store/useAuthStore';
+import { isNativeOffline, subscribeOffline } from '@/lib/offlineSession';
 import NoteEditor from './NoteEditor';
 import { useNoteSave } from './useNoteSave';
 import '@/styles/notes.css';
@@ -57,10 +58,11 @@ export default function NotesSidebar({ userId, initialNoteId, openRequest, visib
       if (creation.current || (!currentId.current && (draftRef.current.content.trim() || draftRef.current.title.trim()))) { event.preventDefault(); event.returnValue = ''; }
     };
     const sync = () => { void flush().catch(() => {}); };
+    const unsubscribe = subscribeOffline(() => { if (visible && !isNativeOffline()) sync(); });
     window.addEventListener('beforeunload', protect);
     window.addEventListener('online', sync);
-    return () => { window.removeEventListener('beforeunload', protect); window.removeEventListener('online', sync); };
-  }, [flush]);
+    return () => { window.removeEventListener('beforeunload', protect); window.removeEventListener('online', sync); unsubscribe(); };
+  }, [flush, visible]);
 
   const readNote = useCallback(async (id: number) => {
     const cached = await loadOfflineCache(userId);
@@ -188,7 +190,7 @@ export default function NotesSidebar({ userId, initialNoteId, openRequest, visib
 
   return <aside className="um-notes-sidebar notes-workspace" aria-label={fullScreen ? undefined : t('笔记侧栏')} onKeyDown={event => { if (event.key === 'Escape' && pickerOpen && !event.defaultPrevented) { event.preventDefault(); event.stopPropagation(); setPickerOpen(false); } }}>
     {fullScreen ? <header className="um-notes-screen-header">
-      <button type="button" ref={backButton} data-native-back-close={visible || undefined} aria-label={t('返回')} onClick={onClose}><ArrowLeft size={21} /></button>
+      <button type="button" ref={backButton} data-native-back-close={visible || undefined} aria-label={t('返回')} onClick={() => pickerOpen ? setPickerOpen(false) : onClose()}><ArrowLeft size={21} /></button>
       <button type="button" className="um-notes-screen-title" aria-label={pickerOpen ? t('返回当前笔记') : t('切换笔记')} aria-expanded={pickerOpen} aria-controls="um-notes-picker" disabled={disabled} onClick={togglePicker}>
         <span>{pickerOpen ? t('选择笔记') : t('笔记')}</span><CaretDown size={13} weight="bold" />
       </button>
@@ -220,6 +222,11 @@ export default function NotesSidebar({ userId, initialNoteId, openRequest, visib
       </button>)}{!matches.length && <div className="um-notes-picker-empty"><FileText size={28} /><p>{query.trim() ? t('没有找到相关笔记') : favorites ? t('还没有收藏的笔记') : t('还没有笔记')}</p><span>{query.trim() ? t('换个关键词，或新建一篇记录。') : t('点击右上角的 +，开始记录。')}</span></div>}</div>
     </section>}
     {!pickerOpen && listError && <p className="um-notes-list-error">{listError}<button type="button" onClick={() => setRefresh(value => value + 1)}>{t('刷新')}</button></p>}
-    <footer className="um-notes-sidebar-footer"><span role="status" data-error={!!(message || error)}><i />{loading ? t('正在加载…') : creating ? t('正在创建…') : message || error ? t('内容已保留，尚未保存') : note ? t(status) : t('尚未创建笔记')}</span>{!fullScreen && <span>{t('关闭侧栏可继续学习')}</span>}</footer>
+    <footer className="um-notes-sidebar-footer"><span role="status" data-error={!!(message || error)}><i />{loading ? t('正在加载…') : creating ? t('正在创建…') : message || error ? t('内容已保留，尚未保存') : note ? t(status) : t('尚未创建笔记')}</span>{fullScreen && !pickerOpen
+      ? <button type="button" className="notes-phone-done" disabled={disabled || !!note?.deleted_at} onMouseDown={event => event.preventDefault()} onClick={() => {
+        if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+        void run(() => {});
+      }}>{t('完成')}</button>
+      : !fullScreen && <span>{t('关闭侧栏可继续学习')}</span>}</footer>
   </aside>;
 }

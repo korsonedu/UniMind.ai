@@ -1,7 +1,6 @@
-import { activeWorkspace } from '@/lib/activeWorkspace';
+import { activeWorkspace, spaceStorageKey } from '@/lib/activeWorkspace';
 import { companionProjectId, companionReturnHref } from '@/lib/companionVideo';
 import { useXiaoYuChat } from '@/pages/xiaoyu/xiaoYuChatContext';
-import { OfflineTrialPage } from '@/components/OfflineTrialPage';
 import { getLocale, t, useLocale } from '@/i18n';
 import { saveLanguagePreference } from '@/lib/languagePreference';
 import { createBrowserRouter, redirectDocument, RouterProvider, Navigate, Outlet, useLocation, useParams, useSearchParams } from 'react-router-dom';
@@ -12,7 +11,7 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { useQuery } from '@tanstack/react-query';
 import { queryClient } from '@/lib/queryClient';
 import { queryKeys } from '@/lib/queryKeys';
-import { HOME_PATH, LEARNING_MEMORY_AUTHORIZE_PATH, getLoginPath } from '@/lib/routing';
+import { HOME_PATH, LEARNING_MEMORY_AUTHORIZE_PATH, getLoginPath, getReturnTo } from '@/lib/routing';
 import { FEATURES } from './store/useInstitutionStore';
 const MainLayout = lazy(() => import('./layouts/MainLayout').then(m => ({ default: m.MainLayout })));
 import { useAuthStore } from './store/useAuthStore';
@@ -23,8 +22,8 @@ import { PageLoader } from '@/components/PageLoader';
 import api from '@/lib/api';
 import { Toaster, toast } from 'sonner';
 import { App as NativeApp } from '@capacitor/app';
-import { keepNativeSession } from '@/lib/offlineSession';
-import { isNativePlatform } from '@/lib/serverConfig';
+import { isNativeOffline, keepNativeSession } from '@/lib/offlineSession';
+import { getServerOrigin, isNativePlatform } from '@/lib/serverConfig';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { XiaoYuChatHost } from './pages/xiaoyu/XiaoYuChatProvider';
 import { useWorkspace } from '@/lib/workspace';
@@ -89,7 +88,17 @@ const RequireAuth = ({ children }: { children: ReactNode }) => {
   return children;
 };
 
-const HomeRedirect = () => <Navigate to={HOME_PATH} replace />;
+const resumablePath = /^\/(?:xiaoyu(?:\/practice\/[\da-f-]+)?|courses|course\/\d+|notes(?:\/\d+)?)\/?$/i;
+const resumeKey = (userId: number) => spaceStorageKey(`mobile-resume:${getServerOrigin()}:${userId}`);
+const HomeRedirect = () => {
+  const userId = useAuthStore(state => state.user?.id);
+  let target = HOME_PATH;
+  if (isNativePlatform() && userId) {
+    const saved = getReturnTo(localStorage.getItem(resumeKey(userId)));
+    if (resumablePath.test(saved.split(/[?#]/, 1)[0])) target = saved;
+  }
+  return <Navigate to={target} replace />;
+};
 
 const LegacyRedirect = ({ to }: { to: string }) => {
   const { search, hash } = useLocation();
@@ -134,34 +143,33 @@ const RootRedirect = () => {
   const logout = useAuthStore(s => s.logout);
   const tokenHydrated = useAuthStore(s => s.tokenHydrated);
   const nativeToken = useAuthStore(s => s.token);
-  const demoActive = useAuthStore(s => s.demoActive);
   const hasHydrated = useAuthStore.persist.hasHydrated() && tokenHydrated;
   const location = useLocation();
   const [offlineAccess, setOfflineAccess] = useState<{ userId: number; error: unknown } | null>(null);
 
-  const { data: userData, isLoading, isError, error } = useQuery({
+  const { data: userData, isLoading, isFetched, isError, error } = useQuery({
     queryKey: queryKeys.user.me,
     queryFn: ({ signal }) => api.get('/users/me/', { signal }).then(r => r.data),
-    enabled: hasHydrated && !demoActive && (!isNativePlatform() || !!nativeToken),
+    enabled: hasHydrated && (!isNativePlatform() || !!nativeToken),
     retry: false,
   });
+  const status = axios.isAxiosError(error) ? error.response?.status : undefined;
 
   // Sync auth store with query result
   useEffect(() => {
-    if (userData && !isError && !demoActive) {
+    if (userData && !isError) {
       setAuth(userData);
       if (userData.preferred_language === '') {
         const language = getLocale();
         void saveLanguagePreference(language, userData.id).catch(() => {});
       }
     }
-  }, [userData, isError, setAuth, demoActive]);
+  }, [userData, isError, setAuth]);
 
   // A network failure may keep the desktop offline session; only a 401 logs out.
   useEffect(() => {
-    if (!isError || demoActive) return;
-    if (keepNativeSession(isNativePlatform(), false, !!storeUser, !!nativeToken, axios.isAxiosError(error) ? error.response?.status : undefined)) return;
-    const status = axios.isAxiosError(error) ? error.response?.status : undefined;
+    if (!isError) return;
+    if (keepNativeSession(isNativePlatform(), !!storeUser, !!nativeToken, status)) return;
     const desktop = window.unimindDesktop;
     if (status === 401 || !desktop || !storeUser) {
       logout({ preserveDesktop: true });
@@ -175,13 +183,12 @@ const RootRedirect = () => {
       else logout({ preserveDesktop: true });
     }).catch(() => { if (active) logout({ preserveDesktop: true }); });
     return () => { active = false; };
-  }, [isError, error, logout, storeUser, nativeToken, demoActive]);
+  }, [isError, error, status, logout, storeUser, nativeToken]);
 
   // Anonymous visitors see the landing immediately; /users/me/ keeps validating in the background.
   const anonymousLanding = hasHydrated && !storeUser && location.pathname === '/' && !window.unimindDesktop && !isNativePlatform();
 
-  if (hasHydrated && demoActive) return <Outlet />;
-  if (hasHydrated && isError && keepNativeSession(isNativePlatform(), demoActive, !!storeUser, !!nativeToken, axios.isAxiosError(error) ? error.response?.status : undefined)) return <Outlet />;
+  if (hasHydrated && isFetched && (isError || !userData) && keepNativeSession(isNativePlatform(), !!storeUser, !!nativeToken, status)) return <Outlet />;
   if (hasHydrated && isNativePlatform() && !nativeToken) return <Navigate to={getLoginPath(location.pathname + location.search + location.hash)} replace />;
 
   if (!hasHydrated || (isLoading && !anonymousLanding)) return <Loading message={t('正在验证登录状态…')} fullScreen size="lg" />;
@@ -191,7 +198,7 @@ const RootRedirect = () => {
     return <Outlet />;
   }
 
-  if (isError && window.unimindDesktop && storeUser && !(axios.isAxiosError(error) && error.response?.status === 401)) {
+  if (isError && window.unimindDesktop && storeUser && status !== 401) {
     if (offlineAccess?.userId === storeUser.id && offlineAccess.error === error) return <Outlet />;
     return <Loading message={t('正在确认离线访问权限…')} fullScreen size="lg" />;
   }
@@ -202,15 +209,24 @@ const RootRedirect = () => {
   return <Suspense fallback={<div className="min-h-dvh bg-[#080b0f]" aria-hidden="true" />}><Landing /></Suspense>;
 };
 
-// Keep the initial workspace hidden until its configuration and chat are ready.
 const WorkspaceEntry = () => {
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
+  const native = isNativePlatform();
+  const userId = useAuthStore(state => state.user?.id);
   const { chat, activate } = useXiaoYuChat();
   const { loading, hasFeature, fetchFeatures } = useInstitutionStore();
   const [entered, setEntered] = useState(false);
   const needsChat = pathname === '/xiaoyu' && hasFeature('ai.assistant');
   const waiting = loading || (needsChat && !chat.initialized);
 
+  useEffect(() => {
+    if (!native || !userId || !resumablePath.test(pathname)) return;
+    const params = new URLSearchParams(search);
+    params.delete('new');
+    if (pathname.startsWith('/course/')) params.delete('t');
+    const query = params.toString();
+    localStorage.setItem(resumeKey(userId), query ? `${pathname}?${query}` : pathname);
+  }, [native, pathname, search, userId]);
   useEffect(() => {
     if (useInstitutionStore.getState().loading) void fetchFeatures();
   }, [fetchFeatures]);
@@ -224,7 +240,7 @@ const WorkspaceEntry = () => {
   return <RequireAuth>
     {!entered && <PageLoader />}
     <Suspense fallback={entered ? <PageLoader /> : null}>
-      {(entered || !waiting) && <div className="contents" ref={reveal}><MainLayout /></div>}
+      {(native || entered || !waiting) && <div className="contents" ref={reveal}><MainLayout /></div>}
     </Suspense>
   </RequireAuth>;
 };
@@ -299,8 +315,6 @@ const router = createBrowserRouter([
           { path: "notes", element: workspacePage(NotesPage) },
           { path: "notes/:id", element: workspacePage(NotesPage) },
           { path: "article/:id", element: workspacePage(CitedArticle) },
-          { path: "practice", element: <RequireAuth><OfflineTrialPage /></RequireAuth> },
-          { path: "calendar", element: <RequireAuth><OfflineTrialPage calendar /></RequireAuth> },
           { path: "knowledge-tree", element: <FeatureGuard feature="ai.assistant">{workspacePage(ProjectKnowledge)}</FeatureGuard> },
           { path: "xiaoyu/knowledge-builder", element: <FeatureGuard feature="ai.assistant">{workspacePage(KnowledgeBuilder)}</FeatureGuard> },
           { path: "xiaoyu/knowledge-builder/:buildId", element: <FeatureGuard feature="ai.assistant">{workspacePage(KnowledgeBuilder)}</FeatureGuard> },
@@ -341,8 +355,20 @@ function App() {
   useLocale();
   useEffect(() => {
     if (!isNativePlatform()) return;
-    let lastBack = 0;
-    const listener = NativeApp.addListener('backButton', () => {
+    const refreshSession = async () => {
+      const token = useAuthStore.getState().token;
+      if (!token) return;
+      const wasOffline = isNativeOffline();
+      await queryClient.invalidateQueries({ queryKey: queryKeys.user.me }, { cancelRefetch: false });
+      if (wasOffline && !isNativeOffline() && useAuthStore.getState().token === token) {
+        void useInstitutionStore.getState().fetchFeatures();
+      }
+    };
+    const resumeListener = NativeApp.addListener('appStateChange', ({ isActive }) => {
+      if (isActive) void refreshSession();
+    });
+    window.addEventListener('online', refreshSession);
+    const backListener = NativeApp.addListener('backButton', () => {
       if (document.fullscreenElement) { void document.exitFullscreen(); return; }
       const active = document.activeElement;
       const keyboardOpen = document.querySelector('.um-app-shell[data-keyboard-open="true"]')
@@ -355,13 +381,19 @@ function App() {
       }
       const close = document.querySelector<HTMLButtonElement>('[data-native-back-close]');
       if (close) { close.click(); return; }
-      const route = router.state.location.pathname;
-      if (route !== HOME_PATH && route !== '/login' && window.history.state?.idx > 0) { void router.navigate(-1); return; }
-      if (Date.now() - lastBack < 2000) { void NativeApp.exitApp(); return; }
-      lastBack = Date.now();
-      toast(t('再按一次返回键退出 UniMind'), { id: 'android-back-exit', duration: 2000 });
+      const { pathname } = router.state.location;
+      if (pathname === '/' || pathname === HOME_PATH || pathname === '/login') return;
+      if (window.history.state?.idx > 0) { void router.navigate(-1); return; }
+
+      const parent = document.querySelector('a[data-native-back-target]')?.getAttribute('href');
+      const fallback = useAuthStore.getState().token ? HOME_PATH : '/login';
+      void router.navigate(parent || fallback, { replace: true });
     });
-    return () => { void listener.then(handle => handle.remove()); };
+    return () => {
+      window.removeEventListener('online', refreshSession);
+      void resumeListener.then(handle => handle.remove());
+      void backListener.then(handle => handle.remove());
+    };
   }, []);
   if (!hydrated) return <Loading message={t('正在恢复登录状态…')} fullScreen />;
   return (

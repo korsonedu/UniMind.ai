@@ -11,11 +11,8 @@ import { useExamActivityStore } from './useExamActivityStore';
 import { useChatUnreadStore } from './useChatUnreadStore';
 import { resetOfflineCache } from '@/lib/offlineData';
 import { isNativePlatform, registerAuthTokenAccessor } from '@/lib/serverConfig';
+import { setNativeOffline } from '@/lib/offlineSession';
 
-import { DEMO_USER, isOfflineDemo, setOfflineDemo } from '@/lib/offlineSession';
-const DEMO_KEY = 'unimind_offline_demo';
-const localizedDemoUser = () => ({ ...DEMO_USER, nickname: t(DEMO_USER.nickname), bio: t(DEMO_USER.bio) });
-let realUserBeforeDemo: User | null = null;
 const NATIVE_TOKEN_KEY = 'unimind_native_auth_token';
 let authEpoch = 0;
 
@@ -81,9 +78,6 @@ interface AuthState {
   user: User | null;
   token: string | null;
   tokenHydrated: boolean;
-  demoActive: boolean;
-  enterDemo: () => Promise<void>;
-  exitDemo: () => Promise<void>;
   setAuth: (user: User, token?: string | null) => void;
   logout: (options?: { preserveDesktop?: boolean }) => void;
   updateUser: (user: Partial<User>) => void;
@@ -92,30 +86,10 @@ interface AuthState {
 export const useAuthStore = create<AuthState>()(
   persist(
     (set, get) => ({
-      demoActive: false,
-      enterDemo: async () => {
-        if (!isNativePlatform()) return;
-        authEpoch += 1;
-        await Preferences.set({ key: DEMO_KEY, value: 'true' });
-        if (!get().demoActive) realUserBeforeDemo = get().user;
-        setOfflineDemo(true);
-        resetOfflineCache();
-        set({ user: localizedDemoUser(), token: null, demoActive: true, tokenHydrated: true });
-        useInstitutionStore.setState({ features: ['ai.assistant','quiz.exam','knowledge.graph','full.report'], loading: false, featuresError: false });
-      },
-      exitDemo: async () => {
-        authEpoch += 1;
-        await Preferences.remove({ key: DEMO_KEY });
-        setOfflineDemo(false);
-        set({ user: null, token: null, demoActive: false });
-        useInstitutionStore.getState().clear();
-        resetOfflineCache();
-      },
       user: null,
       token: null,
       tokenHydrated: !isNativePlatform(),
       setAuth: (user, token) => {
-        if (isOfflineDemo()) { setOfflineDemo(false); void Preferences.remove({ key: DEMO_KEY }); }
         const previousId = get().user?.id;
         if (languageUserId !== user.id) {
           languageUserId = user.id;
@@ -126,7 +100,7 @@ export const useAuthStore = create<AuthState>()(
           authEpoch += 1;
           syncNativeToken(nextToken);
         }
-        set({ user, token: nextToken, tokenHydrated: true, demoActive: false });
+        set({ user, token: nextToken, tokenHydrated: true });
         if (previousId !== user.id) {
           useChatUnreadStore.getState().reset();
           resetOfflineCache();
@@ -135,7 +109,7 @@ export const useAuthStore = create<AuthState>()(
       logout: (options) => {
         setActiveWorkspace(null);
         languageUserId = null;
-        if (isOfflineDemo()) { void get().exitDemo(); return; }
+        setNativeOffline(false);
         authEpoch += 1;
         syncNativeToken(null);
         useDesktopStore.setState({ state: null, error: null });
@@ -156,7 +130,7 @@ export const useAuthStore = create<AuthState>()(
     }),
     {
       name: spaceStorageKey('auth-storage'),
-      partialize: (state) => ({ user: state.demoActive ? realUserBeforeDemo : state.user }),
+      partialize: (state) => ({ user: state.user }),
     }
   )
 );
@@ -176,16 +150,10 @@ export function hydrateNativeAuth(): Promise<void> {
   }
   if (!nativeHydrationPromise) {
     const startEpoch = authEpoch;
-    nativeHydrationPromise = Promise.all([Preferences.get({ key: NATIVE_TOKEN_KEY }), Preferences.get({ key: DEMO_KEY })])
-      .then(([{ value }, demo]) => {
+    nativeHydrationPromise = Preferences.get({ key: NATIVE_TOKEN_KEY })
+      .then(({ value }) => {
         if (startEpoch !== authEpoch) {
           useAuthStore.setState({ tokenHydrated: true });
-          return;
-        }
-        if (demo.value === 'true') {
-          realUserBeforeDemo = useAuthStore.getState().user;
-          setOfflineDemo(true);
-          useAuthStore.setState({ user: localizedDemoUser(), token: null, demoActive: true, tokenHydrated: true });
           return;
         }
         useAuthStore.setState((state) => ({
@@ -206,5 +174,5 @@ void hydrateNativeAuth();
 
 // Clear in-memory state when 401 interceptor fires
 window.addEventListener('auth:logout', () => {
-  if (!isOfflineDemo()) useAuthStore.getState().logout({ preserveDesktop: true });
+  useAuthStore.getState().logout({ preserveDesktop: true });
 });

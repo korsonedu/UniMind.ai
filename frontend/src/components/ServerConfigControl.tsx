@@ -155,7 +155,6 @@ export const ServerConfigControl: React.FC<ServerConfigControlProps> = ({
     if (nextOrigin !== previousOrigin) {
       await queryClient.cancelQueries();
       queryClient.clear();
-      if (useAuthStore.getState().demoActive) await useAuthStore.getState().exitDemo();
       useAuthStore.getState().logout({ preserveDesktop: true });
       await flushNativeToken();
       toast.success(t('已切换服务器：{origin}', { origin: nextOrigin }));

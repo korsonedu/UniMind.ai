@@ -68,7 +68,7 @@ export const MainLayout: React.FC = () => {
   const navItems = NAV_ITEMS.map(item => ({ ...item, label: t(item.label), mobileLabel: t(item.mobileLabel) }));
   const tourSteps = TOUR_STEPS.map(step => ({ ...step, title: t(step.title), content: t(step.content) }));
   const location = useLocation();
-  const { chat: projectChat } = useXiaoYuChat();
+  const { chat: projectChat, initError } = useXiaoYuChat();
   const routeFor = (path: string) => ['/notes', '/xiaoyu'].includes(path)
     ? learningUrl(path, projectChat.projectId, projectChat.activeSessionId !== null ? projectChat.conversationId : undefined) : path;
   const navigationType = useNavigationType();
@@ -428,12 +428,11 @@ export const MainLayout: React.FC = () => {
   } : undefined;
 
   const nativeOffline = useSyncExternalStore(subscribeOffline, isNativeOffline);
-  const demoActive = useAuthStore(state => state.demoActive);
   return <TooltipProvider delayDuration={0}>
     <div ref={shellRef} data-mobile-xiaoyu={mobileXiaoyu || undefined} data-mobile-notes={(isMobile && inNotesPage) || undefined} data-mobile-canvas={isMobilePracticeCanvas || undefined} data-mobile-immersive={isMobileImmersivePage || undefined} className="um-app-shell flex flex-col h-dvh bg-background text-foreground overflow-hidden font-sans selection:bg-primary selection:text-primary-foreground" data-nav-history={historyIndex > 0 || historyIndex < historyEnd ? 'true' : undefined}>
       <header className="um-window-toolbar" aria-label={t('工作区功能区')} inert={mobileNoteScreen}>
         {!isMobile && <SpaceSwitcher />}
-        {isMobile && !mobileXiaoyu && isMobileTopLevel && (
+        {isMobile && isMobileTopLevel && (!mobileXiaoyu || !projectChat.initialized || initError) && (
           <GlobalMobileDrawer
             open={mobileMenuOpen}
             onOpenChange={open => { if (open && sidebarVisible) closeNotes(); setMobileMenuOpen(open); }}
@@ -442,7 +441,7 @@ export const MainLayout: React.FC = () => {
           />
         )}
         {isMobile && !isMobileTopLevel && (
-          <Link className="um-mobile-back-button" to={mobileBackTarget} aria-label={t('返回')}>
+          <Link className="um-mobile-back-button" to={mobileBackTarget} aria-label={t('返回')} data-native-back-target>
             <ArrowLeft size={20} />
           </Link>
         )}
@@ -451,7 +450,7 @@ export const MainLayout: React.FC = () => {
         {!isMobile && user && <div data-tour="header-right" className="um-app-header-actions"><NotificationBell />{!accountInRail && accountMenu}</div>}
         {sidebarAvailable && (!mobileXiaoyu || projectChat.hasConversation || projectChat.projectId || sidebarVisible) && <button id="um-notes-toggle" data-native-back-close={sidebarVisible && !mobileNoteScreen ? true : undefined} type="button" className="um-right-sidebar-toggle um-agent-icon-button" aria-label={t('切换右侧栏')} title={sidebarVisible ? t('收起右侧栏') : t('展开右侧栏')} aria-expanded={sidebarVisible} aria-controls="um-right-panel" onClick={() => { if (sidebarVisible) closeNotes(); else if (inProjectChat) selectSidebarView('home'); else setNotesOpen(true); }}><SidebarSimple size={19} style={{ transform: 'scaleX(-1)' }} /></button>}
       </header>
-      {(nativeOffline || demoActive) && <div role="status" className="flex shrink-0 items-center justify-between gap-2 bg-amber-50 text-amber-950 px-3 py-1 text-xs"><span>{demoActive ? t('离线试用 · 数据仅保存在本机') : t('离线缓存 · 已使用本地离线缓存')}</span><button type="button" className="min-h-11 underline shrink-0" onClick={() => { if (demoActive) { void useAuthStore.getState().exitDemo().then(() => { queryClient.clear(); navigate('/login', { replace: true }); }); } else { setNativeOffline(false); navigate('/settings'); void queryClient.invalidateQueries(); } }}>{demoActive ? t('连接服务器 / 退出试用') : t('重新连接 / 服务器设置')}</button></div>}
+      {nativeOffline && <div role="status" className="flex shrink-0 items-center justify-between gap-2 bg-amber-50 text-amber-950 px-3 py-1 text-xs"><span>{t('离线缓存 · 已使用本地离线缓存')}</span><button type="button" className="min-h-11 underline shrink-0" onClick={() => { setNativeOffline(false); navigate('/settings'); void queryClient.invalidateQueries(); }}>{t('重新连接 / 服务器设置')}</button></div>}
       <div className="um-window-body flex flex-1 min-h-0 overflow-hidden">
       <aside data-tour="sidebar" aria-label={t('应用导航')} className={cn('um-app-rail relative flex-col p-1.5 z-0 shrink-0 hidden md:flex w-[58px]', railHidden && 'md:hidden')}>
         <div className="um-app-brand flex justify-center"><Link to="/xiaoyu" className="um-app-brand-link flex h-9 w-9 shrink-0 items-center justify-center rounded-lg" aria-label={t('小宇')} title={t('小宇')} aria-current={location.pathname.startsWith('/xiaoyu') ? 'page' : undefined}>

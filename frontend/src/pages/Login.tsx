@@ -130,12 +130,6 @@ const WebLogin: React.FC = () => {
     >
       {nativePlatform && <div className="um-auth-server">
         <ServerConfigControl variant="pill" onOriginChanged={() => setError('')} />
-        <Button type="button" variant="outline" className="w-full min-h-11" onClick={() => {
-          void useAuthStore.getState().enterDemo().then(() => {
-            queryClient.clear();
-            navigate('/xiaoyu', { replace: true });
-          }).catch(() => setError(t('无法保存离线试用状态，请重试')));
-        }}>{t('离线试用（无需连接服务器）')}</Button>
       </div>}
       <div className="um-auth-tabs" aria-label={t('登录方式')}>
         <button type="button" aria-pressed={tab === 'code'} disabled={loading || sendingCode} onClick={() => { setTab('code'); setError(''); }}>{t('验证码登录 / 注册')}</button>
