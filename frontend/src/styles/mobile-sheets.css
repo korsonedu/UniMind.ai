@@ -1,0 +1,141 @@
+.um-phone-ui {
+  --um-sheet-danger-bg: #c6363c;
+  --um-sheet-danger-ink: #ffffff;
+  --um-sheet-inset: max(12px, calc(var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)) + 8px));
+}
+
+.um-phone-ui.dark {
+  --um-sheet-danger-bg: #c9464c;
+  --um-sheet-danger-ink: #ffffff;
+}
+
+/* Shared Radix dialogs and bespoke modal surfaces. Navigation drawers stay anchored to the side. */
+.um-phone-ui body :is(.um-mobile-sheet, .um-native-agent.um-agent-project-dialog, .um-native-agent.um-agent-search-dialog,
+  .um-learning-dialog, .qbank-dialog, .qbank-lightbox, .qbank-sheet-mobile) {
+  inset: auto max(12px, env(safe-area-inset-right, 0px)) var(--um-sheet-inset) max(12px, env(safe-area-inset-left, 0px));
+  width: auto;
+  max-width: none;
+  max-height: calc(var(--um-mobile-visual-height, 100dvh) - var(--um-sheet-inset) - var(--safe-area-inset-top, env(safe-area-inset-top, 0px)) - 16px);
+  translate: none;
+  transform: none;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 0;
+  border-radius: 24px;
+  background: var(--m-surface, var(--background));
+  box-shadow: var(--m-shadow-dock);
+}
+
+.um-phone-ui body .um-native-agent.qbank-modal {
+  inset: calc(16px + var(--safe-area-inset-top, env(safe-area-inset-top, 0px))) 12px var(--um-sheet-inset);
+  height: auto;
+  border-radius: 24px;
+}
+
+.um-phone-ui body .qbank-modal .qbank-header { padding-top: 0; }
+.um-phone-ui body .qbank-modal .qbank-footer { padding-bottom: 0; }
+
+.um-phone-ui body :is(.qbank-sheet-mobile, .um-agent-project-sheet) {
+  padding: 16px;
+}
+
+.um-phone-ui .um-mobile-sheet-overlay {
+  background: var(--m-backdrop, rgb(15 20 30 / 42%));
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+}
+
+.um-phone-ui .um-mobile-sheet {
+  padding: 20px 22px 22px;
+}
+
+.um-phone-ui .um-mobile-sheet::before {
+  content: '';
+  display: block;
+  width: 36px;
+  height: 4px;
+  margin: -6px auto 14px;
+  border-radius: 999px;
+  background: var(--m-hairline-strong, rgb(127 127 127 / 24%));
+}
+
+.um-phone-ui .um-mobile-sheet :is(h2, [data-slot="dialog-title"]) {
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: -0.02em;
+  color: var(--m-ink, var(--foreground));
+}
+
+.um-phone-ui .um-mobile-sheet[role="alertdialog"] {
+  text-align: center;
+}
+
+.um-phone-ui .um-mobile-sheet[role="alertdialog"] p {
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 1.6;
+  color: var(--m-ink-secondary, var(--muted-foreground));
+}
+
+.um-phone-ui [role="alertdialog"]:is(.um-mobile-sheet, .um-agent-project-dialog, .qbank-confirm)
+  :is(.um-sheet-footer, .qbank-dialog-actions, footer) {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 10px;
+  justify-content: stretch;
+  margin-top: 4px;
+}
+
+.um-phone-ui [role="alertdialog"]:is(.um-mobile-sheet, .um-agent-project-dialog, .qbank-confirm)
+  :is(.um-sheet-footer, .qbank-dialog-actions, footer) > button {
+  min-height: 46px;
+  margin: 0;
+  padding-inline: 10px;
+  border-radius: var(--m-radius-control, 12px);
+  font-size: 15px;
+  font-weight: 500;
+  white-space: normal;
+  line-height: 1.3;
+  transition: background-color 140ms ease, transform 110ms ease;
+}
+
+.um-phone-ui [role="alertdialog"]:is(.um-mobile-sheet, .um-agent-project-dialog, .qbank-confirm)
+  :is(.um-sheet-footer, .qbank-dialog-actions, footer) > button:active {
+  transform: scale(0.98);
+}
+
+.um-phone-ui [role="alertdialog"] :is(.um-sheet-cancel, footer > button:first-child:not(.um-agent-button-danger)) {
+  border-color: transparent;
+  background: var(--m-surface-inset, var(--muted));
+  color: var(--m-ink, var(--foreground));
+}
+
+.um-phone-ui :is(.um-mobile-sheet, .um-agent-project-dialog, .qbank-dialog)
+  :is(.um-sheet-danger, .um-agent-button-danger, .bg-destructive, .qbank-danger-action) {
+  border-color: transparent;
+  background: var(--um-sheet-danger-bg);
+  color: var(--um-sheet-danger-ink);
+}
+
+.um-phone-ui body .um-mobile-sheet.um-logout-sheet {
+  padding: 20px 22px 22px;
+  background: var(--m-surface, var(--background));
+}
+
+.um-phone-ui .um-logout-sheet p { line-height: 1.6; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .um-phone-ui:not([data-reduce-motion='true']) body :is(.um-mobile-sheet, .um-native-agent.um-agent-project-dialog,
+    .um-agent-search-dialog, .um-learning-dialog, .qbank-modal, .qbank-dialog, .qbank-lightbox, .qbank-sheet-mobile)[data-state="open"] {
+    animation: um-mobile-sheet-in 220ms cubic-bezier(.22, 1, .36, 1) both;
+  }
+  .um-phone-ui:not([data-reduce-motion='true']) body :is(.um-mobile-sheet, .um-native-agent.um-agent-project-dialog,
+    .um-agent-search-dialog, .um-learning-dialog, .qbank-modal, .qbank-dialog, .qbank-lightbox, .qbank-sheet-mobile)[data-state="closed"] {
+    animation: um-mobile-sheet-out 150ms ease-in both;
+  }
+}
+
+@keyframes um-mobile-sheet-in  { from { transform: translateY(calc(100% + var(--um-sheet-inset))); } }
+@keyframes um-mobile-sheet-out { to { transform: translateY(calc(100% + var(--um-sheet-inset))); } }

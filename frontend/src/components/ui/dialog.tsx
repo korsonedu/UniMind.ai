@@ -6,6 +6,7 @@ import * as DialogPrimitive from "@radix-ui/react-dialog"
 import { X } from "@phosphor-icons/react"
 
 import { cn } from "@/lib/utils"
+import { usePhoneUi } from "@/lib/phoneUi"
 import { useScrollBoundaryShift } from "@/lib/useScrollBoundaryShift"
 
 const Dialog = DialogPrimitive.Root
@@ -23,7 +24,7 @@ const DialogOverlay = React.forwardRef<
   <DialogPrimitive.Overlay
     ref={ref}
     className={cn(
-      "fixed inset-0 z-50 bg-[#0b0d10]/50 dark:bg-[#0b0d10]/75 backdrop-blur-sm um-motion-surface duration-[180ms] ease-out data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0",
+      "um-mobile-sheet-overlay fixed inset-0 z-50 bg-[#0b0d10]/50 dark:bg-[#0b0d10]/75 backdrop-blur-sm um-motion-surface duration-[180ms] ease-out data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0",
       className
     )}
     {...props}
@@ -40,7 +41,8 @@ const DialogContent = React.forwardRef<
   React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content> & DialogContentExtraProps
 >(({ className, children, showClose = true, ...props }, ref) => {
   const innerRef = useRef<HTMLDivElement | null>(null);
-  useScrollBoundaryShift(innerRef, "translate(-50%, -50%)");
+  const phone = usePhoneUi();
+  useScrollBoundaryShift(innerRef, "translate(-50%, -50%)", 6, !phone);
 
   const mergeRef = (node: HTMLDivElement | null) => {
     innerRef.current = node;
@@ -54,7 +56,7 @@ const DialogContent = React.forwardRef<
       <DialogPrimitive.Content
         ref={mergeRef}
         className={cn(
-          "fixed left-[50%] top-[50%] z-50 grid w-full max-w-lg translate-x-[-50%] translate-y-[-50%] gap-4 border border-border bg-background p-6 shadow-dialog um-motion-surface um-motion-dialog sm:rounded-xl overscroll-contain max-sm:max-w-[calc(100vw-2rem)] max-sm:p-4",
+          "um-mobile-sheet fixed left-[50%] top-[50%] z-50 grid w-full max-w-lg translate-x-[-50%] translate-y-[-50%] gap-4 border border-border bg-background p-6 shadow-dialog um-motion-surface um-motion-dialog sm:rounded-xl overscroll-contain max-sm:max-w-[calc(100vw-2rem)] max-sm:p-4",
           className
         )}
         {...props}
@@ -92,7 +94,7 @@ const DialogFooter = ({
 }: React.HTMLAttributes<HTMLDivElement>) => (
   <div
     className={cn(
-      "flex flex-col-reverse sm:flex-row sm:justify-end sm:space-x-2",
+      "um-sheet-footer flex flex-col-reverse sm:flex-row sm:justify-end sm:space-x-2",
       className
     )}
     {...props}

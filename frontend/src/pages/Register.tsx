@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Checkbox } from '@/components/ui/checkbox';
 import { AuthLayout } from '@/components/AuthLayout';
+import { usePhoneUi } from '@/lib/phoneUi';
 import { Warning } from '@phosphor-icons/react';
 import { useQuery } from '@tanstack/react-query';
 
@@ -17,6 +18,7 @@ import { getReturnTo } from '@/lib/routing';
 
 export const Register: React.FC = () => {
   useLocale();
+  const phone = usePhoneUi();
   const [email, setEmail] = useState('');
   const [code, setCode] = useState('');
   const [nickname, setNickname] = useState('');
@@ -108,7 +110,11 @@ export const Register: React.FC = () => {
 
   return (
     <AuthLayout
+      focused={phone}
+      phoneLogin={phone}
+      hideLegal
       title={t('创建账号')}
+      subtitle={phone ? t('开启专属学习空间，和小宇一起高效成长。') : undefined}
       footer={
         <p className="text-sm text-[#6E6E73] dark:text-white/40">
           {t('已有账号？')}
@@ -176,8 +182,9 @@ export const Register: React.FC = () => {
             value={code}
             onChange={(e) => setCode(e.target.value)}
             autoComplete="one-time-code"
+            inputMode="numeric"
             spellCheck={false}
-            className="h-12 rounded-xl text-lg tracking-[0.3em] font-mono text-center"
+            className={`h-12 rounded-xl${code ? ' text-lg tracking-[0.26em] font-mono text-center' : ''}`}
             maxLength={6}
             required
           />
@@ -215,12 +222,11 @@ export const Register: React.FC = () => {
           />
         </div>
 
-        <div className="flex items-start gap-2 pt-1">
+        <div className="um-auth-terms flex items-center gap-2.5 pt-0.5">
           <Checkbox
             id="agree-terms"
             checked={agreedToTerms}
             onCheckedChange={(checked) => setAgreedToTerms(checked === true)}
-            className="mt-0.5"
           />
           <label htmlFor="agree-terms" className="text-xs text-[#6E6E73] dark:text-white/40 leading-relaxed cursor-pointer">
             {t('我已阅读并同意')}

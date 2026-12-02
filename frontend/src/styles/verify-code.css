@@ -229,12 +229,13 @@
   .um-code-slot {
     border: 0;
     background: var(--m-surface);
-    box-shadow: var(--m-shadow-card);
-    border-radius: 12px;
+    box-shadow: var(--m-shadow-pill);
+    border-radius: var(--m-radius-control);
     color: var(--m-ink);
+    font-weight: 600;
   }
-  .um-code-back { min-height: 34px; margin-bottom: 10px; color: var(--m-ink-secondary); }
-  .um-code-resend button { min-height: 36px; color: var(--m-accent); font-size: 13px; }
+  .um-code-back { min-height: 36px; margin-bottom: 14px; color: var(--m-ink-secondary); font-size: 13.5px; }
+  .um-code-resend button { min-height: 40px; color: var(--m-accent); font-size: 13.5px; font-weight: 500; }
   .um-code-resend button:disabled { color: var(--m-ink-muted); }
 }
 

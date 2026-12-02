@@ -3,10 +3,11 @@ import { queryKeys } from '@/lib/queryKeys';
 import { t, useLocale } from '@/i18n';
 import { formatApiErrorToast } from '@/lib/apiError';
 import React, { useEffect, useRef, useState } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import { InputOTP } from '@/components/ui/input-otp';
 import { AuthLayout } from '@/components/AuthLayout';
+import { usePhoneUi } from '@/lib/phoneUi';
 import { useAuthStore, flushNativeToken } from '@/store/useAuthStore';
 import { useInstitutionStore } from '@/store/useInstitutionStore';
 import { ArrowLeft, Check, X } from '@phosphor-icons/react';
@@ -25,6 +26,7 @@ type Phase = 'entry' | 'complete' | 'verifying' | 'verified' | 'rejected' | 'ret
 
 export const VerifyCode: React.FC = () => {
   useLocale();
+  const phone = usePhoneUi();
   const [searchParams] = useSearchParams();
   const email = searchParams.get('email') || '';
   const returnTo = getReturnTo(searchParams.get('next'));
@@ -55,8 +57,8 @@ export const VerifyCode: React.FC = () => {
   }, [countdown]);
 
   useEffect(() => {
-    if (!email) navigate(getLoginPath(returnTo), { replace: true });
-  }, [email, navigate, returnTo]);
+    if (!phone && !email) navigate(getLoginPath(returnTo), { replace: true });
+  }, [email, navigate, phone, returnTo]);
 
   useEffect(() => {
     if (editable && !resending) input.current?.focus({ preventScroll: true });
@@ -137,6 +139,7 @@ export const VerifyCode: React.FC = () => {
     }
   };
 
+  if (phone) return <Navigate to={`/login?${loginParams}`} state={{ email }} replace />;
   if (!email) return null;
 
   return (

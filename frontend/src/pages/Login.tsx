@@ -6,12 +6,13 @@ import React, { useState, useEffect } from 'react';
 import { useLocation, useNavigate, useSearchParams, Link } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { usePhoneUi } from '@/lib/phoneUi';
 import { AuthLayout } from '@/components/AuthLayout';
 import { useAuthStore, flushNativeToken } from '@/store/useAuthStore';
 import { Warning, Spinner } from '@phosphor-icons/react';
 
 import api from '@/lib/api';
-import { isNativePlatform } from '@/lib/serverConfig';
+import { getServerOrigin, isNativePlatform } from '@/lib/serverConfig';
 import { useInstitutionStore } from '@/store/useInstitutionStore';
 import { getReturnTo } from '@/lib/routing';
 import { DesktopLogin } from './DesktopLogin';
@@ -23,6 +24,7 @@ export const Login: React.FC = () => window.unimindDesktop ? <DesktopLogin /> : 
 const WebLogin: React.FC = () => {
   useLocale();
   const { state } = useLocation();
+  const phone = usePhoneUi();
   const [tab, setTab] = useState<LoginTab>('code');
   const [email, setEmail] = useState(() => typeof state?.email === 'string' ? state.email : '');
   const [password, setPassword] = useState('');
@@ -109,30 +111,9 @@ const WebLogin: React.FC = () => {
     }
   };
 
-  return (
-    <AuthLayout
-      focused
-      title={t('欢迎回来')}
-      footer={
-        tab === 'password' ? (
-          <p className="text-sm text-[#6E6E73] dark:text-white/40">
-            {t('没有账号？')}
-            <Link
-              to={`/register?${registerParams}`}
-              className="text-[#1D1D1F] dark:text-white font-medium hover:underline ml-1"
-            >
-              {t('注册')}
-            </Link>
-          </p>
-        ) : undefined
-      }
-    >
-      <div className="um-auth-tabs" aria-label={t('登录方式')}>
-        <button type="button" aria-pressed={tab === 'code'} disabled={loading || sendingCode} onClick={() => { setTab('code'); setError(''); }}>{t('验证码登录 / 注册')}</button>
-        <button type="button" aria-pressed={tab === 'password'} disabled={loading || sendingCode} onClick={() => { setTab('password'); setError(''); }}>{t('密码登录')}</button>
-      </div>
-
-      {/* Error banner */}
+  const byCode = !phone && tab === 'code';
+  const loginForm = (
+    <>
       {error && (
         <div role="alert" className="flex items-start gap-2.5 rounded-xl bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-800/40 px-4 py-3 mb-5 text-sm text-red-700 dark:text-red-400">
           <Warning className="h-4 w-4 mt-0.5 shrink-0" weight="fill" />
@@ -140,15 +121,16 @@ const WebLogin: React.FC = () => {
         </div>
       )}
 
-      <form noValidate onSubmit={tab === 'code' ? handleSendCode : handlePasswordLogin} className="space-y-4">
+      <form noValidate onSubmit={byCode ? handleSendCode : handlePasswordLogin} className="space-y-4">
         <div className="space-y-1.5">
           <label htmlFor="login-email" className="text-sm font-medium text-[#1D1D1F] dark:text-white/85">
-            {t('邮箱')}
+            {t(phone ? '邮箱或用户名' : '邮箱')}
           </label>
           <Input
             id="login-email"
-            type="email"
-            placeholder="name@example.com"
+            type={phone ? 'text' : 'email'}
+            placeholder={phone ? undefined : 'name@example.com'}
+            autoCapitalize={phone ? 'none' : undefined}
             value={email}
             onChange={(e) => { setEmail(e.target.value); setError(''); }}
             autoComplete="username"
@@ -159,7 +141,7 @@ const WebLogin: React.FC = () => {
           />
         </div>
 
-        {tab === 'password' && (
+        {!byCode && (
           <div className="space-y-1.5">
             <label htmlFor="login-password" className="text-sm font-medium text-[#1D1D1F] dark:text-white/85">
               {t('密码')}
@@ -181,12 +163,54 @@ const WebLogin: React.FC = () => {
         <Button
           type="submit"
           className="um-auth-submit"
-          disabled={tab === 'code' ? sendingCode || !email.trim() : loading}
+          disabled={byCode ? sendingCode || !email.trim() : loading}
         >
-          {tab === 'password' ? (loading ? t('登录中...') : t('登录'))
+          {!byCode ? (loading ? t('登录中...') : t('登录'))
             : sendingCode ? <><Spinner className="h-4 w-4 animate-spin" aria-hidden="true" />{t('正在发送…')}</> : t('发送验证码')}
         </Button>
       </form>
+    </>
+  );
+
+  if (phone) {
+    return (
+      <AuthLayout focused phoneLogin title={t('欢迎回来')} subtitle={t('从一个问题开始，和小宇把知识学明白。')}>
+        {loginForm}
+        <div className="um-auth-phone-links">
+          <a href={`${getServerOrigin()}/accounts/reset-password/`} target="_blank" rel="noopener noreferrer">
+            {t('忘记密码？')}
+          </a>
+          <Link to={`/register?${registerParams}`}>{t('立即注册')}</Link>
+        </div>
+      </AuthLayout>
+    );
+  }
+
+  return (
+    <AuthLayout
+      focused
+      title={t('欢迎回来')}
+      subtitle={t('从一个问题开始，和小宇把知识学明白。')}
+      footer={
+        tab === 'password' ? (
+          <p className="text-sm text-[#6E6E73] dark:text-white/40">
+            {t('没有账号？')}
+            <Link
+              to={`/register?${registerParams}`}
+              className="text-[#1D1D1F] dark:text-white font-medium hover:underline ml-1"
+            >
+              {t('注册')}
+            </Link>
+          </p>
+        ) : undefined
+      }
+    >
+      <div className="um-auth-tabs" aria-label={t('登录方式')}>
+        <button type="button" aria-pressed={tab === 'code'} disabled={loading || sendingCode} onClick={() => { setTab('code'); setError(''); }}>{t('验证码登录 / 注册')}</button>
+        <button type="button" aria-pressed={tab === 'password'} disabled={loading || sendingCode} onClick={() => { setTab('password'); setError(''); }}>{t('密码登录')}</button>
+      </div>
+
+      {loginForm}
     </AuthLayout>
   );
 };

@@ -145,8 +145,8 @@
 
   /* ── Session Setup Card ── */
   .um-practice-setup {
-    margin-top: 0;
-    padding: 16px;
+    margin-top: 2px;
+    padding: 20px 18px;
     border: 0;
     border-radius: var(--m-radius-card);
     background: var(--m-surface);
@@ -156,43 +156,48 @@
     display: flex;
     flex-direction: column;
     align-items: stretch;
-    gap: 10px;
-    margin-bottom: 16px;
+    gap: 12px;
+    margin-bottom: 18px;
     padding-right: 0;
   }
   .um-practice-setup .um-practice-heading > div:first-child { display: block; }
   .um-practice-setup h2 {
-    font-size: 15.5px;
-    font-weight: 500;
-    letter-spacing: -0.015em;
+    font-size: 17px;
+    font-weight: 600;
+    letter-spacing: -0.02em;
     color: var(--m-ink);
   }
   .um-practice-setup .um-practice-heading p {
     margin: 4px 0 0;
-    font-size: 12.5px;
+    font-size: 13px;
     line-height: 1.5;
-    color: var(--m-ink-muted);
+    color: var(--m-ink-secondary);
   }
   .um-practice-setup .um-practice-heading-actions {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
-    gap: 6px;
+    gap: 8px;
     margin-left: 0;
   }
   .um-practice-setup .um-practice-heading-actions button {
-    height: 30px;
-    min-height: 30px;
+    height: 34px;
+    min-height: 34px;
     min-width: 0;
-    padding: 0 11px;
-    border-radius: var(--m-radius-pill);
+    padding: 0 12px;
+    border-radius: 10px;
     background: var(--m-surface-inset);
     color: var(--m-ink-secondary);
-    font-size: 12.5px;
+    font-size: 13px;
     font-weight: 500;
+    transition: background-color 140ms ease, color 140ms ease;
+  }
+  .um-practice-setup .um-practice-heading-actions button:active {
+    background: var(--m-surface-hover);
+    color: var(--m-ink);
   }
   .um-practice-setup .um-practice-heading-actions button:last-child:has(svg:only-child) {
-    width: 30px;
+    width: 34px;
     padding: 0;
     margin-left: auto;
   }
@@ -200,14 +205,15 @@
   .um-practice-controls {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 10px;
+    gap: 12px;
   }
   .um-practice-controls > label,
   .um-practice-controls > div {
     min-width: 0;
-    gap: 5px;
-    font-size: 12px;
-    color: var(--m-ink-muted);
+    gap: 6px;
+    font-size: 12.5px;
+    font-weight: 500;
+    color: var(--m-ink-secondary);
   }
   .um-practice-controls > div { grid-column: 1 / -1; }
   .um-practice-controls > .um-practice-count:has(input) { grid-column: 1 / -1; width: auto; }
@@ -215,66 +221,71 @@
   .um-practice-controls :is(.um-select-trigger, input),
   .um-practice-controls .um-practice-subject > button {
     width: 100%;
-    height: 38px;
-    min-height: 38px;
-    padding: 0 12px;
+    height: 44px;
+    min-height: 44px;
+    padding: 0 13px;
     border: 0;
-    border-radius: 10px;
+    border-radius: var(--m-radius-control);
     background: var(--m-surface-inset);
     color: var(--m-ink);
-    font-size: 14px;
-    font-weight: 400;
+    font-size: 14.5px;
+    font-weight: 450;
     box-shadow: none;
   }
   .um-practice-start {
     flex-direction: column;
     align-items: stretch;
-    gap: 14px;
-    margin-top: 14px;
-    padding-top: 14px;
+    gap: 16px;
+    margin-top: 18px;
+    padding-top: 16px;
     border-top: 0.5px solid var(--m-hairline);
   }
   .um-practice-start > div {
-    gap: 6px;
-    font-size: 12px;
-    color: var(--m-ink-muted);
+    gap: 7px;
+    font-size: 12.5px;
+    font-weight: 500;
+    color: var(--m-ink-secondary);
   }
   .um-practice-preference {
     padding: 3px;
     gap: 2px;
     border: 0;
-    border-radius: 10px;
+    border-radius: var(--m-radius-control);
     background: var(--m-surface-inset);
   }
   .um-practice-preference button {
     flex: 1;
-    height: 32px;
-    min-height: 32px;
+    height: 36px;
+    min-height: 36px;
     min-width: 0;
     padding: 0 8px;
-    border-radius: 8px;
-    font-size: 13px;
-    font-weight: 400;
+    border-radius: 9px;
+    font-size: 13.5px;
+    font-weight: 450;
     color: var(--m-ink-secondary);
+    transition: background-color 140ms ease, color 140ms ease;
   }
   .um-practice-preference button[aria-pressed='true'] {
     background: var(--m-surface);
     color: var(--m-ink);
-    font-weight: 500;
+    font-weight: 550;
     box-shadow: var(--m-shadow-pill);
   }
   .um-practice-home .um-practice-start > .um-practice-primary {
     width: 100%;
-    height: 44px;
-    min-height: 44px;
-    border-radius: var(--m-radius-pill);
-    background: var(--m-accent);
-    color: var(--m-accent-ink);
-    font-size: 14.5px;
-    font-weight: 500;
+    height: 48px;
+    min-height: 48px;
+    border-radius: var(--m-radius-control);
+    background: var(--m-accent-solid);
+    color: var(--m-accent-solid-ink);
+    font-size: 15px;
+    font-weight: 550;
+    box-shadow: inset 0 0.5px 0 rgb(255 255 255 / 16%), 0 2px 8px -2px color-mix(in srgb, var(--m-accent-solid) 42%, transparent);
+    transition: background-color 140ms ease, transform 110ms ease;
   }
   .um-practice-home .um-practice-start > .um-practice-primary:active {
-    background: var(--m-accent-hover);
+    background: var(--m-accent-solid-hover);
+    transform: scale(0.985);
   }
   .um-practice-popover {
     border: 0;

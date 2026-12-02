@@ -6,6 +6,7 @@ import * as AlertDialogPrimitive from "@radix-ui/react-alert-dialog"
 
 import { cn } from "@/lib/utils"
 import { buttonVariants } from "@/components/ui/button-variants"
+import { usePhoneUi } from "@/lib/phoneUi"
 import { useScrollBoundaryShift } from "@/lib/useScrollBoundaryShift"
 
 const AlertDialog = AlertDialogPrimitive.Root
@@ -20,7 +21,7 @@ const AlertDialogOverlay = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <AlertDialogPrimitive.Overlay
     className={cn(
-      "fixed inset-0 z-50 bg-[#0b0d10]/55 dark:bg-[#0b0d10]/75 backdrop-blur-sm um-motion-surface duration-[180ms] ease-out data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0",
+      "um-mobile-sheet-overlay fixed inset-0 z-50 bg-[#0b0d10]/55 dark:bg-[#0b0d10]/75 backdrop-blur-sm um-motion-surface duration-[180ms] ease-out data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0",
       className
     )}
     {...props}
@@ -34,7 +35,8 @@ const AlertDialogContent = React.forwardRef<
   React.ComponentPropsWithoutRef<typeof AlertDialogPrimitive.Content>
 >(({ className, ...props }, ref) => {
   const innerRef = useRef<HTMLDivElement | null>(null);
-  useScrollBoundaryShift(innerRef, "translate(-50%, -50%)");
+  const phone = usePhoneUi();
+  useScrollBoundaryShift(innerRef, "translate(-50%, -50%)", 6, !phone);
 
   const mergeRef = (node: HTMLDivElement | null) => {
     innerRef.current = node;
@@ -48,7 +50,7 @@ const AlertDialogContent = React.forwardRef<
       <AlertDialogPrimitive.Content
         ref={mergeRef}
         className={cn(
-          "fixed left-[50%] top-[50%] z-50 grid w-full max-w-lg translate-x-[-50%] translate-y-[-50%] gap-4 border border-border bg-background p-8 shadow-dialog um-motion-surface um-motion-dialog sm:rounded-[2.5rem] overscroll-contain max-sm:max-w-[calc(100vw-2rem)]",
+          "um-mobile-sheet fixed left-[50%] top-[50%] z-50 grid w-full max-w-lg translate-x-[-50%] translate-y-[-50%] gap-4 border border-border bg-background p-8 shadow-dialog um-motion-surface um-motion-dialog sm:rounded-[2.5rem] overscroll-contain max-sm:max-w-[calc(100vw-2rem)]",
           className
         )}
         {...props}
@@ -78,7 +80,7 @@ const AlertDialogFooter = ({
 }: React.HTMLAttributes<HTMLDivElement>) => (
   <div
     className={cn(
-      "flex flex-col-reverse sm:flex-row sm:justify-end sm:space-x-2",
+      "um-sheet-footer flex flex-col-reverse sm:flex-row sm:justify-end sm:space-x-2",
       className
     )}
     {...props}
@@ -131,7 +133,7 @@ const AlertDialogCancel = React.forwardRef<
     ref={ref}
     className={cn(
       buttonVariants({ variant: "ghost" }),
-      "mt-2 sm:mt-0 rounded-xl font-bold h-11 px-6 hover:bg-slate-50 dark:hover:bg-slate-800",
+      "um-sheet-cancel mt-2 sm:mt-0 rounded-xl font-bold h-11 px-6 hover:bg-slate-50 dark:hover:bg-slate-800",
       className
     )}
     {...props}

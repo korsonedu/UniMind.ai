@@ -396,15 +396,15 @@
     font-weight: 500;
   }
 
-  /* Directory Feed — Pure flomo floating white cards */
+  /* Directory Feed — Clean Apple × Linear floating cards */
   .notes-page .notes-directory {
     position: relative;
-    padding: 6px 14px 92px;
+    padding: 8px 16px 96px;
     background: var(--m-canvas);
   }
   .notes-page .notes-directory-search-row {
     display: none;
-    margin-bottom: 10px;
+    margin-bottom: 12px;
     flex: none;
   }
   .notes-page .notes-directory-search-row[data-phone-open='true'] {
@@ -413,12 +413,12 @@
   .notes-page .notes-search {
     flex: 1;
     min-width: 0;
-    height: 42px;
+    height: 44px;
     border: 0;
-    border-radius: 12px;
+    border-radius: var(--m-radius-control);
     background: var(--m-surface);
     box-shadow: var(--m-shadow-card);
-    padding: 0 6px 0 12px;
+    padding: 0 6px 0 13px;
     color: var(--m-ink-muted);
   }
   .notes-page .notes-search input {
@@ -470,7 +470,7 @@
   .notes-page .notes-list {
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 12px;
     flex: none;
     min-height: 0;
   }
@@ -478,8 +478,8 @@
   .notes-phone-card {
     display: flex;
     flex-direction: column;
-    padding: 13px 16px 15px;
-    transition: transform 120ms ease, background-color 140ms ease;
+    padding: 15px 17px 16px;
+    transition: transform 110ms ease, background-color 140ms ease;
   }
   .notes-phone-card:active {
     transform: scale(0.99);
@@ -590,7 +590,7 @@
     line-height: 1.4;
   }
 
-  /* Bottom flomo floating "+ 新建一条笔记…" capsule */
+  /* Bottom floating "+ 新建一条笔记…" capsule */
   .notes-phone-dock {
     position: fixed;
     left: 0;
@@ -599,8 +599,8 @@
     z-index: 12;
     display: flex;
     justify-content: center;
-    padding: 12px 14px max(12px, calc(16px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px))));
-    background: linear-gradient(to top, var(--m-canvas) 66%, transparent);
+    padding: 12px 16px max(12px, calc(16px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px))));
+    background: linear-gradient(to top, var(--m-canvas) 70%, transparent);
     pointer-events: none;
   }
   .notes-page .notes-phone-fab {
@@ -614,13 +614,15 @@
     min-height: 48px;
     padding: 0 18px;
     border: 0;
-    border-radius: 24px;
+    border-radius: 22px;
     background: var(--m-dock-bg);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
     box-shadow: var(--m-shadow-dock);
     color: var(--m-ink-muted);
     font-size: 15px;
-    font-weight: 400;
-    transition: transform 120ms ease, background-color 140ms ease;
+    font-weight: 450;
+    transition: transform 110ms ease, background-color 140ms ease;
   }
   .notes-page .notes-phone-fab svg {
     color: var(--m-ink-secondary);
