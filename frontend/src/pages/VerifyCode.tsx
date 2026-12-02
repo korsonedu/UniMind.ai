@@ -141,7 +141,7 @@ export const VerifyCode: React.FC = () => {
 
   return (
     <AuthLayout
-      className="um-auth-login"
+      focused
       title={t('验证邮箱')}
       subtitle={<>{t('验证码已发送至')}{' '}<span className="um-code-address">{email}</span></>}
     >

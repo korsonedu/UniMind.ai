@@ -35,26 +35,34 @@
 .um-auth-native .um-auth-topbar { padding-top: 48px; -webkit-app-region: drag; }
 .um-auth-native .um-auth-wordmark { -webkit-app-region: no-drag; }
 .dark .um-auth-shell { --auth-bg: #1c1e1b; --auth-surface: #252823; --auth-ink: #e9ece4; --auth-muted: #a0a69b; --auth-line: #3c4137; --auth-field: #2c3029; --auth-accent: #657959; }
-.um-auth-login {
-  --auth-bg: #f1f1f3;
-  --auth-surface: #fcfcfd;
-  --auth-ink: #25252a;
-  --auth-muted: #65656f;
-  --auth-line: #dfdfe4;
-  --auth-field: #ededf0;
-  --auth-accent: #4c4c55;
-  background: radial-gradient(ellipse at 12% 18%, color-mix(in srgb, var(--auth-ink) 5%, transparent), transparent 55%), var(--auth-bg);
+.um-auth-shell.um-auth-login {
+  --auth-bg: #f6f7fa;
+  --auth-surface: #ffffff;
+  --auth-ink: #252a3a;
+  --auth-muted: #666e80;
+  --auth-line: #dce1eb;
+  --auth-field: #f3f5f9;
+  --auth-accent: #394568;
+  --auth-on-accent: #fff;
+  background: var(--auth-bg);
 }
-.dark .um-auth-login {
-  --auth-bg: #19191c;
-  --auth-surface: #242427;
-  --auth-ink: #f1f1f3;
-  --auth-muted: #aeaeb6;
-  --auth-line: #3b3b40;
-  --auth-field: #2e2e33;
-  --auth-accent: #71717b;
+.dark .um-auth-shell.um-auth-login {
+  --auth-bg: #171a23;
+  --auth-surface: #202431;
+  --auth-ink: #eef0f8;
+  --auth-muted: #abb2c6;
+  --auth-line: #394055;
+  --auth-field: #282d3c;
+  --auth-accent: #aab7f2;
+  --auth-on-accent: #161c31;
 }
-.um-auth-login .um-auth-panel { box-shadow: 0 16px 56px -32px #0003; }
+.um-auth-login .um-auth-topbar { justify-content: flex-end; }
+.um-auth-login .um-auth-panel { max-width: 416px; box-shadow: 0 22px 48px -36px #26345140; }
+.um-auth-login .um-auth-mark { align-items: center; gap: 10px; }
+.um-auth-login .um-auth-mark img { width: 44px; height: 44px; object-fit: contain; }
+.um-auth-login .um-auth-wordmark { color: var(--auth-ink); font-size: 21px; }
+.um-auth-login .um-auth-panel h1 { color: var(--auth-ink); font-size: clamp(25px, 5vw, 30px); }
+.um-auth-shell.um-auth-login::before, .um-auth-shell.um-auth-login::after { content: none; }
 @keyframes um-auth-enter { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
 @media (max-width: 560px) {
   .um-auth-topbar { padding: 24px; }
@@ -211,4 +219,13 @@
   .um-auth-shell .um-auth-fields [role='checkbox']::after { content: ''; position: absolute; inset: -12px; }
   .um-auth-main, .um-auth-panel, .um-auth-fields { min-width: 0; }
   .um-auth-fields label { overflow-wrap: anywhere; }
+  .um-auth-login .um-auth-panel { max-width: 380px; padding: 24px 18px; background: transparent; box-shadow: none; }
+  .um-auth-login .um-auth-tabs { background: var(--auth-field); }
+  .um-auth-login .um-auth-tabs button { min-height: 44px; }
+  .um-auth-login .um-auth-tabs button[aria-pressed='true'] { background: var(--auth-surface); color: var(--auth-ink); }
+  .um-auth-shell.um-auth-login .um-auth-fields .um-focus-field { background: var(--auth-surface); color: var(--auth-ink); box-shadow: inset 0 0 0 1px var(--auth-line); }
+  .um-auth-shell.um-auth-login .um-auth-fields .um-focus-field:focus-visible { box-shadow: inset 0 0 0 1.5px var(--auth-accent); }
 }
+.um-auth-login .um-auth-legal { color: var(--auth-muted); }
+.um-auth-shell.um-auth-login .um-auth-submit { background: var(--auth-accent); color: var(--auth-on-accent); }
+.um-auth-shell.um-auth-login .um-auth-submit:hover:not(:disabled) { background: color-mix(in srgb, var(--auth-accent) 86%, var(--auth-ink)); }

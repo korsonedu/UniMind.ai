@@ -12,7 +12,6 @@ import { Warning, Spinner } from '@phosphor-icons/react';
 
 import api from '@/lib/api';
 import { isNativePlatform } from '@/lib/serverConfig';
-import { ServerConfigControl } from '@/components/ServerConfigControl';
 import { useInstitutionStore } from '@/store/useInstitutionStore';
 import { getReturnTo } from '@/lib/routing';
 import { DesktopLogin } from './DesktopLogin';
@@ -112,7 +111,7 @@ const WebLogin: React.FC = () => {
 
   return (
     <AuthLayout
-      className="um-auth-login"
+      focused
       title={t('欢迎回来')}
       footer={
         tab === 'password' ? (
@@ -128,9 +127,6 @@ const WebLogin: React.FC = () => {
         ) : undefined
       }
     >
-      {nativePlatform && <div className="um-auth-server">
-        <ServerConfigControl variant="pill" onOriginChanged={() => setError('')} />
-      </div>}
       <div className="um-auth-tabs" aria-label={t('登录方式')}>
         <button type="button" aria-pressed={tab === 'code'} disabled={loading || sendingCode} onClick={() => { setTab('code'); setError(''); }}>{t('验证码登录 / 注册')}</button>
         <button type="button" aria-pressed={tab === 'password'} disabled={loading || sendingCode} onClick={() => { setTab('password'); setError(''); }}>{t('密码登录')}</button>
