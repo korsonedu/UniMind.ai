@@ -11,11 +11,11 @@ const sinPitch = Math.sin(.18);
 const palettes = {
   light: {
     shade: [40, 53, 106], sun: [68, 93, 182], edge: '#6173b8', route: '#516cbf',
-    pulse: '#5779b5', core: '#6588c7', tip: '#4267ac'
+    pulse: '#c5692c', core: '#d48045', tip: '#d85b10'
   },
   dark: {
     shade: [80, 95, 157], sun: [186, 205, 255], edge: '#8498e6', route: '#759cfc',
-    pulse: '#91b1ee', core: '#aac4f2', tip: '#c6d8fa'
+    pulse: '#ed984c', core: '#e6ae6e', tip: '#ffb55d'
   }
 };
 const clamp = (value: number) => Math.max(0, Math.min(1, value));
