@@ -6,6 +6,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { useIsMobile } from '@/lib/useIsMobile';
 import { CitationLines } from '@/components/CitationLines';
 import { citationLine } from '@/lib/utils';
+import { WorkspaceSidebar, useWorkspaceSidebarHost } from '@/components/WorkspaceSidebar';
 import { WorkspaceToolbar } from '@/components/WorkspaceToolbar';
 import { RightSidebarLayoutContext } from '@/components/WorkspaceContext';
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
@@ -55,6 +56,8 @@ export default function NotesPage() {
   const citedVersion = citationLine(params.get('version'));
   const navigate = useNavigate();
   const isPhone = useIsMobile();
+  const desktopSidebar = useWorkspaceSidebarHost();
+  const useUnifiedSidebar = Boolean(desktopSidebar?.enabled && !isPhone);
   const filtersId = useId();
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [phoneSearchOpen, setPhoneSearchOpen] = useState(false);
@@ -323,9 +326,8 @@ export default function NotesPage() {
       <DropdownMenuItem disabled={busy || offlineMode} className="notes-danger" onSelect={() => removeNote(item)}><Trash size={15} />{item.deleted_at ? t('永久删除') : t('移入回收站')}</DropdownMenuItem>
     </>
   );
-  return <div className={`notes-workspace notes-page notes-mobile-${mobileView}`} data-directory-hidden={directoryHidden}>
-    <nav className="notes-mobile-tabs" aria-label={t('笔记视图')}><button aria-label={t('目录')} title={t('目录')} aria-pressed={mobileView === 'directory'} onClick={() => { setMobileView('directory'); setDirectoryHidden(false); }}><Folders size={20} /></button><button aria-label={t('笔记')} title={t('笔记')} aria-pressed={mobileView === 'editor'} disabled={!note} onClick={() => { setMobileView('editor'); setDirectoryHidden(true); }}><NotePencil size={20} /></button></nav>
-    <aside className="notes-directory" aria-label={t('笔记目录')} inert={directoryHidden || undefined}>
+  const directory = (
+    <aside className="notes-directory" aria-label={t('笔记目录')} inert={(!useUnifiedSidebar && directoryHidden) || undefined}>
       <header className="notes-directory-header"><h1>{t('我的笔记')}</h1><div><button aria-label={t('新建笔记本')} title={t('新建笔记本')} disabled={busy} onClick={createNotebook}><FolderPlus size={20} /></button><button aria-label={t('新建笔记')} title={t('新建笔记')} disabled={busy} onClick={createNote}><FilePlus size={20} /></button></div></header>
       <div className="notes-directory-search-row" data-phone-open={phoneSearchOpen || !!query || undefined}>
         <label className="notes-search"><MagnifyingGlass size={16} /><input ref={phoneSearchInputRef} aria-label={t('搜索全部笔记标题和正文')} placeholder={t('搜索标题、正文')} value={query} onChange={e => setQuery(e.target.value)} />{isPhone && (phoneSearchOpen || query) && <button type="button" className="notes-phone-search-clear" aria-label={t('关闭搜索')} onClick={() => { setQuery(''); setPhoneSearchOpen(false); }}><X size={15} /></button>}</label>
@@ -402,6 +404,10 @@ export default function NotesPage() {
         </div>
       )}
     </aside>
+  );
+  return <div className={`notes-workspace notes-page notes-mobile-${mobileView}`} data-directory-hidden={!useUnifiedSidebar && directoryHidden} data-unified-sidebar={useUnifiedSidebar || undefined}>
+    <nav className="notes-mobile-tabs" aria-label={t('笔记视图')}><button aria-label={t('目录')} title={t('目录')} aria-pressed={mobileView === 'directory'} onClick={() => { setMobileView('directory'); setDirectoryHidden(false); }}><Folders size={20} /></button><button aria-label={t('笔记')} title={t('笔记')} aria-pressed={mobileView === 'editor'} disabled={!note} onClick={() => { setMobileView('editor'); setDirectoryHidden(true); }}><NotePencil size={20} /></button></nav>
+    {useUnifiedSidebar ? <WorkspaceSidebar>{directory}</WorkspaceSidebar> : directory}
     <main className="notes-main" aria-busy={loading}>
       <WorkspaceToolbar className={`notes-note-header${isPhone ? ' notes-phone-toolbar' : ''}`}>
         {isPhone && mobileView === 'directory' ? <>
@@ -484,7 +490,7 @@ export default function NotesPage() {
             </DropdownMenu>}
           </div>
         </> : <>
-          <button className="um-agent-icon-button" aria-label={t('切换笔记目录')} onClick={() => {
+          {!useUnifiedSidebar && <button className="um-agent-icon-button" aria-label={t('切换笔记目录')} onClick={() => {
             if (rightSidebarFullscreen) {
               exitFullscreen();
               setDirectoryHidden(false);
@@ -494,7 +500,7 @@ export default function NotesPage() {
               setDirectoryHidden(hidden);
               setMobileView(hidden ? 'editor' : 'directory');
             }
-          }}><SidebarSimple size={18} /></button>
+          }}><SidebarSimple size={18} /></button>}
           <WorkspaceTrail title={note?.title || (note ? t('未命名笔记') : t('全部笔记'))} crumbs={[{ label: t('笔记'), to: '/notes' }, ...(note ? [{ label: notebookPath(note.notebook, notebooks) }] : [])]} />
           <div>
             <span aria-live="polite" className="notes-save-status">{note ? `${t(status)}${dirty && status === '已保存' ? t(' · 未保存') : ''}` : ''}</span>

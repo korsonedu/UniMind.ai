@@ -1605,7 +1605,7 @@ const en: Record<string, string> = {
   "全部成就": "All achievements",
   "暂无待解锁成就": "No achievements left to unlock",
   "最近考试": "Recent exams",
-  "灰色代表无观看时长，绿色越深代表时长越长": "Gray means no watch time; darker green means more time watched",
+  "灰色代表无观看时长，颜色越深代表时长越长": "Gray means no watch time. Darker colors mean more time watched",
   "少": "Less",
   "多": "More",
   "{0} 至 {1} · {2} · 完成 {3} 门": "{0} to {1} · {2} · Courses completed: {3}",

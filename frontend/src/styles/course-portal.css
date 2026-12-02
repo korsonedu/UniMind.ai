@@ -309,6 +309,21 @@
   .um-course-portal .um-agent-exam h2 { flex-basis: 100%; }
 }
 
+@media (min-width: 768px) {
+  .um-course-portal { max-width: 1000px; margin: 0 auto; padding: 28px 32px 48px; }
+  .um-portal-welcome h1 { font-size: 22px; font-weight: 600; letter-spacing: -0.02em; }
+  .um-portal-upper { grid-template-columns: minmax(0, 1.28fr) minmax(0, 1fr); gap: 16px; margin-bottom: 16px; }
+  .um-course-portal .um-portal-card { padding: 20px 22px; background: var(--um-surface-1); border: 1px solid var(--um-color-border); border-radius: 12px; box-shadow: var(--um-card-shadow); }
+  .um-course-resume.um-portal-card { background: var(--um-surface-2); }
+  .um-course-portal > .um-portal-card { margin-bottom: 16px; }
+  .um-activity-card { --um-heat-1: inherit; --um-heat-2: inherit; --um-heat-3: inherit; --um-heat-4: inherit; }
+  .um-heatmap-months { gap: 3px; }
+  .um-course-portal .um-heatmap-months span { font-size: 10.5px; }
+  .um-heatmap-months span:first-child:has(+ span:not(:empty), + span + span:not(:empty)) { visibility: hidden; }
+  .um-segmented { background: var(--um-color-hover); border: 0; border-radius: 8px; padding: 2px; }
+  .um-segmented button[aria-pressed='true'] { background: var(--um-surface-1); color: var(--um-color-text); box-shadow: 0 1px 2px rgb(15 23 42 / 7%); }
+}
+
 /* Phase 3 Mobile Redesign — flomo die-cut floating cards × Linear optical craft */
 @media (max-width: 767px) {
   .um-app-shell:has(.um-course-workspace) .um-window-toolbar,

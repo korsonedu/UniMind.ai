@@ -9,7 +9,7 @@ const activityLevel = (seconds: number) => seconds <= 0 ? 0 : seconds >= 3600 ? 
 
 function ActivityLegend() {
   useLocale();
-  return <div className="um-activity-legend" aria-label={t('灰色代表无观看时长，绿色越深代表时长越长')}><span>{t('少')}</span>{[0, 1, 2, 3, 4].map(level => <i key={level} data-level={level} aria-hidden="true" />)}<span>{t('多')}</span></div>;
+  return <div className="um-activity-legend" aria-label={t('灰色代表无观看时长，颜色越深代表时长越长')}><span>{t('少')}</span>{[0, 1, 2, 3, 4].map(level => <i key={level} data-level={level} aria-hidden="true" />)}<span>{t('多')}</span></div>;
 }
 
 interface DayActivity { seconds: number; completions: number; }

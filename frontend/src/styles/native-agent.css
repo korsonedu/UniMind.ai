@@ -317,6 +317,51 @@
 .um-agent-drawer-close { position: absolute; right: 10px; top: 9px; z-index: 10; padding: 8px; background: var(--um-color-context); }
 .um-native-dev-banner { height: 28px; font-size: 12px; padding: 4px 16px; background: var(--um-color-context); color: var(--um-color-text-muted); border-bottom: 1px solid var(--um-color-border); }
 .um-native-dev main { height: calc(100dvh - 28px); }
+@media (min-width: 768px) {
+  .um-app-shell .um-desktop-sidebar-context .um-agent-sessions { width: 100%; height: 100%; background: transparent; border-right: 0; font-size: 13px; line-height: 1.5; }
+  .um-desktop-sidebar-context .um-agent-sessions > header { min-height: 36px; padding: 10px 10px 4px 14px; }
+  .um-desktop-sidebar-context .um-agent-sessions > header h2 { font-size: 11.5px; font-weight: 600; color: var(--um-color-text-muted); letter-spacing: 0.02em; }
+  .um-desktop-sidebar-context .um-agent-sessions :is(li, .um-agent-project-heading) { min-height: 32px; border-radius: 7px; }
+  .um-desktop-sidebar-context .um-agent-sessions li[data-active='true'] {
+    background: var(--um-color-selected); color: var(--um-color-accent); font-weight: 500;
+  }
+  .um-desktop-sidebar-context .um-agent-sessions .um-agent-project-heading[data-current='true'] {
+    background: transparent; color: var(--um-color-accent); font-weight: 600;
+  }
+  .um-desktop-sidebar-context .um-agent-sessions .um-agent-project-heading[data-current='true']:hover { background: var(--um-color-hover); }
+
+  .um-native-chat-bubble [data-native-message='user'] {
+    background: var(--um-color-user-bubble); color: var(--um-color-user-bubble-ink);
+    border-radius: 14px 14px 4px 14px; padding: 10px 15px;
+  }
+  .um-native-chat-bubble [data-native-message='user'] .prose,
+  .um-native-chat-bubble [data-native-message='user'] .prose :is(p,strong,li,h1,h2,h3,h4,a,code) {
+    color: var(--um-color-user-bubble-ink);
+  }
+  .um-native-chat-bubble [data-native-message='user'] .prose :is(code,pre) {
+    background: color-mix(in srgb, var(--um-color-text) 7%, transparent);
+  }
+
+  .um-native-agent .um-agent-composer {
+    background: var(--um-color-field); border: 0; border-radius: 14px;
+    box-shadow: var(--um-composer-shadow); transition: background-color var(--um-motion-fast), box-shadow var(--um-motion-fast);
+  }
+  .um-agent-composer.um-agent-compact-composer { padding: 6px 8px; }
+  .um-native-agent .um-agent-composer:focus-within { background: var(--um-color-field-active); box-shadow: var(--um-composer-shadow-focus); }
+  .um-agent-compact-send > span,
+  :is(.um-agent-composer, .um-agent-composer-actions) .um-agent-send { background: var(--um-color-cta); color: var(--um-color-on-cta); }
+  .um-agent-compact-send:hover:not(:disabled) > span,
+  :is(.um-agent-composer, .um-agent-composer-actions) .um-agent-send:hover:not(:disabled) { background: var(--um-color-cta-hover); }
+  .um-agent-compact-send:disabled > span,
+  :is(.um-agent-composer, .um-agent-composer-actions) .um-agent-send:disabled { background: var(--um-color-hover); color: var(--um-color-text-faint); }
+  .um-agent-quota { width: 36px; }
+  .um-agent-quota:is(:hover, [data-state='open']) { background: var(--um-color-accent-subtle); }
+
+  .um-agent-start-title { font-size: 26px; font-weight: 600; letter-spacing: -0.025em; color: var(--um-color-text); }
+  .um-agent-button-primary { background: var(--um-color-cta); border-color: var(--um-color-cta); color: var(--um-color-on-cta); }
+  .um-agent-button-primary:hover:not(:disabled) { background: var(--um-color-cta-hover); border-color: var(--um-color-cta-hover); }
+  .um-agent-step[data-step-status='succeeded'] .um-agent-step-dot { background: var(--um-color-accent); opacity: 0.65; }
+}
 @media(max-width:900px) { .um-agent-directory, .um-agent-directory-toggle { display: none; } .um-agent-history-button { display: flex; padding: 6px; border-radius: 6px; } }
 @media(max-width:767px) {
   .um-learning-project-disclosure { flex-basis: 28px; }

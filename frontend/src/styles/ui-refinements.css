@@ -62,13 +62,23 @@
 .um-agent-composer:has(textarea:focus-visible),
 .um-agent-search:has(input:focus-visible) { outline: none; }
 
-.um-native-agent .um-agent-composer, .um-native-agent .um-agent-chat-input > div > div:has(> textarea) {
+.um-native-agent .um-agent-chat-input > div > div:has(> textarea) {
   background-color: var(--um-color-field);
   transition: background-color var(--um-motion-fast);
 }
-.um-agent-composer:focus-within, .um-agent-chat-input > div > div:has(> textarea):focus-within {
+.um-agent-chat-input > div > div:has(> textarea):focus-within {
   background-color: var(--um-color-field-active);
   box-shadow: none;
+}
+@media (max-width: 767px) {
+  .um-native-agent .um-agent-composer {
+    background-color: var(--um-color-field);
+    transition: background-color var(--um-motion-fast);
+  }
+  .um-agent-composer:focus-within {
+    background-color: var(--um-color-field-active);
+    box-shadow: none;
+  }
 }
 
 .dark :is(.um-qa-composer-field, .um-qa-reply-composer, .um-agent-search, .um-course-search, .notes-search, .um-qa-search, .um-settings-search) {
@@ -94,6 +104,12 @@ html[data-reading-size]:not([data-reading-size='standard']) .um-native-chat-bubb
   html[data-reading-size]:not([data-reading-size='standard']) .um-native-agent :is(.um-agent-composer, .um-agent-chat-input) textarea { font-size: max(16px, var(--um-font-chat)); }
 }
 @media (min-width: 768px) {
+  :where(.um-native-agent) .um-agent-composer {
+    background-color: var(--um-color-surface);
+    box-shadow: var(--um-composer-shadow);
+    transition: box-shadow var(--um-motion-fast);
+  }
+  :where(.um-native-agent) .um-agent-composer:focus-within { box-shadow: var(--um-composer-shadow-focus); }
   html[data-density='compact'] .um-agent-sessions li { min-height: 28px; }
   html[data-density='compact'] .um-agent-sessions li > button:first-child { padding-block: 3px; }
   html[data-density='compact'] .um-course-tree-label { padding-block: 4px; }

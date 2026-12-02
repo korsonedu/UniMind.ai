@@ -6,6 +6,16 @@ export interface WorkspaceToolbarHost {
 }
 
 export const WorkspaceToolbarHostContext = createContext<WorkspaceToolbarHost | null>(null);
+
+export interface WorkspaceSidebarHost {
+  host: HTMLDivElement | null;
+  enabled: boolean;
+  collapsed: boolean;
+  toggle: () => void;
+  expand: () => void;
+}
+
+export const WorkspaceSidebarHostContext = createContext<WorkspaceSidebarHost | null>(null);
 export const RightSidebarLayoutContext = createContext<{ fullscreen: boolean; exitFullscreen: () => void }>({ fullscreen: false, exitFullscreen: () => {} });
 export const WorkspaceActiveContext = createContext(true);
 export const NotesSidebarContext = createContext<{ open: boolean; close: () => void; setAvailable: (available: boolean) => void }>({ open: false, close: () => {}, setAvailable: () => {} });
