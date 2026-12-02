@@ -712,7 +712,10 @@ def test_ulr_and_dsh_course_source(auth_client, user, settings, tmp_path, live_s
                         content = '课程查询未执行。'
                     else:
                         assert result['segments'][0]['course_id'] == course.pk
-                        if program_mode not in ('individual', 'current_course_implicit'):
+                        if program_mode == 'discovery_individual':
+                            # Native reads can finish with a checkpoint on the last model request.
+                            assert names == {'save_learning_continuation'}
+                        elif program_mode not in ('individual', 'current_course_implicit'):
                             assert not names
                         content = complete_reply
                     deltas = [{'content': content}]

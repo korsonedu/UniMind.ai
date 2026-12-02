@@ -20,6 +20,11 @@ def item(label, value, link=None):
     return row
 
 
+def learning_path_card(stages, href):
+    return data_card('确认学习路径', [item(stage['title'], stage['outcome']) for stage in stages[:10]],
+        ('查看并确认学习路径', href), '确认后开始，原学习安排在确认前保持不变。')
+
+
 def build_tool_card(name, result):
     if name in {'get_learning_stats', 'get_knowledge_mastery_map', 'get_due_reviews', 'get_recent_practice_result', 'get_practice_questions'}:
         return result.get('visual')
@@ -27,9 +32,7 @@ def build_tool_card(name, result):
         return data_card('选择学习路径', [item(build['subject'], '查看并选择目标范围', build['href']) for build in result['builds']],
             ('生成知识结构', result['create_href']), '先选择范围，再回到小宇确认学习路径。')
     if name == 'manage_learning_knowledge' and result.get('href'):
-        return data_card('确认学习路径', [item(stage['title'], stage['outcome'])
-            for stage in result.get('pending_plan', {}).get('plan', {}).get('stages', [])[:10]],
-            ('查看并确认学习路径', result['href']), '确认后开始，原学习安排在确认前保持不变。')
+        return learning_path_card(result.get('pending_plan', {}).get('plan', {}).get('stages', []), result['href'])
     if name == 'manage_learning_tasks' and result.get('diagnostic_support', {}).get('status') == 'disclosed':
         timing = '作答前' if result.get('status') == 'completed' else '此前'
         link = ('打开学习任务', result['href']) if result.get('href') else None

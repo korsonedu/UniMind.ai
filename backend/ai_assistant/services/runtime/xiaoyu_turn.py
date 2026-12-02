@@ -280,7 +280,7 @@ def complete_turn(request, bot, conversation_id, message, emit, *, course_contex
                         workbench=workbench)
                 except AIExecutionCancelled as exc:
                     raise exc.error from None
-                metadata = {'engine': 'ulr', 'ulr_task_id': task_id}
+                metadata = {'engine': 'ulr', 'ulr_task_id': context_sources.pop('resume_task_id', None)}
                 if workbench is not None:
                     from .workbench_grounding import extract_workbench_citations
                     metadata['workbench_citations'] = extract_workbench_citations(content, workbench.citation_registry)
@@ -374,6 +374,7 @@ def complete_turn(request, bot, conversation_id, message, emit, *, course_contex
                     decision, card = record_decision(user, chat_context, current, task_id)
                     if decision:
                         metadata['ulr_teaching'] = decision
+                        metadata['ulr_task_id'] = task_id if decision['action'] in ('respond_to_hint_request', 'wait') else None
                     if card:
                         cards.append(card)
                 stored_metadata = {**metadata, 'ulr_context_sources': context_sources} if context_sources is not None else metadata

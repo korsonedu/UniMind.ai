@@ -327,10 +327,14 @@ def project_context(user, conversation_id, *, message=None, private_probe_review
     current_message = message
     if message is None:
         message = AIChatMessage.objects.filter(user=user, conversation_id=conversation_id, role='user').order_by('-id').first()
+    activity = message.metadata.get('learning_activity') if message else None
+    if private_probe_review and activity and activity.get('kind') == 'task':
+        # ULR reads graded excerpts from the verified task, not the UI's exam snapshot.
+        activity = {key: value for key, value in activity.items() if key != 'results'}
     if not ProjectLearning.objects.filter(project_id=conversation.project_id, planning_enabled=True).exists():
         return '\n自由对话的项目背景（查看内容不启用规划或改变项目模式）：' + json.dumps({'name': conversation.project.name,
             'instructions': conversation.project.instructions,
-            'viewed_activity': message.metadata.get('learning_activity') if message else None}, ensure_ascii=False, default=str)
+            'viewed_activity': activity}, ensure_ascii=False, default=str)
     from django.conf import settings
     memory_mode = getattr(settings, 'UNIMIND_SDTM_TASK_MEMORY_MODE', 'off')
     prepared = None
@@ -360,8 +364,8 @@ def project_context(user, conversation_id, *, message=None, private_probe_review
             kind='complete', content__has_key='summary').exclude(project_id=conversation.project_id)[:3]
         if summaries := [event.content['summary'] for event in recent]:
             data['recent_learning_outcomes'] = summaries
-    if message and message.metadata.get('learning_activity'):
-        data['viewed_activity'] = message.metadata['learning_activity']
+    if activity:
+        data['viewed_activity'] = activity
         data['view_notice'] = '这是用户正在查看的内容。优先解释 viewed_activity.node_id 或 targets；nodes 包含前置知识，不代表用户选中了第一个节点，current_stage 仅代表学习主线。查看、讲解和旁支作答不改变学习主线，不自动推进当前阶段。讲解图可以呈现知识关系，不要把尚未校准的条件估计填作 mastery 或掌握度。'
     for item in data['resources']:
         item.pop('excerpt', None)
