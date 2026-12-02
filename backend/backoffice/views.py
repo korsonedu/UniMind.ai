@@ -1,7 +1,9 @@
 import json
+from datetime import timedelta
 
 from django.conf import settings
 from django.db import IntegrityError, transaction
+from django.utils import timezone
 from rest_framework import serializers
 from rest_framework.exceptions import NotFound
 from rest_framework.parsers import JSONParser
@@ -9,7 +11,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from core.models import SecurityAuditLog
+from core.models import DailyPlatformStats, SecurityAuditLog
 from core.security_audit import record_security_event
 from .authentication import DirectusAdminAuthentication
 from .common import content_institution, paginate
@@ -30,12 +32,18 @@ def audit(request, data):
         'created_at': item.created_at, 'detail': json.loads(item.detail), 'request_id': item.request_id})
 
 
+def daily_active_users(request, data):
+    today = timezone.localdate()
+    snapshots = DailyPlatformStats.objects.filter(date__gte=today - timedelta(days=30), date__lt=today)
+    return {'items': list(snapshots.order_by('-date').values('date', 'dau'))}
+
+
 READS = {'meta': meta, 'options': courses.options, 'courses.list': courses.list_courses,
          'modules.list': courses.list_modules, 'students.list': people.list_students,
          'students.detail': people.student_detail, 'products.list': people.list_products, 'audit.list': audit,
          'knowledge.list': quizzes.list_catalog, 'questions.list': quizzes.list_questions,
          'questions.detail': quizzes.question_detail,
-         'courses.transcript.get': transcripts.get_transcript}
+         'courses.transcript.get': transcripts.get_transcript, 'analytics.daily_active': daily_active_users}
 READS['cohorts.list'] = people.list_cohorts
 WRITES = {'courses.publish': courses.publish_course, 'courses.save': courses.save_course, 'courses.delete': courses.delete_course,
           'courses.assign': courses.assign_courses, 'modules.save': courses.save_module,

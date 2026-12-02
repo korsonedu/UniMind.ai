@@ -1,4 +1,4 @@
-import { BookOpen, Users, Layers, History, ListChecks, FolderTree, MessagesSquare, Workflow, Settings, Receipt, Package } from 'lucide-vue-next';
+import { BookOpen, Users, Layers, History, ListChecks, FolderTree, MessagesSquare, Workflow, Settings, Receipt, Package, BarChart3 } from 'lucide-vue-next';
 
 export const sections = [
   { id: 'workbench', name: '教学工作台', group: '教学', icon: MessagesSquare },
@@ -10,6 +10,7 @@ export const sections = [
   { id: 'people', name: '学员', group: '学员与服务', icon: Users },
   { id: 'products', name: 'AI 加量', group: '学员与服务', icon: Package },
   { id: 'orders', name: '订单', group: '学员与服务', icon: Receipt },
+  { id: 'daily-active', name: '日活', group: '系统', icon: BarChart3 },
   { id: 'settings', name: 'AI 配置', group: '系统', icon: Settings },
   { id: 'audit', name: '操作记录', group: '系统', icon: History },
 ] as const;

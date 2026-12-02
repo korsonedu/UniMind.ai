@@ -4,15 +4,17 @@ import json
 import time
 import uuid
 import tempfile
+from datetime import timedelta
 from unittest import mock
 
 from django.core.cache import cache
 from django.test import TestCase, override_settings
+from django.utils import timezone
 from rest_framework.test import APIClient
 from users.login_sessions import LoginSession
 from django.core.files.uploadedfile import SimpleUploadedFile
 
-from core.models import SecurityAuditLog
+from core.models import DailyPlatformStats, SecurityAuditLog
 from courses.models import Course, CourseModule, TranscriptSegment, VideoTranscript
 from quizzes.models import KnowledgePoint, Question, UserQuestionStatus
 from users.models import User, Institution, LearningProduct, LearningGrant, UserAccessProfile, CourseStudentStatus
@@ -128,6 +130,20 @@ class BackofficeTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(self.call('meta', actor=1)[0].status_code, 200)
         self.assertEqual(self.client.post('/api/backoffice/operations/meta/', '{}', content_type='application/json', **headers).status_code, 401)
+
+    def test_daily_active_users_smoke(self):
+        today = timezone.localdate()
+        for days, dau in [(0, 3), (1, 12), (30, 0), (31, 7)]:
+            DailyPlatformStats.objects.create(date=today - timedelta(days=days), dau=dau)
+
+        path = '/api/backoffice/operations/analytics.daily_active/'
+        self.assertEqual(self.client.post(path, {}, format='json').status_code, 401)
+        response, _ = self.call('analytics.daily_active')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {'items': [
+            {'date': str(today - timedelta(days=1)), 'dau': 12},
+            {'date': str(today - timedelta(days=30)), 'dau': 0},
+        ]})
 
     def test_bulk_assignment_rejects_cross_institution(self):
         module = CourseModule.objects.create(name='Existing module')
