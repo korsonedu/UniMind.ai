@@ -5,6 +5,7 @@ export const operations = new Set([
   'courses.transcript.get', 'courses.transcript.save', 'courses.transcript.retranscribe', 'courses.outline.regenerate',
   'modules.list', 'modules.save', 'modules.delete', 'students.list', 'students.detail', 'students.access.save',
   'products.list', 'products.save', 'grants.create', 'grants.revoke', 'audit.list',
+  'analytics.daily_active',
   'uploads.start', 'uploads.complete', 'uploads.cancel',
   'knowledge.list', 'knowledge.save', 'knowledge.delete',
   'questions.list', 'questions.detail', 'questions.save', 'questions.delete', 'questions.assign',

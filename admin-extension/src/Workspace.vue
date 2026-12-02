@@ -7,6 +7,7 @@ import Questions from './Questions.vue';
 import Knowledge from './Knowledge.vue';
 import Teaching from './Teaching.vue';
 import Commerce from './Commerce.vue';
+import DailyActiveUsers from './DailyActiveUsers.vue';
 import { currentSection } from './navigation';
 import { useTask, localDate } from './api';
 import type { Gateway, Meta, Page } from './types';
@@ -46,6 +47,7 @@ const operationNames: Record<string, string> = { 'courses.save': '保存课程',
       <Teaching v-else-if="tab === 'workbench' || tab === 'tasks'" :key="tab" :view="tab" :api="api" :meta="meta" />
       <Questions v-else-if="tab === 'questions'" :api="api" :meta="meta" />
       <Knowledge v-else-if="tab === 'knowledge'" :api="api" :meta="meta" />
+      <DailyActiveUsers v-else-if="tab === 'daily-active'" :api="api" />
       <section v-else class="workspace-section">
         <div class="section-heading"><h2>操作记录 <span>{{ records.total }}</span></h2><button class="icon" title="刷新" :disabled="busy" @click="run(() => loadAudit(records.page))"><RefreshCw :size="17" /></button></div>
         <div class="table-scroll"><table><thead><tr><th>发生时间</th><th>操作人</th><th>操作</th><th>对象编号</th><th>请求编号</th></tr></thead><tbody><tr v-for="row in records.items" :key="row.id"><td>{{ localDate(row.created_at) }}</td><td>{{ row.operator }}</td><td>{{ operationNames[row.detail.operation] || row.detail.operation }}</td><td>{{ row.detail.target ?? '－' }}</td><td class="mono">{{ row.request_id }}</td></tr><tr v-if="!records.items.length"><td colspan="5" class="empty">暂无操作记录</td></tr></tbody></table></div>
