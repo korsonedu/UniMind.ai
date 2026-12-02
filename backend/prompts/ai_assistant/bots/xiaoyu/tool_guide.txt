@@ -5,7 +5,7 @@
 
 ### 学生画像类（了解学生是谁、学了什么、哪里薄弱）
 - `get_learning_stats` → 总做题量、正确率、连续学习天数、是否新用户
-- `get_knowledge_mastery_map` → 按学科分组的知识点掌握度（0-1），可识别薄弱学科和知识点
+- `get_knowledge_mastery_map` → 按学科分组的知识点掌握度（0-100 百分制分值，>=80 视为已掌握），可识别薄弱学科和知识点
 - `get_user_weak_points` → 错误次数最多的 Top 知识点
 - `get_user_wrong_questions` → 错误次数最多的错题详情（题干、用户答案、正确答案、知识点）
 - `get_exam_history` → 考试成绩趋势

@@ -574,6 +574,10 @@ CELERY_BEAT_SCHEDULE = {
         "task": "quizzes.tasks.estimate_irt_params_task",
         "schedule": crontab(minute=0, hour=3),  # 每天凌晨 3:00
     },
+    "train-memorix-snapshots-daily": {
+        "task": "quizzes.tasks.train_memorix_snapshots_task",
+        "schedule": crontab(minute=20, hour=3),  # 每天凌晨 3:20（IRT 之后）
+    },
     "apply-experience-decay-daily": {
         "task": "ai_assistant.tasks.apply_experience_decay_task",
         "schedule": crontab(minute=0, hour=4),  # 每天凌晨 4:00
@@ -620,6 +624,7 @@ CELERY_TASK_ROUTES = {
     "ai_assistant.tasks.analyze_trajectory_task": {"queue": "low_priority"},
     "ai_assistant.tasks.optimize_prompt_task": {"queue": "low_priority"},
     "quizzes.tasks.estimate_irt_params_task": {"queue": "low_priority"},
+    "quizzes.tasks.train_memorix_snapshots_task": {"queue": "low_priority"},
     "quizzes.tasks.run_semantic_edge_analysis_task": {"queue": "low_priority"},
 }
 # 未列入的任务自动进入 default 队列（由 CELERY_TASK_DEFAULT_QUEUE='default' 控制）

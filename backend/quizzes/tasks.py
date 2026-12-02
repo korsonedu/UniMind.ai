@@ -601,6 +601,25 @@ def estimate_irt_params_task():
     return result
 
 
+@shared_task(
+    soft_time_limit=1800,
+    time_limit=1920,
+    acks_late=True,
+)
+def train_memorix_snapshots_task(institution_id: int = None, dry_run: bool = False):
+    """每日 Memorix-KT v3 机构快照训练（2PL + MIRT + 留出验证门禁 + 原子热发布）。"""
+    from quizzes.memorix.snapshot_trainer import train_all_institutions
+
+    result = train_all_institutions(institution_id=institution_id, dry_run=dry_run)
+    logger.info(
+        "train_memorix_snapshots_task: published=%d skipped=%d rejected=%d",
+        result["published"],
+        result["skipped"],
+        result["rejected"],
+    )
+    return result
+
+
 # ═══════════════════════════════════════════
 # 语义边分析
 # ═══════════════════════════════════════════
