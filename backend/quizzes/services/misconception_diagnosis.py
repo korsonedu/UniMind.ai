@@ -1,4 +1,4 @@
-"""Fine-grained misconception diagnosis & hybrid retrieval service (BM25 + Dense RRF + optional LLM rerank).
+"""Static-prefix misconception diagnosis and legacy hybrid retrieval.
 
 Addresses the limitation of coarse 5-bucket keyword rules in wrong_question_insights.py by
 indexing structured misconception catalogs (e.g., Eedi, MathDial, or curriculum misconception banks)
@@ -8,10 +8,14 @@ LLM error-diff reranking.
 
 from collections import Counter, defaultdict
 from dataclasses import dataclass
+from functools import cached_property
+from hashlib import sha256
 import json
 import math
 import re
 from typing import Callable, Dict, Iterable, List, Optional, Sequence, Tuple
+
+from .question_normalizer import normalize_objective_answer, normalize_options
 
 
 _EN_STOPWORDS = frozenset(
@@ -124,21 +128,23 @@ class MisconceptionDiagnoser:
         rrf_k: int = 60,
         bm25_weight: float = 1.0,
         dense_weight: float = 1.0,
+        subject: str | None = '',
     ) -> List[Dict[str, object]]:
         """Retrieve ranked misconception candidates using BM25 or Hybrid BM25+Dense RRF."""
         if not self.catalog:
             return []
+        _, scoped_indices = _catalog_scope(subject, self.catalog)
         bm25 = self._bm25_scores(query)
-        bm25_order = sorted(range(self._n), key=lambda i: -bm25[i])
+        bm25_order = sorted(scoped_indices, key=lambda i: -bm25[i])
         dense = self._dense_scores(query)
 
         if dense is None:
             ranked_indices = bm25_order[:top_k]
             final_scores = {i: bm25[i] for i in ranked_indices}
         else:
-            dense_order = sorted(range(self._n), key=lambda i: -dense[i])
+            dense_order = sorted(scoped_indices, key=lambda i: -dense[i])
             rrf: Dict[int, float] = defaultdict(float)
-            pool = min(self._n, max(50, top_k * 3))
+            pool = min(len(scoped_indices), max(50, top_k * 3))
             for rank, idx in enumerate(bm25_order[:pool], 1):
                 if bm25[idx] > 0:
                     rrf[idx] += bm25_weight / (rrf_k + rank)
@@ -356,3 +362,270 @@ def get_default_diagnoser() -> MisconceptionDiagnoser:
     if _DEFAULT_DIAGNOSER is None:
         _DEFAULT_DIAGNOSER = MisconceptionDiagnoser(CORE_SUBJECT_MISCONCEPTIONS)
     return _DEFAULT_DIAGNOSER
+
+
+DIAGNOSIS_SYSTEM_INSTRUCTION = """You diagnose one incorrect answer at a time.
+1. Solve the question, then identify the first concrete error that explains the submitted answer. Describe the correct and incorrect steps in error_derivation and summarize the mistaken operation in one generalizable sentence in error_operation.
+2. For worked answers, copy the first erroneous step verbatim from the student's submission as first_error_quote. Use an empty string when the submission contains no quotable error. For an incorrect choice without work, treat the error as a hypothesis. Give a plausible alternative_hypothesis and a one-sentence distinguishing_probe that would help tell the two paths apart.
+3. Scan the entire numbered catalog. Return ranked_indices as unique integers drawn from 1 through the number of entries, most likely first. Set catalog_match to true only if the top entry describes the concrete error. When no entry fits, set catalog_match to false and preserve error_derivation and error_operation in your own words. Give confidence as high, medium, or low and explain the best match in reason_for_top1.
+4. Return a JSON object with the fields named above. Use the question's language for explanations and probes. Use plain-text Unicode math and avoid LaTeX backslashes in JSON strings.
+""".strip()
+
+_STEM_CALCULATION_SUBJECTS = frozenset({'高中数学', '初中数学', '高中物理', '初中物理', '数学', '物理'})
+_GENERAL_MATH_SUBJECT = '通用数学'
+_DIAGNOSIS_OPERATION = 'quizzes.misconception_diagnosis'
+_MAX_RANKED_INDICES = 25
+
+
+def _scoped_subjects(subject: str) -> tuple[str, ...]:
+    if subject in _STEM_CALCULATION_SUBJECTS:
+        return subject, _GENERAL_MATH_SUBJECT
+    return (subject,) if subject else ()
+
+
+def _catalog_scope(subject: str | None, catalog: Sequence[MisconceptionEntry]) -> tuple[str, list[int]]:
+    subject = (subject or '').strip()
+    indices = [
+        index
+        for scoped in _scoped_subjects(subject)
+        for index, entry in enumerate(catalog)
+        if entry.subject == scoped
+    ]
+    return (subject, indices) if indices else ('all', list(range(len(catalog))))
+
+
+@dataclass(frozen=True)
+class StaticCatalogPrefix:
+    scope_key: str
+    entries: tuple[MisconceptionEntry, ...]
+    catalog_text: str
+    system_message: str
+    catalog_sha256: str
+    prefix_sha256: str
+
+    @cached_property
+    def entries_by_code(self) -> dict[str, MisconceptionEntry]:
+        return {entry.misconception_id: entry for entry in self.entries}
+
+
+def load_active_catalog(subject: str | None = None) -> tuple[MisconceptionEntry, ...]:
+    from django.apps import apps
+
+    if not apps.ready:
+        return CORE_SUBJECT_MISCONCEPTIONS
+
+    from quizzes.models import MisconceptionCatalog
+
+    active_rows = MisconceptionCatalog.objects.filter(is_active=True).values_list(
+        'code', 'name', 'subject', 'topic', 'description',
+    )
+    subjects = _scoped_subjects((subject or '').strip())
+    try:
+        rows = list(active_rows.filter(subject__in=subjects)) if subjects else []
+        if not rows:
+            rows = list(active_rows)
+        if not rows and not MisconceptionCatalog.objects.exists():
+            return CORE_SUBJECT_MISCONCEPTIONS
+    except (RuntimeError, AssertionError) as exc:
+        from django.test.testcases import DatabaseOperationForbidden
+
+        # Django and pytest-django report database access from DB-free tests differently.
+        if isinstance(exc, DatabaseOperationForbidden) or str(exc).startswith('Database access not allowed'):
+            return CORE_SUBJECT_MISCONCEPTIONS
+        raise
+    return tuple(MisconceptionEntry(*row) for row in rows)
+
+
+def build_static_catalog_prefix(
+    subject: str | None = '', *, catalog: Sequence[MisconceptionEntry] | None = None,
+) -> StaticCatalogPrefix:
+    all_entries = sorted(
+        load_active_catalog(subject) if catalog is None else catalog,
+        key=lambda entry: (entry.subject, entry.misconception_id),
+    )
+    scope_key, indices = _catalog_scope(subject, all_entries)
+    entries = tuple(all_entries[index] for index in indices)
+
+    catalog_lines = [f'Misconception catalog (scope: {scope_key}, {len(entries)} entries):']
+    for index, entry in enumerate(entries, 1):
+        topic = f' ({entry.topic})' if entry.topic else ''
+        catalog_lines.append(f'[{index}] {entry.name}{topic}')
+    catalog_text = '\n'.join(catalog_lines)
+    system_message = f'{catalog_text}\n\n{DIAGNOSIS_SYSTEM_INSTRUCTION}'
+    return StaticCatalogPrefix(
+        scope_key=scope_key,
+        entries=entries,
+        catalog_text=catalog_text,
+        system_message=system_message,
+        catalog_sha256=sha256(catalog_text.encode('utf-8')).hexdigest(),
+        prefix_sha256=sha256(system_message.encode('utf-8')).hexdigest(),
+    )
+
+
+def normalize_diagnosis_options(options) -> dict[str, str]:
+    if isinstance(options, list):
+        choices = {}
+        for key, raw in zip('ABCD', options):
+            text = '' if raw is None else str(raw).strip()
+            label = re.fullmatch(r'([A-Da-d])\s*[.)、:：-]\s*(.*)', text, flags=re.DOTALL)
+            if label:
+                key, text = label.group(1).upper(), label.group(2).strip()
+            choices[key] = text
+        options = choices
+    elif isinstance(options, dict):
+        options = {key: '' if raw is None else str(raw) for key, raw in options.items()}
+    return normalize_options(options)
+
+
+def normalize_diagnosis_answer(answer, options: dict[str, str]) -> str:
+    text = '' if answer is None else str(answer).strip()
+    if not text or text.upper() in {'A', 'B', 'C', 'D'}:
+        return text.upper()
+    for key, choice in options.items():
+        if text == choice:
+            return key
+    return normalize_objective_answer(text, options)
+
+
+class DirectPrefixMisconceptionDiagnoser:
+    """Diagnose one error against the full catalog for its subject in a single call."""
+
+    def __init__(self, *, llm_call: Callable[[list[dict[str, str]]], str] | None = None):
+        self.llm_call = llm_call
+
+    def diagnose_single_error(
+        self, *, question: str, subject: str | None = '', topic: str = '', q_type: str = 'objective',
+        options=None, correct_answer: str = '', student_answer: str = '', student_work: str = '',
+        feedback: str = '', analysis: str = '', prefix: StaticCatalogPrefix | None = None,
+    ) -> dict[str, object]:
+        subject = (subject or '').strip()
+        if prefix is None:
+            prefix = build_static_catalog_prefix(subject)
+        worked = q_type == 'subjective' or any(text.strip() for text in (student_work, feedback, analysis) if text)
+        evidence_level = 'verified_work' if worked else 'suspected_choice'
+        submitted_work = student_work or (student_answer if q_type == 'subjective' else '') or ''
+        lines = [f'Subject: {subject}', f'Topic: {topic}', f'Question: {question}']
+        if q_type == 'objective':
+            choices = normalize_diagnosis_options(options)
+            correct_key = normalize_diagnosis_answer(correct_answer, choices)
+            wrong_key = normalize_diagnosis_answer(student_answer, choices)
+            lines.extend(f'{key}: {value}' for key, value in choices.items())
+            lines.extend([f'Correct option: {correct_key}', f"Student's selected wrong option: {wrong_key}"])
+        else:
+            lines.extend([f'Correct answer: {correct_answer}', f'Student answer: {student_answer}'])
+        if worked:
+            lines.extend([
+                f'Student work: {submitted_work}',
+                f'Grading feedback: {feedback}',
+                f'Grading analysis: {analysis}',
+                'Quote the first incorrect step as first_error_quote from the student submission.',
+            ])
+        else:
+            lines.append('Give an alternative_hypothesis and ask one distinguishing_probe question.')
+        lines.extend([
+            f'Evidence level: {evidence_level}',
+            f'Return ranked_indices with at most {min(_MAX_RANKED_INDICES, len(prefix.entries))} entries.',
+        ])
+        messages = [
+            {'role': 'system', 'content': prefix.system_message},
+            {'role': 'user', 'content': '\n'.join(lines)},
+        ]
+        if self.llm_call is None:
+            raw, model_used = self._call_engine(messages)
+        else:
+            raw, model_used = self.llm_call(messages), ''
+        diagnosis = self._parse_response(raw, prefix, subject, topic, submitted_work)
+        if not diagnosis['error_operation']:
+            raise ValueError('Misconception diagnosis requires error_operation')
+        if evidence_level == 'suspected_choice' and not diagnosis['distinguishing_probe']:
+            raise ValueError('Choice misconception diagnosis requires distinguishing_probe')
+        return dict(diagnosis, evidence_level=evidence_level, model_used=model_used)
+
+    @staticmethod
+    def _call_engine(messages: list[dict[str, str]]) -> tuple[str, str]:
+        from ai_engine.config import get_model_for_task
+        from ai_engine.service import AIEngine
+
+        response = AIEngine.call_ai(
+            messages=messages,
+            operation=_DIAGNOSIS_OPERATION,
+            max_tokens=16384,
+            raise_on_error=True,
+            _response_format={'type': 'json_object'},
+        )
+        choices = (response or {}).get('choices') or []
+        content = choices[0].get('message', {}).get('content') if choices else None
+        if not isinstance(content, str) or not content.strip():
+            raise ValueError('Misconception diagnosis returned no JSON content')
+        model_used = response.get('model') or get_model_for_task(_DIAGNOSIS_OPERATION)['model']
+        return content, model_used
+
+    @staticmethod
+    def _parse_response(
+        raw: str, prefix: StaticCatalogPrefix, subject: str, topic: str, submitted_work: str,
+    ) -> dict[str, object]:
+        if not isinstance(raw, str):
+            raise ValueError('Misconception diagnosis must be JSON text')
+        cleaned = raw.strip()
+        fence = re.fullmatch(r'```(?:json)?\s*(.*?)\s*```', cleaned, flags=re.IGNORECASE | re.DOTALL)
+        parsed = json.loads(fence.group(1) if fence else cleaned)
+        if not isinstance(parsed, dict):
+            raise ValueError('Misconception diagnosis must be a JSON object')
+
+        def text_field(key):
+            value = parsed.get(key)
+            return value.strip() if isinstance(value, str) else ''
+
+        indices = parsed.get('ranked_indices')
+        ranked_indices = []
+        if isinstance(indices, list):
+            valid = dict.fromkeys(
+                index for index in indices if type(index) is int and 1 <= index <= len(prefix.entries)
+            )
+            ranked_indices = list(valid)[:_MAX_RANKED_INDICES]
+        ranked = [prefix.entries[index - 1] for index in ranked_indices]
+        catalog_match = parsed.get('catalog_match') is True and bool(ranked)
+        top = ranked[0] if catalog_match else None
+        confidence = text_field('confidence').lower()
+        quote = text_field('first_error_quote')
+        return {
+            'misconception_code': top.misconception_id if top else '',
+            'misconception_name': top.name if top else '',
+            'subject': top.subject if top else subject,
+            'topic': top.topic if top else topic,
+            'ranked_indices': ranked_indices,
+            'ranked_codes': [entry.misconception_id for entry in ranked],
+            'error_derivation': text_field('error_derivation'),
+            'error_operation': text_field('error_operation'),
+            'alternative_hypothesis': text_field('alternative_hypothesis'),
+            'distinguishing_probe': text_field('distinguishing_probe'),
+            'first_error_quote': quote if quote in submitted_work else '',
+            'reason_for_top1': text_field('reason_for_top1'),
+            'catalog_match': catalog_match,
+            'confidence': confidence if confidence in {'high', 'medium', 'low'} else 'low',
+            'catalog_fingerprint': prefix.catalog_sha256,
+        }
+
+
+def diagnose_single_error(*, llm_call=None, **kwargs) -> dict[str, object]:
+    return DirectPrefixMisconceptionDiagnoser(llm_call=llm_call).diagnose_single_error(**kwargs)
+
+
+def get_or_compute_distractor_diagnosis(question, option_key, *, llm_call=None, force_refresh=False):
+    from quizzes.services import misconception_persistence
+
+    return misconception_persistence.get_or_compute_distractor_diagnosis(
+        question, option_key, llm_call=llm_call, force_refresh=force_refresh,
+    )
+
+
+def diagnose_exam_result_and_persist(exam_result_id, *, llm_call=None):
+    from quizzes.services import misconception_persistence
+
+    return misconception_persistence.diagnose_exam_result_and_persist(exam_result_id, llm_call=llm_call)
+
+
+def batch_precompute_distractor_diagnoses(queryset_or_ids, *, llm_call=None):
+    from quizzes.services import misconception_persistence
+
+    return misconception_persistence.batch_precompute_distractor_diagnoses(queryset_or_ids, llm_call=llm_call)

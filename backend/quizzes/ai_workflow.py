@@ -1,7 +1,8 @@
 import logging
 from typing import Any, Dict, List
 
-from django.db import connection, transaction
+from django.conf import settings
+from django.db import DatabaseError, connection, transaction
 from django.db.models import Count, F, Q, Sum
 from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied, ValidationError
@@ -16,6 +17,7 @@ from notifications.models import Notification
 from quizzes.memorix.service import MemorixService
 from quizzes.models import ExamQuestionResult, Question, QuizExam, UserQuestionStatus
 from quizzes.services.exam_grading_state import exam_submission_complete, grading_lock_key
+from quizzes.services.misconception_persistence import question_subject
 from quizzes.services.practice_results import validate_grading_question
 from users.models import User
 from users.feature_access import has_learning_feature
@@ -112,6 +114,47 @@ def _queue_experience_verification(user_id, question, score):
                 max_score=question.get_max_score(),
             )
         transaction.on_commit(dispatch, robust=True)
+
+
+def _attach_cached_misconception_diagnosis(result, question):
+    if result.question_id is None:
+        return False
+
+    from quizzes.services.misconception_persistence import (
+        get_cached_exam_result_distractor_diagnosis,
+        sync_status_misconception_diagnosis,
+    )
+
+    diagnosis = None
+    try:
+        with transaction.atomic():
+            if question.q_type == 'objective':
+                diagnosis = get_cached_exam_result_distractor_diagnosis(result, question)
+            if diagnosis is not None:
+                ExamQuestionResult.objects.filter(pk=result.pk).update(
+                    error_metadata=result.error_metadata | {'misconception_diagnosis': diagnosis},
+                )
+            sync_status_misconception_diagnosis(result, diagnosis)
+    except DatabaseError:
+        logger.exception('Misconception diagnosis cache or status unavailable: result_id=%s', result.pk)
+        return False
+    return diagnosis is not None
+
+
+def _queue_misconception_diagnosis(result_id):
+    if (
+        not settings.MISCONCEPTION_DIAGNOSIS_ASYNC_ENABLED
+        or settings.CELERY_TASK_ALWAYS_EAGER
+        or not settings.CELERY_BROKER_URL
+    ):
+        return
+
+    def dispatch():
+        from quizzes.tasks import diagnose_exam_result_misconception_task
+
+        diagnose_exam_result_misconception_task.delay(result_id)
+
+    transaction.on_commit(dispatch, robust=True)
 
 
 def grade_answer_for_user(user: User, question: Question, user_answer: Any, set_last_review: bool = True) -> Dict[str, Any]:
@@ -437,6 +480,11 @@ def _grade_claimed_exam(user, exam, *, force_ulr):
                     key: error.get(key, '')
                     for key in ('reasoning', 'suggested_focus')
                 } if isinstance(error, dict) and error else {}
+                if not locked.is_correct:
+                    locked.error_metadata['misconception_diagnosis'] = None
+                    subject = question_subject(question)
+                    if subject:
+                        locked.error_metadata['misconception_subject'] = subject
                 locked.status = 'graded'
                 locked.attempts += 1
                 locked.graded_at = timezone.now()
@@ -444,6 +492,8 @@ def _grade_claimed_exam(user, exam, *, force_ulr):
                     'score', 'max_score', 'feedback', 'analysis', 'is_correct',
                     'error_type', 'error_metadata', 'status', 'attempts', 'graded_at',
                 ])
+                if not locked.is_correct and not _attach_cached_misconception_diagnosis(locked, question):
+                    _queue_misconception_diagnosis(locked.pk)
                 if learning_task:
                     transaction.on_commit(lambda result_id=locked.pk: sync_exam_task_result(result_id), robust=True)
                 _refresh_exam_counts(exam_id)

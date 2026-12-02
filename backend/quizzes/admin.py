@@ -1,7 +1,8 @@
 from django.contrib import admin, messages
 from core.admin_base import InstitutionContentAdmin, PlatformModelAdmin
 from .models import (KnowledgePoint, Question, QuizAttempt, UserQuestionStatus, QuizExam, ExamQuestionResult,
-                     KnowledgeEdge, ContentPipelineTask, PromptTemplateVersion, MemorixFieldConfig)
+                     KnowledgeEdge, ContentPipelineTask, PromptTemplateVersion, MemorixFieldConfig,
+                     MisconceptionCatalog, QuestionDistractorDiagnosis)
 
 from ai_service import AIService 
 
@@ -60,6 +61,27 @@ class QuestionAdmin(InstitutionContentAdmin):
     list_filter = ('q_type', 'difficulty_level', 'knowledge_point__prefix_category')
     search_fields = ('text', 'knowledge_point__name', 'knowledge_point__code')
     raw_id_fields = ('knowledge_point',)
+
+
+@admin.register(MisconceptionCatalog)
+class MisconceptionCatalogAdmin(PlatformModelAdmin):
+    list_display = ('code', 'name', 'subject', 'topic', 'is_active')
+    list_filter = ('subject', 'is_active')
+    search_fields = ('code', 'name', 'topic')
+
+
+@admin.register(QuestionDistractorDiagnosis)
+class QuestionDistractorDiagnosisAdmin(PlatformModelAdmin):
+    list_display = ('question_id', 'option_key', 'misconception_code', 'catalog_match', 'confidence', 'updated_at')
+    list_filter = ('catalog_match', 'confidence')
+    search_fields = ('misconception_code', 'catalog_fingerprint')
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
 
 # 注册其他模型
 admin.site.register([QuizAttempt, UserQuestionStatus, QuizExam, ExamQuestionResult,

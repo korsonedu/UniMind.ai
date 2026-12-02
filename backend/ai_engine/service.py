@@ -10,7 +10,9 @@ import requests
 from requests.adapters import HTTPAdapter
 from django.conf import settings
 from . import AIExecutionCancelled
-from .config import get_model_for_task, get_vision_model_for_task, messages_contain_images
+from .config import (
+    get_model_for_task, get_vision_model_for_task, messages_contain_images, normalize_reasoning_effort,
+)
 from .observability import model_token_counts, record_ai_operation, runtime_observation
 from .tool_policy import READ_ONLY_TOOLS
 
@@ -209,6 +211,13 @@ class AIEngine:
         return tool_calls
 
     @staticmethod
+    def _enable_thinking(body, thinking):
+        body["thinking"] = {"type": "enabled"}
+        effort = normalize_reasoning_effort(thinking)
+        if effort is not None:
+            body["reasoning_effort"] = effort
+
+    @staticmethod
     def _build_body(config, messages, temperature, max_tokens, tools, tool_choice, stream=False, _preserve_tool_choice=False, _response_format=None):
         """构建 LLM 请求体。处理 DeepSeek thinking mode 对 tool_choice 的限制。"""
         body = {
@@ -223,8 +232,9 @@ class AIEngine:
             body["stream"] = True
         if tools is not None:
             body["tools"] = tools
-        if config.get('thinking'):
-            body["thinking"] = {"type": "enabled"}
+        thinking = config.get('thinking')
+        if thinking:
+            AIEngine._enable_thinking(body, thinking)
         elif tool_choice == "required":
             # thinking 模式不支持 required → 关 thinking
             # xiaoyu 用 auto 不受影响，工作台 required 走此分支
@@ -1476,8 +1486,9 @@ class AIEngine:
                 "max_completion_tokens": max_tokens,
                 "stream": True,
             }
-            if config.get('thinking'):
-                body["thinking"] = {"type": "enabled"}
+            thinking = config.get('thinking')
+            if thinking:
+                cls._enable_thinking(body, thinking)
 
             try:
                 r = _session.post(

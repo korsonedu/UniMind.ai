@@ -92,6 +92,53 @@ class Question(models.Model):
     def __str__(self):
         return f"[{self.get_q_type_display()}] {self.text[:30]}"
 
+
+class MisconceptionCatalog(models.Model):
+    code = models.CharField(max_length=80, unique=True, db_index=True)
+    subject = models.CharField(max_length=100, db_index=True)
+    topic = models.CharField(max_length=120, blank=True, default='')
+    name = models.CharField(max_length=300)
+    description = models.TextField(blank=True, default='')
+    is_active = models.BooleanField(default=True, db_index=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['subject', 'code']
+
+    def __str__(self):
+        return f'{self.code} - {self.name}'
+
+
+class QuestionDistractorDiagnosis(models.Model):
+    question = models.ForeignKey(Question, on_delete=models.CASCADE, related_name='distractor_diagnoses')
+    option_key = models.CharField(max_length=32)
+    catalog_fingerprint = models.CharField(max_length=64, db_index=True)
+    question_fingerprint = models.CharField(max_length=64, blank=True, default='')
+    misconception_code = models.CharField(max_length=80, blank=True, default='', db_index=True)
+    misconception_name = models.CharField(max_length=300, blank=True, default='')
+    subject = models.CharField(max_length=100, blank=True, default='')
+    topic = models.CharField(max_length=120, blank=True, default='')
+    ranked_codes = models.JSONField(default=list, blank=True)
+    error_derivation = models.TextField(blank=True, default='')
+    error_operation = models.TextField(blank=True, default='')
+    alternative_hypothesis = models.TextField(blank=True, default='')
+    distinguishing_probe = models.TextField(blank=True, default='')
+    catalog_match = models.BooleanField(default=False)
+    confidence = models.CharField(max_length=16, blank=True, default='low')
+    evidence_level = models.CharField(max_length=32, default='suspected_choice')
+    model_used = models.CharField(max_length=80, blank=True, default='')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        unique_together = ('question', 'option_key', 'catalog_fingerprint')
+        indexes = [models.Index(fields=['question', 'option_key'])]
+
+    def __str__(self):
+        return f'{self.question_id} - {self.option_key}'
+
+
 class QuizAttempt(models.Model):
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
     score = models.FloatField()

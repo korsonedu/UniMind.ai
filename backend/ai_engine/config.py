@@ -36,6 +36,7 @@ _TASK_MODEL_MAP = {
     'knowledge_edge_analyze': ('AI_MODEL_GENERATE_KNOWLEDGE_TREE', 'pro'),
     # ── Grading ──
     'quizzes.grade':  ('AI_MODEL_GRADE_SUBJECTIVE',   'pro'),
+    'quizzes.misconception_diagnosis': ('AI_MODEL_MISCONCEPTION_DIAGNOSIS', 'fast'),
     'ulr.quizzes.objective_analysis': ('AI_MODEL_OBJECTIVE_ANALYSIS', 'fast'),
     'ulr.quizzes.preview_parse': ('AI_MODEL_FAST', 'fast'),
     # ── Single pipeline reviewer ──
@@ -59,7 +60,17 @@ EMBEDDING_DIMENSIONS = int(os.getenv('AI_EMBEDDING_DIMENSIONS') or '1024')
 # passed back in subsequent requests (see service.py call_ai_with_tools).
 _TASK_THINKING = {
     'pipeline.reviewer':       'high',
+    'quizzes.misconception_diagnosis': 'high',
 }
+_REASONING_EFFORTS = frozenset({'low', 'medium', 'high', 'max'})
+
+
+def normalize_reasoning_effort(value: object) -> str | None:
+    if isinstance(value, str):
+        effort = value.strip().lower()
+        if effort in _REASONING_EFFORTS:
+            return effort
+    return None
 
 
 def get_model_tier_for_operation(operation: str = 'general') -> str | None:
@@ -93,6 +104,8 @@ def get_model_for_task(operation: str = 'general'):
                 tier_fallback = FALLBACK_PRO if tier == 'pro' else FALLBACK_FAST
                 model = os.getenv(env_key) or os.getenv(tier_env) or tier_fallback
                 thinking = _TASK_THINKING.get(prefix)
+                if prefix == 'quizzes.misconception_diagnosis':
+                    thinking = normalize_reasoning_effort(os.getenv('AI_MISCONCEPTION_REASONING_EFFORT')) or thinking
                 break
 
     return {
