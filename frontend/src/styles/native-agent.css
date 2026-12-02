@@ -270,7 +270,12 @@
 .um-native-chat-bubble .prose :is(ul,ol) { margin-block: 8px; }
 .um-native-chat-bubble .prose :is(h1,h2,h3,h4) { font-size: 15px; line-height: 1.5; font-weight: var(--um-weight-semibold); margin-block: 16px 8px; }
 .um-native-chat-bubble [data-native-message='assistant'] { border: 0; background: transparent; padding: 6px 0; font-size: var(--um-font-chat); }
-.um-agent-thinking-status { display: flex; align-items: center; gap: 8px; padding: 6px 0; color: var(--um-color-text-muted); font-size: 13px; }
+.um-agent-thinking-status {
+  display: flex; align-items: center; gap: 8px; width: fit-content; max-width: 100%;
+  padding: 5px 12px 5px 8px; border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--um-color-accent) 14%, transparent);
+  background: var(--um-color-accent-subtle); color: var(--um-color-text-muted); font-size: 13px;
+}
 .um-agent-thinking-icon { display: block; flex: 0 0 24px; width: 24px; height: 24px; }
 .um-agent-message-list > * + * { margin-block-start: 16px; }
 .um-agent-message-list > .um-agent-step + .um-agent-step, .um-agent-message-list > .um-agent-step + .um-agent-thinking-status { margin-block-start: 3px; }
