@@ -1,10 +1,24 @@
 from collections import defaultdict
 from typing import Dict, List
 
-from quizzes.models import ExamQuestionResult, UserQuestionStatus
+from django.db.models import F, Window
+from django.db.models.functions import RowNumber
+
+from quizzes.models import ExamQuestionResult, QuestionDistractorDiagnosis, UserQuestionStatus
+from quizzes.services.misconception_diagnosis import (
+    build_static_catalog_prefix,
+    load_active_catalog,
+)
+from quizzes.services.misconception_persistence import (
+    get_result_distractor_option,
+    question_subject,
+    read_current_distractor_diagnosis,
+)
 
 
 DEFAULT_CAUSE = "expression"
+DIAGNOSIS_KEY = "misconception_diagnosis"
+DIAGNOSIS_DETAILS = ("evidence_level", "error_operation", "distinguishing_probe", "confidence")
 
 # 内联自 quizzes.services.review_insights（该模块在 B2 删除）
 CAUSE_RULES = [
@@ -34,42 +48,129 @@ def infer_primary_cause(feedback: str, analysis: str) -> str:
     return "expression"
 
 
-def _pick_latest_wrong_details_by_question(user, question_ids: List[int]) -> Dict[int, Dict[str, str]]:
+def _pick_latest_wrong_results_by_question(user, question_ids: List[int]) -> Dict[int, ExamQuestionResult]:
     latest_results = (
         ExamQuestionResult.objects.filter(
             exam__user=user,
+            status="graded",
             is_correct=False,
             question_id__in=question_ids,
         )
-        .select_related("exam", "question__knowledge_point")
-        .order_by("question_id", "-exam__created_at", "-id")
+        .annotate(
+            attempt_order=Window(
+                expression=RowNumber(),
+                partition_by=F("question_id"),
+                order_by=[F("exam__created_at").desc(), F("pk").desc()],
+            ),
+        )
+        .filter(attempt_order=1)
     )
 
-    details: Dict[int, Dict[str, str]] = {}
-    for row in latest_results:
-        if row.question_id in details:
-            continue
-        kp_name = row.question.knowledge_point.name if row.question and row.question.knowledge_point_id else ""
-        details[row.question_id] = {
-            "cause": infer_primary_cause(row.feedback, row.analysis),
-            "query": " ".join(
-                part for part in (
-                    kp_name,
-                    (row.question.text[:240] if row.question and row.question.text else ""),
-                    row.feedback or "",
-                    row.analysis or "",
-                )
-                if part
-            ),
-        }
-    return details
+    return {row.question_id: row for row in latest_results.iterator()}
 
 
 def _pick_latest_wrong_cause_by_question(user, question_ids: List[int]) -> Dict[int, str]:
-    return {qid: item["cause"] for qid, item in _pick_latest_wrong_details_by_question(user, question_ids).items()}
+    return {
+        qid: infer_primary_cause(result.feedback, result.analysis)
+        for qid, result in _pick_latest_wrong_results_by_question(user, question_ids).items()
+    }
+
+
+def _read_persisted_diagnoses(statuses, wrong_results):
+    diagnoses = {}
+    missing_distractors = []
+    for status in statuses:
+        result = wrong_results.get(status.question_id)
+        result_metadata = result.error_metadata if result and isinstance(result.error_metadata, dict) else {}
+        metadata = result_metadata if DIAGNOSIS_KEY in result_metadata else status.error_metadata
+        if isinstance(metadata, dict) and DIAGNOSIS_KEY in metadata:
+            diagnosis = metadata[DIAGNOSIS_KEY]
+            if isinstance(diagnosis, dict):
+                diagnoses[status.question_id] = diagnosis
+                continue
+            # A graded attempt awaiting direct diagnosis reserves this key with null.
+            diagnoses[status.question_id] = None
+        if result:
+            option_key = get_result_distractor_option(result, status.question)
+            if option_key:
+                missing_distractors.append((status.question, option_key))
+
+    if not missing_distractors:
+        return diagnoses
+
+    catalog = load_active_catalog()
+    prefixes_by_subject = {}
+    keys = {}
+    for question, option_key in missing_distractors:
+        subject = question_subject(question)
+        if subject not in prefixes_by_subject:
+            prefixes_by_subject[subject] = build_static_catalog_prefix(subject, catalog=catalog)
+        prefix = prefixes_by_subject[subject]
+        keys[(question.pk, option_key, prefix.catalog_sha256)] = (question, prefix)
+
+    cached_rows = QuestionDistractorDiagnosis.objects.filter(
+        question_id__in={key[0] for key in keys},
+        option_key__in={key[1] for key in keys},
+        catalog_fingerprint__in={key[2] for key in keys},
+    )
+    for row in cached_rows:
+        lookup = keys.get((row.question_id, row.option_key, row.catalog_fingerprint))
+        if lookup is not None:
+            question, prefix = lookup
+            diagnosis = read_current_distractor_diagnosis(row, question, prefix)
+            if diagnosis is not None:
+                diagnoses[row.question_id] = diagnosis
+    return diagnoses
+
+
+def _retrieve_legacy_misconception(question, result):
+    from quizzes.services.misconception_diagnosis import get_default_diagnoser
+
+    kp = question.knowledge_point
+    parts = [kp.name if kp else "", question.text[:240]]
+    if result:
+        parts.extend([result.feedback, result.analysis])
+    query = " ".join(filter(None, parts))
+    hits = get_default_diagnoser().retrieve(query, subject=question_subject(question), top_k=1)
+    return hits[0] if hits and hits[0]["score"] > 0.0 else None
+
+
+def _catalog_hit(diagnosis):
+    if diagnosis.get("catalog_match") is not True or not diagnosis.get("misconception_code"):
+        return None
+    return {
+        "misconception_id": diagnosis["misconception_code"],
+        "name": diagnosis.get("misconception_name", ""),
+        "subject": diagnosis.get("subject", ""),
+        "topic": diagnosis.get("topic", ""),
+        **{key: diagnosis[key] for key in DIAGNOSIS_DETAILS if key in diagnosis},
+    }
+
+
+def _record_catalog_hit(bucket, hit, question_id, wrong_count):
+    key = hit["misconception_id"]
+    item = bucket.setdefault(key, {
+        "misconception_id": key,
+        "name": hit["name"],
+        "subject": hit["subject"],
+        "topic": hit["topic"],
+        "question_ids": [],
+        "wrong_attempts": 0,
+        "question_count": 0,
+        **{field: hit[field] for field in DIAGNOSIS_DETAILS if field in hit},
+    })
+    for field in DIAGNOSIS_DETAILS:
+        if field in item and (field not in hit or item[field] != hit[field]):
+            del item[field]
+    item["question_ids"].append(question_id)
+    item["wrong_attempts"] += wrong_count
+    item["question_count"] += 1
 
 
 def build_wrong_question_insights(user, top_k: int = 3) -> Dict[str, object]:
+    verified_misconceptions = []
+    suspected_misconceptions = []
+    open_misconceptions = []
     statuses = list(
         UserQuestionStatus.objects.filter(user=user, wrong_count__gt=0)
         .select_related("question__knowledge_point")
@@ -83,12 +184,16 @@ def build_wrong_question_insights(user, top_k: int = 3) -> Dict[str, object]:
             },
             "cause_breakdown": [],
             "misconception_breakdown": [],
+            "verified_misconceptions": verified_misconceptions,
+            "suspected_misconceptions": suspected_misconceptions,
+            "open_misconceptions": open_misconceptions,
             "knowledge_point_breakdown": [],
             "recommended_drills": [],
         }
 
     question_ids = [status.question_id for status in statuses]
-    wrong_details = _pick_latest_wrong_details_by_question(user=user, question_ids=question_ids)
+    wrong_results = _pick_latest_wrong_results_by_question(user=user, question_ids=question_ids)
+    diagnoses = _read_persisted_diagnoses(statuses, wrong_results)
 
     cause_bucket = defaultdict(lambda: {"question_ids": [], "wrong_attempts": 0, "question_count": 0})
     kp_bucket = defaultdict(
@@ -96,46 +201,42 @@ def build_wrong_question_insights(user, top_k: int = 3) -> Dict[str, object]:
     )
     misc_bucket = {}
 
-    from quizzes.services.misconception_diagnosis import get_default_diagnoser
-    diagnoser = get_default_diagnoser()
-
     total_wrong_attempts = 0
     for status in statuses:
-        total_wrong_attempts += int(status.wrong_count or 0)
+        wrong_count = status.wrong_count
+        total_wrong_attempts += wrong_count
         qid = status.question_id
-        detail = wrong_details.get(qid)
-        cause_key = detail["cause"] if detail else DEFAULT_CAUSE
+        result = wrong_results.get(qid)
+        cause_key = infer_primary_cause(result.feedback, result.analysis) if result else DEFAULT_CAUSE
         cause_item = cause_bucket[cause_key]
         cause_item["question_ids"].append(qid)
-        cause_item["wrong_attempts"] += int(status.wrong_count or 0)
+        cause_item["wrong_attempts"] += wrong_count
         cause_item["question_count"] += 1
 
-        kp = status.question.knowledge_point
-        query = detail["query"] if detail else f"{kp.name if kp else ''} {status.question.text[:240] if status.question.text else ''}"
-        hits = diagnoser.retrieve(query, top_k=1)
-        if hits and hits[0]["score"] > 0.0:
-            hit = hits[0]
-            mid = hit["misconception_id"]
-            if mid not in misc_bucket:
-                misc_bucket[mid] = {
-                    "misconception_id": mid,
-                    "name": hit["name"],
-                    "subject": hit["subject"],
-                    "topic": hit["topic"],
-                    "question_ids": [],
-                    "wrong_attempts": 0,
-                    "question_count": 0,
-                }
-            misc_bucket[mid]["question_ids"].append(qid)
-            misc_bucket[mid]["wrong_attempts"] += int(status.wrong_count or 0)
-            misc_bucket[mid]["question_count"] += 1
+        hit = None
+        diagnosis = diagnoses.get(qid)
+        if qid not in diagnoses:
+            hit = _retrieve_legacy_misconception(status.question, result)
+        elif diagnosis is not None:
+            item = {**diagnosis, "question_id": qid, "wrong_attempts": wrong_count}
+            evidence = diagnosis.get("evidence_level")
+            if diagnosis.get("catalog_match") is False and diagnosis.get("error_operation"):
+                open_misconceptions.append(item)
+            elif evidence in ("verified_work", "verified_tutoring"):
+                verified_misconceptions.append(item)
+            elif evidence == "suspected_choice":
+                suspected_misconceptions.append(item)
+            hit = _catalog_hit(diagnosis)
+        if hit:
+            _record_catalog_hit(misc_bucket, hit, qid, wrong_count)
 
+        kp = status.question.knowledge_point
         kp_key = kp.id if kp else "unknown"
         kp_item = kp_bucket[kp_key]
         kp_item["knowledge_point_id"] = kp.id if kp else None
         kp_item["knowledge_point_name"] = kp.name if kp else "未归类考点"
         kp_item["question_ids"].append(qid)
-        kp_item["wrong_attempts"] += int(status.wrong_count or 0)
+        kp_item["wrong_attempts"] += wrong_count
 
     total_wrong_questions = len(statuses)
     cause_breakdown = []
@@ -206,6 +307,9 @@ def build_wrong_question_insights(user, top_k: int = 3) -> Dict[str, object]:
         },
         "cause_breakdown": cause_breakdown,
         "misconception_breakdown": misconception_breakdown,
+        "verified_misconceptions": verified_misconceptions,
+        "suspected_misconceptions": suspected_misconceptions,
+        "open_misconceptions": open_misconceptions,
         "knowledge_point_breakdown": knowledge_point_breakdown,
         "recommended_drills": recommended_drills,
     }

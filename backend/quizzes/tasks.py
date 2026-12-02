@@ -21,6 +21,19 @@ def run_exam_grading_task(user_id: int, exam_id: int, questions_data=None):
     run_exam_grading(user_id, exam_id)
 
 
+@shared_task(name='quizzes.diagnose_exam_result_misconception_task', soft_time_limit=120, time_limit=180)
+def diagnose_exam_result_misconception_task(exam_result_id: int):
+    from quizzes.services.misconception_persistence import diagnose_exam_result_and_persist
+
+    diagnose_exam_result_and_persist(exam_result_id)
+
+
+@shared_task(name='quizzes.precompute_distractor_diagnoses_task', soft_time_limit=600, time_limit=660)
+def precompute_distractor_diagnoses_task(question_ids: list[int]):
+    from quizzes.services.misconception_persistence import batch_precompute_distractor_diagnoses
+
+    return batch_precompute_distractor_diagnoses(question_ids)
+
 
 def question_pipeline_delivery(task):
     payload = task.payload
