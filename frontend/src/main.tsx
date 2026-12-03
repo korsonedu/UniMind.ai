@@ -8,6 +8,8 @@ import './styles/course-portal.css'
 import './styles/disclosure.css'
 import './styles/ui-refinements.css'
 import './styles/mobile-system.css'
+import './styles/mobile-sheets.css'
+import { initializePhoneUi } from './lib/phoneUi'
 import { initializeSystemAppearance } from './store/useSystemStore'
 
 if (navigator.userAgent.includes('Electron/')) {
@@ -15,6 +17,7 @@ if (navigator.userAgent.includes('Electron/')) {
 }
 
 initializeSystemAppearance()
+initializePhoneUi()
 
 async function start() {
   const params = new URLSearchParams(location.search)

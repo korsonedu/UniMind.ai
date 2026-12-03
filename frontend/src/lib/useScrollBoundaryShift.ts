@@ -12,12 +12,13 @@ export function useScrollBoundaryShift(
   containerRef: React.RefObject<HTMLElement | null>,
   baseTransform = 'translate(-50%, -50%)',
   maxShift = 6,
+  enabled = true,
 ) {
   const currentShift = useRef(0);
 
   useEffect(() => {
     const container = containerRef.current;
-    if (!container) return;
+    if (!container || !enabled) return;
 
     let targetShift = 0;
     let rafId = 0;
@@ -148,5 +149,5 @@ export function useScrollBoundaryShift(
       clearTimeout(resetTimer);
       container.style.transform = '';
     };
-  }, [containerRef, baseTransform, maxShift]);
+  }, [containerRef, baseTransform, maxShift, enabled]);
 }

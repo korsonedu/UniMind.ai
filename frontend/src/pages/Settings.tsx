@@ -170,6 +170,7 @@ export const Settings: React.FC = () => {
       <Link to="/xiaoyu" className="um-settings-back"><ArrowLeft size={16} aria-hidden="true" />{t("返回小宇")}</Link>
       <h1>{t("设置")}</h1>
       <div className="um-settings-search"><MagnifyingGlass size={17} aria-hidden="true" /><input aria-label={t("搜索设置")} placeholder={t("搜索设置")} value={query} onChange={event => setQuery(event.target.value)} onKeyDown={event => { if (event.key === 'Escape') setQuery(''); }} />{query && <button type="button" aria-label={t("清除搜索")} onClick={() => setQuery('')}><X size={15} /></button>}</div>
+      <div className="um-settings-nav-groups">
       {(['个人', '高级'] as const).map(category => {
         const items = filtered.filter(item => (item.id === 'agent-connections') === (category === '高级'));
         return items.length > 0 && <div key={category}>
@@ -177,6 +178,7 @@ export const Settings: React.FC = () => {
           <nav aria-label={t(category)}>{items.map(item => <button key={item.id} type="button" aria-current={current?.id === item.id ? 'page' : undefined} aria-controls="settings-content" onClick={() => setSection(item.id)}><item.icon size={18} aria-hidden="true" />{t(item.label)}</button>)}</nav>
         </div>;
       })}
+      </div>
     </aside>
   );
 

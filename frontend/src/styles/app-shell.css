@@ -273,10 +273,10 @@ html:has(.um-app-shell), body:has(.um-app-shell) { overscroll-behavior: none; }
     min-height: var(--m-toolbar-h);
     padding-inline: max(8px, var(--safe-area-inset-left, env(safe-area-inset-left, 0px))) max(8px, var(--safe-area-inset-right, env(safe-area-inset-right, 0px)));
   }
-  .um-app-shell[data-mobile-canvas] .um-app-page-content { padding: 6px 14px 32px; }
+  .um-app-shell[data-mobile-canvas] .um-app-page-content { padding: 8px 16px 36px; }
   .um-app-shell .um-window-toolbar .um-workspace-trail strong {
     font-family: var(--m-font-sans);
-    font-size: 17.5px;
+    font-size: 17px;
     font-weight: 600;
     letter-spacing: -0.02em;
     color: var(--m-ink);

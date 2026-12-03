@@ -61,7 +61,7 @@ export function useConfirm() {
           </AlertDialogCancel>
           <AlertDialogAction
             onClick={handleConfirm}
-            className={state.options.variant === 'destructive' ? 'bg-red-500 hover:bg-red-600' : ''}
+            className={state.options.variant === 'destructive' ? 'um-sheet-danger bg-red-500 hover:bg-red-600' : ''}
           >
             {state.options.confirmText ?? t('确认')}
           </AlertDialogAction>

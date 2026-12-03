@@ -85,8 +85,9 @@
   .um-settings-row { padding-block: 14px; }
   .um-settings-row :is(input, textarea, .um-select-trigger) { background: var(--um-surface-2); }
 }
+.um-settings-nav-groups { display: contents; }
 @media (max-width: 767px) {
-  /* ── Settings Mobile Craftsman v2 (flomo floating grouped cards) ── */
+  /* ── Settings Mobile Craftsman v3 (Apple × Linear grouped surface) ── */
   .um-app-shell[data-mobile-canvas]:has(.um-settings-workspace) .um-app-page-content {
     padding: 0;
   }
@@ -101,33 +102,33 @@
   .um-settings-sidebar,
   .dark .um-settings-sidebar {
     width: 100%;
-    padding: 4px 14px 10px;
+    padding: 6px 16px 10px;
     flex-shrink: 0;
     overflow: visible;
     background: var(--m-canvas);
-    gap: 10px;
+    gap: 12px;
   }
   .um-settings-back,
   .um-settings-sidebar h1,
   .um-settings-nav-label { display: none; }
 
   .um-settings-search {
-    height: 38px;
-    min-height: 38px;
-    padding: 0 12px;
+    height: 42px;
+    min-height: 42px;
+    padding: 0 13px;
     border: 0;
-    border-radius: 11px;
+    border-radius: var(--m-radius-control);
     background: var(--m-surface);
     box-shadow: var(--m-shadow-card);
     color: var(--m-ink-muted);
   }
   .um-settings-search input {
-    min-height: 36px;
-    height: 36px;
+    min-height: 38px;
+    height: 38px;
     font-size: 15px;
     color: var(--m-ink);
   }
-  .um-settings-search input::placeholder { color: var(--m-ink-muted); font-size: 14px; }
+  .um-settings-search input::placeholder { color: var(--m-ink-muted); font-size: 14.5px; }
   .um-settings-search button {
     width: 30px;
     height: 30px;
@@ -137,54 +138,64 @@
     justify-content: center;
   }
 
-  .um-settings-sidebar nav {
+  .um-settings-nav-groups {
     display: flex;
+    align-items: center;
     gap: 6px;
     overflow-x: auto;
     overscroll-behavior-x: contain;
     scrollbar-width: none;
-    padding: 2px 0;
+    margin-inline: -16px;
+    padding: 2px 16px 4px;
+    -webkit-mask-image: linear-gradient(90deg, transparent, #000 12px, #000 calc(100% - 22px), transparent);
+    mask-image: linear-gradient(90deg, transparent, #000 12px, #000 calc(100% - 22px), transparent);
   }
-  .um-settings-sidebar nav::-webkit-scrollbar { display: none; }
+  .um-settings-nav-groups::-webkit-scrollbar { display: none; }
+  .um-settings-nav-groups > div,
+  .um-settings-sidebar nav {
+    display: contents;
+  }
   .um-settings-sidebar nav button {
     width: auto;
-    height: 32px;
-    min-height: 32px;
+    height: 34px;
+    min-height: 34px;
     min-width: 0;
     padding: 0 13px;
     flex-shrink: 0;
-    border-radius: var(--m-radius-pill);
+    border-radius: 10px;
     background: var(--m-surface-inset);
     color: var(--m-ink-secondary);
-    font-size: 13px;
-    font-weight: 400;
+    font-size: 13.5px;
+    font-weight: 450;
+    white-space: nowrap;
+    transition: background-color 140ms ease, color 140ms ease;
   }
   .um-settings-sidebar nav button:hover { background: var(--m-surface-inset); }
   .um-settings-sidebar nav button[aria-current='page'] {
     background: var(--m-surface);
     color: var(--m-accent);
-    font-weight: 500;
+    font-weight: 550;
     box-shadow: var(--m-shadow-pill);
   }
   .um-settings-sidebar nav svg { display: none; }
 
   .um-settings-content {
-    padding: 6px 14px 36px;
+    padding: 6px 16px 40px;
     background: var(--m-canvas);
   }
   .um-settings-reading { max-width: 600px; }
   .um-settings-heading { margin-bottom: 12px; padding-left: 2px; }
   .um-settings-heading h2 {
-    font-size: 18px;
-    font-weight: 500;
-    letter-spacing: -0.02em;
+    font-size: 19px;
+    font-weight: 600;
+    letter-spacing: -0.025em;
     color: var(--m-ink);
   }
   .um-settings-group-title {
     margin: 16px 0 7px 4px;
     font-size: 12px;
     font-weight: 500;
-    color: var(--m-ink-muted);
+    color: var(--m-ink-muted) !important;
   }
   .um-settings-group,
   .dark .um-settings-group {
@@ -277,18 +288,23 @@
     background: rgb(248 113 113 / 14%);
     color: #f87171;
   }
-  .um-settings-footer { margin-top: 14px; }
+  .um-settings-footer { margin-top: 16px; }
   .um-settings-footer button {
     width: 100%;
-    height: 40px;
-    min-height: 40px;
+    height: 44px;
+    min-height: 44px;
     border: 0;
-    border-radius: var(--m-radius-pill);
+    border-radius: var(--m-radius-control);
     background: var(--m-surface);
-    box-shadow: var(--m-shadow-pill);
+    box-shadow: var(--m-shadow-card);
     color: var(--m-ink-secondary);
-    font-size: 13.5px;
+    font-size: 14px;
     font-weight: 500;
+    transition: background-color 140ms ease, transform 110ms ease;
+  }
+  .um-settings-footer button:active {
+    background: var(--m-surface-hover);
+    transform: scale(0.985);
   }
   .um-settings-legal {
     margin-top: 18px;
@@ -403,7 +419,8 @@
 @media (max-width: 767px) and (max-height: 500px) and (orientation: landscape) {
   .um-settings-workspace { flex-direction: row; }
   .um-settings-sidebar { width: 160px; min-height: 0; overflow-y: auto; }
-  .um-settings-sidebar nav { flex-direction: column; overflow: visible; }
+  .um-settings-nav-groups { display: flex; flex-direction: column; overflow: visible; margin: 0; padding: 0; -webkit-mask-image: none; mask-image: none; }
+  .um-settings-sidebar nav { display: grid; gap: 4px; }
   .um-settings-sidebar nav button { width: 100%; }
   .um-settings-content { padding: 16px; }
 }

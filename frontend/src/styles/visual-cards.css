@@ -105,7 +105,14 @@
 .um-storyboard-nav button { padding: 5px 12px; border-radius: 8px; border: 1px solid var(--um-color-border); background: var(--um-surface-1); font-size: 12px; cursor: pointer; }
 .um-storyboard-nav button:disabled { opacity: 0.45; cursor: not-allowed; }
 @media (max-width: 640px) {
-  .um-visual-body > :first-child { padding: 16px; }
+  .um-visual-card {
+    border: 0;
+    border-radius: var(--m-radius-card, 16px);
+    background: var(--m-surface, var(--um-surface-2));
+    box-shadow: var(--m-shadow-card, none);
+  }
+  .um-visual-body > :first-child { padding: 16px 14px; }
+  .um-visual-function-graph { min-width: 0; width: 100%; height: 240px; }
   .um-visual-data-row { gap: 4px 12px; }
   .um-visual-data-value { max-width: 60%; text-align: right; }
   .um-visual-result-metrics { gap: 16px; }
