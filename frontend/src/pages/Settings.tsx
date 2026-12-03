@@ -21,14 +21,16 @@ import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { useAuthStore, flushNativeToken } from '@/store/useAuthStore';
 import { useInstitutionStore } from '@/store/useInstitutionStore';
 import { useSystemStore, DEFAULT_EXPERIENCE, type ExperiencePreferences } from '@/store/useSystemStore';
-import { ArrowCounterClockwise, FloppyDisk, CreditCard, ArrowRight, MagnifyingGlass, UserCircle, Palette, Notebook, Database, DownloadSimple, SlidersHorizontal, Bell, Keyboard, HardDrives, ArrowLeft, X, ChatCircle, GraduationCap, Buildings, PlugsConnected, WarningCircle } from '@phosphor-icons/react';
-import { AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogCancel } from '@/components/ui/alert-dialog';
+import { ArrowCounterClockwise, FloppyDisk, CreditCard, ArrowRight, MagnifyingGlass, UserCircle, Palette, Notebook, Database, DownloadSimple, SlidersHorizontal, Bell, Keyboard, HardDrives, ArrowLeft, X, ChatCircle, GraduationCap, Buildings, PlugsConnected, WarningCircle, CaretRight, SignOut, ShieldCheck, FileText, Info } from '@phosphor-icons/react';
+import { AlertDialog, AlertDialogAction, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogCancel } from '@/components/ui/alert-dialog';
 import api from '@/lib/api';
 import { getServerOrigin, isNativePlatform, SERVER_ORIGIN_CHANGED_EVENT } from '@/lib/serverConfig';
 import { ServerConfigControl } from '@/components/ServerConfigControl';
 import { WorkspaceSidebar, useWorkspaceSidebarHost } from '@/components/WorkspaceSidebar';
+import { useIsMobile } from '@/lib/useIsMobile';
+import { usePhoneUi } from '@/lib/phoneUi';
 import { queryClient } from '@/lib/queryClient';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import '@/styles/settings.css';
 
@@ -53,20 +55,27 @@ const AVATAR_STYLES: Record<string, string> = {
 
 export const Settings: React.FC = () => {
   const locale = useLocale();
+  const isMobile = useIsMobile();
+  const phone = usePhoneUi();
+  const navigate = useNavigate();
   const desktopSidebar = useWorkspaceSidebarHost();
   const useUnifiedSidebar = Boolean(desktopSidebar?.enabled);
   const { theme, setTheme, setPageHeader, readingSize, density, reduceMotion, sendShortcut, toolDetails, practiceCount, practicePreference, videoSpeed, videoSubtitles, setExperience } = useSystemStore();
   const user = useAuthStore(state => state.user);
+  const logout = useAuthStore(state => state.logout);
   const canConnectAgents = useInstitutionStore(state => state.features.includes('learning.memory.connectors'));
   const updateUser = useAuthStore(state => state.updateUser);
   const setAuth = useAuthStore(state => state.setAuth);
   const nativePlatform = isNativePlatform();
   const [serverOrigin, setServerOriginState] = useState(getServerOrigin);
   const [params, setParams] = useSearchParams();
-  const requestedSection = params.get('section') || 'general';
+  const rawSection = params.get('section');
+  const mobileIndexMode = isMobile && !rawSection;
+  const mobileDetailMode = isMobile && Boolean(rawSection);
+  const requestedSection = rawSection || 'general';
   const section = ['profile', 'security'].includes(requestedSection) ? 'account' : ['chat', 'desktop'].includes(requestedSection) ? 'general'
     : requestedSection === 'advanced' ? 'agent-connections' : requestedSection;
-  const setSection = (value: string) => setParams(previous => { const next = new URLSearchParams(previous); next.set('section', value); return next; }, { replace: true });
+  const setSection = (value: string) => setParams(previous => { const next = new URLSearchParams(previous); next.set('section', value); return next; }, { replace: !mobileIndexMode });
   const [editing, setEditing] = useState<'profile' | 'email' | 'password' | null>(null);
   const [accountError, setAccountError] = useState(false);
   const [query, setQuery] = useState('');
@@ -77,6 +86,7 @@ export const Settings: React.FC = () => {
   const [passwords, setPasswords] = useState({ old: '', new: '' });
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deletePassword, setDeletePassword] = useState('');
+  const [logoutOpen, setLogoutOpen] = useState(false);
   const contentRef = useRef<HTMLElement>(null);
   const deleteTriggerRef = useRef<HTMLButtonElement>(null);
   const filtered = SECTIONS.filter(item => item.id !== 'agent-connections' || canConnectAgents)
@@ -85,8 +95,11 @@ export const Settings: React.FC = () => {
   const current = filtered.find(item => item.id === section) || filtered[0];
   const previewUrl = `https://api.dicebear.com/7.x/${avatar.style}/svg?seed=${encodeURIComponent(avatar.seed)}`;
 
-  useEffect(() => { setPageHeader(t("设置"), ''); return () => setPageHeader('', ''); }, [setPageHeader, locale]);
-  useEffect(() => { contentRef.current?.scrollTo({ top: 0 }); }, [current?.id]);
+  useEffect(() => {
+    setPageHeader(mobileDetailMode && current ? t(current.label) : t("设置"), '');
+    return () => setPageHeader('', '');
+  }, [setPageHeader, locale, mobileDetailMode, current]);
+  useEffect(() => { contentRef.current?.scrollTo({ top: 0 }); }, [current?.id, mobileIndexMode]);
   useEffect(() => {
     if (!nativePlatform) return;
     const sync = () => setServerOriginState(getServerOrigin());
@@ -165,6 +178,118 @@ export const Settings: React.FC = () => {
     finally { setBusy(null); }
   };
 
+  const handleLogout = async () => {
+    try { await api.post('/users/logout/'); } catch { /* Local logout remains available. */ }
+    await queryClient.cancelQueries();
+    queryClient.clear();
+    logout();
+    navigate('/login', { replace: true });
+  };
+  const themeLabel = theme === 'dark' ? t('深色') : theme === 'light' ? t('浅色') : t('跟随系统');
+  const roleLabel = user?.is_admin || user?.role === 'admin' ? t('管理员') : user?.is_member ? t('课程学员') : t('注册学生');
+
+  const mobileSettingsIndex = (
+    <div className="um-m-settings-index">
+      <section className="um-m-settings-card" aria-label={t('账号与服务')}>
+        <button type="button" className="um-m-settings-item" onClick={() => setSection('account')}>
+          <UserCircle size={20} weight="regular" className="um-m-settings-item-icon" aria-hidden="true" />
+          <span className="um-m-settings-item-label">{t('账号与密码')}</span>
+          <span className="um-m-settings-item-meta">{user?.nickname || user?.username}</span>
+          <CaretRight size={15} className="um-m-settings-item-chevron" aria-hidden="true" />
+        </button>
+        <Link to="/billing" className="um-m-settings-item">
+          <CreditCard size={20} weight="regular" className="um-m-settings-item-icon" aria-hidden="true" />
+          <span className="um-m-settings-item-label">{t('我的服务')}</span>
+          <span className="um-m-settings-item-meta">{roleLabel}</span>
+          <CaretRight size={15} className="um-m-settings-item-chevron" aria-hidden="true" />
+        </Link>
+        <button type="button" className="um-m-settings-item" onClick={() => setSection('institution')}>
+          <Buildings size={20} weight="regular" className="um-m-settings-item-icon" aria-hidden="true" />
+          <span className="um-m-settings-item-label">{t('机构与学习服务')}</span>
+          <CaretRight size={15} className="um-m-settings-item-chevron" aria-hidden="true" />
+        </button>
+      </section>
+
+      <section className="um-m-settings-card" aria-label={t('偏好设置')}>
+        <button type="button" className="um-m-settings-item" onClick={() => setSection('appearance')}>
+          <Palette size={20} weight="regular" className="um-m-settings-item-icon" aria-hidden="true" />
+          <span className="um-m-settings-item-label">{t('外观与语言')}</span>
+          <span className="um-m-settings-item-meta">{themeLabel}</span>
+          <CaretRight size={15} className="um-m-settings-item-chevron" aria-hidden="true" />
+        </button>
+        <button type="button" className="um-m-settings-item" onClick={() => setSection('general')}>
+          <SlidersHorizontal size={20} weight="regular" className="um-m-settings-item-icon" aria-hidden="true" />
+          <span className="um-m-settings-item-label">{t('常规')}</span>
+          <CaretRight size={15} className="um-m-settings-item-chevron" aria-hidden="true" />
+        </button>
+        <button type="button" className="um-m-settings-item" onClick={() => setSection('learning')}>
+          <GraduationCap size={20} weight="regular" className="um-m-settings-item-icon" aria-hidden="true" />
+          <span className="um-m-settings-item-label">{t('学习与播放')}</span>
+          <CaretRight size={15} className="um-m-settings-item-chevron" aria-hidden="true" />
+        </button>
+        <button type="button" className="um-m-settings-item" onClick={() => setSection('notes')}>
+          <Notebook size={20} weight="regular" className="um-m-settings-item-icon" aria-hidden="true" />
+          <span className="um-m-settings-item-label">{t('个性化')}</span>
+          <CaretRight size={15} className="um-m-settings-item-chevron" aria-hidden="true" />
+        </button>
+        <button type="button" className="um-m-settings-item" onClick={() => setSection('notifications')}>
+          <Bell size={20} weight="regular" className="um-m-settings-item-icon" aria-hidden="true" />
+          <span className="um-m-settings-item-label">{t('通知')}</span>
+          <CaretRight size={15} className="um-m-settings-item-chevron" aria-hidden="true" />
+        </button>
+      </section>
+
+      <section className="um-m-settings-card" aria-label={t('连接与数据')}>
+        {canConnectAgents && (
+          <button type="button" className="um-m-settings-item" onClick={() => setSection('agent-connections')}>
+            <PlugsConnected size={20} weight="regular" className="um-m-settings-item-icon" aria-hidden="true" />
+            <span className="um-m-settings-item-label">{t('连接')}</span>
+            <CaretRight size={15} className="um-m-settings-item-chevron" aria-hidden="true" />
+          </button>
+        )}
+        <button type="button" className="um-m-settings-item" onClick={() => setSection('data')}>
+          <Database size={20} weight="regular" className="um-m-settings-item-icon" aria-hidden="true" />
+          <span className="um-m-settings-item-label">{t('数据管理')}</span>
+          <CaretRight size={15} className="um-m-settings-item-chevron" aria-hidden="true" />
+        </button>
+      </section>
+
+      <section className="um-m-settings-card" aria-label={t('关于')}>
+        <Link to="/privacy" className="um-m-settings-item">
+          <ShieldCheck size={20} weight="regular" className="um-m-settings-item-icon" aria-hidden="true" />
+          <span className="um-m-settings-item-label">{t('隐私政策')}</span>
+          <CaretRight size={15} className="um-m-settings-item-chevron" aria-hidden="true" />
+        </Link>
+        <Link to="/terms" className="um-m-settings-item">
+          <FileText size={20} weight="regular" className="um-m-settings-item-icon" aria-hidden="true" />
+          <span className="um-m-settings-item-label">{t('用户协议')}</span>
+          <CaretRight size={15} className="um-m-settings-item-chevron" aria-hidden="true" />
+        </Link>
+        {Capacitor.getPlatform() === 'android' ? (
+          <button type="button" className="um-m-settings-item" onClick={() => setSection('general')}>
+            <Info size={20} weight="regular" className="um-m-settings-item-icon" aria-hidden="true" />
+            <span className="um-m-settings-item-label">{t('检查更新')}</span>
+            <span className="um-m-settings-item-meta font-mono">v{APP_VERSION}</span>
+            <CaretRight size={15} className="um-m-settings-item-chevron" aria-hidden="true" />
+          </button>
+        ) : (
+          <div className="um-m-settings-item um-m-settings-item-static">
+            <Info size={20} weight="regular" className="um-m-settings-item-icon" aria-hidden="true" />
+            <span className="um-m-settings-item-label">{t('当前版本')}</span>
+            <span className="um-m-settings-item-meta font-mono">v{APP_VERSION}</span>
+          </div>
+        )}
+      </section>
+
+      <section className="um-m-settings-card um-m-settings-logout-card">
+        <button type="button" className="um-m-settings-item um-m-settings-logout-button" onClick={() => setLogoutOpen(true)}>
+          <SignOut size={20} weight="regular" aria-hidden="true" />
+          <span className="um-m-settings-item-label">{t('退出登录')}</span>
+        </button>
+      </section>
+    </div>
+  );
+
   const settingsNav = (
     <aside className="um-settings-sidebar" aria-label={t("设置目录")}>
       <Link to="/xiaoyu" className="um-settings-back"><ArrowLeft size={16} aria-hidden="true" />{t("返回小宇")}</Link>
@@ -182,10 +307,10 @@ export const Settings: React.FC = () => {
     </aside>
   );
 
-  return <div className="um-settings-workspace" data-product-version={APP_VERSION} data-product-build={APP_BUILD} data-unified-sidebar={useUnifiedSidebar || undefined}>
-    {useUnifiedSidebar ? <WorkspaceSidebar>{settingsNav}</WorkspaceSidebar> : settingsNav}
-    <main ref={contentRef} className="um-settings-content" id="settings-content" aria-labelledby="settings-section-title">
-      <div className="um-settings-reading">
+  return <div className="um-settings-workspace" data-product-version={APP_VERSION} data-product-build={APP_BUILD} data-unified-sidebar={useUnifiedSidebar || undefined} data-mobile-view={mobileIndexMode ? 'index' : mobileDetailMode ? 'detail' : undefined}>
+    {!isMobile && (useUnifiedSidebar ? <WorkspaceSidebar>{settingsNav}</WorkspaceSidebar> : settingsNav)}
+    <main ref={contentRef} className="um-settings-content" id="settings-content" aria-labelledby={mobileIndexMode ? undefined : "settings-section-title"}>
+      {mobileIndexMode ? mobileSettingsIndex : <div className="um-settings-reading">
         <header className="um-settings-heading flex items-center gap-2">
           <h2 id="settings-section-title">{t(current?.label || t("搜索设置"))}</h2>
           {current?.id === 'agent-connections' &&
@@ -296,7 +421,7 @@ export const Settings: React.FC = () => {
           <h3 className="um-settings-group-title">{t("隐私与账户")}</h3><section className="um-settings-group"><div className="um-settings-row"><div><span>{t("笔记参考权限")}</span></div><Button variant="outline" onClick={() => setSection('notes')}>{t("管理")}</Button></div><div className="um-settings-row"><span>{t("账户与注销")}</span><Button variant="outline" onClick={() => setSection('account')}>{t("前往账户")}</Button></div></section>
           <div className="um-settings-legal"><Link to="/privacy">{t("隐私政策")}</Link><Link to="/terms">{t("用户协议")}</Link></div>
         </>}
-      </div>
+      </div>}
     </main>
     <Dialog open={!!editing} onOpenChange={open => { if (!open && !busy) { setEditing(null); setPasswords({ old: '', new: '' }); setEmail(''); } }}><DialogContent className="um-settings-edit-dialog"><DialogHeader><DialogTitle>{editing === 'profile' ? t("修改个人资料") : editing === 'email' ? t("修改邮箱") : t("修改密码")}</DialogTitle><DialogDescription>{t("保存后更新账户资料，取消不会更改当前信息。")}</DialogDescription></DialogHeader>
         {editing === 'profile' && <form onSubmit={event => void handleSaveProfile(event)}>
@@ -321,5 +446,17 @@ export const Settings: React.FC = () => {
         <Button type="button" variant="ghost" disabled={!!busy} onClick={() => { setEditing(null); setPasswords({ old: '', new: '' }); setEmail(''); }}>{t("取消")}</Button>
     </DialogContent></Dialog>
     <AlertDialog open={deleteOpen} onOpenChange={open => { if (busy === 'delete') return; setDeleteOpen(open); if (!open) setDeletePassword(''); }}><AlertDialogContent onCloseAutoFocus={event => { event.preventDefault(); deleteTriggerRef.current?.focus(); }}><form onSubmit={event => void deleteAccount(event)}><AlertDialogHeader><AlertDialogTitle>{t("确认注销账户？")}</AlertDialogTitle><AlertDialogDescription>{t("账户和数据删除后无法恢复。请先导出需要保留的数据，再输入当前密码确认。")}</AlertDialogDescription></AlertDialogHeader><label className="um-settings-delete-password" htmlFor="settings-delete-password">{t("当前密码")}<Input id="settings-delete-password" type="password" value={deletePassword} onChange={event => setDeletePassword(event.target.value)} required autoComplete="current-password" /></label><AlertDialogFooter><AlertDialogCancel type="button" disabled={busy === 'delete'}>{t("取消")}</AlertDialogCancel><Button type="submit" variant="destructive" disabled={!!busy || !deletePassword}>{busy === 'delete' ? t("正在注销…") : t("确认注销账户")}</Button></AlertDialogFooter></form></AlertDialogContent></AlertDialog>
+    <AlertDialog open={logoutOpen} onOpenChange={setLogoutOpen}>
+      <AlertDialogContent className="um-logout-sheet rounded-lg border-border bg-card">
+        <AlertDialogHeader>
+          <AlertDialogTitle>{t('确认退出登录？')}</AlertDialogTitle>
+          <AlertDialogDescription>{t(phone ? '今天先到这里。下次回来，和小宇接着学。' : '退出后需要重新登录才能访问学习记录和课程。')}</AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>{t('取消')}</AlertDialogCancel>
+          <AlertDialogAction className="um-sheet-danger" onClick={() => void handleLogout()}>{t('确认退出')}</AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   </div>;
 };
