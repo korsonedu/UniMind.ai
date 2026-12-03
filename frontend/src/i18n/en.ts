@@ -3610,7 +3610,13 @@ const en: Record<string, string> = {
   "第 {0} / {1} 题": "Question {0} / {1}",
   "题目列表": "Question list",
   "该题已标记掌握，提交时将自动跳过": "Marked as mastered. Skipped on submission.",
-  "第 {0} 题": "Question {0}"
+  "第 {0} 题": "Question {0}",
+  "账号与服务": "Account & services",
+  "账号与密码": "Account & password",
+  "偏好设置": "Preferences",
+  "外观与语言": "Appearance & language",
+  "连接与数据": "Connections & data",
+  "关于": "About"
 };
 
 export default en;

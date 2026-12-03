@@ -126,6 +126,19 @@
 
 .um-phone-ui .um-logout-sheet p { line-height: 1.6; }
 
+@media (max-width: 767px) {
+  .um-logout-sheet p { text-wrap: balance; }
+  .um-logout-sheet .um-sheet-danger {
+    border-color: transparent;
+    background: #c6363c;
+    color: #ffffff;
+  }
+  .dark .um-logout-sheet .um-sheet-danger {
+    background: #c9464c;
+    color: #ffffff;
+  }
+}
+
 @media (prefers-reduced-motion: no-preference) {
   .um-phone-ui:not([data-reduce-motion='true']) body :is(.um-mobile-sheet, .um-native-agent.um-agent-project-dialog,
     .um-agent-search-dialog, .um-learning-dialog, .qbank-modal, .qbank-dialog, .qbank-lightbox, .qbank-sheet-mobile)[data-state="open"] {

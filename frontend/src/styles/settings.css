@@ -180,8 +180,113 @@
   .um-settings-sidebar nav svg { display: none; }
 
   .um-settings-content {
-    padding: 6px 16px 40px;
+    padding: 8px 16px 40px;
     background: var(--m-canvas);
+  }
+  .um-settings-workspace[data-mobile-view='detail'] .um-settings-heading:not(:has(button)) {
+    display: none;
+  }
+  .um-settings-workspace[data-mobile-view='detail'] .um-settings-heading h2 {
+    display: none;
+  }
+  .um-settings-workspace[data-mobile-view='detail'] .um-settings-reading > .um-settings-group-title:first-of-type {
+    margin-top: 4px;
+  }
+
+  /* ── Native Mobile Settings Index (Grouped Cards + Push Detail) ── */
+  .um-m-settings-index {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    width: 100%;
+    max-width: 600px;
+    margin: 0 auto;
+    padding-bottom: 12px;
+  }
+  .um-m-settings-card {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    border-radius: var(--m-radius-card);
+    background: var(--m-surface);
+    box-shadow: var(--m-shadow-card);
+  }
+  .um-m-settings-item {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 13px;
+    width: 100%;
+    min-height: 52px;
+    padding: 0 16px;
+    border: 0;
+    background: transparent;
+    color: var(--m-ink);
+    text-align: left;
+    text-decoration: none;
+    cursor: pointer;
+    transition: background-color 120ms ease;
+  }
+  .um-m-settings-item + .um-m-settings-item::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 49px;
+    right: 16px;
+    height: 0.5px;
+    background: var(--m-hairline);
+    pointer-events: none;
+  }
+  .um-m-settings-item:not(.um-m-settings-item-static):active {
+    background: var(--m-surface-hover);
+  }
+  .um-m-settings-item-static {
+    cursor: default;
+  }
+  .um-m-settings-item-icon {
+    flex-shrink: 0;
+    color: var(--m-ink);
+    opacity: 0.82;
+  }
+  .um-m-settings-item-label {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 15px;
+    font-weight: 450;
+    line-height: 1.4;
+    color: var(--m-ink);
+  }
+  .um-m-settings-item-meta {
+    flex-shrink: 1;
+    max-width: 44%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 13.5px;
+    font-weight: 400;
+    color: var(--m-ink-muted);
+    text-align: right;
+  }
+  .um-m-settings-item-chevron {
+    flex-shrink: 0;
+    color: var(--m-ink-muted);
+    opacity: 0.65;
+  }
+  .um-m-settings-logout-card {
+    margin-top: 2px;
+  }
+  .um-m-settings-logout-button {
+    color: #d64545;
+  }
+  .dark .um-m-settings-logout-button {
+    color: #f87171;
+  }
+  .um-m-settings-logout-button .um-m-settings-item-label {
+    color: inherit;
+    font-weight: 500;
   }
   .um-settings-reading { max-width: 600px; }
   .um-settings-heading { margin-bottom: 12px; padding-left: 2px; }

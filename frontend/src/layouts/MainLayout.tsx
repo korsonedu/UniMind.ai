@@ -402,15 +402,20 @@ export const MainLayout: React.FC = () => {
     || location.pathname === '/tests'
   );
   const sessionSearchParams = location.pathname.startsWith('/tests/session') ? new URLSearchParams(location.search) : null;
-  const mobileBackTarget = location.pathname.startsWith('/notes/')
-    ? '/notes'
-    : location.pathname.startsWith('/course/')
-      ? '/courses'
-      : location.pathname.startsWith('/tests/session')
-        ? (sessionSearchParams?.get('source') === 'xiaoyu' ? '/xiaoyu' : sessionSearchParams?.has('ids') ? '/tests/review' : '/tests')
-        : location.pathname.startsWith('/tests/')
-          ? '/tests'
-          : '/xiaoyu';
+  const settingsSearchParams = location.pathname === '/settings' ? new URLSearchParams(location.search) : null;
+  const inMobileSettingsIndex = isMobile && location.pathname === '/settings' && !settingsSearchParams?.get('section');
+  const inMobileSettingsSubpage = isMobile && location.pathname === '/settings' && !!settingsSearchParams?.get('section');
+  const mobileBackTarget = inMobileSettingsSubpage
+    ? '/settings'
+    : location.pathname.startsWith('/notes/')
+      ? '/notes'
+      : location.pathname.startsWith('/course/')
+        ? '/courses'
+        : location.pathname.startsWith('/tests/session')
+          ? (sessionSearchParams?.get('source') === 'xiaoyu' ? '/xiaoyu' : sessionSearchParams?.has('ids') ? '/tests/review' : '/tests')
+          : location.pathname.startsWith('/tests/')
+            ? '/tests'
+            : '/xiaoyu';
   const mobileDrawerOrder = ['/xiaoyu', '/notes', '/courses', '/tests'];
   const mobileNavItems = isMobile
     ? mobileDrawerOrder
@@ -539,8 +544,8 @@ export const MainLayout: React.FC = () => {
             />
           )}
           {isMobile && !isMobileTopLevel && (
-            <Link className="um-mobile-back-button" to={mobileBackTarget} aria-label={t('返回')} data-native-back-target>
-              <ArrowLeft size={20} />
+            <Link className="um-mobile-back-button" to={mobileBackTarget} aria-label={t(inMobileSettingsIndex ? '关闭' : '返回')} data-native-back-target>
+              {inMobileSettingsIndex ? <X size={20} /> : <ArrowLeft size={20} />}
             </Link>
           )}
           {windowNavigation}
