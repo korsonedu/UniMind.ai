@@ -12,12 +12,14 @@ from ai_assistant.services.dsh_scope import check_execution, check_teaching_task
 from ai_assistant.services.runtime.ulr_config import ulr_enabled
 
 
-TEACHING_COLLECTORS = frozenset({
-    'pipeline.author', 'pipeline.author_revise', 'pipeline.reviewer', 'pipeline.classifier',
-    'quizzes.bulk_generate', 'quizzes.single_pipeline.reviewer',
+KNOWLEDGE_TREE_COLLECTORS = frozenset({
     'knowledge_tree_dispatch', 'knowledge_tree_decompose', 'knowledge_tree_edges',
     'knowledge_tree_repair', 'knowledge_tree_block',
 })
+TEACHING_COLLECTORS = KNOWLEDGE_TREE_COLLECTORS | {
+    'pipeline.author', 'pipeline.author_revise', 'pipeline.reviewer', 'pipeline.classifier',
+    'quizzes.bulk_generate', 'quizzes.single_pipeline.reviewer',
+}
 _ulr_question_pipeline = ContextVar('ulr_question_pipeline', default=False)
 
 
@@ -64,7 +66,7 @@ def run_collector(prompt, *, instruction, operation, name, schema, max_tokens, t
         deadline=deadline)
 
 
-def _within_request_budget(messages, tools):
+def _within_request_budget(messages, tools, operation):
     # Count inline images separately from text and tool schemas. Preserve the original
     # messages sent to the provider, including the full image payload.
     text_messages, image_bytes = [], 0
@@ -83,7 +85,9 @@ def _within_request_budget(messages, tools):
                     part = {**part, 'image_url': {**image, 'url': ''}}
             parts.append(part)
         text_messages.append({**message, 'content': parts})
-    return image_bytes <= 16 * 1024 * 1024 and len(json.dumps([text_messages, tools], ensure_ascii=False).encode()) <= 65536
+    text_limit = 256 * 1024 if operation in KNOWLEDGE_TREE_COLLECTORS else 64 * 1024
+    text_bytes = len(json.dumps([text_messages, tools], ensure_ascii=False).encode())
+    return image_bytes <= 16 * 1024 * 1024 and text_bytes <= text_limit
 
 
 def collect_messages(messages, *, operation, name, schema, max_tokens, temperature,
@@ -112,7 +116,7 @@ def collect_messages(messages, *, operation, name, schema, max_tokens, temperatu
     for attempt in range(budget):
         offered = [*research_tools, tool] if attempt < budget - 1 else [tool]
         remaining = deadline - monotonic()
-        if remaining <= 0 or not _within_request_budget(messages, offered):
+        if remaining <= 0 or not _within_request_budget(messages, offered, operation):
             raise ValueError('结构化任务超出执行预算。')
         check_scope()
         try:
