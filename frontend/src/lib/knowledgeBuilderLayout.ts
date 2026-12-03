@@ -117,6 +117,18 @@ export interface ColumnLayoutResult {
   rowSlots: Map<number, number>;
 }
 
+type StepDot = 'complete' | 'current' | 'pending';
+
+export interface BlockLearningState {
+  status: 'ready' | 'completed' | 'locked';
+  totalSteps: number;
+  completedSteps: number;
+  prerequisiteIds: number[];
+  blockingPrerequisiteIds: number[];
+  lockDepth: 'near' | 'far' | null;
+  dots: StepDot[];
+}
+
 // 431 sage-compatible domain palette (starts with the exact 431 v3 4-domain colors).
 const DOMAIN_PALETTE = [
   '#5476a5',
@@ -412,7 +424,7 @@ export function adaptKnowledgeTree(
 export function computeColumnLayout(
   blocks: AdaptedBlock[],
   activeEdges: AdaptedEdge[],
-  openIds: Set<number>
+  openIds: ReadonlySet<number> = new Set()
 ): ColumnLayoutResult {
   const layerMap = new Map<number, number>();
   const groups = new Map<number, AdaptedBlock[]>();
@@ -521,6 +533,126 @@ export function computeColumnLayout(
   return { columns, rowSlots };
 }
 
+const CARD_WIDTH = 228;
+const CARD_HEIGHT = 84;
+const COLUMN_GAP = 104;
+const ROW_GAP = 32;
+const SIDE_PADDING = 32;
+const FIRST_CARD_Y = 64;
+const BOTTOM_PADDING = 64;
+
+export function computeCanvasGeometry({ columns }: ColumnLayoutResult) {
+  const blockBoxes = new Map<number, BoxRect>();
+  const columnIndexByBlockId = new Map<number, number>();
+  const layerHeaderBoxes: BoxRect[] = [];
+  const maxRows = Math.max(0, ...columns.map(column => column.blocks.length));
+  const rowPitch = CARD_HEIGHT + ROW_GAP;
+
+  columns.forEach((column, index) => {
+    const x = SIDE_PADDING + index * (CARD_WIDTH + COLUMN_GAP);
+    const pad = Math.min(column.colPadPx, (maxRows - column.blocks.length) * rowPitch / 2);
+    layerHeaderBoxes.push({ x, y: FIRST_CARD_Y - 28 - 14, w: CARD_WIDTH, h: 14 });
+    column.blocks.forEach((block, row) => {
+      blockBoxes.set(block.id, { x, y: FIRST_CARD_Y + pad + row * rowPitch, w: CARD_WIDTH, h: CARD_HEIGHT });
+      columnIndexByBlockId.set(block.id, index);
+    });
+  });
+
+  return {
+    blockBoxes,
+    columnIndexByBlockId,
+    layerHeaderBoxes,
+    width: 2 * SIDE_PADDING + columns.length * CARD_WIDTH + Math.max(0, columns.length - 1) * COLUMN_GAP,
+    height: FIRST_CARD_Y + maxRows * CARD_HEIGHT + Math.max(0, maxRows - 1) * ROW_GAP + BOTTOM_PADDING,
+  };
+}
+
+export function placeBlockPreview(
+  anchor: BoxRect,
+  viewport: { w: number; h: number },
+  preview: { w: number; h: number },
+): { left: number; top: number } {
+  const inset = 12;
+  const leftLimit = Math.max(inset, viewport.w - preview.w - inset);
+  const topLimit = Math.max(inset, viewport.h - preview.h - inset);
+  const leftOfAnchor = anchor.x - preview.w - inset;
+  const rightOfAnchor = anchor.x + anchor.w + inset;
+  const roomOnRight = viewport.w - anchor.x - anchor.w;
+  const preferLeft = rightOfAnchor > leftLimit && (leftOfAnchor >= inset || anchor.x > roomOnRight);
+
+  return {
+    left: Math.min(leftLimit, Math.max(inset, preferLeft ? leftOfAnchor : rightOfAnchor)),
+    top: Math.min(topLimit, Math.max(inset, anchor.y + (anchor.h - preview.h) / 2)),
+  };
+}
+
+export function deriveBlockStates(
+  blocks: readonly AdaptedBlock[],
+  activeEdges: readonly AdaptedEdge[],
+  blockProgress?: Readonly<Record<number, string>>,
+): Map<number, BlockLearningState> {
+  const blocksById = new Map(blocks.map(block => [block.id, block]));
+  const incoming = new Map<number, AdaptedEdge[]>();
+  for (const edge of activeEdges) {
+    const from = blocksById.get(edge.from);
+    const to = blocksById.get(edge.to);
+    if (!from || !to || from.id === to.id || !edge.isRetained || from.layer > to.layer) continue;
+    // Same-layer bidirectional edges connect related topics within a contracted layer.
+    if (from.layer === to.layer && edge.kind === 'bidirectional') continue;
+    const prerequisites = incoming.get(to.id) ?? [];
+    prerequisites.push(edge);
+    incoming.set(to.id, prerequisites);
+  }
+
+  const states = new Map<number, BlockLearningState>();
+  for (const block of blocks) {
+    const edges = incoming.get(block.id) ?? [];
+    edges.sort((a, b) => b.directnessScore - a.directnessScore || a.id - b.id);
+    const prerequisiteIds = [...new Set(edges.map(edge => edge.from))];
+    const blockingPrerequisiteIds = prerequisiteIds.filter(id => blockProgress?.[id] !== 'supported');
+    const progress = blockProgress?.[block.id];
+    const totalSteps = block.steps.length;
+    let status: BlockLearningState['status'] = 'locked';
+    let completedSteps = 0;
+
+    if (progress === 'supported') {
+      status = 'completed';
+      completedSteps = totalSteps;
+    } else if (!blockingPrerequisiteIds.length || progress === 'review' || progress === 'recheck') {
+      status = 'ready';
+      if (progress === 'review' && totalSteps > 1) completedSteps = 1;
+      if (progress === 'recheck' && totalSteps > 0) completedSteps = Math.max(1, totalSteps - 1);
+    }
+
+    states.set(block.id, { status, totalSteps, completedSteps, prerequisiteIds, blockingPrerequisiteIds, lockDepth: null, dots: [] });
+  }
+
+  const locked = blocks.filter(block => states.get(block.id)!.status === 'locked');
+  if (locked.length && ![...states.values()].some(state => state.status === 'ready')) {
+    const entries = locked.filter(block => block.isEntry);
+    const firstLayer = Math.min(...locked.map(block => block.layer));
+    const start = entries.length ? entries : locked.filter(block => block.layer === firstLayer);
+    for (const block of start) states.get(block.id)!.status = 'ready';
+  }
+
+  for (const state of states.values()) {
+    if (state.status === 'locked') {
+      state.lockDepth = state.prerequisiteIds.some(id => states.get(id)!.status !== 'locked') ? 'near' : 'far';
+    }
+
+    const dotCount = Math.min(5, state.totalSteps);
+    state.dots = Array.from({ length: dotCount }, (_, index): StepDot => {
+      const start = Math.floor(index * state.totalSteps / dotCount);
+      const end = Math.floor((index + 1) * state.totalSteps / dotCount);
+      if (end <= state.completedSteps) return 'complete';
+      if (state.status === 'ready' && start <= state.completedSteps) return 'current';
+      return 'pending';
+    });
+  }
+
+  return states;
+}
+
 export function roundedOrthoPath(pts: [number, number][], radius = 12): string {
   if (pts.length < 2) return '';
   let d = `M ${pts[0][0].toFixed(1)} ${pts[0][1].toFixed(1)}`;
@@ -551,18 +683,16 @@ export function roundedOrthoPath(pts: [number, number][], radius = 12): string {
 }
 
 /**
- * 3-tier outer block-edge routing faithfully matching 431 v3:
- * 1) Same-column vertical connectors
- * 2) Adjacent-column direct cubic Bezier S-curves with vertically sorted ports
- * 3) Multi-column corridor orthogonal rounded paths avoiding every intermediate card
+ * Outer wires use column gutters and horizontal lanes below the layer labels.
  */
 export function computeOuterWireRoutes(params: {
   blockBoxes: Map<number, BoxRect>;
   headerBoxes: Map<number, BoxRect>;
+  layerHeaderBoxes?: BoxRect[];
   columnIndexByBlockId: Map<number, number>;
   activeEdges: AdaptedEdge[];
 }): ComputedOuterWire[] {
-  const { blockBoxes, headerBoxes, columnIndexByBlockId, activeEdges } = params;
+  const { blockBoxes, headerBoxes, layerHeaderBoxes = [], columnIndexByBlockId, activeEdges } = params;
 
   const outList = new Map<number, AdaptedEdge[]>();
   const inList = new Map<number, AdaptedEdge[]>();
@@ -594,32 +724,30 @@ export function computeOuterWireRoutes(params: {
     );
   }
 
-  const getOutPort = (blockId: number, edge: AdaptedEdge): [number, number] => {
-    const box = headerBoxes.get(blockId)!;
-    const list = outList.get(blockId) ?? [];
-    const idx = list.indexOf(edge);
-    const count = list.length;
+  const getPort = (box: BoxRect, list: AdaptedEdge[], edge: AdaptedEdge, right: boolean): [number, number] => {
     const spanH = Math.min(48, Math.max(12, box.h - 24));
-    const offset = count <= 1 ? 0 : (idx / (count - 1) - 0.5) * spanH;
-    return [box.x + box.w, box.y + box.h / 2 + offset];
+    const offset = list.length <= 1 ? 0 : (list.indexOf(edge) / (list.length - 1) - 0.5) * spanH;
+    return [box.x + (right ? box.w : 0), box.y + box.h / 2 + offset];
   };
 
-  const getInPort = (blockId: number, edge: AdaptedEdge): [number, number] => {
-    const box = headerBoxes.get(blockId)!;
-    const list = inList.get(blockId) ?? [];
-    const idx = list.indexOf(edge);
-    const count = list.length;
-    const spanH = Math.min(48, Math.max(12, box.h - 24));
-    const offset = count <= 1 ? 0 : (idx / (count - 1) - 0.5) * spanH;
-    return [box.x, box.y + box.h / 2 + offset];
-  };
+  const cards = [...blockBoxes];
+  if (!cards.length) return [];
+  const allCards = cards.map(([, card]) => card);
 
-  const allCards = [...blockBoxes.values()];
-  const maxBottom = allCards.length ? Math.max(...allCards.map(c => c.y + c.h)) : 400;
-  const candidateLanes: number[] = [];
-  for (let y = 104; y <= maxBottom + 56; y += 8) candidateLanes.push(y);
-  // Top corridor sits strictly above the column "第 N 层" pill (which renders at y ~ 56..80).
-  for (let y = 14; y <= 46; y += 7) candidateLanes.push(y);
+  const maxBottom = Math.max(...allCards.map(c => c.y + c.h));
+  const laneClearance = 14;
+  const minLaneY = Math.max(
+    Math.min(...allCards.map(c => c.y)),
+    ...layerHeaderBoxes.map(label => label.y + label.h + laneClearance),
+  );
+  const bottomLane = Math.max(minLaneY, maxBottom + laneClearance);
+  const candidateLanes = new Set<number>();
+  for (let y = minLaneY; y < bottomLane; y += 8) candidateLanes.add(y);
+  for (let y = bottomLane; y <= bottomLane + 40; y += 8) candidateLanes.add(y);
+  for (const card of allCards) {
+    if (card.y - laneClearance >= minLaneY) candidateLanes.add(card.y - laneClearance);
+    if (card.y + card.h + laneClearance >= minLaneY) candidateLanes.add(card.y + card.h + laneClearance);
+  }
 
   const usedLanes: { y: number; x1: number; x2: number }[] = [];
 
@@ -630,25 +758,20 @@ export function computeOuterWireRoutes(params: {
     excludeFrom: number,
     excludeTo: number
   ): number => {
-    const valid = candidateLanes.filter(y => {
+    const crossedCards = cards.filter(([id, card]) =>
+      id !== excludeFrom && id !== excludeTo && card.x + card.w > xMin && card.x < xMax,
+    );
+    const valid = [...candidateLanes, Math.max(yPref, minLaneY)].filter(y => {
       if (usedLanes.some(u => Math.abs(u.y - y) < 7 && !(xMax < u.x1 || xMin > u.x2))) {
         return false;
       }
-      for (const [bid, c] of blockBoxes.entries()) {
-        if (bid === excludeFrom || bid === excludeTo) continue;
-        if (c.x + c.w > xMin + 4 && c.x < xMax - 4) {
-          if (y >= c.y - 10 && y <= c.y + c.h + 10) return false;
-        }
-      }
-      return true;
+      return !crossedCards.some(([, card]) =>
+        y > card.y - laneClearance && y < card.y + card.h + laneClearance,
+      );
     });
-    if (!valid.length) {
-      const fallbackY = 14 + (usedLanes.length % 5) * 7;
-      usedLanes.push({ y: fallbackY, x1: xMin, x2: xMax });
-      return fallbackY;
-    }
     valid.sort((a, b) => Math.abs(a - yPref) - Math.abs(b - yPref));
-    const chosen = valid[0];
+    // Once every bottom lane has been assigned, reuse the lowest clear corridor.
+    const chosen = valid[0] ?? bottomLane + 40;
     usedLanes.push({ y: chosen, x1: xMin, x2: xMax });
     return chosen;
   };
@@ -657,6 +780,7 @@ export function computeOuterWireRoutes(params: {
   let longIdx = 0;
 
   for (const edge of activeEdges) {
+    if (edge.from === edge.to) continue;
     const boxFrom = blockBoxes.get(edge.from);
     const boxTo = blockBoxes.get(edge.to);
     const headFrom = headerBoxes.get(edge.from);
@@ -668,20 +792,34 @@ export function computeOuterWireRoutes(params: {
     }
 
     if (c1 === c2) {
-      const topCard = boxFrom.y < boxTo.y ? boxFrom : boxTo;
-      const botCard = boxFrom.y < boxTo.y ? boxTo : boxFrom;
-      const xMid = topCard.x + Math.min(88, topCard.w / 2);
-      const yStart = topCard.y + topCard.h + 2;
-      const yEnd = botCard.y - 2;
-      results.push({ edge, d: `M ${xMid.toFixed(1)} ${yStart.toFixed(1)} L ${xMid.toFixed(1)} ${yEnd.toFixed(1)}` });
+      const goesDown = boxFrom.y < boxTo.y;
+      const xMid = boxFrom.x + boxFrom.w / 2;
+      const yStart = goesDown ? boxFrom.y + boxFrom.h : boxFrom.y;
+      const yEnd = goesDown ? boxTo.y : boxTo.y + boxTo.h;
+      const hasCardBetween = allCards.some(card =>
+        card.x < xMid && card.x + card.w > xMid && card.y > Math.min(boxFrom.y, boxTo.y) &&
+        card.y < Math.max(boxFrom.y, boxTo.y),
+      );
+      if (hasCardBetween) {
+        const xFrom = boxFrom.x + boxFrom.w;
+        const xTo = boxTo.x + boxTo.w;
+        const gutter = Math.max(xFrom, xTo) + 18;
+        const fromMid = boxFrom.y + boxFrom.h / 2;
+        const toMid = boxTo.y + boxTo.h / 2;
+        results.push({ edge, d: roundedOrthoPath([[xFrom, fromMid], [gutter, fromMid], [gutter, toMid], [xTo, toMid]]) });
+      } else {
+        results.push({ edge, d: `M ${xMid.toFixed(1)} ${yStart.toFixed(1)} L ${xMid.toFixed(1)} ${yEnd.toFixed(1)}` });
+      }
       continue;
     }
 
-    const [x1, y1] = getOutPort(edge.from, edge);
-    const [x2, y2] = getInPort(edge.to, edge);
+    const goesRight = c2 > c1;
+    const direction = goesRight ? 1 : -1;
+    const [x1, y1] = getPort(headFrom, outList.get(edge.from)!, edge, goesRight);
+    const [x2, y2] = getPort(headTo, inList.get(edge.to)!, edge, !goesRight);
     const span = Math.abs(c2 - c1);
 
-    if (span === 1 && c2 > c1 && x2 > x1) {
+    if (span === 1) {
       const dx = (x2 - x1) * 0.48;
       const d = `M ${x1.toFixed(1)} ${y1.toFixed(1)} C ${(x1 + dx).toFixed(1)} ${y1.toFixed(1)}, ${(x2 - dx).toFixed(1)} ${y2.toFixed(1)}, ${x2.toFixed(1)} ${y2.toFixed(1)}`;
       results.push({ edge, d });
@@ -690,8 +828,8 @@ export function computeOuterWireRoutes(params: {
 
     const stubOffset = 18 + (longIdx % 5) * 6;
     longIdx++;
-    const xOut = x1 + stubOffset;
-    const xIn = x2 - stubOffset;
+    const xOut = x1 + direction * stubOffset;
+    const xIn = x2 - direction * stubOffset;
     const yPref = (y1 + y2) / 2;
     const laneY = findCleanLane(
       Math.min(xOut, xIn),

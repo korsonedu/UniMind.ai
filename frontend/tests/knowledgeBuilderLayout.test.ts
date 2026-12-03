@@ -3,8 +3,11 @@ import assert from 'node:assert/strict';
 import type { KnowledgeTreeBuildDetail } from '../src/types/knowledgeBuilder.ts';
 import {
   adaptKnowledgeTree,
+  computeCanvasGeometry,
   computeColumnLayout,
   computeOuterWireRoutes,
+  deriveBlockStates,
+  placeBlockPreview,
   roundedOrthoPath,
   type BoxRect,
 } from '../src/lib/knowledgeBuilderLayout.ts';
@@ -367,4 +370,147 @@ test('computeOuterWireRoutes emits same-column, adjacent Bezier, and corridor-av
   assert.match(wires[1].d, / C /);
   assert.match(wires[2].d, / Q /);
   assert.equal(roundedOrthoPath([[0, 0], [50, 0], [50, 50]], 10).includes('Q 50.0 0.0'), true);
+});
+
+test('computeCanvasGeometry uses aligned labels and fixed card sizes with room between rows and columns', () => {
+  const { blocks, edges } = adaptKnowledgeTree(makeSampleTree());
+  const layout = computeColumnLayout([
+    ...blocks,
+    { ...blocks[0], id: 11, order: 3 },
+    { ...blocks[0], id: 12, order: 4 },
+  ], edges);
+  const { blockBoxes, columnIndexByBlockId, layerHeaderBoxes, width, height } = computeCanvasGeometry(layout);
+  const first = blockBoxes.get(10)!;
+  const nextRow = blockBoxes.get(11)!;
+  const nextColumn = blockBoxes.get(20)!;
+  assert.deepEqual(first, { x: 32, y: 64, w: 228, h: 84 });
+  assert.equal(nextRow.y - first.y - first.h, 32);
+  assert.equal(nextColumn.x - first.x - first.w, 104);
+  assert.equal(columnIndexByBlockId.get(20), 1);
+  assert.equal(first.y - layerHeaderBoxes[0].y - layerHeaderBoxes[0].h, 28);
+  assert.equal(layerHeaderBoxes[0].y, layerHeaderBoxes[1].y);
+  assert.ok(nextColumn.y > first.y);
+  assert.equal(width - nextColumn.x - nextColumn.w, 32);
+  assert.equal(height - blockBoxes.get(12)!.y - first.h, 64);
+});
+
+test('deriveBlockStates uses retained prerequisites and reports near and far locks', () => {
+  const { blocks, edges } = adaptKnowledgeTree(makeSampleTree());
+  const graph = [...blocks, { ...blocks[1], id: 30, layer: 3 }, { ...blocks[1], id: 40, layer: 4 }];
+  const [edge] = edges;
+  const links = [
+    ...edges,
+    { ...edge, id: 502, from: 20, to: 30 },
+    { ...edge, id: 503, from: 30, to: 10 },
+    { ...edge, id: 504, from: 30, to: 40, isRetained: false },
+  ];
+
+  const states = deriveBlockStates(graph, links);
+  assert.equal(states.get(10)!.status, 'ready');
+  assert.deepEqual(states.get(10)!.dots, ['current', 'pending']);
+  assert.deepEqual(states.get(10)!.prerequisiteIds, []);
+  assert.equal(states.get(20)!.status, 'locked');
+  assert.equal(states.get(20)!.lockDepth, 'near');
+  assert.deepEqual(states.get(20)!.blockingPrerequisiteIds, [10]);
+  assert.deepEqual(states.get(20)!.dots, ['pending']);
+  assert.equal(states.get(30)!.lockDepth, 'far');
+  assert.equal(states.get(40)!.status, 'ready');
+
+  const withProgress = deriveBlockStates(graph, links, { 10: 'supported', 20: 'unassessed' });
+  assert.equal(withProgress.get(10)!.status, 'completed');
+  assert.equal(withProgress.get(10)!.completedSteps, 2);
+  assert.deepEqual(withProgress.get(20)!.blockingPrerequisiteIds, []);
+  assert.equal(withProgress.get(20)!.status, 'ready');
+  assert.equal(withProgress.get(30)!.lockDepth, 'near');
+});
+
+test('deriveBlockStates maps review and recheck progress to at most five dots', () => {
+  const { blocks, edges } = adaptKnowledgeTree(makeSampleTree());
+  const target = { ...blocks[1], steps: Array.from({ length: 8 }, () => blocks[1].steps[0]) };
+  const graph = [blocks[0], target];
+
+  const review = deriveBlockStates(graph, edges, { 20: 'review' }).get(20)!;
+  assert.equal(review.status, 'ready');
+  assert.equal(review.completedSteps, 1);
+  assert.equal(review.totalSteps, 8);
+  assert.deepEqual(review.dots, ['complete', 'current', 'pending', 'pending', 'pending']);
+
+  const recheck = deriveBlockStates(graph, edges, { 20: 'recheck' }).get(20)!;
+  assert.equal(recheck.status, 'ready');
+  assert.equal(recheck.completedSteps, 7);
+  assert.deepEqual(recheck.dots, ['complete', 'complete', 'complete', 'complete', 'current']);
+
+  const complete = deriveBlockStates(graph, edges, { 20: 'supported' }).get(20)!;
+  assert.equal(complete.completedSteps, 8);
+  assert.deepEqual(complete.dots, Array(5).fill('complete'));
+  const withoutSteps = deriveBlockStates([{ ...target, steps: [] }], [], { 20: 'recheck' }).get(20)!;
+  assert.equal(withoutSteps.completedSteps, 0);
+  assert.deepEqual(withoutSteps.dots, []);
+});
+
+test('deriveBlockStates uses a declared entry when a prerequisite cycle has no available block', () => {
+  const { blocks, edges } = adaptKnowledgeTree(makeSampleTree());
+  const graph = [blocks[0], { ...blocks[1], layer: 1 }];
+  const [edge] = edges;
+  const links = [edge, { ...edge, id: 502, from: 20, to: 10 }];
+  const states = deriveBlockStates(graph, links);
+  assert.equal(states.get(10)!.status, 'ready');
+  assert.equal(states.get(20)!.status, 'locked');
+  assert.equal(states.get(20)!.lockDepth, 'near');
+  const mutual = deriveBlockStates(graph, links.map(link => ({ ...link, kind: 'bidirectional' })));
+  assert.equal(mutual.get(20)!.status, 'ready');
+});
+
+test('computeOuterWireRoutes uses inter-card space or a bottom lane below the layer labels', () => {
+  const { edges } = adaptKnowledgeTree(makeSampleTree());
+  const edge = { ...edges[0], to: 30 };
+  const blockBoxes = new Map<number, BoxRect>([
+    [10, { x: 32, y: 124, w: 228, h: 84 }],
+    [20, { x: 364, y: 64, w: 228, h: 84 }],
+    [21, { x: 364, y: 180, w: 228, h: 84 }],
+    [30, { x: 696, y: 124, w: 228, h: 84 }],
+  ]);
+  const args = {
+    blockBoxes,
+    headerBoxes: blockBoxes,
+    layerHeaderBoxes: [{ x: 364, y: 22, w: 228, h: 14 }],
+    columnIndexByBlockId: new Map([[10, 0], [20, 1], [21, 1], [30, 2]]),
+    activeEdges: [edge],
+  };
+  const path = computeOuterWireRoutes(args)[0].d;
+  assert.match(path, /L 678\.0 166\.0/);
+
+  blockBoxes.set(20, { x: 364, y: 64, w: 228, h: 200 });
+  const bottom = computeOuterWireRoutes(args)[0].d;
+  assert.match(bottom, /Q.*L 6\d\d\.\d 278\.0/);
+});
+
+test('computeOuterWireRoutes preserves reverse arrows and uses the facing edges for adjacent columns', () => {
+  const { edges } = adaptKnowledgeTree(makeSampleTree());
+  const blockBoxes = new Map<number, BoxRect>([
+    [10, { x: 32, y: 64, w: 228, h: 84 }],
+    [11, { x: 32, y: 180, w: 228, h: 84 }],
+    [20, { x: 364, y: 64, w: 228, h: 84 }],
+  ]);
+  const [same, adjacent] = computeOuterWireRoutes({
+    blockBoxes,
+    headerBoxes: blockBoxes,
+    columnIndexByBlockId: new Map([[10, 0], [11, 0], [20, 1]]),
+    activeEdges: [
+      { ...edges[0], id: 500, from: 11, to: 10 },
+      { ...edges[0], id: 501, from: 20, to: 10 },
+    ],
+  });
+  assert.equal(same.d, 'M 146.0 180.0 L 146.0 148.0');
+  assert.match(adjacent.d, /^M 364\.0 106\.0 C .* 260\.0 106\.0$/);
+});
+
+test('placeBlockPreview opens beside the card and clamps to the viewport', () => {
+  const anchor = { x: 100, y: 200, w: 228, h: 84 };
+  const viewport = { w: 900, h: 640 };
+  const preview = { w: 320, h: 260 };
+  assert.deepEqual(placeBlockPreview(anchor, viewport, preview), { left: 340, top: 112 });
+  assert.deepEqual(placeBlockPreview({ ...anchor, x: 640, y: 550 }, viewport, preview), { left: 308, top: 368 });
+  assert.deepEqual(placeBlockPreview({ ...anchor, x: -30, y: -20 }, viewport, preview), { left: 210, top: 12 });
+  assert.deepEqual(placeBlockPreview(anchor, { w: 330, h: 240 }, preview), { left: 12, top: 12 });
 });
