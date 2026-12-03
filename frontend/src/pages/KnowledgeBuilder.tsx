@@ -1,8 +1,8 @@
 import { t, useLocale } from '@/i18n';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowClockwise, Plus, Spinner } from '@phosphor-icons/react';
+import { ArrowClockwise, Path, Plus, Spinner, TreeStructure } from '@phosphor-icons/react';
 import { useAuthStore } from '@/store/useAuthStore';
 import { queryKeys } from '@/lib/queryKeys';
 import {
@@ -82,42 +82,6 @@ export default function KnowledgeBuilder() {
   const [newSubject, setNewSubject] = useState(searchParams.get('subject') || '');
   const [newArchetype, setNewArchetype] = useState<BuildArchetype>('auto');
   const [formError, setFormError] = useState<string | null>(null);
-  const [chromeHover, setChromeHover] = useState(false);
-  const [selectMenuOpen, setSelectMenuOpen] = useState(false);
-  const hideTimerRef = useRef<number | null>(null);
-
-  const clearHideTimer = useCallback(() => {
-    if (hideTimerRef.current !== null) {
-      window.clearTimeout(hideTimerRef.current);
-      hideTimerRef.current = null;
-    }
-  }, []);
-
-  const showChrome = useCallback(() => {
-    clearHideTimer();
-    setChromeHover(true);
-  }, [clearHideTimer]);
-
-  const scheduleHideChrome = useCallback(() => {
-    clearHideTimer();
-    hideTimerRef.current = window.setTimeout(() => {
-      const activeEl = document.activeElement as HTMLElement | null;
-      if (
-        activeEl &&
-        activeEl.closest('.kb-top-chrome, .kb-header') &&
-        (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA')
-      ) {
-        return;
-      }
-      setChromeHover(false);
-    }, 350);
-  }, [clearHideTimer]);
-
-  useEffect(() => {
-    return () => clearHideTimer();
-  }, [clearHideTimer]);
-
-  const chromeHidden = !chromeHover && !selectMenuOpen;
 
   const listQuery = useQuery({
     queryKey: queryKeys.knowledgeBuilder.list(userId),
@@ -230,7 +194,6 @@ export default function KnowledgeBuilder() {
         ariaLabel={t('选择知识结构图谱')}
         className="kb-subject-select"
         value={activeBuildId ?? ''}
-        onOpenChange={setSelectMenuOpen}
         options={
           builds.length === 0 && effectiveSummary
             ? [
@@ -271,17 +234,20 @@ export default function KnowledgeBuilder() {
     </div>
   );
 
+  const createLabel = t('新建学科');
   const createButton = (
     <button
       type="button"
       className="kb-create-btn"
+      aria-label={createLabel}
+      title={createLabel}
       onClick={() => {
         setFormError(null);
         setCreateOpen(true);
       }}
     >
       <Plus size={14} weight="bold" aria-hidden="true" />
-      {t('新建学科')}
+      <span>{createLabel}</span>
     </button>
   );
 
@@ -345,10 +311,42 @@ export default function KnowledgeBuilder() {
     </Dialog>
   );
 
-  const workspaceTabs = <nav className="kb-workspace-tabs" aria-label={t('知识结构视图')} role="tablist">
-    <button type="button" role="tab" aria-selected={!projectTab} onClick={() => setSearchParams(previous => { const next = new URLSearchParams(previous); next.delete('tab'); return next; })}>{t('学科知识结构图谱')}</button>
-    <button type="button" role="tab" aria-selected={projectTab} onClick={() => setSearchParams(previous => { const next = new URLSearchParams(previous); next.set('tab', 'project'); return next; })}>{t('小宇项目知识路径（知识关系）')}</button>
-  </nav>;
+  const subjectViewLabel = t('学科知识结构图谱');
+  const projectViewLabel = t('小宇项目知识路径');
+  const workspaceTabs = (
+    <nav className="kb-workspace-tabs" aria-label={t('知识结构视图')} role="tablist">
+      <button
+        type="button"
+        role="tab"
+        aria-label={subjectViewLabel}
+        aria-selected={!projectTab}
+        title={subjectViewLabel}
+        onClick={() => setSearchParams(previous => {
+          const next = new URLSearchParams(previous);
+          next.delete('tab');
+          return next;
+        })}
+      >
+        <TreeStructure size={16} aria-hidden="true" />
+        <span>{subjectViewLabel}</span>
+      </button>
+      <button
+        type="button"
+        role="tab"
+        aria-label={projectViewLabel}
+        aria-selected={projectTab}
+        title={projectViewLabel}
+        onClick={() => setSearchParams(previous => {
+          const next = new URLSearchParams(previous);
+          next.set('tab', 'project');
+          return next;
+        })}
+      >
+        <Path size={16} aria-hidden="true" />
+        <span>{projectViewLabel}</span>
+      </button>
+    </nav>
+  );
 
   if (projectTab) {
     const params = new URLSearchParams(searchParams);
@@ -360,30 +358,12 @@ export default function KnowledgeBuilder() {
   // Render full 431 v3 interactive graph when completed detail data is ready.
   if (effectiveSummary?.status === 'COMPLETED' && detailQuery.data) {
     return (
-      <div
-        className="kb-unified-workspace"
-        data-chrome-hidden={chromeHidden ? 'true' : 'false'}
-        onMouseMove={e => {
-          const rect = e.currentTarget.getBoundingClientRect();
-          const inTopHeader = (e.target as HTMLElement).closest?.('.kb-top-chrome, .kb-header, .kb-chrome-sensor');
-          if (e.clientY - rect.top <= 14 || inTopHeader) showChrome();
-          else if (chromeHover && !inTopHeader) scheduleHideChrome();
-        }}
-        onMouseLeave={() => scheduleHideChrome()}
-      >
-        <div className="kb-chrome-sensor" onMouseEnter={showChrome}>
-          <button type="button" className="kb-chrome-pill" onClick={showChrome} aria-label={t('展开顶部工具栏')}>
-            <span className="kb-chrome-pill-bar" />
-            <span>{t('工具栏')}</span>
-          </button>
-        </div>
-        <div className="kb-top-chrome" onMouseEnter={showChrome} onMouseLeave={scheduleHideChrome}>
-          {workspaceTabs}
-        </div>
+      <div className="kb-unified-workspace">
         <KnowledgeBuilderGraph
           key={detailQuery.data.id}
           tree={detailQuery.data}
-          headerLeftSlot={buildPicker}
+          headerLeftSlot={<div className="kb-page-heading">{workspaceTabs}{buildPicker}</div>}
+          headerRightSlot={createButton}
           blockProgress={projectQuery.data?.knowledge?.builder?.build_id === detailQuery.data.id
             ? Object.fromEntries(projectQuery.data.knowledge.nodes.flatMap(node => (node.builder_block_ids || []).map(id => [id, node.learning_status || 'unassessed']))) : undefined}
           selectedBlockIds={selectedBlocks}
@@ -450,7 +430,7 @@ export default function KnowledgeBuilder() {
         {detailQuery.data.blocks.filter(block => block.id === studyBlockId).map(block => <BlockStudyDialog
           key={`${detailQuery.data.id}:${block.id}`} tree={detailQuery.data} block={block}
           project={projectQuery.data}
-          {...({ initialAtomId: studyAtomId } as { initialAtomId?: number | null })}
+          initialAtomId={studyAtomId}
           onClose={() => {
             setStudyBlockId(null);
             setStudyAtomId(null);

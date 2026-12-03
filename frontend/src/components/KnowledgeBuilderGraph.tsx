@@ -1,20 +1,16 @@
 import { t, useLocale } from '@/i18n';
-import { ArrowsInSimple, ArrowsOutSimple, MagnifyingGlass, X } from '@phosphor-icons/react';
+import {
+  ArrowsInSimple, ArrowsOutSimple, Bank, BookOpen, ChartLineUp, Check,
+  Compass, Database, Graph, LockSimple, MagnifyingGlass, MapTrifold, Plus, Stack, X,
+} from '@phosphor-icons/react';
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { CSSProperties, MouseEvent as ReactMouseEvent, ReactNode } from 'react';
+import type { CSSProperties, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, ReactNode, RefObject } from 'react';
 import type { BaselineSummary, KnowledgeTreeBuildDetail } from '@/types/knowledgeBuilder';
 import { inferAtomDifficultyTier, resolvePublicAssetLink } from '@/lib/knowledgeBuilderApi';
 import {
-  adaptKnowledgeTree,
-  computeColumnLayout,
-  computeOuterWireRoutes,
-  roundedOrthoPath,
-  type AdaptedBlock,
-  type AdaptedEdge,
-  type AdaptedStep,
-  type BoxRect,
-  type ComputedOuterWire,
-  type EdgeFilterMode,
+  adaptKnowledgeTree, computeCanvasGeometry, computeColumnLayout, computeOuterWireRoutes,
+  deriveBlockStates, placeBlockPreview, roundedOrthoPath,
+  type AdaptedBlock, type AdaptedEdge, type AdaptedStep, type BlockLearningState, type BoxRect,
 } from '@/lib/knowledgeBuilderLayout';
 
 interface KnowledgeBuilderGraphProps {
@@ -51,21 +47,6 @@ interface InnerWireResult {
 
 function normalizeTopicName(name: string): string {
   return name.replace(/\s+/g, '').toLowerCase();
-}
-
-function readInitialOpenIds(buildId: string, entryBlockId: number | null, validIds: Set<number>): Set<number> {
-  try {
-    const raw = window.localStorage.getItem(`kb:v3:open:${buildId}`);
-    if (raw !== null) {
-      const parsed: unknown = JSON.parse(raw);
-      if (Array.isArray(parsed)) {
-        return new Set(parsed.filter((id): id is number => typeof id === 'number' && validIds.has(id)));
-      }
-    }
-  } catch {
-    // Ignore localStorage parse or quota failures.
-  }
-  return entryBlockId !== null && validIds.has(entryBlockId) ? new Set([entryBlockId]) : new Set();
 }
 
 function computeInnerWiresForCard(stepsEl: HTMLElement, block: AdaptedBlock): InnerWireResult {
@@ -240,781 +221,669 @@ function computeInnerWiresForCard(stepsEl: HTMLElement, block: AdaptedBlock): In
   };
 }
 
-export function KnowledgeBuilderGraph({
-  tree,
-  headerLeftSlot,
-  selectedBlockIds,
-  blockProgress,
-  onToggleBlockSelection,
-  onStudyBlock,
-}: KnowledgeBuilderGraphProps) {
-  const locale = useLocale();
-  const uid = useId().replace(/:/g, '');
-  const adapted = useMemo(() => adaptKnowledgeTree(tree, locale === 'en' ? t : undefined), [tree, locale]);
+function useWireTooltip() {
+  const [tooltip, setTooltip] = useState<TooltipState | null>(null);
+  function showTooltip(event: ReactMouseEvent<SVGElement>, title: string, body: string) {
+    setTooltip({
+      title, body,
+      x: Math.max(12, Math.min(event.clientX + 12, window.innerWidth - 372)),
+      y: Math.max(12, Math.min(event.clientY + 12, window.innerHeight - 100)),
+    });
+  }
+  const hideTooltip = () => setTooltip(null);
+  const tooltipElement = tooltip && (
+    <div className="kb-edge-tooltip show" style={{ left: tooltip.x, top: tooltip.y }} role="tooltip">
+      <div className="kb-tt-head">{tooltip.title}</div>{tooltip.body}
+    </div>
+  );
+  return { showTooltip, hideTooltip, tooltipElement };
+}
+
+const domainIcons = [BookOpen, Graph, Bank, Database, Stack, ChartLineUp];
+
+function DomainIcon({ block }: { block: AdaptedBlock }) {
+  const Icon = domainIcons[Math.abs(block.domainId ?? 0) % domainIcons.length];
+  return <span className="kb-domain-icon" aria-hidden="true"><Icon size={15} weight="duotone" /></span>;
+}
+
+function ProgressTally({ state, label }: { state: BlockLearningState; label: string }) {
+  const { status, completedSteps, totalSteps } = state;
+  return <span className="kb-tally" title={label}>
+    {status === 'completed' ? <Check size={14} weight="bold" /> : (
+      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        <circle cx="8" cy="8" r="6" stroke="currentColor" opacity=".23" strokeWidth="1.5" />
+        {completedSteps > 0 && <circle cx="8" cy="8" r="6" stroke="currentColor" strokeWidth="1.5"
+          pathLength="1" strokeDasharray={`${completedSteps / totalSteps} 1`} transform="rotate(-90 8 8)" strokeLinecap="round" />}
+      </svg>
+    )}{completedSteps}/{totalSteps}
+  </span>;
+}
+
+function PlanButton({ selected, compact, onClick }: { selected: boolean; compact?: boolean; onClick: () => void }) {
+  const label = selected ? t('移出计划') : t('加入计划');
+  const Icon = selected ? Check : Plus;
+  return <button type="button" className={compact ? 'kb-icon-btn' : 'kb-plan-toggle'} aria-pressed={selected}
+    aria-label={label} title={label} onClick={event => { event.stopPropagation(); onClick(); }}>
+    <Icon size={15} />{!compact && (selected ? t('已加入') : label)}
+  </button>;
+}
+
+function CanvasCard({ block, box, state, progress, blocker, className, expanded, selected, onToggle, onPlan, onFullscreen, onHover, previewId }: {
+  block: AdaptedBlock;
+  box: BoxRect;
+  state: BlockLearningState;
+  progress?: string;
+  blocker: AdaptedBlock | undefined;
+  className: string;
+  expanded: boolean;
+  selected: boolean;
+  onToggle: () => void;
+  onPlan?: () => void;
+  onFullscreen: () => void;
+  onHover: (id: number | null) => void;
+  previewId: string;
+}) {
+  const status = t({ completed: '已掌握', ready: '可学', locked: '前置锁定' }[state.status]);
+  const progressLabel = blocker
+    ? t('需先学：{0}', { 0: blocker.shortTitle })
+    : t(progress === 'review' || progress === 'recheck' ? '按学习状态估算：{0} / {1} 步' : '{0} / {1} 步', {
+      0: state.completedSteps, 1: state.totalSteps,
+    });
+  return (
+    <article className={`kb-card ${className}`} data-block-id={block.id} data-state={state.status} data-depth={state.lockDepth}
+      style={{ left: box.x, top: box.y, width: box.w, height: box.h, '--kb-color': block.color } as CSSProperties}
+      onMouseEnter={() => onHover(block.id)} onMouseLeave={() => onHover(null)}>
+      <button type="button" className="kb-toggle" aria-expanded={expanded} aria-haspopup="dialog"
+        aria-controls={expanded ? previewId : undefined} title={`${block.domainTitle} · ${block.shortTitle}`}
+        aria-label={`${block.shortTitle} · ${status} · ${progressLabel}`}
+        onClick={onToggle}>
+        <span className="kb-card-heading"><DomainIcon block={block} /><strong>{block.shortTitle}</strong></span>
+        <span className="kb-card-footer">
+          <span className="kb-step-dots" aria-hidden="true">{state.dots.map((dot, index) => <i key={index} data-progress={dot} />)}</span>
+          {blocker ? <span className="kb-lock" title={progressLabel}>
+            <LockSimple size={12} /><span>{blocker.shortTitle}</span>
+          </span> : <ProgressTally state={state} label={progressLabel} />}
+        </span>
+      </button>
+      <div className="kb-quick-actions">
+        {onPlan && <PlanButton selected={selected} compact onClick={onPlan} />}
+        <button type="button" className="kb-icon-btn" title={t('全屏查看步骤图')} aria-label={t('全屏查看步骤图')}
+          onClick={event => { event.stopPropagation(); onFullscreen(); }}><ArrowsOutSimple size={15} /></button>
+      </div>
+    </article>
+  );
+}
+
+type CanvasView = { left: number; top: number; w: number; h: number };
+
+function BlockPreview({ block, blockers, id, box, view, selected, onClose, onJump, onStudy, onPlan, onFullscreen }: {
+  block: AdaptedBlock; blockers: AdaptedBlock[]; id: string; box: BoxRect; view: CanvasView; selected: boolean;
+  onClose: () => void; onJump: (id: number) => void; onStudy: () => void; onPlan?: () => void; onFullscreen: () => void;
+}) {
+  const ref = useRef<HTMLElement>(null);
+  const [size, setSize] = useState({ w: 0, h: 0 });
+  useLayoutEffect(() => {
+    const el = ref.current!;
+    function measure() { setSize({ w: el.offsetWidth, h: el.offsetHeight }); }
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  const anchor = { ...box, x: box.x - view.left, y: box.y - view.top };
+  const visible = anchor.x < view.w && anchor.y < view.h && anchor.x + box.w > 0 && anchor.y + box.h > 0;
+  const position = placeBlockPreview(anchor, view, size);
+  useEffect(() => {
+    if (visible) ref.current?.focus({ preventScroll: true });
+  }, [block.id, visible]);
+  return (
+    <section ref={ref} id={id} className="kb-popover" role="dialog" aria-labelledby={`${id}-title`} tabIndex={-1}
+      style={{ ...position, maxHeight: Math.max(0, view.h - 24), visibility: visible ? 'visible' : 'hidden', '--kb-color': block.color } as CSSProperties}>
+      <div className="kb-preview-header">
+        <div className="kb-preview-domain"><DomainIcon block={block} />{block.domainTitle}</div>
+        <div className="kb-preview-tools">
+          <button type="button" className="kb-icon-btn" title={t('全屏查看步骤图')} aria-label={t('全屏查看步骤图')} onClick={onFullscreen}><ArrowsOutSimple size={16} /></button>
+          <button type="button" className="kb-icon-btn" title={t('关闭预览')} aria-label={t('关闭预览')} onClick={onClose}><X size={16} /></button>
+        </div>
+        <h2 id={`${id}-title`}>{block.shortTitle}</h2>
+      </div>
+      <div className="kb-preview-body">
+        {block.narrativeSummary && <p className="kb-preview-summary" title={block.narrativeSummary}>{block.narrativeSummary}</p>}
+        {blockers.length > 0 && <div className="kb-prerequisites">
+          <span><LockSimple size={13} /> {t('前置知识块')}</span>
+          {blockers.map(parent => <button type="button" key={parent.id} onClick={() => onJump(parent.id)}>{parent.shortTitle}</button>)}
+        </div>}
+        <ol className="kb-preview-steps">{block.steps.map((step, index) => {
+          const tiers = step.atoms.map(item => inferAtomDifficultyTier(item.atom).tier);
+          const tier = tiers.includes('L3') ? 'L3' : tiers.includes('L2') ? 'L2' : tiers[0];
+          const coreNames = step.atoms.filter(item => item.membership === 'core').map(item => item.atom.name);
+          const detail = step.branchCondition || coreNames.join(' · ') || step.role;
+          return <li key={step.id}>
+            <i data-tier={tier} aria-hidden="true" />
+            <div>
+              <small>{t('第 {0} 步', { 0: index + 1 })}{tier && ` · ${t({ L1: '基础', L2: '辨析', L3: '攻坚' }[tier])}`}</small>
+              <strong>{step.title}</strong>{detail && <span title={detail}>{detail}</span>}
+            </div>
+          </li>;
+        })}</ol>
+      </div>
+      <div className="kb-preview-footer">
+        <button type="button" className="kb-start" onClick={onStudy}>{t('开始学习')}</button>
+        {onPlan && <PlanButton selected={selected} onClick={onPlan} />}
+      </div>
+    </section>
+  );
+}
+
+function CanvasMinimap({ geometry, states, view, highlighted, focused, viewportRef }: {
+  geometry: ReturnType<typeof computeCanvasGeometry>;
+  states: Map<number, BlockLearningState>;
+  view: CanvasView; highlighted: Set<number>; focused: number | null;
+  viewportRef: RefObject<HTMLDivElement | null>;
+}) {
+  const offset = useRef<{ x: number; y: number } | null>(null);
+  const w = Math.max(geometry.width, view.w, 1);
+  const h = Math.max(geometry.height, view.h, 1);
+  function mapPoint(event: ReactPointerEvent<SVGSVGElement>) {
+    const matrix = event.currentTarget.getScreenCTM()!;
+    return new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse());
+  }
+  function pan(x: number, y: number) {
+    if (offset.current) viewportRef.current?.scrollTo(x - offset.current.x, y - offset.current.y);
+  }
+  return (
+    <div className="kb-minimap">
+      <div className="kb-minimap-title"><MapTrifold size={13} />{t('小地图')}</div>
+      <svg viewBox={`0 0 ${w} ${h}`} tabIndex={0} role="group" aria-label={t('小地图')}
+        onPointerDown={event => {
+          if (event.button !== 0) return;
+          event.preventDefault();
+          const point = mapPoint(event);
+          const inside = (event.target as Element).classList.contains('kb-mini-view');
+          offset.current = inside ? { x: point.x - view.left, y: point.y - view.top } : { x: view.w / 2, y: view.h / 2 };
+          event.currentTarget.setPointerCapture(event.pointerId);
+          pan(point.x, point.y);
+        }}
+        onPointerMove={event => { if (offset.current) { const p = mapPoint(event); pan(p.x, p.y); } }}
+        onLostPointerCapture={() => { offset.current = null; }}
+        onKeyDown={event => {
+          const directions: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+          const delta = directions[event.key];
+          if (delta) { event.preventDefault(); viewportRef.current?.scrollBy(delta[0] * view.w / 2, delta[1] * view.h / 2); }
+        }}>
+        {[...geometry.blockBoxes].map(([id, rect]) => (
+          <rect key={id} x={rect.x} y={rect.y} width={rect.w} height={rect.h} rx={12}
+            className={`kb-mini-block ${highlighted.has(id) ? 'highlighted' : ''} ${focused === id ? 'focused' : ''}`}
+            data-state={states.get(id)!.status} />
+        ))}
+        <rect className="kb-mini-view" x={view.left} y={view.top} width={view.w} height={view.h} rx={12} />
+      </svg>
+    </div>
+  );
+}
+interface FullscreenBlockProps {
+  block: AdaptedBlock;
+  tree: KnowledgeTreeBuildDetail;
+  onJump: (id: number) => void;
+  onClose: () => void;
+  onReset: () => void;
+  onStudyBlock?: KnowledgeBuilderGraphProps['onStudyBlock'];
+}
+
+function FullscreenBlock({ block, tree, onJump, onClose, onReset, onStudyBlock }: FullscreenBlockProps) {
+  const uid = useId();
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const stepsRef = useRef<HTMLDivElement>(null);
+  const svgRef = useRef<SVGSVGElement>(null);
+  const [innerResult, setInnerResult] = useState<InnerWireResult | null>(null);
+  const { showTooltip, hideTooltip, tooltipElement } = useWireTooltip();
+  const resources = tree.blocks.find(item => item.id === block.id)?.resources ?? [];
   const topicGroups = useMemo(() => {
     const baseline = tree.requirements?.baseline_summary as Partial<BaselineSummary> | undefined;
     return [
       { kind: 'gap', label: '重点强化', topics: baseline?.gap_topics },
       { kind: 'entry', label: '推荐切入', topics: tree.requirements?.suggested_entry_topics },
       { kind: 'known', label: '已有基础', topics: baseline?.known_topics },
-    ].map(group => ({ ...group, topics: Array.isArray(group.topics)
-      ? group.topics.filter((topic): topic is string => typeof topic === 'string')
-        .map(name => ({ name, normalized: normalizeTopicName(name) })).filter(topic => topic.normalized)
-      : [] }));
+    ].map(group => ({
+      ...group,
+      topics: Array.isArray(group.topics) ? group.topics.filter((topic): topic is string => typeof topic === 'string')
+        .map(name => ({ name, normalized: normalizeTopicName(name) })).filter(topic => topic.normalized) : [],
+    }));
   }, [tree.requirements]);
-  const renderTopicBadges = (names: string[]) => {
-    const normalizedNames = names.map(normalizeTopicName).filter(Boolean);
-    return topicGroups.map(group => {
-      const matched = group.topics.filter(topic => normalizedNames.some(name =>
-        name.includes(topic.normalized) || topic.normalized.includes(name)));
-      return matched.length ? <span key={group.kind} className={`kb-badge kb-badge--${group.kind}`}
-        title={t('匹配主题：{0}', { 0: matched.map(topic => topic.name).join('、') })}>{t(group.label)}</span> : null;
-    });
-  };
-
-  const [search, setSearch] = useState('');
-  const searchTerm = normalizeTopicName(search);
-  const searchResults = searchTerm ? adapted.blocks.filter(block =>
-    [block.shortTitle, block.code, block.narrativeSummary, ...block.steps.flatMap(step => step.atoms.map(item => item.atom.name))]
-      .some(value => normalizeTopicName(value).includes(searchTerm))) : [];
-  const edgeMode: EdgeFilterMode = 'retained';
-  const [openByBuild, setOpenByBuild] = useState<Record<string, Set<number>>>({});
-  const openIds = useMemo(() => {
-    const existing = openByBuild[adapted.buildId];
-    if (existing) return existing;
-    const valid = new Set(adapted.blocks.map(b => b.id));
-    return readInitialOpenIds(adapted.buildId, adapted.entryBlockId, valid);
-  }, [adapted.blocks, adapted.buildId, adapted.entryBlockId, openByBuild]);
-
-  const updateOpenIds = useCallback(
-    (updater: (prev: Set<number>) => Set<number>) => {
-      setOpenByBuild(prevMap => {
-        const curr =
-          prevMap[adapted.buildId] ??
-          readInitialOpenIds(
-            adapted.buildId,
-            adapted.entryBlockId,
-            new Set(adapted.blocks.map(b => b.id))
-          );
-        return { ...prevMap, [adapted.buildId]: updater(curr) };
-      });
-    },
-    [adapted.blocks, adapted.buildId, adapted.entryBlockId]
-  );
-
-  useEffect(() => {
-    try {
-      window.localStorage.setItem(`kb:v3:open:${adapted.buildId}`, JSON.stringify([...openIds]));
-    } catch {
-      // Ignore storage quota errors.
-    }
-  }, [adapted.buildId, openIds]);
-
-  const [hoveredBlockId, setHoveredBlockId] = useState<number | null>(null);
-  const [hoveredEdge, setHoveredEdge] = useState<AdaptedEdge | null>(null);
-  const [flashBlockId, setFlashBlockId] = useState<number | null>(null);
-  const [tooltip, setTooltip] = useState<TooltipState | null>(null);
-  const [fullscreenBlockId, setFullscreenBlockId] = useState<number | null>(null);
-
-  const openBlockFullscreen = useCallback((blockId: number) => {
-    updateOpenIds(prev => new Set(prev).add(blockId));
-    setFullscreenBlockId(blockId);
-  }, [updateOpenIds]);
-
-  const exitBlockFullscreen = useCallback(() => {
-    setFullscreenBlockId(null);
-  }, []);
-
-  useEffect(() => {
-    if (fullscreenBlockId === null) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        exitBlockFullscreen();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [fullscreenBlockId, exitBlockFullscreen]);
-
-  const activeEdges = useMemo(
-    () => (edgeMode === 'retained' ? adapted.edges.filter(e => e.isRetained) : adapted.edges),
-    [adapted.edges, edgeMode]
-  );
-
-  const layout = useMemo(
-    () => computeColumnLayout(adapted.blocks, activeEdges, openIds),
-    [adapted.blocks, activeEdges, openIds]
-  );
-
-  const columnIndexByBlockId = useMemo(() => {
-    const map = new Map<number, number>();
-    layout.columns.forEach((col, colIdx) => {
-      col.blocks.forEach(b => map.set(b.id, colIdx));
-    });
-    return map;
-  }, [layout.columns]);
-
-  // Adjacency for hover highlight.
-  const { highlightedBlockIds, highlightedEdgeIds } = useMemo(() => {
-    const bIds = new Set<number>();
-    const eIds = new Set<number>();
-    if (hoveredEdge !== null) {
-      bIds.add(hoveredEdge.from);
-      bIds.add(hoveredEdge.to);
-      eIds.add(hoveredEdge.id);
-    } else if (hoveredBlockId !== null) {
-      bIds.add(hoveredBlockId);
-      for (const e of activeEdges) {
-        if (e.from === hoveredBlockId || e.to === hoveredBlockId) {
-          eIds.add(e.id);
-          bIds.add(e.from);
-          bIds.add(e.to);
-        }
-      }
-    }
-    return { highlightedBlockIds: bIds, highlightedEdgeIds: eIds };
-  }, [activeEdges, hoveredBlockId, hoveredEdge]);
-
-  const hasHoverFocus = hoveredBlockId !== null || hoveredEdge !== null;
-
-  const viewportRef = useRef<HTMLDivElement | null>(null);
-  const mapRef = useRef<HTMLDivElement | null>(null);
-  const cardRefs = useRef<Map<number, HTMLElement>>(new Map());
-  const stepsRefs = useRef<Map<number, HTMLElement>>(new Map());
-  const dragRef = useRef<{
-    active: boolean;
-    moved: boolean;
-    startX: number;
-    startY: number;
-    scrollLeft: number;
-    scrollTop: number;
-  }>({ active: false, moved: false, startX: 0, startY: 0, scrollLeft: 0, scrollTop: 0 });
-  const [isDragging, setIsDragging] = useState(false);
-
-  const [outerWires, setOuterWires] = useState<ComputedOuterWire[]>([]);
-  const [outerSize, setOuterSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
-  const [innerWiresByBlock, setInnerWiresByBlock] = useState<Map<number, InnerWireResult>>(new Map());
-  const [layoutTick, setLayoutTick] = useState(0);
-  const measureSigRef = useRef<string>('');
-
-  const scheduleMeasure = useCallback(() => {
-    setLayoutTick(t => t + 1);
-  }, []);
-
-  useEffect(() => {
-    let raf2 = 0;
-    const raf1 = window.requestAnimationFrame(() => {
-      raf2 = window.requestAnimationFrame(() => {
-        scheduleMeasure();
-      });
-    });
-    return () => {
-      window.cancelAnimationFrame(raf1);
-      if (raf2) window.cancelAnimationFrame(raf2);
-    };
-  }, [fullscreenBlockId, scheduleMeasure]);
-
-  useEffect(() => {
-    const mapEl = mapRef.current;
-    if (!mapEl || typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(() => {
-      scheduleMeasure();
-    });
-    ro.observe(mapEl);
-    cardRefs.current.forEach(el => ro.observe(el));
-    stepsRefs.current.forEach(el => ro.observe(el));
-    return () => ro.disconnect();
-  }, [openIds, layout, scheduleMeasure]);
 
   useLayoutEffect(() => {
-    const mapEl = mapRef.current;
-    if (!mapEl) return;
-
-    // 1) Compute intrablock SVG wires & cross-step padding first (affects card heights!).
-    const nextInner = new Map<number, InnerWireResult>();
-    for (const block of adapted.blocks) {
-      if (!openIds.has(block.id)) continue;
-      const stepsEl = stepsRefs.current.get(block.id);
-      if (!stepsEl) continue;
-      nextInner.set(block.id, computeInnerWiresForCard(stepsEl, block));
-    }
-
-    // 2) Now measure card & header boxes for the outer SVG layer.
-    const mapRect = mapEl.getBoundingClientRect();
-    const blockBoxes = new Map<number, BoxRect>();
-    const headerBoxes = new Map<number, BoxRect>();
-
-    cardRefs.current.forEach((cardEl, blockId) => {
-      const cRect = cardEl.getBoundingClientRect();
-      blockBoxes.set(blockId, {
-        x: cRect.left - mapRect.left,
-        y: cRect.top - mapRect.top,
-        w: cRect.width,
-        h: cRect.height,
-      });
-      const toggleEl = cardEl.querySelector<HTMLElement>('.kb-toggle');
-      const hRect = toggleEl ? toggleEl.getBoundingClientRect() : cRect;
-      headerBoxes.set(blockId, {
-        x: hRect.left - mapRect.left,
-        y: hRect.top - mapRect.top,
-        w: hRect.width,
-        h: hRect.height,
-      });
-    });
-
-    const computed = computeOuterWireRoutes({
-      blockBoxes,
-      headerBoxes,
-      columnIndexByBlockId,
-      activeEdges,
-    });
-    const nextSize = { w: mapEl.scrollWidth, h: mapEl.scrollHeight };
-
-    const sig = [
-      `${nextSize.w}x${nextSize.h}`,
-      computed.map(c => `${c.edge.id}:${c.d}`).join('|'),
-      [...nextInner.entries()]
-        .map(([bid, res]) => `${bid}:${res.width}x${res.height}:${res.wires.map(w => `${w.key}:${w.d}`).join(',')}`)
-        .join('|'),
-    ].join('||');
-
-    if (sig === measureSigRef.current) return;
-    measureSigRef.current = sig;
-
-    setInnerWiresByBlock(nextInner);
-    setOuterWires(computed);
-    setOuterSize(nextSize);
-  }, [adapted.blocks, activeEdges, columnIndexByBlockId, layout, openIds, layoutTick]);
-
-  const toggleBlock = useCallback((blockId: number) => {
-    if (dragRef.current.moved) return;
-    setFullscreenBlockId(curr => (curr === blockId ? null : curr));
-    updateOpenIds(prev => {
-      const next = new Set(prev);
-      if (next.has(blockId)) next.delete(blockId);
-      else next.add(blockId);
-      return next;
-    });
-  }, [updateOpenIds]);
-
-  const jumpToBlock = useCallback((targetBlockId: number) => {
-    updateOpenIds(prev => {
-      if (prev.has(targetBlockId)) return prev;
-      const next = new Set(prev);
-      next.add(targetBlockId);
-      return next;
-    });
-    if (fullscreenBlockId !== null) {
-      setFullscreenBlockId(targetBlockId);
-    }
-    setFlashBlockId(targetBlockId);
-    window.setTimeout(() => {
-      setFlashBlockId(curr => (curr === targetBlockId ? null : curr));
-    }, 1600);
-
-    window.requestAnimationFrame(() => {
-      window.requestAnimationFrame(() => {
-        const vp = viewportRef.current;
-        const targetEl = cardRefs.current.get(targetBlockId);
-        if (!vp || !targetEl) return;
-        targetEl.querySelector<HTMLButtonElement>('.kb-toggle')?.focus({ preventScroll: true });
-        const vpRect = vp.getBoundingClientRect();
-        const elRect = targetEl.getBoundingClientRect();
-        const left = vp.scrollLeft + (elRect.left - vpRect.left) - (vp.clientWidth - elRect.width) / 2;
-        const top = vp.scrollTop + (elRect.top - vpRect.top) - Math.max(48, (vp.clientHeight - elRect.height) / 3);
-        vp.scrollTo({
-          left: Math.max(0, left),
-          top: Math.max(0, top),
-          behavior: 'smooth',
-        });
-      });
-    });
-  }, [fullscreenBlockId, updateOpenIds]);
-
-  const showTooltip = useCallback((e: ReactMouseEvent<SVGElement>, title: string, body: string) => {
-    const pad = 16;
-    const maxW = 360;
-    const x = Math.min(e.clientX + 14, window.innerWidth - maxW - pad);
-    const y = Math.min(e.clientY + 14, window.innerHeight - 120);
-    setTooltip({ title, body, x: Math.max(pad, x), y: Math.max(pad, y) });
+    const dialog = dialogRef.current!;
+    dialog.showModal();
+    return () => dialog.close();
   }, []);
 
-  const hideTooltip = useCallback(() => {
-    setTooltip(null);
-  }, []);
-
-  const resetToOverallFramework = useCallback(() => {
-    setFullscreenBlockId(null);
-    updateOpenIds(() => new Set());
-    setSearch('');
-    setHoveredBlockId(null);
-    setHoveredEdge(null);
-    setFlashBlockId(null);
-    hideTooltip();
-    window.requestAnimationFrame(() => {
-      viewportRef.current?.scrollTo({ left: 0, top: 0, behavior: 'smooth' });
-    });
-  }, [hideTooltip, updateOpenIds]);
-
-  const handleViewportMouseDown = (e: ReactMouseEvent<HTMLDivElement>) => {
-    if (e.button !== 0) return;
-    const target = e.target as HTMLElement;
-    if (target.closest('button, a, select, input, .kb-dependency, .kb-point, path.wire-hit')) {
-      return;
-    }
-    const vp = viewportRef.current;
-    if (!vp) return;
-    dragRef.current = {
-      active: true,
-      moved: false,
-      startX: e.clientX,
-      startY: e.clientY,
-      scrollLeft: vp.scrollLeft,
-      scrollTop: vp.scrollTop,
+  useLayoutEffect(() => {
+    const dialog = dialogRef.current!;
+    const steps = stepsRef.current!;
+    dialog.scrollTop = 0;
+    steps.scrollLeft = 0;
+    const measure = () => {
+      // The previous SVG span may be wider than the lanes after a window resize.
+      const svg = svgRef.current;
+      if (svg) svg.style.display = 'none';
+      const result = computeInnerWiresForCard(steps, block);
+      if (svg) svg.style.display = '';
+      setInnerResult(result);
     };
-  };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(steps);
+    steps.querySelectorAll('.kb-step').forEach(step => observer.observe(step));
+    return () => observer.disconnect();
+  }, [block]);
 
-  useEffect(() => {
-    const onMove = (e: MouseEvent) => {
-      const d = dragRef.current;
-      if (!d.active) return;
-      const dx = e.clientX - d.startX;
-      const dy = e.clientY - d.startY;
-      if (!d.moved && Math.hypot(dx, dy) > 5) {
-        d.moved = true;
-        setIsDragging(true);
-      }
-      if (d.moved && viewportRef.current) {
-        viewportRef.current.scrollLeft = d.scrollLeft - dx;
-        viewportRef.current.scrollTop = d.scrollTop - dy;
-      }
-    };
-    const onUp = () => {
-      if (!dragRef.current.active) return;
-      dragRef.current.active = false;
-      setIsDragging(false);
-      window.setTimeout(() => {
-        dragRef.current.moved = false;
-      }, 0);
-    };
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
-    return () => {
-      window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('mouseup', onUp);
-    };
-  }, []);
-
-  const markerUni = `${uid}-arrow-uni`;
-  const markerBi = `${uid}-arrow-bi`;
-  const markerEx = `${uid}-arrow-ex`;
-  const markerAct = `${uid}-arrow-act`;
   const markerInner = `${uid}-arrow-in`;
   const markerInnerBi = `${uid}-arrow-in-bi`;
 
   return (
-    <div className="kb-workspace">
-      <header className="kb-header">
-        <div className="kb-brand">
-          {headerLeftSlot}
+    <dialog
+      ref={dialogRef}
+      className="kb-fullscreen is-fullscreen"
+      aria-labelledby={`${uid}-title`}
+      onCancel={event => {
+        event.preventDefault();
+        onClose();
+      }}
+    >
+      <header className="kb-fullscreen-bar">
+        <strong id={`${uid}-title`}>{block.code} · {block.shortTitle}</strong>
+        <div className="kb-card-actions">
+          {onStudyBlock && <button type="button" className="kb-study-open" onClick={() => onStudyBlock(block.id)}>
+            {t('资源与任务')}
+          </button>}
+          <button type="button" className="kb-overview-btn" onClick={onReset}>
+            <ArrowsInSimple size={14} /> {t('回到起点')}
+          </button>
+          <button type="button" className="kb-fullscreen-btn" onClick={onClose}>
+            <ArrowsInSimple size={14} /> {t('退出全屏')} (Esc)
+          </button>
+        </div>
+      </header>
+      <div className="kb-panel">
+        <div className="kb-question">
+          <span className="kb-type">{block.structureType}</span>
+          {block.shapeTags.map(tag => <span key={tag} className="kb-type">{tag}</span>)}
+        </div>
+        {resources.length > 0 && <nav className="kb-card-resources" aria-label={t('资源与任务')}>
+          {resources.map(resource => {
+            const href = resource.source_kind === 'course' && resource.course_id
+              ? `/course/${resource.course_id}` : resolvePublicAssetLink(resource.url, resource.locator);
+            if (!href) return null;
+            const trackLabel = resource.asset_track === 'spine' ? '主线' : resource.asset_track === 'spotlight'
+              ? '神作' : resource.asset_track === 'wiki'
+                ? (tree.region_pref === 'intl' ? 'Wikipedia 词条' : '专业开源 Wiki 词条') : '资源';
+            return (
+              <a key={resource.id} className="kb-card-resource-link" href={href} target="_blank" rel="noopener noreferrer">
+                {trackLabel} · {resource.title}{resource.locator ? ` · ${resource.locator}` : ''} ↗
+              </a>
+            );
+          })}
+        </nav>}
+
+        <div ref={stepsRef} className="kb-steps" aria-label={t('知识块步骤图')}>
+          {innerResult && innerResult.wires.length > 0 && (
+            <svg ref={svgRef} className="kb-wires innerwire" width={innerResult.width} height={innerResult.height} aria-hidden="true">
+              <defs>
+                <marker id={markerInner} viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto-start-reverse">
+                  <path d="M 1 1 L 9 5 L 1 9 z" fill="var(--kb-muted)" />
+                </marker>
+                <marker id={markerInnerBi} viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto-start-reverse">
+                  <path d="M 1 1 L 9 5 L 1 9 z" fill="var(--kb-accent)" />
+                </marker>
+              </defs>
+              {innerResult.wires.map(wire => {
+                const isContrast = wire.kind === 'contrast';
+                const title = `${wire.fromName} ${isContrast ? '↔' : '→'} ${wire.toName} (${isContrast ? t('对比关联') : t('步骤推进')})`;
+                const body = wire.reason || t('同块知识原子逻辑串联');
+                return (
+                  <g key={wire.key} className="edge-group"
+                    onMouseEnter={event => showTooltip(event, title, body)}
+                    onMouseMove={event => showTooltip(event, title, body)}
+                    onMouseLeave={hideTooltip}>
+                    <path className={`wire-main${isContrast ? ' bi' : ''}`} d={wire.d}
+                      markerEnd={`url(#${isContrast ? markerInnerBi : markerInner})`} />
+                    <path className="wire-hit" d={wire.d} />
+                  </g>
+                );
+              })}
+            </svg>
+          )}
+
+          {block.steps.map((step, index) => (
+            <div key={step.id} className="kb-step" data-step-idx={step.stepIndex}>
+              <h3>
+                <em>{t('第 {0} 步', { 0: index + 1 })}{step.role ? ` · ${step.role}` : ''}</em>
+                <br />
+                {step.title}
+              </h3>
+              {step.branchCondition && <div className="kb-branch">{t('分支条件：{0}', { 0: step.branchCondition })}</div>}
+              {step.dependencies.map(dep => (
+                <button key={dep.key} type="button" className="kb-dependency" title={dep.explanation || undefined}
+                  onClick={() => {
+                    hideTooltip();
+                    onJump(dep.sourceBlockId);
+                  }}>
+                  {t('🔗 需要先会：{0} · {1}', { 0: dep.sourceBlockCode, 1: dep.fromAtomName })}
+                  {dep.role ? `（${dep.role}）` : ''} →
+                </button>
+              ))}
+              <div className="kb-pointgroup" data-step-group={step.stepIndex}>
+                {step.atoms.map(item => {
+                  const diff = inferAtomDifficultyTier(item.atom);
+                  const hasAtomVideo = resources.some(resource => resource.atom === item.atom.id
+                    && (resource.asset_track === 'spine' || resource.asset_track === 'spotlight'));
+                  const atomName = normalizeTopicName(item.atom.name);
+                  const difficultyLabel = t(diff.shortLabel);
+                  return (
+                    <div key={item.atom.id} data-point={item.atom.code} title={item.tooltip}
+                      className={`kb-point kb-point--${diff.tier.toLowerCase()}${item.membership === 'extension' ? ' ext' : ''}`}
+                      role={onStudyBlock ? 'button' : undefined}
+                      tabIndex={onStudyBlock ? 0 : undefined}
+                      aria-label={onStudyBlock ? `${item.atom.name}（${diff.label}，双击打开知识点与小宇伴学）` : undefined}
+                      onDoubleClick={onStudyBlock ? () => onStudyBlock(block.id, item.atom.id) : undefined}
+                      onKeyDown={onStudyBlock ? event => {
+                        if (event.key === 'Enter' || event.key === ' ') {
+                          event.preventDefault();
+                          onStudyBlock(block.id, item.atom.id);
+                        }
+                      } : undefined}>
+                      <div>{item.atom.name}</div>
+                      <span className="kb-badges">
+                        <span className={`kb-badge kb-diff-badge kb-diff-badge--${diff.tier.toLowerCase()}`}>{difficultyLabel}</span>
+                        {diff.tier === 'L1' && <span className="kb-badge kb-point-action-hint">💬 {t('问小宇')}</span>}
+                        {diff.tier !== 'L1' && hasAtomVideo && <span className="kb-badge kb-point-action-hint">🎬 视频</span>}
+                        {topicGroups.map(group => {
+                          const matched = atomName ? group.topics.filter(topic =>
+                            atomName.includes(topic.normalized) || topic.normalized.includes(atomName)) : [];
+                          return matched.length ? <span key={group.kind} className={`kb-badge kb-badge--${group.kind}`}
+                            title={t('匹配主题：{0}', { 0: matched.map(topic => topic.name).join('、') })}>{t(group.label)}</span> : null;
+                        })}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
         </div>
 
-        <div className="kb-find-bar">
+        <div className="kb-summary">
+          <strong>{t('本块回答主线串联')}</strong>
+          <p>{block.narrativeSummary || t('暂无主线串联说明')}</p>
+        </div>
+      </div>
+      {tooltipElement}
+    </dialog>
+  );
+}
+
+export function KnowledgeBuilderGraph(props: KnowledgeBuilderGraphProps) {
+  return <KnowledgeCanvas key={props.tree.id} {...props} />;
+}
+
+function KnowledgeCanvas({
+  tree, blockProgress, headerLeftSlot, headerRightSlot, selectedBlockIds, onToggleBlockSelection, onStudyBlock,
+}: KnowledgeBuilderGraphProps) {
+  const locale = useLocale();
+  const uid = useId();
+  const adapted = useMemo(() => adaptKnowledgeTree(tree, locale === 'en' ? t : undefined), [tree, locale]);
+  const activeEdges = useMemo(() => adapted.edges.filter(edge => edge.isRetained), [adapted.edges]);
+  const layout = useMemo(() => computeColumnLayout(adapted.blocks, activeEdges), [adapted.blocks, activeEdges]);
+  const geometry = useMemo(() => computeCanvasGeometry(layout), [layout]);
+  const routes = useMemo(() => computeOuterWireRoutes({
+    ...geometry, headerBoxes: geometry.blockBoxes, activeEdges,
+  }), [activeEdges, geometry]);
+  const states = useMemo(() => deriveBlockStates(adapted.blocks, activeEdges, blockProgress), [adapted.blocks, activeEdges, blockProgress]);
+
+  const [hoveredBlockId, setHoveredBlockId] = useState<number | null>(null);
+  const [hoveredEdge, setHoveredEdge] = useState<AdaptedEdge | null>(null);
+  const [popoverBlockId, setPopoverBlockId] = useState<number | null>(null);
+  const [fullscreenBlockId, setFullscreenBlockId] = useState<number | null>(null);
+  const [flashBlockId, setFlashBlockId] = useState<number | null>(null);
+  const flashTimer = useRef<number | undefined>(undefined);
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const [view, setView] = useState<CanvasView>({ left: 0, top: 0, w: 0, h: 0 });
+  const [search, setSearch] = useState('');
+  const { showTooltip, hideTooltip, tooltipElement } = useWireTooltip();
+  const previewId = `${uid}-preview`;
+  const preview = popoverBlockId === null ? undefined : adapted.blockById.get(popoverBlockId);
+  const fullscreen = fullscreenBlockId === null ? undefined : adapted.blockById.get(fullscreenBlockId);
+
+  const searchTerm = normalizeTopicName(search);
+  const searchResults = useMemo(() => searchTerm ? adapted.blocks.filter(block =>
+    [block.shortTitle, block.code, block.narrativeSummary, ...block.steps.flatMap(step => step.atoms.map(item => item.atom.name))]
+      .some(value => normalizeTopicName(value).includes(searchTerm))) : [], [adapted.blocks, searchTerm]);
+
+  const focusId = hoveredBlockId ?? popoverBlockId;
+  const focus = useMemo(() => {
+    const blocks = new Set<number>();
+    const edges = new Set<number>();
+    if (hoveredEdge) {
+      blocks.add(hoveredEdge.from);
+      blocks.add(hoveredEdge.to);
+      edges.add(hoveredEdge.id);
+    } else if (focusId !== null) {
+      blocks.add(focusId);
+      for (const e of activeEdges) {
+        if (e.from === focusId || e.to === focusId) {
+          blocks.add(e.from);
+          blocks.add(e.to);
+          edges.add(e.id);
+        }
+      }
+    }
+    return { blocks, edges };
+  }, [activeEdges, hoveredEdge, focusId]);
+
+  const syncView = useCallback(() => {
+    const el = viewportRef.current!;
+    const { scrollLeft: left, scrollTop: top, clientWidth: w, clientHeight: h } = el;
+    setView(prev => prev.left === left && prev.top === top && prev.w === w && prev.h === h ? prev : { left, top, w, h });
+  }, []);
+  useLayoutEffect(() => {
+    syncView();
+    const observer = new ResizeObserver(syncView);
+    observer.observe(viewportRef.current!);
+    return () => { observer.disconnect(); window.clearTimeout(flashTimer.current); };
+  }, [syncView]);
+
+  function focusCard(id: number) {
+    viewportRef.current?.querySelector<HTMLButtonElement>(`[data-block-id="${id}"] .kb-toggle`)?.focus({ preventScroll: true });
+  }
+  function closePreview() {
+    if (preview) focusCard(preview.id);
+    setPopoverBlockId(null);
+  }
+  useEffect(() => {
+    if (popoverBlockId === null) return;
+    function handleEscape(event: KeyboardEvent) {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      focusCard(popoverBlockId!);
+      setPopoverBlockId(null);
+    }
+    window.addEventListener('keydown', handleEscape);
+    return () => window.removeEventListener('keydown', handleEscape);
+  }, [popoverBlockId]);
+
+  function openFullscreen(id: number) {
+    setPopoverBlockId(null);
+    setHoveredBlockId(null);
+    setHoveredEdge(null);
+    hideTooltip();
+    setFullscreenBlockId(id);
+  }
+  function closeFullscreen() {
+    setFullscreenBlockId(null);
+    if (fullscreen) requestAnimationFrame(() => focusCard(fullscreen.id));
+  }
+  function study(id: number, atomId?: number | null) {
+    if (onStudyBlock) {
+      setPopoverBlockId(null);
+      setFullscreenBlockId(null);
+      setHoveredBlockId(null);
+      onStudyBlock(id, atomId);
+    } else {
+      openFullscreen(id);
+    }
+  }
+  function jumpToBlock(id: number) {
+    const box = geometry.blockBoxes.get(id)!;
+    const viewport = viewportRef.current!;
+    viewport.scrollTo({
+      left: box.x - (viewport.clientWidth - box.w) / 2,
+      top: box.y - (viewport.clientHeight - box.h) / 2,
+      behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+    });
+    setSearch('');
+    setHoveredBlockId(null);
+    setHoveredEdge(null);
+    if (fullscreen) setFullscreenBlockId(id);
+    else setPopoverBlockId(id);
+    setFlashBlockId(id);
+    window.clearTimeout(flashTimer.current);
+    flashTimer.current = window.setTimeout(() => setFlashBlockId(null), 1400);
+  }
+  function resetView() {
+    setSearch('');
+    setPopoverBlockId(null);
+    setFullscreenBlockId(null);
+    setHoveredBlockId(null);
+    setHoveredEdge(null);
+    setFlashBlockId(null);
+    hideTooltip();
+    viewportRef.current?.scrollTo({ left: 0, top: 0, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
+  }
+
+  const dragRef = useRef({ active: false, moved: false, x: 0, y: 0, left: 0, top: 0 });
+  const [dragging, setDragging] = useState(false);
+  function finishDrag() {
+    dragRef.current.active = false;
+    setDragging(false);
+  }
+
+  return (
+    <div className="kb-workspace">
+      <header className="kb-header">
+        {headerLeftSlot && <div className="kb-brand">{headerLeftSlot}</div>}
+        <div className="kb-find-bar" onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setSearch(''); }}>
           <form className="kb-find-field" onSubmit={event => {
             event.preventDefault();
-            if (searchResults[0]) { jumpToBlock(searchResults[0].id); setSearch(''); }
+            if (searchResults.length) jumpToBlock(searchResults[0].id);
           }}>
-            <MagnifyingGlass size={17} aria-hidden="true" />
+            <MagnifyingGlass size={16} aria-hidden="true" />
             <input aria-label={t('查找知识块或知识点')} placeholder={t('查找知识块或知识点')} value={search}
-              onChange={event => setSearch(event.target.value)} onKeyDown={event => { if (event.key === 'Escape') setSearch(''); }} />
-            {search && <button type="button" aria-label={t('清除搜索')} onClick={() => setSearch('')}><X size={16} /></button>}
+              onChange={event => setSearch(event.target.value)}
+              onKeyDown={event => { if (event.key === 'Escape') { setSearch(''); event.stopPropagation(); } }} />
+            {search && <button type="button" aria-label={t('清除搜索')} onClick={() => setSearch('')}><X size={14} /></button>}
           </form>
           {searchTerm && <div className="kb-find-results" aria-label={t('搜索结果')}>
             <p role="status">{searchResults.length ? t('找到 {0} 个知识块', { 0: searchResults.length }) : t('没有找到匹配的知识块')}</p>
-            {searchResults.map(block => <button type="button" key={block.id} onClick={() => { jumpToBlock(block.id); setSearch(''); }}>
+            {searchResults.map(block => <button type="button" key={block.id} onClick={() => jumpToBlock(block.id)}>
               <span>{block.shortTitle}</span><small>{block.domainTitle}</small>
             </button>)}
           </div>}
         </div>
-        <button type="button" className="kb-overview-btn" onClick={resetToOverallFramework} title={t('收起所有展开的知识块并回到总体框架起点')}><ArrowsInSimple size={15} /><span>{t('回到总体框架')}</span></button>
-      </header>
-
-      <div
-        ref={viewportRef}
-        className={`kb-viewport${isDragging ? ' dragging' : ''}`}
-        onMouseDown={handleViewportMouseDown}
-        tabIndex={0}
-        role="region"
-        aria-label={t('知识结构画布')}
-      >
-        <div ref={mapRef} className="kb-map">
-          <svg
-            className="kb-wires"
-            width={outerSize.w || undefined}
-            height={outerSize.h || undefined}
-            aria-hidden="true"
-          >
-            <defs>
-              <marker id={markerUni} viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-                <path d="M 1 1 L 9 5 L 1 9 z" fill="var(--kb-muted)" />
-              </marker>
-              <marker id={markerBi} viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-                <path d="M 1 1 L 9 5 L 1 9 z" fill="var(--kb-accent)" />
-              </marker>
-              <marker id={markerEx} viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
-                <path d="M 1 1 L 9 5 L 1 9 z" fill="var(--kb-muted)" />
-              </marker>
-              <marker id={markerAct} viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
-                <path d="M 1 1 L 9 5 L 1 9 z" fill="var(--kb-accent)" />
-              </marker>
-              <marker id={markerInner} viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto-start-reverse">
-                <path d="M 1 1 L 9 5 L 1 9 z" fill="var(--kb-muted)" />
-              </marker>
-              <marker id={markerInnerBi} viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto-start-reverse">
-                <path d="M 1 1 L 9 5 L 1 9 z" fill="var(--kb-accent)" />
-              </marker>
-            </defs>
-
-            {outerWires.map(({ edge, d }) => {
-              const isActive = highlightedEdgeIds.has(edge.id);
-              const isDimmed = hasHoverFocus && !isActive;
-              const isBi = edge.kind === 'bidirectional';
-              const isEx = !edge.isRetained;
-              const endMarker = isActive
-                ? `url(#${markerAct})`
-                : isBi
-                  ? `url(#${markerBi})`
-                  : isEx
-                    ? `url(#${markerEx})`
-                    : `url(#${markerUni})`;
-              const startMarker = isBi
-                ? isActive
-                  ? `url(#${markerAct})`
-                  : `url(#${markerBi})`
-                : undefined;
-
-              const cls = [
-                'wire-main',
-                isBi ? 'bi' : '',
-                isEx ? 'excluded' : '',
-                isActive ? 'active' : '',
-                isDimmed ? 'dimmed' : '',
-              ]
-                .filter(Boolean)
-                .join(' ');
-
-              const ttTitle = `${edge.fromCode} ${isBi ? '↔' : '→'} ${edge.toCode}${isEx ? t('（候选未入主干）') : ''}`;
-              const ttBody = edge.rationale || edge.exclusionReason || t('跨块先修推理连线');
-
-              return (
-                <g
-                  key={edge.id}
-                  className="edge-group"
-                  onMouseEnter={e => {
-                    setHoveredEdge(edge);
-                    showTooltip(e, ttTitle, ttBody);
-                  }}
-                  onMouseMove={e => showTooltip(e, ttTitle, ttBody)}
-                  onMouseLeave={() => {
-                    setHoveredEdge(null);
-                    hideTooltip();
-                  }}
-                >
-                  <path className={cls} d={d} markerEnd={endMarker} markerStart={startMarker} />
-                  <path className="wire-hit" d={d} />
-                </g>
-              );
-            })}
-          </svg>
-
-          {layout.columns.map(col => {
-            const colHasOpen = col.blocks.some(b => openIds.has(b.id));
-            const colStyle = {
-              '--kb-cw': colHasOpen ? '960px' : '188px',
-              '--kb-col-pad': `${col.colPadPx}px`,
-            } as CSSProperties;
-
-            return (
-              <div key={col.layer} className="kb-column" style={colStyle}>
-                <div className="kb-level">{t('第 {0} 层', { 0: col.layer })}</div>
-
-                {col.blocks.map(block => {
-                  const sourceBlock = tree.blocks.find(item => item.id === block.id);
-                  const resources = sourceBlock?.resources ?? [];
-                  const l3Count = sourceBlock?.difficulty_summary?.L3 ?? new Set(block.steps.flatMap(step =>
-                    step.atoms.filter(item => inferAtomDifficultyTier(item.atom).tier === 'L3').map(item => item.atom.id)
-                  )).size;
-                  const spine = resources.find(resource => resource.asset_track === 'spine');
-                  const hasSpotlight = resources.some(resource => resource.asset_track === 'spotlight');
-                  const hasWiki = resources.some(resource => resource.asset_track === 'wiki');
-                  const isFullscreen = fullscreenBlockId === block.id;
-                  const isOpen = openIds.has(block.id) || isFullscreen;
-                  const isHighlighted = highlightedBlockIds.has(block.id) || flashBlockId === block.id;
-                  const isDimmed = hasHoverFocus && !isHighlighted;
-                  const cardClass = [
-                    'kb-card',
-                    isOpen ? 'open' : '',
-                    isFullscreen ? 'is-fullscreen' : '',
-                    isHighlighted ? 'highlighted' : '',
-                    isDimmed ? 'dimmed' : '',
-                  ]
-                    .filter(Boolean)
-                    .join(' ');
-
-                  const innerResult = innerWiresByBlock.get(block.id);
-
-                  return (
-                    <article
-                      key={block.id}
-                      data-block-id={block.id}
-                      ref={el => {
-                        if (el) cardRefs.current.set(block.id, el);
-                        else cardRefs.current.delete(block.id);
-                      }}
-                      className={cardClass}
-                      style={{ '--kb-color': block.color } as CSSProperties}
-                      onMouseEnter={() => setHoveredBlockId(block.id)}
-                      onMouseLeave={() => setHoveredBlockId(curr => (curr === block.id ? null : curr))}
-                    >
-                      {isFullscreen && (
-                        <div className="kb-fullscreen-bar">
-                          <strong>{block.code} · {block.shortTitle}</strong>
-                          <div className="kb-card-actions">
-                            {onStudyBlock && (
-                              <button
-                                type="button"
-                                className="kb-study-open"
-                                onClick={() => onStudyBlock(block.id)}
-                              >
-                                {t('资源与任务')}
-                              </button>
-                            )}
-                            <button type="button" className="kb-overview-btn" onClick={resetToOverallFramework}><ArrowsInSimple size={14} /> {t('回到总体框架')}</button>
-                            <button
-                              type="button"
-                              className="kb-fullscreen-btn"
-                              onClick={exitBlockFullscreen}
-                            >
-                              <ArrowsInSimple size={14} /> {t('退出全屏 (Esc)')}
-                            </button>
-                          </div>
-                        </div>
-                      )}
-                      {onToggleBlockSelection && <label className="kb-select-block"><input type="checkbox" checked={selectedBlockIds?.has(block.id) ?? false}
-                        onChange={() => onToggleBlockSelection(block.id)} />{t('加入项目目标')}</label>}
-                      <button
-                        type="button"
-                        className="kb-toggle"
-                        aria-expanded={isOpen}
-                        onClick={() => toggleBlock(block.id)}
-                      >
-                        <span className="kb-plus" aria-hidden="true">
-                          {isOpen ? '−' : '+'}
-                        </span>
-                        <strong>{block.shortTitle}</strong>
-                        {blockProgress?.[block.id] && <span className="kb-badge">{t(({ unassessed: '尚待了解', recheck: '建议再检查', review: '建议回补', supported: '已有独立支持' } as Record<string, string>)[blockProgress[block.id]])}</span>}
-                        <small>
-                          {t('{0} · {1} 步 · {2} 必学', { 0: block.code, 1: block.steps.length, 2: block.coreCount })}
-                          {block.extensionCount > 0 ? t(' + {0} 拓展', { 0: block.extensionCount }) : ''}
-                        </small>
-                        <span className="kb-badges">
-                          <span className="kb-cardtype">{block.domainTitle}</span>
-                          <span className="kb-badge">{t('{0} 个资源', { 0: resources.length })}</span>
-                          {l3Count > 0 && <span className="kb-badge kb-diff-badge kb-diff-badge--l3">🔴 {l3Count} 攻坚</span>}
-                          {spine && <span className="kb-badge kb-asset-badge--spine" title={`主线配套课${spine.locator ? ` · ${spine.locator}` : ''}`}>{spine.locator || '主线'}</span>}
-                          {hasSpotlight && <span className="kb-badge kb-asset-badge--spotlight" title="单点神作">神作</span>}
-                          {hasWiki && <span className="kb-badge kb-asset-badge--wiki" title={tree.region_pref === 'intl' ? 'Wikipedia 概念词条' : 'OI-Wiki / 开源学科词条'}>{tree.region_pref === 'intl' ? 'Wikipedia 词条' : '专业开源 Wiki 词条'}</span>}
-                          {renderTopicBadges([block.shortTitle, ...block.steps.flatMap(step => step.atoms.map(item => item.atom.name))])}
-                        </span>
-                      </button>
-                      <div className="kb-card-actions">
-                        {onStudyBlock && <button type="button" className="kb-study-open" aria-label={`${block.shortTitle}：学习资源与任务检测`} onClick={() => onStudyBlock(block.id)}>{t('资源与任务')}</button>}
-                        <button
-                          type="button"
-                          className="kb-fullscreen-btn"
-                          onClick={() => (isFullscreen ? exitBlockFullscreen() : openBlockFullscreen(block.id))}
-                        >
-                          {isFullscreen ? (
-                            <>
-                              <ArrowsInSimple size={14} /> {t('退出全屏')}
-                            </>
-                          ) : (
-                            <>
-                              <ArrowsOutSimple size={14} /> {t('全屏查看')}
-                            </>
-                          )}
-                        </button>
-                      </div>
-
-                      {isOpen && (
-                        <div className="kb-panel">
-                          <div className="kb-question">
-                            <span className="kb-type">{block.structureType}</span>
-                            {block.shapeTags.map(tag => (
-                              <span key={tag} className="kb-type">
-                                {tag}
-                              </span>
-                            ))}
-                          </div>
-                          {resources.length > 0 && <nav className="kb-card-resources" aria-label={`${block.shortTitle}的学习资源`}>
-                            {resources.map(resource => {
-                              const href = resource.source_kind === 'course' && resource.course_id ? `/course/${resource.course_id}` : resolvePublicAssetLink(resource.url, resource.locator);
-                              if (!href) return null;
-                              const trackLabel = resource.asset_track === 'spine' ? '主线' : resource.asset_track === 'spotlight' ? '神作' : resource.asset_track === 'wiki' ? (tree.region_pref === 'intl' ? 'Wikipedia 词条' : '专业开源 Wiki 词条') : '资源';
-                              return <a key={resource.id} className="kb-card-resource-link" href={href} target="_blank" rel="noopener noreferrer"
-                                onClick={event => event.stopPropagation()} title={`直接打开：${resource.title}${resource.locator ? ` · ${resource.locator}` : ''}`}>
-                                {trackLabel} · {resource.title}{resource.locator ? ` · ${resource.locator}` : ''} ↗
-                              </a>;
-                            })}
-                          </nav>}
-
-                          <div
-                            className="kb-steps"
-                            ref={el => {
-                              if (el) stepsRefs.current.set(block.id, el);
-                              else stepsRefs.current.delete(block.id);
-                            }}
-                          >
-                            {innerResult && innerResult.wires.length > 0 && (
-                              <svg
-                                className="kb-wires innerwire"
-                                width={innerResult.width}
-                                height={innerResult.height}
-                                aria-hidden="true"
-                              >
-                                <defs>
-                                  <marker id={`${markerInner}-${block.id}`} viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto-start-reverse">
-                                    <path d="M 1 1 L 9 5 L 1 9 z" fill="var(--kb-muted)" />
-                                  </marker>
-                                  <marker id={`${markerInnerBi}-${block.id}`} viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto-start-reverse">
-                                    <path d="M 1 1 L 9 5 L 1 9 z" fill="var(--kb-accent)" />
-                                  </marker>
-                                </defs>
-                                {innerResult.wires.map(wire => {
-                                  const isContrast = wire.kind === 'contrast';
-                                  const wireTitle = `${wire.fromName} ${isContrast ? '↔' : '→'} ${wire.toName} (${isContrast ? t('对比关联') : t('步骤推进')})`;
-                                  const wireBody = wire.reason || t('同块知识原子逻辑串联');
-                                  return (
-                                    <g
-                                      key={wire.key}
-                                      className="edge-group"
-                                      onMouseEnter={e => showTooltip(e, wireTitle, wireBody)}
-                                      onMouseMove={e => showTooltip(e, wireTitle, wireBody)}
-                                      onMouseLeave={hideTooltip}
-                                    >
-                                      <path
-                                        className={`wire-main${isContrast ? ' bi' : ''}`}
-                                        d={wire.d}
-                                        markerEnd={`url(#${isContrast ? `${markerInnerBi}-${block.id}` : `${markerInner}-${block.id}`})`}
-                                      />
-                                      <path className="wire-hit" d={wire.d} />
-                                    </g>
-                                  );
-                                })}
-                              </svg>
-                            )}
-
-                            {block.steps.map((step, stepIdx) => (
-                              <div key={step.id} className="kb-step" data-step-idx={step.stepIndex}>
-                                <h3>
-                                  <em>
-                                    STEP {stepIdx + 1}
-                                    {step.role ? ` · ${step.role}` : ''}
-                                  </em>
-                                  <br />
-                                  {step.title}
-                                </h3>
-
-                                {step.branchCondition ? (
-                                  <div className="kb-branch">{t('分支条件：{0}', { 0: step.branchCondition })}</div>
-                                ) : null}
-
-                                {step.dependencies.map(dep => (
-                                  <button
-                                    key={dep.key}
-                                    type="button"
-                                    className="kb-dependency"
-                                    title={dep.explanation || undefined}
-                                    onClick={() => jumpToBlock(dep.sourceBlockId)}
-                                  >
-                                    {t('🔗 需要先会：{0} · {1}', { 0: dep.sourceBlockCode, 1: dep.fromAtomName })}
-                                    {dep.role ? `（${dep.role}）` : ''} →
-                                  </button>
-                                ))}
-
-                                <div className="kb-pointgroup" data-step-group={step.stepIndex}>
-                                  {step.atoms.map(item => {
-                                    const diff = inferAtomDifficultyTier(item.atom);
-                                    const atomResources = resources.filter(resource => resource.atom === item.atom.id);
-                                    const hasAtomVideo = atomResources.some(resource => resource.asset_track === 'spine' || resource.asset_track === 'spotlight');
-                                    return (
-                                      <div
-                                        key={item.atom.id}
-                                        data-point={item.atom.code}
-                                        title={item.tooltip}
-                                        className={`kb-point kb-point--${diff.tier.toLowerCase()}${item.membership === 'extension' ? ' ext' : ''}`}
-                                        role="button"
-                                        tabIndex={0}
-                                        aria-label={`${item.atom.name}（${diff.label}，双击打开知识点与小宇伴学）`}
-                                        onDoubleClick={event => {
-                                          event.stopPropagation();
-                                          onStudyBlock?.(block.id, item.atom.id);
-                                        }}
-                                        onKeyDown={event => {
-                                          if (event.key === 'Enter' || event.key === ' ') {
-                                            event.preventDefault();
-                                            event.stopPropagation();
-                                            onStudyBlock?.(block.id, item.atom.id);
-                                          }
-                                        }}
-                                      >
-                                        <div>{item.atom.name}</div>
-                                        <span className="kb-badges">
-                                          <span className={`kb-badge kb-diff-badge kb-diff-badge--${diff.tier.toLowerCase()}`}>{diff.tier === 'L1' ? '🟢 基础' : diff.tier === 'L2' ? '🟡 辨析' : '🔴 攻坚'}</span>
-                                          {diff.tier === 'L1' && <span className="kb-badge kb-point-action-hint">💬 问小宇</span>}
-                                          {diff.tier !== 'L1' && hasAtomVideo && <span className="kb-badge kb-point-action-hint">🎬 视频</span>}
-                                          {renderTopicBadges([item.atom.name])}
-                                        </span>
-                                      </div>
-                                    );
-                                  })}
-                                </div>
-                              </div>
-                            ))}
-                          </div>
-
-                          <div className="kb-summary">
-                            <strong>{t('本块回答主线串联')}</strong>
-                            <p>{block.narrativeSummary || t('暂无主线串联说明')}</p>
-                          </div>
-                        </div>
-                      )}
-                    </article>
-                  );
-                })}
-              </div>
-            );
-          })}
+        <div className="kb-header-tools">
+          <button type="button" className="kb-icon-btn" onClick={resetView} aria-label={t('回到起点')} title={t('回到起点')}><Compass size={18} /></button>
+          {headerRightSlot}
         </div>
+      </header>
+      <div className="kb-canvas-shell">
+        <div ref={viewportRef} className={`kb-viewport${dragging ? ' dragging' : ''}`} onScroll={syncView}
+          tabIndex={0} role="region" aria-label={t('知识结构画布')}
+          onPointerDown={event => {
+            if (event.button !== 0) return;
+            const el = event.currentTarget;
+            dragRef.current = {
+              active: event.pointerType === 'mouse', moved: false, x: event.clientX, y: event.clientY,
+              left: el.scrollLeft, top: el.scrollTop,
+            };
+          }}
+          onPointerMove={event => {
+            const drag = dragRef.current;
+            if (!drag.active || event.buttons !== 1) return;
+            const dx = event.clientX - drag.x, dy = event.clientY - drag.y;
+            if (!drag.moved) {
+              if (Math.hypot(dx, dy) < 5) return;
+              drag.moved = true;
+              event.currentTarget.setPointerCapture(event.pointerId);
+              setDragging(true);
+              setHoveredBlockId(null);
+              setHoveredEdge(null);
+              hideTooltip();
+            }
+            event.currentTarget.scrollTo(drag.left - dx, drag.top - dy);
+          }}
+          onPointerUp={finishDrag} onPointerCancel={finishDrag} onLostPointerCapture={finishDrag}
+          onClickCapture={event => {
+            if (dragRef.current.moved && event.detail > 0) { event.stopPropagation(); event.preventDefault(); }
+          }}
+          onClick={event => {
+            if (!(event.target as Element).closest('.kb-card, .edge-group')) setPopoverBlockId(null);
+          }}>
+          <div className="kb-map" style={{ width: geometry.width, height: geometry.height }}>
+            <svg className="kb-wires" width={geometry.width} height={geometry.height} aria-hidden="true">
+              <defs>
+                {['default', 'active'].map(name => <marker key={name} id={`${uid}-${name}`} viewBox="0 0 10 10"
+                  refX="9" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto-start-reverse">
+                  <path d="M1 1 9 5 1 9Z" fill={name === 'active' ? 'var(--kb-accent)' : 'var(--kb-wire)'} />
+                </marker>)}
+              </defs>
+              {routes.map(({ edge, d }) => {
+                const active = focus.edges.has(edge.id);
+                const span = Math.abs(geometry.columnIndexByBlockId.get(edge.from)! - geometry.columnIndexByBlockId.get(edge.to)!);
+                const cls = active ? 'active' : focus.blocks.size ? 'dimmed' : span === 1 ? '' : 'quiet';
+                const marker = `url(#${uid}-${active ? 'active' : 'default'})`;
+                const bi = edge.kind === 'bidirectional';
+                const title = `${edge.fromCode} ${bi ? '↔' : '→'} ${edge.toCode}`;
+                const body = edge.rationale || t('跨块先修推理连线');
+                return <g className="edge-group" key={edge.id}
+                  onMouseEnter={event => { setHoveredEdge(edge); showTooltip(event, title, body); }}
+                  onMouseMove={event => showTooltip(event, title, body)}
+                  onMouseLeave={() => { setHoveredEdge(null); hideTooltip(); }}>
+                  <path className={`wire-main ${cls}`} d={d} markerEnd={marker} markerStart={bi ? marker : undefined} />
+                  <path className="wire-hit" d={d} />
+                </g>;
+              })}
+            </svg>
+            {layout.columns.map((col, index) => {
+              const label = geometry.layerHeaderBoxes[index];
+              return <div key={col.layer} className="kb-level" style={{ left: label.x, top: label.y, height: label.h }}>
+                {t('第 {0} 层', { 0: col.layer })}
+              </div>;
+            })}
+            {layout.columns.flatMap(col => col.blocks.map(block => {
+              const state = states.get(block.id)!;
+              const related = focus.blocks.has(block.id);
+              const className = [
+                related ? 'highlighted' : focus.blocks.size ? 'dimmed' : '',
+                !hoveredEdge && focusId === block.id ? 'focused' : '', flashBlockId === block.id ? 'flash' : '',
+              ].join(' ');
+              return <CanvasCard key={block.id} block={block} box={geometry.blockBoxes.get(block.id)!} state={state}
+                progress={blockProgress?.[block.id]} blocker={state.status === 'locked' ? adapted.blockById.get(state.blockingPrerequisiteIds[0]) : undefined}
+                className={className} expanded={popoverBlockId === block.id} previewId={previewId} selected={!!selectedBlockIds?.has(block.id)}
+                onToggle={() => setPopoverBlockId(current => current === block.id ? null : block.id)}
+                onPlan={onToggleBlockSelection && (() => onToggleBlockSelection(block.id))}
+                onFullscreen={() => openFullscreen(block.id)} onHover={setHoveredBlockId} />;
+            }))}
+          </div>
+        </div>
+        <CanvasMinimap geometry={geometry} states={states} view={view} highlighted={focus.blocks}
+          focused={hoveredEdge ? null : focusId} viewportRef={viewportRef} />
+        {preview && <BlockPreview key={preview.id} id={previewId} block={preview} box={geometry.blockBoxes.get(preview.id)!} view={view}
+          blockers={states.get(preview.id)!.status === 'locked' ? states.get(preview.id)!.blockingPrerequisiteIds.map(id => adapted.blockById.get(id)!) : []}
+          selected={!!selectedBlockIds?.has(preview.id)} onClose={closePreview} onJump={jumpToBlock}
+          onStudy={() => study(preview.id)} onPlan={onToggleBlockSelection && (() => onToggleBlockSelection(preview.id))}
+          onFullscreen={() => openFullscreen(preview.id)} />}
       </div>
-
-      {openIds.size > 0 && fullscreenBlockId === null && (
-        <button type="button" className="kb-overview-fab" onClick={resetToOverallFramework} aria-label={t('一键回到总体框架')}><ArrowsInSimple size={15} /><span>{t('回到总体框架')}</span></button>
-      )}
-
-      <div
-        className={`kb-edge-tooltip${tooltip ? ' show' : ''}`}
-        style={tooltip ? { left: `${tooltip.x}px`, top: `${tooltip.y}px` } : undefined}
-        role="status"
-        aria-live="polite"
-      >
-        {tooltip && (
-          <>
-            <div className="kb-tt-head">{tooltip.title}</div>
-            <div>{tooltip.body}</div>
-          </>
-        )}
-      </div>
+      {tooltipElement}
+      {fullscreen && <FullscreenBlock block={fullscreen} tree={tree} onClose={closeFullscreen}
+        onReset={resetView} onJump={jumpToBlock} onStudyBlock={onStudyBlock ? study : undefined} />}
     </div>
   );
 }
