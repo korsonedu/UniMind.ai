@@ -1,5 +1,5 @@
 import { t, useLocale } from '@/i18n';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Buildings, CaretDown, Check, User } from '@phosphor-icons/react';
 import { toast } from 'sonner';
 import api from '@/lib/api';
@@ -8,7 +8,7 @@ import { formatApiErrorToast } from '@/lib/apiError';
 import { useWorkspace } from '@/lib/workspace';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from './ui/dropdown-menu';
 
-export function SpaceSwitcher() {
+export function SpaceSwitcher({ leading }: { leading?: ReactNode } = {}) {
   useLocale();
   const [open, setOpen] = useState(false);
   const [switching, setSwitching] = useState(false);
@@ -30,6 +30,7 @@ export function SpaceSwitcher() {
 
   return <DropdownMenu open={open} onOpenChange={setOpen} modal={false}>
     <DropdownMenuTrigger asChild><button type="button" className="um-space-switcher" disabled={switching} aria-label={t('切换空间，当前为{0}', { 0: inWorkspace ? workspaceName : t('个人空间') })}>
+      {leading}
       <span>{switching ? t('正在切换…') : inWorkspace ? workspaceName : t('个人空间')}</span><CaretDown size={12} />
     </button></DropdownMenuTrigger>
     <DropdownMenuContent align="start" sideOffset={8} className="um-app-menu um-space-menu">

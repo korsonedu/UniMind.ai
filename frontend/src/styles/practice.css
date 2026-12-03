@@ -132,6 +132,26 @@
 .um-practice-session button[aria-pressed='true'] :is(span,div,p) { color: inherit; background: transparent; }
 .um-practice-session textarea { font-size: 16px; font-weight: 400; background: var(--um-color-context); color: var(--um-color-text); }
 .um-practice-session .um-practice-option-letter { padding-top: 2px; }
+
+@media (min-width: 768px) {
+  .um-practice-home { max-width: 1000px; padding: 28px 32px 48px; }
+  .um-practice-home h1 { font-size: 22px; font-weight: 600; letter-spacing: -0.02em; }
+  .um-practice-setup,
+  .um-practice-review .um-practice-summary,
+  .um-review-drill-groups,
+  .um-review-empty { border-radius: 12px; background: var(--um-surface-1); border: 1px solid var(--um-color-border); box-shadow: var(--um-card-shadow); }
+  .um-practice-setup { padding: 22px 24px; }
+  .um-memorix-intro { border-radius: 12px; border: 1px solid var(--um-color-border); background: var(--um-surface-2); box-shadow: var(--um-card-shadow); }
+  .um-practice-home .um-practice-primary,
+  .um-practice-dialog .um-practice-primary { background: var(--um-color-cta); color: var(--um-color-on-cta); border: 1px solid var(--um-color-cta); border-radius: 8px; }
+  .um-practice-home .um-practice-primary:hover:not(:disabled),
+  .um-practice-dialog .um-practice-primary:hover:not(:disabled) { background: var(--um-color-cta-hover); border-color: var(--um-color-cta-hover); }
+  .um-practice-controls :is(.um-select-trigger, input),
+  .um-practice-controls .um-practice-subject > button { height: 36px; background: var(--um-surface-2); border: 1px solid var(--um-color-border); border-radius: 8px; }
+  .um-practice-preference { background: var(--um-color-hover); border: 0; border-radius: 8px; padding: 2px; }
+  .um-practice-preference button[aria-pressed='true'] { background: var(--um-surface-1); color: var(--um-color-text); font-weight: 500; box-shadow: 0 1px 2px rgb(15 23 42 / 7%); border-radius: 6px; }
+}
+
 @media(max-width:767px) {
   /* ── Shared Mobile Practice Surface & Typography ── */
   .um-practice-home, .um-practice-session {

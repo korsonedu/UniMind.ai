@@ -371,7 +371,7 @@ export const MainLayout: React.FC = () => {
     <DropdownMenu modal={false}>
       <DropdownMenuTrigger asChild>
         <button type="button" id="avatar-btn" aria-label={t('账户菜单')} className="um-desktop-account-trigger">
-          <Avatar className="h-7 w-7 shrink-0"><AvatarImage src={user.avatar_url} /><AvatarFallback className="text-[10px] font-bold">{accountName[0]}</AvatarFallback></Avatar>
+          <Avatar className="h-7 w-7 shrink-0"><AvatarImage src={user.avatar_url} /><AvatarFallback className="bg-[var(--um-color-accent-subtle)] text-[var(--um-color-accent)] font-semibold text-[11px]">{accountName[0]}</AvatarFallback></Avatar>
           <span className="um-account-menu-identity"><strong>{accountName}</strong><small>{accountType}</small></span>
         </button>
       </DropdownMenuTrigger>
@@ -560,16 +560,17 @@ export const MainLayout: React.FC = () => {
             <aside id="um-desktop-sidebar" data-tour="sidebar" aria-label={t('应用导航')} className="um-desktop-sidebar" style={{ width: sidebarCollapsed ? 0 : displayedDesktopSidebarWidth }} inert={sidebarCollapsed || undefined} data-collapsed={sidebarCollapsed || undefined} data-resizing={desktopSidebarPreview !== null || undefined}>
               <div className="um-desktop-sidebar-inner" style={{ width: displayedDesktopSidebarWidth }}>
                 <div className="um-desktop-sidebar-header">
-                  <span className="um-desktop-sidebar-brand" aria-hidden="true">
-                    <svg viewBox="-2 4 100 100" width="20" height="20" focusable="false" fill="currentColor">
-                      <path d="M18 36C18 13 48 13 48 36C48 13 78 13 78 36V61C78 79 67 89 48 89S18 79 18 61Z" fill="none" stroke="currentColor" strokeWidth="12" strokeLinejoin="round" />
-                      <rect x="33" y="48" width="8" height="13" rx="4" />
-                      <rect x="56" y="48" width="8" height="13" rx="4" />
-                      <circle cx="90" cy="14" r="5" />
-                    </svg>
-                  </span>
-                  <SpaceSwitcher />
-                  <button type="button" className="um-agent-icon-button" aria-label={t('收起侧栏')} title={t('收起侧栏')} aria-controls="um-desktop-sidebar" onClick={() => setSidebarCollapsed(true)}><SidebarSimple size={17} /></button>
+                  <SpaceSwitcher leading={
+                    <span className="um-desktop-sidebar-brand" aria-hidden="true">
+                      <svg viewBox="-2 4 100 100" width="20" height="20" focusable="false" fill="currentColor">
+                        <path d="M18 36C18 13 48 13 48 36C48 13 78 13 78 36V61C78 79 67 89 48 89S18 79 18 61Z" fill="none" stroke="currentColor" strokeWidth="12" strokeLinejoin="round" />
+                        <rect x="33" y="48" width="8" height="13" rx="4" />
+                        <rect x="56" y="48" width="8" height="13" rx="4" />
+                        <circle cx="90" cy="14" r="5" />
+                      </svg>
+                    </span>
+                  } />
+                  <button type="button" className="um-agent-icon-button um-desktop-sidebar-collapse" aria-label={t('收起侧栏')} title={t('收起侧栏')} aria-controls="um-desktop-sidebar" onClick={() => setSidebarCollapsed(true)}><SidebarSimple size={16} /></button>
                 </div>
                 <nav className="um-desktop-primary-nav" aria-label={t('功能导航')}>
                   {DESKTOP_NAV_ITEMS.map(({ to, icon: Icon }) => {

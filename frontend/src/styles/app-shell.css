@@ -167,8 +167,9 @@ html:has(.um-app-shell), body:has(.um-app-shell) { overscroll-behavior: none; }
     color: var(--um-color-accent); background: var(--um-color-accent-subtle);
   }
   .um-desktop-sidebar-header .um-space-switcher {
-    flex-shrink: 1; margin-right: auto; height: 32px; padding: 0 8px; border-radius: 8px; font-size: 13.5px; font-weight: 600;
+    flex-shrink: 1; margin-right: auto; height: 32px; gap: 8px; padding: 0 8px 0 6px; border-radius: 8px; font-size: 13.5px; font-weight: 600;
   }
+  .um-desktop-sidebar-header .um-desktop-sidebar-collapse { width: 28px; height: 28px; border-radius: 7px; }
   .um-desktop-primary-nav { display: grid; gap: 2px; padding: 4px 10px 10px; flex-shrink: 0; }
   .um-desktop-primary-nav :is(a, [role='link']) {
     display: flex; align-items: center; gap: 9px; height: 32px; padding: 0 10px; border-radius: 8px;
@@ -191,6 +192,9 @@ html:has(.um-app-shell), body:has(.um-app-shell) { overscroll-behavior: none; }
     border-radius: 8px; text-align: left; font-size: 13px;
   }
   .um-desktop-account-trigger:hover { background: var(--um-color-hover); }
+  .um-desktop-account-trigger .um-account-menu-identity { gap: 1px; line-height: 1.25; }
+  .um-desktop-account-trigger .um-account-menu-identity > strong { font-size: 13px; font-weight: 500; }
+  .um-desktop-account-trigger .um-account-menu-identity > small { font-size: 11px; color: var(--um-color-text-faint); }
   .um-desktop-footer-actions { display: flex; align-items: center; gap: 2px; flex-shrink: 0; }
   .um-desktop-footer-actions .um-app-notification-button { width: 32px; height: 32px; }
   .um-desktop-workspace { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
@@ -198,6 +202,7 @@ html:has(.um-app-shell), body:has(.um-app-shell) { overscroll-behavior: none; }
     height: 48px; min-height: 48px; padding: 0 16px; background: var(--um-surface-1);
     border-bottom: 1px solid var(--um-color-border); gap: 8px;
   }
+  .um-desktop-workspace-toolbar .um-workspace-crumb > svg { color: var(--um-color-text-faint); opacity: 0.7; }
   .um-desktop-mac .um-desktop-workspace-toolbar { padding-left: 16px; }
   .um-desktop-mac .um-app-shell[data-desktop-sidebar-collapsed='true'] .um-desktop-workspace-toolbar { padding-left: 80px; }
   .um-desktop-sidebar-resize { position: absolute; top: 0; right: -3px; bottom: 0; width: 6px; cursor: col-resize; touch-action: none; z-index: 20; }

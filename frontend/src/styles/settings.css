@@ -82,8 +82,22 @@
   .um-settings-heading h2 { font-size: 22px; font-weight: 600; letter-spacing: -0.02em; }
   .um-settings-group-title { font-size: 12px; font-weight: 600; color: var(--um-color-text-muted); margin: 24px 0 8px 4px; }
   .um-settings-group, .um-settings-appearance { background: var(--um-surface-1); border-radius: 12px; box-shadow: var(--um-card-shadow); }
+  .um-settings-group { padding: 0 20px; }
+  .um-settings-appearance { padding: 18px 20px; }
   .um-settings-row { padding-block: 14px; }
   .um-settings-row :is(input, textarea, .um-select-trigger) { background: var(--um-surface-2); }
+  .um-settings-row button:not([role='switch']):not(.um-select-trigger) { border-radius: 8px; }
+  .um-settings-row .um-select-trigger { height: 34px; min-height: 34px; padding: 0 10px; border-radius: 8px; font-size: 13px; }
+  .um-settings-footer button,
+  .um-settings-reading button:where(.border-input:not(.um-select-trigger, .um-settings-danger)) {
+    height: 34px; padding: 0 14px; border-radius: 8px; border: 1px solid var(--um-color-border);
+    background: var(--um-surface-1); color: var(--um-color-text-muted); box-shadow: var(--um-card-shadow);
+    font-size: 13px; font-weight: 500; transition: background-color 140ms, color 140ms, border-color 140ms;
+  }
+  .um-settings-footer button:hover,
+  .um-settings-reading button:where(.border-input:not(.um-select-trigger, .um-settings-danger)):hover {
+    background: var(--um-color-hover); color: var(--um-color-text); border-color: var(--um-color-border-strong);
+  }
 }
 .um-settings-nav-groups { display: contents; }
 @media (max-width: 767px) {

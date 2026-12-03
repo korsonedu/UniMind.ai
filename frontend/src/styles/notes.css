@@ -202,20 +202,29 @@
   .um-desktop-sidebar-context .notes-directory button:hover { background: var(--um-color-hover); }
   .um-desktop-sidebar-context .notes-directory button:disabled { cursor: default; opacity: .45; }
   .um-desktop-sidebar-context .notes-directory :is(button:focus-visible, input:focus) { outline: none; box-shadow: var(--um-focus-shadow); }
-  .um-desktop-sidebar-context .notes-directory .um-select-trigger {
-    min-width: 0; font: inherit; border: 1px solid var(--um-color-border);
-    background: var(--um-surface-1); padding: 6px 8px; border-radius: 5px; color: inherit;
+  .um-desktop-sidebar-context .notes-filters .um-select-trigger,
+  .um-desktop-sidebar-context .notes-book-toolbar .um-select-trigger {
+    height: 32px; min-height: 32px; min-width: 0; padding: 0 10px;
+    font: inherit; font-size: 12.5px; border-radius: 8px; color: inherit;
+    background: var(--um-surface-1); border: 1px solid var(--um-color-border);
   }
   .um-desktop-sidebar-context .notes-book-actions summary { cursor: pointer; color: var(--um-color-text-muted); font-size: 12px; padding: 4px 0; }
   .um-desktop-sidebar-context .notes-directory-header { margin-bottom: 10px; padding: 0 4px; }
   .um-desktop-sidebar-context .notes-directory-header h1 {
     font-size: 11.5px; font-weight: 600; color: var(--um-color-text-muted); margin: 0; letter-spacing: 0.02em;
   }
-  .um-desktop-sidebar-context .notes-search { background: var(--um-surface-1); border: 1px solid var(--um-color-border); border-radius: 8px; padding: 0 9px; }
-  .um-desktop-sidebar-context .notes-search input { width: 100%; min-width: 0; font: inherit; padding: 8px 0; border: 0; background: transparent; color: inherit; }
+  .um-desktop-sidebar-context .notes-search { height: 32px; min-height: 32px; background: var(--um-surface-1); border: 1px solid var(--um-color-border); border-radius: 8px; padding: 0 9px; }
+  .um-desktop-sidebar-context .notes-search input { width: 100%; min-width: 0; font: inherit; font-size: 12.5px; padding: 5px 0; border: 0; background: transparent; color: inherit; }
   .um-desktop-sidebar-context .notes-quickviews { margin: 8px 0 10px; gap: 2px; background: var(--um-color-hover); padding: 2px; border-radius: 8px; }
+  .um-desktop-sidebar-context .notes-quickviews button { height: 28px; min-height: 28px; padding: 0; align-items: center; }
   .um-desktop-sidebar-context .notes-quickviews button[aria-pressed='true'] {
     background: var(--um-surface-1); color: var(--um-color-accent); box-shadow: 0 1px 2px rgb(15 23 42 / 6%); border-radius: 6px;
+  }
+  .um-desktop-sidebar-context .notes-tree-root,
+  .um-desktop-sidebar-context .notes-tree-row > button:last-child { min-height: 30px; padding: 4px 8px; border-radius: 7px; font-size: 13px; }
+  .um-desktop-sidebar-context .notes-list-heading {
+    margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--um-color-border);
+    font-size: 11.5px; font-weight: 600; color: var(--um-color-text-muted);
   }
   .um-desktop-sidebar-context .notes-list > button { border-radius: 7px; border-bottom: 0; padding: 9px 10px; margin-bottom: 2px; }
   .um-desktop-sidebar-context :is(.notes-tree, .notes-list) > .is-active,
