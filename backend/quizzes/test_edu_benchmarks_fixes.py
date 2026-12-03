@@ -160,7 +160,8 @@ def test_multimodal_vision_routing_and_image_validation():
 
 
 @pytest.mark.django_db
-def test_estimate_user_mastery_and_wrong_question_misconception_breakdown(user):
+def test_estimate_user_mastery_and_wrong_question_misconception_breakdown(user, settings):
+    settings.UNIMIND_CONTENT_INSTITUTION_ID = 'global'
     from django.utils import timezone
     from quizzes.memorix.service import estimate_user_mastery
     from quizzes.models import ExamQuestionResult, KnowledgePoint, Question, QuizExam, UserQuestionStatus
@@ -194,7 +195,8 @@ def test_estimate_user_mastery_and_wrong_question_misconception_breakdown(user):
 
 
 @pytest.mark.django_db
-def test_mastery_uses_peer_attempts_and_submission_order(user, django_user_model):
+def test_mastery_uses_peer_attempts_and_submission_order(user, django_user_model, settings):
+    settings.UNIMIND_CONTENT_INSTITUTION_ID = 'global'
     from datetime import timedelta
     from django.utils import timezone
     from quizzes.memorix.service import estimate_user_mastery
@@ -330,6 +332,7 @@ def test_memorix_service_matches_optimizer_transition_and_uses_ema(user):
 
 @pytest.mark.django_db
 def test_memorix_snapshot_roundtrip_hotload_causal_guard_and_new_question_merge(user, settings, tmp_path):
+    settings.UNIMIND_CONTENT_INSTITUTION_ID = 'global'
     from datetime import timedelta
     from django.utils import timezone
     from quizzes.memorix.service import estimate_user_mastery
