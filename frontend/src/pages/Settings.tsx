@@ -26,6 +26,7 @@ import { AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, A
 import api from '@/lib/api';
 import { getServerOrigin, isNativePlatform, SERVER_ORIGIN_CHANGED_EVENT } from '@/lib/serverConfig';
 import { ServerConfigControl } from '@/components/ServerConfigControl';
+import { WorkspaceSidebar, useWorkspaceSidebarHost } from '@/components/WorkspaceSidebar';
 import { queryClient } from '@/lib/queryClient';
 import { Link, useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
@@ -52,6 +53,8 @@ const AVATAR_STYLES: Record<string, string> = {
 
 export const Settings: React.FC = () => {
   const locale = useLocale();
+  const desktopSidebar = useWorkspaceSidebarHost();
+  const useUnifiedSidebar = Boolean(desktopSidebar?.enabled);
   const { theme, setTheme, setPageHeader, readingSize, density, reduceMotion, sendShortcut, toolDetails, practiceCount, practicePreference, videoSpeed, videoSubtitles, setExperience } = useSystemStore();
   const user = useAuthStore(state => state.user);
   const canConnectAgents = useInstitutionStore(state => state.features.includes('learning.memory.connectors'));
@@ -162,7 +165,7 @@ export const Settings: React.FC = () => {
     finally { setBusy(null); }
   };
 
-  return <div className="um-settings-workspace" data-product-version={APP_VERSION} data-product-build={APP_BUILD}>
+  const settingsNav = (
     <aside className="um-settings-sidebar" aria-label={t("设置目录")}>
       <Link to="/xiaoyu" className="um-settings-back"><ArrowLeft size={16} aria-hidden="true" />{t("返回小宇")}</Link>
       <h1>{t("设置")}</h1>
@@ -175,6 +178,10 @@ export const Settings: React.FC = () => {
         </div>;
       })}
     </aside>
+  );
+
+  return <div className="um-settings-workspace" data-product-version={APP_VERSION} data-product-build={APP_BUILD} data-unified-sidebar={useUnifiedSidebar || undefined}>
+    {useUnifiedSidebar ? <WorkspaceSidebar>{settingsNav}</WorkspaceSidebar> : settingsNav}
     <main ref={contentRef} className="um-settings-content" id="settings-content" aria-labelledby="settings-section-title">
       <div className="um-settings-reading">
         <header className="um-settings-heading flex items-center gap-2">

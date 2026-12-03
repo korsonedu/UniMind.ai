@@ -221,4 +221,20 @@
 .um-course-tree .um-course-tree-leaf:hover { background:var(--um-color-hover); }
 .um-course-tree .um-course-tree-leaf[aria-current=page] { background:var(--um-color-selected); color:var(--um-color-accent); }
 
+@media (min-width: 768px) {
+  .um-course-workspace[data-unified-sidebar='true'] { grid-template-columns: minmax(0, 1fr); }
+  .um-desktop-sidebar-context .um-course-list { width: 100%; height: 100%; border-right: 0; background: transparent; }
+  .um-desktop-sidebar-context .um-course-list-heading { min-height: 36px; padding: 10px 12px 6px 14px; }
+  .um-desktop-sidebar-context .um-course-list-heading h2 { font-size: 11.5px; font-weight: 600; color: var(--um-color-text-muted); }
+  .um-desktop-sidebar-context .um-course-directory-tools { margin: 0 10px 0 0; gap: 0; }
+  .um-desktop-sidebar-context .um-course-directory-tools .um-course-search { margin: 4px 10px 10px; background: var(--um-surface-1); border: 1px solid var(--um-color-border); border-radius: 8px; padding: 5px 9px; }
+  .um-desktop-sidebar-context :is(.um-course-tree-home, .um-course-shortcuts) { margin: 0 10px 8px; }
+  .um-desktop-sidebar-context :is(.um-course-tree-home, .um-course-shortcuts button) { padding: 6px 10px; border-radius: 7px; font-size: 13px; }
+  .um-desktop-sidebar-context .um-course-tree .um-course-tree-leaf { background: transparent; }
+  .um-desktop-sidebar-context .um-course-tree .um-course-tree-leaf:hover { background: var(--um-color-hover); }
+  .um-desktop-sidebar-context .um-course-tree .um-course-tree-leaf[aria-current='page'] { background: var(--um-color-selected); color: var(--um-color-accent); font-weight: 500; }
+  .um-course-button-primary { background: var(--um-color-cta); border-color: var(--um-color-cta); color: var(--um-color-on-cta); }
+  .um-course-button-primary:hover { background: var(--um-color-cta-hover); border-color: var(--um-color-cta-hover); }
+}
+
 @media(max-width:767px){.um-course-material-links a{display:inline-flex;align-items:center;min-height:44px}.um-course-main-scroll{min-width:0}}

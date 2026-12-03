@@ -11,6 +11,7 @@ import { useOutletContext } from 'react-router-dom';
 import { SpaceSwitcher } from './SpaceSwitcher';
 import { MobileMenuIcon, type MobileNavigationSlot } from './MobileNavPrimitives';
 import { ProjectChatSidebarContext, RightSidebarLayoutContext, WorkspaceActiveContext } from './WorkspaceContext';
+import { WorkspaceSidebar, useWorkspaceSidebarHost } from './WorkspaceSidebar';
 
 export interface AgentWorkspace { active: boolean; header: ReactNode; activity: ReactNode; chatContext?: ReactNode; }
 
@@ -21,6 +22,8 @@ export function NativeAgentShell({ native, sidebar, onExitProject, children, com
   useLocale();
   const [open, setOpen] = useState(false);
   const { mobileNavigation } = useOutletContext<{ mobileNavigation?: MobileNavigationSlot }>() ?? {};
+  const desktopSidebar = useWorkspaceSidebarHost();
+  const useUnifiedSidebar = Boolean(desktopSidebar?.enabled && sidebar);
   const drawerTitle = mobileNavigation ? t('应用导航') : t('历史对话');
   const workspaceActive = useContext(WorkspaceActiveContext);
   const { fullscreen: rightSidebarFullscreen, exitFullscreen } = useContext(RightSidebarLayoutContext);
@@ -36,20 +39,20 @@ export function NativeAgentShell({ native, sidebar, onExitProject, children, com
   const directoryHidden = directory.collapsed || rightSidebarFullscreen;
   if (!native) return <div className="h-full flex um-motion-surface animate-in fade-in duration-[180ms] ease-out">{sidebar}{children}</div>;
   return <div className="um-native-agent um-agent-workspace" data-directory-hidden={directory.collapsed} data-directory-animated={directory.animated || undefined}>
-    <div className="um-agent-directory" style={{ width: directory.width, '--um-directory-content-width': `${directory.contentWidth}px` } as CSSProperties}>
+    {useUnifiedSidebar ? <WorkspaceSidebar>{sidebar}</WorkspaceSidebar> : <div className="um-agent-directory" style={{ width: directory.width, '--um-directory-content-width': `${directory.contentWidth}px` } as CSSProperties}>
       <div aria-hidden={directory.collapsed || undefined} inert={directory.collapsed} className="um-agent-directory-content um-directory-content">{sidebar}</div>
       <DirectoryResizeHandle width={directory.width} onChange={directory.previewWidth} onCommit={directory.changeWidth} label={t('调整历史对话宽度')} />
-    </div>
+    </div>}
     <section className="um-agent-main" aria-label={t('小宇工作区')}>
       <WorkspaceToolbar className="um-agent-toolbar">
         <div>
-          <button className="um-agent-icon-button um-agent-directory-toggle" onClick={() => {
+          {!useUnifiedSidebar && <button className="um-agent-icon-button um-agent-directory-toggle" onClick={() => {
             if (rightSidebarFullscreen) {
               exitFullscreen();
               if (directory.collapsed) directory.expand();
             } else directory.toggle();
-          }} aria-label={directoryHidden ? t('展开历史对话') : t('收起历史对话')} title={directoryHidden ? t('展开历史对话') : t('收起历史对话')} aria-expanded={!directoryHidden}><SidebarSimple size={18} /></button>
-          <Dialog.Root open={open} onOpenChange={value => { if (value) mobileNavigation?.onOpen(); setOpen(value); }}>
+          }} aria-label={directoryHidden ? t('展开历史对话') : t('收起历史对话')} title={directoryHidden ? t('展开历史对话') : t('收起历史对话')} aria-expanded={!directoryHidden}><SidebarSimple size={18} /></button>}
+          {(mobileNavigation || !useUnifiedSidebar) && <Dialog.Root open={open} onOpenChange={value => { if (value) mobileNavigation?.onOpen(); setOpen(value); }}>
             <Dialog.Trigger asChild><button className={mobileNavigation ? 'um-agent-history-button um-mobile-menu-trigger' : 'um-agent-history-button'} aria-label={mobileNavigation ? drawerTitle : t('打开历史对话')}>{mobileNavigation ? <MobileMenuIcon size={20} /> : <SidebarSimple size={18} />}</button></Dialog.Trigger>
             <Dialog.Portal><Dialog.Overlay className="um-agent-drawer-overlay" data-mobile-menu={!!mobileNavigation} /><Dialog.Content className="um-native-agent um-agent-drawer" data-mobile-menu={!!mobileNavigation}>
               <Dialog.Title className="sr-only">{drawerTitle}</Dialog.Title>
@@ -66,7 +69,7 @@ export function NativeAgentShell({ native, sidebar, onExitProject, children, com
               <div className={mobileNavigation ? 'um-agent-drawer-history um-m-drawer-body' : 'um-agent-drawer-history'} onClick={event => { if ((event.target as HTMLElement).closest('[data-session-select], [data-session-new], [data-session-open]')) setOpen(false); }}>{sidebar}</div>
               {mobileNavigation?.account && <div className="um-m-drawer-footer" onClick={event => { if ((event.target as HTMLElement).closest('a')) setOpen(false); }}>{mobileNavigation.account}</div>}
             </Dialog.Content></Dialog.Portal>
-          </Dialog.Root>
+          </Dialog.Root>}
           {mobileNavigation ? (mobileHeaderTitle ?? <span className="um-mobile-header-title um-agent-mobile-title">{label}</span>) : <WorkspaceTrail title={title} crumbs={[{ label, onClick: onExitProject }]} />}
         </div>
         {action && <div className="um-agent-toolbar-actions">{action}</div>}

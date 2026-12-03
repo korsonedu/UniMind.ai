@@ -2,6 +2,7 @@ import { t, useLocale } from '@/i18n';
 import { learningUrl } from '@/lib/projectLearning';
 import { SelectField, SelectOption } from '@/components/ui/select';
 import { WorkspaceToolbar } from '@/components/WorkspaceToolbar';
+import { WorkspaceSidebar, useWorkspaceSidebarHost } from '@/components/WorkspaceSidebar';
 import { RightSidebarLayoutContext } from '@/components/WorkspaceContext';
 import { useContext, useEffect, useState, type CSSProperties } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
@@ -23,6 +24,8 @@ export function CourseCenter() {
   useLocale();
   const { id } = useParams();
   const isPhone = useIsMobile();
+  const desktopSidebar = useWorkspaceSidebarHost();
+  const useUnifiedSidebar = Boolean(desktopSidebar?.enabled && !isPhone);
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const projectId = Number(params.get('project')) || null;
@@ -133,7 +136,9 @@ export function CourseCenter() {
       </Dialog.Portal>
     </Dialog.Root>
   );
-  return <div className="um-course-workspace" data-directory-animated={directoryWidth.animated || undefined} style={{ '--um-directory-width': `${directoryWidth.width}px`, '--um-directory-content-width': `${directoryWidth.contentWidth}px` } as CSSProperties}><aside className="um-course-context" aria-label={t('课程导航')}><div className="um-course-directory-content um-directory-content" aria-hidden={directoryWidth.collapsed || undefined} inert={directoryWidth.collapsed}>{directory}</div><DirectoryResizeHandle width={directoryWidth.width} onChange={directoryWidth.previewWidth} onCommit={directoryWidth.changeWidth} label={t('调整课程导航宽度')} /></aside><section className="um-course-main" aria-label={t('课程功能区')}><WorkspaceToolbar className={`um-course-header${isPhone ? ' um-course-phone-header' : ''}`}><div className="um-course-header-title">
+  return <div className="um-course-workspace" data-unified-sidebar={useUnifiedSidebar || undefined} data-directory-animated={directoryWidth.animated || undefined} style={{ '--um-directory-width': `${directoryWidth.width}px`, '--um-directory-content-width': `${directoryWidth.contentWidth}px` } as CSSProperties}>
+    {useUnifiedSidebar ? <WorkspaceSidebar>{directory}</WorkspaceSidebar> : <aside className="um-course-context" aria-label={t('课程导航')}><div className="um-course-directory-content um-directory-content" aria-hidden={directoryWidth.collapsed || undefined} inert={directoryWidth.collapsed}>{directory}</div><DirectoryResizeHandle width={directoryWidth.width} onChange={directoryWidth.previewWidth} onCommit={directoryWidth.changeWidth} label={t('调整课程导航宽度')} /></aside>}
+    <section className="um-course-main" aria-label={t('课程功能区')}><WorkspaceToolbar className={`um-course-header${isPhone ? ' um-course-phone-header' : ''}`}><div className="um-course-header-title">
     {isPhone ? (
       id ? (
         <>
@@ -151,15 +156,15 @@ export function CourseCenter() {
       )
     ) : (
       <>
-        <button className="um-course-directory-toggle" onClick={() => {
+        {!useUnifiedSidebar && <button className="um-course-directory-toggle" onClick={() => {
           if (rightSidebarFullscreen) {
             exitFullscreen();
             if (directoryWidth.collapsed) directoryWidth.expand();
           } else directoryWidth.toggle();
-        }} aria-label={directoryHidden ? t('展开课程导航') : t('收起课程导航')} title={directoryHidden ? t('展开课程导航') : t('收起课程导航')} aria-expanded={!directoryHidden}><SidebarSimple size={18} /></button>
+        }} aria-label={directoryHidden ? t('展开课程导航') : t('收起课程导航')} title={directoryHidden ? t('展开课程导航') : t('收起课程导航')} aria-expanded={!directoryHidden}><SidebarSimple size={18} /></button>}
         <WorkspaceTrail title={id ? selectedCourse?.title || t('课程') : t('学习门户')} crumbs={[{ label: t('课程'), to: learningUrl('/courses', projectId, conversationId) }, ...(id ? [selectedCourse?.subject_name, selectedCourse?.module_name].filter(Boolean).map(label => ({ label: label! })) : [])]} />
       </>
     )}
-    {directoryDrawer}
+    {!useUnifiedSidebar && directoryDrawer}
   </div></WorkspaceToolbar><div className="um-course-main-scroll">{id ? <div className="um-course-detail-player"><VideoLesson key={id} isFavorite={!!selectedCourse && queueIds.has(selectedCourse.id)} favoritePending={queueLoading || !selectedCourse || queuePending.includes(selectedCourse.id)} onFavoriteChange={selectedCourse ? () => { void changeQueue(selectedCourse, queueIds.has(selectedCourse.id)); } : undefined} /></div> : loading || error ? <div className="um-course-state"><p>{loading ? t('正在加载课程…') : error}</p>{error && <button className="um-course-button" onClick={retry}>{t('重试')}</button>}</div> : <CoursePortal courses={visible} progress={progress} loading={false} error={progressError} activity={activity} activityError={activityError} onRetryActivity={retry} queue={queue} queueLoading={queueLoading} queueError={queueError} queuePending={queuePending} onQueueChange={changeQueue} onRetryQueue={retry} filter={[filterLabel, ...tags, status === 'all' ? '' : status === 'finished' ? t('已看完') : status === 'learning' ? t('未看完') : t('未开始')].filter(Boolean).join(' / ')} onRetry={retry} onClear={resetFilters} onOpen={open} />}</div></section></div>;
 }

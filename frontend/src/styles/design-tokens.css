@@ -143,6 +143,102 @@
   --accent: 218.18 11.58% 18.63%;
 }
 
+/* Plan A desktop palette. The base tokens also serve the mobile shell. */
+@media (min-width: 768px) {
+  :root {
+    --um-font-family: "PingFang SC", -apple-system, BlinkMacSystemFont, "DM Sans", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+    --um-color-accent: #4659bd;
+    --um-color-accent-hover: #3a4ba6;
+    --um-color-on-accent: #ffffff;
+    --um-color-accent-subtle: #eef1fb;
+    --um-color-cta: #18181b;
+    --um-color-cta-hover: #27272a;
+    --um-color-on-cta: #ffffff;
+    --um-color-user-bubble: #f3f4f6;
+    --um-color-user-bubble-ink: #18181b;
+    --um-color-rail: #f6f7f9;
+    --um-color-context: #f6f7f9;
+    --um-color-canvas: #f6f7f9;
+    --um-color-surface: #ffffff;
+    --um-color-toolbar: #ffffff;
+    --um-color-text: #18181b;
+    --um-color-text-muted: #646973;
+    --um-color-text-faint: #949aa6;
+    --um-color-border: #e6e8ee;
+    --um-color-border-strong: #d5d9e2;
+    --um-color-hover: #eceef3;
+    --um-color-selected: #eef1fb;
+    --um-color-disabled: #eceef3;
+    --um-color-field: #ffffff;
+    --um-color-field-active: #ffffff;
+    --um-surface-1: #ffffff;
+    --um-surface-2: #fafbfc;
+    --um-surface-3: #f6f7f9;
+    --um-surface-4: #f6f7f9;
+    --um-heat-0: #eef0f4;
+    --um-heat-1: #d9dff6;
+    --um-heat-2: #aebae9;
+    --um-heat-3: #7688d6;
+    --um-heat-4: #4659bd;
+    --um-radius-composer: 14px;
+    --um-composer-shadow: 0 2px 10px rgb(15 23 42 / 4.5%), 0 0 0 1px #e2e5ec;
+    --um-composer-shadow-focus: 0 3px 14px rgb(15 23 42 / 7%), 0 0 0 1px #c8cfe0;
+    --um-card-shadow: 0 1px 2px rgb(15 23 42 / 3%);
+
+    --primary: 230 47% 51%;
+    --foreground: 240 6% 10%;
+    --border: 225 18% 92%;
+    --muted: 220 20% 97%;
+    --muted-foreground: 220 7% 42%;
+  }
+
+  .dark {
+    --um-color-accent: #8fa1f2;
+    --um-color-accent-hover: #a6b5f7;
+    --um-color-on-accent: #141729;
+    --um-color-accent-subtle: #22273d;
+    --um-color-cta: #f2f3f6;
+    --um-color-cta-hover: #e2e5ec;
+    --um-color-on-cta: #141519;
+    --um-color-user-bubble: #252831;
+    --um-color-user-bubble-ink: #f2f3f6;
+    --um-color-rail: #141519;
+    --um-color-context: #141519;
+    --um-color-canvas: #141519;
+    --um-color-toolbar: #181a1f;
+    --um-color-surface: #181a1f;
+    --um-color-text: #f2f3f6;
+    --um-color-text-muted: #989fa9;
+    --um-color-text-faint: #676e7a;
+    --um-color-border: #272a32;
+    --um-color-border-strong: #353945;
+    --um-color-hover: #21242c;
+    --um-color-selected: #22273d;
+    --um-color-disabled: #262932;
+    --um-color-field: #1e2027;
+    --um-color-field-active: #23262f;
+    --um-surface-1: #181a1f;
+    --um-surface-2: #1d2026;
+    --um-surface-3: #141519;
+    --um-surface-4: #141519;
+    --um-heat-0: #23262f;
+    --um-heat-1: #2a314d;
+    --um-heat-2: #3c4a7d;
+    --um-heat-3: #5b6fb8;
+    --um-heat-4: #8fa1f2;
+    --um-composer-shadow: 0 4px 16px rgb(0 0 0 / 32%), 0 0 0 1px #2e323d;
+    --um-composer-shadow-focus: 0 6px 20px rgb(0 0 0 / 42%), 0 0 0 1px #444b5e;
+    --um-card-shadow: 0 1px 3px rgb(0 0 0 / 22%);
+
+    --background: 223 13% 11%;
+    --foreground: 225 18% 95%;
+    --border: 224 12% 17%;
+    --muted: 225 12% 13%;
+    --muted-foreground: 217 9% 63%;
+    --primary: 229 79% 75%;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   :root {
     --um-motion-fast: 0ms;

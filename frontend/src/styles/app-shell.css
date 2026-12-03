@@ -144,6 +144,71 @@ html:has(.um-app-shell), body:has(.um-app-shell) { overscroll-behavior: none; }
 @media (min-width: 768px) {
   html:has(.um-app-shell), body:has(.um-app-shell) { overscroll-behavior-y: auto; overscroll-behavior-x: none; }
   html:not(.um-desktop):has(.um-app-shell[data-nav-history='true']), html:not(.um-desktop) body:has(.um-app-shell[data-nav-history='true']) { overscroll-behavior-x: auto; }
+
+  .um-app-shell { background: var(--um-surface-1); }
+  .um-app-shell .um-app-main { margin: 0; border: 0; border-radius: 0; background: var(--um-surface-1); }
+  .um-desktop-workspace .um-window-panes > .um-notes-sidebar-host { margin: 0; border-radius: 0; border-left: 1px solid var(--um-color-border); }
+
+  .um-desktop-sidebar {
+    flex-shrink: 0; position: relative; background: var(--um-surface-3); border-right: 1px solid var(--um-color-border);
+    transition: width 180ms cubic-bezier(.22, 1, .36, 1); overflow: hidden;
+  }
+  .um-desktop-sidebar[data-collapsed='true'] { border-right-width: 0; }
+  .um-desktop-sidebar[data-resizing='true'] { transition: none; user-select: none; }
+  .um-desktop-sidebar-inner { display: flex; flex-direction: column; height: 100%; }
+  .um-desktop-mac .um-desktop-sidebar { padding-top: 34px; }
+  .um-desktop-mac .um-desktop-sidebar::before { content: ''; position: absolute; inset: 0 6px auto 0; height: 34px; -webkit-app-region: drag; }
+  .um-desktop-sidebar-header {
+    display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-shrink: 0;
+    height: 48px; min-height: 48px; padding: 0 10px 0 12px;
+  }
+  .um-desktop-sidebar-brand {
+    display: grid; place-items: center; flex-shrink: 0; width: 22px; height: 22px; border-radius: 6px;
+    color: var(--um-color-accent); background: var(--um-color-accent-subtle);
+  }
+  .um-desktop-sidebar-header .um-space-switcher {
+    flex-shrink: 1; margin-right: auto; height: 32px; padding: 0 8px; border-radius: 8px; font-size: 13.5px; font-weight: 600;
+  }
+  .um-desktop-primary-nav { display: grid; gap: 2px; padding: 4px 10px 10px; flex-shrink: 0; }
+  .um-desktop-primary-nav :is(a, [role='link']) {
+    display: flex; align-items: center; gap: 9px; height: 32px; padding: 0 10px; border-radius: 8px;
+    font-size: 13px; color: var(--um-color-text-muted); transition: background-color 140ms, color 140ms;
+  }
+  .um-desktop-primary-nav a:not([aria-current='page']):hover { background: var(--um-color-hover); color: var(--um-color-text); }
+  .um-desktop-primary-nav a[aria-current='page'] {
+    background: var(--um-surface-1); color: var(--um-color-text); font-weight: 600;
+    box-shadow: 0 1px 2px rgb(15 23 42 / 6%), 0 0 0 1px var(--um-color-border);
+  }
+  .um-desktop-primary-nav [aria-current='page'] svg { color: var(--um-color-accent); }
+  .um-desktop-sidebar-context { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+  .um-desktop-sidebar-context:not(:empty) { border-top: 1px solid var(--um-color-border); }
+  .um-desktop-sidebar-footer {
+    height: 50px; padding: 0 10px; border-top: 1px solid var(--um-color-border); background: var(--um-surface-3);
+    display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-shrink: 0;
+  }
+  .um-desktop-account-trigger {
+    display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; height: 36px; padding: 0 6px;
+    border-radius: 8px; text-align: left; font-size: 13px;
+  }
+  .um-desktop-account-trigger:hover { background: var(--um-color-hover); }
+  .um-desktop-footer-actions { display: flex; align-items: center; gap: 2px; flex-shrink: 0; }
+  .um-desktop-footer-actions .um-app-notification-button { width: 32px; height: 32px; }
+  .um-desktop-workspace { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+  .um-desktop-workspace-toolbar {
+    height: 48px; min-height: 48px; padding: 0 16px; background: var(--um-surface-1);
+    border-bottom: 1px solid var(--um-color-border); gap: 8px;
+  }
+  .um-desktop-mac .um-desktop-workspace-toolbar { padding-left: 16px; }
+  .um-desktop-mac .um-app-shell[data-desktop-sidebar-collapsed='true'] .um-desktop-workspace-toolbar { padding-left: 80px; }
+  .um-desktop-sidebar-resize { position: absolute; top: 0; right: -3px; bottom: 0; width: 6px; cursor: col-resize; touch-action: none; z-index: 20; }
+  /* Keep the full hit area inside the sidebar's clipped edge. */
+  .um-desktop-sidebar-resize::before { content: ''; position: absolute; inset: 0 0 0 -3px; }
+  .um-desktop-sidebar-resize::after { content: ''; position: absolute; inset: 0 3px 0 auto; width: 2px; pointer-events: none; }
+  .um-desktop-sidebar-resize:is(:hover, :focus-visible)::after,
+  .um-desktop-sidebar[data-resizing='true'] .um-desktop-sidebar-resize::after { background: var(--um-color-accent); }
+}
+@media (min-width: 768px) and (prefers-reduced-motion: reduce) {
+  .um-desktop-sidebar { transition: none; }
 }
 .um-app-shell :is(.overflow-y-auto, .overflow-auto, .um-agent-scroll, .um-agent-sessions nav, .um-agent-landing, .um-course-main-scroll, .um-course-list-scroll, .notes-directory, .notes-main, .notes-tree, .notes-list) { overscroll-behavior-y: contain; }
 @media (prefers-reduced-motion: reduce) {

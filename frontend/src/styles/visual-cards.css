@@ -40,6 +40,11 @@
 .um-visual-function-graph { min-width: 420px; height: 280px; }
 .um-visual-chart-tooltip { display: flex; gap: 4px; padding: 8px 12px; border: 1px solid var(--um-color-border); border-radius: 8px; background: var(--um-surface-1); box-shadow: var(--um-shadow-overlay); font-size: 12px; font-variant-numeric: tabular-nums; }
 .um-visual-actions button { min-height: 40px; border-radius: var(--um-radius-control); font-size: 13px; }
+@media (min-width: 768px) {
+  .um-visual-card { background: var(--um-surface-2); border: 1px solid var(--um-color-border); border-radius: 12px; box-shadow: var(--um-card-shadow); }
+  .um-visual-body > .um-visual-actions { padding: 16px; }
+  .um-visual-actions button { border-radius: 10px; background: var(--um-surface-1); }
+}
 .um-visual-actions .um-visual-choice { min-height: 32px; }
 .um-visual-actions button:hover:not(:disabled) { background: var(--um-color-hover); }
 .um-visual-actions [aria-pressed='true'] { background: var(--um-color-selected); border-color: transparent; color: var(--um-color-accent); }

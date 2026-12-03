@@ -8,7 +8,7 @@ import React, { useState, useEffect, useLayoutEffect, useSyncExternalStore, useC
 import { Portal as TooltipPortal } from '@radix-ui/react-tooltip';
 import { Link, useLocation, Outlet, useNavigate, useNavigationType } from 'react-router-dom';
 
-import { User as UserIcon, SignOut, CreditCard, ArrowLeft, ArrowRight, ArrowsOutSimple, ArrowsInSimple, SidebarSimple, Gear, ChatCircle, ListBullets, Files, NotePencil, BookOpen, SquaresFour, TreeStructure, Sparkle, Exam, X, UserPlus, Copy, CaretRight, type Icon } from '@phosphor-icons/react';
+import { User as UserIcon, SignOut, CreditCard, ArrowLeft, ArrowRight, ArrowsOutSimple, ArrowsInSimple, SidebarSimple, Gear, ChatCircle, ListBullets, Files, NotePencil, BookOpen, SquaresFour, TreeStructure, Sparkle, Exam, X, UserPlus, Copy, CaretRight } from '@phosphor-icons/react';
 import { GlobalMobileDrawer, type MobileNavigationSlot } from '@/components/MobileNavPrimitives';
 import { useQuery } from '@tanstack/react-query';
 import { toast } from 'sonner';
@@ -30,7 +30,7 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import GuidedTour, { type TourStep } from '@/components/GuidedTour';
 import { ExamActivityBar } from '@/components/ExamActivityBar';
 import { WorkspaceTrail } from '@/components/WorkspaceTrail';
-import { LearningPathSidebarContext, ProjectChatSidebarContext, CourseSidebarContext, type SidebarView, type SidebarRecentItem, NotesSidebarContext, RightSidebarLayoutContext, WorkbenchSidebarContext, WorkspaceActiveContext, WorkspaceToolbarHostContext } from '@/components/WorkspaceContext';
+import { LearningPathSidebarContext, ProjectChatSidebarContext, CourseSidebarContext, type SidebarView, type SidebarRecentItem, NotesSidebarContext, RightSidebarLayoutContext, WorkbenchSidebarContext, WorkspaceActiveContext, WorkspaceSidebarHostContext, WorkspaceToolbarHostContext } from '@/components/WorkspaceContext';
 import { useExamActivity } from '@/hooks/useExamActivity';
 import '@/styles/app-shell.css';
 import NotesSidebar from '@/pages/notes/NotesSidebar';
@@ -42,20 +42,27 @@ import { clampSidebarWidth, MIN_SIDEBAR_WIDTH, type SidebarDragPreview } from '@
 import { useDesktopStore } from '@/lib/desktop';
 import { useDesktopRuntime } from '@/hooks/useDesktopRuntime';
 
-type NavItem = { to: string; icon: string | Icon; label: string; mobileLabel: string; feature?: string };
+type NavItem = { to: string; label: string; mobileLabel: string; feature?: string };
 
 const NAV_ITEMS: NavItem[] = [
-  { to: '/notes', icon: '0% 0%', label: '我的笔记', mobileLabel: '笔记' },
-  { to: '/xiaoyu', icon: '50% 0%', label: '小宇', mobileLabel: '小宇', feature: 'ai.assistant' },
-  { to: '/courses', icon: '0% 100%', label: '课程中心', mobileLabel: '课程', feature: 'course.video' },
-  { to: '/tests', icon: Exam, label: '习题训练', mobileLabel: '做题', feature: 'quiz.exam' },
+  { to: '/notes', label: '我的笔记', mobileLabel: '笔记' },
+  { to: '/xiaoyu', label: '小宇', mobileLabel: '小宇', feature: 'ai.assistant' },
+  { to: '/courses', label: '课程中心', mobileLabel: '课程', feature: 'course.video' },
+  { to: '/tests', label: '习题训练', mobileLabel: '做题', feature: 'quiz.exam' },
 ];
 
-function NavIcon({ icon: Icon }: { icon: NavItem['icon'] }) {
-  useLocale();
-  if (typeof Icon !== 'string') return <Icon size={23} aria-hidden="true" />;
-  return <span aria-hidden="true" className="um-nav-icon" style={{ maskPosition: Icon, WebkitMaskPosition: Icon }} />;
-}
+const DESKTOP_NAV_ITEMS = [
+  { to: '/xiaoyu', icon: Sparkle },
+  { to: '/notes', icon: NotePencil },
+  { to: '/courses', icon: BookOpen },
+  { to: '/tests', icon: Exam },
+];
+
+const DESKTOP_SIDEBAR_DEFAULT = 252;
+const DESKTOP_SIDEBAR_MIN = 216;
+const DESKTOP_SIDEBAR_MAX = 320;
+const DESKTOP_SIDEBAR_WIDTH_KEY = 'unimind-desktop-sidebar-width';
+const clampDesktopSidebarWidth = (width: number) => Math.min(DESKTOP_SIDEBAR_MAX, Math.max(DESKTOP_SIDEBAR_MIN, width));
 
 const TOUR_STEPS: TourStep[] = [
   { target: '[data-tour="xiaoyu-input"]', title: '跟小宇对话', content: '问知识点、刷题、看分析。试试「帮我复习一下三角函数」', placement: 'bottom' },
@@ -75,7 +82,25 @@ export const MainLayout: React.FC = () => {
   const historyIndex: number = window.history.state?.idx ?? 0;
   const [historyEnd, setHistoryEnd] = useState(historyIndex);
   const [toolbarHost, setToolbarHost] = useState<HTMLDivElement | null>(null);
-  const [railHidden, setRailHidden] = useState(false);
+  const isMobile = useIsMobile();
+  const [desktopSidebarHost, setDesktopSidebarHost] = useState<HTMLDivElement | null>(null);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [desktopSidebarWidth, setDesktopSidebarWidth] = useState(() => {
+    try {
+      const stored = localStorage.getItem(spaceStorageKey(DESKTOP_SIDEBAR_WIDTH_KEY));
+      const width = Number(stored);
+      if (stored !== null && Number.isFinite(width)) return clampDesktopSidebarWidth(width);
+    } catch { /* Best effort. */ }
+    return DESKTOP_SIDEBAR_DEFAULT;
+  });
+  const [desktopSidebarPreview, setDesktopSidebarPreview] = useState<number | null>(null);
+  const desktopSidebarDrag = useRef<{ x: number; width: number } | null>(null);
+  const displayedDesktopSidebarWidth = desktopSidebarPreview ?? desktopSidebarWidth;
+  const saveDesktopSidebarWidth = (width: number) => {
+    const clamped = clampDesktopSidebarWidth(width);
+    setDesktopSidebarWidth(clamped);
+    try { localStorage.setItem(spaceStorageKey(DESKTOP_SIDEBAR_WIDTH_KEY), String(clamped)); } catch { /* Best effort. */ }
+  };
   const [notesOpen, setNotesOpen] = useState(false);
   const [notesMounted, setNotesMounted] = useState(false);
   const [sidebarView, setSidebarView] = useState<SidebarView>('home');
@@ -101,7 +126,7 @@ export const MainLayout: React.FC = () => {
     const observer = new ResizeObserver(([entry]) => setPanesWidth(entry.contentRect.width));
     observer.observe(panes);
     return () => observer.disconnect();
-  }, []);
+  }, [isMobile]);
   const saveSidebarWidth = (value: number) => {
     setSidebarWidth(value);
     if (value >= MIN_SIDEBAR_WIDTH) {
@@ -170,7 +195,6 @@ export const MainLayout: React.FC = () => {
   const updateUser = useAuthStore(state => state.updateUser);
   const { primaryColor, pageTitle } = useSystemStore();
   const { fetchFeatures, hasFeature, loading: featuresLoading, hasCourseCatalog, exitPreview } = useInstitutionStore();
-  const isMobile = useIsMobile();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [showLogoutAlert, setShowLogoutAlert] = useState(false);
   const [showTour, setShowTour] = useState(false);
@@ -308,7 +332,7 @@ export const MainLayout: React.FC = () => {
     if (!isTourPage || isMobile || user?.tour_dismissed_at) return;
     let attempts = 0;
     const poll = setInterval(() => {
-      if (document.querySelector(tourSteps[0].target)) {
+      if (document.querySelector(TOUR_STEPS[0].target)) {
         clearInterval(poll);
         setShowTour(true);
       } else if (++attempts >= 20) clearInterval(poll);
@@ -334,7 +358,6 @@ export const MainLayout: React.FC = () => {
     return path === item.to || path.startsWith(`${item.to}/`);
   };
 
-  const accountInRail = !isMobile && !railHidden;
   const managesInstitution = !!workspace?.enterprise || workspace?.workspaces?.some(item => item.role === 'admin');
   const isLearner = !!workspace?.workspaces?.some(item => item.role === 'student') || !!(user?.is_member && !user.is_admin);
   const accountType = managesInstitution ? t('机构主用户') : isLearner ? t('学员用户') : t('个人用户');
@@ -344,8 +367,13 @@ export const MainLayout: React.FC = () => {
   const accountName = user?.nickname || user?.username || '';
   const accountMenu = user && (
     <DropdownMenu modal={false}>
-      <DropdownMenuTrigger asChild><button id="avatar-btn" aria-label={t('账户菜单')} className="um-app-avatar-button"><Avatar className="h-7 w-7"><AvatarImage src={user.avatar_url} /><AvatarFallback className="text-[10px] font-bold">{user.username?.[0]}</AvatarFallback></Avatar></button></DropdownMenuTrigger>
-      <DropdownMenuContent align="end" side={accountInRail ? 'right' : 'bottom'} sideOffset={accountInRail ? 8 : 4} className="um-app-menu um-account-menu">
+      <DropdownMenuTrigger asChild>
+        <button type="button" id="avatar-btn" aria-label={t('账户菜单')} className="um-desktop-account-trigger">
+          <Avatar className="h-7 w-7 shrink-0"><AvatarImage src={user.avatar_url} /><AvatarFallback className="text-[10px] font-bold">{accountName[0]}</AvatarFallback></Avatar>
+          <span className="um-account-menu-identity"><strong>{accountName}</strong><small>{accountType}</small></span>
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" side="top" sideOffset={8} className="um-app-menu um-account-menu">
         <DropdownMenuItem className="um-account-menu-profile" asChild>
           <Link to={accountSection}>
             <Avatar className="h-8 w-8 shrink-0"><AvatarImage src={user.avatar_url} /><AvatarFallback>{accountName[0]}</AvatarFallback></Avatar>
@@ -428,47 +456,11 @@ export const MainLayout: React.FC = () => {
   } : undefined;
 
   const nativeOffline = useSyncExternalStore(subscribeOffline, isNativeOffline);
-  return <TooltipProvider delayDuration={0}>
-    <div ref={shellRef} data-mobile-xiaoyu={mobileXiaoyu || undefined} data-mobile-notes={(isMobile && inNotesPage) || undefined} data-mobile-canvas={isMobilePracticeCanvas || undefined} data-mobile-immersive={isMobileImmersivePage || undefined} className="um-app-shell flex flex-col h-dvh bg-background text-foreground overflow-hidden font-sans selection:bg-primary selection:text-primary-foreground" data-nav-history={historyIndex > 0 || historyIndex < historyEnd ? 'true' : undefined}>
-      <header className="um-window-toolbar" aria-label={t('工作区功能区')} inert={mobileNoteScreen}>
-        {!isMobile && <SpaceSwitcher />}
-        {isMobile && isMobileTopLevel && (!mobileXiaoyu || !projectChat.initialized || initError) && (
-          <GlobalMobileDrawer
-            open={mobileMenuOpen}
-            onOpenChange={open => { if (open && sidebarVisible) closeNotes(); setMobileMenuOpen(open); }}
-            links={mobileNavLinks}
-            account={mobileDrawerAccount}
-          />
-        )}
-        {isMobile && !isMobileTopLevel && (
-          <Link className="um-mobile-back-button" to={mobileBackTarget} aria-label={t('返回')} data-native-back-target>
-            <ArrowLeft size={20} />
-          </Link>
-        )}
-        <div className="um-window-navigation"><button aria-label={t('返回')} title={t('返回')} disabled={historyIndex <= 0} onClick={() => navigate(-1)}><ArrowLeft size={17} /></button><button aria-label={t('前进')} title={t('前进')} disabled={historyIndex >= historyEnd} onClick={() => navigate(1)}><ArrowRight size={17} /></button></div>
-        <div className="um-window-workspace" ref={setToolbarHost}>{!hasWorkspaceToolbar && <>{!isMobile && <button className="um-agent-icon-button hidden md:inline-flex" aria-label={t('切换导航栏')} onClick={() => setRailHidden(old => !old)}><SidebarSimple size={18} /></button>}<WorkspaceTrail title={pageTitle || t('学习空间')} crumbs={[]} /></>}</div>
-        {!isMobile && user && <div data-tour="header-right" className="um-app-header-actions"><NotificationBell />{!accountInRail && accountMenu}</div>}
-        {sidebarAvailable && (!mobileXiaoyu || projectChat.hasConversation || projectChat.projectId || sidebarVisible) && <button id="um-notes-toggle" data-native-back-close={sidebarVisible && !mobileNoteScreen ? true : undefined} type="button" className="um-right-sidebar-toggle um-agent-icon-button" aria-label={t('切换右侧栏')} title={sidebarVisible ? t('收起右侧栏') : t('展开右侧栏')} aria-expanded={sidebarVisible} aria-controls="um-right-panel" onClick={() => { if (sidebarVisible) closeNotes(); else if (inProjectChat) selectSidebarView('home'); else setNotesOpen(true); }}><SidebarSimple size={19} style={{ transform: 'scaleX(-1)' }} /></button>}
-      </header>
-      {nativeOffline && <div role="status" className="flex shrink-0 items-center justify-between gap-2 bg-amber-50 text-amber-950 px-3 py-1 text-xs"><span>{t('离线缓存 · 已使用本地离线缓存')}</span><button type="button" className="min-h-11 underline shrink-0" onClick={() => { setNativeOffline(false); navigate('/settings'); void queryClient.invalidateQueries(); }}>{t('重新连接 / 服务器设置')}</button></div>}
-      <div className="um-window-body flex flex-1 min-h-0 overflow-hidden">
-      <aside data-tour="sidebar" aria-label={t('应用导航')} className={cn('um-app-rail relative flex-col p-1.5 z-0 shrink-0 hidden md:flex w-[58px]', railHidden && 'md:hidden')}>
-        <div className="um-app-brand flex justify-center"><Link to="/xiaoyu" className="um-app-brand-link flex h-9 w-9 shrink-0 items-center justify-center rounded-lg" aria-label={t('小宇')} title={t('小宇')} aria-current={location.pathname.startsWith('/xiaoyu') ? 'page' : undefined}>
-          <svg viewBox="-2 4 100 100" className="h-8 w-8" aria-hidden="true" focusable="false">
-            <defs><linearGradient id="um-sidebar-brand-gradient" gradientUnits="userSpaceOnUse" x1="15" y1="90" x2="90" y2="10"><stop stopColor="var(--um-sidebar-brand-start, #2f6cea)" /><stop offset=".5" stopColor="var(--um-sidebar-brand-middle, #535fe7)" /><stop offset="1" stopColor="var(--um-sidebar-brand-end, #9252d8)" /></linearGradient></defs>
-            <g fill="url(#um-sidebar-brand-gradient)">
-              <path d="M18 36C18 13 48 13 48 36C48 13 78 13 78 36V61C78 79 67 89 48 89S18 79 18 61Z" fill="none" stroke="url(#um-sidebar-brand-gradient)" strokeWidth="12" strokeLinejoin="round" />
-              <rect x="33" y="48" width="8" height="13" rx="4" />
-              <rect x="56" y="48" width="8" height="13" rx="4" />
-              <circle cx="90" cy="14" r="5" />
-            </g>
-          </svg>
-        </Link></div>
-        <nav aria-label={t('功能导航')} className="flex-1 min-h-0 overflow-y-auto space-y-1.5">
-          {visibleNavItems.filter(item => item.to !== '/xiaoyu').map(item => <div key={item.to} className="px-1"><Tooltip><TooltipTrigger asChild><Button variant="ghost" asChild className={cn('w-full h-9 rounded-lg justify-center p-0', !canEnter(item) ? 'opacity-40 cursor-not-allowed text-muted-foreground' : isActive(item) ? 'bg-primary/10 text-primary' : 'cursor-pointer text-muted-foreground hover:bg-muted hover:text-foreground')}>{canEnter(item) ? <Link to={routeFor(item.to)} aria-label={item.label} aria-current={isActive(item) ? 'page' : undefined}>{<NavIcon icon={item.icon} />}<span className="sr-only">{item.label}</span></Link> : <span role="link" tabIndex={0} aria-label={item.label} aria-disabled="true">{<NavIcon icon={item.icon} />}<span className="sr-only">{item.label}</span></span>}</Button></TooltipTrigger><TooltipPortal><TooltipContent side="right" sideOffset={10} className="font-medium text-[13px] rounded-lg border-border shadow-sm">{item.label}{!canEnter(item) && t(' · 暂未开通')}</TooltipContent></TooltipPortal></Tooltip></div>)}
-        </nav>
-        {accountInRail && accountMenu}
-      </aside>
+  const windowNavigation = <div className="um-window-navigation"><button aria-label={t('返回')} title={t('返回')} disabled={historyIndex <= 0} onClick={() => navigate(-1)}><ArrowLeft size={17} /></button><button aria-label={t('前进')} title={t('前进')} disabled={historyIndex >= historyEnd} onClick={() => navigate(1)}><ArrowRight size={17} /></button></div>;
+  const windowWorkspace = <div className="um-window-workspace" ref={setToolbarHost}>{!hasWorkspaceToolbar && <WorkspaceTrail title={pageTitle || t('学习空间')} crumbs={[]} />}</div>;
+  const rightSidebarToggle = sidebarAvailable && (!mobileXiaoyu || projectChat.hasConversation || projectChat.projectId || sidebarVisible) && <button id="um-notes-toggle" data-native-back-close={sidebarVisible && !mobileNoteScreen ? true : undefined} type="button" className="um-right-sidebar-toggle um-agent-icon-button" aria-label={t('切换右侧栏')} title={sidebarVisible ? t('收起右侧栏') : t('展开右侧栏')} aria-expanded={sidebarVisible} aria-controls="um-right-panel" onClick={() => { if (sidebarVisible) closeNotes(); else if (inProjectChat) selectSidebarView('home'); else setNotesOpen(true); }}><SidebarSimple size={19} style={{ transform: 'scaleX(-1)' }} /></button>;
+  const offlineBanner = nativeOffline && <div role="status" className="flex shrink-0 items-center justify-between gap-2 bg-amber-50 text-amber-950 px-3 py-1 text-xs"><span>{t('离线缓存 · 已使用本地离线缓存')}</span><button type="button" className="min-h-11 underline shrink-0" onClick={() => { setNativeOffline(false); navigate('/settings'); void queryClient.invalidateQueries(); }}>{t('重新连接 / 服务器设置')}</button></div>;
+  const windowPanes = (
       <div ref={panesRef} className="um-window-panes" data-notes-open={sidebarVisible} data-fullscreen={workspaceFullscreen} data-resizing={!!sidebarPreview} data-snap={sidebarPreview?.snap ?? undefined} style={{ '--um-notes-width': `${rightSidebarWidth}px` } as React.CSSProperties}>
       <main inert={(isMobile && sidebarVisible) || workspaceFullscreen} aria-hidden={workspaceFullscreen || undefined} className={cn('um-app-main flex-1 min-w-0 min-h-0 relative z-[var(--z-base)] flex flex-col bg-background',
         isMobileImmersivePage || isIntegratedWorkspace ? 'overflow-hidden' : 'overflow-y-auto')}>
@@ -528,6 +520,120 @@ export const MainLayout: React.FC = () => {
         </div>
       </div>
       </div>
+  );
+
+  return <TooltipProvider delayDuration={0}>
+    <WorkspaceSidebarHostContext.Provider value={{ host: desktopSidebarHost, enabled: !isMobile, collapsed: sidebarCollapsed, toggle: () => setSidebarCollapsed(value => !value), expand: () => setSidebarCollapsed(false) }}>
+    <div ref={shellRef} data-desktop-sidebar-collapsed={(!isMobile && sidebarCollapsed) || undefined} data-mobile-xiaoyu={mobileXiaoyu || undefined} data-mobile-notes={(isMobile && inNotesPage) || undefined} data-mobile-canvas={isMobilePracticeCanvas || undefined} data-mobile-immersive={isMobileImmersivePage || undefined} className="um-app-shell flex flex-col h-dvh bg-background text-foreground overflow-hidden font-sans selection:bg-primary selection:text-primary-foreground" data-nav-history={historyIndex > 0 || historyIndex < historyEnd ? 'true' : undefined}>
+      {isMobile && (
+        <header className="um-window-toolbar" aria-label={t('工作区功能区')} inert={mobileNoteScreen}>
+          {isMobile && isMobileTopLevel && (!mobileXiaoyu || !projectChat.initialized || initError) && (
+            <GlobalMobileDrawer
+              open={mobileMenuOpen}
+              onOpenChange={open => { if (open && sidebarVisible) closeNotes(); setMobileMenuOpen(open); }}
+              links={mobileNavLinks}
+              account={mobileDrawerAccount}
+            />
+          )}
+          {isMobile && !isMobileTopLevel && (
+            <Link className="um-mobile-back-button" to={mobileBackTarget} aria-label={t('返回')} data-native-back-target>
+              <ArrowLeft size={20} />
+            </Link>
+          )}
+          {windowNavigation}
+          {windowWorkspace}
+          {rightSidebarToggle}
+        </header>
+      )}
+      {isMobile && offlineBanner}
+      <div className="um-window-body flex flex-1 min-h-0 overflow-hidden">
+        {isMobile ? windowPanes : (
+          <>
+            <aside id="um-desktop-sidebar" data-tour="sidebar" aria-label={t('应用导航')} className="um-desktop-sidebar" style={{ width: sidebarCollapsed ? 0 : displayedDesktopSidebarWidth }} inert={sidebarCollapsed || undefined} data-collapsed={sidebarCollapsed || undefined} data-resizing={desktopSidebarPreview !== null || undefined}>
+              <div className="um-desktop-sidebar-inner" style={{ width: displayedDesktopSidebarWidth }}>
+                <div className="um-desktop-sidebar-header">
+                  <span className="um-desktop-sidebar-brand" aria-hidden="true">
+                    <svg viewBox="-2 4 100 100" width="20" height="20" focusable="false" fill="currentColor">
+                      <path d="M18 36C18 13 48 13 48 36C48 13 78 13 78 36V61C78 79 67 89 48 89S18 79 18 61Z" fill="none" stroke="currentColor" strokeWidth="12" strokeLinejoin="round" />
+                      <rect x="33" y="48" width="8" height="13" rx="4" />
+                      <rect x="56" y="48" width="8" height="13" rx="4" />
+                      <circle cx="90" cy="14" r="5" />
+                    </svg>
+                  </span>
+                  <SpaceSwitcher />
+                  <button type="button" className="um-agent-icon-button" aria-label={t('收起侧栏')} title={t('收起侧栏')} aria-controls="um-desktop-sidebar" onClick={() => setSidebarCollapsed(true)}><SidebarSimple size={17} /></button>
+                </div>
+                <nav className="um-desktop-primary-nav" aria-label={t('功能导航')}>
+                  {DESKTOP_NAV_ITEMS.map(({ to, icon: Icon }) => {
+                    const item = visibleNavItems.find(item => item.to === to);
+                    if (!item) return null;
+                    const current = isActive(item) ? 'page' : undefined;
+                    const content = <><Icon size={16} aria-hidden="true" /><span>{item.label}</span></>;
+                    return canEnter(item) ? <Link key={to} to={routeFor(to)} aria-current={current}>{content}</Link> : (
+                      <Tooltip key={to}>
+                        <TooltipTrigger asChild><span role="link" tabIndex={0} aria-disabled="true" aria-current={current} className="opacity-45 cursor-not-allowed">{content}</span></TooltipTrigger>
+                        <TooltipPortal><TooltipContent side="right" sideOffset={10}>{item.label}{t(' · 暂未开通')}</TooltipContent></TooltipPortal>
+                      </Tooltip>
+                    );
+                  })}
+                </nav>
+                <div ref={setDesktopSidebarHost} className="um-desktop-sidebar-context" />
+                <div className="um-desktop-sidebar-footer">
+                  {accountMenu}
+                  <div className="um-desktop-footer-actions">
+                    <NotificationBell />
+                    <Link to="/settings" className="um-agent-icon-button" aria-label={t('设置')} title={t('设置')}><Gear size={16} /></Link>
+                  </div>
+                </div>
+              </div>
+              <div className="um-desktop-sidebar-resize" role="separator" tabIndex={0} aria-orientation="vertical" aria-label={t('调整侧栏宽度')} aria-controls="um-desktop-sidebar" aria-valuemin={DESKTOP_SIDEBAR_MIN} aria-valuemax={DESKTOP_SIDEBAR_MAX} aria-valuenow={displayedDesktopSidebarWidth}
+                onDoubleClick={() => saveDesktopSidebarWidth(DESKTOP_SIDEBAR_DEFAULT)}
+                onKeyDown={event => {
+                  if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+                  event.preventDefault();
+                  saveDesktopSidebarWidth(desktopSidebarWidth + (event.key === 'ArrowLeft' ? -16 : 16));
+                }}
+                onPointerDown={event => {
+                  if (!event.isPrimary || event.button !== 0) return;
+                  event.preventDefault();
+                  event.currentTarget.focus({ preventScroll: true });
+                  event.currentTarget.setPointerCapture(event.pointerId);
+                  desktopSidebarDrag.current = { x: event.clientX, width: desktopSidebarWidth };
+                  setDesktopSidebarPreview(desktopSidebarWidth);
+                }}
+                onPointerMove={event => {
+                  const drag = desktopSidebarDrag.current;
+                  if (drag && event.currentTarget.hasPointerCapture(event.pointerId)) {
+                    setDesktopSidebarPreview(clampDesktopSidebarWidth(drag.width + event.clientX - drag.x));
+                  }
+                }}
+                onPointerUp={event => {
+                  const drag = desktopSidebarDrag.current;
+                  if (!drag || !event.currentTarget.hasPointerCapture(event.pointerId)) return;
+                  desktopSidebarDrag.current = null;
+                  setDesktopSidebarPreview(null);
+                  const width = drag.width + event.clientX - drag.x;
+                  if (width < 120) setSidebarCollapsed(true);
+                  else saveDesktopSidebarWidth(width);
+                }}
+                onLostPointerCapture={() => {
+                  desktopSidebarDrag.current = null;
+                  setDesktopSidebarPreview(null);
+                }}
+              />
+            </aside>
+            <div className="um-desktop-workspace">
+              <header className="um-window-toolbar um-desktop-workspace-toolbar" aria-label={t('工作区功能区')}>
+                {sidebarCollapsed && <button type="button" className="um-agent-icon-button" aria-label={t('展开侧栏')} title={t('展开侧栏')} aria-controls="um-desktop-sidebar" onClick={() => setSidebarCollapsed(false)}><SidebarSimple size={17} /></button>}
+                {windowNavigation}
+                {windowWorkspace}
+                {rightSidebarToggle}
+              </header>
+              {offlineBanner}
+              {windowPanes}
+            </div>
+          </>
+        )}
       </div>
       <Dialog open={inviteOpen} onOpenChange={setInviteOpen}>
         <DialogContent className="um-friend-invitation" onCloseAutoFocus={event => {
@@ -562,5 +668,6 @@ export const MainLayout: React.FC = () => {
       <AlertDialog open={showLogoutAlert} onOpenChange={setShowLogoutAlert}><AlertDialogContent className="rounded-lg border-border bg-card"><AlertDialogHeader><AlertDialogTitle>{t('确认退出登录？')}</AlertDialogTitle><AlertDialogDescription>{t('退出后需要重新登录才能访问学习记录和课程。')}{pendingLearningRecords > 0 && t(' 当前还有 {0} 条离线学习记录未同步，退出会清除这些记录，建议先返回桌面设置联网同步。', { 0: pendingLearningRecords })}</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>{t('返回')}</AlertDialogCancel><AlertDialogAction onClick={async () => { try { await api.post('/users/logout/'); } catch { /* Local logout remains available. */ } await queryClient.cancelQueries(); queryClient.clear(); logout(); navigate('/login', { replace: true }); }}>{t('确认退出')}</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
       {showTour && isTourPage && <GuidedTour steps={tourSteps} onDismiss={handleTourDismiss} />}
     </div>
+    </WorkspaceSidebarHostContext.Provider>
   </TooltipProvider>;
 };
