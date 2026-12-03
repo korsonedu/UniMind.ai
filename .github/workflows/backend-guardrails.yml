@@ -2,6 +2,7 @@ name: backend-guardrails
 
 on:
   push:
+    branches: [main]
     paths:
       - 'backend/**'
       - 'frontend/**'
@@ -14,17 +15,7 @@ on:
       - 'requirements.txt'
       - '.github/workflows/backend-guardrails.yml'
   pull_request:
-    paths:
-      - 'backend/**'
-      - 'frontend/**'
-      - 'scripts/**'
-      - 'deploy/unimind-learning-followups.*'
-      - 'deploy/unimind-celery-beat.service'
-      - 'Dockerfile'
-      - 'docker-compose.yml'
-      - '.dockerignore'
-      - 'requirements.txt'
-      - '.github/workflows/backend-guardrails.yml'
+    branches: [main]
 
 jobs:
   backend-checks:
