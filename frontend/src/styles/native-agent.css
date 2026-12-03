@@ -329,6 +329,12 @@
     background: transparent; color: var(--um-color-accent); font-weight: 600;
   }
   .um-desktop-sidebar-context .um-agent-sessions .um-agent-project-heading[data-current='true']:hover { background: var(--um-color-hover); }
+  .um-desktop-sidebar-context .um-agent-project-heading > .um-agent-icon-button {
+    width: 26px; height: 26px; opacity: 0;
+    transition: opacity 140ms ease, background-color var(--um-motion-fast), color var(--um-motion-fast);
+  }
+  .um-desktop-sidebar-context .um-agent-project-heading:is(:hover, :focus-within) > .um-agent-icon-button,
+  .um-desktop-sidebar-context .um-agent-project-heading > .um-agent-icon-button[data-state='open'] { opacity: 1; }
 
   .um-native-chat-bubble [data-native-message='user'] {
     background: var(--um-color-user-bubble); color: var(--um-color-user-bubble-ink);
@@ -341,12 +347,24 @@
   .um-native-chat-bubble [data-native-message='user'] .prose :is(code,pre) {
     background: color-mix(in srgb, var(--um-color-text) 7%, transparent);
   }
+  .um-native-chat-bubble .um-agent-feedback { opacity: 0.42; transition: opacity 160ms ease; }
+  .um-native-chat-bubble:is(:hover, :focus-within) .um-agent-feedback,
+  .um-native-chat-bubble .um-agent-feedback:has([aria-pressed='true']) { opacity: 1; }
 
+  .um-agent-chat-input { padding-bottom: 18px; position: relative; }
+  .um-agent-chat-body > :has(> .um-agent-scroll)::after {
+    content: ''; position: absolute; inset: auto 0 0; height: 16px; pointer-events: none;
+    background: linear-gradient(to top, var(--um-surface-1), transparent);
+  }
   .um-native-agent .um-agent-composer {
     background: var(--um-color-field); border: 0; border-radius: 14px;
     box-shadow: var(--um-composer-shadow); transition: background-color var(--um-motion-fast), box-shadow var(--um-motion-fast);
   }
-  .um-agent-composer.um-agent-compact-composer { padding: 6px 8px; }
+  .um-native-agent .um-agent-composer.um-agent-compact-composer {
+    border-radius: 16px; padding: 7px 9px 7px 14px; min-height: 50px; align-items: center;
+  }
+  .um-native-agent .um-agent-composer.um-agent-compact-composer textarea { padding-inline: 2px 8px; padding-block: 7px; }
+  .um-native-agent .um-agent-compact-composer > .um-agent-composer-actions { align-self: flex-end; }
   .um-native-agent .um-agent-composer:focus-within { background: var(--um-color-field-active); box-shadow: var(--um-composer-shadow-focus); }
   .um-agent-compact-send > span,
   :is(.um-agent-composer, .um-agent-composer-actions) .um-agent-send { background: var(--um-color-cta); color: var(--um-color-on-cta); }

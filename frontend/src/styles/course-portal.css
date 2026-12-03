@@ -315,6 +315,16 @@
   .um-portal-upper { grid-template-columns: minmax(0, 1.28fr) minmax(0, 1fr); gap: 16px; margin-bottom: 16px; }
   .um-course-portal .um-portal-card { padding: 20px 22px; background: var(--um-surface-1); border: 1px solid var(--um-color-border); border-radius: 12px; box-shadow: var(--um-card-shadow); }
   .um-course-resume.um-portal-card { background: var(--um-surface-2); }
+  .um-portal-resume-label { display: inline-flex; width: fit-content; padding: 3px 8px; border-radius: 6px; background: var(--um-color-accent-subtle); color: var(--um-color-accent); font-size: 12px; }
+  .um-portal-resume-label h2 { font-size: inherit; }
+  .um-course-resume progress { height: 6px; border-radius: 999px; margin: 4px 0 20px; }
+  .um-course-resume progress::-webkit-progress-bar { border-radius: 999px; }
+  .um-course-resume progress::-webkit-progress-value { border-radius: 999px; }
+  .um-course-resume progress::-moz-progress-bar { border-radius: 999px; }
+  .um-portal-resume-actions { padding-top: 14px; border-top: 1px solid var(--um-color-border); }
+  .um-portal-next li { padding: 10px 4px; border-top: 1px solid var(--um-color-border); }
+  .um-portal-icon-button { border-color: var(--um-color-border); border-radius: 7px; transition: background-color 140ms, border-color 140ms, color 140ms; }
+  .um-portal-icon-button:hover { background: var(--um-color-hover); border-color: var(--um-color-border-strong); color: var(--um-color-text); }
   .um-course-portal > .um-portal-card { margin-bottom: 16px; }
   .um-activity-card { --um-heat-1: inherit; --um-heat-2: inherit; --um-heat-3: inherit; --um-heat-4: inherit; }
   .um-heatmap-months { gap: 3px; }
