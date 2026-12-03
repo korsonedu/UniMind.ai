@@ -185,7 +185,7 @@ class QuizAITaskService:
                 'score': max_score if is_correct else 0.0,
                 'feedback': ai_feedback,
                 'analysis': ai_analysis,
-                'memorix_rating': 4 if is_correct else 1,
+                'memorix_rating': 3 if is_correct else 1,
             }
 
         template = ai.get_template('quizzes', 'grading_prompt.txt') or ''
@@ -229,11 +229,20 @@ class QuizAITaskService:
             raise ValueError('AI 判分结果缺少有效分数，请稍后重试。') from exc
         score = max(0.0, min(max_score, score))
 
+        normalized = (score / max_score) if max_score > 0 else 0.0
         try:
-            memorix_rating = int(parsed.get('memorix_rating', 2))
+            memorix_rating = int(parsed.get('memorix_rating', 3 if normalized >= 0.6 else 1))
         except Exception:
-            memorix_rating = 2
+            memorix_rating = 3 if normalized >= 0.6 else 1
         memorix_rating = min(4, max(1, memorix_rating))
+        if normalized < 0.6:
+            memorix_rating = 1
+        elif normalized < 0.75:
+            memorix_rating = 2
+        elif normalized < 0.95:
+            memorix_rating = min(3, max(2, memorix_rating))
+        else:
+            memorix_rating = max(3, memorix_rating)
 
         return {
             'score': score,

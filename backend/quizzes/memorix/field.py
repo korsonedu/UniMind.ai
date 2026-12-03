@@ -308,44 +308,48 @@ def ensure_u_entry(user_id: int, kp_id: int, retrievability: float):
         set_u_vector(user_id, u)
 
 
+def update_u_on_review(
+    user_id: int,
+    kp_id: int,
+    is_correct: bool,
+    retrievability: float,
+    institution_id=None,
+):
+    """
+    每次复习后即时更新当前 KP 的激活值 u_i，成功时向邻居传播，失败时衰减。
+    修复旧实现 u_i 只初始化不更新、答错永不降分的问题。
+    """
+    u = get_u_vector(user_id)
+    r_clamped = max(0.0, min(1.0, float(retrievability)))
+    if kp_id not in u:
+        u_i = max(0.15, r_clamped) if is_correct else min(0.35, r_clamped * 0.6)
+    elif is_correct:
+        u_i = min(1.0, u[kp_id] + 0.25 * (1.0 - u[kp_id]))
+    else:
+        u_i = max(0.0, u[kp_id] * 0.6)
+    u[kp_id] = u_i
+
+    if is_correct:
+        params = get_field_params(institution_id)
+        eta = params['eta']
+        if eta > 0 and u_i > 0.01:
+            adj_out = build_outgoing_adjacency(source_ids=[kp_id])
+            for neighbor_kp, w in adj_out.get(kp_id, []):
+                if w <= 0:
+                    continue
+                u_j = u.get(neighbor_kp, 0.0)
+                delta = eta * w * u_i * max(0.0, 1.0 - u_j)
+                if delta > 0.0001:
+                    u[neighbor_kp] = min(1.0, u_j + delta)
+
+    set_u_vector(user_id, u)
+
+
 def propagate_review(user_id: int, kp_id: int, retrievability: float, institution_id=None):
     """
-    成功复习 KP i 后，向邻居传播激活（按机构参数）。
-
-    对每条出边 i→j，权重 w_ij：
-        u_j += η × w_ij × u_i × (1 - u_j)
-
-    论文 §2.1 物理模型：转移量与复习者的掌握度成正比。
+    成功复习 KP i 后，更新自身激活并向邻居传播（按机构参数）。
     """
-    params = get_field_params(institution_id)
-    eta = params['eta']
-    if eta <= 0:
-        return
-
-    ensure_u_entry(user_id, kp_id, retrievability)
-
-    u = get_u_vector(user_id)
-    u_i = u.get(kp_id, retrievability)
-    if u_i <= 0.01:
-        return
-
-    adj_out = build_outgoing_adjacency(source_ids=[kp_id])
-    neighbors = adj_out.get(kp_id, [])
-    if not neighbors:
-        return
-
-    modified = False
-    for neighbor_kp, w in neighbors:
-        if w <= 0:
-            continue
-        u_j = u.get(neighbor_kp, 0.0)
-        delta = eta * w * u_i * max(0.0, 1.0 - u_j)
-        if delta > 0.0001:
-            u[neighbor_kp] = min(1.0, u_j + delta)
-            modified = True
-
-    if modified:
-        set_u_vector(user_id, u)
+    update_u_on_review(user_id, kp_id, True, retrievability, institution_id=institution_id)
 
 
 # ═══════════════════════════════════════════

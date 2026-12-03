@@ -36,11 +36,31 @@ def _subjective_type_label(question: Question) -> str:
     return '客观题'
 
 
+def _reconcile_memorix_rating(normalized_score: float, raw_rating: Any, *, is_objective: bool = False) -> int:
+    """Enforce deterministic consistency between grading score and Memorix rating (1-4).
+
+    Prevents contradictory evidence such as score=0 with memorix_rating=4 (Easy).
+    """
+    rating = min(4, max(1, safe_int(raw_rating, 3 if normalized_score >= 0.6 else 1)))
+    if normalized_score < 0.6:
+        return 1
+    if is_objective:
+        return 3
+    if normalized_score < 0.75:
+        return 2
+    if normalized_score < 0.95:
+        return min(3, max(2, rating))
+    return max(3, rating)
+
+
 @transaction.atomic
 def _apply_memorix_status(user: User, question: Question, normalized_score: float, memorix_rating: int, review_time=None) -> UserQuestionStatus:
     User.objects.select_for_update().get(pk=user.pk)
     status_obj, _ = UserQuestionStatus.objects.get_or_create(user=user, question=question)
-    status_obj = MemorixService.update_status(user_id=user.id, status=status_obj, rating=memorix_rating)
+    reconciled_rating = _reconcile_memorix_rating(
+        normalized_score, memorix_rating, is_objective=(question.q_type == 'objective'),
+    )
+    status_obj = MemorixService.update_status(user_id=user.id, status=status_obj, rating=reconciled_rating)
 
     if normalized_score < 0.6:
         UserQuestionStatus.objects.filter(pk=status_obj.pk).update(wrong_count=F('wrong_count') + 1)
@@ -63,7 +83,7 @@ def _grade_answer(question: Question, user_answer: Any, *, objective_only=False,
     if objective_only and question.q_type == 'objective':
         correct = bool(user_answer and user_answer == correct_answer)
         grade_data = {'score': max_score if correct else 0, 'feedback': ('Your answer matches the reference answer.' if correct else 'Your answer does not match the reference answer.') if language == 'en' else ('作答与标准答案一致。' if correct else '作答与标准答案不一致。'),
-                      'analysis': question.ai_answer or '', 'memorix_rating': 4 if correct else 1}
+                      'analysis': question.ai_answer or '', 'memorix_rating': 3 if correct else 1}
     else:
         grade_data = AIService.grade_question(
             language=language,
@@ -88,8 +108,11 @@ def _grade_answer(question: Question, user_answer: Any, *, objective_only=False,
         score_val = float(max_score if user_choice and user_choice == correct_choice else 0)
 
     normalized_score = score_val / max_score if max_score > 0 else 0
-    memorix_rating = safe_int(grade_data.get('memorix_rating', 2), 2)
-    memorix_rating = min(4, max(1, memorix_rating))
+    memorix_rating = _reconcile_memorix_rating(
+        normalized_score,
+        grade_data.get('memorix_rating', 3 if normalized_score >= 0.6 else 1),
+        is_objective=(question.q_type == 'objective'),
+    )
 
     return {
         'score': score_val,
@@ -544,7 +567,7 @@ def save_confirmed_questions(questions_data: List[Dict[str, Any]], institution=N
             else:
                 grading_points = str(q_data.get('grading_points') or '').strip() or AIService.default_grading_points(subjective_type)
 
-            Question.objects.create(
+            question = Question.objects.create(
                 knowledge_point_id=kp_id,
                 text=text,
                 q_type=q_type,

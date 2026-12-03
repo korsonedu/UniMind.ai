@@ -160,7 +160,8 @@ def test_multimodal_vision_routing_and_image_validation():
 
 
 @pytest.mark.django_db
-def test_estimate_user_mastery_and_wrong_question_misconception_breakdown(user):
+def test_estimate_user_mastery_and_wrong_question_misconception_breakdown(user, settings):
+    settings.UNIMIND_CONTENT_INSTITUTION_ID = 'global'
     from django.utils import timezone
     from quizzes.memorix.service import estimate_user_mastery
     from quizzes.models import ExamQuestionResult, KnowledgePoint, Question, QuizExam, UserQuestionStatus
@@ -191,3 +192,211 @@ def test_estimate_user_mastery_and_wrong_question_misconception_breakdown(user):
     assert "misconception_breakdown" in insights
     assert len(insights["misconception_breakdown"]) >= 1
     assert insights["misconception_breakdown"][0]["misconception_id"] == "fin_duration_convexity_sign"
+
+
+@pytest.mark.django_db
+def test_mastery_uses_peer_attempts_and_submission_order(user, django_user_model, settings):
+    settings.UNIMIND_CONTENT_INSTITUTION_ID = 'global'
+    from datetime import timedelta
+    from django.utils import timezone
+    from quizzes.memorix.service import estimate_user_mastery
+    from quizzes.models import ExamQuestionResult, KnowledgePoint, Question, QuizExam
+
+    peer = django_user_model.objects.create(username='mastery-peer')
+    point = KnowledgePoint.objects.create(name='折现率')
+    observed = Question.objects.create(knowledge_point=point, text='已作答题', difficulty_level='hard')
+    cold = Question.objects.create(knowledge_point=point, text='冷启动题', difficulty_level='hard')
+    now = timezone.now()
+
+    def record(owner, question, submission, grading, correct):
+        exam = QuizExam.objects.create(user=owner)
+        QuizExam.objects.filter(pk=exam.pk).update(created_at=submission)
+        ExamQuestionResult.objects.create(exam=exam, question=question, status='graded',
+            graded_at=grading, is_correct=correct, score=int(correct), max_score=1)
+
+    first = now - timedelta(days=3)
+    second = now - timedelta(days=2)
+    early_grade = now - timedelta(days=1)
+    record(peer, observed, first, early_grade, False)
+    first_prediction = estimate_user_mastery(user, [cold.pk], now=now)['predictions'][cold.pk]
+    assert first_prediction < 0.55
+    record(peer, observed, second, early_grade, True)
+    assert estimate_user_mastery(user, [cold.pk], now=now)['predictions'][cold.pk] > first_prediction
+
+    record(user, observed, first, now, False)
+    record(user, cold, second, early_grade, True)
+    before = estimate_user_mastery(user, [cold.pk], now=early_grade)
+    after = estimate_user_mastery(user, [cold.pk], now=now)
+    assert (before['history_count'], after['history_count']) == (1, 2)
+    assert after['knowledge_mastery'][point.pk]['observed_at'] == second.timestamp()
+
+
+
+def test_memorix_v3_weibull90_unbiased_gradient_and_rating_reconciliation():
+    from quizzes.ai_workflow import _reconcile_memorix_rating
+    from quizzes.memorix.optimizer import MEMORIX_DEFAULT_WEIGHTS
+
+    # 1. Weibull-90 scale anchor: R(S) == 0.90 identically for any k
+    for k in (0.5, 0.823, 1.0, 1.8):
+        opt = MemorixOptimizer()
+        opt.weights[W_WEIBULL_K] = k
+        assert abs(opt.predict_retrievability(10.0, 10.0) - 0.90) < 1e-9
+
+    # 2. Unbiased gradient: no sign-locked monotonic drift on calibrated reviews
+    opt = MemorixOptimizer()
+    rng = np.random.default_rng(2026)
+    cards = [[2.4, 5.0] for _ in range(30)]
+    g8_pos = g8_neg = 0
+    for step in range(400):
+        c = cards[step % len(cards)]
+        el = float(rng.uniform(0.5, max(1.0, c[0] * 1.5)))
+        r = opt.predict_retrievability(c[0], el)
+        y = 1 if rng.random() < r else 0
+        grade = 3 if y == 1 else 1
+        grad = opt._compute_gradient(grade, el, c[0], c[1], r, float(y))
+        if grad[8] > 1e-12:
+            g8_pos += 1
+        elif grad[8] < -1e-12:
+            g8_neg += 1
+        opt.update(grade, el, c[0], c[1], r)
+        c[0], c[1] = opt.update_stability(grade, c[0], c[1], r)
+        c[0] = min(c[0], 60.0)
+    assert g8_pos > 0 and g8_neg > 0
+    assert abs(opt.ema_weights[8] - MEMORIX_DEFAULT_WEIGHTS[8]) < 0.25
+
+    # 3. Score <-> memorix_rating reconciliation rejects contradictory 0-score + rating=4
+    assert _reconcile_memorix_rating(0.0, 4) == 1
+    assert _reconcile_memorix_rating(0.59, 4) == 1
+    assert _reconcile_memorix_rating(0.65, 4) == 2
+    assert _reconcile_memorix_rating(0.85, 4) == 3
+    assert _reconcile_memorix_rating(1.0, 4) == 4
+    assert _reconcile_memorix_rating(1.0, 4, is_objective=True) == 3
+
+
+def test_memorix_kt_v3_distinguishes_same_kc_items_and_time_gaps():
+    est = UnifiedMasteryEstimator(
+        kc_priors={"kc1": 0.70},
+        question_priors={"A": 0.70, "B": 0.70},
+    )
+    # Student 1: fails A, passes B; Student 2: fails B, passes A -> predicting A must differ!
+    s1, s2 = StudentMasteryState(), StudentMasteryState()
+    est.update_question(s1, ("kc1",), False, question_id="A", ts_sec=1000.0)
+    est.update_question(s1, ("kc1",), True, question_id="B", ts_sec=1000.0)
+    est.update_question(s2, ("kc1",), False, question_id="B", ts_sec=1000.0)
+    est.update_question(s2, ("kc1",), True, question_id="A", ts_sec=1000.0)
+    p1_a = est.predict_question(s1, ("kc1",), question_id="A", ts_sec=2000.0)
+    p2_a = est.predict_question(s2, ("kc1",), question_id="A", ts_sec=2000.0)
+    assert p2_a > p1_a + 0.10
+
+    # Time-aware momentum: dt==0 carries stronger local momentum than 14 days later
+    s_time = StudentMasteryState()
+    est.update_question(s_time, ("kc1",), False, question_id="A", ts_sec=1000.0)
+    p_same_ts = est.predict_question(s_time, ("kc1",), question_id="B", ts_sec=1000.0)
+    p_14d_later = est.predict_question(s_time, ("kc1",), question_id="B", ts_sec=1000.0 + 14 * 86400.0)
+    assert p_14d_later > p_same_ts + 0.03
+
+
+@pytest.mark.django_db
+def test_memorix_service_matches_optimizer_transition_and_uses_ema(user):
+    from datetime import timedelta
+    from django.utils import timezone
+    from quizzes.memorix.service import MemorixService
+    from quizzes.models import KnowledgePoint, MemorixProfile, Question, UserQuestionStatus
+
+    kp = KnowledgePoint.objects.create(name="CAPM", subject="金融431")
+    q = Question.objects.create(knowledge_point=kp, text="CAPM 贝塔系数", correct_answer="A")
+    status = UserQuestionStatus.objects.create(user=user, question=q)
+
+    # First review
+    status = MemorixService.update_status(user.id, status, rating=3)
+    assert status.reps == 1
+    assert status.next_review_at is not None
+
+    # Simulate 3 days later and verify service matches optimizer.update_stability exactly
+    prev_s, prev_d = status.stability, status.difficulty
+    three_days_ago = timezone.now() - timedelta(days=3)
+    UserQuestionStatus.objects.filter(pk=status.pk).update(last_review=three_days_ago)
+    status.refresh_from_db()
+
+    profile = MemorixProfile.objects.get(user=user)
+    opt = MemorixOptimizer()
+    expected_r = opt.predict_retrievability(prev_s, 3.0, use_ema=True)
+    expected_s, expected_d = opt.update_stability(3, prev_s, prev_d, expected_r, use_ema=True)
+
+    status = MemorixService.update_status(user.id, status, rating=3)
+    assert abs(status.difficulty - expected_d) < 0.05
+    assert abs(status.stability - expected_s) < 0.25
+    profile.refresh_from_db()
+    assert profile.total_reviews_used == 1
+
+
+@pytest.mark.django_db
+def test_memorix_snapshot_roundtrip_hotload_causal_guard_and_new_question_merge(user, settings, tmp_path):
+    settings.UNIMIND_CONTENT_INSTITUTION_ID = 'global'
+    from datetime import timedelta
+    from django.utils import timezone
+    from quizzes.memorix.service import estimate_user_mastery
+    from quizzes.memorix.snapshot_trainer import clear_snapshot_cache, snapshot_path
+    from quizzes.models import ExamQuestionResult, KnowledgePoint, Question, QuizExam
+
+    settings.MEMORIX_SNAPSHOT_DIR = str(tmp_path)
+    clear_snapshot_cache()
+
+    kp = KnowledgePoint.objects.create(name="收益率曲线", subject="金融431")
+    q1 = Question.objects.create(knowledge_point=kp, text="即期利率", correct_answer="A")
+    q2 = Question.objects.create(knowledge_point=kp, text="远期利率", correct_answer="B")
+    q_new = Question.objects.create(knowledge_point=kp, text="新增题", correct_answer="C", difficulty_level="hard")
+
+    # Build a synthetic population model and persist as pickle-free .npz snapshot
+    rng = np.random.default_rng(7)
+    seqs = []
+    for u_i in range(40):
+        th = float(rng.normal(0, 1))
+        seq = []
+        for step in range(8):
+            q = q1.id if step % 2 == 0 else q2.id
+            p = 1.0 / (1.0 + np.exp(-(th + (0.6 if q == q1.id else -0.6))))
+            seq.append((q, (kp.id,), int(rng.random() < p), float(1000 + step * 60)))
+        seqs.append(seq)
+    fitted = UnifiedMasteryEstimator.fit_population(
+        seqs[:30], latent_dim=4, n_irt_iters=6, n_mirt_iters=4,
+        fit_pair_transitions=False, readout_mode="linear", calibration_sequences=seqs[30:],
+    )
+
+    now = timezone.now()
+    cutoff = now - timedelta(hours=1)
+    snap_file = fitted.save_snapshot(
+        snapshot_path(None),
+        metadata={"scope_id": None, "trained_cutoff": cutoff.isoformat(), "latent_dim": 4},
+    )
+    reloaded, meta = UnifiedMasteryEstimator.load_snapshot(snap_file)
+    assert meta["latent_dim"] == 4
+    s_a, s_b = StudentMasteryState(), StudentMasteryState()
+    assert abs(
+        fitted.update_question(s_a, (kp.id,), True, question_id=q1.id, ts_sec=100.0)
+        - reloaded.update_question(s_b, (kp.id,), True, question_id=q1.id, ts_sec=100.0)
+    ) < 1e-5
+    assert abs(
+        fitted.predict_question(s_a, (kp.id,), question_id=q2.id, ts_sec=160.0)
+        - reloaded.predict_question(s_b, (kp.id,), question_id=q2.id, ts_sec=160.0)
+    ) < 1e-5
+
+    # Record one attempt for user and verify hot-load at now (after cutoff) + unseen q_new merge
+    exam = QuizExam.objects.create(user=user, status="completed")
+    QuizExam.objects.filter(pk=exam.pk).update(created_at=now - timedelta(minutes=10))
+    ExamQuestionResult.objects.create(
+        exam=exam, question=q1, position=1, status="graded",
+        is_correct=True, score=10, max_score=10, graded_at=now - timedelta(minutes=5),
+    )
+
+    res_hot = estimate_user_mastery(user, [q1.id, q2.id, q_new.id], now=now)
+    assert res_hot["model_source"] == "snapshot"
+    assert set(res_hot["predictions"].keys()) == {q1.id, q2.id, q_new.id}
+    assert all(0.0 < v < 1.0 for v in res_hot["predictions"].values())
+
+    # Causal safety: querying BEFORE snapshot trained_cutoff must NOT use future snapshot
+    res_past = estimate_user_mastery(user, [q1.id, q2.id], now=cutoff - timedelta(minutes=1))
+    assert res_past["model_source"] == "online_fallback"
+    clear_snapshot_cache()
+
+

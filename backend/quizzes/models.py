@@ -60,6 +60,9 @@ class Question(models.Model):
     }
     
     knowledge_point = models.ForeignKey(KnowledgePoint, on_delete=models.SET_NULL, null=True, blank=True, related_name='questions')
+    additional_knowledge_points = models.ManyToManyField(
+        KnowledgePoint, blank=True, related_name='additional_questions', verbose_name='附加考点',
+    )
     text = models.TextField(verbose_name="题目内容")
     q_type = models.CharField(max_length=20, choices=QUESTION_TYPES, default='objective', db_index=True)
     subjective_type = models.CharField(max_length=20, choices=SUBJECTIVE_TYPES, blank=True, null=True, verbose_name="主观题类型")
@@ -88,6 +91,22 @@ class Question(models.Model):
         if self.subjective_type == 'short': return 10
         if self.subjective_type == 'essay': return 20
         return 10
+
+    def set_additional_knowledge_tags(self, codes):
+        """Persist the classifier's unambiguous, same-institution leaf codes."""
+        if not isinstance(codes, list) or not codes:
+            return
+        matches = {}
+        duplicates = set()
+        for code, pk in KnowledgePoint.objects.filter(
+            code__in=[code for code in codes if isinstance(code, str) and code],
+            level='kp', institution_id=self.institution_id,
+        ).values_list('code', 'pk'):
+            if code in matches:
+                duplicates.add(code)
+            matches[code] = pk
+        ids = [pk for code, pk in matches.items() if code not in duplicates and pk != self.knowledge_point_id]
+        self.additional_knowledge_points.set(ids)
 
     def __str__(self):
         return f"[{self.get_q_type_display()}] {self.text[:30]}"
@@ -229,6 +248,7 @@ class ExamQuestionResult(models.Model):
     error_type = models.CharField(max_length=32, blank=True, default='')
     error_metadata = models.JSONField(default=dict, blank=True)
     question_snapshot = models.JSONField(default=dict, blank=True)
+    mastery_knowledge_point_ids = models.JSONField(null=True, blank=True, editable=False)
     attempts = models.PositiveIntegerField(default=0)
     graded_at = models.DateTimeField(null=True, blank=True)
 

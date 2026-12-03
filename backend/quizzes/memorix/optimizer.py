@@ -111,22 +111,17 @@ W_EMBED_STR = 18              # w18
 W_COST_SENS = 19              # w19
 
 
+LN_09 = math.log(0.9)  # Anchor R(S) = 0.9^((S/S)^k) = 0.90 identically for all k
+
+
 class MemorixOptimizer:
     """
     Self-evolving memory scheduler with online learning.
 
-    Usage:
-        opt = MemorixOptimizer(user_weights=None)  # None = use global prior
-
-        # After each review:
-        opt.update(user_answer_grade=3, elapsed_days=2.5, stability=3.1,
-                    difficulty=5.0, knowledge_embedding=np.array([0.1, -0.2, ...]))
-
-        # Predict retrievability at time t:
-        r = opt.predict_retrievability(stability=3.1, elapsed_days=2.5)
-
-        # Get optimal review interval:
-        next_days = opt.schedule_next_review(stability=3.1, difficulty=5.0)
+    Forgetting curve (Weibull-90):
+        R(t) = 0.9^((t / S)^k) = exp(ln(0.9) * (t / S)^k)
+    Anchoring at R(S) = 0.90 aligns the Weibull shape parameter k with the FSRS-scale
+    stability weights (w0..w16), so stability S is always the exact 90%-retention interval.
     """
 
     def __init__(
@@ -147,27 +142,43 @@ class MemorixOptimizer:
         # Per-user gradient history for momentum
         self.velocity = np.zeros_like(self.weights)
 
+    def serving_weights(self) -> np.ndarray:
+        """Return EMA-smoothed weights used for production prediction & scheduling."""
+        return self.ema_weights
+
     # ── Core Forgetting Model ─────────────────────────────────────
 
-    def predict_retrievability(self, stability: float, elapsed_days: float) -> float:
+    def predict_retrievability(
+        self,
+        stability: float,
+        elapsed_days: float,
+        *,
+        use_ema: bool = False,
+    ) -> float:
         """
-        Weibull-based forgetting curve: R(t) = exp(-(t/λ)^k)
-        - λ (lambda) = stability: scale parameter (larger = slower forgetting)
-        - k = Weibull shape: <1 means fast initial decay, plateauing
-                              >1 means accelerating decay after threshold
+        Weibull-90 forgetting curve: R(t) = 0.9^((t / S)^k) = exp(ln(0.9) * (t / S)^k).
+        - S = stability: exact interval (days) at which R(S) == 0.90
+        - k = Weibull shape: <1 fast initial decay, >1 accelerating late decay
         """
-        k = max(0.1, min(5.0, self.weights[W_WEIBULL_K]))
+        w = self.ema_weights if use_ema else self.weights
+        k = max(0.1, min(5.0, float(w[W_WEIBULL_K])))
         if stability <= 0:
             return 0.0
-        t_over_lambda = max(0.0, elapsed_days / max(stability, 0.01))
-        return float(math.exp(-(t_over_lambda ** k)))
+        t_over_s = max(0.0, float(elapsed_days) / max(float(stability), 0.01))
+        exponent = LN_09 * (t_over_s ** k)
+        return float(math.exp(max(-50.0, exponent)))
 
     def _predict_retrievability_batch(
-        self, stability: np.ndarray, elapsed_days: np.ndarray
+        self,
+        stability: np.ndarray,
+        elapsed_days: np.ndarray,
+        *,
+        use_ema: bool = False,
     ) -> np.ndarray:
-        k = max(0.1, min(5.0, self.weights[W_WEIBULL_K]))
+        w = self.ema_weights if use_ema else self.weights
+        k = max(0.1, min(5.0, float(w[W_WEIBULL_K])))
         stability = np.maximum(stability, 0.01)
-        return np.exp(-((elapsed_days / stability) ** k))
+        return np.exp(np.maximum(-50.0, LN_09 * ((np.maximum(elapsed_days, 0.0) / stability) ** k)))
 
     # ── Stability / Difficulty Update ─────────────────────────────
 
@@ -178,58 +189,53 @@ class MemorixOptimizer:
         difficulty: float,
         retrievability: float,
         knowledge_embedding: Optional[np.ndarray] = None,
+        *,
+        use_ema: bool = False,
     ) -> Tuple[float, float]:
         """
         Update stability and difficulty after a review.
         Returns (new_stability, new_difficulty).
-
-        Core stability/difficulty update, enhanced with:
-        - Weibull shape influence on stability delta
-        - Contextual embedding boost for familiar domains
         """
-        w = self.weights
+        w = self.ema_weights if use_ema else self.weights
         grade = max(1, min(4, grade))
-        stability = max(0.01, stability)
+        stability = max(0.01, float(stability))
 
         # ── Difficulty update ──
-        difficulty_delta = w[W_DELTA_D] * (grade - 3)
-        difficulty = difficulty - difficulty_delta
-        difficulty = w[W_D_REVERT] * w[W_INIT_D] + (1 - w[W_D_REVERT]) * difficulty
+        difficulty_delta = float(w[W_DELTA_D]) * (grade - 3)
+        difficulty = float(difficulty) - difficulty_delta
+        difficulty = float(w[W_D_REVERT]) * float(w[W_INIT_D]) + (1.0 - float(w[W_D_REVERT])) * difficulty
         difficulty = max(1.0, min(10.0, difficulty))
 
         # ── Stability update ──
         if grade == 1:  # Again — lapse
             new_stability = (
-                w[W_S_LAPSE_BASE]
-                * (difficulty ** -w[W_S_LAPSE_DIFF])
-                * ((stability + 1) ** w[W_S_LAPSE_STAB] - 1)
-                * math.exp(w[W_S_LAPSE_RET] * (1 - retrievability))
+                float(w[W_S_LAPSE_BASE])
+                * (difficulty ** -float(w[W_S_LAPSE_DIFF]))
+                * ((stability + 1.0) ** float(w[W_S_LAPSE_STAB]) - 1.0)
+                * math.exp(float(w[W_S_LAPSE_RET]) * (1.0 - retrievability))
             )
         else:
-            # Success: grade ∈ {2, 3, 4}
+            # Success: grade in {2, 3, 4}
             s_inc = (
-                math.exp(w[W_S_INC_BASE])
-                * (11 - difficulty)
-                * (stability ** -w[W_S_INC_DIFF])
-                * (math.exp(w[W_S_INC_RET] * (1 - retrievability)) - 1)
+                math.exp(float(w[W_S_INC_BASE]))
+                * (11.0 - difficulty)
+                * (stability ** -float(w[W_S_INC_DIFF]))
+                * (math.exp(float(w[W_S_INC_RET]) * (1.0 - retrievability)) - 1.0)
             )
             if grade == 2:  # Hard
-                new_stability = stability * (1 + s_inc * w[W_S_HARD_MUL])
+                new_stability = stability * (1.0 + s_inc * float(w[W_S_HARD_MUL]))
             elif grade == 3:  # Good
-                new_stability = stability * (1 + s_inc)
+                new_stability = stability * (1.0 + s_inc)
             else:  # Easy
-                new_stability = stability * (1 + s_inc * w[W_S_EASY_MUL])
+                new_stability = stability * (1.0 + s_inc * float(w[W_S_EASY_MUL]))
 
         # ── Contextual embedding boost ──
         if knowledge_embedding is not None:
-            embed_strength = w[W_EMBED_STR]
-            # Dot product: alignment between item and domain knowledge
+            embed_strength = float(w[W_EMBED_STR])
             alignment = float(np.dot(knowledge_embedding[:8], w[:8]) / 8.0)
-            # Positive alignment boosts stability, negative reduces it
-            boost = math.exp(embed_strength * alignment)
-            new_stability *= boost
+            new_stability *= math.exp(max(-2.0, min(2.0, embed_strength * alignment)))
 
-        new_stability = max(0.01, new_stability)
+        new_stability = max(0.01, min(3650.0, float(new_stability)))
         return new_stability, difficulty
 
     # ── Online Learning (Gradient Update) ──────────────────────────
@@ -242,9 +248,10 @@ class MemorixOptimizer:
         difficulty: float,
         retrievability_pred: Optional[float] = None,
         knowledge_embedding: Optional[np.ndarray] = None,
+        prev_transition: Optional[Tuple[int, float, float, float]] = None,
     ) -> Dict:
         """
-        Perform one online learning step after observing a review outcome.
+        Perform one unbiased online learning step after observing a review outcome.
         Returns diagnostics dict.
         """
         if retrievability_pred is None:
@@ -252,13 +259,7 @@ class MemorixOptimizer:
 
         # Binary outcome: 1 = recalled (grade > 1), 0 = forgotten (grade == 1)
         y = 1.0 if grade > 1 else 0.0
-
-        # Brier score: (R_pred - y)²
         brier = (retrievability_pred - y) ** 2
-
-        # ── Compute gradient of Brier loss w.r.t. weights ──
-        # dL/dw_i = 2 * (R_pred - y) * dR_pred/dw_i
-        # We use a finite-difference approximation for the Jacobian
 
         grad = self._compute_gradient(
             grade=grade,
@@ -268,6 +269,7 @@ class MemorixOptimizer:
             retrievability_pred=retrievability_pred,
             y=y,
             knowledge_embedding=knowledge_embedding,
+            prev_transition=prev_transition,
         )
 
         # ── Nesterov momentum ──
@@ -280,11 +282,9 @@ class MemorixOptimizer:
         self._clamp_weights()
 
         # ── EMA update for stable serving weights ──
-        self.ema_weights = self.ema_decay * self.ema_weights + (1 - self.ema_decay) * self.weights
+        self.ema_weights = self.ema_decay * self.ema_weights + (1.0 - self.ema_decay) * self.weights
 
         self.update_count += 1
-
-        # ── Adaptive learning rate decay ──
         if self.update_count % 100 == 0:
             self.lr = max(0.001, self.lr * 0.95)
 
@@ -327,60 +327,79 @@ class MemorixOptimizer:
         retrievability_pred: float,
         y: float,
         knowledge_embedding: Optional[np.ndarray] = None,
+        prev_transition: Optional[Tuple[int, float, float, float]] = None,
     ) -> np.ndarray:
-        """Gradient of Brier loss w.r.t. both Weibull k and stability/difficulty weights.
+        """Unbiased gradient of Brier loss w.r.t. Weibull k and stability/difficulty weights.
 
-        Combines:
-          1. Direct sensitivity dL/dw_17 via R(t; stability, k)
-          2. Stability-transition sensitivity dL/dS * dS_next/dw_i so initial/growth/lapse
-             weights actively adapt online instead of receiving zero gradient.
+        CRITICAL: dS_curr/dw MUST NOT depend on the current observed label `y` (or `grade`),
+        otherwise (R_pred - y) and dS/dw become sign-locked and push growth weights monotonically
+        up and lapse weights monotonically down even for a perfectly calibrated learner.
+
+        When `prev_transition=(prev_grade, prev_s, prev_d, prev_r)` is provided, computes the
+        exact previous-step Jacobian dS_curr/dw. Otherwise uses a label-free expected-transition
+        Jacobian weighted solely by pre-observation `retrievability_pred`, ensuring E[grad] == 0
+        whenever E[y | x] == retrievability_pred.
         """
         eps = 1e-5
         grad = np.zeros_like(self.weights)
         base_loss = (retrievability_pred - y) ** 2
 
-        # 1. Direct gradient for Weibull shape k (w17)
+        # 1. Exact direct gradient for Weibull shape k (w17)
         orig_k = self.weights[W_WEIBULL_K]
         self.weights[W_WEIBULL_K] = orig_k + eps
         r_plus = self.predict_retrievability(stability, elapsed_days)
         self.weights[W_WEIBULL_K] = orig_k
         grad[W_WEIBULL_K] = ((r_plus - y) ** 2 - base_loss) / eps
 
-        # 2. Chain-rule sensitivity through stability S: dL/dS = 2(R - y) * dR/dS
+        # 2. Exact dR/dS for Weibull-90: R = exp(ln(0.9) * (t/S)^k)
+        #    dR/dS = R * (-ln(0.9)) * k * (t/S)^k / S  > 0
         s_safe = max(0.01, float(stability))
         t_safe = max(0.0, float(elapsed_days))
         k = max(0.1, min(5.0, float(self.weights[W_WEIBULL_K])))
         if t_safe > 0.0 and retrievability_pred > 1e-9:
-            dr_ds = retrievability_pred * k * ((t_safe / s_safe) ** k) / s_safe
+            dr_ds = retrievability_pred * (-LN_09) * k * ((t_safe / s_safe) ** k) / s_safe
         else:
             dr_ds = 0.0
         dl_ds = 2.0 * (retrievability_pred - y) * dr_ds
 
         if abs(dl_ds) > 1e-12:
-            base_s_next, _ = self.update_stability(
-                grade=grade,
-                stability=s_safe,
-                difficulty=difficulty,
-                retrievability=retrievability_pred,
-                knowledge_embedding=knowledge_embedding,
-            )
-            scale = s_safe / max(base_s_next, 0.01)
+            if prev_transition is not None:
+                p_grade, p_s, p_d, p_r = prev_transition
+                # Exact causal transition that produced current stability
+                components = [(1.0, p_grade, max(0.01, p_s), p_d, p_r)]
+            else:
+                # Label-free expected transition weighted ONLY by pre-observation R_pred
+                r_clamped = max(0.05, min(0.95, float(retrievability_pred)))
+                components = [
+                    (r_clamped, 3, s_safe, float(difficulty), r_clamped),
+                    (1.0 - r_clamped, 1, s_safe, float(difficulty), r_clamped),
+                ]
+
+            base_vals = [
+                self.update_stability(
+                    grade=g_c, stability=s_c, difficulty=d_c,
+                    retrievability=r_c, knowledge_embedding=knowledge_embedding,
+                )[0]
+                for _, g_c, s_c, d_c, r_c in components
+            ]
             for i in range(len(self.weights)):
                 if i in (W_WEIBULL_K, W_COST_SENS):
                     continue
+                if i < 4:
+                    # Only attribute to initial stability weights if no prior transition or matching prev_grade
+                    if prev_transition is not None and i == prev_transition[0] - 1 and prev_transition[1] <= 0.01:
+                        grad[i] = dl_ds
+                    continue
                 orig = self.weights[i]
                 self.weights[i] = orig + eps
-                if i < 4 and i == grade - 1:
-                    ds_dw = 1.0
-                else:
-                    s_next_plus, _ = self.update_stability(
-                        grade=grade,
-                        stability=s_safe,
-                        difficulty=difficulty,
-                        retrievability=retrievability_pred,
-                        knowledge_embedding=knowledge_embedding,
+                ds_dw = 0.0
+                for (wt_c, g_c, s_c, d_c, r_c), base_s in zip(components, base_vals):
+                    s_plus, _ = self.update_stability(
+                        grade=g_c, stability=s_c, difficulty=d_c,
+                        retrievability=r_c, knowledge_embedding=knowledge_embedding,
                     )
-                    ds_dw = ((s_next_plus - base_s_next) / eps) * scale
+                    scale = s_safe / max(base_s, 0.01)
+                    ds_dw += wt_c * ((s_plus - base_s) / eps) * scale
                 self.weights[i] = orig
                 grad[i] = dl_ds * ds_dw
 
@@ -393,27 +412,27 @@ class MemorixOptimizer:
         stability: float,
         difficulty: float,
         target_retrievability: float = 0.90,
+        *,
+        use_ema: bool = False,
     ) -> float:
         """
-        Compute the optimal interval (in days) before the next review.
+        Compute the optimal interval (in days) before the next review using Weibull-90.
 
-        Minimizes expected regret R(t) = (1 - retrievability(t)) + α * log(1 + t)
-        subject to not exceeding the interval where retrievability hits target_retrievability.
+        Minimizes expected regret R(t) = (1 - retrievability(t)) + alpha * log(1 + t)
+        anchored to the exact Weibull-90 target interval t_target = S * (ln(target_r)/ln(0.9))^(1/k).
         """
-        alpha = max(0.005, float(self.weights[W_COST_SENS]))
-        k = max(0.1, min(5.0, float(self.weights[W_WEIBULL_K])))
+        w = self.ema_weights if use_ema else self.weights
+        alpha = max(0.005, float(w[W_COST_SENS]))
+        k = max(0.1, min(5.0, float(w[W_WEIBULL_K])))
         s_safe = max(0.01, float(stability))
 
-        # Upper bound from target retrievability: exp(-(t/S)^k) = target_r
         target_r = max(0.05, min(0.99, float(target_retrievability)))
-        t_target = s_safe * ((-math.log(target_r)) ** (1.0 / k))
+        t_target = s_safe * ((math.log(target_r) / LN_09) ** (1.0 / k))
         hi = max(0.2, min(365.0, max(t_target, s_safe * 2.0)))
         lo = 0.1
 
-        # Golden-section search minimizing regret(t) = (1 - R(t)) + alpha * log(1 + t)
-        # while preferring review before retrievability drops below target_r
         def objective(t: float) -> float:
-            r = math.exp(-((t / s_safe) ** k))
+            r = math.exp(max(-50.0, LN_09 * ((t / s_safe) ** k)))
             penalty = max(0.0, target_r - r) * 5.0
             return (1.0 - r) + alpha * math.log(1.0 + t) + penalty
 

@@ -182,33 +182,96 @@ class IRTEstimator:
 
     @staticmethod
     def _estimate_for_institution(inst, min_responses: int, dry_run: bool):
-        """单个机构的 IRT 参数估计"""
+        """单个机构的无泄露联合交替 MAP 2PL/3PL IRT 参数估计。
+
+        先跨全量作答记录联合交替估计学生全局能力 θ_u 与题目难度/区分度 (a_q, b_q)，
+        彻底消除旧版用同题 UserQuestionStatus.stability 初始化 θ 造成的目标泄露；
+        再对样本量 >= min_responses 的题目做 3PL MLE 精估，并回估分知识点学生能力。
+        """
         from quizzes.models import GradingRecord, ItemParameter, UserAbility, Question
 
-        # Step 1: 收集该机构的所有 GradingRecord
-        records = GradingRecord.objects.filter(
-            user__institution=inst
-        ).select_related('question').order_by('question_id')
-        question_responses: dict[int, list[dict]] = {}
-        for r in records:
-            if not r.question_id:
-                continue
-            # 用 UserQuestionStatus.stability 映射初始 θ
-            from quizzes.models import UserQuestionStatus
-            uqs = UserQuestionStatus.objects.filter(
-                user_id=r.user_id, question_id=r.question_id
-            ).first()
-            init_theta = 0.0
-            if uqs and uqs.stability > 1:
-                # stability ∈ [1, ∞) → θ ∈ [-2, 2]
-                init_theta = min(2.0, max(-2.0, math.log(uqs.stability) / 2.0 - 1.0))
+        # Step 1: 收集该机构的所有 GradingRecord（单次查询，无 N+1）
+        records = list(
+            GradingRecord.objects.filter(
+                user__institution=inst,
+                question_id__isnull=False,
+            ).values_list('user_id', 'question_id', 'is_correct')
+        )
+        if not records:
+            return {
+                'items_estimated': 0,
+                'users_estimated': 0,
+                'message': '没有满足最小答题数要求的题目',
+                'min_responses': min_responses,
+            }
 
-            question_responses.setdefault(r.question_id, []).append({
-                'theta': init_theta,
-                'is_correct': r.is_correct,
+        # Step 2: 跨题联合交替 MAP 2PL 估计学生全局 θ_u（严格无同题泄露）
+        u_map: dict[int, int] = {}
+        q_map: dict[int, int] = {}
+        u_idx_list: list[int] = []
+        q_idx_list: list[int] = []
+        y_list: list[float] = []
+        for uid, qid, ok in records:
+            ui = u_map.setdefault(uid, len(u_map))
+            qi = q_map.setdefault(qid, len(q_map))
+            u_idx_list.append(ui)
+            q_idx_list.append(qi)
+            y_list.append(1.0 if ok else 0.0)
+
+        u_arr = np.asarray(u_idx_list, dtype=np.int32)
+        q_arr = np.asarray(q_idx_list, dtype=np.int32)
+        y_arr = np.asarray(y_list, dtype=np.float64)
+        n_u, n_q = len(u_map), len(q_map)
+
+        gmean = float(np.clip(y_arr.mean(), 0.02, 0.98))
+        mu = math.log(gmean / (1.0 - gmean))
+        theta_vec = np.zeros(n_u, dtype=np.float64)
+        b_vec = np.zeros(n_q, dtype=np.float64)
+        a_vec = np.ones(n_q, dtype=np.float64)
+
+        for it in range(10):
+            z = np.clip(mu + a_vec[q_arr] * theta_vec[u_arr] + b_vec[q_arr], -20.0, 20.0)
+            p = 1.0 / (1.0 + np.exp(-z))
+            w = np.clip(p * (1.0 - p), 1e-4, 0.25)
+            err = y_arr - p
+            g_b = np.bincount(q_arr, weights=err, minlength=n_q) - 5.0 * b_vec
+            h_b = np.bincount(q_arr, weights=w, minlength=n_q) + 5.0
+            b_vec += np.clip(g_b / h_b, -1.5, 1.5)
+
+            z = np.clip(mu + a_vec[q_arr] * theta_vec[u_arr] + b_vec[q_arr], -20.0, 20.0)
+            p = 1.0 / (1.0 + np.exp(-z))
+            w = np.clip(p * (1.0 - p), 1e-4, 0.25)
+            err = y_arr - p
+            aq = a_vec[q_arr]
+            g_u = np.bincount(u_arr, weights=err * aq, minlength=n_u) - 1.0 * theta_vec
+            h_u = np.bincount(u_arr, weights=w * aq * aq, minlength=n_u) + 1.0
+            theta_vec += np.clip(g_u / h_u, -1.5, 1.5)
+
+            th_m = float(theta_vec.mean())
+            th_s = max(float(theta_vec.std()), 1e-6)
+            b_vec += a_vec * th_m
+            theta_vec = (theta_vec - th_m) / th_s
+            a_vec *= th_s
+
+            if it >= 2:
+                z = np.clip(mu + a_vec[q_arr] * theta_vec[u_arr] + b_vec[q_arr], -20.0, 20.0)
+                p = 1.0 / (1.0 + np.exp(-z))
+                w = np.clip(p * (1.0 - p), 1e-4, 0.25)
+                err = y_arr - p
+                th = theta_vec[u_arr]
+                g_a = np.bincount(q_arr, weights=err * th, minlength=n_q) - 15.0 * (a_vec - 1.0)
+                h_a = np.bincount(q_arr, weights=w * th * th, minlength=n_q) + 15.0
+                a_vec = np.clip(a_vec + np.clip(g_a / h_a, -0.5, 0.5), 0.2, 3.5)
+
+        user_theta = {uid: float(np.clip(theta_vec[ui], -3.0, 3.0)) for uid, ui in u_map.items()}
+        question_responses: dict[int, list[dict]] = {}
+        for uid, qid, ok in records:
+            question_responses.setdefault(qid, []).append({
+                'theta': user_theta[uid],
+                'is_correct': bool(ok),
             })
 
-        # Step 2: 估计题目参数
+        # Step 3: 对样本充足的题目做 3PL 精估
         estimated_items: dict[int, ItemEstimate] = {}
         for qid, responses in question_responses.items():
             if len(responses) < min_responses:
@@ -242,16 +305,15 @@ class IRTEstimator:
                 'min_responses': min_responses,
             }
 
-        # Step 3: 估计学生能力
+        # Step 4: 基于估计的题目参数回估学生全局 & 分知识点能力
         user_responses: dict[int, list[dict]] = {}
-        for r in records:
-            if r.question_id in estimated_items:
-                user_responses.setdefault(r.user_id, []).append({
-                    'question_id': r.question_id,
-                    'is_correct': r.is_correct,
+        for uid, qid, ok in records:
+            if qid in estimated_items:
+                user_responses.setdefault(uid, []).append({
+                    'question_id': qid,
+                    'is_correct': bool(ok),
                 })
 
-        # 获取题目→知识点映射
         question_kp = dict(
             Question.objects.filter(id__in=list(estimated_items.keys()))
             .values_list('id', 'knowledge_point_id')
@@ -263,7 +325,6 @@ class IRTEstimator:
             if global_theta is None:
                 continue
 
-            # 按知识点分组，样本充足时单独做知识点 MAP 估计，不足时回退全局 θ
             kp_responses: dict[int, list[dict]] = {}
             for r in responses:
                 kp_id = question_kp.get(r['question_id'])
