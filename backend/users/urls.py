@@ -3,7 +3,7 @@ from .views_activity import LearningSessionView
 from .views_learning import (LearningCatalogView, MyLearningAccessView, LearningProductAdminView,
                              LearningProductDetailView, LearningGrantAdminView, LearningGrantDetailView)
 from .views import (
-    RegisterView, LoginView, LoginByCodeView, UserDetailView, UpdateProfileView,
+    RegisterView, LoginView, LoginByCodeView, NativeSessionView, UserDetailView, UpdateProfileView,
     TourDismissView, TourPanelDismissView,
     UpdateEmailView, UpdatePasswordView,
     BIAnalyticsView,
@@ -41,6 +41,7 @@ urlpatterns = [
     path('register/', RegisterView.as_view(), name='register'),
     path('login/', LoginView.as_view(), name='login'),
     path('login-by-code/', LoginByCodeView.as_view(), name='login-by-code'),
+    path('native-session/', NativeSessionView.as_view(), name='native-session'),
     path('logout/', LogoutView.as_view(), name='logout'),
     path('send-verification-code/', SendVerificationCodeView.as_view(), name='send-verification-code'),
     # SSO

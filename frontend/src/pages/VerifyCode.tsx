@@ -15,6 +15,7 @@ import { REGEXP_ONLY_DIGITS } from 'input-otp';
 
 import api from '@/lib/api';
 import { getReturnTo, getLoginPath } from '@/lib/routing';
+import { isNativePlatform } from '@/lib/serverConfig';
 import '@/styles/verify-code.css';
 
 const CODE_LENGTH = 6;
@@ -78,7 +79,7 @@ export const VerifyCode: React.FC = () => {
     }
     setPhase('verifying');
     const [result] = await Promise.allSettled([
-      api.post('/users/login-by-code/', { email, code: otp }, { signal: controller.signal }),
+      api.post('/users/login-by-code/', { email, code: otp, ...(isNativePlatform() && { remember_device: true }) }, { signal: controller.signal }),
       pause(reducedMotion ? 0 : 800),
     ]);
     if (controller.signal.aborted) return;
@@ -98,11 +99,11 @@ export const VerifyCode: React.FC = () => {
       return;
     }
 
-    const { user, token } = result.value.data;
+    const { user, token, refresh_token } = result.value.data;
     await queryClient.cancelQueries({ queryKey: queryKeys.user.me });
     if (controller.signal.aborted) return;
     queryClient.setQueryData(queryKeys.user.me, user);
-    setAuth(user, token);
+    setAuth(user, token, refresh_token);
     try {
       await flushNativeToken();
     } catch (err) {
