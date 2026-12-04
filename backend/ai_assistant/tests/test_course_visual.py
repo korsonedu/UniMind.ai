@@ -170,12 +170,18 @@ def test_ulr_sends_only_current_authorized_frames(user, lesson, visual, settings
     WeeklyAIQuotaConfig.objects.update_or_create(pk=1, defaults={'experience_calls': 20, 'course_calls': 200})
     course, _, bot = lesson
     request = question(user, course)
+    # Keep a valid image whose base64 payload exceeds the separate text context budget.
+    current_jpeg = base64.b64decode(visual['current']['image'][len(JPEG_PREFIX):])
+    visual['current']['image'] = JPEG_PREFIX + base64.b64encode(current_jpeg + bytes(70_000)).decode()
     request.data['course_context']['visual'] = visual
     context = prepare_course_context(request, bot, request.data['conversation_id'])
 
     def model(messages, **kwargs):
-        system, user_message = messages
+        system, reference, user_message = messages
         assert JPEG_PREFIX not in system['content']
+        assert reference['role'] == 'user' and JPEG_PREFIX not in reference['content']
+        assert '课程资料' in reference['content'] and '课程资料' not in system['content']
+        assert user_message['role'] == 'user'
         blocks = user_message['content']
         assert blocks[0] == {'type': 'text', 'text': request.data['message']}
         assert [block['image_url']['url'] for block in blocks if block['type'] == 'image_url'] == [

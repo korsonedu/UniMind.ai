@@ -91,21 +91,24 @@ def model_token_counts(usage, *, anthropic=False):
         cached, misses = count('prompt_cache_hit_tokens'), count('prompt_cache_miss_tokens')
         if cached is None and isinstance(details := usage.get('prompt_tokens_details'), dict):
             cached = count('cached_tokens', details)
+        if misses is None and input_count is not None and cached is not None and cached <= input_count:
+            misses = input_count - cached
     return {key: value for key, value in {
         'prompt_tokens': input_count, 'completion_tokens': output_count,
         'cached_tokens': cached, 'cache_miss_tokens': misses,
     }.items() if value is not None}
 
 
-def _safe_incr(key: str, timeout_seconds: int = 48 * 3600) -> None:
+def _safe_incr(key: str, timeout_seconds: int = 48 * 3600, *, amount: int = 1) -> None:
     try:
-        cache.incr(key)
-    except Exception:
         try:
-            cache.set(key, 1, timeout_seconds)
-        except Exception:
-            # 观测不能影响业务链路
-            return
+            cache.incr(key, amount)
+        except ValueError:
+            if not cache.add(key, amount, timeout_seconds):
+                cache.incr(key, amount)
+    except Exception:
+        # 观测不能影响业务链路
+        return
 
 
 def _as_text_dict(payload: Optional[Dict[str, Any]]) -> Dict[str, str]:
@@ -136,6 +139,11 @@ def record_ai_operation(
     _safe_incr(f'{base}:success' if success else f'{base}:fail')
     if not success:
         _safe_incr(f'{base}:err:{err}')
+    if isinstance(metadata, dict):
+        for token_key in ('prompt_tokens', 'cached_tokens', 'cache_miss_tokens'):
+            value = metadata.get(token_key)
+            if type(value) is int and value >= 0:
+                _safe_incr(f'{base}:{token_key}', amount=value)
 
     log_ai_operation(op, success, duration_ms, err, metadata)
 
