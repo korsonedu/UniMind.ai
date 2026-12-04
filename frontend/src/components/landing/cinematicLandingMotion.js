@@ -379,7 +379,6 @@ export function mountCinematicLanding(root, onEnglish) {
   const titles = { mac: 'macOS', windows: 'Windows', android: 'Android' };
   const download = root.querySelector('#download-link');
   const retry = root.querySelector('#download-retry');
-  const releaseNote = root.querySelector('#landing-release-note');
   const osButtons = [...root.querySelectorAll('[data-os]')];
   let platform = /Android/i.test(navigator.userAgent) ? 'android' : /Windows/i.test(navigator.userAgent) ? 'windows' : 'mac';
   let release;
@@ -390,9 +389,6 @@ export function mountCinematicLanding(root, onEnglish) {
     else download.removeAttribute('href');
     download.setAttribute('aria-disabled', String(!url));
     download.textContent = url ? `下载 ${titles[platform]} 版` : release ? '暂无对应安装包' : '获取最新版本…';
-    const current = platform === 'android' ? release?.android : release;
-    releaseNote.hidden = !url || !current?.prerelease;
-    if (!releaseNote.hidden) releaseNote.textContent = `v${current.version} · 预发布版`;
   }
   async function loadRelease() {
     download.hidden = false;
