@@ -7,12 +7,18 @@ import { AgentShowcase } from '@/components/landing/AgentShowcase';
 import { LandingEntrance } from '@/components/landing/LandingEntrance';
 import { LandingCoda } from '@/components/landing/LandingCoda';
 import { LandingDownload } from '@/components/landing/LandingDownload';
+import { CinematicLanding } from '@/components/landing/CinematicLanding';
 import { LearningInstrument } from '@/components/landing/LearningInstrument';
 import { useAuthStore } from '@/store/useAuthStore';
 import { COPYRIGHT_YEAR } from '@/constants/version';
 import '@/styles/landing.css';
 
 export function Landing() {
+  const locale = useLocale();
+  return locale === 'zh-CN' ? <CinematicLanding /> : <EnglishLanding />;
+}
+
+function EnglishLanding() {
   const locale = useLocale();
   const user = useAuthStore(state => state.user);
   const entry = user ? '/xiaoyu' : '/register';
