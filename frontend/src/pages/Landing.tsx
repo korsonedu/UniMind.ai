@@ -21,7 +21,7 @@ export function Landing() {
 function EnglishLanding() {
   const locale = useLocale();
   const user = useAuthStore(state => state.user);
-  const entry = user ? '/xiaoyu' : '/register';
+  const entry = user ? '/xiaoyu' : '/login';
   const pageRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
