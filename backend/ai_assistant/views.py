@@ -666,7 +666,7 @@ class AIChatStreamView(APIView):
                 metadata['course_context'] = course_context
             if external_video_context:
                 metadata['external_video_context'] = external_video_context
-            from .services.chat_images import chat_image_messages, prepare_chat_images
+            from .services.chat_images import prepare_chat_images, tutoring_image_messages
             chat_images = prepare_chat_images(request.data.get('images'))
             if chat_images:
                 metadata['chat_images'] = chat_images
@@ -710,7 +710,7 @@ class AIChatStreamView(APIView):
                     video_messages.append({'role': 'user', 'content': visual})
                 project_history = project_history + video_messages
             if chat_images:
-                img_blocks = chat_image_messages(chat_images)
+                img_blocks = tutoring_image_messages(chat_images)
                 if img_blocks:
                     project_history = project_history + [{'role': 'user', 'content': img_blocks}]
 
