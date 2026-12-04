@@ -9,7 +9,7 @@ import { WorkspaceTrail } from './WorkspaceTrail';
 import { createPortal } from 'react-dom';
 import { useOutletContext } from 'react-router-dom';
 import { SpaceSwitcher } from './SpaceSwitcher';
-import { MobileMenuIcon, type MobileNavigationSlot } from './MobileNavPrimitives';
+import { MobileDrawerBrandMark, MobileMenuIcon, type MobileNavigationSlot } from './MobileNavPrimitives';
 import { ProjectChatSidebarContext, RightSidebarLayoutContext, WorkspaceActiveContext } from './WorkspaceContext';
 import { WorkspaceSidebar, useWorkspaceSidebarHost } from './WorkspaceSidebar';
 
@@ -59,7 +59,7 @@ export function NativeAgentShell({ native, sidebar, onExitProject, children, com
               <Dialog.Description className="sr-only">{t('搜索、切换或删除历史对话。')}</Dialog.Description>
               {mobileNavigation ? <>
                 <div className="um-m-drawer-head">
-                  <SpaceSwitcher />
+                  <SpaceSwitcher leading={<MobileDrawerBrandMark />} />
                   <Dialog.Close asChild><button type="button" className="um-m-drawer-close" aria-label={t('关闭侧栏')}><X size={18} /></button></Dialog.Close>
                 </div>
                 <div onClick={event => { if ((event.target as HTMLElement).closest('a')) setOpen(false); }}>

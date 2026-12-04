@@ -518,8 +518,8 @@
   .um-app-shell[data-mobile-xiaoyu] .um-agent-start-title {
     margin: 0;
     max-inline-size: none;
-    padding-inline-start: 0.35em;
     text-align: center;
+    text-wrap: balance;
     font-size: 24px;
     font-weight: 600;
     line-height: 1.32;
@@ -527,20 +527,20 @@
     color: var(--m-ink);
   }
 
-  /* Tactile 2×2 starter cards — clean Linear/Apple geometry */
+  /* Tactile 2×2 starter pills — lightweight, hairline-bordered */
   .um-m-landing-prompts {
     display: flex;
     flex-direction: column;
     align-items: center;
     gap: 12px;
     width: 100%;
-    margin-top: 26px;
+    margin-top: 24px;
   }
 
   .um-m-prompt-pills {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 10px;
+    gap: 8px;
     width: 100%;
     max-width: 344px;
   }
@@ -551,14 +551,14 @@
     justify-content: flex-start;
     gap: 8px;
     width: 100%;
-    height: 44px;
-    min-height: 44px;
+    height: 42px;
+    min-height: 42px;
     min-width: 0;
-    padding: 0 14px;
+    padding: 0 13px;
     border: 0;
     border-radius: var(--m-radius-control);
     background: var(--m-surface);
-    box-shadow: var(--m-shadow-card);
+    box-shadow: inset 0 0 0 0.5px var(--m-hairline-strong), 0 1px 2px rgb(15 23 42 / 2%);
     color: var(--m-ink);
     font-size: 13.5px;
     font-weight: 450;
@@ -566,7 +566,7 @@
     white-space: nowrap;
     text-decoration: none;
     cursor: pointer;
-    transition: background-color 140ms ease, color 140ms ease, transform 110ms ease;
+    transition: background-color 140ms ease, color 140ms ease, transform 120ms var(--m-ease-spring);
   }
   .um-app-shell .um-m-prompt-pill svg {
     flex-shrink: 0;
@@ -767,8 +767,10 @@
     background: var(--m-dock-bg);
   }
   .um-app-shell[data-mobile-xiaoyu] .um-agent-compact-composer :is(footer, .um-agent-composer-actions) {
-    height: var(--um-composer-control-size);
-    align-items: center;
+    height: auto;
+    min-height: var(--um-composer-control-size);
+    align-items: flex-end;
+    align-self: flex-end;
     gap: 0;
   }
   .um-app-shell[data-mobile-xiaoyu] .um-agent-compact-composer :is(footer, .um-agent-composer-actions) > button {
@@ -809,10 +811,12 @@
   .um-agent-mobile-dock .um-agent-compact-send > span {
     width: 34px;
     height: 34px;
-    background: var(--m-accent-solid);
-    color: var(--m-accent-solid-ink);
+    background: var(--m-cta);
+    color: var(--m-on-cta);
+    transition: background-color 140ms ease, transform 120ms var(--m-ease-spring);
   }
-  .um-agent-mobile-dock .um-agent-compact-send:hover:not(:disabled) > span { background: var(--m-accent-solid-hover); }
+  .um-agent-mobile-dock .um-agent-compact-send:hover:not(:disabled) > span { background: var(--m-cta-hover); }
+  .um-agent-mobile-dock .um-agent-compact-send:active:not(:disabled) > span { transform: scale(0.92); }
   .um-agent-mobile-dock .um-agent-compact-send:disabled > span { background: var(--m-surface-inset); color: var(--m-ink-muted); }
 
   /* Hide hero prompts cleanly when software keyboard opens on landing */
@@ -1069,13 +1073,28 @@
   }
   .um-agent-drawer[data-mobile-menu='true'] .um-agent-session-menu,
   .um-agent-drawer[data-mobile-menu='true'] .um-agent-project-heading > .um-agent-icon-button {
-    opacity: 0.22;
-    transition: opacity 140ms ease;
+    opacity: 0.48;
+    transition: opacity 140ms ease, transform 110ms var(--m-ease-spring);
   }
   .um-agent-drawer[data-mobile-menu='true'] li[data-active='true'] .um-agent-session-menu,
   .um-agent-drawer[data-mobile-menu='true'] .um-agent-session-menu:is(:active, [data-state='open']),
   .um-agent-drawer[data-mobile-menu='true'] .um-agent-project-heading > .um-agent-icon-button:is(:active, [data-state='open']) {
-    opacity: 0.85;
+    opacity: 0.9;
   }
   .um-agent-drawer[data-mobile-menu='true'] :is(.um-agent-session-actions > [data-session-new], .um-agent-project-heading > [data-session-new], [data-empty-free]) { display: none; }
+}
+
+@media (max-width: 767px) and (prefers-reduced-motion: no-preference) {
+  .um-app-shell[data-mobile-xiaoyu] .um-m-hero {
+    animation: um-m-view-enter 260ms var(--m-ease-spring) both;
+  }
+  .um-app-shell[data-mobile-xiaoyu] .um-m-prompt-pill {
+    animation: um-m-view-enter 260ms var(--m-ease-spring) both;
+  }
+  .um-app-shell[data-mobile-xiaoyu] .um-m-prompt-pill:nth-child(2) { animation-delay: 28ms; }
+  .um-app-shell[data-mobile-xiaoyu] .um-m-prompt-pill:nth-child(3) { animation-delay: 56ms; }
+  .um-app-shell[data-mobile-xiaoyu] .um-m-prompt-pill:nth-child(4) { animation-delay: 84ms; }
+  .um-app-shell[data-mobile-xiaoyu] .um-m-resume-strip {
+    animation: um-m-view-enter 280ms var(--m-ease-spring) 100ms both;
+  }
 }

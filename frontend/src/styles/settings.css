@@ -111,7 +111,7 @@
     background: var(--m-canvas);
     color: var(--m-ink);
     font-family: var(--m-font-sans);
-    padding-bottom: var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px));
+    padding-bottom: 0;
   }
   .um-settings-sidebar,
   .dark .um-settings-sidebar {
@@ -207,15 +207,72 @@
     margin-top: 4px;
   }
 
-  /* ── Native Mobile Settings Index (Grouped Cards + Push Detail) ── */
+  /* ── Native Mobile Settings Index (Profile Hero + Grouped Cards + Push Detail) ── */
   .um-m-settings-index {
     display: flex;
     flex-direction: column;
-    gap: 12px;
+    gap: 14px;
     width: 100%;
     max-width: 600px;
     margin: 0 auto;
-    padding-bottom: 12px;
+    padding-bottom: 16px;
+  }
+  .um-m-settings-profile-card {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    width: 100%;
+    padding: 14px 16px;
+    border: 0;
+    border-radius: var(--m-radius-card);
+    background: var(--m-surface);
+    box-shadow: var(--m-shadow-card);
+    color: var(--m-ink);
+    text-align: left;
+    cursor: pointer;
+    transition: background-color 140ms ease, transform 120ms var(--m-ease-spring);
+  }
+  .um-m-settings-profile-card:active {
+    background: var(--m-surface-hover);
+    transform: scale(0.985);
+  }
+  .um-m-settings-profile-info {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+    flex: 1;
+  }
+  .um-m-settings-profile-info > strong {
+    font-size: 16.5px;
+    font-weight: 600;
+    line-height: 1.3;
+    letter-spacing: -0.015em;
+    color: var(--m-ink);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .um-m-settings-profile-info > span {
+    font-size: 12.5px;
+    font-weight: 400;
+    line-height: 1.4;
+    color: var(--m-ink-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .um-m-settings-section {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .um-m-settings-section-label {
+    margin: 2px 0 0 6px;
+    font-size: 12px;
+    font-weight: 500;
+    letter-spacing: 0.01em;
+    color: var(--m-ink-muted);
   }
   .um-m-settings-card {
     display: flex;
@@ -231,7 +288,7 @@
     align-items: center;
     gap: 13px;
     width: 100%;
-    min-height: 52px;
+    min-height: 50px;
     padding: 0 16px;
     border: 0;
     background: transparent;
@@ -245,7 +302,7 @@
     content: '';
     position: absolute;
     top: 0;
-    left: 49px;
+    left: 48px;
     right: 16px;
     height: 0.5px;
     background: var(--m-hairline);
@@ -259,8 +316,7 @@
   }
   .um-m-settings-item-icon {
     flex-shrink: 0;
-    color: var(--m-ink);
-    opacity: 0.82;
+    color: var(--m-ink-secondary);
   }
   .um-m-settings-item-label {
     flex: 1;
@@ -287,20 +343,40 @@
   .um-m-settings-item-chevron {
     flex-shrink: 0;
     color: var(--m-ink-muted);
-    opacity: 0.65;
+    opacity: 0.55;
   }
   .um-m-settings-logout-card {
-    margin-top: 2px;
+    margin-top: 4px;
   }
   .um-m-settings-logout-button {
-    color: #d64545;
-  }
-  .dark .um-m-settings-logout-button {
-    color: #f87171;
+    justify-content: center;
+    gap: 8px;
+    color: var(--m-danger);
   }
   .um-m-settings-logout-button .um-m-settings-item-label {
+    flex: 0 1 auto;
     color: inherit;
     font-weight: 500;
+  }
+  .um-m-settings-legal-footer {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    padding: 4px 0 8px;
+    font-size: 12px;
+    color: var(--m-ink-muted);
+  }
+  .um-m-settings-legal-footer a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 36px;
+    padding-inline: 4px;
+    color: var(--m-ink-muted);
+    text-decoration: none;
+  }
+  .um-m-settings-legal-footer a:active {
+    color: var(--m-ink-secondary);
   }
   .um-settings-reading { max-width: 600px; }
   .um-settings-heading { margin-bottom: 12px; padding-left: 2px; }
@@ -400,30 +476,32 @@
     box-shadow: none;
   }
   .um-settings-row .um-settings-danger {
-    background: rgb(220 38 38 / 10%);
-    color: #dc2626;
+    background: var(--m-danger-soft);
+    color: var(--m-danger);
   }
-  .dark .um-settings-row .um-settings-danger {
-    background: rgb(248 113 113 / 14%);
-    color: #f87171;
+  .um-settings-footer {
+    display: flex;
+    justify-content: center;
+    margin-top: 14px;
   }
-  .um-settings-footer { margin-top: 16px; }
   .um-settings-footer button {
-    width: 100%;
-    height: 44px;
-    min-height: 44px;
+    width: auto;
+    height: 38px;
+    min-height: 38px;
+    padding: 0 16px;
     border: 0;
-    border-radius: var(--m-radius-control);
-    background: var(--m-surface);
-    box-shadow: var(--m-shadow-card);
-    color: var(--m-ink-secondary);
-    font-size: 14px;
+    border-radius: var(--m-radius-pill);
+    background: transparent;
+    box-shadow: none;
+    color: var(--m-ink-muted);
+    font-size: 13px;
     font-weight: 500;
-    transition: background-color 140ms ease, transform 110ms ease;
+    transition: background-color 140ms ease, color 140ms ease, transform 110ms var(--m-ease-spring);
   }
   .um-settings-footer button:active {
-    background: var(--m-surface-hover);
-    transform: scale(0.985);
+    background: var(--m-surface-inset);
+    color: var(--m-ink-secondary);
+    transform: scale(0.97);
   }
   .um-settings-legal {
     margin-top: 18px;
@@ -593,4 +671,13 @@
   .um-mcp-presets button { min-height: 32px; height: 32px; }
   .um-mcp-submit-row button { width: 100%; }
   .um-mcp-server-actions { width: 100%; justify-content: flex-end; }
+}
+
+@media (max-width: 767px) and (prefers-reduced-motion: no-preference) {
+  .um-settings-workspace[data-mobile-view='index'] .um-m-settings-index {
+    animation: um-m-view-enter 200ms var(--m-ease-spring) both;
+  }
+  .um-settings-workspace[data-mobile-view='detail'] .um-settings-reading {
+    animation: um-m-push-in 210ms var(--m-ease-spring) both;
+  }
 }

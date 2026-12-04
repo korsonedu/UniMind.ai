@@ -1,11 +1,11 @@
 .um-phone-ui {
-  --um-sheet-danger-bg: #c6363c;
+  --um-sheet-danger-bg: var(--m-danger, #cf3438);
   --um-sheet-danger-ink: #ffffff;
   --um-sheet-inset: max(12px, calc(var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)) + 8px));
 }
 
 .um-phone-ui.dark {
-  --um-sheet-danger-bg: #c9464c;
+  --um-sheet-danger-bg: #d14348;
   --um-sheet-danger-ink: #ffffff;
 }
 
@@ -46,15 +46,15 @@
 }
 
 .um-phone-ui .um-mobile-sheet {
-  padding: 20px 22px 22px;
+  padding: 22px 22px 22px;
 }
 
-.um-phone-ui .um-mobile-sheet::before {
+.um-phone-ui .um-mobile-sheet:not([role="alertdialog"])::before {
   content: '';
   display: block;
   width: 36px;
   height: 4px;
-  margin: -6px auto 14px;
+  margin: -8px auto 14px;
   border-radius: 999px;
   background: var(--m-hairline-strong, rgb(127 127 127 / 24%));
 }
@@ -130,25 +130,29 @@
   .um-logout-sheet p { text-wrap: balance; }
   .um-logout-sheet .um-sheet-danger {
     border-color: transparent;
-    background: #c6363c;
-    color: #ffffff;
-  }
-  .dark .um-logout-sheet .um-sheet-danger {
-    background: #c9464c;
+    background: var(--um-sheet-danger-bg, var(--m-danger, #cf3438));
     color: #ffffff;
   }
 }
 
 @media (prefers-reduced-motion: no-preference) {
+  .um-phone-ui:not([data-reduce-motion='true']) .um-mobile-sheet-overlay[data-state="open"] {
+    animation: um-mobile-overlay-in 190ms ease-out both;
+  }
+  .um-phone-ui:not([data-reduce-motion='true']) .um-mobile-sheet-overlay[data-state="closed"] {
+    animation: um-mobile-overlay-out 140ms ease-in both;
+  }
   .um-phone-ui:not([data-reduce-motion='true']) body :is(.um-mobile-sheet, .um-native-agent.um-agent-project-dialog,
     .um-agent-search-dialog, .um-learning-dialog, .qbank-modal, .qbank-dialog, .qbank-lightbox, .qbank-sheet-mobile)[data-state="open"] {
-    animation: um-mobile-sheet-in 220ms cubic-bezier(.22, 1, .36, 1) both;
+    animation: um-mobile-sheet-in 240ms cubic-bezier(.22, 1, .36, 1) both;
   }
   .um-phone-ui:not([data-reduce-motion='true']) body :is(.um-mobile-sheet, .um-native-agent.um-agent-project-dialog,
     .um-agent-search-dialog, .um-learning-dialog, .qbank-modal, .qbank-dialog, .qbank-lightbox, .qbank-sheet-mobile)[data-state="closed"] {
-    animation: um-mobile-sheet-out 150ms ease-in both;
+    animation: um-mobile-sheet-out 160ms ease-in both;
   }
 }
 
-@keyframes um-mobile-sheet-in  { from { transform: translateY(calc(100% + var(--um-sheet-inset))); } }
-@keyframes um-mobile-sheet-out { to { transform: translateY(calc(100% + var(--um-sheet-inset))); } }
+@keyframes um-mobile-overlay-in  { from { opacity: 0; } to { opacity: 1; } }
+@keyframes um-mobile-overlay-out { from { opacity: 1; } to { opacity: 0; } }
+@keyframes um-mobile-sheet-in  { from { opacity: 0.6; transform: translateY(calc(100% + var(--um-sheet-inset))) scale(0.985); } to { opacity: 1; transform: translateY(0) scale(1); } }
+@keyframes um-mobile-sheet-out { from { opacity: 1; transform: translateY(0) scale(1); } to { opacity: 0.6; transform: translateY(calc(100% + var(--um-sheet-inset))) scale(0.985); } }
