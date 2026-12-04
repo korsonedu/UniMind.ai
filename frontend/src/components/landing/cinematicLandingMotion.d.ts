@@ -1,1 +1,1 @@
-export function mountCinematicLanding(root: HTMLElement, onEnglish: () => void): () => void;
+export function mountCinematicLanding(root: HTMLElement, english: boolean, onLanguage: () => void): () => void;

@@ -1,15 +1,18 @@
 <header class="site-header">
     <div class="wrap header-row">
-      <a href="#top" class="brand" aria-label="UniMind.ai 首页">UniMind.ai</a>
+      <a href="#top" class="brand" aria-label="UniMind.ai 首页">
+        <img src="/unimind-wordmark.webp" width="600" height="108" alt="">
+      </a>
       <nav class="header-links" aria-label="主导航">
         <a href="#loop">学习闭环</a>
         <a href="#works">探索小宇</a>
+        <a href="#architecture">架构</a>
         <a href="#philosophy">理念</a>
         <a href="#rsi">RSI</a>
         <a href="#audiences">服务对象</a>
       </nav>
       <div class="header-actions">
-        <button type="button" class="landing-language" aria-label="切换到 English" lang="en">EN</button>
+        <button type="button" class="landing-language" aria-label="切换到 English" lang="en">English</button>
         <a href="/login">登录</a>
         <a href="/register" class="button small matte">开始体验</a>
       </div>
@@ -29,7 +32,6 @@
           </div>
         </div>
       </div>
-      <a href="#loop" class="hero-scroll"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true"><path d="M8 2v11m-4-4 4 4 4-4"/></svg>学习闭环</a>
     </section>
 
     <section class="section-loop" id="loop" aria-labelledby="loop-title">
@@ -236,6 +238,61 @@
           </div>
         </div>
       </div>
+    </section>
+
+    <section class="architecture wrap" id="architecture" aria-labelledby="architecture-title">
+      <div class="architecture-heading">
+        <h2 id="architecture-title">分层投影架构</h2>
+        <p>UniMind.ai 以版本化事实为唯一权威来源。状态从事实派生，决策依状态编排，视图从下层投影。层间依赖只指向下层，派生结果通过来源引用追溯至原始事实。</p>
+      </div>
+      <figure class="architecture-figure">
+        <div class="architecture-layout">
+          <svg class="architecture-diagram" viewBox="0 0 460 346" aria-hidden="true">
+            <defs>
+              <path id="projection-plane" d="M29 48 210 5l166 43-181 44z"/>
+              <pattern id="projection-dots" width="6" height="6" patternUnits="userSpaceOnUse">
+                <circle cx="1" cy="1" r=".7" fill="#e3d6c3" opacity=".35"/>
+              </pattern>
+              <linearGradient id="projection-light" x1="0" x2="1" y1="0" y2="1" gradientUnits="objectBoundingBox">
+                <stop stop-color="#262729"/>
+                <stop offset=".5" stop-color="#4b4136"/>
+                <stop offset="1" stop-color="#211f1e"/>
+              </linearGradient>
+              <g id="projection-plate">
+                <use href="#projection-plane" fill="url(#projection-light)" stroke="#8d8273"/>
+                <use href="#projection-plane" fill="url(#projection-dots)"/>
+                <path d="m62 48 147-35 134 35-147 36ZM99 48l109-26 98 26-109 27Z" fill="none" stroke="#c7b59b" opacity=".3"/>
+              </g>
+            </defs>
+            <path d="M376 72h36m-36 70h36m-36 70h36m-36 70h36m0-217v224" fill="none" stroke="#a69277" opacity=".7"/>
+            <use href="#projection-plate" y="234"/>
+            <use href="#projection-plate" y="164"/>
+            <use href="#projection-plate" y="94"/>
+            <use href="#projection-plate" y="24"/>
+            <path d="M206 282V57m-5 6 5-6 5 6" fill="none" stroke="#efdbc0" stroke-dasharray="2 4" stroke-linecap="round"/>
+            <path d="m163 43 43 28 42-28m-42 28-1-48" fill="none" stroke="#d3bda1"/>
+            <g fill="#ead8be">
+              <circle cx="163" cy="43" r="2.5"/><circle cx="205" cy="23" r="2.5"/><circle cx="248" cy="43" r="2.5"/>
+              <circle cx="206" cy="72" r="3"/><circle cx="206" cy="142" r="3"/><circle cx="206" cy="212" r="3"/><circle cx="206" cy="282" r="3"/>
+              <circle cx="412" cy="72" r="2.5"/><circle cx="412" cy="142" r="2.5"/><circle cx="412" cy="212" r="2.5"/><circle cx="412" cy="282" r="2.5"/>
+            </g>
+            <g fill="#eee7dd" font-size="12" letter-spacing="1">
+              <text x="37" y="67">L4</text><text x="37" y="137">L3</text><text x="37" y="207">L2</text><text x="37" y="277">L1</text>
+              <text x="401" y="306">ULE</text>
+            </g>
+          </svg>
+          <ol class="architecture-layers" reversed>
+            <li><code>L4</code><div><h3>视图层</h3><p>按角色、权限与交互媒介，将状态和决策投影为产品界面、交互组件或 MCP 接口。</p></div></li>
+            <li><code>L3</code><div><h3>决策层</h3><p>结合目标、约束和当前状态，编排教学策略与执行顺序。模型在系统规则限定的范围内规划。</p></div></li>
+            <li><code>L2</code><div><h3>状态层</h3><p>从事实提取并物化知识结构、学习者状态与教学评测结果。派生状态关联来源版本，可从事实层重建。</p></div></li>
+            <li><code>L1</code><div><h3>事实层</h3><p>保存版本化的内容快照、学习事件与执行回执。原始记录、来源版本和访问权限以这一层为准。</p></div></li>
+          </ol>
+        </div>
+        <figcaption>
+          <strong>ULE 自研运行时</strong>
+          <p>贯穿四层，负责受控执行、权限复核和全链路追踪。视图交互经校验后作为新事实写回 L1。符合条件的确定性指令可由 L1 直接编译为 L4 视图，跳过 L2、L3 和模型调用。</p>
+        </figcaption>
+      </figure>
     </section>
 
     <section id="philosophy" aria-labelledby="philosophy-title">
