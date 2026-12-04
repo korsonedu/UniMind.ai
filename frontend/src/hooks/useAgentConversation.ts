@@ -25,6 +25,19 @@ export const CHAT_FOLLOW_DISTANCE = 8;
 
 // ── Shared interfaces ──
 
+export type ThinkingStage = 'exploring' | 'tools' | 'reasoning' | 'responding';
+
+const THINKING_STAGES: ReadonlySet<string> = new Set<ThinkingStage>([
+  'exploring',
+  'tools',
+  'reasoning',
+  'responding',
+]);
+
+function parseThinkingStage(value: unknown): ThinkingStage | null {
+  return typeof value === 'string' && THINKING_STAGES.has(value) ? (value as ThinkingStage) : null;
+}
+
 export interface Message {
   role: 'user' | 'assistant';
   content: string;
@@ -134,6 +147,7 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
   const projectIdRef = useRef(projectId);
   const [sessionOpen, setSessionOpen] = useState(false);
   const [taskList, setTaskList] = useState<TaskListData | null>(null);
+  const [thinkingStage, setThinkingStage] = useState<ThinkingStage | null>(null);
   const [chatWidth, setChatWidth] = useState(() => Math.min(Math.round(window.innerWidth * 0.36), 420));
   const [dragging, setDragging] = useState(false);
   const [conversationId, updateConversationId] = useState<string>(
@@ -151,6 +165,7 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
   const messageBuffersRef = useRef(new Map<string, Message[]>());
   const streamsRef = useRef(new Map<string, StreamEntry>());
   const taskListsRef = useRef(new Map<string, TaskListData | null>());
+  const thinkingStagesRef = useRef(new Map<string, ThinkingStage | null>());
   const pendingSendsRef = useRef(new Map<string, PendingSend>());
   const sendCountsRef = useRef(new Map<string, number>());
   const generatingRef = useRef(generatingRuns);
@@ -196,6 +211,7 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
     ++selectionVersionRef.current;
     conversationIdRef.current = id;
     updateConversationId(id);
+    setThinkingStage(thinkingStagesRef.current.get(id) ?? null);
     if (scopeRef.current) {
       const saved = readRecovery(scopeRef.current).conversations[id];
       const draft = saved?.draft ?? '';
@@ -216,6 +232,12 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
     if (prefix !== null) runs.set(id, prefix); else runs.delete(id);
     generatingRef.current = runs;
     setGeneratingRuns(runs);
+  }, []);
+
+  const setConversationThinkingStage = useCallback((id: string, stage: ThinkingStage | null) => {
+    if (stage === null) thinkingStagesRef.current.delete(id);
+    else thinkingStagesRef.current.set(id, stage);
+    if (id === conversationIdRef.current) setThinkingStage(stage);
   }, []);
 
   // ── Session grouping ──
@@ -299,8 +321,9 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
     // 让仍在 beforeSend 里的请求在恢复后看到自己已失效。
     sendCountsRef.current.set(id, (sendCountsRef.current.get(id) ?? 0) + 1);
     updateConversationMessages(id, previous => previous.filter(message => !message.streaming));
+    setConversationThinkingStage(id, null);
     markGenerating(id, null);
-  }, [markGenerating, updateConversationMessages]);
+  }, [markGenerating, setConversationThinkingStage, updateConversationMessages]);
 
   useEffect(() => {
     messagesRef.current = messages;
@@ -412,6 +435,7 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
       abortStream(id);
       messageBuffersRef.current.delete(id);
       taskListsRef.current.delete(id);
+      thinkingStagesRef.current.delete(id);
       pendingSendsRef.current.delete(id);
       sendCountsRef.current.delete(id);
       setSessions(prev => prev.filter(s => s.conversationId !== id));
@@ -468,6 +492,7 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
     generatingRef.current = new Map();
     messageBuffersRef.current.clear();
     taskListsRef.current.clear();
+    thinkingStagesRef.current.clear();
     pendingSendsRef.current.clear();
     sessionMetadataRef.current.clear();
     sessionIdsRef.current.clear();
@@ -479,6 +504,7 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
     setSessions([]);
     setActiveSessionId(null);
     setTaskList(null);
+    setThinkingStage(null);
     setProjectId(null);
     inputValueRef.current = '';
     inputRevisionRef.current = 0;
@@ -600,6 +626,7 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
 
     const streamPrefix = crypto.randomUUID();
     markGenerating(requestConversationId, streamPrefix);
+    setConversationThinkingStage(requestConversationId, null);
     taskListsRef.current.set(requestConversationId, null);
     if (isVisible()) setTaskList(null);
 
@@ -608,6 +635,7 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
       if (!isRequestActive()) return;
     } catch (error) {
       if (isRequestActive()) {
+        setConversationThinkingStage(requestConversationId, null);
         markGenerating(requestConversationId, null);
         toast.error(error instanceof Error ? error.message : t('笔记尚未保存，问题已保留，请重试。'));
       }
@@ -707,7 +735,11 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
             pending.serverMessageId = payload.message_id;
             saveRecovery(requestScope, requestConversationId, { pending });
             updateConversationMessages(requestConversationId, previous => previous.map(message => message._id === userMessageId ? { ...message, id: payload.message_id, metadata: payload.metadata } : message));
+          } else if (payload.type === 'thinking_stage') {
+            const stage = parseThinkingStage(payload.stage);
+            if (stage) setConversationThinkingStage(requestConversationId, stage);
           } else if (payload.type === 'message' && payload.content) {
+            setConversationThinkingStage(requestConversationId, null);
             if (streamingId) {
               const id = streamingId;
               // 轮次边界先收尾文字，避免残留帧把内容回写并与后续工具卡片交错。
@@ -800,6 +832,7 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
             streamingId = null; streamingContent = '';
           } else if (payload.type === 'text_delta') {
             if (!payload.delta) continue;
+            setConversationThinkingStage(requestConversationId, null);
             streamingId ??= nextId();
             streamingContent += payload.delta;
             ensureSmoother().push(streamingContent);
@@ -873,6 +906,7 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
       stopSmoother(completed ? streamingContent : undefined, !completed);
       if (streamsRef.current.get(requestConversationId) === entry) streamsRef.current.delete(requestConversationId);
       if (isRequestActive()) {
+        setConversationThinkingStage(requestConversationId, null);
         markGenerating(requestConversationId, null);
         if (!completed) {
           updateTaskList(() => null);
@@ -895,7 +929,7 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
         syncSession(requestConversationId, messageBuffersRef.current.get(requestConversationId) ?? []);
       }
     }
-  }, [bot, userId, markGenerating, options.enableProjects, options.courseId, syncSession, updateConversationMessages, setInput]);
+  }, [bot, userId, markGenerating, setConversationThinkingStage, options.enableProjects, options.courseId, syncSession, updateConversationMessages, setInput]);
 
   // ── Handlers ──
 
@@ -957,6 +991,7 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
     coursePosition, setCoursePosition,
     loading,
     waitingForReply,
+    thinkingStage,
     generatingIds,
     isComposing,
     initialized,

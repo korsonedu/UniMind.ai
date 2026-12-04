@@ -132,8 +132,28 @@ git commit -m "feat(quizzes): 新增错题本导出 PDF 功能"
    ↓
 6. 按发布范围部署并验收；桌面包按 DESKTOP_RELEASE.md 构建、验收与分发
    ↓
-7. 再次迭代时，在 CHANGELOG 顶部开新的 -dev 版本头
+7. 用已推送的同一个 vX.Y.Z 标签发布 GitHub 正式 Release，核对 Latest
+   ↓
+8. 再次迭代时，在 CHANGELOG 顶部开新的 -dev 版本头
 ```
+
+### 发布 GitHub 正式 Release
+
+产品正式版部署并验收后，从该标签上的 `CHANGELOG.md` 整理发布说明，并对照上一正式产品标签到本次标签之间的实际差异，写清用户可见变化、修复及交付范围。将正文保存为 Markdown，附上两个标签间的完整变更链接。
+
+确认本次是最新正式产品版本后，用已推送的同一个正式标签发布。将示例中的版本、标题和正文文件替换为本次发布的内容。
+
+```bash
+tag=vX.Y.Z
+repo=korsonedu/UniMind.ai
+gh release create "$tag" --repo "$repo" --verify-tag --latest \
+  --title "UniMind.ai ${tag#v} · 本次发布标题" --notes-file release-notes.md &&
+latest=$(gh api "repos/$repo/releases/latest" --jq .tag_name) &&
+printf 'GitHub Latest · %s\n' "$latest" &&
+test "$latest" = "$tag"
+```
+
+以 GitHub 的 Latest 返回本次标签作为正式发版的完成条件。如果同一标签已经有 Release，先核对其正式状态和正文，确认该版本应为最新后可用 `gh release edit "$tag" --repo "$repo" --latest` 更新标记，再核对 Latest。
 
 ---
 
