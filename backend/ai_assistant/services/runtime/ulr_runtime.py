@@ -11,6 +11,7 @@ from ai_engine.observability import log_ai_operation
 from ai_engine.service import AICallError, AIEngine
 from ai_engine.tool_run import ToolReferenceError, ToolRunCoordinator
 from users.feature_access import has_learning_feature
+from ai_assistant.services.decision.teaching_reply import teaching_turn_instructions
 from ai_assistant.services.facts import teaching_sidecar
 from ai_assistant.services.facts.asset_citations import asset_citations, tool_citation_rows
 from ai_assistant.services.dsh_cards import data_card, item
@@ -202,6 +203,8 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
                                 workbench_tools=workbench_tools)
         prompt = context['system_prompt']
         turn_context, include_memory = context['turn_context'], context['include_memory']
+        if teaching_instructions := teaching_turn_instructions(message).strip():
+            turn_context['instructions'].append(teaching_instructions)
         prototype_prompts = context['prototype_prompts']
         initial_group = context['routing']['initial_group']
         if any(tool['function']['name'] in EXPERIMENT_BUILDERS for tool in context['tools']) and initial_group in ('authoring', 'interactive'):

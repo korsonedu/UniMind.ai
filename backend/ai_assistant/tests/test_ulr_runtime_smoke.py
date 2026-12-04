@@ -111,7 +111,7 @@ def test_ulr_polling_and_sse_share_the_renamed_xiaoyu_turn(auth_client, user, se
     note = Note.objects.create(user=user, title='合成复习笔记', content='SHARED_POLLING_NOTE')
     first = {'bot_id': bot.pk, 'conversation_id': str(uuid4()), 'request_id': str(uuid4()),
              'message': '请阅读这条笔记。', 'note_ids': [note.pk]}
-    second = {**first, 'request_id': str(uuid4()), 'message': '继续解释。'}
+    second = {**first, 'request_id': str(uuid4()), 'message': '继续解释，不用公式。'}
     started, release, finish_stream = Event(), Event(), Event()
     first_prefill = []
 
@@ -122,6 +122,7 @@ def test_ulr_polling_and_sse_share_the_renamed_xiaoyu_turn(auth_client, user, se
         assert messages[0]['role'] == 'system'
         if messages[-1]['content'] == first['message']:
             assert context['interface_language'] == 'Simplified Chinese'
+            assert not any('严格格式约束' in rule for rule in context['instructions'])
             first_prefill.extend(messages)
             started.set()
             assert release.wait(8)
@@ -129,6 +130,7 @@ def test_ulr_polling_and_sse_share_the_renamed_xiaoyu_turn(auth_client, user, se
         else:
             assert context['interface_language'] == 'English'
             assert messages[0] == first_prefill[0]
+            assert any('严格格式约束' in rule for rule in context['instructions'])
             assert messages[1:-2] == [
                 {'role': 'user', 'content': first['message']},
                 {'role': 'assistant', 'content': '第一轮由 ULR 保存。'},

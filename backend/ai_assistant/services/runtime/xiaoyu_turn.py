@@ -34,7 +34,7 @@ from ai_assistant.services.facts.course_context import (
     course_context_text, course_visual_messages, require_current_transcript_sources, transcript_source,
 )
 from ai_assistant.services.facts.asset_citations import asset_citations, note_citation_rows
-from ai_assistant.services.facts.chat_images import chat_image_messages, prepare_chat_images
+from ai_assistant.services.facts.chat_images import prepare_chat_images, tutoring_image_messages
 from ai_assistant.services.facts.external_video_context import external_video_context_text, external_video_visual_messages
 from ai_assistant.services.runtime.ulr_config import standalone_ulr
 
@@ -82,7 +82,7 @@ def task_message(user, claims, message):
 
 def task_course_visual(user, claims, message):
     current = task_message(user, claims, message)
-    user_images = chat_image_messages(current.metadata.get('chat_images'))
+    user_images = tutoring_image_messages(current.metadata.get('chat_images'))
     course = current.metadata.get('course_context')
     if not course:
         return [*external_video_visual_messages(current.metadata.get('external_video_context')), *user_images]
