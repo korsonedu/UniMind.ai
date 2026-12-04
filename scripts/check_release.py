@@ -130,6 +130,7 @@ def main():
     output.append("  2. 更新 frontend/package.json，再运行 npm --prefix frontend/electron run version:sync")
     output.append("  3. 更新 CHANGELOG.md，完成冒烟并提交源码")
     output.append("  4. 按实际部署／安装包完成情况标记 vX.Y.Z／desktop-vX.Y.Z，不复用旧版本")
+    output.append("  5. 用同一个 vX.Y.Z 标签发布 GitHub 正式 Release，按实际改动写说明，并核对 Latest")
     output.append("=" * 50)
 
     print("\n".join(output))

@@ -556,7 +556,7 @@ async def turn_events(request, bot, conversation_id, message, *, course_context=
                 event = {'type': 'text_reset'}
             elif event['type'] == 'error':
                 event = {'done': True, 'is_error': True, 'full_content': ui_text(event['error'], request_language(request))}
-            elif event['type'] != 'user_message':
+            elif event['type'] not in ('user_message', 'thinking_stage'):
                 continue
             if event.get('type') == 'step':
                 event['label'] = ui_text(event.get('label', ''), request_language(request))

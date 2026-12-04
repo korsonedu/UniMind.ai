@@ -93,7 +93,7 @@ def analyze_user_profile(
     优先从 Redis 缓存读取，缓存未命中时调用 LLM 分析。
 
     Args:
-        memories: mem0 或 AgentMemory 格式的记忆列表
+        memories: AgentMemory 或包含 memory 文本键的记忆列表
         bot_type: 'planner' 或 'exam_generator'
         user_id: 用户 ID（用于缓存查询）
 
