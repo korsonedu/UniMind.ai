@@ -111,9 +111,7 @@
     --auth-field: var(--m-surface-inset);
     --auth-accent: var(--m-accent);
     --auth-on-accent: var(--m-accent-solid-ink);
-    background:
-      radial-gradient(80% 38% at 50% 0%, color-mix(in srgb, var(--m-accent) 8%, transparent), transparent 72%),
-      var(--m-canvas);
+    background: var(--m-canvas);
     font-family: var(--m-font-sans);
     color: var(--m-ink);
     -webkit-font-smoothing: antialiased;
@@ -292,21 +290,21 @@
     margin-top: 6px;
     border: 0;
     border-radius: var(--m-radius-control);
-    background: var(--m-accent-solid);
-    color: var(--m-accent-solid-ink);
+    background: var(--m-cta);
+    color: var(--m-on-cta);
     font-size: 15px;
     font-weight: 550;
     letter-spacing: -0.01em;
-    box-shadow: inset 0 0.5px 0 rgb(255 255 255 / 16%), 0 2px 8px -2px color-mix(in srgb, var(--m-accent-solid) 42%, transparent);
-    transition: background-color 150ms ease, color 150ms ease, transform 110ms ease, box-shadow 150ms ease;
+    box-shadow: inset 0 0.5px 0 rgb(255 255 255 / 12%), 0 2px 8px -2px rgb(15 23 42 / 24%);
+    transition: background-color 150ms ease, color 150ms ease, transform 120ms var(--m-ease-spring), box-shadow 150ms ease;
   }
   .um-auth-shell .um-auth-submit:hover:not(:disabled),
   .um-auth-shell .um-auth-submit:active:not(:disabled),
   .um-auth-shell.um-auth-login .um-auth-submit:hover:not(:disabled) {
-    background: var(--m-accent-solid-hover);
+    background: var(--m-cta-hover);
   }
   .um-auth-shell .um-auth-submit:active:not(:disabled) {
-    transform: scale(0.985);
+    transform: scale(0.98);
   }
   .um-auth-shell .um-auth-submit:disabled,
   .um-auth-shell.um-auth-login .um-auth-submit:disabled,
@@ -380,4 +378,10 @@
   min-height: 44px;
   color: var(--m-accent, var(--auth-accent));
   font-weight: 500;
+}
+
+@media (max-width: 767px) and (prefers-reduced-motion: no-preference) {
+  .um-auth-panel {
+    animation: um-m-view-enter 260ms var(--m-ease-spring, cubic-bezier(0.22, 1, 0.36, 1)) both;
+  }
 }

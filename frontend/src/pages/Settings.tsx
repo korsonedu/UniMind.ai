@@ -21,7 +21,7 @@ import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { useAuthStore, flushNativeToken } from '@/store/useAuthStore';
 import { useInstitutionStore } from '@/store/useInstitutionStore';
 import { useSystemStore, DEFAULT_EXPERIENCE, type ExperiencePreferences } from '@/store/useSystemStore';
-import { ArrowCounterClockwise, FloppyDisk, CreditCard, ArrowRight, MagnifyingGlass, UserCircle, Palette, Notebook, Database, DownloadSimple, SlidersHorizontal, Bell, Keyboard, HardDrives, ArrowLeft, X, ChatCircle, GraduationCap, Buildings, PlugsConnected, WarningCircle, CaretRight, SignOut, ShieldCheck, FileText, Info } from '@phosphor-icons/react';
+import { ArrowCounterClockwise, FloppyDisk, CreditCard, ArrowRight, MagnifyingGlass, UserCircle, Palette, Notebook, Database, DownloadSimple, SlidersHorizontal, Bell, Keyboard, HardDrives, ArrowLeft, X, ChatCircle, GraduationCap, Buildings, PlugsConnected, WarningCircle, CaretRight, SignOut, Info } from '@phosphor-icons/react';
 import { AlertDialog, AlertDialogAction, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogCancel } from '@/components/ui/alert-dialog';
 import api from '@/lib/api';
 import { getServerOrigin, isNativePlatform, SERVER_ORIGIN_CHANGED_EVENT } from '@/lib/serverConfig';
@@ -188,105 +188,116 @@ export const Settings: React.FC = () => {
   const themeLabel = theme === 'dark' ? t('深色') : theme === 'light' ? t('浅色') : t('跟随系统');
   const roleLabel = user?.is_admin || user?.role === 'admin' ? t('管理员') : user?.is_member ? t('课程学员') : t('注册学生');
 
+  const avatarUrl = user?.avatar_url || `https://api.dicebear.com/7.x/${user?.avatar_style || 'avataaars'}/svg?seed=${encodeURIComponent(user?.avatar_seed || user?.username || '')}`;
+  const displayName = user?.nickname || user?.username || '';
+  const profileSubtitle = user?.email ? `${user.email} · ${roleLabel}` : roleLabel;
+
   const mobileSettingsIndex = (
     <div className="um-m-settings-index">
-      <section className="um-m-settings-card" aria-label={t('账号与服务')}>
-        <button type="button" className="um-m-settings-item" onClick={() => setSection('account')}>
-          <UserCircle size={20} weight="regular" className="um-m-settings-item-icon" aria-hidden="true" />
-          <span className="um-m-settings-item-label">{t('账号与密码')}</span>
-          <span className="um-m-settings-item-meta">{user?.nickname || user?.username}</span>
-          <CaretRight size={15} className="um-m-settings-item-chevron" aria-hidden="true" />
-        </button>
+      <button type="button" className="um-m-settings-profile-card" onClick={() => setSection('account')}>
+        <Avatar className="h-11 w-11 shrink-0">
+          <AvatarImage src={avatarUrl} alt={displayName} />
+          <AvatarFallback className="bg-[var(--m-accent-soft)] text-[var(--m-accent)] font-semibold text-sm">
+            {(displayName || '?')[0]}
+          </AvatarFallback>
+        </Avatar>
+        <div className="um-m-settings-profile-info">
+          <strong>{displayName}</strong>
+          <span>{profileSubtitle}</span>
+        </div>
+        <CaretRight size={16} className="um-m-settings-item-chevron" aria-hidden="true" />
+      </button>
+
+      <section className="um-m-settings-card" aria-label={t('服务与空间')}>
         <Link to="/billing" className="um-m-settings-item">
-          <CreditCard size={20} weight="regular" className="um-m-settings-item-icon" aria-hidden="true" />
+          <CreditCard size={19} weight="regular" className="um-m-settings-item-icon" aria-hidden="true" />
           <span className="um-m-settings-item-label">{t('我的服务')}</span>
           <span className="um-m-settings-item-meta">{roleLabel}</span>
           <CaretRight size={15} className="um-m-settings-item-chevron" aria-hidden="true" />
         </Link>
         <button type="button" className="um-m-settings-item" onClick={() => setSection('institution')}>
-          <Buildings size={20} weight="regular" className="um-m-settings-item-icon" aria-hidden="true" />
+          <Buildings size={19} weight="regular" className="um-m-settings-item-icon" aria-hidden="true" />
           <span className="um-m-settings-item-label">{t('机构与学习服务')}</span>
           <CaretRight size={15} className="um-m-settings-item-chevron" aria-hidden="true" />
         </button>
       </section>
 
-      <section className="um-m-settings-card" aria-label={t('偏好设置')}>
-        <button type="button" className="um-m-settings-item" onClick={() => setSection('appearance')}>
-          <Palette size={20} weight="regular" className="um-m-settings-item-icon" aria-hidden="true" />
-          <span className="um-m-settings-item-label">{t('外观与语言')}</span>
-          <span className="um-m-settings-item-meta">{themeLabel}</span>
-          <CaretRight size={15} className="um-m-settings-item-chevron" aria-hidden="true" />
-        </button>
-        <button type="button" className="um-m-settings-item" onClick={() => setSection('general')}>
-          <SlidersHorizontal size={20} weight="regular" className="um-m-settings-item-icon" aria-hidden="true" />
-          <span className="um-m-settings-item-label">{t('常规')}</span>
-          <CaretRight size={15} className="um-m-settings-item-chevron" aria-hidden="true" />
-        </button>
-        <button type="button" className="um-m-settings-item" onClick={() => setSection('learning')}>
-          <GraduationCap size={20} weight="regular" className="um-m-settings-item-icon" aria-hidden="true" />
-          <span className="um-m-settings-item-label">{t('学习与播放')}</span>
-          <CaretRight size={15} className="um-m-settings-item-chevron" aria-hidden="true" />
-        </button>
-        <button type="button" className="um-m-settings-item" onClick={() => setSection('notes')}>
-          <Notebook size={20} weight="regular" className="um-m-settings-item-icon" aria-hidden="true" />
-          <span className="um-m-settings-item-label">{t('个性化')}</span>
-          <CaretRight size={15} className="um-m-settings-item-chevron" aria-hidden="true" />
-        </button>
-        <button type="button" className="um-m-settings-item" onClick={() => setSection('notifications')}>
-          <Bell size={20} weight="regular" className="um-m-settings-item-icon" aria-hidden="true" />
-          <span className="um-m-settings-item-label">{t('通知')}</span>
-          <CaretRight size={15} className="um-m-settings-item-chevron" aria-hidden="true" />
-        </button>
-      </section>
-
-      <section className="um-m-settings-card" aria-label={t('连接与数据')}>
-        {canConnectAgents && (
-          <button type="button" className="um-m-settings-item" onClick={() => setSection('agent-connections')}>
-            <PlugsConnected size={20} weight="regular" className="um-m-settings-item-icon" aria-hidden="true" />
-            <span className="um-m-settings-item-label">{t('连接')}</span>
+      <div className="um-m-settings-section">
+        <p className="um-m-settings-section-label">{t('偏好设置')}</p>
+        <section className="um-m-settings-card" aria-label={t('偏好设置')}>
+          <button type="button" className="um-m-settings-item" onClick={() => setSection('appearance')}>
+            <Palette size={19} weight="regular" className="um-m-settings-item-icon" aria-hidden="true" />
+            <span className="um-m-settings-item-label">{t('外观与语言')}</span>
+            <span className="um-m-settings-item-meta">{themeLabel}</span>
             <CaretRight size={15} className="um-m-settings-item-chevron" aria-hidden="true" />
           </button>
-        )}
-        <button type="button" className="um-m-settings-item" onClick={() => setSection('data')}>
-          <Database size={20} weight="regular" className="um-m-settings-item-icon" aria-hidden="true" />
-          <span className="um-m-settings-item-label">{t('数据管理')}</span>
-          <CaretRight size={15} className="um-m-settings-item-chevron" aria-hidden="true" />
-        </button>
-      </section>
-
-      <section className="um-m-settings-card" aria-label={t('关于')}>
-        <Link to="/privacy" className="um-m-settings-item">
-          <ShieldCheck size={20} weight="regular" className="um-m-settings-item-icon" aria-hidden="true" />
-          <span className="um-m-settings-item-label">{t('隐私政策')}</span>
-          <CaretRight size={15} className="um-m-settings-item-chevron" aria-hidden="true" />
-        </Link>
-        <Link to="/terms" className="um-m-settings-item">
-          <FileText size={20} weight="regular" className="um-m-settings-item-icon" aria-hidden="true" />
-          <span className="um-m-settings-item-label">{t('用户协议')}</span>
-          <CaretRight size={15} className="um-m-settings-item-chevron" aria-hidden="true" />
-        </Link>
-        {Capacitor.getPlatform() === 'android' ? (
           <button type="button" className="um-m-settings-item" onClick={() => setSection('general')}>
-            <Info size={20} weight="regular" className="um-m-settings-item-icon" aria-hidden="true" />
-            <span className="um-m-settings-item-label">{t('检查更新')}</span>
-            <span className="um-m-settings-item-meta font-mono">v{APP_VERSION}</span>
+            <SlidersHorizontal size={19} weight="regular" className="um-m-settings-item-icon" aria-hidden="true" />
+            <span className="um-m-settings-item-label">{t('常规')}</span>
             <CaretRight size={15} className="um-m-settings-item-chevron" aria-hidden="true" />
           </button>
-        ) : (
-          <div className="um-m-settings-item um-m-settings-item-static">
-            <Info size={20} weight="regular" className="um-m-settings-item-icon" aria-hidden="true" />
-            <span className="um-m-settings-item-label">{t('当前版本')}</span>
-            <span className="um-m-settings-item-meta font-mono">v{APP_VERSION}</span>
-          </div>
-        )}
-      </section>
+          <button type="button" className="um-m-settings-item" onClick={() => setSection('learning')}>
+            <GraduationCap size={19} weight="regular" className="um-m-settings-item-icon" aria-hidden="true" />
+            <span className="um-m-settings-item-label">{t('学习与播放')}</span>
+            <CaretRight size={15} className="um-m-settings-item-chevron" aria-hidden="true" />
+          </button>
+          <button type="button" className="um-m-settings-item" onClick={() => setSection('notes')}>
+            <Notebook size={19} weight="regular" className="um-m-settings-item-icon" aria-hidden="true" />
+            <span className="um-m-settings-item-label">{t('个性化')}</span>
+            <CaretRight size={15} className="um-m-settings-item-chevron" aria-hidden="true" />
+          </button>
+          <button type="button" className="um-m-settings-item" onClick={() => setSection('notifications')}>
+            <Bell size={19} weight="regular" className="um-m-settings-item-icon" aria-hidden="true" />
+            <span className="um-m-settings-item-label">{t('通知')}</span>
+            <CaretRight size={15} className="um-m-settings-item-chevron" aria-hidden="true" />
+          </button>
+        </section>
+      </div>
+
+      <div className="um-m-settings-section">
+        <p className="um-m-settings-section-label">{t('数据与关于')}</p>
+        <section className="um-m-settings-card" aria-label={t('数据与关于')}>
+          {canConnectAgents && (
+            <button type="button" className="um-m-settings-item" onClick={() => setSection('agent-connections')}>
+              <PlugsConnected size={19} weight="regular" className="um-m-settings-item-icon" aria-hidden="true" />
+              <span className="um-m-settings-item-label">{t('连接')}</span>
+              <CaretRight size={15} className="um-m-settings-item-chevron" aria-hidden="true" />
+            </button>
+          )}
+          <button type="button" className="um-m-settings-item" onClick={() => setSection('data')}>
+            <Database size={19} weight="regular" className="um-m-settings-item-icon" aria-hidden="true" />
+            <span className="um-m-settings-item-label">{t('数据管理')}</span>
+            <CaretRight size={15} className="um-m-settings-item-chevron" aria-hidden="true" />
+          </button>
+          {Capacitor.getPlatform() === 'android' ? (
+            <button type="button" className="um-m-settings-item" onClick={() => setSection('general')}>
+              <Info size={19} weight="regular" className="um-m-settings-item-icon" aria-hidden="true" />
+              <span className="um-m-settings-item-label">{t('检查更新')}</span>
+              <span className="um-m-settings-item-meta font-mono">v{APP_VERSION}</span>
+              <CaretRight size={15} className="um-m-settings-item-chevron" aria-hidden="true" />
+            </button>
+          ) : (
+            <div className="um-m-settings-item um-m-settings-item-static">
+              <Info size={19} weight="regular" className="um-m-settings-item-icon" aria-hidden="true" />
+              <span className="um-m-settings-item-label">{t('当前版本')}</span>
+              <span className="um-m-settings-item-meta font-mono">v{APP_VERSION}</span>
+            </div>
+          )}
+        </section>
+      </div>
 
       <section className="um-m-settings-card um-m-settings-logout-card">
         <button type="button" className="um-m-settings-item um-m-settings-logout-button" onClick={() => setLogoutOpen(true)}>
-          <SignOut size={20} weight="regular" aria-hidden="true" />
+          <SignOut size={19} weight="regular" aria-hidden="true" />
           <span className="um-m-settings-item-label">{t('退出登录')}</span>
         </button>
       </section>
+
+      <footer className="um-m-settings-legal-footer">
+        <Link to="/privacy">{t('隐私政策')}</Link>
+        <span aria-hidden="true">·</span>
+        <Link to="/terms">{t('用户协议')}</Link>
+      </footer>
     </div>
   );
 
@@ -376,7 +387,7 @@ export const Settings: React.FC = () => {
           <h3 className="um-settings-group-title">{t("阅读与显示")}</h3>
           <section className="um-settings-group">
             <div className="um-settings-row"><div><label htmlFor="settings-reading-size">{t("阅读字号")}</label></div><SelectField id="settings-reading-size" value={readingSize} onValueChange={value => setExperience({ readingSize: value as ExperiencePreferences['readingSize'] })}><SelectOption value="standard">{t("标准")}</SelectOption><SelectOption value="large">{t("较大")}</SelectOption><SelectOption value="larger">{t("更大")}</SelectOption></SelectField></div>
-            <div className="um-settings-row"><div><label htmlFor="settings-density">{t("列表密度")}</label></div><SelectField id="settings-density" value={density} onValueChange={value => setExperience({ density: value as ExperiencePreferences['density'] })}><SelectOption value="standard">{t("标准")}</SelectOption><SelectOption value="compact">{t("紧凑")}</SelectOption></SelectField></div>
+            {!isMobile && <div className="um-settings-row"><div><label htmlFor="settings-density">{t("列表密度")}</label></div><SelectField id="settings-density" value={density} onValueChange={value => setExperience({ density: value as ExperiencePreferences['density'] })}><SelectOption value="standard">{t("标准")}</SelectOption><SelectOption value="compact">{t("紧凑")}</SelectOption></SelectField></div>}
             <div className="um-settings-row"><div><label htmlFor="settings-reduce-motion">{t("减少界面动效")}</label></div><Switch id="settings-reduce-motion" checked={reduceMotion} onCheckedChange={value => setExperience({ reduceMotion: value })} /></div>
           </section>
           <footer className="um-settings-footer"><Button type="button" variant="outline" onClick={() => { setTheme('system'); setExperience({ readingSize: DEFAULT_EXPERIENCE.readingSize, density: DEFAULT_EXPERIENCE.density, reduceMotion: DEFAULT_EXPERIENCE.reduceMotion }); toast.success(t("已恢复外观默认设置")); }}><ArrowCounterClockwise size={16} />{t("恢复外观默认")}</Button></footer>
@@ -392,7 +403,7 @@ export const Settings: React.FC = () => {
           </>}
           <h3 className="um-settings-group-title">{t("对话")}</h3>
           <section className="um-settings-group">
-            <div className="um-settings-row"><div><label htmlFor="settings-send-shortcut">{t("发送消息")}</label></div><SelectField id="settings-send-shortcut" value={sendShortcut} onValueChange={value => setExperience({ sendShortcut: value as ExperiencePreferences['sendShortcut'] })}><SelectOption value="enter">{t("Enter 发送")}</SelectOption><SelectOption value="modifier-enter">{t("⌘ / Ctrl+Enter 发送")}</SelectOption></SelectField></div>
+            {!isMobile && <div className="um-settings-row"><div><label htmlFor="settings-send-shortcut">{t("发送消息")}</label></div><SelectField id="settings-send-shortcut" value={sendShortcut} onValueChange={value => setExperience({ sendShortcut: value as ExperiencePreferences['sendShortcut'] })}><SelectOption value="enter">{t("Enter 发送")}</SelectOption><SelectOption value="modifier-enter">{t("⌘ / Ctrl+Enter 发送")}</SelectOption></SelectField></div>}
             <div className="um-settings-row"><div><label htmlFor="settings-tool-details">{t("工具过程")}</label></div><SelectField id="settings-tool-details" value={toolDetails} onValueChange={value => setExperience({ toolDetails: value as ExperiencePreferences['toolDetails'] })}><SelectOption value="auto">{t("完成后自动折叠")}</SelectOption><SelectOption value="expanded">{t("默认保持展开")}</SelectOption></SelectField></div>
           </section>
           <footer className="um-settings-footer"><Button type="button" variant="outline" onClick={() => { setExperience({ sendShortcut: DEFAULT_EXPERIENCE.sendShortcut, toolDetails: DEFAULT_EXPERIENCE.toolDetails }); toast.success(t("已恢复对话默认设置")); }}><ArrowCounterClockwise size={16} />{t("恢复对话默认")}</Button></footer>

@@ -129,7 +129,7 @@ body:has(.um-app-shell) { scrollbar-gutter: auto; }
 .um-desktop-mac .um-window-toolbar { padding-left: 80px; }
 .um-desktop-other .um-window-toolbar { padding-right: max(150px, calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw))); }
 @media (min-width: 901px) { .notes-workspace[data-directory-hidden='true'] { grid-template-columns: 0 minmax(0, 1fr); } .notes-workspace[data-directory-hidden='true'] .notes-directory { visibility: hidden; padding: 0; } }
-@media (max-width: 600px) { .um-window-toolbar { --um-toolbar-control-size: 44px; height: calc(52px + var(--safe-area-inset-top,env(safe-area-inset-top,0px))); min-height: calc(52px + var(--safe-area-inset-top,env(safe-area-inset-top,0px))); padding-inline: max(6px, var(--safe-area-inset-left,env(safe-area-inset-left,0px))) max(6px, var(--safe-area-inset-right,env(safe-area-inset-right,0px))); gap: 2px; } .um-window-navigation button { width: 26px; } }
+@media (max-width: 600px) { .um-window-toolbar { --um-toolbar-control-size: 40px; height: calc(52px + var(--safe-area-inset-top,env(safe-area-inset-top,0px))); min-height: calc(52px + var(--safe-area-inset-top,env(safe-area-inset-top,0px))); padding-inline: max(8px, var(--safe-area-inset-left,env(safe-area-inset-left,0px))) max(8px, var(--safe-area-inset-right,env(safe-area-inset-right,0px))); gap: 2px; } .um-window-navigation button { width: 26px; } }
 
 .um-window-toolbar .um-agent-history-button { align-items: center; }
 .um-window-toolbar :is(.um-agent-icon-button, .um-agent-history-button, .notes-note-header > div:last-child > button) { width: var(--um-toolbar-control-size); height: var(--um-toolbar-control-size); padding: 0; flex-shrink: 0; align-items: center; justify-content: center; }
@@ -237,7 +237,7 @@ html:has(.um-app-shell), body:has(.um-app-shell) { overscroll-behavior: none; }
     --um-mobile-reading-width: 580px;
   }
   .um-app-shell[data-mobile-xiaoyu] .um-window-toolbar {
-    --um-toolbar-control-size: 42px;
+    --um-toolbar-control-size: 40px;
     height: var(--m-toolbar-h);
     min-height: var(--m-toolbar-h);
     padding-inline: max(8px, var(--safe-area-inset-left, env(safe-area-inset-left, 0px))) max(8px, var(--safe-area-inset-right, env(safe-area-inset-right, 0px)));
@@ -289,7 +289,7 @@ html:has(.um-app-shell), body:has(.um-app-shell) { overscroll-behavior: none; }
   .um-app-page-content { min-width: 0; }
   .um-window-workspace { overflow: hidden; }
   .um-window-toolbar .um-workspace-trail nav { min-width: 0; }
-  .um-app-shell .um-right-sidebar-toggle { width: 44px; height: 44px; margin-left: 0; }
+  .um-app-shell .um-right-sidebar-toggle { width: 40px; height: 40px; min-width: 40px; min-height: 40px; margin-left: 0; }
   .um-app-shell :is(.um-right-panel-header, .um-notes-sidebar-header) button { min-width: 44px; min-height: 44px; }
   /* Portalled dialogs must remain scrollable when the keyboard reduces height. */
   body:has(.um-app-shell) :is([role='dialog'], [role='alertdialog']) { max-height: calc(100dvh - var(--safe-area-inset-top,env(safe-area-inset-top,0px)) - var(--safe-area-inset-bottom,env(safe-area-inset-bottom,0px)) - 32px); overflow-y: auto; overflow-wrap: anywhere; }
