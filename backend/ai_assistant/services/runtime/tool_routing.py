@@ -1,8 +1,10 @@
 """Small model-visible groups; discovery only reveals already authorized tools."""
+import re
+
 from ai_engine.tool_router import classify_intent_keywords
 
 from ai_assistant.services.learning_experiments import EXPERIMENT_BUILDERS, EXERCISE_REQUEST, VISUAL_DEMO_REQUEST
-from .ulr_continuation import SHORT_ACCEPTANCES, short_reply
+from .ulr_continuation import CONTINUATION_NAME, SHORT_ACCEPTANCES, short_reply
 
 
 GROUPS = {
@@ -38,9 +40,30 @@ GROUPS = {
         'search_knowledge_tree', 'get_user_weak_points', 'get_knowledge_mastery_map',
         'get_knowledge_difficulty_analysis', 'get_due_reviews', 'get_learning_stats')),
 }
+ULR_READ_TOOL_PRIORITY = {name: index for index, name in enumerate((
+    'search_knowledge_tree', 'search_courses', 'search_asr', 'lookup_question',
+))}
+COURSE_READ_REQUEST = re.compile(r'讲稿|讲义|课件|\btranscript\b|\blecture notes\b', re.I)
+CONCEPT_QUESTION = re.compile(
+    r'^\s*(?:(?:请问|请|帮我)\s*)?(?:什么是|解释|\b(?:what (?:is|are)|define|explain)\b)'
+    r'|(?:是什么|是什么意思)[\s?？。.!！]*$', re.I,
+)
+PRACTICE_QUESTION = re.compile(
+    r'题库|题[目干号]|(?:这|上|原)(?:道|一)?题|第\s*[0-9一二三四五六七八九十]+\s*题'
+    r'|\b(?:exercise|question (?:bank|number)|this (?:problem|question))\b', re.I,
+)
+ULR_MEMORY_RECALL = re.compile(
+    r'回忆|我(?:的)?(?:学习)?(?:偏好|习惯)|\bmy (?:learning |study )?(?:preferences|habits)\b', re.I,
+)
 
 
-def grouped_tools(allowed, message, recent_messages=None, project=False):
+def ulr_tool_sort_key(tool):
+    name = tool['function']['name']
+    control_tool = name in {'find_learning_tools', CONTINUATION_NAME}
+    return control_tool, ULR_READ_TOOL_PRIORITY.get(name, len(ULR_READ_TOOL_PRIORITY)), name
+
+
+def grouped_tools(allowed, message, recent_messages=None, project=False, *, ulr=False):
     if (recent_messages and len(recent_messages) >= 2
             and recent_messages[-2]['role'] == 'user' and recent_messages[-1]['role'] == 'assistant'
             and short_reply(message) in SHORT_ACCEPTANCES):
@@ -67,12 +90,21 @@ def grouped_tools(allowed, message, recent_messages=None, project=False):
             'description': '调用学生在设置中连接的外部 MCP 工具（如 Notion、Obsidian、GitHub、网盘、飞书、Zotero、Anki 等）。',
             'tools': mcp_tools,
         }
-    intent = classify_intent_keywords(message, recent_messages, bot_type='planner')
+    if ulr:
+        for group in groups.values():
+            group['tools'].sort(key=ulr_tool_sort_key)
+    course_read = ulr and COURSE_READ_REQUEST.search(message)
+    concept_read = ulr and not project and CONCEPT_QUESTION.search(message) and not PRACTICE_QUESTION.search(message)
+    intent = classify_intent_keywords(message, None if course_read or concept_read else recent_messages, bot_type='planner')
+    if concept_read and intent == 'general':
+        intent = 'qa'
     initial = {'resource': 'resources', 'learning_sessions': 'progress', 'analysis': 'progress',
                'planning': 'mastery', 'quiz': 'practice', 'error_review': 'practice',
                'qa': 'practice', 'grading': 'practice', 'coach': 'progress'}.get(intent, '')
     if any(word in message for word in ('薄弱', '掌握率', '掌握度', '难度分析', '稳定性')):
         initial = 'mastery'
+    if course_read and initial in ('', 'practice', 'resources'):
+        initial = 'resources'
     if any(word in message for word in ('诊断', '初始评估')):
         initial = 'practice'
     if any(word in message for word in ('公式推导', '函数图', '解题步骤', '选项卡')):
@@ -84,24 +116,26 @@ def grouped_tools(allowed, message, recent_messages=None, project=False):
         initial = 'interactive'
     if project and any(word in message for word in ('知识地图', '知识单元', '先修', '贝叶斯', '证据路径', '学习路径', '知识结构', '图谱', 'learning path', 'knowledge graph')):
         initial = 'knowledge'
-    if project and initial not in ('interactive', 'authoring', 'presentation', 'practice', 'knowledge', 'progress'):
+    if (project and initial not in ('interactive', 'authoring', 'presentation', 'practice', 'knowledge', 'progress')
+            and not (ulr and initial == 'resources')):
         initial = 'project'
     if any(word in message for word in ('学习目标', '阶段计划', '跟进', '暂停学习', '恢复学习', '学习安排')):
         initial = 'project'
     if project and initial not in ('interactive', 'authoring', 'presentation', 'knowledge') and any(word in message for word in ('任务', '原作答', '评价', '成果', '复盘', '补救', '复测', '提交')):
         initial = 'tasks'
-    if can_build and not exercise_request and VISUAL_DEMO_REQUEST.search(message):
+    if can_build and not exercise_request and (VISUAL_DEMO_REQUEST.search(message)
+            or ulr and any(word in message for word in ('排序卡', '配对卡'))):
         initial = 'interactive' if '题' in message else 'authoring'
     if 'external_mcp' in groups and not exercise_request and any(word in message.lower() for word in (
         'notion', 'obsidian', 'github', 'google drive', 'onedrive', 'dropbox', 'zotero', 'anki',
         '飞书', '钉钉', '语雀', 'flomo', 'readwise', '外部工具', 'mcp',
     )):
         initial = 'external_mcp'
-    if 'recall' in groups and any(word in message.lower() for word in (
+    if 'recall' in groups and ((ulr and ULR_MEMORY_RECALL.search(message)) or any(word in message.lower() for word in (
         '上次学', '上次讲', '之前学', '之前讲', '接着学', '接着上次', '学习记忆', 'continue studying', 'last session',
         '上次聊', '之前聊', '上次说', '上次提到', '对话历史', 'earlier conversation', 'previous conversation',
         'past conversation', 'conversation history', 'what we discussed',
-    )):
+    ))):
         initial = 'recall'
     if 'read_web_article' in definitions and 'https://' in message:
         initial = 'resources'
@@ -109,7 +143,9 @@ def grouped_tools(allowed, message, recent_messages=None, project=False):
         initial = 'workbench'
     initial = initial if initial in groups else ''
     selected = list(groups[initial]['tools']) if initial else []
-    if intent == 'general' and initial in ('', 'project') and can_build:
+    if concept_read and intent == 'qa' and initial == 'practice':
+        selected = [tool for tool in selected if tool['function']['name'] in {'search_knowledge_tree', 'lookup_question'}]
+    elif not ulr and intent == 'general' and initial in ('', 'project') and can_build:
         # Keep a first-round choice for open-ended goals within the eight-tool budget.
         builders = [tool for name, tool in definitions.items() if name in EXPERIMENT_BUILDERS]
         selected = [*selected[:7 - len(builders)], *builders]

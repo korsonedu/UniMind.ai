@@ -1,6 +1,7 @@
 """Prototype smoke: one chat's source/state, revision updates and access boundary."""
 from unittest.mock import patch
 from contextlib import ExitStack
+from pathlib import Path
 from uuid import uuid4
 import asyncio
 import base64
@@ -89,6 +90,20 @@ def test_visual_demo_offers_experiment_on_first_request(user, settings, planning
         chat_context=claims)
     assert refreshed['permissions_version'] == context['permissions_version']
     assert refreshed['system_prompt'] == context['system_prompt']
+
+    ordinary = AIChatMessage.objects.create(user=user, bot=bot, role='user',
+        conversation_id=current.conversation_id, content='请解释货币乘数。')
+    ordinary_claims = {**claims, 'message_id': ordinary.pk}
+    with patch.object(Path, 'read_text', autospec=True, side_effect=Path.read_text) as read_prompt:
+        ulr_demo = build_context(user, text, chat_context=claims, ulr=True)
+        ulr_ordinary = build_context(user, ordinary.content, chat_context=ordinary_claims, ulr=True)
+        assert {'experiment_prototype.txt', 'session_tool_prototype.txt'}.isdisjoint(
+            call.args[0].name for call in read_prompt.call_args_list)
+        assert ulr_demo['routing']['initial_group'] == initial_group
+        assert ulr_demo['system_prompt'] == ulr_ordinary['system_prompt']
+        assert '自主交互讲解' not in ulr_demo['system_prompt']
+        assert '当前对话内动态计算工具' not in ulr_demo['system_prompt']
+        assert '自主交互讲解' in ulr_demo['prototype_prompts'][initial_group]()
 
 
 @pytest.mark.django_db

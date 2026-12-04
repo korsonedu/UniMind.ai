@@ -12,7 +12,7 @@ import pytest
 from rest_framework.exceptions import ValidationError
 
 from ai_assistant.models import AIChatMessage, Bot, LearningComponentTemplate
-from ai_assistant.services.learning_experiments import EXPERIMENT_TOOLS, preview
+from ai_assistant.services.learning_experiments import EXPERIMENT_TOOLS, ULR_EXPERIMENT_TOOLS, preview
 from ai_assistant.services.views.learning_components import compile_component, template_for
 from users.models import CourseStudentStatus, WeeklyAIQuotaConfig
 
@@ -65,9 +65,10 @@ def test_cross_subject_components_and_private_reuse(auth_client, user, settings)
         }]}}]}
 
     def model(messages, **kwargs):
-        message = messages[1]['content']
+        message = next(row['content'] for row in reversed(messages) if row['role'] == 'user')
         offered = {entry['function']['name'] for entry in kwargs['tools'] or []}
         result = json.loads(messages[-1]['content']) if messages[-1]['role'] == 'tool' else {}
+        assert '本人已通过的交互模板示例' not in messages[0]['content']
         if result.get('experiment_id'):
             assert result['preview']['ok'] and result['preview']['layout_checked'], result
             assert kwargs['timeout_seconds'] > 20
@@ -81,7 +82,8 @@ def test_cross_subject_components_and_private_reuse(auth_client, user, settings)
             return tool('find_learning_tools', {'group': 'authoring'})
         if message == reuse:
             template = LearningComponentTemplate.objects.get(owner=user)
-            assert str(template.pk) in messages[0]['content']
+            reference = result.get('tool_context') if result else messages[-2]['content']
+            assert '本人已通过的交互模板示例' in reference and str(template.pk) in reference
             return tool('compose_learning_component', {'template_id': template.pk,
                 'fallback_text': '想一想同一物体换到另一颗星球时，质量和重力分别怎么变。'})
         return tool('compose_learning_component', {'title': message[:25], 'component': specs[message],
@@ -141,6 +143,13 @@ def test_component_and_html_validate_separately():
     assert not structured.is_valid({**component, 'checks': standalone['checks']})
     assert not structured.is_valid({**component, 'template_id': 1})
     assert not structured.is_valid({**component, 'component': {}})
+
+    ulr = {tool['function']['name']: Draft202012Validator(tool['function']['parameters'])
+           for tool in ULR_EXPERIMENT_TOOLS}
+    assert not ulr['compose_learning_component'].is_valid(component)
+    assert ulr['compose_learning_component'].is_valid({**component, 'fallback_text': '文字版'})
+    assert not ulr['build_learning_experiment'].is_valid(standalone)
+    assert ulr['build_learning_experiment'].is_valid({**standalone, 'fallback_text': '文字版'})
 
 
 @pytest.mark.django_db(transaction=True)
