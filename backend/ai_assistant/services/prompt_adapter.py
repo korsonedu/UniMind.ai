@@ -1,9 +1,9 @@
 """
-Prompt self-adaptation: analyze semantic memories to detect user patterns,
+Prompt self-adaptation: analyze user memories to detect user patterns,
 then generate adaptive prompt directives for the Agent's system prompt.
 
 Rule-based (no LLM calls) for speed and cost. Patterns are detected via
-keyword matching on mem0 semantic memory text.
+keyword matching on user memory text.
 """
 
 import logging
@@ -90,7 +90,7 @@ def detect_patterns(memories: List[Dict], bot_type: str = "planner") -> List[str
     """Analyze memory texts and return matched pattern labels.
 
     Args:
-        memories: list of dicts with 'memory' key (mem0 format)
+        memories: list of dicts with 'memory' key
                   or list of dicts with 'key'+'value' keys (AgentMemory format)
         bot_type: 'planner' for student-facing, 'exam_generator' for teacher-facing
 
@@ -177,7 +177,7 @@ def get_adaptive_directives_llm(
     分析失败或置信度低时 fallback 到规则匹配。
 
     Args:
-        memories: mem0 或 AgentMemory 格式的记忆列表
+        memories: AgentMemory 或包含 memory 文本键的记忆列表
         bot_type: 'planner' 或 'exam_generator'
         user_id: 用户 ID（用于缓存查询）
 

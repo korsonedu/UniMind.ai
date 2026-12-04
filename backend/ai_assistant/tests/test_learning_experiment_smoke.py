@@ -408,7 +408,6 @@ def test_existing_chat_stream_mounts_experiment(user, auth_client, settings):
 
     with ExitStack() as stack:
         for target in ('ai_assistant.services.memory_service.extract_memories_async',
-                       'ai_assistant.services.memory_service.extract_memories_with_mem0',
                        'ai_assistant.services.trajectory_recorder.record_trajectory'):
             stack.enter_context(patch(target))
         stack.enter_context(patch('ai_assistant.services.memory_service.build_memory_context', return_value=('', '')))

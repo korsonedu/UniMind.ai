@@ -188,9 +188,9 @@ def build_context(user, message, recent_messages=None, chat_context=None, *, ulr
             'semantic_retrieval': 'not-used-grouped-discovery',
         },
         'model_policy': {
-            'operation': 'assistant.chat.planner', 'tier': 'fast',
+            'operation': 'assistant.chat.planner', 'tier': 'pro',
             'model': get_model_for_task('assistant.chat.planner')['model'],
-            'max_requests': 4, 'max_tokens': 1024, 'max_request_bytes': 65536,
+            'max_requests': 4, 'max_tokens': 4096, 'max_request_bytes': 65536,
         },
         'system_prompt': (Path(settings.BASE_DIR) / 'prompts/ai_assistant/bots/xiaoyu/dsh_system_prompt.txt').read_text(),
     }
@@ -205,13 +205,21 @@ def build_context(user, message, recent_messages=None, chat_context=None, *, ulr
             _, current_message = current_project(user, chat_context)
             context['learning_activity'] = current_message.metadata.get('learning_activity')
     if planning:
-        context['model_policy'].update(operation='assistant.chat.planner.learning', max_requests=6, max_tokens=4096, max_request_bytes=262144)
+        context['model_policy'].update(
+            operation='assistant.chat.planner.learning', tier='pro',
+            model=get_model_for_task('assistant.chat.planner.learning')['model'],
+            max_requests=6, max_tokens=6144, max_request_bytes=262144,
+        )
         context['system_prompt'] += (Path(settings.BASE_DIR) / 'prompts/ai_assistant/bots/xiaoyu/project_learning.txt').read_text()
     if executor:
         from ai_assistant.services.learning_experiments import conversation_experiments
         context['session_registry'] = session_registry(executor)
         context['learning_experiments'] = conversation_experiments(user, chat_context['conversation_id'])
-        context['model_policy'].update(operation='assistant.chat.planner.prototype', max_requests=6, max_tokens=8192)
+        context['model_policy'].update(
+            operation='assistant.chat.planner.prototype', tier='pro',
+            model=get_model_for_task('assistant.chat.planner.prototype')['model'],
+            max_requests=6, max_tokens=12288,
+        )
         prompt_dir = Path(settings.BASE_DIR) / 'prompts/ai_assistant/bots/xiaoyu'
         can_build = bool(EXPERIMENT_BUILDERS & executor._permitted_tool_definitions.keys())
         authoring_hint = '读取已有实验或注册和读取会话计算工具'

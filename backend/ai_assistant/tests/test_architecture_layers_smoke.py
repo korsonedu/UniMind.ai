@@ -181,7 +181,6 @@ FROZEN_FLAT_LEGACY_AND_WORKER_FILES = frozenset({
     'mutar_variants',
     'practice',
     'prompt_adapter',
-    'tenant_memory',
     'tool_executor',
     'trajectory_recorder',
 })

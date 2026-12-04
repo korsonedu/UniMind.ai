@@ -18,12 +18,17 @@ _TASK_MODEL_MAP = {
     'knowledge_builder_source_align': ('AI_MODEL_PARSE_TEXT', 'fast'),
     'knowledge_builder_micro_lesson': ('AI_MODEL_CHAT', 'fast'),
     # ── Chat ──
-    # 前缀匹配规则：'assistant.chat.planner' 精确匹配小宇，其他 agent 操作 fallback 到默认 flash
-    'assistant.chat.planner': ('AI_MODEL_CHAT', 'fast'),
-    'assistant.chat.planner.learning': ('AI_MODEL_CHAT', 'fast'),
+    # 按最长前缀匹配：小宇全线对话默认走 pro + thinking（支持环境变量热切）
+    'assistant.chat.planner': ('AI_MODEL_CHAT', 'pro'),
+    'assistant.chat.planner.learning': ('AI_MODEL_CHAT_LEARNING', 'pro'),
+    'assistant.chat.planner.prototype': ('AI_MODEL_CHAT_PROTOTYPE', 'pro'),
+    'assistant.chat.planner.rsi_shadow': ('AI_MODEL_FAST', 'fast'),
     'assistant.learning.probe_assessment': ('AI_MODEL_FAST', 'fast'),
     'assistant.title': ('AI_MODEL_FAST', 'fast'),
     'assistant.memory_extract': ('AI_MODEL_FAST', 'fast'),
+    'assistant.prism_observe': ('AI_MODEL_FAST', 'fast'),
+    'assistant.prism_complete': ('AI_MODEL_FAST', 'fast'),
+    'memory.analyze_profile': ('AI_MODEL_FAST', 'fast'),
     # ── Question generation pipeline ──
     'pipeline.author':    ('AI_MODEL_GENERATE_AUTHOR',    'fast'),
     'quizzes.bulk_generate': ('AI_MODEL_GENERATE_AUTHOR', 'fast'),
@@ -57,12 +62,34 @@ EMBEDDING_DIMENSIONS = int(os.getenv('AI_EMBEDDING_DIMENSIONS') or '1024')
 
 # Thinking effort per task prefix.
 # When thinking is enabled with tool calls, reasoning_content MUST be
-# passed back in subsequent requests (see service.py call_ai_with_tools).
+# passed back in subsequent requests (see service.py / ulr_runtime.py).
+# Set AI_THINKING_ENABLED=0 to disable thinking globally as an emergency kill switch.
 _TASK_THINKING = {
-    'pipeline.reviewer':       'high',
+    'assistant.chat.planner': 'medium',
+    'assistant.chat.planner.learning': 'high',
+    'assistant.chat.planner.prototype': 'high',
+    'assistant.learning.probe_assessment': 'low',
+    'assistant.memory_extract': 'low',
+    'assistant.prism_observe': 'low',
+    'assistant.prism_complete': 'low',
+    'memory.analyze_profile': 'low',
+    'pipeline.author': 'medium',
+    'pipeline.author_revise': 'medium',
+    'quizzes.bulk_generate': 'medium',
+    'pipeline.reviewer': 'high',
+    'quizzes.single_pipeline.reviewer': 'high',
+    'quizzes.grade': 'high',
     'quizzes.misconception_diagnosis': 'high',
+    'generate_knowledge_tree': 'high',
+    'knowledge_edge_analyze': 'medium',
 }
 _REASONING_EFFORTS = frozenset({'low', 'medium', 'high', 'max'})
+
+# Sort by prefix length descending so specific operations (e.g.
+# 'assistant.chat.planner.learning') match before shorter prefixes.
+_SORTED_TASK_MODEL_ENTRIES = tuple(
+    sorted(_TASK_MODEL_MAP.items(), key=lambda item: len(item[0]), reverse=True)
+)
 
 
 def normalize_reasoning_effort(value: object) -> str | None:
@@ -73,15 +100,28 @@ def normalize_reasoning_effort(value: object) -> str | None:
     return None
 
 
-def get_model_tier_for_operation(operation: str = 'general') -> str | None:
-    """根据 operation 返回模型等级（'fast' / 'pro' / None）。"""
+def _thinking_enabled_globally() -> bool:
+    raw = os.getenv('AI_THINKING_ENABLED', '1').strip().lower()
+    return raw not in ('0', 'false', 'off', 'no')
+
+
+def _match_task_entry(operation: str):
     if not operation:
         return None
     op_lower = operation.lower()
-    for prefix, (_, tier) in _TASK_MODEL_MAP.items():
+    for prefix, entry in _SORTED_TASK_MODEL_ENTRIES:
         if op_lower.startswith(prefix):
-            return tier
+            return prefix, entry
     return None
+
+
+def get_model_tier_for_operation(operation: str = 'general') -> str | None:
+    """根据 operation 返回模型等级（'fast' / 'pro' / None）。"""
+    matched = _match_task_entry(operation)
+    if not matched:
+        return None
+    _, (_, tier) = matched
+    return tier
 
 
 def get_model_for_task(operation: str = 'general'):
@@ -96,17 +136,16 @@ def get_model_for_task(operation: str = 'general'):
     model = _get_global_model()
     thinking = None
 
-    if operation:
-        op_lower = operation.lower()
-        for prefix, (env_key, tier) in _TASK_MODEL_MAP.items():
-            if op_lower.startswith(prefix):
-                tier_env = 'AI_MODEL_PRO' if tier == 'pro' else 'AI_MODEL_FAST'
-                tier_fallback = FALLBACK_PRO if tier == 'pro' else FALLBACK_FAST
-                model = os.getenv(env_key) or os.getenv(tier_env) or tier_fallback
-                thinking = _TASK_THINKING.get(prefix)
-                if prefix == 'quizzes.misconception_diagnosis':
-                    thinking = normalize_reasoning_effort(os.getenv('AI_MISCONCEPTION_REASONING_EFFORT')) or thinking
-                break
+    matched = _match_task_entry(operation)
+    if matched:
+        prefix, (env_key, tier) = matched
+        tier_env = 'AI_MODEL_PRO' if tier == 'pro' else 'AI_MODEL_FAST'
+        tier_fallback = FALLBACK_PRO if tier == 'pro' else FALLBACK_FAST
+        model = os.getenv(env_key) or os.getenv(tier_env) or tier_fallback
+        if _thinking_enabled_globally():
+            thinking = _TASK_THINKING.get(prefix)
+            if prefix == 'quizzes.misconception_diagnosis':
+                thinking = normalize_reasoning_effort(os.getenv('AI_MISCONCEPTION_REASONING_EFFORT')) or thinking
 
     return {
         "api_key": _get_api_key(),
@@ -141,7 +180,7 @@ def get_vision_model_for_task(operation: str = 'general'):
         "api_key": vision_api_key,
         "base_url": vision_base_url,
         "model": vision_model,
-        "thinking": None,
+        "thinking": base_cfg['thinking'],
     }
 
 

@@ -530,14 +530,6 @@ CELERY_BEAT_SCHEDULE = {
         "task": "users.tasks.check_performance_drops",
         "schedule": 86400.0,
     },
-    "reflect-user-learning-daily": {
-        "task": "ai_assistant.tasks.reflect_user_learning",
-        "schedule": 86400.0,
-    },
-    "reflect-teacher-patterns-daily": {
-        "task": "ai_assistant.tasks.reflect_teacher_patterns",
-        "schedule": 86400.0,
-    },
     "send-due-review-reminders": {
         "task": "notifications.tasks_reminder.send_due_review_reminders",
         "schedule": 21600.0,  # 每6小时

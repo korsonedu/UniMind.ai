@@ -38,26 +38,11 @@ def test_cutover_filters_legacy_instruction_copies_and_preserves_rollback(turn, 
 
 
 def test_cutover_stops_semantic_jobs_before_store_or_model_work(turn, settings):
-    from ai_assistant import tasks
     from ai_assistant.services import memory_service
-    from ai_assistant.services.tenant_memory import TenantMemoryManager
     settings.UNIMIND_DSH_GENERATION_ENABLED = settings.UNIMIND_DSH_MEMORY_ENABLED = False
     account = SimpleNamespace(id=1, institution_id=42)
-    manager = object.__new__(TenantMemoryManager)
-    manager.memory, manager.institution_id = Mock(), 42
-    with patch.object(tasks, 'USE_MEM0', True), patch.object(memory_service, 'USE_MEM0', True), \
-         patch.object(tasks, '_analyze_user', side_effect=AssertionError('legacy analysis')), \
-         patch('ai_assistant.services.tenant_memory.TenantMemoryManager.__init__', side_effect=AssertionError('legacy store')), \
-         patch('ai_assistant.utils._THREAD_POOL.submit') as submit, \
-         patch.object(memory_service, 'get_memories_for_injection', return_value='事实'):
-        tasks.reflect_user_learning()
-        tasks.reflect_teacher_patterns()
-        tasks._store_insights(account, [{'type': 'test', 'text': '不写入'}])
-        memory_service.extract_memories_with_mem0(account, [{'role': 'user', 'content': '合成'}])
+    with patch.object(memory_service, 'get_memories_for_injection', return_value='事实'):
         assert memory_service.build_memory_context(account, '合成') == ('事实', '')
-        manager.add(1, '不写入')
-        submit.assert_not_called()
-        manager.memory.add.assert_not_called()
     settings.UNIMIND_PRISM_MODE = 'shadow'
     assert core.semantic_writes_allowed()
     settings.UNIMIND_DSH_MEMORY_ENABLED = True

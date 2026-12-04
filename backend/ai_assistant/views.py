@@ -3,7 +3,6 @@ import os
 import threading
 import logging
 import time
-from contextlib import closing
 from asgiref.sync import sync_to_async
 from django.utils.decorators import method_decorator
 from django.conf import settings
@@ -317,15 +316,11 @@ def _process_ai_chat(user, bot, user_message, pending_msg_id, conversation_id=No
     finally:
         # 异步提取记忆（不阻塞响应）
         try:
-            from ai_assistant.services.memory_service import (
-                extract_memories_async,
-                extract_memories_with_mem0,
-            )
+            from ai_assistant.services.memory_service import extract_memories_async
             full_history = history_msgs + [{'role': 'user', 'content': user_message}]
             if _can_use_learning_context(user) and not conversation_uses_notes(user, conversation_id):
                 extract_memories_async(user, full_history, str(conversation_id),
                                        source_message_id=current_user_message_id, answer_message_id=pending_msg_id)
-                extract_memories_with_mem0(user, full_history)
         except Exception:
             logger.warning("Memory extraction failed (polling)", exc_info=True)
 
@@ -1016,16 +1011,12 @@ class AIChatStreamView(APIView):
                 await sync_to_async(release_ai_call)(reservation)
                 log_metrics('disconnect')
                 try:
-                    from ai_assistant.services.memory_service import (
-                        extract_memories_async,
-                        extract_memories_with_mem0,
-                    )
+                    from ai_assistant.services.memory_service import extract_memories_async
                     full_history = history_msgs + [{'role': 'user', 'content': user_message}]
                     if (await sync_to_async(_can_use_learning_context)(request.user)
                             and not await sync_to_async(conversation_uses_notes)(request.user, conversation_id)):
                         await sync_to_async(extract_memories_async)(request.user, full_history, str(conversation_id),
                             source_message_id=user_msg.pk, answer_message_id=pending_msg.pk)
-                        await sync_to_async(extract_memories_with_mem0)(request.user, full_history)
                 except Exception:
                     logger.warning("Memory extraction failed (SSE)", exc_info=True)
 
@@ -1087,48 +1078,21 @@ class AgentMemoryDetailView(generics.RetrieveUpdateDestroyAPIView):
 
 
 class SemanticMemoryListView(APIView):
-    """List semantic memories for the current user from mem0."""
+    """Legacy semantic memory listing endpoint (returns empty list)."""
     permission_classes = [IsMember]
 
     def get(self, request):
-        user = request.user
-        institution = selected_institution(user)
-        if not institution:
-            return Response({"memories": []})
-
-        try:
-            from ai_assistant.services.tenant_memory import TenantMemoryManager
-            limit = min(int(request.query_params.get('limit', 100)), 200)
-            with closing(TenantMemoryManager(institution_id=institution.pk)) as manager:
-                memories = manager.get_all(user_id=user.id, limit=limit)
-            return Response({"memories": memories})
-        except Exception:
-            logger.exception("Failed to list semantic memories")
-            return Response({"error": "获取记忆失败"}, status=500)
+        return Response({"memories": []})
 
 
 class SemanticMemoryDeleteView(APIView):
-    """Delete a single semantic memory or clear all."""
+    """Legacy semantic memory delete/clear endpoint."""
     permission_classes = [IsMember]
 
     def delete(self, request, memory_id=None):
-        user = request.user
-        institution = selected_institution(user)
-        if not institution:
-            return Response({"error": "无机构信息"}, status=400)
-
-        try:
-            from ai_assistant.services.tenant_memory import TenantMemoryManager
-            with closing(TenantMemoryManager(institution_id=institution.pk)) as manager:
-                if memory_id:
-                    if not manager.delete(memory_id, user_id=user.id):
-                        return Response({"error": "记忆不存在"}, status=404)
-                else:
-                    manager.delete_all(user_id=user.id)
-            return Response({"status": "ok"})
-        except Exception:
-            logger.exception("Failed to delete semantic memory")
-            return Response({"error": "删除记忆失败"}, status=500)
+        if memory_id:
+            return Response({"error": "记忆不存在"}, status=404)
+        return Response({"status": "ok"})
 
 
 class ActionCardInteractionView(APIView):

@@ -155,8 +155,7 @@ class DshMemorySmoke(TestCase):
         manual = AgentMemory.objects.create(user=self.user, key='长期设置', value='用户设置', source='manual', confidence=0.1)
         automatic = AgentMemory.objects.create(user=self.user, key='旧观察', value='自动提取', source='dsh', confidence=0.1)
         AgentMemory.objects.filter(pk__in=[manual.pk, automatic.pk]).update(updated_at=timezone.now() - timedelta(days=61))
-        with patch('ai_assistant.tasks.USE_MEM0', False):
-            self.assertEqual(cleanup_stale_memories(), 1)
+        self.assertEqual(cleanup_stale_memories(), 1)
         self.assertEqual([row['id'] for row in fact_snapshot(self.user)['items']], [manual.pk])
 
     def test_dsh_failure_does_not_write_log(self):
@@ -281,33 +280,22 @@ class DshMemorySmoke(TestCase):
         self.assertEqual((log.source_message_id, log.answer_message_id), (self.question.pk, self.answer.pk))
         self.assertEqual(AgentMemory.objects.count(), 1)
 
-    @override_settings(UNIMIND_DSH_MEMORY_ENABLED=True)
-    def test_mem0_auto_extract_is_disabled_when_dsh_memory_enabled(self):
-        from ai_assistant.services.memory_service import extract_memories_with_mem0
-        with patch('ai_assistant.services.memory_service.USE_MEM0', True), \
-             patch('ai_assistant.utils._THREAD_POOL.submit') as submit:
-            extract_memories_with_mem0(self.user, self.history)
-        submit.assert_not_called()
-
     @override_settings(UNIMIND_LEARNING_RUNTIME='ulr', UNIMIND_DSH_MEMORY_ENABLED=False,
                        UNIMIND_DSH_GENERATION_ENABLED=False)
-    def test_ulr_routes_memory_extraction_and_keeps_semantic_search(self):
+    def test_ulr_routes_memory_extraction(self):
         from ai_assistant.models import PendingMemoryExtraction
-        from ai_assistant.services.memory_service import extract_memories_async, extract_memories_with_mem0
-        from ai_assistant.services.tenant_memory import TenantMemoryManager
+        from ai_assistant.services.memory_service import extract_memories_async
         from ai_assistant.services.ulr_memory import extract_pending_memory, publish_memory_extraction
         from ai_assistant.tasks import dispatch_pending_memory_extractions, extract_memory_turn
         from kombu.exceptions import OperationalError
 
         self.user.institution_id = 1
         with (
-            patch('ai_assistant.services.memory_service.USE_MEM0', True),
             patch('ai_assistant.utils._THREAD_POOL.submit') as submit,
             patch('ai_assistant.services.ulr_memory.publish_after_commit') as dispatch,
         ):
             extract_memories_async(self.user, self.history, self.conversation_id,
                                    source_message_id=self.question.pk, answer_message_id=self.answer.pk)
-            extract_memories_with_mem0(self.user, self.history)
         job = PendingMemoryExtraction.objects.get(answer_message_id=self.answer.pk)
         submit.assert_not_called()
         dispatch.assert_called_once_with(publish_memory_extraction, job.pk)
@@ -326,14 +314,6 @@ class DshMemorySmoke(TestCase):
             assert extract_pending_memory(job.pk, *args) == 0
             extract.assert_called_once_with(*args, redelivered=True)
         assert not PendingMemoryExtraction.objects.exists()
-
-        manager = object.__new__(TenantMemoryManager)
-        manager.memory, manager.institution_id = Mock(), self.user.institution_id
-        manager.add(self.user.pk, '我喜欢看具体例子。')
-        manager.memory.add.assert_not_called()
-        manager.memory.search.return_value = {'results': [{'memory': '合成学习偏好'}]}
-        assert manager.search(self.user.pk, '例子') == [{'memory': '合成学习偏好'}]
-        manager.memory.search.assert_called_once_with('例子', filters={'user_id': str(self.user.pk)}, top_k=5)
 
 
 def test_memory_task_uses_fast_single_request(settings, tmp_path, monkeypatch):

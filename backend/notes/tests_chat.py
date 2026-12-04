@@ -40,7 +40,6 @@ class NoteChatSmoke(TransactionTestCase):
         self.confirm = self.stack.enter_context(patch('users.learning.confirm_ai_call'))
         self.stack.enter_context(patch('ai_assistant.services.memory_service.build_memory_context', return_value=('', '')))
         self.extract = self.stack.enter_context(patch('ai_assistant.services.memory_service.extract_memories_async'))
-        self.stack.enter_context(patch('ai_assistant.services.memory_service.extract_memories_with_mem0'))
         self.stack.enter_context(patch('ai_assistant.services.trajectory_recorder.record_trajectory'))
         self.stack.enter_context(patch('ai_assistant.tasks.generate_conversation_title.delay'))
         self.stack.enter_context(patch('ai_assistant.services.title_generator.sync_generate_title', return_value='笔记讨论'))

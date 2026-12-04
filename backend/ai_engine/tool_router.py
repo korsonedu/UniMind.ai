@@ -235,7 +235,7 @@ def _get_embedding_api_url() -> str:
 
 
 def _call_embedding_api(texts: List[str], *, timeout: float = 30) -> List[List[float]]:
-    """通过独立 embedding 服务获取向量，与 mem0 共用模型和维度。"""
+    """通过独立 embedding 服务获取向量。"""
     import httpx
     from ai_engine.config import EMBEDDING_MODEL, EMBEDDING_API_KEY, EMBEDDING_DIMENSIONS
     api_url = _get_embedding_api_url()

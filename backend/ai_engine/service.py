@@ -235,6 +235,10 @@ class AIEngine:
         thinking = config.get('thinking')
         if thinking:
             AIEngine._enable_thinking(body, thinking)
+            # DeepSeek thinking mode 不支持 tool_choice="required"（只接受 auto/none），
+            # 开启 thinking 时自动降级为 auto，避免结构化调用报 400。
+            if tool_choice == "required":
+                tool_choice = "auto"
         elif tool_choice == "required":
             # thinking 模式不支持 required → 关 thinking
             # xiaoyu 用 auto 不受影响，工作台 required 走此分支
@@ -311,8 +315,9 @@ class AIEngine:
         )
 
     @classmethod
-    def _read_provider_stream(cls, response, on_text, deadline):
+    def _read_provider_stream(cls, response, on_text, deadline, *, on_reasoning=None):
         text, reasoning, sent = '', '', 0
+        reasoning_notified = False
         calls, usage, finish, model = {}, {}, None, None
         for line in response.iter_lines(chunk_size=128):
             if time.monotonic() >= deadline:
@@ -332,7 +337,14 @@ class AIEngine:
             choice = choices[0]
             finish = choice.get('finish_reason') or finish
             delta = choice.get('delta') or {}
-            reasoning += delta.get('reasoning_content') or ''
+            if reasoning_chunk := delta.get('reasoning_content'):
+                reasoning += reasoning_chunk
+                if on_reasoning is not None and not reasoning_notified:
+                    reasoning_notified = True
+                    try:
+                        on_reasoning()
+                    except Exception:
+                        logger.debug("on_reasoning callback failed", exc_info=True)
             if fragment := delta.get('content'):
                 text += fragment
                 clean = cls._strip_dsml(text, withhold_partial_marker=True)
@@ -357,7 +369,8 @@ class AIEngine:
     def call_provider(
         cls, messages, temperature=0.7, max_tokens=8192, raise_on_error=False,
         operation='general', tools=None, tool_choice=None, _preserve_tool_choice=False,
-        _response_format=None, *, timeout_seconds=None, max_retries=None, on_text=None, tool_aliases=(),
+        _response_format=None, *, timeout_seconds=None, max_retries=None, on_text=None,
+        on_reasoning=None, tool_aliases=(),
     ):
         """Use the configured model transport after the caller has selected an executor."""
         from .circuit_breaker import AICircuitBreaker, CircuitBreakerError
@@ -431,7 +444,9 @@ class AIEngine:
                 else:
                     with r:
                         r.raise_for_status()
-                        payload = cls._read_provider_stream(r, on_text, attempt_started_at + timeout_seconds)
+                        payload = cls._read_provider_stream(
+                            r, on_text, attempt_started_at + timeout_seconds, on_reasoning=on_reasoning,
+                        )
                 AICircuitBreaker.record_success(operation, model_tier=get_model_tier_for_operation(operation))
                 duration_ms = int((time.monotonic() - started_at) * 1000)
                 usage = payload.get('usage', {}) if isinstance(payload, dict) else {}
@@ -443,6 +458,17 @@ class AIEngine:
                     **request_metadata,
                     **model_token_counts(usage),
                 }
+                choices = payload.get('choices') if isinstance(payload, dict) else None
+                first_choice = choices[0] if isinstance(choices, list) and choices and isinstance(choices[0], dict) else {}
+                finish_reason = first_choice.get('finish_reason')
+                if isinstance(finish_reason, str) and finish_reason:
+                    metadata['finish_reason'] = finish_reason
+                    if finish_reason == 'length':
+                        metadata['truncated'] = True
+                        logger.warning(
+                            "AI 输出因 max_tokens 被截断: operation=%s model=%s max_tokens=%s",
+                            operation, config['model'], max_tokens,
+                        )
                 if isinstance(reported_model, str) and len(reported_model) <= 160:
                     metadata['reported_model'] = reported_model
                 if 'offered_tools' in request_metadata:
