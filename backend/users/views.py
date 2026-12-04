@@ -233,6 +233,43 @@ class OnlineUserListView(generics.ListAPIView):
         return qs.order_by('-last_active', 'id')
 
 
+def is_native_login_request(request):
+    return (request.headers.get('Origin') in settings.CAPACITOR_ALLOWED_ORIGINS
+            and (request.is_secure() or not settings.IS_PROD))
+
+
+def login_credentials(request, session):
+    credentials = {'token': session.key}
+    if request.data.get('remember_device') is True and is_native_login_request(request):
+        credentials['refresh_token'] = session.remember_native_device()
+    return credentials
+
+
+class NativeSessionView(APIView):
+    authentication_classes = ()
+    permission_classes = (AllowAny,)
+
+    @staticmethod
+    def credential(request):
+        credential = request.data.get('refresh_token')
+        if is_native_login_request(request) and isinstance(credential, str) and re.fullmatch(r'[0-9a-f]{64}', credential):
+            return credential
+        return None
+
+    def post(self, request):
+        credential = self.credential(request)
+        token = LoginSession.renew_native_device(credential) if credential else None
+        if not token:
+            return Response({'detail': '登录已失效，请重新登录。'}, status=401, headers={'Cache-Control': 'no-store'})
+        return Response({'token': token}, headers={'Cache-Control': 'no-store'})
+
+    def delete(self, request):
+        credential = self.credential(request)
+        if credential:
+            LoginSession.forget_native_device(credential)
+        return Response(status=204)
+
+
 class LoginView(APIView):
     permission_classes = (AllowAny,)
 
@@ -260,6 +297,7 @@ class LoginView(APIView):
         with transaction.atomic():
             User.objects.select_for_update().get(pk=user.pk)
             token = LoginSession.issue(user)
+            credentials = login_credentials(request, token)
         record_event('user_login', user=user)
 
         # 异步预计算用户画像（用于自适应指令）
@@ -270,9 +308,9 @@ class LoginView(APIView):
             pass  # 异步任务失败不影响登录
 
         response = Response({
-            'token': token.key,
+            **credentials,
             'user': UserSerializer(user).data
-        })
+        }, headers={'Cache-Control': 'no-store'})
         is_secure = getattr(settings, 'IS_PROD', False)
         response.set_cookie(
             'auth_token', token.key,
@@ -359,6 +397,7 @@ class LoginByCodeView(APIView):
         with transaction.atomic():
             User.objects.select_for_update().get(pk=user.pk)
             token = LoginSession.issue(user)
+            credentials = login_credentials(request, token)
 
         user.last_login = timezone.now()
         user.save(update_fields=['last_login'])
@@ -380,10 +419,10 @@ class LoginByCodeView(APIView):
             pass
 
         response = Response({
-            'token': token.key,
+            **credentials,
             'user': UserSerializer(user).data,
             'is_new': is_new,
-        })
+        }, headers={'Cache-Control': 'no-store'})
         is_secure = getattr(settings, 'IS_PROD', False)
         response.set_cookie(
             'auth_token', token.key,
@@ -498,7 +537,7 @@ class UpdatePasswordView(generics.UpdateAPIView):
             record_security_event('password_change', request=request, user=user, detail='authenticated_change')
             # 删除所有旧 token，使泄露的 token 失效，创建新 token 保持登录
             new_token = LoginSession.issue(user)
-            resp = Response({'status': 'ok', 'token': new_token.key}, headers={'Cache-Control': 'no-store'})
+            resp = Response({'status': 'ok', **login_credentials(request, new_token)}, headers={'Cache-Control': 'no-store'})
             is_secure = getattr(settings, 'IS_PROD', False)
             resp.set_cookie(
                 'auth_token', new_token.key,

@@ -26,6 +26,7 @@ import {
   setServerOrigin,
 } from '@/lib/serverConfig';
 import { flushNativeToken, useAuthStore } from '@/store/useAuthStore';
+import { logoutSession } from '@/lib/api';
 
 type ConnectionTestState =
   | { status: 'idle' }
@@ -153,6 +154,7 @@ export const ServerConfigControl: React.FC<ServerConfigControlProps> = ({
     setActiveOrigin(nextOrigin);
     setHasCustom(!!getStoredServerOrigin());
     if (nextOrigin !== previousOrigin) {
+      if (useAuthStore.getState().refreshToken) await logoutSession().catch(() => {});
       await queryClient.cancelQueries();
       queryClient.clear();
       useAuthStore.getState().logout({ preserveDesktop: true });

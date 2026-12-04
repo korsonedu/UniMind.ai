@@ -14,6 +14,35 @@ const api = axios.create({
   timeout: 30000,
 });
 
+let nativeRefresh: { credential: string; request: Promise<string> } | null = null;
+
+function requestNativeRefresh(credential: string): Promise<string> {
+  if (nativeRefresh?.credential === credential) return nativeRefresh.request;
+  const request = axios.post<{ token: string }>(`${getApiBaseUrl()}/users/native-session/`,
+    { refresh_token: credential }, { timeout: 5000, withCredentials: false })
+    .then(({ data }) => {
+      if (typeof data?.token !== 'string' || !data.token) throw new Error('Missing renewed login token');
+      return data.token;
+    })
+    .finally(() => { if (nativeRefresh?.request === request) nativeRefresh = null; });
+  nativeRefresh = { credential, request };
+  return request;
+}
+
+export async function logoutSession(): Promise<void> {
+  if (isNativePlatform()) {
+    const { useAuthStore } = await import('@/store/useAuthStore');
+    const credential = useAuthStore.getState().refreshToken;
+    if (credential) {
+      await axios.delete(`${getApiBaseUrl()}/users/native-session/`, {
+        data: { refresh_token: credential }, timeout: 5000, withCredentials: false,
+      });
+      return;
+    }
+  }
+  await api.post('/users/logout/');
+}
+
 export const backgroundRequest: AxiosRequestConfig & { background: true } = { background: true };
 
 let csrfRequest: Promise<string> | null = null;
@@ -39,6 +68,7 @@ api.interceptors.request.use(async (config) => {
   const native = isNativePlatform();
   const background = 'background' in config && config.background === true;
   const token = native ? getRegisteredAuthToken() : null;
+  if ('nativeRetryToken' in config && config.nativeRetryToken !== token) throw new axios.CanceledError();
   if (background && native && isNativeOffline()) throw new axios.CanceledError();
   if (token && isNativeOffline() && !['get','head','options'].includes(config.method || 'get')) { toast.info(t(OFFLINE_MESSAGE), { id: 'offline-action' }); throw new Error(t(OFFLINE_MESSAGE)); }
   if (native && (config.method || 'get') === 'get' && /^\/(users\/me\/|users\/institution\/me\/features\/|notes\/)/.test(config.url || '')) config.timeout = Math.min(config.timeout || 5000, 5000);
@@ -93,6 +123,28 @@ api.interceptors.response.use(
       return Promise.reject(error);
     }
     if (error.response?.status === 401 && error.config?.url !== '/users/login/' && error.config?.url !== '/users/login-by-code/') {
+      if (isNativePlatform()) {
+        const { acceptNativeRefresh, useAuthStore } = await import('@/store/useAuthStore');
+        const { token, refreshToken } = useAuthStore.getState();
+        if (!token || error.config?.headers?.get('Authorization') !== `Token ${token}`) {
+          return Promise.reject(new axios.CanceledError());
+        }
+        if (refreshToken && !error.config.nativeRetryToken) {
+          try {
+            const renewed = await requestNativeRefresh(refreshToken);
+            if (!acceptNativeRefresh(refreshToken, renewed)) return Promise.reject(new axios.CanceledError());
+            setNativeOffline(false);
+            error.config.nativeRetryToken = renewed;
+            return api(error.config);
+          } catch (refreshError) {
+            if (useAuthStore.getState().refreshToken !== refreshToken) return Promise.reject(new axios.CanceledError());
+            if (!axios.isAxiosError(refreshError) || refreshError.response?.status !== 401) {
+              if (axios.isAxiosError(refreshError) && !refreshError.response) setNativeOffline(true);
+              return Promise.reject(refreshError);
+            }
+          }
+        }
+      }
       localStorage.removeItem(spaceStorageKey('auth-storage'));
       window.dispatchEvent(new Event('auth:logout'));
       if (isNativePlatform()) {

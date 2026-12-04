@@ -18,10 +18,10 @@ let authEpoch = 0;
 
 let nativeTokenWrite: Promise<void> = Promise.resolve();
 export function flushNativeToken(): Promise<void> { return nativeTokenWrite; }
-function syncNativeToken(token: string | null): void {
+function syncNativeToken(token: string | null, refreshToken: string | null = null): void {
   if (!isNativePlatform()) return;
   nativeTokenWrite = nativeTokenWrite.catch(() => {}).then(() => token
-    ? Preferences.set({ key: NATIVE_TOKEN_KEY, value: token })
+    ? Preferences.set({ key: NATIVE_TOKEN_KEY, value: refreshToken ? JSON.stringify({ token, refreshToken }) : token })
     : Preferences.remove({ key: NATIVE_TOKEN_KEY }));
   void nativeTokenWrite.catch(() => { toast.error(t('无法保存登录状态，重启后请重新登录')); });
 }
@@ -77,8 +77,9 @@ let languageUserId: number | null = null;
 interface AuthState {
   user: User | null;
   token: string | null;
+  refreshToken: string | null;
   tokenHydrated: boolean;
-  setAuth: (user: User, token?: string | null) => void;
+  setAuth: (user: User, token?: string | null, refreshToken?: string) => void;
   logout: (options?: { preserveDesktop?: boolean }) => void;
   updateUser: (user: Partial<User>) => void;
 }
@@ -88,19 +89,21 @@ export const useAuthStore = create<AuthState>()(
     (set, get) => ({
       user: null,
       token: null,
+      refreshToken: null,
       tokenHydrated: !isNativePlatform(),
-      setAuth: (user, token) => {
+      setAuth: (user, token, refreshToken) => {
         const previousId = get().user?.id;
         if (languageUserId !== user.id) {
           languageUserId = user.id;
           if (user.preferred_language === 'en' || user.preferred_language === 'zh-CN') setLocale(user.preferred_language);
         }
         const nextToken = token === undefined ? get().token : (token || null);
+        const nextRefreshToken = token === undefined ? get().refreshToken : (token && isNativePlatform() ? refreshToken ?? null : null);
         if (token !== undefined) {
           authEpoch += 1;
-          syncNativeToken(nextToken);
+          syncNativeToken(nextToken, nextRefreshToken);
         }
-        set({ user, token: nextToken, tokenHydrated: true });
+        set({ user, token: nextToken, refreshToken: nextRefreshToken, tokenHydrated: true });
         if (previousId !== user.id) {
           useChatUnreadStore.getState().reset();
           resetOfflineCache();
@@ -118,7 +121,7 @@ export const useAuthStore = create<AuthState>()(
           if (userId) clearConversationRecovery(userId);
           void window.unimindDesktop?.logout().catch(() => {});
         }
-        set({ user: null, token: null, tokenHydrated: true });
+        set({ user: null, token: null, refreshToken: null, tokenHydrated: true });
         useInstitutionStore.getState().clear();
         useExamActivityStore.getState().clear();
         useChatUnreadStore.getState().reset();
@@ -136,6 +139,13 @@ export const useAuthStore = create<AuthState>()(
 );
 
 let nativeHydrationPromise: Promise<void> | null = null;
+
+export function acceptNativeRefresh(refreshToken: string, token: string): boolean {
+  if (useAuthStore.getState().refreshToken !== refreshToken) return false;
+  useAuthStore.setState({ token });
+  syncNativeToken(token, refreshToken);
+  return true;
+}
 
 /**
  * Hydrates the native Capacitor token stored in SharedPreferences into memory
@@ -156,13 +166,16 @@ export function hydrateNativeAuth(): Promise<void> {
           useAuthStore.setState({ tokenHydrated: true });
           return;
         }
-        useAuthStore.setState((state) => ({
-          token: state.token ?? (value || null),
+        const saved = value?.startsWith('{') ? JSON.parse(value) : { token: value, refreshToken: null };
+        useAuthStore.setState({
+          token: typeof saved?.token === 'string' ? saved.token : null,
+          refreshToken: typeof saved?.refreshToken === 'string' ? saved.refreshToken : null,
           tokenHydrated: true,
-        }));
+        });
       })
       .catch(() => {
-        useAuthStore.setState({ user: null, token: null, tokenHydrated: true });
+        if (startEpoch !== authEpoch) return;
+        useAuthStore.setState({ user: null, token: null, refreshToken: null, tokenHydrated: true });
         toast.error(t('无法读取已保存的登录状态，请重新登录'));
       });
   }
