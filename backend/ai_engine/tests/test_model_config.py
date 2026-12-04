@@ -39,7 +39,7 @@ def test_longest_prefix_model_and_thinking_routing(monkeypatch):
     prototype = get_model_for_task('assistant.chat.planner.prototype')
     assert prototype['model'] == FALLBACK_FAST
     assert prototype['thinking'] == 'high'
-    assert get_model_tier_for_operation('assistant.chat.planner.prototype') == 'pro'
+    assert get_model_tier_for_operation('assistant.chat.planner.prototype') == 'fast'
 
     shadow = get_model_for_task('assistant.chat.planner.rsi_shadow')
     assert shadow['model'] == FALLBACK_FAST
