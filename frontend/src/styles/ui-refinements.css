@@ -71,11 +71,11 @@
   box-shadow: none;
 }
 @media (max-width: 767px) {
-  .um-native-agent .um-agent-composer {
+  .um-native-agent .um-agent-composer:not(.um-agent-compact-composer) {
     background-color: var(--um-color-field);
     transition: background-color var(--um-motion-fast);
   }
-  .um-agent-composer:focus-within {
+  .um-agent-composer:not(.um-agent-compact-composer):focus-within {
     background-color: var(--um-color-field-active);
     box-shadow: none;
   }
