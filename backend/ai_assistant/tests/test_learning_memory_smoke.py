@@ -1,16 +1,52 @@
+from unittest.mock import patch
 from uuid import uuid4
 
 import pytest
 from rest_framework.test import APIClient
 
 from ai_assistant.models import (
-    AIChatMessage, Bot, Conversation, ConversationProject, LearningKnowledgeMap, LearningKnowledgeVersion,
+    AgentMemory, AIChatMessage, Bot, Conversation, ConversationProject, LearningKnowledgeMap, LearningKnowledgeVersion,
     LearningMemoryCheckpoint, ProjectLearning,
 )
 from ai_assistant.services.dsh_service import build_context, execute_tool
 from ai_assistant.services.project_learning import turn_project_context
 from courses.models import Course, CourseModule, VideoProgress
 from notes.models import ConversationNoteReference, Note
+from users.models import CourseStudentStatus
+
+
+@pytest.mark.django_db
+def test_ulr_reads_personal_memory_on_demand_with_recent_context_fallback(settings, user):
+    settings.UNIMIND_CONTENT_INSTITUTION_ID = 'global'
+    settings.UNIMIND_LEARNING_MEMORY_CONNECTORS = True
+    access = CourseStudentStatus.objects.create(user=user, is_course_student=True)
+    AgentMemory.objects.create(user=user, key='学习偏好', value='先看例子')
+    bot = Bot.objects.create(name='小宇')
+    current = AIChatMessage.objects.create(user=user, bot=bot, conversation_id=uuid4(),
+        role='user', content='我的学习偏好是什么？')
+    claims = {'message_id': current.pk, 'conversation_id': str(current.conversation_id), 'bot_id': bot.pk}
+
+    with patch('ai_assistant.utils.recent_learning_context', return_value='最近学习记录') as recent_learning:
+        context = build_context(user, current.content, chat_context=claims, ulr=True)
+        assert context['routing']['initial_group'] == 'recall'
+        assert context['include_memory'] is False
+        assert 'recent_learning_context' not in context['turn_context']
+        recent_learning.assert_not_called()
+        version = context['memory']['version']
+        recalled = execute_tool(user, 'recall_learning', {}, version, chat_context=claims, practice_questions=set())
+        assert [row['value'] for row in recalled['memory_items']] == ['先看例子']
+
+        settings.UNIMIND_LEARNING_MEMORY_CONNECTORS = False
+        fallback = build_context(user, current.content, chat_context=claims, ulr=True)
+        assert fallback['include_memory'] is True
+        assert fallback['turn_context']['recent_learning_context'] == '最近学习记录'
+        recent_learning.assert_called_once_with(user)
+
+    settings.UNIMIND_LEARNING_MEMORY_CONNECTORS = True
+    access.is_course_student = False
+    access.save(update_fields=['is_course_student'])
+    recalled = execute_tool(user, 'recall_learning', {}, version, chat_context=claims, practice_questions=set())
+    assert 'memory_items' not in recalled
 
 
 @pytest.mark.django_db

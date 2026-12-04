@@ -21,6 +21,7 @@ from .project_learning_tools import obj, text, tool
 
 logger = logging.getLogger(__name__)
 FULL_TEXT_LIMIT = 18_000
+QA_FULL_TEXT_LIMIT = 6_000
 RETRIEVAL_LIMIT = 14
 CITATION_MARKER = re.compile(rf'\[({WORKBENCH_KEY})\]')
 WORD = re.compile(r'[\u3400-\u4dbf\u4e00-\u9fff]+|[a-z0-9]+')
@@ -188,13 +189,16 @@ class WorkbenchGrounding:
     def source_versions(self):
         return {str(pk): source.updated_at.isoformat() for pk, source in self.sources.items()}
 
-    @cached_property
-    def chunks_by_source(self):
-        groups = {pk: [] for pk in self.sources}
-        chunks = ProjectSourceChunk.objects.filter(
+    def _source_chunks(self):
+        return ProjectSourceChunk.objects.filter(
             source_id__in=self.sources, source__project=self.project,
             source__user_id=self.project.user_id, source__status=ProjectSource.Status.READY,
         ).order_by('chunk_index')
+
+    @cached_property
+    def chunks_by_source(self):
+        groups = {pk: [] for pk in self.sources}
+        chunks = self._source_chunks()
         if not self.precise:
             chunks = chunks.defer('metadata')
         for chunk in chunks:
@@ -322,19 +326,33 @@ class WorkbenchGrounding:
             excerpt['inline_references'] = references
         return excerpt
 
+    def _manifest(self, rows):
+        manifest = {
+            pk: {
+                'alias': self.aliases[pk], 'source_id': str(pk), 'title': source.title,
+                'type': source.source_type, 'unit_count': source.unit_count,
+                'chunk_count': 0, 'headings': [],
+            }
+            for pk, source in self.sources.items()
+        }
+        for pk, heading in rows:
+            entry = manifest[pk]
+            entry['chunk_count'] += 1
+            headings = entry['headings']
+            if heading and len(headings) < 12 and heading not in headings:
+                headings.append(heading)
+        return list(manifest.values())
+
+    def manifest(self):
+        """List selected sources without reading or exposing their excerpts."""
+        return self._manifest(self._source_chunks().values_list('source_id', 'heading').iterator())
+
     def context(self, query):
         if not self.sources:
             return ''
-        manifest = []
-        for pk, source in self.sources.items():
-            chunks = self.chunks_by_source[pk]
-            headings = list(dict.fromkeys(chunk.heading for chunk in chunks if chunk.heading))
-            manifest.append({
-                'alias': self.aliases[pk], 'source_id': str(pk), 'title': source.title,
-                'type': source.source_type, 'summary': source.summary[:600],
-                'unit_count': source.unit_count, 'chunk_count': len(chunks), 'headings': headings[:12],
-            })
-        full = sum(len(chunk.content) for chunk in self.chunks) <= FULL_TEXT_LIMIT
+        entries = self._manifest((chunk.source_id, chunk.heading) for chunk in self.chunks)
+        manifest = [{**entry, 'summary': source.summary[:600]} for entry, source in zip(entries, self.sources.values())]
+        full = sum(len(chunk.content) for chunk in self.chunks) <= QA_FULL_TEXT_LIMIT
         chunks = self.chunks if full else self._rank(query, self.chunks, include_unmatched=True)
         excerpts = [self._excerpt(chunk, query, None if full else 1800) for chunk in chunks]
         return '\n\n'.join([

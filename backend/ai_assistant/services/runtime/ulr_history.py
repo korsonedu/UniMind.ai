@@ -9,6 +9,7 @@ from django.db.models.functions import Substr
 from rest_framework.exceptions import PermissionDenied, ValidationError
 
 from ai_assistant.models import AIChatMessage, Conversation
+from ai_assistant.services.facts.asset_citations import INLINE_MARKER
 from courses.models import TranscriptSegment
 from quizzes.services.practice_results import practice_question_reviews
 from ai_assistant.services.course_context import current_transcript_sources, require_current_transcript_sources
@@ -199,15 +200,49 @@ def unversioned_history_courses(row):
     return set()
 
 
-def scoped_history(user, current, note_versions, *, include_continuation=False):
-    # The extra row supplies the corresponding question when the window starts on an assistant reply.
+HISTORY_MESSAGE_LIMIT = 800
+HISTORY_WINDOW_LIMIT = 24
+HISTORY_EVICTION_CHUNK = 8
+
+
+def native_history_messages(history):
+    messages = []
+    for row, *_ in history:
+        content = row['content']
+        if row['role'] == 'assistant':
+            content = INLINE_MARKER.sub('', content)
+        messages.append({'role': row['role'], 'content': content[:HISTORY_MESSAGE_LIMIT]})
+    return messages
+
+
+def _user_boundary(rows, start):
+    return next((index for index, row in enumerate(rows[start:], start) if row['role'] == 'user'), len(rows))
+
+
+def history_eviction_count(messages):
+    # Keep at most 70% and evict at least two exchanges when the byte budget overflows.
+    return _user_boundary(messages, max(4, (len(messages) * 3 + 9) // 10))
+
+
+def scoped_history(user, current, note_versions, *, include_continuation=False, include_workbench=False):
+    # The extra row detects overflow and can supply source provenance.
     history = AIChatMessage.objects.filter(user_id=current.user_id, bot_id=current.bot_id,
         conversation_id=current.conversation_id).exclude(pk=current.pk).exclude(content='[Thinking...]')
     fields = dict(SOURCE_FIELDS)
     if include_continuation:
         fields['continuation'] = F('metadata__ulr_continuation')
-    recent = list(history.order_by('-timestamp', '-id').values(
-        'pk', 'timestamp', 'role', 'content', engine=F('metadata__engine'), **fields)[:17])
+    recent = list(history.order_by('-timestamp', '-pk').values(
+        'pk', 'timestamp', 'role', 'content', engine=F('metadata__engine'), **fields)[:HISTORY_WINDOW_LIMIT + 1])
+    window = recent[::-1]
+    if len(recent) > HISTORY_WINDOW_LIMIT:
+        latest = recent[0]
+        total = history.filter(Q(timestamp__lt=latest['timestamp']) |
+            Q(timestamp=latest['timestamp'], pk__lte=latest['pk'])).count()
+        # A new window starts only after another chunk no longer fits.
+        size = HISTORY_WINDOW_LIMIT - (HISTORY_WINDOW_LIMIT - total) % HISTORY_EVICTION_CHUNK
+        window = window[-size:]
+        window = window[_user_boundary(window, 0):]
+    window_ids = {row['pk'] for row in window}
     project_id = conversation_project_id(user, current.conversation_id)
     workbench_ids = {pk for row in recent for pk in (row['sources'] or {}).get('workbench_sources', ())}
     workbench_versions = current_workbench_source_versions(user, project_id, workbench_ids)
@@ -218,7 +253,7 @@ def scoped_history(user, current, note_versions, *, include_continuation=False):
     infer_answers = any(row['engine'] in older_engines and 'question_answers' not in (row['sources'] or {})
                         for row in recent)
     earlier = ()
-    if (infer_legacy_sources or infer_answers) and len(recent) == 17:
+    if (infer_legacy_sources or infer_answers) and len(recent) > HISTORY_WINDOW_LIMIT:
         oldest = recent[-1]
         earlier = history.filter(Q(timestamp__lt=oldest['timestamp']) |
             Q(timestamp=oldest['timestamp'], pk__lt=oldest['pk'])).order_by('timestamp', 'pk').values(
@@ -231,8 +266,8 @@ def scoped_history(user, current, note_versions, *, include_continuation=False):
     all_excerpts, previous_excerpts = set(), set()
     previous_courses, previous_notes, previous_selection = set(), set(), False
     for row in chain(earlier, reversed(recent)):
-        # Earlier rows carry only provenance. They never enter the model window.
-        in_window = 'content' in row
+        # Rows before the window carry only provenance.
+        in_window = row.get('pk') in window_ids
         if row['role'] == 'user':
             prompt = row
             if in_window:
@@ -278,10 +313,13 @@ def scoped_history(user, current, note_versions, *, include_continuation=False):
             all_transcripts.update(transcripts)
             all_excerpts.update(excerpts)
             visible_reply = {'role': 'assistant', 'content': row['content']}
-            if row is recent[0] and row['pk'] < current.pk and (continuation := row.get('continuation')) is not None:
-                if continuation or not any(isinstance(card, dict) and card.get('type') == 'action_cards'
-                                           for card in row['cards'] or ()):
-                    visible_reply['continuation'] = continuation
+            if row is recent[0] and row['pk'] < current.pk:
+                if include_workbench and 'workbench_sources' in sources:
+                    visible_reply['workbench_sources'] = sources['workbench_sources']
+                if (continuation := row.get('continuation')) is not None:
+                    if continuation or not any(isinstance(card, dict) and card.get('type') == 'action_cards'
+                                               for card in row['cards'] or ()):
+                        visible_reply['continuation'] = continuation
             entries.append((visible_reply, courses, answers, reviews, transcripts, excerpts))
     authorized = visible_course_ids(user, all_courses, project_id=project_id)
     protected = bound_practice_answers(user, all_answers)
@@ -291,4 +329,4 @@ def scoped_history(user, current, note_versions, *, include_continuation=False):
     return [(row, courses, answers, reviews, transcripts | {matched_excerpts[ref] for ref in excerpts})
             for row, courses, answers, reviews, transcripts, excerpts in entries
             if courses <= authorized and answers.isdisjoint(protected) and reviews <= visible_reviews
-            and transcripts <= current_transcripts and excerpts <= matched_excerpts.keys()][-16:]
+            and transcripts <= current_transcripts and excerpts <= matched_excerpts.keys()]
