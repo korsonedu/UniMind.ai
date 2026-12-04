@@ -4,6 +4,7 @@ from uuid import UUID
 
 from django.db import transaction
 from django.db.models import Q
+from django.http import Http404
 from django.utils import timezone
 from rest_framework import serializers
 from rest_framework.exceptions import APIException, PermissionDenied, ValidationError
@@ -297,8 +298,8 @@ def activity_snapshot(project, raw):
             from quizzes.services.practice_results import exam_result_payload
             result['results'] = exam_result_payload(task.exam)
         return json.loads(json.dumps(result, default=str))
-    if raw.get('resource_id') or (raw.get('stage_id') and not raw.get('version_id')):
-        from django.http import Http404
+    has_knowledge_reference = any(raw.get(key) for key in ('version_id', 'node_id', 'targets'))
+    if raw.get('resource_id') or (raw.get('stage_id') and not has_knowledge_reference):
         state = project.learning
         key = 'stage_id' if raw.get('stage_id') else 'resource_id'
         selected = serializers.CharField(max_length=60).run_validation(raw[key])
@@ -311,11 +312,31 @@ def activity_snapshot(project, raw):
     version = owned_version(project, version_id)
     targets = raw.get('targets') or ([raw['node_id']] if raw.get('node_id') else [])
     targets = serializers.ListField(child=serializers.CharField(max_length=60), min_length=1, max_length=30).run_validation(targets)
+    nodes = closure(version.snapshot, targets)
+    node_id = targets[0] if raw.get('node_id') else None
+    state = project.learning
+    if raw.get('stage_id') is not None:
+        stage_id = serializers.CharField(max_length=60).run_validation(raw['stage_id'])
+        if not node_id or node_id != raw['node_id']:
+            raise ValidationError('阶段引用须对应所选知识节点。')
+
+        def matches_stage(plan):
+            return ((plan.get('knowledge_path') or {}).get('version_id') == version_id
+                    and any(stage['id'] == stage_id and node_id in stage.get('knowledge_nodes', [])
+                            for stage in plan.get('stages', [])))
+
+        pending = state.pending_plan
+        if not matches_stage(state.plan) and (
+            not matches_stage(pending.get('plan', {}))
+            or unconfirmed_pending_plan(project, pending, unconfirmed_plan_ids(project))
+        ):
+            raise Http404
+    else:
+        stage_id = next((stage['id'] for stage in state.plan.get('stages', [])
+                         if raw.get('node_id') in stage.get('knowledge_nodes', [])), None)
     return {'kind': 'knowledge', 'version_id': version.pk, 'title': version.snapshot['title'],
-            'node_id': targets[0] if raw.get('node_id') else None, 'targets': targets,
-            'nodes': closure(version.snapshot, targets), 'depth': raw.get('depth', 'apply'),
-            'stage_id': next((stage['id'] for stage in project.learning.plan.get('stages', [])
-                              if raw.get('node_id') in stage.get('knowledge_nodes', [])), None), 'mainline': False}
+            'node_id': node_id, 'targets': targets, 'nodes': nodes, 'depth': raw.get('depth', 'apply'),
+            'stage_id': stage_id, 'mainline': False}
 
 
 def project_context(user, conversation_id, *, message=None, private_probe_review=False, memory_read=None,

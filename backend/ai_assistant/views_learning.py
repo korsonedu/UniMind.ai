@@ -4,6 +4,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from django.conf import settings
 from django.shortcuts import get_object_or_404
+from knowledge_builder.source_alignment import with_project_source_anchors
 from users.permissions import IsMember
 from .models import ConversationProject, Conversation
 from .services.project_learning import change_learning, learning_data
@@ -50,13 +51,16 @@ class ProjectLearningView(APIView):
             version = LearningKnowledgeVersion.objects.filter(
                 pk=(data['plan'].get('knowledge_path') or {}).get('version_id'), knowledge_map__user=request.user).first()
             data.update(memory_connectors=True, last_viewed_node=last_viewed_node(project, version))
+        data['knowledge'] = with_project_source_anchors(project, data['knowledge'])
         return Response(data)
 
     def patch(self, request, pk):
         project = get_object_or_404(ConversationProject, pk=pk, user=request.user)
         if request.data.get('action') not in ('pause', 'resume', 'complete', 'schedule', 'accept', 'reject', 'reminders', 'focus'):
             raise serializers.ValidationError('学习进展通过当前项目对话记录。')
-        return Response(change_learning(project, request.data, language=request_language(request)))
+        data = change_learning(project, request.data, language=request_language(request))
+        data['knowledge'] = with_project_source_anchors(project, data['knowledge'])
+        return Response(data)
 
     def post(self, request, pk):
         project = get_object_or_404(ConversationProject, pk=pk, user=request.user)
@@ -96,7 +100,8 @@ class ProjectLearningKnowledgeView(APIView):
         from .services.learning_knowledge import knowledge_operation
         project = get_object_or_404(ConversationProject, pk=pk, user=request.user)
         if request.query_params.get('version_id'):
-            return Response(knowledge_operation(project, {'action': 'read', 'version_id': request.query_params['version_id']}))
+            data = knowledge_operation(project, {'action': 'read', 'version_id': request.query_params['version_id']})
+            return Response(with_project_source_anchors(project, data))
         return Response(knowledge_operation(project, {'action': 'search', 'query': request.query_params.get('query', '')}))
 
     def post(self, request, pk):
@@ -110,4 +115,7 @@ class ProjectLearningKnowledgeView(APIView):
             return Response(status=204)
         if request.data.get('action') not in ('save', 'prepare', 'from_build'):
             raise serializers.ValidationError('实际检查请在学习对话中完成。')
-        return Response(knowledge_operation(project, request.data))
+        data = knowledge_operation(project, request.data)
+        if request.data.get('action') == 'from_build':
+            data['knowledge'] = with_project_source_anchors(project, data['knowledge'])
+        return Response(data)

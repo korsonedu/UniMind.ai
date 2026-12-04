@@ -1,11 +1,11 @@
 import { t, useLocale } from '@/i18n';
-import { useCallback, useContext, useMemo, useState } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import api from '@/lib/api';
 import { activeWorkspace } from '@/lib/activeWorkspace';
-import { learningUrl } from '@/lib/projectLearning';
+import { learningKey, learningUrl } from '@/lib/projectLearning';
 import { useIsMobile } from '@/lib/useIsMobile';
 import { useInstitutionStore } from '@/store/useInstitutionStore';
 import type { CourseProgress } from './course-center/types';
@@ -112,16 +112,41 @@ function XiaoYuWorkbench({ projectId }: { projectId: number }) {
   const { open: openSidebar } = sidebar;
   const workspace = useLearningWorkspace({ autoOpen: false });
   const getLearningPayload = workspace.getExtraPayload;
+  const userId = useAuthStore(state => state.user?.id);
+  const sourcesVisible = sidebar.view === 'project-sources';
   const toolboxVisible = sidebar.view === 'studio' || sidebar.view === 'home';
-  const query = useWorkbenchSources(projectId);
+  const query = useWorkbenchSources(projectId, sourcesVisible || workspace.sidebar.visible);
   const client = useQueryClient();
+
+  const versionId = workspace.project?.knowledge?.version_id;
+  const proposalVersionId = workspace.project?.pending_plan.plan?.knowledge_path?.version_id;
+  useEffect(() => {
+    if (sourcesVisible) void client.invalidateQueries({ queryKey: queryKeys.workbench.sources(projectId) }, { cancelRefetch: false });
+  }, [client, projectId, sourcesVisible, versionId, proposalVersionId]);
+
+  // Alignment can finish after the source has become readable. Only refresh dependent
+  // panels when the project has gained, lost or updated an aligned source.
+  const alignedSources = useMemo(() => query.data?.sources
+    .filter(source => source.status === 'ready' && (source.aligned_atom_count ?? 0) > 0)
+    .map(source => [source.id, source.updated_at, source.aligned_atom_count].join('/')).sort().join('|'), [query.data?.sources]);
+  const previousAlignment = useRef<string>(undefined);
+  useEffect(() => {
+    const previous = previousAlignment.current;
+    previousAlignment.current = alignedSources;
+    if (previous === undefined || alignedSources === undefined || previous === alignedSources) return;
+    void client.invalidateQueries({ queryKey: learningKey(userId, projectId) });
+    void client.invalidateQueries({ queryKey: ['learning-knowledge-version', userId, projectId] });
+    void client.invalidateQueries({ queryKey: ['knowledge-block-resources', userId] });
+  }, [alignedSources, client, projectId, userId]);
   const selected = selectedReadySources(query.data?.sources ?? []);
   const [anchor, setAnchor] = useState<SourceAnchor | null>(null);
   const onSelect = useCallback((target: SourceAnchor) => {
     setAnchor(target);
     openSidebar('project-sources');
   }, [openSidebar]);
-  const citationContext = useMemo(() => ({ onSelect, conversationId: chat.conversationId }), [onSelect, chat.conversationId]);
+  const citationContext = useMemo(() => ({
+    onSelect, conversationId: chat.conversationId, projectSources: query.data?.sources,
+  }), [onSelect, chat.conversationId, query.data?.sources]);
   const getSources = useCallback(() => client.getQueryData<ProjectSourceList>(queryKeys.workbench.sources(projectId)), [client, projectId]);
   const getExtraPayload = useCallback(() => ({
     workbench_source_ids: selectedReadySources(getSources()?.sources ?? []).map(source => source.id),
@@ -149,12 +174,14 @@ function XiaoYuWorkbench({ projectId }: { projectId: number }) {
           }} />
       </section>
     </>, sidebar.host)}
-    <XiaoYuConversation getExtraPayload={getExtraPayload} beforeSend={beforeSend} workbench={{
-      canSend: !!query.data,
-      renderEmpty: (onSend, canSend) => query.data && <WorkbenchOverviewBanner
-        projectId={projectId} totalCount={query.data.total_count} selected={selected}
-        canSend={canSend} onSend={onSend} />,
-    }} />
+    <XiaoYuConversation getExtraPayload={getExtraPayload} beforeSend={beforeSend}
+      toolbarAction={{ icon: BookOpen, label: t('学习路径'), tooltip: t('在右侧查看学习路径'), onClick: workspace.openLearning }}
+      workbench={{
+        canSend: !!query.data,
+        renderEmpty: (onSend, canSend) => query.data && <WorkbenchOverviewBanner
+          projectId={projectId} totalCount={query.data.total_count} selected={selected}
+          canSend={canSend} onSend={onSend} />,
+      }} />
   </WorkbenchCitationContext.Provider>;
 }
 

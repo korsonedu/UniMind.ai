@@ -2,11 +2,12 @@ import { createContext, type ComponentType } from 'react';
 import type { Root, RootContent, Text } from 'mdast';
 import type { Components } from 'react-markdown';
 import type { Plugin } from 'unified';
-import type { SourceAnchor, WorkbenchCitation } from '@/types/workbench';
+import type { ProjectSourceSummary, SourceAnchor, WorkbenchCitation } from '@/types/workbench';
 import { AssetCitationLink, CitationPill, type AssetCitation } from './CitationPill';
 
 interface CitationContext {
   conversationId: string;
+  projectSources?: readonly ProjectSourceSummary[];
   onSelect: (anchor: SourceAnchor) => void;
 }
 

@@ -1,4 +1,5 @@
 """Tests for unified source import, Tree-to-Tree alignment, and grounded micro-lessons."""
+from datetime import timedelta
 from uuid import UUID
 
 import pytest
@@ -10,7 +11,7 @@ from ai_assistant.models import ConversationProject, ProjectSource, ProjectSourc
 from ai_assistant.services.dsh_cards import build_learning_visual
 from ai_assistant.services.facts import workbench_parsers
 from ai_assistant.tests.test_workbench_sources_pipeline import _docx, _pdf, _pptx
-from knowledge_builder import models
+from knowledge_builder import models, source_alignment
 
 pytestmark = pytest.mark.django_db
 
@@ -325,6 +326,84 @@ def test_attach_existing_project_source_and_unlink_only_from_current_build(clien
     assert second_build.primary_source_id == source.pk
     assert second_build.sources.get() == source
     assert source.chunks.get().pk == chunk.pk
+
+
+def _ready_project_source(project, title, *, status=ProjectSource.Status.READY):
+    chunks = workbench_parsers.parse_text_content(
+        '# 合伙型基金税负规则\n\n合伙型基金遵循先分后税原则，自然人LP和法人LP分别计税。',
+    )
+    source = ProjectSource.objects.create(
+        project=project, user_id=project.user_id, title=title, source_type=ProjectSource.Type.TEXT,
+        status=status, toc_tree=workbench_parsers.build_toc_from_chunks(chunks, title=title),
+    )
+    ProjectSourceChunk.objects.bulk_create(
+        ProjectSourceChunk(source=source, chunk_index=index, **chunk) for index, chunk in enumerate(chunks)
+    )
+    return source
+
+
+def test_project_sync_allows_only_owned_cross_project_links(sample_tree, user, django_user_model, monkeypatch):
+    monkeypatch.setattr('ai_engine.config._get_api_key', lambda: '')
+    build, _, atom, _ = sample_tree
+    other_project = ConversationProject.objects.create(user=user, name='原图谱项目')
+    build.project = other_project
+    build.save(update_fields=['project'])
+    project = ConversationProject.objects.create(user=user, name='采用该图谱的项目')
+    unaffiliated = ConversationProject.objects.create(user=user, name='无关项目')
+    source = _ready_project_source(project, '就绪资料')
+    pending = _ready_project_source(project, '解析中', status=ProjectSource.Status.PROCESSING)
+    unrelated = _ready_project_source(unaffiliated, '未经关联的资料')
+    foreign_user = django_user_model.objects.create_user(username='other-reader')
+    foreign = models.KnowledgeTreeBuild.objects.create(subject='别人的图谱', created_by=foreign_user, status='COMPLETED')
+    shared = models.KnowledgeTreeBuild.objects.create(subject='共享图谱', status='COMPLETED')
+
+    assert not source_alignment.accessible_sources(build).filter(pk=source.pk).exists()
+    for blocked_build in (foreign, shared):
+        source_alignment.sync_project_sources_to_build(project, blocked_build)
+        assert not blocked_build.sources.exists()
+        assert not blocked_build.source_alignments.exists()
+    source_alignment.sync_project_sources_to_build(project, build)
+    build.refresh_from_db()
+    assert build.project_id == other_project.pk
+    assert build.primary_source_id == source.pk
+    assert list(source_alignment.linked_sources(build)) == [source]
+    assert not build.sources.filter(pk=pending.pk).exists()
+    assert not source_alignment.accessible_sources(build).filter(pk=unrelated.pk).exists()
+    assert source_alignment.build_alignments(build).filter(atom=atom, source_chunk__source=source).exists()
+
+
+def test_project_sync_continues_after_one_failure_and_refreshes_stale_alignment(sample_tree, user, monkeypatch, caplog):
+    monkeypatch.setattr('ai_engine.config._get_api_key', lambda: '')
+    build, _, atom, _ = sample_tree
+    project = ConversationProject.objects.create(user=user, name='图谱项目')
+    build.project = project
+    build.save(update_fields=['project'])
+    failing = _ready_project_source(project, '对齐失败资料')
+    current = _ready_project_source(project, '先分后税讲义')
+    align = source_alignment.align_project_source
+
+    def align_source(target, source, **kwargs):
+        if source.pk == failing.pk:
+            raise RuntimeError('source parsing error')
+        return align(target, source, **kwargs)
+
+    monkeypatch.setattr(source_alignment, 'align_project_source', align_source)
+    source_alignment.sync_project_sources_to_build(project)
+    assert f'Could not align project source {failing.pk}' in caplog.text
+    failing.refresh_from_db()
+    assert failing.status == ProjectSource.Status.READY
+    assert build.sources.filter(pk=failing.pk).exists()
+    rows = build.source_alignments.filter(project_source=current, atom=atom)
+    current_ids = set(rows.values_list('pk', flat=True))
+    assert current_ids
+    source_alignment.sync_project_sources_to_build(project)
+    assert set(rows.values_list('pk', flat=True)) == current_ids
+    rows.update(created_at=current.updated_at - timedelta(seconds=1))
+    source_alignment.sync_project_sources_to_build(project)
+    refreshed_ids = set(rows.values_list('pk', flat=True))
+    assert refreshed_ids and refreshed_ids.isdisjoint(current_ids)
+    assert align(build, current, skip_if_current=True)['created_count'] == 0
+    assert set(rows.values_list('pk', flat=True)) == refreshed_ids
 
 
 def test_dsh_visual_cards_validate_v2_multimodal_types():

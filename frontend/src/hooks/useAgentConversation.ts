@@ -1,3 +1,4 @@
+import type { LearningActivityReference } from '@/lib/projectLearning';
 import { t, useLocale } from '@/i18n';
 import type { VisualData } from '@/pages/xiaoyu/visuals';
 import { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo } from 'react';
@@ -572,9 +573,10 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
 
   // ── SSE streaming ──
 
-  const doSend = useCallback(async (text: string, silent = false, { preserveDraft = false, onDraftSent }: {
+  const doSend = useCallback(async (text: string, silent = false, { preserveDraft = false, onDraftSent, learningActivity }: {
     preserveDraft?: boolean;
     onDraftSent?: () => void;
+    learningActivity?: LearningActivityReference;
   } = {}) => {
     if (!bot) return;
 
@@ -630,6 +632,7 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
       message: text, bot_id: bot.id, conversation_id: requestConversationId,
       ...(options.enableProjects ? { project_id: projectIdRef.current } : {}),
       ...(getExtraPayloadRef.current?.() ?? {}),
+      ...(learningActivity && { learning_activity: learningActivity }),
     };
     const key = JSON.stringify(body);
     const pending: PendingSend = existingPending?.key === key ? existingPending : { key, id: crypto.randomUUID(), text };
