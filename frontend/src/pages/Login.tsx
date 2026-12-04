@@ -25,7 +25,7 @@ const WebLogin: React.FC = () => {
   useLocale();
   const { state } = useLocation();
   const phone = usePhoneUi();
-  const [tab, setTab] = useState<LoginTab>('code');
+  const [tab, setTab] = useState<LoginTab>('password');
   const [email, setEmail] = useState(() => typeof state?.email === 'string' ? state.email : '');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
@@ -174,7 +174,7 @@ const WebLogin: React.FC = () => {
 
   if (phone) {
     return (
-      <AuthLayout focused phoneLogin title={t('欢迎回来')} subtitle={t('从一个问题开始，和小宇把知识学明白。')}>
+      <AuthLayout focused phoneLogin accountForm="login" title={t('欢迎回来')} subtitle={t('从一个问题开始，和小宇把知识学明白。')}>
         {loginForm}
         <div className="um-auth-phone-links">
           <a href={`${getServerOrigin()}/accounts/reset-password/`} target="_blank" rel="noopener noreferrer">
@@ -189,20 +189,19 @@ const WebLogin: React.FC = () => {
   return (
     <AuthLayout
       focused
+      accountForm="login"
       title={t('欢迎回来')}
       subtitle={t('从一个问题开始，和小宇把知识学明白。')}
       footer={
-        tab === 'password' ? (
-          <p className="text-sm text-[#6E6E73] dark:text-white/40">
-            {t('没有账号？')}
-            <Link
-              to={`/register?${registerParams}`}
-              className="text-[#1D1D1F] dark:text-white font-medium hover:underline ml-1"
-            >
-              {t('注册')}
-            </Link>
-          </p>
-        ) : undefined
+        <p className="text-sm text-[#6E6E73] dark:text-white/40">
+          {t('没有账号？')}
+          <Link
+            to={`/register?${registerParams}`}
+            className="text-[#1D1D1F] dark:text-white font-medium hover:underline ml-1"
+          >
+            {t('注册')}
+          </Link>
+        </p>
       }
     >
       <div className="um-auth-tabs" aria-label={t('登录方式')}>
