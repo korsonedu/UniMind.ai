@@ -54,6 +54,20 @@ interface GlobalMobileDrawerProps {
   account: ReactNode;
 }
 
+/** Compact brand badge for mobile drawer space switcher (mirrors desktop sidebar). */
+export function MobileDrawerBrandMark() {
+  return (
+    <span className="um-m-drawer-brand" aria-hidden="true">
+      <svg viewBox="-2 4 100 100" width="16" height="16" focusable="false" fill="currentColor">
+        <path d="M18 36C18 13 48 13 48 36C48 13 78 13 78 36V61C78 79 67 89 48 89S18 79 18 61Z" fill="none" stroke="currentColor" strokeWidth="12" strokeLinejoin="round" />
+        <rect x="33" y="48" width="8" height="13" rx="4" />
+        <rect x="56" y="48" width="8" height="13" rx="4" />
+        <circle cx="90" cy="14" r="5" />
+      </svg>
+    </span>
+  );
+}
+
 /** Shared left drawer used on top-level mobile pages outside XiaoYu. */
 export function GlobalMobileDrawer({ open, onOpenChange, links, account }: GlobalMobileDrawerProps) {
   return (
@@ -69,7 +83,7 @@ export function GlobalMobileDrawer({ open, onOpenChange, links, account }: Globa
           <Dialog.Title className="sr-only">{t('应用导航')}</Dialog.Title>
           <Dialog.Description className="sr-only">{t('切换学习空间或模块。')}</Dialog.Description>
           <div className="um-m-drawer-head">
-            <SpaceSwitcher />
+            <SpaceSwitcher leading={<MobileDrawerBrandMark />} />
             <Dialog.Close asChild>
               <button type="button" className="um-m-drawer-close" aria-label={t('关闭侧栏')}>
                 <X size={18} />

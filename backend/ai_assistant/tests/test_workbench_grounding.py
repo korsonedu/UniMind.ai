@@ -6,6 +6,8 @@ from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from ai_assistant.models import (
@@ -239,17 +241,25 @@ def test_ulr_grounding_preserves_selection_tools_and_receipt(
     payload = chat_payload(bot, project, workbench_source_ids=[str(selected.source_id)],
                            course_context={'course_id': companion.pk, 'video_seconds': 125})
 
+    initial_messages = []
+
     def answer(messages, tools, **kwargs):
-        assert selected.content in messages[0]['content']
-        assert excluded.content not in messages[0]['content']
-        assert '私有伴学讲稿' in messages[0]['content']
+        assert selected.content not in messages[0]['content']
+        assert all(excluded.content not in row['content'] for row in messages if isinstance(row['content'], str))
+        assert '私有伴学讲稿' not in messages[0]['content']
         assert WORKBENCH_TOOL_NAMES <= {tool['function']['name'] for tool in tools}
         if messages[-1]['role'] != 'tool':
+            assert messages[-2]['role'] == 'user'
+            context = json.loads(messages[-2]['content'].split('\n', 1)[1])
+            assert selected.content in context['workbench']
+            assert '私有伴学讲稿' in context['course']
+            initial_messages[:] = messages
             return {'choices': [{'finish_reason': 'tool_calls', 'message': {'tool_calls': [{
                 'id': 'read-source', 'type': 'function', 'function': {
                     'name': 'read_workbench_source_chunks', 'arguments': json.dumps({'source_id': 'S1'}),
                 },
             }]}}]}
+        assert messages[:-2] == initial_messages
         assert json.loads(messages[-1]['content'])['chunks'][0]['content'] == selected.content
         return {'choices': [{'finish_reason': 'stop', 'message': {'content': '原始存款产生派生存款[S1#C0]。'}}]}
 
@@ -317,6 +327,113 @@ def test_large_corpus_search_and_tool_only_citation(auth_client, bot, project, m
     done = finish_chat(auth_client, payload, monkeypatch, answer)
     assert [row['chunk_id'] for row in done['metadata']['workbench_citations']] == [distant.pk]
     embedding.assert_not_called()
+
+
+def test_workbench_manifest_reads_chunk_metadata_only(project):
+    source = add_source(project, '讲义', summary='资料摘要', unit_count=2)
+    add_chunk(source, 0, '第一段正文', heading='存款创造')
+    add_chunk(source, 1, '第二段正文', heading='存款创造')
+    add_chunk(source, 2, '第三段正文', heading='准备金')
+    add_chunk(add_source(project, '未选中', is_selected=False), 0, '未选中正文')
+    grounding = WorkbenchGrounding(project, active_sources(project), precise=True)
+
+    with CaptureQueriesContext(connection) as queries:
+        manifest = grounding.manifest()
+
+    assert manifest == [{
+        'alias': 'S1', 'source_id': str(source.pk), 'title': '讲义', 'type': 'text',
+        'unit_count': 2, 'chunk_count': 3, 'headings': ['存款创造', '准备金'],
+    }]
+    assert len(queries) == 1
+    assert '"content"' not in queries[0]['sql'] and '"metadata"' not in queries[0]['sql']
+    assert grounding.citation_registry == {}
+
+
+def test_ulr_workbench_follow_up_uses_manifest_and_reads_excerpts_on_demand(
+    auth_client, bot, project, materials, settings, tmp_path, monkeypatch,
+):
+    settings.UNIMIND_LEARNING_RUNTIME = 'ulr'
+    settings.UNIMIND_DSH_STATE_DIR = str(tmp_path)
+    settings.UNIMIND_CONTENT_INSTITUTION_ID = 'global'
+    monkeypatch.setattr('ai_assistant.services.dsh_xiaoyu.schedule_conversation_title', Mock())
+    monkeypatch.setattr('ai_assistant.utils._THREAD_POOL.submit', lambda fn: fn())
+    selected, changed, _ = materials
+    payload = chat_payload(bot, project, workbench_source_ids=[str(selected.source_id)])
+
+    def stop(content):
+        return {'choices': [{'finish_reason': 'stop', 'message': {'content': content}}]}
+
+    def context(messages):
+        return json.loads(messages[-2]['content'].split('\n', 1)[1])
+
+    def initial(messages, **kwargs):
+        assert selected.content in context(messages)['workbench']
+        return stop('教材说明了存款创造的第一步[S1#C0]。')
+
+    def follow_up(messages, tools, **kwargs):
+        if messages[-1]['role'] == 'tool':
+            assert json.loads(messages[-1]['content'])['chunks'][0]['content'] == selected.content
+            return stop('推导从原始存款开始[S1#C0]。')
+        assert WORKBENCH_TOOL_NAMES <= {tool['function']['name'] for tool in tools}
+        readonly = context(messages)
+        assert 'workbench' not in readonly
+        assert readonly['workbench_manifest'] == [{
+            'alias': 'S1', 'source_id': str(selected.source_id), 'title': selected.source.title,
+            'type': 'pdf', 'unit_count': 8, 'chunk_count': 1, 'headings': [],
+        }]
+        assert all(selected.content not in row['content'] for row in messages)
+        return {'choices': [{'finish_reason': 'tool_calls', 'message': {'tool_calls': [{
+            'id': 'read-source', 'type': 'function', 'function': {
+                'name': 'read_workbench_source_chunks', 'arguments': json.dumps({'source_id': 'S1'}),
+            },
+        }]}}]}
+
+    def new_selection(messages, **kwargs):
+        assert changed.content in context(messages)['workbench']
+        return stop('课件给出准备金率关系[S1#C0]。')
+
+    def submit(turn):
+        response = auth_client.post('/api/ai/chat/', turn, format='json')
+        assert response.data['status'] == 'pending'
+        saved = auth_client.get(f"/api/ai/chat-requests/{turn['request_id']}/").data
+        assert saved['status'] == 'completed', saved
+        return saved['response']
+
+    answers = iter((initial, follow_up, follow_up, new_selection))
+    model = Mock(side_effect=lambda messages, **kwargs: next(answers)(messages, **kwargs))
+    monkeypatch.setattr(AIEngine, 'call_provider', model)
+    submit(payload)
+    next_turn = {**payload, 'request_id': str(uuid4()), 'message': '那具体怎么推导？'}
+    done = submit(next_turn)
+    citation, = done['metadata']['workbench_citations']
+    assert citation['chunk_id'] == selected.pk
+    changed_turn = {**payload, 'request_id': str(uuid4()), 'message': '现在看这份课件。',
+                    'workbench_source_ids': [str(changed.source_id)]}
+    done = submit(changed_turn)
+    citation, = done['metadata']['workbench_citations']
+    assert citation['chunk_id'] == changed.pk
+    assert model.call_count == 4
+    prefixes = [json.dumps([call.args[0][0], call.kwargs['tools']], ensure_ascii=False)
+                for call in model.call_args_list]
+    assert len(set(prefixes)) == 1
+
+
+@pytest.mark.parametrize('total_chars', [6_000, 6_001])
+def test_qa_and_studio_use_separate_full_text_limits(project, monkeypatch, total_chars):
+    monkeypatch.delenv('AI_EMBEDDING_BASE_URL', raising=False)
+    source = add_source(project, '项目讲义')
+    relevant = '法定准备金率影响存款创造。'
+    unrelated = '甲' * (total_chars - len(relevant))
+    add_chunk(source, 0, unrelated)
+    add_chunk(source, 1, relevant)
+    grounding = WorkbenchGrounding(project, active_sources(project))
+
+    context = grounding.context('准备金率')
+    assert relevant in context
+    assert ('[S1#C0]' in context) == (total_chars == 6_000)
+    if total_chars == 6_000:
+        assert unrelated in context
+    assert [row['content'] for row in grounding.studio_excerpts('准备金率')] == [unrelated, relevant]
 
 
 def test_configured_embeddings_add_semantic_matches(project, monkeypatch):

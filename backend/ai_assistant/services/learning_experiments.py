@@ -348,3 +348,16 @@ EXPERIMENT_TOOLS = [
                            'template_query': {'type': 'string', 'maxLength': 100}},
             'oneOf': [{'required': [key]} for key in ('experiment_id', 'template_id', 'template_query')]}}},
 ]
+
+def _ulr_experiment_tool(tool):
+    function = tool['function']
+    if function['name'] not in EXPERIMENT_BUILDERS:
+        return tool
+    parameters = function['parameters']
+    return {**tool, 'function': {**function, 'parameters': {
+        **parameters, 'required': [*parameters.get('required', ()), 'fallback_text'],
+    }}}
+
+
+# ULR uses the fallback text if a generated card fails verification.
+ULR_EXPERIMENT_TOOLS = [_ulr_experiment_tool(tool) for tool in EXPERIMENT_TOOLS]

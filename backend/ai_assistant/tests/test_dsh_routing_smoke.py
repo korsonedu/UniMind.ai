@@ -14,6 +14,43 @@ from ai_engine.tools import get_planner_tools
 from users.models import CourseStudentStatus
 
 
+def test_ulr_concept_questions_keep_the_same_read_only_tool_prefix():
+    allowed = [{'type': 'function', 'function': {'name': name}} for name in (
+        'get_user_wrong_questions', 'get_due_reviews', 'get_practice_questions',
+        'run_diagnostic', 'lookup_question', 'search_similar_questions', 'search_knowledge_tree',
+    )]
+    history = [{'role': 'assistant', 'content': '查看本周学习统计。'}]
+    concept, _, _ = grouped_tools(allowed, '什么是久期？', history, ulr=True)
+    explanation, _, _ = grouped_tools(list(reversed(allowed)), '解释久期', history, ulr=True)
+    assert concept == explanation
+    assert [tool['function']['name'] for tool in concept] == [
+        'search_knowledge_tree', 'lookup_question', 'find_learning_tools',
+    ]
+
+    question_bank, groups, initial = grouped_tools(allowed, '请解释题库第 3 题', history, ulr=True)
+    assert initial == 'practice'
+    assert question_bank[:-1] == groups['practice']['tools']
+    assert question_bank[:2] == concept[:2]
+    assert {tool['function']['name'] for tool in question_bank[:-1]} == {
+        tool['function']['name'] for tool in allowed
+    }
+
+
+def test_ulr_registered_and_external_tool_groups_have_stable_order():
+    allowed = [{'type': 'function', 'function': {'name': name}} for name in (
+        'session_z', 'session_a', 'read_session_tool', 'mcp__z', 'mcp__a',
+    )]
+    _, groups, _ = grouped_tools(allowed, '你好', ulr=True)
+    _, reversed_groups, _ = grouped_tools(list(reversed(allowed)), '你好', ulr=True)
+    assert groups == reversed_groups
+    assert [tool['function']['name'] for tool in groups['session']['tools']] == [
+        'read_session_tool', 'session_a', 'session_z',
+    ]
+    assert [tool['function']['name'] for tool in groups['external_mcp']['tools']] == [
+        'mcp__a', 'mcp__z',
+    ]
+
+
 @pytest.mark.django_db
 def test_dsh_routing_comparison(user):
     CourseStudentStatus.objects.create(user=user, is_course_student=True)

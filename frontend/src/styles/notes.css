@@ -525,6 +525,7 @@
     margin-left: 2px;
   }
   .notes-page .notes-phone-card-more {
+    position: relative;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -537,10 +538,17 @@
     border-radius: 8px;
     color: var(--m-ink-muted);
     flex-shrink: 0;
+    transition: background-color 130ms ease, color 130ms ease, transform 110ms var(--m-ease-spring);
+  }
+  .notes-page .notes-phone-card-more::after {
+    content: '';
+    position: absolute;
+    inset: -6px;
   }
   .notes-page .notes-phone-card-more:active {
     background: var(--m-surface-inset);
     color: var(--m-ink);
+    transform: scale(0.92);
   }
 
   .notes-page .notes-phone-card-body {
@@ -700,9 +708,11 @@
     overscroll-behavior-x: contain;
     scrollbar-width: none;
     margin: 10px -20px 16px;
-    padding: 4px 16px;
+    padding: 4px 20px 4px 16px;
     border-block: 0.5px solid var(--m-hairline);
     color: var(--m-ink-secondary);
+    -webkit-mask-image: linear-gradient(90deg, #000 0%, #000 calc(100% - 24px), transparent);
+    mask-image: linear-gradient(90deg, #000 0%, #000 calc(100% - 24px), transparent);
   }
   .notes-page .notes-editor-toolbar::-webkit-scrollbar { display: none; }
   .notes-page .notes-editor-toolbar > :is(button, div) { flex: none; }
@@ -926,4 +936,16 @@
   }
   .um-sidebar-recent button:last-child { border-bottom: 0; }
   .um-sidebar-recent button svg { color: var(--m-ink-muted); }
+}
+
+@media (max-width: 767px) and (prefers-reduced-motion: no-preference) {
+  .notes-page .notes-phone-card {
+    animation: um-m-view-enter 220ms var(--m-ease-spring) both;
+  }
+  .notes-page .notes-phone-card:nth-child(2) { animation-delay: 22ms; }
+  .notes-page .notes-phone-card:nth-child(3) { animation-delay: 44ms; }
+  .notes-page .notes-phone-card:nth-child(4) { animation-delay: 66ms; }
+  .notes-page .notes-writing-surface {
+    animation: um-m-push-in 210ms var(--m-ease-spring) both;
+  }
 }
