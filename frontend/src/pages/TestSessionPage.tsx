@@ -5,19 +5,12 @@ import type { QuizQuestion } from '@/types/api';
 import '@/styles/practice.css';
 import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { Bell, CaretDown, CheckCircle, CaretLeft, CaretRight, Spinner, Star } from '@phosphor-icons/react';
+import { CaretDown, CheckCircle, CaretLeft, CaretRight, Spinner, Star } from '@phosphor-icons/react';
 import { WorkspaceToolbar } from '@/components/WorkspaceToolbar';
-import { Label } from '@/components/ui/label';
-import { Switch } from '@/components/ui/switch';
 import { toast } from 'sonner';
 import { cn, processMathContent, normalizeOptions } from '@/lib/utils';
 import api from '@/lib/api';
 import { MarkdownContent } from '@/components/MarkdownContent';
-import {
-  getLearningReminderSettings,
-  updateLearningReminderSetting,
-  type LearningReminderSettings,
-} from '@/lib/learningReminders';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { AssessmentDialog } from './test-ladder/AssessmentDialog';
 import { useLearningSession } from '@/hooks/useLearningSession';
@@ -42,7 +35,6 @@ export const TestSessionPage: React.FC = () => {
   const [isMobile, setIsMobile] = useState(false);
   const [navOpen, setNavOpen] = useState(false);
   const [empty, setEmpty] = useState(false);
-  const [reminderSettings, setReminderSettings] = useState<LearningReminderSettings>(getLearningReminderSettings());
 
   useNotesSidebarAvailability(!loading && questions.length > 0);
   useLearningSession({ enabled: isMobile && !loading && !isSubmitting && questions.length > 0,
@@ -254,27 +246,6 @@ export const TestSessionPage: React.FC = () => {
             </div>
           </PopoverContent>
         </Popover>
-        <div className="um-practice-session-toolbar-actions">
-          <Popover>
-            <PopoverTrigger asChild>
-              <button type="button" aria-label={t('提醒设置')} className="um-agent-icon-button um-practice-session-bell">
-                <Bell size={18} />
-              </button>
-            </PopoverTrigger>
-            <PopoverContent side="bottom" align="end" sideOffset={8} className="um-practice-popover">
-              <h2>{t('提醒设置')}</h2>
-              <Label>
-                {t('做题结果提醒')}
-                <Switch
-                  checked={reminderSettings.testResult}
-                  onCheckedChange={(enabled) => {
-                    setReminderSettings(updateLearningReminderSetting('testResult', enabled));
-                  }}
-                />
-              </Label>
-            </PopoverContent>
-          </Popover>
-        </div>
       </WorkspaceToolbar>
 
       {/* ── Slim Progress Line ── */}

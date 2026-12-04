@@ -61,12 +61,12 @@ export const NotificationBell = () => {
     let active = true;
     void api.get('/notifications/').then(({ data }) => {
       if (!active || !Array.isArray(data)) return;
-      const supportsCategories = useDesktopStore.getState().state?.preferences.notifyQA !== undefined;
+      const supportsCategories = useDesktopStore.getState().state?.preferences.notifyLearning !== undefined;
       const latest = (data as typeof notifications).filter(item => !item.is_read).slice(0, added);
       for (const item of latest) {
-        const kind = item.ntype === 'qa_reply' ? 'qa' : 'learning';
-        const route = supportsCategories && item.link && /^\/(?:xiaoyu|courses|notes|qa|tests)(?:[/?#]|$)/.test(item.link) ? item.link : '/xiaoyu';
-        notifyDesktop({ kind, title: item.title, body: t('打开 UniMind 查看通知。'), route });
+        if (item.ntype === 'qa_reply') continue;
+        const route = supportsCategories && item.link && /^\/(?:xiaoyu|courses|notes|tests)(?:[/?#]|$)/.test(item.link) ? item.link : '/xiaoyu';
+        notifyDesktop({ kind: 'learning', title: item.title, body: t('打开 UniMind 查看通知。'), route });
       }
     }).catch(() => { /* The notification center remains available if polling fails. */ });
     return () => { active = false; };
