@@ -1,6 +1,7 @@
 import hashlib
 import json
 import logging
+import os
 import threading
 from datetime import timedelta
 from django.conf import settings
@@ -10,6 +11,8 @@ from ai_engine.observability import observe_background
 from ..models import AgentMemory, MemoryExtractionLog
 from .ulr_config import standalone_ulr
 from .memory_core import fact_prompt as get_memories_for_injection, fact_write_revision, merge_fact, prism_active, semantic_writes_allowed
+
+USE_MEM0 = os.getenv('USE_MEM0', 'false').lower() == 'true'
 
 logger = logging.getLogger(__name__)
 
@@ -281,8 +284,46 @@ def _parse_extraction_result(content):
     return []
 
 
+def extract_memories_with_mem0(user, conversation_history):
+    """Use mem0 to extract and store memories from conversation."""
+    if standalone_ulr() or not semantic_writes_allowed():
+        return
+    if not USE_MEM0:
+        return
+    if not user.institution_id:
+        return
+
+    messages = []
+    for msg in conversation_history[-10:]:
+        role = msg.get('role')
+        content = str(msg.get('content', ''))[:500]
+        if role in ('user', 'assistant') and content and content != '[Thinking...]':
+            messages.append({'role': role, 'content': content})
+
+    if not messages:
+        return
+
+    def _worker():
+        from django.db import connections
+        try:
+            from ai_assistant.services.tenant_memory import TenantMemoryManager
+            manager = TenantMemoryManager(institution_id=user.institution_id)
+            manager.add(
+                user_id=user.id,
+                message=messages,
+                metadata={"source": "auto_extract"},
+            )
+        except Exception:
+            logger.exception("mem0 extraction failed for user %d", user.id)
+        finally:
+            connections.close_all()
+
+    from ai_assistant.utils import _THREAD_POOL
+    _THREAD_POOL.submit(_worker)
+
+
 def build_memory_context(user, user_message: str = '', bot_type: str = 'planner', *, chat_context=None):
-    """Build structured memory context for prompt injection.
+    """Build dual-layer memory context + adaptive directives for prompt injection.
 
     Returns (memory_context: str, adaptive_directives: str).
     Used by both polling (process_ai_chat) and streaming (AIChatStreamView) paths.
@@ -294,8 +335,56 @@ def build_memory_context(user, user_message: str = '', bot_type: str = 'planner'
         from .fact_evidence import active
         if active():
             return get_memories_for_injection(user, chat_context=chat_context), ''
-        memory_context = get_memories_for_injection(user)
+        structured = get_memories_for_injection(user)
+        semantic = get_mem0_memories_for_injection(user, query=user_message)
+        parts = [p for p in [structured, semantic] if p]
+        memory_context = "\n\n".join(parts)
+
+        if USE_MEM0 and user.institution_id and not prism_active():
+            from ai_assistant.services.prompt_adapter import get_adaptive_directives_llm
+            raw_memories = []
+            if not standalone_ulr():
+                from ai_assistant.services.tenant_memory import TenantMemoryManager
+                mgr = TenantMemoryManager(institution_id=user.institution_id)
+                raw_memories = mgr.get_all(user_id=user.id)[:20]
+            adaptive_directives = get_adaptive_directives_llm(raw_memories, bot_type=bot_type, user_id=user.id)
     except Exception:
         logger.exception("Failed to build memory context for user %s", user.id)
 
     return memory_context, adaptive_directives
+
+
+def get_mem0_memories_for_injection(user, query: str = '', limit: int = 5) -> str:
+    """Retrieve semantically relevant memories from mem0 for prompt injection."""
+    from .fact_evidence import active
+    if not USE_MEM0 or prism_active() or active():
+        return ''
+    if not user.institution_id:
+        return ''
+
+    try:
+        from ai_assistant.services.tenant_memory import TenantMemoryManager
+        manager = TenantMemoryManager(institution_id=user.institution_id)
+
+        if query:
+            memories = manager.search(user_id=user.id, query=query, limit=limit)
+        else:
+            memories = manager.get_all(user_id=user.id)[:limit]
+
+        if not memories:
+            return ''
+
+        lines = []
+        for m in memories:
+            text = m.get('memory', '')
+            if text:
+                lines.append(f"- {text}")
+
+        if not lines:
+            return ''
+
+        return "## 用户记忆（语义检索）\n以下是与当前问题相关的用户记忆：\n" + "\n".join(lines)
+
+    except Exception:
+        logger.exception("mem0 retrieval failed for user %d", user.id)
+        return ''

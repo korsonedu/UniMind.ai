@@ -1,4 +1,5 @@
 """Learning profiles are valid only for the memory snapshot that produced them."""
+from contextlib import closing
 import hashlib
 import json
 
@@ -32,6 +33,8 @@ PROFILE_SCHEMA = {
 
 
 def _snapshot(user_id):
+    from ai_assistant.services.memory_service import USE_MEM0
+
     user = User.objects.filter(pk=user_id, is_active=True).first()
     if user is None:
         return None
@@ -43,6 +46,11 @@ def _snapshot(user_id):
         return None
 
     rows = [(row['id'], f"{row['key']}: {row['value']}") for row in memory_snapshot(user)['items']]
+    if USE_MEM0 and institution and len(rows) < 20:
+        from ai_assistant.services.tenant_memory import TenantMemoryManager
+        with closing(TenantMemoryManager(institution_id=institution.pk)) as manager:
+            semantic = manager.get_all(user_id=user.pk, limit=20 - len(rows))
+        rows.extend((row['id'], row['memory']) for row in semantic if row.get('id') and row.get('memory'))
     rows = rows[:20]
     if not rows:
         return None

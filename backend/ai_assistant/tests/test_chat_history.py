@@ -77,6 +77,10 @@ def test_process_chat_keeps_earlier_repeated_message(monkeypatch, user):
         lambda *args, **kwargs: None,
     )
     monkeypatch.setattr(
+        "ai_assistant.services.memory_service.extract_memories_with_mem0",
+        lambda *args, **kwargs: None,
+    )
+    monkeypatch.setattr(
         "ai_assistant.services.trajectory_recorder.record_trajectory",
         lambda **kwargs: None,
     )

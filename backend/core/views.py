@@ -252,7 +252,7 @@ _PRIVACY_HTML = """
 <ul>
 <li><strong>学习数据</strong>：答题记录、正确率、学习时长、课程进度、学习计划、诊断测试结果、知识图谱掌握度评分；</li>
 <li><strong>AI 交互数据</strong>：您与 Agent（小宇、工作台等）的对话内容、AI 生成的回复、对话历史；</li>
-<li><strong>AI 记忆数据</strong>：Agent 基于您的交互行为生成的用户画像、学习偏好分析与结构化记忆数据；</li>
+<li><strong>AI 记忆数据</strong>：Agent 基于您的交互行为生成的用户画像、学习偏好分析、语义记忆数据（使用 mem0 技术）；</li>
 <li><strong>出题数据</strong>：您使用智能出题系统生成的题目、审核记录、修改历史；</li>
 <li><strong>课程数据</strong>：您上传的课程材料、视频观看记录、笔记内容。</li>
 </ul>

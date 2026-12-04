@@ -122,12 +122,18 @@ def test_generation_budget_and_schema_are_server_owned(settings, tmp_path):
         assert run.call_args.kwargs['internal']['temperature'] == 0
 
 
-def test_maintenance_command_cannot_bypass_generation(settings):
+def test_maintenance_command_and_mem0_cannot_bypass_generation(settings):
+    from unittest.mock import Mock
     from quizzes.management.commands.backfill_question_kp import Command
+    from ai_assistant.services.tenant_memory import TenantMemoryManager
     settings.UNIMIND_DSH_GENERATION_ENABLED = True
     with patch('ai_engine.ai_service.AIService.simple_chat_text', return_value='{"kp_id": 1}') as text, patch('httpx.post', side_effect=AssertionError('direct model request')):
         assert Command()._call_llm('合成系统', '合成题目') == {'kp_id': 1}
         assert text.call_args.kwargs['max_tokens'] == 256
+    manager = object.__new__(TenantMemoryManager)
+    manager.memory, manager.institution_id = Mock(), 1
+    manager.add(1, '单次请求')
+    manager.memory.add.assert_not_called()
 
 
 @pytest.mark.django_db(transaction=True)

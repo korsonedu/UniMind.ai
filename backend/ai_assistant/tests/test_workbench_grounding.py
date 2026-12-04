@@ -72,6 +72,7 @@ def bot(settings, monkeypatch):
         'ai_assistant.tasks.generate_conversation_title.delay',
         'ai_assistant.services.trajectory_recorder.record_trajectory',
         'ai_assistant.services.memory_service.extract_memories_async',
+        'ai_assistant.services.memory_service.extract_memories_with_mem0',
     ):
         monkeypatch.setattr(target, Mock(return_value=None))
     monkeypatch.setattr('ai_assistant.services.memory_service.build_memory_context', Mock(return_value=('', '')))
