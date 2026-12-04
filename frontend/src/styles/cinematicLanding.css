@@ -600,7 +600,6 @@
 }
 :where(.cinematic-landing) .landing-language:hover { color: #fff; }
 :where(.cinematic-landing) .button[aria-disabled="true"] { opacity: .60; cursor: default; }
-:where(.cinematic-landing) .landing-release-note { margin: 12px 0 0; color: var(--text-secondary); font-size: 12px; }
 @media (max-width: 600px) {
   :where(.cinematic-landing) .header-actions { gap: 12px; }
   :where(.cinematic-landing) .os-switch { gap: 12px; }
