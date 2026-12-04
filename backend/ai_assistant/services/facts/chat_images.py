@@ -2,6 +2,7 @@
 
 import base64
 import ipaddress
+from pathlib import Path
 import re
 from typing import Any, List
 from urllib.parse import urlparse
@@ -109,3 +110,12 @@ def chat_image_messages(chat_images: Any) -> List[dict]:
             continue
         blocks.append({"type": "image_url", "image_url": {"url": url}})
     return blocks
+
+
+def tutoring_image_messages(chat_images: Any) -> List[dict]:
+    """Attach the visual grounding & verification protocol ahead of sanitized user images."""
+    blocks = chat_image_messages(chat_images)
+    if not blocks:
+        return []
+    guidance = Path(__file__).resolve().parents[3] / "prompts/ai_assistant/bots/xiaoyu/visual_answer.txt"
+    return [{"type": "text", "text": guidance.read_text(encoding="utf-8").strip()}, *blocks]

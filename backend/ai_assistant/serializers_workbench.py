@@ -127,6 +127,7 @@ class ProjectSourceChunkSerializer(serializers.ModelSerializer):
 class ProjectSourceSummarySerializer(serializers.ModelSerializer):
     file_preview_url = serializers.SerializerMethodField()
     companion_play_url = serializers.SerializerMethodField()
+    aligned_atom_count = serializers.IntegerField(read_only=True)
 
     class Meta:
         model = ProjectSource
@@ -134,7 +135,7 @@ class ProjectSourceSummarySerializer(serializers.ModelSerializer):
             'id', 'project_id', 'source_type', 'title', 'mime_type', 'file_size', 'source_url',
             'course_id', 'companion_course_id', 'external_key', 'status', 'error_message',
             'is_selected', 'summary', 'unit_count', 'word_count', 'duration_seconds', 'metadata',
-            'file_preview_url', 'companion_play_url', 'created_at', 'updated_at',
+            'file_preview_url', 'companion_play_url', 'aligned_atom_count', 'created_at', 'updated_at',
         )
         read_only_fields = fields
 

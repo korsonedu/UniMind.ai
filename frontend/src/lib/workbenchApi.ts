@@ -30,11 +30,15 @@ export function selectedReadySources(sources: ProjectSourceSummary[]) {
   return sources.filter(source => source.is_selected && source.status === 'ready');
 }
 
-export function useWorkbenchSources(projectId: number) {
+export function useWorkbenchSources(projectId: number, showAlignments = false) {
   return useQuery({
     queryKey: queryKeys.workbench.sources(projectId),
     queryFn: async ({ signal }) => (await api.get<ProjectSourceList>(sourcesUrl(projectId), { signal })).data,
-    refetchInterval: query => query.state.data?.sources.some(sourceIsProcessing) ? 2500 : false,
+    refetchInterval: query => {
+      const sources = query.state.data?.sources;
+      if (sources?.some(sourceIsProcessing)) return 2500;
+      return showAlignments && sources?.some(source => source.status === 'ready') ? 30000 : false;
+    },
   });
 }
 

@@ -294,7 +294,7 @@ export function QuestionBankModal({ projectId, bankId, title, onClose, onSelectS
         <header className="qbank-header">
           <div className="qbank-header-inner">
             <Dialog.Close asChild>
-              <button className="um-agent-icon-button qbank-back" type="button" aria-label={t('返回 Studio')} disabled={busy}><ArrowLeft size={21} /></button>
+              <button className="um-agent-icon-button qbank-back" type="button" aria-label={t('返回工具箱')} disabled={busy}><ArrowLeft size={21} /></button>
             </Dialog.Close>
             <div className="qbank-header-title">
               <Dialog.Title>{bank?.title ?? title}</Dialog.Title>
@@ -309,7 +309,7 @@ export function QuestionBankModal({ projectId, bankId, title, onClose, onSelectS
         </header>
         {bank && (processing || bank.status === 'partial' || bank.status === 'failed') && <div className="qbank-banner">
           <QuestionBankProgress bank={bank} />
-          <span>{processing ? t('解析完成的题目已可练习。') : bank.error_message || t('可在 Studio 重试解析。')}</span>
+          <span>{processing ? t('解析完成的题目已可练习。') : bank.error_message || t('可在工具箱中重试解析。')}</span>
         </div>}
         {examActive && <div className="qbank-exam-bar">
           <ExamTimer clock={clock} />

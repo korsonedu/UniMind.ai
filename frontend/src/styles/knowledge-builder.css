@@ -1387,6 +1387,66 @@
 .kb-plan-toolbar button { min-height: 32px; height: auto; padding: 6px 10px; border-radius: 8px; font-size: 13px; box-shadow: none; }
 .kb-find-field button:hover { background: var(--um-color-hover); }
 
+.um-work-knowledge-views {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.um-work-knowledge-views button[aria-pressed='true'] {
+  color: var(--um-color-accent);
+  background: var(--um-color-selected);
+}
+
+.um-path-scroll:has(> .um-work-knowledge[data-view='graph']),
+.um-work-knowledge[data-view='graph'],
+.um-work-project-graph {
+  display: flex;
+  flex-direction: column;
+}
+
+.um-work-knowledge[data-view='graph'],
+.um-work-project-graph { flex: 1; min-width: 0; }
+.um-work-knowledge[data-view='graph'] > .um-work-knowledge-back { align-self: flex-start; }
+.um-work-project-graph { gap: 8px; }
+
+.um-work-project-graph > .kb-workspace {
+  flex: 1;
+  min-height: 320px;
+  border: 1px solid var(--um-color-border);
+  border-radius: 10px;
+}
+
+.um-work-project-graph .kb-card[data-in-project-path='true'] {
+  border-inline-start: 3px solid var(--kb-accent);
+}
+
+.um-work-project-graph-key {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--um-color-text-muted);
+  font-size: 12px;
+}
+
+.um-work-project-graph-key::before {
+  width: 3px;
+  height: 12px;
+  border-radius: 2px;
+  background: var(--um-color-accent);
+  content: '';
+}
+
+.um-work-project-graph .kb-preview-footer { flex-wrap: wrap; }
+.um-work-project-graph .kb-locate:hover { background: var(--um-color-hover); }
+.um-work-project-graph .kb-preview-header h2 { font-size: 16px; }
+.um-work-project-graph-scope { justify-content: space-between; }
+.um-work-project-graph-scope > [role='alert'] { width: 100%; }
+
+@container (max-width: 480px) {
+  .um-work-project-graph .kb-minimap { right: 8px; bottom: 8px; width: 96px; height: 62px; }
+}
+
 @container (max-width: 920px) {
   .kb-header .kb-workspace-tabs [aria-selected="false"] span { display: none; }
   .kb-page-heading .kb-subject-select { max-width: 160px; }

@@ -93,6 +93,9 @@ def dispatch_bot_chat(
     if variant_sel:
         variant_name, variant_overrides = variant_sel
         variant_suffix = variant_overrides.get('suffix', '')
+    if not bot or bot.bot_type == 'planner':
+        from ai_assistant.services.decision.teaching_reply import teaching_turn_instructions
+        variant_suffix += teaching_turn_instructions(message)
 
     result = AIService.chat_with_assistant_agent(
         bot=bot,
@@ -182,6 +185,9 @@ def dispatch_bot_chat_sync(
 
     from ai_assistant.services.views.language import language_instruction
     system_prompt += language_instruction(user, chat_context)
+    if not bot or bot.bot_type == 'planner':
+        from ai_assistant.services.decision.teaching_reply import teaching_turn_instructions
+        system_prompt += teaching_turn_instructions(message)
     messages = [{'role': 'system', 'content': system_prompt}]
     for msg in history:
         if msg['role'] in ('user', 'assistant') and msg['content']:

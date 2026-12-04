@@ -1,0 +1,294 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { BlockStudyDialog } from '@/components/BlockStudyDialog';
+import { WorkbenchCitationContext } from '@/components/workbench/workbenchCitations';
+import { setLocale } from '@/i18n';
+import { learningKey, type LearningActivityReference, type LearningPlan, type ProjectLearning } from '@/lib/projectLearning';
+import type { AtomMicroLessonResponse, KnowledgeTreeBuildDetail, LearningBlock, SourceAlignmentItem, TreeAtomPoint } from '@/types/knowledgeBuilder';
+import type { ProjectSourceSummary } from '@/types/workbench';
+
+const api = vi.hoisted(() => ({
+  blockAssessment: vi.fn(),
+  ensureBlockProject: vi.fn(),
+  getAtomMicroLesson: vi.fn(),
+  getBlockResources: vi.fn(),
+}));
+
+const chat = vi.hoisted(() => ({
+  openProject: vi.fn(),
+  setPageHooks: vi.fn(),
+  activate: vi.fn(),
+  doSend: vi.fn(),
+}));
+
+vi.mock('@/lib/knowledgeBuilderApi', async importOriginal => ({
+  ...await importOriginal<typeof import('@/lib/knowledgeBuilderApi')>(),
+  ...api,
+}));
+
+vi.mock('@/pages/xiaoyu/xiaoYuChatContext', () => ({
+  useXiaoYuChat: () => ({
+    openProject: chat.openProject,
+    openingProject: false,
+    setPageHooks: chat.setPageHooks,
+    activate: chat.activate,
+    chat: {
+      bot: { id: 1 },
+      initialized: true,
+      projectId: 17,
+      conversationId: 'live-conversation',
+      loading: false,
+      messages: [],
+      doSend: chat.doSend,
+    },
+  }),
+}));
+
+vi.mock('@/store/useAuthStore', () => ({
+  useAuthStore: (select: (state: { user: { id: number } }) => unknown) => select({ user: { id: 7 } }),
+}));
+
+const definition: TreeAtomPoint = {
+  id: 11, module: 1, code: 'B-1-A', name: '贴现的定义', goal_statement: '说明未来现金的现值',
+  parent_path: '', goal_type: '概念', granularity_minutes: 4, cognitive_level: '理解', difficulty_tier: 'L1',
+  key_elements: [], prerequisites_hint: [], common_misconceptions: [],
+  branch_condition: '', order: 1, kind: '', overview_role: 'concrete',
+  point_question: '', parent_question: '', covered_concepts: [], source_support_count: 1, core_level: '', coverage_tier: '',
+};
+
+const calculation: TreeAtomPoint = {
+  ...definition, id: 12, code: 'B-1-B', name: '计算现值', goal_statement: '根据折现率与期数计算现值',
+  goal_type: '实操计算', granularity_minutes: 6, difficulty_tier: 'L3',
+};
+
+const block: LearningBlock = {
+  id: 1, code: 'B-1', short_title: '贴现', narrative_summary: '将未来现金换算成今天的价值', core_question: '未来的钱今天值多少',
+  structure_type: '', intra_lines: [], layer: 1, contraction_group: '', is_entry_block: true, node_shape: {}, order: 1,
+  steps: [
+    { id: 10, step_index: 1, step_title: '认识贴现', step_role: '', branch_condition: '', intra_lines: [],
+      step_atoms: [{ atom: definition.id, membership_type: 'core', position: 1 }] },
+    { id: 20, step_index: 2, step_title: '应用公式', step_role: '', branch_condition: '', intra_lines: [],
+      step_atoms: [{ atom: calculation.id, membership_type: 'extension', position: 1 }] },
+  ],
+};
+
+const tree: KnowledgeTreeBuildDetail = {
+  id: 'finance-build', subject: '金融学', status: 'COMPLETED', requirements: {}, can_resume: false, current_stage: '',
+  archetype: 'formula_derivation_chain', dispatch_profile: {}, build_track: 'full', grounding_mode: 'source_grounded',
+  project_id: 17, parent_build_id: null, source_ids: [], version: 1, stats: {}, error_message: '',
+  created_at: '2026-12-04T00:00:00Z', updated_at: '2026-12-04T00:00:00Z', completed_at: '2026-12-04T00:00:00Z',
+  blocks: [block], atoms: [definition, calculation], modules: [], atom_edges: [], block_edges: [], interfaces: [],
+};
+
+const lesson: AtomMicroLessonResponse = {
+  exists: true, atom: calculation.id, build: tree.id, difficulty_tier: 'L3', difficulty_label: '硬核攻坚',
+  is_source_grounded: true, hook_summary: '折现率越高，给定未来现金的现值越低。',
+  visuals: [{ type: 'data_card', payload: { title: '现值公式', items: [{ label: '现值', value: 'PV = FV / (1 + r)ⁿ' }] } }],
+  quick_check: {
+    question: '未来一年收到 110 元，折现率是 10%，现值是多少？',
+    options: [{ key: 'A', label: '100 元' }, { key: 'B', label: '121 元' }],
+    answer: 'A', explanation: '将未来值除以 1.1。',
+  },
+  citations: [{
+    alignment_id: 4, source_id: 'book', project_source_id: 'project-book', source_chunk_id: 18,
+    heading_path: '第一章 · 货币时间价值', title: '金融学教材', source_kind: 'pdf', section_title: '贴现',
+    locator: 'P.12', quote: '将未来值折算为现值。', full_excerpt: '将未来值折算为现值。折现率体现了资金的机会成本。',
+    url: 'https://example.com/finance.pdf', alignment_role: 'primary_textbook', is_verified: true,
+  }],
+};
+
+const project: ProjectLearning = {
+  project_id: 17, revision: 5, name: '金融学复习', conversation_id: 'project-default-conversation',
+  instructions: '', server_time: '2026-12-04T00:00:00Z', planning_enabled: true, reminders_enabled: false,
+  status: 'active', plan: {}, resources: [], current_stage: '', feedback: '', next_action: '', pending_plan: {},
+  followup_at: null, followup_text: '', resume_at: null, events: [],
+  knowledge: {
+    algorithm: '', builder: { build_id: tree.id }, version_id: 29, path: null, recommendations: [],
+    nodes: [{
+      id: 'kb_1', title: block.short_title, outcome: block.narrative_summary, prerequisites: [], builder_block_ids: [block.id],
+      citation: { resource_id: 1, revision: 1, quote: '', url: '', title: '', read_at: '2026-12-04T00:00:00Z' },
+    }],
+  },
+};
+
+const lessonCitation = lesson.citations[0];
+const originalAlignment: SourceAlignmentItem = {
+  id: lessonCitation.alignment_id, source_document: lessonCitation.source_id, project_source_id: lessonCitation.project_source_id,
+  source_chunk_id: lessonCitation.source_chunk_id, heading_path: lessonCitation.heading_path, source_title: lessonCitation.title,
+  source_kind: lessonCitation.source_kind, block: block.id, block_title: block.short_title,
+  atom: calculation.id, atom_name: calculation.name, source_node_id: 'intro',
+  section_title: lessonCitation.section_title, locator: lessonCitation.locator, source_url: lessonCitation.url,
+  excerpt_quote: lessonCitation.quote, full_excerpt: lessonCitation.full_excerpt!,
+  alignment_role: lessonCitation.alignment_role, match_reason: '', confidence: 1, is_verified: true,
+  created_at: '', updated_at: '',
+};
+const newAlignment: SourceAlignmentItem = {
+  ...originalAlignment, id: 10, source_document: 'aligned-report', project_source_id: 'aligned-report', source_chunk_id: 23,
+  source_title: '项目现值讲义', excerpt_quote: '风险可以反映在折现率中。', full_excerpt: '风险可以反映在折现率中。图表展示了一组不同的折现率。',
+  locator: 'P.5', source_url: '',
+};
+const projectSource: ProjectSourceSummary = {
+  id: newAlignment.project_source_id, project_id: project.project_id, source_type: 'pdf', title: newAlignment.source_title,
+  status: 'ready', mime_type: 'application/pdf', file_size: 50, error_message: '', source_url: '',
+  course_id: null, companion_course_id: null, external_key: '', is_selected: true, summary: '', unit_count: 5,
+  word_count: 200, duration_seconds: 0, metadata: {}, file_preview_url: null, companion_play_url: null,
+  created_at: '', updated_at: '',
+};
+
+function renderInProject(
+  currentProject = project,
+  learningActivity?: LearningActivityReference,
+  projectSources: ProjectSourceSummary[] = [],
+  cachedAlignments?: SourceAlignmentItem[],
+) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } });
+  client.setQueryData(learningKey(7, currentProject.project_id, 'zh-CN'), currentProject);
+  if (cachedAlignments) {
+    client.setQueryData(['knowledge-block-resources', 7, tree.id, block.id], { resources: [], source_alignments: cachedAlignments });
+  }
+  const onClose = vi.fn();
+  const onSelect = vi.fn();
+  const view = render(<QueryClientProvider client={client}>
+    <MemoryRouter>
+      <WorkbenchCitationContext.Provider value={{ conversationId: 'live-conversation', projectSources, onSelect }}>
+        <BlockStudyDialog inProjectWorkspace project={currentProject} tree={tree} block={block}
+          initialAtomId={calculation.id} learningActivity={learningActivity} onClose={onClose} onChanged={vi.fn()} />
+      </WorkbenchCitationContext.Provider>
+    </MemoryRouter>
+  </QueryClientProvider>);
+  return { onClose, onSelect, ...view };
+}
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  setLocale('zh-CN');
+  api.getAtomMicroLesson.mockResolvedValue(lesson);
+  api.getBlockResources.mockResolvedValue({ resources: [], source_alignments: [originalAlignment], internal_candidates: [], web_candidates: [] });
+  api.blockAssessment.mockResolvedValue({});
+  chat.doSend.mockResolvedValue(undefined);
+});
+
+afterEach(cleanup);
+
+describe('项目工作台中的原生微课件', () => {
+  it('打开所选原子点并显示图解、快检和教材原文', async () => {
+    renderInProject();
+
+    expect(await screen.findByRole('heading', { name: calculation.name })).toBeTruthy();
+    expect(api.getAtomMicroLesson).toHaveBeenCalledWith(tree.id, calculation.id, expect.any(AbortSignal));
+    expect(await screen.findByRole('heading', { name: '现值公式' })).toBeTruthy();
+    expect(screen.getByText('30 秒快检题', { exact: false })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'A. 100 元' }));
+    expect(screen.getByText('✓ 答对了')).toBeTruthy();
+    expect(screen.getByText(lesson.quick_check!.explanation, { exact: false })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: /权威出处与延伸资源（1）/ }));
+    fireEvent.click(screen.getByRole('button', { name: '查看原文切片' }));
+    expect(await screen.findByText(lesson.citations[0].full_excerpt!)).toBeTruthy();
+    expect(api.ensureBlockProject).not.toHaveBeenCalled();
+    expect(chat.openProject).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])('在旧缓存课件内显示当前项目的原文切片（有旧引用 %s）', async hasStoredCitation => {
+    const revokedCitation = { ...lessonCitation, alignment_id: 91, title: '已撤除资料', source_chunk_id: 45 };
+    api.getAtomMicroLesson.mockResolvedValue({
+      ...lesson, is_source_grounded: hasStoredCitation, citations: hasStoredCitation ? [lessonCitation, revokedCitation] : [],
+    });
+    api.getBlockResources.mockResolvedValue({ resources: [], source_alignments: [
+      originalAlignment, newAlignment, { ...newAlignment, id: 11 },
+      { ...newAlignment, id: 12, atom: definition.id, source_title: '另一 Atom 的资料', source_chunk_id: 33 },
+      { ...newAlignment, id: 13, source_title: '外部参考', project_source_id: 'external', source_chunk_id: 34 },
+    ] });
+    const { onClose, onSelect } = renderInProject(project, undefined, [projectSource], [originalAlignment]);
+    await screen.findByRole('heading', { name: '现值公式' });
+    fireEvent.click(await screen.findByRole('button', { name: /权威出处与延伸资源（3）/ }));
+    expect(api.getBlockResources).toHaveBeenCalledWith(tree.id, block.id, undefined, { includeCandidates: false });
+    const alignedSource = screen.getByText('《项目现值讲义》').closest('article')!;
+    expect(within(alignedSource).getByText(/已对齐项目资料/)).toBeTruthy();
+    expect(screen.getAllByRole('button', { name: '在资料源中定位' })).toHaveLength(1);
+    expect(screen.queryByText('《已撤除资料》')).toBeNull();
+    expect(screen.queryByText('《另一 Atom 的资料》')).toBeNull();
+
+    fireEvent.click(within(alignedSource).getByRole('button', { name: '查看原文切片' }));
+    expect(await screen.findByText(newAlignment.full_excerpt)).toBeTruthy();
+    fireEvent.click(screen.getAllByRole('button', { name: 'Close' }).at(-1)!);
+    fireEvent.click(within(alignedSource).getByRole('button', { name: '在资料源中定位' }));
+    expect(onSelect).toHaveBeenCalledWith({ sourceId: projectSource.id, chunkId: 23, quote: newAlignment.excerpt_quote });
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it('向当前会话发送带练请求，附带知识版本且保留主对话草稿', async () => {
+    const { onClose, unmount } = renderInProject();
+    expect(screen.getByText('已连入项目：金融学复习')).toBeTruthy();
+    await screen.findByRole('heading', { name: '现值公式' });
+
+    fireEvent.change(screen.getByRole('textbox', { name: '向小宇提问' }), { target: { value: '带我算一道现值题' } });
+    fireEvent.click(screen.getByRole('button', { name: '发送' }));
+
+    expect(chat.doSend).toHaveBeenCalledTimes(1);
+    expect(chat.doSend).toHaveBeenCalledWith(expect.stringContaining('步骤：STEP 2 · 应用公式'), false, {
+      learningActivity: { node_id: 'kb_1', version_id: 29 }, preserveDraft: true,
+    });
+    expect(chat.doSend.mock.calls[0][0]).toContain('掌握目标（goal_statement）：根据折现率与期数计算现值');
+    expect(chat.doSend.mock.calls[0][0]).toContain('带我算一道现值题');
+
+    fireEvent.click(screen.getByRole('button', { name: '返回项目工作台' }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    unmount();
+    expect(chat.setPageHooks).not.toHaveBeenCalled();
+    expect(chat.openProject).not.toHaveBeenCalled();
+  });
+
+  it('从待确认路径打开同一知识块时，带练使用待确认版本且不触发已采用版本的项目检测', async () => {
+    const plan: LearningPlan = {
+      goal: '金融学复习', deadline: null, weekly_minutes: 30,
+      knowledge_path: { version_id: 29, targets: ['kb_1'], depth: 'apply' },
+      stages: [{
+        id: 'kb_stage_0', title: block.short_title, outcome: block.narrative_summary,
+        task: '计算现值', prerequisites: [], sources: [], knowledge_nodes: ['kb_1'],
+      }],
+    };
+    const pendingPlan: LearningPlan = {
+      ...plan, knowledge_path: { version_id: 30, targets: ['kb_1'], depth: 'apply' },
+    };
+    const pendingActivity = { stage_id: 'kb_stage_0', node_id: 'kb_1', version_id: 30 };
+    renderInProject({
+      ...project,
+      plan,
+      current_stage: 'kb_stage_0',
+      pending_plan: { plan: pendingPlan },
+      knowledge: { ...project.knowledge!, path: plan.knowledge_path! },
+    }, pendingActivity);
+
+    expect(await screen.findByRole('heading', { name: '现值公式' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /启动小宇交互带练/ }));
+    expect(chat.doSend).toHaveBeenCalledWith(expect.stringContaining('应用公式'), false, {
+      learningActivity: pendingActivity, preserveDraft: true,
+    });
+
+    fireEvent.click(screen.getByRole('tab', { name: /项目检测/ }));
+    expect(screen.queryByRole('button', { name: '开始本块检测' })).toBeNull();
+    expect(api.blockAssessment).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['计划范围外', { ...project, knowledge: { ...project.knowledge!, nodes: [] } }],
+    ['项目暂停时', { ...project, status: 'paused' as const }],
+  ])('%s仍支持看微课、询问小宇，项目检测等待采用路径或恢复学习', async (_, currentProject) => {
+    renderInProject(currentProject);
+    expect(await screen.findByRole('heading', { name: '现值公式' })).toBeTruthy();
+    expect(screen.getByText('已连入项目：金融学复习')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /启动小宇交互带练/ }));
+    expect(chat.doSend).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole('tab', { name: /项目检测/ }));
+    expect(screen.getByText('采用包含此知识块的学习路径并开始学习后，即可进行项目检测。')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '开始本块检测' })).toBeNull();
+    expect(api.blockAssessment).not.toHaveBeenCalled();
+    expect(api.ensureBlockProject).not.toHaveBeenCalled();
+    expect(chat.openProject).not.toHaveBeenCalled();
+    expect(chat.setPageHooks).not.toHaveBeenCalled();
+  });
+});

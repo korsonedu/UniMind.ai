@@ -105,9 +105,10 @@ export const MainLayout: React.FC = () => {
   const [notesOpen, setNotesOpen] = useState(false);
   const [notesMounted, setNotesMounted] = useState(false);
   const [sidebarView, setSidebarView] = useState<SidebarView>('home');
+  const [toolboxOpenRequest, setToolboxOpenRequest] = useState(0);
   const [sidebarLocationKey, setSidebarLocationKey] = useState('');
   const [openedSidebarTools, setOpenedSidebarTools] = useState<SidebarView[]>([]);
-  const [addedSidebarTools, setAddedSidebarTools] = useState<SidebarView[]>(['chat', 'outline', 'notes', 'saved-courses', 'learning-path', 'studio']);
+  const [addedSidebarTools, setAddedSidebarTools] = useState<SidebarView[]>(['chat', 'outline', 'notes', 'saved-courses', 'learning-path']);
   const [sidebarRecent, setSidebarRecent] = useState<SidebarRecentItem[]>([]);
   const recordSidebarRecent = useCallback((item: SidebarRecentItem) => {
     setSidebarRecent(previous => [item, ...previous.filter(entry => entry.key !== item.key)].slice(0, 8));
@@ -253,13 +254,15 @@ export const MainLayout: React.FC = () => {
   const courseSidebarAvailable = courseSidebarAvailability.key === location.key && courseSidebarAvailability.available;
   const savedCoursesAvailable = !hasCourseCatalog && hasFeature('course.video') && (xiaoyuVisible || location.pathname === '/courses' || /^\/course\/\d+/.test(location.pathname));
   const projectChatAvailable = xiaoyuVisible && projectChatAvailability.key === location.key && projectChatAvailability.available;
-  const learningPathAvailable = xiaoyuVisible && learningPathAvailability;
   const inProjectChat = xiaoyuVisible && projectChat.projectId !== null;
   const workbenchAvailable = inProjectChat && personalWorkbenchProjectId(projectChat.projectId) !== null;
+  const learningPathAvailable = workbenchAvailable || (xiaoyuVisible && learningPathAvailability);
   const workbenchView = sidebarView === 'project-sources' || sidebarView === 'studio' ? sidebarView : null;
   const sidebarAvailable = workbenchAvailable || learningPathAvailable || projectChatAvailable || notesAvailable || courseSidebarAvailable || savedCoursesAvailable;
   const sidebarVisible = notesOpen && sidebarAvailable && (!workbenchView || workbenchAvailable);
   const activeSidebarView = workbenchView ? (workbenchAvailable ? workbenchView : 'home') : sidebarView === 'learning-path' ? (learningPathAvailable ? sidebarView : 'home') : (projectChatAvailable && sidebarView === 'chat') || courseSidebarAvailable || sidebarView === 'notes' || (savedCoursesAvailable && sidebarView === 'saved-courses') ? sidebarView : 'home';
+  const toolboxActive = activeSidebarView === 'home' || activeSidebarView === 'studio';
+  const workbenchHostView = workbenchAvailable ? (activeSidebarView === 'home' ? 'home' : workbenchView) : null;
   if (workbenchView && !workbenchAvailable) {
     setNotesOpen(false);
     setSidebarFullscreen(false);
@@ -267,8 +270,10 @@ export const MainLayout: React.FC = () => {
     setSidebarView('home');
   }
   useEffect(() => {
-    if (isMobile && sidebarVisible && workbenchView) document.getElementById(`sidebar-tab-${workbenchView}`)?.focus({ preventScroll: true });
-  }, [isMobile, sidebarVisible, workbenchView]);
+    if (!isMobile || !sidebarVisible || !workbenchHostView) return;
+    const controlId = workbenchHostView === 'project-sources' ? 'sidebar-tab-project-sources' : 'sidebar-toolbox-trigger';
+    document.getElementById(controlId)?.focus({ preventScroll: true });
+  }, [isMobile, sidebarVisible, workbenchHostView]);
   const notesVisible = sidebarVisible && activeSidebarView === 'notes';
   const mobileNoteScreen = isMobile && notesVisible && !inNotesPage && !!user;
   const sidebarTools: { id: SidebarView; label: string; icon: typeof NotePencil }[] = [...(courseSidebarAvailable ? [
@@ -289,13 +294,13 @@ export const MainLayout: React.FC = () => {
     setSidebarFullscreen(fullscreen);
   };
   if (learningPathAvailable) sidebarTools.push({ id: 'learning-path', label: t('学习路径'), icon: TreeStructure });
-  if (workbenchAvailable) sidebarTools.push({ id: 'project-sources', label: t('资料源'), icon: Files }, { id: 'studio', label: 'Studio', icon: Sparkle });
-  const visibleTabIds = [...new Set<SidebarView>([
-    ...(workbenchAvailable ? ['project-sources'] as const : []),
-    ...(workbenchAvailable && workbenchView === 'studio' ? ['studio'] as const : []),
-    ...(learningPathAvailable ? ['notes', 'learning-path'] as const : []),
-    ...openedSidebarTools,
-  ])];
+  if (workbenchAvailable) sidebarTools.push({ id: 'project-sources', label: t('资料源'), icon: Files });
+  const visibleTabIds: SidebarView[] = workbenchAvailable
+    ? ['project-sources', 'notes', 'learning-path']
+    : [...new Set<SidebarView>([
+      ...(learningPathAvailable ? ['notes', 'learning-path'] as const : []),
+      ...openedSidebarTools,
+    ])];
   const sidebarTabs = visibleTabIds.map(id => sidebarTools.find(tool => tool.id === id)).filter(tool => !!tool);
   if (!featuresLoading && sidebarLocationKey !== location.key) {
     setSidebarLocationKey(location.key);
@@ -480,7 +485,9 @@ export const MainLayout: React.FC = () => {
                   <CourseSidebarContext.Provider value={{ host: courseSidebarHost, view: activeSidebarView, visible: sidebarVisible, recordRecent: recordSidebarRecent, setAvailable: setCourseSidebarAvailable }}>
                     <ProjectChatSidebarContext.Provider value={{ host: projectChatHost, visible: sidebarVisible && activeSidebarView === 'chat', open: openProjectChat, close: closeNotes, setAvailable: setProjectChatAvailable }}>
                       <LearningPathSidebarContext.Provider value={{ host: learningPathHost, visible: sidebarVisible && activeSidebarView === 'learning-path', open: openLearningPath, openNotes: openSidebarNotes, close: closeNotes, setAvailable: setLearningPathAvailability }}>
-                        <WorkbenchSidebarContext.Provider value={{ host: workbenchSidebarHost, view: sidebarVisible ? workbenchView : null, open: selectSidebarView, close: closeNotes }}>
+                        <WorkbenchSidebarContext.Provider value={{
+                          host: workbenchSidebarHost, view: sidebarVisible ? workbenchHostView : null, toolboxOpenRequest, open: selectSidebarView, close: closeNotes,
+                        }}>
                           <Outlet context={{ toolbarHost, mobileNavigation }} />
                         </WorkbenchSidebarContext.Provider>
                       </LearningPathSidebarContext.Provider>
@@ -500,22 +507,26 @@ export const MainLayout: React.FC = () => {
         if (event.key === 'Escape' && workspaceFullscreen) { event.preventDefault(); event.stopPropagation(); setSidebarFullscreen(false); }
       }} onKeyDown={event => { if (event.key === 'Escape' && !event.defaultPrevented) { event.preventDefault(); closeNotes(); } }}>
         <header className="um-right-panel-header">
-          <button type="button" className="um-agent-icon-button" aria-label={t('工具入口')} aria-pressed={activeSidebarView === 'home'} onClick={() => selectSidebarView('home')}><SquaresFour size={18} /></button>
-          <div role="tablist" aria-label={t('侧栏功能')}>{sidebarTabs.map((tab, index) => <div className="um-sidebar-tab" key={tab.id}><button id={`sidebar-tab-${tab.id}`} role="tab" type="button" aria-selected={activeSidebarView === tab.id} aria-controls={`sidebar-panel-${tab.id}`} tabIndex={activeSidebarView === tab.id || (activeSidebarView === 'home' && index === 0) ? 0 : -1} onClick={() => selectSidebarView(tab.id)} onKeyDown={event => {
+          <button id="sidebar-toolbox-trigger" type="button" className="um-agent-icon-button" aria-label={t('工具入口')} aria-pressed={toolboxActive}
+            aria-controls={workbenchAvailable ? 'sidebar-panel-studio' : undefined} onClick={() => {
+              if (workbenchAvailable) setToolboxOpenRequest(previous => previous + 1);
+              selectSidebarView('home');
+            }}><SquaresFour size={18} /></button>
+          <div role="tablist" aria-label={t('侧栏功能')}>{sidebarTabs.map((tab, index) => <div className="um-sidebar-tab" key={tab.id}><button id={`sidebar-tab-${tab.id}`} role="tab" type="button" aria-selected={activeSidebarView === tab.id} aria-controls={`sidebar-panel-${tab.id}`} tabIndex={activeSidebarView === tab.id || (toolboxActive && index === 0) ? 0 : -1} onClick={() => selectSidebarView(tab.id)} onKeyDown={event => {
             if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
             event.preventDefault();
             const next = event.key === 'Home' ? 0 : event.key === 'End' ? sidebarTabs.length - 1 : (index + (event.key === 'ArrowRight' ? 1 : -1) + sidebarTabs.length) % sidebarTabs.length;
             selectSidebarView(sidebarTabs[next].id);
             document.getElementById(`sidebar-tab-${sidebarTabs[next].id}`)?.focus();
-          }}>{tab.id !== 'project-sources' && tab.id !== 'studio' && <tab.icon size={16} />}<span>{tab.label}</span></button>{tab.id !== 'project-sources' && tab.id !== 'studio' && !(learningPathAvailable && (tab.id === 'learning-path' || tab.id === 'notes')) && <button type="button" className="um-sidebar-tab-close" aria-label={t('关闭{0}标签', { 0: tab.label })} onClick={() => {
+          }}>{tab.id !== 'project-sources' && <tab.icon size={16} />}<span>{tab.label}</span></button>{!workbenchAvailable && !(learningPathAvailable && (tab.id === 'learning-path' || tab.id === 'notes')) && <button type="button" className="um-sidebar-tab-close" aria-label={t('关闭{0}标签', { 0: tab.label })} onClick={() => {
             setOpenedSidebarTools(previous => previous.filter(id => id !== tab.id));
             if (activeSidebarView === tab.id) setSidebarView('home');
           }}><X size={12} /></button>}</div>)}</div>
           {!isMobile && <button type="button" className="um-agent-icon-button" aria-label={sidebarFullscreen ? t('恢复分屏') : t('全屏展开')} title={sidebarFullscreen ? t('恢复分屏') : t('全屏展开')} aria-pressed={sidebarFullscreen} onClick={() => setSidebarFullscreen(value => !value)}>{sidebarFullscreen ? <ArrowsInSimple size={17} /> : <ArrowsOutSimple size={17} />}</button>}
           <button type="button" className="um-agent-icon-button" aria-label={t('关闭右侧栏')} data-native-back-close={sidebarVisible && !mobileNoteScreen ? true : undefined} onClick={closeNotes}><X size={17} /></button>
         </header>
-        {activeSidebarView === 'home' && <SidebarHome tools={sidebarTools} added={addedSidebarTools} recent={sidebarRecent} onSelect={selectSidebarView} onOpenRecent={openSidebarRecent} />}
-        <div ref={setWorkbenchSidebarHost} className="um-right-panel-content um-native-agent" hidden={!workbenchAvailable || !workbenchView} />
+        {!workbenchAvailable && activeSidebarView === 'home' && <SidebarHome tools={sidebarTools} added={addedSidebarTools} recent={sidebarRecent} onSelect={selectSidebarView} onOpenRecent={openSidebarRecent} />}
+        <div ref={setWorkbenchSidebarHost} className="um-right-panel-content um-native-agent" hidden={!workbenchHostView} />
         <div ref={setLearningPathHost} id="sidebar-panel-learning-path" role="tabpanel" aria-labelledby="sidebar-tab-learning-path" className="um-right-panel-content um-native-agent" hidden={activeSidebarView !== 'learning-path'} />
         <div ref={setProjectChatHost} id={projectChatAvailable ? 'sidebar-panel-chat' : undefined} role="tabpanel" aria-labelledby="sidebar-tab-chat" className="um-right-panel-content um-native-agent" hidden={!projectChatAvailable || activeSidebarView !== 'chat'} />
         <div ref={setCourseSidebarHost} className="um-course-sidebar-host" hidden={!courseSidebarAvailable || activeSidebarView === 'notes' || activeSidebarView === 'home' || activeSidebarView === 'saved-courses'} />

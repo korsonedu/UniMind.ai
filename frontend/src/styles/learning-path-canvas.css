@@ -129,6 +129,32 @@
 .um-path-stage-content > section { display: grid; gap: 6px; min-width: 0; }
 .um-path-stage-content > section + section, .um-path-review > div + div { border-top: 1px solid var(--um-color-border); margin-top: 12px; padding-top: 12px; }
 .um-path-stage-content .um-agent-button, .um-path-block .um-agent-button { justify-self: start; }
+.um-path-core-question {
+  border-inline-start: 2px solid var(--um-color-accent);
+  border-radius: 4px;
+  background: var(--um-color-context);
+  padding: 6px 9px;
+  white-space: pre-line;
+}
+.um-path-core-question > strong { color: var(--um-color-accent); font-size: 11px; }
+.um-path-atom-block, .um-path-atom-step, .um-path-atom-step > ul { display: grid; gap: 6px; min-width: 0; }
+.um-path-atom-block + .um-path-atom-block,
+.um-path-atom-step + .um-path-atom-step { margin-top: 4px; }
+.um-path-atom-block > h5 { font-weight: 650; }
+.um-path-atom-step > h5 { color: var(--um-color-text-muted); font-size: 11px; font-weight: 650; overflow-wrap: anywhere; }
+.um-path-atom {
+  display: grid;
+  gap: 4px;
+  padding: 7px 8px;
+  border: 1px solid var(--um-color-border);
+  border-radius: 8px;
+}
+.um-path-atom-heading, .um-path-atom-tags, .um-path-atom-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+.um-path-atom-heading { justify-content: space-between; }
+.um-path-atom-heading strong { overflow-wrap: anywhere; min-width: 0; }
+.um-path-atom-tags > span { background: var(--um-color-context); border-radius: 4px; padding: 0 4px; font-size: 10px; }
+.um-path-atom > p { color: var(--um-color-text-muted); font-size: 12px; }
+.um-app-shell .um-path-atom-actions .um-agent-button { min-height: 28px; padding: 2px 6px; font-size: 11px; }
 .um-path-task, .um-path-links a {
   display: flex;
   width: 100%;
@@ -144,6 +170,7 @@
 .um-path-task svg, .um-path-links svg { flex-shrink: 0; }
 .um-path-links { display: grid; gap: 5px; }
 .um-path-links a span { flex: 1; overflow-wrap: anywhere; }
+.um-path-links .um-path-task > span { min-width: 0; overflow-wrap: anywhere; }
 .um-path-summary-list li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px; padding-block: 6px; border-bottom: 1px solid var(--um-color-border); }
 .um-path-summary-list strong { font-variant-numeric: tabular-nums; }
 .um-path-review { display: grid; gap: 8px; }

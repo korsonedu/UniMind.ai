@@ -27,6 +27,7 @@ from ai_assistant.services.facts.workbench_parsers import PDF_NO_TEXT, Workbench
 from ai_assistant.tasks import process_project_source_task
 from courses.asr import ASRProviderRegistry, OpenAIWhisperProvider, TranscriptResult, TranscriptSegment as ASRSegment
 from courses.models import Course, CourseModule, CourseOutline, OutlineItem, TranscriptSegment, VideoTranscript
+from knowledge_builder.tasks import sync_project_source_alignments
 from users.models import CourseStudentStatus, Institution, User
 from users.login_sessions import LoginSession
 from users.models_workspace import Workspace, WorkspaceCourse, WorkspaceMembership
@@ -148,14 +149,22 @@ def test_docx_import_preserves_document_order(project):
     assert second.heading == '第二章'
 
 
-def test_text_inline_post_commit_and_reprocessing(project, django_capture_on_commit_callbacks):
+def test_text_inline_post_commit_and_reprocessing(project, django_capture_on_commit_callbacks, monkeypatch, settings):
+    settings.CELERY_TASK_ALWAYS_EAGER = False
+    parse = Mock(wraps=process_project_source)
+    enqueue_alignment = Mock()
+    monkeypatch.setattr(workbench_ingest, 'process_project_source', parse)
+    monkeypatch.setattr(sync_project_source_alignments, 'apply_async', enqueue_alignment)
     markdown = '# 第一章\n\n第一段。\n\n```md\n# 代码内容\n```\n\n## 第二章\n\n' + '很长的段落。' * 300
-    with django_capture_on_commit_callbacks(execute=True) as commits:
+    with django_capture_on_commit_callbacks(execute=True):
         source = _source(project, 'text', metadata={'text': markdown})
         dispatch_project_source_processing(source)
         source.refresh_from_db()
         assert source.status == 'pending'
-    assert len(commits) == 1
+        parse.assert_not_called()
+        enqueue_alignment.assert_not_called()
+    parse.assert_called_once_with(source.pk)
+    enqueue_alignment.assert_called_once_with(args=(project.pk, None), retry=False)
     source.refresh_from_db()
     assert source.status == 'ready'
     chunks = list(source.chunks.all())

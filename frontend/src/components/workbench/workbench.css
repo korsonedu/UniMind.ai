@@ -111,6 +111,7 @@
 .um-wb-file-type[data-type='pdf'] { background: color-mix(in srgb, var(--um-color-danger) 10%, var(--um-color-surface)); color: var(--um-color-danger); }
 .um-wb-file-type[data-type='pptx'] { background: color-mix(in srgb, var(--um-color-warning) 10%, var(--um-color-surface)); color: var(--um-color-warning); }
 .um-wb-file-type[data-type='web_url'] { background: color-mix(in srgb, var(--um-color-success) 10%, var(--um-color-surface)); color: var(--um-color-success); }
+.um-wb-alignment-count { padding: 1px 5px; border-radius: 999px; background: color-mix(in srgb, var(--um-color-success) 10%, var(--um-color-surface)); color: var(--um-color-success); }
 .um-wb-source-meta .um-wb-retry { color: var(--um-color-danger); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
 .um-wb-muted { color: var(--um-color-text-muted); }
 .um-wb-muted > svg { display: inline-block; vertical-align: text-bottom; margin-inline-end: 5px; }

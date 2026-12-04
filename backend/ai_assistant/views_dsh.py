@@ -52,6 +52,8 @@ class DshContextView(APIView):
             from .services.dsh_xiaoyu import task_context, task_course_visual
             chat_context = request.auth['chat_context']
             context['system_prompt'] += task_context(request.user, chat_context, data.validated_data['message'])
+            from .services.decision.teaching_reply import teaching_turn_instructions
+            context['system_prompt'] += teaching_turn_instructions(data.validated_data['message'])
             if chat_context.get('history_digest'):
                 context['reauthorize_history'] = True
             visual = task_course_visual(request.user, chat_context, data.validated_data['message'])

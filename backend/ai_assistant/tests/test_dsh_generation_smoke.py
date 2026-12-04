@@ -62,6 +62,40 @@ def test_native_generation_rejects_incomplete_text_and_invalid_arrays(settings):
         legacy.assert_not_called()
 
 
+@pytest.mark.parametrize(('operation', 'limit'), [
+    ('knowledge_tree_edges', 256 * 1024),
+    ('pipeline.author', 64 * 1024),
+])
+def test_native_structured_request_budget_by_operation(settings, operation, limit):
+    import json
+    from ai_engine.ai_service import AIService
+
+    settings.UNIMIND_LEARNING_RUNTIME = 'ulr'
+    schema = {'type': 'object', 'properties': {'ok': {'type': 'boolean'}}, 'required': ['ok']}
+    response = {'choices': [{'finish_reason': 'tool_calls', 'message': {'tool_calls': [{
+        'function': {'name': 'output', 'arguments': '{"ok": true}'},
+    }]}}]}
+
+    def request(system_prompt):
+        return AIService.structured_output(system_prompt, '合成材料', schema, operation=operation, raise_on_error=True)
+
+    with patch.object(AIEngine, 'call_provider', return_value=response) as provider:
+        assert request('') == {'ok': True}
+        messages = provider.call_args.args[0]
+        tools = provider.call_args.kwargs['tools']
+        empty_size = len(json.dumps([messages, tools], ensure_ascii=False).encode('utf-8'))
+        characters, remainder = divmod(limit - empty_size, len('文'.encode('utf-8')))
+        system_prompt = '文' * characters + 'x' * remainder
+
+        provider.reset_mock()
+        assert request(system_prompt) == {'ok': True}
+        provider.assert_called_once()
+        provider.reset_mock()
+        with pytest.raises(ValueError, match='结构化任务超出执行预算'):
+            request(system_prompt + 'x')
+        provider.assert_not_called()
+
+
 def test_teaching_switch_routes_research_and_preserves_executor(settings):
     settings.UNIMIND_DSH_TEACHING_ENABLED = True
     executor = lambda name, arguments: '{}'

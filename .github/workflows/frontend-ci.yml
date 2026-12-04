@@ -2,11 +2,11 @@ name: frontend-ci
 
 on:
   push:
+    branches: [main]
     paths:
       - 'frontend/**'
   pull_request:
-    paths:
-      - 'frontend/**'
+    branches: [main]
 
 jobs:
   frontend-checks:

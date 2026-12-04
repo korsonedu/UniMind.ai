@@ -128,6 +128,7 @@
 .um-right-panel-header [role=tablist] { display:flex; flex:1; min-width:0; gap:2px; }
 .um-right-panel-header [role=tab] { display:flex; align-items:center; justify-content:center; gap:6px; min-height:36px; padding:6px 8px; border-radius:7px; color:var(--um-color-text-muted); font-size:13px; white-space:nowrap; cursor:pointer; }
 .um-right-panel-header [role=tab]:hover { background:var(--um-color-hover); }
+.um-right-panel-header [aria-controls="sidebar-panel-studio"][aria-pressed=true],
 .um-right-panel-header [role=tab][aria-selected=true] { background:var(--um-color-selected); color:var(--um-color-accent); }
 .um-right-panel-header button:focus-visible { outline:2px solid var(--um-color-focus); outline-offset:2px; }
 .um-course-sidebar-host,.um-right-panel-content { display:flex; flex:1; min-height:0; overflow:hidden; }

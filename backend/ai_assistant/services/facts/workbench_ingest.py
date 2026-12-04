@@ -234,6 +234,10 @@ def process_project_source(source_id, *, asr_provider=None):
             source = owned.select_for_update().first()
             if source is not None:
                 _publish(source, chunks, updates, media)
+                if source.project_id:
+                    from knowledge_builder.tasks import dispatch_project_source_alignment
+
+                    dispatch_project_source_alignment(source.project_id, using=source._state.db)
         return source
     except WorkbenchParseError as exc:
         message = str(exc)
