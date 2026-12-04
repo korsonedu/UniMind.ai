@@ -35,8 +35,8 @@ import { toast } from 'sonner';
 import '@/styles/settings.css';
 
 const SECTIONS = [
-  { id: 'general', label: '常规', icon: SlidersHorizontal, keywords: '发送 Enter 快捷键 工具 过程 折叠 展开 启动 后台 托盘 专注' },
-  { id: 'notifications', label: '通知', icon: Bell, keywords: '通知 提醒 回复 答疑' },
+  { id: 'general', label: '常规', icon: SlidersHorizontal, keywords: '发送 Enter 快捷键 工具 过程 折叠 展开 启动 开机' },
+  { id: 'notifications', label: '通知', icon: Bell, keywords: '通知 提醒 回复', desktopOnly: true },
   { id: 'appearance', label: '外观', icon: Palette, keywords: '主题 浅色 深色 系统 界面 字号 密度 动效 语言' },
   { id: 'learning', label: '学习与播放', icon: GraduationCap, keywords: '练习 题量 新题 复习 课程 倍速 字幕' },
   { id: 'notes', label: '个性化', icon: Notebook, keywords: 'AI 阅读 笔记 了解 小宇 个性化' },
@@ -248,11 +248,6 @@ export const Settings: React.FC = () => {
             <span className="um-m-settings-item-label">{t('个性化')}</span>
             <CaretRight size={15} className="um-m-settings-item-chevron" aria-hidden="true" />
           </button>
-          <button type="button" className="um-m-settings-item" onClick={() => setSection('notifications')}>
-            <Bell size={19} weight="regular" className="um-m-settings-item-icon" aria-hidden="true" />
-            <span className="um-m-settings-item-label">{t('通知')}</span>
-            <CaretRight size={15} className="um-m-settings-item-chevron" aria-hidden="true" />
-          </button>
         </section>
       </div>
 
@@ -349,12 +344,7 @@ export const Settings: React.FC = () => {
         {!current && <div className="um-settings-empty"><button type="button" onClick={() => setQuery('')}>{t("清除搜索")}</button></div>}
         {current?.id === 'institution' && <InstitutionServices />}
         {current?.id === 'agent-connections' && <LearningMemoryConnections />}
-        {current?.id === 'notifications' && <>
-          <h3 className="um-settings-group-title">{t("练习提醒")}</h3>
-          <section className="um-settings-group">
-          </section>
-          <DesktopSettings key="notifications" section="notifications" />
-        </>}
+        {current?.id === 'notifications' && <DesktopSettings key="notifications" section="notifications" />}
         {current?.id === 'storage' && <DesktopSettings key="storage" section="storage" />}
         {current?.id === 'shortcuts' && <>
           <DesktopSettings key="shortcuts" section="shortcuts" />

@@ -39,8 +39,6 @@ interface User {
   avatar_seed: string;
   bio: string;
   preferred_language?: Locale | '';
-  allow_broadcast: boolean;
-  show_others_broadcast: boolean;
   is_member: boolean;
   membership_tier?: string;
   personal_plan?: string;

@@ -471,16 +471,6 @@
     cursor: pointer;
   }
   .um-practice-session-progress-trigger:active { background: var(--m-surface-hover); }
-  .um-practice-session-toolbar-actions {
-    display: flex;
-    align-items: center;
-    margin-left: auto;
-    gap: 2px;
-  }
-  .um-practice-session-bell {
-    color: var(--m-ink-secondary);
-    border-radius: 10px;
-  }
   .um-practice-nav-popover {
     width: min(280px, calc(100vw - 28px));
     padding: 14px;
