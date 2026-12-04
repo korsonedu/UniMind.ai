@@ -1,3 +1,5 @@
+import { englishLandingCopy, landingScreenshot } from './cinematicLandingEnglish';
+
 const glow = (distance, spread) => Math.exp(-(distance * distance) / (2 * spread * spread));
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 
@@ -43,7 +45,7 @@ function heroRenderer(original) {
     varying float alpha;
     void main() {
       float edge = length(gl_PointCoord - .5) * 2.;
-      gl_FragColor = vec4(.847, .843, .827, alpha * (1. - smoothstep(.14, 1., edge)));
+      gl_FragColor = vec4(.855, .824, .780, alpha * (1. - smoothstep(.14, 1., edge)));
     }
   `]];
   for (const [type, source] of stages) {
@@ -109,7 +111,7 @@ function dustField(element, index, signal) {
   const ctx = renderer ? null : canvas.getContext('2d');
   if (!renderer && !ctx) return;
   const animated = scene !== 'gallery';
-  const tone = hero ? '216,215,211' : '213,208,199';
+  const tone = hero ? '218,210,199' : '213,208,199';
   const count = hero ? 40500 : scene === 'finale' ? 54500 : animated ? 22300 : 9900;
   const grains = Array.from({ length: 12 }, () => []);
   let seed = 127 + index * 433;
@@ -319,11 +321,15 @@ function dustField(element, index, signal) {
   }, { signal });
 }
 
-export function mountCinematicLanding(root, onEnglish) {
+export function mountCinematicLanding(root, english, onLanguage) {
   const controller = new AbortController();
   const { signal } = controller;
+  const copy = (source, values = {}) => {
+    const text = english ? englishLandingCopy[source] ?? source : source;
+    return text.replace(/\{(\w+)\}/g, (_, key) => String(values[key] ?? ''));
+  };
   root.querySelectorAll('[data-dust]').forEach((canvas, index) => dustField(canvas, index, signal));
-  root.querySelector('.landing-language').addEventListener('click', onEnglish, { signal });
+  root.querySelector('.landing-language').addEventListener('click', onLanguage, { signal });
   const initialHash = location.hash.slice(1);
   const initialScroll = initialHash ? requestAnimationFrame(() => {
     root.querySelector(`#${CSS.escape(initialHash)}`)?.scrollIntoView();
@@ -353,8 +359,8 @@ export function mountCinematicLanding(root, onEnglish) {
       gallery.dataset.active = key;
       galleryTitle.textContent = button.dataset.headline;
       galleryCaption.textContent = button.dataset.caption;
-      galleryImage.src = `/screenshots/preview-dark-${key}.webp`;
-      galleryImage.alt = `${button.lastChild.textContent.trim()}的产品界面`;
+      galleryImage.src = landingScreenshot(key, english);
+      galleryImage.alt = copy('{scene}的产品界面', { scene: button.lastChild.textContent.trim() });
       sceneButtons.forEach(option => option.setAttribute('aria-pressed', String(option === button)));
       demos.forEach(demo => { demo.hidden = demo.dataset.demo !== key; });
       galleryModes.hidden = !demos.some(demo => !demo.hidden);
@@ -388,7 +394,7 @@ export function mountCinematicLanding(root, onEnglish) {
     if (url) download.href = url;
     else download.removeAttribute('href');
     download.setAttribute('aria-disabled', String(!url));
-    download.textContent = url ? `下载 ${titles[platform]} 版` : release ? '暂无对应安装包' : '获取最新版本…';
+    download.textContent = url ? copy('下载 {platform} 版', { platform: titles[platform] }) : copy(release ? '暂无对应安装包' : '获取最新版本…');
   }
   async function loadRelease() {
     download.hidden = false;
@@ -467,10 +473,10 @@ export function mountCinematicLanding(root, onEnglish) {
       d10.setAttribute('cx', x); d10.setAttribute('cy', my(p10));
       asciiBox.textContent = ` 3Y  [${bar(p3)}]  ¥${p3}\n10Y  [${bar(p10)}]  ¥${p10}`;
       cap.textContent = Math.abs(y - 4) < 0.05
-        ? '收益率等于票面利率 4.0%，两只债券均处于平价状态。'
+        ? copy('收益率等于票面利率 4.0%，两只债券均处于平价状态。')
         : y > 4
-          ? `收益率升至 ${y.toFixed(1)}%，10 年期跌至 ¥${p10}，价格对利率变动更敏感。`
-          : `收益率降至 ${y.toFixed(1)}%，10 年期升至 ¥${p10}，溢价幅度高于 3 年期。`;
+          ? copy('收益率升至 {yield}%，10 年期跌至 ¥{price}，价格对利率变动更敏感。', { yield: y.toFixed(1), price: p10 })
+          : copy('收益率降至 {yield}%，10 年期升至 ¥{price}，溢价幅度高于 3 年期。', { yield: y.toFixed(1), price: p10 });
     };
     slider.addEventListener('input', update, { signal });
     update();
@@ -495,10 +501,10 @@ export function mountCinematicLanding(root, onEnglish) {
         const item = info[node.dataset.kg];
         if (!item) return;
         const blocks = Math.round(item.pct / 10);
-        tEl.textContent = item.title;
+        tEl.textContent = copy(item.title);
         root.querySelectorAll('.kg-node').forEach(option => option.setAttribute('aria-pressed', String(option === node)));
         mEl.textContent = `[${'█'.repeat(blocks)}${'░'.repeat(10 - blocks)}] ${item.pct}%`;
-        dEl.textContent = item.desc;
+        dEl.textContent = copy(item.desc);
       };
       node.addEventListener('click', show, { signal });
       node.addEventListener('keydown', event => {
@@ -522,15 +528,15 @@ export function mountCinematicLanding(root, onEnglish) {
         const ok = btn.dataset.ans === 'ok';
         btn.classList.add(ok ? 'is-correct' : 'is-wrong');
         if (!ok) root.querySelector('#quiz-choices [data-ans="ok"]').classList.add('is-correct');
-        head.textContent = ok ? '回答正确' : '再看一下折现关系';
+        head.textContent = copy(ok ? '回答正确' : '再看一下折现关系');
         head.style.color = ok ? '#8ce0c0' : '#f2a494';
-        text.textContent = ok
+        text.textContent = copy(ok
           ? '债券未来现金流固定时，市场收益率升高意味着每期折现率变大，现值随之下降；期限越长，利率敏感度越高。'
-          : '票息已经固定，市场新要求 5% 的回报时，旧债券只能降价卖出，买方才能拿到 5% 的实际收益率。';
+          : '票息已经固定，市场新要求 5% 的回报时，旧债券只能降价卖出，买方才能拿到 5% 的实际收益率。');
         stat.hidden = false;
-        stat.textContent = ok
+        stat.textContent = copy(ok
           ? 'Memorix · 4 天后复习'
-          : 'Memorix · 明天换一道题再试';
+          : 'Memorix · 明天换一道题再试');
       }, { signal });
     });
   })();
