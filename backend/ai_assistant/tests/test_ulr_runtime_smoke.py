@@ -363,7 +363,7 @@ def test_ulr_deletion_cancels_an_in_flight_turn(auth_client, user, settings, tmp
             if target == 'program':
                 assert [event['status'] for event in result[:-1] if event.get('call_id') == 'course-program'] == ['running', 'failed']
             else:
-                assert len(result) == 1
+                assert [event for event in result if event.get('type') != 'thinking_stage'] == [result[-1]]
         replay = async_to_sync(read_replay)(auth_client.post('/api/ai/chat/stream/', body, format='json'))
         assert replay[-1]['is_error'] and provider.call_count == (0 if target == 'reservation' else 1)
         assert [call.args[1] for call in execute.call_args_list] == (['search_courses'] if target == 'program' else [])

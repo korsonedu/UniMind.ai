@@ -382,7 +382,7 @@ class ExamGeneratorToolExecutor(BaseToolExecutor):
             }
 
         elif scope == 'insights':
-            # 从 mem0 获取教师偏好
+            # 获取教师偏好记忆
             try:
                 from ai_assistant.services.memory_service import build_memory_context
                 memory_text, _ = build_memory_context(self.user, bot_type='exam_generator')

@@ -23,6 +23,7 @@ import {
   type Message,
   type ConversationSession,
   type ConversationPatch,
+  type ThinkingStage,
 } from '@/hooks/useAgentConversation';
 import type { AgentStep } from '@/types/toolRun';
 import type { Icon } from '@phosphor-icons/react';
@@ -154,6 +155,85 @@ export interface AgentChatLayoutProps {
   }) => React.ReactNode;
 }
 
+// ── Thinking status ──
+
+const THINKING_STAGE_ORDER: readonly ThinkingStage[] = [
+  'exploring',
+  'tools',
+  'reasoning',
+  'responding',
+];
+
+const THINKING_STAGE_INDEX: Record<ThinkingStage, number> = {
+  exploring: 0,
+  tools: 1,
+  reasoning: 2,
+  responding: 3,
+};
+
+const THINKING_FALLBACK_SCHEDULE: readonly (readonly [number, number])[] = [
+  [3500, 1],
+  [7000, 2],
+  [11000, 3],
+];
+
+const REASONING_ADVANCE_MS = 6000;
+
+function thinkingStageLabel(stage: ThinkingStage): string {
+  switch (stage) {
+    case 'exploring':
+      return t('正在探索宇宙…');
+    case 'tools':
+      return t('正在校准星图…');
+    case 'reasoning':
+      return t('正在深空推演…');
+    case 'responding':
+      return t('正在传回信号…');
+  }
+}
+
+function ThinkingStatus({ thinkingStage }: { thinkingStage: ThinkingStage | null }) {
+  useLocale();
+  const backendIndex = thinkingStage ? THINKING_STAGE_INDEX[thinkingStage] : 0;
+  const [highestBackendIndex, setHighestBackendIndex] = useState(backendIndex);
+  const [timerIndex, setTimerIndex] = useState(0);
+
+  if (backendIndex > highestBackendIndex) {
+    setHighestBackendIndex(backendIndex);
+  }
+
+  useEffect(() => {
+    if (thinkingStage === null) {
+      const timers = THINKING_FALLBACK_SCHEDULE.map(([delay, targetIndex]) =>
+        window.setTimeout(() => {
+          setTimerIndex(prev => Math.max(prev, targetIndex));
+        }, delay),
+      );
+      return () => timers.forEach(id => window.clearTimeout(id));
+    }
+
+    if (thinkingStage === 'reasoning') {
+      const timer = window.setTimeout(() => {
+        setTimerIndex(prev => Math.max(prev, THINKING_STAGE_INDEX.responding));
+      }, REASONING_ADVANCE_MS);
+      return () => window.clearTimeout(timer);
+    }
+
+    return undefined;
+  }, [thinkingStage]);
+
+  const stage = THINKING_STAGE_ORDER[Math.max(highestBackendIndex, timerIndex)];
+
+  return (
+    <div className="um-agent-thinking-status" role="status" aria-live="polite">
+      <ThinkingSphere />
+      <span key={stage} className="animate-in fade-in duration-300">
+        {thinkingStageLabel(stage)}
+      </span>
+    </div>
+  );
+}
+
 // ── Component ──
 
 export default function AgentChatLayout(props: AgentChatLayoutProps) {
@@ -205,7 +285,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
   const [awayFromLatestConversation, setAwayFromLatestConversation] = useState<string | null>(null);
 
   const {
-    bot, messages, input, loading, waitingForReply, generatingIds, isComposing, initialized, skillOpen,
+    bot, messages, input, loading, waitingForReply, thinkingStage, generatingIds, isComposing, initialized, skillOpen,
     sessions, activeSessionId, sessionOpen, chatWidth, dragging, hasConversation, conversationId, taskList,
     scrollRef, bindScrollPane, scrollToLatest, projectId, setProjectId,
     setInput, setSkillOpen, setSessionOpen, setIsComposition, setSessions,
@@ -838,10 +918,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
                   return <ChatBubble native={appearance === 'native'} key={msg._id || i} msg={msg} isUser={msg.role === 'user'} index={i} streaming={msg.streaming} markdownComponents={markdownComponents} />;
                 })}
                 {appearance === 'native' && waitingForReply && !taskList?.items.some(task => task.status === 'running' || task.status === 'queued') && (
-                  <div className="um-agent-thinking-status" role="status">
-                    <ThinkingSphere />
-                    <span>{t('{0}正在思考', { 0: botDisplayName })}</span>
-                  </div>
+                  <ThinkingStatus key={conversationId} thinkingStage={thinkingStage} />
                 )}
                 {appearance !== 'native' && loading && (
                   <ChatBubble msg={{ role: 'assistant', content: '' }} isUser={false} isThinking index={messages.length} />

@@ -145,7 +145,7 @@ def main():
             status, grade = request(identity['token'], '/api/ai/practice/submit/', practice_body)
             assert status == 200 and grade['total_score'] == 8, (status, grade)
             assert len(calls) == count + 1, 'native concludeTurn must end after one collector call'
-            assert calls[-1]['model'] == 'deepseek-v4-pro' and calls[-1]['temperature'] == 0.2
+            assert calls[-1]['model'] == 'deepseek-flash' and calls[-1]['temperature'] == 0.2
             assert [tool['name'] for tool in calls[-1]['tools']] == ['submit_grading_result']
             assert 'OTHER_STUDENT_PRIVATE' not in json.dumps(calls[-1], ensure_ascii=False)
             assert request(identity['token'], '/api/ai/practice/submit/', practice_body) == (200, grade)

@@ -93,9 +93,15 @@ def model_token_counts(usage, *, anthropic=False):
             cached = count('cached_tokens', details)
         if misses is None and input_count is not None and cached is not None and cached <= input_count:
             misses = input_count - cached
+    reasoning = None
+    if isinstance(completion_details := usage.get('completion_tokens_details'), dict):
+        reasoning = count('reasoning_tokens', completion_details)
+    if reasoning is None:
+        reasoning = count('reasoning_tokens')
     return {key: value for key, value in {
         'prompt_tokens': input_count, 'completion_tokens': output_count,
         'cached_tokens': cached, 'cache_miss_tokens': misses,
+        'reasoning_tokens': reasoning,
     }.items() if value is not None}
 
 

@@ -610,7 +610,8 @@ def test_ulr_and_dsh_course_source(auth_client, user, settings, tmp_path, live_s
             if decision := structured_decision(names, request['messages']):
                 name, result = decision
                 research = 'submit_review' in names
-                assert request.get('tool_choice') == ('auto' if research else 'required')
+                thinking = request.get('thinking', {}).get('type') == 'enabled'
+                assert request.get('tool_choice') == ('auto' if research or thinking else 'required')
                 assert not request.get('stream')
                 self.tool_reply(name, result)
                 return

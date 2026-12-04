@@ -124,7 +124,7 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
     from ai_assistant.services.dsh_xiaoyu import format_task_context, task_context_data, task_course_visual, task_message
 
     started_at = monotonic()
-    deadline = started_at + 60
+    deadline = started_at + 120
     current = task_message(user, chat_context, message)
     task = selected_task(user, chat_context, current)
     if (current.metadata.get('learning_activity') or {}).get('kind') == 'task' and task is None:
@@ -190,7 +190,7 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
         available_tools = tools
         groups, registry = {}, {}
         policy = {'operation': 'assistant.chat.planner.learning', 'max_requests': 4,
-                  'max_tokens': 2048, 'max_request_bytes': 65536}
+                  'max_tokens': 4096, 'max_request_bytes': 65536}
     else:
         recent = [row for row, *_ in history[-6:]]
         workbench_tools = ()
@@ -653,7 +653,7 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
             raise ULRTurnUnavailable('当前学习权限或记忆已变化，请重新提问。')
 
     def stream_reply(text):
-        nonlocal next_text_at
+        nonlocal next_text_at, responding_emitted
         if not (buffer_reply or hold_project_reply or course_card_request or PRACTICE_NAME in available_programs
                 or course_ids or transcript_sources or practice_sources or practice_point or question_answers
                 or practice_reviews or project_change or strategy_use_ids
@@ -664,6 +664,9 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
         if now < next_text_at:
             return
         check_active()
+        if text and not responding_emitted:
+            responding_emitted = True
+            emit({'type': 'thinking_stage', 'stage': 'responding'})
         next_text_at = now + 0.25
         if pending_text:
             emit({'type': 'text_delta', 'text': ''.join(pending_text)})
@@ -778,7 +781,7 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
         if index and source_context['notes'] and task_context_data(user, chat_context, message, history_limit=0) != source_context:
             raise ULRTurnUnavailable('引用资料已变化，请重新打开资料后提问。')
         check_active()
-        pending_text, next_text_at = [], 0
+        pending_text, next_text_at, responding_emitted = [], 0, False
         if card_reply:
             finish, assistant, calls = 'stop', {'content': card_reply}, []
         elif local_round:
@@ -786,12 +789,21 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
             calls = [{'type': 'function', 'function': {
                 'name': local_program, 'arguments': json.dumps(local_instruction, ensure_ascii=False)}}]
         else:
+            emit({'type': 'thinking_stage', 'stage': 'exploring' if index == 0 else 'tools'})
+            reasoning_emitted = False
+
+            def emit_reasoning():
+                nonlocal reasoning_emitted
+                if not reasoning_emitted:
+                    reasoning_emitted = True
+                    emit({'type': 'thinking_stage', 'stage': 'reasoning'})
+
             try:
                 response = AIEngine.call_provider(request_messages, operation=policy['operation'],
                     tools=offered or None, tool_choice=('required' if forced_tools and not local_round else 'auto') if offered else None,
                     max_tokens=policy['max_tokens'],
-                    timeout_seconds=min(35 if deadline > started_at + 60 else 20, remaining), max_retries=0, raise_on_error=True,
-                    on_text=stream_reply, tool_aliases=advertised_programs)
+                    timeout_seconds=min(45, remaining), max_retries=0, raise_on_error=True,
+                    on_text=stream_reply, on_reasoning=emit_reasoning, tool_aliases=advertised_programs)
             except AICallError as exc:
                 raise ULRTurnUnavailable() from exc
             choice = (response.get('choices') or [{}])[0]

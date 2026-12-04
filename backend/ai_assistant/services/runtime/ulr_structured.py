@@ -103,7 +103,7 @@ def collect_messages(messages, *, operation, name, schema, max_tokens, temperatu
         raise ValueError('审题只允许查询知识点和同类题。')
     messages = list(messages)
     execution = current_execution()
-    scope_deadline = execution['deadline'] if execution else monotonic() + 90
+    scope_deadline = execution['deadline'] if execution else monotonic() + 120
     deadline = min(deadline, scope_deadline) if deadline is not None else scope_deadline
 
     def check_scope():
@@ -122,7 +122,7 @@ def collect_messages(messages, *, operation, name, schema, max_tokens, temperatu
         try:
             response = AIEngine.call_provider(messages, operation=operation, temperature=temperature,
                 tools=offered, tool_choice='auto' if research else 'required', max_tokens=max_tokens,
-                timeout_seconds=min(30, remaining),
+                timeout_seconds=min(60, remaining),
                 max_retries=0, raise_on_error=True)
         except AICallError as exc:
             if exc.error_category == 'invalid_json':
