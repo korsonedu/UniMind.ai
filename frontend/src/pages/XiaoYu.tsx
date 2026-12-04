@@ -112,6 +112,7 @@ function XiaoYuWorkbench({ projectId }: { projectId: number }) {
   const { open: openSidebar } = sidebar;
   const workspace = useLearningWorkspace({ autoOpen: false });
   const getLearningPayload = workspace.getExtraPayload;
+  const toolboxVisible = sidebar.view === 'studio' || sidebar.view === 'home';
   const query = useWorkbenchSources(projectId);
   const client = useQueryClient();
   const selected = selectedReadySources(query.data?.sources ?? []);
@@ -139,8 +140,9 @@ function XiaoYuWorkbench({ projectId }: { projectId: number }) {
           onSelect={onSelect} onBack={() => setAnchor(null)}
           conversationId={chat.conversationId} />
       </section>
-      <section id="sidebar-panel-studio" aria-labelledby="sidebar-tab-studio" role="tabpanel" className="um-right-panel-content um-wb-sidebar" hidden={sidebar.view !== 'studio'}>
+      <section id="sidebar-panel-studio" aria-labelledby="sidebar-toolbox-trigger" role="region" className="um-right-panel-content um-wb-sidebar" hidden={!toolboxVisible}>
         <WorkbenchStudioPane key={projectId} projectId={projectId} sources={query.data?.sources ?? []} selected={selected}
+          toolboxOpenRequest={sidebar.toolboxOpenRequest}
           onAskXiaoYu={(prompt: string) => {
             sidebar.close();
             workspace.ask(prompt);

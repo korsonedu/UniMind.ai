@@ -17,6 +17,7 @@ globalThis.window = { location, addEventListener() {} };
 
 const server = await createServer({ server: { middlewareMode: true, hmr: false }, optimizeDeps: { noDiscovery: true } });
 after(() => server.close());
+const { useWorkbenchMotherTrees } = await server.ssrLoadModule('/src/lib/workbenchMotherTree.ts');
 const { WorkbenchKnowledgeTreePanel } = await server.ssrLoadModule('/src/components/workbench/WorkbenchKnowledgeTreePanel.tsx');
 const projectId = 42;
 const source = (id, overrides) => ({
@@ -28,13 +29,18 @@ const tree = (id, overrides) => ({
   stats: { block_count: 4, atom_count: 18, layer_count: 2 }, error_message: '', can_resume: false, ...overrides,
 });
 
+function Panel(props) {
+  const motherTrees = useWorkbenchMotherTrees(props.projectId);
+  return React.createElement(WorkbenchKnowledgeTreePanel, { ...props, motherTrees });
+}
+
 function renderPanel(selected, trees = [], projectTitle) {
   const client = new QueryClient();
   client.setQueryData(['workbench', projectId, 'mother-trees'], trees);
   try {
     return renderToStaticMarkup(React.createElement(QueryClientProvider, { client },
       React.createElement(MemoryRouter, null,
-        React.createElement(WorkbenchKnowledgeTreePanel, { projectId, projectTitle, selected }))));
+        React.createElement(Panel, { projectId, projectTitle, selected }))));
   } finally {
     client.clear();
   }

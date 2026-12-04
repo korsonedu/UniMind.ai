@@ -1,12 +1,11 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { skipToken, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import api from './api';
+import { notesApi } from './notes';
 import { queryKeys } from './queryKeys';
 import type { FlashcardMastery, ProjectNote, StudioArtifact, StudioKind, StudioQuizAnswer, StudioQuizAttempt } from '@/types/workbench';
 
 const studioUrl = (projectId: number) => `/ai/projects/${projectId}/studio/`;
-const notesUrl = (projectId: number) => `/ai/projects/${projectId}/notes/`;
 const aiWrite = { timeout: 180_000 };
-type NoteDraft = Pick<ProjectNote, 'title' | 'content'>;
 
 export function useWorkbenchStudio(projectId: number) {
   const client = useQueryClient();
@@ -50,7 +49,7 @@ export function useWorkbenchStudio(projectId: number) {
     mutationFn: async (id: string) => (await api.post<ProjectNote>(`${url}${id}/save-note/`)).data,
     onSuccess: async (note, id) => {
       await update(previous => previous.map(row => row.id === id ? { ...row, linked_note: note.id } : row));
-      void client.invalidateQueries({ queryKey: queryKeys.workbench.notes(projectId) });
+      void client.invalidateQueries({ queryKey: queryKeys.workbench.linkedNote(projectId, note.id) });
     },
   });
   const remove = useMutation({
@@ -60,27 +59,11 @@ export function useWorkbenchStudio(projectId: number) {
   return { list, generate, rate, submitQuiz, saveNote, remove };
 }
 
-export function useWorkbenchNotes(projectId: number) {
-  const client = useQueryClient();
-  const key = queryKeys.workbench.notes(projectId);
-  const url = notesUrl(projectId);
-  const list = useQuery({
-    queryKey: key,
-    queryFn: async ({ signal }) => (await api.get<{ notes: ProjectNote[] }>(url, { signal })).data.notes,
-    refetchOnMount: 'always',
+export function useWorkbenchLinkedNote(projectId: number, noteId: number | null) {
+  return useQuery({
+    queryKey: queryKeys.workbench.linkedNote(projectId, noteId),
+    queryFn: noteId === null ? skipToken : async ({ signal }) =>
+      (await notesApi.lookup({ ids: String(noteId) }, signal))[0] ?? null,
+    staleTime: 0,
   });
-  const save = useMutation({
-    mutationFn: async ({ note, draft }: { note: ProjectNote | null; draft: NoteDraft }) => {
-      if (!note) return (await api.post<ProjectNote>(url, draft)).data;
-      const { data } = await api.patch<Pick<ProjectNote, 'id' | 'title' | 'content' | 'version' | 'updated_at'>>(
-        `/notes/items/${note.id}/`, { ...draft, version: note.version });
-      return { ...note, ...data };
-    },
-    onSuccess: async note => {
-      await client.cancelQueries({ queryKey: key, exact: true });
-      client.setQueryData<ProjectNote[]>(key, previous => [note, ...(previous ?? []).filter(row => row.id !== note.id)]);
-      void client.invalidateQueries({ queryKey: key });
-    },
-  });
-  return { list, save };
 }

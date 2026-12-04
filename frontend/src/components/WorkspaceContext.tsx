@@ -50,10 +50,11 @@ export const LearningPathSidebarContext = createContext<{
 
 export const WorkbenchSidebarContext = createContext<{
   host: HTMLDivElement | null;
-  view: WorkbenchSidebarView | null;
+  view: WorkbenchSidebarView | 'home' | null;
+  toolboxOpenRequest: number;
   open: (view: WorkbenchSidebarView) => void;
   close: () => void;
-}>({ host: null, view: null, open: () => {}, close: () => {} });
+}>({ host: null, view: null, toolboxOpenRequest: 0, open: () => {}, close: () => {} });
 
 export function useNotesSidebarAvailability(available: boolean) {
   const { setAvailable } = useContext(NotesSidebarContext);

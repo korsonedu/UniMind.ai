@@ -1,6 +1,3 @@
-.qbank-create-card { grid-column: 1 / -1; }
-.qbank-create-card button { background: var(--um-color-accent-subtle); }
-
 .qbank-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
 .qbank-list li { display: grid; gap: 7px; min-width: 0; padding: 9px; border: 1px solid var(--um-color-border); border-radius: var(--um-radius-panel); background: var(--um-color-surface); }
 .qbank-list-title { display: flex; align-items: center; gap: 7px; width: 100%; border-radius: var(--um-radius-control); color: var(--um-color-accent); text-align: start; }

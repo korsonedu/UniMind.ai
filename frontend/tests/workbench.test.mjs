@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { createServer } from 'vite';
@@ -16,9 +17,13 @@ globalThis.document = {
   head: { appendChild() {} }, createElement: () => ({ appendChild() {} }), createTextNode() {},
 };
 globalThis.location = new URL('http://localhost/');
-globalThis.window = { location, addEventListener() {} };
+globalThis.window = {
+  location, addEventListener() {},
+  matchMedia: media => ({ media, matches: false, addEventListener() {}, removeEventListener() {} }),
+};
 
-const server = await createServer({ server: { middlewareMode: true, hmr: false }, optimizeDeps: { noDiscovery: true } });
+const root = fileURLToPath(new URL('..', import.meta.url));
+const server = await createServer({ root, server: { middlewareMode: true, hmr: false }, optimizeDeps: { noDiscovery: true } });
 try {
   const { isPersonalWorkspace, personalWorkbenchProjectId } = await server.ssrLoadModule('/src/lib/workbenchMode.ts');
   const { setActiveWorkspace } = await server.ssrLoadModule('/src/lib/activeWorkspace.ts');
