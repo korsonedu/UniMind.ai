@@ -1,0 +1,321 @@
+<header class="site-header">
+    <div class="wrap header-row">
+      <a href="#top" class="brand" aria-label="UniMind.ai 首页">UniMind.ai</a>
+      <nav class="header-links" aria-label="主导航">
+        <a href="#loop">学习闭环</a>
+        <a href="#works">探索小宇</a>
+        <a href="#philosophy">理念</a>
+        <a href="#rsi">RSI</a>
+        <a href="#audiences">服务对象</a>
+      </nav>
+      <div class="header-actions">
+        <button type="button" class="landing-language" aria-label="切换到 English" lang="en">EN</button>
+        <a href="/login">登录</a>
+        <a href="/register" class="button small matte">开始体验</a>
+      </div>
+    </div>
+  </header>
+
+  <main id="top">
+    <section class="hero" aria-labelledby="hero-title">
+      <canvas class="dust" data-dust="hero" aria-hidden="true"></canvas>
+      <div class="wrap">
+        <div class="hero-copy">
+          <h1 id="hero-title">将人工智能<span>，</span><br>转化为人类智慧<span>。</span></h1>
+          <p>和小宇一起，从课程和资料里弄清问题，<br>用练习检验理解，再把薄弱的地方学扎实。</p>
+          <div class="actions">
+            <a href="/register" class="button matte">开始体验 <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true"><path d="M3.5 12.5 12 4m-6 0h6v6"/></svg></a>
+            <a href="#download" class="button glass">下载客户端</a>
+          </div>
+        </div>
+      </div>
+      <a href="#loop" class="hero-scroll"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true"><path d="M8 2v11m-4-4 4 4 4-4"/></svg>学习闭环</a>
+    </section>
+
+    <section class="section-loop" id="loop" aria-labelledby="loop-title">
+      <canvas class="dust" data-dust="loop" aria-hidden="true"></canvas>
+      <div class="wrap">
+        <div class="loop-heading"><h2 id="loop-title">从提出问题，到真正学会。</h2></div>
+        <ol class="loop-steps">
+          <li><code aria-hidden="true">01</code><h3>理解现场</h3><p>结合正在学的课程、讲稿、笔记和进度，接着你卡住的地方讲。</p></li>
+          <li><code aria-hidden="true">02</code><h3>动态讲解</h3><p>用计算、可交互图表和逐步推导，讲清抽象概念怎么用。</p></li>
+          <li><code aria-hidden="true">03</code><h3>练习诊断</h3><p>围绕当下内容出题，根据作答找出混淆的概念和跳过的步骤。</p></li>
+          <li><code aria-hidden="true">04</code><h3>持续复习</h3><p>把薄弱知识点排进后续复习，在新的题目里检查是否掌握。</p></li>
+        </ol>
+      </div>
+    </section>
+
+    <section class="section-works wrap" id="works" aria-labelledby="works-title">
+      <div class="gallery-heading"><h2 id="works-title">探索小宇</h2></div>
+      <div class="gallery">
+        <div class="rail-links" role="group" aria-label="选择产品场景">
+          <button type="button" data-work="lesson" data-headline="在视频里卡住，就在那一秒问" data-caption="小宇结合播放位置与讲稿解释，点出处可以回到视频对应片段。" aria-pressed="true"><code aria-hidden="true">01</code>随课问答</button>
+          <button type="button" data-work="path" data-headline="把学习目标拆成能走完的几步" data-caption="把先修知识、阶段任务和检验方式连起来，知道下一步该做什么。" aria-pressed="false"><code aria-hidden="true">02</code>学习路径</button>
+          <button type="button" data-work="plan" data-headline="先做眼下最有用的事" data-caption="根据近期学习记录安排复习、讲解和练习，时间有限也能往前走。" aria-pressed="false"><code aria-hidden="true">03</code>学习安排</button>
+          <button type="button" data-work="visual" data-headline="动一下参数，看清原理怎么变" data-caption="同样是收益率变化，为什么 10 年期债券比 3 年期债券的价格动得更多？" aria-pressed="false"><code aria-hidden="true">04</code>动态讲解</button>
+          <button type="button" data-work="graph" data-headline="顺着知识关系，找到卡住的地方" data-caption="沿着前置概念看掌握情况，再决定是继续往前，还是先补一个缺口。" aria-pressed="false"><code aria-hidden="true">05</code>知识关系</button>
+          <button type="button" data-work="practice" data-headline="根据你的作答解释错在哪里" data-caption="回看解析和解题过程，把还不扎实的知识接到后续复习。" aria-pressed="false"><code aria-hidden="true">06</code>练习反馈</button>
+          <button type="button" data-work="memory" data-headline="复习时机跟着记忆变化走" data-caption="Memorix 根据复习作答更新记忆估计，调整之后的复习安排。" aria-pressed="false"><code aria-hidden="true">07</code>记忆与复习</button>
+        </div>
+        <div class="gallery-stage" data-active="lesson">
+          <div class="gallery-copy" aria-live="polite">
+            <h3 id="gallery-title">在视频里卡住，就在那一秒问</h3>
+            <p id="gallery-caption">小宇结合播放位置与讲稿解释，点出处可以回到视频对应片段。</p>
+          </div>
+          <div class="gallery-modes" role="group" aria-label="展示方式" hidden>
+            <button type="button" data-view="screen" aria-pressed="true">产品界面</button>
+            <button type="button" data-view="demo" aria-pressed="false">动手试试</button>
+          </div>
+          <div class="gallery-viewport">
+            <canvas class="dust" data-dust="gallery" aria-hidden="true"></canvas>
+            <figure class="gallery-figure">
+              <img class="gallery-image" src="/screenshots/preview-dark-lesson.webp" width="1920" height="1248" alt="随课问答的产品界面">
+            </figure>
+            <div class="gallery-demos" hidden>
+        <div data-demo="plan" hidden>
+          <p class="demo-intro">只有 45 分钟时，先复习、再理解，最后用几道题检查。展开一个学习时段看看。</p>
+          <div class="glass-stage liquid-glass">
+              <div class="schedule-list" id="schedule-list">
+                <button type="button" class="schedule-slot is-active">
+                  <div class="ascii-bar"><span>[███░░░░░░░]</span><span>10 min</span></div>
+                  <h4>先把到期知识稳住</h4>
+                  <p>8 道 Memorix 到期复习题，先独立回忆，再对照解析查漏。</p>
+                </button>
+                <button type="button" class="schedule-slot">
+                  <div class="ascii-bar"><span>[██████░░░░]</span><span>15 min</span></div>
+                  <h4>看懂债券价格曲线</h4>
+                  <p>用交互图表拆解到期收益率与久期的敏感度差异。</p>
+                </button>
+                <button type="button" class="schedule-slot">
+                  <div class="ascii-bar"><span>[██████████]</span><span>20 min</span></div>
+                  <h4>用 3 道题检查理解</h4>
+                  <p>随堂测试并记录提示程度，更新「债券定价」掌握估计。</p>
+                </button>
+              </div>
+            </div>
+        </div>
+        <div data-demo="visual" hidden>
+          <p class="demo-intro">拖动到期收益率，观察同票息的 3 年期和 10 年期债券价格如何变化。</p>
+          <div class="glass-stage liquid-glass">
+              <div class="bond-layout">
+                <div class="bond-svg-box">
+                  <svg viewBox="0 0 540 245" aria-label="债券价格与到期收益率曲线">
+                    <defs>
+                      <linearGradient id="glassArea" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stop-color="#f2be85" stop-opacity="0.24" />
+                        <stop offset="100%" stop-color="#f2be85" stop-opacity="0" />
+                      </linearGradient>
+                    </defs>
+                    <g stroke="rgba(255,255,255,0.1)" stroke-width="1">
+                      <line x1="56" y1="30" x2="516" y2="30" />
+                      <line x1="56" y1="82" x2="516" y2="82" />
+                      <line x1="56" y1="134" x2="516" y2="134" />
+                      <line x1="56" y1="186" x2="516" y2="186" />
+                      <line x1="56" y1="212" x2="516" y2="212" stroke="rgba(255,255,255,0.22)" />
+                    </g>
+                    <g fill="rgba(232,240,248,0.52)" font-size="10.5" font-family="JetBrains Mono, monospace">
+                      <text x="14" y="34">1300</text>
+                      <text x="14" y="86">1100</text>
+                      <text x="14" y="138">900</text>
+                      <text x="14" y="190">700</text>
+                      <text x="56" y="233">1%</text>
+                      <text x="171" y="233">3%</text>
+                      <text x="286" y="233">5%</text>
+                      <text x="401" y="233">7%</text>
+                      <text x="502" y="233">9%</text>
+                    </g>
+                    <path id="bond-area-10" fill="url(#glassArea)" />
+                    <path id="bond-line-3" fill="none" stroke="#8ed7f2" stroke-width="2.2" />
+                    <path id="bond-line-10" fill="none" stroke="#f2be85" stroke-width="2.5" />
+                    <line id="bond-cursor" x1="228.5" y1="22" x2="228.5" y2="212" stroke="rgba(255,255,255,0.42)" stroke-dasharray="3 4" />
+                    <circle id="bond-dot-3" cx="228.5" cy="108" r="5" fill="#8ed7f2" stroke="#05070c" stroke-width="2" />
+                    <circle id="bond-dot-10" cx="228.5" cy="108" r="5.5" fill="#f2be85" stroke="#05070c" stroke-width="2" />
+                    <g font-size="11" fill="rgba(242,246,251,0.78)">
+                      <circle cx="72" cy="14" r="3.5" fill="#8ed7f2" />
+                      <text x="82" y="18">3 年期 · 票面 4%</text>
+                      <circle cx="206" cy="14" r="3.5" fill="#f2be85" />
+                      <text x="216" y="18">10 年期 · 票面 4%</text>
+                    </g>
+                  </svg>
+                </div>
+
+                <div class="bond-side">
+                  <div class="yield-row">
+                    <span>市场到期收益率</span>
+                    <strong id="yield-val">4.0%</strong>
+                  </div>
+                  <input type="range" class="glass-range" id="yield-slider" min="1" max="9" step="0.2" value="4" aria-label="市场到期收益率" />
+                  <div class="ascii-metrics" id="bond-ascii"></div>
+                  <p class="bond-caption" id="bond-caption"></p>
+                </div>
+              </div>
+            </div>
+        </div>
+        <div data-demo="graph" hidden>
+          <p class="demo-intro">选一个概念，看看它和债券定价的关系，以及目前有哪些地方需要补上。</p>
+          <div class="glass-stage liquid-glass">
+              <div class="kg-layout">
+                <div class="kg-svg-box">
+                  <svg viewBox="0 0 540 265" aria-label="债券定价知识关系图谱">
+                    <g stroke="rgba(255,255,255,0.22)" stroke-width="1.2" stroke-dasharray="3 4">
+                      <line x1="450" y1="106" x2="345" y2="146" />
+                      <line x1="345" y1="146" x2="215" y2="152" />
+                      <line x1="315" y1="220" x2="215" y2="152" />
+                      <line x1="215" y1="152" x2="178" y2="64" />
+                      <line x1="215" y1="152" x2="255" y2="60" />
+                      <line x1="215" y1="152" x2="328" y2="74" />
+                      <line x1="255" y1="60" x2="345" y2="146" />
+                    </g>
+                    <g class="kg-node" role="button" tabindex="0" aria-pressed="false" data-kg="time">
+                      <circle cx="450" cy="106" r="32" fill="rgba(140,224,192,0.14)" stroke="rgba(140,224,192,0.56)" stroke-width="1.4" />
+                      <text x="450" y="102" text-anchor="middle" fill="#ffffff" font-size="12">时间价值</text>
+                      <text x="450" y="119" text-anchor="middle" fill="#8ce0c0" font-size="10.5" font-family="JetBrains Mono,monospace">91%</text>
+                    </g>
+                    <g class="kg-node" role="button" tabindex="0" aria-pressed="false" data-kg="cashflow">
+                      <circle cx="315" cy="220" r="31" fill="rgba(140,224,192,0.12)" stroke="rgba(140,224,192,0.48)" stroke-width="1.4" />
+                      <text x="315" y="216" text-anchor="middle" fill="#ffffff" font-size="12">现金流</text>
+                      <text x="315" y="233" text-anchor="middle" fill="#8ce0c0" font-size="10.5" font-family="JetBrains Mono,monospace">86%</text>
+                    </g>
+                    <g class="kg-node" role="button" tabindex="0" aria-pressed="false" data-kg="discount">
+                      <circle cx="345" cy="146" r="31" fill="rgba(255,255,255,0.08)" stroke="rgba(255,255,255,0.38)" stroke-width="1.4" />
+                      <text x="345" y="142" text-anchor="middle" fill="#ffffff" font-size="12">折现率</text>
+                      <text x="345" y="159" text-anchor="middle" fill="#8ed7f2" font-size="10.5" font-family="JetBrains Mono,monospace">61%</text>
+                    </g>
+                    <g class="kg-node" role="button" tabindex="0" aria-pressed="false" data-kg="yield">
+                      <circle cx="178" cy="64" r="30" fill="rgba(255,255,255,0.08)" stroke="rgba(255,255,255,0.38)" stroke-width="1.4" />
+                      <text x="178" y="60" text-anchor="middle" fill="#ffffff" font-size="12">收益率</text>
+                      <text x="178" y="77" text-anchor="middle" fill="#8ed7f2" font-size="10.5" font-family="JetBrains Mono,monospace">72%</text>
+                    </g>
+                    <g class="kg-node" role="button" tabindex="0" aria-pressed="false" data-kg="duration">
+                      <circle cx="328" cy="74" r="29" fill="rgba(255,255,255,0.08)" stroke="rgba(255,255,255,0.36)" stroke-width="1.4" />
+                      <text x="328" y="70" text-anchor="middle" fill="#ffffff" font-size="12">久期</text>
+                      <text x="328" y="87" text-anchor="middle" fill="#8ed7f2" font-size="10.5" font-family="JetBrains Mono,monospace">64%</text>
+                    </g>
+                    <g class="kg-node" role="button" tabindex="0" aria-pressed="true" data-kg="pricing">
+                      <circle cx="215" cy="152" r="36" fill="rgba(242,190,133,0.22)" stroke="#f2be85" stroke-width="1.8" />
+                      <text x="215" y="148" text-anchor="middle" fill="#ffffff" font-size="12.5" font-weight="500">债券定价</text>
+                      <text x="215" y="165" text-anchor="middle" fill="#f7d3aa" font-size="11" font-family="JetBrains Mono,monospace">48%</text>
+                    </g>
+                    <g class="kg-node" role="button" tabindex="0" aria-pressed="false" data-kg="premium">
+                      <circle cx="255" cy="60" r="32" fill="rgba(242,190,133,0.18)" stroke="rgba(242,190,133,0.68)" stroke-width="1.6" />
+                      <text x="255" y="56" text-anchor="middle" fill="#ffffff" font-size="12" font-weight="500">风险溢价</text>
+                      <text x="255" y="73" text-anchor="middle" fill="#f7d3aa" font-size="10.5" font-family="JetBrains Mono,monospace">35%</text>
+                    </g>
+                  </svg>
+                </div>
+
+                <div class="kg-readout">
+                  <h4 id="kg-title">债券定价</h4>
+                  <div class="kg-ascii-meter" id="kg-meter">[█████░░░░░] 48%</div>
+                  <p id="kg-desc">前置节点「时间价值 91%」「现金流 86%」已稳固，但「折现率 → 债券定价」的推导链路仍易出错。建议先巩固折现率与债券定价，再进入风险溢价。</p>
+                </div>
+              </div>
+            </div>
+        </div>
+        <div data-demo="practice" hidden>
+          <p class="demo-intro">选一个答案，看看小宇如何根据作答安排下一次复习。</p>
+          <div class="glass-stage liquid-glass">
+              <div class="quiz-layout">
+                <div>
+                  <p class="quiz-prompt">一只固定利率债券的票息和本金不变。当市场到期收益率从 4% 上升至 5% 时，它的价格通常会怎样变化？</p>
+                  <div class="quiz-choices" id="quiz-choices">
+                    <button type="button" class="quiz-choice" data-ans="ok"><code>A</code> 下降，因为未来现金流的折现率提高</button>
+                    <button type="button" class="quiz-choice" data-ans="no"><code>B</code> 上升，因为投资者要求更高收益</button>
+                    <button type="button" class="quiz-choice" data-ans="no"><code>C</code> 不变，因为票面利率没有变化</button>
+                  </div>
+                </div>
+                <div class="quiz-result-box">
+                  <div class="quiz-result-head" id="quiz-head">等待作答</div>
+                  <p id="quiz-text">作答后查看解析和后续复习安排。</p>
+                  <div class="quiz-ascii-status" id="quiz-ascii" hidden></div>
+                </div>
+              </div>
+            </div>
+        </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="philosophy" aria-labelledby="philosophy-title">
+      <div class="wrap">
+        <div class="philosophy-heading"><h2 id="philosophy-title">做一个「也会学习怎样教人」的 AI</h2></div>
+        <div class="principles">
+          <div class="principle-options" role="group" aria-label="教学理念">
+            <button type="button" aria-pressed="true" aria-controls="principle-0">学习现场</button>
+            <button type="button" aria-pressed="false" aria-controls="principle-1">学习证据</button>
+            <button type="button" aria-pressed="false" aria-controls="principle-2">策略检验</button>
+            <button type="button" aria-pressed="false" aria-controls="principle-3">持续进化</button>
+          </div>
+          <div>
+            <div class="principle-panel" id="principle-0"><h3>从你正在学的地方开始</h3><p>课程、资料、笔记和过往的学习进度，帮助小宇理解问题发生在什么地方，以及你已经走到了哪一步。</p></div>
+            <div class="principle-panel" id="principle-1" hidden><h3>从作答里看理解到了哪一步</h3><p>小宇结合你对概念的解释、独立完成新题的情况，以及解题时用了多少提示，调整后续练习的难度和节奏。</p></div>
+            <div class="principle-panel" id="principle-2" hidden><h3>用之后的新题检查讲解效果</h3><p>过一段时间，看看你能否独立处理新的题目，再判断之前的讲解和练习帮到了哪里。</p></div>
+            <div class="principle-panel" id="principle-3" hidden><h3>把学到的教学经验用回下一次</h3><p>UniMind 学习引擎（ULE）的研发目标，是让经过后续表现检验的教学经验，逐步参与下一次讲解和学习安排。</p><a class="principle-link" href="#rsi">了解 RSI</a></div>
+          </div>
+        </div>
+        <section class="rsi" id="rsi" aria-labelledby="rsi-title">
+          <h2 id="rsi-title"><span lang="en">RSI</span> 递归自我改进</h2>
+          <div class="rsi-copy">
+            <p>同一个概念，先给一个例子，还是先问一道题？我们把用过的教法、给过的提示和学习者后续的独立作答联系起来，并把候选教法放在同一组案例里比较。</p>
+            <p>接下来，我们会用真实课程中的独立复测，检验什么教法对哪些学习者有效，再逐步改进系统怎样提出和选择教法。</p>
+          </div>
+        </section>
+      </div>
+
+      <div class="audiences" id="audiences">
+        <div class="wrap audience-grid">
+          <div class="audience-heading">
+            <h2>为认真学习的人，<br>也为做课程的人。</h2>
+            <div class="audience-options" role="group" aria-label="服务对象">
+              <button type="button" aria-pressed="true" aria-controls="audience-learner"><code aria-hidden="true">01</code>个人深度学习者</button>
+              <button type="button" aria-pressed="false" aria-controls="audience-institution"><code aria-hidden="true">02</code>教育培训机构</button>
+            </div>
+          </div>
+          <div>
+            <article class="audience-card" id="audience-learner">
+              <h3>自己的学习项目</h3>
+              <p>围绕一个目标组织资料和对话，下次回来接着学。</p>
+              <img src="/screenshots/preview-dark-personal.webp" width="1920" height="1248" loading="lazy" decoding="async" alt="个人学习空间中的学习项目、历史会话与小宇">
+            </article>
+            <article class="audience-card" id="audience-institution" hidden>
+              <h3>在机构空间管理和发布课程</h3>
+              <p>老师可以在同一个空间管理课程视频、讲稿和知识结构。课程发布后，学员可以直接对照讲稿向小宇提问。</p>
+              <img src="/screenshots/preview-dark-institution.webp" width="1920" height="1248" loading="lazy" decoding="async" alt="机构课程目录、讲稿与知识结构的处理状态，以及课程发布入口">
+            </article>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="finale" id="download" aria-labelledby="finale-title">
+      <canvas class="dust" data-dust="finale" aria-hidden="true"></canvas>
+      <div class="wrap finale-copy">
+        <h2 id="finale-title">试着问小宇一个问题。</h2>
+        <p>从一道卡住的题，或一份想读懂的资料开始。</p>
+        <div class="actions">
+          <a href="/register" class="button matte">开始体验 <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true"><path d="M3.5 12.5 12 4m-6 0h6v6"/></svg></a>
+          <a class="button glass" id="download-link" aria-disabled="true" aria-live="polite">获取最新版本…</a>
+          <button type="button" class="button glass" id="download-retry" hidden>重新获取下载链接</button>
+        </div>
+        <div class="os-switch" role="group" aria-label="下载系统">
+          <button type="button" data-os="mac" aria-pressed="true">macOS · Apple 芯片</button>
+          <button type="button" data-os="windows" aria-pressed="false">Windows · x64</button>
+          <button type="button" data-os="android" aria-pressed="false">Android · APK</button>
+        </div>
+        <p class="landing-release-note" id="landing-release-note" aria-live="polite" hidden></p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-row">
+      <span>© {COPYRIGHT_YEAR} 北京融知高科 · UniMind.ai</span>
+      <div class="footer-links">
+        <a href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer">京ICP备2023012726号-2</a>
+        <a href="/terms">用户协议</a>
+        <a href="/privacy">隐私政策</a>
+      </div>
+    </div>
+  </footer>

@@ -23,7 +23,7 @@ import { useInstitutionStore } from '@/store/useInstitutionStore';
 import { useSystemStore, DEFAULT_EXPERIENCE, type ExperiencePreferences } from '@/store/useSystemStore';
 import { ArrowCounterClockwise, FloppyDisk, CreditCard, ArrowRight, MagnifyingGlass, UserCircle, Palette, Notebook, Database, DownloadSimple, SlidersHorizontal, Bell, Keyboard, HardDrives, ArrowLeft, X, ChatCircle, GraduationCap, Buildings, PlugsConnected, WarningCircle, CaretRight, SignOut, Info } from '@phosphor-icons/react';
 import { AlertDialog, AlertDialogAction, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogCancel } from '@/components/ui/alert-dialog';
-import api from '@/lib/api';
+import api, { logoutSession } from '@/lib/api';
 import { getServerOrigin, isNativePlatform, SERVER_ORIGIN_CHANGED_EVENT } from '@/lib/serverConfig';
 import { ServerConfigControl } from '@/components/ServerConfigControl';
 import { WorkspaceSidebar, useWorkspaceSidebarHost } from '@/components/WorkspaceSidebar';
@@ -144,9 +144,11 @@ export const Settings: React.FC = () => {
     if (busy) return;
     setBusy('password');
     try {
-      const { data } = await api.patch('/users/me/password/', { old_password: passwords.old, new_password: passwords.new });
+      const { data } = await api.patch('/users/me/password/', {
+        old_password: passwords.old, new_password: passwords.new, ...(nativePlatform && { remember_device: true }),
+      });
       if (nativePlatform && typeof data?.token === 'string' && data.token && user) {
-        setAuth(user, data.token);
+        setAuth(user, data.token, data.refresh_token);
         await flushNativeToken();
         void queryClient.invalidateQueries({ queryKey: ['native-media'] });
       }
@@ -179,7 +181,7 @@ export const Settings: React.FC = () => {
   };
 
   const handleLogout = async () => {
-    try { await api.post('/users/logout/'); } catch { /* Local logout remains available. */ }
+    try { await logoutSession(); } catch { /* Local logout remains available. */ }
     await queryClient.cancelQueries();
     queryClient.clear();
     logout();

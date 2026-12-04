@@ -33,6 +33,49 @@ class LoginSessionSmokeTests(TestCase):
         self.assertEqual(desktop.get('/api/users/me/').status_code, 401)
         self.assertEqual(browser.get('/api/users/me/').status_code, 200)
 
+    @override_settings(AUTH_SESSION_IDLE_SECONDS=1800)
+    def test_android_login_survives_a_long_pause_and_renews(self):
+        origin = 'http://localhost'
+        with patch('ai_assistant.tasks.precompute_user_profile.delay'):
+            response = self.client.post('/api/users/login/', {
+                'username': self.user.username, 'password': 'Pass12345', 'remember_device': True,
+            }, content_type='application/json', HTTP_ORIGIN=origin)
+        self.assertEqual(response.status_code, 200)
+        token = response.json()['token']
+        refresh = {'refresh_token': response.json()['refresh_token']}
+        self.client.cookies.clear()
+        refresh_options = {'content_type': 'application/json', 'HTTP_ORIGIN': origin}
+        refresh_path = '/api/users/native-session/'
+
+        now = timezone.now()
+        for days in (1, 120, 240):
+            with patch('users.login_sessions.timezone.now', return_value=now + timedelta(days=days)):
+                expired = f'Token {token}'
+                self.assertEqual(self.client.get('/api/users/me/', HTTP_AUTHORIZATION=expired).status_code, 401)
+                renewed = self.client.post(refresh_path, refresh, **refresh_options)
+                self.assertEqual(renewed.status_code, 200)
+                token = renewed.json()['token']
+                self.assertEqual(self.client.get('/api/users/me/', HTTP_AUTHORIZATION=f'Token {token}').status_code, 200)
+                self.assertEqual(self.client.get('/api/users/me/', HTTP_AUTHORIZATION=expired).status_code, 401)
+        with patch('users.login_sessions.timezone.now', return_value=now + timedelta(days=421)):
+            self.assertEqual(self.client.post(refresh_path, refresh, **refresh_options).status_code, 401)
+
+    def test_native_device_credential_is_revoked_by_logout_and_password_change(self):
+        options = {'content_type': 'application/json', 'HTTP_ORIGIN': 'http://localhost'}
+        path = '/api/users/native-session/'
+        for revoke in ('logout', 'password_change'):
+            with self.subTest(revoke=revoke):
+                session = LoginSession.issue(self.user)
+                credential = {'refresh_token': session.remember_native_device()}
+                self.assertEqual(self.client.get('/api/users/me/', HTTP_AUTHORIZATION=f"Token {credential['refresh_token']}").status_code, 401)
+                if revoke == 'logout':
+                    self.assertEqual(self.client.delete(path, credential, **options).status_code, 204)
+                    self.assertIsNone(LoginSession.resolve(session.key))
+                else:
+                    self.user.set_password('FreshPass12345')
+                    self.user.save(update_fields=['password'])
+                self.assertEqual(self.client.post(path, credential, **options).status_code, 401)
+
     def test_expiry_password_change_and_legacy_cookie_require_login(self):
         for token in (Token.objects.create(user=self.user), LoginSession.issue(self.user)):
             self.client.cookies['auth_token'] = token.key

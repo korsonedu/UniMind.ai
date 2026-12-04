@@ -71,12 +71,12 @@ const WebLogin: React.FC = () => {
     setLoading(true);
     setError('');
     try {
-      const response = await api.post('/users/login/', { username: email, password });
+      const response = await api.post('/users/login/', { username: email, password, ...(nativePlatform && { remember_device: true }) });
       const user = response.data.user;
       const token = response.data.token;
       await queryClient.cancelQueries({ queryKey: queryKeys.user.me });
       queryClient.setQueryData(queryKeys.user.me, user);
-      setAuth(user, token);
+      setAuth(user, token, response.data.refresh_token);
       await flushNativeToken();
       await fetchFeatures();
       navigate(returnTo, { replace: true });
