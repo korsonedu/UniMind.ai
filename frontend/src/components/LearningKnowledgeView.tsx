@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { Link, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, ArrowRight, ArrowUpRight, FadersHorizontal, TreeStructure } from '@phosphor-icons/react';
+import { ArrowLeft, ArrowRight, FadersHorizontal, ListBullets, MapTrifold, TreeStructure } from '@phosphor-icons/react';
 import api from '@/lib/api';
 import { learningKey, learningUrl, type ProjectLearning } from '@/lib/projectLearning';
 import type { LearningKnowledge } from './LearningKnowledgePanel';
@@ -13,13 +13,15 @@ import type { LearningTask } from './LearningTasksPanel';
 import { MarkdownContent } from './MarkdownContent';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useXiaoYuChat } from '@/pages/xiaoyu/xiaoYuChatContext';
+import { ProjectKnowledgeGraph } from './ProjectKnowledgeGraph';
 
 type Node = LearningKnowledge['nodes'][number];
 interface MapVersion { version_id: number; revision: number; title: string; nodes: Node[] }
 
-export function LearningKnowledgeView({ project, selected, tasks, tasksLoading, onSelect, onStudy, onTask, onBack }: {
+export function LearningKnowledgeView({ project, selected, tasks, tasksLoading, onSelect, onStudy, onTask, onBack, onProposal, onLocateStage }: {
   project: ProjectLearning; selected: string; tasks: LearningTask[]; tasksLoading: boolean; onSelect: (id: string) => void;
   onStudy: (text: string, activity?: Record<string, unknown>) => void; onTask: (id: string) => void; onBack: () => void;
+  onProposal: () => void; onLocateStage: (stageId: string) => void;
 }) {
   const locale = useLocale();
   const userId = useAuthStore(state => state.user?.id);
@@ -28,8 +30,11 @@ export function LearningKnowledgeView({ project, selected, tasks, tasksLoading, 
   const conversationId = (chat.projectId === project.project_id && chat.conversationId)
     || searchParams.get('conversation') || project.conversation_id || undefined;
   const knowledge = project.knowledge;
+  const buildId = knowledge?.builder?.build_id;
   const [allNodes, setAllNodes] = useState(false);
   const [choosing, setChoosing] = useState(false);
+  const [graphView, setGraphView] = useState(false);
+  const showGraph = !!buildId && graphView && !choosing;
   const [shownVersion, setShownVersion] = useState(knowledge?.version_id);
   if (shownVersion !== knowledge?.version_id) {
     setShownVersion(knowledge?.version_id);
@@ -88,7 +93,7 @@ export function LearningKnowledgeView({ project, selected, tasks, tasksLoading, 
   const closure = new Set<string>();
   const visit = (id: string) => { if (closure.has(id)) return; closure.add(id); version.data?.nodes.find(item => item.id === id)?.prerequisites.forEach(visit); };
   targets.forEach(visit);
-  return <section className="um-work-knowledge">
+  return <section className="um-work-knowledge" data-view={showGraph ? 'graph' : undefined}>
     <button type="button" className="um-work-knowledge-back" onClick={choosing ? () => setChoosing(false) : onBack}>
       <ArrowLeft size={15} />{t(choosing ? '返回知识关系' : '返回学习路径')}
     </button>
@@ -96,11 +101,19 @@ export function LearningKnowledgeView({ project, selected, tasks, tasksLoading, 
       <div><h2>{t(choosing ? '选择学习范围' : '知识关系')}</h2>
         {!choosing && knowledge?.title && <p>{knowledge.title}{t(' · 版本 {0}', { 0: knowledge.revision })}</p>}
       </div>
-      {!choosing && hasRelations && <button type="button" className="um-agent-button" onClick={() => setChoosing(true)}><FadersHorizontal size={15} />{t('选择学习范围')}</button>}
+      {!choosing && !showGraph && hasRelations && <button type="button" className="um-agent-button" onClick={() => setChoosing(true)}><FadersHorizontal size={15} />{t('选择学习范围')}</button>}
     </header>
-    {!choosing && !node && knowledge?.builder && <Link className="um-learning-text-button" to={learningUrl(`/xiaoyu/knowledge-builder/${knowledge.builder.build_id}`, project.project_id, conversationId)}>{t('展开完整图谱')}<ArrowUpRight size={13} /></Link>}
-    {!choosing && !!knowledge?.recommendations.length && <section className="um-work-node-evidence"><h3>{t('建议下一步')}</h3>{knowledge.recommendations.map(item => <div className="um-work-section-heading" key={item.node_id}><div><strong>{item.title}</strong><p>{t(item.reason)}</p></div><button className="um-agent-button" disabled={busy || tasksLoading || !project.planning_enabled || project.status !== 'active'} onClick={() => { onSelect(item.node_id); startNode(item.node_id, item.mode); }}>{t('继续学习')}</button></div>)}</section>}
-    {choosing ? <div className="um-work-map-picker">
+    {!!buildId && !choosing && <div className="um-work-knowledge-views" role="group" aria-label={t('知识结构视图')}>
+      <button type="button" className="um-agent-button" aria-pressed={showGraph} onClick={() => setGraphView(true)}>
+        <MapTrifold size={16} aria-hidden="true" />{t('结构图谱')}
+      </button>
+      <button type="button" className="um-agent-button" aria-pressed={!showGraph} onClick={() => setGraphView(false)}>
+        <ListBullets size={16} aria-hidden="true" />{t('节点详情')}
+      </button>
+    </div>}
+    {!choosing && !showGraph && !!knowledge?.recommendations.length && <section className="um-work-node-evidence"><h3>{t('建议下一步')}</h3>{knowledge.recommendations.map(item => <div className="um-work-section-heading" key={item.node_id}><div><strong>{item.title}</strong><p>{t(item.reason)}</p></div><button className="um-agent-button" disabled={busy || tasksLoading || !project.planning_enabled || project.status !== 'active'} onClick={() => { onSelect(item.node_id); startNode(item.node_id, item.mode); }}>{t('继续学习')}</button></div>)}</section>}
+    {showGraph ? <ProjectKnowledgeGraph key={`${project.project_id}:${buildId}:${knowledge?.version_id}`} buildId={buildId}
+      project={project} onProposal={onProposal} onLocateStage={onLocateStage} /> : choosing ? <div className="um-work-map-picker">
       {maps.isPending && <p role="status">{t('正在读取知识地图…')}</p>}
       {maps.isError && <div role="alert" className="um-work-knowledge-actions">
         <p>{t('知识地图暂时无法读取。')}</p><button className="um-agent-button" onClick={() => void maps.refetch()}>{t('重试')}</button>
@@ -126,7 +139,6 @@ export function LearningKnowledgeView({ project, selected, tasks, tasksLoading, 
     </div> : node ? <>
       <div className="um-work-knowledge-actions">
         <button type="button" className="um-learning-text-button" aria-expanded={allNodes} onClick={() => setAllNodes(value => !value)}>{allNodes ? t('收起全部节点') : t('查看全部 {0} 个节点', { 0: nodes.length })}</button>
-        {knowledge?.builder && <Link className="um-learning-text-button" to={learningUrl(`/xiaoyu/knowledge-builder/${knowledge.builder.build_id}`, project.project_id, conversationId)}>{t('展开完整图谱')}<ArrowUpRight size={13} /></Link>}
       </div>
       {allNodes && <nav className="um-work-node-index" aria-label={t('全部知识节点')}>{nodes.map(item => <button className="um-agent-button" aria-pressed={item.id === node.id} key={item.id} onClick={() => onSelect(item.id)}>{item.title}</button>)}</nav>}
       <div className="um-work-relations" aria-label={t('当前节点的局部知识关系')}>

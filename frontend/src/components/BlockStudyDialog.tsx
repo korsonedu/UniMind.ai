@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
@@ -24,11 +24,12 @@ import type {
   SourceAlignmentItem,
   TreeAtomPoint,
 } from '@/types/knowledgeBuilder';
-import { learningKey, learningUrl, useProjectLearning, type ProjectLearning } from '@/lib/projectLearning';
+import { learningKey, learningUrl, useProjectLearning, type LearningActivityReference, type ProjectLearning } from '@/lib/projectLearning';
 import { MarkdownContent } from '@/components/MarkdownContent';
 import { InlineVisualCard } from '@/components/InlineVisualCard';
 import { DshToolCard, type DshCard } from '@/components/DshToolCard';
 import { BlockResourceDrawer } from '@/components/BlockResourceDrawer';
+import { WorkbenchCitationContext } from '@/components/workbench/workbenchCitations';
 import { PracticeQuizCard } from '@/pages/xiaoyu/visuals/PracticeQuizCard';
 import type { VisualData } from '@/pages/xiaoyu/visuals';
 import { useXiaoYuChat } from '@/pages/xiaoyu/xiaoYuChatContext';
@@ -37,14 +38,16 @@ import { Link } from 'react-router-dom';
 import { useAuthStore } from '@/store/useAuthStore';
 import { t } from '@/i18n';
 
-interface Props {
+type Props = {
   tree: KnowledgeTreeBuildDetail;
   block: LearningBlock;
   initialAtomId?: number | null;
-  project?: ProjectLearning;
   onClose: () => void;
   onChanged: () => void;
-}
+} & (
+  | { inProjectWorkspace: true; project: ProjectLearning; learningActivity?: LearningActivityReference }
+  | { inProjectWorkspace?: false; project?: ProjectLearning; learningActivity?: never }
+);
 
 const studyGuides = {
   L1: {
@@ -115,9 +118,10 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : '请求失败，请稍后重试。';
 }
 
-export function BlockStudyDialog({ tree, block, initialAtomId, project, onClose, onChanged }: Props) {
+export function BlockStudyDialog({ tree, block, initialAtomId, project, inProjectWorkspace, learningActivity, onClose, onChanged }: Props) {
   const userId = useAuthStore(state => state.user?.id);
   const queryClient = useQueryClient();
+  const workbenchCitations = useContext(WorkbenchCitationContext);
   const { chat, activate, openProject, openingProject, setPageHooks } = useXiaoYuChat();
   const { bot, initialized, projectId: chatProjectId, conversationId, loading, messages, doSend } = chat;
   const speech = useSpeechNarration();
@@ -150,6 +154,7 @@ export function BlockStudyDialog({ tree, block, initialAtomId, project, onClose,
   const resourcesQuery = useQuery({
     queryKey: resourceKey,
     queryFn: () => getBlockResources(tree.id, block.id, undefined, { includeCandidates: false }),
+    refetchOnMount: 'always',
   });
 
   // Native multimodal micro-lesson lazy fetch + auto-generate
@@ -196,13 +201,14 @@ export function BlockStudyDialog({ tree, block, initialAtomId, project, onClose,
   // Project companion wiring
   const existingProjectId = project?.status === 'active' && blockNode(project, tree.id, block.id) ? project.project_id : null;
   const [boundProject, setBoundProject] = useState<Awaited<ReturnType<typeof ensureBlockProject>>>();
-  const projectId = boundProject?.project_id ?? existingProjectId;
+  const projectId = inProjectWorkspace ? project.project_id : boundProject?.project_id ?? existingProjectId;
   const projectQuery = useProjectLearning(projectId);
   const currentProject = projectQuery.data ?? (project?.project_id === projectId ? project : undefined);
   const projectConversation = boundProject?.conversation_id ?? currentProject?.conversation_id;
-  const canAssess = projectId !== null && (boundProject ? boundProject.status === 'active' : existingProjectId !== null);
+  const canAssess = projectId !== null && (boundProject ? boundProject.status === 'active' : existingProjectId !== null)
+    && (!learningActivity || learningActivity.version_id === currentProject?.knowledge?.version_id);
   const chatReady = !!userId && initialized && !!bot;
-  const connected = chatReady && canAssess && chatProjectId === projectId
+  const connected = chatReady && (inProjectWorkspace || canAssess) && chatProjectId === projectId
     && (!boundProject?.conversation_id || conversationId === boundProject.conversation_id);
   const bindingInFlight = useRef(false);
   const dialogOpen = useRef(false);
@@ -224,10 +230,10 @@ export function BlockStudyDialog({ tree, block, initialAtomId, project, onClose,
   });
 
   const connectProject = useCallback((atomId: number | undefined) => {
-    if (!chatReady || connected || openingProject || bindingInFlight.current) return;
+    if (inProjectWorkspace || !chatReady || connected || openingProject || bindingInFlight.current) return;
     bindingInFlight.current = true;
     void ensureProject(atomId).catch(() => {});
-  }, [chatReady, connected, ensureProject, openingProject]);
+  }, [inProjectWorkspace, chatReady, connected, ensureProject, openingProject]);
 
   useLayoutEffect(() => {
     dialogOpen.current = true;
@@ -243,10 +249,10 @@ export function BlockStudyDialog({ tree, block, initialAtomId, project, onClose,
   const matchedNodeId = blockNode(currentProject, tree.id, block.id)?.id;
   const versionId = currentProject?.knowledge?.version_id;
   useLayoutEffect(() => {
-    if (!connected || !matchedNodeId || !versionId) return;
+    if (inProjectWorkspace || !connected || !matchedNodeId || !versionId) return;
     setPageHooks({ getExtraPayload: () => ({ learning_activity: { node_id: matchedNodeId, version_id: versionId } }) });
     return () => setPageHooks(null);
-  }, [connected, matchedNodeId, setPageHooks, versionId]);
+  }, [inProjectWorkspace, connected, matchedNodeId, setPageHooks, versionId]);
 
   const [draft, setDraft] = useState('');
   const [queuedQuestion, setQueuedQuestion] = useState<StudyQuestion>();
@@ -263,8 +269,12 @@ export function BlockStudyDialog({ tree, block, initialAtomId, project, onClose,
     const row = { id: crypto.randomUUID(), conversationId, position: messageCount, text: question.text, prompt: question.prompt };
     setLocalQuestions(previous => [...previous, row]);
     if (question.clearDraft) setDraft(previous => previous.trim() === question.text ? '' : previous);
-    void doSend(question.prompt, true).catch(err => setError(errorMessage(err))).finally(() => { sending.current = false; });
-  }, [conversationId, doSend, messageCount]);
+    const options = inProjectWorkspace ? {
+      preserveDraft: true,
+      learningActivity: learningActivity ?? (matchedNodeId && versionId ? { node_id: matchedNodeId, version_id: versionId } : undefined),
+    } : undefined;
+    void doSend(question.prompt, !inProjectWorkspace, options).catch(err => setError(errorMessage(err))).finally(() => { sending.current = false; });
+  }, [conversationId, doSend, inProjectWorkspace, learningActivity, matchedNodeId, messageCount, versionId]);
 
   useEffect(() => {
     if (!queuedQuestion || binding || bindingInFlight.current || openingProject) return;
@@ -283,9 +293,10 @@ export function BlockStudyDialog({ tree, block, initialAtomId, project, onClose,
     if (transcript && followTranscript.current) transcript.scrollTop = transcript.scrollHeight;
   }, [connected, conversationId, loading, localQuestions, messages]);
 
+  const canAsk = chatReady && (!inProjectWorkspace || (connected && !openingProject)) && !(connected && loading) && !queuedQuestion;
   const askXiaoYu = (text: string, clearDraft = false) => {
     const question = text.trim();
-    if (!question || !chatReady || (connected && loading) || queuedQuestion || sending.current) return;
+    if (!question || !canAsk || sending.current) return;
     const next = { text: question, prompt: studyPrompt(tree.subject, block, question, activeAtom, activeStep), clearDraft };
     if (connected && !binding && !openingProject) sendQuestion(next);
     else {
@@ -296,7 +307,7 @@ export function BlockStudyDialog({ tree, block, initialAtomId, project, onClose,
 
   const connecting = binding || openingProject;
   const connectionFailed = !connected && !connecting && (bindingError || bindingFinished);
-  const linkProjectButton = (
+  const linkProjectButton = !inProjectWorkspace && (
     <Button size="sm" variant="outline" disabled={connecting || !chatReady} onClick={() => connectProject(activeAtomId)}>
       {t(connecting ? '正在关联学习项目…' : '⚡ 自动关联《{subject}》学习项目', { subject: tree.subject })}
     </Button>
@@ -366,28 +377,40 @@ export function BlockStudyDialog({ tree, block, initialAtomId, project, onClose,
 
   // Combined citations & extended resources for collapsible bottom anchor bar
   const blockResources = resourcesQuery.data?.resources ?? block.resources ?? [];
-  const blockAlignments = resourcesQuery.data?.source_alignments ?? [];
+  const blockAlignments = resourcesQuery.data?.source_alignments;
   const atomCitations = useMemo(() => {
-    if (microLesson?.citations?.length) return microLesson.citations;
-    return blockAlignments
-      .filter(a => !activeAtomId || a.atom === activeAtomId || a.atom === null)
-      .map<MicroLessonCitation>(a => ({
-        alignment_id: a.id,
-        source_id: a.source_document,
-        project_source_id: a.project_source_id,
-        source_chunk_id: a.source_chunk_id,
-        heading_path: a.heading_path,
-        title: a.source_title,
-        source_kind: a.source_kind,
-        section_title: a.section_title,
-        locator: a.locator,
-        quote: a.excerpt_quote,
-        full_excerpt: a.full_excerpt,
-        url: a.source_url,
-        alignment_role: a.alignment_role,
-        match_reason: a.match_reason,
-        is_verified: a.is_verified,
-      }));
+    const cached = microLesson?.citations ?? [];
+    if (!blockAlignments) return cached;
+
+    // Alignment rows determine which citations remain available after sources change.
+    const cachedByAlignment = new Map(cached.map(citation => [citation.alignment_id, citation]));
+    const bySlice = new Map<string, MicroLessonCitation>();
+    for (const alignment of blockAlignments) {
+      if (activeAtomId && alignment.atom !== null && alignment.atom !== activeAtomId) continue;
+      const slice = alignment.source_chunk_id == null
+        ? `alignment:${alignment.id}`
+        : `${alignment.project_source_id}:${alignment.source_chunk_id}`;
+      if (bySlice.has(slice)) continue;
+      const previous = cachedByAlignment.get(alignment.id);
+      bySlice.set(slice, {
+        alignment_id: alignment.id,
+        source_id: alignment.source_document,
+        project_source_id: alignment.project_source_id,
+        source_chunk_id: alignment.source_chunk_id,
+        heading_path: alignment.heading_path,
+        title: alignment.source_title,
+        source_kind: alignment.source_kind,
+        section_title: alignment.section_title,
+        locator: alignment.locator,
+        quote: alignment.excerpt_quote,
+        full_excerpt: alignment.full_excerpt,
+        url: alignment.source_url || previous?.url || '',
+        alignment_role: alignment.alignment_role,
+        match_reason: alignment.match_reason,
+        is_verified: alignment.is_verified,
+      });
+    }
+    return [...bySlice.values()];
   }, [activeAtomId, blockAlignments, microLesson?.citations]);
 
   const atomResources = activeAtomId ? blockResources.filter(r => r.atom === activeAtomId || r.atom === null) : blockResources;
@@ -606,6 +629,7 @@ export function BlockStudyDialog({ tree, block, initialAtomId, project, onClose,
                                 size="sm"
                                 variant="outline"
                                 className="h-7 rounded-full text-xs"
+                                disabled={!canAsk}
                                 onClick={() => askXiaoYu(`请围绕「${activeAtom.name}」启动交互式分步推导带练，先给我第一步并让我作答。`)}
                               >
                                 🧪 启动小宇交互带练
@@ -729,11 +753,15 @@ export function BlockStudyDialog({ tree, block, initialAtomId, project, onClose,
                               {atomCitations.map(citation => {
                                 const href = citation.url ? resolvePublicAssetLink(citation.url, citation.locator) : undefined;
                                 const heading = citation.heading_path || citation.section_title;
+                                const chunkId = citation.source_chunk_id;
+                                const projectSource = inProjectWorkspace && chunkId != null && workbenchCitations?.projectSources?.find(source =>
+                                  source.project_id === project.project_id && source.status === 'ready' && source.id === citation.project_source_id);
                                 return (
                                   <article key={citation.alignment_id} className="rounded-lg border bg-muted/20 p-2.5 text-xs space-y-1">
                                     <div className="flex flex-wrap items-center justify-between gap-2">
                                       <div className="flex flex-wrap items-center gap-1.5">
                                         <strong>《{citation.title}》</strong>
+                                        {projectSource && <span className="kb-badge">📌 {t('已对齐项目资料')}</span>}
                                         {citation.locator && <span className="kb-badge kb-resource-locator">{citation.locator}</span>}
                                         {heading && <span className="text-muted-foreground">{heading}</span>}
                                       </div>
@@ -746,6 +774,14 @@ export function BlockStudyDialog({ tree, block, initialAtomId, project, onClose,
                                         >
                                           查看原文切片
                                         </Button>
+                                        {projectSource && workbenchCitations && chunkId != null && (
+                                          <Button size="sm" variant="ghost" className="h-6 px-2 text-xs" onClick={() => {
+                                            workbenchCitations.onSelect({ sourceId: projectSource.id, chunkId, quote: citation.quote });
+                                            onClose();
+                                          }}>
+                                            {t('在资料源中定位')}
+                                          </Button>
+                                        )}
                                         {href && (
                                           <a href={href} target="_blank" rel="noopener noreferrer" className="underline underline-offset-4">
                                             直达链接 →
@@ -797,7 +833,7 @@ export function BlockStudyDialog({ tree, block, initialAtomId, project, onClose,
                   <p className="text-sm text-muted-foreground">检测与小宇共用项目任务、原始作答和后续建议。本次通过后仍需换题检验。</p>
                   {!canAssess ? (
                     <div className="space-y-2">
-                      {linkProjectButton}
+                      {inProjectWorkspace ? <p className="text-sm">{t('采用包含此知识块的学习路径并开始学习后，即可进行项目检测。')}</p> : linkProjectButton}
                       {connectionFailed && <p role="alert">{bindingError ? errorMessage(bindingError) : t('项目暂时无法关联，请重试。')}</p>}
                     </div>
                   ) : (
@@ -847,7 +883,8 @@ export function BlockStudyDialog({ tree, block, initialAtomId, project, onClose,
                       )}
                     </>
                   )}
-                  <Link className="underline text-sm" to={quizWorkspaceLink} onClick={onClose}>回小宇查看学习安排与下一步</Link>
+                  {inProjectWorkspace ? <button type="button" className="underline text-sm" onClick={onClose}>{t('返回项目工作台')}</button>
+                    : <Link className="underline text-sm" to={quizWorkspaceLink} onClick={onClose}>回小宇查看学习安排与下一步</Link>}
                 </section>
               )}
             </div>
@@ -873,7 +910,7 @@ export function BlockStudyDialog({ tree, block, initialAtomId, project, onClose,
                     size="sm"
                     variant="outline"
                     className="h-auto min-h-7 max-w-full whitespace-normal rounded-full px-3 py-1 text-left text-xs"
-                    disabled={!chatReady || (connected && loading) || !!queuedQuestion}
+                    disabled={!canAsk}
                     onClick={() => askXiaoYu(t(prompt))}
                   >
                     {t(prompt)}
@@ -937,11 +974,10 @@ export function BlockStudyDialog({ tree, block, initialAtomId, project, onClose,
                     onChange={event => setDraft(event.target.value)}
                     onKeyDown={event => { if (event.key === 'Enter' && event.nativeEvent.isComposing) event.preventDefault(); }}
                   />
-                  <Button disabled={!draft.trim() || !chatReady || (connected && loading) || !!queuedQuestion}>{t('发送')}</Button>
+                  <Button disabled={!draft.trim() || !canAsk}>{t('发送')}</Button>
                 </form>
-                <Link className="inline-block text-xs text-muted-foreground underline underline-offset-4" to={workspaceLink} onClick={onClose}>
-                  {t('跳转小宇全屏工作区')}
-                </Link>
+                {inProjectWorkspace ? <button type="button" className="text-xs text-muted-foreground underline" onClick={onClose}>{t('返回项目工作台')}</button>
+                  : <Link className="inline-block text-xs text-muted-foreground underline underline-offset-4" to={workspaceLink} onClick={onClose}>{t('跳转小宇全屏工作区')}</Link>}
               </footer>
             </aside>
           </div>

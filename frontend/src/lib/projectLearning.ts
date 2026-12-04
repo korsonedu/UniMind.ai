@@ -1,9 +1,81 @@
 import { useLocale, type Locale } from '@/i18n';
-import type { LearningKnowledge } from '@/components/LearningKnowledgePanel';
+import type { AtomDifficultyTier, KnowledgeTreeBuildDetail } from '@/types/knowledgeBuilder';
 import type { PracticePayload } from '@/pages/xiaoyu/visuals/PracticeQuizCard';
 import { useQuery } from '@tanstack/react-query';
 import api from '@/lib/api';
 import { useAuthStore } from '@/store/useAuthStore';
+
+export interface LearningBelief { mean: number; interval: [number, number]; effective_count: number; independent_count: number; stale_days: number | null; }
+export interface LearningBuilderAtom {
+  id: number;
+  title: string;
+  outcome: string;
+  membership: 'core' | 'extension';
+  step: string;
+  code?: string;
+  block_id?: number;
+  block_code?: string;
+  step_id?: number;
+  step_index?: number;
+  step_title?: string;
+  step_role?: string;
+  cognitive_level?: string;
+  goal_type?: string;
+  granularity_minutes?: number;
+  difficulty_tier?: AtomDifficultyTier;
+  difficulty_label?: string;
+  key_elements?: string[];
+  common_misconceptions?: string[];
+}
+export interface LearningKnowledgeNode {
+  core_question?: string;
+  layer?: number;
+  project_source_anchors?: { source_id: string; source_title: string; chunk_id: number; locator: string }[];
+  builder_atoms?: LearningBuilderAtom[];
+  builder_block_ids?: number[]; learning_status?: 'unassessed' | 'recheck' | 'review' | 'supported';
+  id: string; title: string; outcome: string; prerequisites: string[];
+  citation: { resource_id: number; revision: number; quote: string; url: string; title: string; read_at: string; source_kind?: string };
+  beliefs?: Record<'apply' | 'transfer', LearningBelief>;
+}
+
+export function stageAtoms(node: LearningKnowledgeNode, tree?: KnowledgeTreeBuildDetail): LearningBuilderAtom[] {
+  const atoms = node.builder_atoms ?? [];
+  if (!tree || atoms.every(atom => atom.block_id != null)) return atoms;
+
+  // Older snapshots preserve the atom and step title but omit their block and step IDs.
+  const treeAtoms = new Map(tree.atoms.map(atom => [atom.id, atom]));
+  const blocks = new Map(tree.blocks.map(block => [block.id, block]));
+  const placements = new Map<number, Partial<LearningBuilderAtom>>();
+  for (const blockId of node.builder_block_ids ?? []) {
+    const block = blocks.get(blockId);
+    if (!block) continue;
+    for (const step of block.steps) {
+      for (const item of step.step_atoms) {
+        const treeAtom = treeAtoms.get(item.atom);
+        placements.set(item.atom, { block_id: blockId, block_code: block.code, step_id: step.id, step_index: step.step_index,
+          step_title: step.step_title, code: treeAtom?.code, cognitive_level: treeAtom?.cognitive_level,
+          granularity_minutes: treeAtom?.granularity_minutes, goal_type: treeAtom?.goal_type,
+          difficulty_tier: treeAtom?.difficulty_tier, difficulty_label: treeAtom?.difficulty_label });
+      }
+    }
+  }
+  return atoms.map(atom => ({ ...placements.get(atom.id), ...atom }));
+}
+
+export interface LearningKnowledgeVersion {
+  version_id: number; revision: number; title: string; nodes: LearningKnowledgeNode[];
+  builder?: { build_id: string } | null;
+}
+export interface LearningKnowledge {
+  builder?: { build_id: string };
+  algorithm: string; version_id?: number; revision?: number; title?: string;
+  path: { version_id: number; targets: string[]; depth: 'apply' | 'transfer' } | null;
+  nodes: LearningKnowledgeNode[];
+  excluded_evidence_count?: number;
+  repeated_question_count?: number;
+  recommendations: { node_id: string; title: string; mode: 'apply' | 'transfer'; reason: string; information_gain: number; target_coverage: number; gap: number; score: number }[];
+  evidence?: { task_id?: string; event_id: number; conversation_id: string | null; label_source?: string; exam_id?: number; source: string; question: string; rubric: string; quote: string; reason: string; outcome: 'success' | 'failure' | 'unclear'; assistance: string; node_id: string; mode: 'apply' | 'transfer'; at: string }[];
+}
 
 export interface LearningStage { knowledge_nodes?: string[]; id: string; title: string; outcome: string; task: string; prerequisites: string[]; sources: string[]; }
 export interface LearningTask {
@@ -16,7 +88,8 @@ export interface LearningTask {
   summary: { total_score: number; max_score: number; graded_count: number; total_questions: number; label_source?: string } | null;
   payload: PracticePayload;
 }
-export type LearningStudyRequest = (text: string, activity?: { task_id?: string; stage_id?: string }) => void;
+export type LearningActivityReference = { task_id?: string; stage_id?: string; node_id?: string; version_id?: number };
+export type LearningStudyRequest = (text: string, activity?: LearningActivityReference) => void;
 
 export function passedLearningTask(task: LearningTask) {
   const score = task.summary;

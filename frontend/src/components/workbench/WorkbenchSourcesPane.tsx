@@ -108,6 +108,9 @@ export function WorkbenchSourcesPane({ projectId, query, activeAnchor, onSelect,
                           ? <button className="um-wb-retry" title={source.error_message} disabled={pending}
                             onClick={() => void change({ type: 'patch', sourceId: source.id, patch: { action: 'retry' } })}>{t('失败 · 重试')}</button>
                           : <span>{sourceUnitLabel(source)}</span>}
+                      {source.status === 'ready' && (source.aligned_atom_count ?? 0) > 0 && (
+                        <span className="um-wb-alignment-count">{t('已对齐 {0} 个知识点', { 0: source.aligned_atom_count })}</span>
+                      )}
                     </div>
                   </div>
                   <DropdownMenu>

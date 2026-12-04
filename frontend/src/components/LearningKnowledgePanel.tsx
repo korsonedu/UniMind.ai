@@ -6,34 +6,17 @@ import { Link, useSearchParams } from 'react-router-dom';
 import api from '@/lib/api';
 import { MarkdownContent } from '@/components/MarkdownContent';
 import { useAuthStore } from '@/store/useAuthStore';
-import { learningUrl, type ProjectLearning } from '@/lib/projectLearning';
+import { learningUrl, type LearningBelief, type LearningKnowledgeNode, type LearningKnowledgeVersion, type ProjectLearning } from '@/lib/projectLearning';
+export type { LearningKnowledge } from '@/lib/projectLearning';
 import { listKnowledgeBuilds } from '@/lib/knowledgeBuilderApi';
 import { queryKeys } from '@/lib/queryKeys';
 import { useXiaoYuChat } from '@/pages/xiaoyu/xiaoYuChatContext';
 
-interface Belief { mean: number; interval: [number, number]; effective_count: number; independent_count: number; stale_days: number | null; }
-interface KnowledgeNode {
-  builder_block_ids?: number[]; learning_status?: 'unassessed' | 'recheck' | 'review' | 'supported';
-  id: string; title: string; outcome: string; prerequisites: string[];
-  citation: { resource_id: number; revision: number; quote: string; url: string; title: string; read_at: string; source_kind?: string };
-  beliefs?: Record<'apply' | 'transfer', Belief>;
-}
-interface KnowledgeVersion { version_id: number; revision: number; title: string; nodes: KnowledgeNode[]; }
-export interface LearningKnowledge {
-  builder?: { build_id: string };
-  algorithm: string; version_id?: number; revision?: number; title?: string;
-  path: { version_id: number; targets: string[]; depth: 'apply' | 'transfer' } | null;
-  nodes: KnowledgeNode[];
-  excluded_evidence_count?: number;
-  repeated_question_count?: number;
-  recommendations: { node_id: string; title: string; mode: 'apply' | 'transfer'; reason: string; information_gain: number; target_coverage: number; gap: number; score: number }[];
-  evidence?: { task_id?: string; event_id: number; conversation_id: string | null; label_source?: string; exam_id?: number; source: string; question: string; rubric: string; quote: string; reason: string; outcome: 'success' | 'failure' | 'unclear'; assistance: string; node_id: string; mode: 'apply' | 'transfer'; at: string }[];
-}
 const modes = { apply: '理解与应用', transfer: '迁移应用' };
 const outcomes = { success: '支持观察', failure: '相反观察', unclear: '尚不明确' };
 const assistance: Record<string, string> = { independent: '独立完成', hint: '获得提示', guided: '逐步引导', unknown: '帮助程度未知' };
 
-function Estimate({ title, estimate }: { title: string; estimate: Belief }) {
+function Estimate({ title, estimate }: { title: string; estimate: LearningBelief }) {
   useLocale();
   return <div className="um-knowledge-estimate"><strong>{title}</strong><p>{estimate.effective_count ? t('已有 {0} 次独立观察 · 有效证据权重 {1}', { 0: estimate.independent_count, 1: estimate.effective_count }) : t('尚需实际任务了解')}{estimate.stale_days !== null && estimate.stale_days > 30 && t(' · 证据较早')}</p>
     <details><summary>{t('条件估计与范围')}</summary><p>{t('均值')} {estimate.mean.toFixed(2)}{t('，80% 条件范围')} {estimate.interval.map(value => value.toFixed(2)).join(t(' 至 '))}{t('。固定原型参数下的计算，尚未校准，不代表真实掌握概率。')}</p></details></div>;
@@ -59,7 +42,7 @@ export function LearningKnowledgePanel({ project, onStudy }: { project: ProjectL
   const maps = useQuery({ queryKey: ['learning-knowledge-maps', userId, project.project_id],
     queryFn: ({ signal }) => api.get<{ maps: { id: number; title: string; versions: { id: number; revision: number }[] }[] }>(url, { signal }).then(result => result.data) });
   const version = useQuery({ queryKey: ['learning-knowledge-version', userId, project.project_id, versionId], enabled: !!versionId,
-    queryFn: ({ signal }) => api.get<KnowledgeVersion>(url, { params: { version_id: versionId }, signal }).then(result => result.data) });
+    queryFn: ({ signal }) => api.get<LearningKnowledgeVersion>(url, { params: { version_id: versionId }, signal }).then(result => result.data) });
   const knowledge = project.knowledge;
   const prepare = async () => {
     if (!targets.length || !version.data || busy) return;
@@ -67,7 +50,7 @@ export function LearningKnowledgePanel({ project, onStudy }: { project: ProjectL
     try {
       const { data } = await api.post(url, { action: 'prepare', version_id: version.data.version_id, targets, depth });
       if (!active.current) return;
-      onStudy(t('我想在本项目采用知识地图“{0}”版本 {1}，学习深度为{2}。请读取该版本，用以下 prepare 结果形成阶段安排，并覆盖全部前置节点。已有范围或深度改变时先给我待确认方案：{3}', { 0: version.data.title, 1: version.data.revision, 2: t(modes[depth]), 3: JSON.stringify({ knowledge_path: data.knowledge_path, sources: data.sources, nodes: data.nodes.map((node: KnowledgeNode) => node.id) }) }));
+      onStudy(t('我想在本项目采用知识地图“{0}”版本 {1}，学习深度为{2}。请读取该版本，用以下 prepare 结果形成阶段安排，并覆盖全部前置节点。已有范围或深度改变时先给我待确认方案：{3}', { 0: version.data.title, 1: version.data.revision, 2: t(modes[depth]), 3: JSON.stringify({ knowledge_path: data.knowledge_path, sources: data.sources, nodes: data.nodes.map((node: LearningKnowledgeNode) => node.id) }) }));
     } catch { toast.error(t('来源未接入，请检查资料是否已归档，或重新读取知识版本。')); }
     finally { setBusy(false); }
   };

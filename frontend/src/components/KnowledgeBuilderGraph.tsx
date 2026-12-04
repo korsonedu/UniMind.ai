@@ -19,8 +19,11 @@ interface KnowledgeBuilderGraphProps {
   headerLeftSlot?: ReactNode;
   headerRightSlot?: ReactNode;
   selectedBlockIds?: ReadonlySet<number>;
+  pathBlockIds?: ReadonlySet<number>;
   onToggleBlockSelection?: (id: number) => void;
   onStudyBlock?: (blockId: number, atomId?: number | null) => void;
+  onLocateBlock?: (blockId: number) => void;
+  studyLabel?: string;
 }
 
 interface TooltipState {
@@ -268,7 +271,7 @@ function PlanButton({ selected, compact, onClick }: { selected: boolean; compact
   </button>;
 }
 
-function CanvasCard({ block, box, state, progress, blocker, className, expanded, selected, onToggle, onPlan, onFullscreen, onHover, previewId }: {
+function CanvasCard({ block, box, state, progress, blocker, className, expanded, selected, inProjectPath, onToggle, onPlan, onFullscreen, onHover, previewId }: {
   block: AdaptedBlock;
   box: BoxRect;
   state: BlockLearningState;
@@ -277,6 +280,7 @@ function CanvasCard({ block, box, state, progress, blocker, className, expanded,
   className: string;
   expanded: boolean;
   selected: boolean;
+  inProjectPath: boolean;
   onToggle: () => void;
   onPlan?: () => void;
   onFullscreen: () => void;
@@ -291,11 +295,12 @@ function CanvasCard({ block, box, state, progress, blocker, className, expanded,
     });
   return (
     <article className={`kb-card ${className}`} data-block-id={block.id} data-state={state.status} data-depth={state.lockDepth}
+      data-in-project-path={inProjectPath || undefined}
       style={{ left: box.x, top: box.y, width: box.w, height: box.h, '--kb-color': block.color } as CSSProperties}
       onMouseEnter={() => onHover(block.id)} onMouseLeave={() => onHover(null)}>
       <button type="button" className="kb-toggle" aria-expanded={expanded} aria-haspopup="dialog"
         aria-controls={expanded ? previewId : undefined} title={`${block.domainTitle} · ${block.shortTitle}`}
-        aria-label={`${block.shortTitle} · ${status} · ${progressLabel}`}
+        aria-label={`${block.shortTitle} · ${status} · ${progressLabel}${inProjectPath ? ` · ${t('当前项目路径中的知识块')}` : ''}`}
         onClick={onToggle}>
         <span className="kb-card-heading"><DomainIcon block={block} /><strong>{block.shortTitle}</strong></span>
         <span className="kb-card-footer">
@@ -316,9 +321,10 @@ function CanvasCard({ block, box, state, progress, blocker, className, expanded,
 
 type CanvasView = { left: number; top: number; w: number; h: number };
 
-function BlockPreview({ block, blockers, id, box, view, selected, onClose, onJump, onStudy, onPlan, onFullscreen }: {
+function BlockPreview({ block, blockers, id, box, view, selected, onClose, onJump, onStudy, onPlan, onFullscreen, onLocate, studyLabel }: {
   block: AdaptedBlock; blockers: AdaptedBlock[]; id: string; box: BoxRect; view: CanvasView; selected: boolean;
   onClose: () => void; onJump: (id: number) => void; onStudy: () => void; onPlan?: () => void; onFullscreen: () => void;
+  onLocate?: () => void; studyLabel?: string;
 }) {
   const ref = useRef<HTMLElement>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
@@ -368,7 +374,8 @@ function BlockPreview({ block, blockers, id, box, view, selected, onClose, onJum
         })}</ol>
       </div>
       <div className="kb-preview-footer">
-        <button type="button" className="kb-start" onClick={onStudy}>{t('开始学习')}</button>
+        <button type="button" className="kb-start" onClick={onStudy}>{studyLabel ?? t('开始学习')}</button>
+        {onLocate && <button type="button" className="kb-locate" onClick={onLocate}>{t('查看对应阶段')}</button>}
         {onPlan && <PlanButton selected={selected} onClick={onPlan} />}
       </div>
     </section>
@@ -628,6 +635,7 @@ export function KnowledgeBuilderGraph(props: KnowledgeBuilderGraphProps) {
 
 function KnowledgeCanvas({
   tree, blockProgress, headerLeftSlot, headerRightSlot, selectedBlockIds, onToggleBlockSelection, onStudyBlock,
+  pathBlockIds, onLocateBlock, studyLabel,
 }: KnowledgeBuilderGraphProps) {
   const locale = useLocale();
   const uid = useId();
@@ -867,6 +875,7 @@ function KnowledgeCanvas({
               return <CanvasCard key={block.id} block={block} box={geometry.blockBoxes.get(block.id)!} state={state}
                 progress={blockProgress?.[block.id]} blocker={state.status === 'locked' ? adapted.blockById.get(state.blockingPrerequisiteIds[0]) : undefined}
                 className={className} expanded={popoverBlockId === block.id} previewId={previewId} selected={!!selectedBlockIds?.has(block.id)}
+                inProjectPath={!!pathBlockIds?.has(block.id)}
                 onToggle={() => setPopoverBlockId(current => current === block.id ? null : block.id)}
                 onPlan={onToggleBlockSelection && (() => onToggleBlockSelection(block.id))}
                 onFullscreen={() => openFullscreen(block.id)} onHover={setHoveredBlockId} />;
@@ -879,7 +888,8 @@ function KnowledgeCanvas({
           blockers={states.get(preview.id)!.status === 'locked' ? states.get(preview.id)!.blockingPrerequisiteIds.map(id => adapted.blockById.get(id)!) : []}
           selected={!!selectedBlockIds?.has(preview.id)} onClose={closePreview} onJump={jumpToBlock}
           onStudy={() => study(preview.id)} onPlan={onToggleBlockSelection && (() => onToggleBlockSelection(preview.id))}
-          onFullscreen={() => openFullscreen(preview.id)} />}
+          onFullscreen={() => openFullscreen(preview.id)} studyLabel={studyLabel}
+          onLocate={onLocateBlock && pathBlockIds?.has(preview.id) ? () => onLocateBlock(preview.id) : undefined} />}
       </div>
       {tooltipElement}
       {fullscreen && <FullscreenBlock block={fullscreen} tree={tree} onClose={closeFullscreen}

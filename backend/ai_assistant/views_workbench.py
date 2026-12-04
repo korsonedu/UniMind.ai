@@ -45,8 +45,25 @@ class ProjectWorkbenchView(APIView):
 
 
 class ProjectSourceView(ProjectWorkbenchView):
-    def sources(self, pk):
-        return self.get_project(pk).workbench_sources.filter(user=self.request.user)
+    def sources(self, pk, *, with_alignment=False):
+        project = self.get_project(pk)
+        sources = project.workbench_sources.filter(user=self.request.user)
+        if not with_alignment:
+            return sources
+
+        from knowledge_builder.source_alignment import project_source_builds
+
+        builds = project_source_builds(project).order_by().values('pk')
+        aligned = Q(
+            status=ProjectSource.Status.READY,
+            owner_scope=ProjectSource.OwnerScope.PROJECT,
+            knowledge_alignments__build__in=builds,
+            knowledge_alignments__build__sources=F('pk'),
+            knowledge_alignments__block__build_id=F('knowledge_alignments__build_id'),
+            knowledge_alignments__atom__build_id=F('knowledge_alignments__build_id'),
+            knowledge_alignments__source_chunk__source_id=F('pk'),
+        )
+        return sources.annotate(aligned_atom_count=Count('knowledge_alignments__atom_id', filter=aligned, distinct=True))
 
 
 class ProjectStudioView(ProjectWorkbenchView):
@@ -181,7 +198,7 @@ class ProjectNoteListView(ProjectStudioView):
 
 class ProjectSourceListView(ProjectSourceView):
     def get(self, request, pk):
-        sources = list(self.sources(pk).order_by('-created_at', 'pk'))
+        sources = list(self.sources(pk, with_alignment=True).order_by('-created_at', 'pk'))
         return Response({
             'project_id': pk,
             'total_count': len(sources),
@@ -253,7 +270,8 @@ class ProjectSourceUploadView(ProjectSourceView):
 
         for source in sources:
             dispatch_project_source_processing(source)
-            source.refresh_from_db()
+        refreshed = self.sources(pk, with_alignment=True).in_bulk(source.pk for source in sources)
+        sources = [refreshed[source.pk] for source in sources]
         return Response({'sources': ProjectSourceSummarySerializer(sources, many=True).data}, status=status.HTTP_201_CREATED)
 
 
@@ -278,6 +296,7 @@ class ProjectSourceImportView(ProjectSourceView):
             if kind == ProjectSource.Type.WEB_URL or (kind == ProjectSource.Type.TEXT and data.get('source_url')):
                 source, created = self.save_web_source(project, sources, data)
                 if kind == ProjectSource.Type.WEB_URL and source.source_type == ProjectSource.Type.TEXT:
+                    source = get_object_or_404(self.sources(pk, with_alignment=True), pk=source.pk)
                     return Response(ProjectSourceSummarySerializer(source).data)
             elif kind == ProjectSource.Type.COURSE:
                 source, created = sources.update_or_create(
@@ -302,7 +321,7 @@ class ProjectSourceImportView(ProjectSourceView):
                 created = True
 
         dispatch_project_source_processing(source)
-        source.refresh_from_db()
+        source = get_object_or_404(self.sources(pk, with_alignment=True), pk=source.pk)
         return Response(
             ProjectSourceSummarySerializer(source).data,
             status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
@@ -344,7 +363,7 @@ class ProjectSourceImportView(ProjectSourceView):
 
 class ProjectSourceDetailView(ProjectSourceView):
     def get(self, request, pk, source_id):
-        source = get_object_or_404(self.sources(pk).prefetch_related('chunks'), pk=source_id)
+        source = get_object_or_404(self.sources(pk, with_alignment=True).prefetch_related('chunks'), pk=source_id)
         return Response(ProjectSourceDetailSerializer(source).data)
 
     def patch(self, request, pk, source_id):
@@ -369,7 +388,7 @@ class ProjectSourceDetailView(ProjectSourceView):
 
         if retry:
             dispatch_project_source_processing(source)
-            source.refresh_from_db()
+        source = get_object_or_404(self.sources(pk, with_alignment=True), pk=source_id)
         return Response(ProjectSourceSummarySerializer(source).data)
 
     def delete(self, request, pk, source_id):

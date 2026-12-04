@@ -1,18 +1,54 @@
+import logging
 from hashlib import blake2b
 
 from celery import shared_task
-from django.db import connection
+from django.conf import settings
+from django.db import connection, transaction
 from django.utils import timezone
+from kombu.exceptions import OperationalError
 
 from ai_assistant.services.ulr_config import standalone_ulr
 from ai_engine.observability import observe_background
 from .pipeline import run_build
 
 
+logger = logging.getLogger(__name__)
+
+
 @shared_task(bind=True, max_retries=0)
 def build_knowledge_tree(self, build_id):
     build = run_build(build_id, redelivered=bool((self.request.delivery_info or {}).get('redelivered')))
     return str(build.pk)
+
+
+@shared_task(ignore_result=True)
+def sync_project_source_alignments(project_id, build_id=None):
+    from ai_assistant.models import ConversationProject
+    from .source_alignment import project_source_builds, sync_project_sources_to_build
+
+    project = ConversationProject.objects.select_related('user').filter(pk=project_id).first()
+    if project is None:
+        return
+    if build_id is None:
+        sync_project_sources_to_build(project)
+        return
+    build = project_source_builds(project).defer('checkpoint').filter(pk=build_id).first()
+    if build is not None:
+        sync_project_sources_to_build(project, build=build)
+
+
+def dispatch_project_source_alignment(project_id, *, build_id=None, using=None):
+    """Schedule alignment only after the source or learning plan becomes visible."""
+    def dispatch():
+        if settings.CELERY_TASK_ALWAYS_EAGER:
+            sync_project_source_alignments(project_id, build_id)
+            return
+        try:
+            sync_project_source_alignments.apply_async(args=(project_id, build_id), retry=False)
+        except OperationalError:
+            logger.exception('Could not queue source alignment for project %s and build %s', project_id, build_id)
+
+    transaction.on_commit(dispatch, using=using, robust=True)
 
 
 def assessment_lock_key(event_id):
@@ -38,7 +74,6 @@ def prepare_block_assessment(self, event_id):
 
 
 def _prepare_block_assessment(event_id, *, resume_running=False):
-    import logging
     from ai_assistant.models import ProjectLearningEvent
     from .models import LearningBlock
     from .block_assessments import generate_assessment
@@ -62,6 +97,6 @@ def _prepare_block_assessment(event_id, *, resume_running=False):
         with observe_background('ulr' if native else 'legacy', f'assessment:{event.pk}'):
             generate_assessment(event, block)
     except Exception:
-        logging.getLogger(__name__).exception('Block task preparation failed: event=%s', event_id)
+        logger.exception('Block task preparation failed: event=%s', event_id)
         events.filter(content=claimed).update(content={
             **event.content, 'status': 'failed', 'error': '暂未能准备有效的新题，未创建本轮任务或证据。请稍后重试。'})

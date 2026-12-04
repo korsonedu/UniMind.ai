@@ -9,6 +9,7 @@ from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
 from ai_assistant.models import LearningKnowledgeMap, LearningKnowledgeVersion, LearningResource, LearningResourceVersion
+from knowledge_builder.public_asset_service import compute_atom_difficulty
 from knowledge_builder.views import _visible_builds
 
 NOTICE = 'AI 生成的知识结构快照，尚未逐项核验教材依据；前置关系为教学建议。'
@@ -69,15 +70,29 @@ def prepare_build(project, data, state, *, message=None, prepare_change=False, p
         rows = members[pk]
         title = ' / '.join(block.short_title for block in rows)[:150]
         outcome = '\n'.join(block.narrative_summary or block.short_title for block in rows)[:500]
-        atoms = [{'id': item.atom_id, 'title': item.atom.name, 'outcome': item.atom.goal_statement,
-                  'membership': item.membership_type, 'step': step.step_title}
-                 for block in rows for step in block.steps.prefetch_related('step_atoms__atom').all()
-                 for item in step.step_atoms.all()]
+        atoms = []
+        for block in rows:
+            for step in block.steps.prefetch_related('step_atoms__atom').all():
+                for item in step.step_atoms.all():
+                    atom = item.atom
+                    atoms.append({
+                        'id': atom.pk, 'code': atom.code, 'title': atom.name, 'outcome': atom.goal_statement,
+                        'membership': item.membership_type, 'step': step.step_title,
+                        'block_id': block.pk, 'block_code': block.code,
+                        'step_id': step.pk, 'step_index': step.step_index,
+                        'step_title': step.step_title, 'step_role': step.step_role,
+                        'goal_type': atom.goal_type, 'cognitive_level': atom.cognitive_level,
+                        'granularity_minutes': atom.granularity_minutes,
+                        'difficulty_tier': compute_atom_difficulty(atom)[0],
+                        'key_elements': atom.key_elements, 'common_misconceptions': atom.common_misconceptions,
+                    })
         text = f'{title}\n{outcome}' + ''.join(f"\n{atom['step']} · {atom['title']}：{atom['outcome']}" for atom in atoms)
         texts.append(text)
         nodes.append({'id': f'kb_{pk}', 'title': title, 'outcome': outcome,
                       'prerequisites': [f'kb_{parent}' for parent in sorted(parents[pk])],
-                      'builder_block_ids': [block.pk for block in rows], 'builder_atoms': atoms, 'quote': text[:500]})
+                      'builder_block_ids': [block.pk for block in rows], 'builder_atoms': atoms,
+                      'core_question': '\n'.join(block.core_question for block in rows if block.core_question),
+                      'layer': min(block.layer for block in rows), 'quote': text[:500]})
     origin = {'build_id': str(build.pk), 'completed_at': build.completed_at.isoformat() if build.completed_at else None,
               'block_ids': sorted(block.pk for group in included for block in members[group])}
     digest = hashlib.sha256(json.dumps([origin, nodes], sort_keys=True, ensure_ascii=False).encode()).hexdigest()
@@ -137,5 +152,7 @@ def prepare_build(project, data, state, *, message=None, prepare_change=False, p
     result = change_learning(project, {'action': 'plan', 'revision': state.revision, 'plan': plan,
         'require_confirmation': True, 'reason': '根据所选图谱目标与前置关系准备学习路径，确认后开始。'},
         message=source, model=source is not None)
+    from knowledge_builder.tasks import dispatch_project_source_alignment
+    dispatch_project_source_alignment(project.pk, build_id=str(build.pk), using=project._state.db)
     result['href'] = f'/xiaoyu?project={project.pk}&learning_view=proposal'
     return result

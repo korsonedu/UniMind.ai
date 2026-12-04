@@ -5,13 +5,14 @@ from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 
 from django.db import transaction
-from django.db.models import Case, Q, When
+from django.db.models import Case, F, Max, Q, When
 from rest_framework.exceptions import ValidationError
 
-from ai_assistant.models import ProjectSource
+from ai_assistant.models import LearningKnowledgeVersion, ProjectLearning, ProjectSource
 from ai_assistant.services.facts.workbench_ingest import backfill_source_toc
 from ai_assistant.services.facts.workbench_parsers import clean_resource_excerpt, flatten_toc_nodes
 from ai_engine import config
+from users.workspaces.identity import learner_identity
 from . import prompts, source_corpus
 from .models import BlockStepAtom, KnowledgeTreeBuild, SourceAlignment
 
@@ -35,13 +36,73 @@ def accessible_sources(build: KnowledgeTreeBuild):
         return ProjectSource.objects.filter(public)
     owned_projects = Q(owner_scope=ProjectSource.OwnerScope.PROJECT, project__user_id=build.created_by_id)
     if build.project_id is not None:
-        owned_projects &= Q(project_id=build.project_id)
+        owned_projects &= Q(project_id=build.project_id) | Q(pk__in=build.sources.values('pk'))
     standalone = Q(owner_scope=ProjectSource.OwnerScope.STANDALONE_BUILD, project__isnull=True)
     return ProjectSource.objects.filter(public | (Q(user_id=build.created_by_id) & (standalone | owned_projects)))
 
 
 def linked_sources(build: KnowledgeTreeBuild):
     return accessible_sources(build).filter(knowledge_tree_builds=build)
+
+
+def _writable_builds(project):
+    return KnowledgeTreeBuild.objects.filter(
+        created_by_id=project.user_id, status=KnowledgeTreeBuild.Status.COMPLETED,
+    ).filter(Q(project__isnull=True) | Q(project__user_id=project.user_id))
+
+
+def project_source_builds(project):
+    """Return completed, writable builds associated with the current learning plans or project."""
+    from ai_assistant.services.state.project_state import unconfirmed_pending_plan, unconfirmed_plan_ids
+
+    candidates = Q(project_id=project.pk)
+    plans = ProjectLearning.objects.filter(project=project).values_list('plan', 'pending_plan').first()
+    if plans:
+        active, pending = plans
+        visible_plans = [active]
+        if pending.get('plan') and not unconfirmed_pending_plan(project, pending, unconfirmed_plan_ids(project)):
+            visible_plans.append(pending['plan'])
+        version_ids = [plan['knowledge_path']['version_id'] for plan in visible_plans if plan.get('knowledge_path')]
+        build_ids = LearningKnowledgeVersion.objects.filter(
+            pk__in=version_ids, knowledge_map__user_id=project.user_id, snapshot__builder__build_id__isnull=False,
+        ).values_list('snapshot__builder__build_id', flat=True)
+        candidates |= Q(pk__in=list(build_ids))
+    return _writable_builds(project).filter(candidates)
+
+
+def sync_project_sources_to_build(project, build=None):
+    """Link ready project sources and align any that lack current citations."""
+    if not project.user.is_active or learner_identity(project.user) is not None:
+        return
+    builds = project_source_builds(project) if build is None else _writable_builds(project).filter(pk=build.pk)
+    ready_sources = ProjectSource.objects.filter(
+        project=project, user_id=project.user_id, owner_scope=ProjectSource.OwnerScope.PROJECT,
+        status=ProjectSource.Status.READY,
+    ).order_by('created_at', 'pk')
+    for build_id in builds.values_list('pk', flat=True):
+        with transaction.atomic():
+            target = builds.select_for_update(of=('self',)).defer('checkpoint').filter(pk=build_id).first()
+            if target is None:
+                continue
+            sources = list(ready_sources.select_for_update())
+            if not sources:
+                return
+            target.sources.add(*sources)
+            if target.primary_source_id is None:
+                target.primary_source = sources[0]
+                target.save(update_fields=('primary_source', 'updated_at'))
+
+        aligned_at = dict(build_alignments(target).filter(project_source_id__in=[source.pk for source in sources])
+                          .order_by().values('project_source_id').annotate(latest=Max('created_at'))
+                          .values_list('project_source_id', 'latest'))
+        for source in sources:
+            last_alignment = aligned_at.get(source.pk)
+            if last_alignment is not None and last_alignment >= source.updated_at:
+                continue
+            try:
+                align_project_source(target, source, skip_if_current=True)
+            except Exception:
+                logger.exception('Could not align project source %s with knowledge build %s', source.pk, target.pk)
 
 
 def build_alignments(build: KnowledgeTreeBuild):
@@ -59,6 +120,43 @@ def build_alignments(build: KnowledgeTreeBuild):
             '-confidence', 'id',
         )
     )
+
+
+def with_project_source_anchors(project, knowledge):
+    """Add live workbench anchors to the project-facing knowledge response."""
+    build_id = (knowledge.get('builder') or {}).get('build_id')
+    if not build_id:
+        return knowledge
+    nodes = knowledge['nodes']
+    node_ids_by_block = {block_id: node['id'] for node in nodes for block_id in node.get('builder_block_ids', [])}
+    if not node_ids_by_block:
+        return knowledge
+    build = _writable_builds(project).only('id', 'project_id', 'created_by_id', 'primary_source_id').filter(pk=build_id).first()
+    if build is None:
+        return knowledge
+    atom_ids_by_node = {node['id']: {atom['id'] for atom in node.get('builder_atoms', [])} for node in nodes}
+    rows = build_alignments(build).filter(
+        block_id__in=node_ids_by_block,
+        project_source__project=project, project_source__user_id=project.user_id,
+        project_source__owner_scope=ProjectSource.OwnerScope.PROJECT,
+        source_chunk__source_id=F('project_source_id'),
+    ).values_list(
+        'block_id', 'atom_id', 'project_source_id', 'project_source__title', 'source_chunk_id', 'source_chunk__locator_label', 'locator',
+    )
+    anchors = defaultdict(dict)
+    for block_id, atom_id, source_id, title, chunk_id, chunk_locator, locator in rows:
+        node_id = node_ids_by_block[block_id]
+        if atom_id is not None and atom_id not in atom_ids_by_node[node_id]:
+            continue
+        anchors[node_id].setdefault(source_id, {
+            'source_id': str(source_id), 'source_title': title, 'chunk_id': chunk_id, 'locator': chunk_locator or locator,
+        })
+    if not anchors:
+        return knowledge
+    return {**knowledge, 'nodes': [
+        {**node, 'project_source_anchors': list(anchors[node['id']].values())} if node['id'] in anchors else node
+        for node in nodes
+    ]}
 
 
 def alignment_chunk(alignment: SourceAlignment):
@@ -176,6 +274,7 @@ def align_project_source(
     source: ProjectSource,
     *,
     confidence_threshold: float = DEFAULT_CONFIDENCE_THRESHOLD,
+    skip_if_current: bool = False,
 ) -> dict:
     """Align this build's atoms with the linked source's TOC and chunks."""
     if source.status != ProjectSource.Status.READY or not linked_sources(build).filter(pk=source.pk).exists():
@@ -279,6 +378,13 @@ def align_project_source(
             raise ValidationError('该资料已从当前构建移除。')
         if current_source.status != ProjectSource.Status.READY or current_source.updated_at != source.updated_at:
             raise ValidationError('该资料在对齐期间已更新，请重新对齐。')
+        if skip_if_current:
+            current = build_alignments(build).filter(project_source=source)
+            if current.filter(created_at__gte=source.updated_at).exists():
+                return {
+                    'source_id': str(source.pk), 'used_ai': used_ai, 'created_count': 0,
+                    'coverage': build_source_coverage_summary(build, source), 'alignments': list(current),
+                }
         source_rows = SourceAlignment.objects.filter(build=build, project_source=source)
         # Re-alignment replaces its own suggestions and preserves the tree's original citations.
         suggestions = source_rows.filter(is_verified=False).exclude(match_reason=MOTHER_TREE_EVIDENCE_REASON)

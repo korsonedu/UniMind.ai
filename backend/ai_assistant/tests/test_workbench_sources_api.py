@@ -11,11 +11,14 @@ from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 from rest_framework.test import APIClient
 
-from ai_assistant.models import ConversationProject, ProjectSource
+from ai_assistant.models import (
+    ConversationProject, LearningKnowledgeMap, LearningKnowledgeVersion, ProjectLearning, ProjectSource,
+)
 from ai_assistant.services import learning_resources
 from ai_assistant.tasks import process_project_source_task
 from courses.asr import ASRProviderRegistry, TranscriptResult, TranscriptSegment as ASRSegment
 from courses.models import Course, CourseModule, TranscriptSegment, VideoProgress, VideoTranscript
+from knowledge_builder.models import KnowledgeTreeBuild, LearningBlock, SourceAlignment, TreeAtomPoint, TreeModule
 from users.login_sessions import LoginSession
 from users.models import CourseStudentStatus, Institution, User, UserAccessProfile
 from users.models_workspace import Workspace, WorkspaceCourse, WorkspaceMembership
@@ -43,6 +46,52 @@ def workbench(user, settings, tmp_path):
 
 def import_source(client, sources_url, **payload):
     return client.post(f'{sources_url}import/', payload, format='json')
+
+
+def test_workbench_source_counts_distinct_atoms_in_the_projects_linked_builds(workbench):
+    client, project, url = workbench
+    source = ProjectSource.objects.create(
+        user=project.user, project=project, title='折现讲义', source_type=ProjectSource.Type.TEXT,
+        status=ProjectSource.Status.READY,
+    )
+    empty = ProjectSource.objects.create(
+        user=project.user, project=project, title='其他讲义', source_type=ProjectSource.Type.TEXT,
+        status=ProjectSource.Status.READY,
+    )
+    chunk = source.chunks.create(chunk_index=0, anchor_type='section', locator_label='第一章', content='现金流折现')
+    other_project = ConversationProject.objects.create(user=project.user, name='另一项目')
+    native, adopted, unrelated = [KnowledgeTreeBuild.objects.create(
+        created_by=project.user, project=owner_project, subject='金融学', status=KnowledgeTreeBuild.Status.COMPLETED,
+    ) for owner_project in (project, other_project, other_project)]
+    mapping = LearningKnowledgeMap.objects.create(user=project.user, title='金融学')
+    version = LearningKnowledgeVersion.objects.create(
+        knowledge_map=mapping, revision=1, snapshot={'builder': {'build_id': str(adopted.pk)}},
+    )
+    ProjectLearning.objects.create(project=project, plan={'knowledge_path': {'version_id': version.pk}})
+
+    for build in (native, adopted, unrelated):
+        build.sources.add(source)
+        module = TreeModule.objects.create(build=build, code='M', title='金融学')
+        atom = TreeAtomPoint.objects.create(build=build, module=module, code='A', name='折现', granularity_minutes=4)
+        block = LearningBlock.objects.create(build=build, code='B', short_title='折现')
+        for node, target in (('first', atom), ('second', atom), ('block', None)):
+            SourceAlignment.objects.create(
+                build=build, project_source=source, source_chunk=chunk, block=block, atom=target,
+                source_node_id=node, section_title='第一章',
+            )
+
+    listed = client.get(url)
+    assert listed.status_code == 200, listed.data
+    assert {item['id']: item['aligned_atom_count'] for item in listed.data['sources']} == {
+        str(source.pk): 2, str(empty.pk): 0,
+    }
+    details = client.get(f'{url}{source.pk}/')
+    assert details.status_code == 200, details.data
+    assert details.data['aligned_atom_count'] == 2
+    assert [item['id'] for item in details.data['chunks']] == [chunk.pk]
+    updated = client.patch(f'{url}{source.pk}/', {'title': '现金流讲义'}, format='json')
+    assert updated.status_code == 200, updated.data
+    assert updated.data['aligned_atom_count'] == 2
 
 
 def test_extension_token_and_preflight_create_project_and_import_full_lecture(user, settings):
