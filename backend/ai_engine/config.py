@@ -1,14 +1,13 @@
 import os
 
 # ── Model provider defaults ──
-FALLBACK_FAST = 'deepseek-v4-flash'     # 轻量任务：对话、分类、解析、schema修复（原生支持多模态视觉）
-FALLBACK_PRO  = 'deepseek-v4-pro'       # 重量任务：评审、判分、知识树生成（纯文本，不读图）
-FALLBACK_VISION = FALLBACK_FAST         # 多模态视觉默认走 deepseek-v4-flash，可通过 AI_MODEL_VISION 热切换（如 Qwen3-VL-Plus）
+FALLBACK_FAST = 'deepseek-flash'  # DeepSeek V4.1 Flash，原生支持图文输入。
+FALLBACK_VISION = FALLBACK_FAST
 DEFAULT_MODEL = FALLBACK_FAST
 DEFAULT_BASE_URL = 'https://api.deepseek.com/v1/chat/completions'
 
 # Per-task model routing table.
-# Each task → (per_task_env_key, tier) where tier ∈ {'fast', 'pro'}.
+# Each task → (per_task_env_key, circuit-breaker policy tier).
 _TASK_MODEL_MAP = {
     'knowledge_tree_dispatch': ('AI_MODEL_KNOWLEDGE_TREE_DISPATCH', 'fast'),
     'knowledge_tree_decompose': ('AI_MODEL_GENERATE_KNOWLEDGE_TREE', 'fast'),
@@ -18,10 +17,9 @@ _TASK_MODEL_MAP = {
     'knowledge_builder_source_align': ('AI_MODEL_PARSE_TEXT', 'fast'),
     'knowledge_builder_micro_lesson': ('AI_MODEL_CHAT', 'fast'),
     # ── Chat ──
-    # 按最长前缀匹配：小宇全线对话默认走 pro + thinking（支持环境变量热切）
-    'assistant.chat.planner': ('AI_MODEL_CHAT', 'pro'),
-    'assistant.chat.planner.learning': ('AI_MODEL_CHAT_LEARNING', 'pro'),
-    'assistant.chat.planner.prototype': ('AI_MODEL_CHAT_PROTOTYPE', 'pro'),
+    'assistant.chat.planner': ('AI_MODEL_CHAT', 'fast'),
+    'assistant.chat.planner.learning': ('AI_MODEL_CHAT_LEARNING', 'fast'),
+    'assistant.chat.planner.prototype': ('AI_MODEL_CHAT_PROTOTYPE', 'fast'),
     'assistant.chat.planner.rsi_shadow': ('AI_MODEL_FAST', 'fast'),
     'assistant.learning.probe_assessment': ('AI_MODEL_FAST', 'fast'),
     'assistant.title': ('AI_MODEL_FAST', 'fast'),
@@ -116,7 +114,7 @@ def _match_task_entry(operation: str):
 
 
 def get_model_tier_for_operation(operation: str = 'general') -> str | None:
-    """根据 operation 返回模型等级（'fast' / 'pro' / None）。"""
+    """根据 operation 返回熔断策略档位（'fast' / 'pro' / None）。"""
     matched = _match_task_entry(operation)
     if not matched:
         return None
@@ -129,19 +127,16 @@ def get_model_for_task(operation: str = 'general'):
 
     Resolution order (per task):
       1. per-task env var (e.g. AI_MODEL_CHAT)
-      2. tier env var (AI_MODEL_FAST / AI_MODEL_PRO)
-      3. hardcoded fallback (FALLBACK_FAST / FALLBACK_PRO)
-      4. global LLM_MODEL env var (if no task prefix matches)
+      2. LLM_MODEL when no task prefix matches
+      3. shared AI_MODEL_FAST override or DeepSeek V4.1 Flash
     """
     model = _get_global_model()
     thinking = None
 
     matched = _match_task_entry(operation)
     if matched:
-        prefix, (env_key, tier) = matched
-        tier_env = 'AI_MODEL_PRO' if tier == 'pro' else 'AI_MODEL_FAST'
-        tier_fallback = FALLBACK_PRO if tier == 'pro' else FALLBACK_FAST
-        model = os.getenv(env_key) or os.getenv(tier_env) or tier_fallback
+        prefix, (env_key, _) = matched
+        model = os.getenv(env_key) or os.getenv('AI_MODEL_FAST') or FALLBACK_FAST
         if _thinking_enabled_globally():
             thinking = _TASK_THINKING.get(prefix)
             if prefix == 'quizzes.misconception_diagnosis':
@@ -167,11 +162,7 @@ def messages_contain_images(messages) -> bool:
 
 
 def get_vision_model_for_task(operation: str = 'general'):
-    """Select a verified vision-capable model (defaults to deepseek-v4-flash, hot-swappable via AI_MODEL_VISION).
-
-    Avoids routing image payloads to text-only pro models (e.g. deepseek-v4-pro).
-    Supports dedicated AI_VISION_BASE_URL / AI_VISION_API_KEY for optional Qwen-VL / GLM-V routing.
-    """
+    """Select the vision model, with optional dedicated model, endpoint and key overrides."""
     base_cfg = get_model_for_task(operation)
     vision_model = os.getenv('AI_MODEL_VISION') or FALLBACK_VISION
     vision_base_url = os.getenv('AI_VISION_BASE_URL') or base_cfg['base_url']
@@ -193,4 +184,4 @@ def _get_base_url():
 
 
 def _get_global_model():
-    return os.getenv('LLM_MODEL', DEFAULT_MODEL)
+    return os.getenv('LLM_MODEL') or os.getenv('AI_MODEL_FAST') or DEFAULT_MODEL

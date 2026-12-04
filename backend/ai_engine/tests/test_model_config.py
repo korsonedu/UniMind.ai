@@ -1,8 +1,5 @@
-import os
-
 from ai_engine.config import (
     FALLBACK_FAST,
-    FALLBACK_PRO,
     FALLBACK_VISION,
     get_model_for_task,
     get_model_tier_for_operation,
@@ -27,19 +24,20 @@ def _clear_model_env(monkeypatch):
 
 def test_longest_prefix_model_and_thinking_routing(monkeypatch):
     _clear_model_env(monkeypatch)
+    monkeypatch.setenv('AI_MODEL_PRO', 'old-pro-model')
 
     planner = get_model_for_task('assistant.chat.planner')
-    assert planner['model'] == FALLBACK_PRO
+    assert planner['model'] == 'deepseek-flash'
     assert planner['thinking'] == 'medium'
-    assert get_model_tier_for_operation('assistant.chat.planner') == 'pro'
+    assert get_model_tier_for_operation('assistant.chat.planner') == 'fast'
 
     learning = get_model_for_task('assistant.chat.planner.learning')
-    assert learning['model'] == FALLBACK_PRO
+    assert learning['model'] == FALLBACK_FAST
     assert learning['thinking'] == 'high'
-    assert get_model_tier_for_operation('assistant.chat.planner.learning') == 'pro'
+    assert get_model_tier_for_operation('assistant.chat.planner.learning') == 'fast'
 
     prototype = get_model_for_task('assistant.chat.planner.prototype')
-    assert prototype['model'] == FALLBACK_PRO
+    assert prototype['model'] == FALLBACK_FAST
     assert prototype['thinking'] == 'high'
     assert get_model_tier_for_operation('assistant.chat.planner.prototype') == 'pro'
 
@@ -52,7 +50,8 @@ def test_longest_prefix_model_and_thinking_routing(monkeypatch):
     assert title['thinking'] is None
 
     grade = get_model_for_task('quizzes.grade_question')
-    assert grade['model'] == FALLBACK_PRO
+    assert grade['model'] == FALLBACK_FAST
+    assert get_model_tier_for_operation('quizzes.grade_question') == 'pro'
     assert grade['thinking'] == 'high'
 
     prism = get_model_for_task('assistant.prism_complete')
@@ -62,15 +61,15 @@ def test_longest_prefix_model_and_thinking_routing(monkeypatch):
 
 def test_thinking_kill_switch_and_env_overrides(monkeypatch):
     _clear_model_env(monkeypatch)
-    monkeypatch.setenv('AI_MODEL_CHAT', 'deepseek-v4-pro')
+    monkeypatch.setenv('AI_MODEL_CHAT', 'custom-chat-model')
     monkeypatch.setenv('AI_THINKING_ENABLED', '0')
 
     planner = get_model_for_task('assistant.chat.planner')
-    assert planner['model'] == 'deepseek-v4-pro'
+    assert planner['model'] == 'custom-chat-model'
     assert planner['thinking'] is None
 
     learning = get_model_for_task('assistant.chat.planner.learning')
-    assert learning['model'] == FALLBACK_PRO
+    assert learning['model'] == FALLBACK_FAST
     assert learning['thinking'] is None
 
 
@@ -88,7 +87,7 @@ def test_vision_model_inherits_thinking(monkeypatch):
 
 def test_build_body_downgrades_required_tool_choice_when_thinking_enabled():
     body = AIEngine._build_body(
-        config={'model': FALLBACK_PRO, 'thinking': 'high'},
+        config={'model': FALLBACK_FAST, 'thinking': 'high'},
         messages=[{'role': 'user', 'content': 'hi'}],
         temperature=0.2,
         max_tokens=4096,

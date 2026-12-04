@@ -1505,16 +1505,7 @@ class AIEngine:
                 yield None
                 return
 
-            body = {
-                "model": config['model'],
-                "messages": messages,
-                "temperature": temperature,
-                "max_completion_tokens": max_tokens,
-                "stream": True,
-            }
-            thinking = config.get('thinking')
-            if thinking:
-                cls._enable_thinking(body, thinking)
+            body = cls._build_body(config, messages, temperature, max_tokens, None, None, stream=True)
 
             try:
                 r = _session.post(

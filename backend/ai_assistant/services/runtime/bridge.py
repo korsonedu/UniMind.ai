@@ -240,9 +240,9 @@ def build_context(user, message, recent_messages=None, chat_context=None, *, ulr
             'semantic_retrieval': 'not-used-grouped-discovery',
         },
         'model_policy': {
-            'operation': 'assistant.chat.planner', 'tier': 'pro',
+            'operation': 'assistant.chat.planner', 'tier': 'fast',
             'model': get_model_for_task('assistant.chat.planner')['model'],
-            'max_requests': 4, 'max_tokens': 4096, 'max_request_bytes': 65536,
+            'max_requests': 4, 'max_tokens': 4096 if ulr else 1024, 'max_request_bytes': 65536,
         },
         'system_prompt': ulr_system_prompt() if ulr else (prompt_dir / 'dsh_system_prompt.txt').read_text(),
     }
@@ -287,9 +287,9 @@ def build_context(user, message, recent_messages=None, chat_context=None, *, ulr
             context['learning_activity'] = current_message.metadata.get('learning_activity')
     if planning:
         context['model_policy'].update(
-            operation='assistant.chat.planner.learning', tier='pro',
+            operation='assistant.chat.planner.learning',
             model=get_model_for_task('assistant.chat.planner.learning')['model'],
-            max_requests=6, max_tokens=6144, max_request_bytes=262144,
+            max_requests=6, max_tokens=6144 if ulr else 4096, max_request_bytes=262144,
         )
         instructions.append((prompt_dir / 'project_learning.txt').read_text())
     if executor:
@@ -297,9 +297,9 @@ def build_context(user, message, recent_messages=None, chat_context=None, *, ulr
         context['session_registry'] = session_registry(executor)
         context['learning_experiments'] = conversation_experiments(user, chat_context['conversation_id'])
         context['model_policy'].update(
-            operation='assistant.chat.planner.prototype', tier='pro',
+            operation='assistant.chat.planner.prototype',
             model=get_model_for_task('assistant.chat.planner.prototype')['model'],
-            max_requests=6, max_tokens=12288,
+            max_requests=6, max_tokens=12288 if ulr else 8192,
         )
         can_build = bool(EXPERIMENT_BUILDERS & executor._permitted_tool_definitions.keys())
         if ulr:

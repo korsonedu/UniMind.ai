@@ -25,7 +25,7 @@ def test_misconception_reasoning_effort(monkeypatch, override, expected):
     body = AIEngine._build_body(config, MESSAGES, 0.7, 16384, None, None)
 
     assert get_model_tier_for_operation(OPERATION) == 'fast'
-    assert body['model'] == 'deepseek-v4-flash'
+    assert body['model'] == 'deepseek-flash'
     assert body['thinking'] == {'type': 'enabled'}
     assert body['reasoning_effort'] == expected
 
