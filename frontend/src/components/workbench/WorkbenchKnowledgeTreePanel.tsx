@@ -1,19 +1,13 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useId, useState } from 'react';
 import { ArrowUpRight, TreeStructure } from '@phosphor-icons/react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
-import { toast } from 'sonner';
 import { t } from '@/i18n';
-import { normalizeApiError } from '@/lib/apiError';
-import { createMotherTree, getMotherTreeStatus, graftMotherTree, listMotherTrees, resumeMotherTree } from '@/lib/motherTreeApi';
 import { learningUrl } from '@/lib/projectLearning';
-import { queryKeys } from '@/lib/queryKeys';
+import { isBuildingMotherTree, type useWorkbenchMotherTrees } from '@/lib/workbenchMotherTree';
 import { selectedReadySources } from '@/lib/workbenchApi';
-import { useAuthStore } from '@/store/useAuthStore';
-import type { CreateMotherTreePayload, GraftMotherTreeResponse, MotherTreeTrackPreference, ProjectMotherTreeSummary } from '@/types/motherTree';
+import type { MotherTreeTrackPreference } from '@/types/motherTree';
 import type { ProjectSourceSummary } from '@/types/workbench';
 
-const POLL_DELAY = 2500;
 const trackChoices = [
   { value: 'auto', label: '自动（推荐）' },
   { value: 'fast', label: '快速通道' },
@@ -37,26 +31,14 @@ const stageLabels: Record<string, string> = {
   completed: '发布完成',
 };
 
-const isBuilding = ({ status }: ProjectMotherTreeSummary) => status === 'PENDING' || status === 'RUNNING';
-
-function graftFeedback(result: GraftMotherTreeResponse) {
-  return [
-    t('为 {0} 个已有细点补充证据', { 0: result.matched_atoms_count }),
-    t('新增 {0} 个细点', { 0: result.grafted_atoms_count }),
-    t('新增 {0} 个学习块', { 0: result.grafted_blocks_count }),
-  ].join(' · ');
-}
-
-export function WorkbenchKnowledgeTreePanel({ projectId, projectTitle, selected }: {
+export function WorkbenchKnowledgeTreePanel({ projectId, projectTitle, selected, motherTrees }: {
   projectId: number;
   projectTitle?: string;
   selected: ProjectSourceSummary[];
+  motherTrees: ReturnType<typeof useWorkbenchMotherTrees>;
 }) {
   const id = useId();
-  const client = useQueryClient();
-  const userId = useAuthStore(state => state.user?.id);
-  const key = useMemo(() => ['workbench', projectId, 'mother-trees'] as const, [projectId]);
-  const list = useQuery({ queryKey: key, queryFn: ({ signal }) => listMotherTrees(projectId, signal) });
+  const { list, hasActiveBuilds, pollError, create, resume, graft } = motherTrees;
   const ready = selectedReadySources(selected);
   const sourceIds = ready.map(source => source.id);
   const words = ready.reduce((total, source) => total + source.word_count, 0);
@@ -65,70 +47,6 @@ export function WorkbenchKnowledgeTreePanel({ projectId, projectTitle, selected 
   const [draft, setDraft] = useState<string | null>(null);
   const [track, setTrack] = useState<MotherTreeTrackPreference>('auto');
   const subject = draft ?? (projectTitle?.trim() || ready[0]?.title.trim() || '').slice(0, 200);
-  const hasActiveBuilds = list.data?.some(isBuilding) ?? false;
-  const [pollError, setPollError] = useState(false);
-  const pollTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  useEffect(() => {
-    if (!hasActiveBuilds) return;
-    const controller = new AbortController();
-    const poll = async () => {
-      const active = client.getQueryData<ProjectMotherTreeSummary[]>(key)?.filter(isBuilding);
-      if (!active?.length) return;
-      const results = await Promise.allSettled(active.map(row => getMotherTreeStatus(row.id, controller.signal)));
-      if (controller.signal.aborted) return;
-      const updates = new Map(results.flatMap(result => result.status === 'fulfilled' ? [[result.value.id, result.value] as const] : []));
-      client.setQueryData<ProjectMotherTreeSummary[]>(key, rows => rows?.map(row => updates.get(row.id) ?? row));
-      setPollError(results.some(result => result.status === 'rejected'));
-      pollTimer.current = setTimeout(poll, POLL_DELAY);
-    };
-    pollTimer.current = setTimeout(poll, POLL_DELAY);
-    return () => {
-      controller.abort();
-      if (pollTimer.current !== null) clearTimeout(pollTimer.current);
-      pollTimer.current = null;
-    };
-  }, [client, hasActiveBuilds, key]);
-
-  const updateTree = async (tree: ProjectMotherTreeSummary) => {
-    await client.cancelQueries({ queryKey: key, exact: true });
-    client.setQueryData<ProjectMotherTreeSummary[]>(key, rows => rows?.some(row => row.id === tree.id)
-      ? rows.map(row => row.id === tree.id ? tree : row)
-      : [tree, ...(rows ?? [])]);
-  };
-  const reportError = (cause: unknown, fallback: string) => toast.error(normalizeApiError(cause, t(fallback)).message);
-  const create = useMutation({
-    mutationFn: (payload: CreateMotherTreePayload) => createMotherTree(payload),
-    onSuccess: updateTree,
-    onError: cause => reportError(cause, '知识母树创建失败，请重试。'),
-  });
-  const resume = useMutation({
-    mutationFn: (buildId: string) => resumeMotherTree(buildId),
-    onSuccess: updateTree,
-    onError: cause => reportError(cause, '知识母树续建失败，请重试。'),
-  });
-  const graft = useMutation({
-    mutationFn: ({ buildId, newSourceIds }: { buildId: string; newSourceIds: string[] }) =>
-      graftMotherTree(buildId, { source_ids: newSourceIds }),
-    onSuccess: async (result) => {
-      await client.cancelQueries({ queryKey: key, exact: true });
-      client.setQueryData<ProjectMotherTreeSummary[]>(key, rows => rows?.map(row => row.id === result.build_id
-        ? { ...row, source_ids: [...new Set([...row.source_ids, ...result.updated_source_ids])] }
-        : row));
-      toast.success(graftFeedback(result));
-      await Promise.all([
-        client.invalidateQueries({ queryKey: key, exact: true }),
-        client.invalidateQueries({ queryKey: queryKeys.knowledgeBuilder.list(userId) }),
-        client.invalidateQueries({ queryKey: queryKeys.knowledgeBuilder.detail(result.build_id) }),
-        client.invalidateQueries({ queryKey: queryKeys.knowledgeBuilder.status(result.build_id) }),
-        client.invalidateQueries({ queryKey: ['knowledge-tree-sources', userId, result.build_id] }),
-        client.invalidateQueries({ queryKey: ['knowledge-block-resources', userId, result.build_id] }),
-        client.invalidateQueries({ queryKey: ['knowledge-block-resources-full', userId, result.build_id] }),
-        client.invalidateQueries({ queryKey: ['knowledge-atom-micro-lesson', userId, result.build_id] }),
-      ]);
-    },
-    onError: cause => reportError(cause, '知识母树增量更新失败，请重试。'),
-  });
 
   return <section className="um-wb-mother-tree" aria-labelledby={`${id}-heading`}>
     <h3 id={`${id}-heading`}><TreeStructure size={18} weight="duotone" aria-hidden="true" />{t('知识母树')}</h3>
@@ -175,7 +93,7 @@ export function WorkbenchKnowledgeTreePanel({ projectId, projectTitle, selected 
             {tree.grounding_mode === 'source_grounded' && <span>{t('资料驱动')}</span>}
             <span>{t(trackLabels[tree.build_track])}</span>
           </div>
-          {isBuilding(tree) && <p className="um-wb-studio-status" role="status">
+          {isBuildingMotherTree(tree) && <p className="um-wb-studio-status" role="status">
             {t(tree.status === 'PENDING' ? '等待构建' : stageLabels[tree.current_stage] ?? '正在构建…')}
           </p>}
           {tree.status === 'FAILED' && <div className="um-wb-note-editor">
