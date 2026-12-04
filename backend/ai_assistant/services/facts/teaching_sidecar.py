@@ -26,6 +26,8 @@ SCHEMA = 'rsi-sidecar-6ab-v1'
 SOURCES = {
     'G': ['prompts/ai_assistant/bots/xiaoyu/project_learning.txt',
           'prompts/ai_assistant/bots/xiaoyu/dsh_system_prompt.txt',
+          'prompts/ai_assistant/bots/xiaoyu/visual_answer.txt',
+          'ai_assistant/services/decision/teaching_reply.py',
           'ai_assistant/services/project_learning.py', 'ai_assistant/services/dsh_service.py',
           'ai_assistant/services/ulr_runtime.py', 'ai_assistant/services/ulr_tool_program.py',
           'ai_assistant/services/ulr_capabilities.py', 'ai_assistant/services/public_methods.py'],

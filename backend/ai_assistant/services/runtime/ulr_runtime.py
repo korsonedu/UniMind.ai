@@ -187,6 +187,8 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
         context = build_context(user, route_message, recent_messages=recent, chat_context=chat_context, ulr=True,
                                 workbench_tools=workbench_tools)
         prompt = context['system_prompt']
+        from ai_assistant.services.decision.teaching_reply import teaching_turn_instructions
+        prompt += teaching_turn_instructions(message)
         experiment_prompt = context.get('experiment_prompt', '')
         if experiment_prompt and context.get('routing', {}).get('initial_group') in ('authoring', 'interactive'):
             deadline = started_at + 120
