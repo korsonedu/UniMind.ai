@@ -1,14 +1,14 @@
 from django.core.exceptions import ValidationError as ModelValidationError
 from django.db.models import Q
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
 from rest_framework import serializers
 
 from ai_assistant.models import Bot
 from payments.models import Order
 from payments.serializers import OrderSerializer
 from users.learning import set_weekly_quota_config
-from users.models import AIAddonProduct, WeeklyAIQuotaConfig
-from users.views_learning import AIAddonProductSerializer
+from users.models import WeeklyAIQuotaConfig
 from .common import content_institution, identity, paginate
 
 
@@ -30,17 +30,6 @@ def save_quota(request, data):
     return {'id': config.pk, **quota_config(request, data)}
 
 
-def list_addons(request, data):
-    return {'items': AIAddonProductSerializer(AIAddonProduct.objects.all(), many=True).data}
-
-
-def save_addon(request, data):
-    instance = get_object_or_404(AIAddonProduct.objects.select_for_update(), pk=identity(data)) if data.get('id') else None
-    serializer = AIAddonProductSerializer(instance, data=data, partial=bool(instance))
-    serializer.is_valid(raise_exception=True)
-    return AIAddonProductSerializer(serializer.save()).data
-
-
 def list_orders(request, data):
     query = str(data.get('search', '')).strip()[:200]
     queryset = Order.objects.select_related('user').order_by('-created_at', '-id')
@@ -49,7 +38,13 @@ def list_orders(request, data):
     status = data.get('status')
     if status:
         status = serializers.ChoiceField(choices=Order.STATUS_CHOICES).run_validation(status)
-        queryset = queryset.filter(status=status)
+        lapsed = Q(status='pending', expires_at__lte=timezone.now())
+        if status == 'expired':
+            queryset = queryset.filter(Q(status='expired') | lapsed)
+        elif status == 'pending':
+            queryset = queryset.filter(status='pending').exclude(lapsed)
+        else:
+            queryset = queryset.filter(status=status)
     return paginate(queryset, data, lambda order: {**OrderSerializer(order).data,
                                                  'email': order.user.email, 'username': order.user.username})
 
@@ -85,6 +80,6 @@ def save_ai_config(request, data):
     return {'id': bot.pk}
 
 
-READS = {'quota.get': quota_config, 'addons.list': list_addons, 'orders.list': list_orders,
+READS = {'quota.get': quota_config, 'orders.list': list_orders,
          'ai.config.get': ai_config}
-WRITES = {'quota.save': save_quota, 'addons.save': save_addon, 'ai.config.save': save_ai_config}
+WRITES = {'quota.save': save_quota, 'ai.config.save': save_ai_config}

@@ -162,7 +162,6 @@ def main():
                     'staticfiles': {'BACKEND': 'django.contrib.staticfiles.storage.StaticFilesStorage'},
                 }
                 settings.DATABASES['default'].setdefault('OPTIONS', {}).update(timeout=20, transaction_mode='IMMEDIATE')
-                settings.CHANNEL_LAYERS = {'default': {'BACKEND': 'channels.layers.InMemoryChannelLayer'}}
                 settings.CELERY_TASK_ALWAYS_EAGER = True
                 from school_system.celery import app
                 app.conf.update(task_always_eager=True, broker_url='memory://', result_backend='cache+memory://')

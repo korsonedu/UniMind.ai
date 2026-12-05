@@ -10,14 +10,14 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || (existsSync(runtim
 const windowsChrome = 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
 const browser = await chromium.launch({ headless: true, ...(process.env.CHROMIUM_PATH || existsSync(windowsChrome) ? { executablePath: process.env.CHROMIUM_PATH || windowsChrome } : {}) });
 const base = process.env.PREVIEW_URL || 'http://127.0.0.1:4173';
-const user = { id: 12, username: 'native-test', nickname: '原生验证', role: 'student', avatar_url: '/media/avatar.png', has_completed_initial_assessment: true, tour_dismissed_at:'2026-01-01', tour_panel_dismissed_at:'2026-01-01' };
+const user = { id: 12, username: 'native-test', nickname: '原生验证', role: 'student', avatar_url: '/media/avatar.png', has_completed_initial_assessment: true, tour_dismissed_at:'2026-01-01' };
 const context = await browser.newContext({ locale:'zh-CN', viewport:{width:390,height:844}, hasTouch:true, isMobile:true, serviceWorkers:'block' });
 const errors = [], requests = [];
 let token = 'native-initial';
 const extraPreferences = new Map();
 let videoTicketVersion = 0;
-const videoBytes = readFileSync(new URL('../public/demos/demo-knowledge.mp4', import.meta.url));
-const course = {id:1,title:'原生视频验证',description:'',album:null,module:null,module_name:'',subject_name:'验证',module_sort_order:0,knowledge_point:null,cover_image:null,video_file:'/media/video.mp4',courseware:null,reference_materials:null,elo_reward:0,ai_outline_enabled:false,sort_order:0,tags:[],progress:null,created_at:'2026-01-01'};
+const videoBytes = readFileSync(new URL('../src/dev/fixtures/demo-knowledge.mp4', import.meta.url));
+const course = {id:1,title:'原生视频验证',description:'',album:null,module:null,module_name:'',subject_name:'验证',module_sort_order:0,knowledge_point:null,cover_image:null,video_file:'/media/video.mp4',courseware:null,reference_materials:null,ai_outline_enabled:false,sort_order:0,tags:[],progress:null,created_at:'2026-01-01'};
 await context.exposeBinding('nativePreferences', async (_, operation, options) => {
   if (options.key !== 'unimind_native_auth_token') { if (operation === 'get') return { value: extraPreferences.get(options.key) || null }; if (operation === 'set') extraPreferences.set(options.key, options.value); if (operation === 'remove') extraPreferences.delete(options.key); return {}; }
   if (operation === 'get') { await new Promise(resolve => setTimeout(resolve, 650)); return { value: token }; }
@@ -67,9 +67,8 @@ await context.route('**/*', async route => {
     if (!req.headers().authorization) return route.fulfill({status:401,json:{detail:'unauthorized'}});
     data = user;
   } else if (url.pathname === '/api/users/workspace/') data = {available:false,workspace:null,role:null,courses:[],members:[],invites:[],usage:[]};
-  else if (url.pathname.includes('/institution/me/features/')) data = {is_platform_admin:false, features:['ai.assistant','study.room','course.video'],institution:null};
+  else if (url.pathname.includes('/institution/me/features/')) data = {is_platform_admin:false, features:['ai.assistant','course.video'],institution:null};
   else if (url.pathname === '/api/users/me/password/') data = {status:'ok',token:'native-rotated'};
-  else if (url.pathname === '/api/ws-ticket/') data = {ticket:'ws-test-ticket', expires_in:30};
   else if (url.pathname === '/api/media-ticket/') { const path=JSON.parse(req.postData()).path; data={ticket:path==='/media/video.mp4' ? `video-ticket-${++videoTicketVersion}` : 'media-test-ticket',expires_in:300,path}; }
   else if (url.pathname === '/api/courses/') data = {items:[course],total:1,page:1,total_pages:1};
   else if (url.pathname === '/api/courses/1/') data = course;

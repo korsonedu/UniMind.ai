@@ -1,39 +1,25 @@
 from django.urls import path, include
 from .views_activity import LearningSessionView
-from .views_learning import (LearningCatalogView, MyLearningAccessView, LearningProductAdminView,
-                             LearningProductDetailView, LearningGrantAdminView, LearningGrantDetailView)
+from .views_learning import RetiredLearningCatalogView, MyLearningAccessView
 from .views import (
     RegisterView, LoginView, LoginByCodeView, NativeSessionView, UserDetailView, UpdateProfileView,
-    TourDismissView, TourPanelDismissView,
+    TourDismissView,
     UpdateEmailView, UpdatePasswordView,
-    BIAnalyticsView,
-    MyKnowledgeMasteryView, SendVerificationCodeView, LogoutView,
+    SendVerificationCodeView, LogoutView,
     DiagnosticGenerateView, DiagnosticSubmitView, DiagnosticReassessView,
-    AnalyticsDashboardView, AnalyticsExportView, PlatformRevenueView,
+    AnalyticsDashboardView, AnalyticsExportView,
     AccountDeleteView, DataExportView,
     AvatarProxyView,
     UserCheckInView,
     PushSubscribeView,
 )
-from .views_admin import (
-    SuperuserUserListView, UserTagListView, PermissionGroupListView,
-)
-from .views_institution import (
-    PlatformAdminInstitutionOverviewView, RetiredInstitutionView,
-    InstitutionListView, InstitutionDetailView, InstitutionFeatureView,
-    PlanInviteCodeListView, InstitutionBusinessDashboardView,
-)
-from .views_sso import SSOAuthorizeView, SSOCallbackView
+from .views_institution import RetiredInstitutionView, InstitutionFeatureView
 from .accounts import desktop
 
 urlpatterns = [
     path('workspace/', include('users.workspaces.urls')),
-    path('learning/catalog/', LearningCatalogView.as_view(), name='learning-catalog'),
+    path('learning/catalog/', RetiredLearningCatalogView.as_view(), name='learning-catalog'),
     path('learning/access/', MyLearningAccessView.as_view(), name='learning-access'),
-    path('learning/products/', LearningProductAdminView.as_view(), name='learning-product-admin'),
-    path('learning/products/<int:pk>/', LearningProductDetailView.as_view(), name='learning-product-detail'),
-    path('learning/grants/', LearningGrantAdminView.as_view(), name='learning-grant-admin'),
-    path('learning/grants/<int:pk>/', LearningGrantDetailView.as_view(), name='learning-grant-detail'),
     # Auth & profile
     path('desktop-auth/confirm/', desktop.confirm, name='desktop-auth-confirm'),
     path('desktop-auth/start/', desktop.start, name='desktop-auth-start'),
@@ -45,20 +31,14 @@ urlpatterns = [
     path('native-session/', NativeSessionView.as_view(), name='native-session'),
     path('logout/', LogoutView.as_view(), name='logout'),
     path('send-verification-code/', SendVerificationCodeView.as_view(), name='send-verification-code'),
-    # SSO
-    path('sso/authorize/', SSOAuthorizeView.as_view(), name='sso-authorize'),
-    path('sso/callback/', SSOCallbackView.as_view(), name='sso-callback'),
-    path('institution/me/sso-config/', RetiredInstitutionView.as_view(), name='institution-sso-config'),
     path('me/', UserDetailView.as_view(), name='user-detail'),
     path('me/learning-sessions/', LearningSessionView.as_view(), name='learning-session'),
     path('me/update/', UpdateProfileView.as_view(), name='user-update'),
     path('me/tour-dismiss/', TourDismissView.as_view(), name='tour-dismiss'),
-    path('me/tour-panel-dismiss/', TourPanelDismissView.as_view(), name='tour-panel-dismiss'),
     path('me/email/', UpdateEmailView.as_view(), name='email-update'),
     path('me/password/', UpdatePasswordView.as_view(), name='password-update'),
     path('me/activate/', RetiredInstitutionView.as_view(), name='activate-membership'),
 
-    path('me/knowledge-mastery/', MyKnowledgeMasteryView.as_view(), name='knowledge-mastery'),
     path('me/diagnostic/generate/', DiagnosticGenerateView.as_view(), name='diagnostic-generate'),
     path('me/diagnostic/submit/', DiagnosticSubmitView.as_view(), name='diagnostic-submit'),
     path('me/diagnostic/reassess/', DiagnosticReassessView.as_view(), name='diagnostic-reassess'),
@@ -66,24 +46,14 @@ urlpatterns = [
     # System
 
     # Admin
-    path('admin/bi/', BIAnalyticsView.as_view(), name='admin-bi'),
     path('admin/analytics/dashboard/', AnalyticsDashboardView.as_view(), name='admin-analytics-dashboard'),
     path('admin/analytics/export/', AnalyticsExportView.as_view(), name='admin-analytics-export'),
-    path('admin/revenue/', PlatformRevenueView.as_view(), name='admin-revenue'),
-    path('admin/superusers/users/', SuperuserUserListView.as_view(), name='admin-superuser-users'),
-    path('admin/superusers/users/<int:pk>/', SuperuserUserListView.as_view(), name='admin-superuser-user-detail'),
-    path('admin/user-tags/', UserTagListView.as_view(), name='admin-user-tags'),
-    path('admin/permission-groups/', PermissionGroupListView.as_view(), name='admin-permission-groups'),
 
-    # Institution — platform admin
-    path('institutions/', InstitutionListView.as_view(), name='institution-list'),
-    path('institutions/<int:pk>/', InstitutionDetailView.as_view(), name='institution-detail'),
+    # Retired institution operations
     path('institutions/<int:pk>/activate/', RetiredInstitutionView.as_view(), name='institution-activate'),
     path('institutions/<int:pk>/deactivate/', RetiredInstitutionView.as_view(), name='institution-deactivate'),
     path('institutions/<int:pk>/change-plan/', RetiredInstitutionView.as_view(), name='institution-change-plan'),
     path('institutions/<int:pk>/preview/', RetiredInstitutionView.as_view(), name='institution-preview'),
-
-    path('institutions/overview/', PlatformAdminInstitutionOverviewView.as_view(), name='institution-overview'),
 
     # Institution — self-service (current user's institution)
     path('institution/me/', RetiredInstitutionView.as_view(), name='institution-me'),
@@ -112,7 +82,6 @@ urlpatterns = [
 
     # Institution — notification config
     path('institution/me/notification-config/', RetiredInstitutionView.as_view(), name='institution-notification-config'),
-    path('institution/me/business-dashboard/', InstitutionBusinessDashboardView.as_view(), name='institution-business-dashboard'),
     path('institution/me/data-export/', RetiredInstitutionView.as_view(), name='institution-data-export'),
 
 
@@ -126,8 +95,7 @@ urlpatterns = [
     path('institution/me/join-requests/<int:pk>/review/', RetiredInstitutionView.as_view(), name='institution-join-request-review'),
 
 
-    # Plan invite codes
-    path('admin/plan-invite-codes/', PlanInviteCodeListView.as_view(), name='plan-invite-codes'),
+    # Retired plan invite code writes
     path('admin/plan-invite-codes/generate/', RetiredInstitutionView.as_view(), name='plan-invite-codes-generate'),
     path('admin/plan-invite-codes/<int:pk>/deactivate/', RetiredInstitutionView.as_view(), name='plan-invite-codes-deactivate'),
 

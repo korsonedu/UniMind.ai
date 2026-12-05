@@ -4,54 +4,42 @@
 """
 
 from celery import shared_task
-from django.db.models import Count, F, Q, Sum
+from django.db.models import F
 from django.utils import timezone
-from datetime import timedelta, date
+from datetime import timedelta
+
+from core.analytics import active_account_ids, learning_activity
 
 
 @shared_task(soft_time_limit=300, time_limit=360)
 def aggregate_daily_platform_stats():
     """聚合昨日平台数据，写入 DailyPlatformStats。"""
     from core.models import DailyPlatformStats, AnalyticsEvent
-    from users.models import User, Institution
+    from users.models import User, Workspace
     from quizzes.models import QuizExam, ExamQuestionResult
-    from courses.models import VideoProgress
-    from users.models_commercial import InstitutionUsageLog
+    from ai_assistant.models import AIChatMessage
+    from users.models_learning import AIUsageReservation
 
-    today = timezone.now().date()
+    today = timezone.localdate()
     yesterday = today - timedelta(days=1)
 
     # ── 用户 ──
-    total_users = User.objects.count()
-    new_users = User.objects.filter(date_joined__date=yesterday).count()
+    accounts = User.objects.filter(workspace_learner__isnull=True)
+    total_users = accounts.count()
+    new_users = accounts.filter(date_joined__date=yesterday).count()
 
-    # DAU / WAU / MAU: 一次查询用条件聚合
-    stats = (
-        AnalyticsEvent.objects
-        .filter(
-            event_type='user_login',
-            created_at__date__gte=yesterday - timedelta(days=29),
-        )
-        .aggregate(
-            dau=Count('user', distinct=True, filter=Q(created_at__date=yesterday)),
-            wau=Count('user', distinct=True, filter=Q(created_at__date__gte=yesterday - timedelta(days=6))),
-            mau=Count('user', distinct=True),
-        )
-    )
-    dau = stats['dau']
-    wau = stats['wau']
-    mau = stats['mau']
+    dau = active_account_ids(yesterday, yesterday).count()
+    wau = active_account_ids(yesterday - timedelta(days=6), yesterday).count()
+    mau = active_account_ids(yesterday - timedelta(days=29), yesterday).count()
 
-    # ── 机构 ──
-    total_institutions = Institution.objects.count()
-    new_institutions = Institution.objects.filter(created_at__date=yesterday).count()
-    active_institutions = (
-        AnalyticsEvent.objects
-        .filter(created_at__date=yesterday, institution__isnull=False)
-        .values('institution')
-        .distinct()
-        .count()
+    total_institutions = Workspace.objects.count()
+    new_institutions = Workspace.objects.filter(created_at__date=yesterday).count()
+    events, sessions = learning_activity(yesterday, yesterday)
+    workspace_field = 'user__workspace_learner__workspace_id'
+    active_workspaces = events.filter(**{f'{workspace_field}__isnull': False}).values(workspace_field).union(
+        sessions.filter(**{f'{workspace_field}__isnull': False}).values(workspace_field),
     )
+    active_institutions = Workspace.objects.filter(pk__in=active_workspaces).count()
 
     # ── 学习 ──
     quiz_attempts = QuizExam.objects.filter(created_at__date=yesterday).count()
@@ -72,17 +60,10 @@ def aggregate_daily_platform_stats():
     )
 
     # ── AI ──
-    ai_chat_sessions = (
-        AnalyticsEvent.objects
-        .filter(event_type='ai_chat_start', created_at__date=yesterday)
-        .count()
-    )
-    # 从 InstitutionUsageLog 聚合当月 AI 调用总量
-    month_start = yesterday.replace(day=1)
-    usage_agg = InstitutionUsageLog.objects.filter(
-        period_start=month_start
-    ).aggregate(total_ai=Sum('ai_call_total_count'))
-    ai_calls_total = usage_agg.get('total_ai') or 0
+    ai_chat_sessions = AIChatMessage.objects.filter(
+        bot__is_xiaoyu=True, role='user', timestamp__date=yesterday,
+    ).order_by().values('user_id', 'conversation_id').distinct().count()
+    ai_calls_total = AIUsageReservation.objects.filter(status='succeeded', updated_at__date=yesterday).count()
 
     # ── 课程 ──
     course_views = (

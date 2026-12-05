@@ -180,13 +180,6 @@ def _queue_misconception_diagnosis(result_id):
     transaction.on_commit(dispatch, robust=True)
 
 
-def grade_answer_for_user(user: User, question: Question, user_answer: Any, set_last_review: bool = True) -> Dict[str, Any]:
-    result = _grade_answer(question, user_answer)
-    _apply_memorix_status(user, question, result['normalized_score'], result['memorix_rating'])
-    _queue_experience_verification(user.id, question, result['score'])
-    return result
-
-
 def exam_answer_question_ids(questions_data):
     if not isinstance(questions_data, list) or not questions_data:
         raise ValidationError({'error': '无有效答题数据'})

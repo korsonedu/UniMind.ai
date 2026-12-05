@@ -8,7 +8,6 @@ from asgiref.sync import sync_to_async
 from django.utils.decorators import method_decorator
 from django.conf import settings
 from django.db import close_old_connections
-from users.permissions import HasQuota
 from rest_framework import generics, serializers
 from rest_framework.parsers import MultiPartParser
 from rest_framework.response import Response
@@ -287,11 +286,6 @@ def _process_ai_chat(user, bot, user_message, pending_msg_id, conversation_id=No
                     pending_msg.metadata = msg_metadata
                 pending_msg.save()
 
-            # 计入 AI 调用总次数
-            from users.quota import increment_quota
-            if selected_institution(user):
-                increment_quota(selected_institution(user), 'ai_call_total')
-
             if reservation and _complete_ai_result(res, ai_content, pending_msg.metadata if pending_msg else None):
                 from users.learning import confirm_ai_call
                 confirm_ai_call(reservation, {'done': True, 'full_content': ai_content,
@@ -373,8 +367,7 @@ class BotListView(generics.ListAPIView):
 
 
 class AIChatView(APIView):
-    permission_classes = [IsMember, HasQuota]
-    quota_resource = 'ai_call_total'
+    permission_classes = [IsMember]
 
     def post(self, request):
         import uuid as _uuid
@@ -601,8 +594,7 @@ class AIChatDeleteConversationView(APIView):
 
 class AIChatStreamView(APIView):
     """SSE 流式聊天 — 前端逐 token 渲染小宇回复。"""
-    permission_classes = [IsMember, HasQuota]
-    quota_resource = 'ai_call_total'
+    permission_classes = [IsMember]
 
     def post(self, request):
         import json
@@ -677,6 +669,8 @@ class AIChatStreamView(APIView):
                 bot=bot, conversation_id=conversation_id,
                 metadata=metadata,
             )
+
+            record_event('ai_chat_start', user=request.user, properties={'bot_id': bot.pk})
 
             # Create pending assistant message (for refresh recovery)
             pending_msg = AIChatMessage.objects.create(
@@ -965,11 +959,6 @@ class AIChatStreamView(APIView):
                     if hasattr(tool_executor, 'user'):
                         await sync_to_async(request.user.refresh_from_db)()
 
-                    from users.quota import increment_quota
-                    def _bump_quota():
-                        if selected_institution(request.user):
-                            increment_quota(selected_institution(request.user), 'ai_call_total')
-                    await sync_to_async(_bump_quota)()
                 else:
                     # Delete pending message if not saving
                     await sync_to_async(pending_msg.delete)()

@@ -166,7 +166,7 @@ def ensure_subject_public_assets(subject, region_pref='cn'):
             PublicAssetCatalog.objects.update_or_create(
                 subject=data.get('subject') or subject, url=data['url'], defaults=defaults,
             )
-    rows = PublicAssetCatalog.objects.all()
+    rows = PublicAssetCatalog.objects.exclude(source_kind='marketplace')
     rows = rows.filter(region_scope__in=('cn', 'global') if region_pref == 'cn' else ('intl', 'global'))
     return [row for row in rows if public_asset_allowed(asset_data_from_catalog(row), region_pref)
             and (row.subject in ('', '*', 'general', '通用')
@@ -255,8 +255,7 @@ def _mount(build, details, data, user=None, public_asset=None, *, segment=None, 
     # Album episodes share /courses, so retain their course ID and locator in the identity.
     identity = dict(build=build, block=block, public_asset=public_asset,
                     source_kind=data['source_kind'], url=url, locator=locator,
-                    course_id=segment.get('course_id') or data.get('course_id'),
-                    marketplace_listing_id=data.get('marketplace_listing_id'))
+                    course_id=segment.get('course_id') or data.get('course_id'))
     if data.get('origin') == 'auto':
         # Automatic reruns must never resurrect dismissed or globally rejected alignments.
         existing = BlockResource.objects.filter(**identity).first()
@@ -346,24 +345,12 @@ def catalog_candidates_for_build(build, region_pref='cn', block=None):
             labels.extend(current_labels)
     if block is None:
         labels.extend(build.atoms.values_list('name', flat=True))
-    rows = PublicAssetCatalog.objects.all()
+    rows = PublicAssetCatalog.objects.exclude(source_kind='marketplace')
     rows = rows.filter(region_scope__in=('cn', 'global') if region_pref == 'cn' else ('intl', 'global'))
     ranked = [(max(_score(_asset_text(asset_data_from_catalog(row)), labels),
                    _score(row.subject, labels) if block is None else 0), row) for row in rows
               if public_asset_allowed(asset_data_from_catalog(row), region_pref)]
     return [row for score, row in sorted(ranked, key=lambda pair: (-pair[0], pair[1].pk)) if score > 0]
-
-
-def marketplace_candidates(build):
-    from quizzes.models import MarketplaceListing
-    rows = MarketplaceListing.objects.filter(status='published', license_type='free')
-    return [row for row in rows if _score(build.subject, [row.subject]) > 0]
-
-
-def _marketplace_data(listing):
-    return dict(title=listing.title[:200], url='/courses', source_kind='marketplace',
-                asset_track='spotlight', description=listing.description, region_scope='global',
-                topic_keywords=[listing.subject], marketplace_listing_id=listing.pk)
 
 
 def album_candidates(build, user=None):
@@ -480,21 +467,13 @@ def auto_mount_public_assets(build, *, respect_difficulty=False):
                 limit = 2 if asset.asset_track == 'wiki' else 3
                 if ranked[0][0].resources.filter(origin='auto', asset_track=asset.asset_track, is_dismissed=False).count() < limit:
                     mount_single_public_asset(build, data, build.created_by, asset, target_block=ranked[0][0])
-        for listing in marketplace_candidates(build):
-            data = {**_marketplace_data(listing), 'origin': 'auto', 'match_method': 'seed_catalog',
-                    'respect_difficulty': respect_difficulty}
-            eligible = _difficulty_filtered_details(details, data)
-            ranked = sorted(eligible, key=lambda item: _score(_asset_text(data), item[3]), reverse=True)
-            if ranked and _score(_asset_text(data), ranked[0][3]) > 0:
-                if ranked[0][0].resources.filter(origin='auto', asset_track='spotlight', is_dismissed=False).count() < 3:
-                    mount_single_public_asset(build, data, build.created_by, target_block=ranked[0][0])
 
 
 @transaction.atomic
 def import_tree_public_asset(user, build, payload, request=None):
-    keys = [key for key in ('public_asset_id', 'marketplace_listing_id', 'album_id', 'url') if payload.get(key)]
+    keys = [key for key in ('public_asset_id', 'album_id', 'url') if payload.get(key)]
     if len(keys) != 1:
-        raise ValidationError('请指定一个公开资产、免费市场资源、课程专辑或 URL。')
+        raise ValidationError('请指定一个公开资产、课程专辑或 URL。')
     target_block = None
     if payload.get('target_block_id') is not None:
         target_block = build.blocks.filter(pk=payload['target_block_id']).first()
@@ -506,16 +485,10 @@ def import_tree_public_asset(user, build, payload, request=None):
     asset = None
     source = keys[0]
     if source == 'public_asset_id':
-        asset = PublicAssetCatalog.objects.filter(pk=payload[source]).first()
+        asset = PublicAssetCatalog.objects.filter(pk=payload[source]).exclude(source_kind='marketplace').first()
         if asset is None:
             raise ValidationError('公开资产不存在。')
         data = asset_data_from_catalog(asset)
-    elif source == 'marketplace_listing_id':
-        from quizzes.models import MarketplaceListing
-        listing = MarketplaceListing.objects.filter(pk=payload[source], status='published', license_type='free').first()
-        if listing is None:
-            raise ValidationError('市场资源不存在、尚未发布或不是免费资源。')
-        data = _marketplace_data(listing)
     elif source == 'album_id':
         from .block_study import _courses
         from courses.models import Album

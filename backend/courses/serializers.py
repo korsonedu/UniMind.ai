@@ -1,6 +1,6 @@
 from rest_framework import serializers
 from core.utils import apply_institution_filter, get_content_institution, get_content_institution_id
-from .models import Course, CourseModule, Album, StartupMaterial, CourseTag, CourseTagRelation, VideoProgress
+from .models import Course, CourseModule, Album, CourseTag, CourseTagRelation, VideoProgress
 
 
 class CourseModuleSerializer(serializers.ModelSerializer):
@@ -153,14 +153,6 @@ class PersonalCourseDetailSerializer(CourseSerializer):
     class Meta(CourseSerializer.Meta):
         fields = (*CourseSerializer.Meta.fields, 'is_workbench_companion')
         read_only_fields = (*CourseSerializer.Meta.read_only_fields, 'is_workbench_companion')
-
-
-class StartupMaterialSerializer(serializers.ModelSerializer):
-    file = RelativeFileField(required=False)
-
-    class Meta:
-        model = StartupMaterial
-        fields = ('id', 'name', 'description', 'file', 'created_at')
 
 
 class CourseTagSerializer(serializers.ModelSerializer):

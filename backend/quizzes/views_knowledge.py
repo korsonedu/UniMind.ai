@@ -8,7 +8,7 @@ from rest_framework.views import APIView
 from quizzes.models import KnowledgePoint, KnowledgePointAnnotation
 from core.utils import apply_institution_filter, get_content_institution_id, get_content_institution
 from quizzes.serializers import KnowledgePointSerializer
-from users.permissions import IsAdminWriteMemberRead, IsAdmin, IsInstitutionTeacher, IsInstitutionTeacher, HasQuota, is_platform_admin
+from users.permissions import IsAdminWriteMemberRead, IsAdmin, IsInstitutionTeacher, IsInstitutionTeacher, is_platform_admin
 
 logger = logging.getLogger(__name__)
 
@@ -39,7 +39,6 @@ class KnowledgePointListView(generics.ListCreateAPIView):
     queryset = KnowledgePoint.objects.filter(parent__isnull=True).prefetch_related('children').order_by('order', 'id')
     serializer_class = KnowledgePointSerializer
     permission_classes = [IsAdminWriteMemberRead]
-    quota_resource = 'knowledge_point'
 
     def get_serializer(self, *args, **kwargs):
         serializer = super().get_serializer(*args, **kwargs)
@@ -51,7 +50,7 @@ class KnowledgePointListView(generics.ListCreateAPIView):
 
     def get_permissions(self):
         if self.request.method == 'POST':
-            return [IsAdmin(), HasQuota()]
+            return [IsAdmin()]
         return [IsAdminWriteMemberRead()]
 
     def _get_tree_cache_key(self, user):
@@ -300,8 +299,7 @@ def _create_or_update_knowledge_tree(nodes: list, parent=None, prefix='', instit
 
 class KnowledgePointImportMDView(APIView):
     """从 Markdown 文件导入知识体系。平台管理员或机构管理员可操作。"""
-    permission_classes = [IsAdmin | IsInstitutionTeacher, HasQuota]
-    quota_resource = 'knowledge_point'
+    permission_classes = [IsAdmin | IsInstitutionTeacher]
 
     @transaction.atomic
     def post(self, request):

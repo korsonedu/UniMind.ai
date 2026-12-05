@@ -295,28 +295,6 @@ class MemorixAuditTests(AuditRound3Base):
         self.assertEqual(result["meta"]["pool"]["new"], 1)
         self.assertIn(favorite_q.pk, result["question_ids"])
 
-    def test_p07_mastery_query_count_does_not_grow_with_statuses(self):
-        def make_status(index):
-            kp = self.make_kp(f"KP-{index}")
-            question = self.make_question(kp)
-            return UserQuestionStatus.objects.create(
-                user=self.student, question=question, stability=5.0,
-                last_review=timezone.now() - timedelta(days=1),
-            )
-
-        make_status(1)
-        self.client.get("/api/users/me/knowledge-mastery/")
-        with CaptureQueriesContext(connection) as shallow:
-            response = self.client.get("/api/users/me/knowledge-mastery/")
-        self.assertEqual(response.status_code, 200, response.data)
-        for index in range(2, 6):
-            make_status(index)
-        with CaptureQueriesContext(connection) as deep:
-            response = self.client.get("/api/users/me/knowledge-mastery/")
-        self.assertEqual(response.status_code, 200, response.data)
-        self.assertEqual(len(shallow), len(deep))
-
-
 class AdjacencyCacheAuditTests(AuditRound3Base):
     def setUp(self):
         super().setUp()

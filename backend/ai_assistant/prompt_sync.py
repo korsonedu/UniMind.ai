@@ -69,14 +69,6 @@ def load_xiaoyu_image_prompt() -> str:
     return '\n\n' + path.read_text(encoding='utf-8').strip()
 
 
-def load_personality_template(bot) -> str:
-    """加载 bot 的 personality 模板。"""
-    content = read_prompt_file(bot, 'personality.txt')
-    if content:
-        return content
-    return ''
-
-
 # 向后兼容：保留旧接口
 def get_bot_prompt_template_name(bot) -> str:
     """返回 bot prompt 文件的相对模板路径（供 serializer 使用）。"""

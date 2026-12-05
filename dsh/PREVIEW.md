@@ -1,6 +1,6 @@
 # UniMind 网页与薄桌面预览
 
-桌面使用 Electron 薄壳；网页和桌面显示同一份 React，并访问同源 UniMind API。DSH、模型密钥、学生数据和评分任务留在服务端。客户端不包含 DSH SDK，不开放原生业务命令。原 Tauri 壳保留为历史实现，不再作为交付路径。
+桌面使用 Electron 薄壳；网页和桌面显示同一份 React，并访问同源 UniMind API。DSH、模型密钥、学生数据和评分任务留在服务端。客户端不包含 DSH SDK，不开放原生业务命令。旧 Tauri 壳可在 Git 历史中查阅。
 
 ## 当前本机启动方式
 

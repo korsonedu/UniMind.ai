@@ -123,3 +123,40 @@ def test_workbench_executor_requires_registered_permission_and_preserves_own_han
     set_permitted_tools(executor, tools('search_knowledge'))
     assert '"found": 1' in executor('search_knowledge', {})
     executor._handle_search_knowledge.assert_called_once_with({})
+
+
+@pytest.mark.django_db
+def test_student_detail_uses_live_practice_statistics(admin_user, user, settings):
+    import json
+
+    from ai_assistant.services.exam_generator_tool_executor import ExamGeneratorToolExecutor
+    from ai_assistant.services.tool_executor import set_permitted_tools
+    from ai_engine.tools import get_exam_generator_tools
+    from quizzes.models import KnowledgePoint, Question, QuizExam, ReviewLog, UserQuestionStatus
+    from users.learning import set_course_student_status
+    from users.models import Institution
+
+    settings.UNIMIND_CONTENT_INSTITUTION_ID = 'global'
+    settings.UNIMIND_DIRECTUS_ADMIN_MAP = {
+        '00000000-0000-4000-8000-000000000001': admin_user.pk,
+        '00000000-0000-4000-8000-000000000002': admin_user.pk + 1000,
+    }
+    set_course_student_status(user, True)
+    knowledge = KnowledgePoint.objects.create(name='弱项')
+    for text, reps, correct in (('答错', 1, False), ('答对', 1, True), ('仅收藏', 0, False)):
+        question = Question.objects.create(text=text, knowledge_point=knowledge)
+        UserQuestionStatus.objects.create(user=user, question=question, reps=reps, last_correct=correct)
+    for _ in range(2):
+        ReviewLog.objects.create(user=user, knowledge_point=knowledge, grade=1, elapsed_days=0, predicted_retrievability=0)
+    QuizExam.objects.create(user=user)
+
+    executor = ExamGeneratorToolExecutor(admin_user)
+    set_permitted_tools(executor, get_exam_generator_tools())
+    expected = {'student_id': user.pk, 'name': user.username, 'total_questions_attempted': 2, 'accuracy': 50.0,
+                'weak_points': [{'kp': '弱项', 'errors': 1}], 'weekly_active_days': 1, 'weekly_exams': 1}
+    assert json.loads(executor('get_student_detail', {'student_id': user.pk})) == expected
+    assert json.loads(executor('get_student_detail', {'student_name': user.username})) == expected
+    scope = Institution.objects.create(name='另一机构', slug='student-detail-other-scope')
+    user.institution = scope
+    user.save(update_fields=['institution'])
+    assert 'error' in json.loads(executor('get_student_detail', {'student_id': user.pk}))

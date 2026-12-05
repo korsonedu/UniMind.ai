@@ -1,6 +1,5 @@
 import datetime
 import logging
-from django.db import transaction
 from django.utils import timezone
 from django.db.models import Max, Q
 from django.shortcuts import get_object_or_404
@@ -14,7 +13,7 @@ from core.prompt_manager import PromptManager
 logger = logging.getLogger(__name__)
 
 
-class AdminContentPipelineTaskListCreateView(APIView):
+class AdminContentPipelineTaskListView(APIView):
     permission_classes = [IsAdmin]
 
     def get(self, request):
@@ -57,21 +56,6 @@ class AdminContentPipelineTaskListCreateView(APIView):
             "results": ContentPipelineTaskSerializer(items, many=True).data,
         })
 
-    def post(self, request):
-        serializer = ContentPipelineTaskSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        task = serializer.save(
-            created_by=request.user,
-            request_id=getattr(request, "request_id", ""),
-        )
-        if task.status == "running" and not task.started_at:
-            task.started_at = timezone.now()
-            task.save(update_fields=["started_at", "updated_at"])
-        if task.status in {"completed", "failed", "cancelled"} and not task.finished_at:
-            task.finished_at = timezone.now()
-            task.save(update_fields=["finished_at", "updated_at"])
-        return Response(ContentPipelineTaskSerializer(task).data, status=201)
-
 
 class AdminContentPipelineTaskDetailView(APIView):
     permission_classes = [IsAdmin]
@@ -95,26 +79,6 @@ class AdminContentPipelineTaskDetailView(APIView):
     def get(self, request, pk):
         task = self.get_object(pk)
         return Response(ContentPipelineTaskSerializer(task).data)
-
-    def patch(self, request, pk):
-        task = self.get_object(pk)
-        serializer = ContentPipelineTaskSerializer(task, data=request.data, partial=True)
-        serializer.is_valid(raise_exception=True)
-        task = serializer.save()
-
-        if task.status == "running" and not task.started_at:
-            task.started_at = timezone.now()
-        if task.status in {"completed", "failed", "cancelled"} and not task.finished_at:
-            task.finished_at = timezone.now()
-        if task.status == "completed":
-            task.progress = 100
-        task.save(update_fields=["started_at", "finished_at", "progress", "updated_at"])
-        return Response(ContentPipelineTaskSerializer(task).data)
-
-    def delete(self, request, pk):
-        task = self.get_object(pk)
-        task.delete()
-        return Response(status=204)
 
 
 class AdminContentPipelineMetricsView(APIView):
@@ -236,42 +200,6 @@ class AdminContentPipelineMetricsView(APIView):
         )
 
 
-class AdminContentPipelineTaskRetryView(APIView):
-    permission_classes = [IsAdmin]
-
-    @transaction.atomic
-    def post(self, request, pk):
-        from quizzes.tasks import question_pipeline_delivery, resume_question_pipeline
-        from users.permissions import is_platform_admin
-        sources = ContentPipelineTask.objects.select_for_update(of=('self',))
-        if is_platform_admin(request.user):
-            source = get_object_or_404(sources, pk=pk)
-        else:
-            inst = request.user.institution
-            if inst:
-                source = get_object_or_404(sources, Q(pk=pk) & (Q(created_by__institution=inst) | Q(created_by__institution__isnull=True)))
-            else:
-                source = get_object_or_404(sources, pk=pk, created_by__institution__isnull=True)
-        if delivery := question_pipeline_delivery(source):
-            try:
-                queued = resume_question_pipeline(source, delivery)
-            except ValueError as exc:
-                return Response({'error': str(exc)}, status=409)
-            return Response(ContentPipelineTaskSerializer(source).data, status=202 if queued else 200)
-
-        new_task = ContentPipelineTask.objects.create(
-            task_type=source.task_type,
-            status="pending",
-            title=f"[重试] {source.title}",
-            description=source.description,
-            payload=source.payload or {},
-            created_by=request.user,
-            assignee=source.assignee,
-            request_id=getattr(request, "request_id", ""),
-        )
-        return Response(ContentPipelineTaskSerializer(new_task).data, status=201)
-
-
 class AdminPromptTemplateListView(APIView):
     """列出某 namespace 下的所有 prompt 模板文件。"""
     permission_classes = [IsPlatformAdmin]
@@ -301,7 +229,7 @@ class AdminPromptTemplateListView(APIView):
 
 
 class AdminPromptTemplateDetailView(APIView):
-    """读取/保存单个 prompt 模板文件。"""
+    """读取单个 prompt 模板及版本记录。"""
     permission_classes = [IsPlatformAdmin]
 
     def get(self, request):
@@ -335,87 +263,4 @@ class AdminPromptTemplateDetailView(APIView):
             "content": content,
             "latest_version": history[0]["version"] if history else 1,
             "history": history,
-        })
-
-    def put(self, request):
-        namespace = str(request.data.get("namespace", "quizzes")).strip() or "quizzes"
-        template_name = str(request.data.get("template_name", "")).strip()
-        content = str(request.data.get("content", ""))
-        change_note = str(request.data.get("change_note", "")).strip()
-        if not template_name:
-            return Response({"error": "缺少 template_name"}, status=400)
-
-        path = PromptManager._resolve_path(namespace, template_name)
-        if not path:
-            return Response({"error": "模板不存在"}, status=404)
-
-        # 先创建版本记录，再写文件（DB 失败时文件不会脏写）
-        try:
-            latest = PromptTemplateVersion.objects.filter(
-                namespace=namespace, template_name=template_name
-            ).order_by("-version").values_list("version", flat=True).first()
-            next_ver = (latest or 0) + 1
-            row = PromptTemplateVersion.objects.create(
-                namespace=namespace,
-                template_name=template_name,
-                version=next_ver,
-                content=content,
-                change_note=change_note,
-                created_by=request.user if request.user.is_authenticated else None,
-            )
-            saved = {"id": row.id, "version": next_ver, "change_note": change_note}
-        except Exception:
-            saved = {"version": 1, "change_note": change_note}
-
-        path.write_text(content, encoding='utf-8')
-
-        return Response({"saved": saved, "detail": {
-            "namespace": namespace, "template_name": template_name,
-            "content": content, "latest_version": saved["version"],
-        }})
-
-
-class AdminPromptTemplateRollbackView(APIView):
-    """回滚 prompt 模板到指定版本。"""
-    permission_classes = [IsPlatformAdmin]
-
-    def post(self, request):
-        namespace = str(request.data.get("namespace", "quizzes")).strip() or "quizzes"
-        template_name = str(request.data.get("template_name", "")).strip()
-        version_id = request.data.get("version_id")
-        if not template_name or version_id is None:
-            return Response({"error": "缺少回滚参数"}, status=400)
-
-        try:
-            version_id = int(version_id)
-        except (ValueError, TypeError):
-            return Response({"detail": "无效的版本号"}, status=400)
-
-        target = PromptTemplateVersion.objects.filter(
-            namespace=namespace, template_name=template_name, id=version_id
-        ).first()
-        if not target:
-            return Response({"error": "目标版本不存在"}, status=404)
-
-        path = PromptManager._resolve_path(namespace, template_name)
-        if not path:
-            return Response({"error": "模板文件不存在"}, status=404)
-
-        # 先创建新版本记录，再写文件
-        latest = PromptTemplateVersion.objects.filter(
-            namespace=namespace, template_name=template_name
-        ).order_by("-version").values_list("version", flat=True).first()
-        next_ver = (latest or 0) + 1
-        row = PromptTemplateVersion.objects.create(
-            namespace=namespace,
-            template_name=template_name,
-            version=next_ver,
-            content=target.content,
-            change_note=f"回滚至 v{target.version}",
-            created_by=request.user if request.user.is_authenticated else None,
-        )
-        path.write_text(target.content, encoding='utf-8')
-        return Response({
-            "rollback": {"id": row.id, "version": next_ver, "rollback_source_version": target.version},
-            "detail": {"namespace": namespace, "template_name": template_name, "content": target.content},
         })

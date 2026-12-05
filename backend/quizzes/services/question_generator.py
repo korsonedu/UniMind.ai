@@ -6,7 +6,6 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from django.conf import settings
-from django.db import transaction
 from django.db.models import Q
 
 from ai_engine.service import AICallError
@@ -604,46 +603,6 @@ class QuestionGenerator:
     # ------------------------------------------------------------------
     # 主入口：批量生成并持久化
     # ------------------------------------------------------------------
-
-    def batch_generate_questions(
-        self,
-        kp_queryset,
-        count_per_kp: int = 1,
-        target_types: Optional[List[str]] = None,
-        target_difficulty: Any = 'normal',
-        institution=None,
-    ) -> int:
-        kp_ids = list(kp_queryset.values_list('id', flat=True))
-        generated = self.preview_generate_questions(
-            kp_ids,
-            count_per_kp=count_per_kp,
-            target_types=target_types,
-            target_difficulty=target_difficulty,
-            institution=institution,
-        )
-        if not generated:
-            return 0
-
-        created = 0
-        with transaction.atomic():
-            for q in generated:
-                if not q.get('question'):
-                    continue
-                Question.objects.create(
-                    knowledge_point_id=q.get('kp_id'),
-                    text=q['question'],
-                    q_type=q['q_type'],
-                    subjective_type=(q.get('subjective_type') or None) if q['q_type'] == 'subjective' else None,
-                    options=q.get('options') if q['q_type'] == 'objective' else {},
-                    correct_answer=q.get('answer', ''),
-                    grading_points=q.get('grading_points', ''),
-                    ai_answer='',
-                    difficulty_level=q.get('difficulty_level', 'normal'),
-                    institution=institution,
-                )
-                created += 1
-
-        return created
 
     # ------------------------------------------------------------------
     # 委托至 QuizAITaskService

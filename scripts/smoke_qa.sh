@@ -12,21 +12,13 @@ if [ -f ".venv/bin/activate" ]; then
 fi
 
 python3 manage.py shell <<'PY'
+from django.urls import is_valid_path
 from rest_framework.test import APIClient
-from users.models import User
-
-user, _ = User.objects.get_or_create(
-    username="smoke_member",
-    defaults={"is_member": True, "email": "smoke@example.com"},
-)
-if not user.is_member:
-    user.is_member = True
-    user.save(update_fields=["is_member"])
 
 client = APIClient()
-client.force_authenticate(user=user)
 
 for path in ('/api/qa/questions/', '/api/study/messages/'):
+    assert not is_valid_path(path), f"{path} must stay unregistered"
     for response in (client.get(path, HTTP_HOST='localhost'),
                      client.post(path, {'content': 'smoke test'}, format='json', HTTP_HOST='localhost')):
         assert response.status_code == 404, f"{path} expected 404, got {response.status_code}"

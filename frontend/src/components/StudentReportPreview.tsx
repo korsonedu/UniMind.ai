@@ -1,7 +1,5 @@
 import { t, useLocale } from '@/i18n';
 import React from 'react';
-import { Button } from '@/components/ui/button';
-import { toast } from 'sonner';
 
 interface ReportStats {
   total_attempted?: number;
@@ -43,14 +41,6 @@ export function StudentReportPreview({ payload }: { payload: Record<string, unkn
   const studentName = (payload.student_name as string) || '';
   const dateFrom = (payload.date_from as string) || '';
   const dateTo = (payload.date_to as string) || '';
-
-  const handleExportPdf = () => {
-    toast.info(t('PDF 导出即将上线'));
-  };
-
-  const handleSendToStudent = () => {
-    toast.info(t('发送给学生功能即将上线'));
-  };
 
   // Backend accuracy is already 0-100 scale
   const accuracyValue = stats.has_attempts === false
@@ -122,13 +112,6 @@ export function StudentReportPreview({ payload }: { payload: Record<string, unkn
           </div>
         </div>
       )}
-
-      <div className="flex items-center gap-2 pt-2">
-        <Button size="sm" variant="outline" className="rounded-xl text-xs" onClick={handleExportPdf}>
-          {t('导出 PDF')}</Button>
-        <Button size="sm" className="rounded-xl text-xs" onClick={handleSendToStudent}>
-          {t('发送给学生')}</Button>
-      </div>
     </div>
   );
 }

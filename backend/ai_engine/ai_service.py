@@ -291,17 +291,6 @@ class AIService:
         )
 
     @classmethod
-    def batch_generate_questions(cls, kp_queryset, count_per_kp=1,
-                                 target_types=None, target_difficulty='normal',
-                                 institution=None) -> int:
-        gen = QuestionGenerator(cls)
-        return gen.batch_generate_questions(
-            kp_queryset=kp_queryset, count_per_kp=count_per_kp,
-            target_types=target_types, target_difficulty=target_difficulty,
-            institution=institution,
-        )
-
-    @classmethod
     def generate_ai_answer(cls, question: Question) -> str:
         gen = QuestionGenerator(cls)
         return gen.generate_ai_answer(question)

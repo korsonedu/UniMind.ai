@@ -23,12 +23,6 @@ class User(AbstractUser):
     avatar_style = models.CharField(max_length=50, default='avataaars')
     avatar_seed = models.CharField(max_length=100, blank=True)
     last_active = models.DateTimeField(auto_now_add=True)
-    current_task = models.CharField(max_length=200, blank=True, null=True)
-    current_timer_end = models.DateTimeField(blank=True, null=True)
-    today_focused_minutes = models.IntegerField(default=0)
-    today_completed_tasks = models.JSONField(default=list, blank=True)
-    allow_broadcast = models.BooleanField(default=True)
-    show_others_broadcast = models.BooleanField(default=True)
     bio = models.TextField(blank=True, null=True)
     preferred_language = models.CharField(max_length=5, choices=(('zh-CN', '简体中文'), ('en', 'English')), blank=True, default='')
     is_member = models.BooleanField(default=False, verbose_name="是否会员")
@@ -96,6 +90,20 @@ class User(AbstractUser):
         ]
 
 
+class HistoricalFocusSettings(models.Model):
+    user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    current_task = models.CharField(max_length=200, blank=True, null=True)
+    current_timer_end = models.DateTimeField(blank=True, null=True)
+    today_focused_minutes = models.IntegerField(default=0)
+    today_completed_tasks = models.JSONField(default=list, blank=True)
+    allow_broadcast = models.BooleanField(default=True)
+    show_others_broadcast = models.BooleanField(default=True)
+
+    class Meta:
+        verbose_name = '历史专注设置'
+        verbose_name_plural = '历史专注设置'
+
+
 class ActivationCode(models.Model):
     CODE_TYPE_CHOICES = (('trial', '试用'), ('formal', '正式'))
     code = models.CharField(max_length=50, unique=True, verbose_name="激活码")
@@ -108,7 +116,7 @@ class ActivationCode(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
 
     def __str__(self):
-        return f"{self.code} ({'已用' if self.is_used else '可用'})"
+        return f"{self.code} ({'已使用' if self.is_used else '未使用'})"
 
 
 class DailyPlan(models.Model):
@@ -199,7 +207,7 @@ class Institution(models.Model):
     custom_domain = models.CharField(max_length=200, blank=True, verbose_name="自定义域名")
     invite_slug = models.CharField(max_length=40, blank=True, unique=True, verbose_name="邀请链接 slug")
     logo = models.ImageField(upload_to='institution_logos/', blank=True, verbose_name="机构 Logo")
-    business_type = models.CharField(max_length=200, blank=True, verbose_name="主营业务", help_text="您主要讲授的课程，如金融431、CPA、法考、教资等。此项与模拟面试、AI助教等多个功能关联，请务必正确填写。")
+    business_type = models.CharField(max_length=200, blank=True, verbose_name="主营业务", help_text="机构的主要教学领域，如金融431、CPA、法考或教资。用于限定机构学习场景中的学科范围。")
     student_scale = models.CharField(
         max_length=20,
         choices=[
@@ -232,12 +240,6 @@ class Institution(models.Model):
             return self.parent.get_effective_plan()
         return self.plan
 
-    def get_effective_plan_expires_at(self):
-        """返回生效的到期时间，继承逻辑同 get_effective_plan。"""
-        if self.inherit_plan and self.parent_id:
-            return self.parent.get_effective_plan_expires_at()
-        return self.plan_expires_at
-
     # ── 层级辅助 ──
 
     def is_root(self) -> bool:
@@ -249,16 +251,6 @@ class Institution(models.Model):
         while node.parent_id:
             node = node.parent
         return node
-
-    def get_descendant_ids(self) -> list[int]:
-        """BFS 收集所有子孙 institution ID。"""
-        ids: list[int] = []
-        queue = list(self.children.all())
-        while queue:
-            child = queue.pop(0)
-            ids.append(child.pk)
-            queue.extend(child.children.all())
-        return ids
 
     # ── 现有属性（改用 effective plan）──
 
@@ -272,54 +264,16 @@ class Institution(models.Model):
     def student_count(self):
         return self.students.filter(institution_role='student').count()
 
-    @property
-    def is_plan_active(self):
-        if not self.is_active:
-            return False
-        expires = self.get_effective_plan_expires_at()
-        if expires is None:
-            return True
-        from django.utils import timezone
-        return expires > timezone.now()
-
     class Meta:
         verbose_name = '机构'
         verbose_name_plural = '机构'
         ordering = ['-created_at']
 
     def save(self, *args, **kwargs):
-        _needs_invalidate = False
-        if self.pk:
-            # 当 plan/到期/继承/父机构变更时，失效相关用户的 effective_plan 缓存
-            _plan_fields = {'plan', 'plan_expires_at', 'inherit_plan', 'parent'}
-            _update_fields = kwargs.get('update_fields')
-            _should_invalidate = (
-                _update_fields is None
-                or bool(_plan_fields & set(_update_fields))
-            )
-            if _should_invalidate:
-                try:
-                    old = Institution.objects.only('plan', 'plan_expires_at', 'inherit_plan', 'parent_id').get(pk=self.pk)
-                    if (old.plan != self.plan
-                            or old.plan_expires_at != self.plan_expires_at
-                            or old.inherit_plan != self.inherit_plan
-                            or old.parent_id != self.parent_id):
-                        _needs_invalidate = True
-                except Institution.DoesNotExist:
-                    pass  # 新建机构无需失效
-
         if not self.invite_slug:
             import secrets
             self.invite_slug = secrets.token_urlsafe(12)
         super().save(*args, **kwargs)
-
-        if _needs_invalidate:
-            _invalidate_plan_cache_for_institution(self)
-
-    def regenerate_invite_slug(self):
-        import secrets
-        self.invite_slug = secrets.token_urlsafe(12)
-        self.save(update_fields=['invite_slug'])
 
     def __str__(self):
         return self.name
@@ -380,7 +334,7 @@ class JoinRequest(models.Model):
 class PushSubscription(models.Model):
     """PWA 推送订阅 — 浏览器 push subscription endpoint + keys。"""
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='push_subscriptions', verbose_name="用户")
-    endpoint = models.TextField(verbose_name="Push Endpoint")
+    endpoint = models.TextField(unique=True, verbose_name="Push Endpoint")
     p256dh = models.TextField(verbose_name="p256dh Key")
     auth = models.TextField(verbose_name="Auth Secret")
     created_at = models.DateTimeField(auto_now_add=True, verbose_name="订阅时间")
@@ -388,7 +342,6 @@ class PushSubscription(models.Model):
     class Meta:
         verbose_name = '推送订阅'
         verbose_name_plural = '推送订阅'
-        unique_together = ('user', 'endpoint')
 
     def __str__(self):
         return f"{self.user.username} push subscription"
@@ -460,7 +413,7 @@ class UserAchievement(models.Model):
 
 
 class APICredential(models.Model):
-    """API 开放平台凭证 — 企业版机构可创建 API Key 访问平台数据。"""
+    """已停用的开放平台凭证，作为历史记录保留。"""
     institution = models.ForeignKey(Institution, on_delete=models.CASCADE, related_name='api_credentials')
     name = models.CharField(max_length=100, verbose_name='凭证名称')
     key_id = models.CharField(max_length=40, unique=True, verbose_name='API Key ID', help_text='ak- 前缀，公开标识')
@@ -511,96 +464,6 @@ class SSOConfig(models.Model):
         return f'{self.institution.name} — {self.get_provider_display()}'
 
 
-# ── Plan features utility ──
-PLAN_FEATURES: dict[str, list[str]] = {
-    'free': [
-        'quiz.manual', 'quiz.exam', 'wrong.review', 'basic.stats',
-        'ai.generate', 'ai.assistant', 'course.video',
-        'faq.system', 'study.room', 'pdf.mock',
-    ],
-    'starter': [
-        'quiz.manual', 'quiz.exam', 'wrong.review', 'basic.stats',
-        'ai.generate', 'ai.assistant', 'course.video',
-        'faq.system', 'study.room', 'pdf.mock',
-        'full.report', 'teaching_plans',
-    ],
-    'growth': [
-        'quiz.manual', 'quiz.exam', 'wrong.review', 'basic.stats',
-        'ai.generate', 'ai.assistant', 'course.video',
-        'faq.system', 'study.room', 'pdf.mock',
-        'full.report', 'teaching_plans',
-        'memorix.review', 'knowledge.graph', 'video.outline',
-        'multi.teacher', 'class.compare', 'data.export',
-        'student.payment',
-    ],
-    'enterprise': [
-        'quiz.manual', 'quiz.exam', 'wrong.review', 'basic.stats',
-        'ai.generate', 'ai.assistant', 'course.video',
-        'faq.system', 'study.room', 'pdf.mock',
-        'full.report', 'teaching_plans',
-        'memorix.review', 'knowledge.graph', 'video.outline',
-        'multi.teacher', 'class.compare', 'data.export',
-        'student.payment',
-        'ai.bot.custom', 'brand.custom', 'api.access',
-        'private.deploy', 'sso.saml', 'audit.log',
-        'dedicated.support', 'sla.99.9',
-    ],
-}
-
-
-def get_plan_features(plan: str) -> list[str]:
-    return PLAN_FEATURES.get(plan, PLAN_FEATURES.get('free', []))
-
-
-def has_plan_feature(institution, feature: str) -> bool:
-    """检查机构是否具备指定功能。子机构继承父机构 plan 时会向上查找。"""
-    if institution is None:
-        return False
-    return feature in get_plan_features(institution.get_effective_plan())
-
-
-def get_effective_plan_for_user(user) -> str:
-    """获取用户的生效方案。
-    - 超管 → enterprise
-    - 教师和机构管理者 → institution.get_effective_plan()
-    - 学习者 → 个人有效的历史会员方案（默认 free）
-
-    结果缓存 300s，减少每次请求的递归查询。
-    """
-    if not user or not user.is_authenticated:
-        return 'free'
-
-    from django.core.cache import cache
-    cache_key = f"effective_plan:{user.pk}"
-    cached = cache.get(cache_key)
-    if cached is not None:
-        return cached
-
-    if user.is_superuser:
-        plan = 'enterprise'
-    elif user.institution_id and user.institution_role in ('owner', 'teacher'):
-        plan = user.institution.get_effective_plan()
-    else:
-        from users.learning import has_legacy_membership
-        plan = (user.personal_plan if user.personal_plan != 'free' else user.membership_tier) if has_legacy_membership(user) else 'free'
-
-    cache.set(cache_key, plan, timeout=300)
-    return plan
-
-
-def _invalidate_plan_cache_for_institution(institution):
-    """失效该机构及子机构所有用户的 effective_plan 缓存。"""
-    from django.core.cache import cache
-    from django.contrib.auth import get_user_model
-    User = get_user_model()
-    affected_ids = [institution.pk] + institution.get_descendant_ids()
-    user_ids = User.objects.filter(
-        institution_id__in=affected_ids,
-    ).values_list('id', flat=True)
-    for uid in user_ids:
-        cache.delete(f"effective_plan:{uid}")
-
-
 def compute_expiry(duration_days: int):
     if duration_days <= 0:
         return None
@@ -630,46 +493,6 @@ class PlanInviteCode(models.Model):
         verbose_name = '方案邀请码'
         verbose_name_plural = '方案邀请码'
         ordering = ['-created_at']
-
-    @property
-    def is_exhausted(self):
-        return self.used_count >= self.max_uses
-
-    @classmethod
-    def validate_and_use(cls, code: str):
-        """验证并消耗方案邀请码。返回 (valid: bool, result: str|tuple)"""
-        from django.utils import timezone
-        obj = cls.objects.select_for_update().filter(code=code).first()
-        if not obj:
-            return False, '邀请码不存在'
-        if not obj.is_active:
-            return False, '邀请码已被停用'
-        if obj.is_exhausted:
-            return False, '邀请码已达到使用次数上限'
-        plan = obj.plan
-        duration_days = obj.duration_days
-        obj.used_count += 1
-        obj.used_at = timezone.now()
-        obj.save(update_fields=['used_count', 'used_at'])
-        return True, (plan, duration_days)
-
-    @classmethod
-    def generate(cls, plan, created_by, count=1, max_uses=1, duration_days=30, note='', code_type='formal'):
-        import secrets, string
-        if code_type == 'trial':
-            plan = 'growth'
-            duration_days = 7
-        codes = []
-        for _ in range(count):
-            raw = ''.join(secrets.choice(string.ascii_uppercase + string.digits) for _ in range(12))
-            code = f'{raw[:4]}-{raw[4:8]}-{raw[8:12]}'
-            obj = cls.objects.create(
-                code=code, code_type=code_type, plan=plan, max_uses=max_uses,
-                duration_days=duration_days, note=note,
-                created_by=created_by,
-            )
-            codes.append({'id': obj.id, 'code': obj.code})
-        return codes
 
     def __str__(self):
         return self.code

@@ -246,7 +246,7 @@ export interface IntakeResponsePayload {
 
 export type BlockQuizMode = 'objective' | 'challenge';
 export type AssetTrack = 'spine' | 'spotlight' | 'wiki';
-export type AssetSourceKind = 'course' | 'library' | 'web' | 'bilibili' | 'github' | 'wikipedia' | 'youtube' | 'marketplace';
+export type AssetSourceKind = 'course' | 'library' | 'web' | 'bilibili' | 'github' | 'wikipedia' | 'youtube';
 export type PedagogicalRole = '' | 'series_episode' | 'concept_intuition' | 'core_derivation' | 'worked_example' | 'wiki_reference';
 
 export interface PublicAssetSegment {
@@ -286,7 +286,6 @@ export interface WikiCandidateItem {
 export interface TreePublicAssetsResponse {
   region_pref: 'cn' | 'intl';
   catalog_assets: PublicAssetCatalogItem[];
-  marketplace_listings: { id: number; title: string; description: string; content_type: string; subject: string }[];
   albums: { id: number; name: string; description: string; course_count: number }[];
   wiki_candidates: WikiCandidateItem[];
   mounted_summary: { spine_count: number; spotlight_count: number; wiki_count: number };
@@ -299,7 +298,6 @@ export interface TreePublicAssetImportPayload {
   pedagogical_role?: string;
   outline_text?: string;
   public_asset_id?: number;
-  marketplace_listing_id?: number;
   album_id?: number;
   target_block_id?: number;
   target_atom_id?: number;
@@ -310,7 +308,7 @@ export interface BlockResourceItem {
   source_kind: AssetSourceKind; title: string; url: string; excerpt: string;
   course_id: number | null; library_resource_id: number | null; created_at: string;
   asset_track?: AssetTrack; pedagogical_role?: string; locator?: string;
-  region_scope?: 'cn' | 'intl' | 'global'; public_asset?: number | null; marketplace_listing_id?: number | null;
+  region_scope?: 'cn' | 'intl' | 'global'; public_asset?: number | null;
   origin?: 'auto' | 'manual';
   match_method?: string;
   match_score?: number;
@@ -336,7 +334,7 @@ export interface BlockResourcePayload {
   url?: string; course_id?: number; library_resource_id?: number;
   step_id?: number | null; atom_id?: number | null; save_to_library?: boolean;
   asset_track?: AssetTrack; pedagogical_role?: string; locator?: string;
-  public_asset_id?: number; marketplace_listing_id?: number;
+  public_asset_id?: number;
 }
 export interface BlockResourceUpdatePayload {
   resource_id: number; block_id?: number; step_id?: number | null; atom_id?: number | null;

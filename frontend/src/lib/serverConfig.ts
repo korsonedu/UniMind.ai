@@ -121,19 +121,6 @@ export function getApiBaseUrl(): string {
 }
 
 /**
- * Resolves the active WebSocket base URL (ws:// or wss:// + host).
- */
-export function getWsBaseUrl(): string {
-  if (isNativePlatform()) {
-    return getServerOrigin().replace(/^http/i, 'ws');
-  }
-  const envWs = typeof import.meta !== 'undefined' ? import.meta.env?.VITE_WS_URL : undefined;
-  if (envWs) return envWs;
-  if (typeof window === 'undefined') return '';
-  return (window.location.protocol === 'https:' ? 'wss://' : 'ws://') + window.location.host;
-}
-
-/**
  * Resolves backend-hosted relative paths (such as `/media/...` or `/api/...`)
  * against the configured server origin when running in Capacitor native builds.
  * Bundled static assets under `/assets/` or `/unimind_logo_small.png` remain local.

@@ -1,10 +1,9 @@
-from django.contrib import admin, messages
+from django.contrib import admin
 from core.admin_base import InstitutionContentAdmin, PlatformModelAdmin
+from users.permissions import is_platform_admin
 from .models import (KnowledgePoint, Question, QuizAttempt, UserQuestionStatus, QuizExam, ExamQuestionResult,
                      KnowledgeEdge, ContentPipelineTask, PromptTemplateVersion, MemorixFieldConfig,
-                     MisconceptionCatalog, QuestionDistractorDiagnosis)
-
-from ai_service import AIService 
+                     MisconceptionCatalog, QuestionDistractorDiagnosis, MarketplaceListing)
 
 @admin.register(KnowledgePoint)
 class KnowledgePointAdmin(InstitutionContentAdmin):
@@ -12,8 +11,6 @@ class KnowledgePointAdmin(InstitutionContentAdmin):
     list_filter = ('institution', 'level', 'prefix_category')
     search_fields = ('name', 'code', 'description')
     ordering = ('id',)
-    
-    actions = ['generate_ai_questions']
 
     def save_model(self, request, obj, form, change):
         super().save_model(request, obj, form, change)
@@ -37,23 +34,6 @@ class KnowledgePointAdmin(InstitutionContentAdmin):
         return f"{indent}{obj.name}"
     get_tree_name.short_description = '知识点名称(树状)'
 
-    @admin.action(description="🤖 AI 批量生成混合题型 (仅对选中考点)")
-    def generate_ai_questions(self, request, queryset):
-        # 过滤出叶子节点
-        kp_queryset = queryset.filter(level='kp')
-        
-        if not kp_queryset.exists():
-            self.message_user(request, "请至少选择一个具体的考点(kp级别)！", level=messages.WARNING)
-            return
-            
-        try:
-            # 调用 AI 服务
-            count = 0
-            for kp in kp_queryset:
-                count += AIService.batch_generate_questions(KnowledgePoint.objects.filter(pk=kp.pk), count_per_kp=1, institution=kp.institution)
-            self.message_user(request, f"成功为选中的考点生成了 {count} 道题目！", level=messages.SUCCESS)
-        except Exception as e:
-            self.message_user(request, f"生题过程发生错误：{str(e)}", level=messages.ERROR)
 
 @admin.register(Question)
 class QuestionAdmin(InstitutionContentAdmin):
@@ -84,8 +64,43 @@ class QuestionDistractorDiagnosisAdmin(PlatformModelAdmin):
 
 
 # 注册其他模型
-admin.site.register([QuizAttempt, UserQuestionStatus, QuizExam, ExamQuestionResult,
-                     ContentPipelineTask, PromptTemplateVersion], PlatformModelAdmin)
+admin.site.register([QuizAttempt, UserQuestionStatus, QuizExam, ExamQuestionResult], PlatformModelAdmin)
+
+
+@admin.register(ContentPipelineTask, PromptTemplateVersion)
+class HistoricalTeachingRecordAdmin(PlatformModelAdmin):
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(MarketplaceListing)
+class MarketplaceListingAdmin(PlatformModelAdmin):
+    list_display = ('title', 'publisher', 'license_type', 'status')
+    search_fields = ('title',)
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).filter(publisher__isnull=True)
+
+    def has_module_permission(self, request):
+        return self.has_view_permission(request)
+
+    def has_view_permission(self, request, obj=None):
+        return is_platform_admin(request.user)
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
 
 
 @admin.register(KnowledgeEdge)

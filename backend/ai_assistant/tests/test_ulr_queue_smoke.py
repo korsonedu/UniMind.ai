@@ -74,7 +74,8 @@ def submit_from_web():
     from notifications.models import Notification
     from quizzes.models import ContentPipelineTask, KnowledgeEdge, KnowledgePoint, Question, QuizExam
     from quizzes.services.exam_grading_state import GRADING_RECOVERY_DELAY
-    from quizzes.tasks import run_exam_grading_task, run_semantic_edge_analysis_task
+    from quizzes.services.semantic_edge_analyzer import run_semantic_edge_analysis
+    from quizzes.tasks import run_exam_grading_task
     from users.login_sessions import LoginSession
     from users.models import CourseStudentStatus, User, WeeklyAIUsage
 
@@ -144,7 +145,6 @@ def submit_from_web():
         mismatch_id = submit(good_id)
     assert ContentPipelineTask.objects.get(pk=mismatch_id).payload['requires_ulr']
     User.objects.filter(pk=revoked_id).update(is_staff=False, is_superuser=False)
-    edges = run_semantic_edge_analysis_task.delay(SUBJECT)
 
     objective = Question.objects.create(text='分期现金流是否需要折现？', q_type='objective', options=['需要', '不需要'],
                                         correct_answer='A')
@@ -279,8 +279,8 @@ def submit_from_web():
     assert cache.get(f'ulr:user_profile:{user.pk}:{revision}') == PROFILE
     assert cache.get(f'ulr:user_profile:{revoked_student.pk}:{before_revocation}') is None
     run_teaching_task.delay(good).get(timeout=10)
-    assert edges.get(timeout=10)['created'] == 1
-    assert run_semantic_edge_analysis_task.delay(SUBJECT).get(timeout=10)['created'] == 0
+    assert run_semantic_edge_analysis(subject=SUBJECT)['created'] == 1
+    assert run_semantic_edge_analysis(subject=SUBJECT)['created'] == 0
     edge = KnowledgeEdge.objects.get()
     assert (edge.source.name, edge.target.name, edge.edge_type) == ('时间价值', '折现率', 'prerequisite')
     assert not edge.is_active and edge.institution_id is None
@@ -440,7 +440,7 @@ def test_standalone_web_and_celery_share_runtime(user, settings, tmp_path):
             **child_db, 'PYTHONPATH': str(bundle), 'DJANGO_SETTINGS_MODULE': 'school_system.settings',
             'DJANGO_ENV': 'production', 'DEBUG': 'false', 'ALLOWED_HOSTS': '127.0.0.1', 'SECRET_KEY': 'local-queue-smoke',
             'SECURE_SSL_REDIRECT': 'true', 'USE_X_FORWARDED_PROTO': 'true',
-            'ACCOUNT_ENABLED': 'false', 'SENTRY_DSN': '', 'CORS_ALLOW_ALL_ORIGINS': 'false', 'ENABLED_APPS': '',
+            'ACCOUNT_ENABLED': 'false', 'SENTRY_DSN': '', 'CORS_ALLOW_ALL_ORIGINS': 'false',
             'CACHE_REDIS_URL': f'unix://{address}?db=1',
             'CELERY_BROKER_URL': f'redis+socket://{address}?virtual_host=0',
             'CELERY_RESULT_BACKEND': f'redis+socket://{address}?virtual_host=0',
@@ -555,10 +555,8 @@ def test_standalone_web_and_celery_share_runtime(user, settings, tmp_path):
         jobs = [json.loads(raw) for raw in client.lrange('default', 0, -1)]
         for name in schedules:
             assert [job['headers']['task'] for job in jobs].count(settings.CELERY_BEAT_SCHEDULE[name]['task']) == 1
-        subprocess.run([sys.executable, *service_command('unimind-learning-followups')], cwd=bundle, env=env,
-                       check=True, capture_output=True, text=True, timeout=15)
-        assert client.llen('high_priority') == 3 and client.llen('default') == 8 + extra_deliveries
-        assert client.llen('low_priority') == 1
+        assert client.llen('high_priority') == 3 and client.llen('default') == 7 + extra_deliveries
+        assert client.llen('low_priority') == 0
         assert client.llen(CUTOVER_QUEUE) == 3
         for queue in (CUTOVER_QUEUE, 'default'):
             jobs = [json.loads(raw) for raw in client.lrange(queue, 0, -1)]

@@ -60,7 +60,7 @@ function grantStatus(grant: Grant) { return grant.revoked ? '已撤销' : new Da
         <p v-if="notice" class="notice" role="status">{{ notice }}</p><p v-if="error && statusChange === undefined && !accessForm && !revoke" class="error" role="alert">{{ error }}</p>
         <p v-if="student.cohort">{{ student.cohort.name }} · {{ student.cohort.target_year }}届 · {{ cohortStates[student.cohort.state] }}<br />{{ student.cohort.starts_on }} 至 {{ student.cohort.ends_on }}（上海日期，含结束当日）</p><p v-else-if="!student.is_admin && student.course_student_enabled" class="notice">未分配批次，沿用原手工授权；请配置正确的年度与服务日期。</p>
         <div v-if="!student.is_admin" class="actions"><button :disabled="busy" @click="statusChange = student!.course_student_enabled; cohortChoice = student!.cohort?.id ?? null; error = ''">调整学员服务</button></div>
-        <p class="muted">课程在线下开通。学员状态由管理员手动调整，购买 AI 加量不会改变此状态。</p>
+        <p class="muted">课程在线下开通，学员状态由管理员手动调整。</p>
         <div class="section-heading"><h3>已开通功能</h3><button :disabled="busy || student.is_admin" @click="accessForm = [...student!.enabled_features]; error = ''">配置权限</button></div>
         <p>{{ student.feature_options.filter(item => student?.enabled_features.includes(item.key)).map(item => item.name).join('、') || '暂无已开通功能' }}</p>
         <p v-if="!student.is_course_student && !student.is_admin" class="muted">注册学生可观看公开课并使用有限小宇问答，其他学习功能需要有效的课程学员服务。</p>

@@ -10,6 +10,7 @@ from django.test import Client, TestCase, override_settings
 from django.utils import timezone
 from rest_framework.authtoken.models import Token
 
+from core.models import AnalyticsEvent
 from users.models import User
 from users.login_sessions import LoginSession
 
@@ -95,6 +96,7 @@ class DesktopAuthSmokeTests(TestCase):
         replay = self.exchange(code, client=native)
         self.assertEqual(replay.status_code, 400)
         self.assertNotIn('auth_token', replay.cookies)
+        self.assertEqual(AnalyticsEvent.objects.filter(user=self.user, event_type='user_login').count(), 1)
         self.assertEqual(native.get('/api/users/me/').status_code, 200)
         self.assertEqual(native.post('/api/users/logout/').status_code, 403)
         self.assertEqual(native.post('/api/users/logout/',

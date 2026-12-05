@@ -6,8 +6,6 @@ cbor2==6.1.0
 celery==5.4.0
 certifi==2026.10.18
 cffi==2.0.0
-channels==4.3.2
-channels_redis==4.3.0
 charset-normalizer==3.4.4
 constantly==23.10.4
 cryptography==50.0.2
@@ -37,6 +35,7 @@ python-dotenv==1.2.2
 python-pptx==1.0.2
 redis==7.1.1
 requests==2.33.0
+pywebpush==2.5.0
 service-identity==24.2.0
 sqlparse==0.6.0
 Twisted==26.10.0

@@ -54,6 +54,7 @@ export async function logoutSession(): Promise<void> {
       if (!axios.isAxiosError(error) || error.response?.status !== 404) throw error;
     }
   }
+  let pushEndpoint: string | undefined;
   if (isNativePlatform()) {
     const { useAuthStore } = await import('@/store/useAuthStore');
     const credential = useAuthStore.getState().refreshToken;
@@ -63,8 +64,12 @@ export async function logoutSession(): Promise<void> {
       });
       return;
     }
+  } else {
+    pushEndpoint = await import('./pushSubscription')
+      .then(({ unsubscribePush }) => unsubscribePush())
+      .catch(() => undefined);
   }
-  await api.post('/users/logout/');
+  await api.post('/users/logout/', pushEndpoint ? { push_endpoint: pushEndpoint } : undefined);
 }
 
 export const backgroundRequest: AxiosRequestConfig & { background: true } = { background: true };
@@ -80,11 +85,6 @@ export function getCsrfToken(background = false): Promise<string> {
   }
   return csrfRequest;
 }
-
-// Preview mode: platform admin previews another institution
-let _previewInstitutionId: number | null = null;
-export function setPreviewInstitutionId(id: number | null) { _previewInstitutionId = id; }
-export function getPreviewInstitutionId() { return _previewInstitutionId; }
 
 api.interceptors.request.use(async (config) => {
   config.headers.set('X-UniMind-Workspace', activeWorkspace());
@@ -111,10 +111,6 @@ api.interceptors.request.use(async (config) => {
   } else if (!['get', 'head', 'options'].includes(config.method?.toLowerCase() || 'get')) {
     // Web/Electron authenticate via httpOnly cookie (CookieTokenAuthentication) + CSRF.
     config.headers.set('X-CSRFToken', await getCsrfToken(background));
-  }
-  // Attach preview institution ID for backend filtering
-  if (_previewInstitutionId) {
-    config.params = { ...config.params, preview_institution: _previewInstitutionId };
   }
   return config;
 });
@@ -225,7 +221,6 @@ api.interceptors.response.use(
  * Build fetch RequestInit for SSE streaming requests.
  * Injects the same context that axios interceptors provide:
  *   - credentials: 'include' (Cookie auth)
- *   - preview_institution query param (platform admin preview)
  *
  * Usage:
  *   const { url, init } = await streamFetch('/api/ai/chat/stream/', { message: 'hi' }, controller.signal);
@@ -266,11 +261,6 @@ export async function streamFetch(
       : urlPath;
     urlPath = `${apiBase}${relativePath}`;
   }
-  if (_previewInstitutionId) {
-    const sep = urlPath.includes('?') ? '&' : '?';
-    urlPath = `${urlPath}${sep}preview_institution=${_previewInstitutionId}`;
-  }
-
   return {
     url: urlPath,
     init: {

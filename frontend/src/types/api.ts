@@ -122,7 +122,6 @@ export interface Course {
   video_file: string | null;
   courseware: string | null;
   reference_materials: string | null;
-  elo_reward: number;
   ai_outline_enabled: boolean;
   is_workbench_companion?: boolean;
   sort_order: number;
@@ -130,16 +129,6 @@ export interface Course {
   progress: { last_position: number; is_finished: boolean } | null;
   created_at: string;
   updated_at: string;
-}
-
-export interface StartupMaterial {
-  file_name?: string;
-  file_size?: number;
-  id: number;
-  name: string;
-  description: string;
-  file: string;
-  created_at: string;
 }
 
 export interface Bot {

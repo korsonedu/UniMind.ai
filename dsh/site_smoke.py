@@ -248,10 +248,10 @@ else:
             answer_body = {'token': payload['token'], 'confirmed': True,
                 'answers': [{'question': {'id': row['id']}, 'answer': 'A'} for row in payload['questions']]}
             confirmation_calls = len(calls)
-            status, scored = request(identity['token'], '/api/ai/dsh/actions/confirm/', answer_body)
+            status, scored = request(identity['token'], '/api/ai/learning-actions/confirm/', answer_body)
             assert status == 200 and scored['total_score'] == scored['total_questions'], (status, scored)
-            assert request(identity['token'], '/api/ai/dsh/actions/confirm/', answer_body) == (200, scored)
-            assert request(identity['token'], '/api/ai/dsh/actions/' + payload['request_id'] + '/', None) == (200, scored)
+            assert request(identity['token'], '/api/ai/learning-actions/confirm/', answer_body) == (200, scored)
+            assert request(identity['token'], '/api/ai/learning-actions/' + payload['request_id'] + '/', None) == (200, scored)
             assert len(calls) == confirmation_calls
             print(json.dumps({'native_diagnostic_card': True, 'deterministic_diagnostic_score': True,
                 'student_confirmed_once': True,

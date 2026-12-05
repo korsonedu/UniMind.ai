@@ -1,8 +1,6 @@
 import uuid
 
-from django.db import connection
-from django.test import override_settings
-from django.test.utils import CaptureQueriesContext
+from django.test import Client, override_settings
 from rest_framework.test import APIClient, APITestCase
 
 from articles.models import Article
@@ -33,48 +31,21 @@ class ArticleAuditBase(APITestCase):
         self.other_inst = other_inst
 
 
-class ArticleOwnershipTests(ArticleAuditBase):
-    def test_b27_created_article_uses_content_institution_and_stays_visible(self):
-        response = self.client.post(
-            "/api/articles/",
-            {"title": "受管文章", "content": "正文", "tags": ["金融"]},
-            format="json",
-        )
-        self.assertEqual(response.status_code, 201, response.data)
-        article = Article.objects.get(pk=response.data["id"])
-        self.assertEqual(article.institution_id, self.content_inst.pk)
+class ArticleArchiveTests(ArticleAuditBase):
+    def test_existing_articles_remain_scoped_and_read_only(self):
+        article = Article.objects.create(title='受管文章', content='正文', institution=self.content_inst)
+        other = Article.objects.create(title='其他机构文章', content='其他正文', institution=self.other_inst)
+        path = f'/api/articles/{article.pk}/'
+        self.assertEqual(self.client.get(path).data['content'], '正文')
+        self.assertEqual(self.client.patch(path, {'title': 'new'}, format='json').status_code, 405)
+        self.assertEqual(self.client.delete(path).status_code, 405)
+        self.assertEqual(self.client.get(f'/api/articles/{other.pk}/').status_code, 404)
+        self.assertEqual(self.client.get('/api/articles/').status_code, 404)
 
-        listing = self.client.get("/api/articles/")
-        self.assertEqual(listing.status_code, 200, listing.data)
-        self.assertEqual(listing.data["total"], 1)
-        self.assertEqual(listing.data["articles"][0]["id"], article.pk)
-
-
-class ArticleTagStatsTests(ArticleAuditBase):
-    def test_p09_tag_stats_only_read_tags_and_views(self):
-        Article.objects.create(
-            title="文章一", content="长正文" * 100,
-            tags=["金融", "货币"], views=10, institution=self.content_inst,
-        )
-        Article.objects.create(
-            title="文章二", content="长正文" * 100,
-            tags=["金融"], views=5, institution=self.content_inst,
-        )
-
-        with CaptureQueriesContext(connection) as queries:
-            response = self.client.get("/api/articles/")
-
-        self.assertEqual(response.status_code, 200, response.data)
-        stats = {item["name"]: item for item in response.data["tag_stats"]}
-        self.assertEqual(stats["金融"]["count"], 2)
-        self.assertEqual(stats["金融"]["views"], 15)
-        self.assertEqual(stats["货币"]["count"], 1)
-        self.assertEqual(stats["货币"]["views"], 10)
-
-        tag_queries = [
-            query["sql"] for query in queries.captured_queries
-            if '"articles_article"."tags"' in query["sql"]
-            and '"articles_article"."views"' in query["sql"]
-            and '"articles_article"."content"' not in query["sql"]
-        ]
-        self.assertTrue(tag_queries, "标签统计应按 tags/views 两列读取")
+        archive = Client()
+        archive.force_login(self.admins[0])
+        listing = archive.get('/admin/articles/article/')
+        self.assertContains(listing, article.title)
+        self.assertNotContains(listing, other.title)
+        self.assertEqual(archive.get(f'/admin/articles/article/{article.pk}/change/').status_code, 200)
+        self.assertEqual(archive.get('/admin/articles/article/add/').status_code, 403)

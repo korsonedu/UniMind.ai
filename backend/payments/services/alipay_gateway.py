@@ -1,7 +1,6 @@
 """
-Alipay page pay integration.
+Alipay payment notification integration.
 """
-import json
 import logging
 import os
 from decimal import Decimal
@@ -14,7 +13,6 @@ ALIPAY_APP_ID = os.environ.get('ALIPAY_APP_ID', '')
 ALIPAY_PRIVATE_KEY = os.environ.get('ALIPAY_PRIVATE_KEY', '')
 ALIPAY_PUBLIC_KEY = os.environ.get('ALIPAY_PUBLIC_KEY', '')
 ALIPAY_NOTIFY_URL = os.environ.get('ALIPAY_NOTIFY_URL', '')
-ALIPAY_RETURN_URL = os.environ.get('ALIPAY_RETURN_URL', '')
 ALIPAY_DEBUG = os.environ.get('DJANGO_ENV', 'production') == 'development'
 
 
@@ -28,36 +26,6 @@ def _get_client(app_id='', private_key='', alipay_public_key=''):
         sign_type='RSA2',
         debug=ALIPAY_DEBUG,
     )
-
-
-def create_page_pay(order, app_id='', private_key='', alipay_public_key=''):
-    """Create Alipay page pay → returns full payment URL."""
-    alipay = _get_client(app_id, private_key, alipay_public_key)
-
-    subject = f'UniMind {order.entitlement_snapshot.get("name", order.get_plan_display())}'
-    out_trade_no = f'unimind-{order.id}-{order.created_at.strftime("%Y%m%d%H%M%S")}'
-
-    order_str = alipay.api_alipay_trade_page_pay(
-        subject=subject,
-        out_trade_no=out_trade_no,
-        total_amount=str(Decimal(order.amount_cents) / 100),
-        return_url=ALIPAY_RETURN_URL,
-    )
-
-    order.gateway_order_id = out_trade_no
-    order.save(update_fields=['gateway_order_id'])
-
-    pay_url = f'https://openapi.alipay.com/gateway.do?{order_str}'
-    if ALIPAY_DEBUG:
-        pay_url = f'https://openapi-sandbox.dl.alipaydev.com/gateway.do?{order_str}'
-
-    return {'pay_url': pay_url, 'out_trade_no': out_trade_no}
-
-
-def create_checkout_session(order) -> dict:
-    """Unified interface: create Alipay page pay → return checkout_url."""
-    result = create_page_pay(order)
-    return {'checkout_url': result['pay_url']}
 
 
 # Gateway router interface aliases

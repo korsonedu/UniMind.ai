@@ -11,7 +11,7 @@
 - `get_workbench_stats` → 获取题库统计数据（总题数、分布、最近出题）。
 
 ### 数据工具（1 个）
-- `get_student_detail` → 获取指定学生的详细学习数据：正确率、薄弱知识点、ELO、周活跃度。参数: `student_name`（模糊匹配）或 `student_id`（精确匹配）。仅教师/机构主可用。
+- `get_student_detail` → 获取指定学员的正确率、薄弱知识点与近七天活跃情况。参数为 `student_name`（模糊匹配）或 `student_id`（精确匹配）。仅获授权的管理员可用。
 
 ### 通知工具（1 个）
 - `send_notification` → 向指定学生发送学习提醒。参数: `student_name` 或 `student_id`, `title`(通知标题), `content`(通知正文)。仅教师/机构主可用。

@@ -3,8 +3,6 @@ import hmac
 import json
 import time
 from datetime import timedelta
-from types import SimpleNamespace
-from unittest.mock import Mock
 from uuid import uuid4
 
 from django.contrib.auth import get_user_model
@@ -15,7 +13,7 @@ from rest_framework.test import APIRequestFactory
 from core.models import SecurityAuditLog
 from users.learning import (confirm_ai_call, is_course_student, reserve_ai_call,
                             set_weekly_quota_config, usage_info)
-from users.models import AIUsageReservation, Institution
+from users.models import AIUsageReservation
 from users.permissions import get_user_capabilities
 from .views import OperationView
 
@@ -76,17 +74,3 @@ class SinglePlatformAdminSmoke(TestCase):
         confirm_ai_call(current, {'full_content': 'Complete answer'})
         confirm_ai_call(old)
         self.assertEqual(usage_info(self.student)['used'], 1)
-
-    def test_course_community_writes_use_platform_scope_for_new_accounts(self):
-        from faq_system.views import QuestionListCreateView
-        from study_room.views import ChatMessageListView
-        scope = Institution.objects.create(name='Isolated course scope', slug='isolated-course-scope')
-        request = SimpleNamespace(user=self.student, FILES={}, data={})
-        with override_settings(UNIMIND_CONTENT_INSTITUTION_ID=str(scope.pk)):
-            for view_class in (QuestionListCreateView, ChatMessageListView):
-                view, serializer = view_class(), Mock()
-                view.request = request
-                view.perform_create(serializer)
-                self.assertEqual(serializer.save.call_args.kwargs['institution'], scope)
-        self.student.refresh_from_db()
-        self.assertIsNone(self.student.institution_id)

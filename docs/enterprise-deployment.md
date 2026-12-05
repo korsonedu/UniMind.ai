@@ -55,20 +55,9 @@ REDIS_URL=redis://:password@localhost:6379/0
 CACHE_REDIS_URL=redis://:password@localhost:6379/1
 ```
 
-### 3. 模块开关
+### 3. 应用模块
 
-通过 `ENABLED_APPS` 环境变量控制启用哪些 Django app：
-
-```bash
-# 全部启用（默认）
-ENABLED_APPS=all
-
-# 仅启用核心模块
-ENABLED_APPS=users,quizzes,courses,ai_assistant,ai_engine
-
-# 企业版精简（不要支付、自习室、文章、面试、FAQ）
-ENABLED_APPS=core,users,quizzes,courses,ai_assistant,ai_engine,notifications
-```
+标准部署统一加载完整应用。用户、课程和知识树共用模型及迁移。答疑与自习室已停用，相关应用保留历史记录和迁移。
 
 ### 4. 数据库初始化
 
@@ -76,7 +65,6 @@ ENABLED_APPS=core,users,quizzes,courses,ai_assistant,ai_engine,notifications
 cd backend
 python3 manage.py migrate
 python3 manage.py seed_xiaoyu
-python3 manage.py seed_exam_agent
 ```
 
 ### 5. 静态文件 & 前端构建
@@ -90,49 +78,21 @@ cd ../backend
 python3 manage.py collectstatic --noinput
 ```
 
+需要浏览器复习提醒时，将 VAPID 公钥作为 `VITE_VAPID_PUBLIC_KEY` 提供给前端构建，将配对私钥作为 `VAPID_PRIVATE_KEY` 提供给后端 Celery worker。`VAPID_CLAIMS_EMAIL` 填写推送服务联系邮箱。配置后先用自己的账号验证订阅和接收。
+
 ### 6. 启动服务
 
-**Docker Compose（推荐）：**
+**Docker Compose（推荐）**
 
-```yaml
-# docker-compose.yml
-version: '3.8'
-services:
-  db:
-    image: postgres:15
-    environment:
-      POSTGRES_DB: unimind
-      POSTGRES_USER: unimind
-      POSTGRES_PASSWORD: ${DB_PASSWORD}
-    volumes:
-      - pgdata:/var/lib/postgresql/data
-
-  redis:
-    image: redis:7-alpine
-    command: redis-server --requirepass ${REDIS_PASSWORD}
-
-  web:
-    build: .
-    ports:
-      - "8000:8000"
-    env_file: .env
-    depends_on: [db, redis]
-
-  celery:
-    build: .
-    command: celery -A school_system worker -l info
-    env_file: .env
-    depends_on: [db, redis]
-
-volumes:
-  pgdata:
-```
-
-从发布提交构建镜像时，传入当前提交号。镜像标签保存完整提交号，前端设置页显示缩写。
+在仓库根目录使用随代码提交的 `docker-compose.yml`。它同时启动 Web、Celery worker 和负责定时任务的 Celery Beat。
 
 ```bash
 docker compose build --build-arg "UNIMIND_BUILD_REVISION=$(git rev-parse HEAD)"
+docker compose up -d db redis web celery celery-beat
+docker compose ps
 ```
+
+镜像标签保存完整提交号，前端设置页显示缩写。
 
 **Systemd（备选）：**
 
@@ -167,10 +127,7 @@ server {
         alias /opt/unimind/UniMindCode/backend/staticfiles/;
     }
 
-    location /media/ {
-        alias /opt/unimind/UniMindCode/backend/media/;
-    }
-
+    # /media/ 随其他请求进入 Django，由应用校验文件权限。
     location / {
         proxy_pass http://127.0.0.1:8000;
         proxy_set_header Host $host;

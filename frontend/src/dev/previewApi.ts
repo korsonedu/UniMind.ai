@@ -10,9 +10,12 @@ import { agentDemoScenes, buildDemoHistory, demoSceneForMessage } from './agentD
 
 if (!import.meta.env.DEV) throw new Error('Development fixtures only.');
 
+// Use Vite's dev server URL so production asset processing leaves the fixture alone.
+const demoVideoUrl = new URL(`${import.meta.env.BASE_URL}src/dev/fixtures/demo-knowledge.mp4`, location.origin).href;
+
 // Local fixtures only. Never persist a preview identity or call a production API.
 useAuthStore.persist.setOptions({ storage: { getItem: () => null, setItem: () => {}, removeItem: () => {} } });
-useAuthStore.setState({ user: { id: 0, username: 'learner_demo', nickname: '小林', role: 'student', avatar_url: '', avatar_style: '', avatar_seed: 'learner_demo', bio: '', is_member: true, has_completed_initial_assessment: true, institution_id: 0, institution_role: 'student', institution: { id: 0, name: '演示学习空间', slug: 'demo-learning', plan: 'growth', plan_label: 'Growth', is_plan_active: true, max_students: 100, student_count: 36, invite_slug: '' }, tour_dismissed_at: new Date().toISOString(), tour_panel_dismissed_at: new Date().toISOString() }, token: null });
+useAuthStore.setState({ user: { id: 0, username: 'learner_demo', nickname: '小林', role: 'student', avatar_url: '', avatar_style: '', avatar_seed: 'learner_demo', bio: '', is_member: true, has_completed_initial_assessment: true, institution_role: 'student', tour_dismissed_at: new Date().toISOString() }, token: null });
 const date = (offset = 0) => { const value = new Date(); value.setDate(value.getDate() + offset); return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' }).format(value); };
 // 180 days, 128 active dates, and exactly 2,460 practice attempts.
 const activeDayIndices = [...Array.from({ length: 110 }, (_, index) => Math.floor(index * 161 / 110)), ...Array.from({ length: 18 }, (_, index) => index + 162)];
@@ -22,8 +25,6 @@ const practiceWeightTotal = practiceWeights.reduce((sum, value) => sum + value, 
 const practiceCounts = practiceWeights.map(value => Math.floor(2460 * value / practiceWeightTotal));
 practiceCounts[practiceCounts.length - 1] += 2460 - practiceCounts.reduce((sum, value) => sum + value, 0);
 const heatmapDays = Array.from({ length: 180 }, (_, index) => ({ date: date(index - 179), count: practiceCounts[activeDayIndices.indexOf(index)] || 0 }));
-const memorySeries = heatmapDays.filter(day => day.count > 0).map((day, index) => ({ date: day.date, predicted: Number((.61 + index * .0018 + Math.sin(index * .3) * .02).toFixed(3)), actual: Number((.59 + index * .0021 + Math.sin(index * .3 + .4) * .035).toFixed(3)), count: Math.floor(day.count * .62) }));
-const reviewCount = memorySeries.reduce((sum, item) => sum + item.count, 0);
 let guest = new URLSearchParams(location.search).has('guest') || sessionStorage.getItem('unimind-preview-signed-out') === '1';
 const workspaceRole = new URLSearchParams(location.search).get('workspace');
 const role = workspaceRole === 'admin' ? 'teacher' : workspaceRole ? 'student' : sessionStorage.getItem('unimind-preview-role') || 'student';
@@ -31,9 +32,9 @@ if (workspaceRole) sessionStorage.setItem('unimind-preview-role', role);
 if (new URLSearchParams(location.search).has('personal')) sessionStorage.setItem('unimind-preview-personal', new URLSearchParams(location.search).get('personal') === '1' ? '1' : '0');
 const personalPreview = sessionStorage.getItem('unimind-preview-personal') === '1';
 const blockedFeatures = new URLSearchParams(location.search).getAll('blocked');
-const user = { ...useAuthStore.getState().user!, email: 'learner_demo@example.com', id: 1, institution_id: 1, institution: { ...useAuthStore.getState().user!.institution!, id: 1 },
+const user = { ...useAuthStore.getState().user!, email: 'learner_demo@example.com', id: 1,
   role: (role === 'admin' ? 'admin' : 'student') as 'student' | 'admin', institution_role: role === 'teacher' ? 'owner' : 'student',
-  is_admin: role === 'admin', is_institution_admin: role === 'teacher', is_institution_owner: role === 'teacher', is_institution_teacher: role === 'teacher' };
+  is_admin: role === 'admin' };
 useAuthStore.setState({ user: guest ? null : user });
 const kps = [{ id: 1, name: '金融学', description: '金融市场与货币政策', parent: null, level: 0, order: 0, questions_count: 24 }, { id: 2, name: '货币政策', description: '利率与货币政策传导', parent: 1, level: 1, order: 0, questions_count: 12 }];
 kps.push(...['资金时间价值', '现金流折现', '债券定价', '收益率与期限结构', '风险溢价', '久期与利率风险'].map((name, index) => ({ id: index + 3, name, description: ['未来现金流的现值与终值', '折现率与现金流的关系', '固定收益证券的估值', '不同期限收益率的联系', '承担风险所要求的额外回报', '债券价格对收益率的敏感程度'][index], parent: 1, level: 1, order: index + 1, questions_count: 8 + index * 2 })));
@@ -55,7 +56,6 @@ const createExam = (id: number, answers: { question_id: number; answer: string }
   return { id, kind: 'exam', title: '债券定价 · 随堂练习', status: 'completed', created_at: new Date().toISOString(), completed_at: new Date().toISOString(), total_questions: results.length, graded_count: results.length, failed_count: 0, pending_count: 0, total_score: correctCount * 10, max_score: results.length * 10, correct_count: correctCount, correct_rate: results.length ? Math.round(correctCount / results.length * 100) : 0, summary_text: '已完成逐题批改。巩固折现率与债券价格的关系，再尝试解释久期的作用。', kp_breakdown: [{ kp_id: 2, kp_name: '债券定价', correct_rate: results.length ? Math.round(correctCount / results.length * 100) : 0 }], href: `/tests/results/${id}`, results };
 };
 const examCorrectCounts = [17, 19, 21, 20, 23, 22, 25, 24, 26, 25, 27, 28];
-const examEloChanges = [-6, -2, 4, -1, 9, 5, 14, 10, 16, 12, 20, 24];
 const exams = examCorrectCounts.map((correctCount, index) => {
   const answers = Array.from({ length: 30 }, (_, position) => {
     const question = bondQuestions[position % bondQuestions.length];
@@ -63,7 +63,7 @@ const exams = examCorrectCounts.map((correctCount, index) => {
     return { question_id: question.id, answer: question.q_type === 'objective' ? question.options[correct ? 0 : 1] : correct ? '10 年期债券的价格更敏感，因为更远期现金流对折现率更敏感。' : '暂不确定' };
   });
   const exam = createExam(12 - index, answers);
-  return { ...exam, title: `债券定价 · 第 ${index + 1} 轮巩固`, total_score: correctCount, max_score: 30, elo_change: examEloChanges[index], results: exam.results.map(result => ({ ...result, score: result.is_correct ? 1 : 0, max_score: 1 })), created_at: `${date(-1 - (11 - index) * 13)}T08:30:00Z`, completed_at: `${date(-1 - (11 - index) * 13)}T08:42:00Z` };
+  return { ...exam, title: `债券定价 · 第 ${index + 1} 轮巩固`, total_score: correctCount, max_score: 30, results: exam.results.map(result => ({ ...result, score: result.is_correct ? 1 : 0, max_score: 1 })), created_at: `${date(-1 - (11 - index) * 13)}T08:30:00Z`, completed_at: `${date(-1 - (11 - index) * 13)}T08:42:00Z` };
 }).reverse();
 const albums = ['金融学基础', '固定收益与投资', '公司金融', '经济学与分析方法'].map((name, index) => ({ id: index + 1, name }));
 const courseTitles = ['金融市场与利率', '货币政策的传导', '风险与收益', '现金流折现与债券定价', '收益率曲线与期限结构', '久期与利率风险', '资本预算与投资决策', '资本结构与企业价值', '财务报表分析', '市场结构与定价', '宏观经济与政策组合', '统计推断与金融数据'];
@@ -74,20 +74,20 @@ const courses = courseTitles.map((title, index) => {
   const duration = 2700 + index % 4 * 420;
   const courseware = 'data:text/plain;charset=utf-8,' + encodeURIComponent(`${title} · 学习讲义\n\n学习目标：${courseTopics[index]}。\n\n一、概念与适用条件\n梳理核心定义，明确变量和假设。\n\n二、推导与例题\n先建立经济直觉，再完成公式推导与数值计算。\n\n三、复习清单\n用自己的话解释关键关系；独立完成例题；记录易混淆的概念。`);
   const references = 'data:text/plain;charset=utf-8,' + encodeURIComponent(`${title} · 课后练习与阅读提要\n\n1. 整理${courseTopics[index]}之间的逻辑关系。\n2. 改变例题中的一个条件，重新判断结论。\n3. 对照课程讲义，解释计算结果的经济含义。\n\n本资料为虚构演示账号的本地示例，不包含真实学员资料。`);
-  return { id: index + 1, title, description: `围绕${courseTopics[index]}，结合概念讲解、推导和案例练习建立完整理解。`, subject_name: index < 9 ? '金融学' : '经济学', module: album.id, module_name: album.name, module_sort_order: album.id - 1, album, album_name: album.name, tags: [index < 9 ? '金融学' : '经济学', index < 3 ? '基础' : '进阶'], courseware, reference_materials: references, knowledge_points: [index % 7 + 2], video_file: '/demos/demo-knowledge.mp4', cover_image: '', created_at: `${date(-179 + index * 7)}T01:00:00Z`, knowledge_point: index % 7 + 2, video_url: '', thumbnail: '', duration, elo_reward: 20, sort_order: index, materials: [], progress: index < 6 ? { last_position: duration, is_finished: true, updated_at: `${completionDates[index]}T09:20:00Z` } : index < 9 ? { last_position: Math.round(duration * [.63, .32, .18][index - 6]), is_finished: false, updated_at: `${date(-1 - (index - 6) * 2)}T10:15:00Z` } : null };
+  return { id: index + 1, title, description: `围绕${courseTopics[index]}，结合概念讲解、推导和案例练习建立完整理解。`, subject_name: index < 9 ? '金融学' : '经济学', module: album.id, module_name: album.name, module_sort_order: album.id - 1, album, album_name: album.name, tags: [index < 9 ? '金融学' : '经济学', index < 3 ? '基础' : '进阶'], courseware, reference_materials: references, knowledge_points: [index % 7 + 2], video_file: demoVideoUrl, cover_image: '', created_at: `${date(-179 + index * 7)}T01:00:00Z`, knowledge_point: index % 7 + 2, video_url: '', thumbnail: '', duration, sort_order: index, materials: [], progress: index < 6 ? { last_position: duration, is_finished: true, updated_at: `${completionDates[index]}T09:20:00Z` } : index < 9 ? { last_position: Math.round(duration * [.63, .32, .18][index - 6]), is_finished: false, updated_at: `${date(-1 - (index - 6) * 2)}T10:15:00Z` } : null };
 });
 const articles = [{ id: 1, title: '理解货币政策的传导', content: '<p>从政策利率、融资成本与消费投资三个环节理解货币政策。</p>', summary: '政策利率如何影响经济活动', tags: ['金融学'], author_display_name: 'UniMind', created_at: date(-2), updated_at: date(-1), view_count: 36 }];
 const notifications = [{ id: 1, ntype: 'exam', title: '你的随堂练习已完成批改', content: '债券定价 · 3 道题，打开查看逐题复盘与下一步建议。', link: '/tests/results/1', is_read: false, created_at: `${date()}T07:30:00Z` }];
 const watchLater: { course: number; created_at: string }[] = [8, 10, 11, 12].map((course, index) => ({ course, created_at: `${date(-index - 1)}T08:00:00Z` }));
 const courseActivity = activeDays.map((day, index) => {
   const completed = completionDates.indexOf(day);
-  return { date: day, course: completed >= 0 ? completed + 1 : index < 110 ? index % 6 + 1 : index % 3 + 7, watched_seconds: 900 + index * 317 % 1700, completions: completed >= 0 ? 1 : 0, elo_earned: completed >= 0 ? 20 : 0 };
+  return { date: day, course: completed >= 0 ? completed + 1 : index < 110 ? index % 6 + 1 : index % 3 + 7, watched_seconds: 900 + index * 317 % 1700, completions: completed >= 0 ? 1 : 0 };
 });
 let learningGoal: { title: string; deadline: string; courses: number[] } | null = JSON.parse(sessionStorage.getItem('unimind-preview-demo-goal') || JSON.stringify({ title: '金融学核心体系 · 第三阶段', deadline: date(21), courses: [1, 2, 3, 4, 5, 6, 7, 8, 9] }));
 const dashboard: DashData = {
   stats: { streak_days: 18, weekly_activity: heatmapDays.slice(-7).reduce((sum, day) => sum + day.count, 0), accuracy: 82, total_attempted: 2460, attempted_questions: 1280, total_attempts: 2460, last_accuracy: 82, lifetime_accuracy: 79.5, has_attempts: true, is_new_user: new URLSearchParams(location.search).has('new'), today_checked_in: true, checkin_streak: 18, checkin_history: heatmapDays.map(day => ({ date: day.date, checked_in: day.count > 0 })),
     heatmap_days: heatmapDays,
-  }, reviews: { due_count: 8 }, exams: exams.map(exam => ({ id: exam.id, total_score: exam.total_score, max_score: exam.max_score, percentage: exam.correct_rate, elo_change: exam.elo_change, created_at: exam.created_at })),
+  }, reviews: { due_count: 8 }, exams: exams.map(exam => ({ id: exam.id, total_score: exam.total_score, max_score: exam.max_score, percentage: exam.correct_rate, created_at: exam.created_at })),
 };
 let history: Message[] = buildDemoHistory(date());
 const archivedConversations = [
@@ -173,7 +173,7 @@ api.defaults.adapter = async config => {
     case '/ai/reset/': break;
     case '/ai/feedback/': history = history.map(message => message.id === payload.message_id ? { ...message, feedback: payload.feedback } : message); break;
     case '/csrf/': data = { csrf_token: 'local-preview' }; break;
-    case '/users/institution/me/features/': data = { features: [...Object.values(FEATURES), 'learning.memory.connectors'].filter(feature => !blockedFeatures.includes(feature)), is_platform_admin: false, has_course_catalog: !personalPreview, institution: personalPreview ? null : user.institution, usage: null }; break;
+    case '/users/institution/me/features/': data = { features: [...Object.values(FEATURES), 'learning.memory.connectors'].filter(feature => !blockedFeatures.includes(feature)), is_platform_admin: false, has_course_catalog: !personalPreview }; break;
     case '/notifications/unread-count/': data = { unread_count: notifications.filter(item => !item.is_read).length }; break;
     case '/notifications/': data = notifications; break;
     case '/notifications/read/': notifications.forEach(item => { item.is_read = true; }); break;
@@ -185,7 +185,7 @@ api.defaults.adapter = async config => {
       const completed = courses.filter(course => learningGoal?.courses.includes(course.id) && course.progress?.is_finished).length;
       data = learningGoal ? { ...learningGoal, total_courses: learningGoal.courses.length, completed_courses: completed, progress_percent: learningGoal.courses.length ? Math.round(completed / learningGoal.courses.length * 100) : 0 } : null; break;
     }
-    case '/courses/learning-activity/': data = { today: date(), tracking_started_at: date(-179), days: courseActivity, totals: courses.map(item => ({ course: item.id, watched_seconds: courseActivity.filter(day => day.course === item.id).reduce((sum, day) => sum + day.watched_seconds, 0), completions: courseActivity.filter(day => day.course === item.id).reduce((sum, day) => sum + day.completions, 0), elo_earned: courseActivity.filter(day => day.course === item.id).reduce((sum, day) => sum + day.elo_earned, 0) })) }; break;
+    case '/courses/learning-activity/': data = { today: date(), tracking_started_at: date(-179), days: courseActivity, totals: courses.map(item => ({ course: item.id, watched_seconds: courseActivity.filter(day => day.course === item.id).reduce((sum, day) => sum + day.watched_seconds, 0), completions: courseActivity.filter(day => day.course === item.id).reduce((sum, day) => sum + day.completions, 0) })) }; break;
     case '/courses/watch-later/': data = watchLater; break;
     case '/courses/albums/': data = albums; break;
     case '/courses/': {
@@ -193,8 +193,6 @@ api.defaults.adapter = async config => {
       data = params.has('page_size') ? { items: filtered, total_pages: 1, count: filtered.length } : filtered; break;
     }
     case '/quizzes/knowledge-points/': data = kps; break;
-    case '/users/me/knowledge-mastery/': data = { '1': 'learning', '2': 'learning', '3': 'mastered', '4': 'mastered', '5': 'learning', '6': 'learning', '7': 'unlearned', '8': 'learning' }; break;
-    case '/articles/': data = { articles, tag_stats: [{ tag: '金融学', count: 1 }], total_pages: 1 }; break;
     case '/quizzes/stats/': data = { review_goal: 8, new_questions: 10, at_risk_count: 3, recommended_questions: 18, estimated_minutes: 20, weak_focus_count: 2 }; break;
     case '/quizzes/questions/': {
       const ids = params.get('ids')?.split(',').map(Number);
@@ -205,15 +203,8 @@ api.defaults.adapter = async config => {
     }
     case '/quizzes/favorite/toggle/': { const question = practiceQuestions.find(question => question.id === payload.question_id)!; question.is_favorite = !question.is_favorite; data = { is_favorite: question.is_favorite }; break; }
     case '/quizzes/mastered/toggle/': { const question = practiceQuestions.find(question => question.id === payload.question_id)!; question.is_mastered = !question.is_mastered; data = { is_mastered: question.is_mastered }; break; }
-    case '/quizzes/submit-exam/': { const exam = createExam(Date.now(), payload.answers || []); exams.unshift({ ...exam, elo_change: 0 }); data = { exam_id: exam.id, status: exam.status, href: exam.href }; break; }
+    case '/quizzes/submit-exam/': { const exam = createExam(Date.now(), payload.answers || []); exams.unshift(exam); data = { exam_id: exam.id, status: exam.status, href: exam.href }; break; }
     case '/quizzes/exams/': data = { items: exams }; break;
-    case '/quizzes/memorix/curve/': {
-      const windowDays = Number(params.get('window_days') || 90);
-      const series = memorySeries.filter(item => item.date >= date(-windowDays));
-      const count = series.reduce((sum, item) => sum + item.count, 0);
-      data = { window_days: windowDays, time_series: series, fit_curve: [], metrics: { review_count: count, rmse: .036, mae: .029, avg_predicted: series.reduce((sum, item) => sum + item.predicted * item.count, 0) / count, avg_actual: series.reduce((sum, item) => sum + item.actual * item.count, 0) / count }, profile: { last_optimized_at: `${date(-1)}T08:00:00Z`, current_loss: .036, total_reviews_used: reviewCount } }; break;
-    }
-    case '/quizzes/memorix/optimization-history/': data = { results: Array.from({ length: 6 }, (_, index) => ({ id: index + 1, improvement_ratio: .045 - index * .004, reviews_used: reviewCount - index * 140, accepted: true, created_at: `${date(-1 - index * 14)}T08:00:00Z` })) }; break;
     case '/quizzes/wrong-questions/insights/': data = { overview: { wrong_questions: 2, wrong_attempts: 5 }, recommended_drills: [{ drill_type: 'cause', drill_key: 'concept', drill_label: '概念理解', question_count: 2, question_ids: [103, 101], recommended_questions: 2 }, { drill_type: 'knowledge_point', drill_key: '2', drill_label: '货币政策', question_count: 2, question_ids: [103, 101], recommended_questions: 2 }], cause_breakdown: [{ cause_key: 'concept', cause_label: '概念理解', question_count: 2, wrong_attempts: 5, ratio: 1 }], knowledge_point_breakdown: [{ knowledge_point_id: 2, knowledge_point_name: '货币政策', question_count: 2, avg_wrong_count: 2.5 }] }; break;
     case '/payments/orders/': data = []; break;
     case '/payments/referral/': data = { url: `${location.origin}/register?ref=PREVIEW&preview=1&guest=1` }; break;
@@ -243,8 +234,8 @@ api.defaults.adapter = async config => {
       }
       else if (/^\/courses\/\d+\/outline\/$/.test(path)) data = { status: 'completed', items: ['课程导入', '利率的基本含义', '名义利率与实际利率', '资金的时间价值', '债券价格与收益率', '期限结构', '风险溢价', '政策利率', '金融市场的联系', '案例讨论', '本节回顾', '思考与练习'].map((title, index) => ({ index, title, timestamp: index * 90, description: index === 0 ? '从一笔未来现金流出发，理解债券估值的思路。' : '' })) };
       else if (/^\/courses\/\d+\/transcript\/$/.test(path)) data = { status: 'completed', segments: [{ start: 0, end: 90, text: '债券的价格取决于未来现金流及其折现率。市场收益率上升时，现金流的现值会下降。' }], full_text: '债券的价格取决于未来现金流及其折现率。市场收益率上升时，现金流的现值会下降。' };
-      else if (/^\/courses\/\d+\/progress\/$/.test(path)) data = { elo_added: 0 };
-      else if (/^\/courses\/\d+\/$/.test(path)) data = { ...courses.find(c => c.id === Number(path.split('/')[2])), video_file: '/demos/demo-knowledge.mp4', ai_outline_enabled: true };
+      else if (/^\/courses\/\d+\/progress\/$/.test(path)) data = { status: 'ok' };
+      else if (/^\/courses\/\d+\/$/.test(path)) data = { ...courses.find(c => c.id === Number(path.split('/')[2])), video_file: demoVideoUrl, ai_outline_enabled: true };
       else if (/^\/courses\/\d+\/watch-later\/$/.test(path)) { const course = Number(path.split('/')[2]); if (config.method === 'delete') { const index = watchLater.findIndex(item => item.course === course); if (index >= 0) watchLater.splice(index, 1); } else { const item = { course, created_at: new Date().toISOString() }; if (!watchLater.some(item => item.course === course)) watchLater.push(item); data = item; } }
       else if (/^\/courses\/albums\/\d+\/courses\/$/.test(path)) data = courses.filter(course => course.album.id === Number(path.split('/')[3]));
       else if (/^\/articles\/\d+\/$/.test(path)) data = articles[0];

@@ -17,7 +17,7 @@ from core.file_validation import (validate_upload_file, IMAGE_EXTENSIONS, DOCUME
                                   IMAGE_MAX_BYTES, DOC_MAX_BYTES, VIDEO_MAX_BYTES)
 from courses.models import Course, VideoTranscript, CourseOutline
 from courses.views import _get_oss_bucket, OSS_PART_SIZE
-from users.quota import check_and_add_storage_usage, remove_storage_usage
+from users.quota import add_storage_usage, remove_storage_usage
 from .common import identity, managed, delete_files_after_commit
 
 FIELDS = {'video_file': ({'.mp4', '.m4v', '.webm', '.mov'}, VIDEO_MAX_BYTES),
@@ -133,7 +133,7 @@ def complete(request, data):
     from courses.signals import _get_file_size
     old_size = _get_file_size(old_file)
     remove_storage_usage(course.institution, old_size)
-    check_and_add_storage_usage(course.institution, actual_size)
+    add_storage_usage(course.institution, actual_size)
     # File side effects follow the committed metadata and audit transaction.
     Course.objects.filter(pk=course.pk).update(**{value['field']: value['key'], 'updated_at': timezone.now(),
         **({'is_published': False} if value['field'] == 'video_file' else {})})

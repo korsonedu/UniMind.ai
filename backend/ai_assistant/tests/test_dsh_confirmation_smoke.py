@@ -36,7 +36,7 @@ def test_diagnostic_requires_student_and_grades_once(auth_client, user, settings
     assert 'correct_answer' not in json.dumps(draft)
     assert not UserKnowledgeState.objects.exists()
     body = {'token': card['token'], 'answers': [{'question': {'id': question.pk, 'answer': 'FAKE'}, 'answer': 'B'}]}
-    url = '/api/ai/dsh/actions/confirm/'
+    url = '/api/ai/learning-actions/confirm/'
     assert auth_client.post(url, body, format='json').status_code == 400
     body['confirmed'] = True
     response = auth_client.post(url, body, format='json')
@@ -45,7 +45,7 @@ def test_diagnostic_requires_student_and_grades_once(auth_client, user, settings
     recorded = UserQuestionStatus.objects.get(user=user, question=question).last_review
     assert auth_client.post(url, body, format='json').data == response.data
     assert UserQuestionStatus.objects.get(user=user, question=question).last_review == recorded
-    assert auth_client.get(f"/api/ai/dsh/actions/{card['request_id']}/").data == response.data
+    assert auth_client.get(f"/api/ai/learning-actions/{card['request_id']}/").data == response.data
     changed = {**body, 'answers': [{'question': {'id': question.pk}, 'answer': 'A'}]}
     assert auth_client.post(url, changed, format='json').status_code == 409
     assert not FAQQuestion.objects.exists()
@@ -63,7 +63,7 @@ def test_retired_faq_cannot_create_or_confirm_a_draft(auth_client, user, setting
     with pytest.raises(PermissionDenied):
         execute_tool(user, 'create_faq_ticket', {'question_text': '合成提问'}, context['memory']['version'])
     token = signing.dumps({'kind': 'faq', 'user': user.pk}, salt=SALT)
-    response = auth_client.post('/api/ai/dsh/actions/confirm/', {'token': token, 'confirmed': True}, format='json')
+    response = auth_client.post('/api/ai/learning-actions/confirm/', {'token': token, 'confirmed': True}, format='json')
     assert response.status_code == 403
     assert not FAQQuestion.objects.exists()
 
@@ -79,7 +79,7 @@ def test_expired_or_deleted_source_cannot_write_and_task_token_cannot_confirm(au
     question = Question.objects.create(text='合成过期题', q_type='objective', correct_answer='A')
     card = prepare_diagnostic(user)['visual']['payload']
     body = {'token': card['token'], 'confirmed': True, 'answers': [{'question': {'id': question.pk}, 'answer': 'A'}]}
-    url = '/api/ai/dsh/actions/confirm/'
+    url = '/api/ai/learning-actions/confirm/'
     with patch('ai_assistant.services.dsh_actions.time.time', return_value=card['expires_at']+1):
         assert auth_client.post(url, body, format='json').status_code == 400
     assert not UserQuestionStatus.objects.exists() and not DshSubmission.objects.exists()
@@ -152,7 +152,7 @@ def test_legacy_diagnostic_confirmation_locks_source_until_commit(auth_client, u
                             format='json').status_code == 200
     source.refresh_from_db()
     assert source.response['deleted'] and DshSubmission.objects.count() == 1
-    assert auth_client.get(f"/api/ai/dsh/actions/{card['request_id']}/").data == result.data
+    assert auth_client.get(f"/api/ai/learning-actions/{card['request_id']}/").data == result.data
 
 
 @pytest.mark.django_db(transaction=True)
@@ -210,5 +210,4 @@ def test_ulr_diagnostic_completes_and_recovers_without_dsh(auth_client, user, se
         assert confirmed.status_code == 200 and confirmed.data['total_score'] == 1
         assert auth_client.post(url, body, format='json').data == confirmed.data
         assert auth_client.get(f"/api/ai/learning-actions/{card['request_id']}/").data == confirmed.data
-        assert auth_client.get(f"/api/ai/dsh/actions/{card['request_id']}/").data == confirmed.data
     assert DshSubmission.objects.count() == 1 and provider.call_count == 4

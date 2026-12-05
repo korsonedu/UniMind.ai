@@ -1,5 +1,5 @@
 from rest_framework import serializers
-from .models import User, DailyPlan, DailyCheckIn, Achievement, UserAchievement
+from .models import User, DailyCheckIn
 
 class UserSerializer(serializers.ModelSerializer):
     def to_representation(self, instance):
@@ -13,20 +13,15 @@ class UserSerializer(serializers.ModelSerializer):
         return data
 
     avatar_url = serializers.ReadOnlyField()
-    institution = serializers.SerializerMethodField()
     is_admin = serializers.SerializerMethodField()
-    is_institution_admin = serializers.SerializerMethodField()
-    is_institution_owner = serializers.SerializerMethodField()
-    is_institution_teacher = serializers.SerializerMethodField()
     role = serializers.SerializerMethodField()
     is_member = serializers.SerializerMethodField()
     institution_role = serializers.SerializerMethodField()
-    institution_id = serializers.SerializerMethodField()
 
     class Meta:
         model = User
-        fields = ('id', 'username', 'nickname', 'role', 'avatar_url', 'avatar_style', 'avatar_seed', 'bio', 'preferred_language', 'current_task', 'current_timer_end', 'today_focused_minutes', 'today_completed_tasks', 'allow_broadcast', 'show_others_broadcast', 'has_completed_initial_assessment', 'is_member', 'membership_tier', 'personal_plan', 'membership_expires_at', 'membership_source', 'is_admin', 'is_institution_admin', 'is_institution_owner', 'is_institution_teacher', 'institution', 'institution_role', 'institution_id', 'tour_dismissed_at', 'tour_panel_dismissed_at')
-        read_only_fields = ('id', 'username', 'role', 'avatar_url', 'is_member', 'membership_tier', 'personal_plan', 'membership_expires_at', 'membership_source', 'is_admin', 'is_institution_admin', 'is_institution_owner', 'is_institution_teacher', 'institution_role', 'institution_id', 'tour_dismissed_at', 'tour_panel_dismissed_at')
+        fields = ('id', 'username', 'nickname', 'role', 'avatar_url', 'avatar_style', 'avatar_seed', 'bio', 'preferred_language', 'has_completed_initial_assessment', 'is_member', 'membership_tier', 'personal_plan', 'membership_expires_at', 'membership_source', 'is_admin', 'institution_role', 'tour_dismissed_at')
+        read_only_fields = ('id', 'username', 'role', 'avatar_url', 'is_member', 'membership_tier', 'personal_plan', 'membership_expires_at', 'membership_source', 'is_admin', 'institution_role', 'tour_dismissed_at')
 
     def get_is_admin(self, obj):
         from .permissions import is_platform_admin
@@ -44,27 +39,6 @@ class UserSerializer(serializers.ModelSerializer):
 
     def get_institution_role(self, obj):
         return '' if self.get_is_admin(obj) else 'student'
-
-    def get_institution_id(self, obj):
-        return None
-
-    def get_is_institution_admin(self, obj):
-        return False
-
-    def get_is_institution_owner(self, obj):
-        return False
-
-    def get_is_institution_teacher(self, obj):
-        return False
-
-    def get_institution(self, obj):
-        return None
-
-class DailyPlanSerializer(serializers.ModelSerializer):
-    class Meta:
-        model = DailyPlan
-        fields = ('id', 'user', 'content', 'is_completed', 'completed_at', 'created_at')
-        read_only_fields = ('user',)
 
 class RegisterSerializer(serializers.ModelSerializer):
     username = serializers.CharField(required=False)
@@ -89,28 +63,3 @@ class DailyCheckInSerializer(serializers.ModelSerializer):
         model = DailyCheckIn
         fields = ('id', 'date', 'streak', 'created_at')
         read_only_fields = ('id', 'date', 'streak', 'created_at')
-
-
-class AchievementSerializer(serializers.ModelSerializer):
-    category_label = serializers.SerializerMethodField()
-
-    class Meta:
-        model = Achievement
-        fields = ('id', 'key', 'name', 'description', 'icon', 'category',
-                  'category_label', 'threshold')
-
-    def get_category_label(self, obj):
-        labels = {
-            'streak': '连续打卡', 'diagnostic': '首次诊断',
-            'question': '刷题里程碑', 'mastery': '掌握知识点',
-            'exam': '考试成绩', 'social': '社交互动',
-        }
-        return labels.get(obj.category, obj.category)
-
-
-class UserAchievementSerializer(serializers.ModelSerializer):
-    achievement = AchievementSerializer(read_only=True)
-
-    class Meta:
-        model = UserAchievement
-        fields = ('id', 'achievement', 'unlocked_at', 'progress')

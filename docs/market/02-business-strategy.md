@@ -187,15 +187,7 @@ Free（免费体验，14天全功能）
 
 ### 6.2 模块开关
 
-通过 `ENABLED_APPS` 环境变量控制启用模块：
-
-```bash
-# 全部启用（默认）
-ENABLED_APPS=all
-
-# 企业版精简（不含支付、自习室、文章、面试、FAQ）
-ENABLED_APPS=core,users,quizzes,courses,ai_assistant,ai_engine,notifications
-```
+当前部署的模块配置见 [企业部署说明](../enterprise-deployment.md)。
 
 ### 6.3 品牌定制
 

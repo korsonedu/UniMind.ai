@@ -151,40 +151,6 @@ def _auto_evaluate_trajectory(trajectory: AITrajectory) -> None:
         logger.warning("Auto-evaluation failed for trajectory %d", trajectory.id, exc_info=True)
 
 
-def evaluate_trajectory(
-    trajectory_id: int,
-    outcome: str,
-    outcome_metrics: Dict
-) -> bool:
-    """
-    评估一条轨迹的结果。
-
-    Args:
-        trajectory_id: 轨迹 ID
-        outcome: 结果类型 ('success', 'partial', 'failure')
-        outcome_metrics: 结果指标
-
-    Returns:
-        是否成功更新
-    """
-    try:
-        trajectory = AITrajectory.objects.get(id=trajectory_id)
-        trajectory.outcome = outcome
-        trajectory.outcome_metrics = outcome_metrics
-        trajectory.evaluated_at = timezone.now()
-        trajectory.save(update_fields=['outcome', 'outcome_metrics', 'evaluated_at'])
-        
-        logger.info("Evaluated trajectory %d: %s", trajectory_id, outcome)
-        return True
-    
-    except AITrajectory.DoesNotExist:
-        logger.warning("Trajectory %d not found", trajectory_id)
-        return False
-    except Exception as e:
-        logger.exception("Failed to evaluate trajectory: %s", e)
-        return False
-
-
 def get_trajectory_stats(user_id: int, days: int = 30) -> Dict:
     """
     获取用户的轨迹统计。
@@ -233,34 +199,3 @@ def get_trajectory_stats(user_id: int, days: int = 30) -> Dict:
         "avg_tool_calls": round(total_tool_calls / total, 1),
         "prompt_variants": variants
     }
-
-
-def get_successful_trajectories(
-    user_id: Optional[int] = None,
-    bot_type: Optional[str] = None,
-    min_mastery_delta: float = 0.2,
-    limit: int = 100
-) -> List[AITrajectory]:
-    """
-    获取成功的轨迹用于 prompt 优化。
-
-    Args:
-        user_id: 可选，限定用户
-        bot_type: 可选，限定 bot 类型
-        min_mastery_delta: 最小掌握率提升阈值
-        limit: 返回数量
-
-    Returns:
-        成功的轨迹列表
-    """
-    qs = AITrajectory.objects.filter(
-        outcome='success',
-        outcome_metrics__knowledge_mastery_delta__gte=min_mastery_delta
-    )
-    
-    if user_id:
-        qs = qs.filter(user_id=user_id)
-    if bot_type:
-        qs = qs.filter(bot__bot_type=bot_type)
-    
-    return list(qs.order_by('-created_at')[:limit])

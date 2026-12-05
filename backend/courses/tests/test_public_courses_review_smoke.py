@@ -30,9 +30,9 @@ def test_course_entry_does_not_open_articles(auth_client, user, settings):
     from articles.models import Article
     from users.models import CourseStudentStatus
     article = Article.objects.create(title='restricted article', content='private content')
-    assert auth_client.get('/api/articles/').status_code == 403
+    assert auth_client.get('/api/articles/').status_code == 404
     assert auth_client.get(f'/api/articles/{article.pk}/').status_code == 403
-    assert auth_client.post(f'/api/articles/{article.pk}/view/').status_code == 403
+    assert auth_client.post(f'/api/articles/{article.pk}/view/').status_code == 404
     CourseStudentStatus.objects.create(user=user, is_course_student=True)
     assert auth_client.get(f'/api/articles/{article.pk}/').json()['content'] == 'private content'
 

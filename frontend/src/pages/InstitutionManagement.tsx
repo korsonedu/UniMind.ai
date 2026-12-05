@@ -24,7 +24,7 @@ const statusNames = { published: '已发布', draft: '待发布', processing: '�
 
 export default function InstitutionManagement() {
   const setPageHeader = useSystemStore(state => state.setPageHeader);
-  useEffect(() => { setPageHeader('机构管理', ''); return () => setPageHeader('', ''); }, [setPageHeader]);
+  useEffect(() => { setPageHeader('机构管理'); return () => setPageHeader(''); }, [setPageHeader]);
   const { data, isPending, isError, refetch } = useWorkspace();
   const client = useQueryClient();
   const [params, setParams] = useSearchParams();

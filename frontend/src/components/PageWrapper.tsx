@@ -4,17 +4,16 @@ import { useSystemStore } from '@/store/useSystemStore';
 interface PageWrapperProps {
   children: React.ReactNode;
   title?: string;
-  subtitle?: string;
   action?: React.ReactNode;
 }
 
-export const PageWrapper = ({ children, title, subtitle, action }: PageWrapperProps) => {
+export const PageWrapper = ({ children, title, action }: PageWrapperProps) => {
   const setPageHeader = useSystemStore(state => state.setPageHeader);
 
   useEffect(() => {
-    setPageHeader(title ?? '', subtitle ?? '');
-    return () => setPageHeader('', '');
-  }, [title, subtitle, setPageHeader]);
+    setPageHeader(title ?? '');
+    return () => setPageHeader('');
+  }, [title, setPageHeader]);
 
   return (
     <div className="um-page-wrapper w-full space-y-4 um-motion-surface animate-in fade-in duration-[180ms] ease-out">
