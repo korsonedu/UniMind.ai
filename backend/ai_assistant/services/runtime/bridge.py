@@ -14,6 +14,7 @@ from ai_engine.tool_run import validate_arguments
 from ai_engine.config import get_model_for_task
 from ai_engine.tools import get_planner_tools
 from ai_assistant.models import AIChatMessage, Conversation
+from ai_assistant.prompt_sync import load_xiaoyu_image_prompt
 from ai_assistant.services.learning_experiments import EXPERIMENT_BUILDERS
 from ai_assistant.services.state.sdtm.memory_core import fact_snapshot
 from ai_assistant.services.tool_executor import PlannerToolExecutor, set_permitted_tools
@@ -244,7 +245,8 @@ def build_context(user, message, recent_messages=None, chat_context=None, *, ulr
             'model': get_model_for_task('assistant.chat.planner')['model'],
             'max_requests': 4, 'max_tokens': 4096 if ulr else 1024, 'max_request_bytes': 65536,
         },
-        'system_prompt': ulr_system_prompt() if ulr else (prompt_dir / 'dsh_system_prompt.txt').read_text(),
+        'system_prompt': (ulr_system_prompt() if ulr else
+                          (prompt_dir / 'dsh_system_prompt.txt').read_text() + load_xiaoyu_image_prompt()),
     }
     from users.feature_access import has_learning_feature
     instructions, turn_context = [], {}

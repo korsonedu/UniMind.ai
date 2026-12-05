@@ -5,6 +5,11 @@ FALLBACK_FAST = 'deepseek-flash'  # DeepSeek V4.1 Flash，原生支持图文输�
 FALLBACK_VISION = FALLBACK_FAST
 DEFAULT_MODEL = FALLBACK_FAST
 DEFAULT_BASE_URL = 'https://api.deepseek.com/v1/chat/completions'
+XIAOYU_ARTIFACT_GENERATE = 'assistant.artifact.generate'
+
+
+def xiaoyu_artifact_glm_key():
+    return os.getenv('UNIMIND_XIAOYU_ARTIFACT_GLM_API_KEY', '').strip()
 
 # Per-task model routing table.
 # Each task → (per_task_env_key, circuit-breaker policy tier).
@@ -130,6 +135,16 @@ def get_model_for_task(operation: str = 'general'):
       2. LLM_MODEL when no task prefix matches
       3. shared AI_MODEL_FAST override or DeepSeek V4.1 Flash
     """
+    if operation == XIAOYU_ARTIFACT_GENERATE:
+        if api_key := xiaoyu_artifact_glm_key():
+            return {
+                'api_key': api_key,
+                'base_url': 'https://open.bigmodel.cn/api/paas/v4/chat/completions',
+                'model': 'glm-5.4',
+                'thinking': 'high',
+                'output_token_field': 'max_tokens',
+            }
+        operation = 'assistant.chat.planner'
     model = _get_global_model()
     thinking = None
 
@@ -164,6 +179,8 @@ def messages_contain_images(messages) -> bool:
 def get_vision_model_for_task(operation: str = 'general'):
     """Select the vision model, with optional dedicated model, endpoint and key overrides."""
     base_cfg = get_model_for_task(operation)
+    if operation == XIAOYU_ARTIFACT_GENERATE and 'output_token_field' in base_cfg:
+        return base_cfg
     vision_model = os.getenv('AI_MODEL_VISION') or FALLBACK_VISION
     vision_base_url = os.getenv('AI_VISION_BASE_URL') or base_cfg['base_url']
     vision_api_key = os.getenv('AI_VISION_API_KEY') or base_cfg['api_key']
