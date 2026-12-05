@@ -2,13 +2,89 @@
 import base64
 import hashlib
 import json
+import re
 import subprocess
 import sys
 
 from playwright.sync_api import Error, expect, sync_playwright
 
 
+def preview_static_artifact(data):
+    source = data['document']
+    if re.search(r'<\s*(?:script|iframe|frame|object|embed|link|base|form|svg|canvas|img|video|audio)\b', source, re.I):
+        return {'ok': False, 'errors': ['静态图包含可执行、可导航或外部资源元素，请改为自包含的 HTML/CSS。'],
+                'screenshots': []}
+    source = re.sub(r'<\s*meta\b[^>]*>', '', source, flags=re.I)
+    document = (
+        '<!doctype html><meta charset="utf-8">'
+        '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; '
+        'base-uri \'none\'; form-action \'none\'">'
+        '<style>*{box-sizing:border-box}body{display:flow-root;margin:0;font-family:system-ui,sans-serif}figure{margin:0}</style>'
+        + source
+    )
+    errors, screenshots = [], []
+    with sync_playwright() as playwright:
+        launch = {'channel': 'chrome'} if sys.platform == 'darwin' else {}
+        browser = playwright.chromium.launch(headless=True, chromium_sandbox=sys.platform != 'darwin', **launch)
+        context = browser.new_context(service_workers='block', accept_downloads=False, java_script_enabled=False, device_scale_factor=1,
+                                      viewport={'width': 640, 'height': 1200}, reduced_motion='reduce')
+        context.route('**/*', lambda route: route.abort())
+        page = context.new_page()
+        page.set_content(document, wait_until='load', timeout=2500)
+        body = page.locator('body')
+        for width in (640, 354):
+            page.set_viewport_size({'width': width, 'height': 1200})
+            details = body.evaluate('''body => {
+                const inactiveOffsets = [...body.querySelectorAll('*')].filter(node => {
+                    const style = getComputedStyle(node), box = node.getBoundingClientRect();
+                    return box.width && box.height && style.position === 'static' &&
+                        [style.left, style.right, style.top, style.bottom].some(value => value !== 'auto');
+                }).map(node => node.className || node.tagName);
+                const clipped = [...body.querySelectorAll('[data-diagram-part]')].filter(node => {
+                    const box = node.getBoundingClientRect();
+                    if (!box.width || !box.height || box.left < -1 || box.right > innerWidth + 1) return true;
+                    for (let parent = node.parentElement; parent && parent !== body; parent = parent.parentElement) {
+                        const style = getComputedStyle(parent), bounds = parent.getBoundingClientRect();
+                        if (style.overflowX !== 'visible' && (box.left < bounds.left - 1 || box.right > bounds.right + 1)
+                            || style.overflowY !== 'visible' && (box.top < bounds.top - 1 || box.bottom > bounds.bottom + 1)) {
+                            return true;
+                        }
+                    }
+                    return false;
+                }).map(node => node.getAttribute('data-diagram-part').slice(0, 80));
+                return {
+                    width: document.documentElement.scrollWidth,
+                    height: Math.ceil(Math.max(body.scrollHeight, body.getBoundingClientRect().height)),
+                    offsets: inactiveOffsets.map(String).map(name => name.slice(0, 80)).slice(0, 4),
+                    clipped: clipped.slice(0, 4),
+                };
+            }''')
+            if details['width'] > width + 1:
+                errors.append(f'{width}px 画面实际宽 {details["width"]}px，发生横向溢出。')
+            if details['clipped']:
+                errors.append(f'{width}px 图示部件被遮挡或裁切：' + '、'.join(details['clipped']))
+            for name in details['offsets']:
+                issue = f'元素 {name} 的 position 为 static，left/right/top/bottom 定位值没有生效。'
+                if issue not in errors:
+                    errors.append(issue)
+            height = details['height']
+            if height < 20 or height > 1200:
+                errors.append(f'{width}px 画面高度 {height}px，超出可完整预览的范围。')
+                continue
+            if data.get('capture_screenshots'):
+                png = page.screenshot(clip={'x': 0, 'y': 0, 'width': width, 'height': height},
+                                      type='png', scale='css', animations='disabled', timeout=3000)
+                if len(png) <= 512 * 1024:
+                    screenshots.append({'id': f'artifact-{width}', 'width': width, 'height': height,
+                                        'phase': 'artifact', 'sha256': hashlib.sha256(png).hexdigest(),
+                                        'png': base64.b64encode(png).decode('ascii')})
+        browser.close()
+    return {'ok': not errors, 'errors': errors[:6], 'screenshots': screenshots}
+
+
 def run(data):
+    if data.get('kind') == 'static_artifact':
+        return preview_static_artifact(data)
     capture = data.get('capture_screenshots', False)
     initial_selector = data.get('initial_selector')
     if capture and sys.platform.startswith('linux'):

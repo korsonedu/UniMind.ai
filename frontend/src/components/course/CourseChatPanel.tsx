@@ -248,7 +248,7 @@ function CourseChatSession({ courseId, videoRef, onSeek, mode, visible, onModeCh
                 {anchor?.visual && message.role === 'user' && <CourseVisualPreview visual={anchor.visual} />}
                 {message.toolStep ? <ToolStepMessage step={message.toolStep} /> : <>
                   {(message.metadata?.dsh_cards as VisualData[] | undefined)?.map((visual, cardIndex) => <InlineVisualCard key={cardIndex} visual={visual} />)}
-                  <ChatBubble native compact msg={message} isUser={message.role === 'user'} index={index} streaming={message.streaming} markdownComponents={courseCitationComponents(message.metadata?.course_context, courseId, onSeek)} />
+                  <ChatBubble generatedImages native compact msg={message} isUser={message.role === 'user'} index={index} streaming={message.streaming} markdownComponents={courseCitationComponents(message.metadata?.course_context, courseId, onSeek)} />
                 </>}
                 {anchor?.start_seconds !== undefined && anchor.end_seconds !== undefined && message.role === 'assistant' && <button type="button" className="um-course-chat-source" onClick={() => onSeek(anchor.start_seconds!)}><Clock size={13} />{t('讲稿参考')} {formatDuration(anchor.start_seconds)}–{formatDuration(anchor.end_seconds)}</button>}
                 {anchor && message.role === 'assistant' && !message.toolStep && message.id && !message.streaming && <div className="um-course-chat-note">
