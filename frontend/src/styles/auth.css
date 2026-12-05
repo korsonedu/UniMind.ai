@@ -38,25 +38,16 @@
 .um-auth-native .um-auth-wordmark { -webkit-app-region: no-drag; }
 .dark .um-auth-shell { --auth-bg: #1c1e1b; --auth-surface: #252823; --auth-ink: #e9ece4; --auth-muted: #a0a69b; --auth-line: #3c4137; --auth-field: #2c3029; --auth-accent: #657959; }
 .um-auth-shell.um-auth-login {
-  --auth-bg: #f6f7fa;
-  --auth-surface: #ffffff;
-  --auth-ink: #252a3a;
-  --auth-muted: #666e80;
-  --auth-line: #dce1eb;
-  --auth-field: #f3f5f9;
-  --auth-accent: #394568;
-  --auth-on-accent: #fff;
+  --auth-bg: var(--um-color-canvas);
+  --auth-surface: var(--um-color-surface);
+  --auth-ink: var(--um-color-text);
+  --auth-muted: var(--um-color-text-muted);
+  --auth-line: var(--um-color-border);
+  --auth-field: var(--um-surface-3);
+  --auth-accent: var(--um-color-accent);
+  --auth-on-accent: var(--um-color-on-accent);
+  font-family: var(--um-font-family);
   background: var(--auth-bg);
-}
-.dark .um-auth-shell.um-auth-login {
-  --auth-bg: #171a23;
-  --auth-surface: #202431;
-  --auth-ink: #eef0f8;
-  --auth-muted: #abb2c6;
-  --auth-line: #394055;
-  --auth-field: #282d3c;
-  --auth-accent: #aab7f2;
-  --auth-on-accent: #161c31;
 }
 .um-auth-login .um-auth-topbar { justify-content: flex-end; }
 .um-auth-login .um-auth-panel { max-width: 416px; box-shadow: 0 22px 48px -36px #26345140; }

@@ -54,12 +54,15 @@ export function DesktopAuthorize() {
     finally { setPending(false); }
   };
 
-  return <AuthLayout title={callback ? t('登录已确认') : t('登录 UniMind.ai App')} subtitle={callback ? t('请返回 App 完成登录。') : undefined}>
-    {error && <p role="alert" className="mb-5 text-sm text-red-600">{error}</p>}
-    {callback ? <Button asChild className="um-auth-submit"><a href={callback}>{t('打开 UniMind.ai')}</a></Button> : user ? <div className="space-y-4">
-      <div className="um-auth-account"><span className="um-auth-avatar" aria-hidden="true">{user.nickname.slice(0, 1)}</span><div><p className="um-auth-account-name">{user.nickname}</p><p className="um-auth-account-email">{user.email}</p></div></div>
+  return <AuthLayout focused accountForm="desktop-authorize" title={callback ? t('登录已确认') : t('登录 UniMind.ai App')} subtitle={callback ? t('请返回 App 完成登录。') : undefined}>
+    {error && <p role="alert" className="mb-4 text-sm text-[var(--um-color-danger)]">{error}</p>}
+    {user && <div className="um-auth-account">
+      <span className="um-auth-avatar" aria-hidden="true">{user.nickname.slice(0, 1)}</span>
+      <div><p className="um-auth-account-name">{user.nickname}</p><p className="um-auth-account-email">{user.email}</p></div>
+    </div>}
+    {callback ? <Button asChild className="um-auth-submit"><a href={callback}>{t('打开 UniMind.ai')}</a></Button> : user ? <>
       <Button className="um-auth-submit" disabled={pending} onClick={() => void confirm(user)}>{pending ? t('正在确认登录…') : t('重试登录 App')}</Button>
-      <Button variant="ghost" className="um-auth-secondary" disabled={pending} onClick={() => void switchAccount()}>{t('使用其他账号')}</Button>
-    </div> : !error && <p role="status" className="text-sm text-muted-foreground">{t('正在确认账号…')}</p>}
+      <Button variant="ghost" className="um-auth-secondary mt-2" disabled={pending} onClick={() => void switchAccount()}>{t('使用其他账号')}</Button>
+    </> : !error && <p role="status" className="um-auth-status">{t('正在确认账号…')}</p>}
   </AuthLayout>;
 }
