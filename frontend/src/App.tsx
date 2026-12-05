@@ -22,6 +22,7 @@ import { PageLoader } from '@/components/PageLoader';
 import api from '@/lib/api';
 import { Toaster, toast } from 'sonner';
 import { App as NativeApp } from '@capacitor/app';
+import { Capacitor } from '@capacitor/core';
 import { isNativeOffline, keepNativeSession } from '@/lib/offlineSession';
 import { getServerOrigin, isNativePlatform } from '@/lib/serverConfig';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
@@ -283,9 +284,18 @@ function InstitutionPractice() {
   return activeWorkspace() === 'personal' ? <Navigate to={HOME_PATH} replace /> : <Outlet />;
 }
 
+function AndroidBundleReady() {
+  useEffect(() => {
+    if (Capacitor.getPlatform() === 'android' && Capacitor.isPluginAvailable('CapacitorUpdater')) {
+      void import('@/lib/androidLiveUpdate').then(({ startAndroidLiveUpdate }) => startAndroidLiveUpdate());
+    }
+  }, []);
+  return null;
+}
+
 const lazyPage = (Component: React.ComponentType) => (
   <ErrorBoundary>
-    <Suspense fallback={<PageLoader />}><Component /></Suspense>
+    <Suspense fallback={<PageLoader />}><Component /><AndroidBundleReady /></Suspense>
   </ErrorBoundary>
 );
 

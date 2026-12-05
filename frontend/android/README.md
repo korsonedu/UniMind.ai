@@ -35,6 +35,18 @@ Sign-in requires a working backend. An authenticated account can use its own cac
 
 Settings → General → App updates shows the installed Android version and checks the official UniMind release feed. A newer release opens its APK download in the device browser. Android handles installation confirmation. Published updates must increment the Android version code and use the same release signing certificate as the previous APK.
 
+### Web bundle updates
+
+Starting with Android 1.5.5, the app checks the official HTTPS feed after the first screen loads. It verifies the signed manifest and the zip's SHA-256, stages the bundle for the next background transition and returns to the last working bundle if the new screen fails to start. The packaged UI remains available offline. Changes to Android code, Capacitor or native plugins require a new APK.
+
+Build from the intended release source with `UNIMIND_BUILD_REVISION` set to its full Git SHA and `VITE_API_ORIGIN=https://unimind-ai.com`. Zip the contents of `frontend/dist` so `index.html` is at the archive root. Run the signer from the repository root with the private key kept outside the repository.
+
+```sh
+node frontend/android/sign-ota-bundle.mjs bundle.zip "$OTA_SIGNING_KEY" 10505 1 "$SOURCE_SHA" "$OUTPUT_DIR"
+```
+
+Use the actual APK version code and a strictly increasing sequence for that code. On the official host, put `bundle-<sha256>.zip` under `/static/android/ota/<versionCode>/` first and atomically replace `latest.json` only after verifying the public zip. To roll back devices that already started an update, re-sign the previous working zip with a higher sequence. A signed manifest for the build already bundled with the APK avoids a duplicate download.
+
 ```sh
 node --test tests/serverConfig.test.ts tests/offlineCache.test.ts tests/offlineSession.test.ts
 npm run preview -- --host 127.0.0.1 --port 4173

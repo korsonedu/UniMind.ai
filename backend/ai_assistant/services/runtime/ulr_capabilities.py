@@ -17,7 +17,7 @@ from ai_assistant.services.learning_tasks import create_task, task_label_source,
 
 def course_tools(user):
     names = {'search_courses', 'search_asr', 'search_knowledge_tree'}
-    return [tool for tool in permitted_tools(user) if tool['function']['name'] in names]
+    return [tool for tool in permitted_tools(user, ulr=True) if tool['function']['name'] in names]
 
 
 def visible_course_ids(user, course_ids, *, project_id=None):

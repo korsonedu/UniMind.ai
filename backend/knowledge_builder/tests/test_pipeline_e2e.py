@@ -9,6 +9,7 @@ import httpx
 import pytest
 from django.test import override_settings
 
+from ai_assistant.services.runtime.ulr_structured import KNOWLEDGE_TREE_COLLECTORS
 from ai_engine import config
 from ai_engine.ai_service import AIService
 from ai_engine.service import AICallError, AIEngine
@@ -70,6 +71,7 @@ class SemanticFixture:
 
     def ai(self, **kwargs):
         assert kwargs['raise_on_error'] is True
+        assert kwargs['operation'] in KNOWLEDGE_TREE_COLLECTORS
         name = kwargs['tool_name']
         self.calls[name] += 1
         sys_text = kwargs.get('system_prompt') or ''
@@ -269,7 +271,7 @@ def test_ulr_build_resumes_validated_stages_and_publishes_once(monkeypatch, sett
         else:
             if name == 'outline_decompose':
                 assert '字段 modules 未通过 type 校验' in messages[1]['content']
-            output = fixture.ai(tool_name=name, raise_on_error=raise_on_error,
+            output = fixture.ai(tool_name=name, operation=kwargs['operation'], raise_on_error=raise_on_error,
                                 system_prompt=messages[0]['content'], user_prompt=messages[1]['content'])
         return {'choices': [{'finish_reason': 'tool_calls', 'message': {'tool_calls': [{
             'function': {'name': name, 'arguments': json.dumps(output)},

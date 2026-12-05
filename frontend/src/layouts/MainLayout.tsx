@@ -24,7 +24,7 @@ import { NotificationBell } from '@/components/NotificationBell';
 import { useIsMobile } from '@/lib/useIsMobile';
 import { usePhoneUi } from '@/lib/phoneUi';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
-import { Dialog, DialogClose, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { useWorkspace } from '@/lib/workspace';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
@@ -457,7 +457,6 @@ export const MainLayout: React.FC = () => {
       <div className="um-m-drawer-footer-actions">
         {user && <button type="button" id="mobile-invite-friend" aria-label={t('邀请好友')} title={t('邀请好友')} onClick={() => setInviteOpen(true)}><UserPlus size={17} /></button>}
         {user && <div className="um-app-header-actions"><NotificationBell /></div>}
-        {phone && user && <DialogClose asChild><button type="button" aria-label={t('退出登录')} title={t('退出登录')} onClick={() => setShowLogoutAlert(true)}><SignOut size={17} /></button></DialogClose>}
         <Link to="/settings" aria-label={t('设置')} title={t('设置')}><Gear size={17} /></Link>
       </div>
     </>

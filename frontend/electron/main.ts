@@ -1,5 +1,5 @@
 import { nt, setNativeLanguage, getNativeLanguage } from './language';
-import { app, BrowserWindow, Menu, clipboard, dialog, session, ipcMain, Notification, Tray, nativeImage, protocol, powerMonitor, globalShortcut, type MenuItemConstructorOptions } from 'electron';
+import { app, BrowserWindow, Menu, clipboard, dialog, session, ipcMain, Notification, protocol, powerMonitor, globalShortcut, type MenuItemConstructorOptions } from 'electron';
 import path from 'node:path';
 import { readFile, writeFile } from 'node:fs/promises';
 import { OfflineLibrary, courseId } from './offline';
@@ -28,20 +28,13 @@ let offline: OfflineLibrary;
 let updater: DesktopUpdater;
 let auth: DesktopAuth;
 let offlineWindow: BrowserWindow | null = null;
-let tray: Tray | null = null;
-let trayMenu: Menu | null = null;
 let quitting = false;
-let preferences = { language: '', notifications: false, keepRunning: false, launchAtLogin: false, quickEntry: true, focusMinutes: 25, startupPage: '/xiaoyu', notifyChat: true, notifyQA: true, notifyLearning: true };
-let focusDuration = preferences.focusMinutes * 60;
-let focusStatus: 'idle' | 'running' | 'paused' = 'idle';
-let focusRemaining = focusDuration;
-let focusEndsAt = 0;
-let focusInterval: ReturnType<typeof setInterval> | null = null;
+let preferences = { language: '', notifications: false, launchAtLogin: false, quickEntry: true, startupPage: '/xiaoyu', notifyChat: true, notifyLearning: true };
 const noticeTimes = new Map<string, number>();
 protocol.registerSchemesAsPrivileged([{ scheme: 'unimind-offline', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }]);
 
 function state() {
-  return { version: app.getVersion(), platform: process.platform, preferences: { ...preferences }, focus: { status: focusStatus, remaining: focusRemaining, duration: focusDuration }, downloads: offline?.list() || [], storage: offline?.storage() || { usedBytes: 0 }, learningSync: offline?.learningSync() || { pending: 0, rejected: 0 }, offlineSession: offline?.offlineSession() || null, update: updater?.state || { status: 'unconfigured' }, auth: auth?.state || { status: 'idle' } };
+  return { version: app.getVersion(), platform: process.platform, preferences: { ...preferences }, downloads: offline?.list() || [], storage: offline?.storage() || { usedBytes: 0 }, learningSync: offline?.learningSync() || { pending: 0, rejected: 0 }, offlineSession: offline?.offlineSession() || null, update: updater?.state || { status: 'unconfigured' }, auth: auth?.state || { status: 'idle' } };
 }
 function changed() {
   const next = state();
@@ -50,106 +43,6 @@ function changed() {
   }
 }
 
-function focusText(seconds: number) {
-  return `${Math.floor(seconds / 60).toString().padStart(2, '0')}:${(seconds % 60).toString().padStart(2, '0')}`;
-}
-const trayImages = new Map<string, Electron.NativeImage>();
-function trayIcon(paused = false) {
-  const file = process.platform === 'darwin' ? (paused ? 'trayPausedTemplate.png' : 'trayTemplate.png') : 'tray.png';
-  if (!trayImages.has(file)) {
-    const image = nativeImage.createFromPath(path.join(app.getAppPath(), file));
-    if (process.platform === 'darwin') image.setTemplateImage(true);
-    trayImages.set(file, image);
-  }
-  return trayImages.get(file)!;
-}
-function trayLabel(seconds: number) {
-  return seconds >= 60 ? `${Math.ceil(seconds / 60)}m` : `${seconds}s`;
-}
-let trayPaused = false;
-function updateTrayTitle() {
-  if (!tray) return;
-  const active = focusStatus !== 'idle';
-  const paused = focusStatus === 'paused';
-  if (process.platform === 'darwin') {
-    if (paused !== trayPaused) {
-      tray.setImage(trayIcon(paused));
-      trayPaused = paused;
-    }
-    tray.setTitle(active ? trayLabel(focusRemaining) : '', { fontType: 'monospacedDigit' });
-  }
-  tray.setToolTip(active ? `UniMind · ${paused ? nt('已暂停') : nt('专注中')} ${focusText(focusRemaining)}` : 'UniMind');
-}
-function maybeQuit() {
-  if (process.platform !== 'darwin' && !preferences.keepRunning && focusStatus === 'idle' && !mainWindows.size && !offlineWindow) app.quit();
-}
-function stopFocusInterval() {
-  if (focusInterval) clearInterval(focusInterval);
-  focusInterval = null;
-}
-function ensureFocusInterval() {
-  if (focusInterval) return;
-  focusInterval = setInterval(focusTick, 1000);
-  focusInterval.unref?.();
-}
-function startFocus() {
-  if (focusStatus === 'running') return;
-  if (focusStatus === 'paused' && focusRemaining > 0) {
-    focusStatus = 'running';
-    focusEndsAt = Date.now() + focusRemaining * 1000;
-  } else {
-    focusDuration = preferences.focusMinutes * 60;
-    focusRemaining = focusDuration;
-    focusEndsAt = Date.now() + focusDuration * 1000;
-    focusStatus = 'running';
-  }
-  ensureFocusInterval();
-  updateTray();
-  changed();
-}
-function pauseFocus() {
-  if (focusStatus !== 'running') return;
-  focusRemaining = Math.max(0, Math.ceil((focusEndsAt - Date.now()) / 1000));
-  focusStatus = 'paused';
-  stopFocusInterval();
-  updateTray();
-  changed();
-}
-function resetFocus() {
-  focusStatus = 'idle';
-  focusDuration = preferences.focusMinutes * 60;
-  focusRemaining = focusDuration;
-  focusEndsAt = 0;
-  stopFocusInterval();
-  updateTray();
-  changed();
-  maybeQuit();
-}
-function toggleFocus() {
-  if (focusStatus === 'running') pauseFocus(); else startFocus();
-}
-function focusTick() {
-  if (focusStatus !== 'running') return;
-  focusRemaining = Math.max(0, Math.ceil((focusEndsAt - Date.now()) / 1000));
-  updateTray();
-  if (focusRemaining <= 0) finishFocus();
-}
-function finishFocus() {
-  const completedMinutes = focusDuration / 60;
-  stopFocusInterval();
-  focusDuration = preferences.focusMinutes * 60;
-  focusStatus = 'idle';
-  focusRemaining = focusDuration;
-  focusEndsAt = 0;
-  updateTray();
-  changed();
-  if (Notification.isSupported()) {
-    const notice = new Notification({ title: nt('专注结束'), body: nt('完成了 {0} 分钟专注，休息一下。', { 0: completedMinutes }) });
-    notice.on('click', showMain);
-    notice.show();
-  }
-  maybeQuit();
-}
 function applyLaunchAtLogin() {
   if (!app.isPackaged || !['darwin', 'win32'].includes(process.platform)) return;
   app.setLoginItemSettings({ openAtLogin: preferences.launchAtLogin });
@@ -168,9 +61,9 @@ function showMain() {
   mainWindow?.show(); mainWindow?.focus();
 }
 function validRoute(value: unknown): value is string {
-  return typeof value === 'string' && value.length <= 500 && /^\/(?:settings|xiaoyu|courses|notes|qa|tests)(?:[/?#]|$)/.test(value)
+  return typeof value === 'string' && value.length <= 500 && /^\/(?:settings|xiaoyu|courses|notes|tests)(?:[/?#]|$)/.test(value)
     && sameOrigin(sourceUrl, new URL(value, sourceUrl).href)
-    && /^\/(?:settings|xiaoyu|courses|notes|qa|tests)(?:\/|$)/.test(new URL(value, sourceUrl).pathname) && !/[\\\r\n]/.test(value);
+    && /^\/(?:settings|xiaoyu|courses|notes|tests)(?:\/|$)/.test(new URL(value, sourceUrl).pathname) && !/[\\\r\n]/.test(value);
 }
 function navigate(route: string) {
   if (!validRoute(route)) return;
@@ -202,45 +95,13 @@ function openOffline(id?: number) {
   }
   void offlineWindow.loadURL(target); offlineWindow.show();
 }
-function updateMenu() {
-  const menu = Menu.getApplicationMenu();
-  const toggle = menu?.getMenuItemById('focus-toggle');
-  if (toggle) toggle.label = focusStatus === 'running' ? nt('暂停专注') : focusStatus === 'paused' ? nt('继续专注') : nt('开始专注');
-  const reset = menu?.getMenuItemById('focus-reset');
-  if (reset) reset.enabled = focusStatus !== 'idle';
-}
-function updateTray() {
-  updateMenu();
-  const shouldShow = preferences.keepRunning || focusStatus !== 'idle';
-  if (!shouldShow) { tray?.destroy(); tray = null; trayMenu = null; trayPaused = false; return; }
-  if (!tray) {
-    tray = new Tray(trayIcon());
-    trayPaused = false;
-    if (process.platform !== 'darwin') tray.on('click', showMain);
-    trayMenu = Menu.buildFromTemplate([
-      { label: nt('打开 UniMind'), icon: trayIcon().resize({ width: 16, height: 16 }), click: showMain },
-      { label: nt('离线课程库'), click: () => openOffline() },
-      { type: 'separator' },
-      { id: 'focus-time', label: '', enabled: false },
-      { id: 'focus-action', label: '', click: toggleFocus },
-      { id: 'focus-reset', label: nt('重置计时'), click: resetFocus },
-      { type: 'separator' },
-      { label: nt('退出 UniMind'), click: () => app.quit() },
-    ]);
-    tray.setContextMenu(trayMenu);
-  }
-  trayMenu!.getMenuItemById('focus-time')!.label = `${focusStatus === 'running' ? nt('专注中') : focusStatus === 'paused' ? nt('已暂停') : nt('专注')} · ${focusText(focusRemaining)}`;
-  trayMenu!.getMenuItemById('focus-action')!.label = focusStatus === 'running' ? nt('暂停专注') : focusStatus === 'paused' ? nt('继续专注') : nt('开始 {0} 分钟专注', { 0: preferences.focusMinutes });
-  trayMenu!.getMenuItemById('focus-reset')!.enabled = focusStatus !== 'idle';
-  updateTrayTitle();
-}
 function notify(value: unknown) {
   if (!value || typeof value !== 'object') throw new Error('无效通知');
   const item = value as Record<string, unknown>;
   if (typeof item.title !== 'string' || typeof item.body !== 'string' || !validRoute(item.route)) throw new Error('无效通知');
   const kind = item.kind ?? 'learning';
-  if (!['chat', 'qa', 'learning'].includes(kind as string)) throw new Error('无效通知类别');
-  const enabled = kind === 'chat' ? preferences.notifyChat : kind === 'qa' ? preferences.notifyQA : preferences.notifyLearning;
+  if (!['chat', 'learning'].includes(kind as string)) throw new Error('无效通知类别');
+  const enabled = kind === 'chat' ? preferences.notifyChat : preferences.notifyLearning;
   if (!preferences.notifications || !enabled || mainWindow?.isFocused() || !Notification.isSupported()) return;
   const key = `${item.title}:${item.route}`;
   if (Date.now() - (noticeTimes.get(key) || 0) < 60000) return;
@@ -250,9 +111,8 @@ function notify(value: unknown) {
   notice.on('click', () => navigate(item.route as string)); notice.show();
 }
 function validPreference(key: string, value: unknown) {
-  if (['notifications', 'keepRunning', 'launchAtLogin', 'quickEntry', 'notifyChat', 'notifyQA', 'notifyLearning'].includes(key)) return typeof value === 'boolean';
+  if (['notifications', 'launchAtLogin', 'quickEntry', 'notifyChat', 'notifyLearning'].includes(key)) return typeof value === 'boolean';
   if (key === 'language') return value === 'zh-CN' || value === 'en';
-  if (key === 'focusMinutes') return typeof value === 'number' && [15, 25, 45, 60].includes(value);
   if (key === 'startupPage') return ['/xiaoyu', '/courses', '/notes'].includes(value as string);
   return false;
 }
@@ -262,7 +122,7 @@ function installIPC() {
     syncIdentity: async () => { await offline.sync(); return state(); },
     startLogin: async () => { await auth.start(); return state(); },
     cancelLogin: async () => { await auth.cancel(); return state(); },
-    logout: async () => { await auth.cancel(); await offline.logout(); return state(); },
+    logout: async () => { try { await auth.logout(); } finally { await offline.logout(); } return state(); },
     updatePreferences: async (value: unknown) => {
       if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('无效桌面设置');
       if (!Object.entries(value).every(([key, setting]) => validPreference(key, setting))) throw new Error('无效桌面设置');
@@ -273,12 +133,10 @@ function installIPC() {
       if (languageChanged) {
         setNativeLanguage(preferences.language);
         installMenu();
-        tray?.destroy(); tray = null; trayMenu = null;
       }
-      if (focusStatus === 'idle') focusRemaining = focusDuration = preferences.focusMinutes * 60;
       applyLaunchAtLogin();
       registerGlobalShortcuts();
-      updateTray(); changed(); return state();
+      changed(); return state();
     },
     notify,
     downloadCourse: async (id: unknown) => { await offline.download(courseId(id)); return state(); },
@@ -436,9 +294,6 @@ function createMainWindow(): void {
   });
   window.webContents.on('render-process-gone', () => { void offerRecovery(window); });
   window.on('unresponsive', () => { void offerRecovery(window); });
-  window.on('close', event => {
-    if (preferences.keepRunning && !quitting) { event.preventDefault(); window.hide(); }
-  });
   window.on('closed', () => {
     mainWindows.delete(window);
     if (mainWindow === window) mainWindow = [...mainWindows.keys()].pop() ?? null;
@@ -495,9 +350,6 @@ function installMenu(): void {
   ];
   const study: MenuItemConstructorOptions[] = [
     { label: nt('课程'), accelerator: 'CommandOrControl+2', click: () => navigate('/courses') },
-    { type: 'separator' },
-    { id: 'focus-toggle', label: nt('开始专注'), click: toggleFocus },
-    { id: 'focus-reset', label: nt('重置专注'), click: resetFocus },
   ];
   if (process.platform === 'darwin') {
     template.push({ label: appName, submenu: [
@@ -529,7 +381,6 @@ function installMenu(): void {
   template.push({ role: 'windowMenu', label: nt('窗口') });
   if (process.platform !== 'darwin' && !app.isPackaged) template.push({ role: 'viewMenu' });
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
-  updateMenu();
 }
 
 function installSecurity(): void {
@@ -547,7 +398,7 @@ if (!gotLock) {
   let desktopReady = false;
   let pendingDeepLink = process.argv.find(arg => arg.startsWith('unimind://')) || '';
   app.on('before-quit', () => { quitting = true; });
-  app.on('will-quit', () => { globalShortcut.unregisterAll(); stopFocusInterval(); });
+  app.on('will-quit', () => globalShortcut.unregisterAll());
   app.on('open-url', (event, url) => { event.preventDefault(); if (desktopReady) deepLink(url); else pendingDeepLink = url; });
   app.on('second-instance', (_event, argv) => {
     const link = argv.find(arg => arg.startsWith('unimind://'));
@@ -555,7 +406,7 @@ if (!gotLock) {
     showMain(); if (link) deepLink(link);
   });
   app.on('window-all-closed', () => {
-    if (process.platform !== 'darwin') maybeQuit();
+    if (process.platform !== 'darwin') app.quit();
   });
   app.whenReady().then(async () => {
     sourceUrl = entryUrl();
@@ -567,7 +418,6 @@ if (!gotLock) {
       }
     } catch { /* Defaults require explicit opt-in. */ }
     setNativeLanguage(preferences.language || app.getLocale());
-    focusRemaining = focusDuration = preferences.focusMinutes * 60;
     sourceUrl = entryUrl();
     offline = new OfflineLibrary(sourceUrl, changed, () => { offlineWindow?.close(); });
     await offline.restore();
@@ -586,7 +436,7 @@ if (!gotLock) {
       return offline.respond(request, trustedPrivateWindow);
     });
     setInterval(() => { if (offlineWindow) void offline.sync().catch(() => {}); }, 60000).unref();
-    installIPC(); updateTray();
+    installIPC();
     powerMonitor.on('suspend', () => offline.suspend());
     powerMonitor.on('resume', () => {
       for (const window of mainWindows.keys()) signalRecovery('resume', window);

@@ -5,6 +5,7 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 export type AuthState = { status: 'idle' | 'opening' | 'waiting' | 'completing' | 'authenticated' | 'error'; error?: string; expiresAt?: number };
 type Attempt = { state: string; verifier: string; controller: AbortController; expiresAt: number; timer: ReturnType<typeof setTimeout>; browserUrl?: string; claimed: boolean; completion?: Promise<void> };
 const token = /^[A-Za-z0-9_-]{43}$/;
+const sessionPath = '/api/users/desktop-auth/session/';
 
 export class DesktopAuth {
   state: AuthState = { status: 'idle' };
@@ -21,11 +22,11 @@ export class DesktopAuth {
   }
   private current(attempt: Attempt) { return this.attempt === attempt && !attempt.controller.signal.aborted && Date.now() < attempt.expiresAt; }
   private ensureCurrent(attempt: Attempt) { if (!this.current(attempt)) throw new Error('本次登录已取消或超时，请重新开始'); }
-  private async request(route: string, attempt: Attempt, body?: unknown) {
+  private async request(route: string, attempt: Attempt, body?: unknown, headers?: Record<string, string>) {
     const response = await session.defaultSession.fetch(new URL(route, this.source).href, {
       method: body ? 'POST' : 'GET', credentials: 'include', redirect: 'error',
       signal: AbortSignal.any([attempt.controller.signal, AbortSignal.timeout(15000)]),
-      headers: { 'Accept': 'application/json', 'Accept-Language': getNativeLanguage(), ...(body ? { 'Content-Type': 'application/json' } : {}) },
+      headers: { 'Accept': 'application/json', 'Accept-Language': getNativeLanguage(), ...(body ? { 'Content-Type': 'application/json' } : {}), ...headers },
       ...(body ? { body: JSON.stringify(body) } : {}),
     }).catch(() => { throw new Error('暂时无法连接登录服务，请检查网络后重试'); });
     if (!response.ok) throw new Error(response.status === 401 || response.status === 403 ? '登录确认已失效，请重新开始' : '登录服务暂时不可用，请稍后重试');
@@ -73,6 +74,13 @@ export class DesktopAuth {
     await cleanup;
     if (generation === this.generation) this.publish({ status: 'idle' });
   }
+  async logout() {
+    await this.cancel();
+    const cookies = session.defaultSession.cookies;
+    await cookies.remove(new URL('/', this.source).href, 'auth_token');
+    await cookies.remove(new URL(sessionPath, this.source).href, 'desktop_refresh');
+    await cookies.flushStore();
+  }
   receive(value: string): boolean {
     if (!value.startsWith('unimind://auth/callback?') || value.length > 256 || value.includes('#') || value.includes('\\') || [...value].some(character => character.charCodeAt(0) <= 32)) return false;
     let url: URL;
@@ -91,14 +99,22 @@ export class DesktopAuth {
   }
   private async complete(attempt: Attempt, code: string) {
     let before: Electron.Cookie[] = [], exchanged = false, committed = false;
+    const readCookies = async () => {
+      const url = new URL(sessionPath, this.source).href;
+      const cookies = await session.defaultSession.cookies.get({ url });
+      return cookies.filter(cookie => cookie.name === 'auth_token' || cookie.name === 'desktop_refresh');
+    };
     try {
-      before = await session.defaultSession.cookies.get({ url: this.source, name: 'auth_token' });
+      before = await readCookies();
       this.ensureCurrent(attempt);
       exchanged = true;
-      const result = await this.request('/api/users/desktop-auth/exchange/', attempt, { code, code_verifier: attempt.verifier });
+      const result = await this.request('/api/users/desktop-auth/exchange/', attempt, {
+        code, code_verifier: attempt.verifier,
+      }, { 'X-UniMind-Remember-Device': '1' });
       this.ensureCurrent(attempt);
       if (result?.ok !== true) throw new Error('登录确认失败，请重新开始');
       const user = await this.request('/api/users/me/', attempt);
+      await session.defaultSession.cookies.flushStore();
       this.ensureCurrent(attempt);
       if (!Number.isSafeInteger(user?.id) || user.id <= 0) throw new Error('无法确认登录账号，请重新开始');
       clearTimeout(attempt.timer); this.attempt = undefined; committed = true;
@@ -110,7 +126,7 @@ export class DesktopAuth {
       if (!committed && exchanged) {
         // New starts wait for this cleanup, so a cancelled exchange cannot leave
         // its cookie behind or delete a later login's credential.
-        const cookies = await session.defaultSession.cookies.get({ url: this.source, name: 'auth_token' });
+        const cookies = await readCookies();
         for (const cookie of cookies) if (!before.some(previous => previous.domain === cookie.domain && previous.path === cookie.path && previous.value === cookie.value)) {
           await session.defaultSession.cookies.remove(new URL(cookie.path || '/', this.source).href, cookie.name);
         }

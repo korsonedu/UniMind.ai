@@ -14,10 +14,10 @@ from django.http import JsonResponse, RawPostDataException
 from django.shortcuts import redirect
 from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
-from django.views.decorators.http import require_POST
+from django.views.decorators.http import require_http_methods, require_POST
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
-from users.login_sessions import LoginSession
+from users.login_sessions import LoginSession, NATIVE_REFRESH_LIFETIME
 
 from core.rate_limit import rate_limit
 from users.models import User
@@ -27,6 +27,8 @@ from .views import set_platform_cookie
 VALUE = re.compile(r'[A-Za-z0-9_-]{43}\Z')
 REQUEST_TTL = 180
 CODE_TTL = 60
+REFRESH_COOKIE = 'desktop_refresh'
+SESSION_PATH = '/api/users/desktop-auth/session/'
 
 
 def error(message='登录请求已失效，请返回 UniMind 重新登录。', status=400):
@@ -151,5 +153,41 @@ def exchange(request, data):
             return error('登录服务暂不可用，请稍后重试。', 503)
         token = LoginSession.issue(user)
         response = JsonResponse({'ok': True})
-        set_platform_cookie(response, token)
+        set_platform_cookie(response, token.key)
+        if request.headers.get('X-UniMind-Remember-Device') == '1':
+            set_refresh_cookie(response, token.remember_native_device())
         return response
+
+
+def set_refresh_cookie(response, credential):
+    response.set_cookie(REFRESH_COOKIE, credential, path=SESSION_PATH,
+                        max_age=int(NATIVE_REFRESH_LIFETIME.total_seconds()),
+                        httponly=True, secure=settings.SESSION_COOKIE_SECURE, samesite='Strict')
+
+
+@csrf_exempt
+@require_http_methods(['POST', 'DELETE'])
+@desktop_api
+@rate_limit('desktop_session', 60, 300, methods={'POST'})
+def device_session(request, data):
+    if data:
+        return error('登录校验参数不正确。')
+    credential = request.COOKIES.get(REFRESH_COOKIE, '')
+    has_credential = re.fullmatch(r'[0-9a-f]{64}', credential)
+    if request.method == 'DELETE':
+        if has_credential:
+            LoginSession.forget_native_device(credential)
+        key = request.COOKIES.get('auth_token', '')
+        if re.fullmatch(r'[0-9a-f]{64}', key):
+            LoginSession.objects.filter(pk=key).delete()
+        response = JsonResponse({'ok': True})
+        response.delete_cookie('auth_token', samesite='Lax')
+        response.delete_cookie(REFRESH_COOKIE, path=SESSION_PATH, samesite='Strict')
+        return response
+    key = LoginSession.renew_native_device(credential) if has_credential else None
+    if not key:
+        return error('登录已失效，请重新登录。', 401)
+    response = JsonResponse({'ok': True})
+    set_platform_cookie(response, key)
+    set_refresh_cookie(response, credential)
+    return response

@@ -25,7 +25,7 @@ def test_misconception_reasoning_effort(monkeypatch, override, expected):
     body = AIEngine._build_body(config, MESSAGES, 0.7, 16384, None, None)
 
     assert get_model_tier_for_operation(OPERATION) == 'fast'
-    assert body['model'] == 'deepseek-v4-flash'
+    assert body['model'] == 'deepseek-flash'
     assert body['thinking'] == {'type': 'enabled'}
     assert body['reasoning_effort'] == expected
 
@@ -35,7 +35,8 @@ def test_misconception_model_override_takes_precedence_over_fast_tier(monkeypatc
     monkeypatch.setenv('AI_MODEL_FAST', 'fast-model')
 
     assert get_model_for_task(OPERATION)['model'] == 'diagnosis-model'
-    assert get_model_for_task('quizzes.bulk_generate')['thinking'] is None
+    assert get_model_for_task('quizzes.bulk_generate')['thinking'] == 'medium'
+    assert get_model_for_task('assistant.title')['thinking'] is None
 
 
 @pytest.mark.parametrize('thinking', [True, 'enabled'])

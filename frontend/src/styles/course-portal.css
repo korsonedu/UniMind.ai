@@ -491,9 +491,7 @@
     color: var(--m-ink);
   }
   .um-course-portal .um-course-resume.um-portal-card {
-    background:
-      radial-gradient(110% 90% at 100% 0%, color-mix(in srgb, var(--m-accent) 7%, transparent), transparent 62%),
-      var(--m-surface);
+    background: var(--m-surface);
   }
   .um-portal-upper > .um-portal-card { margin-bottom: 0; }
   .um-course-portal .um-portal-card h2,
@@ -624,17 +622,17 @@
     gap: 2px;
     margin: 8px 0 4px;
     min-height: 24px;
-    font-size: 19px;
+    font-size: 18px;
     font-weight: 600;
-    line-height: 1.25;
+    line-height: 1.3;
     letter-spacing: -0.02em;
     font-variant-numeric: tabular-nums;
     color: var(--m-ink);
   }
   .um-portal-metrics dd.um-portal-duration {
-    font-size: 16px;
+    font-size: 17.5px;
     font-weight: 600;
-    line-height: 1.5;
+    line-height: 1.3;
     letter-spacing: -0.02em;
     white-space: nowrap;
     min-height: 24px;
@@ -900,5 +898,26 @@
     border-radius: 9px;
     font-size: 13.5px;
     color: var(--m-ink);
+  }
+}
+
+@media (max-width: 767px) and (prefers-reduced-motion: no-preference) {
+  .um-course-portal > * {
+    animation: um-m-view-enter 240ms var(--m-ease-spring) both;
+  }
+  .um-course-portal > :nth-child(2) { animation-delay: 25ms; }
+  .um-course-portal > :nth-child(3) { animation-delay: 50ms; }
+  .um-course-portal > :nth-child(4) { animation-delay: 75ms; }
+  .um-course-drawer[data-state='open'] {
+    animation: um-m-drawer-in 240ms var(--m-ease-spring) both;
+  }
+  .um-course-drawer[data-state='closed'] {
+    animation: um-m-drawer-out 170ms ease-in both;
+  }
+  .um-course-drawer-overlay[data-state='open'] {
+    animation: um-m-fade-in 200ms ease-out both;
+  }
+  .um-course-drawer-overlay[data-state='closed'] {
+    animation: um-m-fade-out 150ms ease-in both;
   }
 }

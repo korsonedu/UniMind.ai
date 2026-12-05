@@ -15,7 +15,12 @@ from ai_assistant.services.runtime.ulr_config import ulr_enabled
 KNOWLEDGE_TREE_COLLECTORS = frozenset({
     'knowledge_tree_dispatch', 'knowledge_tree_decompose', 'knowledge_tree_edges',
     'knowledge_tree_repair', 'knowledge_tree_block',
+    'knowledge_builder_source_align', 'knowledge_builder_micro_lesson',
 })
+KNOWLEDGE_TREE_REQUEST_BUDGET_BYTES = 256 * 1024
+DEFAULT_PROMPT_BUDGET_BYTES = 48_000
+DEFAULT_REQUEST_BUDGET_BYTES = 64 * 1024
+
 TEACHING_COLLECTORS = KNOWLEDGE_TREE_COLLECTORS | {
     'pipeline.author', 'pipeline.author_revise', 'pipeline.reviewer', 'pipeline.classifier',
     'quizzes.bulk_generate', 'quizzes.single_pipeline.reviewer',
@@ -58,7 +63,9 @@ def teaching_enabled(operation):
 
 def run_collector(prompt, *, instruction, operation, name, schema, max_tokens, temperature,
                   repair=False, research_tools=(), executor=None, max_requests=1, deadline=None):
-    if len(prompt.encode()) > 48000:
+    prompt_limit = (KNOWLEDGE_TREE_REQUEST_BUDGET_BYTES if operation in KNOWLEDGE_TREE_COLLECTORS
+                    else DEFAULT_PROMPT_BUDGET_BYTES)
+    if len(prompt.encode()) > prompt_limit:
         raise ValueError('任务材料超过结构化执行预算。')
     return collect_messages([{'role': 'system', 'content': instruction}, {'role': 'user', 'content': prompt}],
         operation=operation, name=name, schema=schema, max_tokens=max_tokens, temperature=temperature,
@@ -85,7 +92,8 @@ def _within_request_budget(messages, tools, operation):
                     part = {**part, 'image_url': {**image, 'url': ''}}
             parts.append(part)
         text_messages.append({**message, 'content': parts})
-    text_limit = 256 * 1024 if operation in KNOWLEDGE_TREE_COLLECTORS else 64 * 1024
+    text_limit = (KNOWLEDGE_TREE_REQUEST_BUDGET_BYTES if operation in KNOWLEDGE_TREE_COLLECTORS
+                  else DEFAULT_REQUEST_BUDGET_BYTES)
     text_bytes = len(json.dumps([text_messages, tools], ensure_ascii=False).encode())
     return image_bytes <= 16 * 1024 * 1024 and text_bytes <= text_limit
 
@@ -103,7 +111,7 @@ def collect_messages(messages, *, operation, name, schema, max_tokens, temperatu
         raise ValueError('审题只允许查询知识点和同类题。')
     messages = list(messages)
     execution = current_execution()
-    scope_deadline = execution['deadline'] if execution else monotonic() + 90
+    scope_deadline = execution['deadline'] if execution else monotonic() + 120
     deadline = min(deadline, scope_deadline) if deadline is not None else scope_deadline
 
     def check_scope():
@@ -122,7 +130,7 @@ def collect_messages(messages, *, operation, name, schema, max_tokens, temperatu
         try:
             response = AIEngine.call_provider(messages, operation=operation, temperature=temperature,
                 tools=offered, tool_choice='auto' if research else 'required', max_tokens=max_tokens,
-                timeout_seconds=min(30, remaining),
+                timeout_seconds=min(60, remaining),
                 max_retries=0, raise_on_error=True)
         except AICallError as exc:
             if exc.error_category == 'invalid_json':

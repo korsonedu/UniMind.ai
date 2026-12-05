@@ -4,14 +4,13 @@ import { useSystemStore } from '@/store/useSystemStore';
 import type { QuizQuestion, KnowledgePoint } from '@/types/api';
 import '@/styles/practice.css';
 import React, { useState, useEffect } from 'react';
-import { ArrowRight, CaretDown, Bell, Info } from '@phosphor-icons/react';
+import { ArrowRight, CaretDown, Info } from '@phosphor-icons/react';
 import { normalizeOptions } from '@/lib/utils';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 
 import { Label } from '@/components/ui/label';
-import { Switch } from '@/components/ui/switch';
 import { Checkbox } from '@/components/ui/checkbox';
 import { PageWrapper } from '@/components/PageWrapper';
 import { toast } from "sonner";
@@ -19,11 +18,6 @@ import api from '@/lib/api';
 
 import { useNavigate } from 'react-router-dom';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
-import {
-  getLearningReminderSettings,
-  updateLearningReminderSetting,
-  type LearningReminderSettings,
-} from '@/lib/learningReminders';
 import { formatApiErrorToast } from '@/lib/apiError';
 import { useIsMobile } from '@/lib/useIsMobile';
 import { useQuery } from '@tanstack/react-query';
@@ -37,7 +31,6 @@ export const TestLadder: React.FC = () => {
   useLocale();
   const navigate = useNavigate();
   const isMobile = useIsMobile();
-  const [reminderSettings, setReminderSettings] = useState<LearningReminderSettings>(getLearningReminderSettings());
   const [selectedSubIds, setSelectedSubIds] = useState<number[]>([]);
   const { practiceCount, practicePreference: preference, setExperience } = useSystemStore();
 
@@ -198,7 +191,7 @@ export const TestLadder: React.FC = () => {
           <dl className="um-memorix-stats" aria-label={t('复习状态')}><div><dt>{t('今日待复习')}</dt><dd>{loadingStates.goals ? '—' : goals.review_goal}<small> {t('题')}</small></dd></div><div><dt>{t('接近遗忘')}</dt><dd>{loadingStates.goals ? '—' : goals.at_risk_count || 0}<small> {t('题')}</small></dd></div><div><dt>{t('尚未练习')}</dt><dd>{loadingStates.goals ? '—' : goals.new_questions}<small> {t('题')}</small></dd></div></dl>
         </section>}
         <section className="um-practice-setup" aria-label={t('练习设置')}>
-        <header className="um-practice-heading"><div><h2>{t('本轮训练')}</h2><p>{loadingStates.goals ? t('正在读取练习建议…') : t('建议 {0} 题，预计 {1} 分钟，含 {2} 题薄弱强化。', { 0: goals.recommended_questions, 1: goals.estimated_minutes, 2: goals.weak_focus_count })}</p></div><div className="um-practice-heading-actions"><Button variant="ghost" onClick={() => navigate('/tests/history')}>{t('最近练习')}<ArrowRight size={15} /></Button><Button variant="ghost" onClick={() => navigate('/tests/review')}>{t('错题复盘')}<ArrowRight size={15} /></Button>{isMobile && <Popover><PopoverTrigger asChild><Button variant="ghost" size="icon" aria-label={t('提醒设置')}><Bell size={16} /></Button></PopoverTrigger><PopoverContent className="um-practice-popover" align="end"><h2>{t('提醒设置')}</h2><Label>{t('做题结果提醒')}<Switch checked={reminderSettings.testResult} onCheckedChange={enabled => setReminderSettings(updateLearningReminderSetting('testResult', enabled))} /></Label></PopoverContent></Popover>}</div></header>
+        <header className="um-practice-heading"><div><h2>{t('本轮训练')}</h2><p>{loadingStates.goals ? t('正在读取练习建议…') : t('建议 {0} 题，预计 {1} 分钟，含 {2} 题薄弱强化。', { 0: goals.recommended_questions, 1: goals.estimated_minutes, 2: goals.weak_focus_count })}</p></div><div className="um-practice-heading-actions"><Button variant="ghost" onClick={() => navigate('/tests/history')}>{t('最近练习')}<ArrowRight size={15} /></Button><Button variant="ghost" onClick={() => navigate('/tests/review')}>{t('错题复盘')}<ArrowRight size={15} /></Button></div></header>
           <div className="um-practice-controls">
             <label className="um-practice-count"><span>{t('题数')}</span><SelectField aria-label={t('题数')} value={isCustomCount ? 'custom' : qCount} onValueChange={value => {
               setQCountEdited(true);

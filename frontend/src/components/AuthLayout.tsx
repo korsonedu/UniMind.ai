@@ -14,12 +14,13 @@ interface AuthLayoutProps {
   focused?: boolean;
   phoneLogin?: boolean;
   hideLegal?: boolean;
+  accountForm?: 'login' | 'register' | 'desktop-authorize';
 }
 
-export const AuthLayout = ({ children, title, subtitle, footer, focused = false, phoneLogin = false, hideLegal = false }: AuthLayoutProps) => {
+export const AuthLayout = ({ children, title, subtitle, footer, focused = false, phoneLogin = false, hideLegal = false, accountForm }: AuthLayoutProps) => {
   useLocale();
   return (
-  <div className={`um-auth-shell${window.unimindDesktop ? ' um-auth-native' : ''}${focused ? ' um-auth-login' : ''}${phoneLogin ? ' um-auth-phone-login' : ''}`}>
+  <div className={`um-auth-shell${window.unimindDesktop ? ' um-auth-native' : ''}${focused ? ' um-auth-login' : ''}${phoneLogin ? ' um-auth-phone-login' : ''}${accountForm ? ' um-auth-account-form' : ''}${accountForm === 'register' ? ' um-auth-compact' : ''}`}>
     <header className="um-auth-topbar">
       <div className="um-auth-mobile-brand" aria-label="UniMind.ai">
         <span className="um-auth-mobile-brand-mark"><UniMindBrandMark size={20} /></span>

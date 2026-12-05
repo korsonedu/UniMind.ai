@@ -211,21 +211,9 @@ sudo journalctl -u unimind.service -f
 
 ## AI 模型策略
 
-模型路由集中在 `ai_engine/config.py`，顶部 `FALLBACK_FAST` / `FALLBACK_PRO` 两个常量是唯一默认值来源。换供应商只改此处 + `DEFAULT_BASE_URL`。分级覆盖：`AI_MODEL_FAST` / `AI_MODEL_PRO` env var。逐任务覆盖：`AI_MODEL_CHAT` / `AI_MODEL_GENERATE_AUTHOR` 等 env var。
+模型路由和思考档位集中在 `ai_engine/config.py`。对话、识图和后台任务默认使用 DeepSeek V4.1 Flash（`deepseek-flash`）。文本路由支持 `AI_MODEL_FAST` 和逐任务配置，识图支持 `AI_MODEL_VISION`。已有的 `fast` 和 `pro` 档位用于区分熔断等运行策略。
 
-| 任务 | 分级 | 思考 | 原因 |
-|------|------|------|------|
-| 小宇对话 | fast | — | 快速响应 |
-| 出题 Author / AuthorRevise | fast | — | structured_output |
-| 出题 Reviewer | pro | 开 | 深度逻辑检查，唯一显式开 thinking 的任务 |
-| 出题 Classifier | fast | — | 审计+分类，structured_output |
-| 批量出题 | fast | — | 以 config.py 的 quizzes.bulk_generate 映射为准 |
-| 单管线审核 | pro | — | 深度审核 |
-| 主观题判分 | pro | — | 结构化 JSON 输出 |
-| 知识树生成 | pro | — | 高质量内容创作 |
-| 解析/分类/Schema 修复 | fast | — | 轻量任务 |
-
-> thinking + tool_choice 不冲突。thinking 开启时 tool calls 轮次必须回传 `reasoning_content`（`call_ai_with_tools` 已处理）。
+小宇对话、学习规划、实验、出题审核和评阅等任务按 `_TASK_THINKING` 开启思考，标题与格式修复按原有方式直接生成。`AI_THINKING_ENABLED=0` 可关闭统一模型路由的思考。DeepSeek 思考模式使用 `tool_choice=auto`，后续工具轮次须回传 `reasoning_content`。
 
 ## 深入文档
 

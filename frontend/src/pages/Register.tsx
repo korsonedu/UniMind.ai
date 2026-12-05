@@ -109,11 +109,11 @@ export const Register: React.FC = () => {
 
   return (
     <AuthLayout
-      focused={phone}
+      focused
+      accountForm="register"
       phoneLogin={phone}
       hideLegal
       title={t('创建账号')}
-      subtitle={phone ? t('开启专属学习空间，和小宇一起高效成长。') : undefined}
       footer={
         <p className="text-sm text-[#6E6E73] dark:text-white/40">
           {t('已有账号？')}
@@ -127,22 +127,22 @@ export const Register: React.FC = () => {
       }
     >
       {/* Referral banner */}
-      {referral.isSuccess && (
-        <div className="rounded-xl bg-blue-50 dark:bg-blue-950/25 border border-blue-200 dark:border-blue-800/40 px-4 py-3 mb-5 text-sm text-blue-700 dark:text-blue-400">
+      {referral.isSuccess && !error && (
+        <div className="rounded-xl bg-blue-50 dark:bg-blue-950/25 border border-blue-200 dark:border-blue-800/40 px-3 py-2 mb-2 text-xs text-blue-700 dark:text-blue-400">
           {referral.data ? t('你收到了 UniMind.ai 好友邀请。完成注册后，你和好友各获 3 天免费会员。') : t('邀请链接已失效，可以继续注册。')}
         </div>
       )}
 
       {/* Error banner */}
       {error && (
-        <div className="flex items-start gap-2.5 rounded-xl bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-800/40 px-4 py-3 mb-5 text-sm text-red-700 dark:text-red-400">
+        <div role="alert" className="flex items-start gap-2 rounded-xl bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-800/40 px-3 py-2 mb-2 text-xs text-red-700 dark:text-red-400">
           <Warning className="h-4 w-4 mt-0.5 shrink-0" weight="fill" />
           <span>{error}</span>
         </div>
       )}
 
-      <form onSubmit={handleRegister} className="space-y-4">
-        <div className="space-y-1.5">
+      <form onSubmit={handleRegister}>
+        <div className="grid gap-1">
           <label htmlFor="reg-email" className="text-sm font-medium text-[#1D1D1F] dark:text-white/85">
             {t('邮箱')}
           </label>
@@ -155,7 +155,7 @@ export const Register: React.FC = () => {
               onChange={(e) => { setEmail(e.target.value); setCodeSent(false); }}
               autoComplete="email"
               spellCheck={false}
-              className="h-12 rounded-xl flex-1"
+              className="flex-1 rounded-xl"
               required
             />
             <Button
@@ -170,39 +170,38 @@ export const Register: React.FC = () => {
           </div>
         </div>
 
-        <div className="space-y-1.5">
+        <div className="um-auth-compact-pair grid min-w-0 gap-1">
           <label htmlFor="reg-code" className="text-sm font-medium text-[#1D1D1F] dark:text-white/85">
             {t('验证码')}
           </label>
           <Input
             id="reg-code"
-            placeholder={t('输入 6 位验证码')}
             value={code}
             onChange={(e) => setCode(e.target.value)}
             autoComplete="one-time-code"
             inputMode="numeric"
             spellCheck={false}
-            className={`h-12 rounded-xl${code ? ' text-lg tracking-[0.26em] font-mono text-center' : ''}`}
+            className={`rounded-xl${code ? ' text-lg tracking-[0.26em] font-mono text-center' : ''}`}
             maxLength={6}
             required
           />
         </div>
 
-        <div className="space-y-1.5">
+        <div className="um-auth-compact-pair grid min-w-0 gap-1">
           <label htmlFor="reg-nickname" className="text-sm font-medium text-[#1D1D1F] dark:text-white/85">
             {t('昵称')}
           </label>
           <Input
             id="reg-nickname"
-            placeholder={t('你的称呼')}
             value={nickname}
             onChange={(e) => setNickname(e.target.value)}
-            className="h-12 rounded-xl"
+            autoComplete="nickname"
+            className="rounded-xl"
             required
           />
         </div>
 
-        <div className="space-y-1.5">
+        <div className="grid gap-1">
           <label htmlFor="reg-password" className="text-sm font-medium text-[#1D1D1F] dark:text-white/85">
             {t('密码')}
           </label>
@@ -214,13 +213,13 @@ export const Register: React.FC = () => {
             onChange={(e) => setPassword(e.target.value)}
             autoComplete="new-password"
             spellCheck={false}
-            className="h-12 rounded-xl"
+            className="rounded-xl"
             minLength={8}
             required
           />
         </div>
 
-        <div className="um-auth-terms flex items-center gap-2.5 pt-0.5">
+        <div className="um-auth-terms flex items-center gap-2.5 py-1">
           <Checkbox
             id="agree-terms"
             checked={agreedToTerms}

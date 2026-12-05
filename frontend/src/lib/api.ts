@@ -15,6 +15,18 @@ const api = axios.create({
 });
 
 let nativeRefresh: { credential: string; request: Promise<string> } | null = null;
+let desktopRefresh: Promise<void> | null = null;
+let desktopSigningOut = false;
+
+function refreshDesktopSession(): Promise<void> {
+  if (!desktopRefresh) {
+    desktopRefresh = axios.post(`${getApiBaseUrl()}/users/desktop-auth/session/`, {}, {
+      timeout: 5000, withCredentials: true,
+    }).then(() => { void window.unimindDesktop?.syncIdentity().catch(() => {}); })
+      .finally(() => { desktopRefresh = null; });
+  }
+  return desktopRefresh;
+}
 
 function requestNativeRefresh(credential: string): Promise<string> {
   if (nativeRefresh?.credential === credential) return nativeRefresh.request;
@@ -30,6 +42,18 @@ function requestNativeRefresh(credential: string): Promise<string> {
 }
 
 export async function logoutSession(): Promise<void> {
+  if (window.unimindDesktop) {
+    desktopSigningOut = true;
+    await desktopRefresh?.catch(() => {});
+    try {
+      await axios.delete(`${getApiBaseUrl()}/users/desktop-auth/session/`, {
+        data: {}, timeout: 5000, withCredentials: true,
+      });
+      return;
+    } catch (error) {
+      if (!axios.isAxiosError(error) || error.response?.status !== 404) throw error;
+    }
+  }
   if (isNativePlatform()) {
     const { useAuthStore } = await import('@/store/useAuthStore');
     const credential = useAuthStore.getState().refreshToken;
@@ -122,7 +146,19 @@ api.interceptors.response.use(
       }
       return Promise.reject(error);
     }
-    if (error.response?.status === 401 && error.config?.url !== '/users/login/' && error.config?.url !== '/users/login-by-code/') {
+    if (error.response?.status === 401 && error.config && error.config.url !== '/users/login/' && error.config.url !== '/users/login-by-code/') {
+      if (window.unimindDesktop && !desktopSigningOut && !error.config.desktopRetried && !error.config.signal?.aborted) {
+        try {
+          await refreshDesktopSession();
+          if (desktopSigningOut) return Promise.reject(new axios.CanceledError());
+          error.config.desktopRetried = true;
+          return api(error.config);
+        } catch (refreshError) {
+          if (!axios.isAxiosError(refreshError) || ![401, 404].includes(refreshError.response?.status ?? 0)) {
+            return Promise.reject(refreshError);
+          }
+        }
+      }
       if (isNativePlatform()) {
         const { acceptNativeRefresh, useAuthStore } = await import('@/store/useAuthStore');
         const { token, refreshToken } = useAuthStore.getState();

@@ -471,16 +471,6 @@
     cursor: pointer;
   }
   .um-practice-session-progress-trigger:active { background: var(--m-surface-hover); }
-  .um-practice-session-toolbar-actions {
-    display: flex;
-    align-items: center;
-    margin-left: auto;
-    gap: 2px;
-  }
-  .um-practice-session-bell {
-    color: var(--m-ink-secondary);
-    border-radius: 10px;
-  }
   .um-practice-nav-popover {
     width: min(280px, calc(100vw - 28px));
     padding: 14px;
@@ -605,6 +595,7 @@
     cursor: pointer;
   }
   .um-practice-session-icon-btn {
+    position: relative;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -617,6 +608,15 @@
     background: var(--m-surface-inset);
     color: var(--m-ink-secondary);
     cursor: pointer;
+    transition: background-color 140ms ease, color 140ms ease, transform 110ms var(--m-ease-spring);
+  }
+  .um-practice-session-icon-btn::after {
+    content: '';
+    position: absolute;
+    inset: -7px;
+  }
+  .um-practice-session-icon-btn:active {
+    transform: scale(0.9);
   }
   .um-practice-session :is(.um-practice-session-chip-btn, .um-practice-session-icon-btn)[aria-pressed='true'] {
     background: var(--m-accent-wash);
@@ -655,15 +655,16 @@
     padding: 13px 14px;
     border: 0;
     border-radius: 13px;
-    background: var(--m-surface);
-    box-shadow: var(--m-shadow-card);
+    background: var(--m-canvas);
+    box-shadow: inset 0 0 0 1px var(--m-hairline);
     color: var(--m-ink);
     text-align: left;
     cursor: pointer;
-    transition: background-color 140ms ease, box-shadow 140ms ease;
+    transition: background-color 140ms ease, box-shadow 150ms ease, transform 120ms var(--m-ease-spring);
   }
   .um-practice-session .um-practice-session-option:active:not(:disabled) {
     background: var(--m-surface-hover);
+    transform: scale(0.985);
   }
   .um-practice-session .um-practice-session-option[aria-pressed='true'] {
     background: var(--m-accent-wash);
@@ -679,14 +680,18 @@
     height: 24px;
     margin-top: 1px;
     border-radius: 50%;
-    background: var(--m-surface-inset);
+    background: var(--m-surface);
+    box-shadow: 0 0 0 0.5px var(--m-hairline-strong);
     color: var(--m-ink-secondary);
     font-size: 12px;
     font-weight: 600;
+    transition: background-color 150ms ease, color 150ms ease, transform 160ms var(--m-ease-spring);
   }
   .um-practice-session .um-practice-session-option[aria-pressed='true'] .um-practice-session-letter {
     background: var(--m-accent);
+    box-shadow: none;
     color: var(--m-accent-ink);
+    transform: scale(1.06);
   }
   .um-practice-session-option-text {
     min-width: 0;
@@ -918,6 +923,13 @@
     background: var(--m-accent);
     color: var(--m-accent-ink);
     font-weight: 500;
+  }
+}
+
+@media (max-width: 767px) and (prefers-reduced-motion: no-preference) {
+  .um-practice-setup,
+  .um-practice-session-paper {
+    animation: um-m-view-enter 220ms var(--m-ease-spring) both;
   }
 }
 @media(prefers-reduced-motion:reduce) { .um-practice-options button { transition: none; } }
