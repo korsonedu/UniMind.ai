@@ -204,8 +204,8 @@ def site_logout(request):
     return JsonResponse({'status': 'ok'})
 
 
-def set_platform_cookie(response, token):
-    response.set_cookie('auth_token', token.key, max_age=30 * 24 * 3600,
+def set_platform_cookie(response, token_key):
+    response.set_cookie('auth_token', token_key, max_age=30 * 24 * 3600,
                         httponly=True, secure=settings.SESSION_COOKIE_SECURE, samesite='Lax')
 
 
@@ -239,7 +239,7 @@ def finish_unimind_login(request, identity, next_path=None):
         response = redirect(target)
         platform = platform_cookie_user(request)
         if not platform or platform.pk != user.pk:
-            set_platform_cookie(response, LoginSession.issue(user))
+            set_platform_cookie(response, LoginSession.issue(user).key)
         return response
 
 

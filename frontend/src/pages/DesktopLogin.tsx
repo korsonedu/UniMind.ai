@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowUpRight, Spinner } from '@phosphor-icons/react';
 import axios from 'axios';
+import api from '@/lib/api';
 import { useAuthStore } from '@/store/useAuthStore';
 import { getReturnTo } from '@/lib/routing';
 import type { DesktopLoginState } from '@/lib/desktop';
@@ -40,8 +41,8 @@ export function DesktopLogin() {
   useEffect(() => {
     const controller = new AbortController();
     sessionCheck.current = controller;
-    void axios.get(`${import.meta.env.VITE_API_URL || '/api'}/users/me/`, {
-      withCredentials: true, signal: controller.signal, timeout: 15000,
+    void api.get('/users/me/', {
+      signal: controller.signal, timeout: 15000,
     }).then(({ data }) => {
       if (controller.signal.aborted) return;
       queryClient.setQueryData(queryKeys.user.me, data);

@@ -122,7 +122,7 @@ function installIPC() {
     syncIdentity: async () => { await offline.sync(); return state(); },
     startLogin: async () => { await auth.start(); return state(); },
     cancelLogin: async () => { await auth.cancel(); return state(); },
-    logout: async () => { await auth.cancel(); await offline.logout(); return state(); },
+    logout: async () => { try { await auth.logout(); } finally { await offline.logout(); } return state(); },
     updatePreferences: async (value: unknown) => {
       if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('无效桌面设置');
       if (!Object.entries(value).every(([key, setting]) => validPreference(key, setting))) throw new Error('无效桌面设置');
