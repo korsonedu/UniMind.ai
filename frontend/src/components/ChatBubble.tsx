@@ -5,6 +5,7 @@ import React, { useState, useCallback, useContext, useMemo } from 'react';
 import { Sparkle, ThumbsUp, ThumbsDown } from '@phosphor-icons/react';
 import type { Components } from 'react-markdown';
 import { MarkdownContent } from '@/components/MarkdownContent';
+import { GeneratedImageBlock, generatedImageStream } from '@/components/GeneratedChatImage';
 import { cn } from '@/lib/utils';
 import api from '@/lib/api';
 import { NoteSources } from '@/pages/notes/NoteSources';
@@ -53,6 +54,7 @@ interface ChatBubbleProps {
   /** Hide avatar and use tighter spacing */
   compact?: boolean;
   streaming?: boolean;
+  generatedImages?: boolean;
   markdownComponents?: Components;
 }
 
@@ -65,6 +67,7 @@ const ChatBubble: React.FC<ChatBubbleProps> = React.memo(({
   botAvatar,
   compact = false,
   streaming = false,
+  generatedImages = false,
   native = false,
   markdownComponents,
 }) => {
@@ -95,8 +98,10 @@ const ChatBubble: React.FC<ChatBubbleProps> = React.memo(({
   const citations = Array.isArray(msg.metadata?.workbench_citations) ? msg.metadata.workbench_citations as WorkbenchCitation[] : noCitations;
   const assets = Array.isArray(msg.metadata?.asset_citations) ? msg.metadata.asset_citations as AssetCitation[] : noAssetCitations;
   const citedMarkdown = useMemo(() => !isUser && !isThinking && !streaming
-    ? workbenchCitationMarkdown(citations, workbench, markdownComponents, assets)
-    : undefined, [isUser, isThinking, workbench, citations, assets, streaming, markdownComponents]);
+    ? workbenchCitationMarkdown(citations, workbench,
+      generatedImages ? { pre: GeneratedImageBlock, ...markdownComponents } : markdownComponents, assets)
+    : undefined, [isUser, isThinking, workbench, citations, assets, streaming, generatedImages, markdownComponents]);
+  const imageStream = generatedImages && streaming && !isUser ? generatedImageStream(msg.content) : null;
 
   const showFeedback = !isUser && !isThinking && msg.content && msg.id;
 
@@ -148,7 +153,10 @@ const ChatBubble: React.FC<ChatBubbleProps> = React.memo(({
               "prose-[.katex-display]:my-2 prose-[.katex-display]:overflow-x-auto",
             )}>
               {streaming ? (
-                <StreamingText content={isUser ? msg.content : stripStreamingCitations(msg.content)} />
+                <>
+                  <StreamingText content={isUser ? msg.content : stripStreamingCitations(imageStream?.text ?? msg.content)} />
+                  {imageStream?.pending && <p role="status">{t('正在生成图片…')}</p>}
+                </>
               ) : <MarkdownContent content={msg.content} components={markdownComponents} {...citedMarkdown} />}
             </div>
           )}

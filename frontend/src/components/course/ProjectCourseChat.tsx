@@ -27,7 +27,7 @@ interface Props {
 function ProjectCourseBubble({ message, index, projectId, conversationId, courseId, onSeek }: {
   message: Message; index: number; projectId: number; conversationId: string; courseId: number; onSeek: (seconds: number) => void;
 }) {
-  return <ChatBubble native compact msg={message} isUser={message.role === 'user'} index={index} streaming={message.streaming}
+  return <ChatBubble generatedImages native compact msg={message} isUser={message.role === 'user'} index={index} streaming={message.streaming}
     markdownComponents={projectCourseLinks(projectId, conversationId, courseCitationComponents(message.metadata?.course_context, courseId, onSeek), courseId)} />;
 }
 
