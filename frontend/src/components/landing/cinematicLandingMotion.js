@@ -282,7 +282,7 @@ function dustField(element, index, signal) {
       const box = canvas.getBoundingClientRect();
       targetX = event.clientX - box.left;
       targetY = event.clientY - box.top;
-      if (strength < .025) {
+      if (hero || strength < .025) {
         pointerX = targetX;
         pointerY = targetY;
       }
@@ -299,7 +299,7 @@ function dustField(element, index, signal) {
       const elapsed = previous ? Math.min(55, now - previous) : 0;
       time += (elapsed / 1000) * (hero ? .22 : 1);
       previous = now;
-      if (now - moveTime > (hero ? 1200 : 580)) targetStrength = 0;
+      if (now - moveTime > (hero ? 1500 : 580)) targetStrength = 0;
       draw(renderer ? elapsed * .03 : 1);
     }
     sync();
