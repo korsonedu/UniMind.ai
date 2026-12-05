@@ -245,8 +245,8 @@ def build_context(user, message, recent_messages=None, chat_context=None, *, ulr
             'model': get_model_for_task('assistant.chat.planner')['model'],
             'max_requests': 4, 'max_tokens': 4096 if ulr else 1024, 'max_request_bytes': 65536,
         },
-        'system_prompt': (ulr_system_prompt() if ulr else (prompt_dir / 'dsh_system_prompt.txt').read_text())
-            + load_xiaoyu_image_prompt(),
+        'system_prompt': (ulr_system_prompt() if ulr else
+                          (prompt_dir / 'dsh_system_prompt.txt').read_text() + load_xiaoyu_image_prompt()),
     }
     from users.feature_access import has_learning_feature
     instructions, turn_context = [], {}

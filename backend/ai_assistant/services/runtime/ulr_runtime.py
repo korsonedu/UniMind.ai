@@ -189,7 +189,7 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
     project_id = conversation_project_id(user, current.conversation_id)
     workbench_executor = None
     if exercise_only:
-        prompt = ulr_system_prompt() + load_xiaoyu_image_prompt()
+        prompt = ulr_system_prompt()
         turn_context = {'instructions': [
             '一般学科问题可以直接讲解。只在需要站内资料时查找；查无匹配就停止同类检索，'
             '根据已有的题目、作答或通用知识继续讲解，不虚构课程、知识点或来源。'
@@ -278,13 +278,13 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
         or current.metadata.get('chat_images') or SOURCE_REQUEST.search(message)
     )
     structured_scene = standalone_glm_artifact and is_mechanics_brief(message)
-    artifact_prompt = ('你是 UniMind.ai 的小宇。交付一份可独立观看的成品。' + load_xiaoyu_image_prompt()
+    image_instructions = load_xiaoyu_image_prompt() if image_request else ''
+    artifact_prompt = ('你是 UniMind.ai 的小宇。交付一份可独立观看的成品。' + image_instructions
                        if standalone_glm_artifact else '')
     generation_operation = XIAOYU_ARTIFACT_GENERATE if standalone_glm_artifact else policy['operation']
     if standalone_glm_artifact:
         deadline = started_at + 90
-    buffer_reply = bool(review or scoped_sources or memory_items or continuation or workbench is not None
-                        or image_review or structured_scene)
+    buffer_reply = bool(review or scoped_sources or memory_items or continuation or workbench is not None or image_request)
     permission_snapshot = permitted_tools(user, chat_context), planning_for_chat(user, chat_context)
     if not exercise_only and permission_snapshot[1]:
         turn_context['instructions'].append('本轮需要调整项目安排时，读完必要资料后单独调用 plan_learning_project 准备计划，或单独用 '
@@ -293,7 +293,8 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
                    '\n记录本轮进展后，如需保存或评估策略，使用随后提供的策略工具。'
                    '引用进展回执的 event_ref，不自行填写数据库事件编号。'
                    '\n方法试用回执随答复确认。任务工具提供 strategy_ref 时引用本轮唯一试用，多项试用时使用所选回执的 use_id。')
-    system_message = {'role': 'system', 'content': prompt + RUNTIME_CONTEXT_POLICY + workbench_prompt('asset_citations.txt')}
+    system_message = {'role': 'system', 'content': prompt + image_instructions + RUNTIME_CONTEXT_POLICY
+                      + workbench_prompt('asset_citations.txt')}
     question = {'role': 'user', 'content': message}
     budget_question = question
     if course_visual:
