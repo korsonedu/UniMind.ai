@@ -11,29 +11,67 @@ from dataclasses import dataclass
 from functools import cached_property
 from hashlib import sha256
 import json
+import logging
 import math
+import os
 import re
-from typing import Callable, Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 from .question_normalizer import normalize_objective_answer, normalize_options
+
+logger = logging.getLogger(__name__)
 
 
 _EN_STOPWORDS = frozenset(
     "a an and are as at be by for from has have how in is it of on or that the this to was were "
     "what when where which who with".split()
 )
+_EN_STEM_RULES: Tuple[Tuple[str, str], ...] = (
+    ("ational", "ate"),
+    ("tional", "tion"),
+    ("isation", "ise"),
+    ("ization", "ize"),
+    ("fulness", "ful"),
+    ("ousness", "ous"),
+    ("iveness", "ive"),
+    ("ising", "ise"),
+    ("izing", "ize"),
+    ("ying", "y"),
+    ("ies", "y"),
+    ("ing", ""),
+    ("ied", "y"),
+    ("ed", ""),
+    ("es", ""),
+    ("ly", ""),
+    ("s", ""),
+)
+
+
+def stem_en_token(word: str) -> str:
+    """Lightweight pure-Python English stemmer tailored for math/STEM terms."""
+    if len(word) <= 3 or word.isdigit():
+        return word
+    for suffix, replacement in _EN_STEM_RULES:
+        if word.endswith(suffix) and len(word) - len(suffix) >= 3:
+            return word[: -len(suffix)] + replacement
+    return word
 
 
 def tokenize_bilingual(text: str) -> List[str]:
-    """Tokenize English words + Chinese character unigrams/bigrams for bilingual BM25."""
+    """Tokenize stemmed English words + English math bigrams + Chinese unigrams/bigrams."""
     if not text:
         return []
     low = text.lower()
     tokens: List[str] = []
-    # English / numeric tokens
+    # English / numeric tokens -> stemmed unigrams + adjacent bigrams
+    en_stems: List[str] = []
     for w in re.findall(r"[a-z0-9]+", low):
         if len(w) > 1 and w not in _EN_STOPWORDS:
-            tokens.append(w)
+            st = stem_en_token(w)
+            en_stems.append(st)
+            tokens.append(st)
+    for left, right in zip(en_stems, en_stems[1:]):
+        tokens.append(f"{left}_{right}")
     # Chinese character sequences -> unigrams + bigrams
     for seg in re.findall(r"[\u4e00-\u9fff]+", low):
         if len(seg) == 1:
@@ -66,7 +104,7 @@ class MisconceptionDiagnoser:
         self,
         catalog: Sequence[MisconceptionEntry],
         *,
-        k1: float = 1.5,
+        k1: float = 1.2,
         b: float = 0.75,
         embed_fn: Optional[Callable[[List[str]], List[List[float]]]] = None,
     ):
@@ -105,7 +143,7 @@ class MisconceptionDiagnoser:
 
     def _bm25_scores(self, query: str) -> List[float]:
         scores = [0.0] * self._n
-        for tok in set(tokenize_bilingual(query)):
+        for tok in sorted(set(tokenize_bilingual(query))):
             idf = self._idf.get(tok)
             if not idf:
                 continue
@@ -115,10 +153,35 @@ class MisconceptionDiagnoser:
         return scores
 
     def _dense_scores(self, query: str) -> Optional[List[float]]:
-        if self._embed_fn is None or not self._doc_vecs:
+        batch = self._dense_scores_batch([query])
+        return batch[0] if batch else None
+
+    def _dense_scores_batch(self, queries: Sequence[str]) -> Optional[List[List[float]]]:
+        if self._embed_fn is None or not self._doc_vecs or not queries:
             return None
-        q_vec = self._normalize_vecs(self._embed_fn([query]))[0]
-        return [sum(a * b for a, b in zip(q_vec, d_vec)) for d_vec in self._doc_vecs]
+        try:
+            q_vecs = self._normalize_vecs(self._embed_fn(list(queries)))
+        except Exception as exc:
+            logger.warning("MisconceptionDiagnoser dense embedding failed, falling back to BM25: %s", exc)
+            return None
+        if len(q_vecs) != len(queries):
+            return None
+        return [
+            [sum(a * b for a, b in zip(q_vec, d_vec)) for d_vec in self._doc_vecs]
+            for q_vec in q_vecs
+        ]
+
+    def _format_hits(self, ranked_indices: Sequence[int], final_scores: Mapping[int, float]) -> List[Dict[str, object]]:
+        return [
+            {
+                "misconception_id": self.catalog[idx].misconception_id,
+                "name": self.catalog[idx].name,
+                "subject": self.catalog[idx].subject,
+                "topic": self.catalog[idx].topic,
+                "score": round(float(final_scores.get(idx, 0.0)), 6),
+            }
+            for idx in ranked_indices
+        ]
 
     def retrieve(
         self,
@@ -135,14 +198,14 @@ class MisconceptionDiagnoser:
             return []
         _, scoped_indices = _catalog_scope(subject, self.catalog)
         bm25 = self._bm25_scores(query)
-        bm25_order = sorted(scoped_indices, key=lambda i: -bm25[i])
+        bm25_order = sorted(scoped_indices, key=lambda i: (-bm25[i], i))
         dense = self._dense_scores(query)
 
         if dense is None:
             ranked_indices = bm25_order[:top_k]
             final_scores = {i: bm25[i] for i in ranked_indices}
         else:
-            dense_order = sorted(scoped_indices, key=lambda i: -dense[i])
+            dense_order = sorted(scoped_indices, key=lambda i: (-dense[i], i))
             rrf: Dict[int, float] = defaultdict(float)
             pool = min(len(scoped_indices), max(50, top_k * 3))
             for rank, idx in enumerate(bm25_order[:pool], 1):
@@ -150,19 +213,109 @@ class MisconceptionDiagnoser:
                     rrf[idx] += bm25_weight / (rrf_k + rank)
             for rank, idx in enumerate(dense_order[:pool], 1):
                 rrf[idx] += dense_weight / (rrf_k + rank)
-            ranked_indices = [idx for idx, _ in sorted(rrf.items(), key=lambda x: -x[1])[:top_k]]
+            ranked_indices = [idx for idx, _ in sorted(rrf.items(), key=lambda x: (-x[1], x[0]))[:top_k]]
             final_scores = dict(rrf)
 
-        return [
-            {
-                "misconception_id": self.catalog[idx].misconception_id,
-                "name": self.catalog[idx].name,
-                "subject": self.catalog[idx].subject,
-                "topic": self.catalog[idx].topic,
-                "score": round(float(final_scores.get(idx, 0.0)), 6),
-            }
-            for idx in ranked_indices
-        ]
+        return self._format_hits(ranked_indices, final_scores)
+
+    def retrieve_multiview(
+        self,
+        queries: Sequence[str],
+        *,
+        hypotheses: Sequence[str] = (),
+        topic_priors: Optional[Mapping[str, float]] = None,
+        top_k: int = 25,
+        subject: str | None = '',
+        rrf_k: int = 30,
+        bm25_weight: float = 1.2,
+        dense_weight: float = 1.6,
+        hypothesis_weight: float = 0.9,
+        maxsim_weight: float = 1.8,
+        prior_weight: float = 0.55,
+    ) -> List[Dict[str, object]]:
+        """Multi-view hybrid retrieval fusing Stem-BM25, dense views, HyDE hypotheses, and curriculum priors."""
+        if not self.catalog:
+            return []
+        _, scoped_indices = _catalog_scope(subject, self.catalog)
+        if not scoped_indices:
+            return []
+        clean_queries = [q.strip() for q in queries if isinstance(q, str) and q.strip()]
+        clean_hyps = [h.strip() for h in hypotheses if isinstance(h, str) and h.strip()]
+        if not clean_queries and not clean_hyps and not topic_priors:
+            return []
+
+        pool = min(len(scoped_indices), max(100, top_k * 3))
+        rrf: Dict[int, float] = defaultdict(float)
+
+        # 1. Multi-view BM25 over query views (weighted descending by view priority)
+        if clean_queries:
+            bm25_sum = [0.0] * self._n
+            view_weights = [1.0, 0.8, 0.5]
+            for pos, q in enumerate(clean_queries):
+                w = view_weights[pos] if pos < len(view_weights) else 0.5
+                scores = self._bm25_scores(q)
+                for idx in scoped_indices:
+                    bm25_sum[idx] += w * scores[idx]
+            bm_order = sorted(scoped_indices, key=lambda i: (-bm25_sum[i], i))
+            for rank, idx in enumerate(bm_order[:pool], 1):
+                if bm25_sum[idx] > 0:
+                    rrf[idx] += bm25_weight / (rrf_k + rank)
+
+        # 2. BM25 over concatenated error-space hypotheses (HyDE)
+        if clean_hyps:
+            hyp_bm = self._bm25_scores(" ".join(clean_hyps))
+            hyp_bm_order = sorted(scoped_indices, key=lambda i: (-hyp_bm[i], i))
+            for rank, idx in enumerate(hyp_bm_order[:pool], 1):
+                if hyp_bm[idx] > 0:
+                    rrf[idx] += 1.4 / (max(15, rrf_k - 5) + rank)
+
+        # 3. Single batched dense encoding across query views + error hypotheses
+        all_dense_inputs = clean_queries + clean_hyps
+        dense_batch = self._dense_scores_batch(all_dense_inputs) if all_dense_inputs else None
+        if dense_batch:
+            n_q = len(clean_queries)
+            if n_q:
+                q_dense_sum = [0.0] * self._n
+                for pos in range(n_q):
+                    w = 0.5 if pos == n_q - 1 and n_q > 1 else 0.35
+                    row = dense_batch[pos]
+                    for idx in scoped_indices:
+                        q_dense_sum[idx] += w * row[idx]
+                q_dense_order = sorted(scoped_indices, key=lambda i: (-q_dense_sum[i], i))
+                for rank, idx in enumerate(q_dense_order[:pool], 1):
+                    rrf[idx] += dense_weight / (rrf_k + rank)
+
+            hyp_rows = dense_batch[n_q:]
+            if hyp_rows:
+                # Per-hypothesis dense RRF (captures multi-facet misconceptions)
+                per_hyp_pool = min(len(scoped_indices), 40)
+                for row in hyp_rows:
+                    h_order = sorted(scoped_indices, key=lambda i: (-row[i], i))
+                    for rank, idx in enumerate(h_order[:per_hyp_pool], 1):
+                        rrf[idx] += hypothesis_weight / (20 + rank)
+                # Max-sim dense across all hypotheses
+                max_sim = {idx: max(row[idx] for row in hyp_rows) for idx in scoped_indices}
+                max_order = sorted(scoped_indices, key=lambda i: (-max_sim[i], i))
+                for rank, idx in enumerate(max_order[:pool], 1):
+                    rrf[idx] += maxsim_weight / (max(20, rrf_k - 5) + rank)
+
+        # 4. Optional curriculum-tree sibling prior (e.g. SubTopic/Topic misconception counts)
+        if topic_priors:
+            id_to_idx = {self.catalog[idx].misconception_id: idx for idx in scoped_indices}
+            prior_items = [
+                (id_to_idx[str(mid)], float(weight))
+                for mid, weight in topic_priors.items()
+                if str(mid) in id_to_idx and float(weight) > 0
+            ]
+            prior_items.sort(key=lambda pair: (-pair[1], pair[0]))
+            for rank, (idx, weight) in enumerate(prior_items[: min(len(prior_items), 40)], 1):
+                rrf[idx] += prior_weight * min(2.0, math.log1p(weight)) / (15 + rank)
+
+        if not rrf:
+            fallback = scoped_indices[:top_k]
+            return self._format_hits(fallback, {})
+        ranked_indices = [idx for idx, _ in sorted(rrf.items(), key=lambda x: (-x[1], x[0]))[:top_k]]
+        return self._format_hits(ranked_indices, rrf)
 
     def diagnose_with_llm(
         self,
@@ -173,23 +326,46 @@ class MisconceptionDiagnoser:
         llm_call: Callable[[str], str],
         top_k: int = 5,
         candidate_pool: int = 20,
+        error_hypotheses: Sequence[str] = (),
+        topic_priors: Optional[Mapping[str, float]] = None,
+        subject: str | None = '',
+        fuse_stage1_rrf: bool = True,
+        llm_weight: float = 2.0,
+        stage1_weight: float = 1.0,
+        rrf_k: int = 12,
     ) -> Dict[str, object]:
-        """Two-stage diagnosis: hybrid retrieval -> LLM error-diff reranking over candidate pool."""
+        """Two-stage diagnosis: multi-view hybrid retrieval -> LLM error-diff reranking + RRF calibration."""
         query = f"Question: {question}\nCorrect answer: {correct_answer}\nStudent wrong answer: {student_answer}"
-        candidates = self.retrieve(query, top_k=candidate_pool)
+        if error_hypotheses or topic_priors:
+            candidates = self.retrieve_multiview(
+                [query, question],
+                hypotheses=error_hypotheses,
+                topic_priors=topic_priors,
+                top_k=candidate_pool,
+                subject=subject,
+            )
+        else:
+            candidates = self.retrieve(query, top_k=candidate_pool, subject=subject)
         if not candidates:
             return {"candidates": [], "ranked_ids": [], "reasoning": ""}
 
         cand_lines = "\n".join(
             f"- [{c['misconception_id']}] {c['name']}" for c in candidates
         )
+        hyp_block = ""
+        if error_hypotheses:
+            hyp_lines = "\n".join(f"- {h}" for h in error_hypotheses if str(h).strip())
+            if hyp_lines:
+                hyp_block = f"Expected student error patterns:\n{hyp_lines}\n\n"
         prompt = (
             "You are a math/education misconception diagnostician.\n"
             "Analyze WHY the student produced the wrong answer compared to the correct answer, "
+            "verify the exact direction of any confusion (e.g., substituting X when Y is required vs Y when X is required), "
             "then rank the most likely misconception IDs from the candidate list.\n"
             f"Question: {question}\n"
             f"Correct answer: {correct_answer}\n"
             f"Student answer: {student_answer}\n\n"
+            f"{hyp_block}"
             f"Candidate misconceptions:\n{cand_lines}\n\n"
             'Return ONLY valid JSON: {"reasoning": "1 sentence error diff", '
             '"ranked_ids": ["id1", "id2", ...]} (up to ' + str(top_k) + ' IDs from candidates only).'
@@ -198,24 +374,42 @@ class MisconceptionDiagnoser:
         valid_ids = {c["misconception_id"] for c in candidates}
         by_id = {c["misconception_id"]: c for c in candidates}
         reasoning = ""
-        ranked_ids: List[str] = []
+        llm_ranked_ids: List[str] = []
         try:
-            cleaned = raw.strip()
+            cleaned = (raw or "").strip()
             if "```" in cleaned:
                 cleaned = cleaned.split("```")[1].removeprefix("json").strip()
             parsed = json.loads(cleaned)
             reasoning = str(parsed.get("reasoning", "")).strip()
             for mid in parsed.get("ranked_ids", []):
                 mid_s = str(mid)
-                if mid_s in valid_ids and mid_s not in ranked_ids:
-                    ranked_ids.append(mid_s)
+                if mid_s in valid_ids and mid_s not in llm_ranked_ids:
+                    llm_ranked_ids.append(mid_s)
         except Exception:
             pass
 
+        if fuse_stage1_rrf and llm_ranked_ids and stage1_weight > 0 and len(llm_ranked_ids) > 1:
+            fused: Dict[str, float] = defaultdict(float)
+            for rank, mid in enumerate(llm_ranked_ids, 1):
+                fused[mid] += llm_weight / (rrf_k + rank)
+            for rank, cand in enumerate(candidates, 1):
+                mid = str(cand["misconception_id"])
+                if cand.get("score", 0.0) > 0:
+                    fused[mid] += stage1_weight / (max(25, rrf_k * 2) + rank)
+            ranked_ids = [
+                mid for mid, _ in sorted(
+                    fused.items(),
+                    key=lambda item: (-item[1], llm_ranked_ids.index(item[0]) if item[0] in llm_ranked_ids else 10**6),
+                )
+            ]
+        else:
+            ranked_ids = list(llm_ranked_ids)
+
         # Append remaining hybrid candidates to preserve recall beyond top_k
         for c in candidates:
-            if c["misconception_id"] not in ranked_ids:
-                ranked_ids.append(c["misconception_id"])
+            mid = str(c["misconception_id"])
+            if mid not in ranked_ids:
+                ranked_ids.append(mid)
         ordered = [by_id[mid] for mid in ranked_ids[:top_k]]
         return {
             "reasoning": reasoning,
@@ -354,11 +548,59 @@ CORE_SUBJECT_MISCONCEPTIONS: Tuple[MisconceptionEntry, ...] = (
 )
 
 _DEFAULT_DIAGNOSER: Optional[MisconceptionDiagnoser] = None
+_DEFAULT_EMBED_DIAGNOSER: Optional[MisconceptionDiagnoser] = None
 
 
-def get_default_diagnoser() -> MisconceptionDiagnoser:
-    """Return cached bilingual BM25 diagnoser over UniMind's core subject misconception catalog."""
-    global _DEFAULT_DIAGNOSER
+def build_production_embed_fn(*, timeout: float = 5.0) -> Optional[Callable[[List[str]], List[List[float]]]]:
+    """Return a batched embedding callable backed by the configured local/online Qwen3-Embedding service.
+
+    Returns None when embeddings are not configured, and individual calls raise cleanly so
+    MisconceptionDiagnoser gracefully degrades to Stem-BM25 without failing user requests.
+    """
+    from ai_engine import config as ai_config
+
+    base_url = (getattr(ai_config, "EMBEDDING_BASE_URL", "") or "").strip()
+    if not base_url:
+        return None
+
+    def _embed(texts: List[str]) -> List[List[float]]:
+        if not texts:
+            return []
+        import httpx
+        from knowledge_builder.embedding_client import _embeddings_endpoint, _should_send_dimensions, _validated_matrix
+
+        endpoint = _embeddings_endpoint(ai_config.EMBEDDING_BASE_URL)
+        expected_dim = int(getattr(ai_config, "EMBEDDING_DIMENSIONS", 0) or 0)
+        body: Dict[str, object] = {"model": ai_config.EMBEDDING_MODEL, "input": texts}
+        if _should_send_dimensions(ai_config.EMBEDDING_MODEL, expected_dim):
+            body["dimensions"] = expected_dim
+        headers = {"Content-Type": "application/json"}
+        api_key = (getattr(ai_config, "EMBEDDING_API_KEY", "") or "").strip()
+        if api_key:
+            headers["Authorization"] = f"Bearer {api_key}"
+        resp = httpx.post(endpoint, json=body, headers=headers, timeout=timeout)
+        resp.raise_for_status()
+        matrix = _validated_matrix(resp.json(), len(texts), expected_dim)
+        return matrix.tolist()
+
+    return _embed
+
+
+def get_default_diagnoser(*, use_embeddings: Optional[bool] = None) -> MisconceptionDiagnoser:
+    """Return cached bilingual Stem-BM25 (and optional Qwen3-Embedding) diagnoser over core catalog."""
+    global _DEFAULT_DIAGNOSER, _DEFAULT_EMBED_DIAGNOSER
+    if use_embeddings is None:
+        use_embeddings = os.getenv("AI_MISCONCEPTION_EMBEDDINGS_ENABLED", "0").strip().lower() in {"1", "true", "yes", "on"}
+    if use_embeddings:
+        if _DEFAULT_EMBED_DIAGNOSER is None:
+            embed_fn = build_production_embed_fn()
+            if embed_fn is not None:
+                try:
+                    _DEFAULT_EMBED_DIAGNOSER = MisconceptionDiagnoser(CORE_SUBJECT_MISCONCEPTIONS, embed_fn=embed_fn)
+                except Exception as exc:
+                    logger.warning("Default misconception embedding init failed, using BM25: %s", exc)
+        if _DEFAULT_EMBED_DIAGNOSER is not None:
+            return _DEFAULT_EMBED_DIAGNOSER
     if _DEFAULT_DIAGNOSER is None:
         _DEFAULT_DIAGNOSER = MisconceptionDiagnoser(CORE_SUBJECT_MISCONCEPTIONS)
     return _DEFAULT_DIAGNOSER

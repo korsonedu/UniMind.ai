@@ -127,11 +127,18 @@ def _retrieve_legacy_misconception(question, result):
     from quizzes.services.misconception_diagnosis import get_default_diagnoser
 
     kp = question.knowledge_point
-    parts = [kp.name if kp else "", question.text[:240]]
+    queries = [part for part in (kp.name if kp else "", question.text[:240]) if part and part.strip()]
+    hypotheses = []
     if result:
-        parts.extend([result.feedback, result.analysis])
-    query = " ".join(filter(None, parts))
-    hits = get_default_diagnoser().retrieve(query, subject=question_subject(question), top_k=1)
+        hypotheses = [part.strip() for part in (result.feedback, result.analysis) if part and part.strip()]
+    if not queries and not hypotheses:
+        return None
+    hits = get_default_diagnoser().retrieve_multiview(
+        queries,
+        hypotheses=hypotheses,
+        subject=question_subject(question),
+        top_k=1,
+    )
     return hits[0] if hits and hits[0]["score"] > 0.0 else None
 
 
