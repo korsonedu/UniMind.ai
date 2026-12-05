@@ -198,7 +198,7 @@ it('工具卡之后保留题库和生成记录，导读可保存并打开个人�
   expect(await toolbox.findByRole('button', { name: bank.title })).toBeTruthy();
   expect(toolbox.getAllByRole('heading', { level: 3 }).map(heading => heading.textContent)).toEqual(['电子题库', '生成记录']);
   expect(toolbox.queryByRole('button', { name: '新建笔记' })).toBeNull();
-  expect(toolbox.getByText('基于已选资料或主题构建结构化 431 知识图谱')).toBeTruthy();
+  expect(toolbox.getByText('基于已选资料或主题构建知识图谱')).toBeTruthy();
   expect(get.mock.calls.map(([url]) => url)).not.toContain('/notes/lookup/');
 
   fireEvent.click(record);
