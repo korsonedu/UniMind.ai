@@ -81,7 +81,7 @@ export function KnowledgeIntakeWizard({ subject, archetype, building, onBuild }:
       <div className="kb-intake-messages" aria-live="polite">{messages.length === 0 && <p>{t('可以粘贴考纲、说明教材版本，或从学习目标和薄弱章节开始。')}</p>}
         {messages.map((message, i) => <p key={i} data-role={message.role}><strong>{message.role === 'user' ? t('我') : t('需求助手')} · </strong>{message.content}</p>)}
       </div>
-      <label>{t('补充你的学习需求')}<textarea value={chatInput} disabled={busy} onChange={e => setChatInput(e.target.value)} placeholder={t('例如：准备 431，重点公司理财，需要逐步推导；学过货币银行学，但 CAPM 不熟。')} /></label>
+      <label>{t('补充你的学习需求')}<textarea value={chatInput} disabled={busy} onChange={e => setChatInput(e.target.value)} placeholder={t('例如，我想先补齐基础，再结合例题学习难点。')} /></label>
       <Button type="button" disabled={busy || !subject.trim() || !chatInput.trim()} onClick={() => void request(true)}>{t('发送并提炼需求')}</Button>
     </div>}
     {response && <>

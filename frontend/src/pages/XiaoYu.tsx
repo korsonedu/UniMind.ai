@@ -108,6 +108,7 @@ function XiaoYuProject() {
 
 function XiaoYuWorkbench({ projectId }: { projectId: number }) {
   const { chat } = useXiaoYuChat();
+  const hasProjectConversations = chat.sessions.some(session => session.projectId === projectId);
   const sidebar = useContext(WorkbenchSidebarContext);
   const { open: openSidebar } = sidebar;
   const workspace = useLearningWorkspace({ autoOpen: false });
@@ -178,7 +179,7 @@ function XiaoYuWorkbench({ projectId }: { projectId: number }) {
       toolbarAction={{ icon: BookOpen, label: t('学习路径'), tooltip: t('在右侧查看学习路径'), onClick: workspace.openLearning }}
       workbench={{
         canSend: !!query.data,
-        renderEmpty: (onSend, canSend) => query.data && <WorkbenchOverviewBanner
+        renderEmpty: (onSend, canSend) => query.data && !hasProjectConversations && <WorkbenchOverviewBanner
           projectId={projectId} totalCount={query.data.total_count} selected={selected}
           canSend={canSend} onSend={onSend} />,
       }} />

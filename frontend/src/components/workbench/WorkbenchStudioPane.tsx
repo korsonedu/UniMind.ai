@@ -46,7 +46,7 @@ export function WorkbenchStudioPane({ projectId, sources, selected, toolboxOpenR
   const treeStats = publishedTree?.stats;
   const treeDescription = treeStats?.block_count !== undefined && treeStats.atom_count !== undefined
     ? t('{0} 个块 · {1} 个细点', { 0: treeStats.block_count, 1: treeStats.atom_count })
-    : t('基于已选资料或主题构建结构化 431 知识图谱');
+    : t('基于已选资料或主题构建知识图谱');
   const questionBanks = useWorkbenchQuestionBanks(projectId);
   const [creatingBank, setCreatingBank] = useState(false);
   const [createBankError, setCreateBankError] = useState<string>();
