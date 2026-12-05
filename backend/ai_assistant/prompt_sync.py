@@ -62,6 +62,13 @@ def load_tool_guide(bot) -> str:
     return ''
 
 
+def load_xiaoyu_image_prompt() -> str:
+    if not settings.UNIMIND_XIAOYU_HTML_ARTIFACTS_ENABLED:
+        return ''
+    path = get_bots_prompt_dir() / 'xiaoyu' / 'code_image.txt'
+    return '\n\n' + path.read_text(encoding='utf-8').strip()
+
+
 def load_personality_template(bot) -> str:
     """加载 bot 的 personality 模板。"""
     content = read_prompt_file(bot, 'personality.txt')

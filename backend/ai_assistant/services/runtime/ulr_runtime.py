@@ -5,15 +5,21 @@ from dataclasses import dataclass, field
 from time import monotonic
 from uuid import uuid4
 
+from django.conf import settings
 from rest_framework.exceptions import APIException, PermissionDenied, ValidationError
 
+from ai_engine.config import XIAOYU_ARTIFACT_GENERATE, xiaoyu_artifact_glm_key
 from ai_engine.observability import log_ai_operation
 from ai_engine.service import AICallError, AIEngine
 from ai_engine.tool_run import ToolReferenceError, ToolRunCoordinator
 from users.feature_access import has_learning_feature
+from ai_assistant.prompt_sync import load_xiaoyu_image_prompt
 from ai_assistant.services.decision.teaching_reply import teaching_turn_instructions
 from ai_assistant.services.facts import teaching_sidecar
 from ai_assistant.services.facts.asset_citations import asset_citations, tool_citation_rows
+from ai_assistant.services.runtime.html_artifact_review import (
+    ARTIFACT_PREFILL, SOURCE_REQUEST, artifact_source, normalize_artifact, review_and_refine,
+)
 from ai_assistant.services.dsh_cards import data_card, item
 from ai_assistant.services.dsh_service import (
     build_context, context_memory, execute_tool, permitted_tools, prototype_executor, ulr_system_prompt, uses_learning_memory,
@@ -23,6 +29,7 @@ from ai_assistant.services.language import message_language
 from ai_assistant.services.learning_experiments import EXPERIMENT_BUILDERS, EXERCISE_REQUEST, VISUAL_DEMO_REQUEST
 from ai_assistant.services.learning_knowledge import probe_question_in_reply
 from ai_assistant.services.project_learning_tools import PROGRESS_STRATEGY_TOOL, planning_for_chat
+from ai_assistant.services.views.mechanics_scene import SCENE_PROMPT, is_mechanics_brief, render_mechanics_scene
 from ai_assistant.services.views.cards import learning_path_card
 from ai_assistant.services.views.ulr_artifacts import TurnArtifacts
 from ai_assistant.services.runtime.tool_routing import ulr_tool_sort_key
@@ -59,6 +66,13 @@ KNOWLEDGE_TOOL = 'manage_learning_knowledge'
 VERIFICATION_TOOLS = EXPERIMENT_BUILDERS | {'present_learning_visual', 'register_session_tool'}
 INTERACTION_ACTION = re.compile(r'排序|(?:重|重新)排|配对|匹配|模拟|拖拽|点击|调节|观察|计算|比较|变化|测算|切换|探索')
 INTERACTION_REQUEST_START = re.compile(r'^(?:(?:请|帮我|麻烦|我想|我要).{0,8})?(?:做|生成|制作|创建|形成|设计|构建|给|把|用)')
+CODE_IMAGE_REQUEST = re.compile(
+    r'生图|画图|绘图|(?:画|绘制|创作)\s*一[张幅]|'
+    r'(?:画|绘制|生成|制作|设计|排版|创作).{0,24}(?:图(?!谱|书)|插画|海报|(?:学习|复习|知识|社媒)卡片)|'
+    r'\b(?:draw|redraw|make|create|generate|design)\b.{0,36}\b(?:image|diagram|illustration|chart|plot|poster|infographic)\b',
+    re.I,
+)
+CODE_IMAGE_REVISION = re.compile(r'改图|重画|精修.{0,12}(?:图|海报)|(?:改|优化|修订).{0,12}(?:这张|上一张).{0,8}图|\b(?:redraw|revise the (?:image|diagram))\b', re.I)
 REQUESTS_OPTIONS = re.compile(r'先.{0,16}(?:选择|确认|方案|选[一两三四二个])|让我选|问我|给.{0,12}选项')
 CURRENT_STRATEGY_USE = 'current_strategy_use'
 RUNTIME_CONTEXT_POLICY = (
@@ -125,6 +139,10 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
 
     started_at = monotonic()
     deadline = started_at + 120
+    image_revision = settings.UNIMIND_XIAOYU_HTML_ARTIFACTS_ENABLED and bool(CODE_IMAGE_REVISION.search(message))
+    image_request = settings.UNIMIND_XIAOYU_HTML_ARTIFACTS_ENABLED and (
+        image_revision or bool(CODE_IMAGE_REQUEST.search(message)))
+    image_review = image_request and settings.UNIMIND_XIAOYU_ARTIFACT_REVIEW_ENABLED
     current = task_message(user, chat_context, message)
     task = selected_task(user, chat_context, current)
     if (current.metadata.get('learning_activity') or {}).get('kind') == 'task' and task is None:
@@ -255,7 +273,18 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
                 direct_interaction = [tool for tool in tools if tool['function']['name'] in EXPERIMENT_BUILDERS]
         else:
             pace = paced_step(message, continuation, resolution)
-    buffer_reply = bool(review or scoped_sources or memory_items or continuation or workbench is not None)
+    standalone_glm_artifact = image_request and bool(xiaoyu_artifact_glm_key()) and not (
+        direct_interaction or pace or task or image_revision or scoped_sources or course_visual or workbench or project_id or continuation
+        or current.metadata.get('chat_images') or SOURCE_REQUEST.search(message)
+    )
+    structured_scene = standalone_glm_artifact and is_mechanics_brief(message)
+    image_instructions = load_xiaoyu_image_prompt() if image_request else ''
+    artifact_prompt = ('你是 UniMind.ai 的小宇。交付一份可独立观看的成品。' + image_instructions
+                       if standalone_glm_artifact else '')
+    generation_operation = XIAOYU_ARTIFACT_GENERATE if standalone_glm_artifact else policy['operation']
+    if standalone_glm_artifact:
+        deadline = started_at + 90
+    buffer_reply = bool(review or scoped_sources or memory_items or continuation or workbench is not None or image_request)
     permission_snapshot = permitted_tools(user, chat_context), planning_for_chat(user, chat_context)
     if not exercise_only and permission_snapshot[1]:
         turn_context['instructions'].append('本轮需要调整项目安排时，读完必要资料后单独调用 plan_learning_project 准备计划，或单独用 '
@@ -264,7 +293,8 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
                    '\n记录本轮进展后，如需保存或评估策略，使用随后提供的策略工具。'
                    '引用进展回执的 event_ref，不自行填写数据库事件编号。'
                    '\n方法试用回执随答复确认。任务工具提供 strategy_ref 时引用本轮唯一试用，多项试用时使用所选回执的 use_id。')
-    system_message = {'role': 'system', 'content': prompt + RUNTIME_CONTEXT_POLICY + workbench_prompt('asset_citations.txt')}
+    system_message = {'role': 'system', 'content': prompt + image_instructions + RUNTIME_CONTEXT_POLICY
+                      + workbench_prompt('asset_citations.txt')}
     question = {'role': 'user', 'content': message}
     budget_question = question
     if course_visual:
@@ -673,6 +703,11 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
             pending_text.clear()
 
     model_context = {**source_context, **turn_context}
+    if image_revision:
+        previous_artifact = next((block for row, *_ in reversed(history) if row['role'] == 'assistant'
+                                  and (block := artifact_source(row['content']))), None)
+        if previous_artifact:
+            model_context['previous_html_artifact'] = previous_artifact[1]
     if continuation:
         model_context['learning_continuation'] = {**continuation, 'resolution': resolution}
         model_context['instructions'].append(
@@ -738,10 +773,19 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
             offered = forced_tools
         elif not (task or project_change or program_phase or card_reply) and len(offered) < 8:
             offered = [*offered, CONTINUATION_TOOL]
+        if standalone_glm_artifact and not local_round and not program_phase:
+            offered, advertised_programs = [], []
         if remaining <= 0 or len(offered) > 8:
             raise ULRTurnUnavailable()
         offered = sorted(offered, key=ulr_tool_sort_key)
-        if not card_reply and not local_round:
+        if standalone_glm_artifact and not (card_reply or local_round or offered):
+            round_system = {'role': 'system', 'content': SCENE_PROMPT if structured_scene else artifact_prompt}
+            request_messages = [round_system, *history_messages, question, ARTIFACT_PREFILL]
+            if len(json.dumps({'messages': request_messages}, ensure_ascii=False).encode()) > policy['max_request_bytes']:
+                request_messages = [round_system, question, ARTIFACT_PREFILL]
+            if len(json.dumps({'messages': request_messages}, ensure_ascii=False).encode()) > policy['max_request_bytes']:
+                raise ULRTurnUnavailable('本轮问题超过可处理范围，请缩短后重试。')
+        elif not card_reply and not local_round:
             if context_message is None:
                 if instructions := prototype_instructions(initial_group):
                     model_context['instructions'].append(instructions)
@@ -799,10 +843,15 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
                     emit({'type': 'thinking_stage', 'stage': 'reasoning'})
 
             try:
-                response = AIEngine.call_provider(request_messages, operation=policy['operation'],
+                request_limit = 45
+                max_tokens = policy['max_tokens']
+                if standalone_glm_artifact:
+                    request_limit, max_tokens = 70, 8192
+                elif image_request:
+                    max_tokens = max(3072, max_tokens)
+                response = AIEngine.call_provider(request_messages, operation=generation_operation,
                     tools=offered or None, tool_choice=('required' if forced_tools and not local_round else 'auto') if offered else None,
-                    max_tokens=policy['max_tokens'],
-                    timeout_seconds=min(45, remaining), max_retries=0, raise_on_error=True,
+                    max_tokens=max_tokens, timeout_seconds=min(request_limit, deadline - monotonic()), max_retries=0, raise_on_error=True,
                     on_text=stream_reply, on_reasoning=emit_reasoning, tool_aliases=advertised_programs)
             except AICallError as exc:
                 raise ULRTurnUnavailable() from exc
@@ -880,6 +929,29 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
                     raise ULRTurnUnavailable('学习实验版本已变化，请重新打开实验。')
                 if not content:
                     content = 'The experiment is ready to try.' if english else '交互实验已准备好，可以在卡片里操作。'
+            if image_request:
+                content = normalize_artifact(content, message)
+            if structured_scene:
+                layout = artifact_source(content)
+                render_started = monotonic()
+                try:
+                    if not layout:
+                        raise ValueError('Incomplete apparatus data')
+                    document = render_mechanics_scene(layout[1])
+                    content = content[:layout.start(1)] + document + '\n' + content[layout.end(1):]
+                except (ValueError, TypeError, KeyError, IndexError, AttributeError) as error:
+                    log_ai_operation('assistant.artifact.geometry', False,
+                                     int((monotonic() - render_started) * 1000), type(error).__name__,
+                                     metadata={'reason': str(error) if type(error) is ValueError else ''})
+                    structured_scene = False
+                    continue
+                log_ai_operation('assistant.artifact.geometry', True, int((monotonic() - render_started) * 1000))
+            artifact = artifact_source(content) if image_request else None
+            if artifact and (image_review or 'data-diagram-part' in artifact[1]):
+                emit({'type': 'step', 'step': index + 1})
+                content = review_and_refine(content, message, deadline=deadline, check_active=check_active,
+                                            operation=generation_operation, visual=image_review, repair=not structured_scene)
+                require_current_context()
             context_sources = {'courses': sorted(course_ids), 'notes': source_context['note_versions'],
                                'selection': bool(current.metadata.get('note_selection')),
                                'question_answers': sorted(question_answers), 'transcripts': sorted(transcript_sources)}
@@ -902,6 +974,9 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
                 })
             # A graded recheck records its result even when the student also requests project work.
             decide = teaching and (task.purpose == 'recheck' or (not project_change and not PROJECT_WORK.search(message)))
+            if image_request and any('data-chart=' in block.partition('\n```')[0] and '\n```' in block
+                                     for block in re.split(r'```xiaoyu-(?:artifact|image)\n', content)[1:]):
+                cards = [card for card in cards if card.get('type') != 'function_graph']
             return content, cards[:12], str(task.pk) if decide else None, project_change, artifacts, context_sources
         require_visible_course_sources(user, course_ids, project_id=project_id)
         if len(calls) > 8:

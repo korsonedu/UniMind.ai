@@ -1,0 +1,123 @@
+:root {
+  color-scheme: light;
+  --ink: #26352f;
+  --muted: #56655d;
+  --paper: #faf7ef;
+  --rule: #dcded3;
+  --accent: #246254;
+  --warm: #9b4b35;
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; font: 16px/1.45 system-ui, sans-serif; color: var(--ink); }
+main { display: flow-root; }
+figure {
+  margin: 0;
+  padding: clamp(18px, 5vw, 34px);
+  background: var(--paper);
+  border: 1px solid var(--rule);
+  border-radius: 15px;
+  overflow-wrap: anywhere;
+}
+figcaption {
+  margin-bottom: clamp(18px, 4vw, 28px);
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--rule);
+  font-size: clamp(20px, 4.6vw, 28px);
+  line-height: 1.2;
+  font-weight: 650;
+  letter-spacing: -.025em;
+}
+figure p { margin: .35em 0 0; }
+figure small { color: var(--muted); font-size: .86em; }
+
+.cycle {
+  --gap: clamp(24px, 9vw, 60px);
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 32px var(--gap);
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+.cycle > li {
+  position: relative;
+  display: grid;
+  place-content: center;
+  min-height: 68px;
+  padding: 10px;
+  text-align: center;
+  text-wrap: balance;
+  font-weight: 600;
+  border: 1px solid #d3dfd4;
+  border-radius: 8px;
+  background: #eaf0e7;
+}
+.cycle > li:nth-child(3) { grid-area: 2 / 2; }
+.cycle > li:nth-child(4) { grid-area: 2 / 1; }
+.cycle > li:last-child { background: #f3e6da; border-color: #e5d4c4; }
+.cycle > li::after { position: absolute; color: var(--accent); font-size: 23px; line-height: 32px; }
+.cycle > li:nth-child(1)::after { content: "→"; left: 100%; top: calc(50% - 16px); width: var(--gap); }
+.cycle > li:nth-child(2)::after { content: "↓"; top: 100%; left: 0; width: 100%; }
+.cycle > li:nth-child(3)::after { content: "←"; right: 100%; top: calc(50% - 16px); width: var(--gap); }
+.cycle > li:nth-child(4)::after { content: "↑"; bottom: 100%; left: 0; width: 100%; color: var(--warm); }
+
+.panels { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: clamp(10px, 3vw, 20px); }
+.panel { min-width: 0; padding-bottom: 8px; border-bottom: 1px solid var(--rule); }
+.panel h3 { margin: 8px 0 2px; font-size: clamp(15px, 3.5vw, 19px); }
+.scene { position: relative; width: 100%; aspect-ratio: 3 / 2; min-height: 80px; overflow: hidden; border-radius: 6px; }
+
+.legend { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-bottom: 12px; font-size: 14px; }
+.legend-item { display: inline-flex; align-items: center; gap: 6px; }
+.legend-item::before { content: ""; width: 16px; border-top: 2px solid var(--accent); }
+.legend-item.warm::before { border-color: var(--warm); }
+.plot { padding: 0 12px 0 34px; }
+.plot-area {
+  position: relative;
+  width: 100%;
+  min-height: 150px;
+  aspect-ratio: 2 / 1;
+  border-left: 1px solid var(--muted);
+  border-bottom: 1px solid var(--muted);
+  background: repeating-linear-gradient(to top, transparent 0 calc(25% - 1px), var(--rule) calc(25% - 1px) 25%);
+}
+.plot-area.equal-scale {
+  min-height: 0;
+  border: 0;
+  box-shadow: inset 1px 0 var(--muted), inset 0 -1px var(--muted);
+}
+.series { position: absolute; inset: 0; background: var(--accent); }
+.series.warm { background: var(--warm); }
+.axis-y, .axis-x { display: block; color: var(--muted); font-size: 14px; }
+.axis-y { margin: 0 0 7px -22px; }
+.axis-x { margin-top: 24px; text-align: right; }
+.x-tick, .y-tick { position: absolute; color: var(--muted); font-size: 12px; line-height: 1; white-space: nowrap; }
+.x-tick { bottom: -18px; transform: translateX(-50%); }
+.y-tick { left: -8px; transform: translate(-100%, -50%); }
+.plot-guide { position: absolute; left: 0; bottom: 0; border-top: 1px dashed var(--muted); border-right: 1px dashed var(--muted); }
+.marker { position: absolute; transform: translate(-50%, -50%); width: 8px; height: 8px; background: var(--ink); border-radius: 50%; }
+.plot-point { width: 6px; height: 6px; background: var(--accent); }
+.plot-point-label {
+  position: absolute;
+  bottom: 9px;
+  left: 50%;
+  transform: translateX(-50%);
+  color: var(--ink);
+  font-size: 12px;
+  line-height: 1;
+  white-space: nowrap;
+  background: var(--paper);
+  padding: 1px 2px;
+}
+.annotation {
+  position: absolute;
+  width: max-content;
+  max-width: min(35vw, 156px);
+  margin: -16px 0 0 12px;
+  padding: 2px 4px;
+  background: var(--paper);
+  font-size: 13px;
+  line-height: 1.2;
+  font-weight: 600;
+}
+.annotation.before-marker { right: 12px; margin-left: 0; }

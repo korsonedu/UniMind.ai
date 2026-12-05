@@ -32,18 +32,23 @@ def reserve_review(current):
     return True
 
 
-def review_screenshots(frames):
-    model = os.getenv('AI_MODEL_EXPERIMENT_REVIEW') or 'deepseek-flash'
+def review_screenshots(frames, *, artifact_brief=None, timeout_seconds=15):
+    artifact = artifact_brief is not None
+    config = get_model_for_task('assistant.chat.planner')
+    model = config['model'] if artifact else os.getenv('AI_MODEL_EXPERIMENT_REVIEW') or 'deepseek-flash'
     result = {'status': 'unavailable', 'model': model, 'frames': [], 'issues': []}
     started = monotonic()
     try:
         result['frames'] = [{k: frame[k] for k in ('id', 'width', 'height', 'phase', 'sha256')} for frame in frames]
         ids = [frame['id'] for frame in frames]
-        if not 4 <= len(frames) <= 8 or len(set(ids)) != len(ids):
+        if artifact:
+            if len(ids) != 2 or set(ids) != {'artifact-640', 'artifact-354'}:
+                raise ValueError('Missing artifact viewport evidence')
+        elif (not 4 <= len(frames) <= 8 or len(set(ids)) != len(ids)
+              or not {'initial-700', 'initial-360', 'final-360'} <= set(ids)):
             raise ValueError('Incomplete screenshot set')
-        if not {'initial-700', 'initial-360', 'final-360'} <= set(ids):
-            raise ValueError('Missing viewport evidence')
-        total_bytes, content = 0, []
+        total_bytes = 0
+        content = [{'type': 'text', 'text': '用户简报，仅供评审参考：' + artifact_brief[:1600]}] if artifact else []
         for frame in frames:
             if len(frame['png']) > 700000:
                 raise ValueError('Screenshot too large')
@@ -56,18 +61,18 @@ def review_screenshots(frames):
                 raise ValueError('Invalid screenshot evidence')
             content.extend([{'type': 'text', 'text': f"frame_id={frame['id']}; {frame['width']}x{frame['height']} CSS px"},
                 {'type': 'image_url', 'image_url': {'url': 'data:image/png;base64,' + frame['png'], 'detail': 'original'}}])
-        config = get_model_for_task('assistant.chat.planner')
         endpoint = urlsplit(config['base_url'])
         if not config['api_key'] or endpoint.scheme != 'https' or endpoint.username or endpoint.query or endpoint.fragment:
             raise ValueError('Visual reviewer is not configured')
-        prompt = (Path(settings.BASE_DIR) / 'prompts/ai_assistant/bots/xiaoyu/experiment_visual_review.txt').read_text()
+        prompt_name = 'artifact_visual_review.txt' if artifact else 'experiment_visual_review.txt'
+        prompt = (Path(settings.BASE_DIR) / 'prompts/ai_assistant/bots/xiaoyu' / prompt_name).read_text(encoding='utf-8')
         with requests.Session() as session:
             session.trust_env = False
             with session.post(config['base_url'], headers={'Authorization': 'Bearer ' + config['api_key']},
                     json={'model': model, 'messages': [{'role': 'system', 'content': prompt},
                         {'role': 'user', 'content': content}], 'thinking': {'type': 'disabled'},
                         'response_format': {'type': 'json_object'}, 'temperature': 0, 'max_tokens': 1600,
-                        'stream': False}, timeout=(3, 15), allow_redirects=False, stream=True) as response:
+                        'stream': False}, timeout=(3, timeout_seconds), allow_redirects=False, stream=True) as response:
                 response.raise_for_status()
                 raw = bytearray()
                 for chunk in response.iter_content(4096):
@@ -97,13 +102,14 @@ def review_screenshots(frames):
         result.update(status='passed' if verdict['passed'] else 'rejected', issues=verdict['issues'],
             usage={key: usage[key] for key in ('prompt_tokens', 'completion_tokens') if isinstance(usage.get(key), int)})
     except (requests.RequestException, ValueError, KeyError, TypeError, IndexError) as error:
-        result['error'] = '独立视觉审查无法完成，本次未挂载；请稍后重试。'
+        result['error'] = ('图示视觉审查暂时不可用。' if artifact else '独立视觉审查无法完成，本次未挂载；请稍后重试。')
         result['failure_kind'] = type(error).__name__
         if isinstance(error, requests.HTTPError) and error.response is not None:
             result['http_status'] = error.response.status_code
     metadata = {'model': model, 'frames': len(frames), 'decision': result['status'], **result.get('usage', {})}
     if result['status'] == 'rejected':
         metadata['issues'] = result['issues']
-    record_ai_operation('assistant.experiment.visual_review', result['status'] != 'unavailable',
+    operation = 'assistant.artifact.visual_review' if artifact else 'assistant.experiment.visual_review'
+    record_ai_operation(operation, result['status'] != 'unavailable',
         int((monotonic() - started) * 1000), error_category=result.get('failure_kind', 'none'), metadata=metadata)
     return result

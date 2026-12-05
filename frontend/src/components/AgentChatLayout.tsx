@@ -887,7 +887,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
                   if (msg.role === 'assistant' && Array.isArray(msg.metadata?.dsh_cards)) {
                     return <React.Fragment key={msg._id || i}>
                       {(msg.metadata.dsh_cards as DshCard[]).map((card, index) => <DshToolCard key={index} card={card} />)}
-                      {msg.content && <ChatBubble native={appearance === 'native'} msg={msg} isUser={false} index={i} streaming={msg.streaming} markdownComponents={markdownComponents} />}
+                      {msg.content && <ChatBubble generatedImages native={appearance === 'native'} msg={msg} isUser={false} index={i} streaming={msg.streaming} markdownComponents={markdownComponents} />}
                     </React.Fragment>;
                   }
                   if (msg.toolStep) {
@@ -909,13 +909,13 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
                           />
                         ))}
                         {showVisuals && msg.content && (
-                          <ChatBubble native={appearance === 'native'} msg={msg} isUser={false} index={i} streaming={msg.streaming} markdownComponents={markdownComponents} />
+                          <ChatBubble generatedImages native={appearance === 'native'} msg={msg} isUser={false} index={i} streaming={msg.streaming} markdownComponents={markdownComponents} />
                         )}
                       </React.Fragment>
                     );
                   }
                   // 普通消息 → ChatBubble
-                  return <ChatBubble native={appearance === 'native'} key={msg._id || i} msg={msg} isUser={msg.role === 'user'} index={i} streaming={msg.streaming} markdownComponents={markdownComponents} />;
+                  return <ChatBubble generatedImages native={appearance === 'native'} key={msg._id || i} msg={msg} isUser={msg.role === 'user'} index={i} streaming={msg.streaming} markdownComponents={markdownComponents} />;
                 })}
                 {appearance === 'native' && waitingForReply && !taskList?.items.some(task => task.status === 'running' || task.status === 'queued') && (
                   <ThinkingStatus key={conversationId} thinkingStage={thinkingStage} />
@@ -1105,7 +1105,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
                 msg.toolStep ? (
                   <ToolStepMessage key={msg._id || i} step={msg.toolStep} index={i} />
                 ) : (
-                  <ChatBubble key={msg._id || i} msg={msg} isUser={msg.role === 'user'} index={i} compact streaming={msg.streaming} markdownComponents={markdownComponents} />
+                  <ChatBubble generatedImages key={msg._id || i} msg={msg} isUser={msg.role === 'user'} index={i} compact streaming={msg.streaming} markdownComponents={markdownComponents} />
                 )
               ))}
               {loading && (

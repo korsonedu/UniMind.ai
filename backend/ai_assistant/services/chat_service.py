@@ -25,7 +25,7 @@ class AssistantChatService:
         memory_section = f"\n\n{memory_context}" if memory_context else ''
 
         # 从文件加载 tool guide 和 intent guide
-        from ai_assistant.prompt_sync import load_tool_guide, read_prompt_file
+        from ai_assistant.prompt_sync import load_tool_guide, load_xiaoyu_image_prompt, read_prompt_file
         tool_guide = load_tool_guide(bot) if bot else ''
         intent_guide = ''
         if bot:
@@ -66,6 +66,7 @@ class AssistantChatService:
             from pathlib import Path
             base += (Path(settings.BASE_DIR) / 'prompts/ai_assistant/bots/xiaoyu/project_learning.txt').read_text()
             from .prism_memory import mode, ANSWER_POLICY
+            base += load_xiaoyu_image_prompt()
             if mode() == 'active':
                 base += ANSWER_POLICY
 

@@ -11,7 +11,7 @@ from requests.adapters import HTTPAdapter
 from django.conf import settings
 from . import AIExecutionCancelled
 from .config import (
-    get_model_for_task, get_vision_model_for_task, messages_contain_images, normalize_reasoning_effort,
+    XIAOYU_ARTIFACT_GENERATE, get_model_for_task, get_vision_model_for_task, messages_contain_images, normalize_reasoning_effort,
 )
 from .observability import model_token_counts, record_ai_operation, runtime_observation
 from .tool_policy import READ_ONLY_TOOLS
@@ -224,7 +224,7 @@ class AIEngine:
             "model": config['model'],
             "messages": messages,
             "temperature": temperature,
-            "max_completion_tokens": max_tokens,
+            config.get('output_token_field', 'max_completion_tokens'): max_tokens,
         }
         if _response_format:
             body["response_format"] = _response_format
@@ -315,7 +315,7 @@ class AIEngine:
         )
 
     @classmethod
-    def _read_provider_stream(cls, response, on_text, deadline, *, on_reasoning=None):
+    def _read_provider_stream(cls, response, on_text, deadline, *, on_reasoning=None, trace=None, started_at=None):
         text, reasoning, sent = '', '', 0
         reasoning_notified = False
         calls, usage, finish, model = {}, {}, None, None
@@ -329,6 +329,8 @@ class AIEngine:
                 break
             packet = json.loads(data)
             model = packet.get('model') or model
+            if trace is not None and isinstance(request_id := packet.get('id'), str):
+                trace.setdefault('provider_request_id', request_id[:128])
             choices = packet.get('choices') or []
             if (finish or (choices and choices[0].get('finish_reason'))) and isinstance(counts := packet.get('usage'), dict):
                 usage = counts
@@ -345,8 +347,14 @@ class AIEngine:
                         on_reasoning()
                     except Exception:
                         logger.debug("on_reasoning callback failed", exc_info=True)
+                if trace is not None and 'first_reasoning_ms' not in trace:
+                    trace['first_reasoning_ms'] = int((time.monotonic() - started_at) * 1000)
             if fragment := delta.get('content'):
                 text += fragment
+                if trace is not None:
+                    if 'first_content_ms' not in trace:
+                        trace['first_content_ms'] = int((time.monotonic() - started_at) * 1000)
+                    trace['content_chars'] = len(text)
                 clean = cls._strip_dsml(text, withhold_partial_marker=True)
                 if not cls._has_open_dsml(text) and len(clean) > sent:
                     on_text(clean[sent:])
@@ -422,7 +430,7 @@ class AIEngine:
                     request_metadata['offered_tools'] = ','.join(tool['function']['name'] for tool in body.get('tools', ()))
                     if tool_aliases:
                         request_metadata['tool_aliases'] = ','.join(tool_aliases)
-                    request_metadata['max_output_tokens'] = body['max_completion_tokens']
+                    request_metadata['max_output_tokens'] = max_tokens
 
                 logger.info(
                     "ai.call_ai request: model=%s operation=%s tool_choice=%s thinking=%s",
@@ -444,8 +452,10 @@ class AIEngine:
                 else:
                     with r:
                         r.raise_for_status()
+                        trace = request_metadata if operation == XIAOYU_ARTIFACT_GENERATE else None
                         payload = cls._read_provider_stream(
                             r, on_text, attempt_started_at + timeout_seconds, on_reasoning=on_reasoning,
+                            trace=trace, started_at=attempt_started_at,
                         )
                 AICircuitBreaker.record_success(operation, model_tier=get_model_tier_for_operation(operation))
                 duration_ms = int((time.monotonic() - started_at) * 1000)
@@ -471,6 +481,11 @@ class AIEngine:
                         )
                 if isinstance(reported_model, str) and len(reported_model) <= 160:
                     metadata['reported_model'] = reported_model
+                if operation == XIAOYU_ARTIFACT_GENERATE:
+                    choice = (payload.get('choices') or [{}])[0]
+                    metadata['finish_reason'] = choice.get('finish_reason')
+                    metadata['reasoning_tokens'] = (usage.get('completion_tokens_details') or {}).get('reasoning_tokens')
+                    metadata['provider_request_id'] = metadata.get('provider_request_id') or payload.get('id')
                 if 'offered_tools' in request_metadata:
                     offered = set(request_metadata['offered_tools'].split(',')) - {''}
                     offered.update(tool_aliases)
