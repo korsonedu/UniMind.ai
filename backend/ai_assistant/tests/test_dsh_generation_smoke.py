@@ -5,6 +5,7 @@ import pytest
 
 from ai_engine.service import AIEngine
 from ai_assistant.services.dsh_runtime import DshUnavailable
+from ai_assistant.services.runtime.ulr_structured import KNOWLEDGE_TREE_COLLECTORS
 
 
 def test_internal_generation_uses_dsh_without_legacy_fallback(settings):
@@ -62,11 +63,11 @@ def test_native_generation_rejects_incomplete_text_and_invalid_arrays(settings):
         legacy.assert_not_called()
 
 
-@pytest.mark.parametrize(('operation', 'limit'), [
-    ('knowledge_tree_edges', 256 * 1024),
-    ('pipeline.author', 64 * 1024),
+@pytest.mark.parametrize(('operation', 'request_limit', 'prompt_bytes'), [
+    *[(operation, 256 * 1024, 60 * 1024) for operation in sorted(KNOWLEDGE_TREE_COLLECTORS)],
+    ('pipeline.author', 64 * 1024, 48_000),
 ])
-def test_native_structured_request_budget_by_operation(settings, operation, limit):
+def test_native_structured_request_budget_by_operation(settings, operation, request_limit, prompt_bytes):
     import json
     from ai_engine.ai_service import AIService
 
@@ -75,16 +76,18 @@ def test_native_structured_request_budget_by_operation(settings, operation, limi
     response = {'choices': [{'finish_reason': 'tool_calls', 'message': {'tool_calls': [{
         'function': {'name': 'output', 'arguments': '{"ok": true}'},
     }]}}]}
+    char_bytes = len('文'.encode('utf-8'))
+    user_prompt = '文' * (prompt_bytes // char_bytes)
 
     def request(system_prompt):
-        return AIService.structured_output(system_prompt, '合成材料', schema, operation=operation, raise_on_error=True)
+        return AIService.structured_output(system_prompt, user_prompt, schema, operation=operation, raise_on_error=True)
 
     with patch.object(AIEngine, 'call_provider', return_value=response) as provider:
         assert request('') == {'ok': True}
         messages = provider.call_args.args[0]
         tools = provider.call_args.kwargs['tools']
-        empty_size = len(json.dumps([messages, tools], ensure_ascii=False).encode('utf-8'))
-        characters, remainder = divmod(limit - empty_size, len('文'.encode('utf-8')))
+        base_size = len(json.dumps([messages, tools], ensure_ascii=False).encode('utf-8'))
+        characters, remainder = divmod(request_limit - base_size, char_bytes)
         system_prompt = '文' * characters + 'x' * remainder
 
         provider.reset_mock()
@@ -93,6 +96,18 @@ def test_native_structured_request_budget_by_operation(settings, operation, limi
         provider.reset_mock()
         with pytest.raises(ValueError, match='结构化任务超出执行预算'):
             request(system_prompt + 'x')
+        provider.assert_not_called()
+
+
+def test_native_structured_default_user_prompt_budget(settings):
+    from ai_engine.ai_service import AIService
+
+    settings.UNIMIND_LEARNING_RUNTIME = 'ulr'
+    user_prompt = '文' * 16_000 + 'x'
+    with patch.object(AIEngine, 'call_provider') as provider:
+        with pytest.raises(ValueError, match=r'^任务材料超过结构化执行预算。$'):
+            AIService.structured_output('', user_prompt, {'type': 'object'},
+                operation='pipeline.author', raise_on_error=True)
         provider.assert_not_called()
 
 
