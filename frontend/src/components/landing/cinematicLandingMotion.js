@@ -23,10 +23,13 @@ function heroRenderer(original) {
       if (narrow) pos = vec2((pos.x - .24) * 1.19, pos.y * .75 + .26);
       else pos.y += max(0., .54 - grain.x) * .35;
       pos *= viewport.xy;
-      pos += vec2(
-        5.5 * sin(grain.w + drift) + 3. * sin(grain.y * 12. - drift * .7),
-        8. * sin(grain.x * 10. - drift + grain.y * 2.) + 3.5 * cos(grain.w * 1.7 + drift)
-      ) * (narrow ? .82 : 1.);
+      float swell = grain.x * 7.4 + grain.y * 3.2 - time * .44;
+      float crossflow = grain.x * 11.5 - grain.y * 5.1 + time * .32;
+      float flow = min(viewport.y * .062, 52.) * clamp(.15 + (grain.x - .24) * 1.47, .15, 1.);
+      pos += (flow * vec2(
+        .38 * cos(swell) + .18 * sin(crossflow),
+        .72 * sin(swell) + .25 * cos(crossflow)
+      ) + vec2(3. * sin(grain.w + drift), 2.6 * cos(grain.w * 1.7 + drift))) * (narrow ? .82 : 1.);
 
       vec2 delta = pos - lens.xy;
       float dist = length(delta);
@@ -202,6 +205,7 @@ function dustField(element, index, signal) {
     ctx.clearRect(0, 0, width, height);
     const radiusSquared = radius * radius;
     const direction = now * .16;
+    const flowAmplitude = Math.min(height * .062, 52);
     const mainScale = narrow ? (hero ? .82 : .86) : 1;
 
     const activeLens = strength > .015;
@@ -222,7 +226,14 @@ function dustField(element, index, signal) {
             y += Math.max(0, .54 - grain.x) * height * .35;
           }
         }
-        if (animated) {
+        if (hero) {
+          // Match the WebGL flow when the canvas falls back to 2D.
+          const swell = grain.x * 7.4 + grain.y * 3.2 - now * .44;
+          const crossflow = grain.x * 11.5 - grain.y * 5.1 + now * .32;
+          const flow = flowAmplitude * clamp(.15 + (grain.x - .24) * 1.47, .15, 1);
+          x += (flow * (.38 * Math.cos(swell) + .18 * Math.sin(crossflow)) + 3 * Math.sin(grain.phase + direction)) * mainScale;
+          y += (flow * (.72 * Math.sin(swell) + .25 * Math.cos(crossflow)) + 2.6 * Math.cos(grain.phase * 1.7 + direction)) * mainScale;
+        } else if (animated) {
           x += (5.5 * Math.sin(grain.phase + direction) + 3 * Math.sin(grain.y * 12 - direction * .7)) * mainScale;
           y += (8 * Math.sin(grain.x * 10 - direction + grain.y * 2) + 3.5 * Math.cos(grain.phase * 1.7 + direction)) * mainScale;
         }
@@ -278,7 +289,7 @@ function dustField(element, index, signal) {
       targetStrength = 1;
       moveTime = performance.now();
     }, { passive: true, signal });
-    area.addEventListener('pointerleave', () => { targetStrength = 0; }, { signal });
+    if (!hero) area.addEventListener('pointerleave', () => { targetStrength = 0; }, { signal });
   }
 
   let frame = 0, previous = 0;
@@ -286,9 +297,9 @@ function dustField(element, index, signal) {
     frame = 0;
     if (renderer || now - previous >= 30) {
       const elapsed = previous ? Math.min(55, now - previous) : 0;
-      time += elapsed / 1000;
+      time += (elapsed / 1000) * (hero ? .22 : 1);
       previous = now;
-      if (now - moveTime > 580) targetStrength = 0;
+      if (now - moveTime > (hero ? 1200 : 580)) targetStrength = 0;
       draw(renderer ? elapsed * .03 : 1);
     }
     sync();
