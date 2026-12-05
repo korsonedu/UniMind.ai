@@ -8,7 +8,7 @@ import type { LearningWorkspace } from '@/components/LearningWorkspace';
 import { WorkbenchCitationContext } from '@/components/workbench/workbenchCitations';
 import { setLocale } from '@/i18n';
 import api from '@/lib/api';
-import { getKnowledgeBuildDetail } from '@/lib/knowledgeBuilderApi';
+import { getBlockResources, getKnowledgeBuildDetail } from '@/lib/knowledgeBuilderApi';
 import type { LearningBuilderAtom, LearningKnowledgeNode, LearningStage, ProjectLearning } from '@/lib/projectLearning';
 import type { KnowledgeTreeBuildDetail } from '@/types/knowledgeBuilder';
 import type { SourceAnchor } from '@/types/workbench';
@@ -27,6 +27,7 @@ vi.mock('@/components/LearningKnowledgeView', () => ({
 vi.mock('@/lib/knowledgeBuilderApi', async importOriginal => ({
   ...await importOriginal<typeof import('@/lib/knowledgeBuilderApi')>(),
   getKnowledgeBuildDetail: vi.fn(),
+  getBlockResources: vi.fn(),
 }));
 
 setLocale('zh-CN');
@@ -68,10 +69,12 @@ function renderCanvas(overrides: Partial<LearningWorkspace> = {}, onSelect?: (an
   const ask = vi.fn();
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
   function Canvas() {
-    const [view, show] = useState<LearningWorkspace['view']['kind']>('path');
+    const [view, setView] = useState<LearningWorkspace['view']>(overrides.view ?? { kind: 'path' });
     const workspace = {
-      project, ask, show, view: { kind: view }, nextStage: stage, completedStages: new Set(), tasks: [],
-      sidebar: { visible: true }, query: {}, taskQuery: {}, refresh: vi.fn(), ...overrides,
+      project, ask, nextStage: stage, completedStages: new Set(), tasks: [],
+      sidebar: { visible: true }, query: {}, taskQuery: {}, refresh: vi.fn(), ...overrides, view,
+      show: (kind: 'path' | 'proposal' | 'knowledge' | 'report') => setView({ kind }),
+      locateStage: (id: string) => setView({ kind: 'path', stage: { id } }),
     } as unknown as LearningWorkspace;
     return <LearningPathCanvas conversationId="chat" messages={[]} workspace={workspace} />;
   }
@@ -112,16 +115,12 @@ describe('LearningPathCanvas', () => {
     ), { stage_id: 'phase', node_id: 'kb_11', version_id: 4 });
   });
 
-  it('按当前项目、构建、块和 Atom 打开原生微课件', async () => {
-    vi.mocked(getKnowledgeBuildDetail).mockResolvedValue(tree);
+  it('暂时隐藏计划阶段的微课件入口，不加载课件依赖的构建详情', () => {
     renderCanvas();
-    fireEvent.click(atomRow(compound.title).getByRole('button', { name: '微课件' }));
-    await screen.findByRole('region', { name: '原生微课件' });
-    expect(getKnowledgeBuildDetail).toHaveBeenCalledWith('interest-tree', expect.any(AbortSignal));
-    expect(showBlockStudy).toHaveBeenLastCalledWith(expect.objectContaining({
-      tree, block: blockForCompound, initialAtomId: 5, project, inProjectWorkspace: true,
-      learningActivity: { stage_id: 'phase', node_id: 'kb_11', version_id: 4 },
-    }));
+    expect(atomRow(compound.title).queryByRole('button', { name: '微课件' })).toBeNull();
+    expect(atomRow(compound.title).getByRole('button', { name: '小宇带练' })).toBeTruthy();
+    expect(getKnowledgeBuildDetail).not.toHaveBeenCalled();
+    expect(showBlockStudy).not.toHaveBeenCalled();
   });
 
   it('旧快照多个块有同名步骤时，按 Atom 找到正确的块与难度', async () => {
@@ -139,26 +138,22 @@ describe('LearningPathCanvas', () => {
     renderCanvas({ project: legacyProject });
     const secondBlock = (await screen.findByRole('heading', { name: '复利应用' })).parentElement!;
     expect(within(secondBlock).getByText('🟡 L2')).toBeTruthy();
-    fireEvent.click(within(secondBlock).getByRole('button', { name: '微课件' }));
-    await screen.findByRole('region', { name: '原生微课件' });
-    expect(showBlockStudy).toHaveBeenLastCalledWith(expect.objectContaining({
-      block: otherBlock, initialAtomId: 6, project: legacyProject,
-    }));
+    expect(within(secondBlock).getByText('利息再投资')).toBeTruthy();
+    expect(within(secondBlock).queryByRole('button', { name: '微课件' })).toBeNull();
   });
 
-  it('读取待确认计划版本，并按新阶段的上下文打开微课件', async () => {
+  it('读取待确认计划版本，并保留新阶段的教材切片和带练上下文', async () => {
     const pendingStage = { ...stage, id: 'proposed-phase', title: '新阶段' };
     const pendingNode = { ...node, core_question: '怎样区分名义利率与实际利率？', project_source_anchors: [alignedAnchor] };
     const onSelect = vi.fn();
     const get = vi.spyOn(api, 'get').mockResolvedValue({ data: {
       version_id: 9, nodes: [pendingNode], builder: project.knowledge!.builder,
     } });
-    vi.mocked(getKnowledgeBuildDetail).mockResolvedValue(tree);
     const pendingProject: ProjectLearning = { ...project, pending_plan: { plan: {
       goal: '新路径', stages: [pendingStage], deadline: null, weekly_minutes: 0,
       knowledge_path: { version_id: 9, targets: [node.id], depth: 'apply' },
     } } };
-    renderCanvas({ project: pendingProject, view: { kind: 'proposal' } }, onSelect);
+    const { ask } = renderCanvas({ project: pendingProject, view: { kind: 'proposal' } }, onSelect);
     expect(await screen.findByText(pendingNode.core_question)).toBeTruthy();
     expect(get).toHaveBeenCalledWith('/ai/projects/91/learning/knowledge/', expect.objectContaining({ params: { version_id: 9 } }));
     expect(screen.queryByText(node.core_question!)).toBeNull();
@@ -166,11 +161,12 @@ describe('LearningPathCanvas', () => {
     fireEvent.click(screen.getByRole('button', { name: /金融数学教材.*第 12 页/ }));
     expect(onSelect).toHaveBeenCalledWith({ sourceId: 'finance-textbook', chunkId: 41 });
 
-    fireEvent.click(atomRow(compound.title).getByRole('button', { name: '微课件' }));
-    await screen.findByRole('region', { name: '原生微课件' });
-    expect(showBlockStudy).toHaveBeenLastCalledWith(expect.objectContaining({
-      initialAtomId: 5, learningActivity: { stage_id: pendingStage.id, node_id: pendingNode.id, version_id: 9 },
-    }));
+    expect(atomRow(compound.title).queryByRole('button', { name: '微课件' })).toBeNull();
+    fireEvent.click(atomRow(compound.title).getByRole('button', { name: '小宇带练' }));
+    expect(ask).toHaveBeenCalledWith(expect.stringContaining(pendingStage.title), {
+      stage_id: pendingStage.id, node_id: pendingNode.id, version_id: 9,
+    });
+    expect(showBlockStudy).not.toHaveBeenCalled();
   });
 
   it('每个阶段合并重复引文并保留同一资料中的不同切片及图谱材料', () => {
@@ -225,5 +221,30 @@ describe('LearningPathCanvas', () => {
     expect(screen.getByText(stage.outcome)).toBeTruthy();
     expect(screen.getByText(stage.task)).toBeTruthy();
     expect(screen.queryByRole('button', { name: '小宇带练' })).toBeNull();
+  });
+
+  it('未采用项目路径时显示当前聊天块的步骤、对齐切片和带练，并隐藏微课件', async () => {
+    const selectedBlock = { ...blockForCompound, code: 'B02', short_title: '理解复利', core_question: '复利如何增长？' };
+    const blockTree = { ...tree, blocks: [selectedBlock, { ...selectedBlock, id: 12, short_title: '其他块' }],
+      atoms: [{ id: 5, name: compound.title, goal_statement: compound.outcome, difficulty_tier: 'L3' }],
+    } as KnowledgeTreeBuildDetail;
+    vi.mocked(getKnowledgeBuildDetail).mockResolvedValue(blockTree);
+    vi.mocked(getBlockResources).mockResolvedValue({ resources: [], web_candidates: [], internal_candidates: [], source_alignments: [{
+      id: 1, source_title: '金融数学教材', locator: '第 12 页', full_excerpt: '复利按每期余额计息',
+    }] } as Awaited<ReturnType<typeof getBlockResources>>);
+    const unplanned = { ...project, planning_enabled: false, plan: {}, knowledge: undefined };
+    const { ask } = renderCanvas({ project: unplanned, view: { kind: 'block', block: { buildId: 'interest-tree', blockId: 11 } } });
+
+    expect(await screen.findByRole('heading', { name: 'B02 · 理解复利' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'STEP 2 · 理解复利' })).toBeTruthy();
+    expect(screen.queryByText('其他块')).toBeNull();
+    expect(screen.getByText('复利按每期余额计息')).toBeTruthy();
+    expect(getBlockResources).toHaveBeenCalledWith('interest-tree', 11, undefined, { includeCandidates: false });
+    fireEvent.click(atomRow(compound.title).getByRole('button', { name: '小宇带练' }));
+    expect(ask).toHaveBeenCalledWith(expect.stringContaining(compound.outcome), expect.objectContaining({ block_id: 11, atom_id: 5 }));
+    expect(atomRow(compound.title).queryByRole('button', { name: '微课件' })).toBeNull();
+    expect(showBlockStudy).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: '请小宇准备练习' }));
+    expect(ask).toHaveBeenCalledWith('帮我为「理解复利」准备一道练习题', expect.objectContaining({ block_id: 11 }));
   });
 });

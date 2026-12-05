@@ -8,13 +8,13 @@ from uuid import uuid4
 from xml.etree import ElementTree
 
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Case, F, Q, When
 from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied, ValidationError
 
 from ai_engine import config
 from ai_service import AIService
-from ai_assistant.models import LearningResource, LearningResourceVersion
+from ai_assistant.models import LearningResource, LearningResourceVersion, ProjectSource
 from ai_assistant.services import learning_resources
 from ai_assistant.services.facts.workbench_parsers import clean_resource_excerpt
 from ai_assistant.services.learning_library import resource_data
@@ -83,7 +83,7 @@ def ensure_block_learning_project(user, block, project_id=None, atom_id=None):
     bot = Bot.objects.filter(name='小宇', bot_type='planner', institution__isnull=True, is_active=True).order_by('id').first()
     if bot is None:
         bot = Bot.objects.filter(bot_type='planner').order_by('id').first()
-    conversations = Conversation.objects.filter(user=user, project=project)
+    conversations = Conversation.objects.filter(user=user, project=project, knowledge_block_id__isnull=True)
     conversation = conversations.filter(pk=state.last_conversation_id).first() if state.last_conversation_id else None
     if conversation is None:
         conversation = conversations.order_by('-updated_at').first()
@@ -108,6 +108,44 @@ def ensure_block_learning_project(user, block, project_id=None, atom_id=None):
 def _assignments(block):
     return sorted(BlockStepAtom.objects.filter(step__block=block).select_related('atom', 'step'),
                   key=lambda row: (row.membership_type != 'core', row.step.step_index, row.position, row.pk))
+
+
+def block_activity_content(block, project, *, atom_id=None, source_ids=None):
+    from .source_alignment import build_alignments
+
+    assignments = BlockStepAtom.objects.filter(step__block=block, atom__build_id=block.build_id)
+    rows = assignments.filter(atom_id=atom_id) if atom_id is not None else assignments.filter(membership_type='core')
+    atoms = list(rows.order_by('step__step_index', 'position').values(
+        'atom_id', 'atom__code', 'atom__name', 'atom__goal_statement', 'step__step_index',
+    )[:6])
+    if atom_id is not None and not atoms:
+        raise ValidationError({'atom_id': '请选择当前知识块中的知识点。'})
+
+    sources = build_alignments(block.build).filter(block=block, project_source__project=project,
+        project_source__user_id=project.user_id, project_source__owner_scope=ProjectSource.OwnerScope.PROJECT,
+        source_chunk__source_id=F('project_source_id'))
+    if source_ids is None:
+        sources = sources.filter(project_source__is_selected=True)
+    else:
+        sources = sources.filter(project_source_id__in=source_ids)
+    if atom_id is not None:
+        sources = sources.filter(Q(atom_id=atom_id) | Q(atom__isnull=True)).order_by(
+            Case(When(atom_id=atom_id, then=0), default=1), '-is_verified', '-confidence', 'id',
+        )
+    excerpts = {}
+    for row in sources.values('source_chunk_id', 'source_chunk__content', 'source_chunk__locator_label',
+                              'locator', 'project_source__title')[:12]:
+        if excerpt := clean_resource_excerpt(row['source_chunk__content'], max_len=600):
+            excerpts.setdefault(row['source_chunk_id'], {'source_title': row['project_source__title'],
+                'locator': row['source_chunk__locator_label'] or row['locator'], 'excerpt': excerpt})
+        if len(excerpts) == 3:
+            break
+    return {'id': block.pk, 'code': block.code, 'title': block.short_title,
+        'summary': block.narrative_summary[:800], 'core_question': block.core_question[:500],
+        'steps': list(block.steps.order_by('step_index').values('step_index', 'step_title', 'step_role')[:8]),
+        'atoms': [{'id': atom['atom_id'], 'code': atom['atom__code'], 'title': atom['atom__name'],
+            'goal': atom['atom__goal_statement'][:300], 'step_index': atom['step__step_index']} for atom in atoms],
+        'aligned_excerpts': list(excerpts.values())}
 
 
 def _courses(user):

@@ -53,7 +53,7 @@ class ConversationSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Conversation
-        fields = ('conversation_id', 'title', 'is_pinned', 'project_id', 'message_count', 'created_at', 'updated_at')
+        fields = ('conversation_id', 'title', 'is_pinned', 'project_id', 'message_count', 'created_at', 'updated_at', 'learning_activity')
 
 
 class AIChatMessageSerializer(serializers.ModelSerializer):

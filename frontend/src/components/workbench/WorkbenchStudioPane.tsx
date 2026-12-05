@@ -10,7 +10,7 @@ import {
 } from '@/components/ui/alert-dialog';
 import { normalizeApiError } from '@/lib/apiError';
 import { useProjectLearning } from '@/lib/projectLearning';
-import { useWorkbenchMotherTrees } from '@/lib/workbenchMotherTree';
+import type { useWorkbenchMotherTrees } from '@/lib/workbenchMotherTree';
 import { useWorkbenchLinkedNote, useWorkbenchStudio } from '@/lib/workbenchStudioApi';
 import { useWorkbenchQuestionBanks } from '@/lib/workbenchQuestionBankApi';
 import type { ProjectQuestionBankSummary, ProjectSourceSummary, StudioKind } from '@/types/workbench';
@@ -32,15 +32,15 @@ const studioKindTitle = (kind: StudioKind) => kind === 'faq' ? '核心问答' : 
 
 type StudioView = { kind: 'knowledge-tree' } | { kind: 'artifact'; id: string };
 
-export function WorkbenchStudioPane({ projectId, sources, selected, toolboxOpenRequest, onAskXiaoYu }: {
+export function WorkbenchStudioPane({ projectId, sources, selected, motherTrees, toolboxOpenRequest, onAskXiaoYu }: {
   projectId: number;
   sources: ProjectSourceSummary[];
   selected: ProjectSourceSummary[];
+  motherTrees: ReturnType<typeof useWorkbenchMotherTrees>;
   toolboxOpenRequest: number;
   onAskXiaoYu: (prompt: string) => void;
 }) {
   const studio = useWorkbenchStudio(projectId);
-  const motherTrees = useWorkbenchMotherTrees(projectId);
   const { data: project } = useProjectLearning(projectId);
   const publishedTree = motherTrees.list.data?.find(tree => tree.status === 'COMPLETED');
   const treeStats = publishedTree?.stats;

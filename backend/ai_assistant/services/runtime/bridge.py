@@ -271,11 +271,13 @@ def build_context(user, message, recent_messages=None, chat_context=None, *, ulr
                 'pending_plan': bool(project['pending_plan']),
             }
             if activity := project.get('viewed_activity'):
-                viewed = {key: activity[key] for key in ('kind', 'version_id', 'node_id', 'targets', 'stage_id') if key in activity}
+                viewed = {key: activity[key] for key in ('kind', 'version_id', 'node_id', 'targets', 'stage_id', 'block_id', 'block') if key in activity}
                 if activity['kind'] == 'task':
                     viewed['task_id'] = activity['task']['id']
                 elif activity['kind'] in ('stage', 'resource'):
                     viewed[f"{activity['kind']}_id"] = activity['content']['id']
+                elif activity['kind'] == 'block':
+                    viewed['content'] = activity['content']
                 turn_context['viewed_activity'] = viewed
         else:
             learning = model_project_context(learning)

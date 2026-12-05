@@ -1,0 +1,104 @@
+.um-work-project-graph[data-mode='workbench'] {
+  min-height: 0;
+  gap: 0;
+}
+
+.um-work-project-graph[data-mode='workbench'] > .kb-workspace {
+  min-height: 0;
+  border: 0;
+  border-radius: 0;
+}
+
+.um-work-project-graph[data-mode='workbench'] .kb-header,
+.um-project-graph-pending-header {
+  min-height: var(--um-height-header);
+  padding-inline: 20px;
+}
+
+.um-project-graph-pending-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-bottom: 1px solid var(--um-color-border);
+}
+
+.um-project-graph-title,
+.um-block-chat-heading h1 {
+  min-width: 0;
+  overflow: hidden;
+  margin: 0;
+  color: var(--um-color-text);
+  font-size: 15px;
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.um-project-graph-pending-header .um-project-graph-general-chat,
+.kb-header .um-project-graph-general-chat,
+.um-block-chat-heading .um-agent-button {
+  flex-shrink: 0;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.um-project-graph-status {
+  margin: auto;
+  padding: 16px;
+  color: var(--um-color-text-muted);
+}
+
+.um-work-project-graph[data-mode='workbench'] > .um-work-project-graph-scope {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 8px 20px;
+  border-top: 1px solid var(--um-color-border);
+  font-size: 12px;
+}
+
+.um-work-project-graph-scope > .um-work-project-graph-key { margin-inline-end: auto; }
+
+.um-project-scope-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-inline-start: auto;
+}
+
+.um-block-chat-header {
+  flex: 0 0 auto;
+  min-width: 0;
+  container-type: inline-size;
+}
+
+.um-block-chat-heading {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: var(--um-height-header);
+  padding: 6px 20px;
+  border-bottom: 1px solid var(--um-color-border);
+}
+
+.um-block-chat-heading h1 { flex: 1; }
+
+.um-block-chat-heading .um-block-chat-fullscreen {
+  color: var(--um-color-accent);
+  background: var(--um-color-selected);
+}
+
+@container (max-width: 560px) {
+  .kb-header .um-project-graph-general-chat { padding-inline: 8px; }
+  .kb-header .um-project-graph-general-chat > span { display: none; }
+}
+
+@container (max-width: 430px) {
+  .um-block-chat-heading { gap: 8px; padding-inline: 12px; }
+  .um-block-chat-heading .um-agent-button { padding-inline: 8px; }
+  .um-block-chat-heading .um-agent-button > span { display: none; }
+}

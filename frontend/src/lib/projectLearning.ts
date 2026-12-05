@@ -38,7 +38,7 @@ export interface LearningKnowledgeNode {
   beliefs?: Record<'apply' | 'transfer', LearningBelief>;
 }
 
-export function stageAtoms(node: LearningKnowledgeNode, tree?: KnowledgeTreeBuildDetail): LearningBuilderAtom[] {
+export function stageAtoms(node: Pick<LearningKnowledgeNode, 'builder_atoms' | 'builder_block_ids'>, tree?: KnowledgeTreeBuildDetail): LearningBuilderAtom[] {
   const atoms = node.builder_atoms ?? [];
   if (!tree || atoms.every(atom => atom.block_id != null)) return atoms;
 
@@ -88,7 +88,7 @@ export interface LearningTask {
   summary: { total_score: number; max_score: number; graded_count: number; total_questions: number; label_source?: string } | null;
   payload: PracticePayload;
 }
-export type LearningActivityReference = { task_id?: string; stage_id?: string; node_id?: string; version_id?: number };
+export type LearningActivityReference = { task_id?: string; stage_id?: string; node_id?: string; version_id?: number; block_id?: number; atom_id?: number };
 export type LearningStudyRequest = (text: string, activity?: LearningActivityReference) => void;
 
 export function passedLearningTask(task: LearningTask) {

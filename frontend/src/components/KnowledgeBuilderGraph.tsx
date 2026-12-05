@@ -1,12 +1,12 @@
 import { t, useLocale } from '@/i18n';
 import {
-  ArrowsInSimple, ArrowsOutSimple, Bank, BookOpen, ChartLineUp, Check,
+  ArrowsInSimple, ArrowsOutSimple, Bank, BookOpen, CaretDown, ChartLineUp, ChatCircleDots, Check,
   Compass, Database, Graph, LockSimple, MagnifyingGlass, MapTrifold, Plus, Stack, X,
 } from '@phosphor-icons/react';
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, ReactNode, RefObject } from 'react';
 import type { BaselineSummary, KnowledgeTreeBuildDetail } from '@/types/knowledgeBuilder';
-import { inferAtomDifficultyTier, resolvePublicAssetLink } from '@/lib/knowledgeBuilderApi';
+import { inferAtomDifficultyTier, KNOWLEDGE_MICRO_LESSONS_ENABLED, resolvePublicAssetLink } from '@/lib/knowledgeBuilderApi';
 import {
   adaptKnowledgeTree, computeCanvasGeometry, computeColumnLayout, computeOuterWireRoutes,
   deriveBlockStates, placeBlockPreview, roundedOrthoPath,
@@ -16,12 +16,14 @@ import {
 interface KnowledgeBuilderGraphProps {
   blockProgress?: Record<number, string>;
   tree: KnowledgeTreeBuildDetail;
+  cardMode?: 'study' | 'scope';
   headerLeftSlot?: ReactNode;
   headerRightSlot?: ReactNode;
   selectedBlockIds?: ReadonlySet<number>;
   pathBlockIds?: ReadonlySet<number>;
   onToggleBlockSelection?: (id: number) => void;
   onStudyBlock?: (blockId: number, atomId?: number | null) => void;
+  onOpenBlockChat?: (blockId: number, block: AdaptedBlock) => void;
   onLocateBlock?: (blockId: number) => void;
   studyLabel?: string;
 }
@@ -271,19 +273,21 @@ function PlanButton({ selected, compact, onClick }: { selected: boolean; compact
   </button>;
 }
 
-function CanvasCard({ block, box, state, progress, blocker, className, expanded, selected, inProjectPath, onToggle, onPlan, onFullscreen, onHover, previewId }: {
+function CanvasCard({ block, box, state, progress, blocker, className, cardMode, expanded, selected, inProjectPath, onToggle, onPlan, onFullscreen, onOpenBlockChat, onHover, previewId }: {
   block: AdaptedBlock;
   box: BoxRect;
   state: BlockLearningState;
   progress?: string;
   blocker: AdaptedBlock | undefined;
   className: string;
+  cardMode?: KnowledgeBuilderGraphProps['cardMode'];
   expanded: boolean;
   selected: boolean;
   inProjectPath: boolean;
   onToggle: () => void;
   onPlan?: () => void;
   onFullscreen: () => void;
+  onOpenBlockChat?: KnowledgeBuilderGraphProps['onOpenBlockChat'];
   onHover: (id: number | null) => void;
   previewId: string;
 }) {
@@ -293,41 +297,54 @@ function CanvasCard({ block, box, state, progress, blocker, className, expanded,
     : t(progress === 'review' || progress === 'recheck' ? '按学习状态估算：{0} / {1} 步' : '{0} / {1} 步', {
       0: state.completedSteps, 1: state.totalSteps,
     });
+  const actionLabel = cardMode === 'study' ? t('进入学习') : cardMode === 'scope' ? t('选择') : undefined;
+  const onActivate = cardMode === 'study' ? onOpenBlockChat && (() => onOpenBlockChat(block.id, block))
+    : cardMode === 'scope' ? onPlan : onToggle;
+  const ScopeIcon = selected ? Check : Plus;
   return (
     <article className={`kb-card ${className}`} data-block-id={block.id} data-state={state.status} data-depth={state.lockDepth}
-      data-in-project-path={inProjectPath || undefined}
+      data-in-project-path={inProjectPath || undefined} data-card-mode={cardMode}
       style={{ left: box.x, top: box.y, width: box.w, height: box.h, '--kb-color': block.color } as CSSProperties}
       onMouseEnter={() => onHover(block.id)} onMouseLeave={() => onHover(null)}>
-      <button type="button" className="kb-toggle" aria-expanded={expanded} aria-haspopup="dialog"
-        aria-controls={expanded ? previewId : undefined} title={`${block.domainTitle} · ${block.shortTitle}`}
-        aria-label={`${block.shortTitle} · ${status} · ${progressLabel}${inProjectPath ? ` · ${t('当前项目路径中的知识块')}` : ''}`}
-        onClick={onToggle}>
+      <button type="button" className="kb-toggle" aria-expanded={cardMode ? undefined : expanded} aria-haspopup={cardMode ? undefined : 'dialog'}
+        aria-controls={!cardMode && expanded ? previewId : undefined} aria-pressed={cardMode === 'scope' ? selected : undefined}
+        title={`${block.domainTitle} · ${block.shortTitle}`}
+        aria-label={`${block.shortTitle} · ${status} · ${progressLabel}${inProjectPath ? ` · ${t('当前项目路径中的知识块')}` : ''}${actionLabel ? ` · ${actionLabel}` : ''}`}
+        disabled={!onActivate} onClick={onActivate}>
         <span className="kb-card-heading"><DomainIcon block={block} /><strong>{block.shortTitle}</strong></span>
         <span className="kb-card-footer">
           <span className="kb-step-dots" aria-hidden="true">{state.dots.map((dot, index) => <i key={index} data-progress={dot} />)}</span>
           {blocker ? <span className="kb-lock" title={progressLabel}>
             <LockSimple size={12} /><span>{blocker.shortTitle}</span>
           </span> : <ProgressTally state={state} label={progressLabel} />}
+          {cardMode && <span className="kb-card-action" aria-hidden="true">
+            {cardMode === 'scope' && <ScopeIcon size={13} />}
+            {cardMode === 'scope' && selected ? t('已选择') : actionLabel}
+          </span>}
         </span>
       </button>
-      <div className="kb-quick-actions">
+      {!cardMode && <div className="kb-quick-actions">
         {onPlan && <PlanButton selected={selected} compact onClick={onPlan} />}
+        {onOpenBlockChat && <button type="button" className="kb-quick-chat" title={t('进入小宇学习')} aria-label={t('进入小宇学习')}
+          onClick={() => onOpenBlockChat(block.id, block)}><ChatCircleDots size={13} aria-hidden="true" />{t('进入小宇')}</button>}
         <button type="button" className="kb-icon-btn" title={t('全屏查看步骤图')} aria-label={t('全屏查看步骤图')}
           onClick={event => { event.stopPropagation(); onFullscreen(); }}><ArrowsOutSimple size={15} /></button>
-      </div>
+      </div>}
     </article>
   );
 }
 
 type CanvasView = { left: number; top: number; w: number; h: number };
 
-function BlockPreview({ block, blockers, id, box, view, selected, onClose, onJump, onStudy, onPlan, onFullscreen, onLocate, studyLabel }: {
+function BlockPreview({ block, blockers, id, box, view, selected, onClose, onJump, onStudy, onPlan, onFullscreen, onOpenBlockChat, onLocate, studyLabel }: {
   block: AdaptedBlock; blockers: AdaptedBlock[]; id: string; box: BoxRect; view: CanvasView; selected: boolean;
-  onClose: () => void; onJump: (id: number) => void; onStudy: () => void; onPlan?: () => void; onFullscreen: () => void;
+  onClose: () => void; onJump: (id: number) => void; onStudy?: () => void; onPlan?: () => void; onFullscreen: () => void;
+  onOpenBlockChat?: KnowledgeBuilderGraphProps['onOpenBlockChat'];
   onLocate?: () => void; studyLabel?: string;
 }) {
   const ref = useRef<HTMLElement>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
+  const resourceLabel = KNOWLEDGE_MICRO_LESSONS_ENABLED ? '微课件' : '资源与任务';
   useLayoutEffect(() => {
     const el = ref.current!;
     function measure() { setSize({ w: el.offsetWidth, h: el.offsetHeight }); }
@@ -348,7 +365,7 @@ function BlockPreview({ block, blockers, id, box, view, selected, onClose, onJum
       <div className="kb-preview-header">
         <div className="kb-preview-domain"><DomainIcon block={block} />{block.domainTitle}</div>
         <div className="kb-preview-tools">
-          <button type="button" className="kb-icon-btn" title={t('全屏查看步骤图')} aria-label={t('全屏查看步骤图')} onClick={onFullscreen}><ArrowsOutSimple size={16} /></button>
+          {!onOpenBlockChat && <button type="button" className="kb-icon-btn" title={t('全屏查看步骤图')} aria-label={t('全屏查看步骤图')} onClick={onFullscreen}><ArrowsOutSimple size={16} /></button>}
           <button type="button" className="kb-icon-btn" title={t('关闭预览')} aria-label={t('关闭预览')} onClick={onClose}><X size={16} /></button>
         </div>
         <h2 id={`${id}-title`}>{block.shortTitle}</h2>
@@ -374,7 +391,17 @@ function BlockPreview({ block, blockers, id, box, view, selected, onClose, onJum
         })}</ol>
       </div>
       <div className="kb-preview-footer">
-        <button type="button" className="kb-start" onClick={onStudy}>{studyLabel ?? t('开始学习')}</button>
+        {onOpenBlockChat && <>
+          <button type="button" className="kb-start" onClick={() => onOpenBlockChat(block.id, block)}>
+            <ChatCircleDots size={15} aria-hidden="true" />{t('一键进入小宇学习')}
+          </button>
+          <button type="button" className="kb-preview-action" onClick={onFullscreen}>
+            <ArrowsOutSimple size={15} aria-hidden="true" />{t('全屏查看步骤图')}
+          </button>
+        </>}
+        {onStudy && <button type="button" className={onOpenBlockChat ? 'kb-preview-action' : 'kb-start'} onClick={onStudy}>
+          {studyLabel ?? t(onOpenBlockChat ? resourceLabel : '开始学习')}
+        </button>}
         {onLocate && <button type="button" className="kb-locate" onClick={onLocate}>{t('查看对应阶段')}</button>}
         {onPlan && <PlanButton selected={selected} onClick={onPlan} />}
       </div>
@@ -431,13 +458,15 @@ function CanvasMinimap({ geometry, states, view, highlighted, focused, viewportR
 interface FullscreenBlockProps {
   block: AdaptedBlock;
   tree: KnowledgeTreeBuildDetail;
-  onJump: (id: number) => void;
+  stepProgress?: Pick<BlockLearningState, 'completedSteps'>;
+  onJump?: (id: number) => void;
   onClose: () => void;
-  onReset: () => void;
+  onReset?: () => void;
   onStudyBlock?: KnowledgeBuilderGraphProps['onStudyBlock'];
+  onOpenBlockChat?: KnowledgeBuilderGraphProps['onOpenBlockChat'];
 }
 
-function FullscreenBlock({ block, tree, onJump, onClose, onReset, onStudyBlock }: FullscreenBlockProps) {
+export function FullscreenBlock({ block, tree, stepProgress, onJump, onClose, onReset, onStudyBlock, onOpenBlockChat }: FullscreenBlockProps) {
   const uid = useId();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const stepsRef = useRef<HTMLDivElement>(null);
@@ -500,17 +529,34 @@ function FullscreenBlock({ block, tree, onJump, onClose, onReset, onStudyBlock }
       <header className="kb-fullscreen-bar">
         <strong id={`${uid}-title`}>{block.code} · {block.shortTitle}</strong>
         <div className="kb-card-actions">
+          {onOpenBlockChat && <button type="button" className="kb-fullscreen-chat" onClick={() => onOpenBlockChat(block.id, block)}>
+            <ChatCircleDots size={16} aria-hidden="true" />{t('进入小宇学习此块')}
+          </button>}
           {onStudyBlock && <button type="button" className="kb-study-open" onClick={() => onStudyBlock(block.id)}>
             {t('资源与任务')}
           </button>}
-          <button type="button" className="kb-overview-btn" onClick={onReset}>
+          {onReset && <button type="button" className="kb-overview-btn" onClick={onReset}>
             <ArrowsInSimple size={14} /> {t('回到起点')}
-          </button>
+          </button>}
           <button type="button" className="kb-fullscreen-btn" onClick={onClose}>
             <ArrowsInSimple size={14} /> {t('退出全屏')} (Esc)
           </button>
         </div>
       </header>
+      {stepProgress && block.steps.length > 0 && <details className="kb-fullscreen-progress">
+        <summary>{t('本块学习步骤')}<CaretDown size={16} aria-hidden="true" /></summary>
+        <ol aria-label={t('本块学习步骤')}>
+          {block.steps.map((step, index) => {
+            const done = index < stepProgress.completedSteps;
+            const current = index === stepProgress.completedSteps;
+            return <li key={step.id} data-progress={done ? 'complete' : current ? 'current' : 'pending'}
+              aria-current={current ? 'step' : undefined}>
+              {done ? <Check size={13} aria-label={t('已完成')} /> : <i aria-hidden="true" />}
+              <span>{t('第 {0} 步', { 0: step.stepIndex })} · {step.title}</span>
+            </li>;
+          })}
+        </ol>
+      </details>}
       <div className="kb-panel">
         <div className="kb-question">
           <span className="kb-type">{block.structureType}</span>
@@ -569,16 +615,17 @@ function FullscreenBlock({ block, tree, onJump, onClose, onReset, onStudyBlock }
                 {step.title}
               </h3>
               {step.branchCondition && <div className="kb-branch">{t('分支条件：{0}', { 0: step.branchCondition })}</div>}
-              {step.dependencies.map(dep => (
-                <button key={dep.key} type="button" className="kb-dependency" title={dep.explanation || undefined}
+              {step.dependencies.map(dep => {
+                const label = t('🔗 需要先会：{0} · {1}', { 0: dep.sourceBlockCode, 1: dep.fromAtomName });
+                const detail = dep.role ? `${label}（${dep.role}）` : label;
+                return onJump ? <button key={dep.key} type="button" className="kb-dependency" title={dep.explanation || undefined}
                   onClick={() => {
                     hideTooltip();
                     onJump(dep.sourceBlockId);
                   }}>
-                  {t('🔗 需要先会：{0} · {1}', { 0: dep.sourceBlockCode, 1: dep.fromAtomName })}
-                  {dep.role ? `（${dep.role}）` : ''} →
-                </button>
-              ))}
+                  {detail} →
+                </button> : <div key={dep.key} className="kb-dependency" title={dep.explanation || undefined}>{detail}</div>;
+              })}
               <div className="kb-pointgroup" data-step-group={step.stepIndex}>
                 {step.atoms.map(item => {
                   const diff = inferAtomDifficultyTier(item.atom);
@@ -635,7 +682,7 @@ export function KnowledgeBuilderGraph(props: KnowledgeBuilderGraphProps) {
 
 function KnowledgeCanvas({
   tree, blockProgress, headerLeftSlot, headerRightSlot, selectedBlockIds, onToggleBlockSelection, onStudyBlock,
-  pathBlockIds, onLocateBlock, studyLabel,
+  pathBlockIds, onLocateBlock, studyLabel, onOpenBlockChat, cardMode,
 }: KnowledgeBuilderGraphProps) {
   const locale = useLocale();
   const uid = useId();
@@ -659,15 +706,15 @@ function KnowledgeCanvas({
   const [search, setSearch] = useState('');
   const { showTooltip, hideTooltip, tooltipElement } = useWireTooltip();
   const previewId = `${uid}-preview`;
-  const preview = popoverBlockId === null ? undefined : adapted.blockById.get(popoverBlockId);
-  const fullscreen = fullscreenBlockId === null ? undefined : adapted.blockById.get(fullscreenBlockId);
+  const preview = cardMode || popoverBlockId === null ? undefined : adapted.blockById.get(popoverBlockId);
+  const fullscreen = cardMode || fullscreenBlockId === null ? undefined : adapted.blockById.get(fullscreenBlockId);
 
   const searchTerm = normalizeTopicName(search);
   const searchResults = useMemo(() => searchTerm ? adapted.blocks.filter(block =>
     [block.shortTitle, block.code, block.narrativeSummary, ...block.steps.flatMap(step => step.atoms.map(item => item.atom.name))]
       .some(value => normalizeTopicName(value).includes(searchTerm))) : [], [adapted.blocks, searchTerm]);
 
-  const focusId = hoveredBlockId ?? popoverBlockId;
+  const focusId = hoveredBlockId ?? (cardMode ? flashBlockId : popoverBlockId);
   const focus = useMemo(() => {
     const blocks = new Set<number>();
     const edges = new Set<number>();
@@ -729,6 +776,14 @@ function KnowledgeCanvas({
     setFullscreenBlockId(null);
     if (fullscreen) requestAnimationFrame(() => focusCard(fullscreen.id));
   }
+  const openBlockChat = onOpenBlockChat && ((id: number, block: AdaptedBlock) => {
+    setPopoverBlockId(null);
+    setFullscreenBlockId(null);
+    setHoveredBlockId(null);
+    setHoveredEdge(null);
+    hideTooltip();
+    onOpenBlockChat(id, block);
+  });
   function study(id: number, atomId?: number | null) {
     if (onStudyBlock) {
       setPopoverBlockId(null);
@@ -750,7 +805,8 @@ function KnowledgeCanvas({
     setSearch('');
     setHoveredBlockId(null);
     setHoveredEdge(null);
-    if (fullscreen) setFullscreenBlockId(id);
+    if (cardMode) focusCard(id);
+    else if (fullscreen) setFullscreenBlockId(id);
     else setPopoverBlockId(id);
     setFlashBlockId(id);
     window.clearTimeout(flashTimer.current);
@@ -874,11 +930,11 @@ function KnowledgeCanvas({
               ].join(' ');
               return <CanvasCard key={block.id} block={block} box={geometry.blockBoxes.get(block.id)!} state={state}
                 progress={blockProgress?.[block.id]} blocker={state.status === 'locked' ? adapted.blockById.get(state.blockingPrerequisiteIds[0]) : undefined}
-                className={className} expanded={popoverBlockId === block.id} previewId={previewId} selected={!!selectedBlockIds?.has(block.id)}
+                className={className} cardMode={cardMode} expanded={popoverBlockId === block.id} previewId={previewId} selected={!!selectedBlockIds?.has(block.id)}
                 inProjectPath={!!pathBlockIds?.has(block.id)}
                 onToggle={() => setPopoverBlockId(current => current === block.id ? null : block.id)}
                 onPlan={onToggleBlockSelection && (() => onToggleBlockSelection(block.id))}
-                onFullscreen={() => openFullscreen(block.id)} onHover={setHoveredBlockId} />;
+                onFullscreen={() => openFullscreen(block.id)} onOpenBlockChat={openBlockChat} onHover={setHoveredBlockId} />;
             }))}
           </div>
         </div>
@@ -887,13 +943,15 @@ function KnowledgeCanvas({
         {preview && <BlockPreview key={preview.id} id={previewId} block={preview} box={geometry.blockBoxes.get(preview.id)!} view={view}
           blockers={states.get(preview.id)!.status === 'locked' ? states.get(preview.id)!.blockingPrerequisiteIds.map(id => adapted.blockById.get(id)!) : []}
           selected={!!selectedBlockIds?.has(preview.id)} onClose={closePreview} onJump={jumpToBlock}
-          onStudy={() => study(preview.id)} onPlan={onToggleBlockSelection && (() => onToggleBlockSelection(preview.id))}
-          onFullscreen={() => openFullscreen(preview.id)} studyLabel={studyLabel}
+          onStudy={(!onOpenBlockChat || onStudyBlock) ? () => study(preview.id) : undefined}
+          onPlan={onToggleBlockSelection && (() => onToggleBlockSelection(preview.id))}
+          onFullscreen={() => openFullscreen(preview.id)} onOpenBlockChat={openBlockChat} studyLabel={studyLabel}
           onLocate={onLocateBlock && pathBlockIds?.has(preview.id) ? () => onLocateBlock(preview.id) : undefined} />}
       </div>
       {tooltipElement}
       {fullscreen && <FullscreenBlock block={fullscreen} tree={tree} onClose={closeFullscreen}
-        onReset={resetView} onJump={jumpToBlock} onStudyBlock={onStudyBlock ? study : undefined} />}
+        onReset={resetView} onJump={jumpToBlock} onStudyBlock={onStudyBlock ? study : undefined}
+        onOpenBlockChat={openBlockChat} />}
     </div>
   );
 }

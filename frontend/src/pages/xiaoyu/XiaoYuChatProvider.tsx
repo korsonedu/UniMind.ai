@@ -55,7 +55,7 @@ export function XiaoYuChatProvider({ children }: { children: ReactNode }) {
     onStepQuestions: questions => pageHooksRef.current.onStepQuestions?.(questions),
     resetMessage: t('已开始新对话'),
   });
-  const { conversationId, setBot, setInitialized, setSessions, groupIntoSessions } = chat;
+  const { conversationId, setBot, setInitialized, setSessions, fetchHistorySessions, groupHistorySessions } = chat;
   const userId = useAuthStore(state => state.user?.id);
   const personal = activeWorkspace() === 'personal';
   const companion = personal && location.pathname.startsWith('/course/') && !!companionProjectId(new URLSearchParams(location.search));
@@ -88,16 +88,9 @@ export function XiaoYuChatProvider({ children }: { children: ReactNode }) {
         const lastProject = lastId && saved.conversations[lastId]?.projectId;
         recoveryProject.current = lastId && lastProject ? { userId, projectId: lastProject, conversationId: lastId } : null;
         setBot(found);
-        const hRes = await api.get('/ai/history/', { ...config, params: { bot_id: found.id } });
+        const history = await fetchHistorySessions(found.id, config);
         if (cancelled) return;
-        if (Array.isArray(hRes.data) && hRes.data.length > 0) {
-          const allMsgs: Message[] = restoreVisualSteps(
-            hRes.data
-              .filter((message: Message) => message.content !== '[Thinking...]')
-              .map((message: Message) => ({ ...message, visible: true } as Message)),
-          );
-          setSessions(groupIntoSessions(allMsgs));
-        }
+        setSessions(groupHistorySessions(history));
       } catch {
         if (!cancelled) {
           if (native) setInitError(true);
@@ -116,7 +109,7 @@ export function XiaoYuChatProvider({ children }: { children: ReactNode }) {
       cancelled = true;
       if (initializingUserIdRef.current === userId) initializingUserIdRef.current = null;
     };
-  }, [shouldActivate, userId, initAttempt, setBot, setInitialized, setSessions, groupIntoSessions]);
+  }, [shouldActivate, userId, initAttempt, setBot, setInitialized, setSessions, fetchHistorySessions, groupHistorySessions]);
 
 
   const viewed = location.pathname === '/xiaoyu' ? conversationId : null;
@@ -162,7 +155,9 @@ export function XiaoYuChatProvider({ children }: { children: ReactNode }) {
       const messages = restoreVisualSteps(response.data.filter(m => m.content !== '[Thinking...]').map(m => ({ ...m, visible: true })));
       const sessions = current.groupIntoSessions(messages);
       const candidates = sessions.filter(session => session.projectId === id);
-      const target = selectedId ? candidates.find(session => session.conversationId === selectedId) : candidates.at(-1);
+      const target = selectedId ? candidates.find(session => session.conversationId === selectedId)
+        ?? chatRef.current.sessions.find(session => session.conversationId === selectedId && session.projectId === id && session.learningActivity?.block_id)
+        : candidates.at(-1);
       if (explicitConversation && !target && messages.length) throw new Error(t('这段对话不属于当前项目，或已删除。'));
       if (target) {
         current.setSessions(previous => [...previous.filter(item => item.conversationId !== target.conversationId), target]);
