@@ -71,10 +71,18 @@ export function WorkbenchSourcesPane({ projectId, query, activeAnchor, onSelect,
           <Plus size={15} />{t('添加')}
         </button>
       </header>
-      <div className="um-wb-source-body">
-        <button type="button" className="um-wb-dropzone um-wb-dropzone-small" onClick={() => setAdd(true)} disabled={pending}
-          onDragOver={event => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }}
-          onDrop={event => { event.preventDefault(); if (event.dataTransfer.files.length) void upload(Array.from(event.dataTransfer.files)); }}>
+      <div className="um-wb-source-body"
+        onDragOver={event => {
+          if (!event.dataTransfer.types.includes('Files')) return;
+          event.preventDefault();
+          event.dataTransfer.dropEffect = pending ? 'none' : 'copy';
+        }}
+        onDrop={event => {
+          if (!event.dataTransfer.files.length) return;
+          event.preventDefault();
+          void upload(Array.from(event.dataTransfer.files));
+        }}>
+        <button type="button" className="um-wb-dropzone um-wb-dropzone-small" onClick={() => setAdd(true)} disabled={pending}>
           <UploadSimple size={18} />
           <span>{t('拖放文件到这里上传')}</span>
         </button>

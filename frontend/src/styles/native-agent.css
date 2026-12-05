@@ -1085,7 +1085,7 @@
   .um-agent-drawer[data-mobile-menu='true'] .um-agent-project-heading > .um-agent-icon-button:is(:active, [data-state='open']) {
     opacity: 0.9;
   }
-  .um-agent-drawer[data-mobile-menu='true'] :is(.um-agent-session-actions > [data-session-new], .um-agent-project-heading > [data-session-new], [data-empty-free]) { display: none; }
+  .um-agent-drawer[data-mobile-menu='true'] :is(.um-agent-session-actions > [data-session-new], [data-empty-free]) { display: none; }
 }
 
 @media (max-width: 767px) and (prefers-reduced-motion: no-preference) {

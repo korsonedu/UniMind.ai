@@ -295,6 +295,39 @@
   background: var(--um-color-surface);
   overflow-wrap: anywhere;
 }
+.um-wb-mother-tree-progress { display: grid; gap: 6px; }
+.um-wb-mother-tree-progress-track {
+  overflow: hidden;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--um-color-accent-subtle);
+}
+.um-wb-mother-tree-progress-track::after {
+  content: '';
+  display: block;
+  width: 40%;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--um-color-accent);
+}
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-reduce-motion='true']) :is(.um-wb-mother-tree, .um-wb-mother-tree-card,
+    .um-wb-mother-tree-progress .um-wb-studio-status > span,
+    .um-wb-mother-tree-card > :is(.um-wb-note-editor, .um-wb-muted, .um-wb-studio-tools)) {
+    animation: um-wb-mother-tree-enter 180ms ease-out;
+  }
+  html:not([data-reduce-motion='true']) .um-wb-mother-tree-progress-track::after {
+    animation: um-wb-mother-tree-progress 1.8s ease-in-out infinite alternate;
+  }
+}
+@keyframes um-wb-mother-tree-enter {
+  from { opacity: 0; transform: translateY(5px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes um-wb-mother-tree-progress {
+  from { transform: translateX(0); }
+  to { transform: translateX(150%); }
+}
 .um-wb-mother-tree-badges { display: flex; flex-wrap: wrap; gap: 4px; }
 .um-wb-mother-tree-badges span {
   padding: 2px 6px;
