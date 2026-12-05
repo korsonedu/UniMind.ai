@@ -7,7 +7,7 @@ const tierMarks = { L1: '🟢', L2: '🟡', L3: '🔴' };
 type StepGroup = { title: string; index?: number; atoms: LearningBuilderAtom[] };
 
 export function LearningStageAtoms({ node, tree, multipleNodes, onMicroLesson, onPractice }: {
-  node: LearningKnowledgeNode;
+  node: Pick<LearningKnowledgeNode, 'title' | 'builder_atoms' | 'builder_block_ids'>;
   tree?: KnowledgeTreeBuildDetail;
   multipleNodes: boolean;
   onMicroLesson?: (atomId: number) => void;

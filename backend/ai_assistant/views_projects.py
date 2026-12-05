@@ -1,10 +1,15 @@
+from uuid import uuid4
+
 from django.db import transaction
 from django.db.models import Count
 from django.shortcuts import get_object_or_404
 from rest_framework import generics, serializers
-from rest_framework.exceptions import NotFound, PermissionDenied
+from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
+from rest_framework.response import Response
+from rest_framework.views import APIView
 from users.views import IsMember
-from .models import AIChatMessage, Conversation, ConversationProject
+from .models import AIChatMessage, Bot, Conversation, ConversationProject, LearningKnowledgeVersion, ProjectLearning
+from .serializers import ConversationSerializer
 
 
 class ProjectSerializer(serializers.ModelSerializer):
@@ -96,15 +101,24 @@ class ConversationUpdateSerializer(serializers.ModelSerializer):
         super().__init__(*args, **kwargs)
         self.fields['project_id'].queryset = ConversationProject.objects.filter(user=self.context['request'].user)
 
+    def validate_project_id(self, project):
+        if self.instance.knowledge_block_id and (project.pk if project else None) != self.instance.project_id:
+            raise ValidationError('知识块对话属于原项目。')
+        return project
+
 
 class ConversationDetailView(generics.UpdateAPIView):
     serializer_class = ConversationUpdateSerializer
     permission_classes = [IsMember]
     http_method_names = ['patch', 'options']
 
+    @transaction.atomic
+    def patch(self, request, *args, **kwargs):
+        return super().patch(request, *args, **kwargs)
+
     def get_object(self):
         conversation_id = self.kwargs['conversation_id']
-        conversation = Conversation.objects.filter(user=self.request.user, conversation_id=conversation_id).first()
+        conversation = Conversation.objects.select_for_update().filter(user=self.request.user, conversation_id=conversation_id).first()
         if conversation:
             return conversation
         message = AIChatMessage.objects.filter(user=self.request.user, conversation_id=conversation_id, bot__isnull=False).first()
@@ -114,6 +128,78 @@ class ConversationDetailView(generics.UpdateAPIView):
             user=self.request.user, conversation_id=conversation_id, defaults={'bot_id': message.bot_id},
         )
         return conversation
+
+
+class BlockActivityInput(serializers.Serializer):
+    block_id = serializers.IntegerField(min_value=1)
+    stage_id = serializers.CharField(max_length=60, required=False)
+    version_id = serializers.IntegerField(min_value=1, required=False)
+    atom_id = serializers.IntegerField(min_value=1, required=False)
+
+
+class BlockConversationInput(serializers.Serializer):
+    bot_id = serializers.IntegerField(min_value=1)
+    conversation_id = serializers.UUIDField(required=False)
+    learning_activity = BlockActivityInput()
+
+
+def project_block_reference(project, block_id):
+    from knowledge_builder.models import LearningBlock
+    from knowledge_builder.views import _visible_builds
+    from .services.state.project_state import unconfirmed_pending_plan, unconfirmed_plan_ids
+
+    block = get_object_or_404(LearningBlock.objects.select_related('build'), pk=block_id,
+        build__in=_visible_builds(project.user).filter(status='COMPLETED'))
+    state = ProjectLearning.objects.filter(project=project).first()
+    plans = [state.plan] if state else []
+    if state and (pending := state.pending_plan).get('plan') and not unconfirmed_pending_plan(project, pending, unconfirmed_plan_ids(project)):
+        plans.append(pending['plan'])
+    for plan in plans:
+        path = plan.get('knowledge_path') or {}
+        version = LearningKnowledgeVersion.objects.filter(pk=path.get('version_id'),
+            knowledge_map__user=project.user, snapshot__builder__build_id=str(block.build_id)).first()
+        if version:
+            nodes = {node['id'] for node in version.snapshot['nodes'] if block_id in node.get('builder_block_ids', [])}
+            stage_id = next((stage['id'] for stage in plan['stages'] if nodes.intersection(stage.get('knowledge_nodes', []))), '')
+            return block, stage_id, version.pk
+    if block.build.project_id == project.pk:
+        return block, '', None
+    raise NotFound()
+
+
+class ProjectBlockConversationView(APIView):
+    permission_classes = [IsMember]
+
+    @transaction.atomic
+    def post(self, request, pk):
+        data = BlockConversationInput(data=request.data)
+        data.is_valid(raise_exception=True)
+        values = data.validated_data
+        project = get_object_or_404(ConversationProject.objects.select_for_update(), pk=pk, user=request.user)
+        bot = get_object_or_404(Bot, pk=values['bot_id'], is_xiaoyu=True, is_active=True)
+        block, stage_id, version_id = project_block_reference(project, values['learning_activity']['block_id'])
+        conversations = Conversation.objects.filter(project=project, user=request.user)
+        conversation = conversations.filter(knowledge_block_id=block.pk).first()
+        if conversation and conversation.bot_id != bot.pk:
+            raise ValidationError('此知识块对话使用的是旧版小宇，暂时无法继续。')
+        if conversation is None:
+            title = f'{block.code} · {block.short_title}'[:120]
+            conversation = conversations.select_for_update().filter(bot=bot, conversation_id=values.get('conversation_id'), knowledge_block_id__isnull=True).first()
+            if conversation is None:
+                conversation = Conversation.objects.create(user=request.user, bot=bot, project=project,
+                    conversation_id=uuid4(), title=title, knowledge_block_id=block.pk,
+                    block_stage_id=stage_id, block_version_id=version_id)
+            else:
+                conversation.knowledge_block_id = block.pk
+                conversation.block_stage_id = stage_id
+                conversation.block_version_id = version_id
+                conversation.save(update_fields=['knowledge_block_id', 'block_stage_id', 'block_version_id'])
+        elif (conversation.block_stage_id, conversation.block_version_id) != (stage_id, version_id):
+            conversation.block_stage_id = stage_id
+            conversation.block_version_id = version_id
+            conversation.save(update_fields=['block_stage_id', 'block_version_id'])
+        conversation.message_count = AIChatMessage.objects.filter(user=request.user, conversation_id=conversation.conversation_id).count()
+        return Response(ConversationSerializer(conversation).data)
 
 
 def save_new_conversation_project(request, bot, conversation_id):
@@ -154,8 +240,36 @@ def add_project_context(user, conversation_id, history):
 def learning_activity_metadata(request, conversation_id):
     """Resolve a viewed object through its owned project before adding model context."""
     raw = request.data.get('learning_activity')
+    from .services.project_learning import activity_snapshot
+
+    conversations = Conversation.objects.filter(user=request.user, conversation_id=conversation_id,
+        project__user=request.user).select_related('project', 'bot')
+    bound = conversations.filter(knowledge_block_id__isnull=False).first()
+    if bound:
+        from knowledge_builder.models import LearningBlock
+        from knowledge_builder.block_study import block_activity_content
+        from knowledge_builder.views import _visible_builds
+        from .views import _workbench_source_ids
+
+        if raw is not None and not isinstance(raw, dict):
+            raise ValidationError('学习内容引用格式无效。')
+        raw = {'block_id': bound.knowledge_block_id, **(raw or {})}
+        activity = BlockActivityInput(data=raw)
+        activity.is_valid(raise_exception=True)
+        block_id = activity.validated_data['block_id']
+        if block_id != bound.knowledge_block_id:
+            raise ValidationError('请从知识图谱打开对应知识块的对话。')
+        block = get_object_or_404(LearningBlock.objects.select_related('build'), pk=block_id,
+            build__in=_visible_builds(request.user).filter(status='COMPLETED'))
+        content = block_activity_content(block, bound.project, atom_id=activity.validated_data.get('atom_id'),
+            source_ids=_workbench_source_ids(request, bound.bot))
+        if any(raw.get(key) for key in ('task_id', 'resource_id', 'node_id', 'targets')) or (
+                raw.get('stage_id') and raw['stage_id'] != bound.block_stage_id):
+            return {'learning_activity': {**activity_snapshot(bound.project, raw), 'block_id': block_id, 'block': content}}
+        return {'learning_activity': {'kind': 'block', **bound.learning_activity, 'content': content, 'mainline': False}}
     if not raw:
         return {}
-    from .services.project_learning import activity_snapshot
-    conversation = get_object_or_404(Conversation, user=request.user, conversation_id=conversation_id, project__user=request.user)
+    if isinstance(raw, dict) and 'block_id' in raw:
+        raise ValidationError('请从知识图谱打开对应知识块的对话。')
+    conversation = get_object_or_404(conversations)
     return {'learning_activity': activity_snapshot(conversation.project, raw)}

@@ -14,7 +14,13 @@ import { LearningPathSidebarContext } from './WorkspaceContext';
 export const learningComposerId = 'xiaoyu-learning-composer';
 
 type Overview = 'path' | 'proposal' | 'knowledge' | 'report';
-type View = { kind: Overview } | { kind: 'task'; id: string; back: Overview };
+type BlockLocation = { buildId: string; blockId: number };
+type OverviewView = { kind: 'path'; stage?: { id: string } }
+  | { kind: Exclude<Overview, 'path'> }
+  | { kind: 'block'; block: BlockLocation };
+type View = OverviewView | { kind: 'task'; id: string; back: OverviewView };
+
+const inBlockPath = (view: View) => view.kind === 'block' || (view.kind === 'task' && view.back.kind === 'block');
 
 export function useLearningWorkspace({ autoOpen = true }: { autoOpen?: boolean } = {}) {
   const locale = useLocale();
@@ -71,8 +77,8 @@ export function useLearningWorkspace({ autoOpen = true }: { autoOpen?: boolean }
   const [handledEvent, setHandledEvent] = useState<string | null>(null);
   if (eventReady && event !== handledEvent) {
     setHandledEvent(event);
-    if (!deepTask && !overview && proposalRevision !== null) setView({ kind: 'proposal' });
-    else if (!deepTask && !overview && project?.status === 'completed') setView({ kind: 'report' });
+    if (!inBlockPath(view) && !deepTask && !overview && proposalRevision !== null) setView({ kind: 'proposal' });
+    else if (!inBlockPath(view) && !deepTask && !overview && project?.status === 'completed') setView({ kind: 'report' });
   }
   const seenEvent = useRef<string | null>(null);
   useEffect(() => {
@@ -88,7 +94,7 @@ export function useLearningWorkspace({ autoOpen = true }: { autoOpen?: boolean }
     setHandledDeep(deepKey);
     if (deepKey) {
       if (deepTask) {
-        setView({ kind: 'task', id: deepTask, back: project?.pending_plan.plan ? 'proposal' : project?.status === 'completed' ? 'report' : 'path' });
+        setView({ kind: 'task', id: deepTask, back: { kind: project?.pending_plan.plan ? 'proposal' : project?.status === 'completed' ? 'report' : 'path' } });
       } else if (overview) {
         setView({ kind: overview });
       }
@@ -106,8 +112,15 @@ export function useLearningWorkspace({ autoOpen = true }: { autoOpen?: boolean }
   }, [deepKey, open, setParams]);
 
   const show = (kind: Overview) => setView({ kind });
+  const locateStage = useCallback((stageId?: string | null, block?: BlockLocation) => {
+    setView(block ? { kind: 'block', block } : { kind: 'path', stage: stageId ? { id: stageId } : undefined });
+    open();
+  }, [open]);
+  const clearStageFocus = useCallback(() => {
+    setView(previous => inBlockPath(previous) ? { kind: 'path' } : previous);
+  }, []);
   const openTask = (id: string) => {
-    setView(previous => ({ kind: 'task', id, back: previous.kind === 'task' ? previous.back : previous.kind }));
+    setView(previous => ({ kind: 'task', id, back: previous.kind === 'task' ? previous.back : previous }));
     open();
   };
   const ask = (message: string, payload?: Record<string, unknown>) => {
@@ -162,7 +175,9 @@ export function useLearningWorkspace({ autoOpen = true }: { autoOpen?: boolean }
     }
   };
   return { sidebar, query, taskQuery, project, tasks, openingProject, completedStages, nextStage, allDone, view, show,
-    openLearning: open, openTask, ask, prefill, act, busy, refresh, setupSample, getExtraPayload };
+    openLearning: open, locateStage, clearStageFocus, openTask, backFromTask: () => {
+      setView(previous => previous.kind === 'task' ? previous.back : previous);
+    }, ask, prefill, act, busy, refresh, setupSample, getExtraPayload };
 }
 
 export type LearningWorkspace = ReturnType<typeof useLearningWorkspace>;

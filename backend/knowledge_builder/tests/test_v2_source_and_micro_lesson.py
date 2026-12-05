@@ -5,13 +5,14 @@ from uuid import UUID
 import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import override_settings
+from rest_framework.exceptions import ValidationError
 from rest_framework.test import APIClient
 
 from ai_assistant.models import ConversationProject, ProjectSource, ProjectSourceChunk
 from ai_assistant.services.dsh_cards import build_learning_visual
 from ai_assistant.services.facts import workbench_parsers
 from ai_assistant.tests.test_workbench_sources_pipeline import _docx, _pdf, _pptx
-from knowledge_builder import models, source_alignment
+from knowledge_builder import block_study, models, source_alignment
 
 pytestmark = pytest.mark.django_db
 
@@ -340,6 +341,31 @@ def _ready_project_source(project, title, *, status=ProjectSource.Status.READY):
         ProjectSourceChunk(source=source, chunk_index=index, **chunk) for index, chunk in enumerate(chunks)
     )
     return source
+
+
+def test_block_activity_context_limits_excerpts_to_the_focused_atom_and_selected_project_source(sample_tree, user):
+    build, block, atom, other_atom = sample_tree
+    project = ConversationProject.objects.create(user=user, name='当前项目')
+    other_project = ConversationProject.objects.create(user=user, name='另一个项目')
+    selected = _ready_project_source(project, '本项目教材')
+    unrelated = _ready_project_source(project, '另一个知识点教材')
+    external = _ready_project_source(other_project, '其他项目资料')
+    build.sources.add(selected, unrelated, external)
+    for source, target_atom in [(selected, atom), (unrelated, other_atom), (external, atom)]:
+        chunk = source.chunks.first()
+        models.SourceAlignment.objects.create(build=build, block=block, atom=target_atom, project_source=source,
+            source_chunk=chunk, source_node_id=chunk.section_node_id, section_title=chunk.heading, is_verified=True)
+
+    snapshot = block_study.block_activity_content(block, project, atom_id=atom.pk)
+    assert [item['id'] for item in snapshot['atoms']] == [atom.pk]
+    assert [item['source_title'] for item in snapshot['aligned_excerpts']] == ['本项目教材']
+    assert '先分后税' in snapshot['aligned_excerpts'][0]['excerpt']
+    explicitly_deselected = block_study.block_activity_content(block, project, atom_id=atom.pk, source_ids=[])
+    assert not explicitly_deselected['aligned_excerpts']
+
+    sibling = models.LearningBlock.objects.create(build=build, code='B2', short_title='其他知识块')
+    with pytest.raises(ValidationError, match='当前知识块'):
+        block_study.block_activity_content(sibling, project, atom_id=atom.pk)
 
 
 def test_project_sync_allows_only_owned_cross_project_links(sample_tree, user, django_user_model, monkeypatch):

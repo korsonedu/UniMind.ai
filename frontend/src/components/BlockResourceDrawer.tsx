@@ -260,7 +260,7 @@ export function BlockResourceDrawer({
           </div>
           {resourcesQuery.isLoading && <p className="text-sm text-muted-foreground">正在读取资源…</p>}
           {resources.length === 0 && !resourcesQuery.isLoading && (
-            <p className="text-sm text-muted-foreground">当前知识块暂未挂载额外延伸链接。主线资料与原生微课件已可直接学习。</p>
+            <p className="text-sm text-muted-foreground">当前知识块暂未挂载延伸参考。</p>
           )}
           <div className="space-y-2">
             {resources.map(resource => {

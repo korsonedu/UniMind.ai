@@ -221,6 +221,8 @@ api.defaults.adapter = async config => {
     default:
       if (/^\/notifications\/read\/\d+\/$/.test(path)) { const notification = notifications.find(item => item.id === Number(path.split('/')[3])); if (notification) notification.is_read = true; }
       else if (path === '/ai/learning-memory/grants/' && config.method === 'get') data = [];
+      else if (config.method === 'get' && (path === '/knowledge-builder/'
+        || (path === '/ai/conversations/' && params.get('block_bound') === '1'))) data = [];
       else if (/^\/quizzes\/exams\/\d+\/(status\/|retry\/)?$/.test(path)) data = exams.find(exam => exam.id === Number(path.split('/')[3])) || exams[0];
       else if (/^\/ai\/conversations\/[^/]+\/$/.test(path)) {
         const id = path.split('/')[3];

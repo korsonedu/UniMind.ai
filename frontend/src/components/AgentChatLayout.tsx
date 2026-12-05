@@ -106,6 +106,7 @@ export interface AgentChatLayoutProps {
 
   // Session & reset wrappers
   onLoadSession?: (session: ConversationSession, defaultHandler: (s: ConversationSession) => void) => void;
+  onOpenProject?: (projectId: number) => void;
   onReset?: (defaultHandler: () => void) => void;
   onDeleteSession?: (session: ConversationSession) => void;
 
@@ -121,6 +122,8 @@ export interface AgentChatLayoutProps {
   workbench?: {
     renderEmpty: (onSend: (text: string) => void, canSend: boolean) => React.ReactNode;
     canSend: boolean;
+    canvas?: React.ReactNode;
+    chatHeader?: React.ReactNode;
   };
 
   /** Landing 页面标题下方额外内容（如数据卡片） */
@@ -250,7 +253,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
     getExtraPayload, beforeSend, enableNoteMentions = false, contextPanel, onDone, onSendReady,
     extractVisualFromStep,
     onQuestionsGenerated,
-    onLoadSession, onReset, onDeleteSession,
+    onLoadSession, onOpenProject, onReset, onDeleteSession,
     renderRightPanel,
     toolbarAction,
     layout = 'split',
@@ -299,7 +302,8 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
     for (const message of messages) reportMessageExposure(message, layout === 'inline');
   }, [initialized, hasConversation, messages, layout]);
 
-  const hasNativeTimeline = initialized && appearance === 'native' && layout === 'inline' && (hasConversation || !!workbench);
+  const showWorkbenchCanvas = !!workbench?.canvas;
+  const hasNativeTimeline = initialized && appearance === 'native' && layout === 'inline' && !showWorkbenchCanvas && (hasConversation || !!workbench);
   const timelineInSidebar = !!workspace?.active;
   useEffect(() => {
     const pane = scrollRef.current;
@@ -443,7 +447,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
     resize();
     window.addEventListener('resize', resize);
     return () => window.removeEventListener('resize', resize);
-  }, [input, appearance, hasConversation, initialized, selectedProjectName]);
+  }, [input, appearance, hasConversation, initialized, selectedProjectName, showWorkbenchCanvas]);
 
   // 通知父组件 hasConversation 变化（用于控制外层容器宽度）
   // useLayoutEffect 确保在浏览器绘制前同步更新父组件，避免 landing→面板 的闪烁
@@ -491,7 +495,10 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
   }, [sessions, activeSessionId, onSessionsReady, wrappedLoadSession, wrappedDeleteSession, wrappedReset]);
 
   const selectNewProject = (id: number | null) => {
-    if (id) void openProject(id);
+    if (id) {
+      if (onOpenProject) onOpenProject(id);
+      else void openProject(id);
+    }
     else wrappedReset(false, null);
     setProjectPickerOpen(false);
     setProjectQuery('');
@@ -1017,7 +1024,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
           onExitProject={exitProject}
           label={botDisplayName} action={nativeToolbarAction}
           title={workbench ? selectedProjectName || conversationTitle || t('项目') : conversationTitle || t('新对话')}>
-          {workbench ? <section className="um-wb-chat" aria-label={t('项目对话')}>{inlineChat}</section> : inlineChat}
+          {workbench ? workbench.canvas ?? <section className="um-wb-chat" aria-label={t('项目对话')}>{workbench.chatHeader}{inlineChat}</section> : inlineChat}
         </NativeAgentShell>
       </TooltipProvider>
     );

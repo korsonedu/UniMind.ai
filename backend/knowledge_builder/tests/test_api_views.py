@@ -1,5 +1,6 @@
 import json
 from math import inf, nan
+from uuid import uuid4
 
 import pytest
 from django.contrib.auth import get_user_model
@@ -776,6 +777,9 @@ def test_ensure_project_activates_whole_tree_and_immediately_generates_quiz(
     revision = state.revision
     project.name = '我的公司理财复习'
     project.save(update_fields=['name'])
+    state.last_conversation = Conversation.objects.create(user=user, project=project, bot=bot,
+        conversation_id=uuid4(), knowledge_block_id=study_block.pk, title='B1 · 专属对话')
+    state.save(update_fields=['last_conversation'])
     repeated = client.post(f'/{following.build_id}/blocks/{following.pk}/resources/', {'action': 'ensure_project'}, format='json')
     assert repeated.status_code == 200, repeated.data
     assert repeated.data['project_id'] == project.pk
@@ -783,7 +787,7 @@ def test_ensure_project_activates_whole_tree_and_immediately_generates_quiz(
     state.refresh_from_db()
     assert state.revision == revision
     assert ConversationProject.objects.filter(user=user).count() == 1
-    assert project.conversations.count() == 1
+    assert project.conversations.count() == 2
 
     monkeypatch.setattr('users.feature_access.has_learning_feature', lambda *args: True)
     monkeypatch.setattr('ai_assistant.services.learning_tasks.has_learning_feature', lambda *args: True)

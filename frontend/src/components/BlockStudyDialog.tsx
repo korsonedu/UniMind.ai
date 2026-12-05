@@ -10,6 +10,7 @@ import {
   getAtomMicroLesson,
   getBlockResources,
   inferAtomDifficultyTier,
+  KNOWLEDGE_MICRO_LESSONS_ENABLED,
   resolvePublicAssetLink,
 } from '@/lib/knowledgeBuilderApi';
 import type {
@@ -45,8 +46,8 @@ type Props = {
   onClose: () => void;
   onChanged: () => void;
 } & (
-  | { inProjectWorkspace: true; project: ProjectLearning; learningActivity?: LearningActivityReference }
-  | { inProjectWorkspace?: false; project?: ProjectLearning; learningActivity?: never }
+  | { inProjectWorkspace: true; project: ProjectLearning; learningActivity?: LearningActivityReference; connectBlockChat?: () => Promise<boolean> }
+  | { inProjectWorkspace?: false; project?: ProjectLearning; learningActivity?: never; connectBlockChat?: never }
 );
 
 const studyGuides = {
@@ -83,7 +84,7 @@ const blockNode = (project: ProjectLearning | undefined, treeId: string, blockId
 const contextHeading = '【学习上下文】\n';
 const questionSeparator = '\n\n【我的问题】\n';
 
-interface StudyQuestion { text: string; prompt: string; clearDraft: boolean }
+interface StudyQuestion { text: string; prompt: string; clearDraft: boolean; atomId?: number }
 interface LocalQuestion { id: string; conversationId: string; position: number; text: string; prompt: string }
 
 function studyPrompt(subject: string, block: LearningBlock, question: string, atom?: TreeAtomPoint, step?: BlockStep) {
@@ -118,7 +119,7 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : '请求失败，请稍后重试。';
 }
 
-export function BlockStudyDialog({ tree, block, initialAtomId, project, inProjectWorkspace, learningActivity, onClose, onChanged }: Props) {
+export function BlockStudyDialog({ tree, block, initialAtomId, project, inProjectWorkspace, learningActivity, connectBlockChat, onClose, onChanged }: Props) {
   const userId = useAuthStore(state => state.user?.id);
   const queryClient = useQueryClient();
   const workbenchCitations = useContext(WorkbenchCitationContext);
@@ -161,14 +162,14 @@ export function BlockStudyDialog({ tree, block, initialAtomId, project, inProjec
   const microLessonKey = ['knowledge-atom-micro-lesson', userId, tree.id, activeAtomId];
   const microLessonQuery = useQuery({
     queryKey: microLessonKey,
-    enabled: Boolean(activeAtomId),
+    enabled: KNOWLEDGE_MICRO_LESSONS_ENABLED && Boolean(activeAtomId),
     queryFn: ({ signal }) => getAtomMicroLesson(tree.id, activeAtomId!, signal),
     staleTime: 60_000,
   });
 
   const [lessonStyle, setLessonStyle] = useState<MicroLessonStyle>('balanced');
   const [selectedCheckKey, setSelectedCheckKey] = useState<string | null>(null);
-  const [sourcesExpanded, setSourcesExpanded] = useState(false);
+  const [sourcesExpanded, setSourcesExpanded] = useState(!KNOWLEDGE_MICRO_LESSONS_ENABLED);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [focusedCitation, setFocusedCitation] = useState<MicroLessonCitation | SourceAlignmentItem | null>(null);
   const autoGenAttempted = useRef<Set<number>>(new Set());
@@ -183,7 +184,7 @@ export function BlockStudyDialog({ tree, block, initialAtomId, project, inProjec
   });
 
   useEffect(() => {
-    if (!activeAtomId) return;
+    if (!KNOWLEDGE_MICRO_LESSONS_ENABLED || !activeAtomId) return;
     const data = microLessonQuery.data;
     if (data && !data.exists && !generateLessonMutation.isPending && !autoGenAttempted.current.has(activeAtomId)) {
       autoGenAttempted.current.add(activeAtomId);
@@ -191,9 +192,9 @@ export function BlockStudyDialog({ tree, block, initialAtomId, project, inProjec
     }
   }, [activeAtomId, generateLessonMutation, microLessonQuery.data]);
 
-  const microLesson: AtomMicroLessonResponse | undefined = microLessonQuery.data;
+  const microLesson: AtomMicroLessonResponse | undefined = KNOWLEDGE_MICRO_LESSONS_ENABLED ? microLessonQuery.data : undefined;
 
-  const [tab, setTab] = useState<'lesson' | 'quiz'>('lesson');
+  const [tab, setTab] = useState<'overview' | 'quiz'>('overview');
   const [mode, setMode] = useState<BlockQuizMode>('objective');
   const [error, setError] = useState('');
   const onError = (err: unknown) => setError(errorMessage(err));
@@ -209,6 +210,7 @@ export function BlockStudyDialog({ tree, block, initialAtomId, project, inProjec
     && (!learningActivity || learningActivity.version_id === currentProject?.knowledge?.version_id);
   const chatReady = !!userId && initialized && !!bot;
   const connected = chatReady && (inProjectWorkspace || canAssess) && chatProjectId === projectId
+    && (!connectBlockChat || chat.learningActivity?.block_id === block.id)
     && (!boundProject?.conversation_id || conversationId === boundProject.conversation_id);
   const bindingInFlight = useRef(false);
   const dialogOpen = useRef(false);
@@ -216,6 +218,10 @@ export function BlockStudyDialog({ tree, block, initialAtomId, project, inProjec
 
   const { mutateAsync: ensureProject, isPending: binding, isSuccess: bindingFinished, error: bindingError } = useMutation({
     mutationFn: async (atomId: number | undefined) => {
+      if (connectBlockChat) {
+        if (!await connectBlockChat()) throw new Error(t('项目暂时无法关联，请重试。'));
+        return;
+      }
       const result = canAssess ? boundProject : await ensureBlockProject(tree.id, block.id, {
         project_id: project?.project_id ?? chatProjectId,
         atom_id: atomId,
@@ -230,10 +236,10 @@ export function BlockStudyDialog({ tree, block, initialAtomId, project, inProjec
   });
 
   const connectProject = useCallback((atomId: number | undefined) => {
-    if (inProjectWorkspace || !chatReady || connected || openingProject || bindingInFlight.current) return;
+    if ((inProjectWorkspace && !connectBlockChat) || !chatReady || connected || openingProject || bindingInFlight.current) return;
     bindingInFlight.current = true;
     void ensureProject(atomId).catch(() => {});
-  }, [inProjectWorkspace, chatReady, connected, ensureProject, openingProject]);
+  }, [inProjectWorkspace, connectBlockChat, chatReady, connected, ensureProject, openingProject]);
 
   useLayoutEffect(() => {
     dialogOpen.current = true;
@@ -241,10 +247,10 @@ export function BlockStudyDialog({ tree, block, initialAtomId, project, inProjec
   }, []);
   useEffect(() => { activate(); }, [activate]);
   useEffect(() => {
-    if (!chatReady || connected || openingProject || autoStarted.current) return;
+    if (connectBlockChat || !chatReady || connected || openingProject || autoStarted.current) return;
     autoStarted.current = true;
     connectProject(activeAtomId);
-  }, [activeAtomId, chatReady, connected, connectProject, openingProject]);
+  }, [activeAtomId, chatReady, connected, connectBlockChat, connectProject, openingProject]);
 
   const matchedNodeId = blockNode(currentProject, tree.id, block.id)?.id;
   const versionId = currentProject?.knowledge?.version_id;
@@ -269,16 +275,18 @@ export function BlockStudyDialog({ tree, block, initialAtomId, project, inProjec
     const row = { id: crypto.randomUUID(), conversationId, position: messageCount, text: question.text, prompt: question.prompt };
     setLocalQuestions(previous => [...previous, row]);
     if (question.clearDraft) setDraft(previous => previous.trim() === question.text ? '' : previous);
+    const activity = learningActivity ?? (matchedNodeId && versionId ? { node_id: matchedNodeId, version_id: versionId } : undefined);
+    const blockId = connectBlockChat ? block.id : learningActivity?.block_id;
     const options = inProjectWorkspace ? {
       preserveDraft: true,
-      learningActivity: learningActivity ?? (matchedNodeId && versionId ? { node_id: matchedNodeId, version_id: versionId } : undefined),
+      learningActivity: blockId ? { ...activity, block_id: blockId, atom_id: question.atomId } : activity,
     } : undefined;
     void doSend(question.prompt, !inProjectWorkspace, options).catch(err => setError(errorMessage(err))).finally(() => { sending.current = false; });
-  }, [conversationId, doSend, inProjectWorkspace, learningActivity, matchedNodeId, messageCount, versionId]);
+  }, [block.id, connectBlockChat, conversationId, doSend, inProjectWorkspace, learningActivity, matchedNodeId, messageCount, versionId]);
 
   useEffect(() => {
     if (!queuedQuestion || binding || bindingInFlight.current || openingProject) return;
-    if (connected ? loading : !bindingError && !bindingFinished) return;
+    if (connected ? loading : !bindingError && (!bindingFinished || !!connectBlockChat)) return;
     let cancelled = false;
     queueMicrotask(() => {
       if (cancelled) return;
@@ -286,18 +294,18 @@ export function BlockStudyDialog({ tree, block, initialAtomId, project, inProjec
       if (connected) sendQuestion(queuedQuestion);
     });
     return () => { cancelled = true; };
-  }, [binding, bindingError, bindingFinished, connected, loading, openingProject, queuedQuestion, sendQuestion]);
+  }, [binding, bindingError, bindingFinished, connectBlockChat, connected, loading, openingProject, queuedQuestion, sendQuestion]);
 
   useLayoutEffect(() => {
     const transcript = transcriptRef.current;
     if (transcript && followTranscript.current) transcript.scrollTop = transcript.scrollHeight;
   }, [connected, conversationId, loading, localQuestions, messages]);
 
-  const canAsk = chatReady && (!inProjectWorkspace || (connected && !openingProject)) && !(connected && loading) && !queuedQuestion;
+  const canAsk = chatReady && (!inProjectWorkspace || ((connected || !!connectBlockChat) && !openingProject)) && !(connected && loading) && !queuedQuestion;
   const askXiaoYu = (text: string, clearDraft = false) => {
     const question = text.trim();
     if (!question || !canAsk || sending.current) return;
-    const next = { text: question, prompt: studyPrompt(tree.subject, block, question, activeAtom, activeStep), clearDraft };
+    const next = { text: question, prompt: studyPrompt(tree.subject, block, question, activeAtom, activeStep), clearDraft, atomId: activeAtomId };
     if (connected && !binding && !openingProject) sendQuestion(next);
     else {
       setQueuedQuestion(next);
@@ -306,7 +314,7 @@ export function BlockStudyDialog({ tree, block, initialAtomId, project, inProjec
   };
 
   const connecting = binding || openingProject;
-  const connectionFailed = !connected && !connecting && (bindingError || bindingFinished);
+  const connectionFailed = !connected && !connecting && (bindingError || (!connectBlockChat && bindingFinished));
   const linkProjectButton = !inProjectWorkspace && (
     <Button size="sm" variant="outline" disabled={connecting || !chatReady} onClick={() => connectProject(activeAtomId)}>
       {t(connecting ? '正在关联学习项目…' : '⚡ 自动关联《{subject}》学习项目', { subject: tree.subject })}
@@ -444,7 +452,7 @@ export function BlockStudyDialog({ tree, block, initialAtomId, project, inProjec
               <span>{block.code} · {block.short_title}</span>
               <span className="text-xs font-normal text-muted-foreground">第 {block.layer} 层</span>
             </DialogTitle>
-            <DialogDescription>原生多模态微课件 · 主线出处溯源 · 小宇伴学</DialogDescription>
+            <DialogDescription>学习资料 · 项目检测 · 小宇伴学</DialogDescription>
           </DialogHeader>
 
           {/* Top compact single-row / wrapping atom switcher */}
@@ -479,20 +487,19 @@ export function BlockStudyDialog({ tree, block, initialAtomId, project, inProjec
           </nav>
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-            {/* LEFT C-POSITION: Native Multimodal Micro-Lesson + Collapsible Citations */}
             <div className="min-w-0 space-y-4 lg:col-span-7">
               <div className="flex flex-wrap items-center justify-between gap-2" role="tablist" aria-label="知识块学习">
                 <div className="flex gap-2">
                   <Button
-                    id="kb-study-lesson-tab"
+                    id="kb-study-overview-tab"
                     role="tab"
                     size="sm"
-                    aria-selected={tab === 'lesson'}
-                    aria-controls="kb-study-lesson"
-                    variant={tab === 'lesson' ? 'default' : 'outline'}
-                    onClick={() => setTab('lesson')}
+                    aria-selected={tab === 'overview'}
+                    aria-controls="kb-study-overview"
+                    variant={tab === 'overview' ? 'default' : 'outline'}
+                    onClick={() => setTab('overview')}
                   >
-                    ✨ 原生微课件
+                    {KNOWLEDGE_MICRO_LESSONS_ENABLED ? '✨ 原生微课件' : t('学习资料')}
                   </Button>
                   <Button
                     id="kb-study-quiz-tab"
@@ -518,8 +525,8 @@ export function BlockStudyDialog({ tree, block, initialAtomId, project, inProjec
 
               {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
 
-              {tab === 'lesson' ? (
-                <section id="kb-study-lesson" role="tabpanel" aria-labelledby="kb-study-lesson-tab" className="space-y-4">
+              {tab === 'overview' ? (
+                <section id="kb-study-overview" role="tabpanel" aria-labelledby="kb-study-overview-tab" className="space-y-4">
                   {activeAtom && activeStep && activeDiff && guide ? (
                     <article className="space-y-4 break-words rounded-2xl border bg-card p-4 sm:p-5 shadow-sm">
                       {/* Micro-lesson compact header strip */}
@@ -531,7 +538,7 @@ export function BlockStudyDialog({ tree, block, initialAtomId, project, inProjec
                             </p>
                             <h2 className="text-xl font-bold tracking-tight sm:text-2xl">{activeAtom.name}</h2>
                           </div>
-                          <div className="flex flex-wrap items-center gap-1.5">
+                          {KNOWLEDGE_MICRO_LESSONS_ENABLED && <div className="flex flex-wrap items-center gap-1.5">
                             {speech.supported && microLesson?.exists && microLesson.narration_script && (
                               <Button
                                 size="sm"
@@ -562,7 +569,7 @@ export function BlockStudyDialog({ tree, block, initialAtomId, project, inProjec
                             >
                               {generateLessonMutation.isPending ? '生成中…' : '↻ 换种讲法'}
                             </Button>
-                          </div>
+                          </div>}
                         </div>
                         <div className="flex flex-wrap items-center gap-1.5 text-xs">
                           <span className={`rounded-full border px-2.5 py-0.5 font-semibold ${guide.theme}`}>
@@ -574,14 +581,16 @@ export function BlockStudyDialog({ tree, block, initialAtomId, project, inProjec
                           <span className="rounded-full border px-2.5 py-0.5">
                             {t('预计 {minutes} 分钟', { minutes: activeAtom.granularity_minutes })}
                           </span>
-                          <span className={`rounded-full border px-2.5 py-0.5 ${microLesson?.is_source_grounded ? 'border-sky-200 bg-sky-50 text-sky-900 dark:border-sky-900 dark:bg-sky-950/40 dark:text-sky-100' : 'text-muted-foreground'}`}>
+                          {KNOWLEDGE_MICRO_LESSONS_ENABLED && <span className={`rounded-full border px-2.5 py-0.5 ${microLesson?.is_source_grounded ? 'border-sky-200 bg-sky-50 text-sky-900 dark:border-sky-900 dark:bg-sky-950/40 dark:text-sky-100' : 'text-muted-foreground'}`}>
                             {microLesson?.is_source_grounded ? '📌 基于已对齐主线资料提炼' : '🌐 基于通用学科知识生成'}
-                          </span>
+                          </span>}
                         </div>
                       </header>
 
                       {/* Core intuition / skeleton during lazy generation */}
-                      {isLessonGenerating && !microLesson?.exists ? (
+                      {!KNOWLEDGE_MICRO_LESSONS_ENABLED ? (
+                        <p className="text-sm leading-relaxed">{activeAtom.goal_statement}</p>
+                      ) : isLessonGenerating && !microLesson?.exists ? (
                         <div className="space-y-3">
                           <div className="rounded-xl border bg-muted/30 p-3.5 space-y-2">
                             <p className="text-xs font-medium text-primary animate-pulse">✨ 正在按 {activeDiff.tier} 难度编排多模态微课件（约 3 秒）…</p>
@@ -618,22 +627,6 @@ export function BlockStudyDialog({ tree, block, initialAtomId, project, inProjec
                               {microLesson.visuals.map((visual, idx) => (
                                 <InlineVisualCard key={`${activeAtom.id}-v-${idx}`} visual={visual} index={idx} />
                               ))}
-                            </div>
-                          )}
-
-                          {/* L3 Interactive experiment CTA */}
-                          {activeDiff.tier === 'L3' && (
-                            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50/50 px-4 py-2.5 dark:border-rose-900 dark:bg-rose-950/30">
-                              <span className="text-xs font-medium">🔴 硬核攻坚点：建议结合分步板书，让右侧小宇手把手带练推导</span>
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                className="h-7 rounded-full text-xs"
-                                disabled={!canAsk}
-                                onClick={() => askXiaoYu(`请围绕「${activeAtom.name}」启动交互式分步推导带练，先给我第一步并让我作答。`)}
-                              >
-                                🧪 启动小宇交互带练
-                              </Button>
                             </div>
                           )}
 
@@ -696,6 +689,20 @@ export function BlockStudyDialog({ tree, block, initialAtomId, project, inProjec
                           <p className="text-sm leading-relaxed">{activeAtom.goal_statement}</p>
                           <Button size="sm" onClick={() => generateLessonMutation.mutate({ atomId: activeAtom.id, regenerate: false, style: lessonStyle })}>
                             ✨ 生成多模态微课件
+                          </Button>
+                        </div>
+                      )}
+                      {activeDiff.tier === 'L3' && (!KNOWLEDGE_MICRO_LESSONS_ENABLED || microLesson?.exists) && (
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50/50 px-4 py-2.5 dark:border-rose-900 dark:bg-rose-950/30">
+                          <span className="text-xs font-medium">🔴 硬核攻坚点：建议结合分步板书，让右侧小宇手把手带练推导</span>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="h-7 rounded-full text-xs"
+                            disabled={!canAsk}
+                            onClick={() => askXiaoYu(`请围绕「${activeAtom.name}」启动交互式分步推导带练，先给我第一步并让我作答。`)}
+                          >
+                            🧪 启动小宇交互带练
                           </Button>
                         </div>
                       )}
@@ -930,7 +937,7 @@ export function BlockStudyDialog({ tree, block, initialAtomId, project, inProjec
               >
                 {transcript.length === 0 && (
                   <p className="text-sm text-muted-foreground">
-                    {t(connecting ? '正在打开项目对话…' : '边看左侧微课件边随时打断小宇追问，或点上方快捷问题开始。')}
+                    {t(connecting ? '正在打开项目对话…' : '输入问题，或从上方选择一个问题。')}
                   </p>
                 )}
                 {transcript.map(message => (message.content || message.dshCards?.length || message.visuals?.length) && (

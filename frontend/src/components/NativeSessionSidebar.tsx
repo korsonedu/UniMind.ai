@@ -1,7 +1,7 @@
 import { getLocale, t, useLocale } from '@/i18n';
 import { useEffect, useId, useState } from 'react';
 import { useLocation, useSearchParams } from 'react-router-dom';
-import { MagnifyingGlass, Plus, Trash, CaretRight, Folder, DotsThree, PencilSimple, NotePencil, PushPin, X } from '@phosphor-icons/react';
+import { MagnifyingGlass, Plus, Trash, CaretRight, Folder, DotsThree, MapTrifold, PencilSimple, NotePencil, PushPin, X } from '@phosphor-icons/react';
 import { Collapse } from './ui/collapse';
 import * as Dialog from '@radix-ui/react-dialog';
 import * as AlertDialog from '@radix-ui/react-alert-dialog';
@@ -13,15 +13,40 @@ import { isPersonalWorkspace } from '@/lib/workbenchMode';
 import { useIsMobile } from '@/lib/useIsMobile';
 import type { ConversationProjectControls } from '@/hooks/useConversationProjects';
 
+export interface ProjectSidebarBlock {
+  id: number;
+  title: string;
+  status: 'completed' | 'active' | 'unstarted';
+  session: ConversationSession;
+}
+
+export interface ProjectSidebarNavigation {
+  projectId: number;
+  graphActive: boolean;
+  activeBlockId?: number;
+  blocks: readonly ProjectSidebarBlock[];
+  onOpenGraph: () => void;
+  onOpenBlock: (blockId: number) => void;
+}
+
 interface Props extends SessionSidebarProps {
   initialInstructions?: string;
   claimMenuRequest: (key: string) => boolean;
   projectControls: ConversationProjectControls;
+  projectNavigation?: ProjectSidebarNavigation;
+  onOpenProjectGraph?: (projectId: number) => void;
   onNewInProject: (id: number) => void;
   onUpdate: (session: ConversationSession, patch: ConversationPatch) => Promise<boolean>;
 }
 
-export default function NativeSessionSidebar({ sessions, activeSessionId, thinkingIds, unreadIds, onSelect, onDelete, onNew, projectControls: controls, onNewInProject, onUpdate, claimMenuRequest, initialInstructions }: Props) {
+const blockStatusLabels = { completed: '已掌握', active: '进行中', unstarted: '未开始' } as const;
+
+function BlockStatus({ status }: { status: ProjectSidebarBlock['status'] }) {
+  const label = t(blockStatusLabels[status]);
+  return <span className="um-agent-block-status" data-mastery={status} role="img" aria-label={label} title={label} />;
+}
+
+export default function NativeSessionSidebar({ sessions, activeSessionId, thinkingIds, unreadIds, onSelect, onDelete, onNew, projectControls: controls, projectNavigation, onOpenProjectGraph, onNewInProject, onUpdate, claimMenuRequest, initialInstructions }: Props) {
   useLocale();
   const isMobile = useIsMobile();
   const [query, setQuery] = useState('');
@@ -52,6 +77,7 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
   const ordered = [...sessions].reverse().sort((a, b) => Number(!!b.isPinned) - Number(!!a.isPinned));
   const filtered = ordered.filter(session => [session.title, session.label, ...session.messages.map(message => message.content)].join(' ').toLowerCase().includes(query.trim().toLowerCase()));
   const uncategorized = ordered.filter(session => !controls.projects.some(project => project.id === session.projectId));
+  const matchedBlockSessionIds = new Set(projectNavigation?.blocks.map(block => block.session.id));
   const select = (session: ConversationSession) => { onSelect(session); setSearchOpen(false); };
   const update = async (session: ConversationSession, patch: ConversationPatch) => {
     if (updating) return false;
@@ -65,22 +91,30 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
     const Sub = context ? ContextMenuSub : DropdownMenuSub;
     const SubTrigger = context ? ContextMenuSubTrigger : DropdownMenuSubTrigger;
     const SubContent = context ? ContextMenuSubContent : DropdownMenuSubContent;
+    const isBlockChat = session.learningActivity?.block_id != null || matchedBlockSessionIds.has(session.id);
     return <>
         <Item disabled={updating || !session.conversationId} onSelect={() => { setSearchOpen(false); setRenaming({ session, name: session.title || session.label }); }}><PencilSimple size={15} />{t('重命名')}</Item>
         <Item disabled={updating || !session.conversationId} onSelect={() => void update(session, { is_pinned: !session.isPinned })}><PushPin size={15} />{session.isPinned ? t('取消置顶') : t('置顶')}</Item>
-        <Sub><SubTrigger disabled={updating || controls.error || !session.conversationId}><Folder size={15} className="mr-2" />{t('移动到项目')}</SubTrigger><SubContent className="um-native-menu">
+        <Sub><SubTrigger disabled={isBlockChat || updating || controls.error || !session.conversationId}><Folder size={15} className="mr-2" />{t('移动到项目')}</SubTrigger><SubContent className="um-native-menu">
           <Item disabled={!session.projectId} onSelect={() => void update(session, { project_id: null })}>{t('自由对话')}</Item>
           {controls.projects.map(project => <Item key={project.id} disabled={session.projectId === project.id} onSelect={() => { setClosedProjects(previous => previous.filter(id => id !== project.id)); void update(session, { project_id: project.id }); }}>{project.name}</Item>)}
         </SubContent></Sub>
         {onDelete && <><Separator /><Item className="um-agent-menu-danger" onSelect={() => setDeleting({ session, name: session.title || session.label })}><Trash size={15} />{t('删除对话')}</Item></>}
     </>;
   };
-  const renderSession = (session: ConversationSession, search = false) => {
+  const renderSession = (session: ConversationSession, { search = false, block, mastery = block?.status, active = session.id === activeSessionId, onOpen = () => select(session) }: {
+    search?: boolean;
+    block?: ProjectSidebarBlock;
+    mastery?: ProjectSidebarBlock['status'];
+    active?: boolean;
+    onOpen?: () => void;
+  } = {}) => {
     const thinking = session.conversationId ? thinkingIds?.includes(session.conversationId) : false;
     const unread = session.conversationId ? unreadIds?.has(session.conversationId) : false;
-    return <ContextMenu key={session.id}><ContextMenuTrigger asChild><li data-active={session.id === activeSessionId}>
-    <button data-session-select aria-current={session.id === activeSessionId ? 'page' : undefined} onClick={() => select(session)} title={t('{0} · {1} 条', { 0: session.title || session.label, 1: session.messages.length })}>
-      <span className="um-agent-session-title">{session.isPinned && <PushPin size={12} className="inline-block mr-1" aria-label={t('已置顶')} />}<span className="um-agent-session-name">{session.title || session.label}</span>{thinking ? <span className="um-agent-session-thinking" role="status" aria-label={t('正在思考')} title={t('正在思考')} /> : unread ? <span className="um-agent-unread-dot" role="status" aria-label={t('有新回复')} title={t('有新回复')} /> : null}</span>{search && <span className="um-agent-session-meta">{controls.projects.find(project => project.id === session.projectId)?.name || t('自由对话')} · {session.lastTime ? new Date(session.lastTime).toLocaleDateString(getLocale()) : ''}</span>}
+    const title = block?.title || session.title || session.label;
+    return <ContextMenu key={block ? `block-${block.id}` : session.id}><ContextMenuTrigger asChild><li data-active={active}>
+    <button data-session-select aria-current={active ? 'page' : undefined} onClick={onOpen} title={t('{0} · {1} 条', { 0: title, 1: session.messages.length })}>
+      <span className="um-agent-session-title">{mastery && <BlockStatus status={mastery} />}{session.isPinned && <PushPin size={12} className="inline-block mr-1" aria-label={t('已置顶')} />}<span className="um-agent-session-name">{title}</span>{thinking ? <span className="um-agent-session-thinking" role="status" aria-label={t('正在思考')} title={t('正在思考')} /> : unread ? <span className="um-agent-unread-dot" role="status" aria-label={t('有新回复')} title={t('有新回复')} /> : null}</span>{search && <span className="um-agent-session-meta">{controls.projects.find(project => project.id === session.projectId)?.name || t('自由对话')} · {session.lastTime ? new Date(session.lastTime).toLocaleDateString(getLocale()) : ''}</span>}
     </button>
     <DropdownMenu><DropdownMenuTrigger asChild><button className="um-agent-session-menu um-agent-icon-button" aria-label={t('对话菜单：{0}', { 0: session.title || session.label })}><DotsThree size={18} /></button></DropdownMenuTrigger>
       <DropdownMenuContent className="um-native-menu" align="start" onCloseAutoFocus={event => { if (renaming) event.preventDefault(); }}>
@@ -96,7 +130,7 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
         <Dialog.Portal><Dialog.Overlay className="um-agent-search-overlay" /><Dialog.Content className="um-native-agent um-agent-search-dialog">
           <Dialog.Title className="sr-only">{t('搜索对话')}</Dialog.Title><Dialog.Description className="sr-only">{t('按标题或对话内容搜索所有项目。')}</Dialog.Description>
           <label className="um-agent-search"><MagnifyingGlass size={18} /><input autoFocus value={query} onChange={event => setQuery(event.target.value)} placeholder={t('搜索标题或对话内容…')} aria-label={t('搜索标题或对话内容')} /><Dialog.Close asChild><button className="um-agent-icon-button" aria-label={t('关闭搜索')}><X size={16} /></button></Dialog.Close></label>
-          <nav aria-label={t('搜索结果')}><ul>{filtered.map(session => renderSession(session, true))}</ul>{!filtered.length && <p className="um-agent-empty">{query.trim() ? t('没有匹配的对话') : t('暂无对话')}</p>}</nav>
+          <nav aria-label={t('搜索结果')}><ul>{filtered.map(session => renderSession(session, { search: true }))}</ul>{!filtered.length && <p className="um-agent-empty">{query.trim() ? t('没有匹配的对话') : t('暂无对话')}</p>}</nav>
         </Dialog.Content></Dialog.Portal>
       </Dialog.Root>
     </div>;
@@ -109,9 +143,14 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
         {controls.projects.map(project => {
           const closed = closedProjects.includes(project.id);
           const projectSessions = ordered.filter(session => session.projectId === project.id);
+          const navigation = projectNavigation?.projectId === project.id ? projectNavigation : undefined;
+          const openGraph = navigation?.onOpenGraph ?? (onOpenProjectGraph ? () => onOpenProjectGraph(project.id) : undefined);
+          const otherSessions = projectSessions.filter(session => !matchedBlockSessionIds.has(session.id));
+          const unlistedBlockSessions = otherSessions.filter(session => session.learningActivity?.block_id != null);
+          const generalSessions = otherSessions.filter(session => session.learningActivity?.block_id == null);
           return <section key={project.id} className="um-agent-project" aria-label={t('项目：{0}', { 0: project.name })}>
             <div className="um-agent-project-heading" data-current={controls.projectId === project.id}>
-              <button className="um-learning-project-disclosure" aria-label={t('{0}项目目录：{1}', { 0: closed ? t('展开') : t('收起'), 1: project.name })} aria-expanded={!closed} aria-controls={`${projectsId}-${project.id}`} onClick={() => setClosedProjects(previous => closed ? previous.filter(id => id !== project.id) : [...previous, project.id])}><CaretRight size={12} className="um-disclosure-chevron" /></button><button className="um-learning-project-entry" data-session-open title={project.name} onClick={() => controls.open(project.id)} aria-label={t('进入项目：{0}', { 0: project.name })}><Folder size={16} /><span>{project.name}</span></button>
+              <button className="um-learning-project-disclosure" aria-label={t('{0}项目目录：{1}', { 0: closed ? t('展开') : t('收起'), 1: project.name })} aria-expanded={!closed} aria-controls={`${projectsId}-${project.id}`} onClick={() => setClosedProjects(previous => closed ? previous.filter(id => id !== project.id) : [...previous, project.id])}><CaretRight size={12} className="um-disclosure-chevron" /></button><button className="um-learning-project-entry" data-session-open title={project.name} onClick={openGraph ?? (() => controls.open(project.id))} aria-label={t('进入项目：{0}', { 0: project.name })}><Folder size={16} /><span>{project.name}</span></button>
               <button className="um-agent-icon-button" data-session-new aria-label={t('在项目「{0}」中新建对话', { 0: project.name })} title={t('新建对话')} onClick={() => { setClosedProjects(previous => previous.filter(id => id !== project.id)); onNewInProject(project.id); }}><NotePencil size={17} /></button>
               <DropdownMenu><DropdownMenuTrigger asChild><button className="um-agent-icon-button" aria-label={t('项目菜单：{0}', { 0: project.name })}><DotsThree size={18} /></button></DropdownMenuTrigger><DropdownMenuContent className="um-native-menu" align="start" onCloseAutoFocus={event => { if (editing && !editing.closed) event.preventDefault(); }}>
                 <DropdownMenuItem data-session-new onSelect={() => { setClosedProjects(previous => previous.filter(id => id !== project.id)); onNewInProject(project.id); }}><NotePencil size={15} />{t('在项目中新建对话')}</DropdownMenuItem>
@@ -119,7 +158,22 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
                 <DropdownMenuSeparator /><DropdownMenuItem className="um-agent-menu-danger" disabled={controls.pending} onSelect={() => setDeleting({ projectId: project.id, name: project.name })}><Trash size={15} />{t('删除项目')}</DropdownMenuItem>
               </DropdownMenuContent></DropdownMenu>
             </div>
-            <Collapse open={!closed} id={`${projectsId}-${project.id}`}><ul className="um-agent-project-sessions">{projectSessions.map(session => renderSession(session))}{!projectSessions.length && <li className="um-agent-project-empty"><button data-session-new onClick={() => onNewInProject(project.id)}>{t('开始对话')}</button></li>}</ul></Collapse>
+            <Collapse open={!closed} id={`${projectsId}-${project.id}`}><ul className="um-agent-project-sessions">
+              {openGraph && <li className="um-agent-project-graph-entry" data-active={navigation?.graphActive}>
+                <button type="button" data-session-open onClick={openGraph} aria-current={navigation?.graphActive ? 'page' : undefined}>
+                  <span className="um-agent-session-title"><MapTrifold size={15} aria-hidden /><span className="um-agent-session-name">{t('知识结构图谱')}</span></span>
+                </button>
+              </li>}
+              {navigation?.blocks.map(block => renderSession(block.session, {
+                block, active: navigation.activeBlockId === block.id, onOpen: () => navigation.onOpenBlock(block.id),
+              }))}
+              {[...unlistedBlockSessions, ...generalSessions].map(session => renderSession(session, {
+                active: !navigation?.graphActive && navigation?.activeBlockId === undefined && session.id === activeSessionId,
+                mastery: session.learningActivity?.block_id == null ? undefined
+                  : session.messages.some(message => message.role === 'user') ? 'active' : 'unstarted',
+              }))}
+              {!navigation && !projectSessions.length && <li className="um-agent-project-empty"><button data-session-new onClick={() => onNewInProject(project.id)}>{t('开始对话')}</button></li>}
+            </ul></Collapse>
           </section>;
         })}
         <div className="um-agent-section-label" data-empty-free={uncategorized.length === 0 || undefined}><span>{t('自由对话')}</span></div>

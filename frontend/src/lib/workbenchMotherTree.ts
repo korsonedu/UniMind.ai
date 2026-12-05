@@ -4,6 +4,7 @@ import { toast } from 'sonner';
 import { t } from '@/i18n';
 import { normalizeApiError } from '@/lib/apiError';
 import { createMotherTree, getMotherTreeStatus, graftMotherTree, listMotherTrees, resumeMotherTree } from '@/lib/motherTreeApi';
+import { learningKey } from '@/lib/projectLearning';
 import { queryKeys } from '@/lib/queryKeys';
 import { useAuthStore } from '@/store/useAuthStore';
 import type { CreateMotherTreePayload, GraftMotherTreeResponse, ProjectMotherTreeSummary } from '@/types/motherTree';
@@ -39,6 +40,9 @@ export function useWorkbenchMotherTrees(projectId: number) {
       if (controller.signal.aborted) return;
       const updates = new Map(results.flatMap(result => result.status === 'fulfilled' ? [[result.value.id, result.value] as const] : []));
       client.setQueryData<ProjectMotherTreeSummary[]>(key, rows => rows?.map(row => updates.get(row.id) ?? row));
+      if ([...updates.values()].some(row => row.status === 'COMPLETED')) {
+        void client.invalidateQueries({ queryKey: learningKey(userId, projectId) }, { cancelRefetch: false });
+      }
       setPollError(results.some(result => result.status === 'rejected'));
       pollTimer.current = setTimeout(poll, POLL_DELAY);
     };
@@ -48,7 +52,7 @@ export function useWorkbenchMotherTrees(projectId: number) {
       if (pollTimer.current !== null) clearTimeout(pollTimer.current);
       pollTimer.current = null;
     };
-  }, [client, hasActiveBuilds, key]);
+  }, [client, hasActiveBuilds, key, projectId, userId]);
 
   const updateTree = async (tree: ProjectMotherTreeSummary) => {
     await client.cancelQueries({ queryKey: key, exact: true });

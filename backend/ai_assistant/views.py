@@ -486,6 +486,8 @@ class ConversationListView(generics.ListAPIView):
         qs = Conversation.objects.filter(user=self.request.user).order_by('-updated_at')
         if bot_id:
             qs = qs.filter(bot_id=bot_id)
+        if self.request.query_params.get('block_bound') == '1':
+            qs = qs.filter(knowledge_block_id__isnull=False)
         if external_video_key:
             qs = qs.filter(Exists(AIChatMessage.objects.filter(
                 user=self.request.user,

@@ -4,6 +4,8 @@ import type { BuildArchetype, BuildSummary, KnowledgeTreeBuildDetail, IntakeRequ
 import type { AssetTrack, BlockResourceUpdatePayload, BlockResourceVotePayload, TreeAutoDiscoverResponse, TreePublicAssetImportPayload, TreePublicAssetsResponse } from '@/types/knowledgeBuilder';
 import type { AtomDifficultyInfo, AtomMicroLessonResponse, CreateTreeSourcePayload, EnsureBlockProjectResponse, MicroLessonStyle, SourceAlignmentItem, SourceCoverageSummary, TreeAtomPoint, TreeSourceAlignResponse, TreeSourceItem, TreeSourcesListResponse } from '@/types/knowledgeBuilder';
 
+export const KNOWLEDGE_MICRO_LESSONS_ENABLED = false;
+
 export function inferAtomDifficultyTier(
   atom: Pick<TreeAtomPoint, 'goal_type' | 'cognitive_level' | 'granularity_minutes' | 'difficulty_tier' | 'difficulty_label'>
 ): AtomDifficultyInfo {

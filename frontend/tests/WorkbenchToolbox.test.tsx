@@ -18,6 +18,7 @@ const chat = vi.hoisted(() => ({
   initialized: true,
   activeSessionId: 1,
   messages: [],
+  sessions: [],
 }));
 
 vi.mock('@/pages/xiaoyu/xiaoYuChatContext', () => ({

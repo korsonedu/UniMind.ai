@@ -10,7 +10,7 @@ from .views import (
 )
 from .views_recovery import ChatRequestStatusView
 from .views_dashboard import XiaoYuDashboardView
-from .views_projects import ConversationDetailView, ProjectListCreateView, ProjectDetailView
+from .views_projects import ConversationDetailView, ProjectBlockConversationView, ProjectListCreateView, ProjectDetailView
 from .views_dsh import DshContextView, DshToolView, DshChatView, DshSessionView, DshStatusView, DshChatStreamView, DshSessionListView, DshConfirmView, DshSubmissionView
 from .views_api import (
     grade_view, profile_view, due_view, stats_view,
@@ -76,6 +76,7 @@ urlpatterns = [
     path('conversations/<uuid:conversation_id>/', ConversationDetailView.as_view(), name='conversation-detail'),
     path('projects/', ProjectListCreateView.as_view(), name='conversation-project-list'),
     path('projects/<int:pk>/', ProjectDetailView.as_view(), name='conversation-project-detail'),
+    path('projects/<int:pk>/block-conversations/', ProjectBlockConversationView.as_view(), name='project-block-conversation'),
     path('projects/<int:pk>/workbench-overview/', ProjectWorkbenchOverviewView.as_view(), name='project-workbench-overview'),
     path('projects/<int:pk>/studio/', ProjectStudioListView.as_view(), name='project-studio-list'),
     path('projects/<int:pk>/studio/<uuid:artifact_id>/', ProjectStudioDetailView.as_view(), name='project-studio-detail'),

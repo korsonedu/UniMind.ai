@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BlockStudyDialog } from '@/components/BlockStudyDialog';
@@ -12,21 +12,29 @@ import type { ProjectSourceSummary } from '@/types/workbench';
 const api = vi.hoisted(() => ({
   blockAssessment: vi.fn(),
   ensureBlockProject: vi.fn(),
+  generateAtomMicroLesson: vi.fn(),
   getAtomMicroLesson: vi.fn(),
   getBlockResources: vi.fn(),
 }));
 
 const chat = vi.hoisted(() => ({
+  blockId: undefined as number | undefined,
   openProject: vi.fn(),
   setPageHooks: vi.fn(),
   activate: vi.fn(),
   doSend: vi.fn(),
 }));
 
-vi.mock('@/lib/knowledgeBuilderApi', async importOriginal => ({
-  ...await importOriginal<typeof import('@/lib/knowledgeBuilderApi')>(),
-  ...api,
-}));
+const microLessons = vi.hoisted(() => ({ override: undefined as boolean | undefined }));
+
+vi.mock('@/lib/knowledgeBuilderApi', async importOriginal => {
+  const actual = await importOriginal<typeof import('@/lib/knowledgeBuilderApi')>();
+  return {
+    ...actual,
+    ...api,
+    get KNOWLEDGE_MICRO_LESSONS_ENABLED() { return microLessons.override ?? actual.KNOWLEDGE_MICRO_LESSONS_ENABLED; },
+  };
+});
 
 vi.mock('@/pages/xiaoyu/xiaoYuChatContext', () => ({
   useXiaoYuChat: () => ({
@@ -39,6 +47,7 @@ vi.mock('@/pages/xiaoyu/xiaoYuChatContext', () => ({
       initialized: true,
       projectId: 17,
       conversationId: 'live-conversation',
+      learningActivity: chat.blockId === undefined ? undefined : { block_id: chat.blockId },
       loading: false,
       messages: [],
       doSend: chat.doSend,
@@ -142,27 +151,35 @@ function renderInProject(
   learningActivity?: LearningActivityReference,
   projectSources: ProjectSourceSummary[] = [],
   cachedAlignments?: SourceAlignmentItem[],
+  connectBlockChat?: () => Promise<boolean>,
+  cachedMicroLesson?: AtomMicroLessonResponse,
 ) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } });
   client.setQueryData(learningKey(7, currentProject.project_id, 'zh-CN'), currentProject);
   if (cachedAlignments) {
     client.setQueryData(['knowledge-block-resources', 7, tree.id, block.id], { resources: [], source_alignments: cachedAlignments });
   }
+  if (cachedMicroLesson) {
+    client.setQueryData(['knowledge-atom-micro-lesson', 7, tree.id, calculation.id], cachedMicroLesson);
+  }
   const onClose = vi.fn();
   const onSelect = vi.fn();
-  const view = render(<QueryClientProvider client={client}>
+  const content = () => <QueryClientProvider client={client}>
     <MemoryRouter>
       <WorkbenchCitationContext.Provider value={{ conversationId: 'live-conversation', projectSources, onSelect }}>
         <BlockStudyDialog inProjectWorkspace project={currentProject} tree={tree} block={block}
-          initialAtomId={calculation.id} learningActivity={learningActivity} onClose={onClose} onChanged={vi.fn()} />
+          initialAtomId={calculation.id} learningActivity={learningActivity} connectBlockChat={connectBlockChat} onClose={onClose} onChanged={vi.fn()} />
       </WorkbenchCitationContext.Provider>
     </MemoryRouter>
-  </QueryClientProvider>);
-  return { onClose, onSelect, ...view };
+  </QueryClientProvider>;
+  const view = render(content());
+  return { onClose, onSelect, refresh: () => view.rerender(content()), ...view };
 }
 
 beforeEach(() => {
   vi.resetAllMocks();
+  microLessons.override = true;
+  chat.blockId = undefined;
   setLocale('zh-CN');
   api.getAtomMicroLesson.mockResolvedValue(lesson);
   api.getBlockResources.mockResolvedValue({ resources: [], source_alignments: [originalAlignment], internal_candidates: [], web_candidates: [] });
@@ -173,6 +190,44 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('项目工作台中的原生微课件', () => {
+  it('停用微课件时默认显示可用资料，且不读取或自动生成微课件', async () => {
+    microLessons.override = undefined;
+    renderInProject(project, undefined, [projectSource], undefined, undefined, { ...lesson, exists: false });
+
+    expect(screen.getByRole('tab', { name: '学习资料', selected: true })).toBeTruthy();
+    expect(screen.queryByRole('tab', { name: /微课件/ })).toBeNull();
+    expect(screen.getByRole('textbox', { name: '向小宇提问' })).toBeTruthy();
+    const source = await screen.findByText('《金融学教材》');
+    fireEvent.click(within(source.closest('article')!).getByRole('button', { name: '查看原文切片' }));
+    expect(await screen.findByText(lessonCitation.full_excerpt!)).toBeTruthy();
+    fireEvent.click(screen.getAllByRole('button', { name: 'Close' }).at(-1)!);
+    fireEvent.click(screen.getByRole('tab', { name: /项目检测/ }));
+    expect(screen.getByRole('tabpanel', { name: /项目检测/ })).toBeTruthy();
+    expect(api.getAtomMicroLesson).not.toHaveBeenCalled();
+    expect(api.generateAtomMicroLesson).not.toHaveBeenCalled();
+  });
+
+  it('从图谱打开微课件时等待目标块对话接入再发送问题', async () => {
+    chat.blockId = 99;
+    const connected = Promise.withResolvers<boolean>();
+    const connectBlockChat = vi.fn(() => connected.promise);
+    const { refresh } = renderInProject(project, undefined, [], undefined, connectBlockChat);
+    await screen.findByRole('heading', { name: '现值公式' });
+    expect(connectBlockChat).not.toHaveBeenCalled();
+
+    fireEvent.change(screen.getByRole('textbox', { name: '向小宇提问' }), { target: { value: '带我算一道现值题' } });
+    fireEvent.click(screen.getByRole('button', { name: '发送' }));
+    await waitFor(() => expect(connectBlockChat).toHaveBeenCalledOnce());
+    await act(async () => { connected.resolve(true); });
+    expect(chat.doSend).not.toHaveBeenCalled();
+
+    chat.blockId = block.id;
+    refresh();
+    await waitFor(() => expect(chat.doSend).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('带我算一道现值题'), false, {
+      learningActivity: { block_id: block.id, atom_id: calculation.id, node_id: 'kb_1', version_id: 29 }, preserveDraft: true,
+    }));
+  });
+
   it('打开所选原子点并显示图解、快检和教材原文', async () => {
     renderInProject();
 

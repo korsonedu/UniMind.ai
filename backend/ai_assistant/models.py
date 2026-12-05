@@ -369,12 +369,25 @@ class Conversation(models.Model):
     title = models.CharField(max_length=120, blank=True, default='')
     is_pinned = models.BooleanField(default=False)
     project = models.ForeignKey(ConversationProject, on_delete=models.CASCADE, null=True, blank=True, related_name='conversations')
+    knowledge_block_id = models.PositiveBigIntegerField(null=True, blank=True)
+    block_stage_id = models.CharField(max_length=60, blank=True, default='')
+    block_version_id = models.PositiveBigIntegerField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
         ordering = ['-updated_at']
         unique_together = [('user', 'conversation_id')]
+        constraints = [models.UniqueConstraint(fields=('project', 'knowledge_block_id'), name='unique_project_block_chat')]
+
+    @property
+    def learning_activity(self):
+        if self.knowledge_block_id is None:
+            return None
+        return {key: value for key, value in (
+            ('block_id', self.knowledge_block_id), ('stage_id', self.block_stage_id),
+            ('version_id', self.block_version_id),
+        ) if value}
 
 
 def mark_runtime_requests_deleted(messages, user_id):

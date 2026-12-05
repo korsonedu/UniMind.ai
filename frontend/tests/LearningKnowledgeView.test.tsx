@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LearningKnowledgeView } from '@/components/LearningKnowledgeView';
+import { ProjectKnowledgeGraph } from '@/components/ProjectKnowledgeGraph';
 import { setLocale } from '@/i18n';
 import api from '@/lib/api';
 import { getKnowledgeBuildDetail } from '@/lib/knowledgeBuilderApi';
@@ -23,9 +24,9 @@ vi.mock('@/lib/knowledgeBuilderApi', async importOriginal => ({
 vi.mock('@/components/BlockStudyDialog', () => ({
   BlockStudyDialog: ({ tree, block, project, inProjectWorkspace, onClose }: {
     tree: KnowledgeTreeBuildDetail; block: LearningBlock; project: ProjectLearning; inProjectWorkspace: boolean; onClose: () => void;
-  }) => <div role="dialog" aria-label="项目微课件" data-build={tree.id} data-block={block.id}
+  }) => <div role="dialog" aria-label="项目资源与任务" data-build={tree.id} data-block={block.id}
     data-project={project.project_id} data-in-workspace={inProjectWorkspace}>
-    <button type="button" onClick={onClose}>关闭微课件</button>
+    <button type="button" onClick={onClose}>关闭资源</button>
   </div>,
 }));
 
@@ -96,7 +97,7 @@ describe('项目知识关系', () => {
     expect(getKnowledgeBuildDetail).not.toHaveBeenCalled();
   });
 
-  it('按需载入图谱并标出已掌握的项目路径块，支持定位阶段和打开项目微课件', async () => {
+  it('按需载入图谱并标出已掌握的项目路径块，支持定位阶段和打开项目资源', async () => {
     const { onLocateStage } = renderView();
     expect(getKnowledgeBuildDetail).not.toHaveBeenCalled();
     const graph = await openGraph();
@@ -111,15 +112,50 @@ describe('项目知识关系', () => {
     fireEvent.click(otherCard);
     const preview = screen.getByRole('dialog', { name: '债券久期' });
     expect(within(preview).queryByRole('button', { name: '查看对应阶段' })).toBeNull();
-    fireEvent.click(within(preview).getByRole('button', { name: '微课件' }));
-    const dialog = screen.getByRole('dialog', { name: '项目微课件' });
+    expect(within(preview).queryByRole('button', { name: '微课件' })).toBeNull();
+    fireEvent.click(within(preview).getByRole('button', { name: '资源与任务' }));
+    const dialog = screen.getByRole('dialog', { name: '项目资源与任务' });
     expect(dialog.getAttribute('data-build')).toBe(buildId);
     expect(dialog.getAttribute('data-block')).toBe('20');
     expect(dialog.getAttribute('data-project')).toBe('21');
     expect(dialog.getAttribute('data-in-workspace')).toBe('true');
-    fireEvent.click(within(dialog).getByRole('button', { name: '关闭微课件' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: '关闭资源' }));
     fireEvent.click(screen.getByRole('button', { name: '节点详情' }));
     expect(screen.getByRole('heading', { name: '折现原理' })).toBeTruthy();
+  });
+
+  it('在工作台图谱中按知识点搜索、定位其所在块，并提供项目全局对话入口', async () => {
+    const atom = {
+      id: 1, module: 0, code: 'A01', name: '久期缺口', goal_statement: '', parent_path: '', goal_type: '',
+      granularity_minutes: 3, cognitive_level: '', key_elements: [], prerequisites_hint: [],
+      common_misconceptions: [], branch_condition: '', order: 1, kind: '', overview_role: 'concrete' as const,
+      point_question: '', parent_question: '', covered_concepts: [], source_support_count: 0,
+      core_level: '', coverage_tier: '',
+    };
+    vi.mocked(getKnowledgeBuildDetail).mockResolvedValue({
+      ...tree, atoms: [atom], blocks: [tree.blocks[0], { ...tree.blocks[1], steps: [{
+        id: 30, step_index: 1, step_title: '久期应用', step_role: '', branch_condition: '', intra_lines: [],
+        step_atoms: [{ atom: atom.id, membership_type: 'core', position: 1 }],
+      }] }],
+    });
+    const onOpenGeneralChat = vi.fn();
+    const onOpenBlockChat = vi.fn();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={client}>
+      <ProjectKnowledgeGraph project={project} buildId={buildId} mode="workbench" onProposal={vi.fn()}
+        onOpenBlockChat={onOpenBlockChat} onOpenGeneralChat={onOpenGeneralChat} />
+    </QueryClientProvider>);
+    expect(screen.getByRole('heading', { name: project.name })).toBeTruthy();
+    const graph = await screen.findByRole('region', { name: '知识结构画布' });
+    graph.scrollTo = vi.fn();
+    fireEvent.change(screen.getByRole('textbox', { name: '查找知识块或知识点' }), { target: { value: atom.name } });
+    fireEvent.click(screen.getByRole('button', { name: /债券久期.*通用模块/ }));
+    expect(screen.queryByRole('dialog', { name: '债券久期' })).toBeNull();
+    expect(graph.scrollTo).toHaveBeenCalledOnce();
+    fireEvent.click(within(graph).getByRole('button', { name: /债券久期.*进入学习/ }));
+    expect(onOpenBlockChat).toHaveBeenCalledWith(tree.blocks[1].id, expect.objectContaining({ shortTitle: '债券久期' }));
+    fireEvent.click(screen.getByRole('button', { name: '项目全局小宇对话' }));
+    expect(onOpenGeneralChat).toHaveBeenCalledOnce();
   });
 
   it('用当前项目和原学习深度生成待确认方案', async () => {

@@ -334,7 +334,7 @@ export function TreePublicAssetModal({ tree, onClose, onChanged }: Props) {
         <DialogHeader>
           <DialogTitle>📚 主线资料与切片对齐</DialogTitle>
           <DialogDescription>
-            {tree.subject} · Source-First 架构：导入权威教材、考纲、B站合集或站内专辑，执行 Tree-to-Tree 语义对齐，为每个知识点生成可溯源的多模态微课件。
+            为「{tree.subject}」导入教材、考纲、B 站合集或站内专辑，将原文切片对齐到知识点。
           </DialogDescription>
         </DialogHeader>
 
@@ -528,7 +528,7 @@ export function TreePublicAssetModal({ tree, onClose, onChanged }: Props) {
                 {sourcesQuery.isLoading && <p className="text-xs text-muted-foreground">正在加载主线资料…</p>}
                 {!sourcesQuery.isLoading && sources.length === 0 && (
                   <p className="rounded-xl border border-dashed p-4 text-xs text-muted-foreground">
-                    尚未绑定主线资料。导入 1 份核心教材/大纲/B站合集后，即可一键对齐整棵知识树，让微课件全部可溯源。
+                    尚未绑定主线资料。导入资料后，可以把原文切片对齐到知识树。
                   </p>
                 )}
                 {sources.map(src => {
