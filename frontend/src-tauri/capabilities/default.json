@@ -1,9 +1,0 @@
-{
-  "$schema": "../gen/schemas/desktop-schema.json",
-  "identifier": "default",
-  "description": "UniMind web interface has no native command permissions",
-  "windows": [
-    "main"
-  ],
-  "permissions": []
-}

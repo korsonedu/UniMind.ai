@@ -1219,7 +1219,8 @@ class TeachingMechanismActivation(models.Model):
     project = models.ForeignKey(ConversationProject, null=True, blank=True, on_delete=models.CASCADE,
                                 related_name='mechanism_activations')
     decision_point = models.CharField(max_length=40, blank=True, default='')
-    research_run = models.ForeignKey(TeachingResearchRun, on_delete=models.PROTECT, related_name='activations')
+    research_run = models.ForeignKey(TeachingResearchRun, null=True, blank=True, on_delete=models.SET_NULL,
+                                     related_name='activations')
     mechanism = models.ForeignKey(TeachingMechanismVersion, on_delete=models.PROTECT, related_name='activations')
     previous = models.ForeignKey('self', null=True, blank=True, on_delete=models.SET_NULL, related_name='successors')
     published_program = models.ForeignKey(TaskMemoryProgram, null=True, blank=True, on_delete=models.SET_NULL,

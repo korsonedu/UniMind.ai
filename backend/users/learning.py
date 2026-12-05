@@ -190,7 +190,7 @@ def reserve_ai_call(user, request_id=None, *, fingerprint='', conversation_id=No
                 addon = candidate
                 break
         if addon is None:
-            message = 'AI 周额度尚未配置，请联系我们。' if limit is None else '本周 AI 问答额度已用完，请等待下周恢复或联系我们，也可在我的服务查看 AI 加量。'
+            message = 'AI 周额度尚未配置，请联系我们。' if limit is None else '本周 AI 问答额度已用完，请等待下周恢复或联系我们。'
             raise PermissionDenied(message)
     from users.workspaces.access import membership_for, workspace_active, active_course_ids
     member = membership_for(user)

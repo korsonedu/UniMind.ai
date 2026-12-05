@@ -28,8 +28,7 @@ Agent 记忆系统让 AI 助教能够跨会话记住用户的关键信息（偏�
             ▼
         后台提取记忆
             ├── extract_memories_async（结构化）
-            ├── extract_memories_with_mem0（语义）
-            └── reflect_user_learning（每日元认知）
+            └── extract_memories_with_mem0（语义）
 ```
 
 ## 双层记忆
@@ -131,26 +130,7 @@ Memorix 记忆调度算法与小宇 Agent 深度集成。
 
 **记录字段**：messages、tool_calls、tool_outputs、outcome、outcome_metrics、prompt_variant
 
-### 主动反思（元认知）
-
-Celery 定时任务，每日分析用户学习数据生成高阶语义记忆。
-
-| 组件 | 文件 | 说明 |
-|------|------|------|
-| Celery Task | `ai_assistant/tasks.py` → `reflect_user_learning` | 每日任务 |
-| Beat Schedule | `school_system/settings.py` | 86400s 间隔 |
-
-**分析维度**：做题错误率、使用频率、学习时段。洞察通过 mem0 存储，metadata 标记 `source=meta_cognition`。
-
-### 记忆清理
-
-Celery 周任务 `cleanup_stale_memories`（每周执行）：
-
-| 规则 | 条件 | 动作 |
-|------|------|------|
-| 结构化 — 未使用 | `use_count=0` 且 `updated_at > 30天` | `is_active=False` |
-| 结构化 — 低置信 | `confidence < 0.3` 且 `updated_at > 60天` | `is_active=False` |
-| 语义 — 不活跃用户 | 用户 90 天无对话 | `delete_all(user_id)` |
+旧版每日学习反思和批量记忆清理任务已退役。用户仍可通过记忆设置管理自己的记录。
 
 ## 工具权限沙箱
 

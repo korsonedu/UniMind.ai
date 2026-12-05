@@ -166,8 +166,8 @@ EXAM_GENERATOR_TOOLS_META = [
     ),
     ToolMeta(
         name="get_student_detail",
-        description="获取指定学生的详细学习数据（仅教师/机构主）",
-        body="查询学生个人学习数据。触发词：学生、学员、学得怎么样、学习情况、成绩、表现、某某的数据、看一下谁、查一下谁。参数: student_name(str)=学生姓名模糊匹配, student_id(int)=学生ID精确匹配。需要teacher/owner角色。",
+        description="获取指定学员的学习数据（仅获授权的平台管理员）",
+        body="查询学员个人学习数据。触发词：学生、学员、学得怎么样、学习情况、成绩、表现、某某的数据、看一下谁、查一下谁。参数: student_name(str)=学员姓名模糊匹配, student_id(int)=学员 ID 精确匹配。仅获授权的平台管理员可用。",
     ),
     ToolMeta(
         name="send_notification",
@@ -203,7 +203,7 @@ EXAM_GENERATOR_TOOLS_META = [
     ToolMeta(
         name="generate_student_report",
         description="按需生成学生学情报告（支持时间范围和预览/PDF/发送）",
-        body="生成学生学情报告。触发词：生成报告、学情报告、学习报告、看看XXX学得怎么样、XXX最近表现、成绩单。参数: student_name(str)或student_id(int)=目标学生, date_from(str)=开始日期, date_to(str)=结束日期, action(str)=preview/export_pdf/send_to_student。preview：渲染 student_report 可视化卡片（统计+雷达图+错题）。export_pdf：导出PDF文件。send_to_student：发送报告给学生端并通知。适用于：教师查看学生学习情况、家长会准备、学期总结。",
+        body="生成学生学情报告。触发词：生成报告、学情报告、学习报告、看看XXX学得怎么样、XXX最近表现、成绩单。参数: student_name(str)或student_id(int)=目标学生, date_from(str)=开始日期, date_to(str)=结束日期。渲染 student_report 学情预览卡片。适用于：教师查看学生学习情况、家长会准备、学期总结。",
     ),
 ]
 

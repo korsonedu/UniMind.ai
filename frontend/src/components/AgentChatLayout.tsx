@@ -32,7 +32,6 @@ import { AgentReplyContext } from '@/pages/xiaoyu/visuals/agentReplyContext';
 import { TaskList } from '@/components/TaskList';
 import { NativeAgentShell, type AgentWorkspace } from '@/components/NativeAgentShell';
 import { useConversationProjects, type ConversationProjectControls } from '@/hooks/useConversationProjects';
-import { Link } from 'react-router-dom';
 import { useChatUnreadStore } from '@/store/useChatUnreadStore';
 import { useXiaoYuChat } from '@/pages/xiaoyu/xiaoYuChatContext';
 import { ContactAdminModal } from '@/components/ContactAdminModal';
@@ -433,8 +432,8 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
   });
 
   useEffect(() => {
-    setPageHeader('', '');
-    return () => setPageHeader('', '');
+    setPageHeader('');
+    return () => setPageHeader('');
   }, [setPageHeader]);
 
   useEffect(() => {
@@ -580,13 +579,12 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
   </button>;
   const quotaText = quotaError ? t('AI 额度暂时无法读取，请稍后查看。') : !aiUsage ? t('正在读取 AI 额度…') : aiUsage.unlimited ? t('AI 问答不限次数') : (
     (aiUsage.configured ? t('本周 AI 剩余 {0} 次', { 0: aiUsage.base_remaining }) : t('基础周额度待配置'))
-    + (aiUsage.addon_remaining > 0 ? t(' · 加量剩余 {0} 次', { 0: aiUsage.addon_remaining }) : '')
+    + (aiUsage.addon_remaining > 0 ? t(' · 已购额度剩余 {0} 次', { 0: aiUsage.addon_remaining }) : '')
     + (quotaLow ? t(' · 额度不多了') : '')
   );
   const quotaReset = !quotaError && quotaExhausted && aiUsage?.configured && `${learningReset(aiUsage.resets_at)}${t('恢复基础额度')}`;
   const quotaActions = !quotaError && aiUsage && !aiUsage.unlimited && <>
     {(quotaExhausted || !aiUsage.configured) && <button type="button" className="underline underline-offset-2 hover:text-foreground" onClick={() => { setQuotaOpen(false); setContactOpen(true); }}>{t('联系我们')}</button>}
-    {(quotaExhausted || quotaLow) && <Link to="/pricing" className="underline underline-offset-2 hover:text-foreground">{t('按需 AI 加量')}</Link>}
   </>;
   const quotaPercent = quotaError || !aiUsage ? 0 : aiUsage.unlimited ? 100 : aiUsage.limit && aiUsage.base_remaining !== null
     ? Math.min(100, Math.max(0, aiUsage.base_remaining / aiUsage.limit * 100)) : 0;

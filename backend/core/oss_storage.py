@@ -31,8 +31,10 @@ class OssMediaStorage(Storage):
                     content.write(chunk)
             content.seek(0)
             return File(content, name=name)
-        except BaseException:
+        except BaseException as exc:
             content.close()
+            if isinstance(exc, oss2.exceptions.NoSuchKey):
+                raise FileNotFoundError(name) from exc
             raise
 
     def _save(self, name, content):

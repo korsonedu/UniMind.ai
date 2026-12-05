@@ -74,9 +74,6 @@ def health_check(request):
     }, status=status)
 
 
-_ENABLED = settings.ENABLED_APPS
-_APP_ON = lambda name: _ENABLED is None or name in _ENABLED
-
 urlpatterns = [
     path("health/", health_check, name='health-check'),
     path("admin/", admin.site.urls),
@@ -84,39 +81,30 @@ urlpatterns = [
     path("api/docs/", SpectacularSwaggerView.as_view(url_name='schema'), name='swagger-ui'),
     path("api/redoc/", SpectacularRedocView.as_view(url_name='schema'), name='redoc'),
 ]
-if _APP_ON('users'):
-    urlpatterns.append(path("", include("users.accounts.urls")))
-    urlpatterns.append(path("api/users/", include("users.urls")))
-if _APP_ON('quizzes'):
-    urlpatterns.append(path("api/quizzes/", include("quizzes.urls")))
-if _APP_ON('courses'):
-    urlpatterns.append(path("api/courses/", include("courses.urls")))
-    urlpatterns.append(path("api/backoffice/", include("backoffice.urls")))
-if _APP_ON('articles'):
-    urlpatterns.append(path("api/articles/", include("articles.urls")))
-if _APP_ON('ai_assistant'):
-    urlpatterns.append(path("api/ai/", include("ai_assistant.urls")))
-    from ai_assistant import views_learning_memory_oauth
-    urlpatterns.extend([
-        path(".well-known/oauth-protected-resource/api/ai/learning-memory/mcp/",
-             views_learning_memory_oauth.resource_metadata, name="learning-memory-oauth-resource"),
-        path(".well-known/oauth-authorization-server",
-             views_learning_memory_oauth.server_metadata, name="learning-memory-oauth-metadata"),
-        path("api/ai/learning-memory/oauth/authorize/",
-             views_learning_memory_oauth.authorize, name="learning-memory-oauth-authorize"),
-        path("api/ai/learning-memory/oauth/token/", views_learning_memory_oauth.token, name="learning-memory-oauth-token"),
-        path("api/ai/learning-memory/oauth/register/",
-             views_learning_memory_oauth.register_client, name="learning-memory-oauth-register"),
-    ])
-if _APP_ON('notes'):
-    urlpatterns.append(path("api/notes/", include("notes.urls")))
-if _APP_ON('notifications'):
-    urlpatterns.append(path("api/notifications/", include("notifications.urls")))
-if _APP_ON('payments'):
-    urlpatterns.append(path("api/payments/", include("payments.urls")))
-if _APP_ON('knowledge_builder'):
-    urlpatterns.append(path("api/knowledge-builder/", include("knowledge_builder.urls")))
-# API v1 (external, API Key auth)
+urlpatterns.append(path("", include("users.accounts.urls")))
+urlpatterns.append(path("api/users/", include("users.urls")))
+urlpatterns.append(path("api/quizzes/", include("quizzes.urls")))
+urlpatterns.append(path("api/courses/", include("courses.urls")))
+urlpatterns.append(path("api/backoffice/", include("backoffice.urls")))
+urlpatterns.append(path("api/articles/", include("articles.urls")))
+urlpatterns.append(path("api/ai/", include("ai_assistant.urls")))
+from ai_assistant import views_learning_memory_oauth
+urlpatterns.extend([
+    path(".well-known/oauth-protected-resource/api/ai/learning-memory/mcp/",
+         views_learning_memory_oauth.resource_metadata, name="learning-memory-oauth-resource"),
+    path(".well-known/oauth-authorization-server",
+         views_learning_memory_oauth.server_metadata, name="learning-memory-oauth-metadata"),
+    path("api/ai/learning-memory/oauth/authorize/",
+         views_learning_memory_oauth.authorize, name="learning-memory-oauth-authorize"),
+    path("api/ai/learning-memory/oauth/token/", views_learning_memory_oauth.token, name="learning-memory-oauth-token"),
+    path("api/ai/learning-memory/oauth/register/",
+         views_learning_memory_oauth.register_client, name="learning-memory-oauth-register"),
+])
+urlpatterns.append(path("api/notes/", include("notes.urls")))
+urlpatterns.append(path("api/notifications/", include("notifications.urls")))
+urlpatterns.append(path("api/payments/", include("payments.urls")))
+urlpatterns.append(path("api/knowledge-builder/", include("knowledge_builder.urls")))
+# Retired external API routes
 from users.views_institution import RetiredInstitutionView
 urlpatterns += [
     path("api/v1/questions/", RetiredInstitutionView.as_view(), name='v1-questions'),

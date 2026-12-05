@@ -204,15 +204,14 @@ def _shared_media_denial(request, path):
 
     course_file = Q(video_file=path) | Q(courseware=path) | Q(reference_materials=path)
     courses = Course.objects.filter(course_file)
-    questions = Question.objects.filter(attachment=path)
+    if Question.objects.filter(attachment=path).exists():
+        return HttpResponse(status=403 if request.user.is_authenticated else 401)
     materials = StartupMaterial.objects.filter(file=path)
     protected = None
     feature = None
     if courses.exists():
         from courses.access import visible_courses
         protected, feature = courses.filter(pk__in=visible_courses(request)), 'course.video'
-    elif questions.exists():
-        protected, feature = questions, 'faq.system'
     elif materials.exists():
         from courses.access import has_full_course_access
         if request.user.is_authenticated and not has_full_course_access(request.user):

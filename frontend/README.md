@@ -36,5 +36,6 @@ src/
 ## 环境变量
 
 ```bash
-VITE_API_URL=http://localhost:8000   # 后端 API 地址
+VITE_API_URL=http://localhost:8000/api   # 后端 API 基础地址。同源部署可沿用默认 /api。
+VITE_VAPID_PUBLIC_KEY=              # 浏览器推送公钥，要与后端 worker 的 VAPID_PRIVATE_KEY 配对
 ```

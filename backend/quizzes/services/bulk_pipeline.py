@@ -5,12 +5,7 @@
 - ARC：Author → Reviewer → AuthorRevise → Classifier，追求单题极致质量
 - Bulk：Author → Classifier，追求速度和数量，通过率 ≥ 70% 即可
 
-用途：快速扩充学科题库，从每科 20 道灌到 500+ 道。
-
-用法：
-  python manage.py bulk_generate --subject=高中数学 --target=500
-  python manage.py bulk_generate --subject=CFA --target=300 --difficulty=normal
-  python manage.py bulk_generate --subject=金融431 --target=200 --kp-code=FIN431.01
+由教研后台提交并审核候选题目。
 
 难度分布默认：easy:normal:hard = 1:2:1
 题型分布默认：objective:subjective = 4:6
@@ -67,47 +62,6 @@ class BulkGenerationResult:
     difficulty_mismatches: int = 0  # 难度不匹配
     skipped_duplicates: int = 0   # 去重跳过
     per_kp: Dict[str, int] = field(default_factory=dict)
-
-
-def run_bulk_pipeline(
-    subject: str,
-    total_target: int = 500,
-    difficulty_dist: Optional[Dict[str, float]] = None,
-    type_dist: Optional[Dict[str, float]] = None,
-    kp_code: Optional[str] = None,
-    institution=None,
-    created_by=None,
-    institution_only: bool = False,
-) -> int:
-    """启动批量出题管线，返回 pipeline_task_id。"""
-    difficulty_dist = difficulty_dist or DEFAULT_DIFFICULTY_DIST
-    type_dist = type_dist or DEFAULT_TYPE_DIST
-
-    task = ContentPipelineTask.objects.create(
-        task_type="ai_generate",
-        status="running",
-        title=f"批量出题：{subject}",
-        description=f"目标 {total_target} 道题，难度分布 {difficulty_dist}，题型分布 {type_dist}",
-        payload={
-            "subject": subject,
-            "total_target": total_target,
-            "difficulty_dist": difficulty_dist,
-            "type_dist": type_dist,
-            "kp_code": kp_code,
-            "institution_only": institution_only,
-            "bulk_mode": True,
-            "stages": [],
-            **({'requires_ulr': True} if teaching_enabled('pipeline.author') else {}),
-        },
-        progress=0,
-        created_by=created_by,
-        institution=institution,
-        started_at=timezone.now(),
-    )
-
-    from quizzes.tasks import enqueue_question_pipeline, question_pipeline_delivery
-    enqueue_question_pipeline(task, question_pipeline_delivery(task))
-    return task.id
 
 
 def _execute_bulk_pipeline(

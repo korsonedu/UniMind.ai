@@ -35,7 +35,8 @@ def test_registered_public_course_boundary(auth_client, user, settings, tmp_path
     assert auth_client.get('/api/courses/modules/').json()[0]['id'] == public.pk
     assert auth_client.get(f'/api/courses/albums/{album.pk}/').json()['course_count'] == 1
     assert auth_client.get(f'/api/courses/albums/{empty_album.pk}/').status_code == 404
-    assert auth_client.get(f'/api/courses/startup-materials/{material.pk}/').status_code == 403
+    assert auth_client.get('/api/courses/startup-materials/').status_code == 404
+    assert auth_client.get(f'/api/courses/startup-materials/{material.pk}/').status_code == 404
     for action in ('outline', 'transcript'):
         assert auth_client.post(f'/api/courses/{open_course.pk}/{action}/').status_code == 403
     auth_client.cookies['auth_token'] = LoginSession.issue(user=user).key
@@ -57,5 +58,8 @@ def test_registered_public_course_boundary(auth_client, user, settings, tmp_path
     CourseStudentStatus.objects.create(user=user, is_course_student=True)
     assert auth_client.get(f'/api/courses/{paid.pk}/').status_code == 200
     assert auth_client.get(f'/api/courses/{unassigned.pk}/').status_code == 200
-    assert auth_client.get(f'/api/courses/startup-materials/{material.pk}/').status_code == 200
+    assert auth_client.get(f'/api/courses/startup-materials/{material.pk}/').status_code == 404
+    response = auth_client.get('/media/startup.pdf')
+    assert response.status_code == 200
+    response.close()
     assert auth_client.get(f'/api/courses/albums/{empty_album.pk}/').status_code == 200

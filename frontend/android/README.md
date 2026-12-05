@@ -27,7 +27,7 @@ Android defaults to the UniMind production server at `https://unimind-ai.com`. L
 
 Native tokens live in Capacitor Preferences and are restored before authenticated requests. Web/Electron retain Cookie + CSRF behavior and only persist user information in localStorage. Native REST/SSE use Authorization, WebSockets use one-use 30-second tickets, and protected media use path-bound 300-second tickets. Video renews its ticket while preserving playback position. Preferences uses app-private platform storage; this is not a keystore-backed secret vault.
 
-The corresponding backend must enable `CORS_ALLOW_CAPACITOR_ORIGINS=true` or explicitly allow the configured native origin in both CORS and `WS_ALLOWED_ORIGINS`. Use shared Redis cache for one-use WebSocket tickets across backend workers. Existing institution/course authorization still applies when media tickets are redeemed.
+The corresponding backend must enable `CORS_ALLOW_CAPACITOR_ORIGINS=true` or explicitly allow the configured native origin in CORS. Existing institution/course authorization still applies when media tickets are redeemed.
 
 ## Session recovery and verification
 

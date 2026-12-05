@@ -42,7 +42,6 @@ export default defineConfig({
           'pwa-512x512.png',
           'apple-touch-icon.png',
           'unimind_logo_small.png',
-          'Unimind_logo.png',
         ],
       },
       manifest: {

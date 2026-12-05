@@ -1,6 +1,6 @@
 """冒烟测试：关键 API 模块是否可 import 且不报错。
 
-B1 收敛后版本：只覆盖存活功能（登录/答疑/刷题/课程/Agent 工具链/机构管理/支付/内容市场），
+B1 收敛后版本：覆盖登录、刷题、课程、Agent 工具链、机构查询、支付与历史答疑数据，
 不再引用已删除功能（试卷/作业/学习计划/教学计划/班级成绩册等）的端点。
 """
 import os, sys, django
@@ -23,7 +23,7 @@ def check_import():
         # 登录/用户
         ('users.views', '用户视图'),
         # 答疑
-        ('faq_system.views', '答疑系统'),
+        ('faq_system.models', '历史答疑数据'),
         # 刷题/诊断
         ('quizzes.views_memorix', '刷题/错题/收藏'),
         ('quizzes.services.diagnostic_service', '诊断服务'),
@@ -36,9 +36,8 @@ def check_import():
         ('ai_engine.tool_router', '工具路由'),
         # 机构管理
         ('users.views_institution', '机构管理'),
-        # 支付/内容市场
+        # 支付
         ('payments.views', '支付'),
-        ('quizzes.views_marketplace', '内容市场'),
     ]
     for mod, desc in modules:
         try:
@@ -78,16 +77,8 @@ def check_tool_registry():
 
 def check_views():
     """验证关键 view 类存在"""
-    from users.views_institution import (
-        InstitutionBusinessDashboardView, RetiredInstitutionView,
-    )
-    print(f"\n  ✅ 历史机构查询与停用入口")
-
-    from quizzes.views_marketplace import (
-        MarketplaceListView, MarketplaceDetailView,
-        MarketplacePublishView, MarketplacePurchaseView,
-    )
-    print(f"  ✅ 内容市场 4 个 View")
+    from users.views_institution import InstitutionFeatureView, RetiredInstitutionView
+    print(f"\n  ✅ 学习权限与机构停用入口")
 
     from payments.views import WebhookView
     print(f"  ✅ 支付 Webhook View")

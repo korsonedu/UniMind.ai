@@ -6,6 +6,7 @@ from django.core.cache import cache
 from django.test import Client, TestCase, override_settings
 
 from users.login_sessions import LoginSession
+from core.models import AnalyticsEvent
 from users.models import User
 
 
@@ -43,6 +44,7 @@ class WebsiteEntrySmokeTests(TestCase):
         response = self.client.get(self.handoff())
         self.assertEqual(response['Location'], 'http://testserver/account-callback')
         self.assertEqual(LoginSession.resolve(response.cookies['auth_token'].value).user_id, self.user.pk)
+        self.assertEqual(AnalyticsEvent.objects.filter(user=self.user, event_type='user_login').count(), 1)
         self.assertEqual(self.client.get('/account-api/session/').json()['user']['id'], self.user.pk)
 
     def test_same_account_reuses_target_session_and_single_use_code(self):

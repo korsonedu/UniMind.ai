@@ -1,6 +1,6 @@
 # 工作台（教师 AI 教研助手）
 
-> 历史参考（2026-10-25 标记）：本文保留旧学习端工作台页面与调用流程，不作为当前销售承诺、授权规范或操作指南。文中套餐价格、教师/机构角色、旧页面地址、效果数字和计划须重新核实。当前范围见 [README](../../../README.md)、[管理扩展](../../../admin-extension/README.md) 和 [单平台边界](../architecture/SINGLE_PLATFORM_TRANSITION.md)；本次本地清理尚未部署。
+> 历史参考。旧学习端工作台页面、任务轮询、入库和 ARC 启动入口已移除。当前教研助手通过管理扩展使用，见 [管理扩展](../../../admin-extension/README.md) 和 [单平台边界](../architecture/SINGLE_PLATFORM_TRANSITION.md)。
 
 ## 概述
 
@@ -62,9 +62,9 @@
 | ToolExecutor | `ai_assistant/services/exam_generator_tool_executor.py` | 20+ 出题专用工具的执行器 |
 | 意图路由器 | `ai_engine/tool_router.py` (`EXAM_GENERATOR_INTENT_MAP`) | 5 类意图预筛选：generate/refine/status/stats/general |
 | Prompt 自适应 | `ai_assistant/services/prompt_adapter.py` (`_TEACHING_STYLE_RULES`) | 7 条教师偏好规则（题型/难度/学科） |
-| Meta-cognition | `ai_assistant/tasks.py` (`reflect_teacher_patterns`) | 每日分析出题模式，存入 mem0 语义记忆 |
+| Meta-cognition（已退役） | 旧每日任务 `reflect_teacher_patterns` | 曾分析出题模式并写入 mem0 语义记忆 |
 | Dashboard | `ai_assistant/views_dashboard.py` (`ExamWorkbenchDashboardView`) | GET /api/ai/workbench/dashboard/ |
-| Seed 命令 | `ai_assistant/management/commands/seed_exam_agent.py` | 创建/更新命题官 Bot（prompt 从文件读取） |
+| 初始化 | 数据库迁移 | 为全新环境准备教研后台内部配置，旧 `seed_exam_agent` 已退役 |
 
 ### 核心工具
 
@@ -174,7 +174,7 @@ Agent 识别口语化指令，直接调用对应工具，不反问确认：
 
 ## Meta-cognition
 
-`reflect_teacher_patterns`（`ai_assistant/tasks.py`）每日 Celery task，分析 6 个维度：
+历史任务 `reflect_teacher_patterns` 已退出调度。它曾分析 6 个维度：
 
 1. 题型偏好（客观题 vs 主观题比例）
 2. 难度偏好（hard/extreme vs entry/easy 比例）

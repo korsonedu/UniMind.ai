@@ -196,7 +196,7 @@ export const MainLayout: React.FC = () => {
   const logout = useAuthStore(state => state.logout);
   const updateUser = useAuthStore(state => state.updateUser);
   const { primaryColor, pageTitle } = useSystemStore();
-  const { fetchFeatures, hasFeature, loading: featuresLoading, hasCourseCatalog, exitPreview } = useInstitutionStore();
+  const { fetchFeatures, hasFeature, loading: featuresLoading, hasCourseCatalog } = useInstitutionStore();
   const phone = usePhoneUi();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [showLogoutAlert, setShowLogoutAlert] = useState(false);
@@ -315,9 +315,8 @@ export const MainLayout: React.FC = () => {
   }, [primaryColor]);
 
   useEffect(() => {
-    if (useInstitutionStore.getState().previewMode) void exitPreview();
-    else void fetchFeatures();
-  }, [fetchFeatures, exitPreview, location.pathname]);
+    void fetchFeatures();
+  }, [fetchFeatures, location.pathname]);
 
   useEffect(() => {
     const refresh = () => { if (document.visibilityState === 'visible') void fetchFeatures(); };

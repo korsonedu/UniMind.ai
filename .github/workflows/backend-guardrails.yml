@@ -7,7 +7,6 @@ on:
       - 'backend/**'
       - 'frontend/**'
       - 'scripts/**'
-      - 'deploy/unimind-learning-followups.*'
       - 'deploy/unimind-celery-beat.service'
       - 'Dockerfile'
       - 'docker-compose.yml'

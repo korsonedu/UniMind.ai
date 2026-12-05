@@ -1,4 +1,4 @@
-"""Offline uploads share the online completion award and learning records."""
+"""Offline uploads share online completion tracking and learning records."""
 import uuid
 from datetime import timedelta
 from unittest.mock import patch
@@ -32,7 +32,7 @@ def test_offline_retry_time_completion_and_position(auth_client, user, offline_e
     course, body, url = offline_event
     first = auth_client.post(url, body, format='json')
     assert first.status_code == 200, first.data
-    assert first.data['elo_added'] == 0
+    assert 'elo_added' not in first.data
     assert auth_client.post(url, body, format='json').data['duplicate'] is True
     assert LearningActivity.objects.count() == LearningSession.objects.count() == 1
     assert LearningSession.objects.get().active_seconds == 15
@@ -42,14 +42,14 @@ def test_offline_retry_time_completion_and_position(auth_client, user, offline_e
 
     # Zero-time completion/checkpoints retain their event receipt without fake study time.
     finished = {**body, 'event_id': str(uuid.uuid4()), 'watched_seconds': 0, 'focused_seconds': 0}
-    assert auth_client.post(url, finished, format='json').data['elo_added'] == 0
+    assert auth_client.post(url, finished, format='json').data['duplicate'] is False
     assert auth_client.post(url, finished, format='json').data['duplicate']
     assert LearningSession.objects.count() == 1
 
     # A later online checkpoint wins over delayed offline position snapshots.
     assert auth_client.post(f'/api/courses/{course.pk}/progress/', {'position': 80}, format='json').status_code == 200
     body.update(event_id=str(uuid.uuid4()), position=30)
-    assert auth_client.post(url, body, format='json').data['elo_added'] == 0
+    assert auth_client.post(url, body, format='json').status_code == 200
     progress = VideoProgress.objects.get()
     assert progress.last_position == 80 and progress.is_finished
     assert sum(LearningActivity.objects.values_list('watched_seconds', flat=True)) == 30

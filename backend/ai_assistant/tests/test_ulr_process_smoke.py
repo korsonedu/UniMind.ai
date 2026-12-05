@@ -34,6 +34,7 @@ def run_worker():
     from unittest.mock import patch
 
     from ai_assistant.models import AIChatMessage
+    from core.models import AnalyticsEvent
     from users.models import AIUsageReservation, User, WeeklyAIUsage
 
     user_id, ready, bodies = sys.argv[1:]
@@ -61,7 +62,8 @@ def run_worker():
         print(json.dumps({'results': results, 'model_calls': provider.call_count,
             'charged': WeeklyAIUsage.objects.get(user=user).ai_calls,
             'requests': AIUsageReservation.objects.filter(user=user).count(),
-            'messages': AIChatMessage.objects.filter(user=user).count()}, ensure_ascii=False))
+            'messages': AIChatMessage.objects.filter(user=user).count(),
+            'chat_events': AnalyticsEvent.objects.filter(user=user, event_type='ai_chat_start').count()}, ensure_ascii=False))
 
 
 @pytest.mark.django_db(transaction=True)
@@ -125,7 +127,7 @@ def test_ulr_database_serializes_one_conversation_across_processes(user, setting
 
     replay = finish(run('node-b', [body]))
     assert replay['results'] == owner['results'] and replay['model_calls'] == 0
-    assert replay['messages'] == 4 and replay['charged'] == replay['requests'] == 2
+    assert replay['messages'] == 4 and replay['charged'] == replay['requests'] == replay['chat_events'] == 2
 
     lost = {**body, 'request_id': str(uuid4()), 'message': '进程退出前的提问。'}
     crashed_signal = tmp_path / 'crashed-model-waiting'
@@ -149,7 +151,7 @@ def test_ulr_database_serializes_one_conversation_across_processes(user, setting
     resumed = finish(run('node-b', [lost]))
     assert resumed['results'][0]['engine'] == 'ulr' and resumed['model_calls'] == 1
     assert resumed['results'][0]['user_message']['message_id'] == prompt_id
-    assert resumed['messages'] == 6 and resumed['charged'] == resumed['requests'] == 3
+    assert resumed['messages'] == 6 and resumed['charged'] == resumed['requests'] == resumed['chat_events'] == 3
 
 
 if __name__ == '__main__':

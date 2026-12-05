@@ -2333,7 +2333,7 @@ def test_ulr_and_dsh_course_source(auth_client, user, settings, tmp_path, live_s
             confirmation = auth_client.post(confirm_url, diagnostic_body, format='json')
             assert confirmation.status_code == 200 and confirmation.data['total_questions'] == len(answers)
             assert auth_client.post(confirm_url, diagnostic_body, format='json').data == confirmation.data
-            assert auth_client.get(f"/api/ai/dsh/actions/{diagnostic['request_id']}/").data == confirmation.data
+            assert auth_client.get(f"/api/ai/learning-actions/{diagnostic['request_id']}/").data == confirmation.data
         assert before == (len(anthropic_calls), len(openai_calls))
 
         practice_point = KnowledgePoint.objects.create(name='合成验收')

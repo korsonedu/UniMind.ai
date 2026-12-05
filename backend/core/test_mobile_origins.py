@@ -2,60 +2,15 @@
 import os
 import runpy
 from pathlib import Path
-from unittest.mock import AsyncMock, patch
-from urllib.parse import urlparse
+from unittest.mock import patch
 
-from channels.testing import WebsocketCommunicator
 from corsheaders.middleware import CorsMiddleware
 from django.core.exceptions import ImproperlyConfigured
 from django.http import HttpResponse
 from django.test import RequestFactory, SimpleTestCase, override_settings
 
-from school_system.asgi import ConfiguredOriginValidator
-
 
 class MobileOriginTests(SimpleTestCase):
-    @override_settings(
-        DEBUG=True, IS_PROD=False, ALLOWED_HOSTS=['localhost', '192.168.1.23'],
-        WS_ALLOWED_ORIGINS=['http://localhost', 'https://localhost', 'capacitor://localhost'],
-    )
-    @patch('channels.consumer.aclose_old_connections', new_callable=AsyncMock)
-    @patch('channels.generic.websocket.aclose_old_connections', new_callable=AsyncMock)
-    async def test_websocket_handshake_enforces_origin(self, _disconnect_cleanup, _close_connections):
-        async def accept(scope, receive, send):
-            await receive()
-            await send({'type': 'websocket.accept'})
-            await receive()
-
-        for origin, expected in (
-            ('http://localhost', True), ('https://localhost', True),
-            ('capacitor://localhost', True), ('http://192.168.1.23:8000', True),
-            ('https://attacker.invalid', False), ('http://localhost.attacker.invalid', False),
-            (None, False),
-        ):
-            with self.subTest(origin=origin):
-                headers = [(b'origin', origin.encode())] if origin else []
-                communicator = WebsocketCommunicator(ConfiguredOriginValidator(accept), '/', headers=headers)
-                connected, _ = await communicator.connect(timeout=10)
-                self.assertEqual(connected, expected)
-                await communicator.disconnect(timeout=10)
-
-    @override_settings(DEBUG=True, IS_PROD=False, ALLOWED_HOSTS=['*'],
-                       WS_ALLOWED_ORIGINS=['capacitor://localhost'])
-    def test_http_development_wildcard_does_not_open_websocket_origins(self):
-        validator = ConfiguredOriginValidator(None)
-        self.assertTrue(validator.valid_origin(urlparse('capacitor://localhost')))
-        self.assertFalse(validator.valid_origin(urlparse('https://attacker.invalid')))
-        self.assertFalse(validator.valid_origin(None))
-
-    @override_settings(DEBUG=False, IS_PROD=True, ALLOWED_HOSTS=['unimind.example'],
-                       WS_ALLOWED_ORIGINS=[])
-    def test_production_does_not_implicitly_allow_capacitor(self):
-        validator = ConfiguredOriginValidator(None)
-        self.assertTrue(validator.valid_origin(urlparse('https://unimind.example')))
-        for origin in ('http://localhost', 'https://localhost', 'capacitor://localhost'):
-            self.assertFalse(validator.valid_origin(urlparse(origin)))
-
     @override_settings(
         CORS_ALLOW_ALL_ORIGINS=False, CORS_ALLOWED_ORIGINS=['capacitor://localhost'],
         CORS_ALLOWED_ORIGIN_REGEXES=[], CORS_ALLOW_PRIVATE_NETWORK=True,
@@ -65,7 +20,7 @@ class MobileOriginTests(SimpleTestCase):
         for origin, allowed in (('capacitor://localhost', True), ('https://attacker.invalid', False)):
             with self.subTest(origin=origin):
                 request = RequestFactory().options(
-                    '/api/ws-ticket/', HTTP_ORIGIN=origin,
+                    '/api/media-ticket/', HTTP_ORIGIN=origin,
                     HTTP_ACCESS_CONTROL_REQUEST_METHOD='POST',
                     HTTP_ACCESS_CONTROL_REQUEST_PRIVATE_NETWORK='true',
                 )
@@ -93,7 +48,6 @@ class MobileSettingsTests(SimpleTestCase):
         self.assertFalse(config['CORS_ALLOW_CAPACITOR_ORIGINS'])
         self.assertEqual(config['CORS_ALLOWED_ORIGINS'], [])
         self.assertEqual(config['CSRF_TRUSTED_ORIGINS'], [])
-        self.assertEqual(config['WS_ALLOWED_ORIGINS'], [])
 
     def test_production_rejects_debug_empty_hosts_and_open_cors(self):
         for environment, message in (
@@ -107,7 +61,6 @@ class MobileSettingsTests(SimpleTestCase):
     def test_production_capacitor_requires_explicit_opt_in(self):
         config = self.production(CORS_ALLOW_CAPACITOR_ORIGINS='true')
         self.assertEqual(config['CORS_ALLOWED_ORIGINS'], config['CAPACITOR_ALLOWED_ORIGINS'])
-        self.assertEqual(config['WS_ALLOWED_ORIGINS'], config['CAPACITOR_ALLOWED_ORIGINS'])
         self.assertEqual(config['CSRF_TRUSTED_ORIGINS'], [])
         self.assertFalse(config['CORS_ALLOW_ALL_ORIGINS'])
 
@@ -118,6 +71,5 @@ class MobileSettingsTests(SimpleTestCase):
         self.assertTrue(config['CORS_ALLOW_PRIVATE_NETWORK'])
         for origin in config['CAPACITOR_ALLOWED_ORIGINS']:
             self.assertIn(origin, config['CORS_ALLOWED_ORIGINS'])
-            self.assertIn(origin, config['WS_ALLOWED_ORIGINS'])
         config = self.load_settings(DEBUG='true', DEV_ALLOW_ALL_HOSTS='true')
         self.assertEqual(config['ALLOWED_HOSTS'], ['*'])

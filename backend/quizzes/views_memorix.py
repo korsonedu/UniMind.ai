@@ -1,23 +1,14 @@
 import datetime
-import logging
-import math
-from collections import defaultdict
-from django.conf import settings
 from django.db.models import F, Q
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from core.utils import get_content_institution_id
-from quizzes.models import (
-    UserQuestionStatus, ReviewLog, MemorixProfile, Question,
-)
-from quizzes.serializers import QuizExamSerializer
+from quizzes.models import UserQuestionStatus, Question
 from users.views import IsMember
 from quizzes.services.wrong_question_insights import build_wrong_question_insights
-from quizzes.services.memorix_scheduler import get_memorix_session_plan, build_adaptive_question_ids
-
-logger = logging.getLogger(__name__)
+from quizzes.services.memorix_scheduler import get_memorix_session_plan
 
 
 def _resolve_scoped_question(request):
@@ -110,148 +101,3 @@ class QuizStatsView(APIView):
             'estimated_minutes': plan['estimated_minutes'],
             'weak_focus_count': plan['weak_focus_count'],
         })
-
-
-class MemorixCurveView(APIView):
-    permission_classes = [IsMember]
-
-    def get(self, request):
-        try:
-            window_days = int(request.query_params.get("window_days", 90))
-        except (ValueError, TypeError):
-            window_days = 90
-        window_days = max(30, min(window_days, 365))
-
-        now = timezone.now()
-        start_time = now - datetime.timedelta(days=window_days)
-        logs = list(
-            ReviewLog.objects.filter(user=request.user, review_time__gte=start_time)
-            .order_by("review_time")
-            .values("review_time", "grade", "predicted_retrievability")
-        )
-
-        profile = MemorixProfile.objects.filter(user=request.user).first()
-        if not logs:
-            return Response(
-                {
-                    "window_days": window_days,
-                    "time_series": [],
-                    "fit_curve": [],
-                    "metrics": {
-                        "review_count": 0,
-                        "rmse": None,
-                        "mae": None,
-                        "avg_predicted": None,
-                        "avg_actual": None,
-                    },
-                    "profile": {
-                        "last_optimized_at": getattr(profile, "last_optimized_at", None),
-                        "current_loss": getattr(profile, "current_loss", None),
-                        "total_reviews_used": int(getattr(profile, "total_reviews_used", 0) or 0),
-                    },
-                }
-            )
-
-        daily = defaultdict(lambda: {"pred_sum": 0.0, "actual_sum": 0.0, "count": 0})
-        bins = [{"pred_sum": 0.0, "actual_sum": 0.0, "count": 0} for _ in range(5)]
-        abs_error_sum = 0.0
-        sq_error_sum = 0.0
-        pred_total = 0.0
-        actual_total = 0.0
-
-        for row in logs:
-            pred = float(row.get("predicted_retrievability") or 0.0)
-            pred = max(0.0, min(1.0, pred))
-            actual = 1.0 if int(row.get("grade") or 1) > 1 else 0.0
-            key = row["review_time"].date().isoformat()
-            daily[key]["pred_sum"] += pred
-            daily[key]["actual_sum"] += actual
-            daily[key]["count"] += 1
-
-            idx = min(4, int(pred * 5))
-            bins[idx]["pred_sum"] += pred
-            bins[idx]["actual_sum"] += actual
-            bins[idx]["count"] += 1
-
-            diff = actual - pred
-            abs_error_sum += abs(diff)
-            sq_error_sum += diff * diff
-            pred_total += pred
-            actual_total += actual
-
-        time_series = []
-        for day_key in sorted(daily.keys()):
-            count = daily[day_key]["count"]
-            time_series.append(
-                {
-                    "date": day_key,
-                    "predicted": round(daily[day_key]["pred_sum"] / count, 4),
-                    "actual": round(daily[day_key]["actual_sum"] / count, 4),
-                    "count": count,
-                }
-            )
-
-        fit_curve = []
-        for index, bucket in enumerate(bins):
-            if bucket["count"] <= 0:
-                continue
-            fit_curve.append(
-                {
-                    "bucket": f"{index * 0.2:.1f}-{(index + 1) * 0.2:.1f}",
-                    "predicted": round(bucket["pred_sum"] / bucket["count"], 4),
-                    "actual": round(bucket["actual_sum"] / bucket["count"], 4),
-                    "count": bucket["count"],
-                }
-            )
-
-        total = len(logs)
-        rmse = math.sqrt(sq_error_sum / total) if total else None
-        mae = abs_error_sum / total if total else None
-
-        return Response(
-            {
-                "window_days": window_days,
-                "time_series": time_series,
-                "fit_curve": fit_curve,
-                "metrics": {
-                    "review_count": total,
-                    "rmse": round(rmse, 4) if rmse is not None else None,
-                    "mae": round(mae, 4) if mae is not None else None,
-                    "avg_predicted": round(pred_total / total, 4) if total else None,
-                    "avg_actual": round(actual_total / total, 4) if total else None,
-                },
-                "profile": {
-                    "last_optimized_at": getattr(profile, "last_optimized_at", None),
-                    "current_loss": getattr(profile, "current_loss", None),
-                    "total_reviews_used": int(getattr(profile, "total_reviews_used", 0) or 0),
-                    "weights_preview": (getattr(profile, "weights", []) or [])[:5],
-                },
-            }
-        )
-
-
-class MemorixOptimizationHistoryView(APIView):
-    permission_classes = [IsMember]
-
-    def get(self, request):
-        from quizzes.models import MemorixOptimizationLog
-        rows = MemorixOptimizationLog.objects.filter(user=request.user).order_by("-created_at")[:30]
-        return Response(
-            {
-                "results": [
-                    {
-                        "id": row.id,
-                        "previous_loss": row.previous_loss,
-                        "new_loss": row.new_loss,
-                        "improvement_ratio": round(float(row.improvement_ratio or 0.0), 6),
-                        "reviews_used": row.reviews_used,
-                        "accepted": bool(row.accepted),
-                        "note": row.note,
-                        "created_at": row.created_at,
-                    }
-                    for row in rows
-                ]
-            }
-        )
-
-

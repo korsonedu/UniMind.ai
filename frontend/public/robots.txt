@@ -3,11 +3,8 @@
 
 User-agent: *
 Allow: /$
-Allow: /pricing$
 Allow: /privacy$
 Allow: /terms$
-Allow: /memorix$
-Allow: /promo/plus$
 Allow: /sitemap.xml
 Allow: /robots.txt
 Disallow: /

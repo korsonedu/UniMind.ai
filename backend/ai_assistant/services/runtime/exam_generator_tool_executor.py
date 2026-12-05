@@ -395,73 +395,67 @@ class ExamGeneratorToolExecutor(BaseToolExecutor):
     # ── 新增数据类工具 ────────────────────────────────────────
 
     def _handle_get_student_detail(self, args: Dict) -> Dict:
-        """获取指定学生的详细学习数据（仅教师/机构主可用）。"""
-        from django.db.models import Avg, Count, Q
-        from quizzes.models import Question, UserQuestionStatus
+        """获取指定学员的学习数据，限获授权的平台管理员。"""
+        from datetime import timedelta
+
+        from django.db.models import Count, Q
+        from django.utils import timezone
+        from quizzes.models import QuizExam, ReviewLog, UserQuestionStatus
+        from quizzes.services.learning_stats import build_learning_stats
 
         if not is_institution_teacher(self.user):
-            return {"error": "仅教师/机构主可使用此功能"}
+            return {"error": "仅获授权的管理员可使用此功能"}
 
-        student_name = (args.get('name') or args.get('student_name') or '').strip()
+        student_name = str(args.get('name') or args.get('student_name') or '').strip()
         student_id = args.get('student_id')
         if not student_name and not student_id:
             return {"error": "请提供学生姓名或 ID"}
 
         from users.models import User as UserModel
-        student = None
+        learners = UserModel.objects.filter(institution=self.institution, is_active=True, is_staff=False, is_superuser=False)
         if student_id:
             try:
-                student = UserModel.objects.get(id=int(student_id), institution=self.institution)
+                student = learners.get(id=int(student_id))
+            except (TypeError, ValueError):
+                return {"error": "学生 ID 必须为整数"}
             except UserModel.DoesNotExist:
                 return {"error": f"未找到学生 ID={student_id}"}
         else:
-            matches = UserModel.objects.filter(
-                institution=self.institution, institution_role='student',
-            ).filter(Q(nickname__icontains=student_name) | Q(username__icontains=student_name))
-            if matches.count() == 1:
-                student = matches.first()
-            elif matches.count() > 1:
+            matches = learners.filter(institution_role='student').filter(
+                Q(nickname__icontains=student_name) | Q(username__icontains=student_name),
+            ).order_by('id')
+            matches = list(matches[:10])
+            if len(matches) == 1:
+                student = matches[0]
+            elif matches:
                 return {"students": [{"id": s.id, "name": s.nickname or s.username}
-                                      for s in matches[:10]], "hint": "多个学生匹配，请指定 student_id"}
+                                      for s in matches], "hint": "多个学生匹配，请指定 student_id"}
             else:
                 return {"error": f"未找到学生 '{student_name}'"}
 
         from users.learning import is_course_student
-        if not student.is_active or not is_course_student(student):
+        if not is_course_student(student):
             return {"error": "该账号不是可访问的课程学员"}
 
-        # 答题统计
-        status_qs = UserQuestionStatus.objects.filter(user=student)
-        total_attempted = status_qs.count()
-        correct = status_qs.filter(status__in=('correct', 'mastered')).count()
-        accuracy = round(correct / total_attempted * 100, 1) if total_attempted else 0
-
-        # 按知识点薄弱点
-        from collections import Counter
-        kp_errors = Counter()
-        for st in status_qs.filter(status='wrong'):
-            if st.knowledge_point:
-                kp_errors[st.knowledge_point.name] += 1
-
-        weak_kps = sorted(kp_errors.items(), key=lambda x: -x[1])[:5]
-
-        # 最近活跃
-        from django.utils import timezone
-        week_ago = timezone.now() - timezone.timedelta(days=7)
-        weekly_active = status_qs.filter(updated_at__gte=week_ago).count()
-        weekly_exams = (
-            __import__('quizzes.models', fromlist=['ExamResult'])
-            .ExamResult.objects.filter(user=student, created_at__gte=week_ago).count()
-        )
+        stats = build_learning_stats(student)
+        weak_kps = (UserQuestionStatus.objects
+                    .filter(user=student, reps__gt=0, last_correct=False, question__knowledge_point__isnull=False)
+                    .values('question__knowledge_point__name')
+                    .annotate(errors=Count('pk'))
+                    .order_by('-errors', 'question__knowledge_point__name')[:5])
+        today = timezone.localdate()
+        week = (today - timedelta(days=6), today)
+        weekly_active = (ReviewLog.objects.filter(user=student, review_time__date__range=week)
+                         .order_by().values('review_time__date').distinct().count())
+        weekly_exams = QuizExam.objects.filter(user=student, created_at__date__range=week).count()
 
         return {
             "student_id": student.id,
             "name": student.nickname or student.username,
-            "elo": student.elo,
-            "total_questions_attempted": total_attempted,
-            "accuracy": accuracy,
-            "weak_points": [{"kp": kp, "errors": cnt} for kp, cnt in weak_kps],
-            "weekly_active_days": min(7, weekly_active),
+            "total_questions_attempted": stats['attempted_questions'],
+            "accuracy": stats['accuracy'],
+            "weak_points": [{"kp": row['question__knowledge_point__name'], "errors": row['errors']} for row in weak_kps],
+            "weekly_active_days": weekly_active,
             "weekly_exams": weekly_exams,
         }
 
@@ -672,30 +666,9 @@ class ExamGeneratorToolExecutor(BaseToolExecutor):
         except (ValueError, TypeError):
             date_to = now
 
-        action = args.get('action', 'preview')
-
-        # Build report data
         report = _build_report_data(student, date_from=date_from, date_to=date_to)
         report['date_from'] = date_from.isoformat() if hasattr(date_from, 'isoformat') else str(date_from)
         report['date_to'] = date_to.isoformat() if hasattr(date_to, 'isoformat') else str(date_to)
         report['student_name'] = student.nickname or student.username
-
-        if action == 'preview':
-            self.pending_visuals.append({
-                'type': 'student_report',
-                'payload': report,
-            })
-            return {"report": report, "action": "preview"}
-        elif action == 'export_pdf':
-            return {"report": report, "action": "export_pdf", "message": "PDF 导出功能即将上线"}
-        elif action == 'send_to_student':
-            from notifications.models import Notification
-            Notification.objects.create(
-                recipient=student,
-                title='学情报告',
-                content=f'你的学习报告已生成，包含 {report.get("stats", {}).get("total_attempted", 0)} 次答题记录。',
-                ntype='system',
-            )
-            return {"action": "send_to_student", "message": f"报告已发送给 {student.nickname or student.username}"}
-        else:
-            return {"error": f"不支持的操作: {action}"}
+        self.pending_visuals.append({'type': 'student_report', 'payload': report})
+        return {"report": report, "action": "preview"}

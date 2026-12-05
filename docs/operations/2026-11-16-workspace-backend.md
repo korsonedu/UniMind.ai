@@ -38,9 +38,9 @@ python manage.py provision_workspace --name '机构名称' --admin '已有用户
 
 个人与机构空间分别提供完整学习功能。WorkspaceLearner 将机构学习档案映射到独立、不能登录的学习身份，复用各功能已有的用户归属校验、异步任务和缓存。登录、邮箱、密码及付款归同一账号；学习资料、对话、练习、记录、档案和偏好分别保存。历史 owner/teacher 不获得新管理权限。
 
-客户端通过 `X-UniMind-Workspace: personal` 或机构 workspace ID 选择空间；缺省进入个人空间。`POST /api/users/workspace/select/` 校验成员身份并准备学习档案，切换后重新载入学习界面。选择按浏览器标签页保存，自习室 WebSocket 和媒体请求也带空间标识。机构暂停或授权不匹配时拒绝请求，不回退读取其他空间的内容。
+客户端通过 `X-UniMind-Workspace: personal` 或机构 workspace ID 选择空间；缺省进入个人空间。`POST /api/users/workspace/select/` 校验成员身份并准备学习档案，切换后重新载入学习界面。选择按浏览器标签页保存，媒体请求也带空间标识。机构暂停或授权不匹配时拒绝请求，不回退读取其他空间的内容。
 
-AIUsageReservation 保留实际学习身份与发生时的机构归属，WeeklyAIUsage 和加量使用登录账号。额度预占与结算锁定同一账号，并合计所有学习身份的待完成请求，避免并发跨空间超额。个人历史资料不自动复制或迁入机构。新增的内部学习身份不计入机构成员名额，也不出现在账号管理列表。
+AIUsageReservation 保留实际学习身份与发生时的机构归属，WeeklyAIUsage 使用登录账号。额度预占与结算锁定同一账号，并合计所有学习身份的待完成请求，避免并发跨空间超额。个人历史资料不自动复制或迁入机构。新增的内部学习身份不计入机构成员名额，也不出现在账号管理列表。
 
 ## 内容处理与用量
 

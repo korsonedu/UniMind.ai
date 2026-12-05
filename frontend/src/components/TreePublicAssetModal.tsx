@@ -297,7 +297,7 @@ export function TreePublicAssetModal({ tree, onClose, onChanged }: Props) {
   };
   const sourceLabels: Record<AssetSourceKind, string> = {
     course: '站内课程', library: '个人资料', web: '公开课 / 网页', bilibili: 'B站合集',
-    github: '开源讲义仓库', wikipedia: isIntl ? 'Wikipedia' : 'OI-Wiki / 开源学科词条', youtube: isIntl ? 'YouTube / OCW' : '公开视频', marketplace: '共享市场',
+    github: '开源讲义仓库', wikipedia: isIntl ? 'Wikipedia' : 'OI-Wiki / 开源学科词条', youtube: isIntl ? 'YouTube / OCW' : '公开视频',
   };
   const filters: { value: AssetFilter; label: string }[] = [
     { value: 'all', label: '全部' },
@@ -307,7 +307,7 @@ export function TreePublicAssetModal({ tree, onClose, onChanged }: Props) {
     { value: 'internal', label: '🏛️ 站内课程与共享市场' },
   ];
   const catalog = data?.catalog_assets.filter(asset => filter === 'all' || (
-    filter === 'internal' ? ['course', 'library', 'marketplace'].includes(asset.source_kind) : asset.asset_track === filter
+    filter === 'internal' ? ['course', 'library'].includes(asset.source_kind) : asset.asset_track === filter
   ));
   const showInternal = filter === 'all' || filter === 'internal';
   const showWiki = filter === 'all' || filter === 'wiki';

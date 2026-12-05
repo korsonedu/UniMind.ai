@@ -40,7 +40,7 @@ def daily_active_users(request, data):
 
 READS = {'meta': meta, 'options': courses.options, 'courses.list': courses.list_courses,
          'modules.list': courses.list_modules, 'students.list': people.list_students,
-         'students.detail': people.student_detail, 'products.list': people.list_products, 'audit.list': audit,
+         'students.detail': people.student_detail, 'audit.list': audit,
          'knowledge.list': quizzes.list_catalog, 'questions.list': quizzes.list_questions,
          'questions.detail': quizzes.question_detail,
          'courses.transcript.get': transcripts.get_transcript, 'analytics.daily_active': daily_active_users}

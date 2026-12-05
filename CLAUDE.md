@@ -44,7 +44,7 @@ MUTAR 的用户反馈指 Agent 回复赞踩。右下角产品反馈和 NPS 满�
 - **敏感字段加密**：支付密钥等用 `core.fields.EncryptedCharField` / `EncryptedTextField`（Fernet AES），加密密钥通过 `ENCRYPTION_KEY` 环境变量设置（默认从 SECRET_KEY 派生）。
 - **Cookie 认证为主**：REST API 用 `core.authentication.CookieTokenAuthentication`（先读 httpOnly cookie，fallback Authorization header），前端 `api.ts` 设 `withCredentials:true`。WebSocket 仅 Cookie 认证（connect 时校验，未认证直接 close 4001），前端不存 token 到 localStorage。
 - **单平台内容范围**：内容查询通过 `core.utils.apply_institution_filter` 等既有服务使用显式 `UNIMIND_CONTENT_INSTITUTION_ID`。正整数对应既有内容机构，`global` 对应历史全局分区；未配置拒绝访问。禁止按请求者历史机构猜测归属、扩大到全站或移除过滤。
-- **当前权限模型**：学习能力依据 `users.learning.is_course_student` 和逐人功能开关；后台只允许两名 Directus 映射管理员，须同时启用、具有 staff/superuser 身份并无机构归属。历史 owner/teacher 不再授予管理权限。使用 `users.permissions` 的 helper 或 DRF 权限类；`get_effective_plan_for_user` 仅保留历史方案兼容，不能替代当前学习授权。详见 `docs/tech/architecture/SINGLE_PLATFORM_TRANSITION.md`。
+- **当前权限模型**：学习能力依据 `users.learning.is_course_student` 和逐人功能开关；后台只允许两名 Directus 映射管理员，须同时启用、具有 staff/superuser 身份并无机构归属。历史 owner/teacher 不再授予管理权限。使用 `users.permissions` 的 helper 或 DRF 权限类。详见 `docs/tech/architecture/SINGLE_PLATFORM_TRANSITION.md`。
 - **只做被要求的事**：严格按指令执行，不擅自追加额外改动。如果认为某件额外的事确实有用，先询问，不得自行决定。
 
 ## 项目结构速查
@@ -63,16 +63,16 @@ UniMindCode/                  ← git 仓库根目录
 │   │   ├── memorix/            #   Memorix 自进化记忆调度算法
 │   │   ├── management/         #   import_knowledge_tree, seed_questions/demo
 │   │   └── views_*.py          #   views 已拆分为 6 个文件（原始 views.py 已删除）
-│   ├── users/                  # 用户/会员/RBAC/ELO/机构管理
+│   ├── users/                  # 用户/会员/RBAC/机构管理
 │   │   └── services/           #   会员服务 (membership.py)
 │   ├── courses/                # 课程/专辑/AI大纲/ASR/OSS分片直传
 │   ├── notes/                  # 个人笔记与 Agent 参考
 │   ├── backoffice/             # 管理桥接与异步教学任务
 │   ├── articles/               # 深度文章
-│   ├── study_room/             # 在线自习室
-│   ├── faq_system/             # 答疑系统
+│   ├── study_room/             # 历史自习数据
+│   ├── faq_system/             # 历史答疑数据
 │   ├── notifications/          # 站内通知
-│   ├── payments/               # AI 加量支付（支付宝／开发环境 stub）与历史支付记录
+│   ├── payments/               # 历史订单、账单与在途支付对账
 │   ├── core/                   # 基础设施 (加密字段、Cookie认证、邮件、限流、文件校验、安全审计)
 │   └── prompts/                # 统一 Prompt 模板目录
 │       ├── quizzes/  ai_assistant/  courses/  pipeline/  grading/
@@ -102,18 +102,17 @@ UniMindCode/                  ← git 仓库根目录
 | `/login`、`/register`、`/account-callback` | 学习端账号入口 |
 | `/xiaoyu`、`/notes`、`/notes/:id` | 小宇与个人笔记 |
 | `/courses`、`/course/:id` | 课程中心与课程工作区 |
-| `/tests`、`/tests/session`、`/tests/review`、`/report-card` | 练习、错题与学习记录 |
-| `/community`、`/qa`、`/study` | 答疑与自习室 |
-| `/billing`、`/pricing`、`/checkout` | 我的服务、AI 加量目录与结算 |
-| `/diagnostic`、`/achievements` | 诊断与成就，实际访问仍受服务端权限限制 |
+| `/tests`、`/tests/session`、`/tests/review`、`/tests/history` | 练习、错题与学习记录 |
+| `/billing` | 我的服务、周配额与历史订单 |
+| `/diagnostic` | 诊断，访问受服务端权限限制 |
 | Directus `/admin/unimind-admin` | 教学与内容管理 |
 | `/api/backoffice/operations/<operation>/` | 签名管理桥接，固定操作名 |
 | `/api/ai/chat/`、`/api/ai/chat/stream/`、`/api/ai/history/` | 学习端对话与本人历史 |
 | `/api/ai/feedback/` | Agent 回复赞踩，继续保留 |
 | `/api/notes/` | 笔记与会话引用 API |
-| `/api/users/learning/access/`、`/api/users/learning/catalog/` | 学员服务与 AI 加量目录 |
+| `/api/users/learning/access/` | 学员服务与 AI 额度 |
 | `/api/users/admin/analytics/dashboard/`、`/api/users/admin/analytics/export/` | 管理分析与 CSV 导出，只保留 trends/events |
-| `/api/payments/` | AI 加量订单及历史支付兼容 |
+| `/api/payments/` | 历史订单与在途支付对账 |
 | `/api/legal/` | 内置或数据库法律文档 |
 | `/health/` | Django 健康检查；生产核验须确认未命中 SPA 回退 |
 
@@ -135,7 +134,7 @@ DB_ENGINE=django.db.backends.postgresql
 DB_NAME=unimind  DB_USER=unimind  DB_PASSWORD=xxx  DB_HOST=localhost  DB_PORT=5432
 
 # Redis（生产环境必须设密码：redis://:password@host:port/db）
-REDIS_URL=redis://127.0.0.1:6379/0            # Celery/Channels 共用
+REDIS_URL=redis://127.0.0.1:6379/0            # Celery
 CACHE_REDIS_URL=redis://127.0.0.1:6379/1      # Django 缓存用独立 db
 
 # AI 模型（按任务路由见 ai_engine/config.py，hot-swap 只需改顶部两个常量）
@@ -143,9 +142,6 @@ CACHE_REDIS_URL=redis://127.0.0.1:6379/1      # Django 缓存用独立 db
 
 # 邮件（飞书 SMTP）
 FEISHU_NOTIFY_PASSWORD=<SMTP 授权密码>
-
-# 熔断器
-AI_CB_FAILURE_THRESHOLD=5  AI_CB_RECOVERY_TIMEOUT=300  AI_CB_WINDOW_TIMEOUT=60
 
 # Agent 记忆（mem0 语义记忆，默认关闭）
 USE_MEM0=false                    # 启用 mem0 语义记忆（需 pgvector 扩展）
@@ -155,7 +151,6 @@ AI_EMBEDDING_DIMENSIONS=1024
 
 # 其他
 AI_BULK_GENERATE_MAX_PER_REQUEST=3  AI_BULK_GENERATE_CONCURRENCY=4
-ELO_K_FACTOR=32  USE_MEMORIX=false  ONLINE_USER_ACTIVE_WINDOW_SECONDS=300
 ENCRYPTION_KEY=xxx                # 加密密钥（可选，默认 SECRET_KEY 派生），用于 EncryptedCharField/EncryptedTextField
 
 # 阿里云 OSS 存储（可选，配置后文件存储到 OSS）
@@ -190,7 +185,6 @@ python manage.py generate_knowledge_tree --subject=高中数学
 for f in backend/knowledge_trees/*.md; do subject=$(basename "$f" .md); python manage.py import_knowledge_tree "$f" --global --subject="$subject" --force; done
 
 # Bot 种子
-python manage.py seed_exam_agent                # 创建/更新工作台 Bot
 python manage.py seed_xiaoyu                    # 创建/更新小宇学习规划 Bot
 
 # 管理接入

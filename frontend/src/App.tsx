@@ -1,4 +1,4 @@
-import { activeWorkspace, spaceStorageKey } from '@/lib/activeWorkspace';
+import { activeWorkspace, setActiveWorkspace, spaceStorageKey } from '@/lib/activeWorkspace';
 import { companionProjectId, companionReturnHref } from '@/lib/companionVideo';
 import { useXiaoYuChat } from '@/pages/xiaoyu/xiaoYuChatContext';
 import { getLocale, t, useLocale } from '@/i18n';
@@ -19,7 +19,7 @@ import { useInstitutionStore } from './store/useInstitutionStore';
 import { FeatureGuard } from './components/FeatureGuard';
 import { Loading } from '@/components/Loading';
 import { PageLoader } from '@/components/PageLoader';
-import api from '@/lib/api';
+import api, { backgroundRequest } from '@/lib/api';
 import { Toaster, toast } from 'sonner';
 import { App as NativeApp } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
@@ -27,7 +27,7 @@ import { isNativeOffline, keepNativeSession } from '@/lib/offlineSession';
 import { getServerOrigin, isNativePlatform } from '@/lib/serverConfig';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { XiaoYuChatHost } from './pages/xiaoyu/XiaoYuChatProvider';
-import { useWorkspace } from '@/lib/workspace';
+import { useWorkspace, workspacePath } from '@/lib/workspace';
 
 let serviceWorkerRegistered = false;
 
@@ -51,7 +51,6 @@ const WrongQuestionReviewPage = lazy(() => import('./pages/WrongQuestionReviewPa
 
 const BillingPage = lazy(() => import('./pages/Billing').then(module => ({ default: module.BillingPage })));
 const PaymentResult = lazy(() => import('./pages/PaymentResult').then(module => ({ default: module.PaymentResult })));
-const Checkout = lazy(() => import('./pages/Checkout').then(module => ({ default: module.Checkout })));
 const DiagnosticTest = lazy(() => import('./pages/DiagnosticTest').then(module => ({ default: module.DiagnosticTest })));
 const KnowledgeBuilder = lazy(() => import('./pages/KnowledgeBuilder'));
 const CitedArticle = lazy(() => import('./pages/CitedArticle'));
@@ -61,31 +60,33 @@ const ProjectKnowledge = lazy(() => import('./pages/ProjectKnowledge'));
 const XiaoYu = lazy(() => import('./pages/XiaoYu').then(module => ({ default: module.XiaoYu })));
 
 // Default exports — plain lazy() works
-const MemorixPage = lazy(() => import('./pages/Memorix'));
 const NotFound = lazy(() => import('./pages/NotFound'));
 
 const Legal = lazy(() => import('./pages/Legal'));
-const PricingPage = lazy(() => import('./pages/Pricing'));
 
 // Auth Guard — RootRedirect already handles auth validation; here we just gate.
 const RequireAuth = ({ children }: { children: ReactNode }) => {
-  const user = useAuthStore(s => s.user);
+  const userId = useAuthStore(s => s.user?.id);
   const location = useLocation();
   useEffect(() => {
     // PWA push subscription — deferred to avoid blocking render
-    if (user && !isNativePlatform()) {
+    if (userId !== undefined && !isNativePlatform()) {
       if (!serviceWorkerRegistered) {
         serviceWorkerRegistered = true;
         registerSW({ immediate: true });
       }
+      const controller = new AbortController();
       const timer = setTimeout(() => {
-        import('@/lib/pushSubscription').then(m => m.subscribeToPush()).catch(() => {});
+        import('@/lib/pushSubscription').then(m => m.subscribeToPush(controller.signal)).catch(() => {});
       }, 3000);
-      return () => clearTimeout(timer);
+      return () => {
+        clearTimeout(timer);
+        controller.abort();
+      };
     }
-  }, [user]);
+  }, [userId]);
 
-  if (!user) return <Navigate to={getLoginPath(location.pathname + location.search + location.hash)} replace />;
+  if (userId === undefined) return <Navigate to={getLoginPath(location.pathname + location.search + location.hash)} replace />;
   return children;
 };
 
@@ -293,6 +294,33 @@ function AndroidBundleReady() {
   return null;
 }
 
+function WorkspaceReminder() {
+  const { workspaceId } = useParams();
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    const id = Number(workspaceId);
+    if (!Number.isSafeInteger(id) || id < 1) {
+      setFailed(true);
+      return;
+    }
+    const controller = new AbortController();
+    void api.post(`${workspacePath}select/`, { workspace_id: id }, { ...backgroundRequest, signal: controller.signal })
+      .then(() => {
+        if (controller.signal.aborted) return;
+        setActiveWorkspace(id);
+        window.location.replace(HOME_PATH);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          toast.info(t('请先加入可用的课程空间。'));
+          setFailed(true);
+        }
+      });
+    return () => controller.abort();
+  }, [workspaceId]);
+  return failed ? <Navigate to={HOME_PATH} replace /> : <PageLoader />;
+}
+
 const lazyPage = (Component: React.ComponentType) => (
   <ErrorBoundary>
     <Suspense fallback={<PageLoader />}><Component /><AndroidBundleReady /></Suspense>
@@ -311,6 +339,7 @@ const router = createBrowserRouter([
     element: <RootRedirect />,
     children: [
       { index: true, element: <HomeRedirect /> },
+      { path: "workspace/reminder/:workspaceId", element: <WorkspaceReminder /> },
       {
         element: <WorkspaceEntry />,
         children: [
@@ -341,9 +370,9 @@ const router = createBrowserRouter([
   },
   { path: "/intro/:slug", element: <Navigate to="/" replace /> },
   { path: "/intro", element: <Navigate to="/" replace /> },
-  { path: "/pricing", element: lazyPage(PricingPage) },
-  { path: "/promo/plus", element: <Navigate to="/pricing" replace /> },
-  { path: "/memorix", element: lazyPage(MemorixPage) },
+  { path: "/pricing", element: <Navigate to="/" replace /> },
+  { path: "/promo/plus", element: <Navigate to="/" replace /> },
+  { path: "/memorix", element: <Navigate to="/" replace /> },
   { path: "/desktop-auth", element: lazyPage(DesktopAuthorize) },
   { path: LEARNING_MEMORY_AUTHORIZE_PATH, loader: ({ request }) => redirectDocument(request.url) },
   { path: "/login", element: lazyPage(Login) },
@@ -353,7 +382,7 @@ const router = createBrowserRouter([
   { path: "/privacy", element: lazyPage(Legal) },
   { path: "/terms", element: lazyPage(Legal) },
   { path: "/diagnostic", element: <RequireAuth>{lazyPage(DiagnosticTest)}</RequireAuth> },
-  { path: "/checkout", element: <RequireAuth>{lazyPage(Checkout)}</RequireAuth> },
+  { path: "/checkout", element: <Navigate to="/billing" replace /> },
   { path: "/payments/result", element: <RequireAuth>{lazyPage(PaymentResult)}</RequireAuth> },
   { path: "*", element: lazyPage(NotFound) },
     ],

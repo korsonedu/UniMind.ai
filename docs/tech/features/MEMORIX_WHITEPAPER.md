@@ -230,8 +230,7 @@ Memorix is implemented in Python within the UniMind.ai learning platform. The pr
 1. Maintains per-user weight vectors in the `FSRSProfile.weights` JSON field (storing all 20 parameters).
 2. Updates weights after each review via the `MemorixOptimizer.update()` method.
 3. Serves predictions via the EMA-smoothed weights for stability.
-4. Falls back to FSRS v4.5 via a configuration flag (`USE_MEMORIX=false`) for A/B testing.
-5. Caches user optimizer instances per process to avoid re-initialization overhead.
+4. Caches user optimizer instances per process to avoid re-initialization overhead.
 
 The code is available at `backend/quizzes/memorix/optimizer.py` with comprehensive inline documentation.
 

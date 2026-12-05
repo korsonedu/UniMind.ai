@@ -17,6 +17,7 @@ from django.middleware.csrf import get_token
 from django.shortcuts import render, redirect
 from django.views.decorators.http import require_GET, require_POST, require_http_methods
 from django.views.decorators.csrf import csrf_protect
+from core.analytics import record_event
 from core.rate_limit import rate_limit
 
 from .forms import LoginForm, RegisterForm, ResetPasswordForm
@@ -240,6 +241,7 @@ def finish_unimind_login(request, identity, next_path=None):
         platform = platform_cookie_user(request)
         if not platform or platform.pk != user.pk:
             set_platform_cookie(response, LoginSession.issue(user).key)
+            record_event('user_login', user=user)
         return response
 
 

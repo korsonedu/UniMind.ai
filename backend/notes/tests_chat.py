@@ -17,7 +17,6 @@ from .models import Note
 
 @override_settings(
     CACHES={'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache'}},
-    CHANNEL_LAYERS={'default': {'BACKEND': 'channels.layers.InMemoryChannelLayer'}},
 )
 class NoteChatSmoke(TransactionTestCase):
     def setUp(self):

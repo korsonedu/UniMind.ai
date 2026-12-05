@@ -15,9 +15,9 @@ from rest_framework.views import APIView
 from rest_framework import generics, permissions
 from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import IsAuthenticated
-from users.permissions import IsAdmin, HasQuota
+from users.permissions import IsAdmin
 
-from .models import Course, Album, StartupMaterial, VideoProgress
+from .models import Course, Album, VideoProgress
 from .access import CanReadCourse, HasFullCourseAccess, private_companion_courses, project_station_courses
 
 from core.utils import apply_institution_filter, get_content_institution
@@ -40,7 +40,7 @@ def _next_course_sort_order(institution):
 
     current = Course.objects.filter(institution=institution).aggregate(m=Max('sort_order'))['m']
     return (current or 0) + 1
-from .serializers import CourseSerializer, PersonalCourseDetailSerializer, AlbumSerializer, StartupMaterialSerializer
+from .serializers import CourseSerializer, PersonalCourseDetailSerializer, AlbumSerializer
 from users.permissions import IsMember
 from quizzes.utils import safe_int as _safe_int
 from core.file_validation import (
@@ -49,7 +49,7 @@ from core.file_validation import (
 )
 from core.rate_limit import user_rate_limit
 from core.analytics import record_event
-from users.quota import check_and_add_storage_usage
+from users.quota import add_storage_usage
 
 # 上传限流：20 次/小时/用户
 _upload_rl = method_decorator(user_rate_limit("upload", 100, 3600), name="dispatch")
@@ -231,8 +231,7 @@ class OSSMultipartInitView(APIView):
 @_upload_rl
 class OSSMultipartCompleteView(APIView):
     """确认 OSS 分片上传完成 + 创建课程记录。"""
-    permission_classes = [IsAdmin, HasQuota]
-    quota_resource = 'course'
+    permission_classes = [IsAdmin]
 
     def post(self, request):
         upload_id = str(request.data.get("upload_id", "")).strip()
@@ -339,7 +338,7 @@ class OSSMultipartCompleteView(APIView):
         for f in (cover_image, courseware, reference_materials):
             if f:
                 total_upload_size += f.size
-        check_and_add_storage_usage(inst, total_upload_size)
+        add_storage_usage(inst, total_upload_size)
 
         # 创建课程
         course = Course(
@@ -497,7 +496,7 @@ class VideoProgressUpdateView(APIView):
                 return Response({'error': '活动编号已用于其他学习记录'}, status=400)
             progress, created = VideoProgress.objects.get_or_create(user=user, course=course)
             if prior:
-                return Response({'status': 'ok', 'duplicate': True, 'is_finished': progress.is_finished, 'elo_added': 0, 'progress': ProgressSerializer(progress).data})
+                return Response({'status': 'ok', 'duplicate': True, 'is_finished': progress.is_finished, 'progress': ProgressSerializer(progress).data})
             if created:
                 record_event('course_view', user=user, properties={'course_id': course.id})
             completed = data['is_finished'] and not progress.is_finished
@@ -524,47 +523,7 @@ class VideoProgressUpdateView(APIView):
                     if int(data['watched_seconds']):
                         LearningSession.objects.create(user=user, session_id=data['event_id'], kind='video', course=course,
                                                        active_seconds=int(data['watched_seconds']), **learning_session)
-        return Response({'status': 'ok', 'duplicate': False, 'is_finished': progress.is_finished, 'elo_added': 0, 'progress': ProgressSerializer(progress).data})
-
-class StartupMaterialListCreateView(generics.ListCreateAPIView):
-    serializer_class = StartupMaterialSerializer
-    def get_permissions(self):
-        if self.request.method == 'POST': return [IsAdmin()]
-        return [IsMember(), HasFullCourseAccess()]
-
-    def get_queryset(self):
-        return apply_institution_filter(StartupMaterial.objects.all().order_by('-created_at'), self.request.user, self.request)
-
-    def perform_create(self, serializer):
-        validate_upload_file(self.request.FILES.get("file"))
-        total_size = sum(f.size for f in self.request.FILES.values() if f)
-        inst = get_content_institution(self.request.user)
-        check_and_add_storage_usage(inst, total_size)
-        serializer.save(institution=inst)
-
-    def list(self, request, *args, **kwargs):
-        queryset = self.filter_queryset(self.get_queryset())
-        page = max(1, _safe_int(request.query_params.get('page'), 1))
-        page_size = min(100, max(1, _safe_int(request.query_params.get('page_size'), 10)))
-        total = queryset.count()
-        offset = (page - 1) * page_size
-        paged = queryset[offset:offset + page_size]
-        serializer = self.get_serializer(paged, many=True)
-        return Response({
-            'items': serializer.data,
-            'total': total,
-            'page': page,
-            'total_pages': max(1, (total + page_size - 1) // page_size),
-        })
-
-class StartupMaterialDetailView(generics.RetrieveUpdateDestroyAPIView):
-    serializer_class = StartupMaterialSerializer
-    def get_permissions(self):
-        if self.request.method in ['PATCH', 'PUT', 'DELETE']: return [IsAdmin()]
-        return [IsMember(), HasFullCourseAccess()]
-
-    def get_queryset(self):
-        return apply_institution_filter(StartupMaterial.objects.all(), self.request.user, self.request)
+        return Response({'status': 'ok', 'duplicate': False, 'is_finished': progress.is_finished, 'progress': ProgressSerializer(progress).data})
 
 class AlbumListCreateView(generics.ListCreateAPIView):
     serializer_class = AlbumSerializer
@@ -586,7 +545,7 @@ class AlbumListCreateView(generics.ListCreateAPIView):
         validate_upload_file(self.request.FILES.get("cover_image"), allowed_extensions=IMAGE_EXTENSIONS, max_size_bytes=IMAGE_MAX_BYTES)
         total_size = sum(f.size for f in self.request.FILES.values() if f)
         inst = get_content_institution(self.request.user)
-        check_and_add_storage_usage(inst, total_size)
+        add_storage_usage(inst, total_size)
         serializer.save(institution=inst)
 
 class AlbumDetailView(generics.RetrieveUpdateDestroyAPIView):
@@ -620,11 +579,10 @@ class AlbumCoursesView(APIView):
 
 class CourseListCreateView(generics.ListCreateAPIView):
     serializer_class = CourseSerializer
-    quota_resource = 'course'
 
     def get_permissions(self):
         if self.request.method == 'POST':
-            return [IsAdmin(), HasQuota()]
+            return [IsAdmin()]
         return [IsMember()]
 
     def get_serializer_context(self):
@@ -720,7 +678,7 @@ class CourseListCreateView(generics.ListCreateAPIView):
             expected_prefix = f"institutions/{inst.pk if inst else 'public'}/"
             if not isinstance(video_object_key, str) or not video_object_key.startswith(expected_prefix):
                 raise ValidationError({'video_object_key': '无权操作此文件。'})
-        check_and_add_storage_usage(inst, total_size)
+        add_storage_usage(inst, total_size)
         next_order = _next_course_sort_order(inst)
         if video_file_url and video_object_key:
             # OSS 直传模式：URL 已经在 OSS 上

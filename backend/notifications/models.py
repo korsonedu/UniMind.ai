@@ -1,6 +1,9 @@
 from django.db import models
 from django.conf import settings
 
+RETIRED_NOTIFICATION_TYPES = ('qa_reply', 'join_request', 'bulk_init', 'performance_alert')
+
+
 class Notification(models.Model):
     TYPES = (
         ('qa_reply', '答疑回复'),
@@ -18,6 +21,7 @@ class Notification(models.Model):
     title = models.CharField(max_length=200)
     content = models.TextField()
     link = models.CharField(max_length=500, blank=True, null=True)
+    is_broadcast = models.BooleanField(default=False)
     is_read = models.BooleanField(default=False, db_index=True)
     created_at = models.DateTimeField(auto_now_add=True)
 

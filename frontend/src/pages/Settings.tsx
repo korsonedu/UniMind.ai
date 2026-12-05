@@ -10,6 +10,7 @@ import { ThemeSceneSwitch } from '@/components/settings/ThemeSceneSwitch';
 import { APP_VERSION, APP_BUILD } from '@/constants/version';
 import NoteAISettings from './notes/NoteAISettings';
 import { formatApiErrorToast } from '@/lib/apiError';
+import { activeWorkspace } from '@/lib/activeWorkspace';
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -19,7 +20,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { Portal as TooltipPortal } from '@radix-ui/react-tooltip';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { useAuthStore, flushNativeToken } from '@/store/useAuthStore';
-import { useInstitutionStore } from '@/store/useInstitutionStore';
+import { FEATURES, useInstitutionStore } from '@/store/useInstitutionStore';
 import { useSystemStore, DEFAULT_EXPERIENCE, type ExperiencePreferences } from '@/store/useSystemStore';
 import { ArrowCounterClockwise, FloppyDisk, CreditCard, ArrowRight, MagnifyingGlass, UserCircle, Palette, Notebook, Database, DownloadSimple, SlidersHorizontal, Bell, Keyboard, HardDrives, ArrowLeft, X, ChatCircle, GraduationCap, Buildings, PlugsConnected, WarningCircle, CaretRight, SignOut, Info } from '@phosphor-icons/react';
 import { AlertDialog, AlertDialogAction, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogCancel } from '@/components/ui/alert-dialog';
@@ -41,7 +42,7 @@ const SECTIONS = [
   { id: 'learning', label: '学习与播放', icon: GraduationCap, keywords: '练习 题量 新题 复习 课程 倍速 字幕' },
   { id: 'notes', label: '个性化', icon: Notebook, keywords: 'AI 阅读 笔记 了解 小宇 个性化' },
   { id: 'institution', label: '机构与学习服务', icon: Buildings, keywords: '机构 学习 服务 workspace 邀请码 加入 课程 管理 学生' },
-  { id: 'account', label: '账户', icon: UserCircle, keywords: '昵称 简介 头像 风格 账号 邮箱 密码 修改 服务 使用情况 计费 套餐' },
+  { id: 'account', label: '账户', icon: UserCircle, keywords: '昵称 简介 头像 风格 账号 邮箱 密码 修改 服务 使用情况' },
   { id: 'shortcuts', label: '键盘快捷键', icon: Keyboard, keywords: '键盘 快捷键 Enter 发送 全局', desktopOnly: true },
   { id: 'storage', label: '存储', icon: HardDrives, keywords: '下载 离线 缓存 同步 存储', desktopOnly: true },
   { id: 'data', label: '数据管理', icon: Database, keywords: '导出 下载 注销 删除 隐私 协议 离线 缓存 同步' },
@@ -64,6 +65,8 @@ export const Settings: React.FC = () => {
   const user = useAuthStore(state => state.user);
   const logout = useAuthStore(state => state.logout);
   const canConnectAgents = useInstitutionStore(state => state.features.includes('learning.memory.connectors'));
+  const hasCoursePractice = useInstitutionStore(state => state.hasFeature(FEATURES.QUIZ_EXAM));
+  const showPracticeSettings = activeWorkspace() !== 'personal' && hasCoursePractice;
   const updateUser = useAuthStore(state => state.updateUser);
   const setAuth = useAuthStore(state => state.setAuth);
   const nativePlatform = isNativePlatform();
@@ -91,13 +94,16 @@ export const Settings: React.FC = () => {
   const deleteTriggerRef = useRef<HTMLButtonElement>(null);
   const filtered = SECTIONS.filter(item => item.id !== 'agent-connections' || canConnectAgents)
     .filter(item => !('desktopOnly' in item) || !!window.unimindDesktop)
-    .filter(item => `${t(item.label)} ${t(item.keywords)} ${item.keywords}`.toLowerCase().includes(query.trim().toLowerCase()));
+    .filter(item => {
+      const keywords = item.id === 'learning' && !showPracticeSettings ? '课程 倍速 字幕' : item.keywords;
+      return `${t(item.label)} ${t(keywords)} ${keywords}`.toLowerCase().includes(query.trim().toLowerCase());
+    });
   const current = filtered.find(item => item.id === section) || filtered[0];
   const previewUrl = `https://api.dicebear.com/7.x/${avatar.style}/svg?seed=${encodeURIComponent(avatar.seed)}`;
 
   useEffect(() => {
-    setPageHeader(mobileDetailMode && current ? t(current.label) : t("设置"), '');
-    return () => setPageHeader('', '');
+    setPageHeader(mobileDetailMode && current ? t(current.label) : t("设置"));
+    return () => setPageHeader('');
   }, [setPageHeader, locale, mobileDetailMode, current]);
   useEffect(() => { contentRef.current?.scrollTo({ top: 0 }); }, [current?.id, mobileIndexMode]);
   useEffect(() => {
@@ -402,17 +408,19 @@ export const Settings: React.FC = () => {
           <DesktopSettings key="general" section="general" />
         </>}
         {current?.id === 'learning' && <>
-          <h3 className="um-settings-group-title">{t("练习")}</h3>
-          <section className="um-settings-group">
-            <div className="um-settings-row"><div><label htmlFor="settings-practice-count">{t("默认题量")}</label></div><SelectField id="settings-practice-count" value={practiceCount} onValueChange={value => setExperience({ practiceCount: value as ExperiencePreferences['practiceCount'] })}><SelectOption value="recommended">{t("按学习情况推荐")}</SelectOption><SelectOption value="5">{t("5 题")}</SelectOption><SelectOption value="10">{t("10 题")}</SelectOption><SelectOption value="20">{t("20 题")}</SelectOption></SelectField></div>
-            <div className="um-settings-row"><div><label htmlFor="settings-practice-preference">{t("选题偏好")}</label></div><SelectField id="settings-practice-preference" value={practicePreference} onValueChange={value => setExperience({ practicePreference: value as ExperiencePreferences['practicePreference'] })}><SelectOption value="balanced">{t("均衡")}</SelectOption><SelectOption value="new_first">{t("偏新题")}</SelectOption><SelectOption value="review_first">{t("偏复习")}</SelectOption></SelectField></div>
-          </section>
+          {showPracticeSettings && <>
+            <h3 className="um-settings-group-title">{t("练习")}</h3>
+            <section className="um-settings-group">
+              <div className="um-settings-row"><div><label htmlFor="settings-practice-count">{t("默认题量")}</label></div><SelectField id="settings-practice-count" value={practiceCount} onValueChange={value => setExperience({ practiceCount: value as ExperiencePreferences['practiceCount'] })}><SelectOption value="recommended">{t("按学习情况推荐")}</SelectOption><SelectOption value="5">{t("5 题")}</SelectOption><SelectOption value="10">{t("10 题")}</SelectOption><SelectOption value="20">{t("20 题")}</SelectOption></SelectField></div>
+              <div className="um-settings-row"><div><label htmlFor="settings-practice-preference">{t("选题偏好")}</label></div><SelectField id="settings-practice-preference" value={practicePreference} onValueChange={value => setExperience({ practicePreference: value as ExperiencePreferences['practicePreference'] })}><SelectOption value="balanced">{t("均衡")}</SelectOption><SelectOption value="new_first">{t("偏新题")}</SelectOption><SelectOption value="review_first">{t("偏复习")}</SelectOption></SelectField></div>
+            </section>
+          </>}
           <h3 className="um-settings-group-title">{t("在线课程播放")}</h3>
           <section className="um-settings-group">
             <div className="um-settings-row"><div><label htmlFor="settings-video-speed">{t("默认倍速")}</label></div><SelectField id="settings-video-speed" value={videoSpeed} onValueChange={value => setExperience({ videoSpeed: Number(value) as ExperiencePreferences['videoSpeed'] })}><SelectOption value="1">1x</SelectOption><SelectOption value="1.25">1.25x</SelectOption><SelectOption value="1.5">1.5x</SelectOption><SelectOption value="2">2x</SelectOption></SelectField></div>
             <div className="um-settings-row"><div><label htmlFor="settings-video-subtitles">{t("默认显示字幕")}</label></div><Switch id="settings-video-subtitles" checked={videoSubtitles} onCheckedChange={value => setExperience({ videoSubtitles: value })} /></div>
           </section>
-          <footer className="um-settings-footer"><Button type="button" variant="outline" onClick={() => { setExperience({ practiceCount: DEFAULT_EXPERIENCE.practiceCount, practicePreference: DEFAULT_EXPERIENCE.practicePreference, videoSpeed: DEFAULT_EXPERIENCE.videoSpeed, videoSubtitles: DEFAULT_EXPERIENCE.videoSubtitles }); toast.success(t("已恢复学习默认设置")); }}><ArrowCounterClockwise size={16} />{t("恢复学习默认")}</Button></footer>
+          <footer className="um-settings-footer"><Button type="button" variant="outline" onClick={() => { setExperience({ ...(showPracticeSettings && { practiceCount: DEFAULT_EXPERIENCE.practiceCount, practicePreference: DEFAULT_EXPERIENCE.practicePreference }), videoSpeed: DEFAULT_EXPERIENCE.videoSpeed, videoSubtitles: DEFAULT_EXPERIENCE.videoSubtitles }); toast.success(t("已恢复学习默认设置")); }}><ArrowCounterClockwise size={16} />{t("恢复学习默认")}</Button></footer>
         </>}
         {current?.id === 'notes' && <>
           <h3 className="um-settings-group-title">{t("笔记参考")}</h3>
@@ -448,7 +456,7 @@ export const Settings: React.FC = () => {
           <form onSubmit={event => void handleUpdatePassword(event)}><h3 className="um-settings-group-title">{t("密码")}</h3><section className="um-settings-group"><div className="um-settings-row"><label htmlFor="settings-old-password">{t("当前密码")}</label><Input id="settings-old-password" type="password" value={passwords.old} onChange={event => setPasswords({ ...passwords, old: event.target.value })} required autoComplete="current-password" /></div><div className="um-settings-row"><div><label htmlFor="settings-new-password">{t("新密码")}</label></div><Input id="settings-new-password" type="password" value={passwords.new} onChange={event => setPasswords({ ...passwords, new: event.target.value })} required minLength={6} autoComplete="new-password" /></div></section><footer className="um-settings-footer"><Button type="submit" variant="outline" disabled={!!busy || !passwords.old || passwords.new.length < 6}>{busy === 'password' ? t("更新中…") : t("更新密码")}</Button></footer></form></>}
         <Button type="button" variant="ghost" disabled={!!busy} onClick={() => { setEditing(null); setPasswords({ old: '', new: '' }); setEmail(''); }}>{t("取消")}</Button>
     </DialogContent></Dialog>
-    <AlertDialog open={deleteOpen} onOpenChange={open => { if (busy === 'delete') return; setDeleteOpen(open); if (!open) setDeletePassword(''); }}><AlertDialogContent onCloseAutoFocus={event => { event.preventDefault(); deleteTriggerRef.current?.focus(); }}><form onSubmit={event => void deleteAccount(event)}><AlertDialogHeader><AlertDialogTitle>{t("确认注销账户？")}</AlertDialogTitle><AlertDialogDescription>{t("账户和数据删除后无法恢复。请先导出需要保留的数据，再输入当前密码确认。")}</AlertDialogDescription></AlertDialogHeader><label className="um-settings-delete-password" htmlFor="settings-delete-password">{t("当前密码")}<Input id="settings-delete-password" type="password" value={deletePassword} onChange={event => setDeletePassword(event.target.value)} required autoComplete="current-password" /></label><AlertDialogFooter><AlertDialogCancel type="button" disabled={busy === 'delete'}>{t("取消")}</AlertDialogCancel><Button type="submit" variant="destructive" disabled={!!busy || !deletePassword}>{busy === 'delete' ? t("正在注销…") : t("确认注销账户")}</Button></AlertDialogFooter></form></AlertDialogContent></AlertDialog>
+    <AlertDialog open={deleteOpen} onOpenChange={open => { if (busy === 'delete') return; setDeleteOpen(open); if (!open) setDeletePassword(''); }}><AlertDialogContent onCloseAutoFocus={event => { event.preventDefault(); deleteTriggerRef.current?.focus(); }}><form onSubmit={event => void deleteAccount(event)}><AlertDialogHeader><AlertDialogTitle>{t("确认注销账户？")}</AlertDialogTitle><AlertDialogDescription>{t("注销后无法恢复账户。请先导出需要保留的数据，再输入当前密码确认。")}</AlertDialogDescription></AlertDialogHeader><label className="um-settings-delete-password" htmlFor="settings-delete-password">{t("当前密码")}<Input id="settings-delete-password" type="password" value={deletePassword} onChange={event => setDeletePassword(event.target.value)} required autoComplete="current-password" /></label><AlertDialogFooter><AlertDialogCancel type="button" disabled={busy === 'delete'}>{t("取消")}</AlertDialogCancel><Button type="submit" variant="destructive" disabled={!!busy || !deletePassword}>{busy === 'delete' ? t("正在注销…") : t("确认注销账户")}</Button></AlertDialogFooter></form></AlertDialogContent></AlertDialog>
     <AlertDialog open={logoutOpen} onOpenChange={setLogoutOpen}>
       <AlertDialogContent className="um-logout-sheet rounded-lg border-border bg-card">
         <AlertDialogHeader>

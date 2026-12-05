@@ -8,7 +8,7 @@
 2. **统一版本。** 只修改 `frontend/package.json` 的产品版本，执行 `npm --prefix frontend/electron run version:sync` 同步桌面包及锁文件，再更新根目录 `CHANGELOG.md`。桌面编译前也会自动同步。已经分发的版本不得复用；旧安装包的实际版本保持不变。
 3. **最小验证。** 执行 `npm run build`，包含主进程／preload 编译、类型检查和现有 3 项安全冒烟；针对本次改动补一次必要检查。不要为了发版重复跑整站测试。保留仓库已有 CI 门槛。
 4. **提交并制作。** 先提交本次源码，以这个确切 SHA 构建。在新的版本目录输出 macOS ARM64 DMG／ZIP 和 Windows x64 NSIS，保留原版本产物。默认入口必须是 `https://unimind-ai.com/login`，应用标识为 `com.korsonedu.unimind.desktop`；包内不得带预览账号、开发地址或本机服务依赖。
-5. **核对产物。** 检查包内 `package.json`、主进程／preload 与提交源码的对应关系、平台版本信息和图标资源。记录 `BUILD-INFO.json`（源码 SHA、版本、平台、构建时间、签名状态、入口、资源 SHA256）及 `SHA256SUMS`。Mac 做一次安装包启动／托盘冒烟；Windows 若未实机安装，明确标记未验收，不把交叉打包算作运行验收。
+5. **核对产物。** 检查包内 `package.json`、主进程／preload 与提交源码的对应关系、平台版本信息和图标资源。记录 `BUILD-INFO.json`（源码 SHA、版本、平台、构建时间、签名状态、入口、资源 SHA256）及 `SHA256SUMS`。macOS 做一次安装包启动冒烟；Windows 若未实机安装，明确标记未验收，不把交叉打包算作运行验收。
 6. **合并并分发。** 推送发布分支，按仓库规则通过 PR 合并。源码提交进入 main 后，把 `desktop-vX.Y.Z` 标签指向实际构建的源码 SHA，在 GitHub Release 上传安装包、构建信息和校验和，重新核对远端资产的大小及 SHA256。受控分发包标为 prerelease。完成后记录发布链接、下载校验与剩余限制。
 
 官网 landing 页通过 `/api/desktop-release/` 读取版本号最高的已发布 `desktop-vX.Y.Z` Release（包含 prerelease，排除 draft），缓存 5 分钟。安装包可作为 GitHub 资产上传，或在 Release 正文中列出官网 `https://unimind-ai.com/static/desktop/<version>/` 下载链接。当前识别 `UniMind-<version>-arm64[-unsigned].dmg` 与 `UniMind-<version>-x64[-unsigned]-setup.exe`。先上传并核实包及同目录 `INSTALL.txt`，最后发布 Release；页面不会退回旧版本安装包。

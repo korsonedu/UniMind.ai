@@ -259,7 +259,9 @@ Classifier: 本地匹配知识点 code → kp_id（不调 AI）
 - `get_user_wrong_questions(limit?)`：获取最近错题列表（题干+答案）
 - `lookup_question(question_id)`：查询具体题目详情
 
-#### 5d. 出题助手对话（教师端 Agent）
+#### 5d. 出题助手对话（旧版记录）
+
+当前出题、审核和入库通过[教研后台](../../admin-extension/README.md)进行。下方保留旧版实现记录。
 
 | 维度 | 值 |
 |------|---|
@@ -267,7 +269,7 @@ Classifier: 本地匹配知识点 code → kp_id（不调 AI）
 | **服务** | `chat_dispatch.py` → `dispatch_bot_chat` → `chat_service.py` |
 | **AI 方法** | **`call_ai_with_tools`**（多轮 Agent 循环） |
 | **工具执行器** | `bot_registry.py` → `ExamGeneratorToolExecutor` |
-| **Bot** | `bot_type='exam_generator'`，seed: `python manage.py seed_exam_agent` |
+| **历史 Bot** | `bot_type='exam_generator'`，旧初始化命令已退役 |
 | **工具** | 5 个出题专用 + 继承助教基础工具 |
 
 **工具列表**：
@@ -337,7 +339,7 @@ MUTAR（Measure→Umpire→Think→Adapt→Refine）是 Prompt 层的自进化�
 
 ```
 UniMind AI
-├── 用户接口: Chat UI (SSE/WS/Polling)
+├── 用户接口: Chat UI (HTTP SSE/Polling)
 ├── 调度层: chat_dispatch → Bot → ToolExecutor
 ├── Prompt层: prompt_sync (文件↔DB)
 ├── MUTAR 自进化层
@@ -345,8 +347,7 @@ UniMind AI
 │   ├── 评估: Auto-eval + User Feedback
 │   ├── 分析: analyze_trajectory_task
 │   ├── 建议: Redis mutar:suggestions
-│   ├── 变体: mutar_variants (文件驱动)
-│   └── 优化: optimize_prompt_task
+│   └── 变体: mutar_variants (文件驱动)
 ├── 记忆层: mem0 + AgentMemory + Memorix
 └── 模型层: AI Engine
 ```
@@ -364,12 +365,10 @@ UniMind AI
 |------|------|------|
 | `record_trajectory` | `ai_assistant/services/trajectory_recorder.py:17` | 记录对话轨迹（默认异步 Celery） |
 | `_auto_evaluate_trajectory` | `ai_assistant/services/trajectory_recorder.py:82` | 启发式自动评估 outcome（AI 报错/failure，工具成功/success） |
-| `evaluate_trajectory` | `ai_assistant/services/trajectory_recorder.py:155` | 外部评估入口（反馈/LLM 评估调用） |
 | `get_variant_for_request` | `ai_assistant/services/mutar_variants.py` | 按 traffic_split 加权选择 variant |
 | `apply_variant_prompt` | `ai_assistant/services/mutar_variants.py` | 将 variant suffix 追加到 system_prompt |
 | `create_variant / retire_variant` | `ai_assistant/services/mutar_variants.py` | Variant 生命周期管理（JSON 文件） |
 | `analyze_trajectory_task` | `ai_assistant/tasks.py:718` | 每周日 2am 聚合轨迹，生成优化建议 |
-| `optimize_prompt_task` | `ai_assistant/tasks.py:888` | 每周一 3am 读取建议，分派 handler（框架已就绪） |
 
 ### Variant 路由机制
 
@@ -398,7 +397,6 @@ Variant 存储在 `backend/prompts/ai_assistant/variants/{bot_type}.json`，JSON
   → 对话结束 → record_trajectory_async → AITrajectory + auto_evaluate
   → 用户 hover 赞/踩 → AIChatMessage.feedback + 覆盖 AITrajectory.outcome
   → 每周日 analyze_trajectory_task → Redis mutar:suggestions
-  → 每周一 optimize_prompt_task → 分派 handler（框架阶段仅 log）
 ```
 
 ### 相关文档

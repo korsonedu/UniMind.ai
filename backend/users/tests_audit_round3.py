@@ -1,8 +1,6 @@
-from datetime import timedelta
 from unittest.mock import patch
 
 from django.test import override_settings
-from django.utils import timezone
 from rest_framework.test import APIClient, APITestCase
 
 from quizzes.models import (
@@ -106,25 +104,6 @@ class DiagnosticContentScopeTests(DiagnosticAuditBase):
         self.assertTrue(UserKnowledgeState.objects.filter(user=user, knowledge_point=content_q.knowledge_point).exists())
         user.refresh_from_db()
         self.assertTrue(user.has_completed_initial_assessment)
-
-    def test_knowledge_mastery_uses_content_scope(self):
-        user = self.make_student(institution=self.other_inst)
-        content_q = self.make_question(self.content_inst, suffix="content")
-        other_q = self.make_question(self.other_inst, suffix="other")
-        last_review = timezone.now() - timedelta(days=1)
-        UserQuestionStatus.objects.create(
-            user=user, question=content_q, stability=5.0, last_review=last_review,
-        )
-        UserQuestionStatus.objects.create(
-            user=user, question=other_q, stability=5.0, last_review=last_review,
-        )
-
-        response = self.client.get("/api/users/me/knowledge-mastery/")
-
-        self.assertEqual(response.status_code, 200, response.data)
-        self.assertIn(str(content_q.knowledge_point_id), response.data)
-        self.assertNotIn(str(other_q.knowledge_point_id), response.data)
-
 
 class DiagnosticObjectiveOnlyTests(DiagnosticAuditBase):
     def test_submit_rejects_subjective_question_without_calling_ai(self):

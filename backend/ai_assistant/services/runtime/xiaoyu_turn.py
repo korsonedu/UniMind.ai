@@ -25,6 +25,7 @@ from ai_engine import AIExecutionCancelled
 from ai_engine.observability import normalize_trace_id, resolve_trace_id, runtime_observation
 from notes.context import prepare_note_context, conversation_uses_notes
 from notes.awareness import note_message_metadata
+from core.analytics import record_event
 from core.interface_language import ui_text, error_text
 from users.learning import confirm_ai_call, finish_ai_call, release_ai_call
 from users.models import AIUsageReservation
@@ -253,6 +254,7 @@ def complete_turn(request, bot, conversation_id, message, emit, *, course_contex
                 else:
                     current = AIChatMessage.objects.create(user=user, bot=bot, conversation_id=conversation_id,
                         role='user', content=message, metadata=stored_user_metadata)
+                    record_event('ai_chat_start', user=user, properties={'bot_id': bot.pk})
             user_event = {'type': 'user_message', 'message_id': current.pk, 'metadata': metadata}
             emit(user_event)
             chat_context = {'conversation_id': str(conversation_id), 'bot_id': bot.pk, 'message_id': current.pk}

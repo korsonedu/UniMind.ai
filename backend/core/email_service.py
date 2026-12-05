@@ -166,17 +166,3 @@ def send_verification_email(email: str, code: str) -> bool:
 def send_email(recipient: str, subject: str, body: str) -> bool:
     """Generic email sender — plain text only."""
     return _send_via_smtp(to=recipient, subject=subject, text=body, html="")
-
-
-def send_membership_notification(email: str, tier: str, expires_at) -> bool:
-    tier_labels = {'free': 'Free', 'starter': 'Starter', 'growth': 'Growth', 'enterprise': 'Enterprise'}
-    label = tier_labels.get(tier, tier)
-    subject = f"UniMind.ai — 会员激活成功 ({label})"
-    if expires_at:
-        expiry_str = expires_at.strftime('%Y-%m-%d %H:%M')
-        message = f"您的 UniMind.ai {label} 会员已激活，有效期至 {expiry_str}。"
-    else:
-        message = f"您的 UniMind.ai {label} 会员已激活，无限期有效。"
-    message += "\n\n如有任何问题，请回复此邮件联系我们。\n\n— UniMind.ai 团队"
-
-    return _send_via_smtp(to=email, subject=subject, text=message, html="")

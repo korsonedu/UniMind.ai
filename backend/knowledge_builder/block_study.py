@@ -265,11 +265,11 @@ def attach_block_resource(user, block, payload, request=None):
     assignment = next((row for row in assignments if row.atom_id == atom_id), None)
     if atom_id is not None and (assignment is None or step_id is not None and assignment.step_id != step_id):
         raise ValidationError('原子点不属于当前知识块或指定步骤。')
-    source_keys = [key for key in ('url', 'public_asset_id', 'marketplace_listing_id', 'course_id', 'library_resource_id')
+    source_keys = [key for key in ('url', 'public_asset_id', 'course_id', 'library_resource_id')
                    if payload.get(key)]
     if len(source_keys) != 1:
-        raise ValidationError('请指定一个网页 URL、公开资产、免费市场资源、站内课程或个人资料。')
-    if source_keys[0] in ('url', 'public_asset_id', 'marketplace_listing_id'):
+        raise ValidationError('请指定一个网页 URL、公开资产、站内课程或个人资料。')
+    if source_keys[0] in ('url', 'public_asset_id'):
         from .public_asset_service import (get_region_preference, import_tree_public_asset,
                                            mount_single_public_asset, resolve_and_store_asset)
 

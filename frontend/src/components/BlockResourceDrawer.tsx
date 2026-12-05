@@ -157,7 +157,6 @@ export function BlockResourceDrawer({
     github: '开源讲义仓库',
     wikipedia: isIntl ? 'Wikipedia' : 'OI-Wiki / 开源学科词条',
     youtube: isIntl ? 'YouTube / OCW' : '公开视频',
-    marketplace: '共享市场',
   };
   const trackLabels: Record<AssetTrack, string> = {
     spine: '🎬 主线配套课',

@@ -5,6 +5,8 @@
 > 最后更新：2026-06-21（四层模型重构）
 > 审计范围：全系统（后端 11 个 Django app + 前端 21+ 页面 + 路由/侧边栏 + Agent 工具权限沙箱）
 
+旧机构所有者、机构启用状态和机构成员权限类已移除。现行权限按登录账号、学习空间和管理入口校验。
+
 ---
 
 ## 一、四层权限模型
@@ -33,7 +35,7 @@ Layer 4  学生         institution_role='student'（或无机构）
 | `growth` | 成长版 |
 | `enterprise` | 企业版（超管等同此方案） |
 
-统一获取用户生效方案：`get_effective_plan_for_user(user)`
+历史缓存函数 `get_effective_plan_for_user(user)` 已移除。
 
 ---
 
@@ -78,26 +80,12 @@ plan_expires_at   : datetime                            （过期时间）
 is_active         : boolean
 max_students      : 属性，free=30, solo=50, plus=200, pro=999999
 student_count     : 属性，institution_role='student' 的人数
-is_plan_active    : 属性，is_active AND 未过期
 invite_slug       : 邀请链接标识
 ```
 
-### 3.2 PLAN_FEATURES 功能矩阵（`backend/users/models.py:237-264`）
+### 3.2 学习功能
 
-```
-free (6):
-  quiz.manual  quiz.exam  wrong.review  basic.stats  ai.generate  course.video
-
-solo (11 = free + 5):
-  + memorix.review  full.report  knowledge.graph  ai.assistant  video.outline
-
-plus (12 = solo + 4):
-  + faq.system  study.room  data.export
-
-pro (27 = plus + 9):
-  + brand.custom  api.access  student.payment  private.deploy  i18n.custom
-    sso.saml  audit.log  dedicated.support  sla.99.9
-```
+现行学习功能由 `backend/users/feature_access.py` 根据账号身份、当前空间和功能开关计算。答疑和自习室已下线，历史记录仍由后台保留。
 
 ---
 
@@ -167,11 +155,11 @@ quota_resource = 'ai_question'
 | `PATCH /users/me/` | IsAuthenticated |
 | `POST /users/me/activate/` | IsAuthenticated |
 | `GET /users/me/weekly-report/` | IsMember |
-| `GET/POST /users/institutions/` | IsPlatformAdmin |
+| `GET /users/institutions/`、`GET /users/institutions/<id>/` | 已移除 |
 | `GET/POST /users/institution/students/` | IsInstitutionAdmin + IsInstitutionActive |
 | `GET /users/institution/me/features/` | IsAuthenticated |
 | `GET /users/institution/me/` | IsInstitutionAdmin + IsInstitutionActive |
-| `GET /users/institutions/overview/` | IsPlatformAdmin |
+| `GET /users/institutions/overview/` | 已移除 |
 | `PATCH /users/institution/me/update/` | IsInstitutionOwner + IsInstitutionActive |
 | `POST /users/institutions/create/` | IsAuthenticated |
 | `POST /users/institution/join-by-slug/` | IsAuthenticated |
@@ -213,9 +201,7 @@ quota_resource = 'ai_question'
 | ai_assistant | AI 对话 | IsMember + HasQuota('ai_call_total') |
 | ai_assistant | 结构化记忆 CRUD | IsMember（仅操作自己的记忆） |
 | ai_assistant | 语义记忆 GET/DELETE | IsMember（含所有权验证） |
-| faq_system | 全部 | IsMember（内联教师/管理员检查用于写操作） |
-| study_room | 全部 | IsMember |
-| notifications | 全部 | IsAuthenticated（广播=IsAdmin） |
+| notifications | 本人站内通知 | IsAuthenticated，按收件人过滤 |
 
 ---
 
@@ -231,49 +217,9 @@ quota_resource = 'ai_question'
 | `RequireInstitution` | 平台管理员 OR（有机构 AND 非学员角色） | → `/` |
 | `FeatureGuard(feature)` | `hasFeature(feature)` | → `/` |
 
-### 6.2 路由守卫矩阵
+### 6.2 当前导航
 
-```
-/                          RequireAuth → HomeRedirect
-/courses, /tests, /articles, /settings    RequireAuth（无 FeatureGuard）
-/qa, /tests/*, /study, /ai, /knowledge-map/*
-/knowledge-map, /course/:id, /tests/review,
-/system-settings, /management,
-/institution/admin                         RequireAuth + RequireAdmin
-/institution, /institution/students        RequireAuth + RequireInstitution
-/invite-codes, /prompt-templates           RequireAuth + RequirePlatformAdmin
-/intro/:slug                               public（无守卫）
-```
-
-### 6.3 侧边栏过滤（`MainLayout.tsx`）
-
-**身份变量：**
-```typescript
-isSuperAdmin  = user.role === 'admin' && !instInfo
-isInstStudent = Boolean(instInfo) && user.institution_role === 'student'
-myPlanLevel   = Math.max(planLevel(user.membership_tier), planLevel(instPlan))
-atLeast(lvl)  = myPlanLevel >= lvl
-```
-
-**学生特殊处理：**
-- 侧边栏/移动端导航：过滤掉 `minPlan` 不满足的项（直接隐藏，不显示锁图标）
-- UpgradeModal：学生完全不渲染
-- 「升级套餐」按钮：学生隐藏
-- 「激活会员」菜单：学生隐藏
-- 机构管理菜单项：仅 `is_institution_admin` 可见
-
-**非学生（教师/owner/独立用户）：**
-- 锁定的功能项显示锁图标，点击唤起 UpgradeModal
-- 「升级套餐」按钮当 `myPlanLevel < 3` 时显示
-- 「激活会员」当非会员时显示
-
-### 6.4 功能到方案映射（`UpgradeModal.tsx`）
-
-```
-solo:  memorix.review, ai.assistant, full.report, knowledge.graph, video.outline
-plus:  faq.system, data.export, study.room
-pro:   brand.custom, api.access, student.payment, private.deploy, i18n.custom, sso.saml, audit.log, dedicated.support, sla.99.9
-```
+学习端根据当前空间和功能权限显示入口。答疑、自习室的旧网址跳转到首页，套餐升级弹窗和激活会员菜单已移除。教研与运营入口见 [管理扩展](../../../admin-extension/README.md)。
 
 ---
 
@@ -281,26 +227,7 @@ pro:   brand.custom, api.access, student.payment, private.deploy, i18n.custom, s
 
 ### 7.1 后端 queryset 过滤模式
 
-所有涉及多机构数据的视图统一使用 `core/utils.py` 的 `apply_institution_filter`：
-
-```python
-def apply_institution_filter(qs, user, request=None, institution_field='institution'):
-    """按机构过滤查询集：机构用户只看本机构数据，无机构用户只看全局数据，
-    平台管理员看全部（可用 preview_institution 预览指定机构）。"""
-    preview_inst_id = None
-    if request:
-        preview_inst_id = request.query_params.get('preview_institution')
-    if preview_inst_id:
-        if not is_platform_admin(user):
-            raise PermissionDenied("仅平台管理员可预览其他机构数据")
-        return qs.filter(**{f'{institution_field}_id': preview_inst_id})
-    if is_platform_admin(user):
-        return qs
-    inst = getattr(user, 'institution', None)
-    if inst:
-        return qs.filter(**{institution_field: inst})
-    return qs.filter(**{f'{institution_field}__isnull': True})
-```
+共享内容通过 `core/utils.py` 的 `apply_institution_filter` 按当前学习空间过滤，平台管理员同样遵循该范围。
 
 **调用方式**：
 ```python
@@ -308,13 +235,9 @@ def get_queryset(self):
     return apply_institution_filter(Model.objects.all(), self.request.user, self.request)
 ```
 
-**过滤逻辑**：
-- `preview_institution` 参数：超管预览模式下，只看指定机构数据
-- 平台管理员（无 preview 参数）：看到全局数据
-- 机构用户：只看到本机构数据（2026-09-13 起不再包含全局数据）
-- 无机构用户：只看到全局数据
-
-**超管预览模式**：前端进入预览时自动给所有 API 请求附加 `?preview_institution=<id>`，后端识别后覆盖超管的"看全部"逻辑。前端实现在 `api.ts` 的 request interceptor + `useInstitutionStore` 的 `setPreviewInstitutionId`。
+- 机构空间使用当前有效成员关系对应的机构范围，课程还受课程授权限制。
+- 个人空间使用部署配置的内容范围。
+- 旧客户端传入的 `preview_institution` 若与实际范围不符，服务端会拒绝请求。
 
 **已覆盖的数据模型**：Course、Album、StartupMaterial、CourseTag、Article。新增带 `institution` 字段的模型必须接入此函数。
 
@@ -433,7 +356,7 @@ admin   : [learning.access, member.access, admin.panel, content.manage, users.ma
 
 ---
 
-## 十一、开发规范
+## 十一、历史开发规范
 
 ### 11.1 新增后端视图时
 
@@ -445,7 +368,7 @@ admin   : [learning.access, member.access, admin.panel, content.manage, users.ma
    - Layer 3（教师+所有者）：`IsInstitutionTeacher` 或 `IsInstitutionAdmin`
    - Layer 4（学生/会员）：`IsMember`（含会员过期检查）
 4. 机构管理数据必须组合 `IsInstitutionActive`（检查机构启用+方案未到期）
-5. 功能门控用 `HasPlanFeature` + `view.required_feature`（基于 `get_effective_plan_for_user`）
+5. 旧方案权限门控见上文历史记录。当前学习授权见 [单平台边界](SINGLE_PLATFORM_TRANSITION.md)。
 6. 消耗性/配额型接口用 `HasQuota` + `view.quota_resource`
 7. queryset 必须做机构数据隔离（见第七节模式）
 
@@ -454,10 +377,4 @@ admin   : [learning.access, member.access, admin.panel, content.manage, users.ma
 1. 在 `App.tsx` 注册路由
 2. 如有功能门控，包裹 `FeatureGuard(feature)`
 3. 如有管理权限要求，包裹对应的 `Require*` 守卫
-4. 侧边栏入口在 `MainLayout.tsx` 的 `navItems` 中添加，标注 `minPlan`（如果有方案要求）
-
-### 11.3 侧边栏规则
-
-- 对学生：`minPlan` 不满足的项**直接隐藏**（不显示锁图标，不触发升级）
-- 对教师/owner：`minPlan` 不满足的项显示锁图标，点击唤起 UpgradeModal
-- 机构管理菜单项（成员管理、维护）仅 `is_institution_admin` 可见
+4. 在 `MainLayout.tsx` 中按当前空间和功能权限显示侧边栏入口

@@ -55,6 +55,11 @@ class InstitutionAuditLog(models.Model):
 
 class InstitutionNotificationConfig(models.Model):
     """机构通知配置 — 到期复习提醒的渠道和频率设置"""
+
+    class Channel(models.TextChoices):
+        EMAIL = 'email', '邮件与浏览器推送'
+        WEB_PUSH = 'web_push', '仅浏览器推送'
+
     institution = models.OneToOneField(
         'Institution', on_delete=models.CASCADE, related_name='notification_config',
         verbose_name='所属机构',
@@ -62,8 +67,8 @@ class InstitutionNotificationConfig(models.Model):
     enabled = models.BooleanField(default=False, verbose_name='启用到期提醒')
     channel = models.CharField(
         max_length=20,
-        choices=[('email', '邮件'), ('feishu', '飞书')],
-        default='email',
+        choices=Channel.choices,
+        default=Channel.EMAIL,
         verbose_name='通知渠道',
     )
     due_threshold = models.IntegerField(

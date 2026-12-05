@@ -43,7 +43,7 @@ const operationNames: Record<string, string> = { 'courses.save': '保存课程',
     <template v-if="meta">
       <Courses v-if="tab === 'courses' || tab === 'modules'" :key="tab" :view="tab" :api="api" :meta="meta" />
       <People v-else-if="tab === 'people'" :api="api" />
-      <Commerce v-else-if="tab === 'products' || tab === 'orders' || tab === 'settings'" :key="tab" :view="tab" :api="api" />
+      <Commerce v-else-if="tab === 'orders' || tab === 'settings'" :key="tab" :view="tab" :api="api" />
       <Teaching v-else-if="tab === 'workbench' || tab === 'tasks'" :key="tab" :view="tab" :api="api" :meta="meta" />
       <Questions v-else-if="tab === 'questions'" :api="api" :meta="meta" />
       <Knowledge v-else-if="tab === 'knowledge'" :api="api" :meta="meta" />

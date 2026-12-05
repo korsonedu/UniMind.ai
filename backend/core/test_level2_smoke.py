@@ -55,25 +55,3 @@ class Level2SmokeTests(TestCase):
         self.assertGreater(self.user.locked_until, timezone.now())
         self.assertEqual(self.client.post('/admin/login/', {'username': self.user.username, 'password': 'Pass12345', 'next': '/admin/'}).status_code, 200)
         self.assertNotIn('_auth_user_id', self.client.session)
-
-
-from django.test import SimpleTestCase
-
-
-class WebsocketSessionSmokeTests(SimpleTestCase):
-    async def test_revoked_session_closes_before_delivering_next_message(self):
-        from types import SimpleNamespace
-        from unittest.mock import AsyncMock
-        from core.ws_auth import TokenAuthMiddleware
-
-        delivered = []
-        async def consumer(scope, receive, send):
-            delivered.append(await receive())
-            await send({'type': 'websocket.accept'})
-            delivered.append(await receive())
-        receive = AsyncMock(side_effect=[{'type': 'websocket.connect'}, {'type': 'websocket.receive', 'text': 'private'}])
-        send = AsyncMock()
-        with patch('core.ws_auth.get_user_from_token', new=AsyncMock(side_effect=[SimpleNamespace(is_authenticated=True), None])):
-            await TokenAuthMiddleware(consumer)({'cookies': {'auth_token': 'smoke'}}, receive, send)
-        self.assertEqual(delivered[-1], {'type': 'websocket.disconnect', 'code': 4001})
-        send.assert_any_await({'type': 'websocket.close', 'code': 4001})

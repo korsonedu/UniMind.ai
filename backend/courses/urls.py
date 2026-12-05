@@ -2,7 +2,6 @@ from django.urls import path
 from .views import (
     CourseListCreateView, CourseDetailView, CourseReorderView,
     AlbumListCreateView, AlbumDetailView, AlbumCoursesView,
-    StartupMaterialListCreateView, StartupMaterialDetailView,
     VideoProgressUpdateView,
     CourseOutlineView, CourseTranscriptView,
     OSSMultipartInitView, OSSMultipartCompleteView, OSSMultipartAbortView,
@@ -41,7 +40,5 @@ urlpatterns = [
     path('albums/', AlbumListCreateView.as_view(), name='album-list'),
     path('albums/<int:pk>/', AlbumDetailView.as_view(), name='album-detail'),
     path('albums/<int:album_id>/courses/', AlbumCoursesView.as_view(), name='album-courses'),
-    path('startup-materials/', StartupMaterialListCreateView.as_view(), name='startup-material-list'),
-    path('startup-materials/<int:pk>/', StartupMaterialDetailView.as_view(), name='startup-material-detail'),
     path('<int:pk>/progress/', VideoProgressUpdateView.as_view(), name='video-progress-update'),
 ]

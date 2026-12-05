@@ -361,26 +361,17 @@ def test_catalog_import_and_block_patch_validate_bindings(tree, user, auth_clien
 
 
 @override_settings(ROOT_URLCONF='knowledge_builder.urls')
-def test_import_free_marketplace_only_and_owner_access(tree, user, auth_client):
+def test_retired_marketplace_is_not_available_for_import(tree, auth_client):
     from quizzes.models import MarketplaceListing
-    free = MarketplaceListing.objects.create(title='极限习题', subject=tree.subject,
+    listing = MarketplaceListing.objects.create(title='极限习题', subject=tree.subject,
         content_type='question_set', status='published', license_type='free')
-    paid = MarketplaceListing.objects.create(title='极限付费课', subject=tree.subject,
-        content_type='course', status='published', license_type='one_time')
-    draft = MarketplaceListing.objects.create(title='极限草稿课', subject=tree.subject,
-        content_type='course', status='draft', license_type='free')
-    path = f'/{tree.pk}/public-assets/'
-    response = auth_client.post(path, {'marketplace_listing_id': free.pk}, format='json')
-    assert response.status_code == 201
-    resource = models.BlockResource.objects.get(pk=response.data['resources'][0]['id'])
-    assert resource.source_kind == 'marketplace' and resource.marketplace_listing_id == free.pk
-    assert resource.url == '/courses'
-    for listing in (paid, draft):
+    public_assets = f'/{tree.pk}/public-assets/'
+    block_resources = f'/{tree.pk}/blocks/{tree.blocks.first().pk}/resources/'
+    assert 'marketplace_listings' not in auth_client.get(public_assets).data
+    for path in (public_assets, block_resources):
         assert auth_client.post(path, {'marketplace_listing_id': listing.pk}, format='json').status_code == 400
-    other = get_user_model().objects.create_user(username='public_asset_other')
-    auth_client.force_authenticate(user=other)
-    assert auth_client.get(path).status_code == 404
-    assert auth_client.post(path, {'marketplace_listing_id': free.pk}, format='json').status_code == 404
+    assert not tree.block_resources.exists()
+    assert MarketplaceListing.objects.filter(pk=listing.pk).exists()
 
 
 @override_settings(ROOT_URLCONF='knowledge_builder.urls', UNIMIND_CONTENT_INSTITUTION_ID='global')
@@ -404,7 +395,7 @@ def test_album_import_preserves_all_published_episodes(tree, auth_client):
 
 
 @override_settings(UNIMIND_CONTENT_INSTITUTION_ID='global')
-def test_pipeline_reuses_imported_three_tracks_and_marketplace(
+def test_pipeline_reuses_imported_three_tracks_without_marketplace(
         tree, user, monkeypatch, isolated_public_catalog):
     from ai_engine.ai_service import AIService
     from knowledge_builder.pipeline import create_build, run_build
@@ -433,7 +424,7 @@ def test_pipeline_reuses_imported_three_tracks_and_marketplace(
     assert {'spine', 'spotlight', 'wiki'} <= set(resources.values_list('asset_track', flat=True))
     assert {imported['public_asset'].pk, spotlight.pk, wiki.pk} <= set(
         resources.values_list('public_asset_id', flat=True))
-    assert resources.filter(source_kind='marketplace', marketplace_listing_id=listing.pk, url='/courses').exists()
+    assert not resources.filter(source_kind='marketplace', marketplace_listing_id=listing.pk).exists()
     assert not resources.filter(region_scope='intl').exists()
 
 

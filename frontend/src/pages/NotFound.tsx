@@ -6,7 +6,7 @@ import '@/styles/not-found.css';
 export default function NotFound() {
   useLocale();
   return (
-    <PageWrapper title="404" subtitle={t('页面不存在')}>
+    <PageWrapper title="404">
       <div className="flex flex-col items-center justify-center py-16 text-center">
         <p className="um-not-found-phase text-6xl font-bold text-muted-foreground/30" aria-label="404">
           <span aria-hidden="true">404</span>

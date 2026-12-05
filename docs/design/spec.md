@@ -1,7 +1,7 @@
 # UniMind 产品与品牌设计规范
 
 > v1.0 — 2026-06-17
-> 本规范是 UniMind 前端实现的唯一设计来源。所有 PR/audit 以此为准。
+> 本文记录品牌与界面设计基线。当前产品入口见 [README](../../README.md)。
 
 ---
 
@@ -304,50 +304,7 @@ Avatar           | rounded-full    | 9999px
 
 ## 8. 页面类型与路由
 
-### 8.1 产品页面（适用本规范全部条款）
-
-| 页面 | 路由 | PageWrapper | 内容宽度 |
-|------|------|-------------|---------|
-| 我的作业 | `/my-assignments` | ✅ | `max-w-2xl` |
-| 学习计划 | `/plan` | ✅ | `max-w-2xl` |
-| 学生首页 | `/` (学生) | ✅ | `max-w-2xl` |
-| 课程中心 | `/courses` | ✅ | `max-w-4xl` |
-| 文章中心 | `/articles` | ✅ | `max-w-4xl` |
-| 模拟考试 | `/mock-exam` | ✅ | `max-w-4xl` |
-| 资产中心 | `/asset-hub` | ❌ | `max-w-4xl` |
-| 刷题天梯 | `/tests` | ✅ | `max-w-6xl` |
-| 错题本 | `/wrong-review` | ✅ | `max-w-6xl` |
-| 成绩册 | `/gradebook` | ✅ | `max-w-6xl` |
-| 机构管理 | `/institution/admin` | ❌ | `max-w-6xl` |
-| 机构看板 | `/institution` | ❌ | `max-w-6xl` |
-| 教师题库 | `/questions` | ❌ | `max-w-6xl` |
-| 教师作业 | `/assignments` | ❌ | `max-w-4xl` |
-| 知识地图 | `/knowledge-map` | ✅ | `w-full` |
-| 工作台 | `/workbench` | ❌ | `w-full` |
-| 答疑系统 | `/qa` | ✅ | `max-w-5xl` |
-| 自习室 | `/study` | — | 专用布局 |
-| 诊断测试 | `/diagnostic` | ❌ | 专用布局 |
-
-### 8.2 独立页面（适用 §1-3，不适用 §4-7 产品条款）
-
-- Landing `/`（未登录）
-- Login `/login`
-- Register `/register`
-- Pricing `/pricing`
-- Checkout `/checkout`
-- PaymentResult `/payment-result`
-- Memorix `/memorix`
-- InstitutionHome `/intro/:slug`
-- PromoPlus `/promo-plus`
-
-### 8.3 管理页面（适用 §1-6，宽松执行 §7）
-
-- Maintenance `/management`
-- PlatformAnalytics `/platform-analytics`
-- SystemSettings `/system-settings`
-- AuditLogs `/audit-logs`
-- InviteCodeAdmin `/invite-codes`
-- PromptTemplatesAdmin `/prompt-templates`
+学习端的页面和路由见 [README 的当前入口](../../README.md)。教学管理使用 Directus 管理扩展，历史数据管理入口为 Django 后台。
 
 ---
 
