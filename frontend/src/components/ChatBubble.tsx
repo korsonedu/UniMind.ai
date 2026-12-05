@@ -142,7 +142,7 @@ const ChatBubble: React.FC<ChatBubbleProps> = React.memo(({
             <div className={cn(
               "prose prose-sm max-w-full text-left overflow-x-auto",
               "prose-p:my-0.5 prose-p:leading-relaxed",
-              isUser ? "prose-p:text-background prose-strong:text-background prose-li:text-background" : "prose-p:text-foreground prose-strong:text-foreground prose-li:text-foreground",
+              isUser ? "prose-p:text-background prose-strong:text-background prose-li:text-background" : "dark:prose-invert prose-p:text-foreground prose-strong:text-foreground prose-li:text-foreground",
               "prose-headings:font-bold prose-headings:tracking-tight",
               "prose-table:text-xs prose-table:border-collapse prose-table:my-2 prose-table:min-w-[200px]",
               "prose-th:px-2.5 prose-th:py-1.5 prose-th:text-left prose-th:font-bold prose-th:bg-primary/5 prose-th:border prose-th:border-border prose-th:whitespace-nowrap",
