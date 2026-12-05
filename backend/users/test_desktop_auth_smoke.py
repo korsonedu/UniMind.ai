@@ -1,11 +1,13 @@
 import base64
 import hashlib
 import secrets
+from datetime import timedelta
 from urllib.parse import parse_qs, urlsplit
 from unittest.mock import patch
 
 from django.core.cache import cache
 from django.test import Client, TestCase, override_settings
+from django.utils import timezone
 from rest_framework.authtoken.models import Token
 
 from users.models import User
@@ -50,6 +52,29 @@ class DesktopAuthSmokeTests(TestCase):
         return (client or self.client).post('/api/users/desktop-auth/exchange/', {
             'code': code, 'code_verifier': verifier or self.verifier,
         }, content_type='application/json', **headers)
+
+    def test_remembered_desktop_renews_after_idle_and_can_log_out(self):
+        _, code = self.authorize()
+        app = Client(enforce_csrf_checks=True)
+        exchange = self.exchange(code, client=app, HTTP_X_UNIMIND_REMEMBER_DEVICE='1')
+        self.assertEqual(exchange.status_code, 200)
+        key = exchange.cookies['auth_token'].value
+        LoginSession.objects.filter(pk=key).update(last_seen_at=timezone.now() - timedelta(days=1))
+        self.assertEqual(app.get('/api/users/me/').status_code, 401)
+        path = '/api/users/desktop-auth/session/'
+        self.assertEqual(app.post(path, {}, content_type='application/json',
+                                  HTTP_ORIGIN='https://other.example').status_code, 403)
+        renewed = app.post(path, {}, content_type='application/json')
+        self.assertEqual(renewed.status_code, 200)
+        remembered = exchange.cookies['desktop_refresh']
+        self.assertEqual(remembered['path'], path)
+        self.assertTrue(remembered['httponly'])
+        self.assertNotEqual(renewed.cookies['auth_token'].value, key)
+        self.assertEqual(app.get('/api/users/me/').json()['id'], self.user.pk)
+        self.assertEqual(app.delete(path, {}, content_type='application/json').status_code, 200)
+        app.cookies['desktop_refresh'] = remembered.value
+        self.assertEqual(app.post(path, {}, content_type='application/json').status_code, 401)
+        self.assertEqual(self.client.get('/api/users/me/').status_code, 200)
 
     def test_success_cookie_token_preservation_duplicate_confirmation_and_replay(self):
         token = LoginSession.issue(self.user)

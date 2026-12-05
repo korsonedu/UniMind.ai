@@ -14,7 +14,7 @@ interface AuthLayoutProps {
   focused?: boolean;
   phoneLogin?: boolean;
   hideLegal?: boolean;
-  accountForm?: 'login' | 'register';
+  accountForm?: 'login' | 'register' | 'desktop-authorize';
 }
 
 export const AuthLayout = ({ children, title, subtitle, footer, focused = false, phoneLogin = false, hideLegal = false, accountForm }: AuthLayoutProps) => {

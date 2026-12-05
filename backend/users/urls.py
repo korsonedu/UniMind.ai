@@ -38,6 +38,7 @@ urlpatterns = [
     path('desktop-auth/confirm/', desktop.confirm, name='desktop-auth-confirm'),
     path('desktop-auth/start/', desktop.start, name='desktop-auth-start'),
     path('desktop-auth/exchange/', desktop.exchange, name='desktop-auth-exchange'),
+    path('desktop-auth/session/', desktop.device_session, name='desktop-auth-session'),
     path('register/', RegisterView.as_view(), name='register'),
     path('login/', LoginView.as_view(), name='login'),
     path('login-by-code/', LoginByCodeView.as_view(), name='login-by-code'),
