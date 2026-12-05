@@ -60,7 +60,7 @@ export default function Legal() {
   const translated = !!reference && !showOriginal;
   return (
     <PageWrapper title={translated ? reference!.title : t(doc.title)}>
-      <article className="prose prose-slate max-w-3xl mx-auto py-8">
+      <article className="prose prose-slate dark:prose-invert max-w-3xl mx-auto py-8">
         {locale === 'en' && <p className="text-muted-foreground">{translated ? t('英文参考译文，来源于发布版本 {0}，不替换原文。', { 0: reference!.source_version }) : t('正文按发布时的原语言展示。')}</p>}
         {reference && <button type="button" className="text-primary underline" onClick={() => setShowOriginal(value => !value)}>{translated ? t('查看发布原文') : t('查看英文参考译文')}</button>}
         <p className="text-muted-foreground">
