@@ -74,7 +74,8 @@
     "@capacitor/android": "^8.6.2",
     "@capacitor/app": "^8.1.2",
     "@capacitor/core": "^8.6.2",
-    "@capacitor/preferences": "^8.0.1"
+    "@capacitor/preferences": "^8.0.1",
+    "@capgo/capacitor-updater": "8.54.2"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.1",
