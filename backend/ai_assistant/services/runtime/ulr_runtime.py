@@ -17,7 +17,7 @@ from ai_assistant.prompt_sync import load_xiaoyu_image_prompt
 from ai_assistant.services.decision.teaching_reply import teaching_turn_instructions
 from ai_assistant.services.facts import teaching_sidecar
 from ai_assistant.services.facts.asset_citations import asset_citations, tool_citation_rows
-from ai_assistant.services.html_artifact_review import (
+from ai_assistant.services.runtime.html_artifact_review import (
     ARTIFACT_PREFILL, SOURCE_REQUEST, artifact_source, normalize_artifact, review_and_refine,
 )
 from ai_assistant.services.dsh_cards import data_card, item
@@ -29,7 +29,7 @@ from ai_assistant.services.language import message_language
 from ai_assistant.services.learning_experiments import EXPERIMENT_BUILDERS, EXERCISE_REQUEST, VISUAL_DEMO_REQUEST
 from ai_assistant.services.learning_knowledge import probe_question_in_reply
 from ai_assistant.services.project_learning_tools import PROGRESS_STRATEGY_TOOL, planning_for_chat
-from ai_assistant.services.mechanics_scene import SCENE_PROMPT, is_mechanics_brief, render_mechanics_scene
+from ai_assistant.services.views.mechanics_scene import SCENE_PROMPT, is_mechanics_brief, render_mechanics_scene
 from ai_assistant.services.views.cards import learning_path_card
 from ai_assistant.services.views.ulr_artifacts import TurnArtifacts
 from ai_assistant.services.runtime.tool_routing import ulr_tool_sort_key

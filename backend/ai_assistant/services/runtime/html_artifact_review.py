@@ -7,8 +7,8 @@ from time import monotonic
 from ai_engine.config import XIAOYU_ARTIFACT_GENERATE
 from ai_engine.observability import log_ai_operation
 from ai_engine.service import AICallError, AIEngine
-from .learning_experiment_review import review_screenshots
-from .learning_worker import run
+from ..learning_experiment_review import review_screenshots
+from ..learning_worker import run
 
 
 ARTIFACT_BLOCK = re.compile(r'^\x60{3}xiaoyu-artifact[ \t]*\r?\n(.*?)^\x60{3}[ \t\r]*$', re.M | re.S)
