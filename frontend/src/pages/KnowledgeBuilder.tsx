@@ -488,7 +488,7 @@ export default function KnowledgeBuilder() {
         ) : !activeBuildId || !effectiveSummary ? (
           <div className="kb-state-card">
             <h2>{t('还没有可用的学科知识结构')}</h2>
-            <p>{t('点击右上角“新建学科”，即可为任意科目自动构建结构化 431 知识图谱。')}</p>
+            <p>{t('新建学科后，可为所选主题构建包含知识点和前置关系的图谱。')}</p>
             <Button type="button" onClick={() => setCreateOpen(true)}>
               <Plus size={15} className="mr-1.5" />
               {t('立即新建学科')}

@@ -211,6 +211,7 @@ function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGrap
   const progress = useMemo(() => adapted && deriveBlockStates(adapted.blocks, adapted.edges, graphState.blockProgress), [adapted, graphState]);
   const projectSessions = useMemo(() => chat.sessions.filter(session => session.projectId === projectId), [chat.sessions, projectId]);
   const matches = useMemo(() => matchBlockSessions(blocks ?? [], projectSessions, graphState.stageByBlock), [blocks, projectSessions, graphState]);
+  const hasGeneralConversation = projectSessions.some(session => session.learningActivity?.block_id === undefined && !matches.bySession.has(session.id));
   const projectViewMode = buildId && preferredView !== 'chat' ? 'graph' : 'chat';
   const boundBlockId = chat.learningActivity?.block_id;
   const legacyBlockId = !boundBlockId && projectViewMode === 'chat' ? matches.bySession.get(chat.activeSessionId ?? -1) : undefined;
@@ -388,7 +389,7 @@ function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGrap
           : chat.messages.length > 0 && renderIntake(true),
         renderEmpty: (onSend, canSend) => !buildId && project
           ? renderIntake()
-          : !activeBlock && query.data && <WorkbenchOverviewBanner
+          : !activeBlock && !hasGeneralConversation && query.data && <WorkbenchOverviewBanner
             projectId={projectId} totalCount={query.data.total_count} selected={selected} canSend={canSend} onSend={onSend} />,
       }} />
   </WorkbenchCitationContext.Provider>;

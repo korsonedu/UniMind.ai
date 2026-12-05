@@ -176,7 +176,7 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
             </ul></Collapse>
           </section>;
         })}
-        <div className="um-agent-section-label" data-empty-free={uncategorized.length === 0 || undefined}><span>{t('自由对话')}</span></div>
+        <div className="um-agent-section-label"><span>{t('自由对话')}</span><button type="button" className="um-agent-icon-button" data-session-new aria-label={t('新建自由对话')} title={t('新建自由对话')} onClick={() => onNew()}><Plus size={15} /></button></div>
       </>
       <ul>{uncategorized.map(session => renderSession(session))}</ul>
       {!uncategorized.length && <p className="um-agent-project-hint" data-empty-free={controls.projects.length > 0 || undefined}>{t('暂无对话')}</p>}

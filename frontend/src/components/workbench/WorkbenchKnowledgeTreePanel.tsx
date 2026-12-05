@@ -93,9 +93,14 @@ export function WorkbenchKnowledgeTreePanel({ projectId, projectTitle, selected,
             {tree.grounding_mode === 'source_grounded' && <span>{t('资料驱动')}</span>}
             <span>{t(trackLabels[tree.build_track])}</span>
           </div>
-          {isBuildingMotherTree(tree) && <p className="um-wb-studio-status" role="status">
-            {t(tree.status === 'PENDING' ? '等待构建' : stageLabels[tree.current_stage] ?? '正在构建…')}
-          </p>}
+          {isBuildingMotherTree(tree) && <div className="um-wb-mother-tree-progress">
+            <p className="um-wb-studio-status" role="status">
+              <span key={tree.status === 'PENDING' ? tree.status : tree.current_stage}>
+                {t(tree.status === 'PENDING' ? '等待构建' : stageLabels[tree.current_stage] ?? '正在构建…')}
+              </span>
+            </p>
+            <div className="um-wb-mother-tree-progress-track" aria-hidden="true" />
+          </div>}
           {tree.status === 'FAILED' && <div className="um-wb-note-editor">
             <p className="um-wb-error" role="alert">{tree.error_message || t('知识母树构建失败')}</p>
             {tree.can_resume && <button className="um-agent-button" type="button"
