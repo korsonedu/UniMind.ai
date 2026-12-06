@@ -408,3 +408,14 @@ def _ulr_experiment_tool(tool):
 
 # ULR uses the fallback text if a generated card fails verification.
 ULR_EXPERIMENT_TOOLS = [_ulr_experiment_tool(tool) for tool in EXPERIMENT_TOOLS]
+
+
+def experiment_stage_tool(tool, *, implementation):
+    fields = ('design_id', 'script', 'checks') if implementation else ('design_html',)
+    fields = ('title', *fields, 'fallback_text')
+    function = tool['function']
+    properties = function['parameters']['properties']
+    return {**tool, 'function': {**function, 'parameters': {
+        'type': 'object', 'required': list(fields), 'additionalProperties': False,
+        'properties': {field: properties[field] for field in fields},
+    }}}
