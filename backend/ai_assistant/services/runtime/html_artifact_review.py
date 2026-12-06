@@ -39,9 +39,9 @@ def normalize_artifact(content, brief):
     return content[:block.start()] + '```xiaoyu-artifact\n' + content[block.start(1):]
 
 
-def browser_preview(source, *, capture):
+def browser_preview(source, *, capture, max_height=1200):
     return run('learning_experiment_preview.py', {
-        'kind': 'static_artifact', 'document': source, 'capture_screenshots': capture,
+        'kind': 'static_artifact', 'document': source, 'capture_screenshots': capture, 'max_height': max_height,
     }, max_output_bytes=2 * 1024 * 1024 if capture else 65536)
 
 

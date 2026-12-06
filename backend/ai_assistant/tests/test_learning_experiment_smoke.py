@@ -258,6 +258,14 @@ def test_experiment_document_is_opaque_and_state_is_escaped():
     assert 'window.unimind' in document
 
 
+def test_design_preview_uses_the_interactive_frame_height():
+    from ai_assistant.services.learning_experiment_preview import run
+    draft = {'kind': 'static_artifact', 'document': '<div style="height:850px">实验</div>'}
+    assert run(draft)['ok']
+    report = run({**draft, 'max_height': 800})
+    assert not report['ok'] and any('800px' in error for error in report['errors'])
+
+
 @pytest.mark.parametrize('capture_screenshots', [False, True])
 def test_tall_balance_sheet_preview_and_screenshots(capture_screenshots):
     from ai_assistant.services.learning_experiment_preview import run

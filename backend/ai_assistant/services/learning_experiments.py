@@ -229,7 +229,7 @@ def execute(user, name, arguments, chat_context, *, artifacts=None, designs=None
             raise ValidationError('设计稿只接受静态 HTML/CSS，不能包含事件脚本。')
         style = Path(__file__).with_name('learning_experiment.css').read_text()
         try:
-            report = browser_preview(f'<style>{style}</style>{source}', capture=False)
+            report = browser_preview(f'<style>{style}</style>{source}', capture=False, max_height=800)
         except (subprocess.TimeoutExpired, OSError, ValueError):
             return {'error': '设计稿预览不可用，请先提供文字讲解。'}
         if not report['ok']:

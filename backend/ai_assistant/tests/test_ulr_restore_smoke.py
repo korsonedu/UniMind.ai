@@ -164,7 +164,8 @@ def test_native_restore_and_retirement_gate(user, settings, tmp_path):
         env={**backup_env, 'UNIMIND_DSH_STATE_DIR': str(tmp_path / 'missing-state')},
         capture_output=True, text=True, timeout=60)
     assert failed_backup.returncode != 0
-    assert not list((tmp_path / 'backups').iterdir())
+    assert {path.name for path in (tmp_path / 'backups').iterdir()} == {'.staging'}
+    assert not list((tmp_path / 'backups' / '.staging').iterdir())
     saved = subprocess.run(backup_command, env=backup_env, capture_output=True, text=True, timeout=60)
     assert saved.returncode == 0, saved.stderr
     backup, = (tmp_path / 'backups').glob('*.sql.gz')
@@ -175,11 +176,20 @@ def test_native_restore_and_retirement_gate(user, settings, tmp_path):
     archive = backup.with_name(f'files_{timestamp}.tar.gz')
     archive_hash = hashlib.sha256(archive.read_bytes()).hexdigest()
     assert archive.with_suffix('.gz.sha256').read_text().split()[0] == archive_hash
+    unpublished = backup.parent / '.staging' / '.snapshot.unpublished' / 'files_pending.tar.gz'
+    expired = backup.parent / 'files_expired.tar.gz'
+    unpublished.parent.mkdir()
+    expired_at = timezone.now().timestamp() - 9 * 86400
+    for path in (unpublished, expired):
+        path.write_bytes(b'synthetic archive')
+        os.utime(path, (expired_at, expired_at))
     with subprocess.Popen(backup_command, env=backup_env, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as first, \
             subprocess.Popen(backup_command, env=backup_env, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as second:
         for process in (first, second):
             _, error = process.communicate(timeout=60)
             assert process.returncode == 0, error.decode()
+    assert not expired.exists() and unpublished.read_bytes() == b'synthetic archive'
+    assert list(unpublished.parent.parent.iterdir()) == [unpublished.parent]
     backups = sorted(backup.parent.glob(f"{env['DB_NAME']}_20261125_090000_*.sql.gz"))
     assert len(backups) == 3 and backup in backups
     for item in backups:

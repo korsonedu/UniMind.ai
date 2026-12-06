@@ -40,6 +40,7 @@ DIAGRAM_LAYOUT = '''body => {
 
 def preview_static_artifact(data):
     source = data['document']
+    max_height = data.get('max_height', 1200)
     if re.search(r'<\s*(?:script|iframe|frame|object|embed|link|base|form|svg|canvas|img|video|audio)\b', source, re.I):
         return {'ok': False, 'errors': ['静态图包含可执行、可导航或外部资源元素，请改为自包含的 HTML/CSS。'],
                 'screenshots': []}
@@ -99,8 +100,8 @@ def preview_static_artifact(data):
                 if issue not in errors:
                     errors.append(issue)
             height = details['height']
-            if height < 20 or height > 1200:
-                errors.append(f'{width}px 画面高度 {height}px，超出可完整预览的范围。')
+            if height < 20 or height > max_height:
+                errors.append(f'{width}px 画面高度 {height}px，完整预览允许 20 至 {max_height}px。')
                 continue
             if data.get('capture_screenshots'):
                 png = page.screenshot(clip={'x': 0, 'y': 0, 'width': width, 'height': height},
