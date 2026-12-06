@@ -1,6 +1,6 @@
 from rest_framework import serializers
 from .models import (
-    Question, KnowledgePoint, ContentPipelineTask, KnowledgeEdge,
+    Question, KnowledgePoint, ContentPipelineTask, KnowledgeEdge, UserQuestionStatus,
 )
 
 class KnowledgePointSerializer(serializers.ModelSerializer):

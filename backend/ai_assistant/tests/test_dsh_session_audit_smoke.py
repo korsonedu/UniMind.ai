@@ -15,6 +15,12 @@ from ai_assistant.models import AIChatMessage, Bot, Conversation, ConversationPr
 from users.models import AIUsageReservation, CourseStudentStatus, WeeklyAIQuotaConfig, WeeklyAIUsage
 
 
+def post_pipeline(client, operation, task_id, **data):
+    return client.post(f'/api/backoffice/operations/pipeline.{operation}/', {
+        'id': task_id, 'request_id': str(uuid4()), **data,
+    }, format='json')
+
+
 @pytest.mark.django_db
 def test_legacy_arc_settles_its_result_with_the_review_draft(user, settings, django_capture_on_commit_callbacks):
     from django.test import override_settings
@@ -90,10 +96,11 @@ def test_ulr_reuses_legacy_bulk_delivery_and_settles_all_questions_together(admi
     settings.UNIMIND_LEARNING_RUNTIME = 'ulr'
     settings.UNIMIND_DSH_ENABLED = False
     settings.UNIMIND_DIRECTUS_ADMIN_MAP = {str(uuid4()): admin_user.pk, str(uuid4()): user.pk}
+    settings.UNIMIND_CONTENT_INSTITUTION_ID = 'global'
     subject = '合成批量出题'
     for index in range(2):
         KnowledgePoint.objects.create(name=f'合成考点 {index}', code=f'BULK-{index}', subject=subject)
-    failed, resumed = [ContentPipelineTask.objects.create(created_by=user, title=subject, task_type='ai_generate',
+    failed, resumed = [ContentPipelineTask.objects.create(created_by=admin_user, title=subject, task_type='ai_generate',
         status='running', payload={'bulk_mode': True, 'subject': subject, 'total_target': 20,
             'difficulty_dist': {'normal': 1}, 'type_dist': {'objective': 1}}) for _ in range(2)]
     running, release = Event(), Event()
@@ -161,7 +168,7 @@ def test_ulr_reuses_legacy_bulk_delivery_and_settles_all_questions_together(admi
                         assert author.call_count == prior_calls + 1 and not Question.objects.exists()
                         ContentPipelineTask.objects.filter(pk=resumed.pk).update(updated_at=timezone.now() - timedelta(hours=1))
                         with patch.object(run_bulk_pipeline_task, 'delay') as queued:
-                            response = admin_client.post(f'/api/quizzes/admin/pipeline-tasks/{resumed.pk}/retry/')
+                            response = post_pipeline(admin_client, 'retry', resumed.pk)
                         assert response.status_code == 200 and response.data['id'] == resumed.pk
                         queued.assert_not_called()
                     finally:
@@ -181,12 +188,7 @@ def test_ulr_reuses_legacy_bulk_delivery_and_settles_all_questions_together(admi
 
 @pytest.mark.django_db(transaction=True)
 def test_dsh_migration_gate_holds_failed_legacy_bulk_after_partial_publication(admin_client, admin_user, user, settings, tmp_path):
-    from types import SimpleNamespace
-
-    from django.db import connection, transaction
-    from rest_framework.exceptions import ValidationError
-
-    from backoffice import teaching
+    from django.db import connection
     from quizzes.models import ContentPipelineTask, KnowledgePoint, Question
     from quizzes.services import bulk_pipeline
     from quizzes.tasks import run_bulk_pipeline_task
@@ -225,10 +227,8 @@ def test_dsh_migration_gate_holds_failed_legacy_bulk_after_partial_publication(a
     assert audit['blockers'] == {'unsettled_legacy_question_pipelines': 1}
     assert audit['unsettled_question_pipeline_ids'] == [task.pk]
     with patch.object(run_bulk_pipeline_task, 'delay') as queue, patch('backoffice.tasks.run_teaching_task.delay') as teaching_queue:
-        response = admin_client.post(f'/api/quizzes/admin/pipeline-tasks/{task.pk}/retry/')
-        assert response.status_code == 409, response.data
-        with transaction.atomic(), pytest.raises(ValidationError, match='可能已经入库'):
-            teaching.retry(SimpleNamespace(user=admin_user), {'id': task.pk, 'request_id': str(uuid4())})
+        response = post_pipeline(admin_client, 'retry', task.pk)
+        assert response.status_code == 400 and '可能已经入库' in str(response.data)
         queue.assert_not_called()
         teaching_queue.assert_not_called()
     task.refresh_from_db()
@@ -240,9 +240,8 @@ def test_dsh_migration_gate_holds_failed_legacy_bulk_after_partial_publication(a
                      review_reference='synthetic-review-1', stdout=StringIO())
         with patch.object(run_bulk_pipeline_task, 'delay') as queue, \
                 patch.object(bulk_pipeline, '_author_generate') as author:
-            assert admin_client.post(f'/api/quizzes/admin/pipeline-tasks/{task.pk}/retry/').status_code == 200
-            with transaction.atomic(), pytest.raises(ValidationError, match='已经结案'):
-                teaching.retry(SimpleNamespace(user=admin_user), {'id': task.pk, 'request_id': str(uuid4())})
+            response = post_pipeline(admin_client, 'retry', task.pk)
+            assert response.status_code == 400 and '已经结案' in str(response.data)
             run_bulk_pipeline_task(task.pk, subject, 20, {'normal': 1}, {'objective': 1})
             queue.assert_not_called()
             author.assert_not_called()
@@ -252,14 +251,10 @@ def test_dsh_migration_gate_holds_failed_legacy_bulk_after_partial_publication(a
     workbench = ContentPipelineTask.objects.create(**fields, status='failed', progress=8,
         payload={**payload, 'current_stage': 'quotas_assigned'})
     with patch.object(run_bulk_pipeline_task, 'delay') as queue, patch('backoffice.tasks.run_teaching_task.delay') as other_queue:
-        url = f'/api/quizzes/admin/pipeline-tasks/{early.pk}/retry/'
-        response = admin_client.post(url)
-        assert response.status_code == 202 and response.data['id'] == early.pk, response.data
-        assert admin_client.post(url).status_code == 200
-        for _ in range(2):
-            with transaction.atomic():
-                resumed = teaching.retry(SimpleNamespace(user=admin_user), {'id': workbench.pk, 'request_id': str(uuid4())})
-            assert resumed['id'] == workbench.pk
+        for saved in (early, workbench):
+            for _ in range(2):
+                response = post_pipeline(admin_client, 'retry', saved.pk)
+                assert response.status_code == 200 and response.data['id'] == saved.pk, response.data
         assert [job.kwargs['task_id'] for job in queue.call_args_list] == [early.pk, workbench.pk]
         other_queue.assert_not_called()
     assert ContentPipelineTask.objects.count() == 3
@@ -272,7 +267,7 @@ def test_dsh_migration_gate_holds_failed_legacy_bulk_after_partial_publication(a
     expected = [unknown.pk] if connection.vendor == 'postgresql' else [task.pk, unknown.pk]
     assert json.loads(report.getvalue())['unsettled_question_pipeline_ids'] == expected
     with patch.object(run_bulk_pipeline_task, 'delay') as queue:
-        assert admin_client.post(f'/api/quizzes/admin/pipeline-tasks/{unknown.pk}/retry/').status_code == 409
+        assert post_pipeline(admin_client, 'retry', unknown.pk).status_code == 400
         queue.assert_not_called()
     if connection.vendor == 'postgresql':
         call_command('settle_legacy_bulk_task', unknown.pk, legacy_workers_stopped=True,
@@ -293,25 +288,26 @@ def test_ulr_requeues_a_lost_bulk_delivery_on_the_original_task(admin_client, ad
 
     settings.UNIMIND_LEARNING_RUNTIME = 'ulr'
     settings.UNIMIND_DSH_ENABLED = False
+    settings.UNIMIND_CONTENT_INSTITUTION_ID = 'global'
     settings.UNIMIND_DIRECTUS_ADMIN_MAP = {str(uuid4()): admin_user.pk, str(uuid4()): user.pk}
     point = KnowledgePoint.objects.create(name='合成考点', code='BULK-RECOVER', subject='合成学科')
     body = {'subject': point.subject, 'total_target': 1, 'difficulty_dist': {'normal': 1},
             'type_dist': {'objective': 1}, 'kp_code': point.code}
+    task = ContentPipelineTask.objects.create(created_by=admin_user, title=point.subject, task_type='ai_generate',
+        status='pending', payload={**body, 'bulk_mode': True})
     with patch.object(run_bulk_pipeline_task, 'delay') as queued:
-        launched = admin_client.post('/api/quizzes/admin/bulk-pipeline/', body, format='json')
-        assert launched.status_code == 201, launched.data
-        task = ContentPipelineTask.objects.get(pk=launched.data['task_id'])
-        url = f'/api/quizzes/admin/pipeline-tasks/{task.pk}/retry/'
-        assert admin_client.post(url).status_code == 200 and queued.call_count == 1
+        first = post_pipeline(admin_client, 'retry', task.pk)
+        assert first.status_code == 200 and first.data['id'] == task.pk
+        assert post_pipeline(admin_client, 'retry', task.pk).status_code == 200 and queued.call_count == 1
         ContentPipelineTask.objects.filter(pk=task.pk).update(updated_at=timezone.now() - timedelta(hours=1))
         queued.side_effect = OSError('合成队列故障')
-        assert admin_client.post(url).status_code == 202
+        assert post_pipeline(admin_client, 'retry', task.pk).status_code == 200
         task.refresh_from_db()
         assert task.error_message == QUESTION_PIPELINE_QUEUE_ERROR
         queued.side_effect = None
-        resumed = admin_client.post(url)
-        assert resumed.status_code == 202 and resumed.data['id'] == task.pk
-        assert admin_client.post(url).status_code == 200
+        resumed = post_pipeline(admin_client, 'retry', task.pk)
+        assert resumed.status_code == 200 and resumed.data['id'] == task.pk
+        assert post_pipeline(admin_client, 'retry', task.pk).status_code == 200
         envelope = queued.call_args.kwargs
         assert queued.call_count == 3 and all(call.kwargs == envelope for call in queued.call_args_list)
     other_scope = Institution.objects.create(name='旧消息中的机构', slug='old-bulk-scope')
@@ -349,15 +345,17 @@ def test_legacy_arc_approval_commits_selected_questions_with_task_state(admin_cl
 
     settings.UNIMIND_LEARNING_RUNTIME = 'ulr'
     settings.UNIMIND_DSH_ENABLED = False
+    settings.UNIMIND_CONTENT_INSTITUTION_ID = 'global'
     settings.UNIMIND_DIRECTUS_ADMIN_MAP = {str(uuid4()): admin_user.pk, str(uuid4()): user.pk}
     point = KnowledgePoint.objects.create(name='合成待审考点')
     draft = ContentPipelineTask.objects.create(created_by=admin_user, title='合成旧 ARC 待审', status='review',
-        result={'questions': [{'kp_id': point.pk, 'question': '解释折现率。', 'q_type': 'subjective'}]})
-    url = f'/api/quizzes/admin/pipeline-review/{draft.pk}/'
-    data = {'action': 'approve', 'question_indices': [0, 0]}
+        result={'questions': [{'kp_id': point.pk, 'question': '解释折现率。', 'q_type': 'subjective',
+                               'subjective_type': 'short', 'answer': '现值和未来值之间的转换率。',
+                               'grading_points': ['指出折现率用于计算未来现金流的现值。']}]})
+    data = {'confirmed': True, 'action': 'approve', 'question_indices': [0, 0]}
     with patch.object(ContentPipelineTask, 'save', side_effect=RuntimeError('合成审核写回失败')):
         with pytest.raises(RuntimeError, match='合成审核写回失败'):
-            admin_client.post(url, data, format='json')
+            post_pipeline(admin_client, 'review', draft.pk, **data)
     draft.refresh_from_db()
     assert draft.status == 'review' and not Question.objects.exists()
 
@@ -373,7 +371,7 @@ def test_legacy_arc_approval_commits_selected_questions_with_task_state(admin_cl
             client.force_authenticate(user=admin_user)
             try:
                 ready.wait(timeout=5)
-                return client.post(url, data, format='json')
+                return post_pipeline(client, 'review', draft.pk, **data)
             finally:
                 connections.close_all()
 
@@ -381,10 +379,10 @@ def test_legacy_arc_approval_commits_selected_questions_with_task_state(admin_cl
             requests = [executor.submit(approve) for _ in range(2)]
             response, repeated = sorted((task.result(timeout=15) for task in requests), key=lambda item: item.status_code)
     else:
-        response = admin_client.post(url, data, format='json')
-        repeated = admin_client.post(url, data, format='json')
-    assert response.status_code == 200 and response.data['questions_created'] == 1
-    assert repeated.status_code == 404
+        response = post_pipeline(admin_client, 'review', draft.pk, **data)
+        repeated = post_pipeline(admin_client, 'review', draft.pk, **data)
+    assert response.status_code == repeated.status_code == 200
+    assert response.data == repeated.data == {'id': draft.pk, 'status': 'completed', 'saved': 1}
     draft.refresh_from_db()
     assert draft.status == 'completed' and Question.objects.get().knowledge_point_id == point.pk
 

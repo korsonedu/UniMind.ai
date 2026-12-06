@@ -2,6 +2,7 @@
 
 import pytest
 from django.contrib.auth import get_user_model
+from django.core.cache import cache
 from rest_framework.test import APIClient
 
 User = get_user_model()
@@ -10,6 +11,13 @@ User = get_user_model()
 @pytest.mark.django_db
 @pytest.mark.django_db
 class TestAccountDeletion:
+    @pytest.fixture(autouse=True)
+    def reset_account_deletion_limit(self):
+        key = 'rl:account_delete:127.0.0.1'
+        cache.delete(key)
+        yield
+        cache.delete(key)
+
     def test_delete_requires_auth(self, api_client):
         resp = api_client.post('/api/users/me/delete/', {'password': 'x'})
         assert resp.status_code in (401, 403)

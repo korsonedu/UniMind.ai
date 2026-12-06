@@ -117,7 +117,8 @@ export const useSystemStore = create<SystemState>()(
     {
       name: STORAGE_KEY,
       merge: (stored, current) => {
-        const { pageSubtitle: _removed, ...saved } = (stored ?? {}) as Partial<SystemState> & { pageSubtitle?: string };
+        const saved = { ...(stored ?? {}) } as Partial<SystemState> & { pageSubtitle?: string };
+        delete saved.pageSubtitle;
         return { ...current, ...saved };
       },
       onRehydrateStorage: () => (state) => {

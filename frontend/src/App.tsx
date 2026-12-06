@@ -296,13 +296,11 @@ function AndroidBundleReady() {
 
 function WorkspaceReminder() {
   const { workspaceId } = useParams();
-  const [failed, setFailed] = useState(false);
+  const id = Number(workspaceId);
+  const validId = Number.isSafeInteger(id) && id > 0;
+  const [failedId, setFailedId] = useState<number | null>(null);
   useEffect(() => {
-    const id = Number(workspaceId);
-    if (!Number.isSafeInteger(id) || id < 1) {
-      setFailed(true);
-      return;
-    }
+    if (!validId) return;
     const controller = new AbortController();
     void api.post(`${workspacePath}select/`, { workspace_id: id }, { ...backgroundRequest, signal: controller.signal })
       .then(() => {
@@ -313,12 +311,12 @@ function WorkspaceReminder() {
       .catch(() => {
         if (!controller.signal.aborted) {
           toast.info(t('请先加入可用的课程空间。'));
-          setFailed(true);
+          setFailedId(id);
         }
       });
     return () => controller.abort();
-  }, [workspaceId]);
-  return failed ? <Navigate to={HOME_PATH} replace /> : <PageLoader />;
+  }, [id, validId]);
+  return !validId || failedId === id ? <Navigate to={HOME_PATH} replace /> : <PageLoader />;
 }
 
 const lazyPage = (Component: React.ComponentType) => (

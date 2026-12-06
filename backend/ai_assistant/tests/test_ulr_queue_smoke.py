@@ -75,7 +75,7 @@ def submit_from_web():
     from quizzes.models import ContentPipelineTask, KnowledgeEdge, KnowledgePoint, Question, QuizExam
     from quizzes.services.exam_grading_state import GRADING_RECOVERY_DELAY
     from quizzes.services.semantic_edge_analyzer import run_semantic_edge_analysis
-    from quizzes.tasks import run_exam_grading_task
+    from quizzes.tasks import enqueue_question_pipeline, question_pipeline_delivery, run_exam_grading_task
     from users.login_sessions import LoginSession
     from users.models import CourseStudentStatus, User, WeeklyAIUsage
 
@@ -176,13 +176,14 @@ def submit_from_web():
         bulk_point = KnowledgePoint.objects.create(name='合成批量考点', code='BULK-QUEUE', subject='合成批量学科')
         bulk_admin = APIClient(HTTP_HOST='127.0.0.1', HTTP_X_FORWARDED_PROTO='https')
         bulk_admin.force_authenticate(user=User.objects.get(pk=good_id))
-        with override_settings(UNIMIND_LEARNING_RUNTIME='legacy'):
-            bulk = bulk_admin.post('/api/quizzes/admin/bulk-pipeline/', {
-                'subject': bulk_point.subject, 'kp_code': bulk_point.code, 'total_target': 1,
-                'difficulty_dist': {'normal': 1}, 'type_dist': {'objective': 1},
-            }, format='json')
-        assert bulk.status_code == 201, bulk.data
-        bulk_id = bulk.data['task_id']
+        with override_settings(UNIMIND_LEARNING_RUNTIME='legacy'), transaction.atomic():
+            bulk = ContentPipelineTask.objects.create(created_by_id=good_id, task_type='ai_generate',
+                title=bulk_point.subject, status='running', payload={
+                    'bulk_mode': True, 'subject': bulk_point.subject, 'kp_code': bulk_point.code, 'total_target': 1,
+                    'difficulty_dist': {'normal': 1}, 'type_dist': {'objective': 1},
+                })
+            enqueue_question_pipeline(bulk, question_pipeline_delivery(bulk))
+        bulk_id = bulk.pk
         ready_path.with_suffix('.bulk').write_text(str(bulk_id))
     ready_path.with_suffix('.tmp').write_text(str(good))
     ready_path.with_suffix('.tmp').replace(ready_path)
@@ -192,10 +193,10 @@ def submit_from_web():
         with transaction.atomic():
             resumed = retry(SimpleNamespace(user=User.objects.get(pk=good_id)), {'id': good, 'request_id': str(uuid4())})
         assert resumed['id'] == good and resumed['payload']['requires_ulr']
-        retry_bulk = f'/api/quizzes/admin/pipeline-tasks/{bulk_id}/retry/'
-        recovered_bulk = bulk_admin.post(retry_bulk)
-        assert recovered_bulk.status_code == 202 and recovered_bulk.data['id'] == bulk_id
-        assert bulk_admin.post(retry_bulk).status_code == 200
+        retry_bulk = '/api/backoffice/operations/pipeline.retry/'
+        for _ in range(2):
+            recovered_bulk = bulk_admin.post(retry_bulk, {'id': bulk_id, 'request_id': str(uuid4())}, format='json')
+            assert recovered_bulk.status_code == 200 and recovered_bulk.data['id'] == bulk_id
         ready_path.with_suffix('.requeued').touch()
 
     def finished():
