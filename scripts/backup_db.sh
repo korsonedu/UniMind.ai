@@ -37,10 +37,10 @@ DB_USER="${DB_USER:-unimind}"
 DB_HOST="${DB_HOST:-localhost}"
 DB_PORT="${DB_PORT:-5432}"
 
-mkdir -p "${BACKUP_DIR}"
+mkdir -p "${BACKUP_DIR}/.staging"
 chmod 700 "${BACKUP_DIR}"
 TIMESTAMP="$(date +%Y%m%d_%H%M%S)"
-SNAPSHOT_DIR="$(mktemp -d "${BACKUP_DIR}/.snapshot.XXXXXX")"
+SNAPSHOT_DIR="$(mktemp -d "${BACKUP_DIR}/.staging/.snapshot.XXXXXX")"
 SNAPSHOT_ID="${TIMESTAMP}_${SNAPSHOT_DIR##*.}"
 DUMP_NAME="${DB_NAME}_${SNAPSHOT_ID}.sql.gz"
 ARCHIVE_NAME="files_${SNAPSHOT_ID}.tar.gz"
@@ -93,7 +93,8 @@ mv "${SNAPSHOT_DIR}/${ARCHIVE_NAME}" "${SNAPSHOT_DIR}/${ARCHIVE_NAME}.sha256" \
 mv "${SNAPSHOT_DIR}/${DUMP_NAME}" "${BACKUP_FILE}"
 
 # File archives retain seven days; database dumps retain thirty days.
-find "${BACKUP_DIR}" -name 'files_*.tar.gz*' -mtime +7 -delete
+# Only scan published files. Other runs may remove their staging directories or expire the same files.
+find "${BACKUP_DIR}" -maxdepth 1 -ignore_readdir_race -type f -name 'files_*.tar.gz*' -mtime +7 -delete
 
 FILE_SIZE="$(du -h "${BACKUP_FILE}" | cut -f1)"
 echo "[$(date)] 备份完成: ${BACKUP_FILE} (${FILE_SIZE})"
@@ -103,7 +104,7 @@ DELETED_COUNT=0
 while IFS= read -r -d '' old_file; do
     rm -f "${old_file}" "${old_file}.sha256"
     DELETED_COUNT=$((DELETED_COUNT + 1))
-done < <(find "${BACKUP_DIR}" -name "${DB_NAME}_*.sql.gz" -mtime +${RETENTION_DAYS} -print0)
+done < <(find "${BACKUP_DIR}" -maxdepth 1 -ignore_readdir_race -type f -name "${DB_NAME}_*.sql.gz" -mtime +${RETENTION_DAYS} -print0)
 
 if [ "${DELETED_COUNT}" -gt 0 ]; then
     echo "[$(date)] 已清理 ${DELETED_COUNT} 个超过 ${RETENTION_DAYS} 天的备份"
