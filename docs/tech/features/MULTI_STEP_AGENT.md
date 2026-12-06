@@ -1,5 +1,7 @@
 # Multi-Step Visible Agent（多步可见 Agent）
 
+> 历史实现记录。本文保留旧版出题助手与小宇的技术演进。当前系统以小宇的 HTTP 流式对话及[教研后台](../../../admin-extension/README.md)为准，独立出题助手和旧 WebSocket 入口已退役。
+
 > 2026-05-26 实施，2026-05-27 流式修复 + 自定义指标卡片，2026-05-28 简化为逐步气泡模式，2026-06-29 工具串行执行 + Task 卡片移到输入框上方
 
 ## 概述
@@ -235,6 +237,8 @@ AgentStepCard.tsx
 ```
 
 ## 自定义指标卡片（create_indicator_card）
+
+> 本节记录早期实现。学习概览接口已停止返回旧布局配置与自定义卡片列表。
 
 小宇可通过 `create_indicator_card` 工具在 Dashboard 中创建个性化指标卡片。
 

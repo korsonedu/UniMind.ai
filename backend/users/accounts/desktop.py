@@ -17,9 +17,9 @@ from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_http_methods, require_POST
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
-from users.login_sessions import LoginSession, NATIVE_REFRESH_LIFETIME
-
+from core.analytics import record_event
 from core.rate_limit import rate_limit
+from users.login_sessions import LoginSession, NATIVE_REFRESH_LIFETIME
 from users.models import User
 from users.permissions import is_member_or_admin
 from .views import set_platform_cookie
@@ -152,6 +152,7 @@ def exchange(request, data):
         except Exception:
             return error('登录服务暂不可用，请稍后重试。', 503)
         token = LoginSession.issue(user)
+        record_event('user_login', user=user)
         response = JsonResponse({'ok': True})
         set_platform_cookie(response, token.key)
         if request.headers.get('X-UniMind-Remember-Device') == '1':

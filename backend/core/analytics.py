@@ -4,6 +4,8 @@
 仅超管可访问分析数据，严格隔离。
 """
 
+from django.db.models.functions import Coalesce
+
 from .models import AnalyticsEvent
 
 
@@ -19,4 +21,26 @@ def record_event(event_type, user=None, institution=None, properties=None):
         user=user,
         institution=institution,
         properties=properties or {},
+    )
+
+
+def learning_activity(start, end):
+    from users.models import LearningSession
+
+    events = AnalyticsEvent.objects.filter(
+        created_at__date__range=(start, end), user__isnull=False,
+        event_type__in=('user_login', 'ai_chat_start', 'quiz_attempt', 'course_view',
+                        'course_complete', 'diagnostic_complete', 'checkin'),
+    ).order_by()
+    sessions = LearningSession.objects.filter(
+        ended_at__date__range=(start, end), active_seconds__gt=0,
+    ).order_by()
+    return events, sessions
+
+
+def active_account_ids(start, end):
+    events, sessions = learning_activity(start, end)
+    account = Coalesce('user__workspace_learner__account_id', 'user_id')
+    return events.annotate(account=account).values_list('account', flat=True).union(
+        sessions.annotate(account=account).values_list('account', flat=True),
     )

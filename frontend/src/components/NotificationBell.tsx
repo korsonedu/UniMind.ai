@@ -2,7 +2,7 @@ import { getLocale, t, useLocale } from '@/i18n';
 import { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { queryKeys } from '@/lib/queryKeys';
-import { Bell, ChatCircle, CheckCircle, Info, Brain } from '@phosphor-icons/react';
+import { Bell, CheckCircle, Info, Brain } from '@phosphor-icons/react';
 import { EmptyState } from '@/components/EmptyState';
 import { useNotificationStore } from '@/store/useNotificationStore';
 import {
@@ -64,7 +64,6 @@ export const NotificationBell = () => {
       const supportsCategories = useDesktopStore.getState().state?.preferences.notifyLearning !== undefined;
       const latest = (data as typeof notifications).filter(item => !item.is_read).slice(0, added);
       for (const item of latest) {
-        if (item.ntype === 'qa_reply') continue;
         const route = supportsCategories && item.link && /^\/(?:xiaoyu|courses|notes|tests)(?:[/?#]|$)/.test(item.link) ? item.link : '/xiaoyu';
         notifyDesktop({ kind: 'learning', title: item.title, body: t('打开 UniMind 查看通知。'), route });
       }
@@ -102,7 +101,6 @@ export const NotificationBell = () => {
 
   const getIcon = (type: string) => {
     switch (type) {
-      case 'qa_reply': return <ChatCircle className="h-3 w-3 text-muted-foreground" />;
       case 'memorix_reminder': return <Brain className="h-3 w-3 text-muted-foreground" />;
       case 'practice_result': return <CheckCircle className="h-3 w-3 text-emerald-600" />;
       default: return <Info className="h-3 w-3 text-muted-foreground" />;
@@ -180,7 +178,7 @@ export const NotificationBell = () => {
           <AlertDialogHeader>
             <AlertDialogTitle className="text-lg font-bold">{t('确认清除所有通知？')}</AlertDialogTitle>
             <AlertDialogDescription className="text-xs font-medium text-muted-foreground">
-              {t('此操作将永久删除你的所有历史通知记录，不可恢复。')}</AlertDialogDescription>
+              {t('此操作将永久删除通知中心里的消息，不可恢复。')}</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter className="gap-2">
             <AlertDialogCancel className="rounded-xl font-bold h-10 text-xs">{t('取消')}</AlertDialogCancel>

@@ -120,14 +120,6 @@ class AIAddonProduct(models.Model):
     class Meta:
         ordering = ['sort_order', 'id']
 
-    def snapshot(self):
-        return {'kind': 'ai_addon', 'name': self.name, 'ai_calls': self.ai_calls,
-                'validity_days': self.validity_days, 'price_cents': self.price_cents}
-
-    @property
-    def configured(self):
-        return all(value is not None and value > 0 for value in (self.price_cents, self.ai_calls, self.validity_days))
-
 
 class AIAddonGrant(models.Model):
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='ai_addon_grants')

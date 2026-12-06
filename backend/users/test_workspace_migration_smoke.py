@@ -3,7 +3,7 @@ from datetime import date
 import pytest
 from django.core.management import call_command
 from rest_framework.test import APIClient
-from users.models import User,Institution
+from users.models import User,Institution,HistoricalFocusSettings
 from users.models_workspace import Workspace,WorkspaceLearner,WorkspaceMembership
 from users.login_sessions import LoginSession
 from courses.models import Course,VideoProgress,VideoTranscript
@@ -18,7 +18,9 @@ def test_legacy_institution_migration_preserves_records_and_closes_personal_cour
     inst=Institution.objects.create(name='Running school',slug='running-school',plan='growth')
     settings.UNIMIND_CONTENT_INSTITUTION_ID=str(inst.pk)
     owner=User.objects.create_user(username='legacy-owner',institution=inst,is_member=True)
-    student=User.objects.create_user(username='legacy-student',institution=inst,is_member=True)
+    student=User.objects.create_user(username='legacy-student',institution=inst,is_member=True,
+        has_completed_initial_assessment=True,elo_score=1450)
+    HistoricalFocusSettings.objects.create(user=student, current_task='Historical focus task')
     course=Course.objects.create(institution=inst,title='Existing course',is_published=True)
     VideoTranscript.objects.create(course=course,asr_status='completed',full_text='Original transcript',revision=1)
     progress=VideoProgress.objects.create(user=student,course=course,last_position=90,duration=180)
@@ -56,3 +58,6 @@ def test_legacy_institution_migration_preserves_records_and_closes_personal_cour
     assert VideoProgress.objects.filter(pk=progress.pk,user=learner).count()==1
     assert Note.objects.filter(pk=note.pk,user=learner).count()==1
     student.refresh_from_db();assert student.is_member and student.is_active
+    assert student.elo_score==1450 and HistoricalFocusSettings.objects.get(user=student).current_task=='Historical focus task'
+    assert learner.elo_score==1000 and not HistoricalFocusSettings.objects.filter(user=learner).exists()
+    assert learner.has_completed_initial_assessment and not student.has_completed_initial_assessment

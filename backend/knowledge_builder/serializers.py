@@ -169,7 +169,7 @@ class BlockResourceSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = models.BlockResource
-        fields = ('id', 'block', 'step', 'atom', 'public_asset', 'source_kind', 'asset_track', 'pedagogical_role', 'locator', 'region_scope', 'title', 'url', 'excerpt', 'course_id', 'library_resource_id', 'marketplace_listing_id', 'origin', 'match_method', 'match_score', 'upvotes', 'downvotes', 'user_vote', 'created_at')
+        fields = ('id', 'block', 'step', 'atom', 'public_asset', 'source_kind', 'asset_track', 'pedagogical_role', 'locator', 'region_scope', 'title', 'url', 'excerpt', 'course_id', 'library_resource_id', 'origin', 'match_method', 'match_score', 'upvotes', 'downvotes', 'user_vote', 'created_at')
 
 
 class BlockResourceInputSerializer(serializers.Serializer):
@@ -177,7 +177,6 @@ class BlockResourceInputSerializer(serializers.Serializer):
     course_id = serializers.IntegerField(required=False, min_value=1)
     library_resource_id = serializers.IntegerField(required=False, min_value=1)
     public_asset_id = serializers.IntegerField(required=False, min_value=1)
-    marketplace_listing_id = serializers.IntegerField(required=False, min_value=1)
     asset_track = serializers.ChoiceField(choices=models.BlockResource.AssetTrack.values, required=False)
     pedagogical_role = serializers.CharField(required=False, allow_blank=True, max_length=32)
     locator = serializers.CharField(required=False, allow_blank=True, max_length=120)
@@ -191,12 +190,12 @@ class BlockResourceInputSerializer(serializers.Serializer):
         return value
 
     class Meta:
-        fields = ('url', 'course_id', 'library_resource_id', 'public_asset_id', 'marketplace_listing_id', 'asset_track', 'pedagogical_role', 'locator', 'step_id', 'atom_id', 'save_to_library')
+        fields = ('url', 'course_id', 'library_resource_id', 'public_asset_id', 'asset_track', 'pedagogical_role', 'locator', 'step_id', 'atom_id', 'save_to_library')
 
 
 class AttachBlockResourceSerializer(BlockResourceInputSerializer):
     class Meta:
-        fields = ('url', 'course_id', 'library_resource_id', 'public_asset_id', 'marketplace_listing_id', 'asset_track', 'pedagogical_role', 'locator', 'step_id', 'atom_id', 'save_to_library')
+        fields = ('url', 'course_id', 'library_resource_id', 'public_asset_id', 'asset_track', 'pedagogical_role', 'locator', 'step_id', 'atom_id', 'save_to_library')
 
 
 class PublicAssetCatalogSerializer(serializers.ModelSerializer):
@@ -212,7 +211,6 @@ class TreePublicAssetImportSerializer(serializers.Serializer):
     pedagogical_role = serializers.CharField(required=False, allow_blank=True, max_length=32)
     outline_text = serializers.CharField(required=False, allow_blank=True, max_length=100000)
     public_asset_id = serializers.IntegerField(required=False, min_value=1)
-    marketplace_listing_id = serializers.IntegerField(required=False, min_value=1)
     album_id = serializers.IntegerField(required=False, min_value=1)
     target_block_id = serializers.IntegerField(required=False, min_value=1)
     target_atom_id = serializers.IntegerField(required=False, min_value=1)
@@ -223,13 +221,13 @@ class TreePublicAssetImportSerializer(serializers.Serializer):
         return value
 
     def validate(self, attrs):
-        sources = ('url', 'public_asset_id', 'marketplace_listing_id', 'album_id')
+        sources = ('url', 'public_asset_id', 'album_id')
         if sum(bool(attrs.get(key)) for key in sources) != 1:
-            raise serializers.ValidationError('请指定一个公开链接、资产池条目、免费市场资源或课程专辑。')
+            raise serializers.ValidationError('请指定一个公开链接、资产池条目或课程专辑。')
         return attrs
 
     class Meta:
-        fields = ('url', 'title', 'asset_track', 'pedagogical_role', 'outline_text', 'public_asset_id', 'marketplace_listing_id', 'album_id', 'target_block_id', 'target_atom_id')
+        fields = ('url', 'title', 'asset_track', 'pedagogical_role', 'outline_text', 'public_asset_id', 'album_id', 'target_block_id', 'target_atom_id')
 
 
 class BlockResourceUpdateSerializer(serializers.Serializer):

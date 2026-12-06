@@ -148,17 +148,6 @@ class DshMemorySmoke(TestCase):
         expected = hashlib.sha256(json.dumps(rows, ensure_ascii=False, sort_keys=True, default=str).encode()).hexdigest()
         self.assertEqual(memory_snapshot(self.user), {'version': expected, 'items': rows})
 
-    def test_automatic_cleanup_preserves_explicit_user_settings(self):
-        from datetime import timedelta
-        from django.utils import timezone
-        from ai_assistant.tasks import cleanup_stale_memories
-        manual = AgentMemory.objects.create(user=self.user, key='长期设置', value='用户设置', source='manual', confidence=0.1)
-        automatic = AgentMemory.objects.create(user=self.user, key='旧观察', value='自动提取', source='dsh', confidence=0.1)
-        AgentMemory.objects.filter(pk__in=[manual.pk, automatic.pk]).update(updated_at=timezone.now() - timedelta(days=61))
-        with patch('ai_assistant.tasks.USE_MEM0', False):
-            self.assertEqual(cleanup_stale_memories(), 1)
-        self.assertEqual([row['id'] for row in fact_snapshot(self.user)['items']], [manual.pk])
-
     def test_dsh_failure_does_not_write_log(self):
         with patch('ai_assistant.services.dsh_tasks.run_structured', side_effect=RuntimeError('offline')), \
              patch('django.db.connections.close_all'):

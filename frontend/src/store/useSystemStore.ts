@@ -28,10 +28,9 @@ interface SystemState extends ExperiencePreferences {
   theme: ThemeMode;
   primaryColor: string;
   pageTitle: string;
-  pageSubtitle: string;
   setTheme: (theme: ThemeMode) => void;
   setPrimaryColor: (color: string) => void;
-  setPageHeader: (title: string, subtitle: string) => void;
+  setPageHeader: (title: string) => void;
   setExperience: (preferences: Partial<ExperiencePreferences>) => void;
 }
 
@@ -101,7 +100,6 @@ export const useSystemStore = create<SystemState>()(
       theme: 'system',
       primaryColor: '#4f5fa6',
       pageTitle: '',
-      pageSubtitle: '',
       setTheme: (theme) => {
         applyThemeClass(theme);
         set({ theme });
@@ -110,7 +108,7 @@ export const useSystemStore = create<SystemState>()(
         applyPrimaryColorVar(color);
         set({ primaryColor: color });
       },
-      setPageHeader: (title, subtitle) => set({ pageTitle: title, pageSubtitle: subtitle }),
+      setPageHeader: (title) => set({ pageTitle: title }),
       setExperience: (preferences) => {
         applyExperience({ ...get(), ...preferences });
         set(preferences);
@@ -118,6 +116,11 @@ export const useSystemStore = create<SystemState>()(
     }),
     {
       name: STORAGE_KEY,
+      merge: (stored, current) => {
+        const saved = { ...(stored ?? {}) } as Partial<SystemState> & { pageSubtitle?: string };
+        delete saved.pageSubtitle;
+        return { ...current, ...saved };
+      },
       onRehydrateStorage: () => (state) => {
         if (!state) return;
         applyThemeClass(state.theme);

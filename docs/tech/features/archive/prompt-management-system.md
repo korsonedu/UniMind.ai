@@ -42,7 +42,6 @@ backend/prompts/ai_assistant/bots/
 |------|------|
 | `load_system_prompt(bot)` | 加载 system_prompt.txt，fallback 到 DB |
 | `load_tool_guide(bot)` | 加载 tool_guide.txt |
-| `load_personality_template(bot)` | 加载 personality.txt |
 | `sync_bot_prompt(bot)` | 文件优先覆盖 DB（seed 命令用） |
 
 文件路径由 `bot_registry.get_bot_profile(bot.bot_type).prompt_dir` 决定。

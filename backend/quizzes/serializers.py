@@ -1,10 +1,7 @@
 from rest_framework import serializers
 from .models import (
-    Question, QuizAttempt, KnowledgePoint, UserQuestionStatus, QuizExam, ExamQuestionResult,
-    ContentPipelineTask, KnowledgePointAnnotation, KnowledgeEdge,
-    MarketplaceListing,
+    Question, KnowledgePoint, ContentPipelineTask, KnowledgeEdge, UserQuestionStatus,
 )
-from users.serializers import UserSerializer
 
 class KnowledgePointSerializer(serializers.ModelSerializer):
     questions_count = serializers.SerializerMethodField()
@@ -140,42 +137,6 @@ class QuestionSerializer(serializers.ModelSerializer):
             data['options'] = [options[k] for k in sorted(options.keys())]
         return data
 
-class UserQuestionStatusSerializer(serializers.ModelSerializer):
-    question_detail = QuestionSerializer(source='question', read_only=True)
-    class Meta:
-        model = UserQuestionStatus
-        fields = ('id', 'user', 'question', 'is_favorite', 'is_mastered', 'wrong_count', 'stability', 'difficulty', 'reps', 'lapses', 'last_review', 'next_review_at', 'last_correct', 'question_detail')
-
-class QuizAttemptSerializer(serializers.ModelSerializer):
-    class Meta:
-        model = QuizAttempt
-        fields = ('id', 'user', 'score', 'is_initial_placement', 'created_at')
-        read_only_fields = ('user',)
-
-class ExamQuestionResultSerializer(serializers.ModelSerializer):
-    question_detail = QuestionSerializer(source='question', read_only=True)
-    class Meta:
-        model = ExamQuestionResult
-        fields = (
-            'id', 'exam', 'details', 'question', 'position', 'user_answer', 'score', 'max_score',
-            'feedback', 'analysis', 'is_correct', 'status', 'error_type', 'error_metadata',
-            'question_snapshot', 'attempts', 'graded_at', 'question_detail',
-        )
-
-class QuizExamSerializer(serializers.ModelSerializer):
-    results = ExamQuestionResultSerializer(many=True, read_only=True)
-    created_at_fmt = serializers.DateTimeField(source='created_at', format="%Y-%m-%d %H:%M", read_only=True)
-
-    class Meta:
-        model = QuizExam
-        fields = (
-            'id', 'user', 'total_score', 'max_score', 'summary', 'status',
-            'total_questions', 'graded_count', 'failed_count', 'last_error',
-            'started_at', 'grading_completed_at', 'notified_at', 'created_at',
-            'results', 'created_at_fmt',
-        )
-
-
 class ContentPipelineTaskSerializer(serializers.ModelSerializer):
     created_by_username = serializers.CharField(source='created_by.username', read_only=True)
     task_type_display = serializers.CharField(source='get_task_type_display', read_only=True)
@@ -184,12 +145,6 @@ class ContentPipelineTaskSerializer(serializers.ModelSerializer):
     class Meta:
         model = ContentPipelineTask
         fields = ('id', 'task_type', 'status', 'title', 'description', 'progress', 'payload', 'result', 'error_message', 'request_id', 'assignee', 'created_by', 'institution', 'started_at', 'finished_at', 'created_at', 'updated_at', 'created_by_username', 'task_type_display', 'status_display')
-
-
-class KnowledgePointAnnotationSerializer(serializers.ModelSerializer):
-    class Meta:
-        model = KnowledgePointAnnotation
-        fields = ('id', 'user', 'knowledge_point', 'mastery_level', 'priority', 'confidence_score', 'tags', 'note', 'source', 'created_at', 'updated_at')
 
 
 class KnowledgeEdgeSerializer(serializers.ModelSerializer):
@@ -207,19 +162,3 @@ class KnowledgeEdgeSerializer(serializers.ModelSerializer):
             'institution', 'created_at', 'updated_at',
         )
         read_only_fields = ('id', 'institution', 'source_type', 'created_at', 'updated_at')
-
-
-class MarketplaceListingSerializer(serializers.ModelSerializer):
-    publisher_name = serializers.SerializerMethodField()
-
-    class Meta:
-        model = MarketplaceListing
-        fields = [
-            'id', 'publisher', 'publisher_name', 'title', 'description',
-            'content_type', 'subject', 'grade', 'price_cents', 'license_type',
-            'status', 'downloads', 'rating', 'content_ids', 'created_at', 'updated_at',
-        ]
-        read_only_fields = ['id', 'publisher', 'publisher_name', 'downloads', 'rating', 'created_at', 'updated_at']
-
-    def get_publisher_name(self, obj):
-        return obj.publisher.name if obj.publisher else None

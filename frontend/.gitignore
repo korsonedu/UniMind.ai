@@ -13,9 +13,6 @@ dist-ssr
 *.local
 *.tsbuildinfo
 
-# Tauri (legacy shell)
-src-tauri/target
-
 # Electron shell
 electron/node_modules
 electron/dist

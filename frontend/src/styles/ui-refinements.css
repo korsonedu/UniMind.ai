@@ -47,7 +47,6 @@
 
 /* Unit-mass spring, stiffness380/damping18; small feedback amplitude. */
 @keyframes um-like-pop { from { transform: scale(.94); } to { transform: scale(1); } }
-.um-qa-like[aria-pressed='true'] svg,
 .um-agent-feedback button[aria-pressed='true'] svg {
   animation: um-like-pop 180ms ease-out;
 }
@@ -81,16 +80,15 @@
   }
 }
 
-.dark :is(.um-qa-composer-field, .um-qa-reply-composer, .um-agent-search, .um-course-search, .notes-search, .um-qa-search, .um-settings-search) {
+.dark :is(.um-agent-search, .um-course-search, .notes-search, .um-settings-search) {
   background-color: var(--um-color-field);
   transition: background-color var(--um-motion-fast);
 }
-.dark :is(.um-qa-composer-field, .um-qa-reply-composer, .um-agent-search, .um-course-search, .notes-search, .um-qa-search, .um-settings-search):focus-within {
+.dark :is(.um-agent-search, .um-course-search, .notes-search, .um-settings-search):focus-within {
   background-color: var(--um-color-field-active);
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .um-qa-like[aria-pressed='true'] svg,
   .um-agent-feedback button[aria-pressed='true'] svg { animation: none; }
 }
 

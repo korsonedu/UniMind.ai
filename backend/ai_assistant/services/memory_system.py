@@ -12,6 +12,7 @@ from typing import Dict, Optional
 from django.db import models
 from django.utils import timezone
 from core.utils import get_content_institution_id
+from users.feature_access import has_learning_feature
 
 logger = logging.getLogger(__name__)
 
@@ -19,22 +20,8 @@ logger = logging.getLogger(__name__)
 class MemorySystem:
     """记忆系统查询入口 — 所有方法都是静态方法，直接传 user。"""
 
-    # 商业化分层：每个功能对应的会员等级
-    TIER_FEATURES = {
-        'memorix_adaptive': ['starter', 'growth', 'enterprise'],
-        'error_analysis': ['starter', 'growth', 'enterprise'],
-    }
-
-    # 固定间隔（免费用户）：第 N 次复习的间隔天数
+    # 固定间隔：第 N 次复习的间隔天数
     FIXED_INTERVALS = [1, 3, 7, 14, 30]
-
-    @staticmethod
-    def _has_feature(user, feature: str) -> bool:
-        """检查用户是否具备某个付费功能。user 为 None 或 free 用户不具备付费功能。"""
-        if user is None:
-            return False
-        tier = getattr(user, 'personal_plan', None) or getattr(user, 'membership_tier', 'free') or 'free'
-        return tier in MemorySystem.TIER_FEATURES.get(feature, [])
 
     @staticmethod
     def _due_reviews_fixed(user, limit: int = 20, institution=None):
@@ -196,8 +183,8 @@ class MemorySystem:
 
     @staticmethod
     def query_due_reviews(user, limit: int = 20, institution=None) -> Dict:
-        """查询到期待复习的题目。免费用户走固定间隔，付费用户走 Memorix 自适应。"""
-        if not MemorySystem._has_feature(user, 'memorix_adaptive'):
+        """查询到期复习题目。开通 Memorix 复习的学员使用自适应调度。"""
+        if not has_learning_feature(user, 'memorix.review'):
             return MemorySystem._due_reviews_fixed(user, limit, institution)
 
         from quizzes.models import UserQuestionStatus

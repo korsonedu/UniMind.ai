@@ -79,7 +79,7 @@ def request_learner(request, account):
         '/api/users/learning/', '/api/users/admin/', '/api/users/desktop-auth/',
     )) or path in {
         '/api/users/logout/', '/api/users/me/email/', '/api/users/me/password/',
-        '/api/users/me/delete/',
+        '/api/users/me/delete/', '/api/users/me/data-export/', '/api/users/me/push-subscribe/',
     }):
         return account
     return select_learner(account, space)

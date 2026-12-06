@@ -2,6 +2,7 @@
 
 import pytest
 from django.contrib.auth import get_user_model
+from django.core.cache import cache
 from rest_framework.test import APIClient
 
 User = get_user_model()
@@ -10,6 +11,13 @@ User = get_user_model()
 @pytest.mark.django_db
 @pytest.mark.django_db
 class TestAccountDeletion:
+    @pytest.fixture(autouse=True)
+    def reset_account_deletion_limit(self):
+        key = 'rl:account_delete:127.0.0.1'
+        cache.delete(key)
+        yield
+        cache.delete(key)
+
     def test_delete_requires_auth(self, api_client):
         resp = api_client.post('/api/users/me/delete/', {'password': 'x'})
         assert resp.status_code in (401, 403)
@@ -88,10 +96,32 @@ class TestLegalAPI:
             content='<p>协议内容</p>', is_active=True,
             effective_date=date(2026, 6, 1),
         )
-        resp = api_client.get('/api/legal/terms/')
+        resp = api_client.get('/api/legal/terms/?version=1.0')
         assert resp.status_code == 200
         assert resp.data['version'] == '1.0'
         assert resp.data['doc_type'] == 'terms'
+
+    def test_unavailable_version_returns_404(self, api_client):
+        from core.models import LegalDocument
+        from datetime import date
+        LegalDocument.objects.update_or_create(
+            doc_type='terms', version='1.0', defaults={
+                'title': '用户协议', 'content': '<p>旧版协议</p>',
+                'is_active': False, 'effective_date': date(2026, 6, 1),
+            },
+        )
+        for version in ('1.0', 'unavailable'):
+            assert api_client.get('/api/legal/terms/', {'version': version}).status_code == 404
+        assert LegalDocument.objects.filter(doc_type='terms', version='1.0').exists()
+
+    def test_latest_terms_describe_current_services(self, api_client):
+        response = api_client.get('/api/legal/terms/')
+        assert response.status_code == 200
+        assert response.data['version'] == '2.3'
+        assert '教研助手（工作台）' in response.data['content']
+        assert '已停止 AI 问答加量的新销售' in response.data['content']
+        assert response.data['reference_translation']['source_version'] == '2.3'
+        assert not any(name in response.data['content'] for name in ('在线自习室', '人工的问答服务', '模拟面试'))
 
     def test_invalid_doc_type(self, api_client):
         resp = api_client.get('/api/legal/invalid/')

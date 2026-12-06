@@ -1,26 +1,39 @@
 from django import forms
 from django.contrib import admin
 
+from users.permissions import is_platform_admin
+
 
 class PlatformAdminMixin:
     def has_module_permission(self, request):
-        return request.user.is_superuser
+        return is_platform_admin(request.user)
 
     def has_view_permission(self, request, obj=None):
-        return request.user.is_superuser
+        return is_platform_admin(request.user)
 
     def has_add_permission(self, request):
-        return request.user.is_superuser
+        return is_platform_admin(request.user)
 
     def has_change_permission(self, request, obj=None):
-        return request.user.is_superuser
+        return is_platform_admin(request.user)
 
     def has_delete_permission(self, request, obj=None):
-        return request.user.is_superuser
+        return is_platform_admin(request.user)
 
 
 class PlatformModelAdmin(PlatformAdminMixin, admin.ModelAdmin):
     pass
+
+
+class ReadOnlyPlatformAdmin(PlatformModelAdmin):
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
 
 
 class InstitutionContentForm(forms.ModelForm):

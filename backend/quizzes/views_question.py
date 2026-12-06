@@ -14,7 +14,7 @@ from core.utils import apply_institution_filter, get_content_institution
 from quizzes.serializers import QuestionSerializer, QuestionListSerializer
 from users.views import IsMember
 from users.models import User
-from users.permissions import IsAdmin, is_platform_admin, HasQuota
+from users.permissions import IsAdmin, is_platform_admin
 from ai_service import AIService
 from quizzes.services.memorix_scheduler import build_adaptive_question_ids
 from quizzes.ai_workflow import save_confirmed_questions
@@ -48,7 +48,6 @@ def _get_descendant_kp_ids(sub_ids):
 
 
 class QuestionListView(generics.ListCreateAPIView):
-    quota_resource = 'question'
 
     def get_serializer(self, *args, **kwargs):
         serializer = super().get_serializer(*args, **kwargs)
@@ -65,7 +64,7 @@ class QuestionListView(generics.ListCreateAPIView):
 
     def get_permissions(self):
         if self.request.method == 'POST':
-            return [IsAdmin(), HasQuota()]
+            return [IsAdmin()]
         return [IsMember()]
 
     def get_queryset(self):

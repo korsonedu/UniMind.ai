@@ -1,10 +1,26 @@
 {
   "terms": {
-    "version": "2.0",
-    "sha256": "267210efa7a2e0c5e7a3c005ed7c5be4e521e3744ae18cdcc0d98b8fb22b8a4c"
+    "2.0": {
+      "sha256": "267210efa7a2e0c5e7a3c005ed7c5be4e521e3744ae18cdcc0d98b8fb22b8a4c",
+      "file": "terms-en.html"
+    },
+    "2.3": {
+      "sha256": "a84a67d947d9aa12c4cd5850ffae759f960736fca0e5539144dad1996f66d8cc",
+      "file": "terms-2.3-en.html"
+    }
   },
   "privacy": {
-    "version": "2.0",
-    "sha256": "916faac3c36acabc43c95458865c9082706d2577962d0ba3bf1c404c777f390a"
+    "2.0": {
+      "sha256": "916faac3c36acabc43c95458865c9082706d2577962d0ba3bf1c404c777f390a",
+      "file": "privacy-en.html"
+    },
+    "2.1": {
+      "sha256": "623651e906c5e077be95800d1bc4ff9a524dae656680bee98df5b627ce57cab2",
+      "file": "privacy-2.1-en.html"
+    },
+    "2.2": {
+      "sha256": "01c5ec496d622c640de3c4a9464a8d5158869cf7b756b44cbe8ba0fb0b1a7143",
+      "file": "privacy-2.2-en.html"
+    }
   }
 }

@@ -1,4 +1,4 @@
-from unittest.mock import Mock
+from unittest.mock import MagicMock, Mock
 
 import pytest
 
@@ -62,16 +62,22 @@ def test_misconception_stream_forwards_reasoning_effort(monkeypatch):
     monkeypatch.setenv('AI_MISCONCEPTION_REASONING_EFFORT', 'low')
     monkeypatch.setenv('LLM_API_KEY', 'test-key')
     monkeypatch.setenv('LLM_BASE_URL', 'https://example.invalid/chat')
-    monkeypatch.setattr('ai_assistant.services.dsh_generation.enabled', lambda operation: False)
     monkeypatch.setattr('ai_engine.circuit_breaker.AICircuitBreaker.check', Mock())
     monkeypatch.setattr('ai_engine.circuit_breaker.AICircuitBreaker.record_success', Mock())
     monkeypatch.setattr('ai_engine.service.record_ai_operation', Mock())
-    response = Mock()
-    response.iter_lines.return_value = ['data: {"choices":[{"delta":{"content":"result"}}]}', 'data: [DONE]']
+    response = MagicMock(status_code=200)
+    response.__enter__.return_value = response
+    response.iter_lines.return_value = [
+        b'data: {"choices":[{"delta":{"content":"result"},"finish_reason":"stop"}]}',
+        b'data: [DONE]',
+    ]
     post = Mock(return_value=response)
     monkeypatch.setattr('ai_engine.service._session.post', post)
 
-    assert list(AIEngine.call_ai_stream(MESSAGES, operation=OPERATION)) == ['result']
+    chunks = []
+    result = AIEngine.call_provider(MESSAGES, operation=OPERATION, on_text=chunks.append)
+    assert chunks == ['result']
+    assert result['choices'][0]['message']['content'] == 'result'
     request_body = post.call_args.kwargs['json']
     assert request_body['stream'] is True
     assert request_body['thinking'] == {'type': 'enabled'}

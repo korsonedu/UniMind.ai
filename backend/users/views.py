@@ -11,17 +11,15 @@ from django.http import HttpResponse
 from .serializers import (
     UserSerializer,
     RegisterSerializer,
-    DailyPlanSerializer,
 )
-from .models import User, DailyPlan
+from .models import User
 from .login_sessions import LoginSession
-from .permissions import IsPlatformAdmin, IsAdmin, HasStudentFeature, is_platform_admin
+from .permissions import IsPlatformAdmin, HasStudentFeature
 from django.utils import timezone
 from django.conf import settings
 from django.utils.dateparse import parse_datetime
 from core.rate_limit import rate_limit, _get_client_ip
-from core.analytics import record_event
-from core.utils import apply_institution_filter
+from core.analytics import active_account_ids, record_event
 from quizzes.utils import safe_int as _safe_int
 import datetime
 import logging
@@ -124,114 +122,6 @@ class UpdateProfileView(generics.UpdateAPIView):
             user.save(update_fields=['preferred_language'])
         else:
             serializer.save()
-
-from django.db.models import Q
-from django.db.models.functions import TruncDate
-
-class DailyPlanListView(generics.ListCreateAPIView):
-    serializer_class = DailyPlanSerializer
-    permission_classes = [permissions.IsAuthenticated, HasStudentFeature]
-
-    def get_queryset(self):
-        # Return incomplete plans OR plans completed today (Beijing Time)
-        now = timezone.now().astimezone(datetime.timezone(datetime.timedelta(hours=8)))
-        today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
-        
-        return DailyPlan.objects.filter(
-            Q(user=self.request.user) & 
-            (Q(is_completed=False) | Q(is_completed=True, completed_at__gte=today_start))
-        ).order_by('-created_at')
-
-    def perform_create(self, serializer):
-        serializer.save(user=self.request.user)
-
-class DailyPlanDetailView(generics.UpdateAPIView, generics.DestroyAPIView):
-    serializer_class = DailyPlanSerializer
-    permission_classes = [permissions.IsAuthenticated, HasStudentFeature]
-    def get_queryset(self):
-        return DailyPlan.objects.filter(user=self.request.user)
-
-    def perform_update(self, serializer):
-        is_completed = self.request.data.get('is_completed')
-        if is_completed is not None:
-            # If marking as completed, set timestamp
-            if is_completed:
-                serializer.save(completed_at=timezone.now())
-            else:
-                serializer.save(completed_at=None)
-        else:
-            serializer.save()
-
-from django.db.models import Sum, Count, Q, Avg
-from quizzes.models import UserQuestionStatus, KnowledgePoint, QuizAttempt
-from courses.models import VideoProgress, Course
-from study_room.models import ChatMessage
-
-class BIAnalyticsView(APIView):
-    permission_classes = [IsAdmin]
-
-    def get(self, request):
-        user = request.user
-        inst = getattr(user, 'institution', None)
-        is_platform = is_platform_admin(user)
-
-        # 机构管理员只看本机构数据
-        if not is_platform and not inst:
-            return Response({"results": []})
-        user_filter = {} if is_platform else {'user__institution': inst}
-        qs_filter = {} if is_platform else {'institution': inst}
-
-        # 1. 知识点错题热力图 (取前10)
-        kp_errors = UserQuestionStatus.objects.values(
-            'question__knowledge_point__name'
-        ).annotate(
-            total_errors=Sum('wrong_count')
-        ).filter(
-            question__knowledge_point__name__isnull=False,
-            **user_filter,
-        ).order_by('-total_errors')[:10]
-
-        # 2. 课程完播率统计
-        course_stats = VideoProgress.objects.values(
-            'course__title'
-        ).annotate(
-            total_views=Count('user', distinct=True),
-            completions=Count('id', filter=Q(is_finished=True))
-        ).filter(
-            **user_filter,
-        ).order_by('-total_views')[:10]
-
-        # 3. 活跃用户概览
-        if is_platform:
-            total_users = User.objects.count()
-            member_users = User.objects.filter(is_member=True).count()
-        else:
-            total_users = User.objects.filter(institution=inst).count()
-            member_users = User.objects.filter(is_member=True, institution=inst).count()
-
-        return Response({
-            'kp_errors': list(kp_errors),
-            'course_stats': list(course_stats),
-            'user_overview': {
-                'total': total_users,
-                'members': member_users,
-                'member_rate': round(member_users / total_users * 100, 1) if total_users > 0 else 0
-            }
-        })
-
-
-class OnlineUserListView(generics.ListAPIView):
-    serializer_class = UserSerializer
-    permission_classes = (permissions.IsAuthenticated,)
-
-    def get_queryset(self):
-        now = timezone.now()
-        active_window_seconds = max(getattr(settings, "ONLINE_USER_ACTIVE_WINDOW_SECONDS", 300), 10)
-        threshold = now - datetime.timedelta(seconds=active_window_seconds)
-        qs = User.objects.filter(is_active=True, last_active__gte=threshold)
-        qs = apply_institution_filter(qs, self.request.user, self.request)
-        return qs.order_by('-last_active', 'id')
-
 
 def is_native_login_request(request):
     return (request.headers.get('Origin') in settings.CAPACITOR_ALLOWED_ORIGINS
@@ -438,6 +328,11 @@ class LogoutView(APIView):
     permission_classes = [AllowAny]
 
     def post(self, request):
+        endpoint = request.data.get('push_endpoint')
+        if request.user.is_authenticated and isinstance(endpoint, str) and endpoint:
+            from .models import PushSubscription
+            from .workspaces.identity import account_learner_ids
+            PushSubscription.objects.filter(user_id__in=account_learner_ids(request.user), endpoint=endpoint).delete()
         if request.auth:
             request.auth.delete()
         response = Response({'status': 'ok'})
@@ -456,14 +351,7 @@ class UserDetailView(generics.RetrieveAPIView):
         return response
 
     def get_object(self):
-
-        user = self.request.user
-
-        user.last_active = timezone.now()
-
-        user.save(update_fields=['last_active'])
-
-        return user
+        return self.request.user
 
 class TourDismissView(generics.UpdateAPIView):
     serializer_class = UserSerializer
@@ -478,20 +366,6 @@ class TourDismissView(generics.UpdateAPIView):
             user.tour_dismissed_at = timezone.now()
             user.save(update_fields=['tour_dismissed_at'])
         return Response({'tour_dismissed_at': user.tour_dismissed_at})
-
-class TourPanelDismissView(generics.UpdateAPIView):
-    serializer_class = UserSerializer
-    permission_classes = [permissions.IsAuthenticated]
-
-    def get_object(self):
-        return self.request.user
-
-    def patch(self, request, *args, **kwargs):
-        user = self.get_object()
-        if user.tour_panel_dismissed_at is None:
-            user.tour_panel_dismissed_at = timezone.now()
-            user.save(update_fields=['tour_panel_dismissed_at'])
-        return Response({'tour_panel_dismissed_at': user.tour_panel_dismissed_at})
 
 class UpdateEmailView(generics.UpdateAPIView):
     serializer_class = UserSerializer
@@ -585,52 +459,6 @@ class SendVerificationCodeView(APIView):
             return Response({'error': '验证码发送失败，请稍后重试'}, status=500)
 
         return Response({'status': 'ok', 'message': f'验证码已发送至 {email}，10 分钟内有效'})
-
-
-class MyKnowledgeMasteryView(APIView):
-    """返回当前用户所有知识点的掌握度映射 {kp_id: mastery_level}，基于 Memorix Weibull retrievability"""
-    permission_classes = [IsAuthenticated, HasStudentFeature]
-
-    def get(self, request):
-        from django.utils import timezone
-        from core.utils import get_content_institution_id
-        from quizzes.models import UserQuestionStatus
-        from quizzes.memorix.service import load_optimizer, predict_retrievability as weibull_r
-
-        def _r_to_level(r: float) -> str:
-            if r >= 0.8:
-                return 'mastered'
-            if r >= 0.6:
-                return 'stable'
-            if r >= 0.4:
-                return 'learning'
-            if r > 0:
-                return 'weak'
-            return 'unknown'
-
-        now = timezone.now()
-        qs = UserQuestionStatus.objects.filter(
-            user=request.user,
-            question__institution_id=get_content_institution_id(request.user),
-            stability__gt=0,
-            last_review__isnull=False,
-        ).select_related('question__knowledge_point')
-
-        optimizer = load_optimizer(request.user.id)
-        kp_scores: dict[int, list[float]] = {}
-        for s in qs:
-            kp = s.question.knowledge_point
-            if kp is None:
-                continue
-            elapsed = max(0.0, (now - s.last_review).total_seconds() / 86400.0)
-            r = weibull_r(stability=s.stability, elapsed_days=elapsed, optimizer=optimizer)
-            kp_scores.setdefault(kp.id, []).append(r)
-
-        data = {}
-        for kp_id, scores in kp_scores.items():
-            avg_r = sum(scores) / len(scores)
-            data[str(kp_id)] = _r_to_level(avg_r)
-        return Response(data)
 
 
 class DiagnosticGenerateView(APIView):
@@ -740,15 +568,13 @@ class AnalyticsDashboardView(APIView):
         # 当 DailyPlatformStats 为空时，用实时查询兜底
         if today is None:
             from .models import User as UserModel
-            from users.models import Institution
-            total_users = UserModel.objects.filter(is_active=True).count()
-            total_institutions = Institution.objects.count()
-            # 近24h 活跃用户作为 DAU 近似
-            day_ago = timezone.now() - datetime.timedelta(days=1)
-            dau = UserModel.objects.filter(last_login__gte=day_ago).count()
-            # 近30天 活跃用户作为 MAU 近似
-            month_ago = timezone.now() - datetime.timedelta(days=30)
-            mau = UserModel.objects.filter(last_login__gte=month_ago).count()
+            from users.models import Workspace
+            accounts = UserModel.objects.filter(workspace_learner__isnull=True)
+            total_users = accounts.filter(is_active=True).count()
+            total_institutions = Workspace.objects.count()
+            day = timezone.localdate()
+            dau = active_account_ids(day, day).count()
+            mau = active_account_ids(day - datetime.timedelta(days=29), day).count()
             summary = {
                 'total_users': total_users,
                 'total_institutions': total_institutions,
@@ -790,27 +616,33 @@ class AnalyticsDashboardView(APIView):
         feature_breakdown = {e['event_type']: e['count'] for e in event_counts}
 
         # ── 机构 Top 10（按学生数）──
-        from users.models import Institution
-        from django.db.models import Q
-        top_insts = (
-            Institution.objects
-            .annotate(
-                student_cnt=Count('students', filter=Q(students__institution_role='student')),
-            )
-            .order_by('-student_cnt')[:10]
+        from django.db.models import F, Q
+        from users.models import Workspace
+
+        today_date = timezone.localdate()
+        eligible = Q(
+            memberships__role='student', memberships__is_active=True, memberships__user__is_active=True,
+            memberships__enrollments__service_ends_on__gte=today_date,
+            memberships__enrollments__courses__is_published=True,
+            memberships__enrollments__courses__workspace_content__workspace_id=F('pk'),
         )
+        top_workspaces = Workspace.objects.filter(
+            is_active=True, institution__is_active=True, service_ends_on__gte=today_date,
+        ).select_related('institution').annotate(
+            student_count=Count('memberships', filter=eligible, distinct=True),
+        ).order_by('-student_count', 'institution_id')[:10]
         institution_top = [{
-            'id': inst.id,
-            'name': inst.name,
-            'student_count': inst.student_cnt,
-            'created_at': str(inst.created_at.date()),
-        } for inst in top_insts]
+            'id': workspace.institution_id,
+            'name': str(workspace),
+            'student_count': workspace.student_count,
+            'created_at': str(workspace.institution.created_at.date()),
+        } for workspace in top_workspaces]
 
         return Response({
             'summary': summary,
             'trends': trends,
             'feature_breakdown': feature_breakdown,
-            'institution_top': institution_top[:10],
+            'institution_top': institution_top,
         })
 
 
@@ -886,84 +718,6 @@ class AnalyticsExportView(APIView):
 
 
 # ──────────────────────────────────────────────
-# 平台营收仪表盘
-# ──────────────────────────────────────────────
-
-class PlatformRevenueView(APIView):
-    """GET /api/users/admin/revenue/ — 全平台营收总览，仅超管。"""
-    permission_classes = [IsAuthenticated, IsPlatformAdmin]
-
-    def get(self, request):
-        from users.models import Institution
-        from django.db.models import Count
-
-        try:
-            from payments.models import Order, Subscription
-        except ImportError:
-            # payments app 未启用时返回零值
-            return Response({
-                'total_revenue': 0, 'revenue_this_month': 0,
-                'paying_users': 0, 'arpu': 0, 'mrr': 0, 'arr': 0,
-                'active_subscriptions': 0, 'subs_by_plan': {}, 'inst_by_plan': {},
-            })
-
-        from django.db.models import Sum, Case, When, Value
-
-        now = timezone.now()
-        month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
-
-        # 合并 total_revenue 和 revenue_this_month 为单次聚合（CASE WHEN）
-        paid_orders = Order.objects.filter(status='paid')
-        revenue_agg = paid_orders.aggregate(
-            total_revenue=Sum('amount_cents'),
-            revenue_this_month=Sum(Case(
-                When(paid_at__gte=month_start, then='amount_cents'),
-                default=Value(0),
-            )),
-        )
-        total_revenue = revenue_agg['total_revenue'] or 0
-        revenue_this_month = revenue_agg['revenue_this_month'] or 0
-
-        # 付费用户数 & ARPU
-        paying_user_ids = paid_orders.values('user_id').distinct()
-        paying_count = paying_user_ids.count()
-        arpu = round(total_revenue / paying_count / 100, 2) if paying_count > 0 else 0
-
-        # 活跃订阅 (MRR/ARR)
-        PLAN_MONTHLY_PRICE = {
-            ('starter', 'monthly'): 9900, ('starter', 'annual'): 9900,
-            ('growth', 'monthly'): 29900, ('growth', 'annual'): 24917,
-            ('enterprise', 'monthly'): 99900, ('enterprise', 'annual'): 83250,
-        }
-        active_subs = Subscription.objects.filter(status__in=('active', 'trialing', 'past_due'))
-        mrr = 0
-        subs_by_plan: dict[str, int] = {}
-        for sub in active_subs:
-            price = PLAN_MONTHLY_PRICE.get((sub.plan, sub.billing_cycle), 0)
-            mrr += price
-            subs_by_plan[sub.plan] = subs_by_plan.get(sub.plan, 0) + 1
-
-        # 机构数 (按 plan 分布)
-        inst_plan_dist = (
-            Institution.objects.values('plan')
-            .annotate(count=Count('id'))
-            .order_by('plan')
-        )
-
-        return Response({
-            'total_revenue': round(total_revenue / 100, 2),
-            'revenue_this_month': round(revenue_this_month / 100, 2),
-            'paying_users': paying_count,
-            'arpu': arpu,
-            'mrr': round(mrr / 100, 2),
-            'arr': round(mrr * 12 / 100, 2),
-            'active_subscriptions': active_subs.count(),
-            'subs_by_plan': subs_by_plan,
-            'inst_by_plan': {d['plan']: d['count'] for d in inst_plan_dist},
-        })
-
-
-# ──────────────────────────────────────────────
 # 账户注销（个保法第47条）
 # ──────────────────────────────────────────────
 
@@ -984,6 +738,8 @@ class AccountDeleteView(APIView):
 
     @method_decorator(rate_limit(key_prefix="account_delete", max_requests=3, window_seconds=3600))
     def post(self, request):
+        from django.core.cache import cache
+
         user = request.user
         password = request.data.get('password', '')
         verification_code = request.data.get('verification_code', '')
@@ -997,15 +753,16 @@ class AccountDeleteView(APIView):
                 return Response({'error': '密码错误'}, status=400)
         elif verification_code:
             from django.contrib.auth.hashers import check_password as check_pw
-            from django.core.cache import cache
             cached = cache.get(f"verification_code:{user.email}")
             if not cached or not check_pw(verification_code, cached.get("code_hash", "")):
                 return Response({'error': '验证码错误或已过期'}, status=400)
             cache.delete(f"verification_code:{user.email}")
 
-        from django.db import transaction
+        from ai_assistant.services.dsh_runtime import quota_write_lock
 
-        with transaction.atomic():
+        with quota_write_lock(), transaction.atomic():
+            from .models import HistoricalFocusSettings, PushSubscription, UserProfile
+
             account = user
             identities = [account, *User.objects.filter(workspace_learner__account=account)]
             for user in identities:
@@ -1024,26 +781,38 @@ class AccountDeleteView(APIView):
                 user.membership_expires_at = None
                 user.is_superuser = False
                 user.is_staff = False
+                user.role = 'student'
 
                 # 清空敏感字段
-                user.current_task = ''
-                user.today_completed_tasks = []
                 user.dashboard_config = {}
 
                 user.save()
 
                 # 2. 删除 Token（使所有登录态失效）
                 Token.objects.filter(user=user).delete()
+                PushSubscription.objects.filter(user=user).delete()
 
                 # 3. 匿名化关联数据
-                # AI 对话历史
-                from ai_assistant.models import AIChatMessage, AgentMemory, ActionCardInteraction, PrismMemory, TaskMemoryState, TaskMemoryObject
+                # 项目、笔记与 AI 对话历史
+                from ai_assistant.models import (
+                    AIChatMessage, AgentMemory, ActionCardInteraction, ConversationProject,
+                    PrismMemory, TaskMemoryState, TaskMemoryObject,
+                    UserProfile as AIUserProfile,
+                )
+                from notes.models import Note, Notebook, NoteAISettings, Tag
+                ConversationProject.objects.filter(user=user).delete()
+                Note.objects.filter(user=user).delete()
+                Notebook.objects.filter(user=user).delete()
+                NoteAISettings.objects.filter(user=user).delete()
+                Tag.objects.filter(user=user).delete()
                 TaskMemoryState.objects.filter(owner=user).delete()
                 TaskMemoryObject.objects.filter(owner=user).delete()
                 PrismMemory.objects.filter(owner=user).delete()
                 AIChatMessage.objects.filter(user=user).delete()
                 AgentMemory.objects.filter(user=user).delete()
                 ActionCardInteraction.objects.filter(user=user).delete()
+                UserProfile.objects.filter(user=user).delete()
+                AIUserProfile.objects.filter(user=user).delete()
 
                 # 学习数据
                 from quizzes.models import (
@@ -1063,10 +832,15 @@ class AccountDeleteView(APIView):
                 Notification.objects.filter(recipient=user).delete()
 
                 from study_room.models import StudySession, ChatMessage
+                from .models import DailyPlan
                 StudySession.objects.filter(user=user).delete()
                 ChatMessage.objects.filter(user=user).delete()
+                ChatMessage.objects.filter(related_plan__user=user).update(related_plan=None)
+                DailyPlan.objects.filter(user=user).delete()
+                HistoricalFocusSettings.objects.filter(user=user).delete()
 
-                from faq_system.models import Question
+                from faq_system.models import Answer, Question
+                Answer.objects.filter(user=user).delete()
                 Question.objects.filter(user=user).delete()
 
                 # 4. 脱离机构
@@ -1074,6 +848,8 @@ class AccountDeleteView(APIView):
                 user.institution_role = 'student'
                 user.save(update_fields=['institution', 'institution_role'])
 
+            profile_cache_keys = [f'user_profile:{identity.pk}' for identity in identities]
+            transaction.on_commit(lambda: cache.delete_many(profile_cache_keys), robust=True)
             user = account
 
             # 5. 安全审计日志
@@ -1088,7 +864,7 @@ class AccountDeleteView(APIView):
 
         security_logger.info(f'Account deleted: user_id={user.id}')
 
-        return Response({'status': 'ok', 'message': '账户已注销，所有个人数据已删除'})
+        return Response({'status': 'ok', 'message': '账户已注销'})
 
 
 # ──────────────────────────────────────────────
@@ -1096,7 +872,7 @@ class AccountDeleteView(APIView):
 # ──────────────────────────────────────────────
 
 class DataExportView(APIView):
-    """导出当前用户的所有个人数据为 JSON。
+    """导出当前用户的账户资料、答题与考试记录、AI 对话、笔记、项目、学习任务和通知。
 
     GET /api/users/me/data-export/
     """
@@ -1105,15 +881,25 @@ class DataExportView(APIView):
     @method_decorator(rate_limit(key_prefix="data_export", max_requests=5, window_seconds=3600))
     def get(self, request):
         import json
-        from django.http import HttpResponse
-        user = request.user
+        from django.db.models import F
+        from ai_assistant.models import AIChatMessage, ConversationProject, ProjectLearningTask
+        from notes.models import Note, Notebook
+        from notifications.models import Notification
+        from quizzes.models import UserQuestionStatus, QuizExam
+        from .models_workspace import WorkspaceLearner
+        from .workspaces.identity import account_user
 
+        user = account_user(request.user)
+        spaces = dict(WorkspaceLearner.objects.filter(account=user).values_list('user_id', 'workspace_id'))
+        user_ids = [user.pk, *spaces]
+        workspace_id = F('user__workspace_learner__workspace_id')
+        projects = ConversationProject.objects.filter(user_id__in=user_ids)
         data = {
             'export_info': {
                 'user_id': user.id,
                 'username': user.username,
                 'exported_at': timezone.now().isoformat(),
-                'version': '1.0',
+                'version': '1.2',
             },
             'profile': {
                 'username': user.username,
@@ -1128,65 +914,75 @@ class DataExportView(APIView):
                 'date_joined': user.date_joined.isoformat(),
                 'last_login': str(user.last_login) if user.last_login else None,
             },
-            'daily_plans': list(
-                DailyPlan.objects.filter(user=user).values('content', 'is_completed', 'completed_at', 'created_at')
-            ),
-            'quiz_history': [],
-            'ai_conversations': [],
-            'notifications': [],
+            'notebooks': list(Notebook.objects.filter(user_id__in=user_ids).values(
+                'id', 'name', 'parent_id', 'position', workspace_id=workspace_id,
+            )),
+            'notes': list(Note.objects.filter(user_id__in=user_ids).values(
+                'id', 'notebook_id', 'title', 'content', 'is_favorite', 'deleted_at', 'created_at', 'updated_at',
+                workspace_id=workspace_id,
+            )),
+            'projects': list(projects.values(
+                'id', 'name', 'instructions', 'workbench_notebook_id', 'created_at', workspace_id=workspace_id,
+            )),
+            'learning_tasks': list(ProjectLearningTask.objects.filter(project__in=projects).values(
+                'id', 'project_id', 'title', 'instructions', 'purpose', 'mode', 'exam_id', 'created_at',
+                workspace_id=F('project__user__workspace_learner__workspace_id'),
+            )),
         }
 
         # 答题记录
-        from quizzes.models import UserQuestionStatus, QuizExam
-        uqs = UserQuestionStatus.objects.filter(user=user).select_related('question')
+        uqs = UserQuestionStatus.objects.filter(user_id__in=user_ids)
         data['quiz_history'] = [
             {
                 'question_id': s.question_id,
+                'workspace_id': spaces.get(s.user_id),
                 'status': s.status,
                 'correct_count': s.correct_count,
                 'wrong_count': s.wrong_count,
                 'last_review': str(s.last_review) if s.last_review else None,
                 'stability': s.stability,
             }
-            for s in uqs[:5000]  # 上限防止导出过大
+            for s in uqs.iterator()
         ]
 
         # 考试记录
-        exams = QuizExam.objects.filter(user=user)
+        exams = QuizExam.objects.filter(user_id__in=user_ids)
         data['exam_history'] = [
             {
                 'exam_id': e.id,
+                'workspace_id': spaces.get(e.user_id),
                 'total_score': e.total_score,
                 'max_score': e.max_score,
                 'created_at': e.created_at.isoformat(),
             }
-            for e in exams[:1000]
+            for e in exams.iterator()
         ]
 
-        # AI 对话（最近 200 条）
-        from ai_assistant.models import AIChatMessage
-        messages = AIChatMessage.objects.filter(user=user).order_by('-timestamp')[:200]
+        # AI 对话
+        messages = AIChatMessage.objects.filter(user_id__in=user_ids).select_related('bot').order_by('-timestamp', '-id')
         data['ai_conversations'] = [
             {
                 'role': m.role,
-                'content': m.content[:500],  # 截断防止过大
-                'bot_type': m.bot_type,
+                'content': m.content,
+                'bot_type': m.bot.bot_type if m.bot_id else None,
+                'conversation_id': m.conversation_id,
+                'workspace_id': spaces.get(m.user_id),
                 'created_at': m.timestamp.isoformat(),
             }
-            for m in messages
+            for m in messages.iterator()
         ]
 
         # 通知
-        from notifications.models import Notification
-        notifs = Notification.objects.filter(recipient=user).order_by('-created_at')[:100]
+        notifs = Notification.objects.filter(recipient_id__in=user_ids).order_by('-created_at', '-id')
         data['notifications'] = [
             {
                 'title': n.title,
-                'message': n.message,
+                'message': n.content,
+                'workspace_id': spaces.get(n.recipient_id),
                 'is_read': n.is_read,
                 'created_at': n.created_at.isoformat(),
             }
-            for n in notifs
+            for n in notifs.iterator()
         ]
 
         response = HttpResponse(
@@ -1285,27 +1081,38 @@ class PushSubscribeView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def post(self, request):
+        from notifications.push import is_supported_push_endpoint
         from .models import PushSubscription
-        endpoint = (request.data.get('endpoint') or '').strip()
-        keys = request.data.get('keys', {})
-        p256dh = (keys.get('p256dh') or '').strip()
-        auth = (keys.get('auth') or '').strip()
-        if not endpoint or not p256dh or not auth:
+        from .workspaces.identity import account_user
+        payload = request.data if isinstance(request.data, dict) else {}
+        endpoint = payload.get('endpoint')
+        keys = payload.get('keys')
+        keys = keys if isinstance(keys, dict) else {}
+        p256dh, auth = keys.get('p256dh'), keys.get('auth')
+        if not all(isinstance(value, str) and value.strip() for value in (endpoint, p256dh, auth)):
             return Response({'error': '缺少 subscription 信息'}, status=400)
+        endpoint = endpoint.strip()
+        if not is_supported_push_endpoint(endpoint):
+            return Response({'error': '不支持的浏览器推送地址。'}, status=400)
 
-        PushSubscription.objects.update_or_create(
-            user=request.user, endpoint=endpoint,
-            defaults={'p256dh': p256dh, 'auth': auth},
-        )
+        with transaction.atomic():
+            account = account_user(request.user)
+            if not User.objects.select_for_update().filter(pk=account.pk, is_active=True).first():
+                return Response({'error': '账号已停用。'}, status=403)
+            PushSubscription.objects.update_or_create(
+                endpoint=endpoint,
+                defaults={'user': account, 'p256dh': p256dh.strip(), 'auth': auth.strip()},
+            )
         return Response({'status': 'ok'})
 
     def delete(self, request):
         from .models import PushSubscription
+        from .workspaces.identity import account_learner_ids
         endpoint = (request.data.get('endpoint') or '').strip()
+        subscriptions = PushSubscription.objects.filter(user_id__in=account_learner_ids(request.user))
         if endpoint:
-            PushSubscription.objects.filter(user=request.user, endpoint=endpoint).delete()
-        else:
-            PushSubscription.objects.filter(user=request.user).delete()
+            subscriptions = subscriptions.filter(endpoint=endpoint)
+        subscriptions.delete()
         return Response({'status': 'unsubscribed'})
 
 

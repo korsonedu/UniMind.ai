@@ -1,5 +1,7 @@
 # MUTAR 自进化引擎 数据收集与自进化
 
+> 历史架构记录。下文按照 2026 年 6 月的运行路径记录演进，旧对话 WebSocket 已退役。
+
 ## 概述
 
 MUTAR（Measure→Umpire→Think→Adapt→Refine）是 UniMind Prompt 层的自进化引擎。通过采集对话轨迹、用户反馈、工具执行信号，驱动 AI 回答质量的持续优化。
@@ -38,8 +40,6 @@ AITrajectory 表
 每周日 2am: analyze_trajectory_task
     ↓
 Redis mutar:suggestions
-    ↓
-每周一 3am: optimize_prompt_task（框架阶段仅 log）
 ```
 
 ## 数据模型
@@ -75,9 +75,7 @@ Redis mutar:suggestions
 |------|------|
 | `record_trajectory(user_id, bot_id, conversation_id, messages, tool_calls, tool_outputs, prompt_variant)` | 记录一条轨迹（默认异步 Celery） |
 | `_auto_evaluate_trajectory(trajectory)` | 启发式自动评估：AI 报错→failure(0.95), 工具全成功→success(0.75), 部分失败→partial(0.65) |
-| `evaluate_trajectory(trajectory_id, outcome, outcome_metrics)` | 外部评估入口（用户反馈 / LLM 评估调用） |
 | `get_trajectory_stats(user_id, days)` | 用户轨迹统计（成功率、平均工具调用数、variant 分布） |
-| `get_successful_trajectories(bot_type, min_mastery_delta, limit)` | 查询成功轨迹用于 prompt 优化 |
 
 ### 变体管理（`mutar_variants.py`）
 
@@ -112,7 +110,6 @@ Variant 存储在 `backend/prompts/ai_assistant/variants/{bot_type}.json`，JSON
 | Celery Task | 调度 | 说明 |
 |-------------|------|------|
 | `analyze_trajectory_task` | 每周日 2am | 聚合过去 7 天轨迹，生成优化建议写入 Redis |
-| `optimize_prompt_task` | 每周一 3am | 读取建议，分派到 memorix/prompt/bot handler（框架阶段仅 log） |
 
 `mutar:suggestions` Redis 格式：
 
@@ -261,7 +258,7 @@ memorix:field:params:{inst_id}  → JSON {decay, beta_e, beta_a, eta}
 
 ## 后续优化（等待数据积累）
 
-- **自动 variant 生成**：`optimize_prompt_task` handler 调 LLM 根据建议生成 variant 措辞
+- **自动 variant 生成**：根据审核后的建议生成候选变体。
 - **LLM 评估**：用 LLM 替代启发式规则评估对话质量
 - **自动部署**：胜出 variant 自动提升流量 → 失败 variant 自动退役
 

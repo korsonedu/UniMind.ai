@@ -622,12 +622,6 @@ GET_REPORT_CARD_SCHEMA = {
     "additionalProperties": False,
 }
 
-GET_MY_ACHIEVEMENTS_SCHEMA = {
-    "type": "object",
-    "properties": {},
-    "additionalProperties": False,
-}
-
 def get_planner_tools():
     """学习规划师 Agent 工具集（含助教工具 + 规划专用工具）。"""
     from ai_assistant.services.project_learning_tools import project_learning_tools
@@ -883,7 +877,7 @@ RENDER_VISUAL_SCHEMA = {
                 "    · input（自由输入）：url 可为空字符串。渲染输入框让用户输入自定义文字后发送。仅在确实需要用户自由输入时使用，能用 single 给选项就不要用 input。\n"
                 "    · rating（1-5 评分）：url 含 {rating} 占位符。渲染 5 个数字按钮，用户点几就发几。用于收集满意度或自评。\n"
                 "  选择原则：导航→导航类；用户做选择→reply+single（优先）或多选→reply+multi；确认信息→reply+acknowledge；自由文本→reply+input（少用）；评分→reply+rating。\n"
-                "• student_report: {student_name: string, date_from?: string, date_to?: string, stats: object, radar: array, daily_activity: array, achievements: array, exams: array} — 学情报告预览卡片\n"
+                "• student_report: {student_name: string, date_from?: string, date_to?: string, stats: object, radar: array, daily_activity: array, exams: array} — 学情报告预览卡片\n"
                 "• practice_result: {exam_id: number, status: string, status_text: string, total_score: number, max_score: number, correct_rate: number, total_questions: number, graded_count: number, failed_count: number, weak_points: string[], href: string, summary_text: string} — 最近一次练习批改结果卡片"
             ),
         },
@@ -894,28 +888,6 @@ RENDER_VISUAL_SCHEMA = {
         },
     },
     "required": ["type", "payload"],
-}
-
-# ── F3: 答疑 Agent 工具 Schema ──────────────────────────────────────
-
-CREATE_FAQ_TICKET_SCHEMA = {
-    "type": "object",
-    "properties": {
-        "question_text": {
-            "type": "string",
-            "description": "学生原始问题文本。",
-        },
-        "context_summary": {
-            "type": "string",
-            "description": "对话上下文摘要：学生追问了几轮、尝试了哪些解法、卡在哪里。",
-        },
-        "reason": {
-            "type": "string",
-            "enum": ["unresolved_after_3_rounds", "out_of_scope", "student_request"],
-            "description": "升级原因。unresolved_after_3_rounds=3轮未解决，out_of_scope=超出 prompt 范围，student_request=学生要求人工。",
-        },
-    },
-    "required": ["question_text", "reason"],
 }
 
 # ── F4: 学情报告工具 Schema ──────────────────────────────────────
@@ -939,42 +911,5 @@ GENERATE_STUDENT_REPORT_SCHEMA = {
             "type": "string",
             "description": "结束日期（ISO 格式，可选）。不传则默认今天。",
         },
-        "action": {
-            "type": "string",
-            "enum": ["preview", "export_pdf", "send_to_student"],
-            "description": "输出方式。preview=渲染预览卡片；export_pdf=导出 PDF；send_to_student=发送给学生。默认 preview。",
-        },
     },
-    "required": ["action"],
-}
-
-# ── F5: 督学 Agent 工具 Schema ──────────────────────────────────────
-
-GET_STUDY_STATUS_SCHEMA = {
-    "type": "object",
-    "properties": {},
-    "additionalProperties": False,
-}
-
-GET_FOCUS_HISTORY_SCHEMA = {
-    "type": "object",
-    "properties": {
-        "days": {
-            "type": "integer",
-            "minimum": 1,
-            "maximum": 30,
-            "description": "查询天数，默认 7",
-        },
-    },
-}
-
-SAVE_SESSION_NOTE_SCHEMA = {
-    "type": "object",
-    "properties": {
-        "note_text": {
-            "type": "string",
-            "description": "学习心得/笔记内容。",
-        },
-    },
-    "required": ["note_text"],
 }

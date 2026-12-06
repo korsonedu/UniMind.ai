@@ -54,7 +54,7 @@ class LearningActivityView(APIView):
         zone = ZoneInfo('Asia/Shanghai')
         today = timezone.localdate(timezone=zone)
         events = LearningActivity.objects.filter(user=request.user, course__in=visible_courses(request))
-        aggregates = {'watched_seconds': Sum('watched_seconds'), 'completions': Count('pk', filter=Q(completed=True)), 'elo_earned': Sum('elo_earned')}
+        aggregates = {'watched_seconds': Sum('watched_seconds'), 'completions': Count('pk', filter=Q(completed=True))}
         days = events.annotate(date=TruncDate('created_at', tzinfo=zone)).filter(date__gte=today - timedelta(days=364)).values('date', 'course').annotate(**aggregates).order_by('date', 'course')
         totals = events.values('course').annotate(**aggregates).order_by('course')
         return Response({'today': today, 'tracking_started_at': events.aggregate(first=Min('created_at'))['first'], 'days': list(days), 'totals': list(totals)})

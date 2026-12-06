@@ -65,9 +65,6 @@ class TeachingExecutor(ExamGeneratorToolExecutor):
     def _handle_generate_student_report(self, args):
         result = teaching.student_detail(self.request, args)
         self.pending_visuals.append({'type': 'student_report', 'payload': result})
-        if args.get('action') == 'send_to_student':
-            self._handle_send_notification({'student_id': result['student_id'], 'title': '学情报告',
-                'content': '你的学情报告已生成，请联系管理员查看。'})
         return result
 
     def _handle_send_notification(self, args):

@@ -110,7 +110,7 @@ class ConversationProjectTests(APITestCase):
 
     def test_stream_rejects_foreign_project_before_creating_messages(self):
         conversation_id = uuid.uuid4()
-        with patch('ai_assistant.views.sync_bot_prompt'), patch('users.permissions.HasQuota.has_permission', return_value=True):
+        with patch('ai_assistant.views.sync_bot_prompt'):
             response = self.client.post('/api/ai/chat/stream/', {'bot_id': self.bot.id, 'message': '测试', 'conversation_id': str(conversation_id), 'project_id': self.foreign_project.id})
         self.assertEqual(response.status_code, 400, response.data)
         self.assertFalse(AIChatMessage.objects.filter(conversation_id=conversation_id).exists())
@@ -155,9 +155,8 @@ class ConversationProjectTests(APITestCase):
         self.assertEqual(response.status_code, 400)
 
     def test_checkin_reports_creation_only_once(self):
-        with patch('users.services.achievements.check_and_unlock'):
-            first = self.client.post('/api/users/me/checkin/')
-            repeated = self.client.post('/api/users/me/checkin/')
+        first = self.client.post('/api/users/me/checkin/')
+        repeated = self.client.post('/api/users/me/checkin/')
         self.assertEqual(first.status_code, 200)
         self.assertTrue(first.data['created'])
         self.assertFalse(repeated.data['created'])

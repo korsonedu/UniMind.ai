@@ -29,16 +29,6 @@ class XiaoYuDashboardView(APIView):
         # 4. Exam History
         data['exams'] = self._get_exams(user)
 
-        # 5. Dashboard layout config (legacy, from user.dashboard_config)
-        default_config = {
-            'section_order': ['stats', 'mastery', 'reviews', 'exams', 'custom_cards'],
-            'highlight': 'stats',
-        }
-        data['dashboard_config'] = user.dashboard_config or default_config
-
-        # 6. Custom data cards (legacy, from user.dashboard_config)
-        data['custom_cards'] = (user.dashboard_config or {}).get('custom_cards', [])
-
         return Response(data)
 
     # ── Stats ─────────────────────────────────────────────

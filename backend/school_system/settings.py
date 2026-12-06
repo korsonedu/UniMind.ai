@@ -66,12 +66,6 @@ if DEBUG and not IS_PROD and _get_bool("DEV_ALLOW_ALL_HOSTS"):
 if IS_PROD and not ALLOWED_HOSTS:
     raise ImproperlyConfigured("ALLOWED_HOSTS must be configured in production.")
 
-# ── 模块开关 ──
-# 企业版可裁剪不需要的模块。留空表示全部启用。
-# 例: ENABLED_APPS=users,courses,quizzes,ai_assistant,core
-# 可选模块: payments,study_room,faq_system,notifications,articles
-_ENABLED_RAW = os.getenv('ENABLED_APPS', '')
-ENABLED_APPS = [a.strip() for a in _ENABLED_RAW.split(',') if a.strip()] if _ENABLED_RAW else None
 LEARNING_FREE_AI_CALLS_PER_MONTH = _get_int('LEARNING_FREE_AI_CALLS_PER_MONTH', 100)
 
 INSTALLED_APPS = [
@@ -87,7 +81,6 @@ INSTALLED_APPS = [
     "oauth2_provider",
     "drf_spectacular",
     "corsheaders",
-    "channels",
     "users",
     "courses",
     "articles",
@@ -102,15 +95,6 @@ INSTALLED_APPS = [
     "backoffice",
     "knowledge_builder",
 ]
-# 企业版裁剪：ENABLED_APPS 非空时只保留列出的模块（django/channels/rest 等基础 app 始终保留）
-if ENABLED_APPS is not None:
-    _PRESERVED = {'daphne', 'django.contrib.admin', 'django.contrib.auth',
-                  'django.contrib.contenttypes', 'django.contrib.sessions',
-                  'django.contrib.messages', 'django.contrib.staticfiles',
-                  'rest_framework', 'rest_framework.authtoken', 'oauth2_provider', 'drf_spectacular',
-                  'corsheaders', 'channels'}
-    INSTALLED_APPS = [a for a in INSTALLED_APPS
-                      if a in _PRESERVED or a in ENABLED_APPS]
 
 
 MIDDLEWARE = [
@@ -238,13 +222,6 @@ CORS_ALLOW_CREDENTIALS = _get_bool("CORS_ALLOW_CREDENTIALS", default=True)
 CSRF_TRUSTED_ORIGINS = _get_list("CSRF_TRUSTED_ORIGINS", [
     "http://localhost:5173", "http://127.0.0.1:5173",
 ] if DEBUG and not IS_PROD else [])
-WS_ALLOWED_ORIGINS = _get_list(
-    "WS_ALLOWED_ORIGINS",
-    [*CAPACITOR_ALLOWED_ORIGINS, "http://localhost:5173", "http://127.0.0.1:5173"] if DEBUG and not IS_PROD else [],
-)
-if CORS_ALLOW_CAPACITOR_ORIGINS:
-    WS_ALLOWED_ORIGINS = list(dict.fromkeys([*WS_ALLOWED_ORIGINS, *CAPACITOR_ALLOWED_ORIGINS]))
-
 # The account rollout is opt-in. No credentials are stored in the frontend.
 ACCOUNT_ENABLED = _get_bool("ACCOUNT_ENABLED")
 UNIMIND_LEARNING_RUNTIME = os.getenv("UNIMIND_LEARNING_RUNTIME", "ulr" if IS_PROD else "legacy").strip().lower()
@@ -414,7 +391,6 @@ SPECTACULAR_SETTINGS = {
     ],
 }
 
-ONLINE_USER_ACTIVE_WINDOW_SECONDS = _get_int("ONLINE_USER_ACTIVE_WINDOW_SECONDS", 300)
 LLM_REQUEST_TIMEOUT_SECONDS = _get_int("LLM_REQUEST_TIMEOUT_SECONDS", 120)
 LLM_REQUEST_MAX_RETRIES = _get_int("LLM_REQUEST_MAX_RETRIES", 1)
 AI_SCHEMA_REPAIR_MAX_RETRIES = _get_int("AI_SCHEMA_REPAIR_MAX_RETRIES", 1)
@@ -434,14 +410,6 @@ MEMORIX_FIELD_DECAY = float(os.getenv("MEMORIX_FIELD_DECAY", "0.02"))     # α: 
 MEMORIX_FIELD_BETA_E = float(os.getenv("MEMORIX_FIELD_BETA_E", "0.005"))  # βe: 扩散强度
 MEMORIX_FIELD_BETA_A = float(os.getenv("MEMORIX_FIELD_BETA_A", "0.5"))    # βa: 评分放大系数
 MEMORIX_FIELD_ETA = float(os.getenv("MEMORIX_FIELD_ETA", "0.02"))         # η:  复习转移系数
-MEMORIX_REC_ENABLED = _get_bool("MEMORIX_REC_ENABLED", default=False)     # 再巩固窗口（暂关，等 u 向量稳定后再启）
-MEMORIX_REC_TAU = float(os.getenv("MEMORIX_REC_TAU", "0.042"))
-MEMORIX_REC_K = float(os.getenv("MEMORIX_REC_K", "1.2"))
-
-# ELO 积分系统
-ELO_K_FACTOR = _get_int("ELO_K_FACTOR", 32)
-ELO_INITIAL_BONUS = _get_int("ELO_INITIAL_BONUS", 200)
-LEADERBOARD_SIZE = _get_int("LEADERBOARD_SIZE", 50)
 
 # 上传限制 — 匹配 nginx client_max_body_size (200MB)
 DATA_UPLOAD_MAX_MEMORY_SIZE = _get_int("DATA_UPLOAD_MAX_MEMORY_SIZE", 209715200)
@@ -476,16 +444,6 @@ ASR_PROVIDER_CONFIG = {
 }
 
 REDIS_URL = os.getenv("REDIS_URL", "redis://127.0.0.1:6379/0")
-CHANNEL_LAYER_REDIS_URL = os.getenv("CHANNEL_LAYER_REDIS_URL", REDIS_URL)
-
-CHANNEL_LAYERS = {
-    "default": {
-        "BACKEND": "channels_redis.core.RedisChannelLayer",
-        "CONFIG": {
-            "hosts": [CHANNEL_LAYER_REDIS_URL],
-        },
-    },
-}
 
 CELERY_BROKER_URL = os.getenv("CELERY_BROKER_URL", REDIS_URL)
 CELERY_RESULT_BACKEND = os.getenv("CELERY_RESULT_BACKEND", CELERY_BROKER_URL)
@@ -528,18 +486,6 @@ CELERY_BEAT_SCHEDULE = {
         "task": "payments.tasks.check_subscription_expiry",
         "schedule": 86400.0,  # 24 hours
     },
-    "check-performance-drops-daily": {
-        "task": "users.tasks.check_performance_drops",
-        "schedule": 86400.0,
-    },
-    "reflect-user-learning-daily": {
-        "task": "ai_assistant.tasks.reflect_user_learning",
-        "schedule": 86400.0,
-    },
-    "reflect-teacher-patterns-daily": {
-        "task": "ai_assistant.tasks.reflect_teacher_patterns",
-        "schedule": 86400.0,
-    },
     "send-due-review-reminders": {
         "task": "notifications.tasks_reminder.send_due_review_reminders",
         "schedule": 21600.0,  # 每6小时
@@ -551,10 +497,6 @@ CELERY_BEAT_SCHEDULE = {
     "analyze-trajectory-weekly": {
         "task": "ai_assistant.tasks.analyze_trajectory_task",
         "schedule": crontab(minute=0, hour=2, day_of_week=0),  # 每周日凌晨 2:00
-    },
-    "optimize-prompt-weekly": {
-        "task": "ai_assistant.tasks.optimize_prompt_task",
-        "schedule": crontab(minute=0, hour=3, day_of_week=1),  # 每周一凌晨 3:00（跟在 analyze 后）
     },
     "learn-memorix-edge-weights-daily": {
         "task": "quizzes.learn_edge_weights_from_reviews",
@@ -588,14 +530,6 @@ CELERY_BEAT_SCHEDULE = {
         "task": "ai_assistant.tasks.experience_aggregate_verifications",
         "schedule": crontab(minute=0, hour=5),  # 每天凌晨 5:00
     },
-    "send-student-health-alerts-weekly": {
-        "task": "notifications.tasks_reminder.send_student_health_alerts",
-        "schedule": crontab(minute=0, hour=8, day_of_week=1),  # 每周一早 8:00
-    },
-    "deactivate-expired-invites-hourly": {
-        "task": "users.tasks.deactivate_expired_invites",
-        "schedule": 3600.0,  # 每小时
-    },
 }
 CELERY_BROKER_TRANSPORT_OPTIONS = {
     "visibility_timeout": _get_int("CELERY_VISIBILITY_TIMEOUT", 3600),
@@ -611,7 +545,7 @@ CELERY_TASK_QUEUES = (
     Queue("high_priority", routing_key="high_priority"),
     # default: 中等任务 (30s-10min) — ARC 管线 / AI 批改 / PDF 生成 / 批量操作
     Queue("default", routing_key="default"),
-    # low_priority: 长任务 (10min+) — 语义边分析 / MUTAR 周度分析 / prompt 优化 / IRT 估计
+    # low_priority: 长任务 (10min+) — 知识树构建 / MUTAR 周度分析 / IRT 估计
     Queue("low_priority", routing_key="low_priority"),
 )
 
@@ -624,21 +558,15 @@ CELERY_TASK_ROUTES = {
     "ai_assistant.tasks.precompute_user_profile": {"queue": "high_priority"},
     # ── low_priority ──
     "ai_assistant.tasks.analyze_trajectory_task": {"queue": "low_priority"},
-    "ai_assistant.tasks.optimize_prompt_task": {"queue": "low_priority"},
     "quizzes.tasks.estimate_irt_params_task": {"queue": "low_priority"},
     "quizzes.tasks.train_memorix_snapshots_task": {"queue": "low_priority"},
-    "quizzes.tasks.run_semantic_edge_analysis_task": {"queue": "low_priority"},
 }
 # 未列入的任务自动进入 default 队列（由 CELERY_TASK_DEFAULT_QUEUE='default' 控制）
-
-# GIPHY
-GIPHY_API_KEY = os.getenv("GIPHY_API_KEY", "")
 
 # AI 引擎配置 → ai_engine/config.py（单一来源）
 
 # Email — Feishu SMTP (core/email_service.py)
 FEISHU_NOTIFY_PASSWORD = os.getenv("FEISHU_NOTIFY_PASSWORD", "")
-EMAIL_NOREPLY_ADDRESS = os.getenv("EMAIL_NOREPLY_ADDRESS", "notification@unimind-ai.com")
 UNIMIND_LOGO_URL = os.getenv("UNIMIND_LOGO_URL", "https://unimind-ai.com/logo_email.png")
 
 # ── Logging（等保二级：日志持久化 + 轮转） ──

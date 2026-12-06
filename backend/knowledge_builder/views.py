@@ -290,7 +290,7 @@ class BlockResourceView(BuildStatusView):
                 user=request.user, resource__block=block,
                 resource__is_dismissed=True).values('resource_id')
             votable = block.resources.filter(
-                Q(pk__in=visible_ids) | Q(pk__in=dismissed_ids))
+                Q(pk__in=visible_ids) | Q(pk__in=dismissed_ids)).exclude(source_kind='marketplace')
             with transaction.atomic():
                 resource = get_object_or_404(votable.select_for_update(), pk=resource_id)
                 if resource.public_asset_id:
@@ -338,7 +338,7 @@ class BlockResourceView(BuildStatusView):
         resources = block.resources.filter(~Q(source_kind='library') | Q(created_by=request.user))
         if block.build.created_by_id != request.user.pk:
             resources = resources.filter(created_by=request.user)
-        resource = get_object_or_404(resources, pk=payload['resource_id'])
+        resource = get_object_or_404(resources.exclude(source_kind='marketplace'), pk=payload['resource_id'])
         public_asset_service.validate_public_asset_data(
             {'url': resource.url, 'region_scope': resource.region_scope},
             public_asset_service.get_region_preference(request.user, request),
@@ -372,7 +372,7 @@ class BlockResourceView(BuildStatusView):
         resources = block.resources.all()
         if block.build.created_by_id != request.user.pk:
             resources = resources.filter(created_by=request.user)
-        get_object_or_404(resources, pk=resource_id).delete()
+        get_object_or_404(resources.exclude(source_kind='marketplace'), pk=resource_id).delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
@@ -381,7 +381,6 @@ class TreePublicAssetView(BuildStatusView):
         build = get_object_or_404(_visible_builds(request.user), pk=build_id)
         region = public_asset_service.get_region_preference(request.user, request)
         catalog = public_asset_service.catalog_candidates_for_build(build, region)
-        listings = public_asset_service.marketplace_candidates(build)
         albums = public_asset_service.album_candidates(build, request.user)
         wiki_assets = {asset.url: asset for asset in catalog if asset.asset_track == 'wiki'}
         wiki_candidates = [
@@ -409,10 +408,6 @@ class TreePublicAssetView(BuildStatusView):
         return Response({
             'region_pref': region,
             'catalog_assets': PublicAssetCatalogSerializer(catalog, many=True).data,
-            'marketplace_listings': [
-                {'id': row.pk, 'title': row.title, 'subject': row.subject, 'description': row.description,
-                 'content_type': row.content_type, 'license_type': row.license_type, 'status': row.status, 'url': '/courses'}
-                for row in listings],
             'albums': [{'id': row.pk, 'name': row.name, 'title': row.name, 'description': row.description,
                         'url': '/courses'} for row in albums],
             'wiki_candidates': wiki_candidates,

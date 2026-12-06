@@ -1,5 +1,7 @@
 # UniMind 核心功能技术流程图
 
+> 历史架构记录。流程图保留当时的接口与模块名。当前小宇使用 HTTP 流式对话，旧出题助手与 WebSocket 已退役。出题和审核入口见[教研后台](../../../admin-extension/README.md)。
+
 > 6 个主打 wow moment 的技术架构、数据流、消息协议。Mermaid 格式，可直接渲染。
 
 ---
@@ -508,14 +510,6 @@ user.has_completed_initial_assessment = True
 │ confidence 计算         │ │ → pgvector embedding   │
 └────────────────────────┘ └────────────────────────┘
 
-┌─────────────────────────────────────────────────────────────────┐
-│              Celery Beat 每日元认知 (86400s)                      │
-│                                                                 │
-│  reflect_user_learning(user)                                    │
-│    ├─ 分析: 做题错误率、使用频率、学习时段                       │
-│    ├─ 生成高阶语义洞察                                          │
-│    └─ mem0.add(insight, metadata={source: "meta_cognition"})    │
-└─────────────────────────────────────────────────────────────────┘
 ```
 
 ### 记忆 API
@@ -603,9 +597,6 @@ user.has_completed_initial_assessment = True
 │    + 机构人格 (institution_personality JSON)                     │
 │    + 自适应指令 (8 种模式检测)                                   │
 │                                                                 │
-│  Celery 每日元认知:                                              │
-│    reflect_user_learning() → mem0 存储高阶洞察                   │
-│    metadata: {source: "meta_cognition"}                         │
 └─────────────────────────────────────────────────────────────────┘
 ```
 

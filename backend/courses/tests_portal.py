@@ -34,13 +34,12 @@ class CoursePortalTests(TestCase):
         self.call(VideoProgressUpdateView, 'post', event, self.course.pk)
         first = self.call(VideoProgressUpdateView, 'post', {'is_finished': True}, self.course.pk)
         second = self.call(VideoProgressUpdateView, 'post', {'is_finished': True}, self.course.pk)
-        self.assertEqual(first.data['elo_added'], 0)
-        self.assertEqual(second.data['elo_added'], 0)
+        self.assertNotIn('elo_added', first.data)
         self.user.refresh_from_db()
         self.assertEqual(self.user.elo_score, 1000)
         activity = self.call(LearningActivityView).data
         self.assertEqual(activity['totals'][0]['watched_seconds'], 15)
-        self.assertEqual(activity['totals'][0]['elo_earned'], 0)
+        self.assertNotIn('elo_earned', activity['totals'][0])
         self.assertEqual(activity['totals'][0]['completions'], 1)
 
     def test_progress_is_private_and_institution_scoped(self):
@@ -78,6 +77,6 @@ class CoursePortalTests(TestCase):
             self.assertEqual(self.call(VideoProgressUpdateView, 'post', payload, self.course.pk).status_code, 400)
         VideoProgress.objects.create(user=self.user, course=self.course, is_finished=True, last_position=120)
         response = self.call(VideoProgressUpdateView, 'post', {'is_finished': True}, self.course.pk)
-        self.assertEqual(response.data['elo_added'], 0)
+        self.assertNotIn('elo_added', response.data)
         self.assertEqual(response.data['progress']['last_position'], 120)
         self.assertEqual(LearningActivity.objects.count(), 0)

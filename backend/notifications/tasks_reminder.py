@@ -1,8 +1,55 @@
-from datetime import timedelta
+import logging
+
 from celery import shared_task
-from django.utils import timezone
+from django.conf import settings
+from django.db import transaction
+from django.db.models import Q
+from rest_framework.exceptions import PermissionDenied
+
+from core.utils import get_content_institution_id
+from users.feature_access import has_learning_feature
+from users.workspaces.access import active_course_ids, membership_for
 from core.interface_language import ui_text
 from .messages import notification_text
+
+logger = logging.getLogger(__name__)
+
+
+def enqueue_notification_email(notification_id: int, using: str):
+    transaction.on_commit(lambda: send_notification_email.delay(notification_id), using=using, robust=True)
+
+
+def _review_recipients(institution):
+    workspace = getattr(institution, 'learning_workspace', None)
+    if workspace is None:
+        try:
+            if get_content_institution_id() != institution.pk:
+                return
+        except PermissionDenied:
+            return
+        from django.contrib.auth import get_user_model
+        legacy = Q(institution=institution, institution_role='student', course_student_status__isnull=True)
+        accounts = get_user_model().objects.filter(
+            legacy | Q(course_student_status__is_course_student=True),
+            is_active=True, is_staff=False, workspace_learner__isnull=True,
+        ).iterator()
+        for account in accounts:
+            if has_learning_feature(account, 'memorix.review'):
+                yield account, account
+        return
+
+    identities = workspace.learners.filter(user__is_active=True, account__is_active=True).select_related(
+        'user', 'account',
+    )
+    for identity in identities.iterator():
+        student = identity.user
+        try:
+            member = membership_for(student)
+            if (member and member.role == 'student' and active_course_ids(member).exists()
+                    and has_learning_feature(student, 'memorix.review')):
+                yield student, identity.account
+        except PermissionDenied:
+            continue
 
 
 @shared_task
@@ -11,20 +58,24 @@ def send_due_review_reminders():
     from users.models_commercial import InstitutionNotificationConfig
     from ai_assistant.services.memory_system import MemorySystem
     from core.email_service import send_email
+    from notifications.push import send_push_notification
 
     configs = InstitutionNotificationConfig.objects.filter(
-        enabled=True
-    ).select_related('institution')
+        enabled=True, institution__is_active=True,
+    ).select_related('institution__learning_workspace')
 
-    sent = 0
+    total_sent = 0
     for config in configs:
         institution = config.institution
-        students = institution.students.filter(
-            institution_role='student', is_active=True
-        )
-
-        for student in students:
-            due = MemorySystem.query_due_reviews(student, limit=50, institution=institution)
+        institution_sent = 0
+        send_by_email = config.channel == InstitutionNotificationConfig.Channel.EMAIL
+        workspace = getattr(institution, 'learning_workspace', None)
+        link = f'/workspace/reminder/{workspace.pk}' if workspace else '/xiaoyu'
+        for student, account in _review_recipients(institution):
+            try:
+                due = MemorySystem.query_due_reviews(student, limit=50, institution=institution)
+            except PermissionDenied:
+                continue
             due_count = due.get('due_count', 0)
 
             if due_count < config.due_threshold:
@@ -33,122 +84,58 @@ def send_due_review_reminders():
             kp_names = list(set(
                 r.get('kp_name', '') for r in due.get('reviews', [])[:5] if r.get('kp_name')
             ))
-            language = student.preferred_language or 'zh-CN'
+            language = account.preferred_language or 'zh-CN'
             kp_hint = (', ' if language == 'en' else '、').join(kp_names[:3]) if kp_names else ui_text('多个知识点', language)
 
             subject = ui_text('UniMind 复习提醒：你有 {0} 道题到期了', language).format(due_count)
             body = ui_text('Hi {0}，\n\n你有 {1} 道到期复习题，涉及 {2}。\n\n打开 UniMind 和小宇对话，他会帮你开始复习。\n\nUniMind.ai', language).format(
-                student.get_full_name() or student.username, due_count, kp_hint)
+                student.nickname or account.get_full_name() or account.username, due_count, kp_hint)
+
+            email_sent = False
+            if send_by_email and account.email_notifications and account.email:
+                try:
+                    email_sent = send_email(account.email, subject, body)
+                except Exception:
+                    logger.exception('Failed to send a due-review email for student %s', student.pk)
 
             try:
-                if config.channel == 'email':
-                    send_email(student.email, subject, body)
-                    sent += 1
-                # PWA push as parallel channel
-                from notifications.push import send_push_notification
-                push_sent = send_push_notification(
-                    student, title=subject, body=body, link='/xiaoyu',
-                )
-                if push_sent > 0:
-                    sent += 1
+                push_sent = send_push_notification(student, title=subject, body=body, link=link)
             except Exception:
-                pass
+                logger.exception('Failed to send a due-review browser push for student %s', student.pk)
+                push_sent = 0
 
-        # Also notify institution contact email as summary
-        if sent > 0 and config.channel == 'email':
-            summary_subject = f'UniMind 复习提醒汇总：{sent} 名学生有待复习题目'
+            if email_sent or push_sent > 0:
+                institution_sent += 1
+
+        total_sent += institution_sent
+        if institution_sent and send_by_email and institution.contact_email:
+            summary_subject = f'UniMind 复习提醒汇总：已向 {institution_sent} 名学员发送'
             summary_body = (
                 f'尊敬的 {institution.contact_name}，\n\n'
-                f'您的机构「{institution.name}」共有 {sent} 名学生收到了到期复习提醒。\n\n'
-                f'登录 UniMind 工作台查看详情。\n\n'
+                f'已向您的机构「{institution.name}」的 {institution_sent} 名学员发送到期复习提醒。\n\n'
                 f'UniMind.ai'
             )
             try:
                 send_email(institution.contact_email, summary_subject, summary_body)
             except Exception:
-                pass
+                logger.exception('Failed to send the due-review summary for institution %s', institution.pk)
 
-    return f'Sent {sent} due review reminders'
-
-
-@shared_task
-def send_student_health_alerts():
-    """每周计算所有学生健康分、保存快照、通知管理员高风险学生。"""
-    from users.models import Institution
-    from quizzes.services.student_health import compute_student_health, compute_institution_student_health
-    from quizzes.models import StudentHealthSnapshot
-    from notifications.models import Notification
-    from core.email_service import send_email
-
-    now = timezone.now()
-    today = now.date()
-    alert_count = 0
-
-    for inst in Institution.objects.filter(is_active=True):
-        results = compute_institution_student_health(inst)
-
-        critical_students = []
-        for r in results:
-            # 保存每日快照
-            StudentHealthSnapshot.objects.update_or_create(
-                user_id=r['student_id'],
-                snapshot_date=today,
-                defaults={
-                    'institution': inst,
-                    'score': r['score'],
-                    'level': r['level'],
-                    'components': r['components'],
-                    'details': r['details'],
-                },
-            )
-
-            if r['level'] == 'critical':
-                critical_students.append(r)
-
-        # 通知机构管理员
-        if critical_students and inst.contact_email:
-            names = '、'.join(s['name'] for s in critical_students[:5])
-            more = f' 等{len(critical_students)}人' if len(critical_students) > 5 else ''
-            subject = f'UniMind 学情预警：{len(critical_students)} 名学生处于危险状态'
-            body = (
-                f'尊敬的 {inst.contact_name}，\n\n'
-                f'以下学生学习健康度较低，建议关注：{names}{more}\n\n'
-                f'登录 UniMind 工作台 → 机构仪表盘查看详情。\n\n'
-                f'UniMind.ai'
-            )
-            try:
-                send_email(inst.contact_email, subject, body)
-                alert_count += 1
-            except Exception:
-                pass
-
-            # 为每个危险学生创建站内通知
-            for s in critical_students[:10]:
-                try:
-                    Notification.objects.create(
-                        recipient_id=s['student_id'],
-                        ntype='system',
-                        title='学习健康度提醒',
-                        content=f'你已连续多日未活跃学习，建议尽快开始复习。当前健康分：{s["score"]}',
-                        link='/xiaoyu',
-                    )
-                    alert_count += 1
-                except Exception:
-                    pass
-
-    return f'Saved {today} health snapshots, sent {alert_count} alerts'
+    return f'Sent {total_sent} due review reminders'
 
 
 @shared_task
 def send_notification_email(notification_id: int):
     """为新创建的站内通知发送邮件（收件人开启了 email_notifications）。"""
-    from notifications.models import Notification
+    from notifications.models import Notification, RETIRED_NOTIFICATION_TYPES
     from core.email_service import send_email
 
     try:
         notif = Notification.objects.select_related('recipient').get(id=notification_id)
     except Notification.DoesNotExist:
         return f'Notification {notification_id} not found'
+
+    if notif.ntype in RETIRED_NOTIFICATION_TYPES:
+        return f'Notification {notification_id} is archived'
 
     user = notif.recipient
     if not user.email or not getattr(user, 'email_notifications', True):
@@ -159,10 +146,14 @@ def send_notification_email(notification_id: int):
     subject = f'UniMind — {title}'
     body = content + '\n\n' + ui_text('— UniMind 通知', language)
     if notif.link:
-        body += '\n' + ui_text('查看详情：', language) + notif.link
+        link = notif.link
+        if link.startswith('/'):
+            link = f'{settings.ACCOUNT_UNIMIND_ORIGIN}{link}'
+        body += '\n' + ui_text('查看详情：', language) + link
 
     try:
-        send_email(user.email, subject, body)
-        return f'Email sent to {user.email} for notification {notification_id}'
+        if send_email(user.email, subject, body):
+            return f'Email sent to {user.email} for notification {notification_id}'
     except Exception as e:
         return f'Failed to send email: {e}'
+    return f'Failed to send email for notification {notification_id}'

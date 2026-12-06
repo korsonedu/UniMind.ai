@@ -8,12 +8,11 @@ DIRECTORY = Path(__file__).parent / 'legal_translations'
 
 def with_reference_translation(document):
     metadata = json.loads((DIRECTORY / 'sources.json').read_text())
-    source = metadata.get(document['doc_type'])
-    if (not source or source['version'] != document['version']
-            or source['sha256'] != hashlib.sha256(document['content'].encode()).hexdigest()):
+    source = metadata.get(document['doc_type'], {}).get(document['version'])
+    if not source or source['sha256'] != hashlib.sha256(document['content'].encode()).hexdigest():
         return document
     return {**document, 'reference_translation': {
-        'language': 'en', 'source_version': source['version'],
+        'language': 'en', 'source_version': document['version'],
         'title': 'Privacy Policy' if document['doc_type'] == 'privacy' else 'Terms of Service',
-        'content': (DIRECTORY / f"{document['doc_type']}-en.html").read_text(),
+        'content': (DIRECTORY / source['file']).read_text(encoding='utf-8'),
     }}

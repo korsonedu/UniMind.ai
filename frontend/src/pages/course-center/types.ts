@@ -8,7 +8,6 @@ export interface Course {
   video_file: string | null;
   courseware: string | null;
   reference_materials: string | null;
-  elo_reward: number;
   created_at: string;
   subject?: string;
   subject_name?: string;
@@ -29,7 +28,6 @@ export interface LearningDay {
   course: number;
   watched_seconds: number;
   completions: number;
-  elo_earned: number;
 }
 
 export interface LearningActivity {
@@ -75,5 +73,5 @@ export interface DashData {
     checkin_history: { date: string; checked_in: boolean }[];
   };
   reviews: { due_count: number };
-  exams: { id: number; total_score: number; max_score: number; percentage: number; elo_change: number; created_at: string }[];
+  exams: { id: number; total_score: number; max_score: number; percentage: number; created_at: string }[];
 }

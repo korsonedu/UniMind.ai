@@ -629,7 +629,8 @@ def notification_config(request, data):
             'message': '当前使用全局内容范围；旧通知配置只支持机构归属，尚无对应全局配置。'}
     config = InstitutionNotificationConfig.objects.filter(institution=scope).first()
     return {'supported': True, 'configured': config is not None,
-        'enabled': config.enabled if config else False, 'channel': config.channel if config else 'email',
+        'enabled': config.enabled if config else False,
+        'channel': config.channel if config else InstitutionNotificationConfig.Channel.EMAIL,
         'due_threshold': config.due_threshold if config else 5}
 
 
@@ -640,7 +641,7 @@ def save_notification_config(request, data):
         raise serializers.ValidationError('全局内容范围尚无对应的到期提醒配置。')
     locked_actor(request)
     values = {'enabled': serializers.BooleanField().run_validation(data.get('enabled')),
-        'channel': serializers.ChoiceField(choices=['email', 'feishu']).run_validation(data.get('channel')),
+        'channel': serializers.ChoiceField(choices=InstitutionNotificationConfig.Channel.choices).run_validation(data.get('channel')),
         'due_threshold': serializers.IntegerField(min_value=1, max_value=100).run_validation(data.get('due_threshold'))}
     config, created = InstitutionNotificationConfig.objects.get_or_create(institution=scope, defaults=values)
     if not created:

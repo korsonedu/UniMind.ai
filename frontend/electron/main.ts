@@ -61,9 +61,9 @@ function showMain() {
   mainWindow?.show(); mainWindow?.focus();
 }
 function validRoute(value: unknown): value is string {
-  return typeof value === 'string' && value.length <= 500 && /^\/(?:settings|xiaoyu|courses|notes|tests)(?:[/?#]|$)/.test(value)
+  return typeof value === 'string' && value.length <= 500 && /^\/(?:(?:settings|xiaoyu|courses|notes|tests)(?:[/?#]|$)|course\/\d+\/?(?:[?#]|$))/.test(value)
     && sameOrigin(sourceUrl, new URL(value, sourceUrl).href)
-    && /^\/(?:settings|xiaoyu|courses|notes|tests)(?:\/|$)/.test(new URL(value, sourceUrl).pathname) && !/[\\\r\n]/.test(value);
+    && /^\/(?:(?:settings|xiaoyu|courses|notes|tests)(?:\/|$)|course\/\d+\/?$)/.test(new URL(value, sourceUrl).pathname) && !/[\\\r\n]/.test(value);
 }
 function navigate(route: string) {
   if (!validRoute(route)) return;

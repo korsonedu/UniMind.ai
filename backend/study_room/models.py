@@ -2,7 +2,7 @@ from django.db import models
 from django.conf import settings
 
 class StudySession(models.Model):
-    """自习室学习会话持久化记录，权威状态在 Redis。"""
+    """已下线自习室的历史学习会话。"""
     STATUS_CHOICES = [
         ('active', '进行中'),
         ('paused', '已暂停'),

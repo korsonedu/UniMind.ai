@@ -45,29 +45,9 @@ interface User {
   membership_expires_at?: string;
   membership_source?: string;
   has_completed_initial_assessment: boolean;
-  current_task?: string;
-  current_timer_end?: string;
-  today_focused_minutes?: number;
-  today_completed_tasks?: unknown[];
-  institution?: {
-    id: number;
-    name: string;
-    slug: string;
-    plan: string;
-    plan_label: string;
-    is_plan_active: boolean;
-    max_students: number;
-    student_count: number;
-    invite_slug: string;
-  } | null;
-  institution_id?: number;
   institution_role?: string;
   is_admin?: boolean;
-  is_institution_admin?: boolean;
-  is_institution_owner?: boolean;
-  is_institution_teacher?: boolean;
   tour_dismissed_at?: string | null;
-  tour_panel_dismissed_at?: string | null;
 }
 
 let languageUserId: number | null = null;

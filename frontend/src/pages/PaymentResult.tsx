@@ -3,17 +3,25 @@ import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import { Spinner, Check, XCircle, ArrowRight, House } from '@phosphor-icons/react';
+import { isAxiosError } from 'axios';
 import { cn } from '@/lib/utils';
 import api from '@/lib/api';
 
 const POLL_INITIAL = 2000;
 const MAX_ATTEMPTS = 30;
 
+function readReturnedOrder() {
+  const params = new URLSearchParams(window.location.search);
+  const tradeOrder = params.get('out_trade_no')?.match(/^unimind-([1-9]\d{0,18})-\d{14}$/)?.[1];
+  return [params.get('order_id'), tradeOrder, sessionStorage.getItem('last_order_id')]
+    .find(id => id && /^[1-9]\d{0,18}$/.test(id));
+}
+
 export function PaymentResult() {
   useLocale();
   const navigate = useNavigate();
-  const [orderId] = useState(() => sessionStorage.getItem('last_order_id'));
-  const [status, setStatus] = useState<'checking' | 'paid' | 'failed'>(() => orderId ? 'checking' : 'failed');
+  const [orderId] = useState(readReturnedOrder);
+  const [status, setStatus] = useState<'checking' | 'paid' | 'unconfirmed'>(() => orderId ? 'checking' : 'unconfirmed');
   const [mounted, setMounted] = useState(false);
 
   useEffect(() => { requestAnimationFrame(() => setMounted(true)); }, []);
@@ -30,19 +38,25 @@ export function PaymentResult() {
         if (cancelled) return;
         if (data.status === 'paid') {
           setStatus('paid');
-          sessionStorage.removeItem('last_order_id');
+          if (sessionStorage.getItem('last_order_id') === orderId) {
+            sessionStorage.removeItem('last_order_id');
+          }
           return;
         }
-        if (['cancelled', 'refunded'].includes(data.status)) {
-          setStatus('failed');
+        if (['cancelled', 'refunded', 'expired'].includes(data.status)) {
+          setStatus('unconfirmed');
           return;
         }
-      } catch {
-        // A delayed callback or temporary network failure can be retried.
+      } catch (error) {
+        if (cancelled) return;
+        if (isAxiosError(error) && error.response?.status === 404) {
+          setStatus('unconfirmed');
+          return;
+        }
       }
       if (cancelled) return;
       attempts += 1;
-      if (attempts >= MAX_ATTEMPTS) setStatus('failed');
+      if (attempts >= MAX_ATTEMPTS) setStatus('unconfirmed');
       else timer = setTimeout(poll, POLL_INITIAL);
     };
     void poll();
@@ -84,7 +98,6 @@ export function PaymentResult() {
               </div>
               <div className="space-y-1.5">
                 <h3 className="text-[15px] font-extrabold text-white/80 tracking-tight">{t('支付成功')}</h3>
-                <p className="text-[12px] text-white/20 font-semibold">{t('学习权益已开通')}</p>
               </div>
               <Button variant="apple" className="h-10 px-6 rounded-xl text-[13px] font-extrabold gap-2 bg-background text-foreground hover:bg-white/90 shadow-lg shadow-white/5"
                 onClick={() => navigate('/billing', { replace: true })}>
@@ -93,13 +106,13 @@ export function PaymentResult() {
             </div>
           )}
 
-          {status === 'failed' && (
+          {status === 'unconfirmed' && (
             <div className="space-y-5">
               <div className="h-16 w-16 mx-auto rounded-full bg-amber-500/[0.06] flex items-center justify-center ring-1 ring-amber-500/[0.06]">
                 <XCircle className="h-7 w-7 text-amber-400/40" />
               </div>
               <div className="space-y-1.5">
-                <h3 className="text-[15px] font-extrabold text-white/50 tracking-tight">{t('支付未完成')}</h3>
+                <h3 className="text-[15px] font-extrabold text-white/50 tracking-tight">{t('支付尚未确认')}</h3>
                 <p className="text-[12px] text-white/15 font-semibold leading-relaxed">
                   {t('暂未确认支付成功，请在账单中查看最新状态。')}</p>
               </div>

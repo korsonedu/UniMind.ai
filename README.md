@@ -1,8 +1,8 @@
 # UniMind.ai：科晟教育 Agent 学习平台
 
-UniMind 为科晟课程提供学习、练习、复习、笔记与 AI 问答。小宇是学习端的 Agent 入口；教学生产和内容管理集中在 Directus 的 UniMind 管理扩展。课程在线下收费，课程学员身份由管理员调整，平台保留 AI 加量购买。
+UniMind.ai 提供 AI 问答、项目学习、练习、复习和笔记。小宇是学习端的 Agent 入口。课程学员可在课程空间访问课程和练习，教学生产和内容管理集中在 Directus 的 UniMind 管理扩展。
 
-本文的功能边界按 2026-10-25 本地源码核对。部署模板不代表当前生产拓扑，本地构建与迁移文件也不代表已经发布。
+本文按 2026-12-05 的源码核对产品入口。部署模板用于说明配置。
 
 ## 当前入口
 
@@ -12,27 +12,24 @@ UniMind 为科晟课程提供学习、练习、复习、笔记与 AI 问答。�
 | 小宇 | `/xiaoyu` | 普通问答、课程学习辅助与本人会话 |
 | 我的笔记 | `/notes`、`/notes/:id` | 笔记、笔记本、标签与 Agent 参考 |
 | 课程中心 | `/courses`、`/course/:id` | 学科、模块、视频、课件与学习记录 |
-| 习题训练 | `/tests` | 练习、考试、错题复盘与 Memorix 调度 |
-| 学习记录 | `/report-card` | 本人学习数据与成绩报告 |
-| 学习社区 | `/community`、`/qa`、`/study` | 课程答疑与自习室 |
-| 我的服务 | `/billing` | 学员状态、周额度、AI 加量与订单 |
-| AI 加量 | `/pricing`、`/checkout` | 公开目录与登录后的结算 |
+| 习题训练 | `/tests`、`/tests/history`、`/tests/review` | 课程空间内的练习、历史记录、错题复盘与 Memorix 调度 |
+| 我的服务 | `/billing` | 学员状态、周额度、已购额度与历史订单 |
 | 账号 | `/login`、`/register`、`/settings` | 登录注册与本人账号设置 |
 | 教学管理 | Directus `/admin/unimind-admin` | 两名映射管理员的内容、学员、教学任务与系统管理 |
 | Django 管理 | `/admin/` | 受现有管理权限约束的模型配置入口 |
 
-学习功能仍受学员状态和逐人功能开关控制。独立知识地图、旧工作台与前台管理页面已退出，旧地址保留跳转。旧邀请地址已移除，加入机构接口返回 410，不能作为有效入学流程。
+学习功能受学员状态、当前学习空间和功能权限控制。机构课程邀请通过设置中的「机构与学习服务」处理。旧社区、独立成绩单和成就地址会跳回学习首页。
 
 ## 学员、权限与 AI 次数
 
-- 非课程学员可以体验小宇普通问答、读取本人会话和管理本人账号服务；购买 AI 加量不开放课程或其他学习工具。
+- 非课程学员可以体验小宇普通问答、读取本人会话和管理本人账号服务。
 - 课程学员取得课程交付所需能力，继续受逐人功能开关和内容访问规则约束。
 - 后台仅允许两名 Directus 映射操作者，须同时满足有效账号、staff、superuser 和无机构归属。创建 superuser 或保留历史教师角色均不足以取得管理能力。
 - 内容查询使用显式 `UNIMIND_CONTENT_INSTITUTION_ID`；历史 `institution` 字段仍承担内容归属与兼容作用，不能清空字段或移除过滤来代替迁移。
-- `users.0073` 初始化非课程学员 20 次／周、课程学员 200 次／周，以及 9.9 元／100 次、90 天有效的 AI 加量包；保留已有人工配置，实际额度和商品以后台配置、页面展示为准。
-- 基础额度按上海时间周一 00:00 恢复，未用次数不累计；有效期内的加量不随周恢复清零。一次完整成功答复计一次，失败或取消释放占位，同次请求重试不重复扣次。管理员不限量。
+- `users.0073` 初始化非课程学员 20 次／周、课程学员 200 次／周。实际额度以后台配置为准。
+- 基础额度按上海时间周一 00:00 恢复，未用次数不累计。已购额度按原有效期使用。一次完整成功答复计一次，失败或取消释放占位，同次请求重试不重复扣次。管理员不限量。
 
-当前不销售机构套餐、课程服务包或激活码，也不自动发放旧套餐试用。历史订单、订阅与权益到期处理保留兼容；旧试用、个人套餐和机构套餐续费提醒已从本地调度中移除。
+AI 加量、机构套餐、课程服务包和激活码已停止新销售。在途支付仍可按原订单对账，历史订单、订阅与权益继续按原约定处理。
 
 ## 当前能力与实现位置
 
@@ -61,10 +58,10 @@ UniMindCode/
 │   ├── courses/               # 课程、模块、资料与媒体
 │   ├── quizzes/               # 题库、考试、批改与 Memorix
 │   ├── backoffice/            # 管理桥接与教学任务
-│   ├── payments/              # AI 加量订单与历史支付兼容
+│   ├── payments/              # 历史订单与支付对账
 │   ├── articles/              # 文章资源
-│   ├── faq_system/            # 课程答疑
-│   ├── study_room/            # 自习室
+│   ├── faq_system/            # 历史答疑数据
+│   ├── study_room/            # 历史自习数据
 │   ├── notifications/         # 通知与学习提醒
 │   ├── core/                  # 认证、限流、审计、分析与内置法律文档
 │   └── prompts/               # 提示词模板
@@ -76,19 +73,15 @@ UniMindCode/
 
 ## 技术栈与架构
 
-后端使用 Django、DRF、Celery、Redis、Channels 与 Daphne；学习端使用 React、TypeScript、Tailwind、Radix、Zustand、TanStack Query、TipTap、KaTeX 与 Recharts。管理扩展使用 Vue 和 Directus。模型路由由 `backend/ai_engine/config.py` 定义，部署环境可以覆盖默认模型与地址。
+后端使用 Django、DRF、Celery、Redis 与 Daphne。学习端使用 React、TypeScript、Tailwind、Radix、Zustand、TanStack Query、TipTap、KaTeX 与 Recharts。管理扩展使用 Vue 和 Directus。模型路由由 `backend/ai_engine/config.py` 定义，部署环境可以覆盖默认模型与地址。
 
 Bot 注册表连接执行器、工具集和提示词；意图路由缩小工具候选范围，权限与参数检查在服务端执行。小宇与后台教学生产共享运行时，通过各自入口和授权范围访问资源。Memorix-Field 将个人复习状态与知识关系结合；历史论文、仿真和设计中的指标不作为真实用户效果或发布证明。
 
-## 本次本地清理与迁移状态
+## 下线功能与历史数据
 
-截至本次文档更新，反馈、旧套餐提醒、不可达前端页面、停用接口旧实现、废弃配置和满意度问卷已在本地清理。以下迁移已生成并提交，本地已执行，生产尚未执行：
+自习室、社区答疑、成就和用户 ELO 已退出学习端。旧自习与答疑模型仍用于历史数据管理、账户注销和旧附件权限检查。桌面客户端使用 Electron，Android 客户端使用 Capacitor。
 
-- `core.0007_remove_feedback`：删除产品反馈模型。
-- `users.0075_remove_user_trial_ends_at`：删除旧试用到期字段。
-- `core.0008_remove_npssurvey`：删除满意度问卷模型。
-
-删表、删字段会移除对应历史数据，发布前须纳入备份和迁移安排。本次清理已提交到 main，尚未部署到生产；不能据此宣称生产已经退出这些功能。
+[用户协议](https://unimind-ai.com/terms)和[隐私政策](https://unimind-ai.com/privacy)由 `/api/legal/` 提供。当前代码内置协议 2.3 和隐私政策 2.2，安装时通过迁移登记版本，旧版本可在后台查阅。
 
 ## 文档入口
 
@@ -120,7 +113,7 @@ source .venv/bin/activate
 # 安装依赖
 pip install -r requirements.txt
 
-# 成绩报告和试卷 PDF 的浏览器运行依赖，保留其他项目的浏览器缓存
+# 学习对话浏览器工具的运行依赖
 PLAYWRIGHT_SKIP_BROWSER_GC=1 python -m playwright install chromium-headless-shell
 
 # 配置环境变量
@@ -188,7 +181,7 @@ celery -A school_system beat -l info
           └─────────────┼─────────────┘
                         │
                   ┌─────┴─────┐
-                  │   Redis   │  消息队列 + 缓存 + Channel Layer
+                  │   Redis   │  消息队列 + 缓存
                   └───────────┘
                         │
                   ┌─────┴─────┐
@@ -408,8 +401,12 @@ server {
         add_header Cache-Control "public";
     }
 
+    # 由 Django 校验课程资料及历史附件权限。
     location /media/ {
-        alias /opt/unimind/backend/media/;
+        proxy_pass http://daphne;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
     }
 
     # API 代理（keepalive 复用连接）
@@ -424,20 +421,6 @@ server {
         proxy_request_buffering off;
         proxy_read_timeout 300s;
         proxy_send_timeout 300s;
-    }
-
-    # WebSocket
-    location /ws/ {
-        proxy_pass http://daphne;
-        proxy_http_version 1.1;
-        proxy_set_header Upgrade $http_upgrade;
-        proxy_set_header Connection "upgrade";
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
-        proxy_read_timeout 86400;
-        proxy_send_timeout 86400;
     }
 
     location /admin/ {
@@ -484,7 +467,7 @@ sudo certbot --nginx -d your-domain.com
 ```bash
 cd /opt/unimind/frontend
 npm ci
-VITE_API_URL=https://your-domain.com npx vite build
+VITE_API_URL=https://your-domain.com/api npx vite build
 # 静态文件输出到 frontend/dist/
 ```
 
@@ -545,8 +528,7 @@ DB_PORT=5432
 
 ```bash
 REDIS_URL=redis://127.0.0.1:6379/0
-CACHE_REDIS_URL=redis://127.0.0.1:6379/1     # Django 缓存（独立 db，避免与 Celery/Channels 冲突）
-CHANNEL_LAYER_REDIS_URL=redis://127.0.0.1:6379/0
+CACHE_REDIS_URL=redis://127.0.0.1:6379/1     # Django 缓存，与 Celery 使用不同的数据库
 CELERY_BROKER_URL=redis://127.0.0.1:6379/0
 CELERY_RESULT_BACKEND=redis://127.0.0.1:6379/0
 ```
@@ -577,9 +559,6 @@ LLM_REQUEST_MAX_RETRIES=1
 ### 算法 Feature Flags
 
 ```bash
-# Memorix 记忆调度
-USE_MEMORIX=false                  # Memorix 自进化记忆调度总开关
-
 # Memorix-Field 图扩散调度
 MEMORIX_FIELD_ENABLED=true         # 图扩散总开关
 
@@ -612,10 +591,16 @@ USE_MEM0=true                      # mem0 语义记忆（需 pgvector 扩展）
 FEISHU_NOTIFY_PASSWORD=<notification@unimind-ai.com 的 SMTP 授权密码>
 ```
 
+### 浏览器推送
+
+启用浏览器复习提醒时，在前端构建环境设置 `VITE_VAPID_PUBLIC_KEY`，在 Celery worker 的环境设置同一密钥对的 `VAPID_PRIVATE_KEY` 和联系邮箱 `VAPID_CLAIMS_EMAIL`。私钥仅由后端 worker 读取。Web 站点通过 HTTPS 提供 Service Worker 和浏览器通知权限。
+
 ### ASR 语音转文字
 
 ```bash
-ASR_DEFAULT_PROVIDER=dummy                       # dummy | vosk | whisper_openai | glm_asr
+ASR_DEFAULT_PROVIDER=qwen_filetrans              # 线上课程转写
+QWEN_ASR_API_KEY=<千问文件转写密钥>
+QWEN_ASR_BASE_URL=https://maas.qianwenaiapi.com/v1
 
 # Vosk 离线（免费，1.4GB 模型下载）
 # VOSK_MODEL_PATH=/path/to/vosk-model-cn-0.22
@@ -627,11 +612,12 @@ ASR_DEFAULT_PROVIDER=dummy                       # dummy | vosk | whisper_openai
 # GLM_ASR_API_KEY=your-key
 ```
 
+默认使用千问文件转写，需要配置可由转写服务读取的视频存储地址。`dummy` 仅用于本地测试，会返回占位文本。
+
 ### 其他可选配置
 
 ```bash
 LOG_LEVEL=INFO
-ONLINE_USER_ACTIVE_WINDOW_SECONDS=300
 
 # AI 管线
 AI_BULK_GENERATE_MAX_PER_REQUEST=3
@@ -639,21 +625,8 @@ AI_BULK_GENERATE_CONCURRENCY=4
 AI_DIFFICULTY_CHECK_ENABLED=true
 AI_SINGLE_PIPELINE_AUTHOR_WINDOWS=1
 
-# AI 熔断器
-AI_CB_FAILURE_THRESHOLD=5                        # 窗口内失败次数阈值
-AI_CB_RECOVERY_TIMEOUT=300                       # 熔断恢复超时(秒)
-AI_CB_WINDOW_TIMEOUT=60                          # 故障计数窗口(秒)
-
-# ELO
-ELO_K_FACTOR=32
-ELO_INITIAL_BONUS=200
-LEADERBOARD_SIZE=50
-
 # 加密
 ENCRYPTION_KEY=                                    # 加密密钥（可选，默认 SECRET_KEY 派生），用于 EncryptedCharField/EncryptedTextField
-
-# GIPHY
-GIPHY_API_KEY=                                    # 自习室 GIF 功能
 
 # 阿里云 OSS 对象存储（可选）
 OSS_ACCESS_KEY_ID=xxx                             # 阿里云 AccessKey ID

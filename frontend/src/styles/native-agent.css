@@ -128,17 +128,6 @@
 .um-agent-activity-legend i:nth-of-type(3) { background: var(--um-heat-2); }
 .um-agent-activity-legend i:nth-of-type(4) { background: var(--um-heat-3); }
 .um-agent-activity-legend i:nth-of-type(5) { background: var(--um-heat-4); }
-.um-agent-achievements ul { margin: 0; padding: 0; list-style: none; }
-.um-agent-achievements header { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
-.um-agent-achievements header h2 { margin: 0; }
-.um-agent-achievements header a { flex-shrink: 0; font-size: 12px; border-radius: 4px; text-underline-offset: 3px; }
-.um-agent-achievements header a:hover { text-decoration: underline; }
-.um-agent-achievements li { display: flex; align-items: flex-start; gap: 12px; padding: 6px 0; border-top: 1px solid var(--um-color-border); }
-.um-agent-achievements li:first-child { border-top: 0; padding-top: 0; }
-.um-agent-achievements a { color: var(--um-color-accent); }
-.um-agent-achievements details summary { cursor: pointer; }
-.um-agent-achievements li p { color: var(--um-color-text-muted); margin: 2px 0 0; font-size: 12px; }
-.um-agent-achievement-icon { font-size: 20px; }
 .um-agent-diagnostic { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 16px; }
 .um-agent-diagnostic h2 { margin-bottom: 6px; }
 .um-agent-diagnostic p { margin: 0; color: var(--um-color-text-muted); }
@@ -411,7 +400,6 @@
   .um-agent-dashboard-grid > .um-agent-panel + .um-agent-panel { border-left: 0; border-top: 1px solid var(--um-color-border); padding-left: 0; }
   .um-agent-activity-grid { grid-template-columns: repeat(7,minmax(0,1fr)); }
   .um-agent-activity-grid button { height: 44px; }
-  .um-agent-achievements header a { display: inline-flex; align-items: center; min-height: 44px; }
   .um-agent-metrics { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 20px 0; }
   .um-agent-metrics > div:nth-child(3) { border-left: 0; padding-left: 0; }
   .um-agent-button { min-height: 44px; }

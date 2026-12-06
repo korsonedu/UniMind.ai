@@ -12,7 +12,7 @@ export function useDesktopRuntime(userId?: number) {
     let active = true;
     const unsubscribeState = desktop.onStateChanged(state => { if (active) useDesktopStore.setState({ state, error: null }); });
     const unsubscribeNavigation = desktop.onNavigate(route => {
-      if (/^\/(?:settings|xiaoyu|courses|notes|tests)(?:[/?#]|$)/.test(route)) navigateRef.current(route);
+      if (/^\/(?:(?:settings|xiaoyu|courses|notes|tests)(?:[/?#]|$)|course\/\d+\/?(?:[?#]|$))/.test(route)) navigateRef.current(route);
     });
     const sync = async () => {
       try {
