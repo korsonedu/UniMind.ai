@@ -922,6 +922,7 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
               }
             }
           } else if (payload.type === 'text_reset') {
+            setConversationThinkingStage(requestConversationId, null);
             stopSmoother(undefined, true);
             if (streamingId) {
               const id = streamingId;
@@ -930,7 +931,7 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
             streamingId = null; streamingContent = '';
           } else if (payload.type === 'text_delta') {
             if (!payload.delta) continue;
-            setConversationThinkingStage(requestConversationId, null);
+            setConversationThinkingStage(requestConversationId, 'responding');
             streamingId ??= nextId();
             streamingContent += payload.delta;
             ensureSmoother().push(streamingContent);
