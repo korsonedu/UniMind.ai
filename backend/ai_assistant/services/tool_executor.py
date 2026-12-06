@@ -87,6 +87,7 @@ class BaseToolExecutor:
         self.tool_call_log: list = []     # MUTAR 轨迹：工具调用序列
         self.tool_output_log: list = []   # MUTAR 轨迹：工具返回结果
         self.pending_visuals: list = []   # render_visual 输出收集，供 SSE done 事件持久化
+        self.experiment_designs = {}
 
     def __call__(self, tool_name: str, args: Dict[str, Any]) -> str:
         # 别名修正：LLM 可能跨 bot 误调用不同命名规范的工具
@@ -225,7 +226,7 @@ class BaseToolExecutor:
         from .learning_experiments import execute, ExperimentConflict
         try:
             result = execute(self.user, name, args, getattr(self, 'experiment_context', None),
-                             artifacts=getattr(self, 'turn_artifacts', None))
+                             artifacts=getattr(self, 'turn_artifacts', None), designs=self.experiment_designs)
         except (NotFound, ValidationError, ExperimentConflict) as error:
             return {'error': str(error.detail)}
         if result.get('visual'):

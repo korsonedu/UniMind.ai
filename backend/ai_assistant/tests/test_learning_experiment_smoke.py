@@ -10,7 +10,7 @@ import json
 import struct
 
 import pytest
-from rest_framework.exceptions import NotFound, PermissionDenied
+from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 
 from ai_assistant.models import AIChatMessage, Bot
 from ai_assistant.services import learning_experiments as experiments
@@ -104,6 +104,38 @@ def test_visual_demo_offers_experiment_on_first_request(user, settings, planning
         assert '自主交互讲解' not in ulr_demo['system_prompt']
         assert '当前对话内动态计算工具' not in ulr_demo['system_prompt']
         assert '自主交互讲解' in ulr_demo['prototype_prompts'][initial_group]()
+
+
+@pytest.mark.django_db
+def test_custom_experiment_requires_the_approved_design_for_its_script(user, settings):
+    from ai_assistant.services.views.ulr_artifacts import TurnArtifacts
+
+    settings.UNIMIND_LEARNING_EXPERIMENTS_ENABLED = True
+    user.is_member = True
+    user.save(update_fields=['is_member'])
+    bot = Bot.objects.create(name='小宇', bot_type='planner')
+    current = AIChatMessage.objects.create(user=user, bot=bot, role='user', content='做一个互动模拟')
+    claims = {'message_id': current.pk, 'conversation_id': str(current.conversation_id), 'bot_id': bot.pk}
+    source = '<button id="go">运行</button><output id="result">0</output>'
+    script = "document.querySelector('#go').onclick=()=>{document.querySelector('#result').textContent='2'}"
+    checks = [{'selector': '#go', 'action': 'click', 'expect_selector': '#result', 'expect_text': '2'}]
+    draft = TurnArtifacts()
+    with patch('ai_assistant.services.runtime.html_artifact_review.browser_preview',
+               side_effect=[{'ok': False, 'errors': ['越界']}, {'ok': True}]), \
+            patch.object(experiments, 'preview', return_value={'ok': True, 'checks': []}) as preview:
+        arguments = {'title': '实验', 'design_html': source}
+        first = experiments.execute(user, 'build_learning_experiment', arguments, claims, artifacts=draft)
+        assert first['error'] and not draft.experiment_designs
+        approved = experiments.execute(user, 'build_learning_experiment', arguments, claims, artifacts=draft)
+        assert approved['phase'] == 'design_approved' and not draft.changes
+        final_arguments = {'title': '实验', 'design_id': approved['design_id'], 'script': script, 'checks': checks}
+        with pytest.raises(ValidationError):
+            experiments.execute(user, 'build_learning_experiment', final_arguments, claims, artifacts=TurnArtifacts())
+        final_turn = TurnArtifacts(draft)
+        result = experiments.execute(user, 'build_learning_experiment', final_arguments, claims, artifacts=final_turn)
+        assert result['visual']['type'] == 'learning_experiment'
+        preview.assert_called_once_with(source + '\n<script>' + script + '</script>', {}, checks, current=current)
+        assert final_turn.changes and not final_turn.experiment_designs
 
 
 @pytest.mark.django_db

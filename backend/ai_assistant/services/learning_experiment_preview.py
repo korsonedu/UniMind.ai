@@ -9,6 +9,35 @@ import sys
 from playwright.sync_api import Error, expect, sync_playwright
 
 
+DIAGRAM_LAYOUT = '''body => {
+    const issues = [];
+    for (const diagram of body.querySelectorAll('[data-experiment-diagram]')) {
+        const frame = diagram.getBoundingClientRect();
+        const exclusive = [];
+        for (const part of diagram.querySelectorAll('[data-diagram-part]')) {
+            if (!part.checkVisibility({visibilityProperty: true, opacityProperty: true})) continue;
+            const box = part.getBoundingClientRect();
+            const label = part.getAttribute('data-diagram-part').slice(0, 60);
+            if (box.left < frame.left - 1 || box.right > frame.right + 1 ||
+                    box.top < frame.top - 1 || box.bottom > frame.bottom + 1) {
+                issues.push(label + ' 超出装置图边界');
+            }
+            if (part.hasAttribute('data-diagram-exclusive')) {
+                for (const [other, name] of exclusive) {
+                    if (Math.min(box.right, other.right) - Math.max(box.left, other.left) > 1 &&
+                            Math.min(box.bottom, other.bottom) - Math.max(box.top, other.top) > 1) {
+                        issues.push(label + ' 与 ' + name + ' 重叠');
+                    }
+                }
+                exclusive.push([box, label]);
+            }
+            if (issues.length >= 4) return issues.slice(0, 4);
+        }
+    }
+    return issues;
+}'''
+
+
 def preview_static_artifact(data):
     source = data['document']
     if re.search(r'<\s*(?:script|iframe|frame|object|embed|link|base|form|svg|canvas|img|video|audio)\b', source, re.I):
@@ -34,6 +63,8 @@ def preview_static_artifact(data):
         body = page.locator('body')
         for width in (640, 354):
             page.set_viewport_size({'width': width, 'height': 1200})
+            if 'data-experiment-diagram' in source:
+                errors.extend(f'{width}px {issue}' for issue in body.evaluate(DIAGRAM_LAYOUT))
             details = body.evaluate('''body => {
                 const inactiveOffsets = [...body.querySelectorAll('*')].filter(node => {
                     const style = getComputedStyle(node), box = node.getBoundingClientRect();
@@ -87,6 +118,7 @@ def run(data):
         return preview_static_artifact(data)
     capture = data.get('capture_screenshots', False)
     initial_selector = data.get('initial_selector')
+    marked_diagrams = 'data-experiment-diagram' in data['document']
     if capture and sys.platform.startswith('linux'):
         fonts = subprocess.run(['/usr/bin/fc-match', '-f', '%{lang}', ':lang=zh-cn'],
             capture_output=True, text=True, timeout=1)
@@ -136,10 +168,15 @@ def run(data):
                 if error not in errors:
                     errors.append(error)
                 return
-            if initial_selector and body.evaluate('body => body.scrollWidth > innerWidth + 2'):
+            if (initial_selector or marked_diagrams) and body.evaluate('body => body.scrollWidth > innerWidth + 2'):
                 error = f'组件在 {width}px 宽度下发生横向溢出。'
                 if error not in errors:
                     errors.append(error)
+            if marked_diagrams:
+                for issue in body.evaluate(DIAGRAM_LAYOUT):
+                    error = f'{width}px {phase or "交互状态"}：{issue}'
+                    if error not in errors:
+                        errors.append(error)
             height = max(180, min(800, height))
             page.locator('iframe').evaluate('(element, height) => element.style.height = `${height}px`', height)
             if capture and phase and not errors:
@@ -154,8 +191,9 @@ def run(data):
                         'png': base64.b64encode(png).decode('ascii')})
 
         check_render(700, phase='initial')
-        if initial_selector:
+        if initial_selector or marked_diagrams and not capture:
             check_render(360)
+        if initial_selector:
             expect(frame.locator(initial_selector)).to_be_visible(timeout=1200)
         if capture:
             check_render(360, phase='initial')
@@ -168,6 +206,8 @@ def run(data):
                 if expected_text is None and target.is_visible():
                     raise ValueError('目标在操作前已可见，请选择仅在结果状态下出现的元素。')
                 phase = 'action'
+                if marked_diagrams:
+                    page.locator('iframe').evaluate('element => element.style.width = "700px"')
                 control = frame.locator(check['selector'])
                 if check['action'] == 'click':
                     control.click()
@@ -189,6 +229,10 @@ def run(data):
                     check_render(700, phase=f'check-{index + 1}')
                 elif initial_selector:
                     check_render(360)
+                elif marked_diagrams:
+                    check_render(700, phase=f'操作 {index + 1}')
+                if marked_diagrams and not initial_selector:
+                    check_render(360, phase=None)
                 results.append({'selector': check['selector'], 'ok': True})
             except Exception as error:
                 failure = {'selector': check['selector'], 'ok': False, 'phase': phase,

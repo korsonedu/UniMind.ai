@@ -204,7 +204,7 @@ def preview(html, state, checks, *, current=None, initial_selector=None):
     return report
 
 
-def execute(user, name, arguments, chat_context, *, artifacts=None):
+def execute(user, name, arguments, chat_context, *, artifacts=None, designs=None):
     check_access(user)
     definition = next(tool['function'] for tool in EXPERIMENT_TOOLS if tool['function']['name'] == name)
     error = next(Draft202012Validator(definition['parameters'], format_checker=FormatChecker()).iter_errors(arguments), None)
@@ -218,6 +218,28 @@ def execute(user, name, arguments, chat_context, *, artifacts=None):
     request = interaction_request(current) if name in EXPERIMENT_BUILDERS else ''
     if name in EXPERIMENT_BUILDERS and not request:
         raise PermissionDenied('本轮要求用文字回答，不能生成交互卡片。')
+    if artifacts is not None:
+        designs = artifacts.experiment_designs
+    if name == 'build_learning_experiment' and 'design_html' in arguments:
+        from .runtime.html_artifact_review import browser_preview
+        if designs is None:
+            raise ValidationError('设计稿仅在当前对话回合可用。')
+        source = arguments['design_html']
+        if re.search(r'\son[a-z]+\s*=', source, re.I):
+            raise ValidationError('设计稿只接受静态 HTML/CSS，不能包含事件脚本。')
+        style = Path(__file__).with_name('learning_experiment.css').read_text()
+        try:
+            report = browser_preview(f'<style>{style}</style>{source}', capture=False)
+        except (subprocess.TimeoutExpired, OSError, ValueError):
+            return {'error': '设计稿预览不可用，请先提供文字讲解。'}
+        if not report['ok']:
+            return {'error': '设计稿未通过。请修正设计稿后再写交互。', 'preview': report}
+        design_id = str(uuid4())
+        designs[current.pk] = (design_id, source)
+        return {'design_id': design_id, 'phase': 'design_approved',
+                'instruction': '沿用这份设计稿，再调用同一工具传 design_id、纯 JavaScript 的 script 和 checks。'}
+    if name == 'build_learning_experiment' and designs is not None and 'html' in arguments and current.pk in designs:
+        raise ValidationError('本轮已有通过的设计稿，请提交 design_id 和 script。')
     anchor = anchor_for(user, current.conversation_id, artifacts=artifacts)
     experiment_id = arguments.get('experiment_id')
     if name == 'read_learning_experiment':
@@ -247,7 +269,19 @@ def execute(user, name, arguments, chat_context, *, artifacts=None):
         html, checks, initial_selector = learning_components.compile_component(component, state)
         report = preview(html, state, checks, current=current, initial_selector=initial_selector)
     else:
-        html, checks = arguments['html'], arguments['checks']
+        checks = arguments['checks']
+        if 'design_id' in arguments:
+            saved = (designs or {}).get(current.pk)
+            if not saved or saved[0] != arguments['design_id']:
+                raise ValidationError('请引用当前回合通过检查的设计稿。')
+            script = arguments['script']
+            if re.search(r'<\s*/?\s*script\b', script, re.I):
+                raise ValidationError('script 只接受 JavaScript 内容，省略 script 标签。')
+            html = saved[1] + '\n<script>' + script + '</script>'
+            if len(html) > 24000:
+                raise ValidationError('合成内容超过实验长度上限，请缩短脚本。')
+        else:
+            html = arguments['html']
         report = preview(html, state, checks, current=current)
     if not report['ok']:
         status = report.get('visual_review', {}).get('status')
@@ -285,6 +319,8 @@ def execute(user, name, arguments, chat_context, *, artifacts=None):
             learning_components.persist_template(user, experiment)
     else:
         save_experiment(anchor, experiment_id, experiment, artifacts=artifacts)
+    if 'design_id' in arguments:
+        designs.pop(current.pk, None)
     return {'experiment_id': experiment_id, 'revision': experiment['revision'], 'preview': report,
         'visual': {'type': 'learning_experiment', 'payload': {
             'title': experiment['title'], 'experiment_id': experiment_id,
@@ -315,10 +351,13 @@ CARD_FIELDS = {
 EXPERIMENT_TOOLS = [
     {'type': 'function', 'function': {
         'name': 'build_learning_experiment',
-        'description': '仅用于基础组件无法覆盖的交互，编写自包含 HTML/CSS/JavaScript 并提交浏览器操作检查。无外部资源。修改前读取已有实验并沿用 ID 和版本。',
+        'description': '复杂实验先提交静态 design_html，成功后再传 design_id、script 和 checks。简单自定义组件及已有实验修改可直接填 html 和 checks。无外部资源。',
         'parameters': {'type': 'object', 'additionalProperties': False, 'properties': {
             **CARD_FIELDS,
             'html': {'type': 'string', 'minLength': 1, 'maxLength': 24000},
+            'design_html': {'type': 'string', 'minLength': 1, 'maxLength': 16000},
+            'design_id': {'type': 'string', 'format': 'uuid'},
+            'script': {'type': 'string', 'minLength': 1, 'maxLength': 12000},
             'checks': {'type': 'array', 'minItems': 1, 'maxItems': 5, 'items': {
                 'type': 'object', 'additionalProperties': False, 'properties': {
                     'selector': {'type': 'string', 'maxLength': 160},
@@ -329,7 +368,15 @@ EXPERIMENT_TOOLS = [
                     'expect_text': {'type': 'string', 'maxLength': 300,
                         'description': '可选。目标应包含的实际文字；空字符串检查目标文字为空。'}},
                 'required': ['selector', 'action', 'expect_selector']}}},
-            'required': ['title', 'html', 'checks']}}},
+            'required': ['title'],
+            'oneOf': [
+                {'required': ['design_html'], 'not': {'anyOf': [{'required': [key]}
+                    for key in ('html', 'design_id', 'script', 'checks', 'experiment_id', 'base_revision')]}},
+                {'required': ['design_id', 'script', 'checks'], 'not': {'anyOf': [{'required': [key]}
+                    for key in ('html', 'design_html', 'experiment_id', 'base_revision')]}},
+                {'required': ['html', 'checks'], 'not': {'anyOf': [{'required': [key]}
+                    for key in ('design_html', 'design_id', 'script')]}},
+            ]}}},
     {'type': 'function', 'function': {
         'name': 'compose_learning_component',
         'description': '优先用于能用滑块、参数选择、移动对象或实时计算完成的交互。新建填 title 和 component，复用本人模板填 template_id。平台负责渲染和检查。用户要求保存时为新组件填 save_template=true。',

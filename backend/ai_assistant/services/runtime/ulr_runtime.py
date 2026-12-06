@@ -487,7 +487,7 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
             assessment_requests += 1
             assessment = grade_probe(materials, deadline=deadline)
             result['assessment'] = result['_ulr_project_ticket']['outcome'] = assessment
-        if candidate.changes != base.changes and not result.get('error'):
+        if (candidate.changes != base.changes or candidate.experiment_designs != base.experiment_designs) and not result.get('error'):
             # A timed-out worker cannot publish its draft. Only accepted outcomes carry this token back.
             token = uuid4().hex
             staged_artifacts[token] = candidate
