@@ -415,7 +415,7 @@ def test_pipeline_reuses_imported_three_tracks_without_marketplace(
                         topic_keywords=['极限能力1'])
     wiki = catalog(tree, title='连续性能力1', url='https://oi-wiki.org/math/calculus/continuity/',
                    source_kind='wikipedia', asset_track='wiki', topic_keywords=['连续性能力1'])
-    listing = MarketplaceListing.objects.create(title='极限能力1公开课', subject=tree.subject,
+    MarketplaceListing.objects.create(title='极限能力1公开课', subject=tree.subject,
         content_type='course', status='published', license_type='free')
     stages = []
     built = run_build(create_build(tree.subject, created_by=user).pk, progress=stages.append)
@@ -424,7 +424,7 @@ def test_pipeline_reuses_imported_three_tracks_without_marketplace(
     assert {'spine', 'spotlight', 'wiki'} <= set(resources.values_list('asset_track', flat=True))
     assert {imported['public_asset'].pk, spotlight.pk, wiki.pk} <= set(
         resources.values_list('public_asset_id', flat=True))
-    assert not resources.filter(source_kind='marketplace', marketplace_listing_id=listing.pk).exists()
+    assert not resources.filter(source_kind='marketplace').exists()
     assert not resources.filter(region_scope='intl').exists()
 
 

@@ -203,7 +203,6 @@ export interface KnowledgeTreeBuildDetail extends BuildSummary {
   interfaces: CrossBlockInterface[];
 }
 
-export type KnowledgeTreeBuildSummary = BuildSummary;
 export type IntakeMode = 'card' | 'chat';
 export interface IntakeCardOption { value: string; label: string; description: string }
 export interface IntakeCard {

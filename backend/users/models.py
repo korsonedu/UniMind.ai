@@ -18,11 +18,11 @@ class User(AbstractUser):
     )
     role = models.CharField(max_length=10, choices=ROLE_CHOICES, default='student')
     nickname = models.CharField(max_length=100, blank=True, verbose_name="昵称")
-    elo_score = models.IntegerField(default=1000)
+    historical_elo_score = models.IntegerField(null=True, blank=True, editable=False, verbose_name="历史 ELO 分数")
     has_completed_initial_assessment = models.BooleanField(default=False)
     avatar_style = models.CharField(max_length=50, default='avataaars')
     avatar_seed = models.CharField(max_length=100, blank=True)
-    last_active = models.DateTimeField(auto_now_add=True)
+    historical_last_active = models.DateTimeField(null=True, blank=True, editable=False, verbose_name="历史活跃时间")
     bio = models.TextField(blank=True, null=True)
     preferred_language = models.CharField(max_length=5, choices=(('zh-CN', '简体中文'), ('en', 'English')), blank=True, default='')
     is_member = models.BooleanField(default=False, verbose_name="是否会员")
@@ -37,13 +37,13 @@ class User(AbstractUser):
         ('trial', '试用'), ('code', '激活码'), ('payment', '付费'), ('admin', '管理员'),
     )
     membership_source = models.CharField(max_length=20, choices=MEMBERSHIP_SOURCE_CHOICES, null=True, blank=True, verbose_name="会员来源")
-    verification_code = models.CharField(max_length=128, blank=True, verbose_name="验证码哈希")
-    verification_code_sent_at = models.DateTimeField(null=True, blank=True, verbose_name="验证码发送时间")
+    historical_verification_code = models.CharField(max_length=128, blank=True, editable=False, verbose_name="历史验证码哈希")
+    historical_verification_code_sent_at = models.DateTimeField(null=True, blank=True, editable=False, verbose_name="历史验证码发送时间")
     institution_role = models.CharField(max_length=20, choices=INSTITUTION_ROLE_CHOICES, default='student', verbose_name="机构内角色")
     institution = models.ForeignKey('Institution', on_delete=models.SET_NULL, null=True, blank=True, related_name='students', verbose_name="所属机构")
     failed_login_count = models.IntegerField(default=0, verbose_name="连续登录失败次数")
     locked_until = models.DateTimeField(null=True, blank=True, verbose_name="锁定截止时间")
-    dashboard_config = models.JSONField(default=dict, blank=True, verbose_name="小宇 Dashboard 配置")
+    historical_dashboard_config = models.JSONField(default=dict, blank=True, editable=False, verbose_name="历史看板配置")
     agreed_to_terms = models.BooleanField(default=False, verbose_name="已同意用户协议")
     agreed_to_terms_at = models.DateTimeField(null=True, blank=True, verbose_name="同意协议时间")
     tour_dismissed_at = models.DateTimeField(null=True, blank=True, verbose_name="引导已关闭时间")
@@ -96,8 +96,8 @@ class HistoricalFocusSettings(models.Model):
     current_timer_end = models.DateTimeField(blank=True, null=True)
     today_focused_minutes = models.IntegerField(default=0)
     today_completed_tasks = models.JSONField(default=list, blank=True)
-    allow_broadcast = models.BooleanField(default=True)
-    show_others_broadcast = models.BooleanField(default=True)
+    allow_broadcast = models.BooleanField(default=True, editable=False, verbose_name="退役前允许广播")
+    show_others_broadcast = models.BooleanField(default=True, editable=False, verbose_name="退役前显示他人广播")
 
     class Meta:
         verbose_name = '历史专注设置'
@@ -105,6 +105,8 @@ class HistoricalFocusSettings(models.Model):
 
 
 class ActivationCode(models.Model):
+    """旧会员激活码及其兑换记录。"""
+
     CODE_TYPE_CHOICES = (('trial', '试用'), ('formal', '正式'))
     code = models.CharField(max_length=50, unique=True, verbose_name="激活码")
     code_type = models.CharField(max_length=10, choices=CODE_TYPE_CHOICES, default='formal', verbose_name="码类型")
@@ -114,6 +116,10 @@ class ActivationCode(models.Model):
     used_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name="used_codes")
     used_at = models.DateTimeField(null=True, blank=True, verbose_name="使用时间")
     created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = '历史会员激活码'
+        verbose_name_plural = '历史会员激活码'
 
     def __str__(self):
         return f"{self.code} ({'已使用' if self.is_used else '未使用'})"
@@ -136,6 +142,10 @@ class SystemConfig(models.Model):
     school_description = models.TextField(default='UNIMIND.AI')
     school_logo = models.ImageField(upload_to="school_logos/", blank=True, null=True)
     updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = '历史网校设置'
+        verbose_name_plural = '历史网校设置'
 
     def __str__(self):
         return self.school_name
@@ -180,14 +190,19 @@ class UserAccessProfile(models.Model):
 
 
 # ── 0016 UserProfile ──
-class UserProfile(models.Model):
+class HistoricalUserProfile(models.Model):
+    """旧入学资料，供历史数据迁移和账号注销使用。"""
+
     user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='profile')
     student_type = models.CharField(max_length=20, choices=[('cross_major', '跨考'), ('same_major', '本专业')], default='same_major', verbose_name="考生类型")
     target_university = models.CharField(max_length=100, blank=True, verbose_name="目标院校")
     tags = models.ManyToManyField(UserTag, blank=True, related_name='user_profiles', verbose_name="用户标签")
 
     class Meta:
+        db_table = 'users_userprofile'
         ordering = ['-id']
+        verbose_name = '历史入学资料'
+        verbose_name_plural = '历史入学资料'
 
 
 # ── 0018 Institution ──
@@ -204,11 +219,11 @@ class Institution(models.Model):
     plan_expires_at = models.DateTimeField(null=True, blank=True, verbose_name="版本到期时间")
     max_students_override = models.IntegerField(null=True, blank=True, verbose_name="学员上限覆写")
     is_active = models.BooleanField(default=True, verbose_name="是否启用")
-    custom_domain = models.CharField(max_length=200, blank=True, verbose_name="自定义域名")
-    invite_slug = models.CharField(max_length=40, blank=True, unique=True, verbose_name="邀请链接 slug")
+    historical_custom_domain = models.CharField(max_length=200, blank=True, editable=False, verbose_name="历史自定义域名")
+    invite_slug = models.CharField(max_length=40, null=True, blank=True, unique=True, editable=False, verbose_name="历史机构邀请标识")
     logo = models.ImageField(upload_to='institution_logos/', blank=True, verbose_name="机构 Logo")
     business_type = models.CharField(max_length=200, blank=True, verbose_name="主营业务", help_text="机构的主要教学领域，如金融431、CPA、法考或教资。用于限定机构学习场景中的学科范围。")
-    student_scale = models.CharField(
+    historical_student_scale = models.CharField(
         max_length=20,
         choices=[
             ('1-50', '1-50 人'),
@@ -218,12 +233,13 @@ class Institution(models.Model):
         ],
         blank=True,
         default='',
-        verbose_name="学员规模",
+        editable=False,
+        verbose_name="历史学员规模",
     )
     description = models.TextField(blank=True, verbose_name="机构简介")
     notes = models.TextField(blank=True, verbose_name="管理员备注")
     storage_used_bytes = models.BigIntegerField(default=0, verbose_name="已用存储(字节)")
-    has_used_bulk_init = models.BooleanField(default=False, verbose_name="已使用批量初始化出题")
+    historical_bulk_init = models.BooleanField(default=False, editable=False, verbose_name="历史批量初始化状态")
     parent = models.ForeignKey('self', on_delete=models.CASCADE, null=True, blank=True, related_name='children', verbose_name='上级机构')
     inherit_plan = models.BooleanField(default=True, verbose_name='继承上级方案', help_text='为真时 plan/plan_expires_at 从 parent 实时派生')
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name='created_institutions', verbose_name="创建人")
@@ -240,46 +256,22 @@ class Institution(models.Model):
             return self.parent.get_effective_plan()
         return self.plan
 
-    # ── 层级辅助 ──
-
-    def is_root(self) -> bool:
-        return self.parent_id is None
-
-    def get_root(self):
-        """向上走到根机构。"""
-        node = self
-        while node.parent_id:
-            node = node.parent
-        return node
-
-    # ── 现有属性（改用 effective plan）──
-
     @property
     def max_students(self):
         if self.max_students_override is not None:
             return self.max_students_override
         return self._PLAN_STUDENT_LIMITS.get(self.get_effective_plan(), 30)
 
-    @property
-    def student_count(self):
-        return self.students.filter(institution_role='student').count()
-
     class Meta:
         verbose_name = '机构'
         verbose_name_plural = '机构'
         ordering = ['-created_at']
 
-    def save(self, *args, **kwargs):
-        if not self.invite_slug:
-            import secrets
-            self.invite_slug = secrets.token_urlsafe(12)
-        super().save(*args, **kwargs)
-
     def __str__(self):
         return self.name
 
 class InstitutionInvite(models.Model):
-    """机构邀请链接 — 替代 Institution.invite_slug，支持角色分配、审批、过期。"""
+    """历史机构邀请链接。现行课程空间使用 WorkspaceInvite。"""
     institution = models.ForeignKey(Institution, on_delete=models.CASCADE, related_name='invites', verbose_name="所属机构")
     slug = models.CharField(max_length=40, unique=True, verbose_name="邀请标识")
     assigned_role = models.CharField(max_length=20, choices=User.INSTITUTION_ROLE_CHOICES, default='student', verbose_name="分配角色")
@@ -287,20 +279,14 @@ class InstitutionInvite(models.Model):
     used_count = models.PositiveIntegerField(default=0, verbose_name="已使用次数")
     expires_at = models.DateTimeField(null=True, blank=True, verbose_name="过期时间")
     requires_approval = models.BooleanField(default=True, verbose_name="需要审批")
-    is_active = models.BooleanField(default=True, verbose_name="启用")
+    was_active = models.BooleanField(default=False, editable=False, verbose_name="退役前启用")
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name='created_invites', verbose_name="创建者")
     created_at = models.DateTimeField(auto_now_add=True, verbose_name="创建时间")
 
     class Meta:
-        verbose_name = '机构邀请链接'
-        verbose_name_plural = '机构邀请链接'
+        verbose_name = '历史机构邀请链接'
+        verbose_name_plural = '历史机构邀请链接'
         ordering = ['-created_at']
-
-    def save(self, *args, **kwargs):
-        if not self.slug:
-            import secrets
-            self.slug = secrets.token_urlsafe(12)
-        super().save(*args, **kwargs)
 
     def __str__(self):
         return f"{self.institution.name} → {self.assigned_role} ({self.slug[:8]}…)"
@@ -367,7 +353,7 @@ class DailyCheckIn(models.Model):
 
 
 class Achievement(models.Model):
-    """预置成就定义。"""
+    """已下线的成就定义，供历史解锁记录引用。"""
     ACHIEVEMENT_TYPES = [
         ('streak', '连续打卡'),
         ('diagnostic', '首次诊断'),
@@ -382,11 +368,11 @@ class Achievement(models.Model):
     icon = models.CharField(max_length=20, default='🏆', verbose_name="图标")
     category = models.CharField(max_length=20, choices=ACHIEVEMENT_TYPES, default='streak', verbose_name="分类")
     threshold = models.PositiveIntegerField(default=1, verbose_name="触发阈值")
-    is_active = models.BooleanField(default=True, verbose_name="是否启用")
+    was_active = models.BooleanField(default=False, editable=False, verbose_name="退役前启用")
 
     class Meta:
-        verbose_name = '成就定义'
-        verbose_name_plural = '成就定义'
+        verbose_name = '历史成就定义'
+        verbose_name_plural = '历史成就定义'
         ordering = ['category', 'threshold']
 
     def __str__(self):
@@ -401,8 +387,8 @@ class UserAchievement(models.Model):
     progress = models.PositiveIntegerField(default=0, verbose_name="当前进度")
 
     class Meta:
-        verbose_name = '用户成就'
-        verbose_name_plural = '用户成就'
+        verbose_name = '历史用户成就'
+        verbose_name_plural = '历史用户成就'
         ordering = ['-unlocked_at']
         constraints = [
             models.UniqueConstraint(fields=['user', 'achievement'], name='unique_user_achievement'),
@@ -420,23 +406,23 @@ class APICredential(models.Model):
     key_secret_hash = models.CharField(max_length=128, verbose_name='API Secret 哈希')
     scopes = models.JSONField(default=list, verbose_name='权限范围', help_text='["read:questions","read:analytics"]')
     rate_limit = models.IntegerField(default=60, verbose_name='速率限制(次/分钟)')
-    is_active = models.BooleanField(default=True, verbose_name='是否启用')
+    was_active = models.BooleanField(default=False, editable=False, verbose_name='退役前启用')
     last_used_at = models.DateTimeField(null=True, blank=True)
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name='created_api_credentials')
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
-        verbose_name = 'API 凭证'
-        verbose_name_plural = 'API 凭证'
+        verbose_name = '历史 API 凭证'
+        verbose_name_plural = '历史 API 凭证'
         ordering = ['-created_at']
 
     def __str__(self):
         return f'{self.name} ({self.key_id})'
 
 
-class SSOConfig(models.Model):
-    """SSO 单点登录配置 — 企业版专属，支持飞书/钉钉/企微/通用 OIDC。"""
+class HistoricalSSOConfig(models.Model):
+    """旧机构单点登录配置的归档记录。"""
     PROVIDER_CHOICES = [
         ('feishu', '飞书 (Feishu)'),
         ('dingtalk', '钉钉 (DingTalk)'),
@@ -456,19 +442,13 @@ class SSOConfig(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
-        verbose_name = 'SSO 配置'
-        verbose_name_plural = 'SSO 配置'
+        db_table = 'users_ssoconfig'
+        verbose_name = '历史机构 SSO 配置'
+        verbose_name_plural = '历史机构 SSO 配置'
         ordering = ['-created_at']
 
     def __str__(self):
         return f'{self.institution.name} — {self.get_provider_display()}'
-
-
-def compute_expiry(duration_days: int):
-    if duration_days <= 0:
-        return None
-    from django.utils import timezone
-    return timezone.now() + timezone.timedelta(days=duration_days)
 
 
 # ── 0022-0023 PlanInviteCode ──

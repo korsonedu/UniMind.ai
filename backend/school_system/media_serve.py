@@ -218,18 +218,17 @@ def _shared_media_denial(request, path):
             return HttpResponse(status=403)
         protected, feature = materials, 'course.video'
 
-    # 聊天图片在发送消息前就需要预览，上传接口使用 UUID 文件名。
-    is_chat_image = bool(re.fullmatch(r'chat_images/[a-f0-9]{32}(?:_[A-Za-z0-9]+)?\.(?:jpg|jpeg|png|gif|webp)', path))
-    if is_chat_image and feature is None:
-        feature = 'study.room'
+    # 旧自习聊天图片不再从共享媒体接口访问。课程引用仍按课程权限处理。
+    if protected is None and re.fullmatch(r'chat_images/[a-f0-9]{32}(?:_[A-Za-z0-9]+)?\.(?:jpg|jpeg|png|gif|webp)', path):
+        return HttpResponse(status=403 if request.user.is_authenticated else 401)
 
-    if protected is not None or is_chat_image:
+    if protected is not None:
         if not request.user.is_authenticated:
             return HttpResponse(status=401)
         if not has_learning_feature(request.user, feature):
             return HttpResponse(status=403)
         try:
-            if protected is not None and not apply_institution_filter(protected, request.user, request).exists():
+            if not apply_institution_filter(protected, request.user, request).exists():
                 return HttpResponse(status=403)
         except PermissionDenied:
             return HttpResponse(status=403)

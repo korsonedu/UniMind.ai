@@ -1,6 +1,6 @@
 from rest_framework import serializers
 from .models import (
-    Question, KnowledgePoint, ContentPipelineTask, KnowledgeEdge, UserQuestionStatus,
+    Question, KnowledgePoint, ContentPipelineTask, UserQuestionStatus,
 )
 
 class KnowledgePointSerializer(serializers.ModelSerializer):
@@ -145,20 +145,3 @@ class ContentPipelineTaskSerializer(serializers.ModelSerializer):
     class Meta:
         model = ContentPipelineTask
         fields = ('id', 'task_type', 'status', 'title', 'description', 'progress', 'payload', 'result', 'error_message', 'request_id', 'assignee', 'created_by', 'institution', 'started_at', 'finished_at', 'created_at', 'updated_at', 'created_by_username', 'task_type_display', 'status_display')
-
-
-class KnowledgeEdgeSerializer(serializers.ModelSerializer):
-    source_name = serializers.CharField(source='source.name', read_only=True)
-    source_code = serializers.CharField(source='source.code', read_only=True)
-    target_name = serializers.CharField(source='target.name', read_only=True)
-    target_code = serializers.CharField(source='target.code', read_only=True)
-
-    class Meta:
-        model = KnowledgeEdge
-        fields = (
-            'id', 'source', 'source_name', 'source_code',
-            'target', 'target_name', 'target_code',
-            'edge_type', 'weight', 'source_type', 'is_active',
-            'institution', 'created_at', 'updated_at',
-        )
-        read_only_fields = ('id', 'institution', 'source_type', 'created_at', 'updated_at')

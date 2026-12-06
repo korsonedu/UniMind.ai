@@ -6,11 +6,8 @@ Bot 注册表：bot_type → (ToolExecutor, tools_factory, prompt_dir, config)�
 2. 在 BOT_REGISTRY 加一行
 3. （可选）写 ToolExecutor 子类
 """
-import logging
 from dataclasses import dataclass, field
 from typing import Callable, Optional
-
-logger = logging.getLogger(__name__)
 
 
 def _restore_exam_cache(tool_executor, user, bot):
@@ -48,10 +45,6 @@ def _get_executor_class(bot_type: str):
     elif bot_type == 'exam_generator':
         from ai_assistant.services.exam_generator_tool_executor import ExamGeneratorToolExecutor
         return ExamGeneratorToolExecutor
-    else:
-        # 自定义机构 bot 使用基础执行器
-        from ai_assistant.services.tool_executor import BaseToolExecutor
-        return BaseToolExecutor
 
 
 def _get_tools_factory(bot_type: str):
@@ -62,10 +55,6 @@ def _get_tools_factory(bot_type: str):
     elif bot_type == 'exam_generator':
         from ai_engine.tools import get_exam_generator_tools
         return get_exam_generator_tools
-    else:
-        # 自定义机构 bot 使用全量工具集
-        from ai_engine.tools import get_planner_tools
-        return get_planner_tools
 
 
 BOT_REGISTRY: dict[str, BotProfile] = {
@@ -92,10 +81,10 @@ BOT_REGISTRY: dict[str, BotProfile] = {
 
 
 def get_bot_profile(bot_type: str) -> BotProfile:
-    """获取 bot 配置，未知类型 fallback 到 planner 并发出警告。"""
-    if bot_type not in BOT_REGISTRY:
-        logger.warning("Unknown bot_type '%s', falling back to 'planner'", bot_type)
-    profile = BOT_REGISTRY.get(bot_type, BOT_REGISTRY['planner'])
+    """获取当前支持的助手配置。"""
+    profile = BOT_REGISTRY.get(bot_type)
+    if profile is None:
+        raise ValueError(f"Unsupported bot type: {bot_type}")
     # 延迟加载 executor_class 和 tools_factory
     if profile.executor_class is None:
         profile.executor_class = _get_executor_class(profile.bot_type)

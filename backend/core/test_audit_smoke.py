@@ -93,23 +93,3 @@ class AuditSmokeTests(SimpleTestCase):
                     self.assertEqual(response['Content-Range'], content_range)
                     actual = b''.join(response.streaming_content) if response.streaming else response.content
                     self.assertEqual(actual, body)
-
-    def test_batch_tags_can_serialize_after_assignment(self):
-        from courses.models import CourseTag
-        from courses.views_tags import BatchAssignTagsView
-
-        tag = CourseTag(id=123, name='Audit', slug='audit')
-        course = MagicMock()
-        course.tag_relations.select_related.return_value.all.return_value = [SimpleNamespace(tag=tag)]
-        request = SimpleNamespace(data={'course_id': 1, 'tags': ['Audit']}, user=object())
-        with patch('courses.views_tags.apply_institution_filter') as scope, \
-                patch('courses.views_tags.get_content_institution', return_value=None), \
-                patch('courses.views_tags._assign_tags'), \
-                patch('courses.access.visible_courses') as visible, \
-                patch.object(CourseTag, 'course_relations') as relations:
-            scope.return_value.filter.return_value.first.return_value = course
-            relations.filter.return_value.count.return_value = 1
-            visible.return_value.filter.return_value.only.return_value = []
-            response = BatchAssignTagsView().post(request)
-            self.assertEqual(response.status_code, 200)
-            self.assertEqual(response.data[0]['course_count'], 1)

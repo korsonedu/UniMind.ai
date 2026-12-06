@@ -1,27 +1,4 @@
-"""Three targeted regressions from the single public-course review."""
-from types import SimpleNamespace
-from unittest.mock import Mock, patch
-
 import pytest
-from rest_framework.test import APIRequestFactory
-
-
-@pytest.mark.django_db
-def test_album_upload_keeps_request_context(admin_user, settings):
-    settings.UNIMIND_CONTENT_INSTITUTION_ID = 'global'
-    from courses.models import Album
-    from courses.views import OSSMultipartCompleteView
-    album = Album.objects.create(name='upload album')
-    view = OSSMultipartCompleteView()
-    request = view.initialize_request(APIRequestFactory().post('/', {'title': 'uploaded course', 'album_obj': album.pk}))
-    request.user = admin_user
-    bucket = Mock()
-    bucket.object_exists.return_value = True
-    bucket.head_object.return_value = SimpleNamespace(content_length=16)
-    with patch('courses.views._extract_cover_async'), patch('courses.services.task_dispatcher.dispatch_transcription'):
-        response = view._create_course(request, bucket, 'institutions/public/synthetic.mp4')
-    assert response.status_code == 201
-    assert response.data['album']['id'] == album.pk
 
 
 @pytest.mark.django_db

@@ -256,19 +256,16 @@ AgentStepCard.tsx
 
 **数据流**：
 1. AI 调用 `create_indicator_card` → `PlannerToolExecutor._handle_create_indicator_card`
-2. 卡片数据持久化到 `user.dashboard_config['custom_cards']`（保留最近 10 张）
-3. SSE step event 携带完整卡片 JSON（`result_summary`）
-4. 前端 `XiaoYu.tsx` 解析 step event，实时渲染 inline 指标卡片
-5. `done` 事件触发 `fetchDashboard()`，Dashboard 面板的 `IndicatorCards` 组件也渲染卡片
+2. SSE step event 携带完整卡片 JSON（`result_summary`）
+3. 前端 `XiaoYu.tsx` 解析 step event，实时渲染 inline 指标卡片
 
 **渲染位置**：
 - 聊天区域：inline 卡片（实时，当次对话有效）
-- Dashboard 中间栏：`IndicatorCards` 组件（持久化，刷新后仍在）
+- 已保存的旧看板配置作为历史数据留存。
 
 ## 注意事项
 
 - 中间步骤**不持久化**到 DB，刷新页面后只保留最终消息
-- `custom_cards` **持久化**到 `user.dashboard_config`，刷新后仍在 Dashboard 中显示
 - WS 连接断开时前端无自动重连（单次请求-响应模式）
 - SSE 路径（小宇）使用 `threading.Thread` + `asyncio.Queue` + `sync_to_async` 实现实时事件推送（Django 6 ASGI 兼容）
 - agent loop 最多 5 轮（`max_tool_rounds=5`），与非流式版本一致

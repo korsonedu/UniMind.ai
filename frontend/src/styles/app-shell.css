@@ -17,11 +17,6 @@ body:has(.um-app-shell) { scrollbar-gutter: auto; }
 .um-app-rail a.um-app-brand-link { background: transparent; color: var(--um-color-text-muted); }
 .um-app-brand-link:not([aria-current='page']) { --um-sidebar-brand-start: currentColor; --um-sidebar-brand-middle: currentColor; --um-sidebar-brand-end: currentColor; }
 .um-app-shell :is(button,a):focus-visible { outline: 2px solid var(--um-color-focus); outline-offset: 2px; box-shadow: none; }
-.um-app-global-header { align-self: flex-end; min-height: var(--um-height-header); background: transparent; }
-@media(min-width:768px) {
-  .um-app-global-header { margin-bottom: calc(-1 * var(--um-height-header)); }
-  .um-app-global-header ~ .um-app-page-content :is(.um-page-actions,.um-record-header) { padding-right: 180px; }
-}
 .um-app-header-actions { display: flex; align-items: center; flex-shrink: 0; gap: 4px; }
 .um-app-avatar-button { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; border-radius: var(--um-radius-control); transition: background-color var(--um-motion-fast); }
 .um-app-avatar-button:hover { background: var(--um-color-hover); }
@@ -78,8 +73,7 @@ body:has(.um-app-shell) { scrollbar-gutter: auto; }
   .um-app-menu [role='menuitem'] { min-height: 44px; }
 }
 
-.um-nav-icon { display: inline-block; width: 24px; height: 24px; flex-shrink: 0; background: currentColor; mask-image: url('/assets/navigation/unimind-nav-generated-v1.png'); mask-size: 300% 200%; mask-repeat: no-repeat; -webkit-mask-image: url('/assets/navigation/unimind-nav-generated-v1.png'); -webkit-mask-size: 300% 200%; -webkit-mask-repeat: no-repeat; }
-.um-desktop :is(.um-course-header, .um-agent-toolbar, .notes-note-header, .um-app-global-header, .um-agent-sessions > header, .um-course-tree-header, .notes-directory-header) { -webkit-app-region: drag; }
+.um-desktop :is(.um-course-header, .um-agent-toolbar, .notes-note-header, .um-agent-sessions > header, .um-course-tree-header, .notes-directory-header) { -webkit-app-region: drag; }
 .um-desktop :is(button, a, input, textarea, select, [role='separator']) { -webkit-app-region: no-drag; }
 
 .um-workspace-trail { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1; }

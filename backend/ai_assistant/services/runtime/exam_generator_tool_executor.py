@@ -13,7 +13,7 @@ import logging
 from typing import Any, Dict, List
 
 from ai_assistant.services.tool_executor import BaseToolExecutor
-from users.permissions import is_institution_teacher
+from users.permissions import is_platform_admin
 
 logger = logging.getLogger(__name__)
 
@@ -403,7 +403,7 @@ class ExamGeneratorToolExecutor(BaseToolExecutor):
         from quizzes.models import QuizExam, ReviewLog, UserQuestionStatus
         from quizzes.services.learning_stats import build_learning_stats
 
-        if not is_institution_teacher(self.user):
+        if not is_platform_admin(self.user):
             return {"error": "仅获授权的管理员可使用此功能"}
 
         student_name = str(args.get('name') or args.get('student_name') or '').strip()
@@ -464,7 +464,7 @@ class ExamGeneratorToolExecutor(BaseToolExecutor):
         from notifications.models import Notification
         from users.models import User as UserModel
 
-        if not is_institution_teacher(self.user):
+        if not is_platform_admin(self.user):
             return {"error": "仅教师/机构主可使用此功能"}
 
         student_name = args.get('student_name', '').strip()
@@ -614,61 +614,3 @@ class ExamGeneratorToolExecutor(BaseToolExecutor):
                 for a in articles
             ],
         }
-
-    # ── 学生学情报告 ────────────────────────────────────────────
-
-    def _handle_generate_student_report(self, args: Dict) -> Dict:
-        """按需生成学生学情报告（仅教师/机构主可用）。"""
-        from users.models import User
-        from users.views import _build_report_data
-        from datetime import datetime, timedelta
-        from django.utils import timezone
-        from users.permissions import is_institution_teacher
-
-        if not is_institution_teacher(self.user):
-            return {"error": "仅教师/机构主可使用此功能"}
-
-        # Resolve student
-        student_id = args.get('student_id')
-        student_name = args.get('student_name', '').strip()
-        try:
-            if student_id:
-                student = User.objects.get(id=int(student_id), institution=self.institution)
-            elif student_name:
-                student = User.objects.filter(
-                    institution=self.institution,
-                    nickname__icontains=student_name
-                ).first() or User.objects.filter(
-                    institution=self.institution,
-                    username__icontains=student_name
-                ).first()
-                if not student:
-                    return {"error": f"未找到学生: {student_name}"}
-            else:
-                return {"error": "请提供 student_name 或 student_id"}
-        except User.DoesNotExist:
-            return {"error": "学生不存在"}
-
-        from users.learning import is_course_student
-        if not student.is_active or not is_course_student(student):
-            return {"error": "该账号不是可访问的课程学员"}
-
-        # Parse date range (defensive against LLM malformed dates)
-        date_from_str = args.get('date_from', '')
-        date_to_str = args.get('date_to', '')
-        now = timezone.now()
-        try:
-            date_from = datetime.fromisoformat(date_from_str) if date_from_str else (now - timedelta(days=30))
-        except (ValueError, TypeError):
-            date_from = now - timedelta(days=30)
-        try:
-            date_to = datetime.fromisoformat(date_to_str) if date_to_str else now
-        except (ValueError, TypeError):
-            date_to = now
-
-        report = _build_report_data(student, date_from=date_from, date_to=date_to)
-        report['date_from'] = date_from.isoformat() if hasattr(date_from, 'isoformat') else str(date_from)
-        report['date_to'] = date_to.isoformat() if hasattr(date_to, 'isoformat') else str(date_to)
-        report['student_name'] = student.nickname or student.username
-        self.pending_visuals.append({'type': 'student_report', 'payload': report})
-        return {"report": report, "action": "preview"}

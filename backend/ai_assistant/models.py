@@ -479,14 +479,18 @@ class Bot(models.Model):
     class Meta:
         constraints = [
             models.UniqueConstraint(fields=['is_xiaoyu'], condition=models.Q(is_xiaoyu=True), name='one_xiaoyu_bot'),
+            models.CheckConstraint(
+                condition=models.Q(is_active=False) | models.Q(bot_type__in=('planner', 'exam_generator')),
+                name='only_current_bot_types_active',
+            ),
         ]
 
     def __str__(self):
         return self.name
 
 
-class BotVisibility(models.Model):
-    """机构对全局 bot 的可见性控制。"""
+class HistoricalBotVisibility(models.Model):
+    """旧机构助教可见性配置，保留历史记录。"""
     institution = models.ForeignKey(
         'users.Institution', on_delete=models.CASCADE,
         related_name='hidden_bots',
@@ -500,8 +504,8 @@ class BotVisibility(models.Model):
 
     class Meta:
         unique_together = [('institution', 'bot')]
-        verbose_name = '机器人可见性'
-        verbose_name_plural = '机器人可见性'
+        verbose_name = '历史助教可见性'
+        verbose_name_plural = '历史助教可见性'
 
     def __str__(self):
         return f"{self.institution.name} - {self.bot.name}: {'可见' if self.is_visible else '隐藏'}"

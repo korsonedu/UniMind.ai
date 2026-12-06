@@ -12,16 +12,18 @@ class BotAdmin(InstitutionContentAdmin):
     search_fields = ('name',)
 
     def get_readonly_fields(self, request, obj=None):
-        fields = super().get_readonly_fields(request, obj)
+        fields = (*super().get_readonly_fields(request, obj), 'system_prompt')
         return (*fields, 'bot_type') if obj and obj.is_xiaoyu else fields
 
-    def has_delete_permission(self, request, obj=None):
-        return not (obj and obj.is_xiaoyu) and super().has_delete_permission(request, obj)
+    def has_change_permission(self, request, obj=None):
+        if obj and obj.bot_type not in dict(Bot.BOT_TYPE_CHOICES):
+            return False
+        return super().has_change_permission(request, obj)
 
-    def save_model(self, request, obj, form, change):
-        super().save_model(request, obj, form, change)
-        from .prompt_sync import sync_bot_prompt
-        sync_bot_prompt(obj)
+    def has_delete_permission(self, request, obj=None):
+        if obj and (obj.is_xiaoyu or obj.bot_type not in dict(Bot.BOT_TYPE_CHOICES)):
+            return False
+        return super().has_delete_permission(request, obj)
 
 
 class ExperienceDimensionFilter(admin.SimpleListFilter):

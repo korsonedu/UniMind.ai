@@ -253,14 +253,9 @@ def test_ulr_polling_and_sse_share_the_renamed_xiaoyu_turn(auth_client, user, se
 
 
 @pytest.mark.django_db(transaction=True)
-@pytest.mark.parametrize('target', ['reset', 'project', 'conversation', 'reservation', 'program'])
+@pytest.mark.parametrize('target', ['project', 'conversation', 'reservation', 'program'])
 def test_ulr_deletion_cancels_an_in_flight_turn(auth_client, user, settings, tmp_path, target):
-    from io import BytesIO
-
     from django.db import connection
-    from requests import Response
-
-    from ai_engine.service import AIEngine
 
     settings.DEBUG = settings.UNIMIND_ULR_PROTOTYPE = True
     settings.UNIMIND_DSH_ENABLED = settings.UNIMIND_DSH_XIAOYU_ENABLED = False
@@ -285,17 +280,6 @@ def test_ulr_deletion_cancels_an_in_flight_turn(auth_client, user, settings, tmp
     recovery = f"/api/ai/chat-requests/{body['request_id']}/"
     started, release = Event(), Event()
     late_text = '等待删除的合成答复。'
-    upstream = Response()
-    upstream.status_code = 200
-    packet = json.dumps({'choices': [{'delta': {'content': late_text}, 'finish_reason': 'stop'}]})
-    upstream.raw = BytesIO(f'data: {packet}\n\ndata: [DONE]\n\n'.encode())
-
-    def post(*_, **kwargs):
-        assert kwargs['stream']
-        started.set()
-        assert release.wait(8), 'deletion never released the model'
-        return upstream
-
     def model(*_, **kwargs):
         if target == 'program':
             assert 'run_course_tools' in {tool['function']['name'] for tool in kwargs['tools'] or []}
@@ -325,11 +309,9 @@ def test_ulr_deletion_cancels_an_in_flight_turn(auth_client, user, settings, tmp
         assert auth_client.get(recovery).data['status'] == 'pending'
         if target == 'project':
             assert auth_client.delete(f"/api/ai/projects/{body['project_id']}/").status_code == 204
-        elif target in ('conversation', 'reservation', 'program'):
+        else:
             assert auth_client.post('/api/ai/delete-conversation/', {'conversation_id': body['conversation_id']},
                                     format='json').status_code == 200
-        else:
-            assert auth_client.post('/api/ai/reset/', {'bot_id': bot.pk}, format='json').status_code == 200
         assert auth_client.get(recovery).data['status'] == 'unknown'
 
     async def delete_during_stream(response):
@@ -346,8 +328,7 @@ def test_ulr_deletion_cancels_an_in_flight_turn(auth_client, user, settings, tmp
     async def read_replay(response):
         return [json.loads(frame[6:]) async for frame in response.streaming_content if frame.startswith(b'data: ')]
 
-    with patch('ai_engine.service.AIEngine.call_provider', side_effect=AIEngine.call_provider if target == 'reset' else model) as provider, \
-            patch('ai_engine.service._session.post', side_effect=post), \
+    with patch('ai_engine.service.AIEngine.call_provider', side_effect=model) as provider, \
             patch('ai_engine.service.get_model_for_task', return_value={
                 'api_key': 'test-key', 'base_url': 'https://example.invalid/chat',
                 'model': 'test-model', 'thinking': False}), \
@@ -367,8 +348,6 @@ def test_ulr_deletion_cancels_an_in_flight_turn(auth_client, user, settings, tmp
         replay = async_to_sync(read_replay)(auth_client.post('/api/ai/chat/stream/', body, format='json'))
         assert replay[-1]['is_error'] and provider.call_count == (0 if target == 'reservation' else 1)
         assert [call.args[1] for call in execute.call_args_list] == (['search_courses'] if target == 'program' else [])
-    if target == 'reset':
-        assert upstream.raw.closed
     assert auth_client.get(recovery).data['status'] == 'unknown'
     assert not AIChatMessage.objects.filter(conversation_id=body['conversation_id']).exists()
     assert not Conversation.objects.filter(conversation_id=body['conversation_id']).exists()
@@ -2727,7 +2706,8 @@ def test_ulr_discards_a_prepared_task_when_its_source_changes(auth_client, user,
             assert json.loads(messages[-1]['content'])['phase'] == 'prepared'
             assert not project.learning_tasks.exists()
             if clear_chat:
-                assert auth_client.post('/api/ai/reset/', {'bot_id': bot.pk}, format='json').status_code == 200
+                assert auth_client.post('/api/ai/delete-conversation/',
+                    {'conversation_id': str(conversation.conversation_id)}, format='json').status_code == 200
             else:
                 Question.objects.filter(pk=question.pk).update(text='改变风险假设后何时调整折现率？')
             kwargs['on_text']('请打开旧任务。')

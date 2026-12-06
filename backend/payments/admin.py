@@ -55,6 +55,9 @@ class InvoiceAdmin(PaymentRecordAdmin):
     search_fields = ['invoice_number']
     exclude = ('pdf_file',)
 
+    def has_module_permission(self, request):
+        return False
+
     def get_readonly_fields(self, request, obj=None):
         fields = super().get_readonly_fields(request, obj)
         return tuple('pdf_download' if field == 'pdf_file' else field for field in fields)

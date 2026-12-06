@@ -11,7 +11,6 @@ from django.conf import settings
 from django.core.cache import cache
 from django.db import transaction
 from django.http import JsonResponse, RawPostDataException
-from django.shortcuts import redirect
 from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_http_methods, require_POST
@@ -80,11 +79,6 @@ def start(request, data):
     if not stored:
         return error('登录服务暂不可用，请稍后重试。', 503)
     return JsonResponse({'request_id': request_id, 'expires_in': REQUEST_TTL})
-
-
-def legacy_confirm(request, request_id=None):
-    request_id = request_id or request.POST.get('request') or request.GET.get('request', '')
-    return redirect(settings.ACCOUNT_UNIMIND_ORIGIN + '/desktop-auth?' + urlencode({'request': request_id}))
 
 
 @api_view(['GET', 'POST'])

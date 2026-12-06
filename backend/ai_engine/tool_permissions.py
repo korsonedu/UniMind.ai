@@ -29,9 +29,11 @@ def filter_tools(bot_type: str, institution, all_tools: list, user=None) -> list
 
     if not user or not user.is_authenticated or not user.is_active:
         return []
+    if bot_type not in ('planner', 'exam_generator'):
+        return []
     if is_platform_admin(user):
         return all_tools
-    if bot_type not in ('assistant', 'planner'):
+    if bot_type != 'planner':
         return []
     features = set(learning_features(user))
     return [tool for tool in all_tools

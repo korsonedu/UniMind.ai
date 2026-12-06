@@ -254,7 +254,7 @@ class AIService:
     def format_template(cls, template: str, **kwargs) -> str:
         return template.format_map(_SafeDict(**kwargs))
 
-    # ── Default grading points (inlined, was from prompt_resources) ──
+    # ── Default grading points ──
 
     _DEFAULT_GRADING_POINTS = {
         'noun': '1. 概念定义准确(2分)；2. 关键机制或假设(2分)；3. 实际意义或应用(1分)。',

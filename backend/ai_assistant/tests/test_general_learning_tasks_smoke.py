@@ -106,7 +106,7 @@ class GeneralLearningTasksSmoke(APITestCase):
         self.assertFalse(task_data(task)['is_current'])
 
     def test_cross_domain_private_tasks_have_one_owned_recoverable_grade_without_bank_side_effects(self):
-        elo = self.user.elo_score
+        elo = self.user.historical_elo_score
         for response_type, prompt in [('calculation', '请写出一次函数值代入的计算过程。'),
                 ('explanation', '请解释计算机缓存为什么能减少访存时间。'),
                 ('case', '请说明备考案例中这个判断成立的条件。')]:
@@ -139,7 +139,7 @@ class GeneralLearningTasksSmoke(APITestCase):
         self.assertEqual(Question.objects.count(), 0)
         self.assertEqual(KnowledgePoint.objects.count(), 0)
         self.assertEqual(UserQuestionStatus.objects.count(), 0)
-        self.user.refresh_from_db(); self.assertEqual(self.user.elo_score, elo)
+        self.user.refresh_from_db(); self.assertEqual(self.user.historical_elo_score, elo)
 
     def test_failed_private_grading_retries_original_submission_and_snapshot_changes_are_rejected(self):
         task = create_task(self.project, self.arguments)

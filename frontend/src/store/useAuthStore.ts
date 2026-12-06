@@ -40,12 +40,9 @@ interface User {
   bio: string;
   preferred_language?: Locale | '';
   is_member: boolean;
-  membership_tier?: string;
-  personal_plan?: string;
   membership_expires_at?: string;
   membership_source?: string;
   has_completed_initial_assessment: boolean;
-  institution_role?: string;
   is_admin?: boolean;
   tour_dismissed_at?: string | null;
 }

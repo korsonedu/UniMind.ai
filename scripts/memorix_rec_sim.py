@@ -168,8 +168,8 @@ def _live_dashboard(round_results, tau_values, k_values, rnd_num, combo_done, co
 # P(t) 可塑性模型（小时版，适配仿真）
 # ═══════════════════════════════════════
 #
-# 与生产 reconsolidation.py 行为对齐：
-#   - 黄金分割 50 迭代（匹配生产）
+# 与归档实验 memorix_reconsolidation.py 对齐：
+#   - 黄金分割 50 迭代（与归档实验一致）
 #   - 已遗忘 R<0.1 → urgency=1.0（需重学）
 #   - S0≤0 → urgency=1.0（新知识点尽快复习）
 #   + 分桶缓存加速：S0 离散化到 0.1 天，(bucket,k,tau) 三元组缓存 t_opt
@@ -200,7 +200,7 @@ def plasticity_hours(t_hours, S0_days, lambda_days, k=1.2, tau_hours=1.0):
 
 def find_optimal_t_hours(S0_days, lambda_days, k=1.2, tau_hours=1.0):
     """黄金分割搜索 P(t) 最大值，返回 (t_opt_hours, P_max)。
-    50 次迭代，匹配生产 reconsolidation.py。结果缓存。"""
+    50 次迭代，匹配归档实验 memorix_reconsolidation.py。结果缓存。"""
     bucket = round(S0_days * 10) / 10  # 0.1 天精度
     cache_key = (bucket, k, tau_hours)
     cached = _OPT_CACHE.get(cache_key)
@@ -234,7 +234,7 @@ def find_optimal_t_hours(S0_days, lambda_days, k=1.2, tau_hours=1.0):
 
 def rec_urgency(S0_days, elapsed_hours, k=1.2, tau_hours=1.0):
     """REC urgency = P(t_now) / P(t_opt)，归一化到 [0,1]。
-    与生产 compute_urgency 行为对齐。"""
+    与归档实验的 compute_urgency 对齐。"""
     # 新知识点：尽快第一次复习
     if S0_days <= 0:
         return 1.0

@@ -75,7 +75,6 @@ Redis mutar:suggestions
 |------|------|
 | `record_trajectory(user_id, bot_id, conversation_id, messages, tool_calls, tool_outputs, prompt_variant)` | 记录一条轨迹（默认异步 Celery） |
 | `_auto_evaluate_trajectory(trajectory)` | 启发式自动评估：AI 报错→failure(0.95), 工具全成功→success(0.75), 部分失败→partial(0.65) |
-| `get_trajectory_stats(user_id, days)` | 用户轨迹统计（成功率、平均工具调用数、variant 分布） |
 
 ### 变体管理（`mutar_variants.py`）
 
@@ -83,10 +82,6 @@ Redis mutar:suggestions
 |------|------|
 | `get_variant_for_request(bot)` | 按 traffic_split 加权随机选择 variant，返回 `(name, overrides)` 或 None |
 | `apply_variant_prompt(system_prompt, overrides)` | 将 variant suffix 追加到 system_prompt 末尾 |
-| `create_variant(bot_type, name, overrides, traffic_split)` | 创建/更新 variant（写入 JSON 文件） |
-| `retire_variant(bot_type, name)` | 退役 variant：status→retired, traffic→0 |
-| `update_traffic(bot_type, name, traffic_split)` | 调整 variant 流量比例 |
-| `list_variants(bot_type)` | 列出所有 variant |
 
 Variant 存储在 `backend/prompts/ai_assistant/variants/{bot_type}.json`，JSON 格式：
 
@@ -153,21 +148,7 @@ Variant 存储在 `backend/prompts/ai_assistant/variants/{bot_type}.json`，JSON
 
 ## 查询示例
 
-### 用户统计
-
-```python
-from ai_assistant.services.trajectory_recorder import get_trajectory_stats
-stats = get_trajectory_stats(user_id=123, days=30)
-# {"total": 45, "success_rate": 0.78, "avg_tool_calls": 3.2, "prompt_variants": {"baseline": 40, "v1": 5}}
-```
-
-### 创建实验 variant
-
-```python
-from ai_assistant.services.mutar_variants import create_variant, update_traffic
-create_variant('planner', 'v1_conciseness', {'suffix': '## 实验指令\n回复简洁，每段不超过3句。'})
-update_traffic('planner', 'v1_conciseness', 0.1)  # 10% 流量
-```
+历史轨迹保存在 `AITrajectory`。保留的旧变体配置由兼容运行时读取。
 
 ### 查看 Variant 表现
 

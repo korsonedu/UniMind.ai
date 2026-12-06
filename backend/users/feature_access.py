@@ -8,7 +8,7 @@ FEATURE_AREAS = [
     {'key': 'quiz.exam', 'name': '习题训练'},
 ]
 FEATURE_PARENTS = {'video.outline': 'course.video', 'wrong.review': 'quiz.exam',
-                   'memorix.review': 'quiz.exam', 'quiz.manual': 'quiz.exam', 'pdf.mock': 'quiz.exam'}
+                   'memorix.review': 'quiz.exam', 'quiz.manual': 'quiz.exam'}
 
 
 def learning_features(user):

@@ -42,5 +42,5 @@ EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s --retries=3 \
     CMD probe_code=$(curl -fsS -o /dev/null -w '%{http_code}' -H 'X-Forwarded-Proto: https' http://localhost:8000/health/) && [ "$probe_code" = 200 ]
 
-# Default: gunicorn + uvicorn hybrid (Django ASGI)
+# Serve Django ASGI with Daphne.
 CMD ["daphne", "-b", "0.0.0.0", "-p", "8000", "school_system.asgi:application"]

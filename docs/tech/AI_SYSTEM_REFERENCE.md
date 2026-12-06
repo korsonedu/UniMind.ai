@@ -68,39 +68,17 @@ ai_assistant/tasks.py             ← 元认知 Celery 任务（每日分析学�
 
 ### 2. 命题
 
-#### 2a. 批量智能命题（最常见）
+#### 2a. 快速与批量命题
 
-| 维度 | 值 |
-|------|---|
-| **入口** | `quizzes/views_ai.py` → `AIPreviewGenerateView.post` |
-| **服务** | `quizzes/services/single_generate_pipeline.py` → `run_single_generate_pipeline` |
-| **Author** | `quizzes/services/question_generator.py` → `QuestionGenerator._request_bulk_generate_once` |
-| **Reviewer** | `single_generate_pipeline.py` → `_review_by_model` |
-| **AI 方法** | `structured_output` (Author + Reviewer 均用) |
-| **Author Schema** | `QUESTION_LIST_SCHEMA` (tools.py:173) — 题目数组 |
-| **Reviewer Schema** | `BATCH_REVIEW_SCHEMA` (tools.py:203) — 批量审查结果 |
-| **Author Prompt** | `prompts/quizzes/bulk_generate_prompt.txt` |
-| **Reviewer Prompt** | `prompts/pipeline/reviewer_single.txt` (PromptManager name: `AI_QUESTION_REVIEWER_BATCH`) |
-| **Operation** | Author: `quizzes.bulk_generate`, Reviewer: `quizzes.single_pipeline.reviewer` |
-| **Model** | 默认 (deepseek-v4-pro)，无思考 |
-| **请求参数** | Author: temperature=0.35, max_tokens=动态(1200+count×1200); Reviewer: temperature=0.05, max_tokens=2200 |
+管理扩展通过 `teaching.generate` 提交任务，由 `backoffice/tasks.py` 调度。快速出题使用选定考点，批量出题按学科配置目标数量、难度和题型。两条路径的候选题都进入待审核，确认后才入库。
 
-**管线流程**：
-```
-Author: 知识点分批 → ThreadPoolExecutor 并发 → structured_output(QUESTION_LIST_SCHEMA)
-  ↓
-本地校验: 去重 → LaTeX 括号配对 → 客观题选项完整性
-  ↓
-Reviewer: 批量打包 → structured_output(BATCH_REVIEW_SCHEMA) → 不通过的丢弃
-  ↓
-Classifier: 本地匹配知识点 code → kp_id（不调 AI）
-```
+对话内的单次出题使用 `single_generate_pipeline.py`。其中的批量审查继续读取 `prompts/pipeline/reviewer_single.txt`。
 
 #### 2b. 对抗性出题管线（高质量，每道题独立迭代）
 
 | 维度 | 值 |
 |------|---|
-| **入口** | `quizzes/views_ai.py` → `AdversarialPipelineView.post` |
+| **入口** | 管理扩展 `teaching.generate`（ARC 精修） |
 | **服务** | `quizzes/services/adversarial_pipeline.py` → `_execute_pipeline` (Celery 异步) |
 | **Agent 数** | 4 个（Author / Reviewer / AuthorRevise / Classifier） |
 
@@ -121,22 +99,15 @@ Classifier: 本地匹配知识点 code → kp_id（不调 AI）
 
 **三维度评分**（Reviewer）：discrimination(区分度), clarity(表述清晰度), coverage(知识覆盖度)。每项 0.0-1.0。任一维度 < 0.4 则总分 ≤ 0.5。
 
-#### 2c. 从文本出题
+#### 2c. 旧文本出题
 
-| 维度 | 值 |
-|------|---|
-| **入口** | `quizzes/views_ai.py` → `GenerateFromTextView.post` |
-| **服务** | `ai_task_service.py` → `QuizAITaskService.generate_questions_from_text` |
-| **Schema** | `QUESTION_LIST_SCHEMA` |
-| **Prompt** | `prompts/quizzes/generate_from_text_prompt.txt` |
-| **Operation** | `quizzes.generate_from_text` |
-| **请求参数** | temperature=0.35, max_tokens=7000 |
+旧文本出题接口已下线。教研出题使用管理扩展的出题与审核流程。
 
 #### 2d. 文本解析（OCR/批量导入）
 
 | 维度 | 值 |
 |------|---|
-| **入口** | `quizzes/views_ai.py` → `AIPreviewParseView.post` (Celery 异步分段) |
+| **入口** | 管理扩展 `teaching.generate`（录题解析），由 `backoffice/tasks.py` 调度 |
 | **服务** | `ai_task_service.py` → `QuizAITaskService.parse_questions_from_text` |
 | **Schema** | `QUESTION_LIST_SCHEMA` |
 | **Prompt** | `prompts/quizzes/preview_parse_prompt.txt` |
@@ -167,7 +138,7 @@ Classifier: 本地匹配知识点 code → kp_id（不调 AI）
 
 | 维度 | 值 |
 |------|---|
-| **入口** | `courses/views.py` → `CourseOutlineView.post` |
+| **入口** | 教研后台 `courses.outline.regenerate`，或课程转录成功后的自动调度 |
 | **服务** | `courses/services/ai_course_service.py` → `AICourseService._request_outline_items` |
 | **Schema** | `OUTLINE_ITEMS_SCHEMA` (tools.py:265) |
 | **Prompt** | `prompts/courses/transcript_outline_prompt.txt` |
@@ -175,18 +146,11 @@ Classifier: 本地匹配知识点 code → kp_id（不调 AI）
 | **AI 方法** | `structured_output` |
 | **输出** | `[{"title": "...", "timestamp_seconds": 0, "description": "..."}]` |
 
-**流程**：视频上传 → ASR 转录 → 转录完成自动触发大纲生成 → 大纲完成自动触发出题。
+**流程**：视频上传 → ASR 转录 → 转录完成自动触发大纲生成。
 
-#### 4b. 课程视频出题
+#### 4b. 历史课程题目
 
-| 维度 | 值 |
-|------|---|
-| **入口** | 大纲完成自动触发 → `_schedule_question_generation` |
-| **服务** | `AICourseService.generate_questions_from_transcript` |
-| **Schema** | `QUESTION_LIST_SCHEMA` |
-| **Prompt** | inline（system_prompt + 拼接 prompt） |
-| **Operation** | `courses.generate_questions` |
-| **结果** | 写入 `CourseVideoQuestion` 表（不入主题库） |
+旧课程测验题目保留在 `CourseVideoQuestion`。现行字幕和大纲生成流程已停止自动生成测验题目。
 
 ---
 

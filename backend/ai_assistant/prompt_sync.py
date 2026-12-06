@@ -13,9 +13,7 @@ def _base_dir() -> Path:
 
 
 def get_bots_prompt_dir() -> Path:
-    path = _base_dir() / 'prompts' / 'ai_assistant' / 'bots'
-    path.mkdir(parents=True, exist_ok=True)
-    return path
+    return _base_dir() / 'prompts' / 'ai_assistant' / 'bots'
 
 
 def get_bot_prompt_dir(bot) -> Path:
@@ -35,15 +33,6 @@ def read_prompt_file(bot, filename: str) -> Optional[str]:
     except Exception:
         logger.exception('读取 Prompt 文件失败: %s', path)
         return None
-
-
-def write_prompt_file(bot, filename: str, content: str) -> Path:
-    """写入 bot prompt 目录下的指定文件。"""
-    dir_path = get_bot_prompt_dir(bot)
-    dir_path.mkdir(parents=True, exist_ok=True)
-    path = dir_path / filename
-    path.write_text(str(content or ''), encoding='utf-8')
-    return path
 
 
 def load_system_prompt(bot) -> str:
@@ -71,22 +60,16 @@ def load_xiaoyu_image_prompt() -> str:
 
 # 向后兼容：保留旧接口
 def get_bot_prompt_template_name(bot) -> str:
-    """返回 bot prompt 文件的相对模板路径（供 serializer 使用）。"""
+    """返回 bot prompt 文件的相对模板路径（供教研配置页面使用）。"""
     from ai_assistant.bot_registry import get_bot_profile
     profile = get_bot_profile(bot.bot_type)
     return f'bots/{profile.prompt_dir}/system_prompt.txt'
 
 
-def get_bot_prompt_path(bot) -> Path:
-    return get_bot_prompt_dir(bot) / 'system_prompt.txt'
-
-
 def sync_bot_prompt(bot):
-    """文件优先覆盖 DB，文件不存在则从 DB 创建文件。"""
+    """把已有源码 Prompt 同步至数据库备份。"""
     file_content = read_prompt_file(bot, 'system_prompt.txt')
     if file_content is not None:
         if bot.system_prompt != file_content:
             bot.system_prompt = file_content
             bot.save(update_fields=['system_prompt'])
-        return
-    write_prompt_file(bot, 'system_prompt.txt', bot.system_prompt or '')

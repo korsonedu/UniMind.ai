@@ -13,7 +13,7 @@ export const operations = new Set([
   'cohorts.list', 'cohorts.save',
   'teaching.stats', 'teaching.knowledge', 'teaching.browse', 'teaching.student', 'teaching.students',
   'teaching.conversations', 'teaching.history', 'teaching.notification.preview',
-  'teaching.chat', 'teaching.generate', 'teaching.report', 'teaching.notification.send',
+  'teaching.chat', 'teaching.generate', 'teaching.notification.send',
   'pipeline.list', 'pipeline.detail', 'pipeline.metrics', 'pipeline.review', 'pipeline.retry', 'pipeline.delete',
   'teaching.restore', 'teaching.notification.config', 'teaching.notification.config.save',
 ]);

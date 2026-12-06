@@ -1,7 +1,7 @@
 import { getServerOrigin, isNativePlatform } from './serverConfig';
 
 // A space switch reloads the shell so no live query,
-// conversation, draft or WebSocket can silently continue in the other space.
+// conversation, draft or stream can silently continue in the other space.
 const key = 'unimind-active-workspace';
 const nativeKey = () => `${key}:${getServerOrigin()}`;
 

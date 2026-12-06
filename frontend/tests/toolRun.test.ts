@@ -5,7 +5,6 @@ import {
   reduceToolRun,
   shouldExpandToolRun,
   type AgentStep,
-  upsertToolStepMessage,
 } from '../src/types/toolRun.ts';
 
 
@@ -50,15 +49,13 @@ test('终态不会被迟到的运行事件回退', () => {
 });
 
 
-test('新 run 重置列表，旧 batch_start 被忽略', () => {
+test('新 run 重置列表', () => {
   const first = reduceToolRun(null, step());
-  const legacy = reduceToolRun(first, step({ status: 'batch_start' }));
-  const second = reduceToolRun(legacy, step({
+  const second = reduceToolRun(first, step({
     run_id: 'run-two',
     call_id: 'call-new',
   }));
 
-  assert.equal(legacy, first);
   assert.equal(second?.run_id, 'run-two');
   assert.deepEqual(second?.items.map(item => item.id), ['call-new']);
 });
@@ -75,30 +72,6 @@ test('缺少 Tool Run 身份的旧进度事件不会清空累计任务', () => {
   } as unknown as AgentStep);
 
   assert.equal(legacy, first);
-});
-
-
-test('小宇工具消息支持 queued 直接失败并原位更新', () => {
-  type Message = { id: string; toolStep?: AgentStep };
-  const create = (toolStep: AgentStep): Message => ({ id: toolStep.call_id, toolStep });
-
-  const queued = upsertToolStepMessage<Message>([], step(), create);
-  const failed = upsertToolStepMessage(
-    queued,
-    step({ status: 'failed', error: { code: 'invalid_arguments', message: '参数错误' } }),
-    create,
-  );
-  const directFailure = upsertToolStepMessage<Message>(
-    [],
-    step({ status: 'failed', error: { code: 'permission_denied', message: '无权限' } }),
-    create,
-  );
-
-  assert.equal(queued.length, 1);
-  assert.equal(failed.length, 1);
-  assert.equal(failed[0].toolStep?.status, 'failed');
-  assert.equal(directFailure.length, 1);
-  assert.equal(directFailure[0].toolStep?.error?.code, 'permission_denied');
 });
 
 

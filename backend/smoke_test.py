@@ -55,7 +55,7 @@ def check_tool_registry():
 
     kept_tools = ['get_report_card', 'get_learning_sessions', 'run_diagnostic',
                   'get_practice_questions', 'grade_student_answer',
-                  'generate_student_report', 'send_notification', 'get_student_detail']
+                  'send_notification', 'get_student_detail']
     for t in kept_tools:
         if t in names:
             print(f"  ✅ {t}")
@@ -68,7 +68,8 @@ def check_tool_registry():
                      'assign_class_course', 'get_class_gradebook', 'grade_submissions',
                      'create_teaching_plan', 'get_teaching_plan_kps',
                      'bulk_grade_submissions', 'confirm_grades', 'get_my_courses',
-                     'get_my_achievements', 'create_faq_ticket', 'get_study_status', 'get_focus_history']
+                     'get_my_achievements', 'create_faq_ticket', 'get_study_status', 'get_focus_history',
+                     'generate_student_report']
     leaked = [t for t in removed_tools if t in names]
     if leaked:
         print(f"  ❌ 已删除工具仍在注册: {leaked}")

@@ -305,6 +305,8 @@ class PromptTemplateVersion(models.Model):
     class Meta:
         ordering = ["-created_at", "-id"]
         unique_together = ("namespace", "template_name", "version")
+        verbose_name = "历史提示词版本"
+        verbose_name_plural = "历史提示词版本"
 
 
 # ── 0017 KnowledgePointAnnotation ──
@@ -508,9 +510,8 @@ class UserAbility(models.Model):
         return f"Ability(u={self.user_id}, kp={self.knowledge_point_id}, θ={self.theta:.3f})"
 
 
-# ── AI学情诊断: StudentHealthSnapshot ──
 class StudentHealthSnapshot(models.Model):
-    """学生健康度每日快照 — 用于趋势追踪和流失预警。"""
+    """旧学情预警的历史快照，随账户注销一同清理。"""
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='health_snapshots')
     institution = models.ForeignKey('users.Institution', on_delete=models.CASCADE, related_name='student_health_snapshots')
     score = models.IntegerField(verbose_name='健康分 (0-100)')
@@ -527,8 +528,8 @@ class StudentHealthSnapshot(models.Model):
         constraints = [
             models.UniqueConstraint(fields=['user', 'snapshot_date'], name='unique_health_snapshot_per_day'),
         ]
-        verbose_name = '健康快照'
-        verbose_name_plural = '健康快照'
+        verbose_name = '历史学情健康快照'
+        verbose_name_plural = '历史学情健康快照'
 
     def __str__(self):
         return f'{self.user.username} {self.snapshot_date} score={self.score}'

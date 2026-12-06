@@ -16,12 +16,11 @@ class UserSerializer(serializers.ModelSerializer):
     is_admin = serializers.SerializerMethodField()
     role = serializers.SerializerMethodField()
     is_member = serializers.SerializerMethodField()
-    institution_role = serializers.SerializerMethodField()
 
     class Meta:
         model = User
-        fields = ('id', 'username', 'nickname', 'role', 'avatar_url', 'avatar_style', 'avatar_seed', 'bio', 'preferred_language', 'has_completed_initial_assessment', 'is_member', 'membership_tier', 'personal_plan', 'membership_expires_at', 'membership_source', 'is_admin', 'institution_role', 'tour_dismissed_at')
-        read_only_fields = ('id', 'username', 'role', 'avatar_url', 'is_member', 'membership_tier', 'personal_plan', 'membership_expires_at', 'membership_source', 'is_admin', 'institution_role', 'tour_dismissed_at')
+        fields = ('id', 'username', 'nickname', 'role', 'avatar_url', 'avatar_style', 'avatar_seed', 'bio', 'preferred_language', 'has_completed_initial_assessment', 'is_member', 'membership_expires_at', 'membership_source', 'is_admin', 'tour_dismissed_at')
+        read_only_fields = ('id', 'username', 'role', 'avatar_url', 'is_member', 'membership_expires_at', 'membership_source', 'is_admin', 'tour_dismissed_at')
 
     def get_is_admin(self, obj):
         from .permissions import is_platform_admin
@@ -36,9 +35,6 @@ class UserSerializer(serializers.ModelSerializer):
         if statuses is not None and obj.pk in statuses:
             return self.get_is_admin(obj) or statuses[obj.pk]
         return self.get_is_admin(obj) or is_course_student(obj)
-
-    def get_institution_role(self, obj):
-        return '' if self.get_is_admin(obj) else 'student'
 
 class RegisterSerializer(serializers.ModelSerializer):
     username = serializers.CharField(required=False)

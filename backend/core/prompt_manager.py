@@ -29,7 +29,7 @@ class PromptConfig:
 
 
 class PromptManager:
-    """统一 Prompt 管理器：从文件读取，PromptTemplateVersion DB 模型用于版本历史。"""
+    """从源码文件加载现行提示词。"""
 
     PROMPTS_DIR = Path(getattr(settings, 'BASE_DIR', Path(__file__).resolve().parent.parent)) / "prompts"
 
@@ -39,9 +39,6 @@ class PromptManager:
         "AI_QUESTION_REVIEWER": ("pipeline", "reviewer_adversarial.txt"),
         "AI_QUESTION_REVIEWER_BATCH": ("pipeline", "reviewer_single.txt"),
         "AI_QUESTION_CLASSIFIER": ("pipeline", "classifier.txt"),
-        "AI_QUESTION_GENERATOR": ("pipeline", "author_generate.txt"),
-        "AI_REVIEWER": ("pipeline", "reviewer_adversarial.txt"),
-        "AI_TAXONOMIST": ("pipeline", "classifier.txt"),
     }
 
     # ── 核心方法 ────────────────────────────────────────────────
@@ -113,31 +110,6 @@ class PromptManager:
                 except Exception:
                     pass
         return PromptConfig(content=content, temperature=temperature, model=model)
-
-    @classmethod
-    def list_prompts(cls, namespace: str) -> list:
-        """递归列出某个 namespace 下的所有 prompt 文件名（含子目录相对路径）。"""
-        dir_path = cls.PROMPTS_DIR / namespace
-        if not dir_path.exists():
-            return []
-        valid_suffixes = {'.txt', '.json', '.html'}
-        results = []
-        for f in dir_path.rglob('*'):
-            if f.is_file() and f.suffix in valid_suffixes:
-                rel = f.relative_to(dir_path)
-                results.append(str(rel))
-        return sorted(results)
-
-    @classmethod
-    def list_namespaces(cls) -> list:
-        """列出所有可用的 namespace。"""
-        if not cls.PROMPTS_DIR.exists():
-            return []
-        return sorted([
-            d.name for d in cls.PROMPTS_DIR.iterdir()
-            if d.is_dir() and d.name != '__pycache__'
-        ])
-
 
 @lru_cache(maxsize=32)
 def _read_cached(path: Path) -> str:

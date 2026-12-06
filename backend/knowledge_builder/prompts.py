@@ -27,11 +27,6 @@ def _compact_json(value):
     return json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(',', ':'))
 
 
-def render_prompt(name, context):
-    template = (PROMPT_DIR / f'{name}.txt').read_text(encoding='utf-8')
-    return template.format(context=_compact_json(context))
-
-
 def render_messages(name, context):
     template = (PROMPT_DIR / f'{name}.txt').read_text(encoding='utf-8')
     instructions = template.replace('{context}', '').strip()

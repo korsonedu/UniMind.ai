@@ -4,7 +4,8 @@ copyright: Copyright © 2026 Korson
 directories:
   output: release
 files:
-  - dist/**/*
+  - dist/main.cjs
+  - dist/preload.cjs
   - package.json
   - desktop-update.json
 asar: true

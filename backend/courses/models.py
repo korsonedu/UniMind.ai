@@ -53,7 +53,7 @@ class Course(models.Model):
     knowledge_point = models.ForeignKey(KnowledgePoint, on_delete=models.SET_NULL, null=True, blank=True, related_name='courses', verbose_name="挂载知识点")
     cover_image = models.ImageField(upload_to=institution_upload_path, blank=True, null=True)
     video_file = models.FileField(upload_to=institution_upload_path, blank=True, null=True)
-    elo_reward = models.IntegerField(default=50, verbose_name="观看完成奖励 ELO")
+    historical_elo_reward = models.IntegerField(null=True, blank=True, editable=False, verbose_name="历史观看奖励 ELO")
     courseware = models.FileField(upload_to=institution_upload_path, blank=True, null=True, verbose_name="课件")
     reference_materials = models.FileField(upload_to=institution_upload_path, blank=True, null=True, verbose_name="参考资料")
     sort_order = models.PositiveIntegerField(default=0, verbose_name="专辑内排序")
@@ -280,11 +280,15 @@ class LearningActivity(models.Model):
     event_id = models.UUIDField(default=uuid.uuid4)
     watched_seconds = models.FloatField(default=0)
     completed = models.BooleanField(default=False)
-    elo_earned = models.IntegerField(default=0)
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=['user', 'event_id'], name='unique_course_learning_event')]
+
+
+class HistoricalCourseElo(models.Model):
+    activity = models.OneToOneField(LearningActivity, on_delete=models.CASCADE)
+    points = models.IntegerField()
 
 
 class WatchLater(models.Model):
@@ -298,6 +302,7 @@ class WatchLater(models.Model):
 
 
 class LearningGoal(models.Model):
+    """旧课程目标的归档记录。"""
     user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
     title = models.CharField(max_length=120)
     deadline = models.DateField()

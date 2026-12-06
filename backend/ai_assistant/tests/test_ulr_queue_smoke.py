@@ -32,8 +32,6 @@ CUTOVER_QUEUE = 'runtime_cutover_smoke'
 EXAM_ANSWER = '需要先将现金流折现到同一时点。'
 CRASH_ANSWER = '中断复验时仍将现金流折现到同一时点。'
 COURSE_TRANSCRIPT = '合成讲稿：现值等于未来现金流除以折现系数。'
-COURSE_EXERCISE = dict(question='如何把未来现金流折算为现值？', q_type='objective', subjective_type=None,
-                       options=['A.除以折现系数', 'B.直接相加'], answer='A', grading_points=None, difficulty_level='normal')
 EDGE = {'source_name': '时间价值', 'target_name': '折现率', 'relation': 'prerequisite', 'confidence': 0.9}
 PROFILE = {'learning_style': 'example_driven', 'response_length': 'balanced', 'interaction_style': 'passive_learner',
            'cognitive_state': 'focused', 'domain_expertise': 'intermediate', 'confidence': 0.9}
@@ -69,7 +67,7 @@ def submit_from_web():
     from ai_assistant.tasks_learning import send_project_learning_followups
     from backoffice.tasks import run_teaching_task
     from backoffice.teaching import launch, retry
-    from courses.models import Course, CourseVideoQuestion, TranscriptSegment, VideoTranscript
+    from courses.models import Course, CourseOutline, CourseVideoQuestion, TranscriptSegment, VideoTranscript
     from courses.services.ai_course_service import AICourseService
     from notifications.models import Notification
     from quizzes.models import ContentPipelineTask, KnowledgeEdge, KnowledgePoint, Question, QuizExam
@@ -294,10 +292,9 @@ def submit_from_web():
     assert (extraction.source_message_id, extraction.answer_message_id) == (
         reply['user_message']['message_id'], reply['message_id'])
     assert extract_memory_turn.delay(extraction.source_message_id, extraction.answer_message_id).get(timeout=10) == 0
-    course_question = wait_for(lambda: CourseVideoQuestion.objects.filter(course=course).first())
-    assert course_question.question_data == COURSE_EXERCISE
+    assert wait_for(lambda: CourseOutline.objects.filter(course=course, status='completed').exists())
     assert AICourseService().generate_outline(course.pk)
-    assert CourseVideoQuestion.objects.filter(course=course).count() == 1
+    assert not CourseVideoQuestion.objects.filter(course=course).exists()
     if bulk_id is not None:
         bulk = wait_for(lambda: ContentPipelineTask.objects.filter(pk=bulk_id, status='completed').first())
         assert bulk.result['questions_saved'] == 1 and Question.objects.get(text=BULK_DRAFT['question']).knowledge_point_id == bulk_point.pk
@@ -318,7 +315,6 @@ def test_standalone_web_and_celery_share_runtime(user, settings, tmp_path):
     from redis.exceptions import ConnectionError
 
     from ai_assistant.models import Bot, PendingConversationTitle, PendingMemoryExtraction
-    from courses.models import PendingCourseQuestions
     from quizzes.models import ContentPipelineTask, KnowledgePoint
     from users.models import CourseStudentStatus, Institution, User, WeeklyAIQuotaConfig
     from .test_ulr_process_smoke import child_database_environment
@@ -361,9 +357,8 @@ def test_standalone_web_and_celery_share_runtime(user, settings, tmp_path):
                 return
             name, = [tool['function']['name'] for tool in request['tools']]
             messages = json.dumps(request['messages'], ensure_ascii=False)
-            course_question = name == 'submit_questions' and COURSE_TRANSCRIPT in messages
             bulk_question = name == 'submit_questions' and 'BULK-QUEUE' in messages
-            calls.append('course-questions' if course_question else 'bulk-questions' if bulk_question else name)
+            calls.append('bulk-questions' if bulk_question else name)
             if name == 'submit_edges':
                 assert FOREIGN not in json.dumps(request['messages'])
             if name == 'submit_title':
@@ -380,8 +375,6 @@ def test_standalone_web_and_celery_share_runtime(user, settings, tmp_path):
                           'difficulty_mismatch_reason': '', 'knowledge_tags': ['BULK-QUEUE'], 'question_type': 'objective',
                           'subjective_type': None, 'answer_correct': True, 'answer_accuracy_note': '', 'bloom_level': 'apply'},
                       'submit_memories': {'memories': []}, 'submit_edges': {'items': [EDGE, {**EDGE, 'target_name': FOREIGN}]}}[name]
-            if course_question:
-                result = {'items': [COURSE_EXERCISE]}
             if bulk_question:
                 result = {'questions': [BULK_DRAFT]}
             if name == 'submit_grading_result':
@@ -536,27 +529,19 @@ def test_standalone_web_and_celery_share_runtime(user, settings, tmp_path):
             dropped[name] = pending.pk
         assert dropped.keys() == work.keys()
 
-        course_job = PendingCourseQuestions.objects.get()
-        raw_course_job = wait_for(lambda: next((raw for raw in client.lrange('default', 0, -1)
-            if json.loads(raw)['headers']['task'] == 'courses.tasks.generate_course_questions_task'), None))
-        assert json.loads(b64decode(json.loads(raw_course_job)['body']))[0] == [course_job.pk]
-        assert client.lrem('default', 1, raw_course_job) == 1
-        PendingCourseQuestions.objects.filter(pk=course_job.pk).update(dispatch_after=expired)
-
-        schedules = ('project-learning-followups', 'pending-memory-extractions', 'pending-conversation-titles',
-                     'pending-course-questions')
+        schedules = ('project-learning-followups', 'pending-memory-extractions', 'pending-conversation-titles')
         with shelve.open(env['CELERY_BEAT_SCHEDULE_FILENAME']) as store:
             store.update({'entries': {name: ScheduleEntry(name=name, **settings.CELERY_BEAT_SCHEDULE[name],
                 last_run_at=timezone.now() - timedelta(minutes=2)) for name in schedules}, '__version__': celery_version,
                 'tz': settings.TIME_ZONE, 'utc_enabled': settings.USE_TZ})
         beat = start([sys.executable, '-m', 'celery', *service_command('unimind-celery-beat')], 'beat.log', env)
         extra_deliveries = 3 if connection.vendor == 'postgresql' else 0  # One teaching replay and both bulk deliveries.
-        wait_for(lambda: client.llen('default') == 7 + extra_deliveries or beat.poll() is not None)
+        wait_for(lambda: client.llen('default') == 6 + extra_deliveries or beat.poll() is not None)
         assert beat.poll() is None, (tmp_path / 'beat.log').read_text()
         jobs = [json.loads(raw) for raw in client.lrange('default', 0, -1)]
         for name in schedules:
             assert [job['headers']['task'] for job in jobs].count(settings.CELERY_BEAT_SCHEDULE[name]['task']) == 1
-        assert client.llen('high_priority') == 3 and client.llen('default') == 7 + extra_deliveries
+        assert client.llen('high_priority') == 3 and client.llen('default') == 6 + extra_deliveries
         assert client.llen('low_priority') == 0
         assert client.llen(CUTOVER_QUEUE) == 3
         for queue in (CUTOVER_QUEUE, 'default'):
@@ -580,11 +565,9 @@ def test_standalone_web_and_celery_share_runtime(user, settings, tmp_path):
                                          for name in ('web', 'daphne', 'worker', 'legacy-worker', 'beat'))
         assert [calls.count(name) for name in ('chat', 'submit_title', 'submit_profile', 'submit_questions', 'submit_edges')] == [1, 2, 1, 2, 2]
         assert calls.count('submit_memories') == 1
-        assert (calls.count('submit_outline'), calls.count('course-questions')) == (2, 1)
+        assert calls.count('submit_outline') == 2
         assert calls.count('bulk-questions') == calls.count('submit_classification') == int(connection.vendor == 'postgresql')
         assert not any(model.objects.filter(pk=dropped[name]).exists() for name, model in work.items())
-        settled = PendingCourseQuestions.objects.get(transcript_id=course_job.transcript_id, revision=course_job.revision)
-        assert settled.pk == course_job.pk and settled.completed_at is not None and settled.running_until is None
         assert (calls.count('submit_grading_result'), calls.count('submit_objective_analysis')) == (
             (4, 2) if connection.vendor == 'postgresql' else (2, 1))
         worker_log = (tmp_path / 'worker.log').read_text()
@@ -593,8 +576,6 @@ def test_standalone_web_and_celery_share_runtime(user, settings, tmp_path):
                    and "'runtime': 'ulr'" in line for line in observations)
         assert any('quizzes.grade_question' in line and "'request_id': 'exam:" in line
                    and "'runtime': 'ulr'" in line for line in observations)
-        assert any('courses.generate_questions' in line and f"'request_id': 'course-questions:{course_job.pk}'" in line
-                   for line in observations)
         for operation, prefix in (('assistant.title', 'title'), ('assistant.memory_extract', 'memory')):
             assert any(f'operation={operation} ' in line and f"'request_id': '{prefix}:" in line
                        and "'source_message_id':" in line and "'answer_message_id':" in line for line in observations)

@@ -76,11 +76,6 @@ def aggregate_daily_platform_stats():
         .filter(event_type='course_complete', created_at__date=yesterday)
         .count()
     )
-    pdf_exports = (
-        AnalyticsEvent.objects
-        .filter(event_type='pdf_export', created_at__date=yesterday)
-        .count()
-    )
 
     # ── 留存率 ──
     # 次日留存：前天登录的用户中，昨天也登录的比例
@@ -107,7 +102,6 @@ def aggregate_daily_platform_stats():
             'ai_calls_total': ai_calls_total,
             'course_views': course_views,
             'course_completions': course_completions,
-            'pdf_exports': pdf_exports,
             'day1_retention': round(day1_retention, 4),
             'day7_retention': round(day7_retention, 4),
             'day30_retention': round(day30_retention, 4),

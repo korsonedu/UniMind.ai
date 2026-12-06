@@ -96,7 +96,6 @@ class Command(BaseCommand):
 
         self.stdout.write(self.style.WARNING(
             f'\n💡 建议: 重新导入 MD 知识树以修复结构。\n'
-            f'   API: POST /api/quizzes/knowledge-points/import-md/\n'
-            f'   或: python manage.py import_knowledge_tree <file> --force [--institution=xxx | --global]\n'
+            f'   如需重建该范围的知识树，请使用 import_knowledge_tree <file> 并显式指定机构或全局范围。\n'
             f'   或加 --delete 删除这些孤儿节点'
         ))

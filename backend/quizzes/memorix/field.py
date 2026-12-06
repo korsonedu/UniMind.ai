@@ -193,13 +193,6 @@ def set_u_vector(user_id: int, u: dict):
         r.hdel(key, *dead)
 
 
-def u_vector_exists(user_id: int) -> bool:
-    r = _get_redis()
-    if not r:
-        return False
-    return r.exists(_u_key(user_id)) > 0
-
-
 # ═══════════════════════════════════════════
 # 邻接表（incoming + outgoing）
 # ═══════════════════════════════════════════
@@ -289,13 +282,6 @@ def build_incoming_adjacency() -> dict:
     return dict(adj_in)
 
 
-def invalidate_adjacency_caches():
-    """KnowledgeEdge 变更时调用，清除邻接表缓存。"""
-    from quizzes.services.memorix_scheduler import MEMORIX_ADJ_CACHE_KEY
-    cache.delete(MEMORIX_ADJ_CACHE_KEY)
-    cache.delete(FIELD_ADJ_IN_KEY)
-
-
 # ═══════════════════════════════════════════
 # 复习时传播
 # ═══════════════════════════════════════════
@@ -343,13 +329,6 @@ def update_u_on_review(
                     u[neighbor_kp] = min(1.0, u_j + delta)
 
     set_u_vector(user_id, u)
-
-
-def propagate_review(user_id: int, kp_id: int, retrievability: float, institution_id=None):
-    """
-    成功复习 KP i 后，更新自身激活并向邻居传播（按机构参数）。
-    """
-    update_u_on_review(user_id, kp_id, True, retrievability, institution_id=institution_id)
 
 
 # ═══════════════════════════════════════════

@@ -15,7 +15,7 @@ class InstitutionUsageLog(models.Model):
     ai_generation_count = models.IntegerField(default=0, verbose_name='AI 出题次数(旧)')
     ai_question_count = models.IntegerField(default=0, verbose_name='AI 出题次数')
     ai_call_total_count = models.IntegerField(default=0, verbose_name='AI 调用总次数(不含ASR)')
-    pdf_export_count = models.IntegerField(default=0, verbose_name='模拟考试PDF次数')
+    pdf_export_count = models.IntegerField(default=0, editable=False, verbose_name='历史模拟考试 PDF 次数')
     interview_count = models.IntegerField(default=0, verbose_name='面试场次')
 
     class Meta:

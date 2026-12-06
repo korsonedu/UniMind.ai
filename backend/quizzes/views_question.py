@@ -10,12 +10,11 @@ from rest_framework import generics
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from quizzes.models import Question, UserQuestionStatus, KnowledgePoint
-from core.utils import apply_institution_filter, get_content_institution
+from core.utils import apply_institution_filter
 from quizzes.serializers import QuestionSerializer, QuestionListSerializer
 from users.views import IsMember
 from users.models import User
 from users.permissions import IsAdmin, is_platform_admin
-from ai_service import AIService
 from quizzes.services.memorix_scheduler import build_adaptive_question_ids
 from quizzes.ai_workflow import save_confirmed_questions
 
@@ -47,25 +46,9 @@ def _get_descendant_kp_ids(sub_ids):
     return get_descendant_kp_ids(sub_ids)
 
 
-class QuestionListView(generics.ListCreateAPIView):
-
-    def get_serializer(self, *args, **kwargs):
-        serializer = super().get_serializer(*args, **kwargs)
-        if self.request.method in ('POST', 'PUT', 'PATCH'):
-            serializer.fields['knowledge_point'].queryset = apply_institution_filter(
-                KnowledgePoint.objects.filter(level='kp'), self.request.user, self.request)
-            serializer.fields['institution'].read_only = True
-        return serializer
-
-    def get_serializer_class(self):
-        if self.request.method == 'POST':
-            return QuestionSerializer  # 管理员创建题目需要完整字段
-        return QuestionListSerializer  # 学生列表不含答案
-
-    def get_permissions(self):
-        if self.request.method == 'POST':
-            return [IsAdmin()]
-        return [IsMember()]
+class QuestionListView(generics.ListAPIView):
+    serializer_class = QuestionListSerializer
+    permission_classes = [IsMember]
 
     def get_queryset(self):
         user = self.request.user
@@ -182,39 +165,17 @@ class QuestionListView(generics.ListCreateAPIView):
             })
         return Response(serializer.data)
 
-    def perform_create(self, serializer):
-        question = serializer.save(institution=get_content_institution(self.request.user))
-        if not question.ai_answer:
-            self.generate_ai_answer(question)
 
-    def generate_ai_answer(self, question):
-        ai_answer = AIService.generate_ai_answer(question)
-        if ai_answer:
-            question.ai_answer = ai_answer
-            question.save(update_fields=['ai_answer'])
-
-
-class QuestionDetailView(generics.RetrieveUpdateDestroyAPIView):
+class QuestionDetailView(generics.RetrieveAPIView):
     queryset = Question.objects.all()
     serializer_class = QuestionSerializer
     permission_classes = [IsAdmin]
-
-    def get_serializer(self, *args, **kwargs):
-        serializer = super().get_serializer(*args, **kwargs)
-        if self.request.method in ('POST', 'PUT', 'PATCH'):
-            serializer.fields['knowledge_point'].queryset = apply_institution_filter(
-                KnowledgePoint.objects.filter(level='kp'), self.request.user, self.request)
-            serializer.fields['institution'].read_only = True
-        return serializer
 
     def get_queryset(self):
         user = self.request.user
         qs = super().get_queryset()
         qs = apply_institution_filter(qs, user, self.request)
         return qs
-
-    def perform_update(self, serializer):
-        serializer.save(institution=get_content_institution(self.request.user))
 
 
 class AdminQuestionListView(APIView):

@@ -153,9 +153,10 @@ def main():
             assert request(identity['token'], read_url, None)[1]['result'] == grade
             status, objective = request(identity['token'], '/api/ai/practice/start/', {'kp_name': 'M0客观评阅', 'count': 1})
             assert status == 200, (status, objective)
-            status, objective_grade = request(identity['token'], '/api/ai/grading/grade/', {
-                'question_id': objective['questions'][0]['id'], 'user_answer': 'B'})
-            assert status == 200 and objective_grade['score'] == 0, (status, objective_grade)
+            status, objective_grade = request(identity['token'], '/api/ai/practice/submit/', {
+                'session_id': objective['session_id'], 'answers': [
+                    {'question_id': objective['questions'][0]['id'], 'answer': 'B'}]})
+            assert status == 200 and objective_grade['total_score'] == 0, (status, objective_grade)
             assert [tool['name'] for tool in calls[-1]['tools']] == ['submit_objective_analysis']
             status, failed_practice = request(identity['token'], '/api/ai/practice/start/', {'kp_name': 'M0主观评阅', 'count': 1})
             assert status == 200, (status, failed_practice)
@@ -188,7 +189,7 @@ print(json.dumps({'calls': list(WeeklyAIUsage.objects.order_by('user_id').values
 """
             ledger = json.loads(subprocess.check_output([args.backend_python, '-c', source,
                 str(ROOT / 'backend'), failed['request_id']], env=env, text=True))
-            assert ledger['graded_records'] == ledger['practice_submissions'] == 1, ledger
+            assert (ledger['graded_records'], ledger['practice_submissions']) == (1, 2), ledger
             assert ledger['calls'] == [3, 1] and ledger['failed_released'], ledger
             assert len(ledger['deleted_responses']) == 2
             assert all(response == {'engine': 'dsh', 'session_id': sid, 'deleted': True} for response in ledger['deleted_responses'])

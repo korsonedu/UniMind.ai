@@ -48,9 +48,6 @@ class AccountSessionMiddleware(SessionMiddleware):
 
 class AccountBoundaryMiddleware(MiddlewareMixin):
     def process_request(self, request):
-        if request.path == '/accounts/desktop/':
-            from .desktop import legacy_confirm
-            return legacy_confirm(request)
         website = request.path.startswith('/account-api/')
         center = request.path.startswith('/accounts/')
         if not website and not center:
@@ -67,7 +64,7 @@ class AccountBoundaryMiddleware(MiddlewareMixin):
             if not account_is_current(request, audience=audience):
                 logout(request)
         if center and not request.user.is_authenticated and request.path in {
-                '/accounts/o/authorize/', '/accounts/profile/', '/accounts/unimind/', '/accounts/login/', '/accounts/desktop/'}:
+                '/accounts/o/authorize/', '/accounts/profile/', '/accounts/unimind/', '/accounts/login/'}:
             from .services import platform_cookie_user, begin_account_session
             user = platform_cookie_user(request)
             if user:

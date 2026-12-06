@@ -1,12 +1,3 @@
-export interface UserSummary {
-  id: number;
-  username: string;
-  nickname: string;
-  avatar_url: string;
-  role: 'student' | 'admin';
-  institution_role?: 'owner' | 'teacher' | 'student';
-}
-
 export interface KnowledgePoint {
   id: number;
   code: string;
@@ -38,37 +29,6 @@ export interface QuizQuestion {
   grading_points?: string;
 }
 
-export interface QAAnswer {
-  id: number;
-  question: number;
-  user: number;
-  user_detail: UserSummary;
-  content: string;
-  is_teacher: boolean;
-  likes_count: number;
-  is_liked: boolean;
-  created_at: string;
-  updated_at: string;
-}
-
-export interface QAQuestion {
-  id: number;
-  user: number;
-  user_detail: UserSummary;
-  content: string;
-  attachment: string | null;
-  is_solved: boolean;
-  is_starred: boolean;
-  is_liked: boolean;
-  is_followed: boolean;
-  likes_count: number;
-  reply_count: number;
-  first_answer: QAAnswer | null;
-  answers: QAAnswer[];
-  created_at: string;
-  updated_at: string;
-}
-
 export interface Article {
   author_display_name: string;
   views: number;
@@ -83,7 +43,6 @@ export interface Article {
   knowledge_point: number | null;
   tags: string[];
   author: number;
-  author_detail?: UserSummary;
   created_at: string;
   updated_at: string;
 }
@@ -96,15 +55,6 @@ export interface Album {
   course_count: number;
   courses: { id: number; title: string; cover_image: string | null }[];
   created_at: string;
-}
-
-export interface CourseModule {
-  id: number;
-  name: string;
-  is_public: boolean;
-  description: string;
-  sort_order: number;
-  course_count: number;
 }
 
 export interface Course {
@@ -132,17 +82,11 @@ export interface Course {
 }
 
 export interface Bot {
-  institution_name?: string;
-  prompt_template_name?: string;
-  prompt_file_exists?: boolean;
   id: number;
   name: string;
   avatar: string | null;
   bot_type: 'planner' | 'exam_generator';
-  system_prompt: string;
   is_active: boolean;
-  institution: number | null;
-  institution_personality: Record<string, unknown>;
 }
 
 export interface GeneratedQuestion {

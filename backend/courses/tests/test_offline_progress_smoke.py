@@ -17,7 +17,7 @@ def offline_event(auth_client, user, settings, tmp_path):
     settings.MEDIA_ROOT = str(tmp_path)
     CourseStudentStatus.objects.create(user=user, is_course_student=True)
     (tmp_path / 'offline.mp4').write_bytes(b'video')
-    course = Course.objects.create(is_published=True, title='offline progress', video_file='offline.mp4', elo_reward=20)
+    course = Course.objects.create(is_published=True, title='offline progress', video_file='offline.mp4')
     manifest = auth_client.get(f'/api/courses/{course.pk}/offline-manifest/').json()
     now = timezone.now()
     body = {'event_id': str(uuid.uuid4()), 'grant': manifest['grant'], 'version': manifest['version'],
@@ -38,7 +38,7 @@ def test_offline_retry_time_completion_and_position(auth_client, user, offline_e
     assert LearningSession.objects.get().active_seconds == 15
     assert LearningSession.objects.get().focused_seconds == 10
     user.refresh_from_db()
-    assert user.elo_score == 1000
+    assert user.historical_elo_score is None
 
     # Zero-time completion/checkpoints retain their event receipt without fake study time.
     finished = {**body, 'event_id': str(uuid.uuid4()), 'watched_seconds': 0, 'focused_seconds': 0}

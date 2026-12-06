@@ -19,7 +19,7 @@ vi.mock('@/lib/chatStream', () => ({ readChatStream }));
 const projectId = 21;
 const buildId = 'finance-tree';
 const user = { id: 17, username: 'learner', nickname: 'Learner', role: 'student', avatar_url: '', avatar_style: '', avatar_seed: '', bio: '',
-  allow_broadcast: false, show_others_broadcast: false, is_member: false, has_completed_initial_assessment: false } as const;
+  is_member: false, has_completed_initial_assessment: false } as const;
 
 const makeBlock = (id: number, code: string, title: string): LearningBlock => ({
   id, code, short_title: title, narrative_summary: '', core_question: '', structure_type: '', intra_lines: [],

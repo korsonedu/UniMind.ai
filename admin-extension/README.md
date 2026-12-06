@@ -71,7 +71,7 @@ UNIMIND_CONTENT_INSTITUTION_ID=<existing-content-institution-id>
 
 ## 教学工作台与内容任务
 
-后台复用原有生成、ARC、批量管线、学情报告、资产浏览和通知服务。耗时操作通过 `backoffice.tasks.run_teaching_task` 排队，前端短轮询查询，不把模型长请求放进 Directus 代理。Celery worker 需要与 Django 同步更新并加载 `backoffice` 应用。
+后台提供出题、ARC、批量管线、只读学情查询、资产浏览和通知。历史学情报告可在内容任务中查看。耗时操作通过 `backoffice.tasks.run_teaching_task` 排队，前端短轮询查询，不把模型长请求放进 Directus 代理。Celery worker 需要与 Django 同步更新并加载 `backoffice` 应用。
 
 快速生成、ARC 和批量生成均先进入待审核区，管理员选择并确认后才入库。通知先展示接收人和正文，再确认发送。工作台对话、草稿恢复与对话任务按真实操作者隔离，两个管理员审计独立；新注册账号无需旧机构归属即可在手动设为课程学员后出现在教学学员列表。
 

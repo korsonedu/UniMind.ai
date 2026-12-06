@@ -199,10 +199,10 @@
 
 | 变体 | 文件 | 用途 |
 |------|------|------|
-| 标准横版 | `Unimind_logo.png` | 侧边栏、顶部导航 |
-| 宽版 | `Unimind_logo_wide.png` | 登录页、Landing |
+| 标准横版 | [`Unimind_logo.png`](../../Brand/assets/archived-web/Unimind_logo.png) | 历史网页品牌素材 |
+| 宽版 | [`Unimind_logo_wide.png`](../../Brand/assets/archived-web/Unimind_logo_wide.png) | 历史网页品牌素材 |
 | 小图标 | `unimind_logo_small.png` | 折叠侧边栏、favicon |
-| Favicon | `favicon.svg` | 浏览器标签 |
+| Favicon | [`favicon.svg`](../../Brand/assets/archived-web/favicon.svg) | 历史网页品牌素材 |
 
 ### 品牌色
 

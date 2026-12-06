@@ -33,7 +33,6 @@ from notes.context import prepare_note_context, conversation_uses_notes
 from notes.awareness import note_message_metadata
 from .services.facts.asset_citations import legacy_asset_citations
 from django.db import transaction
-from .prompt_sync import sync_bot_prompt
 from users.views import IsMember
 from core.analytics import record_event
 from core.rate_limit import user_rate_limit
@@ -402,8 +401,6 @@ class AIChatView(APIView):
                               if external_video_context is None else None)
             return polling_response(request, bot, conversation_id, message, course_context=course_context,
                                     external_video_context=external_video_context, ulr=ulr)
-        sync_bot_prompt(bot)
-
         reservation = _reserve_chat_request(request.user, request.data, bot)
         if not reservation.acquired:
             return _duplicate_chat_response(reservation)
@@ -538,31 +535,6 @@ class AIChatListView(generics.ListAPIView):
         return qs
 
 
-class AIChatResetView(APIView):
-    permission_classes = [IsMember]
-    @method_decorator(user_rate_limit(key_prefix='chat_reset', max_requests=10, window_seconds=3600))
-    def post(self, request):
-        bot_id = request.data.get('bot_id')
-        qs = AIChatMessage.objects.filter(user=request.user)
-        if bot_id:
-            qs = qs.filter(bot_id=bot_id)
-        if (settings.UNIMIND_DSH_XIAOYU_ENABLED or ulr_enabled()
-                or qs.filter(metadata__engine__in=('dsh', 'ulr', 'dsh_import')).exists()):
-            from .services.dsh_xiaoyu import delete_state
-            from .services.dsh_runtime import quota_write_lock, site_request_lock
-            conversations = Conversation.objects.filter(user=request.user, **({'bot_id': bot_id} if bot_id else {}))
-            with site_request_lock(request.user), quota_write_lock(), transaction.atomic():
-                list(conversations.select_for_update().order_by('pk').values_list('pk', flat=True))
-                delete_state(request.user, qs)
-                qs.delete()
-                conversations.delete()
-            return Response({'status': 'cleared'})
-        with transaction.atomic():
-            mark_runtime_requests_deleted(qs, request.user.pk)
-            qs.delete()
-        return Response({'status': 'cleared'})
-
-
 class AIChatDeleteConversationView(APIView):
     """删除指定 conversation_id 的对话记录。"""
     permission_classes = [IsMember]
@@ -638,8 +610,6 @@ class AIChatStreamView(APIView):
 
         from .services.learning_experiments import available_to, attach_to_chat
         experiment_prototype = available_to(request.user)
-        sync_bot_prompt(bot)
-
         reservation = _reserve_chat_request(request.user, request.data, bot)
         if not reservation.acquired:
             return _duplicate_chat_response(reservation, stream=True)

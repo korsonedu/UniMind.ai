@@ -81,7 +81,7 @@ Bot 注册表连接执行器、工具集和提示词；意图路由缩小工具�
 
 自习室、社区答疑、成就和用户 ELO 已退出学习端。旧自习与答疑模型仍用于历史数据管理、账户注销和旧附件权限检查。桌面客户端使用 Electron，Android 客户端使用 Capacitor。
 
-[用户协议](https://unimind-ai.com/terms)和[隐私政策](https://unimind-ai.com/privacy)由 `/api/legal/` 提供。当前代码内置协议 2.3 和隐私政策 2.2，安装时通过迁移登记版本，旧版本可在后台查阅。
+[用户协议](https://unimind-ai.com/terms)和[隐私政策](https://unimind-ai.com/privacy)由 `/api/legal/` 提供。当前代码内置协议 2.3 和隐私政策 2.3，安装时通过迁移登记版本，旧版本可在后台查阅。
 
 ## 文档入口
 
@@ -165,7 +165,7 @@ celery -A school_system beat -l info
             ┌────────────┼────────────┐
             ▼            ▼            ▼
      ┌──────────┐ ┌──────────┐ ┌──────────┐
-     │  Daphne  │ │  Daphne  │ │  Daphne  │  ASGI (WebSocket + HTTP)
+     │  Daphne  │ │  Daphne  │ │  Daphne  │  ASGI (HTTP + SSE)
      │  :8001   │ │  :8002   │ │  :8003   │
      └────┬─────┘ └────┬─────┘ └────┬─────┘
           │             │             │
@@ -287,7 +287,6 @@ EnvironmentFile=/opt/unimind/backend/.env
 ExecStart=/opt/unimind/backend/venv/bin/daphne \
     -b 127.0.0.1 \
     -p 8001 \
-    --websocket_connect_timeout 30 \
     school_system.asgi:application
 Restart=always
 RestartSec=5
@@ -491,7 +490,7 @@ VITE_API_URL=https://your-domain.com/api npx vite build
 - [ ] `CORS_ALLOW_ALL_ORIGINS=false`
 - [ ] `CORS_ALLOWED_ORIGINS` 已配置前端域名
 - [ ] API 端点正常响应
-- [ ] WebSocket 连接正常
+- [ ] 小宇 SSE 对话连接正常
 - [ ] 邮件发送正常
 - [ ] LLM_API_KEY 有效
 - [ ] 日志正常输出到 journald
@@ -551,7 +550,6 @@ USE_X_FORWARDED_PROTO=true
 # LLM_BASE_URL=                # 覆盖 API 地址
 # LLM_MODEL=                   # 全局模型覆盖
 # AI_MODEL_FAST=               # 轻量任务分级覆盖
-# AI_MODEL_PRO=                # 重量任务分级覆盖
 LLM_REQUEST_TIMEOUT_SECONDS=120
 LLM_REQUEST_MAX_RETRIES=1
 ```
@@ -617,7 +615,6 @@ QWEN_ASR_BASE_URL=https://maas.qianwenaiapi.com/v1
 ### 其他可选配置
 
 ```bash
-LOG_LEVEL=INFO
 
 # AI 管线
 AI_BULK_GENERATE_MAX_PER_REQUEST=3
@@ -782,7 +779,7 @@ cd ../frontend && npm ci && npm run build
 - **数据库密码**：使用强随机密码，不要与其他系统重复
 - **HTTPS**：生产环境必须启用 HTTPS，建议使用 Let's Encrypt
 - **支付密钥**：支付宝/微信支付私钥等通过 `EncryptedCharField` / `EncryptedTextField`（Fernet AES）加密存储，加密密钥通过 `ENCRYPTION_KEY` 环境变量设置（默认从 SECRET_KEY 派生）
-- **认证方式**：Cookie 认证为主（httpOnly cookie + CSRF 保护），REST API 通过 `CookieTokenAuthentication` 读取，WebSocket 仅 Cookie 认证，前端不存储 token 到 localStorage
+- **认证方式**：Cookie 认证为主（httpOnly cookie + CSRF 保护），REST API 通过 `CookieTokenAuthentication` 读取，前端不存储 token 到 localStorage
 - **速率限制**：登录、注册、验证码发送端点已启用速率限制，AI 生成端点建议在 Nginx 层额外添加速率限制
 - **文件上传**：分片上传已校验分片大小和块数有效性；文件校验通过 `core.file_validation` 模块统一处理
 - **XSS 防护**：系统使用 React JSX 转义 + TipTap HTML 过滤，渲染用户生成内容时应注意额外消毒

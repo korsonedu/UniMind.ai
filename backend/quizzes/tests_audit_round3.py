@@ -9,7 +9,6 @@ from django.utils import timezone
 from rest_framework.test import APIClient, APITestCase
 
 from quizzes.models import (
-    KnowledgeEdge,
     KnowledgePoint,
     Question,
     UserQuestionStatus,
@@ -60,102 +59,6 @@ class AuditRound3Base(APITestCase):
             knowledge_point=kp,
             institution=institution if institution is not None else self.content_inst,
         )
-
-
-class KnowledgeEdgeAuditTests(AuditRound3Base):
-    def setUp(self):
-        super().setUp()
-        self.client.force_authenticate(user=self.admins[0])
-        self.source = self.make_kp("KP-A")
-        self.target = self.make_kp("KP-B")
-
-    def test_b20_single_edge_create_returns_created(self):
-        response = self.client.post(
-            "/api/quizzes/knowledge-edges/",
-            {"source": self.source.pk, "target": self.target.pk, "edge_type": "prerequisite", "weight": 0.6},
-            format="json",
-        )
-        self.assertEqual(response.status_code, 201, response.data)
-        self.assertTrue(KnowledgeEdge.objects.filter(
-            source=self.source, target=self.target, edge_type="prerequisite",
-            source_type="manual", institution=self.content_inst,
-        ).exists())
-
-    def test_b21_bulk_does_not_overwrite_tree_edge(self):
-        edge = KnowledgeEdge.objects.create(
-            source=self.source, target=self.target, edge_type="contains",
-            weight=0.8, source_type="tree", institution=self.content_inst,
-        )
-        response = self.client.post(
-            "/api/quizzes/knowledge-edges/bulk/",
-            {"edges": [{
-                "source": self.source.pk, "target": self.target.pk,
-                "edge_type": "contains", "weight": 0.1,
-            }]},
-            format="json",
-        )
-        self.assertEqual(response.status_code, 200, response.data)
-        edge.refresh_from_db()
-        self.assertEqual(edge.source_type, "tree")
-        self.assertEqual(edge.weight, 0.8)
-        self.assertEqual(response.data["created"], 0)
-        self.assertEqual(response.data["skipped"], 1)
-
-    def test_b21_tree_edge_update_is_forbidden(self):
-        edge = KnowledgeEdge.objects.create(
-            source=self.source, target=self.target, edge_type="contains",
-            weight=0.8, source_type="tree", institution=self.content_inst,
-        )
-        response = self.client.patch(
-            f"/api/quizzes/knowledge-edges/{edge.pk}/", {"weight": 0.1}, format="json",
-        )
-        self.assertEqual(response.status_code, 403)
-        edge.refresh_from_db()
-        self.assertEqual(edge.weight, 0.8)
-
-    def test_b21_single_create_cannot_duplicate_tree_edge(self):
-        edge = KnowledgeEdge.objects.create(
-            source=self.source, target=self.target, edge_type="contains",
-            weight=0.8, source_type="tree", institution=self.content_inst,
-        )
-        response = self.client.post(
-            "/api/quizzes/knowledge-edges/",
-            {"source": self.source.pk, "target": self.target.pk, "edge_type": "contains", "weight": 0.2},
-            format="json",
-        )
-        self.assertIn(response.status_code, (400, 403), response.data)
-        edge.refresh_from_db()
-        self.assertEqual(edge.source_type, "tree")
-        self.assertEqual(edge.weight, 0.8)
-
-    def test_b21_update_cannot_collide_with_tree_edge(self):
-        KnowledgeEdge.objects.create(
-            source=self.source, target=self.target, edge_type="contains",
-            weight=0.8, source_type="tree", institution=self.content_inst,
-        )
-        other = self.make_kp("KP-C")
-        manual = KnowledgeEdge.objects.create(
-            source=self.source, target=other, edge_type="contains",
-            weight=0.5, source_type="manual", institution=self.content_inst,
-        )
-        response = self.client.patch(
-            f"/api/quizzes/knowledge-edges/{manual.pk}/", {"target": self.target.pk}, format="json",
-        )
-        self.assertIn(response.status_code, (400, 403), response.data)
-        manual.refresh_from_db()
-        self.assertEqual(manual.target_id, other.pk)
-
-    def test_b21_source_type_is_server_controlled(self):
-        edge = KnowledgeEdge.objects.create(
-            source=self.source, target=self.target, edge_type="similar",
-            weight=0.5, source_type="manual", institution=self.content_inst,
-        )
-        response = self.client.patch(
-            f"/api/quizzes/knowledge-edges/{edge.pk}/", {"source_type": "llm"}, format="json",
-        )
-        self.assertEqual(response.status_code, 200, response.data)
-        edge.refresh_from_db()
-        self.assertEqual(edge.source_type, "manual")
 
 
 class KnowledgePointAuditTests(AuditRound3Base):
@@ -299,24 +202,6 @@ class AdjacencyCacheAuditTests(AuditRound3Base):
     def setUp(self):
         super().setUp()
         self.client.force_authenticate(user=self.admins[0])
-
-    def test_b28_bulk_edge_change_invalidates_adjacency_cache(self):
-        source = self.make_kp("KP-A")
-        target = self.make_kp("KP-B")
-        cache.set("memorix:adj", [("cached", [])], 300)
-        cache.set("memorix:field:adj_in", [("cached", [])], 300)
-        with self.captureOnCommitCallbacks(execute=True):
-            response = self.client.post(
-                "/api/quizzes/knowledge-edges/bulk/",
-                {"edges": [{
-                    "source": source.pk, "target": target.pk,
-                    "edge_type": "similar", "weight": 0.5,
-                }]},
-                format="json",
-            )
-        self.assertEqual(response.status_code, 200, response.data)
-        self.assertIsNone(cache.get("memorix:adj"))
-        self.assertIsNone(cache.get("memorix:field:adj_in"))
 
     def test_b28_tree_change_invalidates_adjacency_cache(self):
         parent = self.make_kp("SEC-1", level="sec")

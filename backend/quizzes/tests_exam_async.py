@@ -267,7 +267,7 @@ class ExamAsyncTests(APITestCase):
     def test_partial_failure_and_retry_complete_without_elo(self):
         response, _ = self.submit()
         exam = QuizExam.objects.get(pk=response.data['exam_id'])
-        original_elo = self.user.elo_score
+        original_elo = self.user.historical_elo_score
 
         def fail_second(question, answer, *, language='zh-CN'):
             if question.pk == self.subjective.pk:
@@ -285,7 +285,7 @@ class ExamAsyncTests(APITestCase):
         self.assertEqual(exam.status, 'partial')
         self.assertEqual(exam.graded_count, 1)
         self.assertEqual(exam.failed_count, 1)
-        self.assertEqual(self.user.elo_score, original_elo)
+        self.assertEqual(self.user.historical_elo_score, original_elo)
         failed = exam.results.get(status='failed')
         self.assertEqual(failed.question_id, self.subjective.pk)
 
@@ -309,7 +309,7 @@ class ExamAsyncTests(APITestCase):
         self.assertEqual(exam.status, 'completed')
         self.assertEqual(exam.results.count(), 2)
         self.assertEqual(exam.results.filter(status='graded').count(), 2)
-        self.assertEqual(self.user.elo_score, original_elo)
+        self.assertEqual(self.user.historical_elo_score, original_elo)
 
     def test_content_scope_change_marks_items_failed(self):
         response, _ = self.submit()

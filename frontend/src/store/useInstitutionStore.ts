@@ -83,5 +83,4 @@ export const FEATURES = {
   FULL_REPORT: 'full.report',
   COURSE_VIDEO: 'course.video',
   VIDEO_OUTLINE: 'video.outline',
-  PDF_MOCK: 'pdf.mock',
 } as const;

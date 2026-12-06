@@ -19,8 +19,6 @@ import {
   type TaskListData,
 } from '@/types/toolRun';
 
-/** 24 hours in ms — used to decide if a session is "recent" for auto-restore */
-export const RECENT_SESSION_MS = 24 * 60 * 60 * 1000;
 export const CHAT_FOLLOW_DISTANCE = 8;
 
 // ── Shared interfaces ──
@@ -93,7 +91,6 @@ export interface Bot {
   name: string;
   avatar: string | null;
   bot_type: string;
-  institution?: number | null;
   is_active?: boolean;
 }
 
@@ -872,8 +869,6 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
           } else if (payload.type === 'step') {
             const step = payload as AgentStep;
             updateTaskList(previous => reduceToolRun(previous, step));
-
-            if (step.status === 'batch_start') continue;
 
             // render_visual 的 visual 数据由下方 step.status 块统一处理：
             //   running   → 创建带 toolStep 的消息，scheduleShow 淡入
