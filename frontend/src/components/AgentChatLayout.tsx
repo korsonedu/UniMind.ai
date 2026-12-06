@@ -29,7 +29,6 @@ import type { AgentStep } from '@/types/toolRun';
 import type { Icon } from '@phosphor-icons/react';
 import type { VisualData } from '@/pages/xiaoyu/visuals';
 import { AgentReplyContext } from '@/pages/xiaoyu/visuals/agentReplyContext';
-import { TaskList } from '@/components/TaskList';
 import { NativeAgentShell, type AgentWorkspace } from '@/components/NativeAgentShell';
 import { useConversationProjects, type ConversationProjectControls } from '@/hooks/useConversationProjects';
 import { useChatUnreadStore } from '@/store/useChatUnreadStore';
@@ -159,28 +158,6 @@ export interface AgentChatLayoutProps {
 
 // ── Thinking status ──
 
-const THINKING_STAGE_ORDER: readonly ThinkingStage[] = [
-  'exploring',
-  'tools',
-  'reasoning',
-  'responding',
-];
-
-const THINKING_STAGE_INDEX: Record<ThinkingStage, number> = {
-  exploring: 0,
-  tools: 1,
-  reasoning: 2,
-  responding: 3,
-};
-
-const THINKING_FALLBACK_SCHEDULE: readonly (readonly [number, number])[] = [
-  [3500, 1],
-  [7000, 2],
-  [11000, 3],
-];
-
-const REASONING_ADVANCE_MS = 6000;
-
 function thinkingStageLabel(stage: ThinkingStage): string {
   switch (stage) {
     case 'exploring':
@@ -196,35 +173,7 @@ function thinkingStageLabel(stage: ThinkingStage): string {
 
 function ThinkingStatus({ thinkingStage }: { thinkingStage: ThinkingStage | null }) {
   useLocale();
-  const backendIndex = thinkingStage ? THINKING_STAGE_INDEX[thinkingStage] : 0;
-  const [highestBackendIndex, setHighestBackendIndex] = useState(backendIndex);
-  const [timerIndex, setTimerIndex] = useState(0);
-
-  if (backendIndex > highestBackendIndex) {
-    setHighestBackendIndex(backendIndex);
-  }
-
-  useEffect(() => {
-    if (thinkingStage === null) {
-      const timers = THINKING_FALLBACK_SCHEDULE.map(([delay, targetIndex]) =>
-        window.setTimeout(() => {
-          setTimerIndex(prev => Math.max(prev, targetIndex));
-        }, delay),
-      );
-      return () => timers.forEach(id => window.clearTimeout(id));
-    }
-
-    if (thinkingStage === 'reasoning') {
-      const timer = window.setTimeout(() => {
-        setTimerIndex(prev => Math.max(prev, THINKING_STAGE_INDEX.responding));
-      }, REASONING_ADVANCE_MS);
-      return () => window.clearTimeout(timer);
-    }
-
-    return undefined;
-  }, [thinkingStage]);
-
-  const stage = THINKING_STAGE_ORDER[Math.max(highestBackendIndex, timerIndex)];
+  const stage = thinkingStage ?? 'exploring';
 
   return (
     <div className="um-agent-thinking-status" role="status" aria-live="polite">
@@ -939,15 +888,6 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
             )}
             </div>
           </AgentReplyContext.Provider>
-
-          {/* Task progress — above input */}
-          {taskList && (
-            <div className="shrink-0 px-4">
-              <div className="max-w-3xl mx-auto">
-                <TaskList data={taskList} />
-              </div>
-            </div>
-          )}
 
           {/* Input */}
           {!useMobileDock && <div className={cn("shrink-0 px-4 pb-4 pt-2", appearance === 'native' && 'um-agent-chat-input')}>
