@@ -3,7 +3,7 @@ const chartInstances = new WeakMap();
 function renderChart(host, options) {
   if (!(host instanceof HTMLElement)) throw Error('chart.host 必须是 HTML 元素。');
   if (!options || !['bar', 'line'].includes(options.type)) throw Error('chart.type 只支持 bar 或 line。');
-  const {labels, series} = options;
+  const {labels, series, lineCursor} = options;
   const maxLabels = options.type === 'line' ? 65 : 12;
   if (!Array.isArray(labels)) throw Error('chart.labels 必须是数组。');
   if (labels.length < 1 || labels.length > maxLabels) {
@@ -28,6 +28,11 @@ function renderChart(host, options) {
     }
     const invalidValue = Array.from(item.values).findIndex(value => !Number.isFinite(value));
     if (invalidValue !== -1) throw Error(`chart.series[${index}].values[${invalidValue}] 必须是有限数值。`);
+  }
+  if (lineCursor !== undefined && (options.type !== 'line' || labels.length < 2 ||
+      !Number.isFinite(lineCursor?.position) || lineCursor.position < 0 || lineCursor.position > 1 ||
+      !Number.isFinite(lineCursor.value))) {
+    throw Error('chart.lineCursor 需要折线图、至少两个采样点、0 至 1 的 position 和有限的 value。');
   }
   const config = JSON.parse(JSON.stringify(options));
   const colors = ['var(--um-accent)', 'var(--um-secondary)', 'var(--um-positive)'];
@@ -77,6 +82,7 @@ function renderChart(host, options) {
       return node;
     };
     const values = config.series.flatMap(series => series.values);
+    if (config.lineCursor) values.push(config.lineCursor.value);
     const magnitude = Math.max(...values.map(Math.abs)) || 1;
     const low = Math.min(0, ...values.map(value => value / magnitude));
     const high = Math.max(0, ...values.map(value => value / magnitude)) || (low === 0 ? 1 : 0);
@@ -88,7 +94,10 @@ function renderChart(host, options) {
     const left = Math.ceil(Math.max(...ticks.map(value => measure.measureText(format(value * magnitude)).width))) + 10;
     const right = width - 8, top = 12, bottom = width < 420 ? 108 : 148, band = (right - left) / config.labels.length;
     const y = value => bottom - (value / magnitude - low) / (high - low) * (bottom - top);
-    const x = index => left + (index + .5) * band;
+    const inset = Math.min(8, (right - left) / 4);
+    const x = index => config.lineCursor
+      ? left + inset + index * (right - left - 2 * inset) / (config.labels.length - 1)
+      : left + (index + .5) * band;
     ticks.forEach(value => {
       const position = y(value * magnitude);
       add('line', {x1: left, y1: position, x2: right, y2: position, stroke: 'var(--um-line)'});
@@ -108,6 +117,14 @@ function renderChart(host, options) {
         mark.appendChild(title);
       });
     });
+    if (config.lineCursor) {
+      const {position, value} = config.lineCursor;
+      const cursorX = x(position * (config.labels.length - 1));
+      add('line', {x1: cursorX, x2: cursorX, y1: top, y2: bottom,
+        stroke: 'var(--um-muted)', 'stroke-dasharray': '3 3'});
+      add('circle', {cx: cursorX, cy: y(value), r: 4, fill: 'var(--um-ink)', stroke: 'white',
+        'stroke-width': 1.5, 'data-chart-cursor': ''});
+    }
     let labelStride = 1;
     if (config.type === 'line' && config.labels.length > 12) {
       const intervals = config.labels.length - 1;

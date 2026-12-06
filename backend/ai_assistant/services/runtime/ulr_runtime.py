@@ -374,6 +374,7 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
     stopped_verifications = set()
     verified_results = []
     experiment_fallback = ''
+    experiment_repair = None
     artifacts = TurnArtifacts()
     staged_artifacts = {}
     assessment_requests = 0
@@ -441,6 +442,8 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
             raise ULRTurnUnavailable()
         if name in stopped_verifications:
             return json.dumps({'error': '本轮已结束此工具的校验。'}, ensure_ascii=False)
+        if focused_repair and name == 'build_learning_experiment':
+            arguments = {**experiment_repair[0], **arguments}
         if name == CONTINUATION_NAME:
             if len(calls) != 1 or (stopped_verifications and arguments.get('question')):
                 return json.dumps({'error': '请先用已有结果推进原任务，完成后再结束本轮。'}, ensure_ascii=False)
@@ -503,10 +506,12 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
 
     def accept_tool_result(outcome, call):
         nonlocal card_reply, buffer_reply, deadline, next_continuation, experiment_fallback
-        nonlocal memory_items
+        nonlocal experiment_repair, memory_items
         nonlocal artifacts, registry, pending_tools, project_change, program_phase, active_program, practice_point, program_repair
         name = outcome.call.name
         submitted = outcome.call.arguments
+        if focused_repair and name == 'build_learning_experiment':
+            submitted = {**experiment_repair[0], **submitted}
         duplicate_field = None
         diagnostic = outcome.call.error or {}
         if (diagnostic.get('code') == 'duplicate_argument'
@@ -557,7 +562,15 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
                 if name in EXPERIMENT_BUILDERS and isinstance(fallback := submitted.get('fallback_text'), str):
                     experiment_fallback = fallback.strip()[:5000] or experiment_fallback
                 result = json.loads(outcome.result)
-                visual_status = result.get('preview', {}).get('visual_review', {}).get('status')
+                visual_review = result.get('preview', {}).get('visual_review', {})
+                visual_status = visual_review.get('status')
+                visual_issues = visual_review.get('issues', ())
+                if (compact_experiment and name == 'build_learning_experiment' and stage_draft
+                        and submitted.get('design_id') == stage_draft[0] and len(calls) == 1
+                        and not verified_results and visual_status == 'rejected'
+                        and name not in failed_verifications and visual_issues
+                        and all(issue['category'] in ('overlap', 'cropped', 'unreadable') for issue in visual_issues)):
+                    experiment_repair = (submitted, visual_issues)
                 if (name in failed_verifications or outcome.error['code'] == 'timeout'
                         or visual_status in {'unavailable', 'budget_exhausted'}):
                     stopped_verifications.add(name)
@@ -786,6 +799,7 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
         if standalone_glm_artifact and not local_round and not program_phase:
             offered, advertised_programs = [], []
         compact_experiment = False
+        focused_repair = False
         stage_draft = artifacts.experiment_designs.get(current.pk)
         if ((wants_experiment_design or stage_draft) and not (
                 card_reply or task or scoped_sources or workbench or current.metadata.get('chat_images')
@@ -800,13 +814,33 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
         offered = sorted(offered, key=ulr_tool_sort_key)
         if compact_experiment:
             filename = 'experiment_implement.txt' if stage_draft else 'experiment_design.txt'
-            instructions = (Path(settings.BASE_DIR) / 'prompts/ai_assistant/bots/xiaoyu' / filename).read_text()
-            instructions += '\nRespond in English.' if english else '\n使用简体中文。'
+            prompt_dir = Path(settings.BASE_DIR) / 'prompts/ai_assistant/bots/xiaoyu'
+            language = '\nRespond in English.' if english else '\n使用简体中文。'
+            instructions = (prompt_dir / filename).read_text() + language
             request_messages = [{'role': 'system', 'content': instructions}, *history_messages,
                                 question, *tool_transcript]
-            if len(json.dumps({'messages': request_messages, 'tools': offered}, ensure_ascii=False).encode()) > policy['max_request_bytes']:
+            request_bytes = len(json.dumps({'messages': request_messages, 'tools': offered}, ensure_ascii=False).encode())
+            if request_bytes > policy['max_request_bytes']:
                 request_messages = [request_messages[0], question, *tool_transcript]
-            if len(json.dumps({'messages': request_messages, 'tools': offered}, ensure_ascii=False).encode()) > policy['max_request_bytes']:
+                request_bytes = len(json.dumps({'messages': request_messages, 'tools': offered}, ensure_ascii=False).encode())
+            if (experiment_repair and stage_draft and experiment_repair[0]['design_id'] == stage_draft[0]
+                    and isinstance(question['content'], str)):
+                rejected, issues = experiment_repair
+                repair_tool = experiment_stage_tool(stage_tool, implementation=True, repair=True)
+                repair_messages = [{'role': 'system', 'content': (prompt_dir / 'experiment_repair.txt').read_text() + language},
+                    *history_messages, question, readonly_message({
+                        'approved_design': stage_draft[1], 'script': rejected['script'],
+                        'checks': rejected['checks'], 'visual_issues': issues,
+                    })]
+                repair_bytes = len(json.dumps({'messages': repair_messages, 'tools': [repair_tool]}, ensure_ascii=False).encode())
+                reasoning_bytes = sum(len(row.get('reasoning_content', '').encode()) for row in tool_transcript)
+                # Keep short repairs on the existing transcript unless it no longer fits.
+                if (repair_bytes <= policy['max_request_bytes'] and (
+                        reasoning_bytes >= repair_bytes and repair_bytes * 2 <= request_bytes
+                        or request_bytes > policy['max_request_bytes'])):
+                    focused_repair = True
+                    offered, request_messages = [repair_tool], repair_messages
+            if not focused_repair and request_bytes > policy['max_request_bytes']:
                 raise ULRTurnUnavailable('本轮问题和设计稿超过可处理范围。')
         elif standalone_glm_artifact and not (card_reply or local_round or offered):
             round_system = {'role': 'system', 'content': SCENE_PROMPT if structured_scene else artifact_prompt}

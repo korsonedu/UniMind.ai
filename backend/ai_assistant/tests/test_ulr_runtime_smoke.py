@@ -529,6 +529,81 @@ def test_ulr_continues_after_acceptance_and_stops_failed_verification(auth_clien
 
 
 @pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize(('category', 'long_history', 'repair_passes'), [
+    ('overlap', True, True), ('overlap', True, False), ('overlap', False, True), ('misleading', True, True),
+])
+def test_ulr_experiment_visual_repair_keeps_the_approved_design_and_checks(
+        auth_client, user, settings, category, long_history, repair_passes):
+    settings.DEBUG = True
+    settings.UNIMIND_LEARNING_RUNTIME = 'ulr'
+    settings.UNIMIND_LEARNING_EXPERIMENTS_ENABLED = True
+    settings.UNIMIND_CONTENT_INSTITUTION_ID = 'global'
+    CourseStudentStatus.objects.create(user=user, is_course_student=True)
+    WeeklyAIQuotaConfig.objects.update_or_create(pk=1, defaults={'course_calls': 20})
+    bot, _ = Bot.objects.get_or_create(is_xiaoyu=True, defaults={'name': '小宇'})
+    question = '请做一个交互实验，先出设计稿，再写交互。调节滑块观察读数和游标。'
+    design = '<input id="slider" type="range"><span id="cursor"></span><output id="result">0</output>'
+    checks = [{'selector': '#slider', 'action': 'input', 'value': '10', 'expect_selector': '#result', 'expect_text': '10'}]
+    script = "document.querySelector('#cursor').style.left='0px'"
+    repaired = "document.querySelector('#cursor').style.left='4px'"
+    issues = [{'frame_id': 'check-1-700', 'category': category, 'description': '游标贴边', 'bbox': [0, 20, 4, 12]}]
+    rejected = {'ok': False, 'visual_review': {'status': 'rejected', 'issues': issues}}
+    fallback = '拖动滑块可以改变读数。'
+    implementation = {}
+
+    def model(messages, **kwargs):
+        tool, = kwargs['tools']
+        assert tool['function']['name'] == 'build_learning_experiment'
+        required = set(tool['function']['parameters']['required'])
+        if 'design_html' in required:
+            args = {'title': '参数练习', 'design_html': design, 'fallback_text': fallback}
+        elif 'design_id' in required:
+            receipt = json.loads(messages[-1]['content'])
+            if receipt.get('phase') == 'design_approved':
+                implementation.update(design_id=receipt['design_id'], title='参数练习', script=script, checks=checks,
+                                      fallback_text=fallback)
+                args = implementation
+            else:
+                assert category == 'misleading' or not long_history
+                assert receipt['preview']['visual_review']['issues'] == issues
+                args = {**implementation, 'script': repaired}
+        else:
+            assert category == 'overlap' and long_history
+            assert required == {'script'}
+            assert messages[-2] == {'role': 'user', 'content': question}
+            assert all('reasoning_content' not in row and 'tool_calls' not in row for row in messages)
+            data = json.loads(messages[-1]['content'].rsplit('\n', 1)[1])
+            assert data == {'approved_design': design, 'script': script, 'checks': checks, 'visual_issues': issues}
+            args = {'script': repaired}
+        reasoning = '早先的模型推理' * (800 if long_history else 1)
+        return {'choices': [{'finish_reason': 'tool_calls', 'message': {'reasoning_content': reasoning,
+            'tool_calls': [{'id': str(uuid4()), 'type': 'function', 'function': {
+                'name': 'build_learning_experiment', 'arguments': json.dumps(args)}}]}}]}
+
+    async def consume(response):
+        return [json.loads(frame[6:]) async for frame in response.streaming_content if frame.startswith(b'data: ')]
+
+    final_preview = {'ok': True, 'visual_review': {'status': 'passed'}} if repair_passes else rejected
+    with patch('ai_engine.service.AIEngine.call_provider', side_effect=model) as provider, \
+            patch('ai_assistant.services.runtime.html_artifact_review.browser_preview', return_value={'ok': True}), \
+            patch('ai_assistant.services.learning_experiments.preview', side_effect=[rejected, final_preview]) as preview:
+        response = auth_client.post('/api/ai/chat/stream/', {'bot_id': bot.pk, 'conversation_id': str(uuid4()),
+            'request_id': str(uuid4()), 'message': question}, format='json')
+        final = async_to_sync(consume)(response)[-1]
+
+    assert provider.call_count == 3
+    assert [call.args for call in preview.call_args_list] == [
+        (design + '\n<script>' + code + '</script>', {}, checks) for code in (script, repaired)]
+    cards = final['metadata']['dsh_cards']
+    if repair_passes:
+        card, = cards
+        assert card['type'] == 'learning_experiment' and card['payload']['title'] == '参数练习'
+    else:
+        assert not cards
+        assert final['full_content'] == f'交互卡片本轮未能显示。\n\n{fallback}'
+
+
+@pytest.mark.django_db(transaction=True)
 def test_ulr_carries_confirmed_constraints_past_the_history_window(auth_client, user, settings):
     settings.UNIMIND_LEARNING_RUNTIME = 'ulr'
     settings.UNIMIND_CONTENT_INSTITUTION_ID = 'global'

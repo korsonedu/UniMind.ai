@@ -266,6 +266,39 @@ def test_design_preview_uses_the_interactive_frame_height():
     assert not report['ok'] and any('800px' in error for error in report['errors'])
 
 
+def test_line_chart_cursor_uses_the_curve_scale_and_keeps_endpoints_visible():
+    from ai_assistant.services.learning_experiment_preview import run
+
+    html = '''
+<div id="chart"></div>
+<input id="slider" type="range" min="0" max="64" step="0.5" value="32">
+<output id="reading"></output>
+<script>
+const slider = document.getElementById('slider'), chart = document.getElementById('chart');
+const samples = Array.from({length: 65}, (_, index) => 2 * index);
+function draw() {
+  const index = Number(slider.value), value = 2 * index;
+  unimind.chart(chart, {type: 'line', labels: samples.map((_, index) => String(index)),
+    series: [{label: '读数', values: samples}], lineCursor: {position: index / 64, value}});
+  const svg = chart.querySelector('svg'), marker = svg.querySelector('[data-chart-cursor]');
+  const [[left, startY], [right, endY]] = [0, 64].map(offset =>
+    svg.querySelector('polyline').getAttribute('points').split(' ')[offset].split(',').map(Number));
+  const x = Number(marker.getAttribute('cx')), y = Number(marker.getAttribute('cy'));
+  if (Math.abs(x - (left + (right - left) * index / 64)) > 0.01 ||
+      Math.abs(y - (startY + (endY - startY) * index / 64)) > 0.01 ||
+      x - 5 < 0 || x + 5 > svg.viewBox.baseVal.width) throw Error('游标未对准读数或超出图框');
+  document.getElementById('reading').value = value;
+}
+slider.addEventListener('input', draw);
+draw();
+</script>'''
+    checks = [{'selector': '#slider', 'action': 'input', 'value': coordinate,
+               'expect_selector': '#reading', 'expect_text': value}
+              for coordinate, value in [('0', '0'), ('23.5', '47'), ('64', '128')]]
+    report = run({'document': experiments.experiment_document(html, {}), 'checks': checks, 'capture_screenshots': True})
+    assert report['ok'], report
+
+
 @pytest.mark.parametrize('capture_screenshots', [False, True])
 def test_tall_balance_sheet_preview_and_screenshots(capture_screenshots):
     from ai_assistant.services.learning_experiment_preview import run

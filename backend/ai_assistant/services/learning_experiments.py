@@ -410,11 +410,13 @@ def _ulr_experiment_tool(tool):
 ULR_EXPERIMENT_TOOLS = [_ulr_experiment_tool(tool) for tool in EXPERIMENT_TOOLS]
 
 
-def experiment_stage_tool(tool, *, implementation):
+def experiment_stage_tool(tool, *, implementation, repair=False):
     fields = ('design_id', 'script', 'checks') if implementation else ('design_html',)
-    fields = ('title', *fields, 'fallback_text')
+    fields = ('script',) if repair else ('title', *fields, 'fallback_text')
     function = tool['function']
     properties = function['parameters']['properties']
+    if repair:
+        function = {**function, 'description': '修正视觉审查指出的问题，提交完整 JavaScript 脚本。'}
     return {**tool, 'function': {**function, 'parameters': {
         'type': 'object', 'required': list(fields), 'additionalProperties': False,
         'properties': {field: properties[field] for field in fields},
