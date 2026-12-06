@@ -10,6 +10,7 @@ class TurnArtifacts:
     def __init__(self, parent=None):
         self.anchor_id = parent.anchor_id if parent else None
         self.changes = parent.changes.copy() if parent else {}
+        self.experiment_designs = parent.experiment_designs.copy() if parent else {}
 
     def overlay(self, anchor):
         if self.anchor_id is not None and anchor.pk != self.anchor_id:

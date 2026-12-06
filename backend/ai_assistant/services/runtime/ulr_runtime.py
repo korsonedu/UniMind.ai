@@ -2,6 +2,7 @@
 import json
 import re
 from dataclasses import dataclass, field
+from pathlib import Path
 from time import monotonic
 from uuid import uuid4
 
@@ -26,7 +27,9 @@ from ai_assistant.services.dsh_service import (
 )
 from ai_assistant.services.course_context import require_course_transcript, require_current_transcript_sources, transcript_source
 from ai_assistant.services.language import message_language
-from ai_assistant.services.learning_experiments import EXPERIMENT_BUILDERS, EXERCISE_REQUEST, VISUAL_DEMO_REQUEST
+from ai_assistant.services.learning_experiments import (
+    EXPERIMENT_BUILDERS, EXERCISE_REQUEST, VISUAL_DEMO_REQUEST, experiment_stage_tool,
+)
 from ai_assistant.services.learning_knowledge import probe_question_in_reply
 from ai_assistant.services.project_learning_tools import PROGRESS_STRATEGY_TOOL, planning_for_chat
 from ai_assistant.services.views.mechanics_scene import SCENE_PROMPT, is_mechanics_brief, render_mechanics_scene
@@ -66,6 +69,7 @@ KNOWLEDGE_TOOL = 'manage_learning_knowledge'
 VERIFICATION_TOOLS = EXPERIMENT_BUILDERS | {'present_learning_visual', 'register_session_tool'}
 INTERACTION_ACTION = re.compile(r'排序|(?:重|重新)排|配对|匹配|模拟|拖拽|点击|调节|观察|计算|比较|变化|测算|切换|探索')
 INTERACTION_REQUEST_START = re.compile(r'^(?:(?:请|帮我|麻烦|我想|我要).{0,8})?(?:做|生成|制作|创建|形成|设计|构建|给|把|用)')
+EXPERIMENT_DESIGN_REQUEST = re.compile(r'设计稿|静态草稿|\bdesign (?:draft|mockup)\b', re.I)
 CODE_IMAGE_REQUEST = re.compile(
     r'生图|画图|绘图|(?:画|绘制|创作)\s*一[张幅]|'
     r'(?:画|绘制|生成|制作|设计|排版|创作).{0,24}(?:图(?!谱|书)|插画|海报|(?:学习|复习|知识|社媒)卡片)|'
@@ -279,6 +283,7 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
         direct_interaction or pace or task or image_revision or scoped_sources or course_visual or workbench or project_id or continuation
         or current.metadata.get('chat_images') or SOURCE_REQUEST.search(message)
     )
+    wants_experiment_design = bool(direct_interaction and EXPERIMENT_DESIGN_REQUEST.search(message))
     structured_scene = standalone_glm_artifact and is_mechanics_brief(message)
     image_instructions = load_xiaoyu_image_prompt() if image_request else ''
     artifact_prompt = ('你是 UniMind.ai 的小宇。交付一份可独立观看的成品。' + image_instructions
@@ -489,7 +494,7 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
             assessment_requests += 1
             assessment = grade_probe(materials, deadline=deadline)
             result['assessment'] = result['_ulr_project_ticket']['outcome'] = assessment
-        if candidate.changes != base.changes and not result.get('error'):
+        if (candidate.changes != base.changes or candidate.experiment_designs != base.experiment_designs) and not result.get('error'):
             # A timed-out worker cannot publish its draft. Only accepted outcomes carry this token back.
             token = uuid4().hex
             staged_artifacts[token] = candidate
@@ -660,6 +665,9 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
             card = {'tool': 'search_asr' if name in (PROGRAM_NAME, CURRENT_COURSE_NAME) else name, **card}
             question_answers.update(card_question_answers((card,)))
             if card.get('type') == 'learning_experiment':
+                if compact_experiment and submitted.get('design_id'):
+                    card_reply = ('The experiment is ready to try.' if english
+                                  else '交互实验已准备好，可以在卡片里操作。')
                 experiment_id = card['payload']['experiment_id']
                 if older := experiments.get(experiment_id):
                     cards.remove(older)
@@ -777,10 +785,30 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
             offered = [*offered, CONTINUATION_TOOL]
         if standalone_glm_artifact and not local_round and not program_phase:
             offered, advertised_programs = [], []
+        compact_experiment = False
+        stage_draft = artifacts.experiment_designs.get(current.pk)
+        if ((wants_experiment_design or stage_draft) and not (
+                card_reply or task or scoped_sources or workbench or current.metadata.get('chat_images')
+                or include_memory or project_change or program_phase)):
+            stage_tool = next((tool for tool in offered if tool['function']['name'] == 'build_learning_experiment'), None)
+            if stage_tool:
+                compact_experiment = True
+                offered = [experiment_stage_tool(stage_tool, implementation=bool(stage_draft))]
+                advertised_programs = []
         if remaining <= 0 or len(offered) > 8:
             raise ULRTurnUnavailable()
         offered = sorted(offered, key=ulr_tool_sort_key)
-        if standalone_glm_artifact and not (card_reply or local_round or offered):
+        if compact_experiment:
+            filename = 'experiment_implement.txt' if stage_draft else 'experiment_design.txt'
+            instructions = (Path(settings.BASE_DIR) / 'prompts/ai_assistant/bots/xiaoyu' / filename).read_text()
+            instructions += '\nRespond in English.' if english else '\n使用简体中文。'
+            request_messages = [{'role': 'system', 'content': instructions}, *history_messages,
+                                question, *tool_transcript]
+            if len(json.dumps({'messages': request_messages, 'tools': offered}, ensure_ascii=False).encode()) > policy['max_request_bytes']:
+                request_messages = [request_messages[0], question, *tool_transcript]
+            if len(json.dumps({'messages': request_messages, 'tools': offered}, ensure_ascii=False).encode()) > policy['max_request_bytes']:
+                raise ULRTurnUnavailable('本轮问题和设计稿超过可处理范围。')
+        elif standalone_glm_artifact and not (card_reply or local_round or offered):
             round_system = {'role': 'system', 'content': SCENE_PROMPT if structured_scene else artifact_prompt}
             request_messages = [round_system, *history_messages, question, ARTIFACT_PREFILL]
             if len(json.dumps({'messages': request_messages}, ensure_ascii=False).encode()) > policy['max_request_bytes']:
@@ -849,6 +877,8 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
                 max_tokens = policy['max_tokens']
                 if standalone_glm_artifact:
                     request_limit, max_tokens = 70, 8192
+                elif compact_experiment:
+                    max_tokens = min(max_tokens, 5500)
                 elif image_request:
                     max_tokens = max(3072, max_tokens)
                 response = AIEngine.call_provider(request_messages, operation=generation_operation,

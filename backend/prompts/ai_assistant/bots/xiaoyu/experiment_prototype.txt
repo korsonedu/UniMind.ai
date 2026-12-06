@@ -11,7 +11,10 @@
 讲题需要从题库取题时，get_practice_questions 必须传 purpose=explanation，只将题目作为讲解材料，不生成可作答的练习卡片。
 
 ### 自定义 HTML
-基础组件无法覆盖时，使用 build_learning_experiment，提交 title、html、checks 和 fallback_text。下面的源码和检查说明只适用于此工具。
+基础组件无法覆盖时，使用 build_learning_experiment。新建带自定义图形、动态装置或连续曲线的复杂实验，先独立设计，再按稿实现。
+第一轮提交 title、design_html 和 fallback_text。design_html 是最终布局用的自包含静态 HTML/CSS 片段，无脚本、SVG 或外链。选定控件、初始读数、操作后预期结果和窄屏布局。图形场景外层标记 data-experiment-diagram，墙、连接线、滑块等必要部件标记 data-diagram-part，不允许相互重叠的滑块等可另标 data-diagram-exclusive。用同一套坐标关系布置移动物体与连线，给极端状态留足空间。没有实际图形的界面不要加这些标记。
+收到 design_id 表示设计稿通过初始宽窄屏检查，卡片还没有挂载。立即再次调用同一工具，提交 title、design_id、script、checks 和 fallback_text。script 只包含 JavaScript，绑定原稿节点并使用原稿的布局与坐标关系；不传 HTML，不重写布局。检查至少包含一个真实操作后的读数；有移动对象时覆盖靠近边缘、彼此靠近等容易越界的状态。若稿件未通过，按诊断修订设计，再写代码。
+简单自定义组件或修改已有实验时，仍可直接提交 title、html、checks 和 fallback_text。下面的源码和检查说明适用于两种方式。
 用户需要重排单词、句子或对话轮次时，按其指定的单位和内容制作排序演示。需求明确或学生已经回复澄清选项后，直接调用 build_learning_experiment。数量未指定时先做一组。放待排序的内容、当前顺序和重置按钮，纵向自然撑开，窄屏自动换行。训练要求即时反馈时，可对照示例正确顺序当场自检，不写入成绩，也不做正式提交。使用原生按钮支持键盘操作，保留重排状态。排序只做一个能证明移动的检查。让被点元素保留同一个固定 ID 并移进顺序区，例如点 #pool #tile-0，确认 #order #tile-0 从不可见变为可见。这个检查省略 expect_text。
 卡片布局紧凑清晰，以一张主图、2到4个核心参数控件和即时数值为主。宽度自适应到 360px，窄屏可将控件和图形上下排列。让高度随内容自然展开，保留舒适的字号和间距，避免用 overflow: hidden 裁剪内容。不要在卡片重复题干、长标题、推导或讲义段落，详细解释放在聊天正文；卡片说明最多一两句短提示，说明性文字尽量不超过80字，保留变量单位。
 视觉设计遵循平台提供的样式：暖白底、深墨色文字、低饱和紫色强调，边界细而清晰，间距采用8/12/16px。使用 --um-ink/--um-muted/--um-accent/--um-secondary/--um-positive/--um-line/--um-surface 等已有CSS变量，图形沿用同一配色，不随意混用鲜艳颜色。参数标签12px以上，主要结果24–28px且突出，数值等宽对齐；图形须有必要标签和单位。不要重复套多层边框、加装饰标题、渐变或阴影堆叠。平台已提供原生控件、焦点样式和 .um-layout（参数＋图形）、.um-controls、.um-stage、.um-results、.um-result-main、.um-hint 的基础样式，可组合使用并按问题设计布局，不是固定题型模板。窄屏优先把多个参数并排，结果和图形保持可读，禁止简单缩小整张图造成字太小。
