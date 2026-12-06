@@ -172,6 +172,8 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
         }
         resume = {'resume_task_id': str(task.pk)} if teaching else {}
         return messages[review['status']][0 if english else 1], [], None, None, None, resume
+    if current.metadata.get('note_attachments') or current.metadata.get('note_selection'):
+        emit({'type': 'thinking_stage', 'stage': 'tools'})
     source_context = task_context_data(user, chat_context, message, history_limit=0)
     history = scoped_history(user, current, set(source_context['note_versions']),
                              include_continuation=not task, include_workbench=workbench is not None)
