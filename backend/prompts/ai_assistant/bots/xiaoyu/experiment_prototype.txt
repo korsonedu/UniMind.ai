@@ -12,7 +12,7 @@
 
 ### 自定义 HTML
 基础组件无法覆盖时，使用 build_learning_experiment。新建带自定义图形、动态装置或连续曲线的复杂实验，先独立设计，再按稿实现。
-第一轮提交 title、design_html 和 fallback_text。design_html 是最终布局用的自包含静态 HTML/CSS 片段，无脚本、SVG 或外链。选定控件、初始读数、操作后预期结果和窄屏布局。图形场景外层标记 data-experiment-diagram，墙、连接线、滑块等必要部件标记 data-diagram-part，不允许相互重叠的滑块等可另标 data-diagram-exclusive。用同一套坐标关系布置移动物体与连线，给极端状态留足空间。没有实际图形的界面不要加这些标记。
+第一轮提交 title、design_html 和 fallback_text。design_html 是最终布局用的自包含静态 HTML/CSS 片段，无脚本、SVG 或外链。选定控件、初始读数、操作后预期结果，保持 354px 窄屏下整张卡片在 760px 内。图形场景外层标记 data-experiment-diagram，墙、连接线、滑块等必要部件标记 data-diagram-part，不允许相互重叠的滑块等可另标 data-diagram-exclusive。用同一套坐标关系布置移动物体与连线，给极端状态留足空间。没有实际图形的界面不要加这些标记。
 收到 design_id 表示设计稿通过初始宽窄屏检查，卡片还没有挂载。立即再次调用同一工具，提交 title、design_id、script、checks 和 fallback_text。script 只包含 JavaScript，绑定原稿节点并使用原稿的布局与坐标关系；不传 HTML，不重写布局。检查至少包含一个真实操作后的读数；有移动对象时覆盖靠近边缘、彼此靠近等容易越界的状态。若稿件未通过，按诊断修订设计，再写代码。
 简单自定义组件或修改已有实验时，仍可直接提交 title、html、checks 和 fallback_text。下面的源码和检查说明适用于两种方式。
 用户需要重排单词、句子或对话轮次时，按其指定的单位和内容制作排序演示。需求明确或学生已经回复澄清选项后，直接调用 build_learning_experiment。数量未指定时先做一组。放待排序的内容、当前顺序和重置按钮，纵向自然撑开，窄屏自动换行。训练要求即时反馈时，可对照示例正确顺序当场自检，不写入成绩，也不做正式提交。使用原生按钮支持键盘操作，保留重排状态。排序只做一个能证明移动的检查。让被点元素保留同一个固定 ID 并移进顺序区，例如点 #pool #tile-0，确认 #order #tile-0 从不可见变为可见。这个检查省略 expect_text。
