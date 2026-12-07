@@ -2,7 +2,7 @@ from contextlib import closing
 import sqlite3
 from unittest.mock import patch
 
-from ai_assistant.services.legacy_memory_cleanup import delete_legacy_mem0_data
+from ai_assistant.services.state.legacy_memory_cleanup import delete_legacy_mem0_data
 
 
 def test_legacy_memory_cleanup_keeps_other_owners_history(tmp_path, settings):
@@ -18,7 +18,7 @@ def test_legacy_memory_cleanup_keeps_other_owners_history(tmp_path, settings):
             ('user_id=42',), ('agent_id=old&user_id=42',), ('user_id=420',),
         ])
 
-    with patch('ai_assistant.services.legacy_memory_cleanup.connection') as connection:
+    with patch('ai_assistant.services.state.legacy_memory_cleanup.connection') as connection:
         connection.vendor = 'postgresql'
         connection.ops.quote_name.return_value = '"inst_1"'
         cursor = connection.cursor.return_value.__enter__.return_value

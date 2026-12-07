@@ -776,7 +776,7 @@ class AccountDeleteView(APIView):
                 user_agent=request.META.get('HTTP_USER_AGENT', '')[:500],
                 detail=f'Account {user.id} deleted and anonymized',
             )
-            from ai_assistant.services.legacy_memory_cleanup import delete_legacy_mem0_data
+            from ai_assistant.services.state.legacy_memory_cleanup import delete_legacy_mem0_data
             delete_legacy_mem0_data(identity.pk for identity in identities)
 
         security_logger.info(f'Account deleted: user_id={user.id}')
