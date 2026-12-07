@@ -1,4 +1,5 @@
 """Reauthorize historical model input without altering the saved conversation."""
+from contextlib import closing, nullcontext
 from itertools import chain
 from math import isfinite
 import re
@@ -118,26 +119,27 @@ def require_receipt_sources(user, receipt):
     history = messages.filter(bot_id=answer['bot_id'], conversation_id=answer['conversation_id'],
                               pk__lte=receipt['message_id']).order_by()
     legacy = receipt['engine'] == 'dsh' and answer['sources'] is None
-    rows = (answer,)
+    source = nullcontext((answer,))
     if legacy:
         # Older replies could quote an earlier turn without emitting another source card.
-        rows = history.values(notes_context_used=F('metadata__notes_context_used'), **SOURCE_FIELDS).iterator()
+        source = closing(history.values(notes_context_used=F('metadata__notes_context_used'), **SOURCE_FIELDS).iterator())
     courses, transcripts, excerpts, notes = set(), set(), set(), set()
     question_answers, practice_reviews = set(), set()
-    for row in rows:
-        versions = reply_transcript_sources(None, row)
-        transcripts.update(versions)
-        excerpts.update(legacy_transcript_excerpts(row['cards'], versions))
-        courses.update(legacy_courses(row))
-        sources = row['sources'] or {}
-        courses.update(sources.get('courses', ()))
-        attached = {(note['note_id'], note['version']) for note in row['attachments'] or ()}
-        if row.get('notes_context_used') and not attached and not row['note_selection']:
-            raise ValidationError('旧笔记来源无法核对，请重新提问。')
-        notes.update(attached)
-        notes.update(map(tuple, sources.get('notes', ())))
-        question_answers.update(reply_question_answers(row))
-        practice_reviews.update(reply_practice_reviews(row))
+    with source as rows:
+        for row in rows:
+            versions = reply_transcript_sources(None, row)
+            transcripts.update(versions)
+            excerpts.update(legacy_transcript_excerpts(row['cards'], versions))
+            courses.update(legacy_courses(row))
+            sources = row['sources'] or {}
+            courses.update(sources.get('courses', ()))
+            attached = {(note['note_id'], note['version']) for note in row['attachments'] or ()}
+            if row.get('notes_context_used') and not attached and not row['note_selection']:
+                raise ValidationError('旧笔记来源无法核对，请重新提问。')
+            notes.update(attached)
+            notes.update(map(tuple, sources.get('notes', ())))
+            question_answers.update(reply_question_answers(row))
+            practice_reviews.update(reply_practice_reviews(row))
     if not legacy and 'question_answers' not in (answer['sources'] or {}):
         earlier = history.filter(role='assistant', pk__lt=receipt['message_id']).values(
             sources=SOURCE_FIELDS['sources'], cards=SOURCE_FIELDS['cards'])
