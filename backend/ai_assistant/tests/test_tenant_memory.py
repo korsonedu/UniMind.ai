@@ -52,6 +52,34 @@ def test_real_config_separates_embedding_and_chat_clients(settings, tmp_path, mo
     assert config["history_db_path"] != tenant_memory._get_mem0_config(43)["history_db_path"]
 
 
+def test_instance_mem0_keeps_embedding_and_routes_generation_through_native_provider(settings, tmp_path, monkeypatch):
+    from ai_assistant.services import tenant_memory
+    from ai_engine.service import AIEngine
+
+    settings.BASE_DIR = tmp_path
+    settings.DEBUG, settings.IS_PROD = True, False
+    settings.UNIMIND_LEARNING_RUNTIME = 'ulr'
+    settings.UNIMIND_LOCAL_CODEX_BRIDGE_ENABLED = True
+    settings.UNIMIND_LOCAL_CODEX_INSTANCE_URL = 'http://127.0.0.1:41125/v1/chat/completions'
+    settings.UNIMIND_LOCAL_CODEX_INSTANCE_TOKEN = 'test-instance-token' * 2
+    monkeypatch.setattr(tenant_memory, 'EMBEDDING_MODEL', 'test-embedding')
+    messages = [{'role': 'user', 'content': '测试提取'}]
+    response_format = {'type': 'json_object'}
+
+    with patch.object(tenant_memory, 'Memory') as memory, patch.object(
+        AIEngine, 'call_provider', return_value={'choices': [{'message': {'content': '{"memories":[]}'}}]},
+    ) as provider:
+        manager = tenant_memory.TenantMemoryManager(42)
+        config = memory.from_config.call_args.args[0]
+        assert config['embedder']['config']['model'] == 'test-embedding'
+        assert config['llm']['provider'] == 'lmstudio'
+        assert settings.UNIMIND_LOCAL_CODEX_INSTANCE_TOKEN not in str(config)
+        manager.memory.llm.client.close.assert_called_once()
+        assert manager.memory.llm.generate_response(messages, response_format) == '{"memories":[]}'
+        assert provider.call_args.args == (messages,)
+        assert provider.call_args.kwargs['_response_format'] == response_format
+
+
 def test_extraction_preserves_user_and_assistant_roles(monkeypatch):
     from types import SimpleNamespace
     from ai_assistant.services import memory_service

@@ -19,6 +19,10 @@ export interface DesktopState {
 }
 interface DesktopBridge {
   getState(): Promise<DesktopState>;
+  getCodexStatus?(): Promise<{ available: boolean; loggedIn: boolean; version?: string; localProxyUrl?: string; error?: string }>;
+  setCodexBridgeEnabled?(enabled: boolean): Promise<{ enabled: boolean; localProxyUrl?: string; token?: string }>;
+  runCodexChatCompletion?(payload: unknown): Promise<unknown>;
+  runCodexTask?(payload: { prompt: string; schema?: Record<string, unknown> }): Promise<string>;
   startLogin?(): Promise<DesktopState>;
   cancelLogin?(): Promise<DesktopState>;
   syncIdentity(): Promise<DesktopState>;

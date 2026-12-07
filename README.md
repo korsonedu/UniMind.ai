@@ -151,6 +151,18 @@ source .venv/bin/activate
 celery -A school_system beat -l info
 ```
 
+### 本机实例使用 Codex 算力
+
+在本机准备开发数据库、Redis、前端和 Electron 的依赖，并登录 Codex CLI。完成 Django 迁移后，从仓库根目录启动本机实例。
+
+```bash
+npm --prefix frontend/electron run dev:local-codex -- --beat
+```
+
+启动器仅在回环地址运行 Codex 桥接、Django 和 Celery。将前端连接到这个 Django 实例，默认地址为 `http://127.0.0.1:8000`，再在「我的服务」查看当前算力。`--beat` 同时启动定时调度，使用 SQLite 时可以用 `--solo` 启动单进程 worker。
+
+构图的向量生成仍使用独立的 `AI_EMBEDDING_*` 配置。重型结构化任务使用执行 ID 查询状态，桥接令牌随本次实例结束失效。
+
 ---
 
 ## 生产部署

@@ -1,10 +1,16 @@
 import api from '@/lib/api';
+import { hasInstanceLocalCodex } from '@/lib/llmConfig';
 import type { BlockResourceItem, BlockResourcePayload, BlockResourcesResponse, BlockQuizMode, BlockAssessment } from '@/types/knowledgeBuilder';
 import type { BuildArchetype, BuildSummary, KnowledgeTreeBuildDetail, IntakeRequestPayload, IntakeResponsePayload } from '@/types/knowledgeBuilder';
 import type { AssetTrack, BlockResourceUpdatePayload, BlockResourceVotePayload, TreeAutoDiscoverResponse, TreePublicAssetImportPayload, TreePublicAssetsResponse } from '@/types/knowledgeBuilder';
 import type { AtomDifficultyInfo, AtomMicroLessonResponse, CreateTreeSourcePayload, EnsureBlockProjectResponse, MicroLessonStyle, SourceAlignmentItem, SourceCoverageSummary, TreeAtomPoint, TreeSourceAlignResponse, TreeSourceItem, TreeSourcesListResponse } from '@/types/knowledgeBuilder';
 
 export const KNOWLEDGE_MICRO_LESSONS_ENABLED = false;
+
+function localStructuredRequestConfig(timeout = 250_000) {
+  // The synchronous endpoint can perform two structured model attempts.
+  return hasInstanceLocalCodex() ? { timeout } : undefined;
+}
 
 export function inferAtomDifficultyTier(
   atom: Pick<TreeAtomPoint, 'goal_type' | 'cognitive_level' | 'granularity_minutes' | 'difficulty_tier' | 'difficulty_label'>
@@ -94,7 +100,10 @@ export async function cancelKnowledgeBuild(buildId: string): Promise<BuildSummar
 }
 
 export async function inquireKnowledgeRequirements(payload: IntakeRequestPayload): Promise<IntakeResponsePayload> {
-  const { data } = await api.post<IntakeResponsePayload>('/knowledge-builder/intake/', payload);
+  const config = localStructuredRequestConfig(490_000);
+  const { data } = config
+    ? await api.post<IntakeResponsePayload>('/knowledge-builder/intake/', payload, config)
+    : await api.post<IntakeResponsePayload>('/knowledge-builder/intake/', payload);
   return data;
 }
 
@@ -145,6 +154,7 @@ export async function createTreeSource(
   payload: CreateTreeSourcePayload
 ): Promise<{ source: TreeSourceItem; coverage: SourceCoverageSummary; alignment_result: { used_ai: boolean; created_count: number; coverage: SourceCoverageSummary } | null }> {
   const path = `/knowledge-builder/${encodeURIComponent(buildId)}/sources/`;
+  const config = payload.auto_align ? localStructuredRequestConfig() : undefined;
   if (payload.file) {
     const form = new FormData();
     form.append('file', payload.file);
@@ -152,12 +162,12 @@ export async function createTreeSource(
     if (payload.title) form.append('title', payload.title);
     if (payload.is_primary !== undefined) form.append('is_primary', String(payload.is_primary));
     if (payload.auto_align !== undefined) form.append('auto_align', String(payload.auto_align));
-    const { data } = await api.post(path, form, { headers: { 'Content-Type': 'multipart/form-data' } });
+    const { data } = await api.post(path, form, { ...config, headers: { 'Content-Type': 'multipart/form-data' } });
     return data;
   }
   const { file: _omit, ...jsonBody } = payload;
   void _omit;
-  const { data } = await api.post(path, jsonBody);
+  const { data } = await api.post(path, jsonBody, config);
   return data;
 }
 function treeSourcePath(buildId: string, sourceId: string): string {
@@ -169,7 +179,8 @@ export async function deleteTreeSource(buildId: string, sourceId: string): Promi
 export async function alignTreeSource(buildId: string, sourceId: string): Promise<TreeSourceAlignResponse> {
   const { data } = await api.post<TreeSourceAlignResponse>(
     `${treeSourcePath(buildId, sourceId)}align/`,
-    {}
+    {},
+    localStructuredRequestConfig(),
   );
   return data;
 }
@@ -209,7 +220,8 @@ export async function generateAtomMicroLesson(
     {
       regenerate: payload?.regenerate ?? false,
       style: payload?.style ?? 'balanced',
-    }
+    },
+    localStructuredRequestConfig(),
   );
   return data;
 }

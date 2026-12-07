@@ -11,7 +11,7 @@ import { AuthLayout } from '@/components/AuthLayout';
 import { useAuthStore, flushNativeToken } from '@/store/useAuthStore';
 import { Warning, Spinner } from '@phosphor-icons/react';
 
-import api from '@/lib/api';
+import api, { usesDesktopBrowserAuth } from '@/lib/api';
 import { getServerOrigin, isNativePlatform } from '@/lib/serverConfig';
 import { useInstitutionStore } from '@/store/useInstitutionStore';
 import { getReturnTo } from '@/lib/routing';
@@ -19,7 +19,7 @@ import { DesktopLogin } from './DesktopLogin';
 
 type LoginTab = 'password' | 'code';
 
-export const Login: React.FC = () => window.unimindDesktop ? <DesktopLogin /> : <WebLogin />;
+export const Login: React.FC = () => usesDesktopBrowserAuth() ? <DesktopLogin /> : <WebLogin />;
 
 const WebLogin: React.FC = () => {
   useLocale();

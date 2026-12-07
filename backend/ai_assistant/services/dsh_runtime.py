@@ -93,7 +93,8 @@ def log_model_observation(record, reservation=None, *, gateway_id=None):
     counts = model_token_counts(record.get('usage'), anthropic=True) if record['usage_complete'] else {}
     log_ai_operation(operation=record['operation'], success=completed, duration_ms=record['elapsed_ms'],
         error_category='none' if completed else record.get('error_category', record['status']), metadata={
-            'runtime': 'dsh', 'gateway_id': gateway_id, 'credential_source': 'platform',
+            'runtime': 'dsh', 'gateway_id': gateway_id,
+            'credential_source': 'platform',
             **({'request_id': reservation.request_id, 'attempt_id': reservation.attempt_id} if reservation else {}),
             'model': record['model'], 'offered_tools': ','.join(record['offered_tools']), 'model_request': record['request'],
             'reported_model': record.get('reported_model'), 'max_output_tokens': record['max_output_tokens'],
@@ -107,7 +108,7 @@ def log_model_observation(record, reservation=None, *, gateway_id=None):
 
 def run_site_action(user, action, *, message='', session_id=None, reservation=None, on_event=None, chat_context=None):
     if action == 'chat' and effective_llm_config():
-        raise DshUnavailable('自有 DeepSeek 算力需通过小宇聊天使用。')
+        raise DshUnavailable('此聊天入口仅支持平台算力。请在小宇聊天中使用自定义算力。')
     deadline = monotonic() + 120
     python = getattr(settings, 'UNIMIND_DSH_PYTHON', '')
     api_url = getattr(settings, 'UNIMIND_DSH_API_URL', '')

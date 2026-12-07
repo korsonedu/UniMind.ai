@@ -389,7 +389,7 @@ def get_or_generate_micro_lesson(
         target_modality = 'storyboard' if tier == 'L3' else 'concept_diagram'
 
     generated = None
-    if config._get_api_key():
+    if config.model_provider_configured('knowledge_builder_micro_lesson'):
         context = {
             'subject': build.subject,
             'atom': {

@@ -436,7 +436,7 @@ def _clean_question(raw, q_type):
 
 def _generate_question(row, block, q_type, seen, source_context='', *, before_retry=None):
     atom = row.atom
-    if config._get_api_key():
+    if config.model_provider_configured('quizzes.bulk_generate'):
         description = (f'所属学习块：{block.short_title}；掌握目标：{atom.goal_statement}；认知层级：{atom.cognitive_level}；'
                        f'核心要素：{"、".join(atom.key_elements)}；常见误区（请用作干扰项）：{"、".join(atom.common_misconceptions)}；'
                        f'本轮出题标识：{uuid4().hex}。请创作新的情境和题干。')

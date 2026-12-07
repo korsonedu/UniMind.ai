@@ -222,17 +222,35 @@ if CORS_ALLOW_EXTENSION_ORIGINS:
 from corsheaders.defaults import default_headers
 CORS_ALLOW_HEADERS = (
     *default_headers, 'x-unimind-workspace',
-    'x-unimind-llm-mode', 'x-unimind-llm-api-key', 'x-unimind-llm-model',
+    'x-unimind-llm-mode', 'x-unimind-llm-api-key', 'x-unimind-llm-base-url', 'x-unimind-llm-model',
 )
 CORS_ALLOW_CREDENTIALS = _get_bool("CORS_ALLOW_CREDENTIALS", default=True)
+CORS_EXPOSE_HEADERS = ["X-UniMind-Compute-Source"]
 CSRF_TRUSTED_ORIGINS = _get_list("CSRF_TRUSTED_ORIGINS", [
     "http://localhost:5173", "http://127.0.0.1:5173",
 ] if DEBUG and not IS_PROD else [])
 # The account rollout is opt-in. No credentials are stored in the frontend.
 ACCOUNT_ENABLED = _get_bool("ACCOUNT_ENABLED")
-UNIMIND_LEARNING_RUNTIME = os.getenv("UNIMIND_LEARNING_RUNTIME", "ulr" if IS_PROD else "legacy").strip().lower()
+UNIMIND_LOCAL_CODEX_BRIDGE_ENABLED = _get_bool("UNIMIND_LOCAL_CODEX_BRIDGE_ENABLED")
+UNIMIND_LOCAL_CODEX_INSTANCE_URL = os.getenv("UNIMIND_LOCAL_CODEX_INSTANCE_URL", "")
+UNIMIND_LOCAL_CODEX_INSTANCE_TOKEN = os.getenv("UNIMIND_LOCAL_CODEX_INSTANCE_TOKEN", "")
+_local_codex_instance = bool(UNIMIND_LOCAL_CODEX_INSTANCE_URL or UNIMIND_LOCAL_CODEX_INSTANCE_TOKEN)
+UNIMIND_LEARNING_RUNTIME = os.getenv(
+    "UNIMIND_LEARNING_RUNTIME", "ulr" if IS_PROD or _local_codex_instance else "legacy",
+).strip().lower()
 if UNIMIND_LEARNING_RUNTIME not in {"legacy", "ulr"}:
     raise ImproperlyConfigured("UNIMIND_LEARNING_RUNTIME must be legacy or ulr.")
+if _local_codex_instance:
+    from ai_engine.config import validate_instance_codex_settings
+
+    validate_instance_codex_settings(
+        url=UNIMIND_LOCAL_CODEX_INSTANCE_URL,
+        token=UNIMIND_LOCAL_CODEX_INSTANCE_TOKEN,
+        debug=DEBUG,
+        is_prod=IS_PROD,
+        enabled=UNIMIND_LOCAL_CODEX_BRIDGE_ENABLED,
+        runtime=UNIMIND_LEARNING_RUNTIME,
+    )
 
 
 def _dsh_flag(name):

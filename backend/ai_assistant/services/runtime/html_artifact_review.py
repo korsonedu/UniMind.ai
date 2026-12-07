@@ -4,10 +4,10 @@ import re
 from subprocess import TimeoutExpired
 from time import monotonic
 
-from ai_engine.config import XIAOYU_ARTIFACT_GENERATE
+from ai_engine.config import XIAOYU_ARTIFACT_GENERATE, instance_codex_config
 from ai_engine.observability import log_ai_operation
 from ai_engine.service import AICallError, AIEngine
-from ..learning_experiment_review import review_screenshots
+from ..learning_experiment_review import LOCAL_CODEX_VISUAL_TIMEOUT_SECONDS, review_screenshots
 from ..learning_worker import run
 
 
@@ -50,6 +50,8 @@ def review_and_refine(content, brief, *, deadline, check_active, operation='assi
     if not original or re.search(r'\bdata-chart\s*=', original[1]):
         return content
     diagram = 'data-diagram-part' in original[1]
+    local_codex = instance_codex_config() is not None
+    final_preview_budget = 12 if local_codex else 6
     if not diagram and deadline - monotonic() < 24:
         return content
     fallback = content
@@ -67,8 +69,14 @@ def review_and_refine(content, brief, *, deadline, check_active, operation='assi
         remaining = deadline - monotonic()
         if len(frames) == 2 and remaining >= 24:
             check_active()
-            review = review_screenshots(frames, artifact_brief=brief, timeout_seconds=min(10, remaining - 18))
-            issues.extend(f'{issue["frame_id"]}: {issue["description"]}' for issue in review.get('issues', ()))
+            if local_codex:
+                review_timeout = min(LOCAL_CODEX_VISUAL_TIMEOUT_SECONDS,
+                                     deadline - monotonic() - (final_preview_budget if repair else 0))
+            else:
+                review_timeout = min(10, remaining - 18)
+            if review_timeout > 0:
+                review = review_screenshots(frames, artifact_brief=brief, timeout_seconds=review_timeout)
+                issues.extend(f'{issue["frame_id"]}: {issue["description"]}' for issue in review.get('issues', ()))
         if not repair or not issues or deadline - monotonic() < 18:
             return fallback
         stage = 'assistant.artifact.repair'
@@ -83,11 +91,15 @@ def review_and_refine(content, brief, *, deadline, check_active, operation='assi
         ]
         if operation == XIAOYU_ARTIFACT_GENERATE:
             messages.append(ARTIFACT_PREFILL)
+        repair_timeout = min(LOCAL_CODEX_VISUAL_TIMEOUT_SECONDS if local_codex else 30,
+                             deadline - monotonic() - final_preview_budget)
+        if local_codex and repair_timeout <= 0:
+            return fallback
         reply = AIEngine.call_provider(messages, operation=operation, max_tokens=4096,
-            timeout_seconds=min(30, deadline - monotonic() - 6),
+            timeout_seconds=repair_timeout,
             max_retries=0, raise_on_error=True)
         repaired = artifact_source(normalize_artifact(reply['choices'][0]['message']['content'], ''))
-        if not repaired or deadline - monotonic() < 6:
+        if not repaired or deadline - monotonic() < final_preview_budget:
             return fallback
         check_active()
         final = browser_preview(repaired[1], capture=False)

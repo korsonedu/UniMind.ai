@@ -15,6 +15,7 @@
     "build": "npm run compile && npm run typecheck && npm test",
     "start": "electron dist/main.cjs",
     "dev": "UNIMIND_DESKTOP_URL=http://127.0.0.1:5173 electron dist/main.cjs",
+    "dev:local-codex": "esbuild local-codex-dev.ts --bundle --platform=node --format=cjs --target=node20 --outfile=.cache/local-codex-dev.cjs && node .cache/local-codex-dev.cjs",
     "preview": "UNIMIND_DESKTOP_PREVIEW=1 electron dist/main.cjs",
     "pack": "npm run build && electron-builder --config electron-builder.yml --dir",
     "dist": "npm run build && electron-builder --config electron-builder.yml",

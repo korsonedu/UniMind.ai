@@ -1,8 +1,14 @@
 import os
+import re
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, fields
 from math import isfinite
+
+from django.conf import ENVIRONMENT_VARIABLE, settings
+from django.core.exceptions import ImproperlyConfigured
+
+from .external_provider import normalize_external_completion_url
 
 # ── Model provider defaults ──
 FALLBACK_FAST = 'deepseek-flash'  # DeepSeek V4.1 Flash，原生支持图文输入。
@@ -11,8 +17,10 @@ DEFAULT_MODEL = FALLBACK_FAST
 DEFAULT_BASE_URL = 'https://api.deepseek.com/v1/chat/completions'
 XIAOYU_ARTIFACT_GENERATE = 'assistant.artifact.generate'
 
-_DEEPSEEK_MODELS = frozenset({'deepseek-flash', 'deepseek-v4-pro'})
 user_llm_override: ContextVar[dict | None] = ContextVar('user_llm_override', default=None)
+_DEEPSEEK_MODELS = frozenset({'deepseek-flash', 'deepseek-v4-pro'})
+_EXTERNAL_CREDENTIAL_SOURCES = frozenset({'user_api_key', 'local_codex'})
+_INSTANCE_TOKEN = re.compile(r'[A-Za-z0-9_-]{32,128}')
 
 
 @contextmanager
@@ -25,33 +33,96 @@ def use_user_llm_config(config: dict | None):
 
 
 def active_user_llm_config() -> dict | None:
-    return user_llm_override.get()
+    """Return the external credential currently bound to this request."""
+    override = user_llm_override.get()
+    if override and override.get('mode') in _EXTERNAL_CREDENTIAL_SOURCES and override.get('api_key'):
+        return override
+    return None
+
+
+def validate_instance_codex_settings(*, url, token, debug, is_prod, enabled, runtime) -> dict | None:
+    """Validate launcher configuration without accessing Django's lazy settings."""
+    if not url and not token:
+        return None
+    if not (debug and not is_prod and enabled and runtime == 'ulr'):
+        raise ImproperlyConfigured('本地 Codex 实例需要启用桥接的 ULR 开发环境。')
+    if not token or not _INSTANCE_TOKEN.fullmatch(token):
+        raise ImproperlyConfigured('本地 Codex 实例缺少有效的桥接令牌。')
+    try:
+        base_url = normalize_external_completion_url(url, 'local_codex', local_codex_allowed=True)
+    except ValueError:
+        raise ImproperlyConfigured('本地 Codex 实例需要有效的同机桥接地址。') from None
+    return {'mode': 'local_codex', 'api_key': token, 'base_url': base_url, 'model': 'codex'}
+
+
+def instance_codex_config() -> dict | None:
+    """Return the server launcher's compute source, including in background jobs."""
+    if not settings.configured and not os.getenv(ENVIRONMENT_VARIABLE):
+        return None
+    url = getattr(settings, 'UNIMIND_LOCAL_CODEX_INSTANCE_URL', '')
+    token = getattr(settings, 'UNIMIND_LOCAL_CODEX_INSTANCE_TOKEN', '')
+    if not url and not token:
+        return None
+    return validate_instance_codex_settings(
+        url=url,
+        token=token,
+        debug=settings.DEBUG,
+        is_prod=getattr(settings, 'IS_PROD', True),
+        enabled=getattr(settings, 'UNIMIND_LOCAL_CODEX_BRIDGE_ENABLED', False),
+        runtime=getattr(settings, 'UNIMIND_LEARNING_RUNTIME', ''),
+    )
 
 
 def effective_llm_config() -> dict | None:
-    return active_user_llm_config()
+    return instance_codex_config() or active_user_llm_config()
 
 
 def parse_and_validate_user_llm_headers(headers) -> dict | None:
     from rest_framework.exceptions import ValidationError
 
-    values = {name.lower(): value for name, value in headers.items()}
-    mode = values.get('x-unimind-llm-mode', 'platform').strip()
+    def header(name):
+        # Plain dicts and Django's case-insensitive request.headers both work.
+        return header_values.get(f'x-unimind-llm-{name}', '').strip()
+
+    header_values = {
+        name.lower(): value for name, value in headers.items()
+        if name.lower().startswith('x-unimind-llm-')
+    }
+    mode = header('mode') or 'platform'
     if mode == 'platform':
         return None
-    if mode != 'user_api_key':
+    if mode not in _EXTERNAL_CREDENTIAL_SOURCES:
         raise ValidationError('无效的算力来源。')
 
-    api_key = values.get('x-unimind-llm-api-key', '').strip()
-    if not 8 <= len(api_key) <= 256 or any(not 33 <= ord(char) <= 126 for char in api_key):
-        raise ValidationError('请填写有效的 DeepSeek API Key。')
-    if values.get('x-unimind-llm-base-url', '').strip():
-        raise ValidationError('自有 DeepSeek 算力使用固定的官方服务地址。')
-    model = values.get('x-unimind-llm-model', '').strip() or DEFAULT_MODEL
-    if model not in _DEEPSEEK_MODELS:
-        raise ValidationError('请选择受支持的 DeepSeek 模型。')
+    if mode == 'user_api_key':
+        api_key = header('api-key')
+        if not 8 <= len(api_key) <= 256 or any(not 33 <= ord(char) <= 126 for char in api_key):
+            raise ValidationError('请填写有效的 DeepSeek API Key。')
+        if header('base-url'):
+            raise ValidationError('自有 DeepSeek 算力使用固定的官方服务地址。')
+        model = header('model') or DEFAULT_MODEL
+        if model not in _DEEPSEEK_MODELS:
+            raise ValidationError('请选择受支持的 DeepSeek 模型。')
 
-    return {'mode': mode, 'api_key': api_key, 'base_url': DEFAULT_BASE_URL, 'model': model}
+        return {'mode': mode, 'api_key': api_key, 'base_url': DEFAULT_BASE_URL, 'model': model}
+
+    api_key = header('api-key')
+    if not api_key or len(api_key) > 4096 or any(not 33 <= ord(char) <= 126 for char in api_key):
+        raise ValidationError('请填写有效的本地 Codex 桥接令牌。')
+    raw_url = header('base-url')
+    try:
+        base_url = normalize_external_completion_url(raw_url, mode)
+    except ValueError as exc:
+        raise ValidationError(str(exc)) from None
+
+    if api_key in base_url or api_key == 'codex':
+        raise ValidationError('请将桥接令牌仅填写在密钥字段。')
+    return {
+        'mode': mode,
+        'api_key': api_key,
+        'base_url': base_url,
+        'model': 'codex',
+    }
 
 
 @dataclass(frozen=True)
@@ -302,6 +373,11 @@ def get_vision_model_for_task(operation: str = 'general'):
 
 def _get_api_key():
     return os.getenv('LLM_API_KEY', '')
+
+
+def model_provider_configured(operation: str = 'general') -> bool:
+    """Report whether the selected generation provider has a credential."""
+    return bool(get_model_for_task(operation)['api_key'])
 
 
 def _get_base_url():

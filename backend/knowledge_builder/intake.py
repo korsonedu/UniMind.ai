@@ -333,7 +333,7 @@ def inquire_requirements(user, payload: dict, *, sources=()) -> dict:
     messages, answers = payload.get('messages', []), payload.get('card_answers', {})
     self_report = payload.get('self_report', '').strip()
     ai = {}
-    if config._get_api_key():
+    if config.model_provider_configured('knowledge_tree_decompose'):
         try:
             ai = prompts.ask('requirement_intake', dict(
                 subject=subject, mode=mode, messages=messages, card_answers=answers, self_report=self_report,

@@ -325,7 +325,7 @@ def align_project_source(
         }
 
     batches = [atom_payloads[i:i + ALIGN_BATCH_SIZE] for i in range(0, len(atom_payloads), ALIGN_BATCH_SIZE)]
-    used_ai = bool(config._get_api_key())
+    used_ai = config.model_provider_configured('knowledge_builder_source_align')
     raw_items: list[dict] = []
 
     if used_ai:
