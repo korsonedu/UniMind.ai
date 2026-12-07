@@ -12,6 +12,7 @@ from rest_framework import generics, serializers
 from rest_framework.parsers import MultiPartParser
 from rest_framework.response import Response
 from rest_framework.views import APIView
+from ai_engine.config import active_user_llm_config, use_user_llm_config
 from users.workspaces.identity import selected_institution
 from .models import AIChatMessage, AgentMemory, Bot, Conversation, ProjectSource, chat_receipt_deleted, mark_runtime_requests_deleted
 from .services.external_audio_asr import ExternalAudioSnippetInput, transcribe_external_snippet
@@ -184,10 +185,11 @@ def _complete_ai_result(result, content, metadata=None):
     return not any(text in (content or '') for text in ('AI 服务暂时不可用', 'AI 暂时无法响应', 'Agent 暂时无法响应', 'AI 助教暂时无法响应', 'LLM_API_KEY'))
 
 
-def process_ai_chat(*args, reservation=None, **kwargs):
+def process_ai_chat(*args, reservation=None, user_llm_config=None, **kwargs):
     from users.learning import release_ai_call
     try:
-        return _process_ai_chat(*args, reservation=reservation, **kwargs)
+        with use_user_llm_config(user_llm_config):
+            return _process_ai_chat(*args, reservation=reservation, **kwargs)
     finally:
         if reservation:
             release_ai_call(reservation)
@@ -392,7 +394,8 @@ class AIChatView(APIView):
         from .services.dsh_xiaoyu import dsh_handoff_enabled, polling_response
         external_video_context = prepare_external_video_context(request, bot, conversation_id)
         ulr = ulr_enabled()
-        if ulr or (dsh_handoff_enabled(request.user, bot, conversation_id)
+        user_llm_config = active_user_llm_config()
+        if ulr or (not user_llm_config and dsh_handoff_enabled(request.user, bot, conversation_id)
                    and not _requires_workbench_runtime(request, bot, conversation_id, source_ids)):
             message = user_message.strip()
             if not message:
@@ -401,7 +404,9 @@ class AIChatView(APIView):
                               if external_video_context is None else None)
             return polling_response(request, bot, conversation_id, message, course_context=course_context,
                                     external_video_context=external_video_context, ulr=ulr)
-        reservation = _reserve_chat_request(request.user, request.data, bot)
+        reservation = _reserve_chat_request(
+            request.user, request.data, bot, conversation_id=conversation_id if user_llm_config else None,
+        )
         if not reservation.acquired:
             return _duplicate_chat_response(reservation)
 
@@ -443,6 +448,7 @@ class AIChatView(APIView):
                 note_context=note_context, note_sources=note_sources,
                 external_video_context=external_video_context,
                 workbench_grounding=workbench_grounding,
+                user_llm_config=user_llm_config,
             )
 
         except BaseException:
@@ -601,7 +607,8 @@ class AIChatStreamView(APIView):
 
         ulr = ulr_enabled()
         # Legacy DSH does not carry the per-turn workbench source registry.
-        if ulr or (settings.UNIMIND_DSH_XIAOYU_ENABLED
+        user_llm_config = active_user_llm_config()
+        if ulr or (not user_llm_config and settings.UNIMIND_DSH_XIAOYU_ENABLED
                    and not (course_context and course_context.get('workbench_project'))
                    and not _requires_workbench_runtime(request, bot, conversation_id, source_ids)):
             from .services.dsh_xiaoyu import response
@@ -610,7 +617,9 @@ class AIChatStreamView(APIView):
 
         from .services.learning_experiments import available_to, attach_to_chat
         experiment_prototype = available_to(request.user)
-        reservation = _reserve_chat_request(request.user, request.data, bot)
+        reservation = _reserve_chat_request(
+            request.user, request.data, bot, conversation_id=conversation_id if user_llm_config else None,
+        )
         if not reservation.acquired:
             return _duplicate_chat_response(reservation, stream=True)
 
@@ -767,7 +776,8 @@ class AIChatStreamView(APIView):
             try:
                 user_event = {'type': 'user_message', 'message_id': user_msg.id, 'metadata': user_msg.metadata}
                 yield f"data: {json.dumps(user_event, ensure_ascii=False)}\n\n"
-                history_msgs, messages, tools, tool_executor, profile, sse_variant_name = await sync_to_async(_sync_setup)()
+                with use_user_llm_config(user_llm_config):
+                    history_msgs, messages, tools, tool_executor, profile, sse_variant_name = await sync_to_async(_sync_setup)()
                 metrics['setup_ms'] = int((time.monotonic() - started_at) * 1000)
 
                 step_queue: asyncio.Queue = asyncio.Queue()
@@ -799,7 +809,7 @@ class AIChatStreamView(APIView):
                         if gated:
                             _result_container[0] = gated
                             return
-                        with _AI_CHAT_SEMAPHORE:
+                        with use_user_llm_config(user_llm_config), _AI_CHAT_SEMAPHORE:
                             _result_container[0] = AIEngine.call_ai_with_streaming_tools(
                                 messages=messages,
                                 tools=tools,
@@ -942,9 +952,10 @@ class AIChatStreamView(APIView):
                 try:
                     from ai_assistant.services.title_generator import sync_generate_title
                     if not metadata.get('prism_clarification'):
-                        conv_title = await sync_to_async(sync_generate_title)(
-                            str(conversation_id), request.user.id, bot.id
-                        )
+                        with use_user_llm_config(user_llm_config):
+                            conv_title = await sync_to_async(sync_generate_title)(
+                                str(conversation_id), request.user.id, bot.id
+                            )
                 except Exception:
                     logger.warning("Title generation failed before done", exc_info=True)
 

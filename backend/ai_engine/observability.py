@@ -7,6 +7,8 @@ from uuid import uuid4
 from django.core.cache import cache
 from django.utils import timezone
 
+from .config import effective_llm_config
+
 
 logger = logging.getLogger(__name__)
 runtime_observation = ContextVar('runtime_observation', default={})
@@ -158,7 +160,12 @@ def record_ai_operation(
 
 
 def log_ai_operation(operation, success, duration_ms, error_category='none', metadata=None):
-    meta = {**_as_text_dict(runtime_observation.get()), **_as_text_dict(metadata)}
+    config = effective_llm_config()
+    meta = {
+        'credential_source': config['mode'] if config else 'platform',
+        **_as_text_dict(runtime_observation.get()),
+        **_as_text_dict(metadata),
+    }
     logger.info(
         "ai.obs operation=%s success=%s duration_ms=%s error=%s meta=%s",
         operation,

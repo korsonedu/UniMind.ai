@@ -10,7 +10,7 @@ from django.conf import settings
 from django.db import close_old_connections
 from jsonschema import validate
 
-from ai_engine.config import get_model_for_task, get_model_tier_for_operation
+from ai_engine.config import effective_llm_config, get_model_for_task, get_model_tier_for_operation
 from ai_assistant.services.dsh_runtime import DshUnavailable
 from ai_assistant.services.runtime.fixed_tasks import run_structured
 from ai_assistant.services.runtime.scope import generation_scope, current_execution, check_execution
@@ -27,7 +27,7 @@ TEACHING_OPERATIONS = frozenset({
 
 
 def enabled(operation):
-    return (getattr(settings, 'UNIMIND_DSH_GENERATION_ENABLED', False)
+    return not effective_llm_config() and (getattr(settings, 'UNIMIND_DSH_GENERATION_ENABLED', False)
             or getattr(settings, 'UNIMIND_DSH_TEACHING_ENABLED', False) and operation in TEACHING_OPERATIONS)
 
 

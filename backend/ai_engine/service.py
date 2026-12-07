@@ -14,9 +14,11 @@ from urllib3.response import HTTPResponse
 from django.conf import settings
 from . import AIExecutionCancelled
 from .config import (
-    XIAOYU_ARTIFACT_GENERATE, get_model_for_task, get_timeout_policy, get_vision_model_for_task,
-    messages_contain_images, normalize_reasoning_effort, timeout_tier,
+    XIAOYU_ARTIFACT_GENERATE, active_user_llm_config, effective_llm_config, get_model_for_task,
+    get_timeout_policy, get_vision_model_for_task, messages_contain_images, normalize_reasoning_effort,
+    timeout_tier, use_user_llm_config,
 )
+from .external_provider import post_external_completion
 from .observability import (
     MODEL_TIMEOUT_CATEGORIES, log_ai_operation, model_token_counts, record_ai_operation, runtime_observation,
 )
@@ -565,6 +567,13 @@ class AIEngine:
 
     @classmethod
     def _perform_provider_request(cls, config, headers, body, attempt, *, stream):
+        if config.get('credential_source', 'platform') != 'platform':
+            with post_external_completion(config, headers=headers, json=body,
+                                          timeout=attempt.request_timeout(), stream=True) as response:
+                return response.status_code, cls._read_provider_response(
+                    response, attempt, stream=stream, credential=config['api_key'],
+                )
+
         response = _session.post(config['base_url'], headers=headers, json=body,
             timeout=attempt.request_timeout(), stream=True)
         with closing(response):
@@ -953,8 +962,15 @@ class AIEngine:
         """Execute a single tool call with a timeout. Returns the tool result
         as a JSON string, or a timeout error JSON string — never raises."""
         import json as _json
+
+        user_config = active_user_llm_config()
+
+        def invoke():
+            with use_user_llm_config(user_config):
+                return tool_executor(name, args)
+
         executor = ThreadPoolExecutor(max_workers=1)
-        future = executor.submit(tool_executor, name, args)
+        future = executor.submit(invoke)
         try:
             return future.result(timeout=timeout)
         except FutureTimeoutError:
@@ -1106,6 +1122,7 @@ class AIEngine:
         from ai_assistant.services.ulr_config import standalone_ulr
 
         execution = current_execution() if standalone_ulr() else None
+        external = bool(effective_llm_config())
 
         all_messages = list(messages)
         accumulated_text = ""
@@ -1181,7 +1198,7 @@ class AIEngine:
             # 预先剥离 DSML，避免后续多处重复计算
             clean_accumulated = cls._strip_dsml(accumulated_text)
 
-            if execution and not cls._complete_tool_round(finish_reason, tool_calls, tools, tool_choice):
+            if (execution or external) and not cls._complete_tool_round(finish_reason, tool_calls, tools, tool_choice):
                 if raise_on_error:
                     raise AICallError('生成结果未完整返回。', error_category='incomplete')
                 return {'content': '', 'run_id': coordinator.run_id, 'finish_reason': 'incomplete'}

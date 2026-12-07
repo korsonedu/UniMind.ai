@@ -10,7 +10,7 @@ from rest_framework.response import Response
 from rest_framework.settings import api_settings
 from rest_framework.views import APIView
 
-from ai_engine.config import get_model_for_task
+from ai_engine.config import effective_llm_config, get_model_for_task
 from users.permissions import IsMember
 from .dsh_authentication import DshTaskAuthentication
 from .models import AIChatMessage
@@ -162,13 +162,18 @@ def complete_chat(user, body, on_event=None):
 
 
 class DshChatView(DshSiteView):
+    def initial(self, request, *args, **kwargs):
+        super().initial(request, *args, **kwargs)
+        if effective_llm_config():
+            raise ValidationError('此聊天入口仅支持平台算力。请在小宇聊天中使用自定义算力。')
+
     def post(self, request):
         data = SiteChatInput(data=request.data)
         data.is_valid(raise_exception=True)
         return Response(complete_chat(request.user, data.validated_data))
 
 
-class DshChatStreamView(DshSiteView):
+class DshChatStreamView(DshChatView):
     def post(self, request):
         from django.http import StreamingHttpResponse
         from .services.dsh_stream import stream_events

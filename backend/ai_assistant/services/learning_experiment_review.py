@@ -14,10 +14,10 @@ from django.conf import settings
 from django.db import transaction
 from jsonschema import Draft202012Validator
 
-from ai_engine.config import get_model_for_task
+from ai_engine.config import effective_llm_config, get_model_for_task
 from ai_engine.observability import record_ai_operation
+from ai_engine.service import AICallError, AIEngine
 from ai_assistant.models import AIChatMessage
-
 
 def reserve_review(current):
     if current is None:
@@ -34,8 +34,10 @@ def reserve_review(current):
 
 def review_screenshots(frames, *, artifact_brief=None, timeout_seconds=15):
     artifact = artifact_brief is not None
+    external = effective_llm_config()
+    operation = 'assistant.artifact.visual_review' if artifact else 'assistant.experiment.visual_review'
     config = get_model_for_task('assistant.chat.planner')
-    model = config['model'] if artifact else os.getenv('AI_MODEL_EXPERIMENT_REVIEW') or 'deepseek-flash'
+    model = config['model'] if artifact or external else os.getenv('AI_MODEL_EXPERIMENT_REVIEW') or 'deepseek-flash'
     result = {'status': 'unavailable', 'model': model, 'frames': [], 'issues': []}
     started = monotonic()
     try:
@@ -61,25 +63,31 @@ def review_screenshots(frames, *, artifact_brief=None, timeout_seconds=15):
                 raise ValueError('Invalid screenshot evidence')
             content.extend([{'type': 'text', 'text': f"frame_id={frame['id']}; {frame['width']}x{frame['height']} CSS px"},
                 {'type': 'image_url', 'image_url': {'url': 'data:image/png;base64,' + frame['png'], 'detail': 'original'}}])
-        endpoint = urlsplit(config['base_url'])
-        if not config['api_key'] or endpoint.scheme != 'https' or endpoint.username or endpoint.query or endpoint.fragment:
-            raise ValueError('Visual reviewer is not configured')
         prompt_name = 'artifact_visual_review.txt' if artifact else 'experiment_visual_review.txt'
         prompt = (Path(settings.BASE_DIR) / 'prompts/ai_assistant/bots/xiaoyu' / prompt_name).read_text(encoding='utf-8')
-        with requests.Session() as session:
-            session.trust_env = False
-            with session.post(config['base_url'], headers={'Authorization': 'Bearer ' + config['api_key']},
-                    json={'model': model, 'messages': [{'role': 'system', 'content': prompt},
-                        {'role': 'user', 'content': content}], 'thinking': {'type': 'disabled'},
-                        'response_format': {'type': 'json_object'}, 'temperature': 0, 'max_tokens': 1600,
-                        'stream': False}, timeout=(3, timeout_seconds), allow_redirects=False, stream=True) as response:
-                response.raise_for_status()
-                raw = bytearray()
-                for chunk in response.iter_content(4096):
-                    raw.extend(chunk)
-                    if len(raw) > 65536:
-                        raise ValueError('Review response too large')
-        reply = json.loads(raw)
+        messages = [{'role': 'system', 'content': prompt}, {'role': 'user', 'content': content}]
+        response_format = {'type': 'json_object'}
+        if external:
+            reply = AIEngine.call_provider(messages, operation=f'{operation}.provider',
+                temperature=0, max_tokens=1600, timeout_seconds=timeout_seconds, max_retries=0,
+                _response_format=response_format, raise_on_error=True)
+        else:
+            endpoint = urlsplit(config['base_url'])
+            if not config['api_key'] or endpoint.scheme != 'https' or endpoint.username or endpoint.query or endpoint.fragment:
+                raise ValueError('Visual reviewer is not configured')
+            with requests.Session() as session:
+                session.trust_env = False
+                with session.post(config['base_url'], headers={'Authorization': 'Bearer ' + config['api_key']},
+                        json={'model': model, 'messages': messages, 'thinking': {'type': 'disabled'},
+                            'response_format': response_format, 'temperature': 0, 'max_tokens': 1600,
+                            'stream': False}, timeout=(3, timeout_seconds), allow_redirects=False, stream=True) as response:
+                    response.raise_for_status()
+                    raw = bytearray()
+                    for chunk in response.iter_content(4096):
+                        raw.extend(chunk)
+                        if len(raw) > 65536:
+                            raise ValueError('Review response too large')
+            reply = json.loads(raw)
         verdict = json.loads(reply['choices'][0]['message']['content'])
         schema = {'type': 'object', 'additionalProperties': False, 'required': ['passed', 'issues'], 'properties': {
             'passed': {'type': 'boolean'}, 'issues': {'type': 'array', 'maxItems': 6, 'items': {
@@ -101,7 +109,7 @@ def review_screenshots(frames, *, artifact_brief=None, timeout_seconds=15):
         usage = reply.get('usage') or {}
         result.update(status='passed' if verdict['passed'] else 'rejected', issues=verdict['issues'],
             usage={key: usage[key] for key in ('prompt_tokens', 'completion_tokens') if isinstance(usage.get(key), int)})
-    except (requests.RequestException, ValueError, KeyError, TypeError, IndexError) as error:
+    except (AICallError, requests.RequestException, ValueError, KeyError, TypeError, IndexError) as error:
         result['error'] = ('图示视觉审查暂时不可用。' if artifact else '独立视觉审查无法完成，本次未挂载；请稍后重试。')
         result['failure_kind'] = type(error).__name__
         if isinstance(error, requests.HTTPError) and error.response is not None:
@@ -109,7 +117,6 @@ def review_screenshots(frames, *, artifact_brief=None, timeout_seconds=15):
     metadata = {'model': model, 'frames': len(frames), 'decision': result['status'], **result.get('usage', {})}
     if result['status'] == 'rejected':
         metadata['issues'] = result['issues']
-    operation = 'assistant.artifact.visual_review' if artifact else 'assistant.experiment.visual_review'
     record_ai_operation(operation, result['status'] != 'unavailable',
         int((monotonic() - started) * 1000), error_category=result.get('failure_kind', 'none'), metadata=metadata)
     return result

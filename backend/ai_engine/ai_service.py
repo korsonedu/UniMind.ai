@@ -6,6 +6,7 @@ from typing import Any, Dict, List, Optional
 from django.conf import settings
 
 from ai_assistant.services.ulr_config import ulr_enabled
+from ai_engine.config import effective_llm_config
 from ai_engine.service import AIEngine
 from quizzes.models import Question
 
@@ -92,8 +93,12 @@ class AIService:
                 return None
 
         all_dsh = getattr(settings, 'UNIMIND_DSH_GENERATION_ENABLED', False)
-        if ((all_dsh or getattr(settings, 'UNIMIND_DSH_GRADING_ENABLED', False)) and operation in ('quizzes.grade_question', 'quizzes.objective_analysis')
-                or (all_dsh or getattr(settings, 'UNIMIND_DSH_TEACHING_ENABLED', False)) and operation == 'quizzes.preview_parse'):
+        if not effective_llm_config() and (
+            (all_dsh or getattr(settings, 'UNIMIND_DSH_GRADING_ENABLED', False))
+            and operation in ('quizzes.grade_question', 'quizzes.objective_analysis')
+            or (all_dsh or getattr(settings, 'UNIMIND_DSH_TEACHING_ENABLED', False))
+            and operation == 'quizzes.preview_parse'
+        ):
             from ai_assistant.services.dsh_tasks import run_structured
             from ai_assistant.services.dsh_runtime import DshUnavailable
             try:

@@ -1,8 +1,16 @@
-from django.conf import settings
-from rest_framework import serializers
+import json
+from time import monotonic
+
+import requests
+from rest_framework import serializers, status
+from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
+from rest_framework.throttling import UserRateThrottle
 from rest_framework.views import APIView
+
+from ai_engine.config import active_user_llm_config
+from ai_engine.external_provider import post_external_completion
 
 from .learning import active_grants, usage_info, is_course_student, active_addons, cohort_info, has_referral_membership
 from .models import LearningGrant
@@ -40,3 +48,65 @@ class MyLearningAccessView(APIView):
                                      'ai_calls': grant.ai_calls, 'used_calls': grant.used_calls,
                                      'expires_at': grant.expires_at} for grant in addons],
                          'grants': LearningGrantSerializer(active_grants(request.user).select_related('user'), many=True).data})
+
+
+class LLMTestThrottle(UserRateThrottle):
+    rate = '10/min'
+    scope = 'learning_llm_test'
+
+
+class LLMTestView(APIView):
+    permission_classes = [IsAuthenticated]
+    throttle_classes = [LLMTestThrottle]
+
+    def post(self, request):
+        config = active_user_llm_config()
+        if not config:
+            raise ValidationError({'detail': '请填写 DeepSeek API Key 后再测试。'})
+
+        payload = {
+            'model': config['model'],
+            'messages': [{'role': 'user', 'content': 'Ping'}],
+            'max_tokens': 1,
+            'thinking': {'type': 'disabled'},
+            'stream': False,
+        }
+        provider_errors = {
+            400: 'DeepSeek 拒绝了测试请求，请检查所选模型。',
+            401: 'DeepSeek 未接受该密钥，请检查 API Key。',
+            402: 'DeepSeek 账户余额不足。',
+            403: 'DeepSeek 未授权该密钥访问所选模型。',
+            404: 'DeepSeek 未找到所选模型。',
+            429: 'DeepSeek 限制了请求，请稍后重试。',
+        }
+        started = monotonic()
+        try:
+            with post_external_completion(
+                config,
+                headers={'Authorization': f"Bearer {config['api_key']}", 'Content-Type': 'application/json'},
+                json=payload, timeout=(5, 15), stream=True,
+            ) as response:
+                if response.status_code != 200:
+                    detail = provider_errors.get(response.status_code, 'DeepSeek 暂时无法完成连通性测试。')
+                    return Response({'detail': detail}, status=status.HTTP_502_BAD_GATEWAY)
+
+                body = bytearray()
+                for chunk in response.iter_content(chunk_size=1):
+                    if monotonic() - started > 20:
+                        raise requests.Timeout
+                    body.extend(chunk)
+                    if len(body) > 64 * 1024:
+                        raise ValueError('Completion probe response exceeds 64 KiB')
+                result = json.loads(body)
+                choices = result.get('choices') if isinstance(result, dict) else None
+                choice = choices[0] if isinstance(choices, list) and choices else None
+                if not isinstance(choice, dict) or not isinstance(choice.get('message'), dict):
+                    raise ValueError('Invalid completion probe response')
+        except requests.Timeout:
+            return Response({'detail': 'DeepSeek 响应超时，请稍后重试。'}, status=status.HTTP_502_BAD_GATEWAY)
+        except requests.RequestException:
+            return Response({'detail': '无法连接 DeepSeek，请检查网络。'}, status=status.HTTP_502_BAD_GATEWAY)
+        except ValueError:
+            return Response({'detail': 'DeepSeek 返回了无法识别的测试结果。'}, status=status.HTTP_502_BAD_GATEWAY)
+
+        return Response({'ok': True, 'model': config['model'], 'latency_ms': round((monotonic() - started) * 1000)})

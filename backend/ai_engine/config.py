@@ -1,4 +1,6 @@
 import os
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, fields
 from math import isfinite
 
@@ -8,6 +10,48 @@ FALLBACK_VISION = FALLBACK_FAST
 DEFAULT_MODEL = FALLBACK_FAST
 DEFAULT_BASE_URL = 'https://api.deepseek.com/v1/chat/completions'
 XIAOYU_ARTIFACT_GENERATE = 'assistant.artifact.generate'
+
+_DEEPSEEK_MODELS = frozenset({'deepseek-flash', 'deepseek-v4-pro'})
+user_llm_override: ContextVar[dict | None] = ContextVar('user_llm_override', default=None)
+
+
+@contextmanager
+def use_user_llm_config(config: dict | None):
+    token = user_llm_override.set(config)
+    try:
+        yield
+    finally:
+        user_llm_override.reset(token)
+
+
+def active_user_llm_config() -> dict | None:
+    return user_llm_override.get()
+
+
+def effective_llm_config() -> dict | None:
+    return active_user_llm_config()
+
+
+def parse_and_validate_user_llm_headers(headers) -> dict | None:
+    from rest_framework.exceptions import ValidationError
+
+    values = {name.lower(): value for name, value in headers.items()}
+    mode = values.get('x-unimind-llm-mode', 'platform').strip()
+    if mode == 'platform':
+        return None
+    if mode != 'user_api_key':
+        raise ValidationError('无效的算力来源。')
+
+    api_key = values.get('x-unimind-llm-api-key', '').strip()
+    if not 8 <= len(api_key) <= 256 or any(not 33 <= ord(char) <= 126 for char in api_key):
+        raise ValidationError('请填写有效的 DeepSeek API Key。')
+    if values.get('x-unimind-llm-base-url', '').strip():
+        raise ValidationError('自有 DeepSeek 算力使用固定的官方服务地址。')
+    model = values.get('x-unimind-llm-model', '').strip() or DEFAULT_MODEL
+    if model not in _DEEPSEEK_MODELS:
+        raise ValidationError('请选择受支持的 DeepSeek 模型。')
+
+    return {'mode': mode, 'api_key': api_key, 'base_url': DEFAULT_BASE_URL, 'model': model}
 
 
 @dataclass(frozen=True)
@@ -188,8 +232,9 @@ def get_model_for_task(operation: str = 'general'):
       2. LLM_MODEL when no task prefix matches
       3. shared AI_MODEL_FAST override or DeepSeek V4.1 Flash
     """
+    personal = effective_llm_config()
     if operation == XIAOYU_ARTIFACT_GENERATE:
-        if api_key := xiaoyu_artifact_glm_key():
+        if not personal and (api_key := xiaoyu_artifact_glm_key()):
             return {
                 'api_key': api_key,
                 'base_url': 'https://open.bigmodel.cn/api/paas/v4/chat/completions',
@@ -209,6 +254,16 @@ def get_model_for_task(operation: str = 'general'):
             thinking = _TASK_THINKING.get(prefix)
             if prefix == 'quizzes.misconception_diagnosis':
                 thinking = normalize_reasoning_effort(os.getenv('AI_MISCONCEPTION_REASONING_EFFORT')) or thinking
+
+    if personal:
+        return {
+            'api_key': personal['api_key'],
+            'base_url': personal['base_url'],
+            'model': personal['model'],
+            'thinking': thinking,
+            'output_token_field': 'max_tokens',
+            'credential_source': personal['mode'],
+        }
 
     return {
         "api_key": _get_api_key(),
@@ -232,7 +287,7 @@ def messages_contain_images(messages) -> bool:
 def get_vision_model_for_task(operation: str = 'general'):
     """Select the vision model, with optional dedicated model, endpoint and key overrides."""
     base_cfg = get_model_for_task(operation)
-    if operation == XIAOYU_ARTIFACT_GENERATE and 'output_token_field' in base_cfg:
+    if effective_llm_config() or (operation == XIAOYU_ARTIFACT_GENERATE and 'output_token_field' in base_cfg):
         return base_cfg
     vision_model = os.getenv('AI_MODEL_VISION') or FALLBACK_VISION
     vision_base_url = os.getenv('AI_VISION_BASE_URL') or base_cfg['base_url']

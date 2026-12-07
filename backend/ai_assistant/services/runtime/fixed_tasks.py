@@ -13,7 +13,9 @@ from urllib.parse import urlsplit
 
 from django.conf import settings
 from jsonschema import validate, ValidationError as SchemaError
-from ai_engine.config import FALLBACK_FAST, get_model_for_task, get_timeout_policy
+from ai_engine.config import (
+    FALLBACK_FAST, effective_llm_config, get_model_for_task, get_timeout_policy, use_user_llm_config,
+)
 from ai_engine.observability import runtime_observation
 from ai_engine.tools import GRADING_RESULT_SCHEMA, OBJECTIVE_ANALYSIS_SCHEMA, QUESTION_LIST_SCHEMA
 from ai_assistant.services.dsh_runtime import DshUnavailable, log_model_observation
@@ -134,6 +136,8 @@ def wire_schema(schema):
 
 @generation_scope()
 def run_structured(operation, prompt, *, internal=None, reuse_prepared=False):
+    if internal and effective_llm_config():
+        raise DshUnavailable('自有 DeepSeek 算力需通过 UniMind 模型接口使用。')
     if (operation not in TASKS and not (operation == 'server.generate' and internal)
             or not isinstance(prompt, str) or len(prompt.encode()) > 48000):
         raise DshUnavailable('结构化任务类型或材料范围无效。')
@@ -159,7 +163,8 @@ def run_structured(operation, prompt, *, internal=None, reuse_prepared=False):
     if (not python or not Path(python).is_absolute() or not Path(python).is_file()
             or not state_dir or not Path(state_dir).is_absolute()):
         raise DshUnavailable('尚未配置服务端 DSH 任务环境。')
-    config = get_model_for_task(internal['operation'] if internal else operation)
+    with use_user_llm_config(None):
+        config = get_model_for_task(internal['operation'] if internal else operation)
     if tier == 'fast' and not internal:
         override = os.getenv('AI_MODEL_OBJECTIVE_ANALYSIS') if operation == 'quizzes.objective_analysis' else None
         config['model'] = override or os.getenv('AI_MODEL_FAST') or FALLBACK_FAST
