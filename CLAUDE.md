@@ -42,7 +42,7 @@ MUTAR 的用户反馈指 Agent 回复赞踩。右下角产品反馈和 NPS 满�
 - **不要裸用 `float('inf')`** 表示无限——用具体大数（如 999999），避免 JSON 序列化问题。
 - **Serializer 字段必须显式声明**：禁止 `fields = '__all__'`，所有字段显式列出，防止未来新增 model 字段被自动暴露。
 - **敏感字段加密**：支付密钥等用 `core.fields.EncryptedCharField` / `EncryptedTextField`（Fernet AES），加密密钥通过 `ENCRYPTION_KEY` 环境变量设置（默认从 SECRET_KEY 派生）。
-- **Cookie 认证为主**：REST API 用 `core.authentication.CookieTokenAuthentication`（先读 httpOnly cookie，fallback Authorization header），前端 `api.ts` 设 `withCredentials:true`。WebSocket 仅 Cookie 认证（connect 时校验，未认证直接 close 4001），前端不存 token 到 localStorage。
+- **Cookie 认证为主**：REST API 用 `core.authentication.CookieTokenAuthentication`（先读 httpOnly cookie，fallback Authorization header），前端 `api.ts` 设 `withCredentials:true`。前端不存 token 到 localStorage。
 - **单平台内容范围**：内容查询通过 `core.utils.apply_institution_filter` 等既有服务使用显式 `UNIMIND_CONTENT_INSTITUTION_ID`。正整数对应既有内容机构，`global` 对应历史全局分区；未配置拒绝访问。禁止按请求者历史机构猜测归属、扩大到全站或移除过滤。
 - **当前权限模型**：学习能力依据 `users.learning.is_course_student` 和逐人功能开关；后台只允许两名 Directus 映射管理员，须同时启用、具有 staff/superuser 身份并无机构归属。历史 owner/teacher 不再授予管理权限。使用 `users.permissions` 的 helper 或 DRF 权限类。详见 `docs/tech/architecture/SINGLE_PLATFORM_TRANSITION.md`。
 - **只做被要求的事**：严格按指令执行，不擅自追加额外改动。如果认为某件额外的事确实有用，先询问，不得自行决定。
@@ -76,7 +76,7 @@ UniMindCode/                  ← git 仓库根目录
 │   ├── core/                   # 基础设施 (加密字段、Cookie认证、邮件、限流、文件校验、安全审计)
 │   └── prompts/                # 统一 Prompt 模板目录
 │       ├── quizzes/  ai_assistant/  courses/  pipeline/  grading/
-│       └── ai_assistant/bots/  # Bot prompt（每个 bot 一个目录：system_prompt.txt + tool_guide.txt + personality.txt + intent_guide.txt）
+│       └── ai_assistant/bots/  # Bot prompt（每个 bot 一个目录：system_prompt.txt + tool_guide.txt + intent_guide.txt）
 │           ├── xiaoyu/           #   小宇学习教练
 │           └── exam_generator/   #   工作台教研助手
 ├── frontend/

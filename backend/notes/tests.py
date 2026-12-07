@@ -8,7 +8,7 @@ from rest_framework.test import APIClient
 from ai_assistant.models import AIChatMessage, Bot, Conversation
 from users.models import UserAccessProfile
 from .access import accessible_bot
-from .models import AgentNoteBinding, ConversationNoteReference, Note, Notebook, NoteLink
+from .models import HistoricalAgentNoteBinding, ConversationNoteReference, Note, Notebook, NoteLink
 
 
 @override_settings(CACHES={'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache'}})
@@ -67,13 +67,13 @@ class PrivateNotesSmokeTests(TestCase):
         self.assertEqual(self.client.patch(f'/api/notes/notebooks/{root.pk}/', {'parent': child.pk}, format='json').status_code, 400)
         self.assertEqual(self.client.patch(f'/api/notes/notebooks/{root.pk}/', {'parent': foreign.pk}, format='json').status_code, 400)
         self.assertEqual(self.client.post('/api/notes/items/', {'notebook': foreign.pk}, format='json').status_code, 400)
-        AgentNoteBinding.objects.create(user=self.user, bot=self.bot, notebook=root)
+        HistoricalAgentNoteBinding.objects.create(user=self.user, bot=self.bot, notebook=root)
         self.assertEqual(self.client.delete(f'/api/notes/notebooks/{root.pk}/').status_code, 204)
         child.refresh_from_db()
         self.assertIsNone(child.parent_id)
         self.assertIsNone(Note.objects.get(pk=note['id']).notebook_id)
         self.assertEqual(Note.objects.get(pk=note['id']).version, 2)
-        self.assertFalse(AgentNoteBinding.objects.exists())
+        self.assertFalse(HistoricalAgentNoteBinding.objects.exists())
 
     def test_export_duplicate_names_and_relative_links(self):
         root = Notebook.objects.create(user=self.user, name='课程')

@@ -3,7 +3,6 @@ export const queryKeys = {
     me: ['users', 'me'] as const,
   },
   institution: {
-    members: (instId: number) => ['institution', instId, 'members'] as const,
     features: ['institution', 'features'] as const,
   },
   notifications: {
@@ -11,9 +10,6 @@ export const queryKeys = {
   },
   knowledgePoints: {
     subjects: ['knowledge-points', 'subjects'] as const,
-  },
-  courses: {
-    list: (params: string) => ['courses', 'list', params] as const,
   },
   exams: {
     submission: (userId: number | undefined, id: string) => ['exams', 'submission', userId, id] as const,

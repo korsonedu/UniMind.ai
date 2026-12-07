@@ -32,7 +32,6 @@ class NoteChatSmoke(TransactionTestCase):
         self.client.force_authenticate(self.user)
         self.payload = {'message': '解释久期', 'bot_id': self.bot.pk,
                         'conversation_id': self.conversation_id, 'note_ids': [self.note.pk]}
-        self.stack.enter_context(patch('ai_assistant.views.sync_bot_prompt'))
         self.stack.enter_context(patch('ai_assistant.views._reserve_chat_request',
                                       return_value=SimpleNamespace(acquired=True)))
         self.stack.enter_context(patch('users.learning.release_ai_call'))

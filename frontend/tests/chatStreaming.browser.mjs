@@ -1,10 +1,10 @@
 // Requires a running Vite server with preview fixtures and Playwright available.
-// CHAT_TEST_URL and PLAYWRIGHT_EXECUTABLE_PATH can select the local runtime.
+// CHAT_TEST_URL, PLAYWRIGHT_MODULE and PLAYWRIGHT_EXECUTABLE_PATH can select the local runtime.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createRequire } from 'node:module';
 
-const { chromium } = createRequire(import.meta.url)('playwright');
+const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_MODULE || 'playwright');
 
 async function openChat(t) {
   const browser = await chromium.launch({
@@ -27,7 +27,10 @@ async function openChat(t) {
           window.emitChatEvent = event => controller.enqueue(
             encoder.encode(`data: ${JSON.stringify(event)}\n\n`),
           );
-          window.closeChatStream = () => controller.close();
+          window.finishChatStream = event => {
+            window.emitChatEvent(event);
+            controller.close();
+          };
         },
       });
       return Promise.resolve(new Response(body, { headers: { 'Content-Type': 'text/event-stream' } }));
@@ -37,6 +40,7 @@ async function openChat(t) {
 }
 
 const emit = (page, event) => page.evaluate(value => window.emitChatEvent(value), event);
+const finish = (page, event) => page.evaluate(value => window.finishChatStream(value), event);
 
 test('聊天在 done 前显示分片，多轮文本和最终消息不重复，卡片仍可见', async t => {
   const page = await openChat(t);
@@ -62,15 +66,14 @@ test('聊天在 done 前显示分片，多轮文本和最终消息不重复，�
     name: 'render_visual', label: '选择学习时间', status: 'succeeded', visual });
   await emit(page, { type: 'text_delta', delta: '请选择每日学习时间。' });
   await page.getByText('请选择每日学习时间。', { exact: true }).waitFor({ timeout: 2000 });
-  await emit(page, { done: true, run_id: 'stream-run', full_content: '请选择每日学习时间。',
+  await finish(page, { done: true, run_id: 'stream-run', full_content: '请选择每日学习时间。',
     message_id: 999, metadata: { all_visuals: [visual] } });
-  await page.evaluate(() => window.closeChatStream());
   await page.getByText('每日三十分钟', { exact: true }).waitFor();
   assert.equal(await page.getByText('请选择每日学习时间。', { exact: true }).count(), 1);
   assert.equal(await page.getByText(intermediate, { exact: true }).count(), 1);
 });
 
-test('后台会话在公开页面完成时保留未读点', async t => {
+test('后台会话在其他页面完成时保留未读点', async t => {
   const page = await openChat(t);
   const textbox = page.getByRole('textbox', { name: '和小宇对话' });
   await textbox.fill('跨路由问题');
@@ -78,21 +81,17 @@ test('后台会话在公开页面完成时保留未读点', async t => {
   await page.waitForFunction(() => typeof window.emitChatEvent === 'function');
   await page.getByRole('button', { name: '开始新对话' }).click();
 
-  await page.locator('#avatar-btn').click();
-  await page.getByText('我的服务', { exact: true }).click();
-  await page.waitForFunction(() => location.pathname === '/billing');
-  await page.locator('a[href="/pricing"]').first().click();
-  await page.waitForFunction(() => location.pathname === '/pricing');
+  const accountMenu = page.getByRole('button', { name: '账户菜单', exact: true });
+  await accountMenu.click();
+  await page.getByRole('menuitem', { name: '我的服务', exact: true }).click();
+  await page.waitForURL('**/billing');
 
   await emit(page, { type: 'text_delta', delta: '跨路由回复' });
-  await emit(page, { done: true, full_content: '跨路由回复', conversation_title: '跨路由会话', message_id: 1001 });
-  await page.evaluate(() => window.closeChatStream());
+  await finish(page, { done: true, full_content: '跨路由回复', conversation_title: '跨路由会话', message_id: 1001 });
   await page.waitForTimeout(300);
 
   await page.goBack();
-  await page.waitForFunction(() => location.pathname === '/billing');
-  await page.goBack();
-  await page.waitForFunction(() => location.pathname === '/xiaoyu');
+  await page.waitForURL(url => url.pathname === '/xiaoyu');
   await textbox.waitFor();
   const dot = page.locator('.um-agent-unread-dot');
   await dot.first().waitFor({ state: 'visible' });

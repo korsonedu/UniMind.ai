@@ -6,6 +6,7 @@ from django.db import connections, transaction
 
 from ai_service import AIService
 from .services.memory_core import active_facts, prism_active
+from .services.ulr_config import standalone_ulr
 
 logger = logging.getLogger(__name__)
 
@@ -260,6 +261,8 @@ def experience_extract_task(trajectory_id: int):
 )
 def apply_experience_decay_task():
     """定期执行经验权重衰减。（建议每天执行）"""
+    if standalone_ulr():
+        return
     from .services.experience_router import apply_decay
     affected = apply_decay()
     logger.info("apply_experience_decay_task: affected %d experiences", affected)
@@ -409,6 +412,8 @@ def experience_aggregate_verifications():
 
     触发：建议每天执行一次（配 Celery Beat）。
     """
+    if standalone_ulr():
+        return
     from django.db.models import Avg, Count
     from .models import Experience, ExperienceVerification
 
@@ -486,6 +491,8 @@ def analyze_trajectory_task():
     - 工具调用频次（从 tool_calls JSON 提取 tool_name）
     - prompt_variant 维度的成功率对比
     """
+    if standalone_ulr():
+        return
     from .models import AITrajectory, Bot
     from django.db.models import Count
     from django.utils import timezone

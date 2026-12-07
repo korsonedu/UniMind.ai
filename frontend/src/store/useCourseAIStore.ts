@@ -27,9 +27,7 @@ interface CourseAIState {
   transcriptSegments: TranscriptSegment[];
   fullText: string | null;
   fetchOutline: (courseId: number) => Promise<void>;
-  triggerOutlineGeneration: (courseId: number) => Promise<void>;
   fetchTranscript: (courseId: number) => Promise<void>;
-  triggerTranscription: (courseId: number) => Promise<void>;
   reset: () => void;
   /** 清除指定课程的轮询定时器（组件卸载时调用） */
   clearCourseTimers: (courseId: number) => void;
@@ -116,18 +114,6 @@ export const useCourseAIStore = create<CourseAIState>((set, get) => ({
     }
   },
 
-  triggerOutlineGeneration: async (courseId) => {
-    set({ outlineStatus: 'loading' });
-    try {
-      await api.post(`/courses/${courseId}/outline/`);
-      // 等后端启动后开始轮询
-      setTimeout(() => get().fetchOutline(courseId), 2000);
-    } catch {
-      console.error('Trigger outline generation failed');
-      set({ outlineStatus: 'unavailable' });
-    }
-  },
-
   fetchTranscript: async (courseId) => {
     const key = `transcript_${courseId}`;
     if (_pollTimers.has(key)) {
@@ -204,18 +190,6 @@ export const useCourseAIStore = create<CourseAIState>((set, get) => ({
     } catch {
       console.error('Fetch transcript failed');
       if (get().transcriptCourseId === courseId) set({ transcriptStatus: 'unavailable' });
-    }
-  },
-
-  triggerTranscription: async (courseId) => {
-    set({ transcriptStatus: 'loading' });
-    try {
-      await api.post(`/courses/${courseId}/transcript/`);
-      // 等后端启动后开始轮询
-      setTimeout(() => get().fetchTranscript(courseId), 2000);
-    } catch {
-      console.error('Trigger transcription failed');
-      set({ transcriptStatus: 'unavailable' });
     }
   },
 

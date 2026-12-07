@@ -91,7 +91,6 @@ class PlanInviteCodeAdmin(PlatformAdminMixin, admin.ModelAdmin):
         return False
 
 
-@admin.register(SystemConfig)
 class HistoricalSettingsAdmin(PlatformModelAdmin):
     def has_add_permission(self, request):
         return False
@@ -103,8 +102,14 @@ class HistoricalSettingsAdmin(PlatformModelAdmin):
         return False
 
 
+@admin.register(SystemConfig)
+class HistoricalSchoolConfigAdmin(HistoricalSettingsAdmin):
+    def has_module_permission(self, request):
+        return False
+
+
 admin.site.register(PermissionGroup, HistoricalSettingsAdmin)
-admin.site.register(UserTag, PlatformModelAdmin)
+admin.site.register(UserTag, HistoricalSettingsAdmin)
 
 
 @admin.register(DailyPlan)
@@ -122,6 +127,7 @@ class UserAchievementAdmin(ReadOnlyPlatformAdmin):
 @admin.register(HistoricalFocusSettings)
 class HistoricalFocusSettingsAdmin(ReadOnlyPlatformAdmin):
     list_display = ('user', 'current_task', 'current_timer_end')
+    readonly_fields = ('allow_broadcast', 'show_others_broadcast')
     search_fields = ('user__username', 'current_task')
 
 
@@ -134,20 +140,21 @@ class ActivationCodeAdmin(ReadOnlyPlatformAdmin):
 
 @admin.register(APICredential)
 class APICredentialAdmin(ReadOnlyPlatformAdmin):
-    list_display = ('name', 'key_id', 'institution', 'is_active', 'last_used_at')
+    list_display = ('name', 'key_id', 'institution', 'was_active', 'last_used_at')
     search_fields = ('name', 'key_id', 'institution__name')
+    readonly_fields = ('was_active',)
     exclude = ('key_secret_hash',)
 
 
 @admin.register(UserAccessProfile)
 class UserAccessProfileAdmin(PlatformModelAdmin):
-    readonly_fields = ('permission_groups', 'extra_permissions')
+    readonly_fields = ('permission_groups', 'extra_permissions', 'tags')
 
 
 @admin.register(InstitutionInvite)
 class InstitutionInviteAdmin(ReadOnlyPlatformAdmin):
-    list_display = ('slug', 'institution', 'assigned_role', 'used_count', 'requires_approval', 'is_active', 'created_at')
-    list_filter = ('assigned_role', 'requires_approval', 'is_active')
+    list_display = ('slug', 'institution', 'assigned_role', 'used_count', 'requires_approval', 'created_at')
+    list_filter = ('assigned_role', 'requires_approval')
     search_fields = ('slug', 'institution__name')
 
 

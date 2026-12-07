@@ -2,8 +2,6 @@ from typing import Dict, Sequence
 
 from django.core.cache import cache
 
-from ai_engine.tools import get_assistant_tools, get_planner_tools, get_exam_generator_tools
-
 
 class AssistantChatService:
     @classmethod

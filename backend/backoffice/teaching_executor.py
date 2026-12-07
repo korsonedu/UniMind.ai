@@ -62,11 +62,6 @@ class TeachingExecutor(ExamGeneratorToolExecutor):
     def _handle_get_student_detail(self, args):
         return teaching.student_detail(self.request, args)
 
-    def _handle_generate_student_report(self, args):
-        result = teaching.student_detail(self.request, args)
-        self.pending_visuals.append({'type': 'student_report', 'payload': result})
-        return result
-
     def _handle_send_notification(self, args):
         preview = teaching.notification_draft(args)
         self.confirmations.append({'type': 'notification', 'payload': preview})

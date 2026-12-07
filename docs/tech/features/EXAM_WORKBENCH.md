@@ -58,7 +58,7 @@
 | Bot | `ai_assistant/models.py` (`bot_type='exam_generator'`) | 命题官 Bot |
 | BotRegistry | `ai_assistant/bot_registry.py` | 注册表：bot_type → (Executor, tools, prompt_dir, use_intent_router) |
 | chat_dispatch | `ai_assistant/services/chat_dispatch.py` | 统一调度：3 个入口共用 |
-| Prompt 模板 | `prompts/ai_assistant/bots/exam_generator/` | system_prompt.txt + tool_guide.txt + personality.txt + intent_guide.txt |
+| Prompt 模板 | `prompts/ai_assistant/bots/exam_generator/` | system_prompt.txt + tool_guide.txt + intent_guide.txt |
 | ToolExecutor | `ai_assistant/services/exam_generator_tool_executor.py` | 20+ 出题专用工具的执行器 |
 | 意图路由器 | `ai_engine/tool_router.py` (`EXAM_GENERATOR_INTENT_MAP`) | 5 类意图预筛选：generate/refine/status/stats/general |
 | Prompt 自适应 | `ai_assistant/services/prompt_adapter.py` (`_TEACHING_STYLE_RULES`) | 7 条教师偏好规则（题型/难度/学科） |
@@ -185,9 +185,9 @@ Agent 识别口语化指令，直接调用对应工具，不反问确认：
 
 洞察存入 mem0 语义记忆，`source: "exam_meta_cognition"`，供 Prompt 自适应和 Dashboard 消费。
 
-## Dashboard API
+## 历史工作台看板
 
-`GET /api/ai/workbench/dashboard/`（`ExamWorkbenchDashboardView`）返回 5 个数据板块：
+旧工作台看板及其接口已下线。以下为旧版数据板块：
 
 | 板块 | 内容 |
 |------|------|
@@ -195,7 +195,7 @@ Agent 识别口语化指令，直接调用对应工具，不反问确认：
 | `pipeline_status` | 进行中的 ARC 管线任务 |
 | `library_stats` | 题库统计（按题型/难度/学科分布） |
 | `teacher_insights` | Meta-cognition 生成的教师偏好洞察 |
-| `dashboard_config` | 教师自定义布局配置 |
+| `dashboard_config` | 历史看板布局配置 |
 
 ## 前端组件
 

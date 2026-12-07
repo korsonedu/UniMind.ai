@@ -56,7 +56,6 @@ def sdk_executable(value):
 
 def seed_database():
     from django.contrib.auth import get_user_model
-    from rest_framework.authtoken.models import Token
     from ai_assistant.models import Bot
     from courses.models import Course, CourseModule
     from quizzes.models import KnowledgePoint, Question
@@ -65,7 +64,6 @@ def seed_database():
     for username in STUDENTS.values():
         user = get_user_model().objects.create_user(username=username, nickname='合成预览学生')
         CourseStudentStatus.objects.create(user=user, is_course_student=username == STUDENTS['student-b'])
-        Token.objects.create(user=user)
     WeeklyAIQuotaConfig.objects.update_or_create(pk=1, defaults={'experience_calls': 20, 'course_calls': 200})
     kp = KnowledgePoint.objects.create(name='M0久期', code='M0-DURATION', subject='金融431')
     Course.objects.create(title='M0久期课程（合成样例）', description='隔离数据，不是正式课程。', knowledge_point=kp)
@@ -169,12 +167,13 @@ def main():
                 if not existing:
                     seed_database()
                 check_database(state)
-                from rest_framework.authtoken.models import Token
+                from django.contrib.auth import get_user_model
                 from users.login_sessions import LoginSession
                 from school_system.asgi import application
                 from daphne.server import Server
-                tokens = {name: LoginSession.issue(user=Token.objects.select_related('user').get(
-                    user__username=username).user).key for name, username in STUDENTS.items()}
+                users = get_user_model().objects
+                tokens = {name: LoginSession.issue(users.get(username=username)).key
+                          for name, username in STUDENTS.items()}
 
                 async def preview_application(scope, receive, send):
                     prefix = '/api/ai/dsh-preview/'

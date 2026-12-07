@@ -55,7 +55,7 @@ def backend_fixture():
     from django.core.management import call_command
     call_command('migrate', interactive=False, verbosity=0)
     from django.contrib.auth import get_user_model
-    from rest_framework.authtoken.models import Token
+    from users.login_sessions import LoginSession
     from users.models import CourseStudentStatus
     from ai_assistant.models import AgentMemory, Bot
     from courses.models import Course
@@ -65,7 +65,9 @@ def backend_fixture():
     from django.utils import timezone
     from datetime import timedelta
     from uuid import uuid4
-    Bot.objects.create(name='小宇', bot_type='planner', system_prompt='科晟小宇隔离合成验证。')
+    Bot.objects.update_or_create(
+        is_xiaoyu=True, defaults={'name': '小宇', 'bot_type': 'planner', 'system_prompt': '科晟小宇隔离合成验证。'},
+    )
     user = get_user_model().objects.create_user(username='m0-student', nickname='M0 验证学生')
     other = get_user_model().objects.create_user(username='m0-other')
     CourseStudentStatus.objects.create(user=user, is_course_student=True)
@@ -91,8 +93,8 @@ def backend_fixture():
     ExamQuestionResult.objects.create(exam=exam, question=question, user_answer='A', score=8,
         max_score=10, is_correct=True, status='graded')
     QuizExam.objects.create(user=user, status='grading', total_questions=2, graded_count=0)
-    token = Token.objects.create(user=user)
-    other_token = Token.objects.create(user=other)
+    token = LoginSession.issue(user=user)
+    other_token = LoginSession.issue(user=other)
     from django.conf import settings
     if settings.UNIMIND_DSH_SITE_ENABLED:
         from users.models import WeeklyAIQuotaConfig
@@ -118,7 +120,6 @@ def backend_fixture():
     application = get_wsgi_application()
     if settings.UNIMIND_DSH_SITE_ENABLED:
         import socket
-        from asgiref.sync import sync_to_async
         from django.core.asgi import get_asgi_application
         from daphne.server import Server
         with socket.socket() as probe:
@@ -130,7 +131,7 @@ def backend_fixture():
         drop_next_chat = [False]
         async def browser_fixture(scope, receive, send):
             path = scope.get('path', '')
-            identities = {'/api/ai/dsh-fixture/student-a/': user, '/api/ai/dsh-fixture/student-b/': other}
+            identities = {'/api/ai/dsh-fixture/student-a/': token.key, '/api/ai/dsh-fixture/student-b/': other_token.key}
             if path == '/api/ai/dsh-fixture/drop-next-chat/':
                 drop_next_chat[0] = True
                 await send({'type': 'http.response.start', 'status': 200, 'headers': [(b'content-type', b'application/json')]})
@@ -138,7 +139,7 @@ def backend_fixture():
                 return
             if path in (*identities, '/api/ai/dsh-fixture/logout/'):
                 # Only reachable after fixture_database() validates a newly created temporary DB.
-                value = await sync_to_async(lambda: Token.objects.get_or_create(user=identities[path])[0].key)() if path in identities else ''
+                value = identities.get(path, '')
                 cookie = f'auth_token={value}; HttpOnly; SameSite=Lax; Path=/' + ('; Max-Age=0' if not value else '')
                 await send({'type': 'http.response.start', 'status': 302, 'headers': [(b'location', b'/dev/dsh?source=site'), (b'set-cookie', cookie.encode())]})
                 await send({'type': 'http.response.body', 'body': b''})

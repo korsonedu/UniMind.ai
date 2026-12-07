@@ -46,9 +46,6 @@ def account_form_response(request, *, form, title, subtitle, submit_label, purpo
 def complete_account_login(request, next_path):
     destination = urlsplit(next_path)
     query = parse_qs(destination.query)
-    if destination.path == '/accounts/desktop/':
-        from .desktop import legacy_confirm
-        return legacy_confirm(request, request_id=query.get('request', [''])[0])
     if destination.path == '/accounts/unimind/':
         return finish_unimind_login(request, request.user, query.get('next', [None])[0])
     return redirect(next_path)

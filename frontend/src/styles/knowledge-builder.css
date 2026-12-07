@@ -834,22 +834,8 @@
   overflow: hidden;
 }
 .kb-unified-workspace > .kb-workspace { flex: 1; min-height: 0; }
-.kb-project-view { flex: 1; overflow-y: auto; padding: 20px; }
 .kb-requirements-summary { margin-left: auto; max-width: 560px; font-size: 12px; }
 .kb-requirements-summary[open] { width: 100%; }
-.kb-plan-toolbar {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px 16px;
-  padding: 8px 24px;
-  background: hsl(var(--background));
-  border-bottom: 1px solid var(--um-color-border);
-  font-size: 13px;
-  color: var(--um-color-text-muted);
-  max-height: 240px;
-  transition: max-height 0.24s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.18s ease, padding 0.2s ease, transform 0.2s ease;
-}
 /* Apple macOS Pop-Up Menu Style Dropdown */
 .kb-apple-select-trigger {
   display: inline-flex;
@@ -1360,15 +1346,6 @@
   border: 0 !important;
 }
 
-.kb-atom-workbench-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
-  align-items: start;
-  gap: clamp(16px, 2vw, 28px);
-}
-
-.kb-atom-workbench-grid > * { min-width: 0; }
-
 .kb-xiaoyu-pane {
   min-width: 0;
   padding: clamp(14px, 2vw, 22px);
@@ -1376,10 +1353,6 @@
   border-radius: 14px;
   background: hsl(var(--muted) / 0.45);
   overflow-wrap: anywhere;
-}
-
-@media (max-width: 900px) {
-  .kb-atom-workbench-grid { grid-template-columns: minmax(0, 1fr); }
 }
 
 .kb-badge--weak { color: #a22323; background: #fff0eb; border: 1px solid #efb4a8; }
@@ -1540,8 +1513,6 @@
   line-height: 20px;
   white-space: nowrap;
 }
-
-.kb-plan-toolbar button { min-height: 32px; height: auto; padding: 6px 10px; border-radius: 8px; font-size: 13px; box-shadow: none; }
 .kb-find-field button:hover { background: var(--um-color-hover); }
 
 .um-work-knowledge-views {

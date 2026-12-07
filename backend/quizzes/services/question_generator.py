@@ -10,7 +10,6 @@ from django.db.models import Q
 
 from ai_engine.service import AICallError
 from quizzes.models import KnowledgePoint, Question
-# prompt_resources removed — shared constraints now inlined into prompt templates
 from ai_engine.tools import QUESTION_LIST_SCHEMA
 from quizzes.services.question_normalizer import (
     normalize_question_type,

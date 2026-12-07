@@ -1,8 +1,7 @@
 import json
 import logging
 import math
-import random
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 from datetime import timedelta
 
 from django.db import transaction
@@ -11,12 +10,11 @@ from django.utils import timezone
 
 from ai_assistant.services.ulr_config import standalone_ulr
 from ai_engine.ai_service import AIService
-from ai_engine.tools import OUTLINE_ITEMS_SCHEMA, QUESTION_LIST_SCHEMA
+from ai_engine.tools import OUTLINE_ITEMS_SCHEMA
 from courses.asr import ASRProviderRegistry
 from courses.models import (
     Course,
     CourseOutline,
-    CourseVideoQuestion,
     OutlineItem,
     TranscriptSegment,
     VideoTranscript,
@@ -127,18 +125,6 @@ class AICourseService:
         from courses.services.task_dispatcher import dispatch_outline_generation
         dispatch_outline_generation(course_id)
 
-    def _schedule_question_generation(self, course_id: int, transcript_version: tuple[int, int]) -> None:
-        import threading
-        def _run():
-            try:
-                from courses.models import Course
-                course = Course.objects.get(pk=course_id)
-                self.generate_questions_from_transcript(course, transcript_version=transcript_version)
-            except Exception:
-                logger.exception("Question generation failed for course %s", course_id)
-        thread = threading.Thread(target=_run, daemon=True)
-        thread.start()
-
     # ── 大纲生成 ──────────────────────────────────────────────────────
 
     @staticmethod
@@ -218,12 +204,6 @@ class AICourseService:
                 OutlineItem.objects.bulk_create(replacements)
                 outline.status = 'completed'
                 outline.save(update_fields=['status', 'updated_at'])
-                if native:
-                    from .course_question_jobs import schedule_course_questions
-                    schedule_course_questions(transcript)
-                else:
-                    transcript_version = (transcript.pk, transcript.revision)
-                    transaction.on_commit(lambda: self._schedule_question_generation(course_id, transcript_version), robust=True)
 
             return items
         except Exception as e:
@@ -268,120 +248,3 @@ class AICourseService:
         if not isinstance(parsed, list):
             raise ValueError(f"大纲结果不是数组: {type(parsed)}")
         return parsed
-
-    # ── 题目生成 ──────────────────────────────────────────────────────
-
-    def generate_questions_from_transcript(
-        self,
-        course: Course,
-        num_obj: int = 3,
-        num_short: int = 1,
-        num_essay: int = 1,
-        *,
-        transcript_version: Optional[tuple[int, int]] = None,
-        pending_job=None,
-    ) -> List[Dict[str, Any]]:
-        transcripts = VideoTranscript.objects.filter(course=course, asr_status='completed')
-        if transcript_version is not None:
-            transcript_id, revision = transcript_version
-            transcripts = transcripts.filter(pk=transcript_id, revision=revision)
-        transcript = transcripts.first()
-        if not transcript or not transcript.full_text:
-            if transcript_version is not None:
-                return []
-            raise ValueError("转录不可用")
-
-        # 构建知识点上下文
-        kp_context = ""
-        kp_id = course.knowledge_point_id
-        if kp_id:
-            from quizzes.models import KnowledgePoint
-            kp = KnowledgePoint.objects.filter(id=kp_id).first()
-            if kp:
-                kp_context = f"\n\n【关联知识点】{kp.name}\n知识范围说明：{kp.description or '请基于课程视频内容判断相关考点'}\n"
-
-        prompt = (
-            f"你是学科命题专家。请根据以下课程视频的文字记录，"
-            f"生成 {num_obj} 道单项选择题、{num_short} 道简答题"
-            f"{'、' + str(num_essay) + '道论述题' if num_essay else ''}。"
-            f"题目应紧扣视频讲解的核心概念和逻辑推演。"
-            f"{kp_context}"
-            f"\n\n视频记录：\n{transcript.full_text}"
-        )
-
-        try:
-            result = self.ai.structured_output(
-                system_prompt=(
-                    "你是学科出题专家。根据视频内容出题，调用 submit_questions 提交题目列表。"
-                ),
-                user_prompt=prompt,
-                schema=QUESTION_LIST_SCHEMA,
-                tool_name="submit_questions",
-                tool_description="提交生成的题目列表",
-                temperature=0.3,
-                max_tokens=4096,
-                raise_on_error=True,
-                operation="courses.generate_questions",
-            )
-            if isinstance(result, list):
-                questions = result
-            else:
-                # fallback to old extract_json path
-                response = self.ai.simple_chat(
-                    system_prompt=(
-                        "你是学科出题专家。只输出 JSON 数组，每个元素包含 "
-                        "q_type(objective/subjective)、subjective_type(noun/short/essay/calculate)、"
-                        "question、options(客观题 ABCD 选项)、answer、grading_points、"
-                        "difficulty_level(entry/easy/normal/hard/extreme) 字段。"
-                    ),
-                    user_prompt=prompt,
-                    temperature=0.3,
-                    max_tokens=4096,
-                    raise_on_error=True,
-                    operation="courses.generate_questions",
-                )
-                content = self.ai.extract_content(response)
-                parsed = self.ai.extract_json(content)
-                if isinstance(parsed, list):
-                    questions = parsed
-                else:
-                    questions = []
-        except Exception:
-            logger.exception(
-                "AI question generation failed for course %s, will rely on global fallback",
-                course.id,
-            )
-            return []
-
-        if not questions:
-            return []
-        with transaction.atomic():
-            if (not Course.objects.select_for_update().filter(pk=course.pk).exists()
-                    or not self._current_transcript(transcript).select_for_update().exists()):
-                return []
-            if pending_job is not None and not pending_job.update(completed_at=timezone.now(), running_until=None):
-                return []
-            for q_data in questions:
-                CourseVideoQuestion.objects.create(course=course, question_data=q_data)
-
-        return questions
-
-    def get_or_generate_question_data(
-        self, course: Course, count: int = 5
-    ) -> List[Dict[str, Any]]:
-        """返回题目数据（不入库）。优先用缓存，否则 AI 生成。"""
-        cached = list(
-            CourseVideoQuestion.objects.filter(
-                course=course, is_active=True
-            ).values_list('question_data', flat=True)[:count]
-        )
-        if len(cached) >= count:
-            return cached
-
-        generated = self.generate_questions_from_transcript(course)
-        return [
-            vq.question_data
-            for vq in CourseVideoQuestion.objects.filter(
-                course=course, is_active=True
-            )[:count]
-        ] if generated else []

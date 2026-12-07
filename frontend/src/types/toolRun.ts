@@ -15,7 +15,7 @@ export interface AgentStep {
   round: number;
   name: string;
   label: string;
-  status: ToolTaskStatus | 'batch_start';
+  status: ToolTaskStatus;
   duration_ms?: number;
   args_summary?: string;
   result_summary?: string;
@@ -62,14 +62,11 @@ function isTerminalStatus(status: ToolTaskStatus): boolean {
   }
 }
 
-function isToolTaskStatus(status: AgentStep['status']): status is ToolTaskStatus {
+function isToolTaskStatus(status: unknown): status is ToolTaskStatus {
   return status === 'queued' || status === 'running' || status === 'succeeded' || status === 'failed';
 }
 
 function taskItemFromStep(event: AgentStep): TaskItem {
-  if (event.status === 'batch_start') {
-    throw new Error('Legacy batch_start cannot create a Tool Run task');
-  }
   return {
     id: event.call_id,
     run_id: event.run_id,
@@ -114,20 +111,6 @@ export function reduceToolRun(
   const items = [...previous.items];
   items[existingIndex] = { ...existing, ...nextItem, status };
   return { ...previous, items };
-}
-
-export function upsertToolStepMessage<T extends { toolStep?: AgentStep }>(
-  messages: T[],
-  event: AgentStep,
-  createMessage: (event: AgentStep) => T,
-): T[] {
-  if (!event.run_id || !event.call_id || !isToolTaskStatus(event.status)) return messages;
-  const existingIndex = messages.findIndex(message => message.toolStep?.call_id === event.call_id);
-  if (existingIndex < 0) return [...messages, createMessage(event)];
-
-  const updated = [...messages];
-  updated[existingIndex] = { ...updated[existingIndex], toolStep: event };
-  return updated;
 }
 
 export function shouldExpandToolRun(

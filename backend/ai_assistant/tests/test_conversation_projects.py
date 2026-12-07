@@ -110,8 +110,10 @@ class ConversationProjectTests(APITestCase):
 
     def test_stream_rejects_foreign_project_before_creating_messages(self):
         conversation_id = uuid.uuid4()
-        with patch('ai_assistant.views.sync_bot_prompt'):
-            response = self.client.post('/api/ai/chat/stream/', {'bot_id': self.bot.id, 'message': '测试', 'conversation_id': str(conversation_id), 'project_id': self.foreign_project.id})
+        response = self.client.post('/api/ai/chat/stream/', {
+            'bot_id': self.bot.id, 'message': '测试', 'conversation_id': str(conversation_id),
+            'project_id': self.foreign_project.id,
+        })
         self.assertEqual(response.status_code, 400, response.data)
         self.assertFalse(AIChatMessage.objects.filter(conversation_id=conversation_id).exists())
 

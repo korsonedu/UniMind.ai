@@ -6,7 +6,8 @@ copyright: Copyright © 2026 Korson
 directories:
   output: release-preview
 files:
-  - dist/**/*
+  - dist/main.cjs
+  - dist/preload.cjs
   - package.json
 asar: true
 mac:

@@ -127,7 +127,8 @@ def owned_question_pipeline(task, operator_id):
 
 def can_requeue(task, operator_id):
     return (ulr_enabled() and task.created_by_id == operator_id and task.status == 'pending'
-            and task.started_at is None and task.payload.get('kind') in TEACHING_JOB_KINDS)
+            and task.started_at is None and task.payload.get('kind') in TEACHING_JOB_KINDS
+            and task.payload.get('kind') != 'report')
 
 
 def queue_recovery_due(task):
@@ -437,6 +438,8 @@ def review(request, data):
 
 def retry(request, data):
     source = task_object(request, data, lock=True)
+    if source.payload.get('kind') == 'report':
+        raise serializers.ValidationError('学情报告生成已下线，可查看历史结果。')
     if source.payload.get('legacy_review_reference'):
         raise serializers.ValidationError('该旧批量出题已经结案。')
     failed_bulk = source.status == 'failed' and source.payload.get('bulk_mode') is True
@@ -468,7 +471,7 @@ def retry(request, data):
     if payload.get('requires_ulr') and not ulr_enabled():
         raise serializers.ValidationError('这条任务需要 ULR，请在该运行配置恢复后重试。')
     kind = payload.get('kind')
-    if kind not in ['quick', 'arc', 'bulk', 'parse', 'chat', 'report']:
+    if kind not in ['quick', 'arc', 'bulk', 'parse', 'chat']:
         # Legacy ARC/bulk tasks contain enough parameters to rerun the original service.
         kind = 'bulk' if payload.get('subject') and payload.get('total_target') else 'arc' if payload.get('kp_ids') else None
     if not kind:
@@ -654,17 +657,12 @@ def save_notification_config(request, data):
     return {'id': config.pk, 'supported': True, 'configured': True, **values}
 
 
-def report(request, data):
-    item = student(data)
-    return create_task(request, data, 'report', {'student_id': item.pk, 'date_from': data.get('date_from'), 'date_to': data.get('date_to')}, '学情报告：'+(item.nickname or item.username))
-
-
 READS = {'teaching.stats': stats, 'teaching.knowledge': search_knowledge,
     'teaching.browse': browse, 'teaching.student': student_detail, 'teaching.students': list_students,
     'teaching.conversations': conversations, 'teaching.history': history,
     'teaching.notification.preview': notification_preview, 'teaching.notification.config': notification_config,
     'pipeline.list': list_tasks, 'pipeline.detail': task_detail, 'pipeline.metrics': metrics}
-WRITES = {'teaching.chat': chat, 'teaching.generate': launch, 'teaching.report': report,
+WRITES = {'teaching.chat': chat, 'teaching.generate': launch,
     'teaching.notification.send': send_notification, 'teaching.notification.config.save': save_notification_config,
     'teaching.restore': restore_draft, 'pipeline.review': review,
     'pipeline.retry': retry, 'pipeline.delete': delete_task}

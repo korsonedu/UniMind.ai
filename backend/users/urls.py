@@ -7,7 +7,7 @@ from .views import (
     UpdateEmailView, UpdatePasswordView,
     SendVerificationCodeView, LogoutView,
     DiagnosticGenerateView, DiagnosticSubmitView, DiagnosticReassessView,
-    AnalyticsDashboardView, AnalyticsExportView,
+    AnalyticsExportView,
     AccountDeleteView, DataExportView,
     AvatarProxyView,
     UserCheckInView,
@@ -46,7 +46,6 @@ urlpatterns = [
     # System
 
     # Admin
-    path('admin/analytics/dashboard/', AnalyticsDashboardView.as_view(), name='admin-analytics-dashboard'),
     path('admin/analytics/export/', AnalyticsExportView.as_view(), name='admin-analytics-export'),
 
     # Retired institution operations

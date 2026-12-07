@@ -199,12 +199,6 @@ EXAM_GENERATOR_TOOLS_META = [
         description="将生成的题目存入题库",
         body="把quick_generate生成的题目正式入库。触发词：入库、保存、存入题库、确认保留。参数: 无（自动使用最近一次quick_generate生成的题目）。返回：入库数量、题目ID列表。调用前应先render_visual让教师确认。不适用于：从题库抽题（用list_questions）。",
     ),
-    # ── F4: 学情报告 ──
-    ToolMeta(
-        name="generate_student_report",
-        description="按需生成学生学情报告（支持时间范围和预览/PDF/发送）",
-        body="生成学生学情报告。触发词：生成报告、学情报告、学习报告、看看XXX学得怎么样、XXX最近表现、成绩单。参数: student_name(str)或student_id(int)=目标学生, date_from(str)=开始日期, date_to(str)=结束日期。渲染 student_report 学情预览卡片。适用于：教师查看学生学习情况、家长会准备、学期总结。",
-    ),
 ]
 
 # bot_type → 工具元数据列表
@@ -415,7 +409,7 @@ EXAM_GENERATOR_INTENT_MAP = {
         "keywords": ["学生", "学员", "学得怎么样", "学习情况", "成绩", "表现", "看看谁",
                      "看一下", "查一下", "某某", "错误多", "没交", "报告", "成绩单"],
         "tools": [
-            "get_student_detail", "send_notification", "generate_student_report",
+            "get_student_detail", "send_notification",
         ],
     },
     "browse": {

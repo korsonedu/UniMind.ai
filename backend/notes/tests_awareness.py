@@ -14,7 +14,7 @@ from ai_assistant.models import Bot
 from users.models import UserAccessProfile
 from .awareness import content_signature, note_message_metadata, schedule_note
 from .context import prepare_note_context
-from .models import AgentNoteBinding, Note, NoteAISettings, NoteUnderstanding
+from .models import HistoricalAgentNoteBinding, Note, NoteAISettings, NoteUnderstanding
 from .tasks import LOCKED_RUN_PREFIX, understand_note, validated_result
 
 
@@ -67,7 +67,7 @@ class NoteAwarenessSmoke(TestCase):
         self.model.assert_not_called()
 
     def test_disabled_xiaoyu_ignores_legacy_binding(self):
-        AgentNoteBinding.objects.create(user=self.user, bot=self.bot, note=self.note)
+        HistoricalAgentNoteBinding.objects.create(user=self.user, bot=self.bot, note=self.note)
         self.assertEqual(self.context(), ('', []))
         self.enable()
         self.assertEqual(self.context()[1][0]['kind'], 'automatic')

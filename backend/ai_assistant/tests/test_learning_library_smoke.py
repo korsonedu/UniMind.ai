@@ -1,13 +1,14 @@
 import uuid
 from unittest.mock import patch
 from datetime import timedelta
+from django.http import Http404
 from django.test import override_settings
 from django.utils import timezone
 from rest_framework.test import APITestCase
 from rest_framework.exceptions import ValidationError
 from users.models import AIUsageReservation, User
 from ai_assistant.models import (AIChatMessage, Bot, Conversation, ConversationProject, ProjectLearning,
-    ProjectLearningEvent, LearningResource, LearningStrategy, LearningStrategyReview)
+    ProjectLearningEvent, LearningResource, LearningResourceVersion, LearningStrategy, LearningStrategyReview)
 from ai_assistant.views_projects import save_new_conversation_project
 from ai_assistant.services.project_learning import change_learning, turn_project_context, LearningConflict, completed_learning_turn
 from ai_assistant.services.learning_resources import find_resources
@@ -33,7 +34,6 @@ class LearningLibrarySmoke(APITestCase):
         self.prepare(self.project, self.message)
         self.event = self.progress(self.project, self.message)
         self.client.force_authenticate(self.user)
-        self.url = f'/api/ai/projects/{self.project.pk}/learning/library/'
         with patch('ai_assistant.services.learning_resources.public_text', return_value=('https://example.org/functions', '<title>函数教材</title><p>函数表示单值对应关系。</p>')):
             self.resource = find_resources(self.project, {'url': 'https://example.org/functions'})['resource']
 
@@ -82,7 +82,8 @@ class LearningLibrarySmoke(APITestCase):
             self.assertNotIn(failed.pk, [item['id'] for item in data['events']])
             self.assertEqual((data['feedback'], data['next_action']), (self.event.content['feedback'], self.event.content['next_action']))
             self.assertEqual([row['id'] for row in library_data(self.user, compact=True)['strategies']], [valid_strategy])
-            self.assertEqual(self.client.post(f'{url}library/', {'kind': 'strategy', 'action': 'save', 'event_id': failed.pk}, format='json').status_code, 404)
+            with self.assertRaises(Http404):
+                strategy_operation(self.project, {'action': 'save', 'event_id': failed.pk})
         self.assertTrue(ProjectLearningEvent.objects.filter(pk=failed.pk).exists())
 
     @override_settings(UNIMIND_LEARNING_RUNTIME='ulr')
@@ -124,18 +125,16 @@ class LearningLibrarySmoke(APITestCase):
         self.assertEqual(send_project_learning_followups()['sent'], 0)
 
     def test_owned_resource_reuse_keeps_traceable_project_snapshot(self):
-        saved = self.client.post(self.url, {'kind': 'resource', 'action': 'save', 'source_id': self.resource['id'], 'domain': '数学'}, format='json')
-        self.assertEqual(saved.status_code, 200)
-        row = saved.data['resource']
-        self.assertFalse(self.client.post(self.url, {'kind': 'resource', 'action': 'save', 'source_id': self.resource['id']}, format='json').data['created'])
+        saved = resource_operation(self.project, {'action': 'save', 'source_id': self.resource['id'], 'domain': '数学'})
+        row = saved['resource']
+        self.assertFalse(resource_operation(self.project, {'action': 'save', 'source_id': self.resource['id']})['created'])
         attached = resource_operation(self.target, {'action': 'attach', 'resource_id': row['id']})['resource']
         self.assertNotEqual(attached['id'], self.resource['id'])
         self.assertEqual(attached['read_at'], self.resource['read_at'])
         self.assertEqual(attached['library_revision'], 1)
         self.assertEqual(attached['domain'], '数学')
-        history = self.client.get(self.url, {'resource_id': row['id'], 'revision': 1})
-        self.assertEqual(history.status_code, 200)
-        self.assertEqual(history.data['resource']['excerpt'], self.resource['excerpt'])
+        history = LearningResourceVersion.objects.get(resource_id=row['id'], revision=1).snapshot
+        self.assertEqual(history['excerpt'], self.resource['excerpt'])
         message = self.turn(self.target, '在另一个例子里继续。')
         plan = {**self.plan, 'stages': [{**self.plan['stages'][0], 'sources': [attached['id']]}]}
         result = change_learning(self.target, {'action': 'plan', 'revision': 0, 'plan': plan}, message=message)
@@ -154,15 +153,14 @@ class LearningLibrarySmoke(APITestCase):
             newer = find_resources(self.project, {'url': self.resource['url']})['resource']
         resource_operation(self.project, {'action': 'save', 'source_id': newer['id'], 'revision': 3})
         self.assertEqual(ProjectLearning.objects.get(project=self.target).resources[0]['excerpt'], attached['excerpt'])
-        history = self.client.get(self.url, {'resource_id': row['id'], 'revision': 1})
-        self.assertEqual(history.data['resource']['excerpt'], self.resource['excerpt'])
-        self.assertNotEqual(history.data['resource']['title'], LearningResource.objects.get(pk=row['id']).title)
+        history = LearningResourceVersion.objects.get(resource_id=row['id'], revision=1).snapshot
+        self.assertEqual(history['excerpt'], self.resource['excerpt'])
+        self.assertNotEqual(history['title'], LearningResource.objects.get(pk=row['id']).title)
         with self.assertRaises(LearningConflict):
             resource_operation(self.target, {'action': 'save', 'source_id': attached['id'], 'revision': 4})
-        self.client.force_authenticate(self.other)
-        self.assertEqual(self.client.get(self.url).status_code, 404)
         foreign = ConversationProject.objects.create(user=self.other, name='私有目标')
-        self.assertEqual(self.client.post(f'/api/ai/projects/{foreign.pk}/learning/library/', {'kind': 'resource', 'action': 'attach', 'resource_id': row['id']}, format='json').status_code, 404)
+        with self.assertRaises(Http404):
+            resource_operation(foreign, {'action': 'attach', 'resource_id': row['id']})
 
     def test_method_review_needs_later_actual_independent_evidence(self):
         strategy_id = self.save_strategy()
@@ -223,12 +221,11 @@ class LearningLibrarySmoke(APITestCase):
         self.assertIn('error', result)
         self.assertEqual(LearningStrategy.objects.count(), 0)
 
-    def test_api_cannot_fabricate_method_trial_or_review(self):
-        strategy_id = self.save_strategy()
-        result = self.client.post(self.url, {'kind': 'strategy', 'action': 'apply', 'strategy_id': strategy_id, 'reason': '伪造试用'}, format='json')
-        self.assertEqual(result.status_code, 400)
-        self.assertEqual(self.client.post(self.url, {'kind': 'strategy', 'action': 'save', 'event_id': 999999}, format='json').status_code, 404)
-        self.assertEqual(LearningResource.objects.count(), 0)
+    def test_retired_project_resource_endpoints_are_closed(self):
+        url = f'/api/ai/projects/{self.project.pk}/learning/'
+        self.assertEqual(self.client.post(url, {'query': '函数'}, format='json').status_code, 405)
+        self.assertEqual(self.client.get(f'{url}library/').status_code, 404)
+        self.assertEqual(self.client.post(f'{url}library/', {}, format='json').status_code, 404)
 
     def test_reminder_and_unrelated_reply_do_not_complete_method_trial(self):
         strategy_id = self.save_strategy()

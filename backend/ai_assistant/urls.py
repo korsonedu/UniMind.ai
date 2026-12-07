@@ -1,6 +1,6 @@
 from django.urls import path
 from .views import (
-    AIChatView, AIChatListView, AIChatResetView, AIChatDeleteConversationView, AIChatStreamView,
+    AIChatView, AIChatListView, AIChatDeleteConversationView, AIChatStreamView,
     AgentMemoryListCreateView, AgentMemoryDetailView,
     BotListView,
     ConversationListView,
@@ -13,13 +13,12 @@ from .views_dashboard import XiaoYuDashboardView
 from .views_projects import ConversationDetailView, ProjectBlockConversationView, ProjectListCreateView, ProjectDetailView
 from .views_dsh import DshContextView, DshToolView, DshChatView, DshSessionView, DshStatusView, DshChatStreamView, DshSessionListView, DshConfirmView, DshSubmissionView
 from .views_api import (
-    grade_view, profile_view, due_view, stats_view,
     practice_start_view, practice_pre_grade_view, practice_submit_view, practice_session_view,
     feedback_view,
 )
 from .views_learning_experiments import LearningExperimentView
 
-from .views_learning import LearningExposurePresentView, ProjectLearningView, ProjectLearningLibraryView, ProjectLearningKnowledgeView
+from .views_learning import LearningExposurePresentView, ProjectLearningView, ProjectLearningKnowledgeView
 from .views_learning_tasks import ProjectLearningTaskListView, ProjectLearningTaskDetailView
 from .views_workbench import (
     ProjectNoteListView, ProjectSourceBatchSelectView, ProjectSourceDetailView, ProjectSourceFileView,
@@ -52,7 +51,6 @@ urlpatterns = [
     path('projects/<int:pk>/learning/tasks/', ProjectLearningTaskListView.as_view(), name='project-learning-tasks'),
     path('projects/<int:pk>/learning/tasks/<uuid:task_id>/', ProjectLearningTaskDetailView.as_view(), name='project-learning-task'),
     path('projects/<int:pk>/learning/knowledge/', ProjectLearningKnowledgeView.as_view(), name='project-learning-knowledge'),
-    path('projects/<int:pk>/learning/library/', ProjectLearningLibraryView.as_view(), name='project-learning-library'),
     path('projects/<int:pk>/learning/', ProjectLearningView.as_view(), name='project-learning'),
     path('learning-experiments/<uuid:conversation_id>/<uuid:experiment_id>/', LearningExperimentView.as_view(), name='learning-experiment'),
     path('learning-actions/confirm/', DshConfirmView.as_view(), name='learning-action-confirm'),
@@ -94,7 +92,6 @@ urlpatterns = [
     path('projects/<int:pk>/sources/batch-select/', ProjectSourceBatchSelectView.as_view(), name='project-source-batch-select'),
     path('projects/<int:pk>/sources/<uuid:source_id>/', ProjectSourceDetailView.as_view(), name='project-source-detail'),
     path('projects/<int:pk>/sources/<uuid:source_id>/file/', ProjectSourceFileView.as_view(), name='project-source-file'),
-    path('reset/', AIChatResetView.as_view(), name='ai-chat-reset'),
     path('delete-conversation/', AIChatDeleteConversationView.as_view(), name='ai-chat-delete-conversation'),
     path('memories/', AgentMemoryListCreateView.as_view(), name='agent-memory-list'),
     path('memories/<int:pk>/', AgentMemoryDetailView.as_view(), name='agent-memory-detail'),
@@ -103,12 +100,6 @@ urlpatterns = [
     path('memories/semantics/<str:memory_id>/', SemanticMemoryDeleteView.as_view(), name='semantic-memory-detail'),
     path('bots/', BotListView.as_view(), name='bot-list'),
     path('card-interactions/', ActionCardInteractionView.as_view(), name='card-interactions'),
-
-    # Phase 5: Grading & Memory API
-    path('grading/grade/', grade_view, name='grading-grade'),
-    path('memory/profile/', profile_view, name='memory-profile'),
-    path('memory/due/', due_view, name='memory-due'),
-    path('memory/stats/', stats_view, name='memory-stats'),
 
     # Practice session
     path('practice/session/<str:session_id>/', practice_session_view, name='practice-session'),

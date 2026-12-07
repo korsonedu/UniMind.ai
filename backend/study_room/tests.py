@@ -1,12 +1,15 @@
 from django.contrib import admin
 from django.contrib.auth.models import AnonymousUser
 from django.test import RequestFactory
+from django.utils import timezone
 from rest_framework.test import APITestCase
 
 from faq_system.models import Answer, Question
+from interviews.models import InterviewSession, InterviewTurn, ResumeRecord
+from quizzes.models import StudentHealthSnapshot
 from school_system.media_serve import _shared_media_denial
 from study_room.models import ChatMessage, StudySession
-from users.models import User
+from users.models import Institution, User
 
 
 class RetiredStudyRoomTests(APITestCase):
@@ -25,7 +28,14 @@ class RetiredStudyRoomTests(APITestCase):
         session = StudySession.objects.create(user=user)
         question = Question.objects.create(user=user, content='历史答疑', attachment='qa_attachments/archived.pdf')
         Answer.objects.create(user=user, question=question, content='历史回复')
-        for model in (ChatMessage, Question, Answer):
+        institution = Institution.objects.create(name='历史学情机构', slug='archived-health')
+        snapshot = StudentHealthSnapshot.objects.create(
+            user=user, institution=institution, score=70, level='healthy', snapshot_date=timezone.localdate(),
+        )
+        interview = InterviewSession.objects.create(user=user)
+        turn = InterviewTurn.objects.create(session=interview, speaker='candidate', turn_number=1)
+        resume = ResumeRecord.objects.create(user=user)
+        for model in (ChatMessage, Question, Answer, StudentHealthSnapshot, InterviewSession, InterviewTurn, ResumeRecord):
             self.assertTrue(admin.site.is_registered(model))
 
         request = RequestFactory().get('/media/')
@@ -43,3 +53,7 @@ class RetiredStudyRoomTests(APITestCase):
         self.assertFalse(StudySession.objects.filter(pk=session.pk).exists())
         self.assertFalse(Question.objects.filter(pk=question.pk).exists())
         self.assertFalse(Answer.objects.filter(question_id=question.pk).exists())
+        self.assertFalse(StudentHealthSnapshot.objects.filter(pk=snapshot.pk).exists())
+        self.assertFalse(InterviewSession.objects.filter(pk=interview.pk).exists())
+        self.assertFalse(InterviewTurn.objects.filter(pk=turn.pk).exists())
+        self.assertFalse(ResumeRecord.objects.filter(pk=resume.pk).exists())

@@ -11,7 +11,7 @@ from users.workspaces.identity import select_learner
 from courses.models import Course
 
 LEARNING_APPS = {'notes', 'ai_assistant', 'courses', 'quizzes', 'study_room', 'faq_system'}
-USER_LEARNING_MODELS = {'DailyPlan', 'DailyCheckIn', 'UserAchievement', 'LearningSession', 'UserProfile'}
+USER_LEARNING_MODELS = {'DailyPlan', 'DailyCheckIn', 'UserAchievement', 'LearningSession', 'HistoricalUserProfile'}
 ARCHIVED_APPS = {'study_room', 'faq_system'}
 ARCHIVED_USER_MODELS = {'DailyPlan', 'UserAchievement'}
 PROFILE_FIELDS = ('has_completed_initial_assessment',)

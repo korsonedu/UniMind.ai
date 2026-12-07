@@ -1,51 +1,12 @@
 from rest_framework import serializers
 from .models import AIChatMessage, AgentMemory, Bot, Conversation
-from .prompt_sync import get_bot_prompt_path, get_bot_prompt_template_name
 
 
 class BotSerializer(serializers.ModelSerializer):
-    prompt_template_name = serializers.SerializerMethodField()
-    prompt_file_exists = serializers.SerializerMethodField()
-    institution_name = serializers.SerializerMethodField()
-
     class Meta:
         model = Bot
-        fields = (
-            'id',
-            'name',
-            'avatar',
-            'system_prompt',
-            'bot_type',
-            'is_active',
-            'created_at',
-            'prompt_template_name',
-            'prompt_file_exists',
-            'institution',
-            'institution_name',
-        )
-        read_only_fields = (
-            'id', 'created_at', 'prompt_template_name', 'prompt_file_exists',
-            'institution', 'institution_name',
-        )
-
-    def to_representation(self, instance):
-        data = super().to_representation(instance)
-        # 非管理员不暴露 system_prompt（含敏感指令和工具配置）
-        request = self.context.get('request')
-        if request and not getattr(request.user, 'is_staff', False):
-            data.pop('system_prompt', None)
-        return data
-
-    def get_prompt_template_name(self, obj):
-        return get_bot_prompt_template_name(obj)
-
-    def get_prompt_file_exists(self, obj):
-        return get_bot_prompt_path(obj).exists()
-
-    def get_institution_name(self, obj):
-        if obj.institution:
-            return obj.institution.name
-        return None
+        fields = ('id', 'name', 'avatar', 'bot_type', 'is_active')
+        read_only_fields = fields
 
 
 class ConversationSerializer(serializers.ModelSerializer):

@@ -49,7 +49,7 @@ class MediaTicketView(APIView):
 
 _TERMS_HTML = (Path(__file__).parent / 'legal_documents' / 'terms-2.3.html').read_text(encoding='utf-8').strip()
 
-_PRIVACY_HTML = (Path(__file__).parent / 'legal_documents' / 'privacy-2.2.html').read_text(encoding='utf-8').strip()
+_PRIVACY_HTML = (Path(__file__).parent / 'legal_documents' / 'privacy-2.3.html').read_text(encoding='utf-8').strip()
 
 _LEGAL_FALLBACK = {
     'terms': {
@@ -63,7 +63,7 @@ _LEGAL_FALLBACK = {
     'privacy': {
         'doc_type': 'privacy',
         'doc_type_display': '隐私政策',
-        'version': '2.2',
+        'version': '2.3',
         'title': '隐私政策',
         'content': _PRIVACY_HTML,
         'effective_date': '2026-12-06',

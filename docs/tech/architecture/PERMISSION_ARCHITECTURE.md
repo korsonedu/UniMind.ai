@@ -1,6 +1,6 @@
 # UniMind.ai 权限架构
 
-> 历史参考（2026-10-25 标记）：本文保留历史四层权限模型，不作为当前销售承诺、授权规范或操作指南。文中套餐价格、教师/机构角色、旧页面地址、效果数字和计划须重新核实。当前范围见 [README](../../../README.md)、[管理扩展](../../../admin-extension/README.md) 和 [单平台边界](SINGLE_PLATFORM_TRANSITION.md)；本次本地清理尚未部署。
+> 历史参考（2026-10-25 标记）：本文保留历史四层权限模型，不作为当前销售承诺、授权规范或操作指南。文中套餐价格、教师/机构角色、旧页面地址、效果数字和计划须重新核实。当前范围见 [README](../../../README.md)、[管理扩展](../../../admin-extension/README.md) 和 [单平台边界](SINGLE_PLATFORM_TRANSITION.md)。
 
 > 最后更新：2026-06-21（四层模型重构）
 > 审计范围：全系统（后端 11 个 Django app + 前端 21+ 页面 + 路由/侧边栏 + Agent 工具权限沙箱）
@@ -9,7 +9,7 @@
 
 ---
 
-## 一、四层权限模型
+## 一、历史四层权限模型
 
 权限由 **角色** + **方案** 两个维度叠加决定。角色决定你能管理谁，方案决定你能看到什么功能。
 
@@ -39,7 +39,7 @@ Layer 4  学生         institution_role='student'（或无机构）
 
 ---
 
-## 二、用户模型
+## 二、历史用户模型
 
 ### 2.1 User 核心字段（`backend/users/models.py`）
 
@@ -70,7 +70,7 @@ is_superuser → role='admin', institution=None, institution_role='', is_staff=T
 
 ---
 
-## 三、机构模型
+## 三、历史机构模型
 
 ### 3.1 Institution（`backend/users/models.py:150-211`）
 
@@ -80,7 +80,7 @@ plan_expires_at   : datetime                            （过期时间）
 is_active         : boolean
 max_students      : 属性，free=30, solo=50, plus=200, pro=999999
 student_count     : 属性，institution_role='student' 的人数
-invite_slug       : 邀请链接标识
+invite_slug       : 历史机构邀请标识，创建 Workspace 时不再生成
 ```
 
 ### 3.2 学习功能
@@ -89,119 +89,21 @@ invite_slug       : 邀请链接标识
 
 ---
 
-## 四、后端权限类（`backend/users/permissions.py`）
+## 四、现行后端权限
 
-### 4.1 权限类一览
-
-| 类 | 放行条件 | 典型用途 |
-|----|---------|---------|
-| `IsPlatformAdmin` | `is_superuser` | Prompt 模板、邀请码管理 |
-| `IsAdmin` | 平台管理员 OR 机构 owner/teacher | 题目 CRUD、课程管理 |
-| `IsInstitutionAdmin` | 机构 owner/teacher | 成员管理、积分奖励 |
-| `IsInstitutionOwner` | 仅机构 owner | 机构设置编辑、角色修改 |
-| `IsInstitutionActive` | 机构启用且未过期 | 叠加在其他机构权限上 |
-| `IsInstitutionMember` | 属于任意机构 | 机构内排行榜 |
-| `IsMember` | `is_member_or_admin()`（含会员过期检查） | 知识图谱、热力图、AI 对话 |
-| `IsAdminWriteMemberRead` | 读=会员/管理员，写=平台/机构管理员 | 知识点、文章 |
-| `HasPlanFeature` | `view.required_feature` 在机构功能列表中 | AI 出题、面试模拟 |
-| `HasQuota` | 通用配额检查，`view.quota_resource` 指定资源类型；平台/机构管理员豁免 | 课程/题目/知识点/文章/AI出题/AI调用/PDF模考/面试/对话 |
-
-### 4.2 辅助函数
-
-| 函数 | 逻辑 |
+| 入口 | 权限 |
 |------|------|
-| `is_platform_admin(user)` | `is_authenticated AND is_superuser` |
-| `is_institution_admin(user)` | `institution IS NOT NULL AND role IN ('owner','teacher')` |
-| `is_member_or_admin(user)` | 平台/机构管理员 OR（`is_member AND 会员未过期 AND 试用未过期`） |
-| `get_user_capabilities(user)` | 聚合角色+权限组+extra_permissions，应用 blocked_permissions |
-| `has_capability(user, cap)` | `cap in get_user_capabilities(user)` |
+| 学习端课程、题目和小宇 | 有效登录、当前空间和学员功能授权，见 [功能判断](../../../backend/users/feature_access.py) |
+| 课程详情、字幕和大纲 | `CanReadCourse` 校验课程可见性；读接口供学习端使用，字幕转录和大纲生成走教研后台 |
+| 教研和运营后台 | 通过 [管理扩展](../../../admin-extension/README.md) 进入，平台管理员身份及操作权限由后端校验 |
+| 历史自习、答疑和教研记录 | 后台按权限管理；历史答疑附件由独立权限检查保护 |
+| 账号注销及本人通知 | 有效登录；注销另需身份确认，通知按收件人隔离 |
 
-### 4.3 DEFAULT_PERMISSION_CLASSES
+## 五、现行课程与题库入口
 
-`settings.py` 全局默认：`IsAuthenticated`。所有未显式设置 `permission_classes` 的视图默认要求登录。
-
-### 4.4 权限类组合模式
-
-```python
-# 机构管理：叠加管理员 + 机构活跃检查
-permission_classes = [IsAuthenticated, IsInstitutionAdmin, IsInstitutionActive]
-
-# 功能+配额：方案检查 + 通用配额
-permission_classes = [HasPlanFeature, HasQuota]
-required_feature = 'ai.generate'
-quota_resource = 'ai_question'
-
-# 总量型配额（课程/题目/知识点/文章）：仅需 HasQuota
-permission_classes = [IsAdmin, HasQuota]
-quota_resource = 'course'
-
-# 功能+会员+配额：会员检查 + 方案检查 + 配额消耗
-permission_classes = [IsMember, HasPlanFeature, HasQuota]
-required_feature = 'ai.generate'
-quota_resource = 'ai_question'
-```
-
----
-
-## 五、后端视图权限总表
-
-### 5.1 用户系统（users/）
-
-| 端点 | 权限 |
-|------|------|
-| `POST /users/register/` | AllowAny |
-| `POST /users/login/` | AllowAny |
-| `GET /users/me/` | IsAuthenticated |
-| `PATCH /users/me/` | IsAuthenticated |
-| `POST /users/me/activate/` | IsAuthenticated |
-| `GET /users/me/weekly-report/` | IsMember |
-| `GET /users/institutions/`、`GET /users/institutions/<id>/` | 已移除 |
-| `GET/POST /users/institution/students/` | IsInstitutionAdmin + IsInstitutionActive |
-| `GET /users/institution/me/features/` | IsAuthenticated |
-| `GET /users/institution/me/` | IsInstitutionAdmin + IsInstitutionActive |
-| `GET /users/institutions/overview/` | 已移除 |
-| `PATCH /users/institution/me/update/` | IsInstitutionOwner + IsInstitutionActive |
-| `POST /users/institutions/create/` | IsAuthenticated |
-| `POST /users/institution/join-by-slug/` | IsAuthenticated |
-| `POST /users/institution/join-by-invite-slug/` | IsAuthenticated |
-| `GET /users/join/:slug/` | AllowAny（公开重定向） |
-| `GET /api/users/institution/:slug/public/` | AllowAny |
-
-### 5.2 题库（quizzes/）
-
-| 端点 | 权限 |
-|------|------|
-| `GET /quizzes/questions/` | IsMember（读），IsAdmin（写） |
-| `POST/PATCH/DELETE /quizzes/questions/:id/` | IsAdmin |
-| `GET/POST /quizzes/knowledge-points/` | IsAdminWriteMemberRead |
-| `POST /quizzes/knowledge-points/generate-bulk/` | HasPlanFeature('ai.generate') + HasQuota('ai_question') |
-| `POST /quizzes/knowledge-points/import-md/` | IsAdmin OR IsInstitutionAdmin |
-| `GET /quizzes/knowledge-points/subjects/` | 公开（无权限） |
-| `GET /quizzes/exams/` | IsMember |
-| `POST /quizzes/exams/` | IsAdmin |
-| `GET /quizzes/graph/heatmap/` | IsMember |
-| `GET /quizzes/favorites/` | IsMember |
-| `GET /quizzes/wrong-questions/` | IsMember |
-| `GET /quizzes/ai/preview/` | HasPlanFeature('ai.generate') + HasQuota('ai_question') |
-| `POST /quizzes/ai/pipeline/` | HasPlanFeature('ai.generate') + HasQuota('ai_question') |
-| `GET/POST /quizzes/admin/prompt-templates/` | IsPlatformAdmin |
-
-### 5.3 课程/文章/AI/面试/自习室/通知
-
-| App | 端点 | 权限 |
-|-----|------|------|
-| courses | 视频进度 | IsMember |
-| courses | 课程/专辑 CRUD 写 | IsAdmin |
-| courses | 课程/专辑 读 | IsMember |
-| courses | 素材/专辑 读 | AllowAny |
-| articles | 文章 CRUD 写 | IsAdminWriteMemberRead |
-| articles | 文章 读 | IsAdminWriteMemberRead（读=会员/管理员） |
-| articles | 浏览量+1 | IsMember |
-| ai_assistant | Bot 管理 | IsAdmin（写），IsMember（读） |
-| ai_assistant | AI 对话 | IsMember + HasQuota('ai_call_total') |
-| ai_assistant | 结构化记忆 CRUD | IsMember（仅操作自己的记忆） |
-| ai_assistant | 语义记忆 GET/DELETE | IsMember（含所有权验证） |
-| notifications | 本人站内通知 | IsAuthenticated，按收件人过滤 |
+- 学习端课程、模块和专辑接口提供读取。课程和模块在管理扩展维护，专辑通过 Django 后台维护。视频进度仍由学习端写入。
+- 学员通过题目列表读取练习内容，按现行权限提交、复习和查看错题分析；题库管理走管理扩展。
+- 管理扩展提供教研任务查询。历史提示词版本通过有权限的 Django 后台读取。知识目录可通过管理扩展维护，离线 Markdown 可以用 `import_knowledge_tree` 按范围导入；该命令会替换指定范围的知识点。
 
 ---
 
@@ -258,7 +160,7 @@ return <Navigate to="/" replace />
 
 ---
 
-## 7.5 Agent 工具权限沙箱
+## 7.5 历史 Agent 工具权限沙箱
 
 Agent 的可用工具集按机构方案（plan）过滤，低方案用户无法调用高级工具。
 
@@ -277,60 +179,17 @@ Agent 的可用工具集按机构方案（plan）过滤，低方案用户无法�
 
 ---
 
-## 八、权限能力系统（细粒度）
+## 八、学员功能授权
 
-### 8.1 能力常量（`permissions.py:7-12`）
+`get_user_capabilities(user)` 根据有效登录、课程学员身份、当前 Workspace 成员状态和现有权益计算能力，再应用 `UserAccessProfile.blocked_permissions`。权限组和 `extra_permissions` 用于历史记录保留。
 
-```
-learning.access    member.access    admin.panel
-content.manage     users.manage     system.manage
-```
+## 九、Workspace 课程邀请码
 
-### 8.2 角色→能力映射
-
-```
-student : [learning.access]
-member  : [learning.access, member.access]
-admin   : [learning.access, member.access, admin.panel, content.manage, users.manage, system.manage]
-```
-
-### 8.3 UserAccessProfile
-
-一对一关联 User，提供 `extra_permissions` 和 `blocked_permissions`（JSON list），以及 `PermissionGroup`（多对多）。通过 `get_user_capabilities(user)` 聚合。
-
-> 注意：此系统当前仅在管理后台的 SuperuserPanel 中暴露，未被业务视图使用。
+学员通过当前课程空间的邀请码预览并确认加入。接口位于 `/api/users/workspace/` 下，预览与加入要求登录。由服务端校验邀请码归属及可用性，课程可见范围依据当前选中的 Workspace 及课程授权。旧机构 slug 不承担课程邀请码的用途。
 
 ---
 
-## 九、用户流向与角色来源
-
-```
-直接注册（/register）→ OnboardingDialog 角色选择
-  │
-  ├─ 选"学生" → 提示"联系老师获取邀请链接"，账号保留但无法进入系统
-  │
-  ├─ 选"教师/机构主" → 输入方案邀请码 → InstitutionCreateView → institution_role=owner
-  │
-  └─ 平台超管：Django createsuperuser → is_superuser → role=admin, is_member=True
-
-邀请链接（/join/:invite_slug）
-  │
-  ├─ 未登录 → 跳 /register?institution=<invite_slug> → 注册 → 登录 → 自动绑定机构
-  │
-  └─ 已登录（裸号）→ InstitutionJoinByInviteSlugView → 直接绑定机构，institution_role=student
-```
-
-**规则：**
-- 学生进入机构的唯一路径是邀请链接（`/join/:invite_slug`）
-- 邀请链接支持绑定已有账号——已登录裸号用户点击链接直接加入，无需重新注册
-- 教师通过 OnboardingDialog 创建机构成为 owner，需要方案邀请码
-- 机构内所有人自动 `is_member = True`，`membership_tier = inst.plan`
-- 平台管理员（无机构）看到所有功能（等同于 pro）
-- `institution_invite` cookie 机制是死代码（从未写入），实际依赖 URL query 参数
-
----
-
-## 十、审计发现 & 修复记录（2026-05-21）
+## 十、审计发现 & 修复记录（2026-05-21，历史）
 
 ### 10.1 已修复
 
@@ -358,19 +217,9 @@ admin   : [learning.access, member.access, admin.panel, content.manage, users.ma
 
 ## 十一、历史开发规范
 
-### 11.1 新增后端视图时
+### 11.1 后端权限
 
-1. **权限类从 `users.permissions` 引用**，不要在 app 内定义局部权限类
-2. **禁止内联权限检查**：所有 `institution_role in (...)` 判断必须通过 helper 函数或权限类实现
-3. 四层权限选择指南：
-   - Layer 1（超管）：`IsPlatformAdmin`
-   - Layer 2（机构所有者）：`IsInstitutionOwner`
-   - Layer 3（教师+所有者）：`IsInstitutionTeacher` 或 `IsInstitutionAdmin`
-   - Layer 4（学生/会员）：`IsMember`（含会员过期检查）
-4. 机构管理数据必须组合 `IsInstitutionActive`（检查机构启用+方案未到期）
-5. 旧方案权限门控见上文历史记录。当前学习授权见 [单平台边界](SINGLE_PLATFORM_TRANSITION.md)。
-6. 消耗性/配额型接口用 `HasQuota` + `view.quota_resource`
-7. queryset 必须做机构数据隔离（见第七节模式）
+从 `users.permissions` 引用现行权限类。课程数据按当前 Workspace 和课程授权校验，平台管理操作使用平台管理员校验。旧机构角色的记录见上文历史章节。
 
 ### 11.2 新增前端路由时
 

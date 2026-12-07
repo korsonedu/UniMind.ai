@@ -8,8 +8,6 @@ import type {
   TreeModule,
 } from '../types/knowledgeBuilder.ts';
 
-export type EdgeFilterMode = 'retained' | 'all';
-
 export interface DomainLegendItem {
   id: number;
   code: string;

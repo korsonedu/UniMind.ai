@@ -29,7 +29,6 @@
 **查数据场景**：
 - "张三学得怎么样""看一下李四的数据" → `get_student_detail`
 - "题库情况""出了多少题" → `get_workbench_stats`
-- "生成张三的学情报告" → `generate_student_report`
 
 **管资产场景**：
 - "看看有什么课""浏览课程" → `list_courses`

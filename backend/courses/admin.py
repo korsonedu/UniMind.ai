@@ -1,5 +1,5 @@
 from django.contrib import admin
-from core.admin_base import InstitutionContentAdmin, InstitutionContentForm
+from core.admin_base import InstitutionContentAdmin, InstitutionContentForm, ReadOnlyPlatformAdmin
 from .models import Course, CourseModule, Album, StartupMaterial, CourseTag, CourseTagRelation, CourseOutline, OutlineItem
 
 
@@ -41,7 +41,7 @@ class AlbumAdmin(InstitutionContentAdmin):
     search_fields = ('name',)
 
 @admin.register(StartupMaterial)
-class StartupMaterialAdmin(InstitutionContentAdmin):
+class StartupMaterialAdmin(ReadOnlyPlatformAdmin):
     list_display = ('name', 'institution', 'created_at')
     search_fields = ('name',)
 

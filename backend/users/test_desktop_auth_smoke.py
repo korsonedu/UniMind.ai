@@ -138,10 +138,8 @@ class DesktopAuthSmokeTests(TestCase):
             self.assertEqual(self.exchange(code).status_code, 400)
         self.assertFalse(Token.objects.filter(user=self.user).exists())
 
-    def test_login_required_and_legacy_link_preserves_ticket_without_account_center(self):
+    def test_unimind_login_required_for_app_authorization(self):
         request_id = self.start().json()['request_id']
-        response = self.client.get('/accounts/desktop/', {'request': request_id})
-        self.assertEqual(response['Location'], 'http://testserver/desktop-auth?request=' + request_id)
         self.assertEqual(self.client.get('/api/users/desktop-auth/confirm/', {'request': request_id}).status_code, 401)
         # A Korson Django session alone cannot authorize UniMind App login.
         self.client.force_login(self.user)

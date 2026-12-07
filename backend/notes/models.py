@@ -47,13 +47,15 @@ class NoteLink(models.Model):
         constraints = [models.UniqueConstraint(fields=['source', 'target'], name='notes_link_unique')]
 
 
-class AgentNoteBinding(models.Model):
+class HistoricalAgentNoteBinding(models.Model):
+    """旧 Agent 笔记绑定的归档记录。"""
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
     bot = models.ForeignKey('ai_assistant.Bot', on_delete=models.CASCADE)
     note = models.ForeignKey(Note, null=True, blank=True, on_delete=models.CASCADE, related_name='agent_bindings')
     notebook = models.ForeignKey(Notebook, null=True, blank=True, on_delete=models.CASCADE, related_name='agent_bindings')
 
     class Meta:
+        db_table = 'notes_agentnotebinding'
         ordering = ['id']
         constraints = [
             models.CheckConstraint(condition=(Q(note__isnull=False, notebook__isnull=True) | Q(note__isnull=True, notebook__isnull=False)), name='notes_binding_one_target'),

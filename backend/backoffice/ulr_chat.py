@@ -13,7 +13,7 @@ from ai_engine.tool_run import ToolRunCoordinator
 GROUPS = {
     'questions': ('search_knowledge', 'quick_generate', 'launch_arc_pipeline', 'check_pipeline_status',
                   'get_workbench_stats', 'list_questions'),
-    'students': ('get_student_detail', 'generate_student_report', 'send_notification'),
+    'students': ('get_student_detail', 'send_notification'),
     'content': ('list_courses', 'list_articles'),
 }
 

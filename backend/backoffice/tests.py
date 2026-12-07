@@ -49,6 +49,23 @@ class BackofficeTests(TestCase):
         response = self.client.post(path, body, content_type='application/json', **signed)
         return response, signed
 
+    def test_retired_report_generation_keeps_history_and_read_only_student_detail(self):
+        from quizzes.models import ContentPipelineTask
+
+        CourseStudentStatus.objects.create(user=self.student, is_course_student=True)
+        historical = ContentPipelineTask.objects.create(
+            created_by=self.admins[0], title='历史学情报告', status='completed',
+            payload={'kind': 'report'}, result={'report': {'attempted': 2}},
+        )
+        student = {'student_id': self.student.pk}
+        self.assertEqual(self.call('teaching.report', student)[0].status_code, 404)
+        self.assertEqual(self.call('teaching.student', student)[0].data['student_id'], self.student.pk)
+        detail = self.call('pipeline.detail', {'id': historical.pk})[0]
+        self.assertEqual(detail.data['result'], historical.result)
+        retry = self.call('pipeline.retry', {'id': historical.pk})[0]
+        self.assertEqual(retry.status_code, 400)
+        self.assertEqual(ContentPipelineTask.objects.count(), 1)
+
     @override_settings(UNIMIND_LEARNING_RUNTIME='ulr', UNIMIND_DSH_ENABLED=False)
     def test_legacy_question_task_resumes_from_the_workbench_under_its_owner(self):
         from datetime import timedelta

@@ -38,7 +38,7 @@ def test_registered_public_course_boundary(auth_client, user, settings, tmp_path
     assert auth_client.get('/api/courses/startup-materials/').status_code == 404
     assert auth_client.get(f'/api/courses/startup-materials/{material.pk}/').status_code == 404
     for action in ('outline', 'transcript'):
-        assert auth_client.post(f'/api/courses/{open_course.pk}/{action}/').status_code == 403
+        assert auth_client.post(f'/api/courses/{open_course.pk}/{action}/').status_code == 405
     auth_client.cookies['auth_token'] = LoginSession.issue(user=user).key
     for name in ('public.mp4', 'public.pdf'):
         response = auth_client.get('/media/' + name)

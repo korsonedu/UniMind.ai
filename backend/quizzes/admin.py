@@ -1,9 +1,8 @@
 from django.contrib import admin
-from core.admin_base import InstitutionContentAdmin, PlatformModelAdmin
-from users.permissions import is_platform_admin
+from core.admin_base import InstitutionContentAdmin, PlatformModelAdmin, ReadOnlyPlatformAdmin
 from .models import (KnowledgePoint, Question, QuizAttempt, UserQuestionStatus, QuizExam, ExamQuestionResult,
                      KnowledgeEdge, ContentPipelineTask, PromptTemplateVersion, MemorixFieldConfig,
-                     MisconceptionCatalog, QuestionDistractorDiagnosis, MarketplaceListing)
+                     MisconceptionCatalog, QuestionDistractorDiagnosis, MarketplaceListing, StudentHealthSnapshot)
 
 @admin.register(KnowledgePoint)
 class KnowledgePointAdmin(InstitutionContentAdmin):
@@ -79,8 +78,13 @@ class HistoricalTeachingRecordAdmin(PlatformModelAdmin):
         return False
 
 
+@admin.register(StudentHealthSnapshot)
+class HistoricalStudentHealthAdmin(ReadOnlyPlatformAdmin):
+    list_display = ('user', 'institution', 'score', 'level', 'snapshot_date')
+
+
 @admin.register(MarketplaceListing)
-class MarketplaceListingAdmin(PlatformModelAdmin):
+class MarketplaceListingAdmin(ReadOnlyPlatformAdmin):
     list_display = ('title', 'publisher', 'license_type', 'status')
     search_fields = ('title',)
 
@@ -88,18 +92,6 @@ class MarketplaceListingAdmin(PlatformModelAdmin):
         return super().get_queryset(request).filter(publisher__isnull=True)
 
     def has_module_permission(self, request):
-        return self.has_view_permission(request)
-
-    def has_view_permission(self, request, obj=None):
-        return is_platform_admin(request.user)
-
-    def has_add_permission(self, request):
-        return False
-
-    def has_change_permission(self, request, obj=None):
-        return False
-
-    def has_delete_permission(self, request, obj=None):
         return False
 
 

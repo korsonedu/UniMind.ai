@@ -69,13 +69,6 @@ def _pick_latest_wrong_results_by_question(user, question_ids: List[int]) -> Dic
     return {row.question_id: row for row in latest_results.iterator()}
 
 
-def _pick_latest_wrong_cause_by_question(user, question_ids: List[int]) -> Dict[int, str]:
-    return {
-        qid: infer_primary_cause(result.feedback, result.analysis)
-        for qid, result in _pick_latest_wrong_results_by_question(user, question_ids).items()
-    }
-
-
 def _read_persisted_diagnoses(statuses, wrong_results):
     diagnoses = {}
     missing_distractors = []

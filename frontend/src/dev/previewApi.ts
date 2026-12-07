@@ -15,7 +15,7 @@ const demoVideoUrl = new URL(`${import.meta.env.BASE_URL}src/dev/fixtures/demo-k
 
 // Local fixtures only. Never persist a preview identity or call a production API.
 useAuthStore.persist.setOptions({ storage: { getItem: () => null, setItem: () => {}, removeItem: () => {} } });
-useAuthStore.setState({ user: { id: 0, username: 'learner_demo', nickname: '小林', role: 'student', avatar_url: '', avatar_style: '', avatar_seed: 'learner_demo', bio: '', is_member: true, has_completed_initial_assessment: true, institution_role: 'student', tour_dismissed_at: new Date().toISOString() }, token: null });
+useAuthStore.setState({ user: { id: 0, username: 'learner_demo', nickname: '小林', role: 'student', avatar_url: '', avatar_style: '', avatar_seed: 'learner_demo', bio: '', is_member: true, has_completed_initial_assessment: true, tour_dismissed_at: new Date().toISOString() }, token: null });
 const date = (offset = 0) => { const value = new Date(); value.setDate(value.getDate() + offset); return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' }).format(value); };
 // 180 days, 128 active dates, and exactly 2,460 practice attempts.
 const activeDayIndices = [...Array.from({ length: 110 }, (_, index) => Math.floor(index * 161 / 110)), ...Array.from({ length: 18 }, (_, index) => index + 162)];
@@ -33,7 +33,7 @@ if (new URLSearchParams(location.search).has('personal')) sessionStorage.setItem
 const personalPreview = sessionStorage.getItem('unimind-preview-personal') === '1';
 const blockedFeatures = new URLSearchParams(location.search).getAll('blocked');
 const user = { ...useAuthStore.getState().user!, email: 'learner_demo@example.com', id: 1,
-  role: (role === 'admin' ? 'admin' : 'student') as 'student' | 'admin', institution_role: role === 'teacher' ? 'owner' : 'student',
+  role: (role === 'admin' ? 'admin' : 'student') as 'student' | 'admin',
   is_admin: role === 'admin' };
 useAuthStore.setState({ user: guest ? null : user });
 const kps = [{ id: 1, name: '金融学', description: '金融市场与货币政策', parent: null, level: 0, order: 0, questions_count: 24 }, { id: 2, name: '货币政策', description: '利率与货币政策传导', parent: 1, level: 1, order: 0, questions_count: 12 }];
@@ -83,7 +83,6 @@ const courseActivity = activeDays.map((day, index) => {
   const completed = completionDates.indexOf(day);
   return { date: day, course: completed >= 0 ? completed + 1 : index < 110 ? index % 6 + 1 : index % 3 + 7, watched_seconds: 900 + index * 317 % 1700, completions: completed >= 0 ? 1 : 0 };
 });
-let learningGoal: { title: string; deadline: string; courses: number[] } | null = JSON.parse(sessionStorage.getItem('unimind-preview-demo-goal') || JSON.stringify({ title: '金融学核心体系 · 第三阶段', deadline: date(21), courses: [1, 2, 3, 4, 5, 6, 7, 8, 9] }));
 const dashboard: DashData = {
   stats: { streak_days: 18, weekly_activity: heatmapDays.slice(-7).reduce((sum, day) => sum + day.count, 0), accuracy: 82, total_attempted: 2460, attempted_questions: 1280, total_attempts: 2460, last_accuracy: 82, lifetime_accuracy: 79.5, has_attempts: true, is_new_user: new URLSearchParams(location.search).has('new'), today_checked_in: true, checkin_streak: 18, checkin_history: heatmapDays.map(day => ({ date: day.date, checked_in: day.count > 0 })),
     heatmap_days: heatmapDays,
@@ -170,7 +169,6 @@ api.defaults.adapter = async config => {
     case '/ai/dashboard/': data = dashboard; break;
     case '/users/me/checkin/': data = { created: !dashboard.stats.today_checked_in }; if (!dashboard.stats.today_checked_in) dashboard.stats.checkin_streak++; dashboard.stats.today_checked_in = true; break;
     case '/ai/delete-conversation/': history = history.filter(message => message.conversation_id !== payload.conversation_id); delete projectFixtures.assignments[payload.conversation_id]; saveProjects(); break;
-    case '/ai/reset/': break;
     case '/ai/feedback/': history = history.map(message => message.id === payload.message_id ? { ...message, feedback: payload.feedback } : message); break;
     case '/csrf/': data = { csrf_token: 'local-preview' }; break;
     case '/users/institution/me/features/': data = { features: [...Object.values(FEATURES), 'learning.memory.connectors'].filter(feature => !blockedFeatures.includes(feature)), is_platform_admin: false, has_course_catalog: !personalPreview }; break;
@@ -180,11 +178,6 @@ api.defaults.adapter = async config => {
     case '/notifications/clear/': notifications.splice(0); break;
     case '/courses/tags/': data = [...new Set(courses.flatMap(course => course.tags))].map(name => ({ name, count: courses.filter(course => course.tags.includes(name)).length })); break;
     case '/courses/learning-progress/': data = courses.filter(c => c.progress).map(c => ({ course: c.id, ...c.progress, duration: c.duration })); break;
-    case '/courses/learning-goal/': {
-      if (config.method === 'put') { learningGoal = { title: payload.title, deadline: payload.deadline, courses: payload.courses }; sessionStorage.setItem('unimind-preview-demo-goal', JSON.stringify(learningGoal)); }
-      const completed = courses.filter(course => learningGoal?.courses.includes(course.id) && course.progress?.is_finished).length;
-      data = learningGoal ? { ...learningGoal, total_courses: learningGoal.courses.length, completed_courses: completed, progress_percent: learningGoal.courses.length ? Math.round(completed / learningGoal.courses.length * 100) : 0 } : null; break;
-    }
     case '/courses/learning-activity/': data = { today: date(), tracking_started_at: date(-179), days: courseActivity, totals: courses.map(item => ({ course: item.id, watched_seconds: courseActivity.filter(day => day.course === item.id).reduce((sum, day) => sum + day.watched_seconds, 0), completions: courseActivity.filter(day => day.course === item.id).reduce((sum, day) => sum + day.completions, 0) })) }; break;
     case '/courses/watch-later/': data = watchLater; break;
     case '/courses/albums/': data = albums; break;

@@ -21,6 +21,10 @@
     "2.2": {
       "sha256": "01c5ec496d622c640de3c4a9464a8d5158869cf7b756b44cbe8ba0fb0b1a7143",
       "file": "privacy-2.2-en.html"
+    },
+    "2.3": {
+      "sha256": "281f4bba018ee941869c133022508c45f9b8bcfb168a5e9da05afab78353b92e",
+      "file": "privacy-2.3-en.html"
     }
   }
 }

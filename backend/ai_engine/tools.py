@@ -597,8 +597,8 @@ def _make_tool(name, description, schema, impl_summary=""):
     desc = f"{description}\n\n实现逻辑：{impl_summary}" if impl_summary else description
     return {"type": "function", "function": {"name": name, "description": desc, "parameters": schema}}
 
-def get_assistant_tools():
-    """AI 助教 Agent 工具集。"""
+def _xiaoyu_base_tools():
+    """小宇的基础学习工具。"""
     return [
         _make_tool("search_knowledge_tree", "搜索知识点树，按名称或描述查找匹配的知识点。用于回答'XX是什么''有哪些XX'等需要查知识点的问题。", SEARCH_KNOWLEDGE_TREE_SCHEMA,
             impl_summary="模糊匹配 knowledge_point 表的 name 和 description 字段，返回按 relevance 排序的节点列表。支持 subject 过滤。"),
@@ -623,9 +623,9 @@ GET_REPORT_CARD_SCHEMA = {
 }
 
 def get_planner_tools():
-    """学习规划师 Agent 工具集（含助教工具 + 规划专用工具）。"""
+    """小宇的学习与项目工具。"""
     from ai_assistant.services.project_learning_tools import project_learning_tools
-    assistant = [*get_assistant_tools(), *project_learning_tools()]
+    base_tools = [*_xiaoyu_base_tools(), *project_learning_tools()]
     planner_only = [
         _make_tool("read_web_article", "读取用户给出的公开 HTTPS 文章链接，可按关键词挑选原文行。引用时复制该行的 citation。",
             {"type": "object", "properties": {"url": {"type": "string", "maxLength": 3000},
@@ -660,7 +660,7 @@ def get_planner_tools():
             impl_summary="根据知识点编码查询 question 表中同知识点的题目，返回题干摘要和 ID。用于答疑后推荐相似练习题。"),
         # ── F5: 督学工具 ──
     ]
-    return assistant + planner_only
+    return base_tools + planner_only
 
 def get_reviewer_research_tools():
     """Reviewer Agent 研究工具集——在评分前查知识点定义和已有题目。"""
@@ -844,9 +844,6 @@ def get_exam_generator_tools():
             impl_summary="查询 Article 表（按机构隔离），支持标题/内容搜索，返回文章 ID、标题、作者、标签和链接。"),
         _make_tool("render_visual", "在对话中渲染可视化卡片。用于向教师展示确认操作（发送通知等）、选项选择、数据摘要等需要视觉呈现的内容。纯文字问答不需要调用。", RENDER_VISUAL_SCHEMA,
             impl_summary="将可视化数据（type + payload）返回给前端，前端根据 type 渲染到对话流中。常用 type=action_cards 用于让教师确认操作或选择选项。"),
-        # ── F4: 学情报告 ──
-        _make_tool("generate_student_report", "按需为指定学生生成学情报告（时间范围可选）。教师说'生成XXX的报告'或'看看XXX最近学得怎么样'时使用。", GENERATE_STUDENT_REPORT_SCHEMA,
-            impl_summary="聚合学生指定时间范围内的刷题统计、知识雷达图、错题分布、趋势线。通过 _build_report_data(user, date_from, date_to) 获取数据，渲染为 student_report 可视化卡片。"),
     ]
 
 # ── 小宇可视化工具 Schema ──────────────────────────────────────
@@ -856,8 +853,8 @@ RENDER_VISUAL_SCHEMA = {
     "properties": {
         "type": {
             "type": "string",
-            "enum": ["data_card", "latex_derivation", "step_solution", "knowledge_map", "action_cards", "student_report", "practice_result"],
-            "description": "可视化类型。data_card=数据卡片，latex_derivation=数学推导，step_solution=解题步骤，knowledge_map=知识图谱，action_cards=行动引导卡片，student_report=学情报告预览卡片，practice_result=练习批改结果卡片",
+            "enum": ["data_card", "latex_derivation", "step_solution", "knowledge_map", "action_cards", "practice_result"],
+            "description": "可视化类型。data_card=数据卡片，latex_derivation=数学推导，step_solution=解题步骤，knowledge_map=知识图谱，action_cards=行动引导卡片，practice_result=练习批改结果卡片",
         },
         "payload": {
             "type": "object",
@@ -877,7 +874,6 @@ RENDER_VISUAL_SCHEMA = {
                 "    · input（自由输入）：url 可为空字符串。渲染输入框让用户输入自定义文字后发送。仅在确实需要用户自由输入时使用，能用 single 给选项就不要用 input。\n"
                 "    · rating（1-5 评分）：url 含 {rating} 占位符。渲染 5 个数字按钮，用户点几就发几。用于收集满意度或自评。\n"
                 "  选择原则：导航→导航类；用户做选择→reply+single（优先）或多选→reply+multi；确认信息→reply+acknowledge；自由文本→reply+input（少用）；评分→reply+rating。\n"
-                "• student_report: {student_name: string, date_from?: string, date_to?: string, stats: object, radar: array, daily_activity: array, exams: array} — 学情报告预览卡片\n"
                 "• practice_result: {exam_id: number, status: string, status_text: string, total_score: number, max_score: number, correct_rate: number, total_questions: number, graded_count: number, failed_count: number, weak_points: string[], href: string, summary_text: string} — 最近一次练习批改结果卡片"
             ),
         },
@@ -888,28 +884,4 @@ RENDER_VISUAL_SCHEMA = {
         },
     },
     "required": ["type", "payload"],
-}
-
-# ── F4: 学情报告工具 Schema ──────────────────────────────────────
-
-GENERATE_STUDENT_REPORT_SCHEMA = {
-    "type": "object",
-    "properties": {
-        "student_name": {
-            "type": "string",
-            "description": "学生姓名（模糊匹配）。与 student_id 二选一。",
-        },
-        "student_id": {
-            "type": "integer",
-            "description": "学生 ID（精确匹配）。与 student_name 二选一。",
-        },
-        "date_from": {
-            "type": "string",
-            "description": "开始日期（ISO 格式，可选）。不传则默认 30 天前。",
-        },
-        "date_to": {
-            "type": "string",
-            "description": "结束日期（ISO 格式，可选）。不传则默认今天。",
-        },
-    },
 }

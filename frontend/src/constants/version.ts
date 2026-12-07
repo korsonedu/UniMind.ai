@@ -5,5 +5,3 @@ declare const __APP_BUILD__: string;
 export const APP_VERSION: string = __APP_VERSION__;
 export const APP_BUILD: string = __APP_BUILD__;
 export const COPYRIGHT_YEAR = "2019-2026";
-export const COPYRIGHT_ENTITY = "北京融知高科 · UniMind.ai";
-export const BRAND_DESC = "AGENT-DRIVEN EDUCATION PLATFORM";

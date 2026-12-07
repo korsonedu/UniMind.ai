@@ -19,7 +19,7 @@ class CoursePortalTests(TestCase):
         self.other_inst = Institution.objects.create(name='B', slug='portal-b')
         self.user = get_user_model().objects.create_user(username='learner', is_member=True, institution=self.inst)
         self.other = get_user_model().objects.create_user(username='other', is_member=True, institution=self.inst)
-        self.course = Course.objects.create(is_published=True, title='课程', institution=self.inst, video_file='sample.mp4', elo_reward=20)
+        self.course = Course.objects.create(is_published=True, title='课程', institution=self.inst, video_file='sample.mp4')
         self.hidden = Course.objects.create(is_published=True, title='其他机构课程', institution=self.other_inst, video_file='other.mp4')
 
     def call(self, view, method='get', data=None, pk=None, user=None):
@@ -36,7 +36,7 @@ class CoursePortalTests(TestCase):
         second = self.call(VideoProgressUpdateView, 'post', {'is_finished': True}, self.course.pk)
         self.assertNotIn('elo_added', first.data)
         self.user.refresh_from_db()
-        self.assertEqual(self.user.elo_score, 1000)
+        self.assertIsNone(self.user.historical_elo_score)
         activity = self.call(LearningActivityView).data
         self.assertEqual(activity['totals'][0]['watched_seconds'], 15)
         self.assertNotIn('elo_earned', activity['totals'][0])

@@ -7,7 +7,7 @@ from rest_framework.exceptions import AuthenticationFailed, PermissionDenied
 
 from ai_engine.tool_permissions import filter_tools
 from core.utils import apply_institution_filter
-from users.permissions import get_user_capabilities, is_institution_teacher, is_platform_admin
+from users.permissions import get_user_capabilities, is_platform_admin
 
 
 def user(**changes):
@@ -30,7 +30,7 @@ def test_no_identity_or_non_course_student_has_no_tools():
 
 def test_historical_teacher_and_owner_have_no_admin_permission():
     for role in ('teacher', 'owner'):
-        assert not is_institution_teacher(user(institution_id=5, institution=Mock(), institution_role=role))
+        assert not is_platform_admin(user(institution_id=5, institution=Mock(), institution_role=role))
 
 
 def test_course_tools_follow_feature_switches_and_never_open_workbench():
@@ -100,10 +100,8 @@ def test_non_course_direct_learning_requests_are_denied_before_queries():
     from rest_framework.test import APIRequestFactory, force_authenticate
     factory = APIRequestFactory()
     with patch('users.learning.is_course_student', return_value=False):
-        for path in ('/api/ai/dashboard/', '/api/ai/memory/profile/',
-                     '/api/ai/memory/due/', '/api/ai/memory/stats/',
-                     '/api/ai/practice/start/', '/api/ai/grading/grade/'):
-            request = factory.post(path, {}) if '/practice/' in path or '/grading/' in path else factory.get(path)
+        for path in ('/api/ai/dashboard/', '/api/ai/practice/start/'):
+            request = factory.post(path, {}) if '/practice/' in path else factory.get(path)
             force_authenticate(request, user=user())
             assert resolve(path).func(request).status_code == 403
 

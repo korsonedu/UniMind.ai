@@ -1,6 +1,5 @@
 from rest_framework import generics, status, permissions
 from rest_framework.response import Response
-from rest_framework.authtoken.views import ObtainAuthToken
 from rest_framework.authtoken.models import Token
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.views import APIView
@@ -19,7 +18,7 @@ from django.utils import timezone
 from django.conf import settings
 from django.utils.dateparse import parse_datetime
 from core.rate_limit import rate_limit, _get_client_ip
-from core.analytics import active_account_ids, record_event
+from core.analytics import record_event
 from quizzes.utils import safe_int as _safe_int
 import datetime
 import logging
@@ -549,102 +548,8 @@ class DiagnosticReassessView(APIView):
 
 
 # ──────────────────────────────────────────────
-# 平台数据分析 Dashboard（仅超管）
+# 平台数据导出（仅超管）
 # ──────────────────────────────────────────────
-
-class AnalyticsDashboardView(APIView):
-    """平台数据分析 Dashboard，仅超管可见。"""
-    permission_classes = [IsAuthenticated, IsPlatformAdmin]
-
-    def get(self, request):
-        from core.models import DailyPlatformStats, AnalyticsEvent
-        from django.db.models import Sum, Count
-
-        days = _safe_int(request.query_params.get('days'), 30)
-        stats = list(DailyPlatformStats.objects.order_by('-date')[:days])
-
-        # ── 汇总 ──
-        today = stats[0] if stats else None
-        # 当 DailyPlatformStats 为空时，用实时查询兜底
-        if today is None:
-            from .models import User as UserModel
-            from users.models import Workspace
-            accounts = UserModel.objects.filter(workspace_learner__isnull=True)
-            total_users = accounts.filter(is_active=True).count()
-            total_institutions = Workspace.objects.count()
-            day = timezone.localdate()
-            dau = active_account_ids(day, day).count()
-            mau = active_account_ids(day - datetime.timedelta(days=29), day).count()
-            summary = {
-                'total_users': total_users,
-                'total_institutions': total_institutions,
-                'dau': dau,
-                'mau': mau,
-                'day7_retention': 0,
-            }
-        else:
-            summary = {
-                'total_users': today.total_users,
-                'total_institutions': today.total_institutions,
-                'dau': today.dau,
-                'mau': today.mau,
-                'day7_retention': round(today.day7_retention or 0, 4),
-            }
-
-        # ── 趋势 ──
-        trends = [{
-            'date': str(s.date),
-            'dau': s.dau,
-            'new_users': s.new_users,
-            'new_institutions': s.new_institutions,
-            'quiz_attempts': s.quiz_attempts,
-            'quiz_correct_rate': round(s.quiz_correct_rate or 0, 4),
-            'ai_chat_sessions': s.ai_chat_sessions,
-            'course_views': s.course_views,
-            'day1_retention': round(s.day1_retention or 0, 4),
-        } for s in reversed(stats)]
-
-        # ── 功能使用分布（近 N 天事件计数）──
-        from_date = stats[-1].date if stats else timezone.now().date()
-        event_counts = (
-            AnalyticsEvent.objects
-            .filter(created_at__date__gte=from_date)
-            .values('event_type')
-            .annotate(count=Count('id'))
-            .order_by('-count')
-        )
-        feature_breakdown = {e['event_type']: e['count'] for e in event_counts}
-
-        # ── 机构 Top 10（按学生数）──
-        from django.db.models import F, Q
-        from users.models import Workspace
-
-        today_date = timezone.localdate()
-        eligible = Q(
-            memberships__role='student', memberships__is_active=True, memberships__user__is_active=True,
-            memberships__enrollments__service_ends_on__gte=today_date,
-            memberships__enrollments__courses__is_published=True,
-            memberships__enrollments__courses__workspace_content__workspace_id=F('pk'),
-        )
-        top_workspaces = Workspace.objects.filter(
-            is_active=True, institution__is_active=True, service_ends_on__gte=today_date,
-        ).select_related('institution').annotate(
-            student_count=Count('memberships', filter=eligible, distinct=True),
-        ).order_by('-student_count', 'institution_id')[:10]
-        institution_top = [{
-            'id': workspace.institution_id,
-            'name': str(workspace),
-            'student_count': workspace.student_count,
-            'created_at': str(workspace.institution.created_at.date()),
-        } for workspace in top_workspaces]
-
-        return Response({
-            'summary': summary,
-            'trends': trends,
-            'feature_breakdown': feature_breakdown,
-            'institution_top': institution_top,
-        })
-
 
 class AnalyticsExportView(APIView):
     """导出平台分析数据为 CSV，仅超管可见。
@@ -761,7 +666,7 @@ class AccountDeleteView(APIView):
         from ai_assistant.services.dsh_runtime import quota_write_lock
 
         with quota_write_lock(), transaction.atomic():
-            from .models import HistoricalFocusSettings, PushSubscription, UserProfile
+            from .models import HistoricalFocusSettings, HistoricalUserProfile, PushSubscription
 
             account = user
             identities = [account, *User.objects.filter(workspace_learner__account=account)]
@@ -772,7 +677,8 @@ class AccountDeleteView(APIView):
                 user.nickname = ''
                 user.bio = ''
                 user.avatar_seed = ''
-                user.verification_code = ''
+                user.historical_verification_code = ''
+                user.historical_verification_code_sent_at = None
                 user.set_unusable_password()
                 user.is_active = False
                 user.email_verified = False
@@ -784,7 +690,7 @@ class AccountDeleteView(APIView):
                 user.role = 'student'
 
                 # 清空敏感字段
-                user.dashboard_config = {}
+                user.historical_dashboard_config = {}
 
                 user.save()
 
@@ -799,8 +705,9 @@ class AccountDeleteView(APIView):
                     PrismMemory, TaskMemoryState, TaskMemoryObject,
                     UserProfile as AIUserProfile,
                 )
-                from notes.models import Note, Notebook, NoteAISettings, Tag
+                from notes.models import HistoricalAgentNoteBinding, Note, Notebook, NoteAISettings, Tag
                 ConversationProject.objects.filter(user=user).delete()
+                HistoricalAgentNoteBinding.objects.filter(user=user).delete()
                 Note.objects.filter(user=user).delete()
                 Notebook.objects.filter(user=user).delete()
                 NoteAISettings.objects.filter(user=user).delete()
@@ -811,13 +718,14 @@ class AccountDeleteView(APIView):
                 AIChatMessage.objects.filter(user=user).delete()
                 AgentMemory.objects.filter(user=user).delete()
                 ActionCardInteraction.objects.filter(user=user).delete()
-                UserProfile.objects.filter(user=user).delete()
+                HistoricalUserProfile.objects.filter(user=user).delete()
                 AIUserProfile.objects.filter(user=user).delete()
 
                 # 学习数据
                 from quizzes.models import (
                     UserQuestionStatus, QuizExam, ReviewLog,
                     UserKnowledgeState, MemorixProfile, KnowledgePointAnnotation, PracticeSubmission,
+                    StudentHealthSnapshot,
                 )
                 UserQuestionStatus.objects.filter(user=user).delete()
                 QuizExam.objects.filter(user=user).delete()
@@ -826,6 +734,13 @@ class AccountDeleteView(APIView):
                 MemorixProfile.objects.filter(user=user).delete()
                 KnowledgePointAnnotation.objects.filter(user=user).delete()
                 PracticeSubmission.objects.filter(user=user).delete()
+                StudentHealthSnapshot.objects.filter(user=user).delete()
+
+                from courses.models import LearningGoal
+                from interviews.models import InterviewSession, ResumeRecord
+                LearningGoal.objects.filter(user=user).delete()
+                InterviewSession.objects.filter(user=user).delete()
+                ResumeRecord.objects.filter(user=user).delete()
 
                 # 其他关联
                 from notifications.models import Notification
@@ -861,6 +776,8 @@ class AccountDeleteView(APIView):
                 user_agent=request.META.get('HTTP_USER_AGENT', '')[:500],
                 detail=f'Account {user.id} deleted and anonymized',
             )
+            from ai_assistant.services.state.legacy_memory_cleanup import delete_legacy_mem0_data
+            delete_legacy_mem0_data(identity.pk for identity in identities)
 
         security_logger.info(f'Account deleted: user_id={user.id}')
 

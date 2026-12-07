@@ -21,7 +21,6 @@ from users.models import AIUsageReservation
 from ai_assistant.services.runtime.ulr_config import ulr_enabled
 
 logger = logging.getLogger(__name__)
-ASSISTANCE = ['independent', 'hint', 'guided', 'unknown']
 
 
 def available_project_tasks(project):

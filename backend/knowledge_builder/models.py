@@ -254,7 +254,6 @@ class BlockResource(models.Model):
     excerpt = models.TextField(blank=True)
     course_id = models.PositiveIntegerField(null=True, blank=True)
     library_resource_id = models.PositiveIntegerField(null=True, blank=True)
-    marketplace_listing_id = models.PositiveIntegerField(null=True, blank=True)
     origin = models.CharField(max_length=16, choices=[('auto', 'auto'), ('manual', 'manual')], default='manual')
     match_method = models.CharField(max_length=24, blank=True, default='')
     match_score = models.FloatField(default=0.0)

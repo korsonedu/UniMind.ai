@@ -40,15 +40,6 @@ def is_platform_admin(user) -> bool:
         return False
 
 
-def is_institution_admin(user) -> bool:
-    """兼容旧调用；历史机构角色不再授予后台权限。"""
-    return is_platform_admin(user)
-
-
-def is_institution_teacher(user) -> bool:
-    return is_platform_admin(user)
-
-
 def is_member_or_admin(user) -> bool:
     return bool(user and user.is_authenticated and user.is_active)
 
@@ -133,11 +124,3 @@ class IsAdminWriteMemberRead(permissions.BasePermission):
         if request.method in permissions.SAFE_METHODS:
             return IsMember().has_permission(request, view)
         return is_platform_admin(request.user)
-
-
-class IsInstitutionAdmin(IsPlatformAdmin):
-    """旧权限名兼容，权限仅授予平台管理员。"""
-
-
-class IsInstitutionTeacher(IsPlatformAdmin):
-    pass

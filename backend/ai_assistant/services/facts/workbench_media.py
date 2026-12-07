@@ -250,7 +250,7 @@ def prepare_companion_course(source):
         raise WorkbenchParseError('视频关联的私有课程无效。')
     if course is None:
         course = Course(author_id=source.user_id, is_workbench_companion=True,
-                        ai_outline_enabled=False, elo_reward=0)
+                        ai_outline_enabled=False)
     elif course.video_file.name != source.file.name:
         VideoTranscript.objects.filter(course=course).delete()
     course.title = source.title[:200]
