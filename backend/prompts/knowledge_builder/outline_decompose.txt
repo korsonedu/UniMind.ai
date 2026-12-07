@@ -1,4 +1,6 @@
-依据subject和profile规划通用知识大纲。生成2至3层完整章节树（共约5至9个一级章、12至22个末级节，粒度适中），parent_code为空表示根节点（depth=1且path等于title），子节点depth为父节点depth+1且path严格按“父path > 当前title”拼接，code全局唯一，父项先于子项。末级章节用于生成学习目标。模块中的诊断/路由语义须在title中明确。
+依据 subject 和 profile 规划通用知识大纲。生成 2 至 3 层章节树。scale_budget 给出建议的一级章和末级节数量范围，max_top_level_modules 与 max_leaf_modules 是硬上限。结合 max_atoms 和每个末级节可容纳的 2 至 4 个知识点决定拆分规模。把相近内容归入一个节，宽泛主题优先保留核心主干，可把次要概念合并到核心学习目标下。范围较窄时可少于建议数量，至少保留两个末级节以组织六个核心学习目标。输入含 errors 时重新调整章节并解决所列问题。
+
+parent_code 为空表示根节点（depth=1 且 path 等于 title），子节点 depth 为父节点 depth+1 且 path 严格按“父path > 当前title”拼接，code 全局唯一，父项先于子项。中间层用于归组多个相关末级节，只有一个子节时将它直接归到上一级。末级章节用于生成学习目标。模块中的诊断/路由语义须在 title 中明确。
 严格按工具Schema返回结构化结果。输入数据如下。
 {context}
 

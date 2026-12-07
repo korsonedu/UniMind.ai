@@ -13,12 +13,17 @@ FAST_MAX_CHUNKS = 30
 FAST_MAX_CHARS = 25_000
 CITE_KEY_PATTERN = re.compile(r"S[1-9][0-9]*#C(?:0|[1-9][0-9]*)\Z")
 VISUAL_PLACEHOLDER = r"\[(扫描页|图片资料) P\.[1-9][0-9]*\]"
+# Explicit Unicode whitespace keeps the readability filter identical in Python and the database.
+_WHITESPACE = (
+    "[\t\n\v\f\r\x1c\x1d\x1e\x1f \x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005"
+    "\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000]"
+)
+NONREADABLE_SOURCE_CONTENT = rf"^{_WHITESPACE}*({VISUAL_PLACEHOLDER}{_WHITESPACE}*)?$"
 MISSING_SOURCE_TEXT = '所选资料缺少可读正文。请先识别扫描件或图片中的文字，或更换资料。'
 
 
 def has_readable_text(chunk):
-    content = chunk.content.strip()
-    return bool(content) and re.fullmatch(VISUAL_PLACEHOLDER, content) is None
+    return re.fullmatch(NONREADABLE_SOURCE_CONTENT, chunk.content) is None
 
 
 @dataclass(frozen=True)

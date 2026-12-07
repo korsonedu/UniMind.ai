@@ -357,12 +357,19 @@ def test_render_messages_hoists_static_prefix_into_system_prompt_for_kv_cache():
     from knowledge_builder.prompts import render_messages
 
     profile = get_profile("institution_mechanism_theory").as_dict()
-    catalog = [{"code": "A0", "name": "核心定义"}, {"code": "A1", "name": "募集流程"}]
-    s1, u1 = render_messages("edge_classify", {"subject": "私募", "profile": profile, "atom_catalog": catalog, "pairs": [[{"code": "A0", "name": "核心定义"}, {"code": "A1", "name": "募集流程"}]]})
-    s2, u2 = render_messages("edge_classify", {"subject": "私募", "profile": profile, "atom_catalog": catalog, "pairs": [[{"code": "A1", "name": "募集流程"}, {"code": "A0", "name": "核心定义"}]]})
+    first_catalog = [{"code": "A0", "name": "核心定义"}, {"code": "A1", "name": "募集流程"}]
+    second_catalog = [{"code": "A1", "name": "募集流程"}, {"code": "A2", "name": "信息披露"}]
+    context = {"subject": "私募", "profile": profile}
+    s1, u1 = render_messages("edge_classify", {
+        **context, "atom_catalog": first_catalog, "pairs": [[{"code": "A0"}, {"code": "A1"}]],
+    })
+    s2, u2 = render_messages("edge_classify", {
+        **context, "atom_catalog": second_catalog, "pairs": [[{"code": "A1"}, {"code": "A2"}]],
+    })
     assert s1 == s2
-    assert "atom_catalog" in s1 and "核心定义" in s1
-    assert "atom_catalog" not in u1 and u1 != u2
+    assert '"subject":"私募"' in s1 and "核心定义" not in s1
+    assert '"atom_catalog":' in u1 and "核心定义" in u1 and "信息披露" not in u1
+    assert '"atom_catalog":' in u2 and "信息披露" in u2 and "核心定义" not in u2
 
     summaries = [{"code": "B01", "short_title": "基础", "is_entry_block": True, "atom_names": ["核心定义"]}]
     b1_sys, b1_user = render_messages("intrablock_steps", {"subject": "私募", "profile": profile, "block_summaries": summaries, "block": {"code": "B01"}})

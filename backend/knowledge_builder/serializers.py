@@ -65,6 +65,10 @@ class IntakeMessageSerializer(serializers.Serializer):
 
 class RequirementIntakeSerializer(serializers.Serializer):
     subject = serializers.CharField(max_length=200, trim_whitespace=True)
+    project_id = serializers.IntegerField(min_value=1, max_value=2**63 - 1, required=False)
+    source_ids = serializers.ListField(
+        child=serializers.UUIDField(), required=False, default=list, validators=[validate_unique_source_ids],
+    )
     mode = serializers.ChoiceField(choices=('card', 'chat'), default='card')
     messages = IntakeMessageSerializer(many=True, required=False, max_length=40)
     card_answers = serializers.JSONField(required=False, default=dict, validators=[validate_json_object])
@@ -74,13 +78,16 @@ class RequirementIntakeSerializer(serializers.Serializer):
 
     def validate(self, attrs):
         try:
-            json.dumps(attrs, allow_nan=False)
+            json.dumps({key: value for key, value in attrs.items() if key != 'source_ids'}, allow_nan=False)
         except (ValueError, TypeError):
             raise serializers.ValidationError('JSON 中不能包含非有限数值。')
         return attrs
 
     class Meta:
-        fields = ('subject', 'mode', 'messages', 'card_answers', 'self_report', 'diagnostic_questions', 'diagnostic_answers')
+        fields = (
+            'subject', 'project_id', 'source_ids', 'mode', 'messages', 'card_answers', 'self_report',
+            'diagnostic_questions', 'diagnostic_answers',
+        )
 
 
 class BuildSummarySerializer(serializers.ModelSerializer):

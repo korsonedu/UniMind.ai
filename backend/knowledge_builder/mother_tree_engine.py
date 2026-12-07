@@ -22,10 +22,13 @@ from .graph_math import (
     derive_step_anchored_interfaces, find_transitive_strong_edges, normalize_embeddings,
     reduce_and_layer_block_graph,
 )
+from .schemas import EDGE_CLASSIFY_BATCH_SIZE, EDGE_REPAIR_BATCH_SIZE
+from .scale import derive_scale_budget
 from .source_corpus import FAST_MAX_CHARS, FAST_MAX_CHUNKS, SourceCorpus, select_build_track
 from .validators import (
-    flag_tool_cross_module_strong_edges, validate_atoms, validate_block_repair_plan,
-    validate_edges, validate_grounded_citations, validate_steps,
+    BLOCK_COUNT_OUTSIDE_BOUNDS,
+    edge_pair_key, find_edge_conflicts, flag_tool_cross_module_strong_edges,
+    validate_atoms, validate_block_repair_plan, validate_grounded_citations, validate_steps,
 )
 
 
@@ -33,6 +36,9 @@ CHECKPOINT_KEY = "mother_tree_v1"
 OUTPUT_CONTRACT = "mother_tree_v1"
 PAIR_BATCH_SIZE = 20
 DEDUP_MIN_COSINE = 0.88
+EXTRACTION_MAX_CHUNKS = 6
+EXTRACTION_MAX_CHARS = 8_000
+UNGROUNDED_MIN_ATOMS = 6
 
 
 def _default_ask(name, context, operation):
@@ -75,11 +81,11 @@ def _pair(row):
     return row["from_atom"], row["to_atom"]
 
 
-def _chunk_batches(chunks):
+def _chunk_batches(chunks, *, max_chunks=FAST_MAX_CHUNKS, max_chars=FAST_MAX_CHARS):
     batch = []
     chars = 0
     for chunk in chunks:
-        if batch and (len(batch) >= FAST_MAX_CHUNKS or chars + chunk.char_count > FAST_MAX_CHARS):
+        if batch and (len(batch) >= max_chunks or chars + chunk.char_count > max_chars):
             yield batch
             batch, chars = [], 0
         batch.append(chunk)
@@ -94,21 +100,24 @@ def _source_nodes(corpus):
         toc = {}
         fallback_refs = {}
 
-        def visit(children, path):
+        def visit(children, path, ancestors):
             for row in children:
                 heading_path = (*path, row["title"])
-                toc[str(row["node_id"])] = (heading_path, row.get("summary", ""))
-                visit(row.get("children") or [], heading_path)
+                node_id = str(row["node_id"])
+                node_path = (*ancestors, node_id)
+                toc[node_id] = (heading_path, node_path, row.get("summary", ""))
+                visit(row.get("children") or [], heading_path, node_path)
 
-        visit(doc.toc_tree, ())
-        toc_by_path = {path: node for node, (path, _) in toc.items()}
+        visit(doc.toc_tree, (), ())
+        toc_by_path = {path: node for node, (path, _, _) in toc.items()}
         for chunk in doc.chunks:
             path = tuple(chunk.heading_path)
+            node_path = ()
             summary = ""
             node_id = chunk.section_node_id if chunk.section_node_id in toc else toc_by_path.get(path)
             if node_id in toc:
                 ref = f"{doc.alias}#N:{node_id}"
-                path, summary = toc[node_id]
+                path, node_path, summary = toc[node_id]
             elif path:
                 ref = fallback_refs.setdefault(path, chunk.cite_key)
             else:
@@ -116,7 +125,8 @@ def _source_nodes(corpus):
             row = nodes.setdefault(ref, {
                 "source_node_ref": ref, "source_id": doc.source_id,
                 "title": path[-1] if path else chunk.locator_label,
-                "heading_path": list(path), "summary": summary or chunk.content[:200], "cite_keys": [],
+                "heading_path": list(path), "node_path": list(node_path),
+                "summary": summary or chunk.content[:200], "cite_keys": [],
             })
             row["cite_keys"].append(chunk.cite_key)
     return nodes
@@ -127,25 +137,51 @@ def _leaves(modules):
     return [module for module in modules if module["code"] not in parents]
 
 
+def _skeleton_scale_errors(modules, budget, track):
+    root_count = sum(not module["parent_code"] for module in modules)
+    leaf_count = len(_leaves(modules))
+    errors = [
+        f"{label}: {count} exceeds scale limit {budget[key]}"
+        for label, count, key in (
+            ("top-level modules", root_count, "max_top_level_modules"),
+            ("leaf modules", leaf_count, "max_leaf_modules"),
+        )
+        if count > budget[key]
+    ]
+    if track == "ungrounded" and leaf_count * budget["max_atoms_per_leaf"] < UNGROUNDED_MIN_ATOMS:
+        errors.append(f"leaf modules: need enough sections for {UNGROUNDED_MIN_ATOMS} atoms within the per-leaf budget")
+    return errors
+
+
+def _bounded_modules(call, name, payload):
+    modules = normalize_modules(call(name, payload, "knowledge_tree_decompose")["modules"])
+    errors = _skeleton_scale_errors(modules, payload["scale_budget"], payload["track"])
+    if errors:
+        modules = normalize_modules(call(name, {**payload, "errors": errors}, "knowledge_tree_decompose")["modules"])
+        errors = _skeleton_scale_errors(modules, payload["scale_budget"], payload["track"])
+        if errors:
+            raise PipelineRepairExhaustedError(f"{name}: " + " | ".join(errors))
+    return modules
+
+
 def _build_skeleton(call, context, corpus, track):
     if track == "ungrounded":
-        modules = normalize_modules(call("outline_decompose", context, "knowledge_tree_decompose")["modules"])
+        modules = _bounded_modules(call, "outline_decompose", context)
         return {"modules": modules, "chunk_keys_by_module": {}}
 
     nodes = _source_nodes(corpus)
     if track == "fast":
-        raw_modules = [{
+        modules = normalize_modules([{
             "code": "M01", "title": context["subject"], "parent_code": "",
             "source_node_refs": list(nodes), "order": 0,
-        }]
+        }])
     else:
-        raw_modules = call("source_skeleton_merge", {
+        modules = _bounded_modules(call, "source_skeleton_merge", {
             **context, "sources": [
                 {**doc.to_ref_dict(), "summary": doc.summary} for doc in corpus.documents if doc.chunks
             ],
             "source_nodes": list(nodes.values()),
-        }, "knowledge_tree_decompose")["modules"]
-    modules = normalize_modules(raw_modules)
+        })
     for module in modules:
         unknown = set(module["source_node_refs"]) - nodes.keys()
         if unknown:
@@ -268,17 +304,73 @@ def _deduplicate(call, context, atoms, chunk_index, embed_fn):
     return merged
 
 
+def _atom_limits(modules, budget, track):
+    leaves = _leaves(modules)
+    if track == "fast":
+        # The fast path's one synthetic module stands for the entire corpus.
+        return {leaves[0]["code"]: budget["max_atoms"]}
+    per_leaf, extra = divmod(budget["max_atoms"], len(leaves))
+    return {
+        module["code"]: min(budget["max_atoms_per_leaf"], per_leaf + (index < extra))
+        for index, module in enumerate(leaves)
+    }
+
+
+def _atom_scale_errors(atoms, limits):
+    counts = Counter(atom["module_code"] for atom in atoms)
+    return [
+        f"{code}: {count} atoms exceeds leaf budget {limits[code]}"
+        if code in limits else f"{code}: atoms must belong to a leaf module"
+        for code, count in counts.items()
+        if code not in limits or count > limits[code]
+    ]
+
+
+def _selected_chunk_keys(source_nodes, requirements):
+    selected = requirements.get("scope_source_nodes")
+    if not isinstance(selected, list):
+        return set()
+    paths = defaultdict(list)
+    for item in selected:
+        if not isinstance(item, dict) or not isinstance(item.get("heading_path"), list):
+            continue
+        if item["heading_path"] and all(isinstance(part, str) for part in item["heading_path"]):
+            path = " > ".join(item["heading_path"])
+            paths[str(item.get("source_id"))].append((str(item.get("source_node_id")), path))
+
+    def matches(row, node_id, path):
+        if row["node_path"]:
+            return node_id in row["node_path"]
+        heading = " > ".join(row["heading_path"])
+        return heading == path or heading.startswith(f"{path} > ")
+
+    return {
+        key for row in source_nodes.values()
+        if any(matches(row, node_id, path) for node_id, path in paths.get(row["source_id"], ()))
+        for key in row["cite_keys"]
+    }
+
+
 def _build_atoms(call, context, corpus, track, skeleton, profile, embed_fn):
     modules = skeleton["modules"]
+    leaves = _leaves(modules)
+    budget = context["scale_budget"]
+    limits = _atom_limits(modules, budget, track)
     atoms = []
     if track == "ungrounded":
-        for module in _leaves(modules):
-            atoms.extend(call("atom_generate", {
+        target, extra = divmod(budget["min_atoms"], len(leaves))
+        for index, module in enumerate(leaves):
+            limit = limits[module["code"]]
+            generated = call("atom_generate", {
                 **context, "outline": modules, "module": module,
+                "target_atoms_for_module": min(limit, max(budget["min_atoms_per_leaf"], target + (index < extra))),
+                "max_atoms_for_module": limit,
                 "existing_names": [atom["name"] for atom in atoms],
-            }, "knowledge_tree_decompose")["atoms"])
+            }, "knowledge_tree_decompose")["atoms"]
+            atoms.extend(generated[:limit])
         for attempt in range(3):
-            errors = validate_atoms(atoms, modules, profile, require_rich=True)
+            errors = validate_atoms(atoms, modules, profile, min_atoms=UNGROUNDED_MIN_ATOMS, require_rich=True)
+            errors += _atom_scale_errors(atoms, limits)
             if not errors:
                 return {"modules": modules, "atoms": [
                     {**atom, "grounding_mode": "ungrounded", "evidence_chunk_keys": [],
@@ -287,23 +379,51 @@ def _build_atoms(call, context, corpus, track, skeleton, profile, embed_fn):
                 ]}
             if attempt < 2:
                 atoms = call("atom_repair", {
-                    **context, "modules": modules, "current": atoms, "errors": errors,
+                    **context, "modules": modules, "current": atoms, "errors": errors, "atom_limits_by_module": limits,
                 }, "knowledge_tree_repair")["atoms"]
         raise PipelineRepairExhaustedError("atom_repair: " + " | ".join(errors))
 
     chunk_index = corpus.chunk_index_map
-    for module in _leaves(modules):
-        chunks = [chunk_index[key] for key in skeleton["chunk_keys_by_module"][module["code"]]]
-        for batch in _chunk_batches(chunks):
-            atoms.extend(_extract_atoms(call, context, module, batch, allow_empty=track == "full"))
+    source_nodes = _source_nodes(corpus)
+    selected_keys = _selected_chunk_keys(source_nodes, context["requirements"])
+
+    def outside_focus(atom):
+        return selected_keys.isdisjoint(atom["evidence_chunk_keys"])
+
+    for module in leaves:
+        code = module["code"]
+        # The single fast-track module spans the corpus, but one call can only
+        # emit a small batch of rich atom records within the output budget.
+        batch_limit = min(limits[code], 6) if track == "fast" else limits[code]
+        chunks = [chunk_index[key] for key in skeleton["chunk_keys_by_module"][code]]
+        for batch in _chunk_batches(chunks, max_chunks=EXTRACTION_MAX_CHUNKS, max_chars=EXTRACTION_MAX_CHARS):
+            extracted = _extract_atoms(call, {
+                **context, "max_atoms_for_module": batch_limit,
+                "preferred_chunk_keys": [chunk.cite_key for chunk in batch if chunk.cite_key in selected_keys],
+            }, module, batch, allow_empty=track == "full")
+            atoms.extend(sorted(extracted, key=outside_focus)[:batch_limit])
+    if selected_keys:
+        # Dedup uses the first member's module when a selected and unselected
+        # section contain equivalent goals. Prefer ownership by the selection.
+        atoms.sort(key=outside_focus)
     for index, atom in enumerate(atoms, 1):
         atom["code"] = f"A{index:04d}"
         atom["order"] = index - 1
     if track == "full":
         atoms = _deduplicate(call, context, atoms, chunk_index, embed_fn)
 
+    # Keep selected evidence first, then the model's ranking within each batch.
+    retained = []
+    retained_counts = Counter()
+    for atom in atoms:
+        code = atom["module_code"]
+        if retained_counts[code] < limits[code]:
+            retained.append(atom)
+            retained_counts[code] += 1
+    atoms = retained
+
     # A fully redundant leaf can disappear when all its atoms merge into another leaf.
-    refs_by_chunk = {key: ref for ref, row in _source_nodes(corpus).items() for key in row["cite_keys"]}
+    refs_by_chunk = {key: ref for ref, row in source_nodes.items() for key in row["cite_keys"]}
     cited_refs = defaultdict(dict)
     for atom in atoms:
         cited_refs[atom["module_code"]].update(
@@ -349,6 +469,21 @@ def _edge_atom_view(atom):
     keys = ("code", "name", "goal_statement", "parent_path", "key_elements", "prerequisites_hint",
             "kind", "overview_role", "point_question", "parent_question", "module_code")
     return {key: atom[key] for key in keys}
+
+
+def _edge_review_atom(atom):
+    row = {
+        "code": atom["code"], "module_code": atom["module_code"],
+        "name": atom["name"][:64], "goal_statement": atom["goal_statement"][:96],
+        "key_elements": [item[:28] for item in atom["key_elements"][:2]],
+    }
+    if atom["prerequisites_hint"]:
+        row["prerequisites_hint"] = [item[:28] for item in atom["prerequisites_hint"][:2]]
+    if atom["kind"] != "概念":
+        row["kind"] = atom["kind"]
+    if atom["overview_role"] != "concrete":
+        row["overview_role"] = atom["overview_role"]
+    return row
 
 
 def audit_strong_edges(call, context, atoms, edges, *, adversarial=False, eligible=None):
@@ -406,42 +541,182 @@ def audit_strong_edges(call, context, atoms, edges, *, adversarial=False, eligib
     ], retained)
 
 
+def _conflict_pairs(conflict, current, allowed, atom_index):
+    target = conflict.synthesis_target
+    if target is None:
+        return conflict.pairs & allowed
+    candidates = set()
+    for pair in allowed:
+        if target not in pair:
+            continue
+        source = pair[1] if target == pair[0] else pair[0]
+        if atom_index[source]["overview_role"] == "synthesis":
+            continue
+        edge = current.get(pair)
+        if edge and edge["edge_strength"] == "strong" and edge["to_atom"] == target:
+            continue
+        candidates.add(pair)
+    return candidates
+
+
+def _conflict_pair_batches(pairs):
+    adjacent = defaultdict(list)
+    for pair in sorted(pairs):
+        for code in pair:
+            adjacent[code].append(pair)
+    seen = set()
+    for seed in adjacent:
+        if seed in seen:
+            continue
+        queue = deque([seed])
+        seen.add(seed)
+        component = {}
+        while queue:
+            code = queue.popleft()
+            for pair in adjacent[code]:
+                component[pair] = None
+                for peer in pair:
+                    if peer not in seen:
+                        queue.append(peer)
+                        seen.add(peer)
+        ordered = list(component)
+        for start in range(0, len(ordered), EDGE_REPAIR_BATCH_SIZE):
+            yield ordered[start:start + EDGE_REPAIR_BATCH_SIZE]
+
+
+def _repair_edge_conflicts(call, context, edges, conflicts, allowed, atom_index, profile, stamp_similarity):
+    current = {edge_pair_key(edge): edge for edge in edges}
+
+    def conflict_scopes():
+        return [(conflict, _conflict_pairs(conflict, current, allowed, atom_index)) for conflict in conflicts]
+
+    scopes = conflict_scopes()
+    pairs = set().union(*(scope for _, scope in scopes))
+    for batch in _conflict_pair_batches(pairs):
+        batch_pairs = set(batch)
+        relevant = [(conflict, scope) for conflict, scope in scopes if scope & batch_pairs]
+        if not relevant:
+            continue
+        editable = batch_pairs.intersection(set().union(*(scope for _, scope in relevant)))
+        batch = [pair for pair in batch if pair in editable]
+        codes = set().union(*batch)
+        neighbors = [edge for pair, edge in current.items() if pair not in editable and codes.intersection(pair)]
+        # Context can inform the decision, but does not expand the writable batch.
+        neighbors.sort(key=lambda edge: edge["edge_strength"] != "strong")
+        neighbors = neighbors[:EDGE_REPAIR_BATCH_SIZE]
+        codes.update(code for edge in neighbors for code in _pair(edge))
+        result = call("edge_cycle_resolve", {
+            **context, "atoms": [_edge_review_atom(atom_index[code]) for code in sorted(codes)],
+            "current": [current[pair] for pair in batch if pair in current],
+            "neighbors": [{key: edge[key] for key in ("from_atom", "to_atom", "edge_strength")} for edge in neighbors],
+            "errors": [conflict.message for conflict, _ in relevant],
+            "candidate_pairs": [list(pair) for pair in batch],
+            "contrast_count": sum(edge["edge_strength"] == "contrast" for edge in current.values()),
+            "edge_count": len(current),
+        }, "knowledge_tree_repair")
+        returned = set()
+        for edge in result["edges"]:
+            pair = edge_pair_key(edge)
+            if pair not in editable or pair in returned:
+                raise InvariantViolationError("edge_cycle_resolve must return unique pairs from the local candidate batch")
+            returned.add(pair)
+            if edge["edge_strength"] == "none":
+                current.pop(pair, None)
+            else:
+                current[pair] = stamp_similarity(edge)
+        if returned:
+            conflicts = find_edge_conflicts(list(current.values()), list(atom_index.values()), profile, strict_rules=True)
+            scopes = conflict_scopes()
+    return list(current.values())
+
+
+def _review_synthesis_roles(call, context, edges, conflicts, allowed, atom_index, similarity):
+    concrete_codes = set()
+    for conflict in conflicts:
+        code = conflict.synthesis_target
+        incoming = [edge for edge in edges if edge["to_atom"] == code and edge["edge_strength"] == "strong"]
+        accepted = {edge["from_atom"] for edge in incoming}
+        peers = {
+            peer for pair in allowed if code in pair for peer in pair
+            if peer != code and atom_index[peer]["overview_role"] != "synthesis"
+        }
+        nearest = sorted(peers, key=lambda peer: (peer not in accepted, -similarity(peer, code), peer))[:12]
+        atom = atom_index[code]
+        decision = call("synthesis_role_review", {
+            **{key: context[key] for key in ("subject", "profile", "output_contract") if key in context},
+            "target": {
+                **_edge_review_atom(atom), "point_question": atom["point_question"][:160],
+                "goal_statement": atom["goal_statement"][:240],
+                "key_elements": [item[:80] for item in atom["key_elements"][:4]],
+            },
+            "accepted_incoming": incoming,
+            "candidates": [_edge_review_atom(atom_index[peer]) for peer in nearest],
+        }, "knowledge_tree_repair")
+        if decision["code"] != code or not decision["rationale"].strip():
+            raise InvariantViolationError("synthesis_role_review must name the target and give a reason")
+        if decision["overview_role"] == "concrete":
+            concrete_codes.add(code)
+    return concrete_codes
+
+
+def _apply_synthesis_role_reviews(atoms, concrete_codes):
+    codes = set(concrete_codes)
+    if not codes <= {atom["code"] for atom in atoms if atom["overview_role"] == "synthesis"}:
+        raise InvariantViolationError("synthesis role review references an unknown or non-synthesis atom")
+    return [{**atom, "overview_role": "concrete"} if atom["code"] in codes else atom for atom in atoms]
+
+
 def _classify_edges(call, context, atoms, views, profile, track):
+    """Return audited edges and apply any accepted role reviews to the working atom list."""
+    context = {key: context[key] for key in ("subject", "requirements", "profile", "track", "output_contract") if key in context}
     vectors = views["namegoal"]
     cosine = np.clip(vectors @ vectors.T, -1.0, 1.0)
     pairs = _candidate_pairs(atoms, cosine, track)
-    catalog = [_edge_atom_view(atom) for atom in atoms]
-    edges = []
-    for start in range(0, len(pairs), PAIR_BATCH_SIZE):
-        indices = pairs[start:start + PAIR_BATCH_SIZE]
-        batch = [[{key: atoms[i][key] for key in ("code", "name")} for i in pair] for pair in indices]
-        result = call("edge_classify", {**context, "atom_catalog": catalog, "pairs": batch},
-                      "knowledge_tree_edges")
-        rows = _exact_rows(result["edges"], (frozenset(atom["code"] for atom in pair) for pair in batch),
-                           lambda row: frozenset(_pair(row)), "edge_classify")
-        edges.extend(row for row in rows.values() if row["edge_strength"] != "none")
-
+    atom_index = {atom["code"]: atom for atom in atoms}
+    catalog = [_edge_review_atom(atom) for atom in atoms]
     index = {atom["code"]: i for i, atom in enumerate(atoms)}
-    allowed = {frozenset((atoms[i]["code"], atoms[j]["code"])) for i, j in pairs}
+
+    def similarity(source, target):
+        return float(cosine[index[source], index[target]])
+
+    def stamp_similarity(edge):
+        return {**edge, "similarity": similarity(*_pair(edge))}
+
+    allowed = {tuple(sorted((atoms[i]["code"], atoms[j]["code"]))) for i, j in pairs}
+    edges = []
+    for start in range(0, len(pairs), EDGE_CLASSIFY_BATCH_SIZE):
+        indices = pairs[start:start + EDGE_CLASSIFY_BATCH_SIZE]
+        batch = [[{"code": catalog[i]["code"]} for i in pair] for pair in indices]
+        neighborhood = sorted({i for pair in indices for i in pair})
+        result = call("edge_classify", {
+            **context, "atom_catalog": [catalog[i] for i in neighborhood], "pairs": batch,
+        }, "knowledge_tree_edges")
+        expected = (tuple(sorted(atom["code"] for atom in pair)) for pair in batch)
+        rows = _exact_rows(result["edges"], expected, edge_pair_key, "edge_classify")
+        edges.extend(stamp_similarity(row) for row in rows.values() if row["edge_strength"] != "none")
+
     for attempt in range(3):
-        if any(frozenset(_pair(edge)) not in allowed for edge in edges):
-            raise InvariantViolationError("edge repair returned a pair outside candidate recall")
-        edges = [
-            {**edge, "similarity": float(cosine[index[edge["from_atom"]], index[edge["to_atom"]]])}
-            for edge in edges
-        ]
-        errors = validate_edges(edges, atoms, profile, strict_rules=True)
-        if not errors:
+        conflicts = find_edge_conflicts(edges, atoms, profile, strict_rules=True)
+        audited = False
+        if not conflicts:
             edges = audit_strong_edges(call, context, atoms, edges, adversarial=track != "fast")
-            errors = validate_edges(edges, atoms, profile, strict_rules=True)
-            if not errors:
+            audited = True
+            conflicts = find_edge_conflicts(edges, atoms, profile, strict_rules=True)
+            if not conflicts:
                 return edges
         if attempt < 2:
-            edges = [edge for edge in call("edge_cycle_resolve", {
-                **context, "atoms": catalog, "current": edges, "errors": errors,
-                "candidate_pairs": [[atoms[i]["code"], atoms[j]["code"]] for i, j in pairs],
-            }, "knowledge_tree_repair")["edges"] if edge["edge_strength"] != "none"]
-    raise PipelineRepairExhaustedError("atom_edges: " + " | ".join(errors))
+            edges = _repair_edge_conflicts(call, context, edges, conflicts, allowed, atom_index, profile, stamp_similarity)
+    if all(conflict.synthesis_target is not None for conflict in conflicts) and not audited:
+        edges = audit_strong_edges(call, context, atoms, edges, adversarial=track != "fast")
+        conflicts = find_edge_conflicts(edges, atoms, profile, strict_rules=True)
+    if conflicts and all(conflict.synthesis_target is not None for conflict in conflicts):
+        concrete_codes = _review_synthesis_roles(call, context, edges, conflicts, allowed, atom_index, similarity)
+        reviewed_atoms = _apply_synthesis_role_reviews(atoms, concrete_codes)
+        conflicts = find_edge_conflicts(edges, reviewed_atoms, profile, strict_rules=True)
+        if not conflicts:
+            atoms[:] = reviewed_atoms
+            return edges
+    raise PipelineRepairExhaustedError("atom_edges: " + " | ".join(conflict.message for conflict in conflicts))
 
 
 def _name_blocks(call, context, blocks, atom_index):
@@ -460,21 +735,25 @@ def _name_blocks(call, context, blocks, atom_index):
     return named
 
 
-def _build_blocks(call, context, atoms, atom_edges, views, corpus, track):
+def _scaled_block_bounds(atom_count, track, budget):
+    bounds = adaptive_block_bounds(atom_count, track)
+    bounds["max_blocks"] = min(bounds["max_blocks"], budget["max_blocks"])
+    if atom_count >= budget["min_atoms"]:
+        bounds["min_blocks"] = max(bounds["min_blocks"], min(budget["min_blocks"], bounds["max_blocks"]))
+    bounds["target_blocks"] = min(bounds["max_blocks"], max(bounds["min_blocks"], bounds["target_blocks"]))
+    return bounds
+
+
+def _build_blocks(call, context, atoms, atom_edges, views, corpus, track, bounds):
     kernel, signals = compute_multisignal_fused_kernel(
         views, atoms, atom_edges, chunk_index_map=corpus.chunk_index_map,
     )
-    bounds = adaptive_block_bounds(len(atoms), track)
     groups, stats = cluster_atoms_bounded(kernel, bounds)
     blocks = [{"code": f"B{i:02d}", "atom_codes": [atoms[j]["code"] for j in group]}
               for i, group in enumerate(groups, 1)]
     index = {atom["code"]: atom for atom in atoms}
-    if track == "fast":
-        final = _name_blocks(call, context, blocks, index)
-        errors = validate_block_repair_plan({"blocks": final}, blocks, index, bounds)
-        if errors:
-            raise InvariantViolationError("block_naming: " + " | ".join(errors))
-    else:
+    final = None
+    if track != "fast":
         payload = {
             **context, "blocks": blocks, "size_bounds": bounds,
             "atoms": [{key: atom[key] for key in
@@ -488,10 +767,18 @@ def _build_blocks(call, context, atoms, atom_edges, views, corpus, track):
                 final = result["blocks"]
                 stats["block_repair_actions"] = result["actions"]
                 break
+            if errors == [BLOCK_COUNT_OUTSIDE_BOUNDS]:
+                stats["block_repair_actions"] = []
+                break
             if not attempt:
                 payload = {**payload, "errors": errors, "previous_result": result}
         else:
             raise PipelineRepairExhaustedError("block_semantic_repair: " + " | ".join(errors))
+    if final is None:
+        final = _name_blocks(call, context, blocks, index)
+        errors = validate_block_repair_plan({"blocks": final}, blocks, index, bounds)
+        if errors:
+            raise InvariantViolationError("block_naming: " + " | ".join(errors))
     return {"blocks": final, "stats": {**stats, "signal_report": signals, "size_bounds": bounds}}
 
 
@@ -545,12 +832,25 @@ def _build_block_graph(call, context, blocks, atoms, atom_edges, views, profile)
         reviewed = {}
         for start in range(0, len(evidence), PAIR_BATCH_SIZE):
             batch = evidence[start:start + PAIR_BATCH_SIZE]
-            result = call("interblock_review", {
+            payload = {
                 **context, "blocks": summaries, "evidence": batch,
                 **({"repair_reason": repair_reason} if attempt else {}),
-            }, "knowledge_tree_block")
+            }
+            expected = set(map(key, batch))
+            result = call("interblock_review", payload, "knowledge_tree_block")
+            supplied = Counter(map(key, result["edges"]))
+            if supplied != Counter(expected):
+                result = call("interblock_review", {
+                    **payload,
+                    "pair_coverage_error": {
+                        "expected_row_count": len(expected),
+                        "missing_pairs": sorted(sorted(pair) for pair in expected - supplied.keys()),
+                        "unexpected_pairs": sorted(sorted(pair) for pair in supplied.keys() - expected),
+                        "duplicate_pairs": sorted(sorted(pair) for pair, count in supplied.items() if count > 1),
+                    },
+                }, "knowledge_tree_block")
             entries.update(result["entry_blocks"])
-            reviewed.update(_exact_rows(result["edges"], map(key, batch), key, "interblock_review"))
+            reviewed.update(_exact_rows(result["edges"], expected, key, "interblock_review"))
         if entries - set(block_codes):
             raise InvariantViolationError("interblock_review returned unknown entry block")
         for block in blocks:
@@ -641,14 +941,19 @@ def run_mother_tree_pipeline(
         existing = checkpoint_store.get(CHECKPOINT_KEY, {})
         if existing.get("fingerprint") == fingerprint:
             snapshots = existing["stages"]
+    # The scale policy does not change the fingerprint of an existing build.
+    budget = derive_scale_budget(context["requirements"])
+    context["scale_budget"] = budget
     completed = {}
     resume = True
 
-    def stage(name, action, *, validate=None):
+    def stage(name, action, *, validate=None, accepts_snapshot=None):
         nonlocal resume
         if on_stage is not None:
             on_stage(name)
         resume = resume and name in snapshots
+        if resume and accepts_snapshot is not None:
+            resume = accepts_snapshot(snapshots[name])
         if resume:
             value = deepcopy(snapshots[name])
         else:
@@ -668,21 +973,38 @@ def run_mother_tree_pipeline(
 
     profile = get_profile(stage("dispatch", dispatch)["archetype"])
     context["profile"] = profile.as_dict()
-    skeleton = stage("skeleton", lambda: _build_skeleton(call, context, corpus, track))
-    extracted = stage("atoms", lambda: _build_atoms(call, context, corpus, track, skeleton, profile, embed_fn))
+    skeleton = stage(
+        "skeleton", lambda: _build_skeleton(call, context, corpus, track),
+        accepts_snapshot=lambda value: not _skeleton_scale_errors(value["modules"], budget, track),
+    )
+    extracted = stage(
+        "atoms", lambda: _build_atoms(call, context, corpus, track, skeleton, profile, embed_fn),
+        accepts_snapshot=lambda value: not _atom_scale_errors(
+            value["atoms"], _atom_limits(skeleton["modules"], budget, track),
+        ),
+    )
     atoms = extracted["atoms"]
 
     def classify_and_embed():
         vectors = _embed_atoms(embed_fn, atoms)
+        reviewed_atoms = list(atoms)
+        edges = _classify_edges(call, context, reviewed_atoms, vectors, profile, track)
         return {
-            "edges": _classify_edges(call, context, atoms, vectors, profile, track),
+            "edges": edges,
             "views": {key: values.tolist() for key, values in vectors.items()},
+            "concrete_atom_codes": [after["code"] for before, after in zip(atoms, reviewed_atoms)
+                                    if before["overview_role"] != after["overview_role"]],
         }
 
     classified = stage("atom_edges", classify_and_embed)
     edges = classified["edges"]
+    atoms = _apply_synthesis_role_reviews(atoms, classified.get("concrete_atom_codes", ()))
     views = {key: np.asarray(values) for key, values in classified["views"].items()}
-    clustered = stage("blocks", lambda: _build_blocks(call, context, atoms, edges, views, corpus, track))
+    bounds = _scaled_block_bounds(len(atoms), track, budget)
+    clustered = stage(
+        "blocks", lambda: _build_blocks(call, context, atoms, edges, views, corpus, track, bounds),
+        accepts_snapshot=lambda value: bounds["min_blocks"] <= len(value["blocks"]) <= bounds["max_blocks"],
+    )
 
     def plan_learning_graph():
         blocks = deepcopy(clustered["blocks"])

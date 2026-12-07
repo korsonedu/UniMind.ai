@@ -213,8 +213,10 @@ function BlockLearningPath({ buildId, blockId, project, workspace }: {
   </>;
 }
 
-export function LearningPathCanvas({ workspace, messages, conversationId }: {
+export function LearningPathCanvas({ workspace, messages, conversationId, onOpenKnowledgeGraph, onOpenKnowledgeIntake }: {
   workspace: LearningWorkspace; messages: Message[]; conversationId: string;
+  onOpenKnowledgeGraph?: (buildId: string) => void;
+  onOpenKnowledgeIntake?: () => void;
 }) {
   const locale = useLocale();
   const userId = useAuthStore(state => state.user?.id);
@@ -378,7 +380,8 @@ export function LearningPathCanvas({ workspace, messages, conversationId }: {
         {allDone && <button className="um-agent-button um-agent-button-primary" onClick={() => show('report')}>{t('查看学习成果报告')}<ArrowRight size={16} /></button>}
       </> : view.kind === 'knowledge' ?
         <LearningKnowledgeView project={project} selected={node} onSelect={selectNode} tasks={tasks} tasksLoading={loadingTasks} onStudy={ask} onTask={openTask}
-          onBack={() => show(pending ? 'proposal' : 'path')} onProposal={() => show('proposal')} onLocateStage={locateStage} />
+          onBack={() => show(pending ? 'proposal' : 'path')} onProposal={() => show('proposal')} onLocateStage={locateStage}
+          onOpenGraph={onOpenKnowledgeGraph} onOpenIntake={onOpenKnowledgeIntake} />
       : <>
         <header className="um-path-overview">
           <div className="um-path-heading">
