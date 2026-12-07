@@ -767,7 +767,7 @@ def _build_blocks(call, context, atoms, atom_edges, views, corpus, track, bounds
                 final = result["blocks"]
                 stats["block_repair_actions"] = result["actions"]
                 break
-            if errors == [BLOCK_COUNT_OUTSIDE_BOUNDS]:
+            if attempt and errors == [BLOCK_COUNT_OUTSIDE_BOUNDS]:
                 stats["block_repair_actions"] = []
                 break
             if not attempt:

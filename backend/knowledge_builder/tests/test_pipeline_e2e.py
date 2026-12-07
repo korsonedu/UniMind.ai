@@ -582,7 +582,8 @@ def test_unresolved_synthesis_role_review_preserves_strict_edges_and_resumes(rev
     assert reviews == ['synthesis_role_review']
 
 
-def test_block_repair_keeps_feasible_partition_when_model_violates_block_count():
+@pytest.mark.parametrize('retry_is_feasible', [False, True])
+def test_block_repair_retries_invalid_block_count_before_preserving_partition(retry_is_feasible):
     from knowledge_builder.mother_tree_engine import _build_blocks, _scaled_block_bounds
     from knowledge_builder.scale import derive_scale_budget
     from knowledge_builder.source_corpus import SourceCorpus
@@ -594,19 +595,29 @@ def test_block_repair_keeps_feasible_partition_when_model_violates_block_count()
     matrix = np.asarray([[1, .01]] * 3 + [[.01, 1]] * 3)
     views = dict.fromkeys(('parent', 'point', 'namegoal'), matrix)
     proposals = []
+    naming_calls = []
 
     def ask_fixture(name, payload, operation):
         if name == 'block_semantic_repair':
             proposals.append([block['atom_codes'] for block in payload['blocks']])
+            if len(proposals) == 2:
+                assert payload['errors'] == ['block repair: block count outside size bounds']
+                if retry_is_feasible:
+                    return {'blocks': [dict(**block, short_title='复核后的分组',
+                                             core_question='如何理解这组目标？', is_entry_block=index == 0)
+                                       for index, block in enumerate(payload['blocks'])], 'actions': []}
             return {'blocks': [dict(code='B01', atom_codes=order, short_title='导数基础',
                                     core_question='如何理解导数基础？', is_entry_block=True)], 'actions': []}
         assert name == 'block_naming'
+        naming_calls.append(payload)
         return {'blocks': [dict(code=block['code'], short_title='导数基础', core_question='如何理解导数基础？',
                                 is_entry_block=index == 0, rationale='依据原有分组')
                            for index, block in enumerate(payload['blocks'])]}
 
     result = _build_blocks(ask_fixture, {}, atoms, [], views, SourceCorpus(), 'ungrounded', bounds)
     assert bounds['min_blocks'] > 1
+    assert len(proposals) == 2
+    assert len(naming_calls) == (0 if retry_is_feasible else 1)
     assert [block['atom_codes'] for block in result['blocks']] == proposals[0]
     assert result['stats']['block_repair_actions'] == []
 
