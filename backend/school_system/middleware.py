@@ -1,11 +1,71 @@
 import uuid
 import logging
+import re
 import time
 
 from django.http import JsonResponse
+from django.views.debug import SafeExceptionReporterFilter
+from rest_framework.exceptions import ValidationError
 
 
 logger = logging.getLogger(__name__)
+
+
+_LLM_POST_PATHS = {
+    '/api/ai/chat/', '/api/ai/chat/stream/',
+    '/api/ai/dsh/chat/', '/api/ai/dsh/chat/stream/',
+    '/api/users/learning/llm-test/',
+}
+_LLM_PROJECT_PATH = re.compile(
+    r'/api/ai/projects/[0-9]+/(?:'
+    r'studio/(?:[0-9a-f-]+/submit-quiz/)?|'
+    r'question-banks/[0-9a-f-]+/(?:items/[0-9a-f-]+/answer/|exam-submit/))'
+)
+_LLM_HEADERS = ('mode', 'api-key', 'base-url', 'model')
+_LLM_META = {f'HTTP_X_UNIMIND_LLM_{suffix.upper().replace("-", "_")}' for suffix in _LLM_HEADERS}
+_LLM_ASGI_HEADERS = {f'x-unimind-llm-{suffix}'.encode() for suffix in _LLM_HEADERS}
+
+
+class LLMExceptionReporterFilter(SafeExceptionReporterFilter):
+    def get_traceback_frame_variables(self, request, frame):
+        if getattr(request, 'has_user_llm_credentials', False):
+            return []
+        return super().get_traceback_frame_variables(request, frame)
+
+
+class UserLLMConfigMiddleware:
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        custom_headers = _LLM_META.intersection(request.META)
+        if not custom_headers:
+            return self.get_response(request)
+
+        headers = request.headers
+        request.has_user_llm_credentials = 'HTTP_X_UNIMIND_LLM_API_KEY' in custom_headers
+        for name in custom_headers:
+            request.META.pop(name)
+        request.__dict__.pop('headers', None)
+        if hasattr(request, 'scope'):
+            request.scope['headers'] = [
+                (name, value) for name, value in request.scope['headers']
+                if name.lower().replace(b'_', b'-') not in _LLM_ASGI_HEADERS
+            ]
+
+        path = request.path_info
+        if request.method != 'POST' or not (path in _LLM_POST_PATHS or _LLM_PROJECT_PATH.fullmatch(path)):
+            return self.get_response(request)
+
+        from ai_engine.config import parse_and_validate_user_llm_headers, use_user_llm_config
+
+        try:
+            config = parse_and_validate_user_llm_headers(headers)
+        except ValidationError as exc:
+            return JsonResponse({'detail': exc.detail}, status=400)
+
+        with use_user_llm_config(config):
+            return self.get_response(request)
 
 
 class RequestIDMiddleware:

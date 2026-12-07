@@ -5,7 +5,7 @@ from django.conf import settings
 from psycopg2.extensions import make_dsn
 from ai_engine.config import (
     EMBEDDING_MODEL, EMBEDDING_BASE_URL, EMBEDDING_API_KEY, EMBEDDING_DIMENSIONS,
-    get_model_for_task,
+    get_model_for_task, use_user_llm_config,
 )
 from .ulr_config import standalone_ulr
 
@@ -20,7 +20,9 @@ logger = logging.getLogger(__name__)
 def _get_mem0_config(institution_id: int) -> dict:
     """Build mem0 config with pgvector backend for the given institution."""
     db = settings.DATABASES['default']
-    llm = get_model_for_task('memory.extract')
+    # The institution's shared memory manager must not retain request credentials.
+    with use_user_llm_config(None):
+        llm = get_model_for_task('memory.extract')
     base_url = llm['base_url'].rstrip('/').removesuffix('/chat/completions')
     return {
         "vector_store": {

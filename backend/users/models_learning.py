@@ -152,6 +152,7 @@ class AIUsageReservation(models.Model):
     status = models.CharField(max_length=12, choices=[('pending', '处理中'), ('succeeded', '已完成'), ('released', '已释放')], default='pending')
     addon = models.ForeignKey(AIAddonGrant, null=True, blank=True, on_delete=models.PROTECT, related_name='reservations')
     unlimited = models.BooleanField(default=False)
+    uses_platform_quota = models.BooleanField(default=True)
     response = models.JSONField(default=dict)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)

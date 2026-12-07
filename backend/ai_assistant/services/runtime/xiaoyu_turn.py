@@ -22,6 +22,7 @@ from ai_assistant.services.title_generator import schedule_conversation_title, s
 from ai_assistant.services.memory_service import extract_memories_async
 from ai_assistant.views_projects import save_new_conversation_project, learning_activity_metadata
 from ai_engine import AIExecutionCancelled
+from ai_engine.config import active_user_llm_config, use_user_llm_config
 from ai_engine.observability import normalize_trace_id, resolve_trace_id, runtime_observation
 from notes.context import prepare_note_context, conversation_uses_notes
 from notes.awareness import note_message_metadata
@@ -488,6 +489,7 @@ def polling_response(request, bot, conversation_id, message, *, course_context=N
         headers={'X-Trace-Id': trace_id},
     )
     ready = Future()
+    user_llm_config = active_user_llm_config()
     identifiers = {'request_id': str(data['request_id']), 'conversation_id': str(conversation_id)}
 
     def acknowledge(event):
@@ -497,8 +499,9 @@ def polling_response(request, bot, conversation_id, message, *, course_context=N
     def work():
         close_old_connections()
         try:
-            result = complete_turn(request, bot, conversation_id, message, acknowledge, course_context=course_context,
-                                   external_video_context=external_video_context, ulr=ulr)
+            with use_user_llm_config(user_llm_config):
+                result = complete_turn(request, bot, conversation_id, message, acknowledge, course_context=course_context,
+                                       external_video_context=external_video_context, ulr=ulr)
         except Exception as exc:
             if not ready.done():
                 ready.set_exception(exc)
@@ -516,13 +519,15 @@ def polling_response(request, bot, conversation_id, message, *, course_context=N
     return result
 
 
-async def turn_events(request, bot, conversation_id, message, *, course_context=None, external_video_context=None, ulr=False):
+async def turn_events(request, bot, conversation_id, message, *, course_context=None, external_video_context=None,
+                      ulr=False, user_llm_config=None):
     run_id, round_number = ('ulr_' if ulr else 'dsh_') + uuid4().hex, 1
     pending = {}
 
     def action(emit):
-        return complete_turn(request, bot, conversation_id, message, emit, course_context=course_context,
-                             external_video_context=external_video_context, ulr=ulr)
+        with use_user_llm_config(user_llm_config):
+            return complete_turn(request, bot, conversation_id, message, emit, course_context=course_context,
+                                 external_video_context=external_video_context, ulr=ulr)
 
     async with aclosing(action_events(action)) as events:
         async for event in events:
@@ -571,10 +576,12 @@ def response(request, bot, conversation_id, message, *, course_context=None, ext
     if not ulr and not (getattr(settings, 'UNIMIND_DSH_ENABLED', False) and getattr(settings, 'UNIMIND_DSH_SITE_ENABLED', False)):
         raise DshUnavailable('小宇 AI 运行环境尚未配置完成。')
     validate_message(message)
+    user_llm_config = active_user_llm_config()
 
     async def events():
         async with aclosing(turn_events(request, bot, conversation_id, message, course_context=course_context,
-                                        external_video_context=external_video_context, ulr=ulr)) as events:
+                                        external_video_context=external_video_context, ulr=ulr,
+                                        user_llm_config=user_llm_config)) as events:
             async for event in events:
                 yield (b': heartbeat\n\n' if event is None else
                        ('data: ' + json.dumps(event, ensure_ascii=False) + '\n\n').encode())

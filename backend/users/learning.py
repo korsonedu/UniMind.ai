@@ -159,6 +159,7 @@ def usage_info(user):
 @transaction.atomic
 def reserve_ai_call(user, request_id=None, *, fingerprint='', conversation_id=None):
     from uuid import UUID, uuid4
+    from ai_engine.config import effective_llm_config
     from rest_framework.exceptions import ValidationError
     from .permissions import is_platform_admin
     from .workspaces.identity import account_user, account_learner_ids
@@ -180,7 +181,8 @@ def reserve_ai_call(user, request_id=None, *, fingerprint='', conversation_id=No
         raise ChatConversationBusy()
     week, _ = week_bounds()
     limit = ai_limit(user)
-    unlimited = is_platform_admin(account)
+    uses_platform_quota = effective_llm_config() is None
+    unlimited = not uses_platform_quota or is_platform_admin(account)
     usage, _ = WeeklyAIUsage.objects.get_or_create(user=account, week=week)
     pending = AIUsageReservation.objects.filter(user_id__in=account_learner_ids(user), week=week, status='pending', addon__isnull=True, unlimited=False).count()
     addon = None
@@ -195,7 +197,8 @@ def reserve_ai_call(user, request_id=None, *, fingerprint='', conversation_id=No
     from users.workspaces.access import membership_for, workspace_active, active_course_ids
     member = membership_for(user)
     values = {'attempt_id': uuid4(), 'week': week, 'status': 'pending', 'addon': addon, 'conversation_id': conversation_id,
-              'unlimited': unlimited, 'response': {}, 'fingerprint': fingerprint, 'workspace_id': member.workspace_id if workspace_active(member) else None}
+              'unlimited': unlimited, 'uses_platform_quota': uses_platform_quota,
+              'response': {}, 'fingerprint': fingerprint, 'workspace_id': member.workspace_id if workspace_active(member) else None}
     if existing:
         existing.previous_response = existing.response
         for key, value in values.items():
@@ -217,7 +220,7 @@ def finish_ai_call(reservation, *, success, response=None):
     current = AIUsageReservation.objects.select_for_update().get(pk=reservation.pk)
     if current.attempt_id != reservation.attempt_id or current.status != 'pending':
         return current
-    if success:
+    if success and current.uses_platform_quota:
         if current.addon_id:
             AIAddonGrant.objects.filter(pk=current.addon_id).update(used_calls=F('used_calls') + 1)
         else:
