@@ -251,7 +251,9 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
   }, [initialized, hasConversation, messages, layout]);
 
   const showWorkbenchCanvas = !!workbench?.canvas;
-  const hasNativeTimeline = initialized && appearance === 'native' && layout === 'inline' && !showWorkbenchCanvas && (hasConversation || !!workbench);
+  const showWorkbenchEmpty = !!workbench && messages.length === 0;
+  const hasNativeTimeline = initialized && appearance === 'native' && layout === 'inline' && !showWorkbenchCanvas
+    && messages.length > 0 && (hasConversation || !!workbench);
   const timelineInSidebar = !!workspace?.active;
   useEffect(() => {
     const pane = scrollRef.current;
@@ -830,7 +832,8 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
           {/* Messages — 内联视觉卡片 */}
           <AgentReplyContext.Provider value={{ onReply: onActionReply, projectId, conversationId }}>
             <div className="relative flex min-h-0 flex-1 flex-col">
-            <div ref={bindScrollPane} tabIndex={-1} className="um-agent-scroll flex-1 overflow-y-auto min-h-0">
+            <div key={showWorkbenchEmpty ? conversationId : 'timeline'} ref={showWorkbenchEmpty ? undefined : bindScrollPane}
+              tabIndex={-1} className="um-agent-scroll flex-1 overflow-y-auto min-h-0">
               <div className={cn('max-w-3xl mx-auto p-4', appearance === 'native' ? 'um-agent-message-list' : 'space-y-4')}>
                 {!messages.length && workbench?.renderEmpty(text => { void doSend(text, false, { preserveDraft: true }); }, canSend)}
                 {messages.filter(m => m.role === 'user' || m.visible !== false).map((msg, i) => {

@@ -30,7 +30,9 @@ import type { ProjectSourceList, SourceAnchor } from '@/types/workbench';
 import type { ProjectMotherTreeSummary } from '@/types/motherTree';
 import { ProjectKnowledgeGraph } from '@/components/ProjectKnowledgeGraph';
 import { getProjectGraphState, useProjectKnowledgeBuild } from '@/lib/projectKnowledgeGraph';
+import { BlockStudyDialog } from '@/components/BlockStudyDialog';
 import { ProjectBlockChatHeader } from '@/components/ProjectBlockChatHeader';
+import { ProjectBlockOnboarding } from '@/components/ProjectBlockOnboarding';
 import { ProjectKnowledgeIntake } from '@/components/ProjectKnowledgeIntake';
 import { useWorkbenchMotherTrees } from '@/lib/workbenchMotherTree';
 import { adaptKnowledgeTree, deriveBlockStates, type AdaptedBlock } from '@/lib/knowledgeBuilderLayout';
@@ -272,14 +274,24 @@ function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGrap
   const legacySession = legacyBlockId === undefined ? undefined : matches.byBlock.get(legacyBlockId);
   const activeBlock = projectViewMode === 'chat' && boundBlockId !== undefined ? adapted?.blockById.get(boundBlockId) : undefined;
   const activeBlockId = activeBlock?.id;
+  const learningBlock = activeBlock && tree?.blocks.find(block => block.id === activeBlock.id);
+  const blockProgress = activeBlock && progress?.get(activeBlock.id);
+  const [blockStudy, setBlockStudy] = useState<{
+    buildId: string;
+    blockId: number;
+    atomId: number;
+    tab: 'overview' | 'quiz';
+    trigger: HTMLElement | null;
+  }>();
+  if (blockStudy && (blockStudy.blockId !== activeBlockId || blockStudy.buildId !== tree?.id)) setBlockStudy(undefined);
   const stageId = activeBlockId === undefined ? undefined : graphState.stageByBlock.get(activeBlockId);
   const versionId = project?.knowledge?.version_id;
   const blockVersionId = knowledge?.version_id;
   const { locateStage, clearStageFocus } = workspace;
   useEffect(() => {
-    if (buildId && activeBlockId !== undefined) locateStage(stageId, { buildId, blockId: activeBlockId });
+    if (buildId && activeBlockId !== undefined) locateStage(stageId, { buildId, blockId: activeBlockId }, { openSidebar: !isMobile });
     else clearStageFocus();
-  }, [activeBlockId, buildId, stageId, locateStage, clearStageFocus]);
+  }, [activeBlockId, buildId, stageId, locateStage, clearStageFocus, isMobile]);
   const openBlockSession = chat.handleOpenBlockSession;
   useEffect(() => {
     const block = legacyBlockId === undefined ? undefined : adapted?.blockById.get(legacyBlockId);
@@ -322,8 +334,18 @@ function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGrap
     const request = ++pendingBlockEntry.current;
     const opened = await connectBlockChat(block);
     if (!opened || request !== pendingBlockEntry.current) return;
-    if (activeBlockId === block.id && buildId) locateStage(stageId, { buildId, blockId: block.id });
+    if (activeBlockId === block.id && buildId) locateStage(stageId, { buildId, blockId: block.id }, { openSidebar: !isMobile });
+    if (isMobile) sidebar.close();
     selectView(projectId, 'chat');
+  };
+  const openBlockById = (id: number) => {
+    const block = adapted?.blockById.get(id);
+    if (block) void enterBlockChat(block);
+  };
+  const openBlockStudy = (atomId: number, tab: 'overview' | 'quiz') => {
+    if (!tree || !learningBlock) return;
+    setBlockStudy({ buildId: tree.id, blockId: learningBlock.id, atomId, tab,
+      trigger: document.activeElement instanceof HTMLElement ? document.activeElement : null });
   };
   const openGeneralChat = () => {
     if (!boundBlockId && !matches.bySession.has(chat.activeSessionId ?? -1) && (chat.messages.length || chat.input.trim())) {
@@ -351,10 +373,7 @@ function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGrap
           activeBlock?.id === block.id || session.messages.some(message => message.role === 'user') ? 'active' : 'unstarted' }];
     }),
     onOpenGraph: configuring ? () => openGraph(buildId) : showGraph,
-    onOpenBlock: id => {
-      const block = adapted?.blockById.get(id);
-      if (block) void enterBlockChat(block);
-    },
+    onOpenBlock: openBlockById,
   } : undefined;
 
   const proposalVersionId = workspace.project?.pending_plan.plan?.knowledge_path?.version_id;
@@ -375,9 +394,14 @@ function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGrap
     void client.invalidateQueries({ queryKey: learningKey(userId, projectId) });
     void client.invalidateQueries({ queryKey: ['learning-knowledge-version', userId, projectId] });
     void client.invalidateQueries({ queryKey: ['knowledge-block-resources', userId] });
+    void client.invalidateQueries({ queryKey: ['knowledge-atom-micro-lesson', userId] });
   }, [alignedSources, client, projectId, userId]);
   const selected = selectedReadySources(query.data?.sources ?? []);
   const [anchor, setAnchor] = useState<SourceAnchor | null>(null);
+  const openSources = () => {
+    setAnchor(null);
+    openSidebar('project-sources');
+  };
   const onSelect = useCallback((target: SourceAnchor) => {
     setAnchor(target);
     openSidebar('project-sources');
@@ -440,7 +464,8 @@ function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGrap
   return <WorkbenchCitationContext.Provider value={citationContext}>
     {workspace.sidebar.host && createPortal(
       <LearningPathCanvas workspace={pathWorkspace} messages={chat.messages} conversationId={chat.conversationId}
-        onOpenKnowledgeGraph={openGraph} onOpenKnowledgeIntake={() => openIntake()} />, workspace.sidebar.host,
+        onOpenKnowledgeGraph={openGraph} onOpenKnowledgeIntake={() => openIntake()}
+        onOpenBlock={openBlockById} onOpenSources={openSources} />, workspace.sidebar.host,
     )}
     {sidebar.host && createPortal(<>
       <section id="sidebar-panel-project-sources" aria-labelledby="sidebar-tab-project-sources" role="tabpanel" className="um-right-panel-content um-wb-sidebar" hidden={sidebar.view !== 'project-sources'}>
@@ -472,18 +497,34 @@ function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGrap
         canSend: !!query.data && legacyBlockId === undefined,
         canvas: projectCanvas,
         chatHeader: activeBlock && tree && project
-          ? <ProjectBlockChatHeader key={activeBlock.id} tree={tree} block={activeBlock} project={project}
-            progress={progress?.get(activeBlock.id)} learningActivity={blockActivity(activeBlock.id)}
-            connectBlockChat={() => connectBlockChat(activeBlock)} onBack={showGraph} />
+          ? <ProjectBlockChatHeader key={`${tree.id}:${activeBlock.id}`} tree={tree} block={activeBlock} project={project}
+            progress={blockProgress} learningActivity={blockActivity(activeBlock.id)} hasMessages={chat.messages.length > 0}
+            connectBlockChat={() => connectBlockChat(activeBlock)} onBack={showGraph}
+            onStudyStep={atomId => openBlockStudy(atomId, 'overview')} />
           : buildId ? <div className="shrink-0 px-3 pt-2"><Button variant="ghost" size="sm" onClick={showGraph}><ArrowLeft size={16} />{t('返回知识图谱')}</Button></div>
           : chat.messages.length > 0 && <div className="shrink-0 px-3 pt-2">
             <Button variant="ghost" size="sm" onClick={() => openIntake()}>{t('构建知识图谱')}</Button>
           </div>,
-        renderEmpty: (onSend, canSend) => !buildId && project
-          ? renderIntake()
-          : !activeBlock && !hasGeneralConversation && query.data && <WorkbenchOverviewBanner
-            projectId={projectId} totalCount={query.data.total_count} selected={selected} canSend={canSend} onSend={onSend} />,
+        renderEmpty: (onSend, canSend) => {
+          if (learningBlock && tree && project) return <ProjectBlockOnboarding key={`${tree.id}:${learningBlock.id}`}
+            tree={tree} block={learningBlock} progress={blockProgress} onOpenStudy={openBlockStudy} onOpenSources={openSources}
+            canSend={canSend} onSend={onSend} />;
+          if (!buildId && project) return renderIntake();
+          return !activeBlock && !hasGeneralConversation && query.data && <WorkbenchOverviewBanner
+            projectId={projectId} totalCount={query.data.total_count} selected={selected} canSend={canSend} onSend={onSend} />;
+        },
       }} />
+    {blockStudy && learningBlock && activeBlock && tree && project && <BlockStudyDialog tree={tree} block={learningBlock}
+      project={project} inProjectWorkspace enableMicroLessons initialAtomId={blockStudy.atomId} initialTab={blockStudy.tab}
+      learningActivity={blockActivity(activeBlock.id)} connectBlockChat={() => connectBlockChat(activeBlock)}
+      onClose={() => {
+        setBlockStudy(undefined);
+        requestAnimationFrame(() => blockStudy.trigger?.focus());
+      }} onChanged={() => {
+        workspace.refresh();
+        void client.invalidateQueries({ queryKey: queryKeys.knowledgeBuilder.detail(tree.id) });
+        void client.invalidateQueries({ queryKey: ['knowledge-tree-public-assets', userId, tree.id] });
+      }} />}
   </WorkbenchCitationContext.Provider>;
 }
 

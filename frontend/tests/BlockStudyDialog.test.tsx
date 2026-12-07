@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ComponentProps } from 'react';
 import { BlockStudyDialog } from '@/components/BlockStudyDialog';
 import { WorkbenchCitationContext } from '@/components/workbench/workbenchCitations';
 import { setLocale } from '@/i18n';
@@ -152,8 +153,11 @@ function renderInProject(
   projectSources: ProjectSourceSummary[] = [],
   cachedAlignments?: SourceAlignmentItem[],
   connectBlockChat?: () => Promise<boolean>,
-  cachedMicroLesson?: AtomMicroLessonResponse,
+  options: Pick<ComponentProps<typeof BlockStudyDialog>, 'initialTab' | 'enableMicroLessons'> & {
+    cachedMicroLesson?: AtomMicroLessonResponse;
+  } = {},
 ) {
+  const { cachedMicroLesson, ...dialogOptions } = options;
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } });
   client.setQueryData(learningKey(7, currentProject.project_id, 'zh-CN'), currentProject);
   if (cachedAlignments) {
@@ -168,7 +172,8 @@ function renderInProject(
     <MemoryRouter>
       <WorkbenchCitationContext.Provider value={{ conversationId: 'live-conversation', projectSources, onSelect }}>
         <BlockStudyDialog inProjectWorkspace project={currentProject} tree={tree} block={block}
-          initialAtomId={calculation.id} learningActivity={learningActivity} connectBlockChat={connectBlockChat} onClose={onClose} onChanged={vi.fn()} />
+          initialAtomId={calculation.id} learningActivity={learningActivity} connectBlockChat={connectBlockChat}
+          onClose={onClose} onChanged={vi.fn()} {...dialogOptions} />
       </WorkbenchCitationContext.Provider>
     </MemoryRouter>
   </QueryClientProvider>;
@@ -192,7 +197,7 @@ afterEach(cleanup);
 describe('项目工作台中的原生微课件', () => {
   it('停用微课件时默认显示可用资料，且不读取或自动生成微课件', async () => {
     microLessons.override = undefined;
-    renderInProject(project, undefined, [projectSource], undefined, undefined, { ...lesson, exists: false });
+    renderInProject(project, undefined, [projectSource], undefined, undefined, { cachedMicroLesson: { ...lesson, exists: false } });
 
     expect(screen.getByRole('tab', { name: '学习资料', selected: true })).toBeTruthy();
     expect(screen.queryByRole('tab', { name: /微课件/ })).toBeNull();
@@ -205,6 +210,25 @@ describe('项目工作台中的原生微课件', () => {
     expect(screen.getByRole('tabpanel', { name: /项目检测/ })).toBeTruthy();
     expect(api.getAtomMicroLesson).not.toHaveBeenCalled();
     expect(api.generateAtomMicroLesson).not.toHaveBeenCalled();
+  });
+
+  it('直接打开检测时不加载微课件，切回微课件后可为无资料知识点生成讲解', async () => {
+    microLessons.override = undefined;
+    api.getBlockResources.mockResolvedValue({ resources: [], source_alignments: [] });
+    api.getAtomMicroLesson.mockResolvedValueOnce({ ...lesson, exists: false, citations: [] });
+    api.generateAtomMicroLesson.mockResolvedValue({ ...lesson, is_source_grounded: false, citations: [] });
+    renderInProject(project, undefined, [], undefined, undefined, { initialTab: 'quiz', enableMicroLessons: true });
+
+    expect(screen.getByRole('tab', { name: /项目检测/, selected: true })).toBeTruthy();
+    expect(screen.getByRole('tabpanel', { name: /项目检测/ })).toBeTruthy();
+    expect(api.getAtomMicroLesson).not.toHaveBeenCalled();
+    expect(api.generateAtomMicroLesson).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('tab', { name: /原生微课件/ }));
+    expect(await screen.findByText(lesson.hook_summary)).toBeTruthy();
+    expect(screen.getByText(/基于通用学科知识生成/)).toBeTruthy();
+    expect(api.getAtomMicroLesson).toHaveBeenCalledWith(tree.id, calculation.id, expect.any(AbortSignal));
+    expect(api.generateAtomMicroLesson).toHaveBeenCalledExactlyOnceWith(tree.id, calculation.id, { regenerate: false, style: 'balanced' });
   });
 
   it('从图谱打开微课件时等待目标块对话接入再发送问题', async () => {

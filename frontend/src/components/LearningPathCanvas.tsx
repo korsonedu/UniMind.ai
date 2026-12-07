@@ -1,14 +1,16 @@
 import { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, ArrowRight, BookOpen, CaretDown, Check, Clock, NotePencil, TreeStructure } from '@phosphor-icons/react';
+import { ArrowLeft, ArrowRight, BookOpen, CaretDown, Check, Clock, NotePencil, Paperclip, PushPin, TreeStructure } from '@phosphor-icons/react';
 import { Link } from 'react-router-dom';
 import { t, useLocale } from '@/i18n';
 import type { Message } from '@/hooks/useAgentConversation';
 import api from '@/lib/api';
+import { uniqueBlockSourceAlignments } from '@/lib/blockStudyResources';
 import { getBlockResources, getKnowledgeBuildDetail, KNOWLEDGE_MICRO_LESSONS_ENABLED } from '@/lib/knowledgeBuilderApi';
+import { adaptKnowledgeTree, deriveBlockStates } from '@/lib/knowledgeBuilderLayout';
+import { getProjectGraphState } from '@/lib/projectKnowledgeGraph';
 import { queryKeys } from '@/lib/queryKeys';
 import { failedLearningTask, findRemedialTask, passedLearningTask, playableLearningTask, stageAtoms, type LearningBuilderAtom, type LearningKnowledgeNode, type LearningKnowledgeVersion, type LearningResource, type LearningStage, type LearningTask, type ProjectLearning } from '@/lib/projectLearning';
-import type { KnowledgeTreeBuildDetail, LearningBlock } from '@/types/knowledgeBuilder';
 import type { PracticeResult } from '@/pages/xiaoyu/visuals/PracticeQuizCard';
 import { useAuthStore } from '@/store/useAuthStore';
 import { BlockStudyDialog } from './BlockStudyDialog';
@@ -20,6 +22,7 @@ import { LearningStageAtoms } from './LearningStageAtoms';
 import { LearningTaskDetail } from './LearningTasksPanel';
 import type { LearningWorkspace } from './LearningWorkspace';
 import { MarkdownContent } from './MarkdownContent';
+import { WorkbenchSidebarContext } from './WorkspaceContext';
 import { Dialog, DialogContent, DialogTitle } from './ui/dialog';
 import { Switch } from './ui/switch';
 import { WorkbenchCitationContext } from './workbench/workbenchCitations';
@@ -120,103 +123,106 @@ function TaskReview({ task, diagnostics, openTask }: { task: LearningTask; diagn
   </article>;
 }
 
-function blockAtoms(block: LearningBlock, tree: KnowledgeTreeBuildDetail): LearningBuilderAtom[] {
-  const atoms = new Map(tree.atoms.map(atom => [atom.id, atom]));
-  return block.steps.flatMap(step => step.step_atoms.flatMap(item => {
-    const atom = atoms.get(item.atom);
-    if (!atom) return [];
-    return [{ id: atom.id, title: atom.name, outcome: atom.goal_statement, membership: item.membership_type,
-      step: step.step_title, step_id: step.id, step_index: step.step_index, block_id: block.id,
-      difficulty_tier: atom.difficulty_tier, cognitive_level: atom.cognitive_level, goal_type: atom.goal_type,
-      granularity_minutes: atom.granularity_minutes }];
-  }));
-}
-
 function atomPracticePrompt(stage: string, step: string, atom: LearningBuilderAtom) {
   return t('请带我练习这个知识点。先用一个简短例子说明，再提一道题，等我回答后给反馈。\n【阶段】{0}\n【步骤】{1}\n【知识点】{2}\n【掌握目标】{3}', {
     0: stage, 1: step, 2: atom.title, 3: atom.outcome,
   });
 }
 
-function BlockLearningPath({ buildId, blockId, project, workspace }: {
-  buildId: string; blockId: number; project: ProjectLearning; workspace: LearningWorkspace;
+function BlockLearningPath({ buildId, blockId, project, visible, onOpenKnowledgeGraph, onOpenBlock, onOpenSources }: {
+  buildId: string; blockId: number; project: ProjectLearning; visible: boolean;
+  onOpenKnowledgeGraph?: (buildId: string) => void;
+  onOpenBlock?: (blockId: number) => void;
+  onOpenSources?: () => void;
 }) {
   const userId = useAuthStore(state => state.user?.id);
-  const client = useQueryClient();
   const citations = useContext(WorkbenchCitationContext);
-  const [studyAtomId, setStudyAtomId] = useState<number>();
-  const { sidebar, tasks, show, ask, openTask, refresh } = workspace;
+  const sidebar = useContext(WorkbenchSidebarContext);
   const treeQuery = useQuery({
     queryKey: queryKeys.knowledgeBuilder.detail(buildId),
     queryFn: ({ signal }) => getKnowledgeBuildDetail(buildId, signal),
-    enabled: sidebar.visible,
+    enabled: visible,
   });
   const resources = useQuery({
     queryKey: ['knowledge-block-resources', userId, buildId, blockId],
     queryFn: () => getBlockResources(buildId, blockId, undefined, { includeCandidates: false }),
-    enabled: sidebar.visible,
+    enabled: visible,
   });
   const tree = treeQuery.data;
-  const block = tree?.blocks.find(item => item.id === blockId);
-  if (!tree) return treeQuery.isError ? <p role="alert">{t('知识块暂时无法读取。')}{' '}
+  const adapted = useMemo(() => tree && adaptKnowledgeTree(tree), [tree]);
+  const knowledge = project.knowledge?.builder?.build_id === buildId ? project.knowledge : undefined;
+  const stages = project.plan.stages;
+  const progress = useMemo(() => {
+    if (!adapted) return undefined;
+    const { blockProgress } = getProjectGraphState(knowledge, stages);
+    return deriveBlockStates(adapted.blocks, adapted.edges, blockProgress);
+  }, [adapted, knowledge, stages]);
+  if (!adapted || !progress) return treeQuery.isError ? <p role="alert">{t('知识块暂时无法读取。')}{' '}
     <button type="button" className="um-agent-button" onClick={() => void treeQuery.refetch()}>{t('重试')}</button>
   </p> : <p role="status">{t('正在读取知识块…')}</p>;
-  if (!block) return <p role="alert">{t('这个知识块在当前图谱中已不可用。')}</p>;
+  if (!adapted.blockById.has(blockId)) return <p role="alert">{t('这个知识块在当前图谱中已不可用。')}</p>;
 
-  const knowledge = project.knowledge?.builder?.build_id === buildId ? project.knowledge : undefined;
-  const node = knowledge?.nodes.find(item => item.builder_block_ids?.includes(blockId));
-  const stage = node && project.plan.stages?.find(item => item.knowledge_nodes?.includes(node.id));
-  const learningActivity = { block_id: blockId, stage_id: stage?.id, node_id: node?.id, version_id: knowledge?.version_id };
-  const blockTasks = node?.builder_block_ids?.length === 1 ? tasks.filter(task =>
-    task.is_current !== false && task.stage_id === stage?.id && task.node_id === node.id) : [];
-  const alignments = new Map((resources.data?.source_alignments ?? []).map(item => [
-    item.source_chunk_id ? `${item.project_source_id}:${item.source_chunk_id}` : item.id, item,
-  ]));
+  const totalBlocks = adapted.blocks.length;
+  const completedBlocks = [...progress.values()].filter(state => state.status === 'completed').length;
+  const progressLabel = t('项目全局学习路径 ({0}/{1} 块)', { 0: completedBlocks, 1: totalBlocks });
+  const alignments = uniqueBlockSourceAlignments(resources.data?.source_alignments ?? []);
   return <>
-    <header className="um-path-overview">
-      {project.planning_enabled && <div><button type="button" className="um-agent-button" onClick={() => show('path')}>
-        <ArrowLeft size={16} />{t('查看项目学习路径')}
-      </button></div>}
-      <h2>{block.code} · {block.short_title}</h2>
-      {block.core_question && <p>{block.core_question}</p>}
+    <header className="um-path-overview um-path-directory-heading">
+      <h2>{progressLabel}</h2>
+      <div className="um-path-progress"><progress value={completedBlocks} max={totalBlocks} aria-label={progressLabel} /></div>
+      {onOpenKnowledgeGraph && <button type="button" className="um-agent-button" onClick={() => onOpenKnowledgeGraph(buildId)}>
+        <TreeStructure size={16} aria-hidden="true" />{t('查看知识图谱')}
+      </button>}
     </header>
-    <LearningStageAtoms node={{ title: block.short_title, builder_block_ids: [blockId], builder_atoms: blockAtoms(block, tree) }}
-      multipleNodes={false} onMicroLesson={KNOWLEDGE_MICRO_LESSONS_ENABLED ? setStudyAtomId : undefined}
-      onPractice={(atom, step) => ask(atomPracticePrompt(block.short_title, step, atom), { ...learningActivity, atom_id: atom.id })} />
-    {!!alignments.size && <section className="um-path-block">
-      <h3>{t('已对齐的教材切片')}</h3>
-      {[...alignments].map(([key, item]) => <details key={key}>
-        <summary>{item.source_title}{item.locator && ` · ${item.locator}`}</summary>
-        {(item.full_excerpt || item.excerpt_quote) && <MarkdownContent content={item.full_excerpt || item.excerpt_quote} />}
-        {item.source_chunk_id && citations?.projectSources?.some(source => source.id === item.project_source_id) &&
-          <button type="button" className="um-learning-text-button" onClick={() => citations.onSelect({
-            sourceId: item.project_source_id, chunkId: item.source_chunk_id!,
-          })}>{t('打开原文')}</button>}
-      </details>)}
-    </section>}
+    <ol className="um-path-directory">
+      {adapted.blocks.map((block, index) => {
+        const current = block.id === blockId;
+        const state = progress.get(block.id)!;
+        const label = current ? t('当前学习中 · Step {0}/{1}', { 0: state.completedSteps, 1: state.totalSteps })
+          : state.status === 'completed' ? t('已完成') : t('待学 · {0} 步', { 0: state.totalSteps });
+        const content = <>
+          <span className="um-path-directory-number" aria-hidden="true">{index + 1}</span>
+          <span className="um-path-directory-label"><strong>{block.code} · {block.shortTitle}</strong><small>{label}</small></span>
+        </>;
+        return <li key={block.id}>
+          {current ? <div className="um-path-directory-row" aria-current="step">{content}</div>
+            : <button type="button" className="um-path-directory-row" disabled={!onOpenBlock}
+              onClick={() => onOpenBlock?.(block.id)}>{content}<ArrowRight size={14} aria-hidden="true" /></button>}
+        </li>;
+      })}
+    </ol>
+    {alignments.length > 0 ? <details className="um-path-block um-path-directory-sources">
+      <summary><PushPin size={16} aria-hidden="true" />{t('本块已对齐的资料切片')}<CaretDown size={14} aria-hidden="true" /></summary>
+      {alignments.map(item => {
+        const chunkId = item.source_chunk_id;
+        const excerpt = item.full_excerpt || item.excerpt_quote;
+        return <details key={item.id}>
+          <summary>{item.source_title}{item.locator && ` · ${item.locator}`}</summary>
+          {excerpt && <MarkdownContent content={excerpt} />}
+          {chunkId && citations?.projectSources?.some(source => source.id === item.project_source_id) &&
+            <button type="button" className="um-learning-text-button" onClick={() => citations.onSelect({
+              sourceId: item.project_source_id, chunkId,
+            })}>{t('打开原文')}</button>}
+        </details>;
+      })}
+    </details> : resources.isSuccess && <button type="button" className="um-path-block um-path-directory-bind"
+      onClick={onOpenSources ?? (() => sidebar.open('project-sources'))}>
+      <Paperclip size={16} aria-hidden="true" />{t('本块暂未绑定专属资料 · 点击上传或对齐资料源')}
+    </button>}
+    {resources.isPending && <p className="um-path-muted" role="status">{t('正在读取本块资料切片…')}</p>}
     {resources.isError && <p role="alert">{t('教材切片暂时无法读取。')}{' '}
       <button type="button" className="um-agent-button" onClick={() => void resources.refetch()}>{t('重试')}</button>
     </p>}
-    <section className="um-path-block">
-      <h3>{t('练习任务')}</h3>
-      {blockTasks.map(task => <TaskRow task={task} key={task.id} openTask={openTask} />)}
-      {!blockTasks.some(playableLearningTask) && <button type="button" className="um-agent-button" onClick={() => ask(
-        t('帮我为「{0}」准备一道练习题', { 0: block.short_title }), learningActivity,
-      )}>{t('请小宇准备练习')}</button>}
-    </section>
-    {KNOWLEDGE_MICRO_LESSONS_ENABLED && studyAtomId !== undefined && <BlockStudyDialog tree={tree} block={block} initialAtomId={studyAtomId}
-      project={project} inProjectWorkspace learningActivity={learningActivity} onClose={() => setStudyAtomId(undefined)} onChanged={() => {
-        refresh();
-        void client.invalidateQueries({ queryKey: queryKeys.knowledgeBuilder.detail(buildId) });
-        void client.invalidateQueries({ queryKey: ['knowledge-tree-public-assets', userId, buildId] });
-      }} />}
   </>;
 }
 
-export function LearningPathCanvas({ workspace, messages, conversationId, onOpenKnowledgeGraph, onOpenKnowledgeIntake }: {
+export function LearningPathCanvas({ workspace, messages, conversationId, onOpenKnowledgeGraph, onOpenKnowledgeIntake, onOpenBlock,
+  onOpenSources }: {
   workspace: LearningWorkspace; messages: Message[]; conversationId: string;
   onOpenKnowledgeGraph?: (buildId: string) => void;
   onOpenKnowledgeIntake?: () => void;
+  onOpenBlock?: (blockId: number) => void;
+  onOpenSources?: () => void;
 }) {
   const locale = useLocale();
   const userId = useAuthStore(state => state.user?.id);
@@ -370,7 +376,8 @@ export function LearningPathCanvas({ workspace, messages, conversationId, onOpen
 
   return <section className="um-path-canvas" aria-label={t('学习路径画布')}>
     <div className="um-path-scroll" ref={scroll}>
-      {blockLocation ? <BlockLearningPath key={`${blockLocation.buildId}:${blockLocation.blockId}`} {...blockLocation} project={project} workspace={workspace} /> : view.kind === 'task' ? <>
+      {blockLocation ? <BlockLearningPath key={`${blockLocation.buildId}:${blockLocation.blockId}`} {...blockLocation} project={project}
+        visible={sidebar.visible} onOpenKnowledgeGraph={onOpenKnowledgeGraph} onOpenBlock={onOpenBlock} onOpenSources={onOpenSources} /> : view.kind === 'task' ? <>
         <button className="um-agent-button" onClick={backFromTask}><ArrowLeft size={16} />{t('返回')}</button>
         {task ? <LearningTaskDetail active={sidebar.visible} project={project} task={task} tasks={tasks} refresh={refresh}
           onSelect={id => { if (id) openTask(id); }} onStudy={ask} /> : loadingTasks ? <p role="status">{t('正在读取任务…')}</p> :

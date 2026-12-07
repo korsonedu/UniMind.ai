@@ -1,9 +1,9 @@
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { LearningPathSidebarContext, WorkbenchSidebarContext, WorkspaceSidebarHostContext } from '@/components/WorkspaceContext';
+import { LearningPathSidebarContext, WorkbenchSidebarContext, WorkspaceSidebarHostContext, type WorkbenchSidebarView } from '@/components/WorkspaceContext';
 import { setLocale } from '@/i18n';
 import api from '@/lib/api';
 import { queryClient } from '@/lib/queryClient';
@@ -11,7 +11,8 @@ import type { LearningKnowledgeNode, LearningStage, ProjectLearning } from '@/li
 import { XiaoYu } from '@/pages/XiaoYu';
 import { XiaoYuChatProvider } from '@/pages/xiaoyu/XiaoYuChatProvider';
 import { useAuthStore } from '@/store/useAuthStore';
-import type { KnowledgeTreeBuildDetail, LearningBlock, TreeAtomPoint } from '@/types/knowledgeBuilder';
+import type { AtomMicroLessonResponse, KnowledgeTreeBuildDetail, LearningBlock, SourceAlignmentItem, TreeAtomPoint } from '@/types/knowledgeBuilder';
+import type { ProjectSourceDetail, ProjectSourceSummary } from '@/types/workbench';
 
 const { readChatStream } = vi.hoisted(() => ({ readChatStream: vi.fn() }));
 vi.mock('@/lib/chatStream', () => ({ readChatStream }));
@@ -27,13 +28,41 @@ const makeBlock = (id: number, code: string, title: string): LearningBlock => ({
   steps: [{ id: id * 10, step_index: 1, step_title: `${title}原理`, step_role: '', branch_condition: '', intra_lines: [],
     step_atoms: [{ atom: id * 100, membership_type: 'core', position: 0 }] }],
 });
-const blocks = [makeBlock(10, 'B01', '现金流折现'), makeBlock(20, 'B02', '债券久期')];
+const discountBlock = makeBlock(10, 'B01', '现金流折现');
+discountBlock.steps[0].step_title = '先回答：现金流折现原理';
+discountBlock.steps.push({
+  ...discountBlock.steps[0], id: 101, step_index: 2, step_title: '再投资收益率',
+  step_atoms: [{ atom: 1001, membership_type: 'core', position: 0 }],
+});
+const durationBlock = makeBlock(20, 'B02', '债券久期');
+durationBlock.core_question = '债券价格对利率有多敏感？';
+durationBlock.narrative_summary = '先理解利率风险和久期的含义，再用修正久期估算债券价格变动。';
+durationBlock.steps[0].step_title = '先回答：怎样衡量利率风险？——理解债券价格与利率的关系——债券久期原理';
+durationBlock.steps.push({
+  id: 201, step_index: 2, step_title: '再回答：如何估计利率变动带来的影响？ -- 用久期估算价格变动',
+  step_role: '', branch_condition: '', intra_lines: [],
+  step_atoms: [
+    { atom: 2002, membership_type: 'extension', position: 0 },
+    { atom: 2001, membership_type: 'core', position: 1 },
+  ],
+});
+const blocks = [discountBlock, durationBlock];
 const makeAtom = (block: LearningBlock): TreeAtomPoint => ({
   id: block.id * 100, module: 1, code: `${block.code}A1`, name: `${block.short_title}计算`, goal_statement: '能完成计算',
   parent_path: '', goal_type: '', granularity_minutes: 5, cognitive_level: '', key_elements: [], prerequisites_hint: [],
   common_misconceptions: [], branch_condition: '', order: block.order, kind: '', overview_role: 'concrete',
   point_question: '', parent_question: '', covered_concepts: [], source_support_count: 0, core_level: '', coverage_tier: '',
 });
+const reinvestmentAtom: TreeAtomPoint = {
+  ...makeAtom(discountBlock), id: 1001, code: 'B01A2', name: '再投资收益率', goal_statement: '计算现金流再投资的预期收益率',
+};
+const modifiedDurationAtom: TreeAtomPoint = {
+  ...makeAtom(durationBlock), id: 2001, code: 'B02A2', name: '修正久期', goal_statement: '用修正久期近似估算价格变动',
+  key_elements: ['收益率与价格反向变动', '用久期乘以收益率变动'],
+};
+const convexityAtom: TreeAtomPoint = {
+  ...makeAtom(durationBlock), id: 2002, code: 'B02A3', name: '债券凸性', goal_statement: '理解久期近似误差与凸性的关系',
+};
 const stage = (id: string, title: string, blockId: number): LearningStage => ({
   id, title, outcome: `${title}学习目标`, task: '', knowledge_nodes: [`kb_${blockId}`], prerequisites: [], sources: [],
 });
@@ -57,7 +86,8 @@ const tree: KnowledgeTreeBuildDetail = {
   id: buildId, subject: '金融基础', status: 'COMPLETED', can_resume: false, current_stage: 'done', archetype: '',
   dispatch_profile: {}, requirements: {}, build_track: 'ungrounded', grounding_mode: 'ungrounded', project_id: projectId,
   parent_build_id: null, source_ids: [], version: 1, stats: {}, error_message: '', created_at: '', updated_at: '',
-  completed_at: '', modules: [], atoms: blocks.map(makeAtom), atom_edges: [], block_edges: [], interfaces: [], blocks,
+  completed_at: '', modules: [], atoms: [...blocks.map(makeAtom), reinvestmentAtom, modifiedDurationAtom, convexityAtom],
+  atom_edges: [], block_edges: [], interfaces: [], blocks,
 };
 const alternativeTree: KnowledgeTreeBuildDetail = {
   ...tree, id: 'alternative-tree', subject: '金融项目的第二份图谱',
@@ -73,25 +103,53 @@ const savedSession = {
   conversation_id: 'duration-conversation', title: 'B02 · 债券久期', project_id: projectId,
   is_pinned: false, learning_activity: activity, updated_at: '2026-12-05T12:00:00Z',
 };
+const durationSource: ProjectSourceSummary = {
+  id: 'fixed-income-lecture', project_id: projectId, source_type: 'pdf', title: '固定收益讲义', mime_type: 'application/pdf',
+  file_size: 1024, source_url: '', course_id: null, companion_course_id: null, external_key: '', status: 'ready',
+  error_message: '', is_selected: false, summary: '', unit_count: 1, word_count: 16, aligned_atom_count: 1,
+  duration_seconds: 0, metadata: {}, file_preview_url: null, companion_play_url: null, created_at: '', updated_at: '',
+};
+const durationExcerpt = '久期衡量价格对利率的敏感度。';
+const durationAlignment: SourceAlignmentItem = {
+  id: 2, source_document: 'fixed-income-document', project_source_id: durationSource.id, source_chunk_id: 12,
+  heading_path: '久期', source_title: durationSource.title, source_kind: 'pdf', block: 20, block_title: durationBlock.short_title,
+  atom: 2000, atom_name: '债券久期计算', source_node_id: 'duration', section_title: '久期', locator: '第 12 页', source_url: '',
+  excerpt_quote: durationExcerpt, full_excerpt: durationExcerpt, alignment_role: 'primary_textbook', match_reason: '',
+  confidence: 1, is_verified: true, created_at: '', updated_at: '',
+};
+const durationSourceDetail: ProjectSourceDetail = {
+  ...durationSource, chunks: [{
+    id: 12, anchor_type: 'page', locator_label: '第 12 页', heading: '久期', chunk_index: 0, page_number: 12,
+    slide_number: null, start_seconds: null, end_seconds: null, content: durationExcerpt, token_estimate: 16, metadata: {},
+  }],
+};
+const microLessonSummary = '债券收益率小幅上升时，修正久期可用于估算价格跌幅。';
 const noop = () => {};
 
 function WorkbenchShell() {
   const location = useLocation();
   const [left, setLeft] = useState<HTMLDivElement | null>(null);
-  const [right, setRight] = useState<HTMLDivElement | null>(null);
-  const [learningOpen, setLearningOpen] = useState(false);
-  const [workbenchOpen, setWorkbenchOpen] = useState(false);
+  const [learningHost, setLearningHost] = useState<HTMLDivElement | null>(null);
+  const [workbenchHost, setWorkbenchHost] = useState<HTMLDivElement | null>(null);
+  const [sidebarView, setSidebarView] = useState<WorkbenchSidebarView | 'learning-path' | null>(null);
+  const openLearning = useCallback(() => setSidebarView('learning-path'), []);
+  const closeSidebar = useCallback(() => setSidebarView(null), []);
+  const learningOpen = sidebarView === 'learning-path';
+  const workbenchView = learningOpen ? null : sidebarView;
   return <>
     <div data-testid="current-url">{location.pathname}{location.search}</div>
     <div ref={setLeft} data-testid="project-sidebar" />
-    <div ref={setRight} id="um-right-panel" hidden={!learningOpen && !workbenchOpen} />
-    <button id="sidebar-toolbox-trigger" onClick={() => setWorkbenchOpen(true)}>打开工具箱</button>
-    <button type="button" onClick={() => setLearningOpen(true)}>打开学习路径</button>
+    <div id="um-right-panel" hidden={sidebarView === null}>
+      <div ref={setLearningHost} hidden={!learningOpen} />
+      <div ref={setWorkbenchHost} hidden={!workbenchView} />
+    </div>
+    <button id="sidebar-toolbox-trigger" onClick={() => setSidebarView('studio')}>打开工具箱</button>
+    <button type="button" onClick={openLearning}>打开学习路径</button>
     <WorkspaceSidebarHostContext.Provider value={{ host: left, enabled: true, collapsed: false, toggle: noop, expand: noop }}>
-      <LearningPathSidebarContext.Provider value={{ host: learningOpen ? right : null, visible: learningOpen,
-        open: () => setLearningOpen(true), close: () => setLearningOpen(false), openNotes: noop, setAvailable: noop }}>
-        <WorkbenchSidebarContext.Provider value={{ host: workbenchOpen ? right : null, view: workbenchOpen ? 'studio' : null,
-          toolboxOpenRequest: 0, open: () => setWorkbenchOpen(true), close: () => setWorkbenchOpen(false) }}>
+      <LearningPathSidebarContext.Provider value={{ host: learningHost, visible: learningOpen,
+        open: openLearning, close: closeSidebar, openNotes: noop, setAvailable: noop }}>
+        <WorkbenchSidebarContext.Provider value={{ host: workbenchHost, view: workbenchView,
+          toolboxOpenRequest: 0, open: setSidebarView, close: closeSidebar }}>
           <XiaoYu />
         </WorkbenchSidebarContext.Provider>
       </LearningPathSidebarContext.Provider>
@@ -110,13 +168,18 @@ function renderWorkbench({ built = true, saved = false, additionalTrees = [] }:
     if (path === `/ai/projects/${projectId}/learning/`) return { data: current };
     if (path === `/ai/projects/${projectId}/learning/knowledge/`) return { data: { maps: [] } };
     if (path === `/ai/projects/${projectId}/learning/tasks/`) return { data: { tasks: [] } };
-    if (path === `/ai/projects/${projectId}/sources/`) return { data: { sources: [], total_count: 0, selected_count: 0, ready_count: 0 } };
+    if (path === `/ai/projects/${projectId}/sources/`) return { data: { sources: [durationSource], total_count: 1, selected_count: 1, ready_count: 1 } };
+    if (path === `/ai/projects/${projectId}/sources/${durationSource.id}/`) return { data: durationSourceDetail };
     if (path === `/knowledge-builder/${buildId}/`) return { data: tree };
     if (path === `/knowledge-builder/${alternativeTree.id}/`) return { data: alternativeTree };
-    if (path === `/knowledge-builder/${buildId}/blocks/20/resources/`) return { data: { source_alignments: [{
-      id: 2, atom: null, source_title: '固定收益讲义', locator: '第 12 页', full_excerpt: '久期衡量价格对利率的敏感度。',
-    }] } };
-    if (path.endsWith('/micro-lesson/')) return { data: { exists: false } };
+    if (path === `/knowledge-builder/${buildId}/blocks/20/resources/`) return { data: { source_alignments: [durationAlignment] } };
+    if (path === `/knowledge-builder/${buildId}/blocks/10/resources/`) return { data: { source_alignments: [] } };
+    const lessonAtomId = Number(path.match(/\/atoms\/(\d+)\/micro-lesson\/$/)?.[1]);
+    if (lessonAtomId) return { data: {
+      exists: true, build: buildId, atom: lessonAtomId, difficulty_tier: 'L1', difficulty_label: '',
+      is_source_grounded: lessonAtomId === 2000, hook_summary: lessonAtomId === 1000 ? '把不同时点的现金流换算到今天。' : microLessonSummary,
+      citations: [], status: 'ready',
+    } satisfies AtomMicroLessonResponse };
     if (path === '/knowledge-builder/') return { data: built ? [tree, ...additionalTrees] : additionalTrees };
     if (path === `/ai/projects/${projectId}/studio/`) return { data: { artifacts: [] } };
     if (path === `/ai/projects/${projectId}/question-banks/`) return { data: { project_id: projectId, banks: [] } };
@@ -125,8 +188,11 @@ function renderWorkbench({ built = true, saved = false, additionalTrees = [] }:
     if (path === '/notes/notebooks/') return { data: [] };
     throw new Error(`Unexpected GET ${path}`);
   });
-  const post = vi.spyOn(api, 'post').mockImplementation(async path => {
-    if (path === `/ai/projects/${projectId}/block-conversations/`) return { data: savedSession };
+  const post = vi.spyOn(api, 'post').mockImplementation(async (path, body) => {
+    if (path === `/ai/projects/${projectId}/block-conversations/`) return { data: body.learning_activity.block_id === 20 ? savedSession : {
+      ...savedSession, conversation_id: 'discount-conversation', title: 'B01 · 现金流折现',
+      learning_activity: { block_id: 10, stage_id: firstStage.id, version_id: 4 },
+    } };
     if (path === `/ai/projects/${projectId}/learning/knowledge/`) {
       current = { ...current, pending_plan: { base_revision: current.revision, plan: {
         goal: '学习现金流折现', deadline: null, weekly_minutes: 60, stages: [firstStage],
@@ -135,6 +201,7 @@ function renderWorkbench({ built = true, saved = false, additionalTrees = [] }:
     }
     if (path === '/knowledge-builder/') return { data: { ...tree, status: 'PENDING' } };
     if (path === `/knowledge-builder/${failedTree.id}/resume/`) return { data: { ...failedTree, status: 'PENDING' } };
+    if (path === `/knowledge-builder/${buildId}/blocks/20/quiz/`) return { data: { assessment: null, preparation: null } };
     throw new Error(`Unexpected POST ${path}`);
   });
   render(<QueryClientProvider client={queryClient}><MemoryRouter initialEntries={[`/xiaoyu?project=${projectId}`]}>
@@ -146,6 +213,7 @@ function renderWorkbench({ built = true, saved = false, additionalTrees = [] }:
 const findGraph = () => screen.findByRole('region', { name: '知识结构画布' });
 const blockSidebarButton = /^(未开始|进行中) B02 · 债券久期$/;
 const durationLearningButton = /(?=.*债券久期)(?=.*进入学习)/;
+const studyDialogTitle = /B02 · 债券久期.*第 2 层/;
 const intakeTitle = '让我们一起来构建一个知识图谱';
 const skipQuestionnaire = '跳过问答，直接默认构建';
 
@@ -191,7 +259,7 @@ afterEach(() => {
 });
 
 describe('项目工作台', () => {
-  it('默认展开图谱，从知识块进入小宇后定位对应阶段，并返回图谱复用同一会话', async () => {
+  it('从图谱进入知识块时在中栏导学，右栏展示项目目录，返回后复用同一会话', async () => {
     const post = renderWorkbench();
     const graph = await findGraph();
     const sidebar = within(screen.getByTestId('project-sidebar'));
@@ -212,6 +280,17 @@ describe('项目工作台', () => {
     const chat = within(screen.getByRole('region', { name: '项目对话' }));
     expect(chat.getByRole('heading', { name: savedSession.title })).toBeTruthy();
     expect(chat.queryByRole('list', { name: '本块学习步骤' })).toBeNull();
+    expect(await chat.findByRole('heading', { name: durationBlock.core_question })).toBeTruthy();
+    const expandGuide = chat.getByRole('button', { name: '展开四步脉络导读 ▾', expanded: false });
+    expect(chat.queryByText(durationBlock.narrative_summary)).toBeNull();
+    fireEvent.click(expandGuide);
+    expect(chat.getByText(durationBlock.narrative_summary)).toBeTruthy();
+    fireEvent.click(chat.getByRole('button', { name: '收起四步脉络导读 ▴', expanded: true }));
+    expect(chat.getByRole('button', { name: '展开四步脉络导读 ▾', expanded: false })).toBeTruthy();
+    expect(chat.queryByText(durationBlock.narrative_summary)).toBeNull();
+    const onboarding = chat.getByRole('group', { name: '本块递进步骤' });
+    const firstStep = within(onboarding).getByRole('button', { name: 'STEP 1 债券久期原理', pressed: true });
+    expect(firstStep.getAttribute('title')).toBe(durationBlock.steps[0].step_title);
     expect(screen.queryByRole('region', { name: '知识结构画布' })).toBeNull();
     fireEvent.click(chat.getByRole('button', { name: '全屏查看本块步骤图' }));
     const fullscreen = within(await screen.findByRole('dialog', { name: savedSession.title }));
@@ -229,12 +308,13 @@ describe('项目工作台', () => {
     expect(screen.queryByLabelText('知识块步骤图')).toBeNull();
 
     const path = within(await screen.findByRole('region', { name: '学习路径画布' }));
-    expect(path.getByRole('heading', { name: savedSession.title })).toBeTruthy();
-    expect(path.getByText('债券久期计算')).toBeTruthy();
-    expect(path.queryByText('现金流折现计算')).toBeNull();
+    expect(path.getByRole('heading', { name: '项目全局学习路径 (0/2 块)' })).toBeTruthy();
+    expect(path.getByRole('button', { name: /B01 · 现金流折现/ })).toBeTruthy();
+    expect(path.getByText('当前学习中 · Step 0/2')).toBeTruthy();
+    expect(path.queryByText('债券久期计算')).toBeNull();
+    expect(path.queryByText(/^STEP 1\b/)).toBeNull();
+    fireEvent.click(await path.findByText('本块已对齐的资料切片', { selector: 'summary' }));
     expect(await path.findByText('固定收益讲义 · 第 12 页')).toBeTruthy();
-    expect(path.getByRole('button', { name: '小宇带练' })).toBeTruthy();
-    expect(path.queryByRole('button', { name: /微课件/ })).toBeNull();
     const textarea = screen.getByRole('textbox', { name: '和小宇对话' });
     fireEvent.change(textarea, { target: { value: '如何计算债券久期？' } });
     fireEvent.click(screen.getByRole('button', { name: '发送消息' }));
@@ -254,7 +334,7 @@ describe('项目工作台', () => {
     const reopened = within(await screen.findByRole('dialog', { name: savedSession.title }));
     expect(reopened.getByText('本块学习步骤', { selector: 'summary' }).closest('details')?.open).toBe(false);
     fireEvent.click(reopened.getByRole('button', { name: '资源与任务' }));
-    const study = within(await screen.findByRole('dialog', { name: /B02 · 债券久期.*第 2 层/ }));
+    const study = within(await screen.findByRole('dialog', { name: studyDialogTitle }));
     expect(study.getByRole('navigation', { name: '切换知识点' })).toBeTruthy();
     expect(study.getByRole('tab', { name: '学习资料', selected: true })).toBeTruthy();
     expect(study.getByRole('tab', { name: /项目检测/ })).toBeTruthy();
@@ -263,6 +343,114 @@ describe('项目工作台', () => {
     expect(study.queryByRole('tab', { name: /微课件/ })).toBeNull();
     expect(vi.mocked(api.get).mock.calls.some(([url]) => url.includes('/micro-lesson/'))).toBe(false);
     expect(post.mock.calls.some(([url]) => url.includes('/micro-lesson/'))).toBe(false);
+  });
+
+  it('切换步骤和知识点，支持直达检测、查看微课件及从当前步骤开始对话', async () => {
+    renderWorkbench();
+    fireEvent.click(within(await findGraph()).getByRole('button', { name: durationLearningButton }));
+    const chat = within(await screen.findByRole('region', { name: '项目对话' }));
+    const steps = within(await chat.findByRole('group', { name: '本块递进步骤' }));
+    expect(chat.getByText('能完成计算')).toBeTruthy();
+    const secondStep = steps.getByRole('button', { name: 'STEP 2 用久期估算价格变动', pressed: false });
+    expect(secondStep.getAttribute('title')).toBe(durationBlock.steps[1].step_title);
+    fireEvent.click(secondStep);
+    expect(steps.getByRole('button', { name: 'STEP 2 用久期估算价格变动', pressed: true })).toBeTruthy();
+    expect(steps.getByRole('button', { name: 'STEP 1 债券久期原理', pressed: false })).toBeTruthy();
+    expect(chat.getByRole('heading', { name: `当前第 2 步 · ${modifiedDurationAtom.name}` })).toBeTruthy();
+    expect(chat.getByText(modifiedDurationAtom.goal_statement)).toBeTruthy();
+    expect(chat.getByText(/收益率与价格反向变动/)).toBeTruthy();
+    const atoms = within(chat.getByRole('group', { name: '本步知识点' }));
+    fireEvent.click(atoms.getByRole('button', { name: convexityAtom.name }));
+    expect(chat.getByRole('heading', { name: `当前第 2 步 · ${convexityAtom.name}` })).toBeTruthy();
+    expect(chat.getByText(convexityAtom.goal_statement)).toBeTruthy();
+    fireEvent.click(atoms.getByRole('button', { name: modifiedDurationAtom.name }));
+
+    const aligned = await chat.findByRole('button', { name: /已对齐 1 处资料切片/ });
+    fireEvent.click(chat.getByRole('button', { name: /直接做题自测/ }));
+    const quiz = within(await screen.findByRole('dialog', { name: studyDialogTitle }));
+    expect(quiz.getByRole('tab', { name: /项目检测/, selected: true })).toBeTruthy();
+    expect(quiz.getByRole('button', { name: /修正久期/, pressed: true })).toBeTruthy();
+    expect(vi.mocked(api.get).mock.calls.some(([url]) => url.includes('/micro-lesson/'))).toBe(false);
+    fireEvent.click(quiz.getByRole('button', { name: 'Close' }));
+
+    expect(chat.getByRole('button', { name: /查看微课件与原文切片 \(1\)/ })).toBeTruthy();
+    fireEvent.click(aligned);
+    const lesson = within(await screen.findByRole('dialog', { name: studyDialogTitle }));
+    expect(lesson.getByRole('tab', { name: /原生微课件/, selected: true })).toBeTruthy();
+    expect(await lesson.findByText(microLessonSummary)).toBeTruthy();
+    fireEvent.click(lesson.getByRole('button', { name: /本块已对齐的资料切片 \(1\)/ }));
+    expect(lesson.getByRole('button', { name: '查看原文切片' })).toBeTruthy();
+    expect(vi.mocked(api.get)).toHaveBeenCalledWith(
+      `/knowledge-builder/${buildId}/atoms/${modifiedDurationAtom.id}/micro-lesson/`, expect.anything(),
+    );
+    fireEvent.click(lesson.getByRole('button', { name: 'Close' }));
+
+    expect(chat.getByRole('button', { name: /用通俗例子讲清「修正久期」/ })).toBeTruthy();
+    expect(chat.getByRole('button', { name: /梳理本节的核心对比与关键要素/ })).toBeTruthy();
+    expect(chat.getByRole('button', { name: /出一道 Step 2 概念辨析题考考我/ })).toBeTruthy();
+    fireEvent.click(chat.getByRole('button', { name: /让小宇从 Step 2 开始带学/ }));
+    await waitFor(() => expect(readChatStream).toHaveBeenCalledWith(expect.objectContaining({
+      body: expect.objectContaining({ conversation_id: savedSession.conversation_id, learning_activity: expect.objectContaining(activity) }),
+    })));
+    const [{ body }] = readChatStream.mock.calls[0];
+    for (const text of [durationBlock.short_title, durationBlock.steps[1].step_title, modifiedDurationAtom.name,
+      modifiedDurationAtom.goal_statement, ...modifiedDurationAtom.key_elements, '判断或辨析']) {
+      expect(body.message).toContain(text);
+    }
+    expect(chat.queryByRole('group', { name: '本块递进步骤' })).toBeNull();
+    const compactSteps = within(await chat.findByRole('list', { name: '本块学习步骤' }));
+    fireEvent.click(compactSteps.getByRole('button', { name: /STEP 2/ }));
+    const compactLesson = within(await screen.findByRole('dialog', { name: studyDialogTitle }));
+    expect(compactLesson.getByRole('heading', { name: modifiedDurationAtom.name })).toBeTruthy();
+  });
+
+  it('从右栏目录切换知识块，已对齐资料可定位原文，未对齐时可打开资料源', async () => {
+    const post = renderWorkbench();
+    fireEvent.click(within(await findGraph()).getByRole('button', { name: durationLearningButton }));
+    const path = () => within(screen.getByRole('region', { name: '学习路径画布' }));
+    const chat = within(await screen.findByRole('region', { name: '项目对话' }));
+    fireEvent.click(await path().findByText('本块已对齐的资料切片', { selector: 'summary' }));
+    fireEvent.click(path().getByText('固定收益讲义 · 第 12 页', { selector: 'summary' }));
+    fireEvent.click(path().getByRole('button', { name: '打开原文' }));
+    const sourceHeading = await screen.findByRole('heading', { name: durationSource.title });
+    const sourcePanel = within(sourceHeading.closest<HTMLElement>('[role="tabpanel"]')!);
+    const excerpt = await sourcePanel.findByText(durationExcerpt);
+    expect(excerpt.closest('article')?.dataset.highlight).toBe('true');
+    fireEvent.click(sourcePanel.getByRole('button', { name: '返回资料列表' }));
+    fireEvent.click(screen.getByRole('button', { name: '打开学习路径' }));
+
+    fireEvent.click(path().getByRole('button', { name: /B01 · 现金流折现/ }));
+    expect(await chat.findByRole('heading', { name: 'B01 · 现金流折现' })).toBeTruthy();
+    const steps = within(chat.getByRole('group', { name: '本块递进步骤' }));
+    const discountStep = steps.getByRole('button', { name: 'STEP 1 现金流折现原理', pressed: true });
+    expect(discountStep.getAttribute('title')).toBe(discountBlock.steps[0].step_title);
+    expect(steps.getByRole('button', { name: 'STEP 2 再投资收益率', pressed: false }).getAttribute('title')).toBe('再投资收益率');
+    expect(chat.queryByRole('button', { name: /四步脉络导读/ })).toBeNull();
+    expect(post).toHaveBeenCalledWith(`/ai/projects/${projectId}/block-conversations/`, expect.objectContaining({
+      learning_activity: expect.objectContaining({ block_id: 10, stage_id: firstStage.id }),
+    }));
+    expect(path().getByText('当前学习中 · Step 0/2')).toBeTruthy();
+    const bindFromPath = await path().findByRole('button', { name: /本块暂未绑定专属资料/ });
+    const bindFromChat = chat.getByRole('button', { name: /AI微课件已就绪.*绑定资料/ });
+    fireEvent.click(chat.getByRole('button', { name: /查看本节 AI 微课件/ }));
+    const unalignedLesson = within(await screen.findByRole('dialog', { name: /B01 · 现金流折现.*第 1 层/ }));
+    expect(await unalignedLesson.findByText('把不同时点的现金流换算到今天。')).toBeTruthy();
+    expect(unalignedLesson.getByText(/基于通用学科知识生成/)).toBeTruthy();
+    fireEvent.click(unalignedLesson.getByRole('button', { name: 'Close' }));
+    fireEvent.click(bindFromPath);
+    expect(await screen.findByRole('heading', { name: '资料源' })).toBeTruthy();
+    expect(screen.queryByRole('region', { name: '学习路径画布' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '打开学习路径' }));
+    fireEvent.click(bindFromChat);
+    expect(await screen.findByRole('heading', { name: '资料源' })).toBeTruthy();
+
+    fireEvent.click(chat.getByRole('button', { name: /用通俗例子讲清「现金流折现计算」/ }));
+    await waitFor(() => expect(readChatStream).toHaveBeenCalledWith(expect.objectContaining({
+      body: expect.objectContaining({ conversation_id: 'discount-conversation', message: expect.stringContaining('用通俗例子讲清「现金流折现计算」') }),
+    })));
+    fireEvent.click(screen.getByRole('button', { name: '打开学习路径' }));
+    fireEvent.click(path().getByRole('button', { name: '查看知识图谱' }));
+    expect(await findGraph()).toBeTruthy();
   });
 
   it('未建图谱时默认打开项目构建向导，也可以直接构建', async () => {
