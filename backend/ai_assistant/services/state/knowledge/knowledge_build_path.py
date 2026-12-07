@@ -10,6 +10,7 @@ from rest_framework.exceptions import ValidationError
 
 from ai_assistant.models import LearningKnowledgeMap, LearningKnowledgeVersion, LearningResource, LearningResourceVersion
 from knowledge_builder.public_asset_service import compute_atom_difficulty
+from knowledge_builder.scale import MAX_BLOCKS_HARD_CAP
 from knowledge_builder.views import _visible_builds
 
 NOTICE = 'AI 生成的知识结构快照，尚未逐项核验教材依据；前置关系为教学建议。'
@@ -17,6 +18,27 @@ NOTICE = 'AI 生成的知识结构快照，尚未逐项核验教材依据；前�
 
 def available_builds(user):
     return _visible_builds(user).filter(status='COMPLETED').prefetch_related('blocks').order_by('-completed_at')
+
+
+def _fit_stage_descriptions(plan):
+    from ai_assistant.services.project_learning import PlanSerializer
+
+    if PlanSerializer.encoded_size(plan) <= PlanSerializer.MAX_BYTES:
+        return
+    # The original descriptions remain in the knowledge version. Stages carry an overview.
+    descriptions = [(stage, field, stage[field].strip()) for stage in plan['stages']
+                    for field in ('title', 'outcome', 'task')]
+    low, high = 1, max(len(text) for _, _, text in descriptions)
+    while low < high:
+        limit = (low + high + 1) // 2
+        for stage, field, text in descriptions:
+            stage[field] = text[:limit]
+        if PlanSerializer.encoded_size(plan) <= PlanSerializer.MAX_BYTES:
+            low = limit
+        else:
+            high = limit - 1
+    for stage, field, text in descriptions:
+        stage[field] = text[:low]
 
 
 def prepare_build(project, data, state, *, message=None, prepare_change=False, project_ticket=None):
@@ -57,8 +79,8 @@ def prepare_build(project, data, state, *, message=None, prepare_change=False, p
         for parent in parents[pending.pop()] - included:
             included.add(parent)
             pending.append(parent)
-    if len(included) > 30:
-        raise ValidationError('本次范围包含超过 30 个学习单元，请缩小目标范围，分段开始。')
+    if len(included) > MAX_BLOCKS_HARD_CAP:
+        raise ValidationError(f'本次范围包含超过 {MAX_BLOCKS_HARD_CAP} 个学习单元，请缩小目标范围，分段开始。')
     ordered = []
     while len(ordered) < len(included):
         ready = sorted(pk for pk in included - set(ordered) if parents[pk].issubset(ordered))
@@ -148,6 +170,7 @@ def prepare_build(project, data, state, *, message=None, prepare_change=False, p
     plan = {'goal': goal,
             'deadline': state.plan.get('deadline'), 'weekly_minutes': state.plan.get('weekly_minutes', 0),
             'stages': stages, 'knowledge_path': prepared['knowledge_path']}
+    _fit_stage_descriptions(plan)
     source = message if project_ticket is not None else None
     result = change_learning(project, {'action': 'plan', 'revision': state.revision, 'plan': plan,
         'require_confirmation': True, 'reason': '根据所选图谱目标与前置关系准备学习路径，确认后开始。'},

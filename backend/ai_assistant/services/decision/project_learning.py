@@ -48,14 +48,20 @@ class StageSerializer(serializers.Serializer):
 
 
 class PlanSerializer(serializers.Serializer):
+    MAX_BYTES = 24000
+
     goal = serializers.CharField(max_length=2000)
     deadline = serializers.DateField(allow_null=True, default=None)
     weekly_minutes = serializers.IntegerField(min_value=0, max_value=10080, default=0)
     stages = StageSerializer(many=True, allow_empty=False, max_length=20)
     knowledge_path = serializers.JSONField(required=False)
 
+    @staticmethod
+    def encoded_size(data):
+        return len(json.dumps(data, ensure_ascii=False, default=str).encode())
+
     def validate(self, data):
-        if len(json.dumps(data, ensure_ascii=False, default=str).encode()) > 24000:
+        if self.encoded_size(data) > self.MAX_BYTES:
             raise ValidationError('阶段计划过长，请保留概览并逐步细化。')
         return data
 

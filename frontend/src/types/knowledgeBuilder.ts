@@ -20,6 +20,15 @@ export function isBuildArchetype(value: unknown): value is BuildArchetype {
 }
 
 export type BuildStatus = 'PENDING' | 'RUNNING' | 'COMPLETED' | 'FAILED';
+
+export const BUILD_STAGE_LABELS = new Map([
+  ['dispatch', '正在识别学科结构'],
+  ['blocks_and_graph', '正在规划知识块与块间关系'],
+  ['block_internals', '正在生成块内知识点与学习步骤'],
+  ['publication', '正在发布知识图谱'],
+  ['completed', '发布完成'],
+]);
+
 export type MotherTreeBuildTrack = 'auto' | 'fast' | 'full' | 'ungrounded' | 'canonical';
 export type MotherTreeGroundingMode = 'source_grounded' | 'ungrounded' | 'canonical_import';
 
@@ -242,10 +251,7 @@ export interface BaselineSummary {
 export interface BuildScaleBudget {
   preset: 'compact' | 'standard';
   min_top_level_modules: number; max_top_level_modules: number;
-  min_leaf_modules: number; max_leaf_modules: number;
-  min_atoms: number; max_atoms: number;
   min_blocks: number; max_blocks: number;
-  min_atoms_per_leaf: number; max_atoms_per_leaf: number;
 }
 export interface RequirementsDraft extends Record<string, unknown> {
   learning_goal: string; recommended_archetype: BuildArchetype; scope_inclusions: string[]; scope_exclusions: string[];

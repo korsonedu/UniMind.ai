@@ -3,6 +3,7 @@ import { TreeStructure } from '@phosphor-icons/react';
 import { t } from '@/i18n';
 import { isBuildingMotherTree, type useWorkbenchMotherTrees } from '@/lib/workbenchMotherTree';
 import { selectedReadySources } from '@/lib/workbenchApi';
+import { BUILD_STAGE_LABELS } from '@/types/knowledgeBuilder';
 import type { ProjectMotherTreeSummary } from '@/types/motherTree';
 import type { ProjectSourceSummary } from '@/types/workbench';
 
@@ -13,17 +14,6 @@ const trackLabels = {
   ungrounded: '通用主题',
   canonical: '标准母树',
 } as const;
-const stageLabels: Record<string, string> = {
-  archetype_dispatch: '正在准备构建',
-  outline_and_atoms: '资料目录归并、细点抽取与溯源',
-  atom_edges: '前置关系裁决',
-  kernel_clustering: '多信号核聚块与修补',
-  interblock_graph: '块间关系编排',
-  intrablock_steps_and_interfaces: '学习步骤与块间接口编排',
-  publication: '正在发布',
-  completed: '发布完成',
-};
-
 export function WorkbenchKnowledgeTreePanel({ selected, motherTrees, onOpenGraph, onOpenIntake }: {
   selected: ProjectSourceSummary[];
   motherTrees: ReturnType<typeof useWorkbenchMotherTrees>;
@@ -61,7 +51,7 @@ export function WorkbenchKnowledgeTreePanel({ selected, motherTrees, onOpenGraph
           {isBuildingMotherTree(tree) && <div className="um-wb-mother-tree-progress">
             <p className="um-wb-studio-status" role="status">
               <span key={tree.status === 'PENDING' ? tree.status : tree.current_stage}>
-                {t(tree.status === 'PENDING' ? '等待构建' : stageLabels[tree.current_stage] ?? '正在构建…')}
+                {t(tree.status === 'PENDING' ? '等待构建' : BUILD_STAGE_LABELS.get(tree.current_stage) ?? '正在构建知识图谱…')}
               </span>
             </p>
             <div className="um-wb-mother-tree-progress-track" aria-hidden="true" />

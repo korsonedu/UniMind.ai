@@ -158,3 +158,117 @@ def test_offline_block_preserves_contrast_across_steps(curated_payload):
     result = load_and_validate_canonical_ir(curated_payload)
     assert result.blocks[0]['intra_lines'] == [line]
     assert all(not step['intra_lines'] for step in result.plans['B005a']['steps'])
+
+
+@pytest.fixture
+def block_first_payload(curated_payload):
+    curated_payload['track'] = 'ungrounded'
+    curated_payload['atom_edges'] = [{
+        'from_atom': 'MBK-0025', 'to_atom': 'MBK-0027', 'edge_strength': 'strong',
+        'rationale': '先明确复利方式再建立折现关系。',
+    }]
+    curated_payload['block_edges'][0]['directness_score'] = 5
+    curated_payload['interfaces'] = [{
+        'from_block': 'B005a', 'to_block': 'B005b', 'from_atom': 'MBK-0027', 'to_atom': 'MBK-0032',
+        'target_step_index': 2, 'interface_role': 'application_transfer',
+        'bridge_explanation': '把折现关系应用到逐期还款金额的计算。',
+    }]
+    return curated_payload
+
+
+def test_block_first_ir_keeps_explicit_interface_and_local_atom_edge(block_first_payload):
+    result = load_and_validate_canonical_ir(block_first_payload)
+    assert result.interfaces == block_first_payload['interfaces']
+    assert [(edge['from_atom'], edge['to_atom']) for edge in result.atom_edges] == [('MBK-0025', 'MBK-0027')]
+    assert result.stats['layers'] == {'B005a': 1, 'B005b': 2}
+    assert result.block_edges[0]['hard_constraint_count'] == 0
+    assert load_and_validate_canonical_ir(result.to_dict()).to_dict() == result.to_dict()
+
+
+@pytest.mark.parametrize(('field', 'value'), [
+    ('from_atom', 'MBK-0032'),
+    ('to_atom', 'MBK-0027'),
+    ('target_step_index', 1),
+    ('target_step_index', True),
+])
+def test_block_first_interface_requires_correct_block_membership_and_step(block_first_payload, field, value):
+    block_first_payload['interfaces'][0][field] = value
+    with pytest.raises(InvariantViolationError, match='misanchored interface'):
+        load_and_validate_canonical_ir(block_first_payload)
+
+
+def test_explicit_interface_requires_a_retained_block_edge(block_first_payload):
+    block_first_payload['block_edges'][0]['is_retained'] = False
+    with pytest.raises(InvariantViolationError, match='misanchored interface'):
+        load_and_validate_canonical_ir(block_first_payload)
+
+
+def test_explicit_interface_can_follow_either_direction_of_a_bidirectional_edge(block_first_payload):
+    edge = block_first_payload['block_edges'][0]
+    edge['from_block'], edge['to_block'] = edge['to_block'], edge['from_block']
+    with pytest.raises(InvariantViolationError, match='misanchored interface'):
+        load_and_validate_canonical_ir(block_first_payload)
+    edge['edge_kind'] = 'bidirectional'
+    result = load_and_validate_canonical_ir(block_first_payload)
+    assert result.interfaces == block_first_payload['interfaces']
+    assert result.stats['layers'] == {'B005a': 1, 'B005b': 1}
+
+
+def test_legacy_interface_coexists_with_a_direct_interface_on_a_new_pair(curated_payload):
+    payload = load_and_validate_canonical_ir(curated_payload).to_dict()
+    payload['atoms'].append({'code': 'A5', 'module_code': 'M2', 'name': '余额校验', 'kind': '概念'})
+    payload['blocks'].append({'code': 'B3', 'short_title': '方案复核', 'core_question': '如何核对余额？'})
+    payload['plans']['B3'] = {'steps': [{'step_title': '余额校验', 'core_atoms': ['A5']}]}
+    payload['block_edges'].append({'from_block': 'B005b', 'to_block': 'B3'})
+    direct_interface = {
+        'from_block': 'B005b', 'to_block': 'B3', 'from_atom': 'MBK-0032', 'to_atom': 'A5',
+        'target_step_index': 1, 'interface_role': 'application_transfer',
+        'bridge_explanation': '按已经算出的逐期还款额，核对期末余额。',
+    }
+    payload['interfaces'].append(direct_interface)
+    result = load_and_validate_canonical_ir(payload)
+    assert result.interfaces[-1] == direct_interface
+    assert result.stats['layers'] == {'B005a': 1, 'B005b': 2, 'B3': 3}
+    payload['interfaces'].pop(0)
+    with pytest.raises(InvariantViolationError, match='cover every cross-block strong edge'):
+        load_and_validate_canonical_ir(payload)
+
+
+def test_retained_legacy_block_edge_can_carry_an_extra_step_handoff(curated_payload):
+    payload = load_and_validate_canonical_ir(curated_payload).to_dict()
+    extra = {
+        'from_block': 'B005a', 'to_block': 'B005b', 'from_atom': 'MBK-0025', 'to_atom': 'MBK-0031',
+        'target_step_index': 1, 'interface_role': 'application_transfer',
+        'bridge_explanation': '把上一步的计量定义用于还款计划。',
+    }
+    payload['interfaces'].append(extra)
+    assert load_and_validate_canonical_ir(payload).interfaces[-1] == extra
+
+
+def test_block_first_plans_allow_more_than_twenty_atoms_in_one_block(block_first_payload):
+    for number in range(5):
+        codes = [f'NEW-{number}-{offset}' for offset in range(4)]
+        block_first_payload['atoms'].extend(
+            {'code': code, 'name': f'细点{code}', 'module_code': 'M2', 'kind': '概念'} for code in codes
+        )
+        block_first_payload['steps']['B005a'].append({'step_title': f'扩展主题{number}', 'points': codes})
+    result = load_and_validate_canonical_ir(block_first_payload)
+    assert len(result.blocks[0]['atom_codes']) == 22
+    assert len(result.plans['B005a']['steps']) == 7
+
+
+def test_block_first_atom_names_are_unique_per_block(block_first_payload):
+    first, second, third, _ = block_first_payload['atoms']
+    third['name'] = first['name']
+    assert len(load_and_validate_canonical_ir(block_first_payload).atoms) == 4
+    second['name'] = first['name']
+    with pytest.raises(InvariantViolationError, match='duplicate atom name'):
+        load_and_validate_canonical_ir(block_first_payload)
+
+
+def test_rejects_more_than_forty_blocks(block_first_payload):
+    block_first_payload['blocks'].extend(
+        {'code': f'B-{i}', 'short_title': f'块{i}', 'core_question': f'主题{i}？'} for i in range(39)
+    )
+    with pytest.raises(InvariantViolationError, match='block count exceeds the hard cap of 40'):
+        load_and_validate_canonical_ir(block_first_payload)

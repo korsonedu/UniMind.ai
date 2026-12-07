@@ -13,7 +13,7 @@ import {
   resumeKnowledgeBuild,
 } from '@/lib/knowledgeBuilderApi';
 import {
-  BUILD_ARCHETYPE_LABELS, isBuildArchetype,
+  BUILD_ARCHETYPE_LABELS, BUILD_STAGE_LABELS, isBuildArchetype,
   type BuildArchetype, type BuildStatus, type BuildSummary, type RequirementsDraft,
 } from '@/types/knowledgeBuilder';
 import { KnowledgeIntakeWizard } from '@/components/KnowledgeIntakeWizard';
@@ -140,6 +140,7 @@ export default function KnowledgeBuilder() {
   });
 
   const effectiveSummary: BuildSummary | null = statusQuery.data ?? selectedFromList;
+  const currentStageLabel = BUILD_STAGE_LABELS.get(effectiveSummary?.current_stage ?? '');
 
   useEffect(() => {
     if (!activeBuildId) return;
@@ -261,7 +262,7 @@ export default function KnowledgeBuilder() {
         <DialogHeader>
           <DialogTitle>{t('新建知识结构图谱')}</DialogTitle>
           <DialogDescription>
-            {t('先明确学习需求与基础，再生成知识原子、学习块与完整前置关系。也可以跳过问答直接构建。')}
+            {t('先明确学习需求与基础，再规划知识块和前置关系，逐块生成知识点与学习步骤。也可以跳过问答直接构建。')}
           </DialogDescription>
         </DialogHeader>
 
@@ -466,7 +467,7 @@ export default function KnowledgeBuilder() {
           {effectiveSummary && (
             <p className="kb-status">
               {t('状态：')}{t(STATUS_LABEL[effectiveSummary.status])}
-              {effectiveSummary.current_stage ? ` · ${effectiveSummary.current_stage}` : ''}
+              {currentStageLabel ? ` · ${t(currentStageLabel)}` : ''}
             </p>
           )}
         </div>
@@ -503,7 +504,9 @@ export default function KnowledgeBuilder() {
             <Spinner size={28} className="animate-spin mx-auto mb-3 opacity-80" />
             <h2>{t('正在构建《{0}》', { 0: effectiveSummary.subject })}</h2>
             <p>
-              {t('当前阶段：{0}（每 3 秒自动刷新进度）', { 0: effectiveSummary.current_stage || t('等待后台任务启动') })}
+              {t('当前阶段：{0}（每 3 秒自动刷新进度）', {
+                0: t(currentStageLabel ?? (effectiveSummary.status === 'PENDING' ? '等待后台任务启动' : '正在构建知识图谱…')),
+              })}
             </p>
             {effectiveSummary.stats && Object.keys(effectiveSummary.stats).length > 0 && (
               <p className="text-xs">

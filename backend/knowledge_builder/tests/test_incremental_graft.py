@@ -145,119 +145,140 @@ def test_evidence_matching_rebases_aliases_and_is_idempotent(tree_ir):
     assert repeated.graft_diff["added_evidence_count"] == 0
 
 
-def test_graft_replans_only_changed_block_and_refreshes_its_interfaces(tree_ir):
+def _placement(payload, block_code, *, new_blocks=(), block_edges=()):
+    return {
+        "assignments": [{"cite_key": chunk["cite_key"], "block_code": block_code} for chunk in payload["chunks"]],
+        "new_blocks": list(new_blocks), "block_edges": list(block_edges),
+    }
+
+
+def _internals(atoms, plan, *, edges=(), bindings=()):
+    return {"atoms": atoms, "atom_edges": list(edges), "plan": plan, "interface_bindings": list(bindings)}
+
+
+@pytest.mark.parametrize("original_handoff", ["explicit", "historical", "historical_synthesis"])
+def test_graft_replans_only_changed_block_and_reanchors_existing_interfaces(tree_ir, original_handoff):
+    if original_handoff == "explicit":
+        tree_ir["atom_edges"] = []
+        tree_ir["block_edges"][0].update(hard_net=0, hard_constraint_count=0)
+    if original_handoff == "historical_synthesis":
+        tree_ir["atoms"][-1]["overview_role"] = "synthesis"
+        tree_ir["atom_edges"].append({**_edge("MBK-0002", "MBK-0004"), "similarity": .4})
+        tree_ir["block_edges"][0].update(hard_net=2, hard_constraint_count=2)
+        tree_ir["interfaces"].append({**tree_ir["interfaces"][0], "from_atom": "MBK-0002"})
     corpus = build_corpus_from_project_sources([_source("handout", NEW_NAMES[0])])
     old = deepcopy(tree_ir)
     seen = []
+    new_code = "B2-A1"
 
     def ask(name, payload, _operation):
         seen.append(name)
-        if name == "source_atom_extract":
+        if name == "incremental_graft":
+            assert payload["chunks"][0]["cite_key"] == "S2#C0"
+            return _placement(payload, "B2")
+        if name == "grounded_block_internals":
             chunk, = payload["chunks"]
             assert chunk["anchor"] == "[S2#C0]"
-            assert payload["allow_empty"]
-            return {"atoms": [_atom("MBK-0001", NEW_NAMES[0], cite_key=chunk["cite_key"])]}
-        if name == "incremental_graft":
-            new, = [row["code"] for row in payload["new_atoms"]]
-            return {
-                "assignments": [{"atom_code": new, "block_code": "B2"}], "new_blocks": [],
-                "atom_edges": [_edge("MBK-0001", new)],
-            }
-        if name == "r1_shortcut_audit":
-            candidates = payload["candidates"]
-            return {"decisions": [{
-                "from_atom": row["from_atom"], "to_atom": row["to_atom"], "keep": True,
-                "reason": "直接使用抵押贷款价值。",
-            } for row in candidates]}
-        if name == "intrablock_steps":
             assert payload["block"]["code"] == "B2"
-            local = {atom["code"]: atom["name"] for atom in payload["block"]["atoms"]}
-            new, = local.keys() - NAMES.keys()
-            return _plan([["MBK-0003"], [new], ["MBK-0004"]], local)
+            assert {atom["code"] for atom in payload["existing_atoms"]} == {"MBK-0003", "MBK-0004"}
+            assert not payload["existing_atom_edges"]
+            local = {**NAMES, new_code: NEW_NAMES[0]}
+            return _internals(
+                [_atom(new_code, NEW_NAMES[0], cite_key=chunk["cite_key"])],
+                _plan([["MBK-0003"], [new_code], ["MBK-0004"]], local),
+                edges=[_edge("MBK-0003", new_code)],
+            )
         pytest.fail(f"unexpected prompt {name}")
 
     graft = plan_and_apply_incremental_graft(tree_ir, corpus, ask_fn=ask, embed_fn=_embed)
 
     assert tree_ir == old
-    assert seen.count("intrablock_steps") == 1
+    assert seen == ["incremental_graft", "grounded_block_internals"]
     assert graft.graft_diff == {
-        "added_evidence_count": 1, "added_atom_count": 1, "added_blocks": [], "modified_blocks": ["B1", "B2"],
+        "added_evidence_count": 1, "added_atom_count": 1, "added_blocks": [], "modified_blocks": ["B2"],
     }
     result = graft.tree_ir
     assert result["plans"]["B1"] == old["plans"]["B1"]
     assert result["blocks"][0] == old["blocks"][0]
-    new_code = result["atoms"][-1]["code"]
-    assert new_code == "GRAFT-0001"
-    assert result["block_edges"][0]["hard_net"] == 2
-    links = {row["to_atom"]: row for row in result["interfaces"]}
-    assert links[new_code]["target_step_index"] == 2
-    assert links["MBK-0004"]["target_step_index"] == 3
-    assert links["MBK-0004"]["bridge_explanation"] == old["interfaces"][0]["bridge_explanation"]
+    assert result["atoms"][-1]["code"] == new_code
+    assert result["block_edges"] == old["block_edges"]
+    assert result["atom_edges"] == [*old["atom_edges"], {**_edge("MBK-0003", new_code), "similarity": 0.0}]
+    assert result["interfaces"] == [{**row, "target_step_index": 3} for row in old["interfaces"]]
 
 
-def test_new_block_and_out_of_scope_chunk(tree_ir):
+def test_new_block_uses_explicit_predecessor_and_local_evidence(tree_ir):
     source = _source("new-book", NEW_NAMES[0])
     source.chunks.append(SimpleNamespace(chunk_index=1, content=NEW_NAMES[1]))
     source.chunks.append(SimpleNamespace(chunk_index=2, content="版权说明"))
     corpus = build_corpus_from_project_sources([source])
+    codes = ["B3-A1", "B3-A2"]
 
     def ask(name, payload, _operation):
-        if name == "source_atom_extract":
-            return {"atoms": [
-                _atom(f"new-{index}", chunk["content"], cite_key=chunk["cite_key"])
-                for index, chunk in enumerate(payload["chunks"])
-                if chunk["content"] in NEW_NAMES
-            ]}
         if name == "incremental_graft":
-            return {
-                "assignments": [{"atom_code": row["code"], "block_code": "B3"} for row in payload["new_atoms"]],
-                "new_blocks": [{
-                    "code": "B3", "short_title": "折现应用", "core_question": "如何配置折现方法？",
-                    "is_entry_block": True,
-                }],
-                "atom_edges": [],
-            }
-        if name == "intrablock_steps":
+            reply = _placement(payload, "B3", new_blocks=[{
+                "code": "B3", "short_title": "折现应用", "core_question": "如何配置折现方法？",
+                "module_code": "M1",
+            }], block_edges=[{
+                "from_block": "B2", "to_block": "B3", "directness_score": 4, "rationale": "终值折算用于情景计算",
+            }])
+            reply["assignments"][-1]["block_code"] = ""
+            return reply
+        if name == "grounded_block_internals":
             assert payload["block"]["code"] == "B3"
-            local = {atom["code"]: atom["name"] for atom in payload["block"]["atoms"]}
-            return _plan([[code] for code in local], local)
+            predecessor, = payload["predecessors"]
+            assert predecessor["code"] == "B2"
+            assert predecessor["core_atoms"] == [{"code": code, "name": NAMES[code]} for code in list(NAMES)[2:]]
+            assert [chunk["cite_key"] for chunk in payload["chunks"]] == ["S2#C0", "S2#C1"]
+            names = dict(zip(codes, NEW_NAMES, strict=True))
+            return _internals(
+                [_atom(code, names[code], cite_key=chunk["cite_key"])
+                 for code, chunk in zip(codes, payload["chunks"], strict=True)],
+                _plan([[code] for code in codes], names), edges=[_edge(*codes)],
+                bindings=[{
+                    "from_block": "B2", "from_atom": "MBK-0004", "to_atom": codes[1],
+                    "target_step_index": 2, "interface_role": "application_transfer",
+                    "bridge_explanation": "用已掌握的终值折算构造连续折现的等值关系。",
+                }],
+            )
         pytest.fail(f"unexpected prompt {name}")
 
     graft = plan_and_apply_incremental_graft(tree_ir, corpus, ask_fn=ask, embed_fn=_embed)
     assert graft.graft_diff == {
-        "added_evidence_count": 2, "added_atom_count": 2, "added_blocks": ["B3"], "modified_blocks": [],
+        "added_evidence_count": 2, "added_atom_count": 2, "added_blocks": ["B3"], "modified_blocks": ["B2"],
     }
-    assert all(graft.tree_ir["plans"][code] == plan for code, plan in tree_ir["plans"].items())
-    assert graft.tree_ir["block_edges"] == tree_ir["block_edges"]
-    assert graft.tree_ir["sources"][-1]["cite_keys"] == ["S2#C0", "S2#C1", "S2#C2"]
+    result = graft.tree_ir
+    assert all(result["plans"][code] == plan for code, plan in tree_ir["plans"].items())
+    assert result["block_edges"][0] == tree_ir["block_edges"][0]
+    assert result["block_edges"][-1]["hard_net"] == 0
+    assert result["interfaces"][-1] == {
+        "from_block": "B2", "to_block": "B3", "from_atom": "MBK-0004", "to_atom": "B3-A2",
+        "target_step_index": 2, "interface_role": "application_transfer",
+        "bridge_explanation": "用已掌握的终值折算构造连续折现的等值关系。",
+    }
+    assert result["sources"][-1]["cite_keys"] == ["S2#C0", "S2#C1", "S2#C2"]
 
 
-def test_illegal_graft_rejects_existing_atom_reassignment_without_mutating_ir(tree_ir):
+def test_illegal_graft_rejects_reassigning_registered_evidence(tree_ir):
     old = deepcopy(tree_ir)
     corpus = build_corpus_from_project_sources([_source("handout", NEW_NAMES[0])])
 
     def ask(name, payload, _operation):
-        if name == "source_atom_extract":
-            return {"atoms": [_atom("N1", NEW_NAMES[0], cite_key=payload["chunks"][0]["cite_key"])]}
-        if name == "incremental_graft":
-            return {
-                "assignments": [{"atom_code": "MBK-0001", "block_code": "B2"}],
-                "new_blocks": [], "atom_edges": [],
-            }
-        pytest.fail(f"unexpected prompt {name}")
+        assert name == "incremental_graft"
+        reply = _placement(payload, "B2")
+        reply["assignments"][0]["cite_key"] = "S1#C0"
+        return reply
 
     with pytest.raises(InvariantViolationError, match="placement"):
         plan_and_apply_incremental_graft(tree_ir, corpus, ask_fn=ask, embed_fn=_embed)
     assert tree_ir == old
 
 
-def test_unmatched_chunk_without_new_knowledge_needs_no_structural_call(tree_ir):
+def test_unmatched_chunk_without_new_knowledge_is_registered_without_block_generation(tree_ir):
     corpus = build_corpus_from_project_sources([_source("handout", "版权说明")])
 
     def ask(name, payload, _operation):
-        assert name == "source_atom_extract"
-        assert payload["allow_empty"]
-        return {"atoms": []}
+        assert name == "incremental_graft"
+        return _placement(payload, "")
 
     graft = plan_and_apply_incremental_graft(tree_ir, corpus, ask_fn=ask, embed_fn=_embed)
     assert graft.graft_diff["added_evidence_count"] == graft.graft_diff["added_atom_count"] == 0
@@ -266,15 +287,21 @@ def test_unmatched_chunk_without_new_knowledge_needs_no_structural_call(tree_ir)
     assert graft.tree_ir["sources"][-1]["cite_keys"] == ["S2#C0"]
 
 
-def test_graft_cannot_cite_a_registered_chunk_not_in_the_extraction_batch(tree_ir):
+def test_graft_cannot_cite_a_registered_chunk_outside_the_block(tree_ir):
     old = deepcopy(tree_ir)
     corpus = build_corpus_from_project_sources([_source("handout", NEW_NAMES[0])])
     attempts = []
 
     def ask(name, payload, _operation):
-        assert name == "source_atom_extract"
+        if name == "incremental_graft":
+            return _placement(payload, "B2")
+        assert name == "grounded_block_internals"
         attempts.append(payload)
-        return {"atoms": [_atom("N1", NEW_NAMES[0], cite_key="S1#C0")]}
+        new_code = "B2-A1"
+        return _internals(
+            [_atom(new_code, NEW_NAMES[0], cite_key="S1#C0")],
+            _plan([["MBK-0003"], [new_code], ["MBK-0004"]], {**NAMES, new_code: NEW_NAMES[0]}),
+        )
 
     with pytest.raises(PipelineRepairExhaustedError, match="S1#C0"):
         plan_and_apply_incremental_graft(tree_ir, corpus, ask_fn=ask, embed_fn=_embed)

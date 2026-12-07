@@ -404,9 +404,8 @@ def test_pipeline_reuses_imported_three_tracks_without_marketplace(
     from quizzes.models import MarketplaceListing
     fixture = SemanticFixture()
     monkeypatch.setattr(AIService, 'structured_output', fixture.ai)
-    monkeypatch.setattr('knowledge_builder.embedding_client.httpx.post', fixture.http)
     spine = series_data()
-    # These names are provided by the existing six-stage semantic fixture.
+    # The fixture's generated atoms give the imported resources matching topics.
     spine['segments'][0]['title'] = '极限能力1'
     spine['segments'][2]['title'] = '连续性能力1'
     monkeypatch.setattr(isolated_public_catalog, 'resolve_public_asset_url', lambda *args, **kwargs: spine)
@@ -419,7 +418,8 @@ def test_pipeline_reuses_imported_three_tracks_without_marketplace(
         content_type='course', status='published', license_type='free')
     stages = []
     built = run_build(create_build(tree.subject, created_by=user).pk, progress=stages.append)
-    assert built.status == 'COMPLETED' and len(stages) == 6
+    assert built.status == 'COMPLETED'
+    assert stages == ['dispatch', 'blocks_and_graph', 'block_internals', 'publication']
     resources = built.block_resources.all()
     assert {'spine', 'spotlight', 'wiki'} <= set(resources.values_list('asset_track', flat=True))
     assert {imported['public_asset'].pk, spotlight.pk, wiki.pk} <= set(

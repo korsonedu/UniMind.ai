@@ -17,7 +17,7 @@ from ai_engine.service import AICallError
 
 from . import incremental_graft, mother_tree_engine, source_corpus
 from .archetypes import get_profile
-from .build_state import build_lock_key
+from .build_state import build_lock_key, is_block_first_run
 from .canonical_ir import IR_VERSION, load_and_validate_canonical_ir
 from .exceptions import AIResponseError, InvariantViolationError
 from .graph_math import derive_step_anchored_interfaces
@@ -28,14 +28,7 @@ from .models import (
 from .source_alignment import MOTHER_TREE_EVIDENCE_REASON, _default_role_for_source
 
 
-STAGE_NAMES = {
-    'dispatch': 'archetype_dispatch',
-    'skeleton': 'outline_and_atoms',
-    'atoms': 'outline_and_atoms',
-    'atom_edges': 'atom_edges',
-    'blocks': 'kernel_clustering',
-    'learning_graph': 'intrablock_steps_and_interfaces',
-}
+STAGE_NAMES = {name: name for name in mother_tree_engine.STAGE_NAMES}
 MODULE_FIELDS = ('title', 'path', 'depth', 'order')
 ATOM_FIELDS = (
     'name', 'goal_statement', 'parent_path', 'goal_type', 'granularity_minutes', 'cognitive_level',
@@ -321,10 +314,14 @@ def _run_build(build_id, progress, *, resume_running):
     claimed = pending.update(**changes)
     build = KnowledgeTreeBuild.objects.filter(pk=build_id).first()
     if not claimed:
-        if resume_running and build and build.requires_ulr and build.status == 'COMPLETED':
+        if resume_running and build and build.status == 'COMPLETED':
             return build
-        if not (resume_running and build and build.requires_ulr and build.status == 'RUNNING'):
+        if not (resume_running and build and build.status == 'RUNNING'
+                and (build.requires_ulr or is_block_first_run(build))):
             raise InvariantViolationError('build must be PENDING to start')
+        if native and not build.requires_ulr:
+            build.requires_ulr = True
+            build.save(update_fields=['requires_ulr', 'updated_at'])
     with observe_background('ulr' if native else 'legacy', f'build:{build.pk}'):
         return _build_stages(build, progress, native=native)
 
@@ -332,11 +329,11 @@ def _run_build(build_id, progress, *, resume_running):
 def _build_stages(build, progress, *, native):
     started = monotonic()
 
-    def stage(name, *, report=True):
+    def stage(name):
         runtime_observation.get()['stage'] = name
         build.current_stage = name
         build.save(update_fields=['current_stage', 'updated_at'])
-        if progress and report:
+        if progress:
             progress(name)
 
     try:
@@ -349,7 +346,7 @@ def _build_stages(build, progress, *, native):
                 raise InvariantViolationError('unsupported knowledge build checkpoint')
             # The previous engine's stage values cannot be replayed by the IR engine.
             build.checkpoint = {}
-        checkpoint = BuildCheckpoint(build) if native else None
+        checkpoint = BuildCheckpoint(build)
         sources = _linked_sources(build)
         corpus = source_corpus.build_corpus_from_project_sources(sources)
         if build.grounding_mode == 'source_grounded' and (
@@ -361,7 +358,6 @@ def _build_stages(build, progress, *, native):
             archetype=build.archetype, requested_track=build.build_track,
             checkpoint_store=checkpoint, on_stage=lambda name: stage(STAGE_NAMES[name]),
         )
-        stage('publication', report=False)
         _persist(build, result, corpus=corpus, sources=sources)
         online_mount = getattr(settings, 'UNIMIND_KB_ONLINE_AUTO_MOUNT', False)
         try:
@@ -375,7 +371,7 @@ def _build_stages(build, progress, *, native):
                 auto_discover_and_mount_public_assets(build)
         except Exception:
             logging.getLogger(__name__).exception('Initial resource matching failed for build %s', build.pk)
-        if checkpoint is not None and checkpoint.replayed and not online_mount:
+        if native and checkpoint.replayed and not online_mount:
             log_ai_operation('knowledge_tree.checkpoint_publication', True, (monotonic() - started) * 1000,
                              metadata={'kind': 'build_local', 'attempts': 0})
         return build
@@ -443,19 +439,27 @@ def _export_tree(build, corpus):
         {'from_block': row.from_block.code, 'to_block': row.to_block.code, **_row_values(row, BLOCK_EDGE_FIELDS)}
         for row in build.block_edges.select_related('from_block', 'to_block').order_by('pk')
     ]
-    previous_interfaces = {
-        (row.from_atom.code, row.to_atom.code): _row_values(row, INTERFACE_FIELDS)
-        for row in build.cross_block_interfaces.select_related('from_atom', 'to_atom')
-    }
-    interfaces = derive_step_anchored_interfaces(blocks, plans, atom_edges, block_edges)
-    for row in interfaces:
-        row.update(previous_interfaces.get((row['from_atom'], row['to_atom']), {}))
+    # Historical rows may have been created before explicit step anchoring.
+    interfaces = {(row['from_atom'], row['to_atom']): row
+                  for row in derive_step_anchored_interfaces(blocks, plans, atom_edges, block_edges)}
+    stored = build.cross_block_interfaces.select_related('from_block', 'to_block', 'from_atom', 'to_atom').order_by('pk')
+    for row in stored:
+        pair = (row.from_atom.code, row.to_atom.code)
+        labels = _row_values(row, INTERFACE_FIELDS)
+        if row.from_block_id and row.to_block_id and row.target_step_index is not None:
+            interfaces[pair] = {
+                'from_block': row.from_block.code, 'to_block': row.to_block.code,
+                'from_atom': pair[0], 'to_atom': pair[1],
+                'target_step_index': row.target_step_index, **labels,
+            }
+        elif pair in interfaces:
+            interfaces[pair].update(labels)
     return {
         'version': IR_VERSION, 'subject': build.subject,
         'track': build.build_track if build.build_track != 'auto' else 'ungrounded',
         'archetype': build.archetype, 'stats': build.stats, 'modules': modules, 'atoms': atoms,
         'atom_edges': atom_edges, 'blocks': blocks, 'plans': plans, 'block_edges': block_edges,
-        'interfaces': interfaces,
+        'interfaces': list(interfaces.values()),
         'sources': [document.to_ref_dict() for document in corpus.documents if document.chunks],
     }
 
@@ -493,7 +497,7 @@ def run_incremental_graft(build, new_sources, *, ask_fn=None, embed_fn=None):
     with observe_background('ulr' if native else 'legacy', f'build:{build.pk}:graft'):
         runtime_observation.get()['stage'] = 'incremental_graft'
         graft = incremental_graft.plan_and_apply_incremental_graft(
-            existing_ir, new_corpus, ask_fn=ask_fn, embed_fn=embed_fn,
+            existing_ir, new_corpus, ask_fn=ask_fn, embed_fn=embed_fn, requirements=original.requirements,
         )
     result = load_and_validate_canonical_ir(graft.tree_ir)
     matched = sum(

@@ -274,7 +274,7 @@ def activity_snapshot(project, raw):
     """Viewing an owned task/map supplies context; it never moves the learning focus."""
     from django.shortcuts import get_object_or_404
     from ai_assistant.services.facts.learning_tasks import available_project_tasks, task_data
-    from ai_assistant.services.state.knowledge.learning_knowledge import owned_version, closure
+    from ai_assistant.services.state.knowledge.learning_knowledge import closure, owned_version, path_target_limit
     if not isinstance(raw, dict):
         raise ValidationError('学习内容引用格式无效。')
     if raw.get('task_id'):
@@ -311,7 +311,9 @@ def activity_snapshot(project, raw):
     version_id = serializers.IntegerField(min_value=1).run_validation(raw.get('version_id'))
     version = owned_version(project, version_id)
     targets = raw.get('targets') or ([raw['node_id']] if raw.get('node_id') else [])
-    targets = serializers.ListField(child=serializers.CharField(max_length=60), min_length=1, max_length=30).run_validation(targets)
+    targets = serializers.ListField(
+        child=serializers.CharField(max_length=60), min_length=1, max_length=path_target_limit(version),
+    ).run_validation(targets)
     nodes = closure(version.snapshot, targets)
     node_id = targets[0] if raw.get('node_id') else None
     state = project.learning

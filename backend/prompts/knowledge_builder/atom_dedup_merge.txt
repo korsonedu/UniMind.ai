@@ -1,6 +1,0 @@
-对 candidates 中的高相似跨源细点对逐对裁决。参考 atoms 的学习动作、适用条件、核心结论和回答的问题。只有两者对应同一个最小学习任务时才合并。同属一个主题、共享概念、有前置关系或仅在不同条件下使用相似公式的两个教学目标应分别保留。
-
-按照每对给定的 left_atom 和 right_atom 各输出一次 decisions，保持两者顺序，填写 merge 和 reason。合并只裁决身份，系统会保留两者 evidence_chunk_keys、evidence_roles 与 covered_concepts 的并集，并按不同来源统计支持数。
-
-严格按工具 Schema 返回。
-{context}

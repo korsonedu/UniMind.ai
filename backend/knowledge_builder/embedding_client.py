@@ -114,24 +114,3 @@ def _validated_matrix(payload, input_count, expected_dim):
     if not np.isfinite(matrix).all() or not np.isfinite(norms).all() or np.any(norms <= 0):
         raise EmbeddingError("Embedding vectors must be finite and have nonzero L2 norms")
     return matrix / norms[:, None]
-
-
-def embed_views(atoms, batch_size=None):
-    resolved_batch_size = _default_batch_size() if batch_size is None else batch_size
-    if not atoms or type(resolved_batch_size) is not int or resolved_batch_size <= 0:
-        raise EmbeddingError("Embedding requires atoms and a positive batch size")
-    texts = {
-        "parent": [atom["parent_path"] for atom in atoms],
-        "point": [f"{atom['name']}；要素：{'、'.join(atom['key_elements'])}" for atom in atoms],
-        "namegoal": [f"{atom['name']}：{atom['goal_statement']}" for atom in atoms],
-    }
-    views = {}
-    for view, items in texts.items():
-        batches = [_request_batch(items[start:start + resolved_batch_size])
-                   for start in range(0, len(items), resolved_batch_size)]
-        if len({batch.shape[1] for batch in batches}) != 1:
-            raise EmbeddingError("Embedding dimensions changed between batches")
-        views[view] = np.concatenate(batches, axis=0)
-    if len({matrix.shape for matrix in views.values()}) != 1:
-        raise EmbeddingError("Embedding dimensions differ between views")
-    return views

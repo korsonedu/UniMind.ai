@@ -169,10 +169,10 @@ export function KnowledgeIntakeWizard({
         <dt>{t('结构范式')}</dt><dd>{t(BUILD_ARCHETYPE_LABELS[displayArchetype])}</dd>
         {scale && <>
           <dt>{t('构建尺度')}</dt>
-          <dd>{t('{0} · {1}–{2} 个末级节 · {3}–{4} 个知识原子 · {5}–{6} 个学习块', {
+          <dd>{t('{0} · {1}–{2} 个顶层模块 · {3}–{4} 个知识块', {
             0: t(scale.preset === 'compact' ? '核心主干' : '标准学科'),
-            1: scale.min_leaf_modules, 2: scale.max_leaf_modules, 3: scale.min_atoms,
-            4: scale.max_atoms, 5: scale.min_blocks, 6: scale.max_blocks,
+            1: scale.min_top_level_modules, 2: scale.max_top_level_modules,
+            3: scale.min_blocks, 4: scale.max_blocks,
           })}</dd>
         </>}
       </dl>

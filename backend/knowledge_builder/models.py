@@ -155,7 +155,7 @@ class BlockEdge(models.Model):
 
 class BlockStep(models.Model):
     block = models.ForeignKey(LearningBlock, on_delete=models.CASCADE, related_name='steps')
-    step_index = models.PositiveSmallIntegerField(validators=[MinValueValidator(1), MaxValueValidator(5)])
+    step_index = models.PositiveSmallIntegerField(validators=[MinValueValidator(1)])
     step_title = models.CharField(max_length=120)
     step_role = models.CharField(max_length=64)
     branch_condition = models.TextField(blank=True)

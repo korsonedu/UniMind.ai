@@ -16,7 +16,7 @@ from knowledge_builder import embedding_client, incremental_graft, mother_tree_e
 from knowledge_builder.models import AtomMicroLesson, BlockResource, KnowledgeTreeBuild, SourceAlignment
 from knowledge_builder.tasks import build_knowledge_tree
 from knowledge_builder.tests.test_canonical_ir import curated_payload  # noqa: F401
-from knowledge_builder.tests.test_mother_tree_engine import NAMES, MockModel, atom, model_edge
+from knowledge_builder.tests.test_pipeline_e2e import SemanticFixture
 
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -27,6 +27,7 @@ SUMMARY_FIELDS = {
     'project_id', 'source_ids', 'version', 'stats', 'error_message', 'created_at',
     'completed_at', 'can_resume',
 }
+NAMES = ('流动性定义', '期限定义', '票据市场', '回购机制', '中央银行资产', '银行负债')
 NEW_NAMES = ('场景现金流', '连续折现')
 
 
@@ -43,46 +44,44 @@ def workbench_source(client, project, title, content):
     return ProjectSource.objects.get(pk=response.data['id'])
 
 
-class WorkbenchModel(MockModel):
-    def __call__(self, prompt, payload, operation):
-        if prompt == 'source_atom_extract' and 'existing_atoms' in payload:
-            return {'atoms': [
-                atom(name, payload['module'], chunk['cite_key'])
-                for chunk in payload['chunks']
-                for name in NEW_NAMES if name in chunk['content']
-            ]}
+class WorkbenchModel(SemanticFixture):
+    def __init__(self):
+        super().__init__()
+        self.profile = 'institution_mechanism_theory'
+        self.requests = []
+
+    def ask(self, prompt, payload, operation):
+        self.requests.append((prompt, payload))
         if prompt == 'incremental_graft':
-            by_name = {row['name']: row['code'] for row in payload['new_atoms']}
-            source = next(row['code'] for row in payload['existing_atoms'] if row['name'] == NAMES[0])
             return {
-                'assignments': [{'atom_code': code, 'block_code': 'B99'} for code in by_name.values()],
+                'assignments': [{'cite_key': chunk['cite_key'], 'block_code': 'B99'} for chunk in payload['chunks']],
                 'new_blocks': [{
                     'code': 'B99', 'short_title': '现金流折现应用', 'core_question': '如何折现现金流？',
-                    'is_entry_block': True, 'structure_type': 'application',
+                    'module_code': 'M1',
                 }],
-                'atom_edges': [model_edge(source, by_name[NEW_NAMES[1]], 'strong')],
+                'block_edges': [dict(from_block='B01', to_block='B99', directness_score=4,
+                                     rationale='理解流动性后分析折现情景')],
             }
-        result = super().__call__(prompt, payload, operation)
-        if prompt in {'block_naming', 'block_semantic_repair'}:
-            for block in result['blocks']:
-                block['structure_type'] = 'progression'
-        if payload.get('track') == 'full':
-            if prompt == 'block_semantic_repair':
-                codes = {row['name']: row['code'] for row in payload['atoms']}
-                assert len(result['blocks']) == 2
-                for block, names in zip(result['blocks'], (NAMES[:3], NAMES[3:]), strict=True):
-                    block['atom_codes'] = [codes[name] for name in names]
-            elif prompt == 'edge_classify':
-                catalog = {row['code']: row for row in payload['atom_catalog']}
-                for index, pair in enumerate(payload['pairs']):
-                    left, right = (catalog[row['code']] for row in pair)
-                    if {left['name'], right['name']} == {NAMES[2], NAMES[5]}:
-                        source, target = (left, right) if left['name'] == NAMES[2] else (right, left)
-                        result['edges'][index] = model_edge(source['code'], target['code'], 'strong')
-            elif prompt == 'interblock_review':
-                result['entry_blocks'] = [payload['blocks'][-1]['code']]
-                for edge in result['edges']:
-                    edge['from_block'], edge['to_block'] = edge['to_block'], edge['from_block']
+        return super().ask(prompt, payload, operation)
+
+    def atom_names(self, block, chunks):
+        if block['code'] == 'B99':
+            return NEW_NAMES
+        if block['code'] == 'B01':
+            return NAMES[:3]
+        if block['code'] == 'B02':
+            return NAMES[3:]
+        return super().atom_names(block, chunks)
+
+    def evidence_keys(self, name, chunks):
+        if name in NEW_NAMES:
+            return [chunk['cite_key'] for chunk in chunks if name in chunk['content']]
+        return super().evidence_keys(name, chunks)
+
+    def block_internals(self, payload):
+        result = super().block_internals(payload)
+        for atom in result['atoms']:
+            atom.update(kind='概念', goal_type='概念辨析')
         return result
 
 
@@ -100,8 +99,8 @@ def worker(settings, monkeypatch):
             next((i for i, name in enumerate(names) if name in text), len(names)) for text in texts
         ]]
 
-    monkeypatch.setattr(mother_tree_engine, '_default_ask', model)
-    monkeypatch.setattr(incremental_graft, '_default_ask', model)
+    monkeypatch.setattr(mother_tree_engine, '_default_ask', model.ask)
+    monkeypatch.setattr(incremental_graft, '_default_ask', model.ask)
     monkeypatch.setattr(embedding_client, '_request_batch', embed)
     submissions = []
     monkeypatch.setattr(build_knowledge_tree, 'delay', submissions.append)
@@ -144,23 +143,32 @@ def test_workbench_build_publishes_graph_and_sources(auth_client, project, worke
     detail = auth_client.get(build_url(build_id)).data
     rows = auth_client.get(BUILD_LIST, {'project': project.pk}).data
     assert [row['id'] for row in rows] == [build_id]
+    block_count = source_count or 10
     for summary in (status, detail, *rows):
         assert SUMMARY_FIELDS <= summary.keys()
         assert summary['status'] == 'COMPLETED'
         assert summary['current_stage'] == 'completed'
         assert summary['build_track'] == track
         assert summary['grounding_mode'] == ('source_grounded' if sources else 'ungrounded')
-        assert summary['stats']['atom_count'] == 6
+        assert summary['stats']['atom_count'] == 3 * block_count
+        assert summary['stats']['block_count'] == block_count
         assert set(summary['source_ids']) == {str(source.pk) for source in sources}
     assert all(row['kind'] == '概念' and row['overview_role'] == 'concrete' for row in detail['atoms'])
     assert all(row['point_question'] and row['parent_question'] and row['covered_concepts']
                for row in detail['atoms'])
     assert all({'core_level', 'coverage_tier'} <= row.keys() for row in detail['atoms'])
-    assert all(row['core_question'] and row['structure_type'] == 'progression' for row in detail['blocks'])
-    calls = {name for name, _ in model.calls}
-    assert ('outline_decompose' in calls) == (track == 'ungrounded')
-    assert ('source_atom_extract' in calls) == bool(sources)
-    assert ('source_skeleton_merge' in calls) == (track == 'full')
+    assert all(row['core_question'] and len(row['steps']) == 2 for row in detail['blocks'])
+    assert model.calls['plan_blocks'] == int(not sources)
+    assert model.calls['plan_source_blocks'] == int(bool(sources))
+    assert model.calls['grounded_block_internals' if sources else 'block_internals'] == block_count
+    assert model.calls['interblock_review'] == int(block_count > 1)
+    assert len(detail['atom_edges']) == 2 * block_count
+    memberships = {
+        membership['atom']: block['id']
+        for block in detail['blocks'] for step in block['steps'] for membership in step['step_atoms']
+    }
+    for edge in detail['atom_edges']:
+        assert memberships[edge['from_atom']] == memberships[edge['to_atom']]
 
     build = KnowledgeTreeBuild.objects.get(pk=build_id)
     assert build.checkpoint == {}
@@ -171,7 +179,12 @@ def test_workbench_build_publishes_graph_and_sources(auth_client, project, worke
         assert build.primary_source_id == sources[0].pk
         assert {row['source_chunk_id'] for row in alignments} == chunks.keys()
         grounded_atom = next(row for row in detail['atoms'] if row['name'] == NAMES[0])
-        assert grounded_atom['source_support_count'] == source_count
+        assert grounded_atom['source_support_count'] == 1
+        prompts = [payload for name, payload in model.requests if name == 'grounded_block_internals']
+        assert len(prompts) == source_count
+        assert {frozenset(chunk['source_id'] for chunk in payload['chunks']) for payload in prompts} == {
+            frozenset([str(source.pk)]) for source in sources
+        }
         assert {row['atom'] for row in alignments} == {row['id'] for row in detail['atoms']}
         for row in alignments:
             chunk = chunks[row['source_chunk_id']]
@@ -181,16 +194,16 @@ def test_workbench_build_publishes_graph_and_sources(auth_client, project, worke
             assert row['excerpt_quote'] and row['excerpt_quote'] in ' '.join(chunk.content.split())
         lesson = auth_client.get(build_url(build_id, f"atoms/{grounded_atom['id']}/micro-lesson/")).data
         assert lesson['is_source_grounded'] is True
-        assert {row['source_chunk_id'] for row in lesson['citations']} == chunks.keys()
+        assert {row['source_chunk_id'] for row in lesson['citations']} == set(sources[0].chunks.values_list('pk', flat=True))
         assert not AtomMicroLesson.objects.filter(build=build).exists()
     else:
         assert alignments == []
         assert all(row['source_support_count'] == 0 for row in detail['atoms'])
 
-    if track == 'full':
-        interface, = detail['interfaces']
-        assert interface['block_edge'] is None
-        assert interface['target_step_index'] == 3
+    assert len(detail['interfaces']) == block_count - 1
+    for interface in detail['interfaces']:
+        assert interface['block_edge'] is not None
+        assert interface['target_step_index'] == 2
         target_block = next(row for row in detail['blocks'] if row['id'] == interface['to_block'])
         step = target_block['steps'][interface['target_step_index'] - 1]
         assert step['id'] == interface['target_step']
@@ -202,30 +215,35 @@ def test_resume_uses_persisted_engine_checkpoint(auth_client, project, worker, m
     build_id = request_build(auth_client, project, [], submissions, subject='续建测试')['id']
 
     def interrupted(prompt, payload, operation):
-        if prompt == 'intrablock_steps':
+        if prompt == 'block_internals' and payload['block']['code'] == 'B02':
             raise RuntimeError('worker interrupted')
-        return model(prompt, payload, operation)
+        return model.ask(prompt, payload, operation)
 
     monkeypatch.setattr(mother_tree_engine, '_default_ask', interrupted)
     with pytest.raises(RuntimeError, match='worker interrupted'):
         build_knowledge_tree(build_id)
     build = KnowledgeTreeBuild.objects.get(pk=build_id)
     assert build.status == 'FAILED'
-    assert 'blocks' in build.checkpoint['mother_tree_v1']['stages']
+    assert build.current_stage == 'block_internals'
+    checkpoint = build.checkpoint[mother_tree_engine.CHECKPOINT_KEY]['stages']
+    assert 'blocks_and_graph' in checkpoint
+    assert set(checkpoint['block_internals']) == {'B01'}
     assert not build.atoms.exists()
     assert auth_client.get(build_url(build_id, 'status/')).data['can_resume']
     response = auth_client.post(build_url(build_id, 'resume/'))
     assert response.status_code == 202, response.data
     assert submissions.pop() == build_id
-    model.calls.clear()
-    monkeypatch.setattr(mother_tree_engine, '_default_ask', model)
+    model.requests.clear()
+    monkeypatch.setattr(mother_tree_engine, '_default_ask', model.ask)
     build_knowledge_tree(build_id)
-    assert {name for name, _ in model.calls} == {'interblock_review', 'intrablock_steps'}
+    assert [(name, payload['block']['code']) for name, payload in model.requests] == [
+        ('block_internals', f'B{i:02}') for i in range(2, 11)
+    ]
     assert auth_client.get(build_url(build_id, 'status/')).data['status'] == 'COMPLETED'
 
 
-def test_multiple_evidence_chunks_can_share_a_section(auth_client, project, worker, monkeypatch):
-    model, submissions = worker
+def test_multiple_evidence_chunks_can_share_a_section(auth_client, project, worker):
+    _, submissions = worker
     source = workbench_source(auth_client, project, '货币与银行', '# 第一章\n\n原文片段一。')
     first = source.chunks.get()
     second = ProjectSourceChunk.objects.create(
@@ -234,16 +252,6 @@ def test_multiple_evidence_chunks_can_share_a_section(auth_client, project, work
         locator_label='同章下一段', content='原文片段二。',
     )
 
-    def cite_both(prompt, payload, operation):
-        result = model(prompt, payload, operation)
-        if prompt == 'source_atom_extract':
-            point = result['atoms'][0]
-            extra_key = payload['chunks'][1]['cite_key']
-            point['evidence_chunk_keys'].append(extra_key)
-            point['evidence_roles'].append({'cite_key': extra_key, 'role': 'primary'})
-        return result
-
-    monkeypatch.setattr(mother_tree_engine, '_default_ask', cite_both)
     build_id = request_build(auth_client, project, [source], submissions)['id']
     build_knowledge_tree(build_id)
     build = KnowledgeTreeBuild.objects.get(pk=build_id)
@@ -256,7 +264,7 @@ def test_multiple_evidence_chunks_can_share_a_section(auth_client, project, work
 
 def test_graft_matches_evidence_and_atomically_adds_graph(auth_client, project, worker):
     _, submissions = worker
-    textbook = workbench_source(auth_client, project, '教材', '# 银行\n\n货币与银行。')
+    textbook = workbench_source(auth_client, project, '教材', '# 银行\n\n货币与银行。\n\n# 市场\n\n金融市场。')
     build_id = request_build(auth_client, project, [textbook], submissions)['id']
     build_knowledge_tree(build_id)
     build = KnowledgeTreeBuild.objects.get(pk=build_id)
@@ -270,6 +278,7 @@ def test_graft_matches_evidence_and_atomically_adds_graph(auth_client, project, 
     atoms_before = set(build.atoms.values_list('pk', flat=True))
     blocks_before = set(build.blocks.values_list('pk', flat=True))
     first_atom = build.atoms.get(name=NAMES[0])
+    original_interface = build.cross_block_interfaces.get()
     resource = BlockResource.objects.create(
         build=build, block=build.blocks.first(), title='已收藏的资料', url='https://example.org/reference',
     )
@@ -285,7 +294,7 @@ def test_graft_matches_evidence_and_atomically_adds_graph(auth_client, project, 
     }
     build.refresh_from_db()
     assert build.version == 2
-    assert build.stats['atom_count'] == 8
+    assert build.stats['atom_count'] == len(atoms_before) + 2
     assert build.stats['block_count'] == len(blocks_before) + 1
     assert atoms_before < set(build.atoms.values_list('pk', flat=True))
     assert blocks_before < set(build.blocks.values_list('pk', flat=True))
@@ -297,6 +306,10 @@ def test_graft_matches_evidence_and_atomically_adds_graph(auth_client, project, 
     assert set(new_block.source_alignments.values_list('source_chunk_id', flat=True)) == set(
         supplement.chunks.values_list('pk', flat=True),
     )
+    retained_interface = build.cross_block_interfaces.get(pk=original_interface.pk)
+    assert retained_interface.to_atom_id == original_interface.to_atom_id
+    assert retained_interface.target_step_id == original_interface.target_step_id
+    assert build.cross_block_interfaces.count() == 2
     interface = build.cross_block_interfaces.get(to_block=new_block)
     assert interface.target_step_index == 2
     assert interface.target_step.step_atoms.get().atom_id == interface.to_atom_id

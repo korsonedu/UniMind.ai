@@ -1,6 +1,5 @@
-评审evidence中的所有候选块对，逐对返回unidirectional/bidirectional/none、0至5 directness_score与简明rationale（不超过30字）。hard_net至少2时必须按净强前置多数方向给单向线，禁止双向。公式原型的bidirectional仅限数学等价对偶。entry_blocks列出可独立入门块code；所有非entry_blocks块都必须至少保留一条合理的unidirectional入边（若附带repair_reason说明当前部分块孤立或缺少入边，请重点修正对应候选块对方向或确认其是否属于entry_blocks，确保全图连通且非入门块有入边）。
-edges 的条数必须等于 evidence 的条数。没有关系也要为该块对填写 none；同一块对只能出现一次，允许调整方向。若输入含 pair_coverage_error，按 evidence 重写本批完整的 edges，核对遗漏、重复和超出候选范围的块对。
-严格按工具Schema返回结构化结果。输入数据如下。
-{context}
+直接为 modules 和 blocks 中已经规划的知识块裁决教学衔接。根据各块的 core_question 判断目标块是否确实会使用来源块的结论、方法、公式、制度规则或诊断依据。
 
-若输入包含 requirements，请在模块拆解、原子点认知层级、推荐入口块（is_entry_block / entry_blocks）及块内 core_atoms / extension_atoms 划分时遵循学习目的、范围、基础与深度要求。scope_exclusions 仅控制展开深度。必须保留完整客观前置 DAG，不得因用户已掌握而删除前置节点；基础仅用于推荐起点和讲解侧重。
+仅输出实际需要的关系，每对块最多一条。unidirectional 从明确的直接前置块指向使用该知识的后续块。bidirectional 用于两块属于同层互通的等价或对偶表达，可相互切入，选择一个稳定的端点顺序；公式推导原型只在数学等价对偶时使用。目录归属、词语相近和间接前置不连线。directness_score 取 0 至 5，3 表示确有直接教学衔接，4 表示目标块会实际用到来源的关键知识，5 表示缺少该前置就无法完成核心任务。rationale 简洁写明目标如何使用来源。只有用得上的关系才可给 3 至 5 分。
+
+entry_blocks 列出能够独立起学的块 code。每个非入门块都需要直接前置，或可在有前置或入门块的同层双向组中学习。全图须连通；将双向相连的块视为一个组之后，单向边必须无环。优先选择少而直接的边，避免让同一入门块连接所有后续块。收到 validation_errors 或 previous_graph 时，逐项修正并返回完整的 edges 和 entry_blocks。

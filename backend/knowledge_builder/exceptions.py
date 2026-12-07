@@ -18,7 +18,7 @@ class InvariantViolationError(KnowledgeBuilderError):
 
 
 class PipelineRepairExhaustedError(InvariantViolationError):
-    """Two repair rounds failed to produce valid stage output."""
+    """The bounded model calls did not produce valid stage output."""
 
 
 class AIResponseError(KnowledgeBuilderError):
