@@ -44,6 +44,7 @@ def exhausted_quota(user):
 def provider_response(status=200, payload=None):
     response = requests.Response()
     response.status_code = status
+    response.headers['Content-Type'] = 'application/json'
     response._content = json.dumps(payload if payload is not None else {
         'choices': [{'finish_reason': 'stop', 'message': {'role': 'assistant', 'content': ANSWER}}],
         'model': MODEL,
@@ -54,6 +55,7 @@ def provider_response(status=200, payload=None):
 
 def provider_event_stream(chunks):
     response = provider_response()
+    response.headers['Content-Type'] = 'text/event-stream'
     response._content = b''.join(f'data: {json.dumps(chunk)}\n\n'.encode() for chunk in chunks) + b'data: [DONE]\n\n'
     return response
 
@@ -376,7 +378,7 @@ def test_chat_keeps_byok_in_turn_worker(auth_client, exhausted_quota, settings, 
         assert config['base_url'] == ENDPOINT
         assert request['headers']['Authorization'] == f'Bearer {API_KEY}'
         complete()
-        if request.get('stream'):
+        if request['json'].get('stream'):
             return provider_event_stream([{
                 'model': MODEL, 'choices': [{'finish_reason': 'stop', 'delta': {'content': ANSWER}}],
             }])
@@ -447,14 +449,19 @@ def test_platform_admin_usage_remains_separate_from_personal_usage(admin_user, s
 
 def test_deepseek_transport_rejects_redirects():
     from ai_engine.external_provider import post_external_completion
+    from ai_engine.transport import CancellableHTTPAdapter
 
     config = parse_and_validate_user_llm_headers(HEADERS)
     headers = {'Authorization': f'Bearer {API_KEY}'}
-    with patch('ai_engine.external_provider.requests.Session.post', return_value=provider_response(307)) as send:
-        with pytest.raises(requests.RequestException), post_external_completion(config, headers=headers, json={}, timeout=12):
+    timeout = (5, 12)
+    with patch('ai_engine.external_provider.requests.Session.post', autospec=True, return_value=provider_response(307)) as send:
+        with pytest.raises(requests.RequestException), post_external_completion(config, headers=headers, json={}, timeout=timeout):
             pytest.fail('redirected response must not be yielded')
+    session = send.call_args.args[0]
+    assert not session.trust_env
+    assert isinstance(session.get_adapter(ENDPOINT), CancellableHTTPAdapter)
     send.assert_called_once_with(
-        ENDPOINT, headers=headers, json={}, timeout=12, stream=False, allow_redirects=False,
+        session, ENDPOINT, headers=headers, json={}, timeout=timeout, stream=False, allow_redirects=False,
     )
 
 

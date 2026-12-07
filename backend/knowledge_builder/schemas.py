@@ -1,4 +1,7 @@
-"""Strict AI output contracts shared by generation and repair calls."""
+"""Strict structured-output contracts for knowledge building and its consumers."""
+
+from .scale import MAX_BLOCKS_HARD_CAP
+
 
 def obj(properties):
     return {'type': 'object', 'properties': properties, 'required': list(properties), 'additionalProperties': False}
@@ -15,114 +18,130 @@ def enum(*values):
 TEXT = {'type': 'string', 'minLength': 1}
 STRING = {'type': 'string'}
 BOOL = {'type': 'boolean'}
-NUMBER = {'type': 'number'}
 INTEGER = {'type': 'integer', 'minimum': 0}
-MODULE = obj(dict(code=TEXT, parent_code=STRING, title=TEXT, path=TEXT,
-                  depth={'type': 'integer', 'minimum': 1, 'maximum': 3}, order=INTEGER))
-LEGACY_ATOM = obj(dict(code=TEXT, module_code=TEXT, name=TEXT, goal_statement=TEXT,
-                       parent_path=TEXT, goal_type=enum('概念辨析','公式推导','实操计算','机制分析','对比区分','综合应用'),
-                       granularity_minutes={'type': 'integer'}, cognitive_level=enum('记忆','理解','应用','分析','评价'),
-                       key_elements=array(TEXT), prerequisites_hint=array(TEXT), common_misconceptions=array(TEXT),
-                       branch_condition=STRING, order=INTEGER))
+UNIT_SCORE = {'type': 'number', 'minimum': 0, 'maximum': 1}
+DIRECTNESS_SCORE = {'type': 'number', 'minimum': 0, 'maximum': 5}
 CITE_KEY = {'type': 'string', 'pattern': r'^S[1-9][0-9]*#C(0|[1-9][0-9]*)$'}
+BLOCK_CODE = {**TEXT, 'maxLength': 30}
+ATOM_CODE = {**TEXT, 'maxLength': 40}
+MODULE_CODE = {**TEXT, 'maxLength': 40}
+MODULE = obj(dict(
+    code=MODULE_CODE,
+    parent_code={**STRING, 'maxLength': 40},
+    title={**TEXT, 'maxLength': 200},
+    path={**TEXT, 'maxLength': 500},
+    depth={'type': 'integer', 'minimum': 1, 'maximum': 3},
+    order=INTEGER,
+))
+BLOCK_FIELDS = dict(
+    code=BLOCK_CODE,
+    module_code=MODULE_CODE,
+    short_title={**TEXT, 'maxLength': 120},
+    core_question=TEXT,
+)
+BLOCK_PLAN = obj({
+    **BLOCK_FIELDS,
+    'is_entry_block': BOOL,
+    'source_node_refs': {**array(TEXT), 'uniqueItems': True},
+})
+BLOCK_PLANNING = obj(dict(
+    modules=array(MODULE, 1),
+    blocks={**array(BLOCK_PLAN, 1), 'maxItems': MAX_BLOCKS_HARD_CAP},
+))
+BLOCK_RELATION_FIELDS = dict(
+    from_block=TEXT, to_block=TEXT, directness_score=DIRECTNESS_SCORE, rationale=TEXT,
+)
+BLOCK_RELATION = obj({
+    **BLOCK_RELATION_FIELDS,
+    'edge_kind': enum('unidirectional', 'bidirectional'),
+})
+
 EVIDENCE_ROLE = obj(dict(cite_key=CITE_KEY, role=enum('primary', 'derivation', 'example', 'extension')))
-RICH_ATOM_FIELDS = dict(
+ATOM_FIELDS = dict(
+    code=ATOM_CODE,
+    module_code=MODULE_CODE,
+    name={**TEXT, 'maxLength': 200},
+    goal_statement=TEXT,
+    parent_path={**TEXT, 'maxLength': 500},
+    goal_type=enum('概念辨析', '公式推导', '实操计算', '机制分析', '对比区分', '综合应用', '操作方法', '排错诊断'),
+    granularity_minutes={'type': 'integer', 'minimum': 3, 'maximum': 6},
+    cognitive_level=enum('记忆', '理解', '应用', '分析', '评价'),
+    key_elements=array(TEXT, 1),
+    prerequisites_hint=array(TEXT),
+    common_misconceptions=array(TEXT),
+    branch_condition=STRING,
+    order=INTEGER,
     kind=enum('概念', '制度分类', '理论', '模型', '公式计算', '比较辨析'),
     overview_role=enum('intro', 'synthesis', 'concrete'),
     point_question=TEXT,
     parent_question=TEXT,
     covered_concepts={**array(TEXT), 'uniqueItems': True},
-    evidence_chunk_keys={**array(CITE_KEY), 'uniqueItems': True},
-    evidence_roles={**array(EVIDENCE_ROLE), 'uniqueItems': True},
 )
-ATOM = {
-    **LEGACY_ATOM,
-    'properties': {**LEGACY_ATOM['properties'], **RICH_ATOM_FIELDS},
-}
-RICH_ATOM = obj({
-    **ATOM['properties'],
-    'granularity_minutes': {'type': 'integer', 'minimum': 3, 'maximum': 6},
-    'key_elements': array(TEXT, 1),
-})
-GROUNDED_ATOM = obj({
-    **RICH_ATOM['properties'],
-    'evidence_chunk_keys': {**RICH_ATOM_FIELDS['evidence_chunk_keys'], 'minItems': 1},
-    'evidence_roles': {**RICH_ATOM_FIELDS['evidence_roles'], 'minItems': 1},
-})
-UNGROUNDED_ATOM = obj({
-    **RICH_ATOM['properties'],
-    'evidence_chunk_keys': {**RICH_ATOM_FIELDS['evidence_chunk_keys'], 'maxItems': 0},
-    'evidence_roles': {**RICH_ATOM_FIELDS['evidence_roles'], 'maxItems': 0},
-})
-EDGE = obj(dict(from_atom=TEXT, to_atom=TEXT, edge_strength=enum('strong','weak','contrast','bidirectional','none'),
-                relation_label=STRING, rationale=TEXT, confidence={'type':'number','minimum':0,'maximum':1}))
-EDGE_CLASSIFY_BATCH_SIZE = 20
-EDGE_REPAIR_BATCH_SIZE = 30
-LOCAL_EDGE = obj({**EDGE['properties'],
-                  'from_atom': {**TEXT, 'maxLength': 40},
-                  'to_atom': {**TEXT, 'maxLength': 40},
-                  'relation_label': {**STRING, 'maxLength': 25},
-                  'rationale': {**TEXT, 'maxLength': 48}})
-LINE = obj(dict(from_atom_code=TEXT, to_atom_code=TEXT, kind=enum('progression','contrast'), reason=TEXT))
-STEP = obj(dict(step_title=TEXT, step_role=TEXT, branch_condition=STRING,
-                core_atoms=array(TEXT), extension_atoms=array(TEXT), intra_lines=array(LINE)))
-PLAN = obj(dict(steps=array(STEP,1), narrative_summary=TEXT))
-LEGACY_BLOCK_NAME = obj(dict(code=TEXT, short_title=TEXT, is_entry_block=BOOL, rationale=TEXT))
-BLOCK_NAME = {
-    **LEGACY_BLOCK_NAME,
-    'properties': {**LEGACY_BLOCK_NAME['properties'], 'core_question': TEXT},
-}
-RICH_BLOCK_NAME = obj(BLOCK_NAME['properties'])
-BLOCK_IDENTITY = dict(code=TEXT, short_title=TEXT, core_question=TEXT, is_entry_block=BOOL)
-REPAIRED_BLOCK = obj({**BLOCK_IDENTITY, 'atom_codes': {**array(TEXT, 1), 'uniqueItems': True}})
-BLOCK_REPAIR_ACTION = obj(dict(
-    action=enum('split', 'merge', 'move'),
-    from_blocks={**array(TEXT, 1), 'uniqueItems': True},
-    to_blocks={**array(TEXT, 1), 'uniqueItems': True},
-    atom_codes={**array(TEXT, 1), 'uniqueItems': True},
-    reason=TEXT,
+GROUNDED_ATOM = obj(dict(
+    **ATOM_FIELDS,
+    evidence_chunk_keys={**array(CITE_KEY, 1), 'uniqueItems': True},
+    evidence_roles={**array(EVIDENCE_ROLE, 1), 'uniqueItems': True},
 ))
-SOURCE_MODULE = obj({**MODULE['properties'], 'source_node_refs': {**array(TEXT), 'uniqueItems': True}})
-DUPLICATE_DECISION = obj(dict(left_atom=TEXT, right_atom=TEXT, merge=BOOL, reason=TEXT))
-STRONG_EDGE_DECISION = obj(dict(from_atom=TEXT, to_atom=TEXT, keep=BOOL, reason=TEXT))
-BLOCK_RELATION = obj(dict(from_block=TEXT,to_block=TEXT,edge_kind=enum('unidirectional','bidirectional','none'),
-                          directness_score={'type':'number','minimum':0,'maximum':5},rationale=TEXT))
-INTERFACE = obj(dict(from_atom=TEXT,to_atom=TEXT,
-                     interface_role=enum('prerequisite_handoff','application_transfer','diagnostic_escalation','contrast_bridge'),
-                     bridge_explanation=TEXT))
-SCHEMAS = {
-    'archetype_classify': obj(dict(archetype=enum('institution_mechanism_theory','formula_derivation_chain','taskflow_diagnostic_tree','case_synthesis_deduction'))),
-    'outline_decompose': obj(dict(modules=array(MODULE,1))),
-    'atom_generate': obj(dict(atoms=array(LEGACY_ATOM,1))),
-    'atom_repair': obj(dict(atoms=array(LEGACY_ATOM,1))),
-    'edge_classify': obj(dict(edges={**array(LOCAL_EDGE), 'maxItems': EDGE_CLASSIFY_BATCH_SIZE})),
-    'edge_cycle_resolve': obj(dict(edges={**array(LOCAL_EDGE), 'maxItems': EDGE_REPAIR_BATCH_SIZE})),
-    'synthesis_role_review': obj(dict(code={**TEXT, 'maxLength': 40},
-                                      overview_role=enum('concrete', 'synthesis'),
-                                      rationale={**TEXT, 'maxLength': 120})),
-    'block_naming': obj(dict(blocks=array(LEGACY_BLOCK_NAME,1))),
-    'interblock_review': obj(dict(edges=array(BLOCK_RELATION),entry_blocks=array(TEXT))),
-    'intrablock_steps': PLAN,
-    'intrablock_repair': PLAN,
-    'interface_bind': obj(dict(interfaces=array(INTERFACE,1))),
-    'source_skeleton_merge': obj(dict(modules=array(SOURCE_MODULE, 1))),
-    'source_atom_extract': obj(dict(atoms=array(GROUNDED_ATOM))),
-    'atom_dedup_merge': obj(dict(decisions=array(DUPLICATE_DECISION))),
-    'r1_shortcut_audit': obj(dict(decisions=array(STRONG_EDGE_DECISION))),
-    'block_semantic_repair': obj(dict(blocks=array(REPAIRED_BLOCK, 1), actions=array(BLOCK_REPAIR_ACTION))),
-    'incremental_graft': obj(dict(
-        assignments=array(obj(dict(atom_code=TEXT, block_code=TEXT))),
-        new_blocks=array(obj(BLOCK_IDENTITY)),
-        atom_edges=array(EDGE),
-    )),
-}
+UNGROUNDED_ATOM = obj(dict(
+    **ATOM_FIELDS,
+    evidence_chunk_keys={**array(CITE_KEY), 'maxItems': 0},
+    evidence_roles={**array(EVIDENCE_ROLE), 'maxItems': 0},
+))
+LOCAL_EDGE = obj(dict(
+    from_atom=ATOM_CODE,
+    to_atom=ATOM_CODE,
+    edge_strength=enum('strong', 'weak', 'contrast', 'bidirectional'),
+    relation_label={**STRING, 'maxLength': 64},
+    rationale=TEXT,
+    confidence=UNIT_SCORE,
+))
+LINE = obj(dict(from_atom_code=ATOM_CODE, to_atom_code=ATOM_CODE, kind=enum('progression', 'contrast'), reason=TEXT))
+STEP = obj(dict(
+    step_title={**TEXT, 'maxLength': 120},
+    step_role={**TEXT, 'maxLength': 64},
+    branch_condition=STRING,
+    core_atoms=array(ATOM_CODE, 1),
+    extension_atoms=array(ATOM_CODE),
+    intra_lines=array(LINE),
+))
+PLAN = obj(dict(steps=array(STEP, 1), narrative_summary=TEXT))
+INTERFACE_BINDING = obj(dict(
+    from_block=TEXT,
+    from_atom=ATOM_CODE,
+    to_atom=ATOM_CODE,
+    target_step_index={'type': 'integer', 'minimum': 1},
+    interface_role=enum('prerequisite_handoff', 'application_transfer', 'diagnostic_escalation', 'contrast_bridge'),
+    bridge_explanation=TEXT,
+))
 
-# The legacy pipeline persists generated atom dictionaries directly to the ORM.
-# Only the mother-tree caller requests the richer structured output.
-MOTHER_TREE_SCHEMAS = {
-    'atom_generate': obj(dict(atoms=array(UNGROUNDED_ATOM, 1))),
-    'atom_repair': obj(dict(atoms=array(UNGROUNDED_ATOM, 1))),
-    'block_naming': obj(dict(blocks=array(RICH_BLOCK_NAME, 1))),
+
+def _block_internals(atom):
+    return obj(dict(
+        atoms=array(atom, 1),
+        atom_edges=array(LOCAL_EDGE),
+        plan=PLAN,
+        interface_bindings=array(INTERFACE_BINDING),
+    ))
+
+
+SCHEMAS = {
+    'archetype_classify': obj(dict(archetype=enum(
+        'institution_mechanism_theory', 'formula_derivation_chain',
+        'taskflow_diagnostic_tree', 'case_synthesis_deduction',
+    ))),
+    'plan_blocks': BLOCK_PLANNING,
+    'plan_source_blocks': BLOCK_PLANNING,
+    'interblock_review': obj(dict(edges=array(BLOCK_RELATION), entry_blocks=array(BLOCK_CODE, 1))),
+    'block_internals': _block_internals(UNGROUNDED_ATOM),
+    'grounded_block_internals': _block_internals(GROUNDED_ATOM),
+    'block_evidence_window': obj(dict(notes=array(obj(dict(
+        cite_key=CITE_KEY, note={**TEXT, 'maxLength': 200},
+    ))))),
+    'incremental_graft': obj(dict(
+        assignments=array(obj(dict(cite_key=CITE_KEY, block_code={**STRING, 'maxLength': 32}))),
+        new_blocks=array(obj(BLOCK_FIELDS)),
+        block_edges=array(obj(BLOCK_RELATION_FIELDS)),
+    )),
 }
 
 INTAKE_OPTION = obj(dict(value=TEXT, label=TEXT, description=STRING))

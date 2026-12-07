@@ -1,6 +1,0 @@
-依据errors精确修复当前block的块内计划并返回完整steps和narrative_summary。M 为本块细点总数。M>=4 时用 2 至 5 步。M 为 2 或 3 时，若 output_contract 为 mother_tree_v1 或 block 含 core_question，则用 2 至 M 步，否则用 1 至 M 步。M 为 1 时用 1 步。
-
-可按suggested_step_buckets重新分步。跨步[u,v]无需intra_lines；同一步内strong边保留必要kind="progression"线，删除多余contrast线使全块总intra_lines<=max_intra_lines。core_atoms+extension_atoms严格互斥且完整覆盖atom_codes全部原子code，每步至少一核心点且总点数<=4。零逆步，所有线只连本步节点，串讲显式点名全部核心点name。诊断分流条件不得为空。
-
-严格按工具Schema返回结构化结果。输入数据如下。
-{context}

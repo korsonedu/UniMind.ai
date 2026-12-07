@@ -1,6 +1,8 @@
 import os
 from contextlib import contextmanager
 from contextvars import ContextVar
+from dataclasses import dataclass, fields
+from math import isfinite
 
 # ── Model provider defaults ──
 FALLBACK_FAST = 'deepseek-flash'  # DeepSeek V4.1 Flash，原生支持图文输入。
@@ -50,6 +52,57 @@ def parse_and_validate_user_llm_headers(headers) -> dict | None:
         raise ValidationError('请选择受支持的 DeepSeek 模型。')
 
     return {'mode': mode, 'api_key': api_key, 'base_url': DEFAULT_BASE_URL, 'model': model}
+
+
+@dataclass(frozen=True)
+class TimeoutPolicy:
+    connect_timeout: float
+    read_idle_timeout: float
+    first_delta_timeout: float
+    stream_stall_timeout: float
+    attempt_hard_timeout: float
+
+
+_TIMEOUT_POLICIES = {
+    'short_rpc': TimeoutPolicy(5, 20, 30, 25, 60),
+    'streaming_chat': TimeoutPolicy(5, 25, 90, 30, 120),
+    'structured_light': TimeoutPolicy(5, 25, 60, 25, 120),
+    'structured_heavy': TimeoutPolicy(5, 30, 180, 30, 240),
+}
+_HEAVY_OPERATION_PREFIXES = (
+    'knowledge_tree_', 'generate_knowledge_tree', 'knowledge_edge_analyze',
+    'quizzes.bulk_generate', 'quizzes.grade', XIAOYU_ARTIFACT_GENERATE,
+)
+
+
+def timeout_tier(operation: str, *, streaming: bool = False, structured: bool = False) -> str:
+    if (operation or '').lower().startswith(_HEAVY_OPERATION_PREFIXES):
+        return 'structured_heavy'
+    if structured:
+        return 'structured_light'
+    if streaming:
+        return 'streaming_chat'
+    return 'short_rpc'
+
+
+def get_timeout_policy(operation: str, *, streaming: bool = False, structured: bool = False) -> TimeoutPolicy:
+    tier = timeout_tier(operation, streaming=streaming, structured=structured)
+    values = {}
+    for field in fields(TimeoutPolicy):
+        name = f'AI_TIMEOUT_{tier.upper()}_{field.name.upper()}'
+        default = getattr(_TIMEOUT_POLICIES[tier], field.name)
+        if field.name == 'attempt_hard_timeout':
+            from django.conf import settings
+
+            legacy = getattr(settings, 'LLM_REQUEST_TIMEOUT_SECONDS', 120)
+            legacy_env = os.getenv('LLM_REQUEST_TIMEOUT_SECONDS', '').strip()
+            if legacy_env or legacy != 120:
+                default = legacy_env or legacy
+        value = float(os.getenv(name, default))
+        if not isfinite(value) or value <= 0:
+            raise ValueError(f'{name} must be a finite, positive number of seconds')
+        values[field.name] = value
+    return TimeoutPolicy(**values)
 
 
 def xiaoyu_artifact_glm_key():

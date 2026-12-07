@@ -40,9 +40,7 @@ const intake: IntakeResponsePayload = {
       entry_strategy: '从决议效力入门', assessed_kp_count: 0, avg_mastery: 0, mastered_topics: [], weak_topics: [], results: [] },
     suggested_entry_topics: ['决议效力'], seed_modules: [], seed_edges: [],
     scale_budget: {
-      preset: 'compact', min_top_level_modules: 4, max_top_level_modules: 6, min_leaf_modules: 8,
-      max_leaf_modules: 14, min_atoms: 25, max_atoms: 45, min_blocks: 6, max_blocks: 10,
-      min_atoms_per_leaf: 2, max_atoms_per_leaf: 4,
+      preset: 'compact', min_top_level_modules: 3, max_top_level_modules: 6, min_blocks: 10, max_blocks: 24,
     },
   },
 };
@@ -53,7 +51,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function renderIntake(selected: ProjectSourceSummary[]) {
+function renderIntake(selected: ProjectSourceSummary[], intakeResponse = intake) {
   const openSources = vi.fn();
   const onStartBuild = vi.fn();
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -65,11 +63,14 @@ function renderIntake(selected: ProjectSourceSummary[]) {
   const post = vi.spyOn(api, 'post').mockImplementation(async (url, payload) => {
     if (url === '/knowledge-builder/intake/') {
       const includesShareholders = payload.card_answers?.scope?.selected.includes('shareholders');
-      return { data: includesShareholders ? intake : {
-        ...intake, requirements_draft: { ...intake.requirements_draft, scope_inclusions: [] },
+      return { data: includesShareholders ? intakeResponse : {
+        ...intakeResponse, requirements_draft: { ...intakeResponse.requirements_draft, scope_inclusions: [] },
       } };
     }
     if (url === '/knowledge-builder/') return { data: build };
+    if (url === '/knowledge-builder/build/cancel/') {
+      return { data: { ...build, status: 'CANCELLED', stop_reason: 'user_cancelled', planned_blocks: 4, completed_blocks: 1 } };
+    }
     throw new Error(`Unexpected POST ${url}`);
   });
 
@@ -110,6 +111,19 @@ it('默认展示向导，跳过问答的按钮在向导上方，可直接构建�
   expect(await screen.findByText('图谱已构建', undefined, { timeout: 4000 })).toBeTruthy();
 });
 
+it('取消后显示已保存的块数并允许新建构建', async () => {
+  const { post } = renderIntake([source('source-1')]);
+  const submit = screen.getByRole<HTMLButtonElement>('button', { name: skipQuestionnaire });
+  fireEvent.click(submit);
+  fireEvent.click(await screen.findByRole('button', { name: '取消构建' }));
+
+  await waitFor(() => expect(post).toHaveBeenCalledWith('/knowledge-builder/build/cancel/'));
+  expect(await screen.findByText('构建已取消')).toBeTruthy();
+  expect(screen.getByText('已保存 1 / 4 个知识块')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: '取消构建' })).toBeNull();
+  expect(submit.disabled).toBe(false);
+});
+
 it.each([
   ['auto', 'case_synthesis_deduction'],
   ['formula_derivation_chain', 'formula_derivation_chain'],
@@ -137,12 +151,28 @@ it.each([
     card_answers: { scope: { selected: ['shareholders'], custom: '' } },
   })));
   expect(await summary.findByText('股东会')).toBeTruthy();
-  expect(summary.getByText(/核心主干 · 8–14 个末级节 · 25–45 个知识原子 · 6–10 个学习块/)).toBeTruthy();
+  expect(summary.getByText('核心主干 · 3–6 个顶层模块 · 10–24 个知识块')).toBeTruthy();
   fireEvent.click(submit);
   await waitFor(() => expect(post).toHaveBeenCalledWith('/knowledge-builder/', {
     project_id: 8, subject: '公司法实务', source_ids: ['source-1'], build_track: 'full', archetype: expectedArchetype,
     requirements: intake.requirements_draft,
   }, expect.anything()));
+});
+
+it('标准学科确认单显示顶层模块和知识块的预算', async () => {
+  renderIntake([source('source-1')], {
+    ...intake,
+    requirements_draft: {
+      ...intake.requirements_draft,
+      depth_preference: '标准',
+      scale_budget: {
+        preset: 'standard', min_top_level_modules: 4, max_top_level_modules: 8, min_blocks: 20, max_blocks: 36,
+      },
+    },
+  });
+  fireEvent.click(screen.getByRole('button', { name: '生成需求卡片' }));
+  const summary = within(await screen.findByRole('region', { name: '构建需求确认单' }));
+  expect(summary.getByText('标准学科 · 4–8 个顶层模块 · 20–36 个知识块')).toBeTruthy();
 });
 
 it.each([

@@ -4,7 +4,7 @@ import { FullscreenBlock, KnowledgeBuilderGraph } from '@/components/KnowledgeBu
 import { setLocale } from '@/i18n';
 import { KNOWLEDGE_MICRO_LESSONS_ENABLED } from '@/lib/knowledgeBuilderApi';
 import { adaptKnowledgeTree } from '@/lib/knowledgeBuilderLayout';
-import type { KnowledgeTreeBuildDetail } from '@/types/knowledgeBuilder';
+import type { KnowledgeTreeBuildDetail, TreeAtomPoint } from '@/types/knowledgeBuilder';
 
 const tree: KnowledgeTreeBuildDetail = {
   id: 'finance-build', subject: '金融学', status: 'COMPLETED', can_resume: false, current_stage: 'done',
@@ -37,6 +37,49 @@ afterEach(() => {
 });
 
 describe('知识图谱的知识块对话入口', () => {
+  it('保留块内连线，并直接显示由块间接口指定的先修知识点', () => {
+    const makeAtom = (id: number, code: string, name: string): TreeAtomPoint => ({
+      id, module: 1, code, name, goal_statement: '', parent_path: '', goal_type: '', granularity_minutes: 5,
+      cognitive_level: '', key_elements: [], prerequisites_hint: [], common_misconceptions: [], branch_condition: '',
+      order: id, kind: '', overview_role: 'concrete', point_question: '', parent_question: '', covered_concepts: [],
+      source_support_count: 0, core_level: '', coverage_tier: '',
+    });
+    const [block] = tree.blocks;
+    const [step] = block.steps;
+    const line = { from_atom_code: 'a2', to_atom_code: 'a3', kind: 'progression' as const, reason: '从久期推到价格变动。' };
+    const blockFirstTree: KnowledgeTreeBuildDetail = {
+      ...tree,
+      atoms: [makeAtom(1, 'a1', '现金流现值'), makeAtom(2, 'a2', '久期定义'), makeAtom(3, 'a3', '价格敏感度'),
+        makeAtom(4, 'a4', '久期应用')],
+      atom_edges: [{ id: 1, from_atom: 2, to_atom: 3, edge_strength: 'strong', relation_label: '推导',
+        rationale: line.reason, confidence: 1, similarity: 0 }],
+      blocks: [
+        { ...block, id: 9, code: 'B09', short_title: '现金流折现', order: 0,
+          steps: [{ ...step, id: 91, step_title: '计算现值', step_atoms: [{ atom: 1, membership_type: 'core', position: 0 }] }] },
+        { ...block, layer: 2, is_entry_block: false, steps: [
+          { ...step, intra_lines: [line], step_atoms: [{ atom: 2, membership_type: 'core', position: 0 },
+            { atom: 3, membership_type: 'core', position: 1 }] },
+          { ...step, id: 102, step_index: 2, step_title: '应用久期', step_atoms: [{ atom: 4, membership_type: 'core', position: 0 }] },
+        ] },
+      ],
+      block_edges: [{ id: 4, from_block: 9, to_block: 10, edge_kind: 'unidirectional', directness_score: 1,
+        hard_constraint_count: 0, hard_net: 0, similarity: 0, is_retained: true, exclusion_reason: '', rationale: '先掌握折现。' }],
+      interfaces: [{ id: 1, block_edge: 4, from_block: 9, to_block: 10, from_atom: 1, to_atom: 2,
+        target_step: 101, target_step_index: 1, interface_role: 'prerequisite_handoff', bridge_explanation: '用现值加权计算久期。' }],
+    };
+
+    const { blocks, edges } = adaptKnowledgeTree(blockFirstTree);
+    expect(edges).toEqual([expect.objectContaining({ from: 9, to: 10, isRetained: true })]);
+    expect(blocks[1].steps[0].intraLines).toEqual([line]);
+    const onJump = vi.fn();
+    render(<FullscreenBlock block={blocks[1]} tree={blockFirstTree} onClose={vi.fn()} onJump={onJump} />);
+    const dialog = within(screen.getByRole('dialog', { name: 'B10 · 债券久期' }));
+    const dependency = dialog.getByRole('button', { name: /需要先会：B09 · 现金流现值/ });
+    expect(dependency.title).toBe('用现值加权计算久期。');
+    fireEvent.click(dependency);
+    expect(onJump).toHaveBeenCalledExactlyOnceWith(9);
+  });
+
   it('从卡片和预览进入同一个知识块，保留资源入口', () => {
     const onOpenBlockChat = vi.fn();
     const onStudyBlock = vi.fn();

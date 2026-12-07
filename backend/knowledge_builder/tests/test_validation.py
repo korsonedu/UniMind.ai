@@ -5,9 +5,11 @@ import pytest
 
 from ai_engine import config
 from knowledge_builder.archetypes import get_profile
-from knowledge_builder.embedding_client import embed_views
+from knowledge_builder.embedding_client import _request_batch
 from knowledge_builder.exceptions import ArchetypeDispatchError, EmbeddingError
-from knowledge_builder.validators import find_strong_cycle, validate_atoms, validate_edges, validate_steps
+from knowledge_builder.validators import (
+    find_strong_cycle, validate_atoms, validate_edges, validate_grounded_citations, validate_steps,
+)
 
 
 def atoms_fixture(count=6):
@@ -59,6 +61,37 @@ def test_strong_cycle_r3_and_containment_are_reported():
     assert any("self-loop" in message for message in errors)
 
 
+def test_strict_local_relations_reject_foreign_endpoints_and_synthesis_conflicts():
+    profile = get_profile("institution_mechanism_theory")
+    atoms = atoms_fixture(4)
+    atoms[2]["overview_role"] = "synthesis"
+    into_synthesis = edge("A0", "A2")
+    assert validate_edges([into_synthesis, edge("A1", "A2")], atoms, profile, strict_rules=True) == []
+
+    errors = validate_edges([
+        into_synthesis, edge("A2", "A0", "contrast"), edge("A2", "A3"), edge("A3", "OTHER"),
+    ], atoms, profile, strict_rules=True)
+    assert any("mutually exclusive" in error for error in errors)
+    assert any("requires at least 2" in error for error in errors)
+    assert any("cannot be a strong prerequisite source" in error for error in errors)
+    assert any("OTHER" in error and "unknown atom endpoint" in error for error in errors)
+
+
+def test_grounded_citations_require_one_role_per_supplied_chunk():
+    atom = {"code": "A1", "evidence_chunk_keys": ["S1#C0"]}
+    assert not validate_grounded_citations([atom], {"S1#C0"})
+    assert validate_grounded_citations([atom], {"S1#C0"}, require_roles=True) == [
+        "A1: each citation must have exactly one valid evidence role",
+    ]
+
+    role = {"cite_key": "S1#C0", "role": "primary"}
+    atom["evidence_roles"] = [role]
+    assert not validate_grounded_citations([atom], {"S1#C0"}, require_roles=True)
+    assert validate_grounded_citations([atom], {"S1#C1"}) == ["A1: unknown citation keys ['S1#C0']"]
+    atom["evidence_roles"].append({**role, "role": "extension"})
+    assert validate_grounded_citations([atom], {"S1#C0"}, require_roles=True)
+
+
 def test_step_positive_and_same_step_transitive_coverage():
     atoms = atoms_fixture()
     plan = plan_fixture(atoms)
@@ -67,6 +100,31 @@ def test_step_positive_and_same_step_transitive_coverage():
         {"from_atom_code": "A1", "to_atom_code": "A2", "kind": "progression", "reason": "应用"},
     ]
     assert validate_steps(plan, atoms, [edge("A0", "A2"), edge("A2", "A3")], get_profile("formula_derivation_chain")) == []
+
+
+@pytest.mark.parametrize("atom_count", [2, 3])
+def test_multi_atom_block_requires_two_steps(atom_count):
+    atoms = atoms_fixture(atom_count)
+    plan = plan_fixture(atoms)
+    plan["steps"].pop()
+    errors = validate_steps(plan, atoms, [], get_profile("formula_derivation_chain"))
+    assert errors == ["steps: a multi-atom block needs at least two steps"]
+
+
+def test_steps_can_cover_more_than_twenty_atoms():
+    from knowledge_builder.models import BlockStep
+
+    atoms = atoms_fixture(25)
+    plan = plan_fixture(atoms)
+    per_step = 4
+    plan["steps"] = [
+        {**plan["steps"][0], "core_atoms": [atom["code"] for atom in atoms[start:start + per_step]]}
+        for start in range(0, len(atoms), per_step)
+    ]
+    assert len(plan["steps"]) == 7
+    edges = [edge("A15", "A16"), edge("A23", "A24")]
+    assert validate_steps(plan, atoms, edges, get_profile("formula_derivation_chain")) == []
+    BlockStep._meta.get_field("step_index").run_validators(len(plan["steps"]))
 
 
 @pytest.mark.parametrize("violation", ["backward", "capacity", "lines", "missing", "duplicate", "summary", "same_step", "branch"])
@@ -109,19 +167,18 @@ def test_online_embedding_dynamic_dimensions_and_normalization(monkeypatch, dime
         return httpx.Response(200, json={"data": data}, request=httpx.Request("POST", url))
 
     monkeypatch.setattr(httpx, "post", post)
-    views = embed_views(atoms_fixture(), batch_size=2)
-    assert len(calls) == 9
-    for matrix in views.values():
-        assert matrix.shape == (6, dimension)
-        assert matrix.dtype == np.float64
-        np.testing.assert_allclose(np.linalg.norm(matrix, axis=1), 1)
+    matrix = _request_batch([atom["name"] for atom in atoms_fixture()])
+    assert len(calls) == 1
+    assert matrix.shape == (6, dimension)
+    assert matrix.dtype == np.float64
+    np.testing.assert_allclose(np.linalg.norm(matrix, axis=1), 1)
 
 
 @pytest.mark.parametrize("status", [400, 503])
 def test_embedding_http_error_raises_typed_failure(monkeypatch, status):
     monkeypatch.setattr(httpx, "post", lambda url, **kwargs: httpx.Response(status, request=httpx.Request("POST", url)))
     with pytest.raises(EmbeddingError, match="HTTP/JSON"):
-        embed_views(atoms_fixture())
+        _request_batch(["术语", "示例"])
 
 
 @pytest.mark.parametrize("bad", ["zero", "nonfinite", "ragged", "index", "dimension"])
@@ -147,7 +204,7 @@ def test_embedding_malformed_response_raises(monkeypatch, bad):
 
     monkeypatch.setattr(httpx, "post", post)
     with pytest.raises(EmbeddingError):
-        embed_views(atoms_fixture())
+        _request_batch(["术语", "示例"])
 
 
 def test_diagnostic_atoms_require_explicit_branch_conditions():
@@ -173,9 +230,9 @@ def test_bge_model_omits_dimensions_param_for_siliconflow(monkeypatch):
         return httpx.Response(200, json={"data": data}, request=httpx.Request("POST", url))
 
     monkeypatch.setattr(httpx, "post", post)
-    views = embed_views(atoms_fixture(), batch_size=32)
+    matrix = _request_batch([atom["name"] for atom in atoms_fixture()])
     assert all("dimensions" not in body for body in bodies)
-    assert views["namegoal"].shape == (6, 8)
+    assert matrix.shape == (6, 8)
 
 
 def test_qwen3_model_sends_dimensions_and_normalizes_full_endpoint(monkeypatch):
@@ -191,9 +248,9 @@ def test_qwen3_model_sends_dimensions_and_normalizes_full_endpoint(monkeypatch):
         return httpx.Response(200, json={"data": data}, request=httpx.Request("POST", url))
 
     monkeypatch.setattr(httpx, "post", post)
-    views = embed_views(atoms_fixture(), batch_size=32)
+    matrix = _request_batch([atom["name"] for atom in atoms_fixture()])
     assert all(body["dimensions"] == 6 for body in bodies)
-    assert views["parent"].shape == (6, 6)
+    assert matrix.shape == (6, 6)
 
 
 def test_zero_configured_dimensions_discovers_native_dimension_dynamically(monkeypatch):
@@ -208,9 +265,9 @@ def test_zero_configured_dimensions_discovers_native_dimension_dynamically(monke
         return httpx.Response(200, json={"data": data}, request=httpx.Request("POST", url))
 
     monkeypatch.setattr(httpx, "post", post)
-    views = embed_views(atoms_fixture(), batch_size=3)
+    matrix = _request_batch([atom["name"] for atom in atoms_fixture()])
     assert all("dimensions" not in body for body in bodies)
-    assert views["point"].shape == (6, 12)
+    assert matrix.shape == (6, 12)
 
 
 def test_embedding_http_error_surfaces_provider_body(monkeypatch):
@@ -219,7 +276,7 @@ def test_embedding_http_error_surfaces_provider_body(monkeypatch):
 
     monkeypatch.setattr(httpx, "post", post)
     with pytest.raises(EmbeddingError, match="dimensions unsupported"):
-        embed_views(atoms_fixture())
+        _request_batch(["术语", "示例"])
 
 
 def test_knowledge_builder_tasks_all_use_flash_tier(monkeypatch):
@@ -251,86 +308,6 @@ def test_outline_normalization_derives_canonical_paths_and_rejects_broken_trees(
         ])
 
 
-def _rich_atoms(count):
-    return [
-        {**atom, "kind": "概念", "overview_role": "concrete",
-         "point_question": f"怎样理解{atom['name']}？", "parent_question": "如何计算？"}
-        for atom in atoms_fixture(count)
-    ]
-
-
-def test_edge_batch_rejects_missing_pairs_before_graph_construction():
-    from knowledge_builder.exceptions import InvariantViolationError
-    from knowledge_builder.mother_tree_engine import _classify_edges
-
-    atoms = _rich_atoms(3)
-    profile = get_profile("institution_mechanism_theory")
-    views = {"namegoal": np.eye(3)}
-
-    def ask(name, context, operation):
-        assert name == "edge_classify"
-        supplied = {frozenset(row["code"] for row in pair) for pair in context["pairs"]}
-        assert frozenset(("A0", "A1")) in supplied and len(supplied) > 1
-        return {"edges": [edge("A0", "A1")]}
-
-    with pytest.raises(InvariantViolationError, match="exactly one row for each supplied item"):
-        _classify_edges(ask, {}, atoms, views, profile, "fast")
-
-
-def test_block_naming_batches_exact_results():
-    from knowledge_builder.exceptions import InvariantViolationError
-    from knowledge_builder.mother_tree_engine import _name_blocks
-
-    atoms = _rich_atoms(14)
-    blocks = [{"code": f"B{i + 1:02d}", "atom_codes": [atom["code"]]} for i, atom in enumerate(atoms)]
-    index = {atom["code"]: atom for atom in atoms}
-    seen = []
-    remove_last = False
-
-    def ask(name, context, operation):
-        assert name == "block_naming"
-        seen.append([block["code"] for block in context["blocks"]])
-        assert all("common_misconceptions" not in atom for block in context["blocks"] for atom in block["atoms"])
-        rows = context["blocks"][:-1] if remove_last else context["blocks"]
-        return {"blocks": [
-            {"code": block["code"], "short_title": f"学{block['code']}", "core_question": "如何学习？"}
-            for block in rows
-        ]}
-
-    named = _name_blocks(ask, {}, blocks, index)
-    assert seen == [[block["code"] for block in blocks[:12]], ["B13", "B14"]]
-    assert all(block["short_title"] == f"学{block['code']}" for block in named)
-    remove_last = True
-    with pytest.raises(InvariantViolationError, match="exactly one row"):
-        _name_blocks(ask, {}, blocks, index)
-
-
-def test_review_blocks_recovers_orphan_block_after_validation():
-    from knowledge_builder.mother_tree_engine import _build_block_graph
-
-    profile = get_profile("institution_mechanism_theory")
-    atoms = _rich_atoms(3)
-    blocks = [
-        {"code": f"B{i + 1:02d}", "short_title": f"块{i}", "is_entry_block": i == 0, "atom_codes": [atom["code"]]}
-        for i, atom in enumerate(atoms)
-    ]
-    reviews = []
-
-    def ask(name, context, operation):
-        reviews.append(context.get("repair_reason", ""))
-        return {"entry_blocks": ["B01"], "edges": [
-            {"from_block": row["from_block"], "to_block": row["to_block"],
-             "edge_kind": "unidirectional" if reviews[-1] or row["to_block"] == "B02" else "none",
-             "directness_score": 4, "rationale": "补全"}
-            for row in context["evidence"]
-        ]}
-
-    graph = _build_block_graph(ask, {}, blocks, atoms, [], {"parent": np.eye(3)}, profile)
-    assert len(reviews) == 2
-    assert reviews[0] == "" and "B03" in reviews[1]
-    assert graph["layers"]["B03"] > graph["layers"]["B01"]
-
-
 def test_ask_retries_once_on_schema_error_and_then_raises(monkeypatch):
     from ai_engine.ai_service import AIService
     from knowledge_builder.exceptions import AIResponseError
@@ -353,29 +330,26 @@ def test_ask_retries_once_on_schema_error_and_then_raises(monkeypatch):
         ask("archetype_classify", {"subject": "PE"}, "knowledge_tree_dispatch")
 
 
-def test_render_messages_hoists_static_prefix_into_system_prompt_for_kv_cache():
+def test_render_messages_keeps_block_context_out_of_the_system_prefix():
     from knowledge_builder.prompts import render_messages
 
     profile = get_profile("institution_mechanism_theory").as_dict()
-    first_catalog = [{"code": "A0", "name": "核心定义"}, {"code": "A1", "name": "募集流程"}]
-    second_catalog = [{"code": "A1", "name": "募集流程"}, {"code": "A2", "name": "信息披露"}]
-    context = {"subject": "私募", "profile": profile}
-    s1, u1 = render_messages("edge_classify", {
-        **context, "atom_catalog": first_catalog, "pairs": [[{"code": "A0"}, {"code": "A1"}]],
-    })
-    s2, u2 = render_messages("edge_classify", {
-        **context, "atom_catalog": second_catalog, "pairs": [[{"code": "A1"}, {"code": "A2"}]],
-    })
-    assert s1 == s2
-    assert '"subject":"私募"' in s1 and "核心定义" not in s1
-    assert '"atom_catalog":' in u1 and "核心定义" in u1 and "信息披露" not in u1
-    assert '"atom_catalog":' in u2 and "信息披露" in u2 and "核心定义" not in u2
-
-    summaries = [{"code": "B01", "short_title": "基础", "is_entry_block": True, "atom_names": ["核心定义"]}]
-    b1_sys, b1_user = render_messages("intrablock_steps", {"subject": "私募", "profile": profile, "block_summaries": summaries, "block": {"code": "B01"}})
-    b2_sys, b2_user = render_messages("intrablock_steps", {"subject": "私募", "profile": profile, "block_summaries": summaries, "block": {"code": "B02"}})
-    assert b1_sys == b2_sys and "block_summaries" in b1_sys
-    assert "block_summaries" not in b1_user and "block_summaries" not in b2_user
+    context = {"subject": "私募", "requirements": {"scope": "募集"}, "profile": profile, "track": "fast"}
+    first = {
+        **context, "block": {"code": "B01", "short_title": "核心定义"},
+        "chunks": [{"cite_key": "S1#C0", "text": "适用对象"}], "predecessors": [],
+    }
+    second = {
+        **context, "block": {"code": "B02", "short_title": "信息披露"},
+        "chunks": [{"cite_key": "S1#C1", "text": "披露义务"}],
+        "predecessors": [{"code": "B01", "short_title": "核心定义"}],
+    }
+    system_first, user_first = render_messages("grounded_block_internals", first)
+    system_second, user_second = render_messages("grounded_block_internals", second)
+    assert system_first == system_second
+    assert '"subject":"私募"' in system_first and "S1#C0" not in system_first
+    assert '"chunks":' in user_first and "适用对象" in user_first and "披露义务" not in user_first
+    assert '"predecessors":' in user_second and "核心定义" in user_second and "披露义务" in user_second
 
 
 def test_validate_steps_reports_exact_coverage_diffs():
@@ -416,36 +390,3 @@ def test_call_ai_logs_cached_tokens_from_usage(monkeypatch):
     fake_resp.json.return_value.pop("usage")
     service.AIEngine.call_ai([{"role": "user", "content": "hi"}], operation="knowledge_tree_edges")
     assert not {"prompt_tokens", "completion_tokens"} & events[1]["metadata"].keys()
-
-
-def test_step_planner_preserves_internal_strong_edge_order():
-    from knowledge_builder.mother_tree_engine import _plan_block
-
-    atoms = _rich_atoms(12)
-    edges = [edge("A3", "A1"), edge("A1", "A0"), edge("A2", "A0", "contrast"),
-             edge("A6", "A7")]
-    block = {"code": "B01", "atom_codes": [atom["code"] for atom in atoms]}
-    profile = get_profile("institution_mechanism_theory").as_dict()
-
-    def ask(name, context, operation):
-        assert name == "intrablock_steps"
-        order = context["topological_order"]
-        assert set(order) == set(block["atom_codes"])
-        assert order.index("A3") < order.index("A1") < order.index("A0")
-        buckets = context["suggested_step_buckets"]
-        assert 2 <= len(buckets) <= 5
-        assert all(1 <= len(codes) <= 4 for codes in buckets)
-        assert [code for codes in buckets for code in codes] == order
-        pos = {code: index for index, codes in enumerate(buckets) for code in codes}
-        assert all(pos[src] <= pos[dst] for src, dst in context["strong_edges"])
-        return {"steps": [
-            {"step_title": "计算", "step_role": "计算", "branch_condition": "", "core_atoms": codes,
-             "extension_atoms": [], "intra_lines": [
-                 {"from_atom_code": src, "to_atom_code": dst, "kind": "progression", "reason": "需要前置计算"}
-                 for src, dst in context["strong_edges"] if src in codes and dst in codes
-             ]}
-            for codes in buckets
-        ], "narrative_summary": "、".join(atom["name"] for atom in atoms)}
-
-    plan = _plan_block(ask, {"profile": profile}, block, atoms, edges)
-    assert [row["step_index"] for row in plan["steps"]] == list(range(1, 6))

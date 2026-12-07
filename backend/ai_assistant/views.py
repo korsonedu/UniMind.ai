@@ -833,7 +833,11 @@ class AIChatStreamView(APIView):
                 agent_future = _THREAD_POOL.submit(_run_agent)
 
                 while True:
-                    event = await step_queue.get()
+                    try:
+                        event = await asyncio.wait_for(step_queue.get(), timeout=5)
+                    except asyncio.TimeoutError:
+                        yield ': heartbeat\n\n'
+                        continue
                     if event is _SENTINEL:
                         break
                     _event_at = time.monotonic()

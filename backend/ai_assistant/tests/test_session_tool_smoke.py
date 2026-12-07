@@ -249,10 +249,16 @@ def test_model_sees_new_schema_and_calls_new_name_in_same_turn(tool_chat, monkey
     snapshots = []
 
     class Stream:
+        status_code = 200
+        headers = {'Content-Type': 'text/event-stream'}
+
         def __init__(self, delta, finish):
             self.delta, self.finish = delta, finish
 
         def raise_for_status(self):
+            pass
+
+        def close(self):
             pass
 
         def iter_lines(self, **kwargs):

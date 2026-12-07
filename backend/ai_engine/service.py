@@ -3,20 +3,29 @@ import re
 import ssl
 import logging
 import time
+from contextlib import closing
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
-from contextlib import nullcontext
 from functools import wraps
 
 import requests
-from requests.adapters import HTTPAdapter
+from billiard.exceptions import SoftTimeLimitExceeded
+from urllib3.exceptions import ProtocolError, ReadTimeoutError
+from urllib3.response import HTTPResponse
 from django.conf import settings
 from . import AIExecutionCancelled
 from .config import (
     XIAOYU_ARTIFACT_GENERATE, active_user_llm_config, effective_llm_config, get_model_for_task,
-    get_vision_model_for_task, messages_contain_images, normalize_reasoning_effort, use_user_llm_config,
+    get_timeout_policy, get_vision_model_for_task, messages_contain_images, normalize_reasoning_effort,
+    timeout_tier, use_user_llm_config,
 )
 from .external_provider import post_external_completion
-from .observability import model_token_counts, record_ai_operation, runtime_observation
+from .observability import (
+    MODEL_TIMEOUT_CATEGORIES, log_ai_operation, model_token_counts, record_ai_operation, runtime_observation,
+)
+from .transport import (
+    CancellableHTTPAdapter, ProviderAttempt, ProviderInactive, ProviderTimeout, current_provider_scope,
+    request_timeout_category,
+)
 from .tool_policy import READ_ONLY_TOOLS
 
 
@@ -45,8 +54,9 @@ def _create_deepseek_session() -> requests.Session:
     """创建强制 TLS 1.2 的 session。"""
     ctx = ssl.create_default_context()
     ctx.minimum_version = ssl.TLSVersion.TLSv1_2
-    adapter = HTTPAdapter(pool_connections=30, pool_maxsize=100)
+    adapter = CancellableHTTPAdapter(pool_connections=30, pool_maxsize=100)
     session = requests.Session()
+    session.mount('http://', CancellableHTTPAdapter(pool_connections=30, pool_maxsize=100))
     session.mount('https://', adapter)
     # 覆盖 adapter 的 SSL context
     adapter.poolmanager.connection_pool_kw['ssl_context'] = ctx
@@ -86,6 +96,86 @@ class AICallError(Exception):
         self.retryable = retryable
         self.error_category = str(error_category or "unknown")
         self.upstream_status = int(upstream_status or 0)
+
+
+def _stream_error(error):
+    code = error.get('code') if isinstance(error, dict) else None
+    if isinstance(code, str) and code in MODEL_TIMEOUT_CATEGORIES:
+        return ProviderTimeout(code)
+    if code in {'invalid_json', 'incomplete'}:
+        return AICallError('生成结果未完整返回。', error_category=code)
+    status = error.get('status') if isinstance(error, dict) else None
+    if type(status) is int and 400 <= status <= 599:
+        category = 'rate_limit' if status == 429 else 'upstream_5xx' if status >= 500 else 'upstream_4xx'
+        return AICallError('AI 服务暂时不可用，请稍后重试。', status_code=503,
+            retryable=status == 429 or status >= 500, error_category=category, upstream_status=status)
+    return AICallError('AI 服务中断了响应。', error_category='upstream_stream_error')
+
+
+_LINE_END = re.compile(rb'\r\n|\r|\n')
+
+
+def _response_lines(response):
+    raw = getattr(response, 'raw', None)
+    if not isinstance(raw, HTTPResponse):
+        yield from response.iter_lines(chunk_size=1)
+        return
+    # read1 returns available bytes without waiting for an entire buffer to fill.
+    pending = b''
+    while chunk := raw.read1(8192, decode_content=True):
+        pending += chunk
+        last = 0
+        end = len(pending) - int(pending.endswith(b'\r'))
+        for match in _LINE_END.finditer(pending, 0, end):
+            yield pending[last:match.start()]
+            last = match.end()
+        pending = pending[last:]
+    if pending:
+        yield pending.removesuffix(b'\r')
+
+
+def _provider_events(response, check, mark):
+    event = ''
+    pending = []
+    for line in _response_lines(response):
+        check()
+        if isinstance(line, str):
+            line = line.encode()
+        if not line:
+            if pending:
+                yield event, json.loads(b'\n'.join(pending))
+            event, pending = '', []
+            continue
+        if line.startswith(b':') or line.strip().lower() == b'ping':
+            mark('first_keepalive_at')
+            continue
+        field, _, data = line.partition(b':')
+        data = data.removeprefix(b' ')
+        if field == b'event':
+            event = data.decode().strip()
+            if event == 'ping':
+                mark('first_keepalive_at')
+            continue
+        if field != b'data' or event == 'ping':
+            continue
+        if data.strip().lower() == b'ping':
+            mark('first_keepalive_at')
+            continue
+        if data.strip() == b'[DONE]':
+            if pending:
+                yield event, json.loads(b'\n'.join(pending))
+            yield event, '[DONE]'
+            return
+        pending.append(data)
+        try:
+            # OpenAI-compatible providers can also send a frame on a single data line.
+            packet = json.loads(b'\n'.join(pending))
+        except json.JSONDecodeError:
+            continue
+        pending.clear()
+        yield event, packet
+    if pending:
+        yield event, json.loads(b'\n'.join(pending))
 
 
 class AIEngine:
@@ -311,7 +401,7 @@ class AIEngine:
                 response = cls.call_provider(
                     messages, temperature, max_tokens, raise_on_error, operation, tools,
                     tool_choice, _preserve_tool_choice, _response_format,
-                    timeout_seconds=max(0.001, execution['deadline'] - time.monotonic()), max_retries=0,
+                    deadline=execution['deadline'], check_active=lambda: check_execution(execution), max_retries=0,
                 )
                 check_execution(execution)
                 if not tools:
@@ -336,22 +426,73 @@ class AIEngine:
         )
 
     @classmethod
-    def _read_provider_stream(cls, response, on_text, deadline, *, on_reasoning=None, trace=None,
-                              started_at=None, credential=None):
+    def _read_provider_stream(cls, response, on_text=None, deadline=None, *, on_reasoning=None, trace=None,
+                              started_at=None, credential=None, attempt=None):
         text, reasoning, sent = '', '', 0
         reasoning_notified = False
         calls, usage, finish, model = {}, {}, None, None
-        for line in response.iter_lines(chunk_size=128):
-            if time.monotonic() >= deadline:
-                raise requests.Timeout('Model stream exceeded its deadline')
-            if not line.startswith(b'data: '):
-                continue
-            data = line[6:]
-            if data == b'[DONE]':
+        trace = attempt.trace if attempt is not None else trace
+        started_at = attempt.started_at if attempt is not None else started_at
+
+        def check():
+            if attempt is not None:
+                attempt.check_deadline()
+            elif deadline is not None and time.monotonic() >= deadline:
+                raise ProviderTimeout('attempt_deadline_exceeded')
+
+        def mark(phase):
+            if attempt is not None:
+                attempt.mark(phase)
+
+        def mark_reasoning():
+            nonlocal reasoning_notified
+            mark('first_reasoning_at')
+            if trace is not None and started_at is not None:
+                trace.setdefault('first_reasoning_ms', int((time.monotonic() - started_at) * 1000))
+            if on_reasoning is not None and not reasoning_notified:
+                reasoning_notified = True
+                on_reasoning()
+
+        def mark_delta(phase):
+            mark(phase)
+            mark('last_valid_delta_at')
+
+        def emit_content():
+            nonlocal sent
+            if on_text is None:
+                return
+            clean = cls._strip_dsml(text, withhold_partial_marker=True)
+            if credential:
+                _reject_credential_echo(text, credential)
+                _reject_credential_echo(clean, credential)
+                # Keep a possible credential prefix until the next SSE packet arrives.
+                for length in range(min(len(credential) - 1, len(clean)), 0, -1):
+                    if clean.endswith(credential[:length]):
+                        clean = clean[:-length]
+                        break
+            if not cls._has_open_dsml(text) and len(clean) > sent:
+                on_text(clean[sent:])
+                sent = len(clean)
+
+        for event, packet in _provider_events(response, check, mark):
+            if packet == '[DONE]':
                 break
-            packet = json.loads(data)
+            if not isinstance(packet, dict):
+                raise ValueError('Model event is not an object')
             if credential:
                 _reject_credential_echo(packet, credential)
+            if err := packet.get('error'):
+                raise _stream_error(err)
+            if event == 'error':
+                raise _stream_error(packet)
+            if event == 'unimind.progress' or packet.get('type') == 'unimind.progress':
+                mark('first_cli_event_at')
+                if packet.get('stage') == 'reasoning':
+                    mark_reasoning()
+                continue
+            if packet.get('type') == 'ping':
+                mark('first_keepalive_at')
+                continue
             model = packet.get('model') or model
             if trace is not None and isinstance(request_id := packet.get('id'), str):
                 trace.setdefault('provider_request_id', request_id[:128])
@@ -365,335 +506,264 @@ class AIEngine:
             delta = choice.get('delta') or {}
             if reasoning_chunk := delta.get('reasoning_content'):
                 reasoning += reasoning_chunk
-                if on_reasoning is not None and not reasoning_notified:
-                    reasoning_notified = True
-                    try:
-                        on_reasoning()
-                    except Exception:
-                        logger.debug("on_reasoning callback failed", exc_info=True)
-                if trace is not None and 'first_reasoning_ms' not in trace:
-                    trace['first_reasoning_ms'] = int((time.monotonic() - started_at) * 1000)
+                mark_reasoning()
             if fragment := delta.get('content'):
+                if fragment.strip():
+                    mark_delta('first_content_at')
+                    if trace is not None and started_at is not None:
+                        trace.setdefault('first_content_ms', int((time.monotonic() - started_at) * 1000))
                 text += fragment
                 if trace is not None:
-                    if 'first_content_ms' not in trace:
-                        trace['first_content_ms'] = int((time.monotonic() - started_at) * 1000)
                     trace['content_chars'] = len(text)
-                clean = cls._strip_dsml(text, withhold_partial_marker=True)
-                if credential:
-                    _reject_credential_echo(text, credential)
-                    _reject_credential_echo(clean, credential)
-                    # Keep a possible credential prefix until the next SSE packet arrives.
-                    for length in range(min(len(credential) - 1, len(clean)), 0, -1):
-                        if clean.endswith(credential[:length]):
-                            clean = clean[:-length]
-                            break
-                if not cls._has_open_dsml(text) and len(clean) > sent:
-                    on_text(clean[sent:])
-                    sent = len(clean)
+                emit_content()
             for chunk in delta.get('tool_calls') or ():
-                call = calls.setdefault(chunk['index'], {'id': '', 'type': 'function',
+                call = calls.setdefault(chunk.get('index', 0), {'id': '', 'type': 'function',
                     'function': {'name': '', 'arguments': ''}})
                 if chunk.get('id'):
                     call['id'] = chunk['id']
                 function = chunk.get('function') or {}
+                if (function.get('arguments') or '').strip():
+                    mark_delta('first_tool_delta_at')
                 for field in ('name', 'arguments'):
                     call['function'][field] += function.get(field) or ''
+        check()
         if not finish:
-            raise ValueError('Incomplete model stream')
+            raise AICallError('生成结果未完整返回。', error_category='incomplete')
         payload = {'choices': [{'finish_reason': finish, 'message': {
             'content': text, 'reasoning_content': reasoning, 'tool_calls': [calls[key] for key in sorted(calls)],
         }}], 'usage': usage, **({'model': model} if model else {})}
         if credential:
             _reject_credential_echo(payload, credential)
             clean = cls._strip_dsml(text, withhold_partial_marker=True)
-            if not cls._has_open_dsml(text) and len(clean) > sent:
+            if on_text is not None and not cls._has_open_dsml(text) and len(clean) > sent:
                 on_text(clean[sent:])
         return payload
+
+    @classmethod
+    def _read_provider_response(cls, response, attempt, *, stream, credential=None):
+        attempt.mark('response_headers_at')
+        response.raise_for_status()
+        if stream:
+            content_type = str(response.headers.get('Content-Type', '')).partition(';')[0].strip().lower()
+            if content_type != 'application/json':
+                on_text = attempt.emit_text if attempt.wants_text else None
+                return cls._read_provider_stream(response, on_text, credential=credential,
+                    on_reasoning=attempt.emit_reasoning, attempt=attempt)
+            # An OpenAI-compatible endpoint may return one complete JSON message.
+            attempt.mark_buffered_response()
+        payload = response.json()
+        if not isinstance(payload, dict):
+            raise ValueError('Model response is not an object')
+        if credential:
+            _reject_credential_echo(payload, credential)
+        if error := payload.get('error'):
+            raise _stream_error(error)
+        if stream and attempt.wants_text:
+            choice = (payload.get('choices') or [{}])[0]
+            content = (choice.get('message') or {}).get('content')
+            if isinstance(content, str) and (clean := cls._strip_dsml(content)):
+                attempt.emit_text(clean)
+        return payload
+
+    @classmethod
+    def _perform_provider_request(cls, config, headers, body, attempt, *, stream):
+        if config.get('credential_source', 'platform') != 'platform':
+            with post_external_completion(config, headers=headers, json=body,
+                                          timeout=attempt.request_timeout(), stream=True) as response:
+                return response.status_code, cls._read_provider_response(
+                    response, attempt, stream=stream, credential=config['api_key'],
+                )
+
+        response = _session.post(config['base_url'], headers=headers, json=body,
+            timeout=attempt.request_timeout(), stream=True)
+        with closing(response):
+            return response.status_code, cls._read_provider_response(response, attempt, stream=stream)
 
     @classmethod
     def call_provider(
         cls, messages, temperature=0.7, max_tokens=8192, raise_on_error=False,
         operation='general', tools=None, tool_choice=None, _preserve_tool_choice=False,
         _response_format=None, *, timeout_seconds=None, max_retries=None, on_text=None,
-        on_reasoning=None, tool_aliases=(),
+        on_reasoning=None, tool_aliases=(), stream=None, deadline=None, check_active=None,
     ):
         """Use the configured model transport after the caller has selected an executor."""
         from .circuit_breaker import AICircuitBreaker, CircuitBreakerError
         from .config import get_model_tier_for_operation
-        started_at = time.monotonic()
-        config = (
-            get_vision_model_for_task(operation)
-            if messages_contain_images(messages)
-            else get_model_for_task(operation)
-        )
-        credential_source = config.get('credential_source', 'platform')
-        credential = config['api_key'] if credential_source != 'platform' else None
-        model_tier = get_model_tier_for_operation(operation)
 
-        if not credential:
+        started_at = time.monotonic()
+        model_tier = get_model_tier_for_operation(operation)
+        config = (get_vision_model_for_task(operation) if messages_contain_images(messages)
+                  else get_model_for_task(operation))
+        credential_source = config.get('credential_source', 'platform')
+        platform = credential_source == 'platform'
+
+        if platform:
             try:
                 AICircuitBreaker.check(operation, model_tier=model_tier)
-            except CircuitBreakerError as e:
+            except CircuitBreakerError as exc:
                 logger.warning("AI 熔断器已打开: operation=%s", operation)
                 if raise_on_error:
-                    raise AICallError(
-                        str(e), status_code=503, retryable=True, error_category='circuit_open',
-                    ) from e
+                    raise AICallError(str(exc), status_code=503, retryable=True, error_category='circuit_open') from exc
                 return None
 
         if not config['api_key']:
             msg = "LLM_API_KEY 未设置，AI 调用被跳过。"
             logger.error(msg)
-            duration_ms = int((time.monotonic() - started_at) * 1000)
-            record_ai_operation(
-                operation=operation,
-                success=False,
-                duration_ms=duration_ms,
-                error_category='config',
-                metadata={'reason': 'missing_api_key', 'credential_source': credential_source},
-            )
+            record_ai_operation(operation=operation, success=False, duration_ms=int((time.monotonic() - started_at) * 1000),
+                error_category='config', metadata={'reason': 'missing_api_key', 'credential_source': credential_source})
             if raise_on_error:
-                raise AICallError(msg, status_code=500, retryable=False, error_category='config')
+                raise AICallError(msg, status_code=500, error_category='config')
             return None
 
-        if timeout_seconds is None:
-            timeout_seconds = max(10, int(getattr(settings, "LLM_REQUEST_TIMEOUT_SECONDS", 120) or 120))
-        if credential:
+        scope_deadline, scope_check = current_provider_scope()
+        if scope_deadline is not None:
+            deadline = min(deadline, scope_deadline) if deadline is not None else scope_deadline
+
+        def check_scope():
+            if scope_check is not None:
+                scope_check()
+            if check_active is not None:
+                check_active()
+
+        if not platform or scope_deadline is not None or scope_check is not None or on_text is not None or on_reasoning is not None:
             max_retries = 0
         elif max_retries is None:
-            max_retries = max(0, int(getattr(settings, "LLM_REQUEST_MAX_RETRIES", 1) or 1))
+            max_retries = max(0, int(getattr(settings, 'LLM_REQUEST_MAX_RETRIES', 1)))
+        if stream is None:
+            stream = on_text is not None or on_reasoning is not None or (
+                bool(tools) and timeout_tier(operation) == 'structured_heavy'
+            )
+        tier_options = {'streaming': stream, 'structured': bool(tools) and on_text is None}
+        policy = get_timeout_policy(operation, **tier_options)
+        headers = {
+            'Authorization': f"Bearer {config['api_key'].strip()}",
+            'Content-Type': 'application/json',
+        }
+        body = cls._build_body(config, messages, temperature, max_tokens, tools, tool_choice, stream=stream,
+            _preserve_tool_choice=_preserve_tool_choice, _response_format=_response_format)
 
-        for attempt in range(max_retries + 1):
-            request_metadata = {'model': config['model'], 'credential_source': credential_source}
+        def notify_reasoning():
             try:
-                attempt_started_at = time.monotonic()
-                body = cls._build_body(config, messages, temperature, max_tokens, tools, tool_choice,
-                    stream=on_text is not None, _preserve_tool_choice=_preserve_tool_choice, _response_format=_response_format)
-                if runtime_observation.get():
-                    request_metadata['offered_tools'] = ','.join(tool['function']['name'] for tool in body.get('tools', ()))
-                    if tool_aliases:
-                        request_metadata['tool_aliases'] = ','.join(tool_aliases)
-                    request_metadata['max_output_tokens'] = max_tokens
-
-                logger.info(
-                    "ai.call_ai request: model=%s operation=%s tool_choice=%s thinking=%s",
-                    config['model'], operation, tool_choice, config.get('thinking'),
-                )
-
-                headers = {
-                    'Authorization': f"Bearer {config['api_key'].strip()}",
-                    'Content-Type': 'application/json',
-                }
-                if credential:
-                    transport = post_external_completion(
-                        config, headers=headers, json=body, timeout=timeout_seconds, stream=on_text is not None,
-                    )
-                else:
-                    response = _session.post(
-                        config['base_url'], headers=headers, json=body, timeout=timeout_seconds,
-                        **({'stream': True} if on_text is not None else {}),
-                    )
-                    transport = response if on_text is not None else nullcontext(response)
-                with transport as r:
-                    r.raise_for_status()
-                    if on_text is None:
-                        payload = r.json()
-                        if credential:
-                            _reject_credential_echo(payload, credential)
-                    else:
-                        trace = request_metadata if operation == XIAOYU_ARTIFACT_GENERATE else None
-                        payload = cls._read_provider_stream(
-                            r, on_text, attempt_started_at + timeout_seconds, on_reasoning=on_reasoning,
-                            trace=trace, started_at=attempt_started_at, credential=credential,
-                        )
-                if not credential:
-                    AICircuitBreaker.record_success(operation, model_tier=model_tier)
-                duration_ms = int((time.monotonic() - started_at) * 1000)
-                usage = payload.get('usage', {}) if isinstance(payload, dict) else {}
-                reported_model = payload.get('model') if isinstance(payload, dict) else None
-                metadata = {
-                    'attempts': attempt + 1,
-                    'max_retries': max_retries,
-                    'status': r.status_code,
-                    **request_metadata,
-                    **model_token_counts(usage),
-                }
-                choices = payload.get('choices') if isinstance(payload, dict) else None
-                first_choice = choices[0] if isinstance(choices, list) and choices and isinstance(choices[0], dict) else {}
-                finish_reason = first_choice.get('finish_reason')
-                if isinstance(finish_reason, str) and finish_reason:
-                    metadata['finish_reason'] = finish_reason
-                    if finish_reason == 'length':
-                        metadata['truncated'] = True
-                        logger.warning(
-                            "AI 输出因 max_tokens 被截断: operation=%s model=%s max_tokens=%s",
-                            operation, config['model'], max_tokens,
-                        )
-                if isinstance(reported_model, str) and len(reported_model) <= 160:
-                    metadata['reported_model'] = reported_model
-                if operation == XIAOYU_ARTIFACT_GENERATE:
-                    choice = (payload.get('choices') or [{}])[0]
-                    metadata['finish_reason'] = choice.get('finish_reason')
-                    metadata['reasoning_tokens'] = (usage.get('completion_tokens_details') or {}).get('reasoning_tokens')
-                    metadata['provider_request_id'] = metadata.get('provider_request_id') or payload.get('id')
-                if 'offered_tools' in request_metadata:
-                    offered = set(request_metadata['offered_tools'].split(',')) - {''}
-                    offered.update(tool_aliases)
-                    submitted = cls._extract_tool_calls(payload)
-                    if isinstance(submitted, list):
-                        names = []
-                        for call in submitted:
-                            function = call.get('function') if isinstance(call, dict) else None
-                            name = function.get('name') if isinstance(function, dict) else None
-                            names.append(name if isinstance(name, str) and name in offered else '<unoffered>')
-                        metadata['submitted_tools'] = ','.join(names)
-                record_ai_operation(
-                    operation=operation,
-                    success=True,
-                    duration_ms=duration_ms,
-                    metadata=metadata,
-                )
-                return payload
-            except requests.Timeout as e:
-                if not credential:
-                    AICircuitBreaker.record_failure(operation, model_tier=model_tier)
-                logger.warning(
-                    "AI 调用超时: attempt=%s/%s timeout=%ss err=%s",
-                    attempt + 1,
-                    max_retries + 1,
-                    timeout_seconds,
-                    type(e).__name__ if credential else e,
-                )
-                if attempt < max_retries:
-                    time.sleep(min(2 ** attempt, 4))
-                    continue
-                msg = f"AI 服务响应超时（>{timeout_seconds}s），请稍后重试。"
-                duration_ms = int((time.monotonic() - started_at) * 1000)
-                record_ai_operation(
-                    operation=operation,
-                    success=False,
-                    duration_ms=duration_ms,
-                    error_category='timeout',
-                    metadata={**request_metadata, 'attempts': attempt + 1, 'max_retries': max_retries},
-                )
-                if raise_on_error:
-                    raise AICallError(
-                        msg,
-                        status_code=504,
-                        retryable=True,
-                        error_category='timeout',
-                    ) from (None if credential else e)
-                return None
-            except requests.HTTPError as e:
-                if not credential:
-                    AICircuitBreaker.record_failure(operation, model_tier=model_tier)
-                response = getattr(e, "response", None)
-                status = response.status_code if response is not None else 502
-                detail = (response.text or "")[:500] if response is not None and not credential else ""
-                retryable = status in {408, 409, 425, 429} or status >= 500
-                logger.error("AI HTTP异常: status=%s retryable=%s detail=%s", status, retryable, detail)
-                if retryable and attempt < max_retries:
-                    time.sleep(min(2 ** attempt, 4))
-                    continue
-                if status == 429:
-                    error_category = 'rate_limit'
-                elif status >= 500:
-                    error_category = 'upstream_5xx'
-                elif status >= 400:
-                    error_category = 'upstream_4xx'
-                else:
-                    error_category = 'upstream_http'
-                duration_ms = int((time.monotonic() - started_at) * 1000)
-                record_ai_operation(
-                    operation=operation,
-                    success=False,
-                    duration_ms=duration_ms,
-                    error_category=error_category,
-                    metadata={**request_metadata, 'attempts': attempt + 1, 'status': status},
-                )
-                msg = "AI 服务暂时不可用，请稍后重试。" if retryable else "AI 服务请求失败，请检查模型配置。"
-                if raise_on_error:
-                    raise AICallError(
-                        msg,
-                        status_code=503 if retryable else 502,
-                        retryable=retryable,
-                        error_category=error_category,
-                        upstream_status=status,
-                    ) from (None if credential else e)
-                return None
-            except requests.RequestException as e:
-                if not credential:
-                    AICircuitBreaker.record_failure(operation, model_tier=model_tier)
-                logger.warning(
-                    "AI 网络异常: attempt=%s/%s err=%s",
-                    attempt + 1, max_retries + 1, type(e).__name__ if credential else e,
-                )
-                if attempt < max_retries:
-                    time.sleep(min(2 ** attempt, 4))
-                    continue
-                msg = "AI 网络连接异常，请稍后重试。"
-                duration_ms = int((time.monotonic() - started_at) * 1000)
-                record_ai_operation(
-                    operation=operation,
-                    success=False,
-                    duration_ms=duration_ms,
-                    error_category='network',
-                    metadata={**request_metadata, 'attempts': attempt + 1, 'max_retries': max_retries},
-                )
-                if raise_on_error:
-                    raise AICallError(
-                        msg,
-                        status_code=503,
-                        retryable=True,
-                        error_category='network',
-                    ) from (None if credential else e)
-                return None
-            except ValueError as e:
-                if credential:
-                    logger.warning("外部模型返回无效结果: operation=%s", operation)
-                else:
-                    logger.exception("AI 返回 JSON 解析失败: %s", e)
-                msg = "AI 服务返回格式异常，请稍后重试。"
-                duration_ms = int((time.monotonic() - started_at) * 1000)
-                record_ai_operation(
-                    operation=operation,
-                    success=False,
-                    duration_ms=duration_ms,
-                    error_category='invalid_json',
-                    metadata={**request_metadata, 'attempts': attempt + 1},
-                )
-                if raise_on_error:
-                    raise AICallError(
-                        msg,
-                        status_code=502,
-                        retryable=True,
-                        error_category='invalid_json',
-                    ) from (None if credential else e)
-                return None
-            except AIExecutionCancelled:
+                on_reasoning()
+            except (AIExecutionCancelled, SoftTimeLimitExceeded):
                 raise
-            except Exception as e:
-                if credential:
-                    logger.warning("外部模型调用异常: operation=%s error=%s", operation, type(e).__name__)
-                else:
-                    logger.exception("AI 调用异常: %s", e)
-                duration_ms = int((time.monotonic() - started_at) * 1000)
-                record_ai_operation(
-                    operation=operation,
-                    success=False,
-                    duration_ms=duration_ms,
-                    error_category='unexpected',
-                    metadata={**request_metadata, 'attempts': attempt + 1},
+            except Exception:
+                logger.debug("on_reasoning callback failed", exc_info=True)
+
+        for index in range(max_retries + 1):
+            metadata = {'model': config['model'], 'credential_source': credential_source,
+                        'attempts': index + 1, 'max_retries': max_retries,
+                        'timeout_tier': timeout_tier(operation, **tier_options)}
+            if runtime_observation.get():
+                metadata['offered_tools'] = ','.join(tool['function']['name'] for tool in body.get('tools', ()))
+                if tool_aliases:
+                    metadata['tool_aliases'] = ','.join(tool_aliases)
+                metadata['max_output_tokens'] = max_tokens
+            attempt = ProviderAttempt(policy, streaming=stream, deadline=deadline,
+                                      timeout_seconds=timeout_seconds, trace=metadata)
+            failure = cause = None
+            provider_failed = False
+            try:
+                status, payload = attempt.run(
+                    lambda: cls._perform_provider_request(config, headers, body, attempt, stream=stream),
+                    on_text=on_text, on_reasoning=notify_reasoning if on_reasoning is not None else None,
+                    check_active=check_scope if scope_check or check_active else None,
                 )
+            except AIExecutionCancelled as exc:
+                metadata['cancelled_at'] = time.time()
+                record_ai_operation(operation=operation, success=False, duration_ms=int((time.monotonic() - started_at) * 1000),
+                                    error_category='cancelled', metadata=metadata)
+                if isinstance(exc, ProviderInactive):
+                    raise exc.error from None
+                raise
+            except SoftTimeLimitExceeded:
+                raise
+            except AICallError as exc:
+                failure = exc
+                provider_failed = exc.retryable
+            except requests.HTTPError as exc:
+                cause = exc
+                upstream = exc.response.status_code if exc.response is not None else 502
+                retryable = upstream in {408, 409, 425, 429} or upstream >= 500
+                category = ('rate_limit' if upstream == 429 else 'upstream_5xx' if upstream >= 500
+                            else 'upstream_4xx' if upstream >= 400 else 'upstream_http')
+                message = 'AI 服务暂时不可用，请稍后重试。' if retryable else 'AI 服务请求失败，请检查模型配置。'
+                failure = AICallError(message, status_code=503 if retryable else 502, retryable=retryable,
+                                      error_category=category, upstream_status=upstream)
+                provider_failed = True
+            except (ValueError, TypeError, KeyError) as exc:
+                cause = exc
+                failure = AICallError('AI 服务返回格式异常，请稍后重试。', retryable=True, error_category='invalid_json')
+            except (requests.RequestException, ReadTimeoutError, ProtocolError) as exc:
+                cause = exc
+                category = request_timeout_category(exc)
+                if category:
+                    retryable = category in {'connect_timeout', 'read_idle_timeout', 'stream_stall'}
+                    failure = AICallError('AI 服务响应超时，请稍后重试。', status_code=504, retryable=retryable,
+                                          error_category=category)
+                elif isinstance(exc, ProtocolError) and stream and 'response_headers_at' in metadata:
+                    failure = AICallError('生成结果未完整返回。', error_category='incomplete')
+                else:
+                    failure = AICallError('AI 网络连接异常，请稍后重试。', status_code=503, retryable=True,
+                                          error_category='network')
+                provider_failed = True
+            except Exception as exc:
+                cause = exc
+                if platform:
+                    logger.exception('AI 调用异常: operation=%s', operation)
+                failure = AICallError('AI 服务内部异常，请稍后重试。', status_code=500, error_category='unexpected')
+
+            duration_ms = int((time.monotonic() - started_at) * 1000)
+            if failure is not None:
+                metadata['failed_at'] = time.time()
+                if provider_failed and platform:
+                    AICircuitBreaker.record_failure(operation, model_tier=model_tier)
+                if failure.upstream_status:
+                    metadata['status'] = failure.upstream_status
+                delay = min(2 ** index, 4)
+                retry = (provider_failed and failure.retryable and index < max_retries
+                         and (deadline is None or time.monotonic() + delay < deadline))
+                if retry:
+                    log_ai_operation(operation, False, duration_ms, failure.error_category, {**metadata, 'retrying': True})
+                    time.sleep(delay)
+                    continue
+                record_ai_operation(operation=operation, success=False, duration_ms=duration_ms,
+                                    error_category=failure.error_category, metadata=metadata)
                 if raise_on_error:
-                    raise AICallError(
-                        "AI 服务内部异常，请稍后重试。",
-                        status_code=500,
-                        retryable=False,
-                        error_category='unexpected',
-                    ) from (None if credential else e)
+                    raise failure from (cause if platform else None)
                 return None
+
+            if platform:
+                AICircuitBreaker.record_success(operation, model_tier=model_tier)
+            usage = payload.get('usage', {}) if isinstance(payload, dict) else {}
+            reported_model = payload.get('model') if isinstance(payload, dict) else None
+            metadata.update(status=status, **model_token_counts(usage))
+            choices = payload.get('choices') if isinstance(payload, dict) else None
+            first_choice = choices[0] if isinstance(choices, list) and choices and isinstance(choices[0], dict) else {}
+            finish_reason = first_choice.get('finish_reason')
+            if isinstance(finish_reason, str) and finish_reason:
+                metadata['finish_reason'] = finish_reason
+                if finish_reason == 'length':
+                    metadata['truncated'] = True
+                    logger.warning(
+                        'AI 输出因 max_tokens 被截断: operation=%s model=%s max_tokens=%s',
+                        operation, config['model'], max_tokens,
+                    )
+            if isinstance(reported_model, str) and len(reported_model) <= 160:
+                metadata['reported_model'] = reported_model
+            if operation == XIAOYU_ARTIFACT_GENERATE:
+                metadata['provider_request_id'] = metadata.get('provider_request_id') or payload.get('id')
+            if 'offered_tools' in metadata:
+                offered = set(metadata['offered_tools'].split(',')) - {''}
+                offered.update(tool_aliases)
+                names = []
+                for call in cls._extract_tool_calls(payload):
+                    function = call.get('function') if isinstance(call, dict) else None
+                    name = function.get('name') if isinstance(function, dict) else None
+                    names.append(name if isinstance(name, str) and name in offered else '<unoffered>')
+                metadata['submitted_tools'] = ','.join(names)
+            record_ai_operation(operation=operation, success=True, duration_ms=duration_ms, metadata=metadata)
+            return payload
 
     @classmethod
     def extract_json(cls, text):
@@ -892,6 +962,7 @@ class AIEngine:
         """Execute a single tool call with a timeout. Returns the tool result
         as a JSON string, or a timeout error JSON string — never raises."""
         import json as _json
+
         user_config = active_user_llm_config()
 
         def invoke():
@@ -1046,10 +1117,7 @@ class AIEngine:
         if enabled(operation):
             from ai_assistant.services.dsh_runtime import DshUnavailable
             raise DshUnavailable('旧流式 Agent 已停用，请使用小宇 DSH 会话入口或教研任务。')
-        from .circuit_breaker import AICircuitBreaker, CircuitBreakerError
-        from .config import get_model_tier_for_operation
         from .tool_run import ToolRunCoordinator
-        from django.conf import settings as _settings
         from ai_assistant.services.dsh_scope import current_execution, check_execution
         from ai_assistant.services.ulr_config import standalone_ulr
 
@@ -1071,184 +1139,40 @@ class AIEngine:
         )
 
         for round_i in range(max_tool_rounds):
-            if execution or external:
-                llm_started = time.monotonic()
-                round_ttft_ms = None
-                text_emitted_this_round = 0
+            llm_started = time.monotonic()
+            round_ttft_ms = None
+            text_emitted_this_round = 0
 
-                def emit_text(delta):
-                    nonlocal round_ttft_ms, text_emitted_this_round
-                    check_execution(execution)
-                    if round_ttft_ms is None:
-                        round_ttft_ms = int((time.monotonic() - llm_started) * 1000)
-                    text_emitted_this_round += len(delta)
-                    if on_step:
-                        on_step({"type": "text_delta", "delta": delta})
+            def emit_text(delta):
+                nonlocal round_ttft_ms, text_emitted_this_round
+                if round_ttft_ms is None:
+                    round_ttft_ms = int((time.monotonic() - llm_started) * 1000)
+                text_emitted_this_round += len(delta)
+                if on_step:
+                    on_step({"type": "text_delta", "delta": delta})
 
-                check_execution(execution)
+            try:
                 response = cls.call_provider(
                     [*all_messages, coordinator.response_context()],
-                    temperature, max_tokens, raise_on_error, operation, tools, tool_choice,
-                    timeout_seconds=max(0.001, execution['deadline'] - time.monotonic()) if execution else None,
+                    temperature, max_tokens, True, operation, tools, tool_choice,
+                    deadline=execution['deadline'] if execution else None,
+                    check_active=(lambda: check_execution(execution)) if execution else None,
                     max_retries=0, on_text=emit_text,
                 )
-                check_execution(execution)
-                choice = ((response or {}).get('choices') or [{}])[0]
-                message = choice.get('message') or {}
-                accumulated_text = message.get('content') or ''
-                reasoning_content = message.get('reasoning_content') or ''
-                tool_calls = message.get('tool_calls') or []
-                finish_reason = choice.get('finish_reason')
-            else:
-                config = (
-                    get_vision_model_for_task(operation)
-                    if messages_contain_images(messages)
-                    else get_model_for_task(operation)
-                )
-                if not config['api_key']:
-                    if on_step:
-                        on_step({"type": "error", "message": "LLM_API_KEY 未设置"})
-                    return {"content": "", "run_id": coordinator.run_id}
+            except AICallError as exc:
+                if raise_on_error:
+                    raise
+                if on_step:
+                    on_step({"type": "error", "message": exc.message})
+                return {"content": accumulated_text, "run_id": coordinator.run_id, "finish_reason": "incomplete"}
 
-                try:
-                    AICircuitBreaker.check(operation, model_tier=get_model_tier_for_operation(operation))
-                except CircuitBreakerError:
-                    if on_step:
-                        on_step({"type": "error", "message": "AI 服务熔断中，请稍后重试"})
-                    return {"content": "", "run_id": coordinator.run_id}
-
-                body = cls._build_body(
-                    config, [*all_messages, coordinator.response_context()],
-                    temperature, max_tokens, tools, tool_choice, stream=True,
-                )
-
-                timeout_seconds = max(30, int(getattr(_settings, "LLM_REQUEST_TIMEOUT_SECONDS", 120) or 120))
-
-                # Log request body (without full messages/tools for readability)
-                _body_log = {k: v for k, v in body.items() if k not in ('messages', 'tools')}
-                _body_log['tools_count'] = len(body.get('tools', []))
-                logger.info(
-                    "ai.call_ai_stream request: model=%s operation=%s round=%s msgs=%s body=%s",
-                    config['model'], operation, round_i, len(all_messages), json.dumps(_body_log, ensure_ascii=False),
-                )
-                if round_i > 0:
-                    for i, m in enumerate(all_messages):
-                        role = m.get('role', '?')
-                        tc = len(m.get('tool_calls', [])) if m.get('tool_calls') else 0
-                        tcid = m.get('tool_call_id', '')
-                        content_len = len(str(m.get('content', '')))
-                        logger.info("  msg[%s] role=%s content_len=%s tool_calls=%s tool_call_id=%s", i, role, content_len, tc, tcid)
-
-                # Debug: dump message format on follow-up rounds
-                if round_i > 0:
-                    for mi, m in enumerate(all_messages):
-                        if m.get('role') == 'assistant' and m.get('tool_calls'):
-                            logger.info("  follow-up assistant msg[%s] keys=%s has_reasoning=%s tc_count=%s",
-                                        mi, list(m.keys()), 'reasoning_content' in m, len(m.get('tool_calls', [])))
-                            # Log first tool_call structure
-                            tc0 = m['tool_calls'][0] if m['tool_calls'] else {}
-                            logger.info("  tc[0] keys=%s", list(tc0.keys()))
-
-                llm_started = time.monotonic()
-                round_ttft_ms = None
-                try:
-                    r = _session.post(
-                        config['base_url'],
-                        headers={
-                            "Authorization": f"Bearer {config['api_key'].strip()}",
-                            "Content-Type": "application/json",
-                        },
-                        json=body,
-                        timeout=timeout_seconds,
-                        stream=True,
-                    )
-                    r.raise_for_status()
-                except Exception as e:
-                    # Log full request body for 4xx errors
-                    error_body = ""
-                    try:
-                        if hasattr(e, 'response') and e.response is not None:
-                            error_body = e.response.text[:800]
-                    except Exception:
-                        pass
-                    # Also dump the messages that caused the error
-                    if round_i > 0:
-                        for mi, m in enumerate(all_messages):
-                            role = m.get('role', '?')
-                            keys = list(m.keys())
-                            tc = len(m.get('tool_calls', [])) if m.get('tool_calls') else 0
-                            logger.error("  FAIL msg[%s] role=%s keys=%s tc=%s content_preview=%s",
-                                         mi, role, keys, tc, str(m.get('content', ''))[:100])
-                    logger.error("call_ai_with_streaming_tools HTTP error: operation=%s round=%s err=%s body=%s", operation, round_i, e, error_body)
-                    AICircuitBreaker.record_failure(operation, model_tier=get_model_tier_for_operation(operation))
-                    if on_step:
-                        on_step({"type": "error", "message": "AI 服务暂时不可用，请稍后重试"})
-                    return {
-                        "content": accumulated_text or "AI 服务暂时不可用，请稍后重试。",
-                        "run_id": coordinator.run_id,
-                    }
-
-                # Consume SSE stream
-                tool_calls_map = {}
-                finish_reason = None
-                reasoning_content = ""
-                text_emitted_this_round = 0  # Track how much clean text was already emitted
-
-                for line in r.iter_lines(decode_unicode=True):
-                    if not line or not line.startswith('data: '):
-                        continue
-                    data_str = line[6:]
-                    if data_str.strip() == '[DONE]':
-                        break
-                    try:
-                        data = json.loads(data_str)
-                    except json.JSONDecodeError:
-                        continue
-
-                    choice = data.get('choices', [{}])[0]
-                    delta = choice.get('delta', {})
-                    finish_reason = choice.get('finish_reason') or finish_reason
-
-                    # Capture reasoning_content for thinking mode (DeepSeek requires it in follow-up)
-                    rc = delta.get('reasoning_content') or ''
-                    if rc:
-                        reasoning_content += rc
-
-                    content = delta.get('content', '')
-                    if content:
-                        if round_ttft_ms is None:
-                            round_ttft_ms = int((time.monotonic() - llm_started) * 1000)
-                        accumulated_text += content
-                        # 流式 DSML 过滤：如果在 DSML 块中（有 <龘 且未闭合），
-                        # 暂不 emit，等完整后再一次性剥离+发送，防止 DSML 泄露到前端
-                        in_dsml = cls._has_open_dsml(accumulated_text)
-                        if not in_dsml:
-                            clean_text = cls._strip_dsml(accumulated_text, withhold_partial_marker=True)
-                            new_clean = clean_text[text_emitted_this_round:]
-                            if new_clean and on_step:
-                                on_step({"type": "text_delta", "delta": new_clean})
-                            text_emitted_this_round = len(clean_text)
-
-                    for tc_chunk in delta.get('tool_calls', []):
-                        idx = tc_chunk.get('index', 0)
-                        if idx not in tool_calls_map:
-                            tool_calls_map[idx] = {
-                                "id": tc_chunk.get('id', ''),
-                                "type": "function",
-                                "function": {"name": '', "arguments": ''},
-                            }
-                        tc = tool_calls_map[idx]
-                        if tc_chunk.get('id'):
-                            tc['id'] = tc_chunk['id']
-                        func_chunk = tc_chunk.get('function', {})
-                        if func_chunk.get('name'):
-                            tc['function']['name'] = func_chunk['name']
-                        if func_chunk.get('arguments'):
-                            tc['function']['arguments'] += func_chunk['arguments']
-
-                AICircuitBreaker.record_success(operation, model_tier=get_model_tier_for_operation(operation))
-
-                tool_calls = [tool_calls_map[k] for k in sorted(tool_calls_map.keys())] if tool_calls_map else []
+            check_execution(execution)
+            choice = ((response or {}).get('choices') or [{}])[0]
+            message = choice.get('message') or {}
+            accumulated_text = message.get('content') or ''
+            reasoning_content = message.get('reasoning_content') or ''
+            tool_calls = message.get('tool_calls') or []
+            finish_reason = choice.get('finish_reason')
 
             # DSML fallback: 如果 DeepSeek 把工具调用作为 DSML 文本输出而没有标准 tool_calls，
             # 从 accumulated_text 中解析 DSML 并转为 tool_calls

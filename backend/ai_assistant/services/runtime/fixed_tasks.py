@@ -1,5 +1,6 @@
 """Fixed server-owned DSH structured operations; no student tools or memory."""
 from copy import deepcopy
+from dataclasses import asdict
 import json
 import logging
 import os
@@ -12,7 +13,9 @@ from urllib.parse import urlsplit
 
 from django.conf import settings
 from jsonschema import validate, ValidationError as SchemaError
-from ai_engine.config import FALLBACK_FAST, effective_llm_config, get_model_for_task, use_user_llm_config
+from ai_engine.config import (
+    FALLBACK_FAST, effective_llm_config, get_model_for_task, get_timeout_policy, use_user_llm_config,
+)
 from ai_engine.observability import runtime_observation
 from ai_engine.tools import GRADING_RESULT_SCHEMA, OBJECTIVE_ANALYSIS_SCHEMA, QUESTION_LIST_SCHEMA
 from ai_assistant.services.dsh_runtime import DshUnavailable, log_model_observation
@@ -223,6 +226,9 @@ def run_structured(operation, prompt, *, internal=None, reuse_prepared=False):
         'collect_facts=false 或无合格事实时 memories=[]。所有部分通过同一个提交工具一次提交。')
     context['task_instruction'] = instructions.get(operation, '你是课程评阅老师。严格按给定题目、参考答案和评分点评阅。')
     context['model_policy']['deadline'] = current_execution()['deadline']
+    context['model_policy']['timeouts'] = asdict(get_timeout_policy(
+        internal['operation'] if internal else operation, streaming=True, structured=True,
+    ))
     if internal:
         if len(internal['instruction'].encode()) > 16000:
             raise DshUnavailable('系统任务材料过长。')

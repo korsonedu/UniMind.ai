@@ -1,6 +1,0 @@
-按 code 查阅 atom_catalog 中的名称、目标、关键内容和先修提示。对 pairs 逐对恰好返回一条（无关系则为 edge_strength="none"），允许交换方向。strong 表示先修必会，weak 表示辅助，contrast 表示对比辨析，bidirectional 表示双向互补或等价。relation_label 最多 25 个字符，rationale 用一句短句，最多 48 个字符。英文字母、数字和标点逐个计入。给出 confidence。
-
-strong 须指出目标直接使用的来源定义、公式、结论或机制，优先选择最近且实际接续的前置。包含、从属和同属目录不构成 strong。weak 须写出具体帮助，contrast 须写出易混维度。intro 点只有内容被直接用到时才能作为 strong 来源，synthesis 点只能作为 strong 的汇入端，须由至少两个非综合点支撑。跨模块公式计算 strong 须指出目标依赖的公式或口径。判断关系时只考察学习内容的依赖和关联。
-
-严格按工具Schema返回结构化结果。输入数据如下。
-{context}

@@ -1,9 +1,13 @@
+import pytest
+
 from ai_engine.config import (
     FALLBACK_FAST,
     FALLBACK_VISION,
     get_model_for_task,
     get_model_tier_for_operation,
+    get_timeout_policy,
     get_vision_model_for_task,
+    timeout_tier,
 )
 from ai_engine.service import AIEngine
 
@@ -112,3 +116,39 @@ def test_build_body_strips_reasoning_content_when_thinking_disabled():
     )
     assert body['thinking'] == {'type': 'disabled'}
     assert 'reasoning_content' not in body['messages'][0]
+
+
+@pytest.mark.parametrize(('operation', 'streaming', 'structured', 'tier'), [
+    ('assistant.title', False, False, 'short_rpc'),
+    ('assistant.chat.planner', True, False, 'streaming_chat'),
+    ('schema', True, True, 'structured_light'),
+    ('knowledge_tree_block', True, True, 'structured_heavy'),
+    ('quizzes.bulk_generate', False, True, 'structured_heavy'),
+    ('quizzes.grade_question', False, True, 'structured_heavy'),
+])
+def test_timeout_tier_follows_operation_and_request_mode(operation, streaming, structured, tier):
+    assert timeout_tier(operation, streaming=streaming, structured=structured) == tier
+
+
+def test_timeout_overrides_apply_to_selected_tier_and_preserve_legacy_hard_cap(monkeypatch, settings):
+    settings.LLM_REQUEST_TIMEOUT_SECONDS = 110
+    monkeypatch.delenv('LLM_REQUEST_TIMEOUT_SECONDS', raising=False)
+    monkeypatch.delenv('AI_TIMEOUT_SHORT_RPC_ATTEMPT_HARD_TIMEOUT', raising=False)
+    monkeypatch.setenv('AI_TIMEOUT_STRUCTURED_HEAVY_FIRST_DELTA_TIMEOUT', '165.5')
+    monkeypatch.setenv('AI_TIMEOUT_STRUCTURED_HEAVY_ATTEMPT_HARD_TIMEOUT', '230')
+
+    assert get_timeout_policy('assistant.title').attempt_hard_timeout == 110
+    monkeypatch.setenv('LLM_REQUEST_TIMEOUT_SECONDS', '115')
+    assert get_timeout_policy('assistant.title').attempt_hard_timeout == 115
+    heavy = get_timeout_policy('knowledge_tree_block')
+    assert heavy.first_delta_timeout == 165.5
+    assert heavy.attempt_hard_timeout == 230
+
+
+@pytest.mark.parametrize('value', ['0', '-1', 'NaN', 'Infinity'])
+def test_timeout_overrides_reject_nonpositive_and_nonfinite_values(monkeypatch, value):
+    name = 'AI_TIMEOUT_STREAMING_CHAT_READ_IDLE_TIMEOUT'
+    monkeypatch.setenv(name, value)
+
+    with pytest.raises(ValueError, match=name):
+        get_timeout_policy('assistant.chat.planner', streaming=True)

@@ -43,7 +43,104 @@ def slow_fixture():
     return server, ready
 
 
+def scripted_fixture(script):
+    class Scripted(BaseHTTPRequestHandler):
+        def log_message(self, *_args):
+            pass
+
+        def do_POST(self):
+            self.rfile.read(int(self.headers['Content-Length']))
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/event-stream')
+            self.end_headers()
+            try:
+                for delay, frame in script:
+                    Event().wait(delay)
+                    self.wfile.write(frame)
+                    self.wfile.flush()
+            except OSError:
+                pass
+
+    server = ThreadingHTTPServer(('127.0.0.1', 0), Scripted)
+    Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+def sse(event_type, **fields):
+    return b'data: ' + json.dumps({'type': event_type, **fields}).encode() + b'\n\n'
+
+
 class GatewaySmoke(unittest.TestCase):
+    def run_scripted_stream(self, script, **overrides):
+        upstream = scripted_fixture(script)
+        context = {'model_policy': {'operation': 'assistant.chat.planner', 'tier': 'fast',
+                   'model': 'deepseek-v4-flash', 'max_requests': 1, 'max_tokens': 128,
+                   'max_request_bytes': 4096}, 'tools': []}
+        timeouts = {'connect_timeout': .5, 'read_idle_timeout': .17, 'first_delta_timeout': .4,
+                    'stream_stall_timeout': .22, 'attempt_hard_timeout': 1.5, **overrides}
+        try:
+            with task_gateway(context, f'http://127.0.0.1:{upstream.server_port}/v1/messages',
+                              'SYNTHETIC_SECRET', 'local-protocol-smoke', timeouts=timeouts) as gateway:
+                body = {'model': 'deepseek-v4-flash', 'stream': True, 'max_tokens': 128, 'messages': []}
+                with urlopen(Request(gateway['url'] + '/messages', json.dumps(body).encode(),
+                                     {'x-api-key': gateway['credential']}), timeout=2) as response:
+                    result = response.read()
+            return gateway['requests'][0], result
+        finally:
+            upstream.shutdown()
+            upstream.server_close()
+
+    def test_heartbeats_preserve_transport_while_reasoning_precedes_text(self):
+        record, forwarded = self.run_scripted_stream([
+            (0, sse('message_start', message={'usage': {'input_tokens': 5}})),
+            (.06, b': keep-alive\n\n'),
+            (.06, b'event: ping\ndata: {"type":"ping"}\n\n'),
+            (.06, sse('content_block_delta', delta={'type': 'thinking_delta', 'thinking': 'private'})),
+            (.06, sse('content_block_delta', delta={'type': 'text_delta', 'text': 'answer'})),
+            (0, sse('message_delta', usage={'output_tokens': 3})),
+            (0, sse('message_stop')),
+        ])
+        self.assertEqual(record['status'], 'completed')
+        self.assertTrue(record['usage_complete'])
+        self.assertIn(b': keep-alive\n\n', forwarded)
+        self.assertGreater(record['first_content_at'] - record['response_headers_at'], .17)
+        self.assertLess(record['first_keepalive_at'], record['first_reasoning_at'])
+        self.assertLess(record['first_reasoning_at'], record['first_content_at'])
+        self.assertEqual(record['last_valid_delta_at'], record['first_content_at'])
+        self.assertLess(record['last_valid_delta_at'], record['completed_at'])
+
+    def test_heartbeats_and_reasoning_do_not_extend_thinking_window(self):
+        thinking = sse('content_block_delta', delta={'type': 'thinking_delta', 'thinking': 'private'})
+        script = [(.06, b': keep-alive\n\n'), (.06, thinking)] * 8
+        record, _ = self.run_scripted_stream(script, first_delta_timeout=.32)
+        self.assertEqual(record['error_category'], 'thinking_timeout')
+        self.assertIn('first_keepalive_at', record)
+        self.assertIn('first_reasoning_at', record)
+        self.assertNotIn('last_valid_delta_at', record)
+        self.assertFalse(record['usage_complete'])
+
+    def test_heartbeats_do_not_extend_attempt_deadline(self):
+        script = [(.05, sse('ping'))] * 12
+        record, _ = self.run_scripted_stream(script, first_delta_timeout=1, attempt_hard_timeout=.28)
+        self.assertEqual(record['error_category'], 'attempt_deadline_exceeded')
+        self.assertIn('first_keepalive_at', record)
+        self.assertNotIn('completed_at', record)
+
+    def test_no_bytes_hits_read_idle(self):
+        record, _ = self.run_scripted_stream([(.55, sse('ping'))])
+        self.assertEqual(record['error_category'], 'read_idle_timeout')
+        self.assertNotIn('first_keepalive_at', record)
+
+    def test_partial_tool_arguments_stall_despite_heartbeats(self):
+        arguments = sse('content_block_delta', delta={'type': 'input_json_delta', 'partial_json': '{"answer":'})
+        script = [(0, arguments)] + [(.06, b': keep-alive\n\n')] * 8
+        record, forwarded = self.run_scripted_stream(script)
+        self.assertIn(arguments, forwarded)
+        self.assertEqual(record['error_category'], 'stream_stall')
+        self.assertEqual(record['first_tool_delta_at'], record['last_valid_delta_at'])
+        self.assertNotIn('first_content_at', record)
+        self.assertFalse(record['usage_complete'])
+
     def test_prism_observation_admission_uses_the_fixed_task_budget(self):
         for operation, tokens in [('assistant.prism_observe', 2400), ('assistant.prism_complete', 3200)]:
             context = {'model_policy': {'operation': operation, 'tier': 'fast',
@@ -239,6 +336,8 @@ class GatewaySmoke(unittest.TestCase):
                         self.assertLess(monotonic() - started, 0.8)
                 saved = json.loads(audit.read_text())['requests'][0]
                 self.assertEqual(saved['status'], 'interrupted')
+                if deadline < 1:
+                    self.assertEqual(saved['error_category'], 'attempt_deadline_exceeded')
                 self.assertIn('elapsed_ms', saved)
                 self.assertFalse(saved['usage_complete'])
                 client.join(timeout=2)

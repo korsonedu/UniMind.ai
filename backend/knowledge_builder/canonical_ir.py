@@ -8,8 +8,9 @@ Step lines connect members of one step. Blocks can also carry contrast lines
 in their optional ``intra_lines`` field, including lines across steps.
 
 ``sources`` registers source IDs, aliases and their ``S<number>#C<index>``
-keys. When present, ``interfaces`` enumerate every cross-block strong atom
-edge with its target step index. Source-grounded atoms require evidence.
+keys. ``interfaces`` connect atoms across retained block edges and anchor
+each handoff to a target step. Historical cross-block strong atom edges also
+have an interface per strong edge. Source-grounded atoms require evidence.
 """
 
 import json
@@ -20,7 +21,8 @@ from math import isfinite
 
 from .archetypes import PROFILES
 from .exceptions import InvariantViolationError
-from .graph_math import _path, adaptive_block_bounds, derive_step_anchored_interfaces, layers_for
+from .graph_math import _path, derive_step_anchored_interfaces, layers_for
+from .scale import MAX_BLOCKS_HARD_CAP
 from .source_corpus import CITE_KEY_PATTERN
 from .validators import COGNITIVE_LEVELS, GOAL_TYPES, validate_atoms, validate_edges, validate_grounded_citations, validate_steps
 
@@ -228,7 +230,7 @@ def _normalize_atom_edges(rows, atoms, profile):
     return rows
 
 
-def _normalize_plans(raw_plans, blocks, atoms, atom_edges, profile, max_block_atoms):
+def _normalize_plans(raw_plans, blocks, atoms, atom_edges, profile):
     plans = _mapping(raw_plans, 'plans')
     if set(plans) != set(blocks):
         _fail('plans must contain exactly one plan per block')
@@ -261,8 +263,8 @@ def _normalize_plans(raw_plans, blocks, atoms, atom_edges, profile, max_block_at
                 for name in ('from_atom_code', 'to_atom_code', 'kind', 'reason'):
                     _text(line.get(name), f'{code}.intra_lines.{name}')
         block_atoms = _strings(block.setdefault('atom_codes', points), f'{code}.atom_codes')
-        if not 1 <= len(block_atoms) <= max_block_atoms:
-            _fail(f'{code}: block must contain 1..{max_block_atoms} atoms')
+        if not block_atoms:
+            _fail(f'{code}: block must contain at least one atom')
         if set(block_atoms) - atoms.keys():
             _fail(f'{code}: block references unknown atoms')
         local = set(block_atoms)
@@ -270,8 +272,6 @@ def _normalize_plans(raw_plans, blocks, atoms, atom_edges, profile, max_block_at
             if atom_code in memberships:
                 _fail(f'{atom_code} has duplicate block membership')
             memberships[atom_code] = code
-        if len(local) >= 2 and len(steps) < 2:
-            _fail(f'{code}: a multi-atom block needs at least two steps')
         plan['steps'] = steps
         names = (atoms[atom]['name'] for step in steps for atom in step['core_atoms'] if atom in atoms)
         summary = plan.setdefault('narrative_summary', ' → '.join(names))
@@ -295,10 +295,10 @@ def _normalize_plans(raw_plans, blocks, atoms, atom_edges, profile, max_block_at
     return plans, memberships
 
 
-def _normalize_block_graph(rows, blocks, atom_edges, membership, profile, track):
+def _normalize_block_graph(rows, blocks, cross_block_strong_edges, membership, profile, track):
     hard = Counter(
         (membership[edge['from_atom']], membership[edge['to_atom']])
-        for edge in atom_edges if edge['edge_strength'] == 'strong'
+        for edge in cross_block_strong_edges
     )
     seen, retained = set(), set()
     for index, edge in enumerate(rows):
@@ -316,8 +316,13 @@ def _normalize_block_graph(rows, blocks, atom_edges, membership, profile, track)
         if backward - forward >= 2 or (forward - backward >= 2 and kind != 'unidirectional'):
             _fail(f'6C {source} -> {target}: block direction contradicts net strong evidence')
         for name, expected in (('hard_net', abs(forward - backward)), ('hard_constraint_count', forward + backward)):
-            if type(value := edge.setdefault(name, expected)) is not int or value != expected:
+            value = edge.setdefault(name, expected)
+            if type(value) is not int or value < 0:
+                _fail(f'{source} -> {target}: {name} must be a nonnegative integer')
+            if forward + backward and value != expected:
                 _fail(f'{source} -> {target}: {name} must equal {expected}')
+        if edge['hard_net'] > edge['hard_constraint_count']:
+            _fail(f'{source} -> {target}: hard_net exceeds hard_constraint_count')
         score_max = 6 if track == 'canonical' else 5
         for name, low, high in (('directness_score', 0, score_max), ('similarity', -1, 1)):
             value = edge.setdefault(name, 0.0)
@@ -357,20 +362,42 @@ def _normalize_block_graph(rows, blocks, atom_edges, membership, profile, track)
     return layers, groups
 
 
-def _normalize_interfaces(supplied, derived):
+def _normalize_interfaces(supplied, derived, block_edges, plans):
     rows = _rows(supplied, 'interfaces')
     identity_fields = ('from_block', 'to_block', 'from_atom', 'to_atom')
     expected = {tuple(row[k] for k in identity_fields): row for row in derived}
+    retained = set()
+    for edge in block_edges:
+        if edge['is_retained']:
+            source, target = edge['from_block'], edge['to_block']
+            retained.add((source, target))
+            if edge['edge_kind'] == 'bidirectional':
+                retained.add((target, source))
+    placement = {
+        atom: (block, step['step_index'])
+        for block, plan in plans.items()
+        for step in plan['steps']
+        for atom in step['core_atoms'] + step['extension_atoms']
+    }
     seen = set()
     for row in rows:
         key = tuple(_text(row.get(name), f'interfaces.{name}') for name in identity_fields)
+        source, target, from_atom, to_atom = key
         step = row.get('target_step_index')
-        if key in seen or key not in expected or type(step) is not int or step != expected[key]['target_step_index']:
+        legacy = expected.get(key)
+        # Historical strong edges also produced handoffs for pruned block links.
+        has_link = legacy is not None or (source, target) in retained
+        source_placement = placement.get(from_atom)
+        if (key in seen or not has_link or type(step) is not int
+                or source_placement is None or source_placement[0] != source
+                or placement.get(to_atom) != (target, step)):
             _fail(f'invalid, duplicate or misanchored interface {key} at step {step!r}')
         for name in ('interface_role', 'bridge_explanation'):
-            _text(row.setdefault(name, expected[key][name]), f'interfaces.{name}')
+            if legacy is not None:
+                row.setdefault(name, legacy[name])
+            _text(row.get(name), f'interfaces.{name}')
         seen.add(key)
-    if seen != expected.keys():
+    if expected.keys() - seen:
         _fail('interfaces must cover every cross-block strong edge')
     return rows
 
@@ -379,7 +406,7 @@ def load_and_validate_canonical_ir(payload) -> MotherTreeResult:
     """Validate a v1 mapping, JSON text or existing result without mutating it.
 
     Curated imports can omit derived counts, modules' paths and depths, and
-    cross-block interfaces. ``steps`` is an alternate shorthand for ``plans``.
+    historical atom-edge interfaces. ``steps`` is an alternate shorthand for ``plans``.
     Codes and supplied pedagogical labels survive normalization unchanged.
     """
     try:
@@ -406,24 +433,33 @@ def load_and_validate_canonical_ir(payload) -> MotherTreeResult:
     modules = normalize_modules(data.get('modules'))
     module_by_code = {module['code']: module for module in modules}
     atoms = _normalize_atoms(_rows(data.get('atoms'), 'atoms'), module_by_code, track, key_aliases)
-    _check(validate_atoms(list(atoms.values()), modules, profile, min_atoms=1, require_rich=True))
     atom_edges = _normalize_atom_edges(_rows(data.get('atom_edges', []), 'atom_edges'), atoms, profile)
     blocks = _indexed(_rows(data.get('blocks'), 'blocks'), 'blocks')
+    if len(blocks) > MAX_BLOCKS_HARD_CAP:
+        _fail(f'block count exceeds the hard cap of {MAX_BLOCKS_HARD_CAP}')
     if 'plans' in data and 'steps' in data:
         _fail('provide either plans or steps')
-    max_block_atoms = 15 if track == 'canonical' else adaptive_block_bounds(len(atoms), track)['max_size']
     plans, membership = _normalize_plans(
-        data.get('plans', data.get('steps')), blocks, atoms, atom_edges, profile, max_block_atoms,
+        data.get('plans', data.get('steps')), blocks, atoms, atom_edges, profile,
     )
+    cross_block_atom_edges = [
+        edge for edge in atom_edges if membership[edge['from_atom']] != membership[edge['to_atom']]
+    ]
+    cross_block_strong_edges = [edge for edge in cross_block_atom_edges if edge['edge_strength'] == 'strong']
+    atom_blocks = membership if track != 'canonical' and not cross_block_atom_edges else None
+    _check(validate_atoms(list(atoms.values()), modules, profile, atom_blocks=atom_blocks, require_rich=True))
     block_edges = _rows(data.get('block_edges', []), 'block_edges')
-    layers, groups = _normalize_block_graph(block_edges, blocks, atom_edges, membership, profile, track)
+    layers, groups = _normalize_block_graph(block_edges, blocks, cross_block_strong_edges, membership, profile, track)
     block_rows = list(blocks.values())
-    derived = derive_step_anchored_interfaces(block_rows, plans, atom_edges, block_edges)
-    rationales = {(edge['from_atom'], edge['to_atom']): edge['rationale'] for edge in atom_edges}
+    derived = (
+        derive_step_anchored_interfaces(block_rows, plans, cross_block_strong_edges, block_edges)
+        if cross_block_strong_edges else []
+    )
+    rationales = {(edge['from_atom'], edge['to_atom']): edge['rationale'] for edge in cross_block_strong_edges}
     for row in derived:
         row.setdefault('interface_role', 'prerequisite_handoff')
         row.setdefault('bridge_explanation', rationales[row['from_atom'], row['to_atom']])
-    interfaces = _normalize_interfaces(data['interfaces'], derived) if 'interfaces' in data else derived
+    interfaces = _normalize_interfaces(data.get('interfaces', derived), derived, block_edges, plans)
     stats = _mapping(data.get('stats', {}), 'stats')
     stats.update(atom_count=len(atoms), atom_edge_count=len(atom_edges), block_count=len(blocks),
                  module_count=len(modules), layer_count=max(layers.values()),

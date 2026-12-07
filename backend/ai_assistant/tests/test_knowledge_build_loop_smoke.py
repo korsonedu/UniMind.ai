@@ -14,11 +14,12 @@ from ai_assistant.services.learning_knowledge import knowledge_state, knowledge_
 from ai_assistant.services.learning_tasks import create_task, task_data
 from ai_assistant.services.dsh_cards import build_tool_card, INTERNAL_PATH
 from ai_assistant.services.facts.workbench_ingest import process_project_source
-from ai_assistant.services.project_learning import change_learning
+from ai_assistant.services.project_learning import activity_snapshot, change_learning
 from ai_assistant.views_projects import learning_activity_metadata
 from knowledge_builder.models import (
     BlockEdge, BlockStep, BlockStepAtom, KnowledgeTreeBuild, LearningBlock, SourceAlignment, TreeAtomPoint, TreeModule,
 )
+from knowledge_builder.scale import MAX_BLOCKS_HARD_CAP
 from knowledge_builder.source_alignment import sync_project_sources_to_build
 from knowledge_builder.tasks import sync_project_source_alignments
 from quizzes.ai_workflow import run_exam_grading
@@ -371,6 +372,44 @@ class KnowledgeBuildLoopSmoke(APITestCase):
         self.state.planning_enabled = False
         self.state.save(update_fields=['planning_enabled'])
         self.assertEqual(self.propose().status_code, 400)
+
+    def test_forty_block_graph_adopts_full_prerequisite_closure(self):
+        narrative = '先梳理变量及它们的关系，再通过例题解释公式所需的条件。' * 10
+        blocks = [self.first, self.second, *LearningBlock.objects.bulk_create([
+            LearningBlock(build=self.build, code=f'B{index}', short_title=f'估值主题 {index}',
+                          narrative_summary=narrative, order=index, layer=index)
+            for index in range(3, MAX_BLOCKS_HARD_CAP + 1)
+        ])]
+        BlockEdge.objects.bulk_create([
+            BlockEdge(build=self.build, from_block=source, to_block=target, edge_kind='unidirectional')
+            for source, target in zip(blocks[1:], blocks[2:])
+        ])
+
+        for targets in ([blocks[-1]], blocks):
+            with self.subTest(target_count=len(targets)):
+                self.state.refresh_from_db()
+                response = self.client.post(self.url, {
+                    'action': 'from_build', 'build_id': str(self.build.pk), 'revision': self.state.revision,
+                    'block_ids': [block.pk for block in targets],
+                }, format='json')
+                self.assertEqual(response.status_code, 200, response.data)
+                plan = response.data['pending_plan']['plan']
+                stages = plan['stages']
+                self.assertEqual(len(stages), 20)
+                self.assertEqual([node for stage in stages for node in stage['knowledge_nodes']],
+                                 [f'kb_{block.pk}' for block in blocks])
+                self.assertEqual(stages[0]['prerequisites'], [])
+                for current, previous in zip(stages[1:], stages):
+                    self.assertEqual(current['prerequisites'], [previous['id']])
+                self.assertCountEqual(plan['knowledge_path']['targets'], [f'kb_{block.pk}' for block in targets])
+                accepted = self.client.patch(f'/api/ai/projects/{self.project.pk}/learning/',
+                    {'action': 'accept', 'revision': response.data['revision']}, format='json')
+                self.assertEqual(accepted.status_code, 200, accepted.data)
+                self.assertEqual(len(accepted.data['knowledge']['nodes']), MAX_BLOCKS_HARD_CAP)
+                self.assertEqual(accepted.data['knowledge']['nodes'][-1]['outcome'], narrative)
+                activity = activity_snapshot(self.project, plan['knowledge_path'])
+                self.assertCountEqual(activity['targets'], plan['knowledge_path']['targets'])
+                self.assertEqual(len(activity['nodes']), MAX_BLOCKS_HARD_CAP)
 
     def test_bidirectional_blocks_remain_one_unit(self):
         BlockEdge.objects.filter(build=self.build).update(edge_kind='bidirectional')

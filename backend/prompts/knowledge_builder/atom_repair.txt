@@ -1,8 +1,0 @@
-根据errors逐项修复atoms，返回完整修复后的全量atoms。保留正确内容和已有code，确保全部末级模块有学习目标，总数至少6，名称全局唯一、学习目标与key_elements非空，每点3至6分钟。goal_type严格取[概念辨析, 公式推导, 实操计算, 机制分析, 对比区分, 综合应用]，cognitive_level严格取[记忆, 理解, 应用, 分析, 评价]。诊断分流点给出明确条件。
-
-若提供 atom_limits_by_module，每个末级模块的细点数不得超过对应上限，只给末级模块分配细点。
-
-当 output_contract 为 mother_tree_v1 时，补齐并保留每个原子的 kind、overview_role、point_question、parent_question 和 covered_concepts。kind 选概念、制度分类、理论、模型、公式计算或比较辨析。overview_role 选 intro（导论）、synthesis（综合）或 concrete（具体）。只有目标直接依赖至少两个其他学习细点各自的定义、公式、机制或结论，才填 synthesis。可独立讲授的比较、选择等具体目标填 concrete。point_question 与 parent_question 分别问该点本身能回答的问题和它服务的更大教学问题，均以问号结尾。covered_concepts 列实际覆盖的概念和术语。evidence_chunk_keys 和 evidence_roles 均填空数组。
-
-严格按工具Schema返回结构化结果。输入数据如下。
-{context}

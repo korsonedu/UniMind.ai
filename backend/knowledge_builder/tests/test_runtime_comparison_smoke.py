@@ -20,7 +20,7 @@ from knowledge_builder.tests.test_pipeline_e2e import SemanticFixture
 
 @pytest.mark.django_db
 @pytest.mark.skipif(not os.environ.get('ULR_COMPARE_DSH_PYTHON'), reason='optional DSH SDK loopback smoke')
-def test_full_build_restart_and_resume_share_the_same_graph(auth_client, settings, tmp_path, monkeypatch):
+def test_full_build_resume_shares_the_same_graph_across_runtimes(auth_client, settings, tmp_path, monkeypatch):
     settings.DEBUG = True
     settings.UNIMIND_DSH_GENERATION_ENABLED = True
     settings.UNIMIND_DSH_PYTHON = os.environ['ULR_COMPARE_DSH_PYTHON']
@@ -38,7 +38,7 @@ def test_full_build_restart_and_resume_share_the_same_graph(auth_client, setting
         local = json.loads(user.split('\n', 1)[1])
         inputs[engine].append((name, shared, local))
         if emit_invalid and 'schema_error' not in local:
-            return {'modules': []}
+            return {'modules': 'malformed', 'blocks': []}
         return fixture.ai(tool_name=name, raise_on_error=True, system_prompt='\n' + json.dumps(shared),
                           user_prompt=user)
 
@@ -55,7 +55,8 @@ def test_full_build_restart_and_resume_share_the_same_graph(auth_client, setting
             payload = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
             if self.path == '/v1/embeddings':
                 embedding_calls.append(payload['input'])
-                output = fixture.http(config.EMBEDDING_BASE_URL + '/embeddings', json=payload).json()
+                self.send_error(500, 'Block-First builds should not use embeddings')
+                return
             else:
                 tool, = payload['tools']
                 name = tool['function']['name']
@@ -77,8 +78,12 @@ def test_full_build_restart_and_resume_share_the_same_graph(auth_client, setting
         assert reply.status_code == 202, reply.data
         return KnowledgeTreeBuild.objects.get(pk=reply.data['id'])
 
-    def stop(*_args, **_kwargs):
-        raise RuntimeError('synthetic interruption at stage six')
+    ask_model = mother_tree_engine._default_ask
+
+    def stop(name, context, operation):
+        if name == 'block_internals' and context['block']['code'] == 'B02':
+            raise RuntimeError('synthetic interruption before the second block')
+        return ask_model(name, context, operation)
 
     def graph(build):
         return (
@@ -119,37 +124,35 @@ def test_full_build_restart_and_resume_share_the_same_graph(auth_client, setting
         for engine in ('legacy', 'ulr'):
             settings.UNIMIND_LEARNING_RUNTIME = engine
             original = create()
-            before = len(embedding_calls)
             with monkeypatch.context() as failure:
-                failure.setattr(mother_tree_engine, '_plan_block', stop)
+                failure.setattr(mother_tree_engine, '_default_ask', stop)
                 with pytest.raises(RuntimeError, match='interruption'):
                     build_knowledge_tree(str(original.pk))
             original.refresh_from_db()
             assert original.status == 'FAILED' and not original.blocks.exists() and not original.atoms.exists()
-            assert len(inputs[engine]) == 8 and len(embedding_calls) - before == 1
+            assert len(inputs[engine]) == 4
+            checkpoint = original.checkpoint[mother_tree_engine.CHECKPOINT_KEY]['stages']['block_internals']
+            assert set(checkpoint) == {'B01'}
             queued = auth_client.post(f'/api/knowledge-builder/{original.pk}/resume/')
-            assert queued.status_code == (202 if engine == 'ulr' else 409)
-            retry = original if engine == 'ulr' else create()
-            before = len(embedding_calls)
-            assert build_knowledge_tree(str(retry.pk)) == str(retry.pk)
-            assert len(embedding_calls) - before == (0 if engine == 'ulr' else 1)
-            retry.refresh_from_db()
-            assert retry.status == 'COMPLETED'
-            graphs.append(graph(retry))
-            assert paths[-1] == str(retry.pk)
+            assert queued.status_code == 202
+            assert build_knowledge_tree(str(original.pk)) == str(original.pk)
+            original.refresh_from_db()
+            assert original.status == 'COMPLETED' and original.checkpoint == {}
+            graphs.append(graph(original))
+            assert paths[-1] == str(original.pk)
 
-        assert inputs['legacy'][:8] == inputs['ulr'][:8]
-        assert inputs['ulr'][7] == inputs['ulr'][8]
-        assert inputs['legacy'][8:] == inputs['ulr'][:8] + inputs['ulr'][9:]
-        assert len(dsh_requests) == 18 and len(inputs['ulr']) == 11
-        assert graphs[0] == graphs[1] and tuple(map(len, graphs[0])) == (4, 6, 5, 2, 1, 6, 1)
+        assert not embedding_calls
+        assert inputs['legacy'] == inputs['ulr']
+        assert len(dsh_requests) == len(inputs['ulr']) == 13
+        assert graphs[0] == graphs[1] and tuple(map(len, graphs[0])) == (3, 30, 20, 10, 9, 30, 9)
 
+        context = {'subject': '合成微积分', 'scale_budget': {'min_blocks': 10, 'min_top_level_modules': 3}}
         settings.UNIMIND_LEARNING_RUNTIME = 'legacy'
         emit_invalid = True
         with pytest.raises(DshUnavailable):
-            ask('outline_decompose', {'subject': '合成微积分'})
-        assert len(dsh_requests) == 19 and dsh_requests[-1]['tools'][0]['name'] == 'outline_decompose'
+            ask('plan_blocks', context)
+        assert len(dsh_requests) == 14 and dsh_requests[-1]['tools'][0]['name'] == 'plan_blocks'
         settings.UNIMIND_LEARNING_RUNTIME = 'ulr'
-        assert ask('outline_decompose', {'subject': '合成微积分'}) == {'modules': fixture.modules()}
-        assert len(inputs['ulr']) == 13
-        assert 'minItems' in inputs['ulr'][-1][2]['schema_error']
+        assert ask('plan_blocks', context) == fixture.plan_blocks(context)
+        assert len(inputs['ulr']) == 15
+        assert 'type' in inputs['ulr'][-1][2]['schema_error']

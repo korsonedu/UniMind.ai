@@ -347,7 +347,8 @@ def test_standalone_web_and_celery_share_runtime(user, settings, tmp_path):
 
         def do_POST(self):
             request = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
-            if request.get('stream'):
+            tool_names = [tool['function']['name'] for tool in request.get('tools', ())]
+            if request.get('stream') and not (len(tool_names) == 1 and tool_names[0].startswith('submit_')):
                 calls.append('chat')
                 self.send_response(200)
                 self.send_header('Content-Type', 'text/event-stream')
@@ -355,7 +356,7 @@ def test_standalone_web_and_celery_share_runtime(user, settings, tmp_path):
                 self.wfile.write(b'data: {"choices":[{"delta":{"content":"Ready."}}]}\n\n'
                                  b'data: {"choices":[{"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n')
                 return
-            name, = [tool['function']['name'] for tool in request['tools']]
+            name, = tool_names
             messages = json.dumps(request['messages'], ensure_ascii=False)
             bulk_question = name == 'submit_questions' and 'BULK-QUEUE' in messages
             calls.append('bulk-questions' if bulk_question else name)
@@ -388,13 +389,25 @@ def test_standalone_web_and_celery_share_runtime(user, settings, tmp_path):
                     (tmp_path / 'crash-model-started').touch()
                     wait_for((tmp_path / 'crash-worker-killed').exists, timeout=15)
                     return
-            body = {'choices': [{'finish_reason': 'tool_calls', 'message': {'tool_calls': [{
+            call = {
                 'id': name, 'type': 'function', 'function': {'name': name, 'arguments': json.dumps(result)},
-            }]}}]}
+            }
+            if request.get('stream'):
+                chunks = (
+                    {'choices': [{'delta': {'tool_calls': [{'index': 0, **call}]}}]},
+                    {'choices': [{'finish_reason': 'tool_calls'}]},
+                )
+                payload = b''.join(b'data: ' + json.dumps(chunk).encode() + b'\n\n' for chunk in chunks)
+                payload += b'data: [DONE]\n\n'
+                content_type = 'text/event-stream'
+            else:
+                body = {'choices': [{'finish_reason': 'tool_calls', 'message': {'tool_calls': [call]}}]}
+                payload = json.dumps(body).encode()
+                content_type = 'application/json'
             self.send_response(200)
-            self.send_header('Content-Type', 'application/json')
+            self.send_header('Content-Type', content_type)
             self.end_headers()
-            self.wfile.write(json.dumps(body).encode())
+            self.wfile.write(payload)
 
     with TemporaryDirectory(prefix='ulrq-', dir='/tmp') as directory, ExitStack() as services:
         address = Path(directory) / 'redis.sock'

@@ -17,7 +17,7 @@ from ai_assistant.services.facts.workbench_ingest import backfill_source_toc, pr
 from core.authentication import CookieTokenAuthentication
 from users.permissions import is_platform_admin
 from users.workspaces.identity import learner_identity
-from .build_state import can_resume_build, lock_build_for_resume, reset_for_queue
+from .build_state import CANCELLABLE_STATUSES, can_resume_build, lock_build_for_resume, reset_for_queue
 from .models import (
     BlockResourceFeedback,
     BlockStepAtom,
@@ -161,7 +161,7 @@ def enqueue_build(build):
             pk=build.pk, status=KnowledgeTreeBuild.Status.PENDING, updated_at=build.updated_at,
         ).update(
             status=KnowledgeTreeBuild.Status.FAILED, error_message=f'Task submission failed: {exc}',
-            updated_at=timezone.now(),
+            stop_reason='task_submission_failed', updated_at=timezone.now(),
         )
         raise
 
@@ -188,6 +188,24 @@ class BuildResumeView(BuildStatusView):
         enqueue_build(build)
         build.refresh_from_db()
         return Response(self.serializer_class(build, context={'request': request}).data, status=status.HTTP_202_ACCEPTED)
+
+
+class BuildCancelView(BuildStatusView):
+    http_method_names = ['post', 'options']
+
+    @transaction.atomic
+    def post(self, request, build_id):
+        builds = _visible_builds(request.user).filter(created_by=request.user).select_for_update(of=('self',))
+        build = get_object_or_404(builds, pk=build_id)
+        if build.status in CANCELLABLE_STATUSES:
+            build.status = KnowledgeTreeBuild.Status.CANCELLED
+            build.stop_reason = 'user_cancelled'
+            build.error_message = ''
+            build.run_id = None
+            build.save(update_fields=['status', 'stop_reason', 'error_message', 'run_id', 'updated_at'])
+        elif build.status != KnowledgeTreeBuild.Status.CANCELLED:
+            return Response({'detail': '该构建当前无法取消。'}, status=status.HTTP_409_CONFLICT)
+        return Response(self.serializer_class(build, context={'request': request}).data)
 
 
 class BuildGraftView(BuildStatusView):

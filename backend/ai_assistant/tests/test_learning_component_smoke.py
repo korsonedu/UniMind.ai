@@ -14,7 +14,13 @@ from rest_framework.exceptions import ValidationError
 from ai_assistant.models import AIChatMessage, Bot, LearningComponentTemplate
 from ai_assistant.services.learning_experiments import EXPERIMENT_TOOLS, ULR_EXPERIMENT_TOOLS, preview
 from ai_assistant.services.views.learning_components import compile_component, template_for
+from ai_engine.config import get_timeout_policy
 from users.models import CourseStudentStatus, WeeklyAIQuotaConfig
+
+
+def _first_delta_budget(options, now):
+    policy = get_timeout_policy(options['operation'], streaming=True)
+    return min(policy.first_delta_timeout, policy.attempt_hard_timeout, options['deadline'] - now)
 
 
 @pytest.mark.django_db(transaction=True)
@@ -71,7 +77,7 @@ def test_cross_subject_components_and_private_reuse(auth_client, user, settings)
         assert '本人已通过的交互模板示例' not in messages[0]['content']
         if result.get('experiment_id'):
             assert result['preview']['ok'] and result['preview']['layout_checked'], result
-            assert kwargs['timeout_seconds'] > 20
+            assert _first_delta_budget(kwargs, monotonic()) > 20
             if message == examples[0][0]:
                 assert not LearningComponentTemplate.objects.filter(owner=user).exists()
             pending.append(result['experiment_id'])
@@ -167,7 +173,7 @@ def test_authoring_stays_connected_past_original_deadline(auth_client, user, set
 
     def model(messages, **kwargs):
         nonlocal simulated_seconds
-        assert kwargs['timeout_seconds'] >= 31
+        assert _first_delta_budget(kwargs, monotonic() + simulated_seconds) >= 31
         if real_wait:
             sleep(31)
         else:

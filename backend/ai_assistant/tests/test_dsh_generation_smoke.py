@@ -1,4 +1,5 @@
 """Focused internal-generation routing checks; no model provider or real data."""
+from time import monotonic
 from unittest.mock import patch
 
 import pytest
@@ -61,6 +62,97 @@ def test_native_generation_rejects_incomplete_text_and_invalid_arrays(settings):
         provider.assert_called_once()
         assert provider.call_args.args[0] == messages
         legacy.assert_not_called()
+
+
+@pytest.fixture
+def collect_block():
+    from ai_assistant.services.runtime.ulr_structured import collect_messages
+
+    def collect(**kwargs):
+        return collect_messages([{'role': 'user', 'content': '合成材料'}], operation='knowledge_tree_block',
+            name='submit_block', schema={'type': 'object', 'properties': {'score': {'type': 'number'}},
+                                         'required': ['score']}, max_tokens=32, temperature=0, **kwargs)
+
+    return collect
+
+
+def _block_tool_result(arguments, finish_reason='tool_calls'):
+    return {'choices': [{'finish_reason': finish_reason, 'message': {'tool_calls': [{
+        'function': {'name': 'submit_block', 'arguments': arguments},
+    }]}}]}
+
+
+def test_collector_streams_and_uses_the_earliest_upstream_deadline(collect_block):
+    from ai_assistant.services.dsh_scope import current_execution, generation_scope
+    from ai_assistant.services.runtime.ulr_structured import StructuredProviderFailure
+
+    valid = _block_tool_result('{"score": 1}')
+    with patch.object(AIEngine, 'call_provider', return_value=valid) as provider:
+        assert collect_block() == {'score': 1}
+        assert provider.call_args.kwargs['deadline'] is None
+        assert provider.call_args.kwargs['stream'] is True
+        assert provider.call_args.kwargs['max_retries'] == 0
+        assert 'timeout_seconds' not in provider.call_args.kwargs
+
+        with generation_scope():
+            scope_deadline = current_execution()['deadline']
+            collect_block(deadline=scope_deadline + 60)
+            assert provider.call_args.kwargs['deadline'] == scope_deadline
+            collect_block(deadline=scope_deadline - 60)
+            assert provider.call_args.kwargs['deadline'] == scope_deadline - 60
+
+        provider.reset_mock()
+        with pytest.raises(StructuredProviderFailure) as failure:
+            collect_block(deadline=monotonic() - 1)
+        assert failure.value.error_category == 'attempt_deadline_exceeded'
+        assert not failure.value.retryable
+        provider.assert_not_called()
+
+
+@pytest.mark.parametrize(('category', 'status', 'retryable'), [
+    ('connect_timeout', 0, True), ('read_idle_timeout', 0, True), ('stream_stall', 0, True),
+    ('rate_limit', 429, True), ('upstream_5xx', 503, True), ('attempt_deadline_exceeded', 0, False),
+])
+def test_collector_preserves_transport_failure_without_retrying(collect_block, category, status, retryable):
+    from ai_assistant.services.runtime.ulr_structured import RetryableProviderFailure, StructuredProviderFailure
+    from ai_engine.service import AICallError
+
+    error = AICallError('合成模型异常', error_category=category, upstream_status=status, retryable=retryable)
+    with patch.object(AIEngine, 'call_provider', side_effect=error) as provider:
+        with pytest.raises(StructuredProviderFailure) as failure:
+            collect_block(repair=True)
+        assert failure.value.error_category == category
+        assert failure.value.upstream_status == status
+        assert isinstance(failure.value, RetryableProviderFailure) is retryable
+        provider.assert_called_once()
+
+
+@pytest.mark.parametrize(('arguments', 'finish_reason', 'category'), [
+    ('{"score": 1}', None, 'incomplete'), ('{"score":', 'tool_calls', 'invalid_json'),
+    ('{"score": NaN}', 'tool_calls', 'non_finite_number'), ('{"score": "1"}', 'tool_calls', 'schema_validation'),
+])
+def test_collector_rejects_unvalidated_tool_output(collect_block, arguments, finish_reason, category):
+    from ai_assistant.services.runtime.ulr_structured import InvalidStructuredOutput
+
+    response = _block_tool_result(arguments, finish_reason)
+    with patch.object(AIEngine, 'call_provider', return_value=response) as provider:
+        with pytest.raises(InvalidStructuredOutput) as error:
+            collect_block()
+        assert error.value.error_category == category
+        provider.assert_called_once()
+
+
+def test_collector_exposes_cancellation_to_inflight_transport(collect_block):
+    from ai_assistant.services.dsh_scope import current_execution, generation_scope
+
+    def cancel(*args, check_active, **kwargs):
+        current_execution()['cancelled'].set()
+        check_active()
+
+    with generation_scope(), patch.object(AIEngine, 'call_provider', side_effect=cancel) as provider:
+        with pytest.raises(DshUnavailable):
+            collect_block()
+        provider.assert_called_once()
 
 
 @pytest.mark.parametrize(('operation', 'request_limit', 'prompt_bytes'), [

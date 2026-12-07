@@ -38,6 +38,7 @@ from backoffice import teaching as teaching_ops
 from backoffice.tasks import run_teaching_task
 from courses.models import Course, TranscriptSegment, VideoTranscript
 from knowledge_builder.prompts import ask as build_stage
+from knowledge_builder.scale import derive_scale_budget
 from notifications.models import Notification
 from quizzes.ai_workflow import _grade_answer, run_exam_grading
 from quizzes.models import ContentPipelineTask, KnowledgePoint, Question, QuizExam
@@ -161,9 +162,14 @@ def test_ulr_and_dsh_course_source(auth_client, user, settings, tmp_path, live_s
     arc_mode = False
     inconsistent_review = False
     invalid_classifier = False
-    invalid_outline = False
+    invalid_block_plan = False
     build_response = None
-    outline = {'modules': [{'code': 'M1', 'parent_code': '', 'title': '折现率', 'path': '折现率', 'depth': 1, 'order': 1}]}
+    from knowledge_builder.tests.test_pipeline_e2e import SemanticFixture
+
+    semantic = SemanticFixture()
+    planning_context = {'subject': 'ULR_BLOCK_PLAN_TEST', 'requirements': {'learning_goal': '理解折现率'},
+                        'scale_budget': derive_scale_budget({})}
+    block_plan = semantic.plan_blocks(planning_context)
     workbench_notice = '请为学员准备一条学习通知。'
     workbench_arc = '请为折现率准备 ARC 精修草稿。'
     workbench_arc_args = {'kp_ids': [point.pk], 'questions_per_kp': 2, 'difficulty': 'easy', 'types': ['subjective:short']}
@@ -204,10 +210,10 @@ def test_ulr_and_dsh_course_source(auth_client, user, settings, tmp_path, live_s
         if build_response is not None:
             assert names == {build_response[0]}
             return build_response
-        if 'outline_decompose' in names:
-            if invalid_outline and 'schema_error' not in json.dumps(messages, ensure_ascii=False):
-                return 'outline_decompose', {'modules': 'malformed'}
-            return 'outline_decompose', outline
+        if 'plan_blocks' in names:
+            if invalid_block_plan and 'schema_error' not in json.dumps(messages, ensure_ascii=False):
+                return 'plan_blocks', {**block_plan, 'blocks': 'malformed'}
+            return 'plan_blocks', block_plan
         if arc_mode:
             if 'submit_questions' in names:
                 return 'submit_questions', {'questions': [arc_question]}
@@ -453,7 +459,7 @@ def test_ulr_and_dsh_course_source(auth_client, user, settings, tmp_path, live_s
             if reject_artifact_reply and any(name == 'build_learning_experiment' for name, _ in actions or []):
                 anthropic.response_status = 422
             return actions
-        if 'ULR_OUTLINE_TEST' in json.dumps(body['messages']) and 'outline_decompose' not in tools:
+        if 'ULR_BLOCK_PLAN_TEST' in json.dumps(body) and 'plan_blocks' not in tools:
             return None
         if workbench_arc in json.dumps(body['messages'], ensure_ascii=False):
             if 'requires_confirmation' in json.dumps(body['messages'][-1], ensure_ascii=False):
@@ -1281,30 +1287,26 @@ def test_ulr_and_dsh_course_source(auth_client, user, settings, tmp_path, live_s
             assert Question.objects.count() == original_count + 1
         return draft
 
-    def knowledge_outline(ulr, calls):
+    def knowledge_block_plan(ulr, calls):
         settings.UNIMIND_ULR_PROTOTYPE = ulr
         settings.UNIMIND_DSH_GENERATION_ENABLED = not ulr
         before = len(calls)
-        context = {'subject': 'ULR_OUTLINE_TEST', 'requirements': {'learning_goal': '理解折现率'}}
-        assert build_stage('outline_decompose', context) == outline
+        assert build_stage('plan_blocks', planning_context) == block_plan
         if not ulr:
             assert len(calls) - before == 1
-            assert [tool['name'] for tool in calls[-1]['tools']] == ['outline_decompose']
+            assert [tool['name'] for tool in calls[-1]['tools']] == ['plan_blocks']
         else:
-            assert len(calls) - before == (2 if invalid_outline else 1)
-        if invalid_outline and ulr:
-            assert '字段 modules 未通过 type 校验' in calls[-1]['messages'][1]['content']
+            assert len(calls) - before == (2 if invalid_block_plan else 1)
+        if invalid_block_plan and ulr:
+            assert '字段 blocks 未通过 type 校验' in calls[-1]['messages'][1]['content']
         settings.UNIMIND_DSH_GENERATION_ENABLED = False
 
     def compare_full_build(*, interrupt=False):
         nonlocal build_response
-        from ai_engine import config
         from knowledge_builder.models import KnowledgeTreeBuild
         from knowledge_builder.prompts import render_messages
         from knowledge_builder.tasks import build_knowledge_tree
-        from knowledge_builder.tests.test_pipeline_e2e import SemanticFixture
 
-        semantic = SemanticFixture()
         repo = Path(settings.BASE_DIR).parent
         tool = runpy.run_path(str(repo / 'scripts/ulr_review_pairs.py'))
         output = tmp_path / ('build-recovery-comparison' if interrupt else 'full-build-comparison')
@@ -1313,8 +1315,9 @@ def test_ulr_and_dsh_course_source(auth_client, user, settings, tmp_path, live_s
         endpoint = '/api/knowledge-builder/'
         prompt = '合成微积分知识图谱'
         requirements = {'learning_goal': '理解极限、连续性及其先修关系'}
-        sample = {'case_id': 'six-stage-calculus-recovery' if interrupt else 'six-stage-calculus-build',
-            'case': {'scenario': '知识树发布中断恢复' if interrupt else '六阶段知识树构建',
+        expected_requests = 3 + len(block_plan['blocks'])
+        sample = {'case_id': 'block-first-calculus-recovery' if interrupt else 'block-first-calculus-build',
+            'case': {'scenario': '知识树发布中断恢复' if interrupt else '块先行知识树构建',
             'prompt': prompt, 'reference': requirements['learning_goal'],
             'criteria': {'content': '模块、知识点和学习步骤符合给定目标。',
                          'dependencies': '先修关系、学习顺序和跨块衔接相互一致。'}}}
@@ -1322,18 +1325,17 @@ def test_ulr_and_dsh_course_source(auth_client, user, settings, tmp_path, live_s
         def scripted_stage(name, context, operation):
             nonlocal build_response
             system, question = render_messages(name, context)
-            build_response = (name, semantic.ai(tool_name=name, raise_on_error=True, system_prompt=system, user_prompt=question))
+            build_response = (name, semantic.ai(tool_name=name, operation=operation, raise_on_error=True,
+                                                system_prompt=system, user_prompt=question))
             try:
                 return build_stage(name, context, operation)
             finally:
                 build_response = None
 
         records, totals = [], {}
-        with patch.object(config, 'EMBEDDING_BASE_URL', 'http://127.0.0.1:8012/v1'), \
-                patch.object(config, 'EMBEDDING_MODEL', 'Qwen/Qwen3-Embedding-0.6B'), \
-                patch.object(config, 'EMBEDDING_DIMENSIONS', 24), \
-                patch('knowledge_builder.mother_tree_engine._default_ask', side_effect=scripted_stage), \
-                patch('knowledge_builder.embedding_client.httpx.post', side_effect=semantic.http), \
+        with patch('knowledge_builder.mother_tree_engine._default_ask', side_effect=scripted_stage), \
+                patch('knowledge_builder.embedding_client._request_batch',
+                      side_effect=AssertionError('Block-First builds do not request embeddings')), \
                 patch.object(build_knowledge_tree, 'delay') as enqueue:
             for runtime, calls in (('dsh', anthropic_calls), ('ulr', openai_calls)):
                 native = runtime == 'ulr'
@@ -1345,29 +1347,25 @@ def test_ulr_and_dsh_course_source(auth_client, user, settings, tmp_path, live_s
                         UNIMIND_KB_ONLINE_AUTO_MOUNT=False):
                     created = auth_client.post(endpoint, body, format='json')
                     assert created.status_code == 202, created.data
-                    original_id = build_id = created.data['id']
+                    build_id = created.data['id']
                     assert enqueue.call_args.args == (build_id,)
                     if interrupt:
                         with patch('knowledge_builder.pipeline._persist', side_effect=RuntimeError('合成发布中断')):
                             with pytest.raises(RuntimeError, match='合成发布中断'):
                                 build_knowledge_tree(build_id)
                         failed = auth_client.get(f'{endpoint}{build_id}/').json()
-                        assert failed['status'] == 'FAILED' and failed['can_resume'] == native
+                        assert failed['status'] == 'FAILED' and failed['can_resume'] is True
+                        assert failed['current_stage'] == 'publication'
                         assert not any(failed[key] for key in ('modules', 'atoms', 'blocks'))
                         tool['write'](output / f'{runtime}-interrupted.json', failed)
-                        assert len(calls) - before == 10
+                        assert len(calls) - before == expected_requests
                         after_failure = len(calls)
                         available = auth_client.post(f'{endpoint}{build_id}/resume/')
-                        assert available.status_code == (202 if native else 409)
-                        if native:
-                            assert available.data['id'] == original_id
-                        else:
-                            rebuilt = auth_client.post(endpoint, body, format='json')
-                            assert rebuilt.status_code == 202
-                            build_id = rebuilt.data['id']
-                            assert build_id != original_id
+                        assert available.status_code == 202 and available.data['id'] == build_id
                         assert enqueue.call_args.args == (build_id,)
                     assert build_knowledge_tree(str(build_id)) == str(build_id)
+                    if interrupt:
+                        assert len(calls) == after_failure
                     response = auth_client.get(f'{endpoint}{build_id}/')
                 assert response.status_code == 200 and response.data['status'] == 'COMPLETED'
                 raw = response.json()
@@ -1375,47 +1373,46 @@ def test_ulr_and_dsh_course_source(auth_client, user, settings, tmp_path, live_s
                 build = KnowledgeTreeBuild.objects.get(pk=build_id)
                 assert build.requires_ulr == native and not build.checkpoint
                 atoms = {row['id']: row['code'] for row in raw['atoms']}
+                blocks = {row['id']: row['code'] for row in raw['blocks']}
+                membership = {member['atom']: block['id'] for block in raw['blocks'] for step in block['steps']
+                              for member in step['step_atoms']}
+                assert all(membership[row['from_atom']] == membership[row['to_atom']] for row in raw['atom_edges'])
                 graph = {'archetype': raw['archetype'], 'stats': raw['stats'],
                     'module_paths': [row['path'] for row in raw['modules']],
                     'atoms': [[row['code'], row['name'], row['goal_statement']] for row in raw['atoms']],
                     'dependencies': [[atoms[row['from_atom']], atoms[row['to_atom']], row['edge_strength']]
                                      for row in raw['atom_edges']],
+                    'block_dependencies': [[blocks[row['from_block']], blocks[row['to_block']], row['edge_kind']]
+                                           for row in raw['block_edges'] if row['is_retained']],
                     'blocks': [{'title': row['short_title'], 'entry': row['is_entry_block'], 'layer': row['layer'],
                                 'steps': [[step['step_title'], [atoms[membership['atom']] for membership in step['step_atoms']]]
                                           for step in row['steps']]} for row in raw['blocks']],
                     'interfaces': list(build.cross_block_interfaces.order_by('pk').values(
                         'from_atom__code', 'to_atom__code', 'interface_role', 'bridge_explanation'))}
-                ids = tuple(dict.fromkeys((original_id, build_id)))
-                for task_id in ids:
-                    request_id = f'build:{task_id}'
-                    observed = [row.args for row in caplog.records if row.name == 'ai_engine.observability'
-                                and row.args[4].get('request_id') == request_id]
-                    attempts = list(dict.fromkeys(row[4]['attempt_id'] for row in observed))
-                    local = [row for row in observed if row[4].get('kind') == 'build_local']
-                    provider = [row for row in observed if row[4].get('kind') != 'build_local']
-                    assert all(row[1] and row[4].get('reported_model') for row in provider)
-                    assert len(attempts) == (2 if interrupt and native else 1)
-                    assert [row[0] for row in local] == (['knowledge_tree.checkpoint_publication'] if interrupt and native else [])
-                    embeddings = sum(row[4].get('kind') == 'embedding' for row in provider)
-                    model_requests = len(provider) - embeddings
-                    assert model_requests == 10 and embeddings == 1
-                    completed = task_id == build_id
-                    records.append({**sample, 'runtime': runtime, 'trial': 1, 'revision': revision,
-                        'request_id': request_id, 'completed': completed, 'evidence': 'protocol_smoke',
-                        **({'attempt_id': attempts[0]} if len(attempts) == 1 else {'attempt_ids': attempts}),
-                        'model': {row[0]: row[4]['reported_model'] for row in provider},
-                        'review': {'answer': '', 'sources': [], 'result': graph if completed else {'status': 'FAILED'}},
-                        'metrics': {'model_requests': model_requests, 'embedding_requests': embeddings,
-                                    'completion_ms': round((monotonic() - started) * 1000) if not interrupt else None}})
-                assert len(calls) - before == 10 * len(ids)
-                total_embeddings = sum(row['metrics']['embedding_requests'] for row in records if row['runtime'] == runtime)
-                totals[runtime] = {'model_requests': len(calls) - before, 'embedding_requests': total_embeddings,
+                request_id = f'build:{build_id}'
+                observed = [row.args for row in caplog.records if row.name == 'ai_engine.observability'
+                            and row.msg.startswith('ai.obs ') and row.args[4].get('request_id') == request_id]
+                attempts = list(dict.fromkeys(row[4]['attempt_id'] for row in observed))
+                local = [row[0] for row in observed if row[4].get('kind') == 'build_local']
+                provider = [row for row in observed if row[4].get('kind') != 'build_local']
+                assert all(row[1] and row[4].get('reported_model') for row in provider)
+                assert len(attempts) == (2 if interrupt and native else 1)
+                assert local == (['knowledge_tree.checkpoint_publication'] if interrupt and native else [])
+                assert all(row[4].get('kind') != 'embedding' for row in provider)
+                assert len(provider) == len(calls) - before == expected_requests
+                records.append({**sample, 'runtime': runtime, 'trial': 1, 'revision': revision,
+                    'request_id': request_id, 'completed': True, 'evidence': 'protocol_smoke',
+                    **({'attempt_id': attempts[0]} if len(attempts) == 1 else {'attempt_ids': attempts}),
+                    'model': {row[0]: row[4]['reported_model'] for row in provider},
+                    'review': {'answer': '', 'sources': [], 'result': graph},
+                    'metrics': {'model_requests': len(provider), 'embedding_requests': 0,
+                                'completion_ms': round((monotonic() - started) * 1000) if not interrupt else None}})
+                totals[runtime] = {'model_requests': len(calls) - before, 'embedding_requests': 0,
                     'modules': len(raw['modules']), 'atoms': len(raw['atoms']), 'blocks': len(raw['blocks'])}
                 if interrupt:
-                    totals[runtime].update(original_id=original_id, completed_id=build_id, resume_http_status=available.status_code,
-                        model_requests_after_interruption=len(calls) - after_failure, embedding_requests_after_interruption=total_embeddings - 1)
-        completed = [record for record in records if record['completed']]
-        assert completed[0]['review'] == completed[1]['review']
+                    totals[runtime].update(original_id=build_id, completed_id=build_id, resume_http_status=available.status_code,
+                        model_requests_after_interruption=len(calls) - after_failure, embedding_requests_after_interruption=0)
+        assert records[0]['review'] == records[1]['review']
         operations = prepare_capture(repo, output, records, caplog, tool, () if interrupt else ('dsh',))
         traces = [tool['reconcile'](row, dict.fromkeys(tool['METRICS']) | row['metrics'], operations) for row in records]
         assert all(trace['model_verified'] for trace in traces)
@@ -1783,10 +1780,10 @@ def test_ulr_and_dsh_course_source(auth_client, user, settings, tmp_path, live_s
         bulk(False, anthropic_calls, admin)
         bulk(True, openai_calls, admin)
         arc_mode = False
-        knowledge_outline(False, anthropic_calls)
-        knowledge_outline(True, openai_calls)
-        invalid_outline = True
-        knowledge_outline(True, openai_calls)
+        knowledge_block_plan(False, anthropic_calls)
+        knowledge_block_plan(True, openai_calls)
+        invalid_block_plan = True
+        knowledge_block_plan(True, openai_calls)
         full_build_comparison = compare_full_build()
         build_recovery_comparison = compare_full_build(interrupt=True)
         settings.UNIMIND_LEARNING_EXPERIMENTS_PROTOTYPE = True
@@ -2100,7 +2097,7 @@ def test_ulr_and_dsh_course_source(auth_client, user, settings, tmp_path, live_s
         dsh_off = {f'UNIMIND_DSH_{name}ENABLED': False for name in (
             '', 'XIAOYU_', 'SITE_', 'GENERATION_', 'TITLE_', 'MEMORY_', 'TEACHING_', 'GRADING_')}
         before_dsh = len(anthropic_calls)
-        invalid_outline = False
+        invalid_block_plan = False
         with override_settings(DEBUG=False, UNIMIND_ULR_PROTOTYPE=False, UNIMIND_LEARNING_RUNTIME='ulr',
                                UNIMIND_DSH_PYTHON='', UNIMIND_DSH_FIXTURE_URL='', **dsh_off):
             assert auth_client.get('/api/ai/dsh/status/').status_code == 404
@@ -2131,7 +2128,7 @@ def test_ulr_and_dsh_course_source(auth_client, user, settings, tmp_path, live_s
             native_score, _ = grade('ulr', openai_calls)
             assert native_score == ulr_grade
             teaching(True, openai_calls, admin)
-            knowledge_outline(True, openai_calls)
+            knowledge_block_plan(True, openai_calls)
         assert len(anthropic_calls) == before_dsh
 
         generic_generation = True
@@ -2506,7 +2503,7 @@ def test_ulr_and_dsh_course_source(auth_client, user, settings, tmp_path, live_s
         print(json.dumps({'dsh': dsh_stats, 'ulr': ulr_stats, 'same_course_source_card': True,
                           'standalone_profile': {'debug': False, 'dsh_requests': 0, 'chat': isolated_stats,
                               'title': isolated.title, 'memory': True, 'score': native_score['score'],
-                              'teaching_preview': True, 'knowledge_outline': True},
+                              'teaching_preview': True, 'knowledge_block_plan': True},
                           'generic_generation': {'same_note_summary_and_edges': True, 'requests_per_path': 2},
                           'general_chat': {'dsh': dsh_free, 'ulr': ulr_free},
                           'long_history': long_history,
@@ -2572,8 +2569,8 @@ def test_ulr_and_dsh_course_source(auth_client, user, settings, tmp_path, live_s
                           'bulk_generation': {'same_review_draft': True, 'requests_per_path': 2,
                                               'invalid_audit': {'dsh': 'empty_review_with_answer_error', 'ulr': 'failed'},
                                               'confirmed_inserts_after_replay': 1},
-                          'knowledge_outline': {'dsh_valid_requests': 1, 'ulr_valid_requests': 1,
-                                                'ulr_requests_with_schema_repair': 2},
+                          'knowledge_block_plan': {'dsh_valid_requests': 1, 'ulr_valid_requests': 1,
+                                                   'ulr_requests_with_schema_repair': 2},
                           'full_knowledge_build': full_build_comparison,
                           'knowledge_build_recovery': build_recovery_comparison,
                           'note_understanding': {'same_valid_result': True, 'requests_per_attempt': 1,

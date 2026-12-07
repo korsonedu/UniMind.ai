@@ -19,7 +19,21 @@ export function isBuildArchetype(value: unknown): value is BuildArchetype {
   return typeof value === 'string' && Object.hasOwn(BUILD_ARCHETYPE_LABELS, value);
 }
 
-export type BuildStatus = 'PENDING' | 'RUNNING' | 'COMPLETED' | 'FAILED';
+export type BuildStatus = 'PENDING' | 'RUNNING' | 'COMPLETED' | 'FAILED' | 'PAUSED' | 'CANCELLED';
+
+export const BUILD_STAGE_LABELS = new Map([
+  ['dispatch', '正在识别学科结构'],
+  ['blocks_and_graph', '正在规划知识块与块间关系'],
+  ['block_internals', '正在生成块内知识点与学习步骤'],
+  ['publication', '正在发布知识图谱'],
+  ['completed', '发布完成'],
+]);
+
+export const BUILD_STOP_LABELS = new Map([
+  ['worker_time_window', '本轮执行时间已到，构建已暂停'],
+  ['user_cancelled', '构建已取消'],
+]);
+
 export type MotherTreeBuildTrack = 'auto' | 'fast' | 'full' | 'ungrounded' | 'canonical';
 export type MotherTreeGroundingMode = 'source_grounded' | 'ungrounded' | 'canonical_import';
 
@@ -50,6 +64,10 @@ export interface BuildSummary {
   source_ids: string[];
   version: number;
   stats: BuildStats;
+  planned_blocks?: number;
+  completed_blocks?: number;
+  last_progress_at?: string | null;
+  stop_reason?: string;
   error_message: string;
   created_at: string;
   updated_at: string;
@@ -242,10 +260,7 @@ export interface BaselineSummary {
 export interface BuildScaleBudget {
   preset: 'compact' | 'standard';
   min_top_level_modules: number; max_top_level_modules: number;
-  min_leaf_modules: number; max_leaf_modules: number;
-  min_atoms: number; max_atoms: number;
   min_blocks: number; max_blocks: number;
-  min_atoms_per_leaf: number; max_atoms_per_leaf: number;
 }
 export interface RequirementsDraft extends Record<string, unknown> {
   learning_goal: string; recommended_archetype: BuildArchetype; scope_inclusions: string[]; scope_exclusions: string[];

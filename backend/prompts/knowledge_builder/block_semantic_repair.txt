@@ -1,8 +1,0 @@
-先只看 blocks 的成员 code 及 atoms 的名称、教学目标、类型和双层问题，为每个初始块独立写一句可由这些细点回答的核心问句。用一句话能否承载一个教学问题检查每块，至少 80% 成员应直接服务于这句话。发现混杂多个问题的宽块时拆分，发现成员过少且与另一块回答同一个问题的窄块时合并，发现细点回答另一个块的问题时移动。
-
-blocks 返回修补后的完整块清单，每块含 code、atom_codes、short_title、core_question 和 is_entry_block。原块身份不变时沿用 code，新块使用未占用的 code。每块必须有一句 core_question，使用问号结尾。恰好覆盖全部输入细点，每个细点只归一个块。块数必须在 size_bounds.min_blocks 至 max_blocks 内，单块点数必须在 min_size 至 max_size 内。提交前逐项检查这两个硬性范围。拆分或合并会超出范围时，保留原分组或在块之间移动细点。若多个方案都能围绕清晰的核心问题组织细点，优先选块数接近 size_bounds.target_blocks 的方案。
-
-actions 记录每次实际的 split、merge 或 move，列出 from_blocks、to_blocks、涉及的 atom_codes 和具体 reason。直接合格的块只写 core_question，无需动作。若输入包含 errors，根据错误修正完整结果。
-
-严格按工具 Schema 返回。
-{context}

@@ -57,6 +57,9 @@ def test_create_and_status(client, user, monkeypatch):
     assert status.status_code == 200
     assert status.data['status'] == 'PENDING'
     assert status.data['stats'] == {}
+    assert status.data['planned_blocks'] == status.data['completed_blocks'] == 0
+    assert status.data['last_progress_at'] is None
+    assert status.data['stop_reason'] == ''
 
 
 @override_settings(ROOT_URLCONF='knowledge_builder.urls')
@@ -78,6 +81,7 @@ def test_owner_only(client):
     assert client.get(f'/{build.pk}/').status_code == 404
     assert client.get(f'/{build.pk}/status/').status_code == 404
     assert client.post(f'/{build.pk}/resume/').status_code == 404
+    assert client.post(f'/{build.pk}/cancel/').status_code == 404
 
 
 @override_settings(ROOT_URLCONF='knowledge_builder.urls')
@@ -104,10 +108,26 @@ def test_existing_source_attachment_enforces_owner_and_project(client, user):
     assert build.primary_source_id is None
 
 
-@override_settings(ROOT_URLCONF='knowledge_builder.urls', UNIMIND_LEARNING_RUNTIME='ulr')
-@pytest.mark.parametrize('state, pinned', [('PENDING', True), ('RUNNING', True), ('PENDING', False), ('RUNNING', False)])
-def test_only_expired_build_safe_for_ulr_can_be_requeued(client, user, monkeypatch, state, pinned):
-    build = models.KnowledgeTreeBuild.objects.create(subject='主题', status=state, requires_ulr=pinned, created_by=user)
+@override_settings(ROOT_URLCONF='knowledge_builder.urls', UNIMIND_ULR_PROTOTYPE=False)
+@pytest.mark.parametrize('runtime', ['legacy', 'ulr'])
+@pytest.mark.parametrize('state, pinned, current_stage, block_first_checkpoint', [
+    ('PENDING', True, '', False),
+    ('RUNNING', True, 'block_internals', True),
+    ('PENDING', False, '', False),
+    ('RUNNING', False, 'block_internals', True),
+    ('RUNNING', False, 'publication', True),
+    ('RUNNING', False, 'publication', False),
+    ('RUNNING', False, 'intrablock_steps_and_interfaces', False),
+])
+def test_only_expired_build_safe_for_configured_runtime_can_be_requeued(
+    client, user, monkeypatch, settings, runtime, state, pinned, current_stage, block_first_checkpoint,
+):
+    settings.UNIMIND_LEARNING_RUNTIME = runtime
+    checkpoint = {'mother_tree_v1': {'stages': {'block_internals': {}}}} if block_first_checkpoint else {}
+    build = models.KnowledgeTreeBuild.objects.create(
+        subject='主题', status=state, current_stage=current_stage, checkpoint=checkpoint,
+        requires_ulr=pinned, created_by=user,
+    )
     status_url, resume_url = f'/{build.pk}/status/', f'/{build.pk}/resume/'
     submissions = []
     monkeypatch.setattr('knowledge_builder.views.build_knowledge_tree.delay', submissions.append)
@@ -115,7 +135,10 @@ def test_only_expired_build_safe_for_ulr_can_be_requeued(client, user, monkeypat
     assert client.post(resume_url).status_code == 409
 
     models.KnowledgeTreeBuild.objects.filter(pk=build.pk).update(updated_at=timezone.now() - BUILD_RECOVERY_DELAY)
-    supported = connection.vendor == 'postgresql' and (pinned or state == 'PENDING')
+    supported = (
+        connection.vendor == 'postgresql' and (runtime == 'ulr' or not pinned)
+        and (state == 'PENDING' or block_first_checkpoint)
+    )
     assert client.get(status_url).data['can_resume'] is supported
     resumed = client.post(resume_url)
     assert resumed.status_code == (202 if supported else 409)
@@ -123,23 +146,85 @@ def test_only_expired_build_safe_for_ulr_can_be_requeued(client, user, monkeypat
     if supported:
         assert resumed.data['id'] == str(build.pk) and resumed.data['status'] == 'PENDING'
         assert not resumed.data['can_resume'] and client.post(resume_url).status_code == 409
+        build.refresh_from_db()
+        assert build.requires_ulr is (pinned or runtime == 'ulr')
 
 
 @override_settings(ROOT_URLCONF='knowledge_builder.urls', UNIMIND_ULR_PROTOTYPE=False)
-def test_ulr_can_requeue_an_original_failed_legacy_build(client, user, monkeypatch):
+@pytest.mark.parametrize('runtime, pinned', [('legacy', False), ('legacy', True), ('ulr', False), ('ulr', True)])
+def test_failed_build_resume_preserves_checkpoint_and_worker_requirement(
+    client, user, monkeypatch, settings, runtime, pinned,
+):
+    settings.UNIMIND_LEARNING_RUNTIME = runtime
+    checkpoint = {'mother_tree_v1': {'fingerprint': 'build-inputs', 'stages': {'block_internals': {'B1': {}}}}}
     build = models.KnowledgeTreeBuild.objects.create(
-        subject='主题', status='FAILED', requirements={'learning_goal': '沿用原要求'}, created_by=user,
+        subject='主题', status='FAILED', requires_ulr=pinned, checkpoint=checkpoint,
+        requirements={'learning_goal': '沿用原要求'}, created_by=user,
     )
     status_url, resume_url = f'/{build.pk}/status/', f'/{build.pk}/resume/'
     submissions = []
     monkeypatch.setattr('knowledge_builder.views.build_knowledge_tree.delay', submissions.append)
-    with override_settings(UNIMIND_LEARNING_RUNTIME='legacy'):
-        assert not client.get(status_url).data['can_resume'] and client.post(resume_url).status_code == 409
-    with override_settings(UNIMIND_LEARNING_RUNTIME='ulr'):
-        assert client.get(status_url).data['can_resume']
-        assert client.post(resume_url).status_code == 202 and submissions == [str(build.pk)]
+    supported = runtime == 'ulr' or not pinned
+    assert client.get(status_url).data['can_resume'] is supported
+    assert client.post(resume_url).status_code == (202 if supported else 409)
+    assert submissions == ([str(build.pk)] if supported else [])
     build.refresh_from_db()
-    assert build.requires_ulr and build.status == 'PENDING' and build.requirements['learning_goal'] == '沿用原要求'
+    assert build.status == ('PENDING' if supported else 'FAILED')
+    assert build.requires_ulr is (pinned or runtime == 'ulr')
+    assert build.checkpoint == checkpoint
+    assert build.requirements['learning_goal'] == '沿用原要求'
+
+
+@override_settings(ROOT_URLCONF='knowledge_builder.urls')
+@pytest.mark.parametrize('state', ['PENDING', 'RUNNING', 'PAUSED'])
+def test_cancel_is_idempotent_and_preserves_build_progress(client, user, state):
+    checkpoint = {'mother_tree_v1': {'fingerprint': 'v1', 'stages': {'block_internals': {'B1': {}}}}}
+    saved_at = timezone.now()
+    build = models.KnowledgeTreeBuild.objects.create(
+        subject='主题', status=state, checkpoint=checkpoint, planned_blocks=2, completed_blocks=1,
+        last_progress_at=saved_at, run_id=uuid4(), created_by=user,
+    )
+    url = f'/{build.pk}/cancel/'
+    cancelled = client.post(url)
+    assert cancelled.status_code == 200
+    assert cancelled.data['status'] == 'CANCELLED'
+    assert cancelled.data['stop_reason'] == 'user_cancelled'
+    assert cancelled.data['planned_blocks'] == 2
+    assert cancelled.data['completed_blocks'] == 1
+    assert not cancelled.data['can_resume']
+    assert client.post(url).data == cancelled.data
+    assert client.post(f'/{build.pk}/resume/').status_code == 409
+    build.refresh_from_db()
+    assert build.checkpoint == checkpoint and build.last_progress_at == saved_at
+    assert build.run_id is None
+
+
+@override_settings(ROOT_URLCONF='knowledge_builder.urls')
+def test_paused_build_can_resume_without_erasing_progress(client, user, monkeypatch):
+    saved_at = timezone.now()
+    build = models.KnowledgeTreeBuild.objects.create(
+        subject='主题', status='PAUSED', stop_reason='worker_time_window', planned_blocks=2, completed_blocks=1,
+        last_progress_at=saved_at, created_by=user,
+    )
+    submitted = []
+    monkeypatch.setattr('knowledge_builder.views.build_knowledge_tree.delay', submitted.append)
+    status = client.get(f'/{build.pk}/status/').data
+    assert status['can_resume'] and status['stop_reason'] == 'worker_time_window'
+    resumed = client.post(f'/{build.pk}/resume/')
+    assert resumed.status_code == 202
+    assert resumed.data['status'] == 'PENDING' and resumed.data['stop_reason'] == ''
+    assert resumed.data['completed_blocks'] == 1
+    assert submitted == [str(build.pk)]
+    build.refresh_from_db()
+    assert build.last_progress_at == saved_at
+
+
+@override_settings(ROOT_URLCONF='knowledge_builder.urls')
+def test_completed_build_cannot_be_cancelled(client, user):
+    build = models.KnowledgeTreeBuild.objects.create(subject='主题', status='COMPLETED', created_by=user)
+    assert client.post(f'/{build.pk}/cancel/').status_code == 409
+    build.refresh_from_db()
+    assert build.status == 'COMPLETED'
 
 
 @override_settings(ROOT_URLCONF='knowledge_builder.urls')
@@ -174,6 +259,9 @@ def test_mounted_root_urls(client, user):
 
 @override_settings(ROOT_URLCONF='knowledge_builder.urls')
 def test_full_tree_json(client, user):
+    from knowledge_builder.pipeline import _export_tree
+    from knowledge_builder.source_corpus import SourceCorpus
+
     build = models.KnowledgeTreeBuild.objects.create(subject='主题', created_by=user, status='COMPLETED')
     module = models.TreeModule.objects.create(build=build, code='M1', title='模块', path='模块')
     atoms = [models.TreeAtomPoint.objects.create(
@@ -187,7 +275,10 @@ def test_full_tree_json(client, user):
         step = models.BlockStep.objects.create(block=block, step_index=1, step_title='认识概念', step_role='核心概念')
         models.BlockStepAtom.objects.create(step=step, atom=atom, membership_type='core')
     edge = models.BlockEdge.objects.create(build=build, from_block=blocks[0], to_block=blocks[1], edge_kind='unidirectional')
-    models.CrossBlockInterface.objects.create(build=build, block_edge=edge, from_atom=atoms[0], to_atom=atoms[1], interface_role='prerequisite_handoff', bridge_explanation='承接前置能力')
+    models.CrossBlockInterface.objects.create(
+        build=build, block_edge=edge, from_atom=atoms[0], to_atom=atoms[1],
+        interface_role='application_transfer', bridge_explanation='应用前置能力解决下一类问题',
+    )
     response = client.get(f'/{build.pk}/')
     assert response.status_code == 200
     data = json.loads(response.content)
@@ -198,6 +289,11 @@ def test_full_tree_json(client, user):
     assert data['blocks'][0]['steps'][0]['step_atoms'][0]['membership_type'] == 'core'
     assert len(data['block_edges']) == len(data['interfaces']) == 1
     json.dumps(data, allow_nan=False)
+    assert _export_tree(build, SourceCorpus())['interfaces'] == [{
+        'from_block': 'B0', 'to_block': 'B1', 'from_atom': 'A0', 'to_atom': 'A1',
+        'target_step_index': 1, 'interface_role': 'application_transfer',
+        'bridge_explanation': '应用前置能力解决下一类问题',
+    }]
 
 
 @override_settings(ROOT_URLCONF='knowledge_builder.urls')
@@ -274,9 +370,10 @@ def test_project_intake_uses_source_toc_and_returns_scale_budget(client, user, m
     assert [option['value'] for option in scope['options']] == ['服务可靠性', '常见故障排除方法', '运行指标']
     assert len(response.data['diagnostic_questions']) == 4
     compact = response.data['requirements_draft']['scale_budget']
-    assert compact['preset'] == 'compact'
-    assert (compact['max_top_level_modules'], compact['max_leaf_modules'],
-            compact['max_atoms'], compact['max_blocks']) == (6, 14, 45, 10)
+    assert compact == {
+        'preset': 'compact', 'min_top_level_modules': 3, 'max_top_level_modules': 6,
+        'min_blocks': 10, 'max_blocks': 24,
+    }
 
     payload['card_answers'] = {
         'goal': {'selected': ['实操应用']},
@@ -293,9 +390,10 @@ def test_project_intake_uses_source_toc_and_returns_scale_budget(client, user, m
         'source_id': str(source.pk), 'source_node_id': 'section', 'heading_path': ['服务可靠性', '常见故障排除方法'],
     }]
     standard = draft['scale_budget']
-    assert standard['preset'] == 'standard'
-    assert (standard['min_leaf_modules'], standard['max_leaf_modules'],
-            standard['min_atoms'], standard['max_atoms']) == (12, 18, 45, 65)
+    assert standard == {
+        'preset': 'standard', 'min_top_level_modules': 4, 'max_top_level_modules': 8,
+        'min_blocks': 20, 'max_blocks': 36,
+    }
 
 
 def test_project_intake_rejects_unready_and_out_of_project_sources(client, user):
@@ -537,12 +635,13 @@ def test_create_requirements_persist_and_return(client, monkeypatch):
         assert not serializer.is_valid()
 
 
+@override_settings(ROOT_URLCONF='knowledge_builder.urls')
 @pytest.mark.parametrize('with_requirements', [True, False])
-def test_requirements_in_all_six_pipeline_stages(monkeypatch, with_requirements):
-    from knowledge_builder.tests.test_pipeline_e2e import SemanticFixture
-    from knowledge_builder.pipeline import create_build, run_build
-    from ai_engine import config
+def test_block_first_build_publishes_requirements_and_step_anchored_interfaces(client, monkeypatch, with_requirements):
     from ai_engine.ai_service import AIService
+    from knowledge_builder.pipeline import run_build
+    from knowledge_builder.tests.test_pipeline_e2e import SemanticFixture
+
     fixture = SemanticFixture()
     requirements = dict(
         learning_goal='期末复习', scope_inclusions=['极限'], scope_exclusions=['级数'],
@@ -551,6 +650,7 @@ def test_requirements_in_all_six_pipeline_stages(monkeypatch, with_requirements)
         seed_edges=[{'source': '极限', 'target': '连续性', 'edge_type': 'prerequisite'}],
     ) if with_requirements else {}
     seen = set()
+
     def ai(**kwargs):
         system, prompt = kwargs['system_prompt'], kwargs['user_prompt']
         shared = json.loads(system[system.index('\n{') + 1:]) if '\n{' in system else {}
@@ -558,21 +658,63 @@ def test_requirements_in_all_six_pipeline_stages(monkeypatch, with_requirements)
         assert payload['requirements'] == requirements
         seen.add(kwargs['tool_name'])
         return fixture.ai(**kwargs)
-    monkeypatch.setattr(config, 'EMBEDDING_BASE_URL', 'http://127.0.0.1:8012/v1')
-    monkeypatch.setattr(config, 'EMBEDDING_DIMENSIONS', 24)
+
+    submissions = []
+    monkeypatch.setattr('knowledge_builder.views.build_knowledge_tree.delay', submissions.append)
     monkeypatch.setattr(AIService, 'structured_output', ai)
-    monkeypatch.setattr('knowledge_builder.embedding_client.httpx.post', fixture.http)
-    build = create_build('微积分极限与连续性', requirements=requirements)
+    submission = client.post('/', {'subject': '微积分极限与连续性', 'requirements': requirements}, format='json')
+    assert submission.status_code == 202
+    build_id = submission.data['id']
+    assert submissions == [build_id]
     stages = []
-    result = run_build(build.pk, progress=stages.append)
+
+    def assert_stage(stage):
+        stages.append(stage)
+        status = client.get(f'/{build_id}/status/')
+        assert status.status_code == 200
+        assert status.data['status'] == 'RUNNING'
+        assert status.data['current_stage'] == stage
+
+    result = run_build(build_id, progress=assert_stage)
     assert result.status == 'COMPLETED'
-    assert len(stages) == 6
-    assert {
-        'archetype_classify', 'outline_decompose', 'atom_generate', 'edge_classify', 'r1_shortcut_audit',
-        'block_semantic_repair', 'interblock_review', 'intrablock_steps',
-    } <= seen
-    assert result.cross_block_interfaces.exists()
-    assert result.requirements == requirements
+    assert stages == ['dispatch', 'blocks_and_graph', 'block_internals', 'publication']
+    assert seen == {'archetype_classify', 'plan_blocks', 'interblock_review', 'block_internals'}
+
+    response = client.get(f'/{build_id}/')
+    assert response.status_code == 200
+    data = response.data
+    assert data['current_stage'] == 'completed'
+    assert data['requirements'] == requirements
+    blocks = {block['id']: block for block in data['blocks']}
+    atom_block = {
+        member['atom']: block_id
+        for block_id, block in blocks.items()
+        for step in block['steps']
+        for member in step['step_atoms']
+    }
+    assert data['atom_edges']
+    assert all(atom_block[edge['from_atom']] == atom_block[edge['to_atom']] for edge in data['atom_edges'])
+    assert any(
+        block['intra_lines'] or any(step['intra_lines'] for step in block['steps'])
+        for block in blocks.values()
+    )
+
+    edges = {edge['id']: edge for edge in data['block_edges'] if edge['is_retained']}
+    assert data['interfaces']
+    assert {edge_id for edge_id, edge in edges.items() if edge['edge_kind'] == 'unidirectional'} <= {
+        interface['block_edge'] for interface in data['interfaces']
+    }
+    for interface in data['interfaces']:
+        edge = edges[interface['block_edge']]
+        assert edge['from_block'] == interface['from_block'] == atom_block[interface['from_atom']]
+        assert edge['to_block'] == interface['to_block'] == atom_block[interface['to_atom']]
+        target = next(
+            step for step in blocks[interface['to_block']]['steps']
+            if step['id'] == interface['target_step']
+        )
+        assert target['step_index'] == interface['target_step_index']
+        assert interface['to_atom'] in {member['atom'] for member in target['step_atoms']}
+        assert interface['bridge_explanation']
 
 
 @pytest.mark.parametrize('content,answer', [
@@ -629,6 +771,7 @@ def test_intake_offline_multiturn_follows_its_questions(client, intake_catalog):
     assert draft['scope_inclusions'] == ['完整学科']
     assert draft['depth_preference'] == '综合应用'
     assert draft['learner_background'] == '学过但不熟'
+    assert draft['scale_budget']['preset'] == 'compact'
 
 
 @pytest.fixture
@@ -752,7 +895,6 @@ def test_run_build_mounts_resources_after_publication(user, monkeypatch):
     from knowledge_builder.pipeline import create_build, run_build
     fixture = SemanticFixture()
     monkeypatch.setattr(AIService, 'structured_output', fixture.ai)
-    monkeypatch.setattr('knowledge_builder.embedding_client.httpx.post', fixture.http)
     public = CourseModule.objects.create(name='公开极限课', is_public=True)
     Course.objects.create(title='极限能力1课程', is_published=True, module=public)
     LearningResource.objects.create(user=user, title='连续性能力1资料', url='https://example.org/continuity',

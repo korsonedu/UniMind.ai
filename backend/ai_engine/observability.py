@@ -13,6 +13,9 @@ from .config import effective_llm_config
 logger = logging.getLogger(__name__)
 runtime_observation = ContextVar('runtime_observation', default={})
 _TRACE_ID_MAX_LEN = 128
+MODEL_TIMEOUT_CATEGORIES = frozenset({
+    'connect_timeout', 'read_idle_timeout', 'thinking_timeout', 'stream_stall', 'attempt_deadline_exceeded',
+})
 
 
 def normalize_trace_id(value: Any) -> Optional[str]:

@@ -15,6 +15,10 @@ from ai_assistant.services.learning_library import _state
 from ai_assistant.services.runtime.learning_resources import store_resource
 from ai_assistant.services.project_learning import LearningConflict, unconfirmed_progress_ids
 from ai_assistant.services.state.bep.bayesian_evidence import ALGORITHM_VERSION, belief
+from knowledge_builder.scale import MAX_BLOCKS_HARD_CAP
+
+
+MAX_MANUAL_KNOWLEDGE_NODES = 30
 
 
 class CitationInput(serializers.Serializer):
@@ -34,14 +38,18 @@ class NodeInput(serializers.Serializer):
 class KnowledgeInput(serializers.Serializer):
     action = serializers.ChoiceField(choices=['search', 'read', 'save', 'prepare', 'probe', 'builds', 'from_build'])
     build_id = serializers.UUIDField(required=False)
-    block_ids = serializers.ListField(child=serializers.IntegerField(min_value=1), min_length=1, max_length=30, required=False)
+    block_ids = serializers.ListField(
+        child=serializers.IntegerField(min_value=1), min_length=1, max_length=MAX_BLOCKS_HARD_CAP, required=False,
+    )
     query = serializers.CharField(max_length=200, required=False, allow_blank=True)
     map_id = serializers.IntegerField(min_value=1, required=False)
     revision = serializers.IntegerField(min_value=0, required=False)
     version_id = serializers.IntegerField(min_value=1, required=False)
     title = serializers.CharField(max_length=200, required=False)
-    nodes = NodeInput(many=True, max_length=30, allow_empty=False, required=False)
-    targets = serializers.ListField(child=serializers.CharField(max_length=60), min_length=1, max_length=30, required=False)
+    nodes = NodeInput(many=True, max_length=MAX_MANUAL_KNOWLEDGE_NODES, allow_empty=False, required=False)
+    targets = serializers.ListField(
+        child=serializers.CharField(max_length=60), min_length=1, max_length=MAX_BLOCKS_HARD_CAP, required=False,
+    )
     depth = serializers.ChoiceField(choices=['apply', 'transfer'], required=False)
     node_id = serializers.CharField(max_length=60, required=False)
     mode = serializers.ChoiceField(choices=['apply', 'transfer'], required=False)
@@ -51,7 +59,9 @@ class KnowledgeInput(serializers.Serializer):
 
 class PathInput(serializers.Serializer):
     version_id = serializers.IntegerField(min_value=1)
-    targets = serializers.ListField(child=serializers.CharField(max_length=60), min_length=1, max_length=30)
+    targets = serializers.ListField(
+        child=serializers.CharField(max_length=60), min_length=1, max_length=MAX_BLOCKS_HARD_CAP,
+    )
     depth = serializers.ChoiceField(choices=['apply', 'transfer'])
 
 
@@ -65,6 +75,21 @@ class CheckInput(serializers.Serializer):
 def owned_version(project, version_id):
     return get_object_or_404(LearningKnowledgeVersion.objects.select_related('knowledge_map'),
                             pk=version_id, knowledge_map__user=project.user)
+
+
+def path_target_limit(version):
+    return MAX_BLOCKS_HARD_CAP if version.snapshot.get('builder') else MAX_MANUAL_KNOWLEDGE_NODES
+
+
+def _validated_path(project, data):
+    serializer = PathInput(data=data)
+    serializer.is_valid(raise_exception=True)
+    path = serializer.validated_data
+    version = owned_version(project, path['version_id'])
+    limit = path_target_limit(version)
+    if len(path['targets']) > limit:
+        raise ValidationError({'targets': f'学习目标最多可选 {limit} 个。'})
+    return path, version
 
 
 def closure(snapshot, targets):
@@ -119,10 +144,8 @@ def validate_path(project, state, plan):
         if assigned:
             raise ValidationError('请先选择知识地图版本与目标。')
         return
-    serializer = PathInput(data=path)
-    serializer.is_valid(raise_exception=True)
-    path = plan['knowledge_path'] = serializer.validated_data
-    version = owned_version(project, path['version_id'])
+    path, version = _validated_path(project, path)
+    plan['knowledge_path'] = path
     nodes = closure(version.snapshot, path['targets'])
     if assigned != {node['id'] for node in nodes}:
         raise ValidationError('阶段需覆盖所选目标及其全部前置节点，且不能超出范围。')
@@ -377,10 +400,7 @@ def knowledge_operation(project, arguments, *, message=None, prepare_change=Fals
             content={'version_id': version.pk}, request_key=key if not data.get('map_id') else None)
         return version_data(version)
     if action == 'prepare':
-        path_input = PathInput(data=data)
-        path_input.is_valid(raise_exception=True)
-        path = path_input.validated_data
-        version = owned_version(project, path['version_id'])
+        path, version = _validated_path(project, data)
         nodes = closure(version.snapshot, path['targets'])
         sources = {}
         for node in nodes:

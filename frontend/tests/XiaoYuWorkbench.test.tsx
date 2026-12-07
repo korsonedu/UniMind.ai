@@ -40,7 +40,9 @@ durationBlock.narrative_summary = '先理解利率风险和久期的含义，再
 durationBlock.steps[0].step_title = '先回答：怎样衡量利率风险？——理解债券价格与利率的关系——债券久期原理';
 durationBlock.steps.push({
   id: 201, step_index: 2, step_title: '再回答：如何估计利率变动带来的影响？ -- 用久期估算价格变动',
-  step_role: '', branch_condition: '', intra_lines: [],
+  step_role: '', branch_condition: '', intra_lines: [
+    { from_atom_code: 'B02A2', to_atom_code: 'B02A3', kind: 'progression', reason: '先用久期估算价格，再理解近似误差。' },
+  ],
   step_atoms: [
     { atom: 2002, membership_type: 'extension', position: 0 },
     { atom: 2001, membership_type: 'core', position: 1 },
@@ -83,15 +85,22 @@ const project: ProjectLearning = {
     nodes: blocks.map(makeNode), recommendations: [] },
 };
 const tree: KnowledgeTreeBuildDetail = {
-  id: buildId, subject: '金融基础', status: 'COMPLETED', can_resume: false, current_stage: 'done', archetype: '',
+  id: buildId, subject: '金融基础', status: 'COMPLETED', can_resume: false, current_stage: 'completed', archetype: '',
   dispatch_profile: {}, requirements: {}, build_track: 'ungrounded', grounding_mode: 'ungrounded', project_id: projectId,
   parent_build_id: null, source_ids: [], version: 1, stats: {}, error_message: '', created_at: '', updated_at: '',
   completed_at: '', modules: [], atoms: [...blocks.map(makeAtom), reinvestmentAtom, modifiedDurationAtom, convexityAtom],
-  atom_edges: [], block_edges: [], interfaces: [], blocks,
+  atom_edges: [{ id: 1, from_atom: 2001, to_atom: 2002, edge_strength: 'strong', relation_label: '近似误差',
+    rationale: '先用久期估算价格，再理解近似误差。', confidence: 1, similarity: 0 }],
+  block_edges: [{ id: 1, from_block: 10, to_block: 20, edge_kind: 'unidirectional', directness_score: 1,
+    hard_constraint_count: 0, hard_net: 0, similarity: 0, is_retained: true, exclusion_reason: '', rationale: '先掌握折现。' }],
+  interfaces: [{ id: 1, block_edge: 1, from_block: 10, to_block: 20, from_atom: 1000, to_atom: 2000,
+    target_step: 200, target_step_index: 1, interface_role: 'prerequisite_handoff', bridge_explanation: '用现金流现值衡量久期。' }],
+  blocks,
 };
 const alternativeTree: KnowledgeTreeBuildDetail = {
   ...tree, id: 'alternative-tree', subject: '金融项目的第二份图谱',
   blocks: [{ ...blocks[0], short_title: '净现值决策' }],
+  atom_edges: [], block_edges: [], interfaces: [],
 };
 const failedTree: KnowledgeTreeBuildDetail = {
   ...tree, id: 'failed-tree', subject: '债券估值实务', status: 'FAILED', can_resume: true,
@@ -333,6 +342,7 @@ describe('项目工作台', () => {
     fireEvent.click(screen.getByRole('button', { name: '全屏查看本块步骤图' }));
     const reopened = within(await screen.findByRole('dialog', { name: savedSession.title }));
     expect(reopened.getByText('本块学习步骤', { selector: 'summary' }).closest('details')?.open).toBe(false);
+    expect(reopened.getByText(/需要先会：B01 · 现金流折现计算/).title).toBe('用现金流现值衡量久期。');
     fireEvent.click(reopened.getByRole('button', { name: '资源与任务' }));
     const study = within(await screen.findByRole('dialog', { name: studyDialogTitle }));
     expect(study.getByRole('navigation', { name: '切换知识点' })).toBeTruthy();

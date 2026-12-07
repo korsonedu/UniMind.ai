@@ -1,6 +1,0 @@
-根据 errors 修复本批次局部冲突。candidate_pairs 是本批允许编辑的无序点对，current 包含这些点对已有的边，neighbors 是相邻的只读边。edges 仅返回 candidate_pairs 中需要改动的点对，每个点对最多一条。edge_strength="none" 表示删除，省略表示保留现状。可降级或反转有误的关系。relation_label 最多 25 个字符，rationale 用一句短句，最多 48 个字符。英文字母、数字和标点逐个计入。
-
-强前置须无环，单点强前置入度至多 4，单点 contrast 至多 5。全图 contrast 比例以 contrast_count / edge_count 为准，遇到比例超限时按照 profile.max_contrast_ratio 修复批内依据薄弱的对比，达到限制即停止。改判一条对比会减少 contrast_count，删除还会减少 edge_count。综合点（synthesis）只能作为强前置的汇入端，至少收到两条来自不同非综合点的强前置。强前置的理由须指出目标直接用到的定义、结论、机制或公式。共同目录归属和包含关系不构成强前置。
-
-严格按工具Schema返回结构化结果。输入数据如下。
-{context}

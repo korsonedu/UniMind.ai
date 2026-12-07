@@ -1,10 +1,11 @@
 import { useId, useState } from 'react';
 import { TreeStructure } from '@phosphor-icons/react';
 import { KnowledgeIntakeWizard } from '@/components/KnowledgeIntakeWizard';
+import { KnowledgeBuildProgress } from '@/components/KnowledgeBuildProgress';
 import { t, useLocale } from '@/i18n';
 import type { ProjectLearning } from '@/lib/projectLearning';
-import { isBuildingMotherTree, type useWorkbenchMotherTrees } from '@/lib/workbenchMotherTree';
-import { BUILD_ARCHETYPE_LABELS, isBuildArchetype, type BuildArchetype, type RequirementsDraft } from '@/types/knowledgeBuilder';
+import { isBuildingMotherTree, isStoppedMotherTree, type useWorkbenchMotherTrees } from '@/lib/workbenchMotherTree';
+import { BUILD_ARCHETYPE_LABELS, BUILD_STOP_LABELS, isBuildArchetype, type BuildArchetype, type RequirementsDraft } from '@/types/knowledgeBuilder';
 import type { MotherTreeTrackPreference, ProjectMotherTreeSummary } from '@/types/motherTree';
 import type { ProjectSourceSummary } from '@/types/workbench';
 
@@ -39,13 +40,14 @@ export function ProjectKnowledgeIntake({
   const savedRequirements = initialBuild?.requirements;
   const initialRequirements = trimmedSubject === initialSubject && savedRequirements && Object.keys(savedRequirements).length
     ? savedRequirements : undefined;
-  const { list, hasActiveBuilds, pollError, create, resume } = motherTrees;
+  const { list, hasActiveBuilds, pollError, create, resume, cancel } = motherTrees;
   const active = list.data?.find(isBuildingMotherTree);
   const trackedBuild = trackedBuildId ? list.data?.find(tree => tree.id === trackedBuildId) : initialBuild;
   const candidate = trackedBuildId || initialBuild
-    ? trackedBuild : list.data?.find(tree => tree.status === 'FAILED');
-  const failed = !active && candidate?.status === 'FAILED' ? candidate : undefined;
-  const busy = hasActiveBuilds || create.isPending || resume.isPending;
+    ? trackedBuild : list.data?.find(isStoppedMotherTree);
+  const stopped = !active && candidate && isStoppedMotherTree(candidate) ? candidate : undefined;
+  const busy = hasActiveBuilds || create.isPending || resume.isPending || cancel.isPending;
+  const cancellable = active ?? (stopped?.status === 'PAUSED' ? stopped : undefined);
   const sourceIds = selected.map(source => source.id);
   const words = selected.reduce((total, source) => total + source.word_count, 0);
   const units = selected.reduce((total, source) => total + source.unit_count, 0);
@@ -121,18 +123,27 @@ export function ProjectKnowledgeIntake({
         : <p className="um-wb-muted">{t(recommendation)}</p>}
     </header>
     {status && <p role="status" className="um-wb-muted">{status}</p>}
+    {active && <KnowledgeBuildProgress build={active} />}
+    {cancellable && <button type="button" className="um-agent-button justify-self-start"
+      disabled={cancel.isPending || resume.isPending} onClick={() => cancel.mutate(cancellable.id)}>
+      {t('取消构建')}
+    </button>}
     {pollError && hasActiveBuilds && <p role="status" className="um-wb-muted">
       {t('暂时无法更新构建进度，正在等待下次查询。')}
     </p>}
-    {failed && <div className="grid gap-2">
-      <p role="alert" className="um-wb-error">{failed.error_message || t('知识母树构建失败')}</p>
+    {stopped && <div className="grid gap-2">
+      {stopped.status === 'FAILED'
+        ? <p role="alert" className="um-wb-error">{stopped.error_message || t('知识母树构建失败')}</p>
+        : <p role="status" className="um-wb-muted">{t(BUILD_STOP_LABELS.get(stopped.stop_reason ?? '')
+          ?? (stopped.status === 'PAUSED' ? '构建已暂停' : '构建已取消'))}</p>}
+      <KnowledgeBuildProgress build={stopped} />
       <div className="um-wb-studio-tools">
-        {failed.can_resume && <button type="button" className="um-agent-button" disabled={busy}
-          onClick={() => resume.mutate(failed.id, { onSuccess: tree => onStartBuild?.(tree.id) })}>
+        {stopped.can_resume && <button type="button" className="um-agent-button" disabled={busy}
+          onClick={() => resume.mutate(stopped.id, { onSuccess: tree => onStartBuild?.(tree.id) })}>
           {t(resume.isPending ? '正在续建…' : '断点续建')}
         </button>}
-        {onRebuild && failed.id !== initialBuild?.id && <button type="button" className="um-agent-button" disabled={busy}
-          onClick={() => onRebuild(failed)}>{t('补充需求并重建')}</button>}
+        {onRebuild && stopped.id !== initialBuild?.id && <button type="button" className="um-agent-button" disabled={busy}
+          onClick={() => onRebuild(stopped)}>{t('补充需求并重建')}</button>}
       </div>
     </div>}
     <KnowledgeIntakeWizard key={trimmedSubject} subject={trimmedSubject} archetype={archetype} building={busy}

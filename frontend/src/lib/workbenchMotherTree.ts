@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { t } from '@/i18n';
 import { normalizeApiError } from '@/lib/apiError';
+import { cancelKnowledgeBuild } from '@/lib/knowledgeBuilderApi';
 import { createMotherTree, getMotherTreeStatus, graftMotherTree, listMotherTrees, resumeMotherTree } from '@/lib/motherTreeApi';
 import { learningKey } from '@/lib/projectLearning';
 import { queryKeys } from '@/lib/queryKeys';
@@ -12,6 +13,9 @@ import type { CreateMotherTreePayload, GraftMotherTreeResponse, ProjectMotherTre
 const POLL_DELAY = 2500;
 
 export const isBuildingMotherTree = ({ status }: ProjectMotherTreeSummary) => status === 'PENDING' || status === 'RUNNING';
+
+export const isStoppedMotherTree = ({ status }: ProjectMotherTreeSummary) =>
+  status === 'FAILED' || status === 'PAUSED' || status === 'CANCELLED';
 
 function graftFeedback(result: GraftMotherTreeResponse) {
   return [
@@ -36,10 +40,12 @@ export function useWorkbenchMotherTrees(projectId: number) {
     const poll = async () => {
       const active = client.getQueryData<ProjectMotherTreeSummary[]>(key)?.filter(isBuildingMotherTree);
       if (!active?.length) return;
+      const requested = new Map(active.map(row => [row.id, row] as const));
       const results = await Promise.allSettled(active.map(row => getMotherTreeStatus(row.id, controller.signal)));
       if (controller.signal.aborted) return;
       const updates = new Map(results.flatMap(result => result.status === 'fulfilled' ? [[result.value.id, result.value] as const] : []));
-      client.setQueryData<ProjectMotherTreeSummary[]>(key, rows => rows?.map(row => updates.get(row.id) ?? row));
+      client.setQueryData<ProjectMotherTreeSummary[]>(key, rows => rows?.map(row =>
+        requested.get(row.id) === row ? updates.get(row.id) ?? row : row));
       if ([...updates.values()].some(row => row.status === 'COMPLETED')) {
         void client.invalidateQueries({ queryKey: learningKey(userId, projectId) }, { cancelRefetch: false });
       }
@@ -71,6 +77,11 @@ export function useWorkbenchMotherTrees(projectId: number) {
     onSuccess: updateTree,
     onError: cause => reportError(cause, '知识母树续建失败，请重试。'),
   });
+  const cancel = useMutation({
+    mutationFn: cancelKnowledgeBuild,
+    onSuccess: updateTree,
+    onError: cause => reportError(cause, '知识母树取消失败，请重试。'),
+  });
   const graft = useMutation({
     mutationFn: ({ buildId, newSourceIds }: { buildId: string; newSourceIds: string[] }) =>
       graftMotherTree(buildId, { source_ids: newSourceIds }),
@@ -94,5 +105,5 @@ export function useWorkbenchMotherTrees(projectId: number) {
     onError: cause => reportError(cause, '知识母树增量更新失败，请重试。'),
   });
 
-  return { list, hasActiveBuilds, pollError, create, resume, graft };
+  return { list, hasActiveBuilds, pollError, create, resume, cancel, graft };
 }
