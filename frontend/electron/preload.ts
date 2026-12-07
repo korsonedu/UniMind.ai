@@ -20,6 +20,10 @@ ipcRenderer.on('desktop:resume', (_event, value: { reason: 'resume' | 'renderer-
 });
 contextBridge.exposeInMainWorld('unimindDesktop', {
   getState: () => invoke('getState'),
+  getCodexStatus: () => invoke('getCodexStatus'),
+  setCodexBridgeEnabled: (enabled: boolean) => invoke('setCodexBridgeEnabled', enabled),
+  runCodexChatCompletion: (payload: unknown) => invoke('runCodexChatCompletion', payload),
+  runCodexTask: (payload: unknown) => invoke('runCodexTask', payload),
   syncIdentity: () => invoke('syncIdentity'),
   startLogin: () => invoke('startLogin'),
   cancelLogin: () => invoke('cancelLogin'),

@@ -5,7 +5,10 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { OfflineLibrary, courseId } from './offline';
 import { DesktopUpdater } from './updater';
 import { DesktopAuth } from './auth';
-import { sameOrigin, validResource, validSource } from './security';
+import { isLoopbackSource, sameOrigin, validResource, validSource } from './security';
+import {
+  disableCodexBridge, getCodexStatus, runCodexChatCompletion, runCodexTask, setCodexBridgeEnabled,
+} from './codex-bridge';
 
 const RELEASE_URL = 'https://unimind-ai.com';
 const DEV_URL = 'http://127.0.0.1:5173';
@@ -117,12 +120,27 @@ function validPreference(key: string, value: unknown) {
   return false;
 }
 function installIPC() {
+  const localCodexActions = new Set(['setCodexBridgeEnabled', 'runCodexChatCompletion', 'runCodexTask']);
   const handlers: Record<string, (value: unknown) => unknown> = {
     getState: () => state(),
+    getCodexStatus: async () => {
+      const { localProxyUrl, ...status } = await getCodexStatus();
+      return isLoopbackSource(sourceUrl) && localProxyUrl ? { ...status, localProxyUrl } : status;
+    },
+    setCodexBridgeEnabled: (enabled: unknown) => {
+      if (typeof enabled !== 'boolean') throw new Error('本地 Codex 桥接开关必须为布尔值。');
+      return setCodexBridgeEnabled(enabled);
+    },
+    runCodexChatCompletion,
+    runCodexTask,
     syncIdentity: async () => { await offline.sync(); return state(); },
     startLogin: async () => { await auth.start(); return state(); },
     cancelLogin: async () => { await auth.cancel(); return state(); },
-    logout: async () => { try { await auth.logout(); } finally { await offline.logout(); } return state(); },
+    logout: async () => {
+      disableCodexBridge();
+      try { await auth.logout(); } finally { await offline.logout(); }
+      return state();
+    },
     updatePreferences: async (value: unknown) => {
       if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('无效桌面设置');
       if (!Object.entries(value).every(([key, setting]) => validPreference(key, setting))) throw new Error('无效桌面设置');
@@ -153,6 +171,9 @@ function installIPC() {
   for (const [name, handler] of Object.entries(handlers)) ipcMain.handle(`desktop:${name}`, async (event, ...args) => {
     const window = BrowserWindow.fromWebContents(event.sender);
     if (!window || !mainWindows.has(window) || event.senderFrame !== window.webContents.mainFrame || !sameOrigin(sourceUrl, event.senderFrame.url)) throw new Error(nt('不受信任的桌面请求'));
+    if (localCodexActions.has(name) && !isLoopbackSource(event.senderFrame.url)) {
+      throw new Error(nt('本地 Codex 桥接需要连接本机 UniMind 服务。'));
+    }
     try { return await handler(args[0]); }
     catch (error) { if (error instanceof Error) error.message = nt(error.message); throw error; }
   });
@@ -296,6 +317,7 @@ function createMainWindow(): void {
   window.on('unresponsive', () => { void offerRecovery(window); });
   window.on('closed', () => {
     mainWindows.delete(window);
+    if (!mainWindows.size) disableCodexBridge();
     if (mainWindow === window) mainWindow = [...mainWindows.keys()].pop() ?? null;
   });
   void window.loadURL(source).catch(() => {});
@@ -397,7 +419,10 @@ if (!gotLock) {
 } else {
   let desktopReady = false;
   let pendingDeepLink = process.argv.find(arg => arg.startsWith('unimind://')) || '';
-  app.on('before-quit', () => { quitting = true; });
+  app.on('before-quit', () => {
+    quitting = true;
+    disableCodexBridge();
+  });
   app.on('will-quit', () => globalShortcut.unregisterAll());
   app.on('open-url', (event, url) => { event.preventDefault(); if (desktopReady) deepLink(url); else pendingDeepLink = url; });
   app.on('second-instance', (_event, argv) => {
@@ -443,9 +468,12 @@ if (!gotLock) {
       if (offlineWindow) offlineWindow.webContents.reload();
     });
     if (app.isPackaged && !previewMode()) app.setAsDefaultProtocolClient('unimind');
-    session.defaultSession.cookies.on('changed', (_event, cookie) => {
+    session.defaultSession.cookies.on('changed', (_event, cookie, cause, removed) => {
       const domain = cookie.domain?.replace(/^\./, '');
-      if (cookie.name === 'auth_token' && domain && (new URL(sourceUrl).hostname === domain || new URL(sourceUrl).hostname.endsWith(`.${domain}`))) void offline.lock().catch(() => {});
+      if (cookie.name === 'auth_token' && domain && (new URL(sourceUrl).hostname === domain || new URL(sourceUrl).hostname.endsWith(`.${domain}`))) {
+        if (removed && cause !== 'overwrite') disableCodexBridge();
+        void offline.lock().catch(() => {});
+      }
     });
     installMenu();
     installSecurity();

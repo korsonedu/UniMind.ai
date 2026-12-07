@@ -1,5 +1,6 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import api from './api';
+import { hasInstanceLocalCodex } from './llmConfig';
 import { queryKeys } from './queryKeys';
 import type {
   ProjectSourceCounts, ProjectSourceDetail, ProjectSourceList, ProjectSourceSummary, WorkbenchOverview,
@@ -111,7 +112,7 @@ export function useWorkbenchOverview(projectId: number, sources: ProjectSourceSu
   const query = (generate: boolean) => ({
     queryKey: queryKeys.workbench.overview(projectId, selection, generate),
     queryFn: async () => (generate
-      ? await api.post<WorkbenchOverview>(overviewUrl(projectId), undefined, { timeout: 90_000 })
+      ? await api.post<WorkbenchOverview>(overviewUrl(projectId), undefined, { timeout: hasInstanceLocalCodex() ? 130_000 : 90_000 })
       : await api.get<WorkbenchOverview>(overviewUrl(projectId))).data,
     enabled: sources.length > 0,
     staleTime: Infinity,

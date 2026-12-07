@@ -1,5 +1,5 @@
 import { getLocale, t } from '@/i18n';
-import axios, { AxiosHeaders, type AxiosRequestConfig } from 'axios';
+import axios, { AxiosHeaders, type AxiosRequestConfig, type AxiosResponse } from 'axios';
 import { Preferences } from '@capacitor/preferences';
 import { isNativeOffline, setNativeOffline, OFFLINE_MESSAGE } from './offlineSession';
 import { getServerOrigin } from './serverConfig';
@@ -7,8 +7,10 @@ import { toast } from 'sonner';
 import { getLoginPath } from './routing';
 import { getApiBaseUrl, getRegisteredAuthToken, isNativePlatform } from './serverConfig';
 import { activeWorkspace, setActiveWorkspace, spaceStorageKey } from './activeWorkspace';
+import type { LearningAccess } from '@/types/learning';
 import {
-  currentLLMContext, getCustomLLMHeaders, isLoopbackHost, LLMConfigurationError, LLM_HEADER_NAMES, usesViteApiProxy,
+  currentLLMContext, getRequestLLMHeaders, hasInstanceLocalCodex, isLocalCodexBackend, isLoopbackHost, LLMConfigurationError,
+  LLM_HEADER_NAMES, LOCAL_CODEX_BACKEND_MESSAGE, recordInstanceComputeSource, usesViteApiProxy,
 } from './llmConfig';
 
 const api = axios.create({
@@ -19,20 +21,43 @@ const api = axios.create({
 
 const llmHeaderNames = Object.values(LLM_HEADER_NAMES);
 const llmTestPath = '/users/learning/llm-test/';
+const learningAccessPath = '/users/learning/access/';
 const aiComputePaths = [
   /^\/ai\/(?:dsh\/)?chat\/(?:stream\/)?$/,
   /^\/ai\/projects\/\d+\/studio\/(?:[a-f0-9-]+\/submit-quiz\/)?$/i,
   /^\/ai\/projects\/\d+\/question-banks\/[a-f0-9-]+\/(?:items\/[a-f0-9-]+\/answer\/|exam-submit\/)$/i,
 ];
 
-function llmRequestPath(destination: URL): string | null {
+function appApiPath(destination: URL): string | null {
   if (destination.username || destination.password) return null;
   const apiBase = new URL(getApiBaseUrl(), window.location.href);
   if (destination.origin !== apiBase.origin) return null;
   const prefix = apiBase.pathname.replace(/\/$/, '');
   if (!destination.pathname.startsWith(`${prefix}/`)) return null;
-  const path = destination.pathname.slice(prefix.length);
-  return path === llmTestPath || aiComputePaths.some(pattern => pattern.test(path)) ? path : null;
+  return destination.pathname.slice(prefix.length);
+}
+
+function llmRequestPath(destination: URL): string | null {
+  const path = appApiPath(destination);
+  return path && (path === llmTestPath || aiComputePaths.some(pattern => pattern.test(path))) ? path : null;
+}
+
+function observeInstanceComputeSource(response: AxiosResponse): void {
+  const responseUrl: unknown = response.request?.responseURL;
+  const url = typeof responseUrl === 'string' && responseUrl ? responseUrl : api.getUri(response.config);
+  const destination = new URL(url, window.location.href);
+  const path = appApiPath(destination);
+  if (!path) return;
+
+  const access = path === learningAccessPath && response.status >= 200 && response.status < 300
+    ? response.data as LearningAccess | undefined
+    : undefined;
+  const source = Object.entries(response.headers).find(([name]) => name.toLowerCase() === 'x-unimind-compute-source')?.[1]
+    ?? access?.instance_compute_source;
+  // Only LearningAccess reports normal instance mode when the marker is absent.
+  if (source === 'local_codex' || access?.ai_usage) {
+    recordInstanceComputeSource(destination.origin, source);
+  }
 }
 
 function validateLLMRequest(destination: URL, headers: Record<string, string>, context: ReturnType<typeof currentLLMContext>) {
@@ -40,6 +65,9 @@ function validateLLMRequest(destination: URL, headers: Record<string, string>, c
   if (!current.accountId || current.accountId !== context.accountId || current.serverOrigin !== context.serverOrigin
     || current.storageKey !== context.storageKey) {
     throw new LLMConfigurationError(t('当前算力设置已变更，请重新发起请求。'));
+  }
+  if (headers[LLM_HEADER_NAMES.mode]?.trim() === 'local_codex' && !isLocalCodexBackend()) {
+    throw new LLMConfigurationError(t(LOCAL_CODEX_BACKEND_MESSAGE));
   }
   const secureTransport = destination.protocol === 'https:'
     || (destination.protocol === 'http:' && isLoopbackHost(destination.hostname));
@@ -59,6 +87,11 @@ function clearLLMHeaders(headers?: AxiosHeaders) {
 let nativeRefresh: { credential: string; request: Promise<string> } | null = null;
 let desktopRefresh: Promise<void> | null = null;
 let desktopSigningOut = false;
+
+export function usesDesktopBrowserAuth(): boolean {
+  // The local Electron development build has no registered browser callback.
+  return !!window.unimindDesktop && !(import.meta.env.DEV && isLocalCodexBackend());
+}
 
 function refreshDesktopSession(): Promise<void> {
   if (!desktopRefresh) {
@@ -84,7 +117,7 @@ function requestNativeRefresh(credential: string): Promise<string> {
 }
 
 export async function logoutSession(): Promise<void> {
-  if (window.unimindDesktop) {
+  if (usesDesktopBrowserAuth()) {
     desktopSigningOut = true;
     await desktopRefresh?.catch(() => {});
     try {
@@ -155,6 +188,7 @@ api.interceptors.request.use(async (config) => {
     // Web/Electron authenticate via httpOnly cookie (CookieTokenAuthentication) + CSRF.
     config.headers.set('X-CSRFToken', await getCsrfToken(background));
   }
+
   const destination = new URL(api.getUri(config), window.location.href);
   const path = config.method?.toLowerCase() === 'post' ? llmRequestPath(destination) : null;
   const explicitHeaders = path === llmTestPath && config.headers.has(LLM_HEADER_NAMES.mode)
@@ -164,7 +198,7 @@ api.interceptors.request.use(async (config) => {
     }))
     : null;
   clearLLMHeaders(config.headers);
-  const llmHeaders = path ? explicitHeaders ?? getCustomLLMHeaders() : {};
+  const llmHeaders = path && !hasInstanceLocalCodex() ? explicitHeaders ?? await getRequestLLMHeaders() : {};
   if (Object.keys(llmHeaders).length) {
     validateLLMRequest(destination, llmHeaders, llmContext);
     config.headers.set(llmHeaders);
@@ -176,6 +210,7 @@ api.interceptors.request.use(async (config) => {
 
 api.interceptors.response.use(
   async (response) => {
+    observeInstanceComputeSource(response);
     if (isNativePlatform()) {
       setNativeOffline(false);
       const id = JSON.parse(localStorage.getItem(spaceStorageKey('auth-storage')) || '{}').state?.user?.id;
@@ -186,6 +221,7 @@ api.interceptors.response.use(
     return response;
   },
   async (error) => {
+    if (axios.isAxiosError(error) && error.response) observeInstanceComputeSource(error.response);
     if (error instanceof LLMConfigurationError) return Promise.reject(error);
     if (error.config?.background) return Promise.reject(error);
     if (error.response?.status === 403 && error.response?.data?.code === 'workspace_unavailable') {
@@ -203,7 +239,7 @@ api.interceptors.response.use(
       return Promise.reject(error);
     }
     if (error.response?.status === 401 && error.config && error.config.url !== '/users/login/' && error.config.url !== '/users/login-by-code/') {
-      if (window.unimindDesktop && !desktopSigningOut && !error.config.desktopRetried && !error.config.signal?.aborted) {
+      if (usesDesktopBrowserAuth() && !desktopSigningOut && !error.config.desktopRetried && !error.config.signal?.aborted) {
         try {
           await refreshDesktopSession();
           if (desktopSigningOut) return Promise.reject(new axios.CanceledError());
@@ -277,7 +313,8 @@ api.interceptors.response.use(
   }
 );
 
-// Axios keeps the credential-bearing Request object on fetch results and errors.
+// The fetch adapter retains the Request object on Axios results and errors. Drop the
+// credential-bearing copies before callers receive them, after any session refresh.
 api.interceptors.response.use(
   (response) => {
     if (response.config.headers.has(LLM_HEADER_NAMES.apiKey)) {
@@ -343,7 +380,7 @@ export async function streamFetch(
   const destination = new URL(urlPath, window.location.href);
   const requestHeaders = AxiosHeaders.from({ ...headers, ...extraHeaders });
   clearLLMHeaders(requestHeaders);
-  const llmHeaders = llmRequestPath(destination) ? getCustomLLMHeaders() : {};
+  const llmHeaders = llmRequestPath(destination) ? await getRequestLLMHeaders() : {};
   const usesLLMHeaders = Object.keys(llmHeaders).length > 0;
   if (usesLLMHeaders) {
     validateLLMRequest(destination, llmHeaders, llmContext);

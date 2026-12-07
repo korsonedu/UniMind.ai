@@ -83,7 +83,8 @@ def _request_batch(texts):
             reported = details.get('model')
             log_ai_operation('knowledge_tree.embedding', success, round((monotonic() - started) * 1000),
                 'none' if success else error_category, metadata={
-                    'kind': 'embedding', 'model': config.EMBEDDING_MODEL, 'input_count': len(texts),
+                    'kind': 'embedding', 'credential_source': 'platform',
+                    'model': config.EMBEDDING_MODEL, 'input_count': len(texts),
                     'reported_model': reported if isinstance(reported, str) and len(reported) <= 160 else None,
                     **model_token_counts(details.get('usage')),
                 })

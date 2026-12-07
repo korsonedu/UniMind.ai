@@ -59,3 +59,27 @@ def test_prepared_completion_has_a_smaller_validated_output_contract(settings,tm
                 with pytest.raises(DshUnavailable):
                     run_structured('assistant.prism_complete','合成完成观察',reuse_prepared=True)
     assert sizes[1]<sizes[0]
+
+
+def test_instance_prism_uses_native_collector_with_prepared_schema(settings):
+    settings.DEBUG, settings.IS_PROD = True, False
+    settings.UNIMIND_LEARNING_RUNTIME = 'ulr'
+    settings.UNIMIND_LOCAL_CODEX_BRIDGE_ENABLED = True
+    settings.UNIMIND_LOCAL_CODEX_INSTANCE_URL = 'http://127.0.0.1:41125/v1/chat/completions'
+    settings.UNIMIND_LOCAL_CODEX_INSTANCE_TOKEN = 'test-instance-token' * 2
+    settings.UNIMIND_DSH_PYTHON = ''
+    result = {'behavior': [], 'memories': []}
+    reply = {'choices': [{'finish_reason': 'tool_calls', 'message': {'tool_calls': [{
+        'id': 'test-call',
+        'type': 'function',
+        'function': {'name': 'submit_learning_completion', 'arguments': json.dumps(result)},
+    }]}}]}
+
+    with patch('ai_engine.service.AIEngine.call_provider', return_value=reply) as provider, \
+            patch('ai_assistant.services.dsh_tasks.subprocess.Popen') as popen:
+        assert run_structured('assistant.prism_complete', '合成完成观察', reuse_prepared=True) == result
+
+    popen.assert_not_called()
+    schema = provider.call_args.kwargs['tools'][0]['function']['parameters']
+    assert 'features' not in schema['properties']
+    assert 'bindings' not in schema['properties']

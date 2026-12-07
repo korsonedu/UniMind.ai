@@ -3,13 +3,14 @@ import json
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
+from threading import Event
 from time import monotonic
 from uuid import uuid4
 
 from django.conf import settings
 from rest_framework.exceptions import APIException, PermissionDenied, ValidationError
 
-from ai_engine.config import XIAOYU_ARTIFACT_GENERATE, xiaoyu_artifact_glm_key
+from ai_engine.config import XIAOYU_ARTIFACT_GENERATE, instance_codex_config, xiaoyu_artifact_glm_key
 from ai_engine.observability import log_ai_operation
 from ai_engine.service import AICallError, AIEngine
 from ai_engine.tool_run import ToolReferenceError, ToolRunCoordinator
@@ -30,6 +31,7 @@ from ai_assistant.services.language import message_language
 from ai_assistant.services.learning_experiments import (
     EXPERIMENT_BUILDERS, EXERCISE_REQUEST, VISUAL_DEMO_REQUEST, experiment_stage_tool,
 )
+from ai_assistant.services.learning_experiment_review import LOCAL_CODEX_VISUAL_TIMEOUT_SECONDS
 from ai_assistant.services.learning_knowledge import probe_question_in_reply
 from ai_assistant.services.project_learning_tools import PROGRESS_STRATEGY_TOOL, planning_for_chat
 from ai_assistant.services.views.mechanics_scene import SCENE_PROMPT, is_mechanics_brief, render_mechanics_scene
@@ -143,6 +145,8 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
 
     started_at = monotonic()
     deadline = started_at + 120
+    local_codex = instance_codex_config() is not None
+    local_visual_review = local_codex and getattr(settings, 'UNIMIND_LEARNING_VISUAL_REVIEW_ENABLED', False)
     image_revision = settings.UNIMIND_XIAOYU_HTML_ARTIFACTS_ENABLED and bool(CODE_IMAGE_REVISION.search(message))
     image_request = settings.UNIMIND_XIAOYU_HTML_ARTIFACTS_ENABLED and (
         image_revision or bool(CODE_IMAGE_REQUEST.search(message)))
@@ -279,17 +283,17 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
                 direct_interaction = [tool for tool in tools if tool['function']['name'] in EXPERIMENT_BUILDERS]
         else:
             pace = paced_step(message, continuation, resolution)
-    standalone_glm_artifact = image_request and bool(xiaoyu_artifact_glm_key()) and not (
+    standalone_artifact = image_request and bool(local_codex or xiaoyu_artifact_glm_key()) and not (
         direct_interaction or pace or task or image_revision or scoped_sources or course_visual or workbench or project_id or continuation
         or current.metadata.get('chat_images') or SOURCE_REQUEST.search(message)
     )
     wants_experiment_design = bool(direct_interaction and EXPERIMENT_DESIGN_REQUEST.search(message))
-    structured_scene = standalone_glm_artifact and is_mechanics_brief(message)
+    structured_scene = standalone_artifact and is_mechanics_brief(message)
     image_instructions = load_xiaoyu_image_prompt() if image_request else ''
     artifact_prompt = ('你是 UniMind.ai 的小宇。交付一份可独立观看的成品。' + image_instructions
-                       if standalone_glm_artifact else '')
-    generation_operation = XIAOYU_ARTIFACT_GENERATE if standalone_glm_artifact else policy['operation']
-    if standalone_glm_artifact:
+                       if standalone_artifact else '')
+    generation_operation = XIAOYU_ARTIFACT_GENERATE if standalone_artifact else policy['operation']
+    if standalone_artifact:
         deadline = started_at + 90
     buffer_reply = bool(review or scoped_sources or memory_items or continuation or workbench is not None or image_request)
     permission_snapshot = permitted_tools(user, chat_context), planning_for_chat(user, chat_context)
@@ -796,7 +800,7 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
             offered = forced_tools
         elif not (task or project_change or program_phase or card_reply) and len(offered) < 8:
             offered = [*offered, CONTINUATION_TOOL]
-        if standalone_glm_artifact and not local_round and not program_phase:
+        if standalone_artifact and not local_round and not program_phase:
             offered, advertised_programs = [], []
         compact_experiment = False
         focused_repair = False
@@ -842,7 +846,7 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
                     offered, request_messages = [repair_tool], repair_messages
             if not focused_repair and request_bytes > policy['max_request_bytes']:
                 raise ULRTurnUnavailable('本轮问题和设计稿超过可处理范围。')
-        elif standalone_glm_artifact and not (card_reply or local_round or offered):
+        elif standalone_artifact and not (card_reply or local_round or offered):
             round_system = {'role': 'system', 'content': SCENE_PROMPT if structured_scene else artifact_prompt}
             request_messages = [round_system, *history_messages, question, ARTIFACT_PREFILL]
             if len(json.dumps({'messages': request_messages}, ensure_ascii=False).encode()) > policy['max_request_bytes']:
@@ -908,7 +912,7 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
 
             try:
                 max_tokens = policy['max_tokens']
-                if standalone_glm_artifact:
+                if standalone_artifact:
                     max_tokens = 8192
                 elif compact_experiment:
                     max_tokens = min(max_tokens, 5500)
@@ -1068,7 +1072,20 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
         for call in calls:
             if project_change and not attach_strategy:
                 raise ULRTurnUnavailable('准备完成后，请继续处理本轮回执。')
-            outcome, = coordinator.execute_batch([call], index + 1)
+            if local_visual_review and call.get('function', {}).get('name') == 'build_learning_experiment':
+                # Allow the existing browser preview, then one Codex visual review and its result handling.
+                tool_budget = 12 + LOCAL_CODEX_VISUAL_TIMEOUT_SECONDS + 3
+                execution = {'deadline': min(deadline, monotonic() + tool_budget),
+                             'cancelled': Event(), 'task_id': None}
+                coordinator.tool_timeout_seconds = tool_budget
+                coordinator.execution = execution
+                try:
+                    outcome, = coordinator.execute_batch([call], index + 1)
+                finally:
+                    execution['cancelled'].set()
+                    coordinator.execution = coordinator.tool_timeout_seconds = None
+            else:
+                outcome, = coordinator.execute_batch([call], index + 1)
             outcomes.append(outcome)
             tool_result = accept_tool_result(outcome, call)
             results.append({'role': 'tool', 'tool_call_id': outcome.call.call_id, 'content': tool_result})

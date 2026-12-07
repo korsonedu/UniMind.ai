@@ -5,7 +5,7 @@ from django.conf import settings
 from psycopg2.extensions import make_dsn
 from ai_engine.config import (
     EMBEDDING_MODEL, EMBEDDING_BASE_URL, EMBEDDING_API_KEY, EMBEDDING_DIMENSIONS,
-    get_model_for_task, use_user_llm_config,
+    get_model_for_task, instance_codex_config, use_user_llm_config,
 )
 from .ulr_config import standalone_ulr
 
@@ -20,10 +20,22 @@ logger = logging.getLogger(__name__)
 def _get_mem0_config(institution_id: int) -> dict:
     """Build mem0 config with pgvector backend for the given institution."""
     db = settings.DATABASES['default']
-    # The institution's shared memory manager must not retain request credentials.
-    with use_user_llm_config(None):
-        llm = get_model_for_task('memory.extract')
-    base_url = llm['base_url'].rstrip('/').removesuffix('/chat/completions')
+    if instance := instance_codex_config():
+        # Instantiate mem0's local-provider config without giving its SDK a bridge token.
+        llm = {'provider': 'lmstudio', 'config': {
+            'model': instance['model'], 'lmstudio_base_url': instance['base_url'].removesuffix('/chat/completions'),
+        }}
+    else:
+        # mem0 owns its SDK clients. Request-scoped keys belong in the pinned AIEngine transport.
+        with use_user_llm_config(None):
+            platform = get_model_for_task('memory.extract')
+        llm = {'provider': 'openai', 'config': {
+            'api_key': platform['api_key'],
+            'openai_base_url': platform['base_url'].rstrip('/').removesuffix('/chat/completions'),
+            'model': platform['model'],
+            'temperature': 0,
+            'max_tokens': 2000,
+        }}
     return {
         "vector_store": {
             "provider": "pgvector",
@@ -44,20 +56,19 @@ def _get_mem0_config(institution_id: int) -> dict:
                 "embedding_dims": EMBEDDING_DIMENSIONS,
             },
         },
-        "llm": {
-            "provider": "openai",
-            "config": {
-                "api_key": llm['api_key'],
-                "openai_base_url": base_url,
-                "model": llm['model'],
-                "temperature": 0,
-                "max_tokens": 2000,
-            },
-        },
+        "llm": llm,
         "history_db_path": str(Path(settings.BASE_DIR) / '.cache' / 'mem0' / f'history_inst_{int(institution_id)}.db'),
         "custom_instructions": "只提取用户明确陈述或确认的长期目标、偏好和学习事实。助手建议、示例和推测不能视作用户事实；临时问题和未确认的方案不要保存。",
         "version": "v1.1",
     }
+
+
+def _generate_codex_memory_response(messages, response_format=None):
+    from ai_engine.service import AIEngine
+
+    response = AIEngine.call_provider(messages, operation='memory.extract', temperature=0, max_tokens=2000,
+                                      _response_format=response_format, raise_on_error=True)
+    return AIEngine._extract_content(response)
 
 
 class TenantMemoryManager:
@@ -77,6 +88,10 @@ class TenantMemoryManager:
         if self._config.get('history_db_path'):
             Path(self._config['history_db_path']).parent.mkdir(parents=True, exist_ok=True)
         self.memory = Memory.from_config(self._config)
+        if instance_codex_config():
+            # Keep mem0's embedder and storage. Route its generation through the authenticated local transport.
+            self.memory.llm.client.close()
+            self.memory.llm.generate_response = _generate_codex_memory_response
 
     def close(self):
         try:

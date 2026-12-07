@@ -508,15 +508,22 @@ def test_ulr_continues_after_acceptance_and_stops_failed_verification(auth_clien
 
 
 @pytest.mark.django_db(transaction=True)
-@pytest.mark.parametrize(('category', 'long_history', 'repair_passes'), [
-    ('overlap', True, True), ('overlap', True, False), ('overlap', False, True), ('misleading', True, True),
+@pytest.mark.parametrize(('category', 'long_history', 'repair_passes', 'local_codex'), [
+    ('overlap', True, True, False), ('overlap', True, False, False), ('overlap', False, True, False),
+    ('misleading', True, True, False), ('overlap', True, True, True),
 ])
 def test_ulr_experiment_visual_repair_keeps_the_approved_design_and_checks(
-        auth_client, user, settings, category, long_history, repair_passes):
+        auth_client, user, settings, category, long_history, repair_passes, local_codex):
     settings.DEBUG = True
     settings.UNIMIND_LEARNING_RUNTIME = 'ulr'
     settings.UNIMIND_LEARNING_EXPERIMENTS_ENABLED = True
     settings.UNIMIND_CONTENT_INSTITUTION_ID = 'global'
+    if local_codex:
+        settings.IS_PROD = False
+        settings.UNIMIND_LEARNING_VISUAL_REVIEW_ENABLED = True
+        settings.UNIMIND_LOCAL_CODEX_BRIDGE_ENABLED = True
+        settings.UNIMIND_LOCAL_CODEX_INSTANCE_URL = 'http://127.0.0.1:41125/v1/chat/completions'
+        settings.UNIMIND_LOCAL_CODEX_INSTANCE_TOKEN = 'test-instance-token' * 2
     CourseStudentStatus.objects.create(user=user, is_course_student=True)
     WeeklyAIQuotaConfig.objects.update_or_create(pk=1, defaults={'course_calls': 20})
     bot, _ = Bot.objects.get_or_create(is_xiaoyu=True, defaults={'name': '小宇'})
@@ -563,14 +570,30 @@ def test_ulr_experiment_visual_repair_keeps_the_approved_design_and_checks(
         return [json.loads(frame[6:]) async for frame in response.streaming_content if frame.startswith(b'data: ')]
 
     final_preview = {'ok': True, 'visual_review': {'status': 'passed'}} if repair_passes else rejected
+    reviews = iter([rejected, final_preview])
+    executions = []
+
+    def show_preview(*args, **kwargs):
+        from time import monotonic
+        from ai_assistant.services.runtime.scope import current_execution
+
+        execution = current_execution()
+        if local_codex:
+            assert 45 < execution['deadline'] - monotonic() <= 60
+            executions.append(execution)
+        else:
+            assert execution is None
+        return next(reviews)
+
     with patch('ai_engine.service.AIEngine.call_provider', side_effect=model) as provider, \
             patch('ai_assistant.services.runtime.html_artifact_review.browser_preview', return_value={'ok': True}), \
-            patch('ai_assistant.services.learning_experiments.preview', side_effect=[rejected, final_preview]) as preview:
+            patch('ai_assistant.services.learning_experiments.preview', side_effect=show_preview) as preview:
         response = auth_client.post('/api/ai/chat/stream/', {'bot_id': bot.pk, 'conversation_id': str(uuid4()),
             'request_id': str(uuid4()), 'message': question}, format='json')
         final = async_to_sync(consume)(response)[-1]
 
     assert provider.call_count == 3
+    assert all(execution['cancelled'].is_set() for execution in executions)
     assert [call.args for call in preview.call_args_list] == [
         (design + '\n<script>' + code + '</script>', {}, checks) for code in (script, repaired)]
     cards = final['metadata']['dsh_cards']

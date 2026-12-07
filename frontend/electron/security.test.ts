@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { sameOrigin, validResource, validSource } from './security';
+import { isLoopbackSource, sameOrigin, validResource, validSource } from './security';
 
 test('navigation stays on the app origin', () => {
   const source = 'https://unimind-ai.com/xiaoyu';
@@ -43,4 +43,13 @@ test('http sources are development loopback only', () => {
   assert.equal(validSource('http://127.0.0.1:5175/xiaoyu', false), false);
   assert.equal(validSource('http://example.test/', true), false);
   assert.equal(validSource('https://name:secret@unimind-ai.com/', true), false);
+});
+
+test('Codex execution is limited to loopback renderer origins', () => {
+  for (const url of ['http://127.0.0.1:5173/billing', 'https://localhost:5173/', 'http://[::1]:5173/']) {
+    assert.equal(isLoopbackSource(url), true, url);
+  }
+  for (const url of ['https://unimind-ai.com/', 'https://localhost.example.test/', 'http://name@localhost/', 'file:///tmp/index.html']) {
+    assert.equal(isLoopbackSource(url), false, url);
+  }
 });

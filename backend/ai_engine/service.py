@@ -18,7 +18,9 @@ from .config import (
     get_timeout_policy, get_vision_model_for_task, messages_contain_images, normalize_reasoning_effort,
     timeout_tier, use_user_llm_config,
 )
-from .external_provider import post_external_completion
+from .external_provider import (
+    CodexExecutionError, local_codex_attempt_headers, post_external_completion, run_codex_execution,
+)
 from .observability import (
     MODEL_TIMEOUT_CATEGORIES, log_ai_operation, model_token_counts, record_ai_operation, runtime_observation,
 )
@@ -48,6 +50,16 @@ def _reject_credential_echo(value, credential):
     elif isinstance(value, list):
         for item in value:
             _reject_credential_echo(item, credential)
+
+
+def _mark_codex_result_progress(payload, attempt):
+    message = (payload.get('choices') or [{}])[0].get('message') or {}
+    if (message.get('content') or '').strip():
+        attempt.mark('first_content_at')
+        attempt.mark('last_valid_delta_at')
+    if any((call.get('function', {}).get('arguments') or '').strip() for call in message.get('tool_calls', ())):
+        attempt.mark('first_tool_delta_at')
+        attempt.mark('last_valid_delta_at')
 
 
 def _create_deepseek_session() -> requests.Session:
@@ -331,6 +343,7 @@ class AIEngine:
     @staticmethod
     def _build_body(config, messages, temperature, max_tokens, tools, tool_choice, stream=False, _preserve_tool_choice=False, _response_format=None):
         """构建 LLM 请求体。处理 DeepSeek thinking mode 对 tool_choice 的限制。"""
+        local_codex = config.get('credential_source') == 'local_codex'
         body = {
             "model": config['model'],
             "messages": messages,
@@ -343,18 +356,14 @@ class AIEngine:
             body["stream"] = True
         if tools is not None:
             body["tools"] = tools
-        thinking = config.get('thinking')
+        thinking = None if local_codex else config.get('thinking')
         if thinking:
             AIEngine._enable_thinking(body, thinking)
             # DeepSeek thinking mode 不支持 tool_choice="required"（只接受 auto/none），
             # 开启 thinking 时自动降级为 auto，避免结构化调用报 400。
             if tool_choice == "required":
                 tool_choice = "auto"
-        elif tool_choice == "required":
-            # thinking 模式不支持 required → 关 thinking
-            # xiaoyu 用 auto 不受影响，工作台 required 走此分支
-            body["thinking"] = {"type": "disabled"}
-        else:
+        elif not local_codex:
             # 显式设 disabled，防止 DeepSeek 默认启用 thinking，
             # 导致 reasoning_content 进入消息历史后与后续请求不一致
             body["thinking"] = {"type": "disabled"}
@@ -365,7 +374,7 @@ class AIEngine:
         #
         # 防御：thinking=disabled 时，剥离消息历史中残留的 reasoning_content，
         # 防止 DeepSeek API 因 thinking 状态与消息内容不一致而报 400
-        if body.get("thinking", {}).get("type") == "disabled":
+        if not thinking:
             body["messages"] = [
                 {k: v for k, v in m.items() if k != "reasoning_content"}
                 for m in messages
@@ -567,7 +576,21 @@ class AIEngine:
 
     @classmethod
     def _perform_provider_request(cls, config, headers, body, attempt, *, stream):
-        if config.get('credential_source', 'platform') != 'platform':
+        source = config.get('credential_source', 'platform')
+        if source == 'local_codex':
+            headers = local_codex_attempt_headers(headers, attempt)
+            if (not attempt.wants_text and attempt.trace['timeout_tier'] == 'structured_heavy'
+                    and (body.get('tools') or body.get('response_format'))):
+                try:
+                    payload = run_codex_execution(config, headers=headers, json=body, attempt=attempt)
+                except CodexExecutionError as error:
+                    raise AICallError(str(error), status_code=error.status_code, retryable=error.retryable,
+                                      error_category=error.error_category, upstream_status=error.upstream_status) from None
+                if payload is not None:
+                    _reject_credential_echo(payload, config['api_key'])
+                    _mark_codex_result_progress(payload, attempt)
+                    return 200, payload
+        if source != 'platform':
             with post_external_completion(config, headers=headers, json=body,
                                           timeout=attempt.request_timeout(), stream=True) as response:
                 return response.status_code, cls._read_provider_response(

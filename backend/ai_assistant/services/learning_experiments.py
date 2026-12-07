@@ -13,6 +13,7 @@ from rest_framework.exceptions import APIException, NotFound, PermissionDenied, 
 
 from ai_assistant.models import AIChatMessage
 from ai_assistant.services.views import learning_components
+from ai_engine.config import instance_codex_config
 from ai_engine.observability import log_ai_operation
 
 
@@ -188,12 +189,19 @@ def preview(html, state, checks, *, current=None, initial_selector=None):
                 'errors': [error.partition('\n')[0][:240] for error in report.get('errors', [])],
             })
     elif visual:
-        from .learning_experiment_review import reserve_review, review_screenshots
+        from .learning_experiment_review import LOCAL_CODEX_VISUAL_TIMEOUT_SECONDS, reserve_review, review_screenshots
+        from .runtime.scope import current_execution
         if not reserve_review(current):
             report.update(ok=False, visual_review={'status': 'budget_exhausted'})
             report.setdefault('errors', []).append('本轮视觉审查次数已用完或缺少当前提问授权，卡片尚未挂载。')
         else:
-            review = review_screenshots(frames)
+            execution = current_execution()
+            if instance_codex_config() and execution:
+                timeout = min(LOCAL_CODEX_VISUAL_TIMEOUT_SECONDS, execution['deadline'] - monotonic() - 2)
+                review = (review_screenshots(frames, timeout_seconds=timeout) if timeout > 0
+                          else {'status': 'unavailable', 'issues': []})
+            else:
+                review = review_screenshots(frames)
             report['visual_review'] = review
             report['note'] = '运行与截图审查均是局部验收，不证明公式、教学内容或未覆盖的操作状态正确。'
             if review['status'] != 'passed':

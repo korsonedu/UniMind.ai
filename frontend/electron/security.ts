@@ -1,10 +1,24 @@
+function isLocalHost(hostname: string): boolean {
+  return ['localhost', '127.0.0.1', '[::1]'].includes(hostname);
+}
+
+export function isLoopbackSource(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return !url.username && !url.password && ['http:', 'https:'].includes(url.protocol)
+      && isLocalHost(url.hostname);
+  } catch {
+    return false;
+  }
+}
+
 export function validSource(value: string, development: boolean): boolean {
   try {
     const url = new URL(value);
     if (url.username || url.password) return false;
     if (url.protocol === 'https:') return true;
     return development && url.protocol === 'http:'
-      && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+      && isLocalHost(url.hostname);
   } catch {
     return false;
   }

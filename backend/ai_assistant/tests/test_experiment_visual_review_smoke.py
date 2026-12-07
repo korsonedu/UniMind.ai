@@ -5,6 +5,8 @@ from copy import deepcopy
 import hashlib
 import json
 import struct
+from threading import Event
+from time import monotonic
 from unittest.mock import MagicMock, patch
 from uuid import uuid4
 import zlib
@@ -123,3 +125,56 @@ def test_invalid_or_unavailable_visual_review_never_passes():
         assert reviewer.review_screenshots(frames)['status'] == 'unavailable'
         assert reviewer.review_screenshots(frames)['status'] == 'unavailable'
     assert session.post.call_count == 2
+
+
+def test_instance_visual_review_uses_native_provider(settings):
+    settings.DEBUG, settings.IS_PROD = True, False
+    settings.UNIMIND_LEARNING_RUNTIME = 'ulr'
+    settings.UNIMIND_LOCAL_CODEX_BRIDGE_ENABLED = True
+    settings.UNIMIND_LOCAL_CODEX_INSTANCE_URL = 'http://127.0.0.1:41125/v1/chat/completions'
+    settings.UNIMIND_LOCAL_CODEX_INSTANCE_TOKEN = 'test-instance-token' * 2
+    verdict = {'choices': [{'message': {'content': '{"passed":true,"issues":[]}'}}]}
+
+    with patch.object(reviewer.AIEngine, 'call_provider', return_value=verdict) as provider, \
+            patch.object(reviewer.requests, 'Session') as session:
+        result = reviewer.review_screenshots(screenshots())
+
+    assert result['status'] == 'passed' and result['model'] == 'codex'
+    assert provider.call_args.kwargs['operation'] == 'assistant.experiment.visual_review.provider'
+    assert provider.call_args.kwargs['_response_format'] == {'type': 'json_object'}
+    session.assert_not_called()
+
+
+def test_instance_interactive_review_uses_remaining_tool_deadline(settings):
+    from ai_assistant.services.runtime.scope import generation_scope
+
+    settings.UNIMIND_LEARNING_VISUAL_REVIEW_ENABLED = True
+    deadline = monotonic() + 43
+    execution = {'deadline': deadline, 'cancelled': Event(), 'task_id': None}
+    with generation_scope(execution), patch.object(experiments, 'instance_codex_config', return_value={'mode': 'local_codex'}), \
+            patch.object(reviewer, 'reserve_review', return_value=True), \
+            patch.object(reviewer, 'review_screenshots', return_value={'status': 'passed'}) as review, \
+            patch('ai_assistant.services.learning_worker.run', return_value={'ok': True, 'screenshots': screenshots()}):
+        assert experiments.preview('<p>实验</p>', {}, [])['ok']
+    assert 35 < review.call_args.kwargs['timeout_seconds'] <= 41
+
+
+@pytest.mark.parametrize(('local_codex', 'remaining', 'review_budget', 'repair_budget'), [
+    (False, 90, 10, 30), (True, 90, 45, 45), (True, 55, 43, 43),
+])
+def test_static_visual_budgets_respect_instance_and_turn_deadline(local_codex, remaining, review_budget, repair_budget):
+    from ai_assistant.services.runtime import html_artifact_review as artifact
+
+    original = '```xiaoyu-artifact\n<figure>原图</figure>\n```'
+    repaired = original.replace('原图', '修订图')
+    reply = {'choices': [{'message': {'content': repaired}}]}
+    preview = {'ok': True, 'screenshots': [{}, {}]}
+    issues = {'issues': [{'frame_id': 'artifact-640', 'description': '图例遮挡'}]}
+    with patch.object(artifact, 'monotonic', return_value=100), \
+            patch.object(artifact, 'instance_codex_config', return_value={'mode': 'local_codex'} if local_codex else None), \
+            patch.object(artifact, 'browser_preview', side_effect=[preview, {'ok': True}]), \
+            patch.object(artifact, 'review_screenshots', return_value=issues) as review, \
+            patch.object(artifact.AIEngine, 'call_provider', return_value=reply) as repair:
+        assert artifact.review_and_refine(original, '测试', deadline=100 + remaining, check_active=lambda: None) == repaired
+    assert review.call_args.kwargs['timeout_seconds'] == review_budget
+    assert repair.call_args.kwargs['timeout_seconds'] == repair_budget

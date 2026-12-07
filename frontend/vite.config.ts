@@ -22,8 +22,8 @@ function getBuild(): string {
 
 const API_TARGET = process.env.UNIMIND_API_TARGET || 'http://127.0.0.1:8000'
 const apiTarget = new URL(API_TARGET)
-const secureApiTarget = (apiTarget.protocol === 'https:'
-  || (apiTarget.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(apiTarget.hostname)))
+const localApiTarget = ['http:', 'https:'].includes(apiTarget.protocol)
+  && ['127.0.0.1', 'localhost', '[::1]'].includes(apiTarget.hostname)
   && !apiTarget.username && !apiTarget.password
 
 // https://vite.dev/config/
@@ -118,6 +118,7 @@ export default defineConfig({
   define: {
     __APP_VERSION__: JSON.stringify(version),
     __APP_BUILD__: JSON.stringify(getBuild()),
-    'import.meta.env.VITE_SECURE_API_PROXY': JSON.stringify(String(secureApiTarget)),
+    'import.meta.env.VITE_LOCAL_CODEX_API_PROXY': JSON.stringify(String(localApiTarget)),
+    'import.meta.env.VITE_SECURE_API_PROXY': JSON.stringify(String(localApiTarget || apiTarget.protocol === 'https:')),
   },
 })

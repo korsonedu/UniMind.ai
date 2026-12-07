@@ -2,14 +2,16 @@ import uuid
 import logging
 import re
 import time
+from urllib.parse import urlsplit
 
+from django.conf import settings
 from django.http import JsonResponse
+from django.http.request import split_domain_port
 from django.views.debug import SafeExceptionReporterFilter
 from rest_framework.exceptions import ValidationError
 
 
 logger = logging.getLogger(__name__)
-
 
 _LLM_POST_PATHS = {
     '/api/ai/chat/', '/api/ai/chat/stream/',
@@ -24,11 +26,15 @@ _LLM_PROJECT_PATH = re.compile(
 _LLM_HEADERS = ('mode', 'api-key', 'base-url', 'model')
 _LLM_META = {f'HTTP_X_UNIMIND_LLM_{suffix.upper().replace("-", "_")}' for suffix in _LLM_HEADERS}
 _LLM_ASGI_HEADERS = {f'x-unimind-llm-{suffix}'.encode() for suffix in _LLM_HEADERS}
+_LOCAL_HOSTS = {'127.0.0.1', 'localhost', '::1'}
 
 
 class LLMExceptionReporterFilter(SafeExceptionReporterFilter):
+    """Omit frame locals for requests that supplied a provider credential."""
+
     def get_traceback_frame_variables(self, request, frame):
-        if getattr(request, 'has_user_llm_credentials', False):
+        if (getattr(request, 'has_user_llm_credentials', False)
+                or getattr(settings, 'UNIMIND_LOCAL_CODEX_INSTANCE_TOKEN', '')):
             return []
         return super().get_traceback_frame_variables(request, frame)
 
@@ -38,12 +44,15 @@ class UserLLMConfigMiddleware:
         self.get_response = get_response
 
     def __call__(self, request):
+        from ai_engine.config import instance_codex_config, parse_and_validate_user_llm_headers, use_user_llm_config
+
         custom_headers = _LLM_META.intersection(request.META)
         if not custom_headers:
             return self.get_response(request)
 
         headers = request.headers
-        request.has_user_llm_credentials = 'HTTP_X_UNIMIND_LLM_API_KEY' in custom_headers
+        if 'HTTP_X_UNIMIND_LLM_API_KEY' in custom_headers:
+            request.has_user_llm_credentials = True
         for name in custom_headers:
             request.META.pop(name)
         request.__dict__.pop('headers', None)
@@ -53,14 +62,20 @@ class UserLLMConfigMiddleware:
                 if name.lower().replace(b'_', b'-') not in _LLM_ASGI_HEADERS
             ]
 
+        # Instance-wide compute is selected at startup by the local process owner.
+        if instance_codex_config():
+            return self.get_response(request)
+
         path = request.path_info
         if request.method != 'POST' or not (path in _LLM_POST_PATHS or _LLM_PROJECT_PATH.fullmatch(path)):
             return self.get_response(request)
 
-        from ai_engine.config import parse_and_validate_user_llm_headers, use_user_llm_config
-
         try:
             config = parse_and_validate_user_llm_headers(headers)
+            if config and urlsplit(config['base_url']).hostname in _LOCAL_HOSTS:
+                host, _ = split_domain_port(request.get_host())
+                if host.strip('[]') not in _LOCAL_HOSTS or request.META.get('REMOTE_ADDR') not in ('127.0.0.1', '::1'):
+                    raise ValidationError('本机模型服务需要连接同一台设备上的 UniMind 后端。')
         except ValidationError as exc:
             return JsonResponse({'detail': exc.detail}, status=400)
 
@@ -80,6 +95,9 @@ class RequestIDMiddleware:
         self.get_response = get_response
 
     def __call__(self, request):
+        from ai_engine.config import instance_codex_config
+
+        local_instance = bool(instance_codex_config())
         incoming_request_id = request.META.get(self.header_name)
         request_id = str(incoming_request_id).strip() if incoming_request_id else ""
         if not request_id:
@@ -88,6 +106,8 @@ class RequestIDMiddleware:
         request.request_id = request_id
         response = self.get_response(request)
         response[self.response_header] = request_id
+        if local_instance:
+            response['X-UniMind-Compute-Source'] = 'local_codex'
         return response
 
 

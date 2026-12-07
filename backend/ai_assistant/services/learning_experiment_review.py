@@ -19,6 +19,10 @@ from ai_engine.observability import record_ai_operation
 from ai_engine.service import AICallError, AIEngine
 from ai_assistant.models import AIChatMessage
 
+
+LOCAL_CODEX_VISUAL_TIMEOUT_SECONDS = 45
+
+
 def reserve_review(current):
     if current is None:
         return False

@@ -9,7 +9,7 @@ from rest_framework.response import Response
 from rest_framework.throttling import UserRateThrottle
 from rest_framework.views import APIView
 
-from ai_engine.config import active_user_llm_config
+from ai_engine.config import effective_llm_config, instance_codex_config
 from ai_engine.external_provider import post_external_completion
 
 from .learning import active_grants, usage_info, is_course_student, active_addons, cohort_info, has_referral_membership
@@ -40,7 +40,8 @@ class MyLearningAccessView(APIView):
         from .workspaces.identity import account_user
         account = account_user(request.user)
         addons = active_addons(request.user)
-        return Response({'ai_usage': usage_info(request.user),
+        instance_source = {'instance_compute_source': 'local_codex'} if instance_codex_config() else {}
+        return Response({**instance_source, 'ai_usage': usage_info(request.user),
                          'is_course_student': is_course_student(request.user),
                          'referral_membership_expires_at': account.referral_membership_expires_at if has_referral_membership(account) else None,
                          'cohort': cohort_info(request.user),
@@ -60,15 +61,17 @@ class LLMTestView(APIView):
     throttle_classes = [LLMTestThrottle]
 
     def post(self, request):
-        config = active_user_llm_config()
+        config = effective_llm_config()
         if not config:
-            raise ValidationError({'detail': '请填写 DeepSeek API Key 后再测试。'})
+            raise ValidationError({'detail': '请填写 DeepSeek API Key 或启用本地 Codex 后再测试。'})
 
+        local_codex = config['mode'] == 'local_codex'
+        read_timeout, total_timeout = (60, 65) if local_codex else (15, 20)
         payload = {
             'model': config['model'],
-            'messages': [{'role': 'user', 'content': 'Ping'}],
+            'messages': [{'role': 'user', 'content': 'Reply only with pong.' if local_codex else 'Ping'}],
             'max_tokens': 1,
-            'thinking': {'type': 'disabled'},
+            **({} if local_codex else {'thinking': {'type': 'disabled'}}),
             'stream': False,
         }
         provider_errors = {
@@ -84,15 +87,16 @@ class LLMTestView(APIView):
             with post_external_completion(
                 config,
                 headers={'Authorization': f"Bearer {config['api_key']}", 'Content-Type': 'application/json'},
-                json=payload, timeout=(5, 15), stream=True,
+                json=payload, timeout=(5, read_timeout), stream=True,
             ) as response:
                 if response.status_code != 200:
-                    detail = provider_errors.get(response.status_code, 'DeepSeek 暂时无法完成连通性测试。')
+                    detail = ('本地 Codex 暂时无法完成连通性测试。' if local_codex
+                              else provider_errors.get(response.status_code, 'DeepSeek 暂时无法完成连通性测试。'))
                     return Response({'detail': detail}, status=status.HTTP_502_BAD_GATEWAY)
 
                 body = bytearray()
                 for chunk in response.iter_content(chunk_size=1):
-                    if monotonic() - started > 20:
+                    if monotonic() - started > total_timeout:
                         raise requests.Timeout
                     body.extend(chunk)
                     if len(body) > 64 * 1024:
@@ -103,10 +107,16 @@ class LLMTestView(APIView):
                 if not isinstance(choice, dict) or not isinstance(choice.get('message'), dict):
                     raise ValueError('Invalid completion probe response')
         except requests.Timeout:
-            return Response({'detail': 'DeepSeek 响应超时，请稍后重试。'}, status=status.HTTP_502_BAD_GATEWAY)
+            detail = ('本地 Codex 响应超时，请检查本机网络或稍后重试。' if local_codex
+                      else 'DeepSeek 响应超时，请稍后重试。')
+            return Response({'detail': detail}, status=status.HTTP_502_BAD_GATEWAY)
         except requests.RequestException:
-            return Response({'detail': '无法连接 DeepSeek，请检查网络。'}, status=status.HTTP_502_BAD_GATEWAY)
+            detail = ('无法连接本地 Codex，请检查桥接是否已启动。' if local_codex
+                      else '无法连接 DeepSeek，请检查网络。')
+            return Response({'detail': detail}, status=status.HTTP_502_BAD_GATEWAY)
         except ValueError:
-            return Response({'detail': 'DeepSeek 返回了无法识别的测试结果。'}, status=status.HTTP_502_BAD_GATEWAY)
+            provider_name = '本地 Codex' if local_codex else 'DeepSeek'
+            return Response({'detail': f'{provider_name} 返回了无法识别的测试结果。'},
+                            status=status.HTTP_502_BAD_GATEWAY)
 
         return Response({'ok': True, 'model': config['model'], 'latency_ms': round((monotonic() - started) * 1000)})
