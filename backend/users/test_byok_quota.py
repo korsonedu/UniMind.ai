@@ -428,7 +428,11 @@ def test_chat_keeps_byok_in_turn_worker(auth_client, exhausted_quota, settings, 
 
 
 @pytest.mark.django_db
-def test_platform_admin_usage_remains_separate_from_personal_usage(admin_user):
+def test_platform_admin_usage_remains_separate_from_personal_usage(admin_user, settings):
+    settings.UNIMIND_DIRECTUS_ADMIN_MAP = {
+        str(uuid4()): admin_user.pk,
+        str(uuid4()): admin_user.pk + 1,
+    }
     platform = reserve_ai_call(admin_user)
     assert platform.unlimited and platform.uses_platform_quota
     confirm_ai_call(platform)
