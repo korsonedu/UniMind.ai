@@ -134,7 +134,6 @@ function poll() {
       }
       if (job.status === 'review' && job.result?.questions?.length
           && (candidateTask.value === job.id || !Object.keys(changes.value).length)) reviewQuestions(job);
-      if (job.payload?.kind === 'report') studentReport.value = job.result;
       await loadJobs(jobs.value.page);
       stats.value = await props.api('teaching.stats');
     } catch (e) { if (!disposed) error.value = e instanceof Error ? e.message : '进度查询失败，点击刷新可恢复。'; }

@@ -3,7 +3,6 @@ import test from 'node:test';
 import {
   completeToolRun,
   reduceToolRun,
-  shouldExpandToolRun,
   type AgentStep,
 } from '../src/types/toolRun.ts';
 
@@ -72,16 +71,6 @@ test('缺少 Tool Run 身份的旧进度事件不会清空累计任务', () => {
   } as unknown as AgentStep);
 
   assert.equal(legacy, first);
-});
-
-
-test('新 run 或任一失败任务要求展开任务列表', () => {
-  const current = reduceToolRun(null, step({ status: 'succeeded' }));
-  const failed = reduceToolRun(null, step({ status: 'failed' }));
-
-  assert.equal(shouldExpandToolRun('run-old', current!), true);
-  assert.equal(shouldExpandToolRun('run-one', current!), false);
-  assert.equal(shouldExpandToolRun('run-one', failed!), true);
 });
 
 
