@@ -19,7 +19,7 @@ function getHeaderValue(headers: unknown, key: string): string | undefined {
  * 从 DRF 响应 payload 中提取人类可读的错误信息。
  * DRF 可能把 error/detail 序列化为字符串、数组、或嵌套对象。
  */
-function extractDRFMessage(payload: unknown): string | null {
+export function extractDRFMessage(payload: unknown): string | null {
   if (typeof payload === 'string') {
     const message = payload.trim();
     return message && !/^<!doctype\b|<(?:html|head|body)(?=[\s/>])/i.test(message) ? t(message) : null;

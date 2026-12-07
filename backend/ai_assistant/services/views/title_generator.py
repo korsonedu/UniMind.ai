@@ -12,6 +12,7 @@ from django.db import transaction
 from rest_framework.exceptions import PermissionDenied
 
 from ai_service import AIService
+from ai_engine.config import effective_llm_config
 from ai_engine.observability import observe_background
 
 logger = logging.getLogger(__name__)
@@ -173,7 +174,10 @@ def sync_generate_title(conversation_id, user_id, bot_id, *, expected_title='', 
                     title = result['title'].strip() or _fallback_title(user_msg)
                 except ValueError:
                     title = _fallback_title(user_msg)
-            elif getattr(settings, 'UNIMIND_DSH_TITLE_ENABLED', False) or getattr(settings, 'UNIMIND_DSH_GENERATION_ENABLED', False):
+            elif not effective_llm_config() and (
+                getattr(settings, 'UNIMIND_DSH_TITLE_ENABLED', False)
+                or getattr(settings, 'UNIMIND_DSH_GENERATION_ENABLED', False)
+            ):
                 try:
                     title = _generate_title_via_dsh(prompt) or _fallback_title(user_msg)
                 except Exception:

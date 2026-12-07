@@ -4,6 +4,7 @@ import ssl
 import logging
 import time
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
+from contextlib import nullcontext
 from functools import wraps
 
 import requests
@@ -11,13 +12,33 @@ from requests.adapters import HTTPAdapter
 from django.conf import settings
 from . import AIExecutionCancelled
 from .config import (
-    XIAOYU_ARTIFACT_GENERATE, get_model_for_task, get_vision_model_for_task, messages_contain_images, normalize_reasoning_effort,
+    XIAOYU_ARTIFACT_GENERATE, active_user_llm_config, effective_llm_config, get_model_for_task,
+    get_vision_model_for_task, messages_contain_images, normalize_reasoning_effort, use_user_llm_config,
 )
+from .external_provider import post_external_completion
 from .observability import model_token_counts, record_ai_operation, runtime_observation
 from .tool_policy import READ_ONLY_TOOLS
 
 
 logger = logging.getLogger(__name__)
+_JSON_ESCAPE = re.compile(r'\\(?:u([0-9a-fA-F]{4})|(["\\/]))')
+
+
+def _reject_credential_echo(value, credential):
+    if isinstance(value, str):
+        # OpenAI-compatible tool arguments can embed a second JSON document.
+        decoded = _JSON_ESCAPE.sub(
+            lambda match: chr(int(match[1], 16)) if match[1] else match[2], value,
+        ) if '\\' in value else value
+        if credential in value or credential in decoded:
+            raise ValueError('External model returned its request credential')
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            _reject_credential_echo(key, credential)
+            _reject_credential_echo(item, credential)
+    elif isinstance(value, list):
+        for item in value:
+            _reject_credential_echo(item, credential)
 
 
 def _create_deepseek_session() -> requests.Session:
@@ -315,7 +336,8 @@ class AIEngine:
         )
 
     @classmethod
-    def _read_provider_stream(cls, response, on_text, deadline, *, on_reasoning=None, trace=None, started_at=None):
+    def _read_provider_stream(cls, response, on_text, deadline, *, on_reasoning=None, trace=None,
+                              started_at=None, credential=None):
         text, reasoning, sent = '', '', 0
         reasoning_notified = False
         calls, usage, finish, model = {}, {}, None, None
@@ -328,6 +350,8 @@ class AIEngine:
             if data == b'[DONE]':
                 break
             packet = json.loads(data)
+            if credential:
+                _reject_credential_echo(packet, credential)
             model = packet.get('model') or model
             if trace is not None and isinstance(request_id := packet.get('id'), str):
                 trace.setdefault('provider_request_id', request_id[:128])
@@ -356,6 +380,14 @@ class AIEngine:
                         trace['first_content_ms'] = int((time.monotonic() - started_at) * 1000)
                     trace['content_chars'] = len(text)
                 clean = cls._strip_dsml(text, withhold_partial_marker=True)
+                if credential:
+                    _reject_credential_echo(text, credential)
+                    _reject_credential_echo(clean, credential)
+                    # Keep a possible credential prefix until the next SSE packet arrives.
+                    for length in range(min(len(credential) - 1, len(clean)), 0, -1):
+                        if clean.endswith(credential[:length]):
+                            clean = clean[:-length]
+                            break
                 if not cls._has_open_dsml(text) and len(clean) > sent:
                     on_text(clean[sent:])
                     sent = len(clean)
@@ -369,9 +401,15 @@ class AIEngine:
                     call['function'][field] += function.get(field) or ''
         if not finish:
             raise ValueError('Incomplete model stream')
-        return {'choices': [{'finish_reason': finish, 'message': {
+        payload = {'choices': [{'finish_reason': finish, 'message': {
             'content': text, 'reasoning_content': reasoning, 'tool_calls': [calls[key] for key in sorted(calls)],
         }}], 'usage': usage, **({'model': model} if model else {})}
+        if credential:
+            _reject_credential_echo(payload, credential)
+            clean = cls._strip_dsml(text, withhold_partial_marker=True)
+            if not cls._has_open_dsml(text) and len(clean) > sent:
+                on_text(clean[sent:])
+        return payload
 
     @classmethod
     def call_provider(
@@ -384,22 +422,26 @@ class AIEngine:
         from .circuit_breaker import AICircuitBreaker, CircuitBreakerError
         from .config import get_model_tier_for_operation
         started_at = time.monotonic()
-
-        try:
-            AICircuitBreaker.check(operation, model_tier=get_model_tier_for_operation(operation))
-        except CircuitBreakerError as e:
-            logger.warning("AI 熔断器已打开: operation=%s", operation)
-            if raise_on_error:
-                raise AICallError(
-                    str(e), status_code=503, retryable=True, error_category='circuit_open',
-                )
-            return None
-
         config = (
             get_vision_model_for_task(operation)
             if messages_contain_images(messages)
             else get_model_for_task(operation)
         )
+        credential_source = config.get('credential_source', 'platform')
+        credential = config['api_key'] if credential_source != 'platform' else None
+        model_tier = get_model_tier_for_operation(operation)
+
+        if not credential:
+            try:
+                AICircuitBreaker.check(operation, model_tier=model_tier)
+            except CircuitBreakerError as e:
+                logger.warning("AI 熔断器已打开: operation=%s", operation)
+                if raise_on_error:
+                    raise AICallError(
+                        str(e), status_code=503, retryable=True, error_category='circuit_open',
+                    ) from e
+                return None
+
         if not config['api_key']:
             msg = "LLM_API_KEY 未设置，AI 调用被跳过。"
             logger.error(msg)
@@ -409,7 +451,7 @@ class AIEngine:
                 success=False,
                 duration_ms=duration_ms,
                 error_category='config',
-                metadata={'reason': 'missing_api_key'},
+                metadata={'reason': 'missing_api_key', 'credential_source': credential_source},
             )
             if raise_on_error:
                 raise AICallError(msg, status_code=500, retryable=False, error_category='config')
@@ -417,11 +459,13 @@ class AIEngine:
 
         if timeout_seconds is None:
             timeout_seconds = max(10, int(getattr(settings, "LLM_REQUEST_TIMEOUT_SECONDS", 120) or 120))
-        if max_retries is None:
+        if credential:
+            max_retries = 0
+        elif max_retries is None:
             max_retries = max(0, int(getattr(settings, "LLM_REQUEST_MAX_RETRIES", 1) or 1))
 
         for attempt in range(max_retries + 1):
-            request_metadata = {'model': config['model']}
+            request_metadata = {'model': config['model'], 'credential_source': credential_source}
             try:
                 attempt_started_at = time.monotonic()
                 body = cls._build_body(config, messages, temperature, max_tokens, tools, tool_choice,
@@ -437,27 +481,34 @@ class AIEngine:
                     config['model'], operation, tool_choice, config.get('thinking'),
                 )
 
-                r = _session.post(
-                    config['base_url'],
-                    headers={
-                        "Authorization": f"Bearer {config['api_key'].strip()}",
-                        "Content-Type": "application/json"
-                    },
-                    json=body,
-                    timeout=timeout_seconds, **({'stream': True} if on_text is not None else {}),
-                )
-                if on_text is None:
-                    r.raise_for_status()
-                    payload = r.json()
+                headers = {
+                    'Authorization': f"Bearer {config['api_key'].strip()}",
+                    'Content-Type': 'application/json',
+                }
+                if credential:
+                    transport = post_external_completion(
+                        config, headers=headers, json=body, timeout=timeout_seconds, stream=on_text is not None,
+                    )
                 else:
-                    with r:
-                        r.raise_for_status()
+                    response = _session.post(
+                        config['base_url'], headers=headers, json=body, timeout=timeout_seconds,
+                        **({'stream': True} if on_text is not None else {}),
+                    )
+                    transport = response if on_text is not None else nullcontext(response)
+                with transport as r:
+                    r.raise_for_status()
+                    if on_text is None:
+                        payload = r.json()
+                        if credential:
+                            _reject_credential_echo(payload, credential)
+                    else:
                         trace = request_metadata if operation == XIAOYU_ARTIFACT_GENERATE else None
                         payload = cls._read_provider_stream(
                             r, on_text, attempt_started_at + timeout_seconds, on_reasoning=on_reasoning,
-                            trace=trace, started_at=attempt_started_at,
+                            trace=trace, started_at=attempt_started_at, credential=credential,
                         )
-                AICircuitBreaker.record_success(operation, model_tier=get_model_tier_for_operation(operation))
+                if not credential:
+                    AICircuitBreaker.record_success(operation, model_tier=model_tier)
                 duration_ms = int((time.monotonic() - started_at) * 1000)
                 usage = payload.get('usage', {}) if isinstance(payload, dict) else {}
                 reported_model = payload.get('model') if isinstance(payload, dict) else None
@@ -505,13 +556,14 @@ class AIEngine:
                 )
                 return payload
             except requests.Timeout as e:
-                AICircuitBreaker.record_failure(operation, model_tier=get_model_tier_for_operation(operation))
+                if not credential:
+                    AICircuitBreaker.record_failure(operation, model_tier=model_tier)
                 logger.warning(
                     "AI 调用超时: attempt=%s/%s timeout=%ss err=%s",
                     attempt + 1,
                     max_retries + 1,
                     timeout_seconds,
-                    e,
+                    type(e).__name__ if credential else e,
                 )
                 if attempt < max_retries:
                     time.sleep(min(2 ** attempt, 4))
@@ -531,13 +583,14 @@ class AIEngine:
                         status_code=504,
                         retryable=True,
                         error_category='timeout',
-                    ) from e
+                    ) from (None if credential else e)
                 return None
             except requests.HTTPError as e:
-                AICircuitBreaker.record_failure(operation, model_tier=get_model_tier_for_operation(operation))
+                if not credential:
+                    AICircuitBreaker.record_failure(operation, model_tier=model_tier)
                 response = getattr(e, "response", None)
                 status = response.status_code if response is not None else 502
-                detail = (response.text or "")[:500] if response is not None else ""
+                detail = (response.text or "")[:500] if response is not None and not credential else ""
                 retryable = status in {408, 409, 425, 429} or status >= 500
                 logger.error("AI HTTP异常: status=%s retryable=%s detail=%s", status, retryable, detail)
                 if retryable and attempt < max_retries:
@@ -567,11 +620,15 @@ class AIEngine:
                         retryable=retryable,
                         error_category=error_category,
                         upstream_status=status,
-                    ) from e
+                    ) from (None if credential else e)
                 return None
             except requests.RequestException as e:
-                AICircuitBreaker.record_failure(operation, model_tier=get_model_tier_for_operation(operation))
-                logger.warning("AI 网络异常: attempt=%s/%s err=%s", attempt + 1, max_retries + 1, e)
+                if not credential:
+                    AICircuitBreaker.record_failure(operation, model_tier=model_tier)
+                logger.warning(
+                    "AI 网络异常: attempt=%s/%s err=%s",
+                    attempt + 1, max_retries + 1, type(e).__name__ if credential else e,
+                )
                 if attempt < max_retries:
                     time.sleep(min(2 ** attempt, 4))
                     continue
@@ -590,10 +647,13 @@ class AIEngine:
                         status_code=503,
                         retryable=True,
                         error_category='network',
-                    ) from e
+                    ) from (None if credential else e)
                 return None
             except ValueError as e:
-                logger.exception("AI 返回 JSON 解析失败: %s", e)
+                if credential:
+                    logger.warning("外部模型返回无效结果: operation=%s", operation)
+                else:
+                    logger.exception("AI 返回 JSON 解析失败: %s", e)
                 msg = "AI 服务返回格式异常，请稍后重试。"
                 duration_ms = int((time.monotonic() - started_at) * 1000)
                 record_ai_operation(
@@ -609,12 +669,15 @@ class AIEngine:
                         status_code=502,
                         retryable=True,
                         error_category='invalid_json',
-                    ) from e
+                    ) from (None if credential else e)
                 return None
             except AIExecutionCancelled:
                 raise
             except Exception as e:
-                logger.exception("AI 调用异常: %s", e)
+                if credential:
+                    logger.warning("外部模型调用异常: operation=%s error=%s", operation, type(e).__name__)
+                else:
+                    logger.exception("AI 调用异常: %s", e)
                 duration_ms = int((time.monotonic() - started_at) * 1000)
                 record_ai_operation(
                     operation=operation,
@@ -629,7 +692,7 @@ class AIEngine:
                         status_code=500,
                         retryable=False,
                         error_category='unexpected',
-                    ) from e
+                    ) from (None if credential else e)
                 return None
 
     @classmethod
@@ -829,8 +892,14 @@ class AIEngine:
         """Execute a single tool call with a timeout. Returns the tool result
         as a JSON string, or a timeout error JSON string — never raises."""
         import json as _json
+        user_config = active_user_llm_config()
+
+        def invoke():
+            with use_user_llm_config(user_config):
+                return tool_executor(name, args)
+
         executor = ThreadPoolExecutor(max_workers=1)
-        future = executor.submit(tool_executor, name, args)
+        future = executor.submit(invoke)
         try:
             return future.result(timeout=timeout)
         except FutureTimeoutError:
@@ -985,6 +1054,7 @@ class AIEngine:
         from ai_assistant.services.ulr_config import standalone_ulr
 
         execution = current_execution() if standalone_ulr() else None
+        external = bool(effective_llm_config())
 
         all_messages = list(messages)
         accumulated_text = ""
@@ -1001,7 +1071,7 @@ class AIEngine:
         )
 
         for round_i in range(max_tool_rounds):
-            if execution:
+            if execution or external:
                 llm_started = time.monotonic()
                 round_ttft_ms = None
                 text_emitted_this_round = 0
@@ -1019,7 +1089,7 @@ class AIEngine:
                 response = cls.call_provider(
                     [*all_messages, coordinator.response_context()],
                     temperature, max_tokens, raise_on_error, operation, tools, tool_choice,
-                    timeout_seconds=max(0.001, execution['deadline'] - time.monotonic()),
+                    timeout_seconds=max(0.001, execution['deadline'] - time.monotonic()) if execution else None,
                     max_retries=0, on_text=emit_text,
                 )
                 check_execution(execution)
@@ -1031,10 +1101,10 @@ class AIEngine:
                 finish_reason = choice.get('finish_reason')
             else:
                 config = (
-            get_vision_model_for_task(operation)
-            if messages_contain_images(messages)
-            else get_model_for_task(operation)
-        )
+                    get_vision_model_for_task(operation)
+                    if messages_contain_images(messages)
+                    else get_model_for_task(operation)
+                )
                 if not config['api_key']:
                     if on_step:
                         on_step({"type": "error", "message": "LLM_API_KEY 未设置"})
@@ -1204,7 +1274,7 @@ class AIEngine:
             # 预先剥离 DSML，避免后续多处重复计算
             clean_accumulated = cls._strip_dsml(accumulated_text)
 
-            if execution and not cls._complete_tool_round(finish_reason, tool_calls, tools, tool_choice):
+            if (execution or external) and not cls._complete_tool_round(finish_reason, tool_calls, tools, tool_choice):
                 if raise_on_error:
                     raise AICallError('生成结果未完整返回。', error_category='incomplete')
                 return {'content': '', 'run_id': coordinator.run_id, 'finish_reason': 'incomplete'}

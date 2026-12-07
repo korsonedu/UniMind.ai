@@ -2,8 +2,12 @@ import { t, useLocale } from '@/i18n';
 import { useEffect, useState } from 'react';
 import api from '@/lib/api';
 import { Button } from '@/components/ui/button';
+import { Badge } from '@/components/ui/badge';
 import { Progress } from '@/components/ui/progress';
 import { ContactAdminModal } from '@/components/ContactAdminModal';
+import { ComputeSourceCard } from '@/components/settings/ComputeSourceCard';
+import { getLLMConfig } from '@/lib/llmConfig';
+import { useAuthStore } from '@/store/useAuthStore';
 import { useSystemStore } from '@/store/useSystemStore';
 import type { LearningAccess } from '@/types/learning';
 import { learningDate, learningPrice, learningReset } from '@/types/learning';
@@ -12,12 +16,18 @@ import '@/styles/settings.css';
 interface Order { id: number; product_name: string; status: string; amount_cents: number; created_at: string; }
 
 export function BillingPage() {
+  const accountId = useAuthStore(state => state.user?.account_id ?? state.user?.id);
+  return <BillingContent key={accountId} />;
+}
+
+function BillingContent() {
   const locale = useLocale();
   const setPageHeader = useSystemStore(state => state.setPageHeader);
   const [access, setAccess] = useState<LearningAccess | null>(null);
   const [orders, setOrders] = useState<Order[]>([]);
   const [error, setError] = useState('');
   const [contactOpen, setContactOpen] = useState(false);
+  const [llmConfig, setLLMConfig] = useState(getLLMConfig);
   useEffect(() => { setPageHeader(t('我的服务')); return () => setPageHeader(''); }, [setPageHeader, locale]);
   const load = () => {
     void Promise.all([api.get<LearningAccess>('/users/learning/access/'), api.get<Order[]>('/payments/orders/')])
@@ -39,14 +49,19 @@ export function BillingPage() {
         <h2 className="font-medium">{t('好友邀请会员')}</h2>
         <p className="mt-2 text-sm text-muted-foreground">{t('有效至 {0}', { 0: learningReset(referralExpiry) })}</p>
       </section>}
-      <section className="border-y py-6"><h2 className="font-medium">{t('本周 AI 问答')}</h2>
+      <section className="border-y py-6">
+        <div className="um-billing-ai-heading flex flex-wrap items-center gap-2">
+          <h2 className="font-medium">{t('本周 AI 问答')}</h2>
+          {llmConfig.mode === 'user_api_key' && <Badge variant="secondary">{t('当前使用：自有 DeepSeek API Key（免扣周额度）')}</Badge>}
+        </div>
         <p className="mt-2 text-sm text-muted-foreground">{t('个人空间与机构 Workspace 的学习内容独立，仅共用以下账号 AI 额度。')}</p>
         <p className="mt-3 text-2xl tabular-nums">{access.ai_usage.used}<span className="text-sm text-muted-foreground"> / {access.ai_usage.unlimited ? t('不限') : access.ai_usage.configured ? access.ai_usage.limit : t('待配置')} {t('次基础额度')}</span></p>
         {access.ai_usage.configured && !access.ai_usage.unlimited && <div className="mt-4 space-y-2"><div className="flex justify-between text-sm text-muted-foreground"><span>{t('基础额度已用')}</span><span className="tabular-nums">{usagePercent}%</span></div><Progress value={usagePercent} role="progressbar" aria-label={t('本周基础额度使用进度')} aria-valuemin={0} aria-valuemax={100} aria-valuenow={usagePercent} aria-valuetext={t('已用 {0} / {1} 次基础额度', { 0: access.ai_usage.used, 1: access.ai_usage.limit })} /></div>}
         <p className="mt-2 text-sm">{t('剩余可用：')}{access.ai_usage.unlimited ? t('不限') : t('{0} 次', { 0: access.ai_usage.remaining })}{access.ai_usage.addon_remaining > 0 && t('，其中已购额度 {0} 次', { 0: access.ai_usage.addon_remaining })}</p>
         <p className="mt-2 text-sm text-muted-foreground">{t('基础额度按上海时间自然周恢复，下次恢复：')}{learningReset(access.ai_usage.resets_at)}{t('。一次完整成功答复计一次，失败或取消不扣次。')}</p>
         {!access.ai_usage.configured && <p className="mt-2 text-sm text-muted-foreground">{t('基础周额度尚未配置，请联系我们确认。')}</p>}
-        {access.ai_usage.remaining === 0 && access.ai_usage.configured && <p className="mt-2 text-sm text-muted-foreground">{t('本周额度已用完，可以等待恢复或联系我们。')}</p>}
+        {llmConfig.mode === 'platform' && access.ai_usage.remaining === 0 && access.ai_usage.configured && <p className="mt-2 text-sm text-muted-foreground">{t('本周额度已用完，可以等待恢复或联系我们。')}</p>}
+        <ComputeSourceCard config={llmConfig} onConfigChange={setLLMConfig} usage={access.ai_usage} />
       </section>
       {access.addons.length > 0 && <section><h2 className="font-medium mb-3">{t('已购 AI 额度')}</h2><ul className="divide-y">{access.addons.map(addon => <li key={addon.id} className="py-4"><p>{addon.name}</p><p className="text-sm mt-2 text-muted-foreground">{t('剩余 {0} 次，有效至 {1}', { 0: Math.max(0, addon.ai_calls - addon.used_calls), 1: learningDate(addon.expires_at) })}</p></li>)}</ul></section>}
       <section><h2 className="font-medium mb-3">{t('购买记录')}</h2><ul className="divide-y">{orders.map(order => <li key={order.id} className="flex flex-wrap justify-between gap-3 py-4 text-sm"><div><p>{order.product_name}</p><p className="mt-1 text-muted-foreground">{learningDate(order.created_at)}</p></div><p>{learningPrice(order.amount_cents)} · {status[order.status] || order.status}</p></li>)}</ul>{!orders.length && <p className="text-sm text-muted-foreground">{t('暂无购买记录。线下课程付费不在此生成订单。')}</p>}</section>

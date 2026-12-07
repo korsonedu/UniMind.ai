@@ -1,5 +1,5 @@
 import { getLocale, t } from '@/i18n';
-import axios, { type AxiosRequestConfig } from 'axios';
+import axios, { AxiosHeaders, type AxiosRequestConfig } from 'axios';
 import { Preferences } from '@capacitor/preferences';
 import { isNativeOffline, setNativeOffline, OFFLINE_MESSAGE } from './offlineSession';
 import { getServerOrigin } from './serverConfig';
@@ -7,12 +7,54 @@ import { toast } from 'sonner';
 import { getLoginPath } from './routing';
 import { getApiBaseUrl, getRegisteredAuthToken, isNativePlatform } from './serverConfig';
 import { activeWorkspace, setActiveWorkspace, spaceStorageKey } from './activeWorkspace';
+import {
+  currentLLMContext, getCustomLLMHeaders, isLoopbackHost, LLMConfigurationError, LLM_HEADER_NAMES, usesViteApiProxy,
+} from './llmConfig';
 
 const api = axios.create({
   baseURL: getApiBaseUrl(),
   withCredentials: !isNativePlatform(),
   timeout: 30000,
 });
+
+const llmHeaderNames = Object.values(LLM_HEADER_NAMES);
+const llmTestPath = '/users/learning/llm-test/';
+const aiComputePaths = [
+  /^\/ai\/(?:dsh\/)?chat\/(?:stream\/)?$/,
+  /^\/ai\/projects\/\d+\/studio\/(?:[a-f0-9-]+\/submit-quiz\/)?$/i,
+  /^\/ai\/projects\/\d+\/question-banks\/[a-f0-9-]+\/(?:items\/[a-f0-9-]+\/answer\/|exam-submit\/)$/i,
+];
+
+function llmRequestPath(destination: URL): string | null {
+  if (destination.username || destination.password) return null;
+  const apiBase = new URL(getApiBaseUrl(), window.location.href);
+  if (destination.origin !== apiBase.origin) return null;
+  const prefix = apiBase.pathname.replace(/\/$/, '');
+  if (!destination.pathname.startsWith(`${prefix}/`)) return null;
+  const path = destination.pathname.slice(prefix.length);
+  return path === llmTestPath || aiComputePaths.some(pattern => pattern.test(path)) ? path : null;
+}
+
+function validateLLMRequest(destination: URL, headers: Record<string, string>, context: ReturnType<typeof currentLLMContext>) {
+  const current = currentLLMContext();
+  if (!current.accountId || current.accountId !== context.accountId || current.serverOrigin !== context.serverOrigin
+    || current.storageKey !== context.storageKey) {
+    throw new LLMConfigurationError(t('当前算力设置已变更，请重新发起请求。'));
+  }
+  const secureTransport = destination.protocol === 'https:'
+    || (destination.protocol === 'http:' && isLoopbackHost(destination.hostname));
+  if (!secureTransport || (usesViteApiProxy(destination) && import.meta.env.VITE_SECURE_API_PROXY !== 'true')) {
+    throw new LLMConfigurationError(t('发送自有 API Key 需要 HTTPS 或本机开发服务。'));
+  }
+  // Fetch may quote an invalid header value in its exception.
+  if (Object.values(headers).some(value => [...value].some(char => char.charCodeAt(0) < 33 || char.charCodeAt(0) > 126))) {
+    throw new LLMConfigurationError(t('算力设置中有无法发送的字符，请检查密钥和模型。'));
+  }
+}
+
+function clearLLMHeaders(headers?: AxiosHeaders) {
+  llmHeaderNames.forEach(name => headers?.delete(name));
+}
 
 let nativeRefresh: { credential: string; request: Promise<string> } | null = null;
 let desktopRefresh: Promise<void> | null = null;
@@ -87,6 +129,7 @@ export function getCsrfToken(background = false): Promise<string> {
 }
 
 api.interceptors.request.use(async (config) => {
+  const llmContext = currentLLMContext();
   config.headers.set('X-UniMind-Workspace', activeWorkspace());
   if (!config.headers.has('Accept-Language')) config.headers.set('Accept-Language', getLocale());
   const native = isNativePlatform();
@@ -112,6 +155,22 @@ api.interceptors.request.use(async (config) => {
     // Web/Electron authenticate via httpOnly cookie (CookieTokenAuthentication) + CSRF.
     config.headers.set('X-CSRFToken', await getCsrfToken(background));
   }
+  const destination = new URL(api.getUri(config), window.location.href);
+  const path = config.method?.toLowerCase() === 'post' ? llmRequestPath(destination) : null;
+  const explicitHeaders = path === llmTestPath && config.headers.has(LLM_HEADER_NAMES.mode)
+    ? Object.fromEntries(llmHeaderNames.flatMap(name => {
+      const value = config.headers.get(name);
+      return typeof value === 'string' ? [[name, value]] : [];
+    }))
+    : null;
+  clearLLMHeaders(config.headers);
+  const llmHeaders = path ? explicitHeaders ?? getCustomLLMHeaders() : {};
+  if (Object.keys(llmHeaders).length) {
+    validateLLMRequest(destination, llmHeaders, llmContext);
+    config.headers.set(llmHeaders);
+    config.adapter = 'fetch';
+    config.fetchOptions = { ...config.fetchOptions, redirect: 'error' };
+  }
   return config;
 });
 
@@ -127,6 +186,7 @@ api.interceptors.response.use(
     return response;
   },
   async (error) => {
+    if (error instanceof LLMConfigurationError) return Promise.reject(error);
     if (error.config?.background) return Promise.reject(error);
     if (error.response?.status === 403 && error.response?.data?.code === 'workspace_unavailable') {
       setActiveWorkspace(null);
@@ -217,6 +277,26 @@ api.interceptors.response.use(
   }
 );
 
+// Axios keeps the credential-bearing Request object on fetch results and errors.
+api.interceptors.response.use(
+  (response) => {
+    if (response.config.headers.has(LLM_HEADER_NAMES.apiKey)) {
+      clearLLMHeaders(response.config.headers);
+      delete response.request;
+    }
+    return response;
+  },
+  (error) => {
+    if (axios.isAxiosError(error) && error.config?.headers.has(LLM_HEADER_NAMES.apiKey)) {
+      clearLLMHeaders(error.config.headers);
+      delete error.request;
+      delete error.cause;
+      if (error.response) delete error.response.request;
+    }
+    return Promise.reject(error);
+  },
+);
+
 /**
  * Build fetch RequestInit for SSE streaming requests.
  * Injects the same context that axios interceptors provide:
@@ -233,6 +313,7 @@ export async function streamFetch(
   extraHeaders?: Record<string, string>,
 ): Promise<{ url: string; init: RequestInit }> {
   if (isNativeOffline()) { toast.info(t(OFFLINE_MESSAGE)); throw new Error(t(OFFLINE_MESSAGE)); }
+  const llmContext = currentLLMContext();
   const native = isNativePlatform();
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
@@ -248,8 +329,6 @@ export async function streamFetch(
   } else {
     headers['X-CSRFToken'] = await getCsrfToken();
   }
-  Object.assign(headers, extraHeaders);
-
   let urlPath = /^https?:\/\//i.test(path) ? path : path.startsWith('/') ? path : `/${path}`;
   if (native && /^https?:\/\//i.test(path) && new URL(path).origin !== getServerOrigin()) {
     throw new Error('Streaming requests must use the configured server origin');
@@ -261,12 +340,22 @@ export async function streamFetch(
       : urlPath;
     urlPath = `${apiBase}${relativePath}`;
   }
+  const destination = new URL(urlPath, window.location.href);
+  const requestHeaders = AxiosHeaders.from({ ...headers, ...extraHeaders });
+  clearLLMHeaders(requestHeaders);
+  const llmHeaders = llmRequestPath(destination) ? getCustomLLMHeaders() : {};
+  const usesLLMHeaders = Object.keys(llmHeaders).length > 0;
+  if (usesLLMHeaders) {
+    validateLLMRequest(destination, llmHeaders, llmContext);
+    requestHeaders.set(llmHeaders);
+  }
   return {
     url: urlPath,
     init: {
       method: 'POST',
-      headers,
+      headers: requestHeaders.toJSON(true) as Record<string, string>,
       credentials: native ? 'omit' : 'include',
+      ...(usesLLMHeaders && { redirect: 'error' }),
       body: body ? JSON.stringify(body) : undefined,
       signal,
     },

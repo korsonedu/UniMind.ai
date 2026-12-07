@@ -113,7 +113,9 @@ MIDDLEWARE = [
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
     "school_system.middleware.APIAccessLogMiddleware",
     "school_system.middleware.APIExceptionMiddleware",
+    "school_system.middleware.UserLLMConfigMiddleware",
 ]
+DEFAULT_EXCEPTION_REPORTER_FILTER = "school_system.middleware.LLMExceptionReporterFilter"
 
 ROOT_URLCONF = "school_system.urls"
 
@@ -218,7 +220,10 @@ if CORS_ALLOW_EXTENSION_ORIGINS:
         r"^moz-extension://[0-9a-fA-F-]+$",
     ]))
 from corsheaders.defaults import default_headers
-CORS_ALLOW_HEADERS = (*default_headers, 'x-unimind-workspace')
+CORS_ALLOW_HEADERS = (
+    *default_headers, 'x-unimind-workspace',
+    'x-unimind-llm-mode', 'x-unimind-llm-api-key', 'x-unimind-llm-model',
+)
 CORS_ALLOW_CREDENTIALS = _get_bool("CORS_ALLOW_CREDENTIALS", default=True)
 CSRF_TRUSTED_ORIGINS = _get_list("CSRF_TRUSTED_ORIGINS", [
     "http://localhost:5173", "http://127.0.0.1:5173",
@@ -670,6 +675,7 @@ if SENTRY_DSN:
     from sentry_sdk.integrations.django import DjangoIntegration
     from sentry_sdk.integrations.celery import CeleryIntegration
     from sentry_sdk.integrations.redis import RedisIntegration
+    from sentry_sdk.scrubber import DEFAULT_DENYLIST, EventScrubber
 
     sentry_sdk.init(
         dsn=SENTRY_DSN,
@@ -685,6 +691,13 @@ if SENTRY_DSN:
         traces_sample_rate=0.2 if IS_PROD else 1.0,
         send_default_pii=False,
         attach_stacktrace=True,
+        include_local_variables=False,
+        event_scrubber=EventScrubber(denylist=[
+            *DEFAULT_DENYLIST,
+            'x-unimind-llm-mode', 'x-unimind-llm-api-key', 'x-unimind-llm-base-url', 'x-unimind-llm-model',
+            'http_x_unimind_llm_mode', 'http_x_unimind_llm_api_key',
+            'http_x_unimind_llm_base_url', 'http_x_unimind_llm_model',
+        ]),
         before_send=lambda event, hint: event if IS_PROD else None,
     )
 

@@ -567,10 +567,14 @@
     background: var(--m-surface);
     box-shadow: var(--m-shadow-card);
   }
-  .um-billing-page > section > h2 {
+  .um-billing-page > section > h2,
+  .um-billing-page > section > .um-billing-ai-heading > h2 {
     font-size: 14px;
     font-weight: 500;
     color: var(--m-ink-muted);
+  }
+  .um-billing-page > section > h2,
+  .um-billing-page > section > .um-billing-ai-heading {
     margin-bottom: 8px;
   }
   .um-billing-page > section p {

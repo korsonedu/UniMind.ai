@@ -1,6 +1,6 @@
 from django.urls import path, include
 from .views_activity import LearningSessionView
-from .views_learning import RetiredLearningCatalogView, MyLearningAccessView
+from .views_learning import RetiredLearningCatalogView, MyLearningAccessView, LLMTestView
 from .views import (
     RegisterView, LoginView, LoginByCodeView, NativeSessionView, UserDetailView, UpdateProfileView,
     TourDismissView,
@@ -20,6 +20,7 @@ urlpatterns = [
     path('workspace/', include('users.workspaces.urls')),
     path('learning/catalog/', RetiredLearningCatalogView.as_view(), name='learning-catalog'),
     path('learning/access/', MyLearningAccessView.as_view(), name='learning-access'),
+    path('learning/llm-test/', LLMTestView.as_view(), name='learning-llm-test'),
     # Auth & profile
     path('desktop-auth/confirm/', desktop.confirm, name='desktop-auth-confirm'),
     path('desktop-auth/start/', desktop.start, name='desktop-auth-start'),

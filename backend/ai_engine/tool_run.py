@@ -11,6 +11,7 @@ from uuid import uuid4
 from django.db import connections
 from jsonschema import Draft202012Validator
 from . import AIExecutionCancelled
+from .config import active_user_llm_config, use_user_llm_config
 from .observability import runtime_observation
 
 
@@ -141,6 +142,7 @@ class ToolRunCoordinator:
         self.execution = execution
         self.strict_arguments = strict_arguments
         self._runtime_observation = runtime_observation.get()
+        self._user_llm_config = active_user_llm_config()
         self._seen_call_ids: set[str] = set()
         self._last_failed_by_tool: dict[str, str] = {}
         self._outcomes: list[ToolCallOutcome] = []
@@ -306,10 +308,11 @@ class ToolRunCoordinator:
         round_number: int,
     ):
         timeout = self.tool_timeout_seconds if self.tool_timeout_seconds is not None else TOOL_TIMEOUT_SECONDS
-        if self.execution:
+        execution = self.execution
+        if execution:
             from ai_assistant.services.dsh_scope import check_execution, generation_scope
-            check_execution(self.execution)
-            timeout = min(timeout, self.execution['deadline'] - time.monotonic())
+            check_execution(execution)
+            timeout = min(timeout, execution['deadline'] - time.monotonic())
 
         def invoke():
             thread_id = threading.get_ident()
@@ -317,7 +320,10 @@ class ToolRunCoordinator:
             with self._progress_lock:
                 self._active_progress[thread_id] = (call, round_number)
             try:
-                with generation_scope(self.execution) if self.execution else nullcontext():
+                with (
+                    use_user_llm_config(self._user_llm_config),
+                    generation_scope(execution) if execution else nullcontext(),
+                ):
                     return self.tool_executor(call.name, call.arguments)
             finally:
                 runtime_observation.reset(observation)
