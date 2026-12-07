@@ -37,6 +37,8 @@ export interface ProjectSourceSummary {
   summary: string;
   unit_count: number;
   word_count: number;
+  build_chunk_count?: number;
+  build_char_count?: number;
   aligned_atom_count?: number;
   duration_seconds: number;
   metadata: Record<string, unknown> & {

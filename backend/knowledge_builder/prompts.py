@@ -13,7 +13,8 @@ PROMPT_DIR = Path(__file__).resolve().parent.parent / 'prompts' / 'knowledge_bui
 # Fields moved into an immutable stage-level system_prompt so repeated calls share KV prefix cache.
 SYSTEM_PREFIX_KEYS = {
     'atom_generate': ('subject', 'requirements', 'profile', 'outline'),
-    'edge_classify': ('subject', 'requirements', 'profile', 'atom_catalog'),
+    'edge_classify': ('subject', 'profile'),
+    'edge_cycle_resolve': ('subject', 'profile'),
     'block_naming': ('subject', 'requirements', 'profile', 'block_outline'),
     'interblock_review': ('subject', 'requirements', 'profile', 'blocks'),
     'intrablock_steps': ('subject', 'requirements', 'profile', 'block_summaries'),

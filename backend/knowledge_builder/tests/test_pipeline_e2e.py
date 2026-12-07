@@ -6,6 +6,7 @@ from pathlib import Path
 from runpy import run_path
 
 import httpx
+import numpy as np
 import pytest
 from django.test import override_settings
 
@@ -448,6 +449,202 @@ def test_strong_cycle_repairs_stop_after_two_rounds(monkeypatch, semantic_fixtur
         run_build(build.pk)
     assert semantic_fixture.calls['edge_cycle_resolve'] == 2
     assert_failed(build, 'R1')
+
+
+@pytest.mark.parametrize('cycle_size', [3, 37])
+@override_settings(UNIMIND_LEARNING_RUNTIME='ulr')
+def test_large_atom_graph_repairs_only_local_pairs_through_native_collector(monkeypatch, cycle_size):
+    from knowledge_builder.archetypes import get_profile
+    from knowledge_builder.mother_tree_engine import _classify_edges
+    from knowledge_builder.prompts import ask
+    from knowledge_builder.validators import validate_edges
+
+    codes = [f'A{i:04d}' for i in range(76)]
+    atoms = [dict(
+        code=code, module_code='M1', name=f'学习内容 {code}', kind='概念', overview_role='concrete',
+        goal_statement='定义适用条件并推导直接结论。' * 16, key_elements=['定义', '适用条件'], prerequisites_hint=[],
+        parent_path='主题 > 内容', point_question='本条结论如何使用？' * 25, parent_question='本节问题如何解决？' * 25,
+    ) for code in codes]
+    cycle_codes = set(codes[:cycle_size])
+    cycle = list(zip(codes[:cycle_size], [*codes[1:cycle_size], codes[0]]))
+    cycle_by_pair = {tuple(sorted(edge)): edge for edge in cycle}
+    boundary = (codes[0], codes[-1])
+    weak_pairs = set()
+    repaired_batches = []
+    removed_pairs = set()
+
+    def provider(messages, *, tools, max_tokens, **kwargs):
+        tool = tools[0]['function']
+        name = tool['name']
+        payload = json.loads(messages[1]['content'].split('\n', 1)[1])
+        if name == 'edge_classify':
+            pairs = [tuple(sorted((left['code'], right['code']))) for left, right in payload['pairs']]
+            assert {code for pair in pairs for code in pair} == {atom['code'] for atom in payload['atom_catalog']}
+            assert len(pairs) <= 20
+            output = []
+            for pair in pairs:
+                if pair in cycle_by_pair:
+                    output.append(SemanticFixture.edge(*cycle_by_pair[pair], 'strong'))
+                elif cycle_codes.isdisjoint(pair) or pair == boundary:
+                    weak_pairs.add(pair)
+                    output.append(SemanticFixture.edge(*pair, 'weak'))
+                else:
+                    output.append(SemanticFixture.edge(*pair, 'none'))
+            result = {'edges': output}
+        elif name == 'edge_cycle_resolve':
+            pairs = {tuple(pair) for pair in payload['candidate_pairs']}
+            repaired_batches.append(pairs)
+            assert len(pairs) <= 30
+            assert pairs <= cycle_by_pair.keys()
+            assert {atom['code'] for atom in payload['atoms']} <= cycle_codes | {codes[-1]}
+            assert {tuple(sorted((edge['from_atom'], edge['to_atom']))) for edge in payload['current']} == pairs
+            assert tool['parameters']['properties']['edges']['maxItems'] == 30
+            # In the larger component, let a later batch make the edit.
+            if cycle_size <= 30 or len(repaired_batches) == 2:
+                removed_pairs.add(min(pairs))
+                repaired = SemanticFixture.edge(*min(pairs), 'none')
+                repaired['rationale'] = 'Chinchilla的N-D权衡是训练时扩展直接口径'
+                result = {'edges': [repaired]}
+            else:
+                result = {'edges': []}
+        else:
+            assert name == 'r1_shortcut_audit'
+            result = {'decisions': [dict(from_atom=edge['from_atom'], to_atom=edge['to_atom'], keep=True,
+                                         reason='实际使用来源结论') for edge in payload['candidates']]}
+        arguments = json.dumps(result, ensure_ascii=False)
+        assert len(arguments.encode()) < max_tokens
+        return {'choices': [{'finish_reason': 'tool_calls', 'message': {'tool_calls': [{
+            'function': {'name': name, 'arguments': arguments},
+        }]}}]}
+
+    monkeypatch.setattr(AIEngine, 'call_provider', provider)
+    profile = get_profile('institution_mechanism_theory')
+    result = _classify_edges(ask, {'subject': '历史大图谱', 'profile': profile.as_dict()}, atoms,
+                             {'namegoal': np.eye(len(atoms))}, profile, 'full')
+    assert [len(pairs) for pairs in repaired_batches] == ([3] if cycle_size == 3 else [30, 7])
+    assert (len(weak_pairs) > 100 if cycle_size == 3 else len(weak_pairs) > 30) and boundary in weak_pairs
+    assert {tuple(sorted((edge['from_atom'], edge['to_atom']))) for edge in result if edge['edge_strength'] == 'weak'} == weak_pairs
+    assert {(edge['from_atom'], edge['to_atom']) for edge in result if edge['edge_strength'] == 'strong'} == {
+        edge for pair, edge in cycle_by_pair.items() if pair not in removed_pairs
+    }
+    assert not validate_edges(result, atoms, profile, strict_rules=True)
+
+
+@pytest.mark.parametrize('reviewed_role', ['concrete', 'synthesis'])
+def test_unresolved_synthesis_role_review_preserves_strict_edges_and_resumes(reviewed_role):
+    from knowledge_builder.mother_tree_engine import CHECKPOINT_KEY, run_mother_tree_pipeline
+
+    fixture = SemanticFixture()
+    checkpoint = {}
+    reviews = []
+
+    def ask_fixture(name, payload, operation):
+        if name == 'synthesis_role_review':
+            assert payload['target']['code'] == 'A6'
+            assert {edge['from_atom'] for edge in payload['accepted_incoming']} == {'A5'}
+            assert all(atom.get('overview_role') != 'synthesis' for atom in payload['candidates'])
+            reviews.append(name)
+            return {'code': 'A6', 'overview_role': reviewed_role, 'rationale': '对比问题可在细点内独立讲授'}
+        result = fixture.ai(tool_name=name, operation=operation, raise_on_error=True,
+                            system_prompt='', user_prompt='输入数据\n' + json.dumps(payload))
+        if name == 'atom_generate':
+            for atom in result['atoms']:
+                if atom['code'] == 'A6':
+                    atom['overview_role'] = 'synthesis'
+        return result
+
+    def embed(texts):
+        return np.asarray([[.01, 1] if fixture.titles[1] in text else [1, .01] for text in texts])
+
+    options = dict(subject='微积分极限与连续性', ask_fn=ask_fixture, embed_fn=embed, checkpoint_store=checkpoint)
+    if reviewed_role == 'synthesis':
+        with pytest.raises(PipelineRepairExhaustedError, match='A6: synthesis atom requires'):
+            run_mother_tree_pipeline(**options)
+        assert reviews == ['synthesis_role_review']
+        assert 'atom_edges' not in checkpoint[CHECKPOINT_KEY]['stages']
+        return
+
+    def interrupt_after_edges(stage):
+        if stage == 'blocks':
+            raise RuntimeError('interrupted after edge checkpoint')
+
+    with pytest.raises(RuntimeError, match='interrupted after edge checkpoint'):
+        run_mother_tree_pipeline(on_stage=interrupt_after_edges, **options)
+    saved = checkpoint[CHECKPOINT_KEY]['stages']
+    assert saved['atom_edges']['concrete_atom_codes'] == ['A6']
+    assert next(atom for atom in saved['atoms']['atoms'] if atom['code'] == 'A6')['overview_role'] == 'synthesis'
+
+    result = run_mother_tree_pipeline(**options)
+    assert next(atom for atom in result.atoms if atom['code'] == 'A6')['overview_role'] == 'concrete'
+    assert {(edge['from_atom'], edge['to_atom']) for edge in result.atom_edges} == {
+        (f'A{i}', f'A{i + 1}') for i in range(1, 6)
+    }
+    assert reviews == ['synthesis_role_review']
+
+
+@pytest.mark.parametrize('retry_is_feasible', [False, True])
+def test_block_repair_retries_invalid_block_count_before_preserving_partition(retry_is_feasible):
+    from knowledge_builder.mother_tree_engine import _build_blocks, _scaled_block_bounds
+    from knowledge_builder.scale import derive_scale_budget
+    from knowledge_builder.source_corpus import SourceCorpus
+
+    fixture = SemanticFixture()
+    atoms = [atom for module in fixture.modules() if module['parent_code'] for atom in fixture.atoms(module, rich=True)]
+    order = [atom['code'] for atom in atoms]
+    bounds = _scaled_block_bounds(len(atoms), 'ungrounded', derive_scale_budget({}))
+    matrix = np.asarray([[1, .01]] * 3 + [[.01, 1]] * 3)
+    views = dict.fromkeys(('parent', 'point', 'namegoal'), matrix)
+    proposals = []
+    naming_calls = []
+
+    def ask_fixture(name, payload, operation):
+        if name == 'block_semantic_repair':
+            proposals.append([block['atom_codes'] for block in payload['blocks']])
+            if len(proposals) == 2:
+                assert payload['errors'] == ['block repair: block count outside size bounds']
+                if retry_is_feasible:
+                    return {'blocks': [dict(**block, short_title='复核后的分组',
+                                             core_question='如何理解这组目标？', is_entry_block=index == 0)
+                                       for index, block in enumerate(payload['blocks'])], 'actions': []}
+            return {'blocks': [dict(code='B01', atom_codes=order, short_title='导数基础',
+                                    core_question='如何理解导数基础？', is_entry_block=True)], 'actions': []}
+        assert name == 'block_naming'
+        naming_calls.append(payload)
+        return {'blocks': [dict(code=block['code'], short_title='导数基础', core_question='如何理解导数基础？',
+                                is_entry_block=index == 0, rationale='依据原有分组')
+                           for index, block in enumerate(payload['blocks'])]}
+
+    result = _build_blocks(ask_fixture, {}, atoms, [], views, SourceCorpus(), 'ungrounded', bounds)
+    assert bounds['min_blocks'] > 1
+    assert len(proposals) == 2
+    assert len(naming_calls) == (0 if retry_is_feasible else 1)
+    assert [block['atom_codes'] for block in result['blocks']] == proposals[0]
+    assert result['stats']['block_repair_actions'] == []
+
+
+def test_interblock_review_repairs_a_missing_pair_before_layering():
+    from knowledge_builder.archetypes import get_profile
+    from knowledge_builder.mother_tree_engine import _build_block_graph
+
+    blocks = [dict(code='B01', atom_codes=['A1']), dict(code='B02', atom_codes=['A2'])]
+    atoms = [dict(code='A1', name='导论'), dict(code='A2', name='推导')]
+    calls = []
+
+    def ask_fixture(name, payload, operation):
+        assert (name, operation) == ('interblock_review', 'knowledge_tree_block')
+        calls.append(payload)
+        if len(calls) == 1:
+            return {'entry_blocks': ['B01'], 'edges': []}
+        assert payload['pair_coverage_error'] == dict(
+            expected_row_count=1, missing_pairs=[['B01', 'B02']], unexpected_pairs=[], duplicate_pairs=[],
+        )
+        return {'entry_blocks': ['B01'], 'edges': [dict(from_block='B01', to_block='B02',
+                edge_kind='unidirectional', directness_score=5, rationale='前置定义供推导使用')]}
+
+    profile = get_profile('formula_derivation_chain')
+    graph = _build_block_graph(ask_fixture, {}, blocks, atoms, [], {'parent': np.eye(2)}, profile)
+    assert len(calls) == 2
+    assert {(edge['from_block'], edge['to_block']) for edge in graph['edges']} == {('B01', 'B02')}
 
 
 def test_atom_repairs_stop_after_two_rounds(semantic_fixture):
