@@ -299,6 +299,43 @@ draw();
     assert report['ok'], report
 
 
+def test_line_chart_keeps_scale_when_cursor_passes_an_unsampled_peak():
+    from ai_assistant.services.learning_experiment_preview import run
+
+    html = '''
+<div id="chart"></div>
+<input id="slider" type="range" min="0" max="1" step="0.5" value="0">
+<output id="reading"></output>
+<script>
+const slider = document.getElementById('slider'), chart = document.getElementById('chart');
+let axes;
+function draw() {
+  const position = Number(slider.value), value = 5 - (position - 0.5) ** 2 / 4;
+  unimind.chart(chart, {type: 'line', labels: ['0', '1'],
+    series: [{label: '读数', values: [4.9375, 4.9375]}], lineCursor: {position, value}});
+  const svg = chart.querySelector('svg'), marker = svg.querySelector('[data-chart-cursor]');
+  const ticks = Array.from(svg.querySelectorAll('text[text-anchor="end"]'));
+  const signature = ticks.map(tick => [tick.textContent, tick.getAttribute('x'), tick.getAttribute('y')]);
+  signature.push(svg.querySelector('polyline').getAttribute('points'));
+  if (axes && axes !== JSON.stringify(signature)) throw Error('游标改变了坐标轴或曲线位置');
+  axes = JSON.stringify(signature);
+  const [low, , high] = ticks.map(tick => Number(tick.textContent));
+  const y = Number(marker.getAttribute('cy'));
+  const tickY = index => Number(ticks[index].getAttribute('y')) - 4;
+  const actual = low + (tickY(0) - y) / (tickY(0) - tickY(2)) * (high - low);
+  if (Math.abs(value - actual) > 0.01 || y < 5 ||
+      y + 5 > svg.viewBox.baseVal.height) throw Error('游标未显示准确读数');
+  document.getElementById('reading').value = value;
+}
+slider.addEventListener('input', draw);
+draw();
+</script>'''
+    checks = [{'selector': '#slider', 'action': 'input', 'value': '0.5',
+               'expect_selector': '#reading', 'expect_text': '5'}]
+    report = run({'document': experiments.experiment_document(html, {}), 'checks': checks})
+    assert report['ok'], report
+
+
 @pytest.mark.parametrize('capture_screenshots', [False, True])
 def test_tall_balance_sheet_preview_and_screenshots(capture_screenshots):
     from ai_assistant.services.learning_experiment_preview import run

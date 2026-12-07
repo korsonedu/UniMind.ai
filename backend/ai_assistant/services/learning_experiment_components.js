@@ -82,17 +82,29 @@ function renderChart(host, options) {
       return node;
     };
     const values = config.series.flatMap(series => series.values);
-    if (config.lineCursor) values.push(config.lineCursor.value);
-    const magnitude = Math.max(...values.map(Math.abs)) || 1;
-    const low = Math.min(0, ...values.map(value => value / magnitude));
-    const high = Math.max(0, ...values.map(value => value / magnitude)) || (low === 0 ? 1 : 0);
+    let min = Math.min(0, ...values), max = Math.max(0, ...values);
+    const top = 12, desktopBottom = 148, bottom = width < 420 ? 108 : desktopBottom;
+    const cursorRadius = 4;
+    if (config.lineCursor) {
+      const {value} = config.lineCursor;
+      const magnitude = Math.max(-min, max) || 1;
+      // Let small between-sample extrema use the existing space outside the outer ticks.
+      const low = min / magnitude, high = max / magnitude || (low === 0 ? 1 : 0);
+      const margin = (high - low) * (top - cursorRadius - 2) / (desktopBottom - top);
+      if (value / magnitude < low - margin || value / magnitude > high + margin) {
+        min = Math.min(min, value);
+        max = Math.max(max, value);
+      }
+    }
+    const magnitude = Math.max(-min, max) || 1;
+    const low = min / magnitude, high = max / magnitude || (low === 0 ? 1 : 0);
     const format = value => Math.abs(value) >= 1e6 || (value !== 0 && Math.abs(value) < .001)
       ? value.toExponential(1) : new Intl.NumberFormat('zh-CN', {maximumSignificantDigits: 4}).format(value);
     const measure = document.createElement('canvas').getContext('2d');
     measure.font = `12px ${getComputedStyle(host).fontFamily}`;
     const ticks = [low, (low + high) / 2, high];
     const left = Math.ceil(Math.max(...ticks.map(value => measure.measureText(format(value * magnitude)).width))) + 10;
-    const right = width - 8, top = 12, bottom = width < 420 ? 108 : 148, band = (right - left) / config.labels.length;
+    const right = width - 8, band = (right - left) / config.labels.length;
     const y = value => bottom - (value / magnitude - low) / (high - low) * (bottom - top);
     const inset = Math.min(8, (right - left) / 4);
     const x = index => config.lineCursor
@@ -120,9 +132,10 @@ function renderChart(host, options) {
     if (config.lineCursor) {
       const {position, value} = config.lineCursor;
       const cursorX = x(position * (config.labels.length - 1));
-      add('line', {x1: cursorX, x2: cursorX, y1: top, y2: bottom,
+      const cursorY = y(value);
+      add('line', {x1: cursorX, x2: cursorX, y1: Math.min(top, cursorY), y2: Math.max(bottom, cursorY),
         stroke: 'var(--um-muted)', 'stroke-dasharray': '3 3'});
-      add('circle', {cx: cursorX, cy: y(value), r: 4, fill: 'var(--um-ink)', stroke: 'white',
+      add('circle', {cx: cursorX, cy: cursorY, r: cursorRadius, fill: 'var(--um-ink)', stroke: 'white',
         'stroke-width': 1.5, 'data-chart-cursor': ''});
     }
     let labelStride = 1;
