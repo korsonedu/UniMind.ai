@@ -31,8 +31,8 @@ export function ProjectKnowledgeGraph({
   const queryClient = useQueryClient();
   const detailKey = queryKeys.knowledgeBuilder.detail(buildId);
   const detail = useProjectKnowledgeBuild(buildId);
-  const knowledge = project.knowledge;
-  const stages = project.plan.stages;
+  const knowledge = project.knowledge?.builder?.build_id === buildId ? project.knowledge : undefined;
+  const stages = knowledge ? project.plan.stages : undefined;
   const { blockProgress, pathBlockIds, stageByBlock, targetBlockIds } =
     useMemo(() => getProjectGraphState(knowledge, stages), [knowledge, stages]);
   const workbench = mode === 'workbench';

@@ -1,45 +1,81 @@
 import { t, useLocale } from '@/i18n';
 import { useState } from 'react';
 import { inquireKnowledgeRequirements } from '@/lib/knowledgeBuilderApi';
-import type { BuildArchetype, IntakeMode, IntakeRequestPayload, IntakeResponsePayload, RequirementsDraft } from '@/types/knowledgeBuilder';
+import { BUILD_ARCHETYPE_LABELS, isBuildArchetype, type BuildArchetype, type IntakeCard,
+  type IntakeMode, type IntakeRequestPayload, type IntakeResponsePayload, type RequirementsDraft } from '@/types/knowledgeBuilder';
 import { Button } from '@/components/ui/button';
+import '@/styles/knowledge-builder.css';
 
 interface Props {
   subject: string;
   archetype: BuildArchetype;
   building: boolean;
-  onBuild: (requirements?: RequirementsDraft) => void;
+  buildDisabled?: boolean;
+  projectId?: number;
+  sourceIds?: string[];
+  initialRequirements?: Record<string, unknown>;
+  onBuild: (requirements: RequirementsDraft) => void;
 }
 
-const archetypeLabels: Record<BuildArchetype, string> = {
-  auto: '自动识别', institution_mechanism_theory: '制度 · 机制 · 理论辨析', formula_derivation_chain: '公式 · 推导 · 定量演绎',
-  taskflow_diagnostic_tree: '流程 · 排障 · 实务作业', case_synthesis_deduction: '案例 · 要件 · 综合推演',
-};
+const readString = (value: unknown) => typeof value === 'string' ? value : '';
+const readStrings = (value: unknown) => Array.isArray(value) ? value.filter(item => typeof item === 'string') : [];
 
-export function KnowledgeIntakeWizard({ subject, archetype, building, onBuild }: Props) {
+function savedBaseline(requirements?: Record<string, unknown>) {
+  const baseline = requirements?.baseline_summary;
+  return baseline && typeof baseline === 'object' ? baseline : {};
+}
+
+function savedCardAnswers(requirements?: Record<string, unknown>): NonNullable<IntakeRequestPayload['card_answers']> {
+  if (!requirements) return {};
+  const scope = readStrings(requirements.scope_inclusions);
+  const exclusions = readStrings(requirements.scope_exclusions);
+  return {
+    goal: { selected: [readString(requirements.learning_goal)].filter(Boolean), custom: '' },
+    scope: { selected: scope, custom: exclusions.map(value => `排除：${value}`).join('；') },
+    depth: { selected: [readString(requirements.depth_preference)].filter(Boolean), custom: '' },
+    prior_knowledge: { selected: [readString(requirements.learner_background)].filter(Boolean), custom: '' },
+  };
+}
+
+function cardOptions(card: IntakeCard, selected: string[]) {
+  const unmatched = selected.filter(value => !card.options.some(option => option.value === value));
+  return [...card.options, ...unmatched.map(value => ({ value, label: value, description: '' }))];
+}
+
+export function KnowledgeIntakeWizard({
+  subject, archetype, building, buildDisabled, projectId, sourceIds, initialRequirements, onBuild,
+}: Props) {
   useLocale();
   const [mode, setMode] = useState<IntakeMode>('card');
-  const [response, setResponse] = useState<IntakeResponsePayload | null>(null);
-  const [cardAnswers, setCardAnswers] = useState<NonNullable<IntakeRequestPayload['card_answers']>>({});
+  const context = JSON.stringify([projectId, sourceIds?.slice().sort()]);
+  const [intake, setIntake] = useState<{ context: string; response: IntakeResponsePayload }>();
+  const response = intake?.context === context ? intake.response : undefined;
+  const [cardAnswers, setCardAnswers] = useState(() => savedCardAnswers(initialRequirements));
   const [messages, setMessages] = useState<NonNullable<IntakeRequestPayload['messages']>>([]);
   const [chatInput, setChatInput] = useState('');
-  const [selfReport, setSelfReport] = useState('');
+  const [selfReport, setSelfReport] = useState(() => {
+    const baseline = savedBaseline(initialRequirements);
+    return 'self_report' in baseline ? readString(baseline.self_report) : '';
+  });
   const [diagnosticAnswers, setDiagnosticAnswers] = useState<Record<string, string>>({});
-  const [showDiagnostic, setShowDiagnostic] = useState(false);
+  const [showDiagnostic, setShowDiagnostic] = useState<boolean>();
   const [pending, setPending] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [error, setError] = useState('');
 
   const request = async (chat = false) => {
-    if (!subject.trim() || pending) return;
+    if (!subject.trim() || pending || building) return;
     const nextMessages = chat && chatInput.trim() ? [...messages, { role: 'user' as const, content: chatInput.trim() }] : messages;
     setPending(true); setError('');
     try {
       const result = await inquireKnowledgeRequirements({ subject: subject.trim(), mode, messages: nextMessages,
         card_answers: cardAnswers, self_report: selfReport,
+        ...(projectId === undefined ? {} : { project_id: projectId, source_ids: sourceIds ?? [] }),
         ...(response ? { diagnostic_questions: response.diagnostic_questions, diagnostic_answers: diagnosticAnswers } : {}),
       });
-      setResponse(previous => previous ? { ...result, cards: previous.cards } : result); setDirty(false);
+      setIntake({ context, response: result });
+      setDirty(false);
+      if (!response) setDiagnosticAnswers({});
       if (chat) { setMessages([...nextMessages, { role: 'assistant', content: result.assistant_reply }]); setChatInput(''); }
     } catch { setError('需求引导暂时未完成，请检查网络和内容访问配置后重试。'); }
     finally { setPending(false); }
@@ -52,6 +88,12 @@ export function KnowledgeIntakeWizard({ subject, archetype, building, onBuild }:
   const draft = response?.requirements_draft;
   const baseline = draft?.baseline_summary;
   const busy = pending || building;
+  const diagnosticVisible = showDiagnostic ?? (response?.needs_diagnostic || !!baseline?.answered_count);
+  const summary = draft ?? initialRequirements;
+  const summaryBaseline = savedBaseline(summary);
+  const summaryArchetype = summary?.recommended_archetype;
+  const displayArchetype = archetype === 'auto' && isBuildArchetype(summaryArchetype) ? summaryArchetype : archetype;
+  const scale = draft?.scale_budget;
 
   return <section className="kb-intake" aria-label={t('构建前需求引导')}>
     <div role="tablist" aria-label={t('需求引导模式')} className="kb-intake-tabs">
@@ -64,18 +106,23 @@ export function KnowledgeIntakeWizard({ subject, archetype, building, onBuild }:
     </div>}
     {mode === 'card' ? <div role="tabpanel" aria-label={t('卡片问答')}>
       {!response ? <Button type="button" disabled={busy || !subject.trim()} onClick={() => void request()}>{t('生成需求卡片')}</Button> : <div className="kb-intake-cards">
-        {response.cards.map(card => <fieldset key={card.id} className="kb-intake-card" disabled={busy}>
-          <legend>{card.title}</legend><p>{card.question}</p>
-          <div className="kb-intake-options">{card.options.map(option => {
-            const selected = cardAnswers[card.dimension]?.selected ?? [];
-            return <button type="button" key={option.value} aria-pressed={selected.includes(option.value)} title={option.description}
-              onClick={() => changeCard(card.dimension, card.multi_select
-                ? selected.includes(option.value) ? selected.filter(v => v !== option.value) : [...selected, option.value]
-                : [option.value])}>{option.label}<small>{option.description}</small></button>;
-          })}</div>
-          {card.allow_custom && <label>{t('补充要求')}<textarea value={cardAnswers[card.dimension]?.custom ?? ''}
-            onChange={e => changeCard(card.dimension, undefined, e.target.value)} placeholder={t('可填写教材版本、考纲、排除范围等')} /></label>}
-        </fieldset>)}
+        {response.cards.map(card => {
+          const selected = cardAnswers[card.dimension]?.selected ?? [];
+          return <fieldset key={card.id} className="kb-intake-card" disabled={busy}>
+            <legend>{card.title}</legend><p>{card.question}</p>
+            <div className="kb-intake-options">{cardOptions(card, selected).map(option => {
+              const isSelected = selected.includes(option.value);
+              const next = isSelected ? selected.filter(value => value !== option.value)
+                : card.multi_select ? [...selected, option.value] : [option.value];
+              return <button type="button" key={option.value} aria-pressed={isSelected} title={option.description}
+                onClick={() => changeCard(card.dimension, next)}>
+                {option.label}{option.description && <small>{option.description}</small>}
+              </button>;
+            })}</div>
+            {card.allow_custom && <label>{t('补充要求')}<textarea value={cardAnswers[card.dimension]?.custom ?? ''}
+              onChange={e => changeCard(card.dimension, undefined, e.target.value)} placeholder={t('可填写教材版本、考纲、排除范围等')} /></label>}
+          </fieldset>;
+        })}
       </div>}
     </div> : <div role="tabpanel" aria-label={t('详细需求对话')} className="kb-intake-chat">
       <div className="kb-intake-messages" aria-live="polite">{messages.length === 0 && <p>{t('可以粘贴考纲、说明教材版本，或从学习目标和薄弱章节开始。')}</p>}
@@ -85,8 +132,9 @@ export function KnowledgeIntakeWizard({ subject, archetype, building, onBuild }:
       <Button type="button" disabled={busy || !subject.trim() || !chatInput.trim()} onClick={() => void request(true)}>{t('发送并提炼需求')}</Button>
     </div>}
     {response && <>
-      <button type="button" className="kb-intake-link" onClick={() => setShowDiagnostic(v => !v)}>{showDiagnostic ? t('收起基础摸底') : t('测一测我的基础')}</button>
-      {(response.needs_diagnostic || showDiagnostic || !!baseline?.answered_count) && <section className="kb-intake-diagnostic" aria-label={t('基础摸底')}>
+      <button type="button" className="kb-intake-link" aria-expanded={diagnosticVisible}
+        onClick={() => setShowDiagnostic(!diagnosticVisible)}>{diagnosticVisible ? t('收起基础摸底') : t('测一测我的基础')}</button>
+      {diagnosticVisible && <section className="kb-intake-diagnostic" aria-label={t('基础摸底')}>
         <h3>{t('基础摸底（自述 + 快测）')}</h3>
         <label>{t('我已经懂了哪些 / 哪些还不熟')}<textarea value={selfReport} disabled={busy}
           onChange={e => { setSelfReport(e.target.value); setDirty(true); }} placeholder={t('学过货币银行学基础，但对 WACC 和 CAPM 计算不熟。')} /></label>
@@ -103,26 +151,39 @@ export function KnowledgeIntakeWizard({ subject, archetype, building, onBuild }:
         <Button type="button" disabled={busy || Object.keys(diagnosticAnswers).length === 0} onClick={() => void request()}>{t('提交快测并更新基础评估')}</Button>
         {!!baseline?.answered_count && !dirty && <p role="status">{t('已答 {0} 题，答对 {1} 题，正确率 {2}%。', { 0: baseline.answered_count, 1: baseline.correct_count, 2: Math.round(baseline.accuracy * 100) })}{baseline.entry_strategy}</p>}
       </section>}
-      <section className="kb-intake-summary" aria-label={t('构建需求确认单')} aria-live="polite">
-        <h3>{t('构建需求确认单')}</h3>
-        {dirty && <p>{t('有新的回答，请更新确认单后构建。')}</p>}
-        {draft && <dl>
-          <dt>{t('学习目的')}</dt><dd>{draft.learning_goal || t('待补充')}</dd>
-          <dt>{t('重点模块')}</dt><dd>{draft.scope_inclusions.join('、') || t('待补充')}</dd>
-          <dt>{t('暂不展开')}</dt><dd>{draft.scope_exclusions.join('、') || t('未指定')}</dd>
-          <dt>{t('推导深度')}</dt><dd>{draft.depth_preference || t('待补充')}</dd>
-          <dt>{t('已有基础')}</dt><dd>{draft.learner_background || t('待了解')}</dd>
-          <dt>{t('基础起点策略')}</dt><dd>{draft.baseline_summary.entry_strategy}</dd>
-          <dt>{t('推荐入口主题')}</dt><dd>{draft.suggested_entry_topics.join('、') || t('基础概念与核心机制')}</dd>
-          <dt>{t('结构范式')}</dt><dd>{t(archetypeLabels[archetype === 'auto' ? draft.recommended_archetype : archetype])}</dd>
-        </dl>}
+    </>}
+    {summary && <section className="kb-intake-summary" aria-label={t('构建需求确认单')} aria-live="polite">
+      <h3>{t('构建需求确认单')}</h3>
+      {!response && <p>{t('已带入上一次构建需求，生成需求卡片后可修改。')}</p>}
+      {dirty && <p>{t('有新的回答，请更新确认单后构建。')}</p>}
+      <dl>
+        <dt>{t('学习目的')}</dt><dd>{readString(summary.learning_goal) || t('待补充')}</dd>
+        <dt>{t('重点模块')}</dt><dd>{readStrings(summary.scope_inclusions).join('、') || t('待补充')}</dd>
+        <dt>{t('暂不展开')}</dt><dd>{readStrings(summary.scope_exclusions).join('、') || t('未指定')}</dd>
+        <dt>{t('推导深度')}</dt><dd>{readString(summary.depth_preference) || t('待补充')}</dd>
+        <dt>{t('已有基础')}</dt><dd>{readString(summary.learner_background) || t('待了解')}</dd>
+        {'entry_strategy' in summaryBaseline && <>
+          <dt>{t('基础起点策略')}</dt><dd>{readString(summaryBaseline.entry_strategy)}</dd>
+        </>}
+        <dt>{t('推荐入口主题')}</dt><dd>{readStrings(summary.suggested_entry_topics).join('、') || t('基础概念与核心机制')}</dd>
+        <dt>{t('结构范式')}</dt><dd>{t(BUILD_ARCHETYPE_LABELS[displayArchetype])}</dd>
+        {scale && <>
+          <dt>{t('构建尺度')}</dt>
+          <dd>{t('{0} · {1}–{2} 个末级节 · {3}–{4} 个知识原子 · {5}–{6} 个学习块', {
+            0: t(scale.preset === 'compact' ? '核心主干' : '标准学科'),
+            1: scale.min_leaf_modules, 2: scale.max_leaf_modules, 3: scale.min_atoms,
+            4: scale.max_atoms, 5: scale.min_blocks, 6: scale.max_blocks,
+          })}</dd>
+        </>}
+      </dl>
+      {response && <>
         {mode === 'card' && <p>{response.assistant_reply}</p>}
         <Button type="button" variant="outline" disabled={busy} onClick={() => void request()}>{t('更新需求确认单')}</Button>
-        <Button type="button" disabled={busy || dirty || !response.ready_to_build} onClick={() => draft && onBuild(draft)}>{t('按此需求构建知识树')}</Button>
-      </section>
-    </>}
+        <Button type="button" disabled={busy || buildDisabled || dirty || !response.ready_to_build}
+          onClick={() => draft && onBuild(draft)}>{t('按此需求构建知识树')}</Button>
+      </>}
+    </section>}
     {pending && <p role="status">{t('正在整理需求与摸底题目…')}</p>}
     {error && <p role="alert" className="text-destructive">{t(error)}</p>}
-    <Button type="button" variant="ghost" disabled={busy || !subject.trim()} onClick={() => onBuild()}>{t('跳过问答，直接默认构建')}</Button>
   </section>;
 }

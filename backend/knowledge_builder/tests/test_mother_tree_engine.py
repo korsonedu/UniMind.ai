@@ -70,11 +70,13 @@ class MockModel:
         if prompt == "outline_decompose":
             return {"modules": [
                 {"code": "M1", "title": "目录", "parent_code": "", "path": "目录", "depth": 1, "order": 0},
-                {"code": "M2", "title": "模块", "parent_code": "M1", "path": "目录 > 模块", "depth": 2, "order": 1},
+                {"code": "M2", "title": "市场基础", "parent_code": "M1", "path": "目录 > 市场基础", "depth": 2, "order": 1},
+                {"code": "M3", "title": "银行业务", "parent_code": "M1", "path": "目录 > 银行业务", "depth": 2, "order": 2},
             ]}
         if prompt == "atom_generate":
             assert payload["output_contract"] == "mother_tree_v1"
-            return {"atoms": [atom(name, payload["module"]) for name in NAMES]}
+            names = {"M2": NAMES[:3], "M3": NAMES[3:]}[payload["module"]["code"]]
+            return {"atoms": [atom(name, payload["module"]) for name in names]}
         if prompt == "source_atom_extract":
             key = payload["chunks"][0]["cite_key"]
             assert payload["chunks"][0]["anchor"] == f"[{key}]"
@@ -93,9 +95,11 @@ class MockModel:
                 for row in payload["candidates"]
             ]}
         if prompt == "edge_classify":
+            catalog = {row["code"]: row for row in payload["atom_catalog"]}
             strong = {(NAMES[0], NAMES[1]), (NAMES[1], NAMES[2]), (NAMES[0], NAMES[2])}
             result = []
-            for first, second in payload["pairs"]:
+            for pair in payload["pairs"]:
+                first, second = (catalog[row["code"]] for row in pair)
                 if (second["name"], first["name"]) in strong:
                     first, second = second, first
                 strength = "strong" if (first["name"], second["name"]) in strong else "none"

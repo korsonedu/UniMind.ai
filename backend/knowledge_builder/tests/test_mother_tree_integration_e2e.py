@@ -73,7 +73,9 @@ class WorkbenchModel(MockModel):
                 for block, names in zip(result['blocks'], (NAMES[:3], NAMES[3:]), strict=True):
                     block['atom_codes'] = [codes[name] for name in names]
             elif prompt == 'edge_classify':
-                for index, (left, right) in enumerate(payload['pairs']):
+                catalog = {row['code']: row for row in payload['atom_catalog']}
+                for index, pair in enumerate(payload['pairs']):
+                    left, right = (catalog[row['code']] for row in pair)
                     if {left['name'], right['name']} == {NAMES[2], NAMES[5]}:
                         source, target = (left, right) if left['name'] == NAMES[2] else (right, left)
                         result['edges'][index] = model_edge(source['code'], target['code'], 'strong')

@@ -56,6 +56,13 @@ UNGROUNDED_ATOM = obj({
 })
 EDGE = obj(dict(from_atom=TEXT, to_atom=TEXT, edge_strength=enum('strong','weak','contrast','bidirectional','none'),
                 relation_label=STRING, rationale=TEXT, confidence={'type':'number','minimum':0,'maximum':1}))
+EDGE_CLASSIFY_BATCH_SIZE = 20
+EDGE_REPAIR_BATCH_SIZE = 30
+LOCAL_EDGE = obj({**EDGE['properties'],
+                  'from_atom': {**TEXT, 'maxLength': 40},
+                  'to_atom': {**TEXT, 'maxLength': 40},
+                  'relation_label': {**STRING, 'maxLength': 25},
+                  'rationale': {**TEXT, 'maxLength': 48}})
 LINE = obj(dict(from_atom_code=TEXT, to_atom_code=TEXT, kind=enum('progression','contrast'), reason=TEXT))
 STEP = obj(dict(step_title=TEXT, step_role=TEXT, branch_condition=STRING,
                 core_atoms=array(TEXT), extension_atoms=array(TEXT), intra_lines=array(LINE)))
@@ -88,8 +95,11 @@ SCHEMAS = {
     'outline_decompose': obj(dict(modules=array(MODULE,1))),
     'atom_generate': obj(dict(atoms=array(LEGACY_ATOM,1))),
     'atom_repair': obj(dict(atoms=array(LEGACY_ATOM,1))),
-    'edge_classify': obj(dict(edges=array(EDGE))),
-    'edge_cycle_resolve': obj(dict(edges=array(EDGE))),
+    'edge_classify': obj(dict(edges={**array(LOCAL_EDGE), 'maxItems': EDGE_CLASSIFY_BATCH_SIZE})),
+    'edge_cycle_resolve': obj(dict(edges={**array(LOCAL_EDGE), 'maxItems': EDGE_REPAIR_BATCH_SIZE})),
+    'synthesis_role_review': obj(dict(code={**TEXT, 'maxLength': 40},
+                                      overview_role=enum('concrete', 'synthesis'),
+                                      rationale={**TEXT, 'maxLength': 120})),
     'block_naming': obj(dict(blocks=array(LEGACY_BLOCK_NAME,1))),
     'interblock_review': obj(dict(edges=array(BLOCK_RELATION),entry_blocks=array(TEXT))),
     'intrablock_steps': PLAN,

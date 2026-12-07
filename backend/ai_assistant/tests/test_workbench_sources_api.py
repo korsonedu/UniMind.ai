@@ -19,6 +19,7 @@ from ai_assistant.tasks import process_project_source_task
 from courses.asr import ASRProviderRegistry, TranscriptResult, TranscriptSegment as ASRSegment
 from courses.models import Course, CourseModule, TranscriptSegment, VideoProgress, VideoTranscript
 from knowledge_builder.models import KnowledgeTreeBuild, LearningBlock, SourceAlignment, TreeAtomPoint, TreeModule
+from knowledge_builder.source_corpus import build_corpus_from_project_sources, select_build_track
 from users.login_sessions import LoginSession
 from users.models import CourseStudentStatus, Institution, User, UserAccessProfile
 from users.models_workspace import Workspace, WorkspaceCourse, WorkspaceMembership
@@ -92,6 +93,24 @@ def test_workbench_source_counts_distinct_atoms_in_the_projects_linked_builds(wo
     updated = client.patch(f'{url}{source.pk}/', {'title': '现金流讲义'}, format='json')
     assert updated.status_code == 200, updated.data
     assert updated.data['aligned_atom_count'] == 2
+
+
+def test_workbench_source_list_exposes_readable_build_counts(workbench):
+    client, project, url = workbench
+    source = ProjectSource.objects.create(
+        user=project.user, project=project, title='课件', source_type=ProjectSource.Type.PDF,
+        status=ProjectSource.Status.READY, unit_count=2, word_count=100,
+    )
+    for index, content in enumerate(('abc ' * 6250 + '📖', '\u3000[扫描页 P.2]\u00a0', '\r\n\t')):
+        source.chunks.create(chunk_index=index, anchor_type='page', locator_label='P.1', content=content)
+
+    listed = client.get(url)
+    assert listed.status_code == 200, listed.data
+    row, = listed.data['sources']
+    corpus = build_corpus_from_project_sources([source])
+    assert (row['unit_count'], row['word_count']) == (2, 100)
+    assert (row['build_chunk_count'], row['build_char_count']) == (corpus.total_chunks, corpus.total_chars) == (1, 25001)
+    assert select_build_track(corpus) == 'full'
 
 
 def test_extension_token_and_preflight_create_project_and_import_full_lecture(user, settings):

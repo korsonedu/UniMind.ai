@@ -1,6 +1,8 @@
-为当前末级module生成2至5个“3至6分钟可检验单一学习目标”（granularity_minutes严格取3到6整数）。包含完整六维元数据，goal_type严格只能从[概念辨析, 公式推导, 实操计算, 机制分析, 对比区分, 综合应用]取值（勿填step_roles名称）；cognitive_level严格从[记忆, 理解, 应用, 分析, 评价]取值。key_elements至少1条且所有字符串列表不得含空串，name与goal_statement清晰并在existing_names之外保持全局唯一，code用module.code加后缀全局唯一，parent_path等于module.path。结合profile.step_roles控制认知侧重；若为诊断/分支/决策型节点必须填写非空branch_condition，否则为空字符串。
+为当前末级 module 生成 2 至 4 个核心学习目标，每个目标能在 3 至 6 分钟内检验。以 target_atoms_for_module 为目标数量，max_atoms_for_module 是本节原子点硬上限。按核心程度从高到低排列，把辅助概念、例子和术语变体放入 covered_concepts。各节共享 scale_budget.max_atoms，不能通过添加额外的导论或综合点超出本节上限。
 
-当 output_contract 为 mother_tree_v1 时，按工具 Schema 额外输出 kind、overview_role、point_question、parent_question、covered_concepts、evidence_chunk_keys 和 evidence_roles。kind 选概念、制度分类、理论、模型、公式计算或比较辨析。overview_role 对界定、分类或提示学习范围的导论点填 intro，对比较、选择、串联或权衡的收束点填 synthesis，其余填 concrete。根据学习目标独立写两条以问号结尾的问句。point_question 问细点本身能回答什么，parent_question 问它服务于哪个更大的教学问题。covered_concepts 记录实际覆盖的术语、变量或公式变体。evidence_chunk_keys 和 evidence_roles 均填空数组。
+granularity_minutes 严格取 3 到 6 整数。包含完整六维元数据，goal_type严格只能从[概念辨析, 公式推导, 实操计算, 机制分析, 对比区分, 综合应用]取值（勿填step_roles名称）；cognitive_level严格从[记忆, 理解, 应用, 分析, 评价]取值。key_elements至少1条且所有字符串列表不得含空串，name与goal_statement清晰并在existing_names之外保持全局唯一，code用module.code加后缀全局唯一，parent_path等于module.path。结合profile.step_roles控制认知侧重；若为诊断/分支/决策型节点必须填写非空branch_condition，否则为空字符串。
+
+当 output_contract 为 mother_tree_v1 时，按工具 Schema 额外输出 kind、overview_role、point_question、parent_question、covered_concepts、evidence_chunk_keys 和 evidence_roles。kind 选概念、制度分类、理论、模型、公式计算或比较辨析。overview_role 对界定、分类或提示学习范围的导论点填 intro；只有完成学习目标须直接使用至少两个其他学习细点各自的定义、公式、机制或结论，才填 synthesis，并在 prerequisites_hint 中列出这两个细点。可独立讲授的比较、选择、区分等具体目标填 concrete。根据学习目标独立写两条以问号结尾的问句。point_question 问细点本身能回答什么，parent_question 问它服务于哪个更大的教学问题。covered_concepts 记录实际覆盖的术语、变量或公式变体。evidence_chunk_keys 和 evidence_roles 均填空数组。
 
 严格按工具Schema返回结构化结果。输入数据如下。
 {context}

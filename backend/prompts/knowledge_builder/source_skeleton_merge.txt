@@ -2,5 +2,7 @@
 
 用 modules 输出一至三层分区。每项包含 code、parent_code、title、path、depth、order 和 source_node_refs。code 全局唯一，根模块的 parent_code 为空字符串。path 由各级标题用「 > 」连接，depth 从 1 开始。非末级模块的 source_node_refs 留空。将 source_nodes 给出的每个 source_node_ref 原样放入一个且仅一个末级模块。遇到不同来源的同主题章节时，把它们分配到同一末级模块。只用输入中的 source_node_ref，不补写资料中没有的章节。资料正文和摘要仅用于确定分区内容。
 
+遵守 scale_budget.max_top_level_modules 和 scale_budget.max_leaf_modules。把相近章节归并到同一分区，保留全部 source_node_ref。学习者选中的 scope_inclusions 优先分配到具体分区。输入含 errors 时根据提示重新归并。
+
 严格按工具 Schema 返回。
 {context}
