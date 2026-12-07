@@ -9,7 +9,6 @@ export interface ExperiencePreferences {
   density: 'standard' | 'compact';
   reduceMotion: boolean;
   sendShortcut: 'enter' | 'modifier-enter';
-  toolDetails: 'auto' | 'expanded';
   practiceCount: 'recommended' | '5' | '10' | '20';
   practicePreference: 'balanced' | 'new_first' | 'review_first';
   videoSpeed: 1 | 1.25 | 1.5 | 2;
@@ -19,7 +18,7 @@ export interface ExperiencePreferences {
 
 export const DEFAULT_EXPERIENCE: ExperiencePreferences = {
   readingSize: 'standard', density: 'standard', reduceMotion: false,
-  sendShortcut: 'enter', toolDetails: 'auto',
+  sendShortcut: 'enter',
   practiceCount: 'recommended', practicePreference: 'balanced', videoSpeed: 1, videoSubtitles: false,
   courseAssistantMode: 'floating',
 };
@@ -117,8 +116,9 @@ export const useSystemStore = create<SystemState>()(
     {
       name: STORAGE_KEY,
       merge: (stored, current) => {
-        const saved = { ...(stored ?? {}) } as Partial<SystemState> & { pageSubtitle?: string };
+        const saved = { ...(stored ?? {}) } as Partial<SystemState> & { pageSubtitle?: string; toolDetails?: unknown };
         delete saved.pageSubtitle;
+        delete saved.toolDetails;
         return { ...current, ...saved };
       },
       onRehydrateStorage: () => (state) => {

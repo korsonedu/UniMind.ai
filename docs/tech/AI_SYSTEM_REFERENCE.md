@@ -290,8 +290,6 @@ ai_assistant/tasks.py             ← 元认知 Celery 任务（每日分析学�
 | `LAUNCH_ARC_PIPELINE_SCHEMA` | — | 启动 ARC 管线参数 | 出题助手 |
 | `CHECK_PIPELINE_STATUS_SCHEMA` | — | 查询管线进度参数 | 出题助手 |
 | `SAVE_QUESTIONS_TO_LIBRARY_SCHEMA` | — | 存入题库参数 | 出题助手 |
-| `SET_DASHBOARD_LAYOUT_SCHEMA` | 482 | 配置 Dashboard 区块布局 | 小宇 |
-| `CREATE_INDICATOR_CARD_SCHEMA` | 502 | 创建自定义指标卡片 | 小宇 |
 
 ---
 
@@ -331,7 +329,6 @@ UniMind AI
 | `_auto_evaluate_trajectory` | `ai_assistant/services/trajectory_recorder.py:82` | 启发式自动评估 outcome（AI 报错/failure，工具成功/success） |
 | `get_variant_for_request` | `ai_assistant/services/mutar_variants.py` | 按 traffic_split 加权选择 variant |
 | `apply_variant_prompt` | `ai_assistant/services/mutar_variants.py` | 将 variant suffix 追加到 system_prompt |
-| `create_variant / retire_variant` | `ai_assistant/services/mutar_variants.py` | Variant 生命周期管理（JSON 文件） |
 | `analyze_trajectory_task` | `ai_assistant/tasks.py:718` | 每周日 2am 聚合轨迹，生成优化建议 |
 
 ### Variant 路由机制
