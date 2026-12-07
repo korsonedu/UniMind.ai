@@ -544,7 +544,7 @@ def test_structured_output_routes_inline_images_to_the_vision_provider(
     uri = 'data:image/png;base64,' + base64.b64encode(file.getvalue()).decode()
     assert len(uri) > 65536
     messages = [{'role': 'user', 'content': [{'type': 'image_url', 'image_url': {'url': uri}}]}]
-    provider_response = Mock(status_code=200)
+    provider_response = Mock(status_code=200, headers={'Content-Type': 'application/json'})
     provider_response.json.return_value = {'choices': [{'finish_reason': 'tool_calls', 'message': {'tool_calls': [{
         'id': 'c1', 'type': 'function', 'function': {'name': 'submit_qbank_extraction', 'arguments': '{"questions":[]}'},
     }]}}]}
@@ -558,3 +558,4 @@ def test_structured_output_routes_inline_images_to_the_vision_provider(
     assert post.call_args.args == ('https://vision.example.test/complete',)
     assert post.call_args.kwargs['json']['model'] == 'test-vision-model'
     assert post.call_args.kwargs['json']['messages'] == messages
+    assert post.call_args.kwargs['json'].get('stream', False) == (runtime == 'ulr' or dsh)
