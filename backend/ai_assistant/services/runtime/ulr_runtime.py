@@ -907,18 +907,18 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
                     emit({'type': 'thinking_stage', 'stage': 'reasoning'})
 
             try:
-                request_limit = 45
                 max_tokens = policy['max_tokens']
                 if standalone_glm_artifact:
-                    request_limit, max_tokens = 70, 8192
+                    max_tokens = 8192
                 elif compact_experiment:
                     max_tokens = min(max_tokens, 5500)
                 elif image_request:
                     max_tokens = max(3072, max_tokens)
                 response = AIEngine.call_provider(request_messages, operation=generation_operation,
                     tools=offered or None, tool_choice=('required' if forced_tools and not local_round else 'auto') if offered else None,
-                    max_tokens=max_tokens, timeout_seconds=min(request_limit, deadline - monotonic()), max_retries=0, raise_on_error=True,
-                    on_text=stream_reply, on_reasoning=emit_reasoning, tool_aliases=advertised_programs)
+                    max_tokens=max_tokens, deadline=deadline, check_active=check_active, max_retries=0,
+                    raise_on_error=True, on_text=stream_reply, on_reasoning=emit_reasoning,
+                    tool_aliases=advertised_programs)
             except AICallError as exc:
                 raise ULRTurnUnavailable() from exc
             choice = (response.get('choices') or [{}])[0]

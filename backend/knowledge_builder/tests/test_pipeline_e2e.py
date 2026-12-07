@@ -2,8 +2,10 @@
 
 import json
 from collections import Counter
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from runpy import run_path
+from threading import Thread
 
 import pytest
 from django.test import override_settings
@@ -192,6 +194,65 @@ def assert_failed(build, message):
     assert not build.modules.exists() and not build.atoms.exists() and not build.blocks.exists()
 
 
+@pytest.mark.parametrize(('send_finish', 'category'), [(False, 'incomplete'), (True, 'invalid_json')])
+def test_partial_tool_stream_leaves_only_previously_validated_blocks(monkeypatch, settings, send_finish, category):
+    from knowledge_builder.mother_tree_engine import CHECKPOINT_KEY
+
+    settings.UNIMIND_LEARNING_RUNTIME = 'ulr'
+    model = SemanticFixture()
+    calls = []
+
+    class Provider(BaseHTTPRequestHandler):
+        def do_POST(self):
+            request = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+            name = request['tools'][0]['function']['name']
+            system, user = [message['content'] for message in request['messages']]
+            code = json.loads(user.split('\n', 1)[1]).get('block', {}).get('code')
+            calls.append((name, code, request.get('stream')))
+            if code == 'B02':
+                arguments = '{"atoms":['
+            else:
+                arguments = json.dumps(model.ai(tool_name=name, user_prompt=user, system_prompt=system, raise_on_error=True))
+            call = {'index': 0, 'id': 'call_fixture', 'type': 'function',
+                    'function': {'name': name, 'arguments': arguments}}
+
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/event-stream')
+            self.end_headers()
+            self.wfile.write(b': keep-alive\n\n')
+            records = [{'choices': [{'index': 0, 'delta': {'tool_calls': [call]}, 'finish_reason': None}]}]
+            if code != 'B02' or send_finish:
+                records.append({'choices': [{'index': 0, 'delta': {}, 'finish_reason': 'tool_calls'}]})
+            for record in records:
+                self.wfile.write(b'data: ' + json.dumps(record).encode() + b'\n\n')
+            self.wfile.write(b'data: [DONE]\n\n')
+
+    with ThreadingHTTPServer(('127.0.0.1', 0), Provider) as server:
+        monkeypatch.setenv('LLM_BASE_URL', f'http://127.0.0.1:{server.server_port}/v1/chat/completions')
+        monkeypatch.setenv('LLM_API_KEY', 'loopback-test-token')
+        monkeypatch.setenv('NO_PROXY', '127.0.0.1')
+        monkeypatch.setenv('no_proxy', '127.0.0.1')
+        thread = Thread(target=server.serve_forever, kwargs={'poll_interval': 0.05}, daemon=True)
+        thread.start()
+        try:
+            build = create_build('半截工具参数检查点测试')
+            with pytest.raises(PipelineRepairExhaustedError, match='B02'):
+                build_knowledge_tree(str(build.pk))
+        finally:
+            server.shutdown()
+            thread.join()
+
+    build.refresh_from_db()
+    assert build.status == 'FAILED' and build.stop_reason == category
+    assert (build.planned_blocks, build.completed_blocks) == (10, 1)
+    assert set(build.checkpoint[CHECKPOINT_KEY]['stages']['block_internals']) == {'B01'}
+    assert not build.atoms.exists() and not build.blocks.exists()
+    assert calls == [
+        ('archetype_classify', None, True), ('plan_blocks', None, True), ('interblock_review', None, True),
+        ('block_internals', 'B01', True), ('block_internals', 'B02', True), ('block_internals', 'B02', True),
+    ]
+
+
 @pytest.mark.parametrize('failure_at', ['interblock_review', 'block_internals', 'publication'])
 def test_ulr_build_resumes_validated_stages_and_publishes_once(
         monkeypatch, settings, user, api_client, failure_at, caplog, tmp_path):
@@ -300,6 +361,9 @@ def test_ulr_build_resumes_validated_stages_and_publishes_once(
     assert requests[count:] == expected
     request_id = f'build:{build.pk}'
     assert {row['request_id'] for row in observations} == {request_id}
+    assert {row['build_id'] for row in observations} == {build.pk}
+    assert [row.get('block_code') for row in observations] == [code for _, code in requests]
+    assert all(row.get('block_attempt_id') for row in observations if row.get('block_code'))
     first_attempt, = {row['attempt_id'] for row in observations[:count]}
     if expected:
         second_attempt, = {row['attempt_id'] for row in observations[count:]}
@@ -314,7 +378,7 @@ def test_ulr_build_resumes_validated_stages_and_publishes_once(
     if failure_at != 'publication':
         return
 
-    local = [row.args for row in caplog.records if row.name == 'ai_engine.observability'
+    local = [row.args for row in caplog.records if row.name == 'ai_engine.observability' and row.msg.startswith('ai.obs ')
              and row.args[4].get('kind') == 'build_local']
     assert [(row[0], row[1], row[4]['runtime'], row[4]['attempts']) for row in local] == [
         ('knowledge_tree.worker_guard', False, 'legacy', '0'),

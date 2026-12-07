@@ -6,9 +6,11 @@ from time import monotonic
 
 from jsonschema import ValidationError as SchemaError, validate
 
+from ai_engine.observability import record_schema_event
 from ai_engine.service import AICallError, AIEngine
 from ai_engine.tool_run import TOOL_ARGUMENT_DECODER
-from ai_assistant.services.dsh_scope import check_execution, check_teaching_task, current_execution
+from ai_assistant.services.dsh_runtime import DshUnavailable
+from ai_assistant.services.dsh_scope import check_teaching_task, current_execution
 from ai_assistant.services.runtime.ulr_config import ulr_enabled
 
 
@@ -29,22 +31,29 @@ _ulr_question_pipeline = ContextVar('ulr_question_pipeline', default=False)
 
 
 class InvalidStructuredOutput(ValueError):
-    pass
+    def __init__(self, message, *, error_category='invalid_structured_output'):
+        super().__init__(message)
+        self.error_category = error_category
 
 
 class StructuredOutputSchemaError(InvalidStructuredOutput):
     def __init__(self, error):
         path = '.'.join(map(str, error.absolute_path))[:180] or '$'
-        super().__init__(f'字段 {path} 未通过 {error.validator} 校验。')
+        super().__init__(f'字段 {path} 未通过 {error.validator} 校验。', error_category='schema_validation')
         self.pattern = error.validator_value if error.validator == 'pattern' else None
 
 
 class StructuredProviderFailure(ValueError):
-    pass
+    retryable = False
+
+    def __init__(self, message, *, error_category='unknown', upstream_status=0):
+        super().__init__(message)
+        self.error_category = error_category
+        self.upstream_status = upstream_status
 
 
 class RetryableProviderFailure(StructuredProviderFailure):
-    pass
+    retryable = True
 
 
 @contextmanager
@@ -111,39 +120,48 @@ def collect_messages(messages, *, operation, name, schema, max_tokens, temperatu
         raise ValueError('审题只允许查询知识点和同类题。')
     messages = list(messages)
     execution = current_execution()
-    scope_deadline = execution['deadline'] if execution else monotonic() + 120
-    deadline = min(deadline, scope_deadline) if deadline is not None else scope_deadline
+    if execution is not None:
+        deadline = min(deadline, execution['deadline']) if deadline is not None else execution['deadline']
+    task_id = execution['task_id'] if execution is not None else None
+
+    def check_active():
+        if execution is not None and execution['cancelled'].is_set():
+            raise DshUnavailable('DSH 任务已结束。')
+        check_teaching_task(task_id)
+
+    def scope_expired():
+        return deadline is not None and monotonic() >= deadline
 
     def check_scope():
-        if execution:
-            check_execution(execution)
-        else:
-            check_teaching_task()
+        check_active()
+        if scope_expired():
+            raise StructuredProviderFailure('结构化任务超出执行时限。', error_category='attempt_deadline_exceeded')
+
     budget = 2 if repair else min(max_requests, 5)
     seen_ids = set()
     for attempt in range(budget):
         offered = [*research_tools, tool] if attempt < budget - 1 else [tool]
-        remaining = deadline - monotonic()
-        if remaining <= 0 or not _within_request_budget(messages, offered, operation):
+        if not _within_request_budget(messages, offered, operation):
             raise ValueError('结构化任务超出执行预算。')
         check_scope()
         try:
             response = AIEngine.call_provider(messages, operation=operation, temperature=temperature,
                 tools=offered, tool_choice='auto' if research else 'required', max_tokens=max_tokens,
-                timeout_seconds=min(60, remaining),
-                max_retries=0, raise_on_error=True)
+                stream=True, deadline=deadline, check_active=check_active, max_retries=0, raise_on_error=True)
         except AICallError as exc:
             if exc.error_category == 'invalid_json':
                 if repair and attempt == 0:
                     continue
-                raise InvalidStructuredOutput('模型未返回可解析的结构化结果。') from exc
-            failure = RetryableProviderFailure if exc.retryable else StructuredProviderFailure
-            raise failure('结构化任务未完成，可重试。') from exc
+                raise InvalidStructuredOutput('模型未返回可解析的结构化结果。', error_category='invalid_json') from exc
+            if exc.error_category == 'incomplete':
+                raise InvalidStructuredOutput('未收到完整结构化结果。', error_category='incomplete') from exc
+            retryable = exc.retryable and not scope_expired()
+            failure = RetryableProviderFailure if retryable else StructuredProviderFailure
+            message = '结构化任务未完成，可重试。' if retryable else '结构化任务未完成。'
+            raise failure(message, error_category=exc.error_category, upstream_status=exc.upstream_status) from exc
         check_scope()
         choices = response.get('choices') or []
         calls = AIEngine._extract_tool_calls(response)
-        if monotonic() >= deadline:
-            raise ValueError('结构化任务超出执行时限。')
         choice = choices[0] if choices else {}
         message = choice.get('message') or {}
         content = message.get('content') or ''
@@ -156,16 +174,21 @@ def collect_messages(messages, *, operation, name, schema, max_tokens, temperatu
             try:
                 result = TOOL_ARGUMENT_DECODER.decode(calls[0]['function']['arguments'])
             except (ValueError, KeyError, TypeError, RecursionError):
-                if repair:
+                record_schema_event(operation, 'structured_output', False, 'invalid_json')
+                if repair and attempt == 0:
                     continue
-                break
+                raise InvalidStructuredOutput('模型未返回可解析的结构化结果。', error_category='invalid_json') from None
             try:
                 json.dumps(result, allow_nan=False)
                 validate(result, schema)
             except SchemaError as exc:
+                record_schema_event(operation, 'structured_output', False, 'schema_validation')
                 raise StructuredOutputSchemaError(exc) from None
             except ValueError:
-                raise InvalidStructuredOutput('结构化结果含有非有限数值。') from None
+                record_schema_event(operation, 'structured_output', False, 'non_finite_number')
+                raise InvalidStructuredOutput('结构化结果含有非有限数值。', error_category='non_finite_number') from None
+            check_scope()
+            record_schema_event(operation, 'structured_output', True)
             return result[array_key] if array_result else result
         if attempt == budget - 1 or not set(names) <= research.keys():
             break
@@ -185,4 +208,5 @@ def collect_messages(messages, *, operation, name, schema, max_tokens, temperatu
             content = executor(tool_name, arguments)
             check_scope()
             messages.append({'role': 'tool', 'tool_call_id': call_id, 'content': content})
-    raise InvalidStructuredOutput('未收到完整结构化结果，可重试。')
+    record_schema_event(operation, 'structured_output', False, 'incomplete')
+    raise InvalidStructuredOutput('未收到完整结构化结果，可重试。', error_category='incomplete')

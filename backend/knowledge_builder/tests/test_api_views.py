@@ -57,6 +57,9 @@ def test_create_and_status(client, user, monkeypatch):
     assert status.status_code == 200
     assert status.data['status'] == 'PENDING'
     assert status.data['stats'] == {}
+    assert status.data['planned_blocks'] == status.data['completed_blocks'] == 0
+    assert status.data['last_progress_at'] is None
+    assert status.data['stop_reason'] == ''
 
 
 @override_settings(ROOT_URLCONF='knowledge_builder.urls')
@@ -78,6 +81,7 @@ def test_owner_only(client):
     assert client.get(f'/{build.pk}/').status_code == 404
     assert client.get(f'/{build.pk}/status/').status_code == 404
     assert client.post(f'/{build.pk}/resume/').status_code == 404
+    assert client.post(f'/{build.pk}/cancel/').status_code == 404
 
 
 @override_settings(ROOT_URLCONF='knowledge_builder.urls')
@@ -169,6 +173,58 @@ def test_failed_build_resume_preserves_checkpoint_and_worker_requirement(
     assert build.requires_ulr is (pinned or runtime == 'ulr')
     assert build.checkpoint == checkpoint
     assert build.requirements['learning_goal'] == '沿用原要求'
+
+
+@override_settings(ROOT_URLCONF='knowledge_builder.urls')
+@pytest.mark.parametrize('state', ['PENDING', 'RUNNING', 'PAUSED'])
+def test_cancel_is_idempotent_and_preserves_build_progress(client, user, state):
+    checkpoint = {'mother_tree_v1': {'fingerprint': 'v1', 'stages': {'block_internals': {'B1': {}}}}}
+    saved_at = timezone.now()
+    build = models.KnowledgeTreeBuild.objects.create(
+        subject='主题', status=state, checkpoint=checkpoint, planned_blocks=2, completed_blocks=1,
+        last_progress_at=saved_at, run_id=uuid4(), created_by=user,
+    )
+    url = f'/{build.pk}/cancel/'
+    cancelled = client.post(url)
+    assert cancelled.status_code == 200
+    assert cancelled.data['status'] == 'CANCELLED'
+    assert cancelled.data['stop_reason'] == 'user_cancelled'
+    assert cancelled.data['planned_blocks'] == 2
+    assert cancelled.data['completed_blocks'] == 1
+    assert not cancelled.data['can_resume']
+    assert client.post(url).data == cancelled.data
+    assert client.post(f'/{build.pk}/resume/').status_code == 409
+    build.refresh_from_db()
+    assert build.checkpoint == checkpoint and build.last_progress_at == saved_at
+    assert build.run_id is None
+
+
+@override_settings(ROOT_URLCONF='knowledge_builder.urls')
+def test_paused_build_can_resume_without_erasing_progress(client, user, monkeypatch):
+    saved_at = timezone.now()
+    build = models.KnowledgeTreeBuild.objects.create(
+        subject='主题', status='PAUSED', stop_reason='worker_time_window', planned_blocks=2, completed_blocks=1,
+        last_progress_at=saved_at, created_by=user,
+    )
+    submitted = []
+    monkeypatch.setattr('knowledge_builder.views.build_knowledge_tree.delay', submitted.append)
+    status = client.get(f'/{build.pk}/status/').data
+    assert status['can_resume'] and status['stop_reason'] == 'worker_time_window'
+    resumed = client.post(f'/{build.pk}/resume/')
+    assert resumed.status_code == 202
+    assert resumed.data['status'] == 'PENDING' and resumed.data['stop_reason'] == ''
+    assert resumed.data['completed_blocks'] == 1
+    assert submitted == [str(build.pk)]
+    build.refresh_from_db()
+    assert build.last_progress_at == saved_at
+
+
+@override_settings(ROOT_URLCONF='knowledge_builder.urls')
+def test_completed_build_cannot_be_cancelled(client, user):
+    build = models.KnowledgeTreeBuild.objects.create(subject='主题', status='COMPLETED', created_by=user)
+    assert client.post(f'/{build.pk}/cancel/').status_code == 409
+    build.refresh_from_db()
+    assert build.status == 'COMPLETED'
 
 
 @override_settings(ROOT_URLCONF='knowledge_builder.urls')

@@ -73,9 +73,11 @@ test('排队和运行中显示进度，构建失败显示错误和可用的续�
     tree('queue', { status: 'PENDING', build_track: 'auto', current_stage: '' }),
     tree('dispatch', { status: 'RUNNING', current_stage: 'dispatch' }),
     tree('graph', { status: 'RUNNING', current_stage: 'blocks_and_graph' }),
-    tree('internals', { status: 'RUNNING', current_stage: 'block_internals' }),
+    tree('internals', { status: 'RUNNING', current_stage: 'block_internals', planned_blocks: 4, completed_blocks: 2 }),
     tree('publication', { status: 'RUNNING', current_stage: 'publication' }),
     tree('error', { status: 'FAILED', error_message: '模型调用超时', can_resume: true }),
+    tree('paused', { status: 'PAUSED', stop_reason: 'worker_time_window', planned_blocks: 4, completed_blocks: 3, can_resume: true }),
+    tree('cancelled', { status: 'CANCELLED', stop_reason: 'user_cancelled', planned_blocks: 4, completed_blocks: 1 }),
   ]);
   assert.match(html, /等待构建/);
   assert.match(html, /<span>自动<\/span>/);
@@ -85,6 +87,11 @@ test('排队和运行中显示进度，构建失败显示错误和可用的续�
   assert.match(html, /正在发布知识图谱/);
   assert.match(html, /role="alert">模型调用超时/);
   assert.match(html, /断点续建/);
+  assert.match(html, /已保存 2 \/ 4 个知识块/);
+  assert.match(html, /本轮执行时间已到，构建已暂停/);
+  assert.match(html, /已保存 3 \/ 4 个知识块/);
+  assert.match(html, /构建已取消/);
+  assert.match(html, /取消构建/);
   assert.match(html, /<button[^>]+>补充需求并重建<\/button>/);
   assert.doesNotMatch(html, /打开图谱|增量嫁接更新/);
 });

@@ -550,9 +550,11 @@ USE_X_FORWARDED_PROTO=true
 # LLM_BASE_URL=                # 覆盖 API 地址
 # LLM_MODEL=                   # 全局模型覆盖
 # AI_MODEL_FAST=               # 轻量任务分级覆盖
-LLM_REQUEST_TIMEOUT_SECONDS=120
+# AI_TIMEOUT_STRUCTURED_HEAVY_ATTEMPT_HARD_TIMEOUT=240
 LLM_REQUEST_MAX_RETRIES=1
 ```
+
+各档位的连接、读空闲、首段输出、输出停顿与单次硬截止默认值见 [backend/.env.example](backend/.env.example)。已配置的 `LLM_REQUEST_TIMEOUT_SECONDS` 仍作为各档位的默认硬截止。可用档位专用配置单独调整。
 
 ### 算法 Feature Flags
 

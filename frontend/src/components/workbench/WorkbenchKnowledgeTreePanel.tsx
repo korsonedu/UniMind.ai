@@ -1,9 +1,10 @@
 import { useId } from 'react';
 import { TreeStructure } from '@phosphor-icons/react';
+import { KnowledgeBuildProgress } from '@/components/KnowledgeBuildProgress';
 import { t } from '@/i18n';
-import { isBuildingMotherTree, type useWorkbenchMotherTrees } from '@/lib/workbenchMotherTree';
+import { isBuildingMotherTree, isStoppedMotherTree, type useWorkbenchMotherTrees } from '@/lib/workbenchMotherTree';
 import { selectedReadySources } from '@/lib/workbenchApi';
-import { BUILD_STAGE_LABELS } from '@/types/knowledgeBuilder';
+import { BUILD_STAGE_LABELS, BUILD_STOP_LABELS } from '@/types/knowledgeBuilder';
 import type { ProjectMotherTreeSummary } from '@/types/motherTree';
 import type { ProjectSourceSummary } from '@/types/workbench';
 
@@ -21,7 +22,7 @@ export function WorkbenchKnowledgeTreePanel({ selected, motherTrees, onOpenGraph
   onOpenIntake: (build?: ProjectMotherTreeSummary) => void;
 }) {
   const id = useId();
-  const { list, hasActiveBuilds, pollError, resume, graft } = motherTrees;
+  const { list, hasActiveBuilds, pollError, resume, cancel, graft } = motherTrees;
   const sourceIds = selectedReadySources(selected).map(source => source.id);
   const hasGraph = list.data?.some(tree => tree.status === 'COMPLETED');
 
@@ -39,6 +40,7 @@ export function WorkbenchKnowledgeTreePanel({ selected, motherTrees, onOpenGraph
       {list.data.map(tree => {
         const grafting = graft.isPending && graft.variables.buildId === tree.id;
         const resuming = resume.isPending && resume.variables === tree.id;
+        const building = isBuildingMotherTree(tree);
         const newSourceIds = tree.status === 'COMPLETED'
           ? sourceIds.filter(sourceId => !tree.source_ids.includes(sourceId))
           : [];
@@ -48,24 +50,33 @@ export function WorkbenchKnowledgeTreePanel({ selected, motherTrees, onOpenGraph
             {tree.grounding_mode === 'source_grounded' && <span>{t('资料驱动')}</span>}
             <span>{t(trackLabels[tree.build_track])}</span>
           </div>
-          {isBuildingMotherTree(tree) && <div className="um-wb-mother-tree-progress">
+          {building && <div className="um-wb-mother-tree-progress">
             <p className="um-wb-studio-status" role="status">
               <span key={tree.status === 'PENDING' ? tree.status : tree.current_stage}>
                 {t(tree.status === 'PENDING' ? '等待构建' : BUILD_STAGE_LABELS.get(tree.current_stage) ?? '正在构建知识图谱…')}
               </span>
             </p>
-            <div className="um-wb-mother-tree-progress-track" aria-hidden="true" />
+            {tree.planned_blocks ? <KnowledgeBuildProgress build={tree} />
+              : <div className="um-wb-mother-tree-progress-track" aria-hidden="true" />}
           </div>}
-          {tree.status === 'FAILED' && <div className="um-wb-note-editor">
-            <p className="um-wb-error" role="alert">{tree.error_message || t('知识母树构建失败')}</p>
+          {isStoppedMotherTree(tree) && <div className="um-wb-note-editor">
+            {tree.status === 'FAILED'
+              ? <p className="um-wb-error" role="alert">{tree.error_message || t('知识母树构建失败')}</p>
+              : <p className="um-wb-muted" role="status">{t(BUILD_STOP_LABELS.get(tree.stop_reason ?? '')
+                ?? (tree.status === 'PAUSED' ? '构建已暂停' : '构建已取消'))}</p>}
+            <KnowledgeBuildProgress build={tree} />
             {tree.can_resume && <button className="um-agent-button" type="button"
-              disabled={resume.isPending} onClick={() => resume.mutate(tree.id)}>
+              disabled={resume.isPending || cancel.isPending} onClick={() => resume.mutate(tree.id)}>
               {t(resuming ? '正在续建…' : '断点续建')}
             </button>}
             <button className="um-agent-button" type="button" onClick={() => onOpenIntake(tree)}>
               {t('补充需求并重建')}
             </button>
           </div>}
+          {(building || tree.status === 'PAUSED') && <button className="um-agent-button" type="button"
+            disabled={cancel.isPending || resume.isPending} onClick={() => cancel.mutate(tree.id)}>
+            {t('取消构建')}
+          </button>}
           {tree.status === 'COMPLETED' && <>
             <p className="um-wb-muted">{[
               tree.stats.block_count !== undefined && t('{0} 个块', { 0: tree.stats.block_count }),

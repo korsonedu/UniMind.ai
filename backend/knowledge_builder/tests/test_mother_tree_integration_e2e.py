@@ -5,6 +5,7 @@ from uuid import uuid4
 
 import numpy as np
 import pytest
+from celery.exceptions import SoftTimeLimitExceeded
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.db import IntegrityError
@@ -12,7 +13,9 @@ from django.urls import reverse
 from rest_framework.test import APIClient
 
 from ai_assistant.models import ConversationProject, ProjectSource, ProjectSourceChunk
-from knowledge_builder import embedding_client, incremental_graft, mother_tree_engine
+from ai_engine.service import AICallError
+from knowledge_builder import embedding_client, incremental_graft, mother_tree_engine, pipeline, tasks
+from knowledge_builder.exceptions import AIResponseError, StaleBuildAttempt
 from knowledge_builder.models import AtomMicroLesson, BlockResource, KnowledgeTreeBuild, SourceAlignment
 from knowledge_builder.tasks import build_knowledge_tree
 from knowledge_builder.tests.test_canonical_ir import curated_payload  # noqa: F401
@@ -25,7 +28,7 @@ BUILD_LIST = '/api/knowledge-builder/'
 SUMMARY_FIELDS = {
     'id', 'subject', 'status', 'current_stage', 'build_track', 'grounding_mode',
     'project_id', 'source_ids', 'version', 'stats', 'error_message', 'created_at',
-    'completed_at', 'can_resume',
+    'completed_at', 'can_resume', 'planned_blocks', 'completed_blocks', 'last_progress_at', 'stop_reason',
 }
 NAMES = ('流动性定义', '期限定义', '票据市场', '回购机制', '中央银行资产', '银行负债')
 NEW_NAMES = ('场景现金流', '连续折现')
@@ -122,6 +125,8 @@ def request_build(client, project, sources, submissions, **payload):
     assert response.data['version'] == 1
     assert set(response.data['source_ids']) == {str(source.pk) for source in sources}
     assert response.data['status'] == 'PENDING'
+    assert response.data['planned_blocks'] == response.data['completed_blocks'] == 0
+    assert response.data['last_progress_at'] is None
     assert submissions.pop(0) == response.data['id']
     return response.data
 
@@ -152,6 +157,8 @@ def test_workbench_build_publishes_graph_and_sources(auth_client, project, worke
         assert summary['grounding_mode'] == ('source_grounded' if sources else 'ungrounded')
         assert summary['stats']['atom_count'] == 3 * block_count
         assert summary['stats']['block_count'] == block_count
+        assert summary['planned_blocks'] == summary['completed_blocks'] == block_count
+        assert summary['last_progress_at'] and summary['stop_reason'] == ''
         assert set(summary['source_ids']) == {str(source.pk) for source in sources}
     assert all(row['kind'] == '概念' and row['overview_role'] == 'concrete' for row in detail['atoms'])
     assert all(row['point_question'] and row['parent_question'] and row['covered_concepts']
@@ -240,6 +247,146 @@ def test_resume_uses_persisted_engine_checkpoint(auth_client, project, worker, m
         ('block_internals', f'B{i:02}') for i in range(2, 11)
     ]
     assert auth_client.get(build_url(build_id, 'status/')).data['status'] == 'COMPLETED'
+
+
+def test_cancel_during_model_call_keeps_last_completed_block(auth_client, project, worker, monkeypatch):
+    model, submissions = worker
+    build_id = request_build(auth_client, project, [], submissions, subject='取消在途构建')['id']
+    recorded_status = {}
+
+    def cancel_mid_call(prompt, payload, operation):
+        result = model.ask(prompt, payload, operation)
+        if prompt == 'block_internals' and payload['block']['code'] == 'B02':
+            previous = auth_client.get(build_url(build_id, 'status/')).data
+            assert (previous['status'], previous['planned_blocks'], previous['completed_blocks']) == ('RUNNING', 10, 1)
+            response = auth_client.post(build_url(build_id, 'cancel/'))
+            assert response.status_code == 200
+            assert response.data['last_progress_at'] == previous['last_progress_at']
+            recorded_status.update(response.data)
+        return result
+
+    monkeypatch.setattr(mother_tree_engine, '_default_ask', cancel_mid_call)
+    assert build_knowledge_tree(build_id) == build_id
+
+    build = KnowledgeTreeBuild.objects.get(pk=build_id)
+    saved = build.checkpoint[mother_tree_engine.CHECKPOINT_KEY]['stages']['block_internals']
+    assert set(saved) == {'B01'}
+    status = auth_client.get(build_url(build_id, 'status/')).data
+    assert status == recorded_status
+    assert (status['status'], status['stop_reason'], status['completed_blocks']) == ('CANCELLED', 'user_cancelled', 1)
+    assert not status['can_resume'] and not build.blocks.exists()
+    assert [payload['block']['code'] for name, payload in model.requests if name == 'block_internals'] == ['B01', 'B02']
+
+
+@pytest.mark.parametrize('soft_limit', [False, True], ids=['planned-boundary', 'celery-soft-limit'])
+def test_worker_window_retains_progress_and_resumes_next_block(
+        auth_client, project, worker, monkeypatch, soft_limit):
+    model, submissions = worker
+    build_id = request_build(auth_client, project, [], submissions, subject='Worker 窗口续建')['id']
+    calls = []
+    clock = [100.0]
+    save_block = pipeline.BuildCheckpoint.save_block
+
+    def save_and_advance(self, fingerprint, code, attempt_id, snapshot):
+        save_block(self, fingerprint, code, attempt_id, snapshot)
+        if code == 'B01':
+            clock[0] = 221.0
+
+    def ask(prompt, payload, operation):
+        if prompt == 'block_internals':
+            code = payload['block']['code']
+            calls.append(code)
+            if soft_limit and code == 'B02':
+                raise SoftTimeLimitExceeded()
+        return model.ask(prompt, payload, operation)
+
+    monkeypatch.setattr(mother_tree_engine, '_default_ask', ask)
+    if soft_limit:
+        assert build_knowledge_tree(build_id) == build_id
+        assert calls == ['B01', 'B02']
+    else:
+        monkeypatch.setattr(pipeline, 'monotonic', lambda: clock[0])
+        monkeypatch.setattr(tasks, 'monotonic', lambda: clock[0])
+        monkeypatch.setattr(pipeline.BuildCheckpoint, 'save_block', save_and_advance)
+        build_knowledge_tree.push_request(timelimit=(150, 110))
+        try:
+            assert build_knowledge_tree.run(build_id) == build_id
+        finally:
+            build_knowledge_tree.pop_request()
+        assert calls == ['B01']
+
+    build = KnowledgeTreeBuild.objects.get(pk=build_id)
+    saved = build.checkpoint[mother_tree_engine.CHECKPOINT_KEY]['stages']['block_internals']
+    assert set(saved) == {'B01'}
+    status = auth_client.get(build_url(build_id, 'status/')).data
+    assert (status['status'], status['stop_reason']) == ('PAUSED', 'worker_time_window')
+    assert (status['planned_blocks'], status['completed_blocks']) == (10, 1)
+    assert status['last_progress_at'] and status['can_resume'] and not build.blocks.exists()
+
+    response = auth_client.post(build_url(build_id, 'resume/'))
+    assert response.status_code == 202
+    assert submissions.pop() == build_id
+    assert response.data['last_progress_at'] == status['last_progress_at']
+    model.requests.clear()
+    monkeypatch.setattr(mother_tree_engine, '_default_ask', model.ask)
+    assert build_knowledge_tree(build_id) == build_id
+    assert [(name, payload['block']['code']) for name, payload in model.requests] == [
+        ('block_internals', f'B{i:02}') for i in range(2, 11)
+    ]
+    status = auth_client.get(build_url(build_id, 'status/')).data
+    assert (status['status'], status['completed_blocks'], status['stop_reason']) == ('COMPLETED', 10, '')
+
+
+def test_late_block_from_timed_out_attempt_is_rejected_after_resume(auth_client, project, worker, monkeypatch):
+    model, submissions = worker
+    build_id = request_build(auth_client, project, [], submissions, subject='超时与迟到结果')['id']
+    attempts, late_results = [], []
+    begin_block = pipeline.BuildCheckpoint.begin_block
+    generate = mother_tree_engine.generate_block_internals
+
+    def capture_attempt(self, fingerprint, code):
+        attempt_id = begin_block(self, fingerprint, code)
+        if code == 'B02':
+            attempts.append((self, fingerprint, code, attempt_id))
+        return attempt_id
+
+    def interrupt_then_check_stale(call, context, block, *args, **kwargs):
+        result = generate(call, context, block, *args, **kwargs)
+        if block['code'] != 'B02':
+            return result
+        if late_results:
+            previous, late_result = late_results[-1]
+            current = KnowledgeTreeBuild.objects.get(pk=build_id).checkpoint
+            old_checkpoint, fingerprint, code, attempt_id = previous
+            assert (fingerprint, code) == attempts[-1][1:3] and attempt_id != attempts[-1][3]
+            with pytest.raises(StaleBuildAttempt):
+                old_checkpoint.save_block(fingerprint, code, attempt_id, late_result)
+            assert KnowledgeTreeBuild.objects.get(pk=build_id).checkpoint == current
+        if len(attempts) <= 2:
+            late_results.append((attempts[-1], result))
+            raise AICallError('测试传输空闲', error_category='read_idle_timeout', retryable=True)
+        return result
+
+    monkeypatch.setattr(pipeline.BuildCheckpoint, 'begin_block', capture_attempt)
+    monkeypatch.setattr(mother_tree_engine, 'generate_block_internals', interrupt_then_check_stale)
+    with pytest.raises(AIResponseError, match='测试传输空闲'):
+        build_knowledge_tree(build_id)
+    status = auth_client.get(build_url(build_id, 'status/')).data
+    assert (status['status'], status['stop_reason'], status['completed_blocks']) == ('FAILED', 'read_idle_timeout', 1)
+    assert status['can_resume']
+    assert len(attempts) == 2 and attempts[0][0] is attempts[1][0]
+
+    assert auth_client.post(build_url(build_id, 'resume/')).status_code == 202
+    assert submissions.pop() == build_id
+    model.requests.clear()
+    assert build_knowledge_tree(build_id) == build_id
+    assert len({attempt_id for _, _, _, attempt_id in attempts}) == 3
+    assert attempts[2][0] is not attempts[1][0]
+    assert [(name, payload['block']['code']) for name, payload in model.requests] == [
+        ('block_internals', f'B{i:02}') for i in range(2, 11)
+    ]
+    build = KnowledgeTreeBuild.objects.get(pk=build_id)
+    assert build.status == 'COMPLETED' and build.blocks.count() == 10
 
 
 def test_multiple_evidence_chunks_can_share_a_section(auth_client, project, worker):

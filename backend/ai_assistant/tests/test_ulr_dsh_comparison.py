@@ -1391,7 +1391,7 @@ def test_ulr_and_dsh_course_source(auth_client, user, settings, tmp_path, live_s
                         'from_atom__code', 'to_atom__code', 'interface_role', 'bridge_explanation'))}
                 request_id = f'build:{build_id}'
                 observed = [row.args for row in caplog.records if row.name == 'ai_engine.observability'
-                            and row.args[4].get('request_id') == request_id]
+                            and row.msg.startswith('ai.obs ') and row.args[4].get('request_id') == request_id]
                 attempts = list(dict.fromkeys(row[4]['attempt_id'] for row in observed))
                 local = [row[0] for row in observed if row[4].get('kind') == 'build_local']
                 provider = [row for row in observed if row[4].get('kind') != 'build_local']

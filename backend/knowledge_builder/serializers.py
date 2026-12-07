@@ -6,7 +6,7 @@ from ai_assistant.models import ProjectSource
 from ai_assistant.services.facts.workbench_parsers import clean_resource_excerpt, flatten_toc_nodes
 from . import models
 from .archetypes import PROFILES
-from .build_state import can_resume_build, lock_build_for_resume
+from .build_state import STOPPED_RESUMABLE_STATUSES, can_resume_build, lock_build_for_resume
 from .public_asset_service import compute_atom_difficulty
 from .source_alignment import alignment_chunk, api_source_kind
 
@@ -104,13 +104,14 @@ class BuildSummarySerializer(serializers.ModelSerializer):
             'id', 'subject', 'requirements', 'status', 'current_stage', 'archetype', 'dispatch_profile',
             'build_track', 'grounding_mode', 'project_id', 'parent_build_id', 'source_ids', 'version',
             'stats', 'error_message', 'created_at', 'updated_at', 'completed_at', 'can_resume',
+            'planned_blocks', 'completed_blocks', 'last_progress_at', 'stop_reason',
         )
 
     def get_can_resume(self, obj):
         request = self.context.get('request')
         return bool(request and obj.created_by_id == request.user.pk
                     and can_resume_build(obj)
-                    and (obj.status == models.KnowledgeTreeBuild.Status.FAILED
+                    and (obj.status in STOPPED_RESUMABLE_STATUSES
                          or self.context.get('check_build_lock') and lock_build_for_resume(obj)))
 
 

@@ -88,6 +88,11 @@ export async function resumeKnowledgeBuild(buildId: string): Promise<BuildSummar
   return data;
 }
 
+export async function cancelKnowledgeBuild(buildId: string): Promise<BuildSummary> {
+  const { data } = await api.post<BuildSummary>(`/knowledge-builder/${encodeURIComponent(buildId)}/cancel/`);
+  return data;
+}
+
 export async function inquireKnowledgeRequirements(payload: IntakeRequestPayload): Promise<IntakeResponsePayload> {
   const { data } = await api.post<IntakeResponsePayload>('/knowledge-builder/intake/', payload);
   return data;

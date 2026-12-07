@@ -19,7 +19,7 @@ export function isBuildArchetype(value: unknown): value is BuildArchetype {
   return typeof value === 'string' && Object.hasOwn(BUILD_ARCHETYPE_LABELS, value);
 }
 
-export type BuildStatus = 'PENDING' | 'RUNNING' | 'COMPLETED' | 'FAILED';
+export type BuildStatus = 'PENDING' | 'RUNNING' | 'COMPLETED' | 'FAILED' | 'PAUSED' | 'CANCELLED';
 
 export const BUILD_STAGE_LABELS = new Map([
   ['dispatch', '正在识别学科结构'],
@@ -27,6 +27,11 @@ export const BUILD_STAGE_LABELS = new Map([
   ['block_internals', '正在生成块内知识点与学习步骤'],
   ['publication', '正在发布知识图谱'],
   ['completed', '发布完成'],
+]);
+
+export const BUILD_STOP_LABELS = new Map([
+  ['worker_time_window', '本轮执行时间已到，构建已暂停'],
+  ['user_cancelled', '构建已取消'],
 ]);
 
 export type MotherTreeBuildTrack = 'auto' | 'fast' | 'full' | 'ungrounded' | 'canonical';
@@ -59,6 +64,10 @@ export interface BuildSummary {
   source_ids: string[];
   version: number;
   stats: BuildStats;
+  planned_blocks?: number;
+  completed_blocks?: number;
+  last_progress_at?: string | null;
+  stop_reason?: string;
   error_message: string;
   created_at: string;
   updated_at: string;

@@ -7,7 +7,7 @@ import json
 import os
 import secrets
 import socket
-from threading import Event, Lock, Thread, Timer
+from threading import Condition, Event, Lock, Thread, Timer
 from time import monotonic
 from urllib.parse import urlsplit
 
@@ -17,6 +17,95 @@ from streaming import text_delta
 
 TASK_TIMEOUT_SECONDS = 90
 COURSE_VISUAL_REQUEST_BYTES = 4 * 1024 * 1024
+STANDALONE_TIMEOUTS = {
+    'connect_timeout': 5,
+    'read_idle_timeout': 25,
+    'first_delta_timeout': 90,
+    'stream_stall_timeout': 30,
+    'attempt_hard_timeout': 120,
+}
+
+
+class AttemptTimeout(TimeoutError):
+    def __init__(self, category):
+        super().__init__(category)
+        self.category = category
+
+
+def shutdown_socket(connection):
+    try:
+        connection.shutdown(socket.SHUT_RDWR)
+    except OSError:
+        pass
+
+
+class AttemptWatchdog:
+    """Enforce model progress and hard deadlines even during a blocked read."""
+
+    def __init__(self, started, task_deadline, timeouts):
+        self.hard_deadline = min(task_deadline, started + timeouts['attempt_hard_timeout'])
+        self.progress_deadline = started + timeouts['first_delta_timeout']
+        self.stall_timeout = timeouts['stream_stall_timeout']
+        self.has_delta = False
+        self.condition = Condition()
+        self.sockets = []
+        self.closed = False
+        self.error = None
+        self.thread = Thread(target=self.watch, daemon=True)
+
+    def __enter__(self):
+        self.thread.start()
+        return self
+
+    def __exit__(self, *exc):
+        with self.condition:
+            self.closed = True
+            self.condition.notify()
+        self.thread.join()
+
+    def limit(self):
+        if self.hard_deadline <= self.progress_deadline:
+            return self.hard_deadline, 'attempt_deadline_exceeded'
+        return self.progress_deadline, 'stream_stall' if self.has_delta else 'thinking_timeout'
+
+    def watch(self):
+        with self.condition:
+            while not self.closed:
+                deadline, category = self.limit()
+                remaining = deadline - monotonic()
+                if remaining <= 0:
+                    self.error = category
+                    for connection in self.sockets:
+                        shutdown_socket(connection)
+                    return
+                self.condition.wait(remaining)
+
+    def timeout_category(self):
+        with self.condition:
+            deadline, category = self.limit()
+            return self.error or (category if monotonic() >= deadline else None)
+
+    def check(self):
+        if category := self.timeout_category():
+            raise AttemptTimeout(category)
+
+    def track(self, connection):
+        with self.condition:
+            self.check()
+            self.sockets.append(connection)
+
+    def delta(self, now):
+        with self.condition:
+            self.check()
+            self.has_delta = True
+            self.progress_deadline = now + self.stall_timeout
+            self.condition.notify()
+
+    def finish(self):
+        with self.condition:
+            self.check()
+            self.progress_deadline = self.hard_deadline
+            self.condition.notify()
 
 
 def attach_course_visual(body, context):
@@ -59,7 +148,8 @@ def attach_course_visual(body, context):
 
 
 @contextmanager
-def task_gateway(context, upstream_url, upstream_key, mode, audit_path=None, on_event=None, refresh_context=None):
+def task_gateway(context, upstream_url, upstream_key, mode, audit_path=None, on_event=None, refresh_context=None,
+                 *, deadline=None, timeouts=None):
     target = urlsplit(upstream_url)
     official = upstream_url == 'https://api.deepseek.com/anthropic/v1/messages'
     fixture = target.scheme == 'http' and target.hostname in ('127.0.0.1', 'localhost', '::1')
@@ -91,6 +181,10 @@ def task_gateway(context, upstream_url, upstream_key, mode, audit_path=None, on_
     fatal_status = None
     lock = Lock()
     expires = min(monotonic() + TASK_TIMEOUT_SECONDS, policy.get('deadline', float('inf')))
+    if deadline is not None:
+        expires = min(expires, deadline)
+    if timeouts is None:
+        timeouts = policy.get('timeouts', STANDALONE_TIMEOUTS)
     task_id = secrets.token_hex(12)
     stopping = Event()
     io_lock = Lock()
@@ -107,10 +201,7 @@ def task_gateway(context, upstream_url, upstream_key, mode, audit_path=None, on_
             stopping.set()
             connections = list(active_sockets)
         for connection in connections:
-            try:
-                connection.shutdown(socket.SHUT_RDWR)
-            except OSError:
-                pass
+            shutdown_socket(connection)
 
     class Gateway(BaseHTTPRequestHandler):
         def setup(self):
@@ -218,73 +309,62 @@ def task_gateway(context, upstream_url, upstream_key, mode, audit_path=None, on_
                     on_event({'type': 'step', 'step': record['request']})
                 requests.append(record)  # Failures consume the attempt; no invisible retries.
                 started = monotonic()
+                record['request_started_at'] = started
                 streaming = False
+                attempt = AttemptWatchdog(started, expires, timeouts)
                 connection = (HTTPSConnection if official else HTTPConnection)(
-                    target.hostname, target.port, timeout=max(0.001, min(30, expires - monotonic())))
+                    target.hostname, target.port,
+                    timeout=max(0.001, min(timeouts['connect_timeout'], attempt.limit()[0] - started)),
+                )
                 upstream_socket = None
                 try:
-                    connection.connect()
-                    upstream_socket = connection.sock
-                    track(upstream_socket)
-                    if monotonic() >= expires:
-                        raise TimeoutError('Task expired')
-                    connection.request('POST', target.path, json.dumps(body).encode(), {
-                        'Content-Type': 'application/json', 'x-api-key': upstream_key,
-                        'anthropic-version': '2023-06-01',
-                    })
-                    with connection.getresponse() as response:
-                        if response.status != 200:
-                            record['status'] = f'upstream_http_{response.status}'
-                            if 400 <= response.status < 500 and response.status not in (408, 409, 429):
-                                fatal_status = response.status
-                                return self.reject(response.status, 'upstream_non_retryable')
-                            return self.reject(502, 'upstream_unavailable')
-                        if 'text/event-stream' not in response.headers.get('Content-Type', ''):
-                            record['status'] = 'invalid_protocol'
-                            return self.reject(502, 'upstream_protocol_error')
-                        self.send_response(200)
-                        self.send_header('Content-Type', 'text/event-stream')
-                        self.send_header('Cache-Control', 'no-store')
-                        self.end_headers()
-                        streaming = True
-                        size = 0
-                        source_complete = output_reported = False
-                        while True:
-                            line = response.readline(65537)
-                            if not line:
-                                break
-                            size += len(line)
-                            if len(line) > 65536 or size > 2097152 or monotonic() >= expires:
-                                raise RuntimeError('Response budget exceeded')
-                            if line.startswith(b'data: '):
-                                event = json.loads(line[6:])
-                                public = text_delta(event)
-                                if on_event and public:
-                                    on_event(public)
-                                if event.get('type') == 'message_start':
-                                    model = event.get('message', {}).get('model')
-                                    if isinstance(model, str) and len(model) <= 160:
-                                        record['reported_model'] = model
-                                if event.get('type') == 'content_block_start':
-                                    block = event.get('content_block')
-                                    if isinstance(block, dict) and block.get('type') == 'tool_use':
-                                        name = block.get('name')
-                                        record['submitted_tools'].append(name if name in record['offered_tools'] else '<unoffered>')
-                                usage = event.get('usage', event.get('message', {}).get('usage', {}))
-                                counts = {k: v for k, v in usage.items()
-                                    if k in ('input_tokens', 'output_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens')
-                                    and type(v) is int and v >= 0} if isinstance(usage, dict) else {}
-                                record['usage'].update(counts)
-                                if event.get('type') == 'message_delta':
-                                    output_reported = 'output_tokens' in counts
-                                if event.get('type') == 'message_stop':
-                                    source_complete = all(k in record['usage'] for k in ('input_tokens', 'output_tokens'))
-                                    record['usage_complete'] = source_complete and output_reported
-                            self.wfile.write(line)
-                            self.wfile.flush()
-                        record['status'] = 'completed' if source_complete else ('interrupted' if stopping.is_set() else 'incomplete')
+                    with attempt:
+                        connection.connect()
+                        upstream_socket = connection.sock
+                        track(upstream_socket)
+                        attempt.track(upstream_socket)
+                        upstream_socket.settimeout(timeouts['read_idle_timeout'])
+                        connection.request('POST', target.path, json.dumps(body).encode(), {
+                            'Content-Type': 'application/json', 'x-api-key': upstream_key,
+                            'anthropic-version': '2023-06-01',
+                        })
+                        with connection.getresponse() as response:
+                            attempt.check()
+                            record['response_headers_at'] = monotonic()
+                            if response.status != 200:
+                                record['status'] = f'upstream_http_{response.status}'
+                                if 400 <= response.status < 500 and response.status not in (408, 409, 429):
+                                    fatal_status = response.status
+                                    return self.reject(response.status, 'upstream_non_retryable')
+                                return self.reject(502, 'upstream_unavailable')
+                            if 'text/event-stream' not in response.headers.get('Content-Type', ''):
+                                record['status'] = 'invalid_protocol'
+                                return self.reject(502, 'upstream_protocol_error')
+                            self.send_response(200)
+                            self.send_header('Content-Type', 'text/event-stream')
+                            self.send_header('Cache-Control', 'no-store')
+                            self.end_headers()
+                            streaming = True
+                            attempt.track(self.connection)
+                            self.forward_stream(response, record, attempt)
+                except AttemptTimeout as exc:
+                    record.update(status='interrupted', error_category=exc.category)
+                    if not streaming and not stopping.is_set():
+                        self.reject(504, exc.category)
+                except TimeoutError:
+                    # A read racing the watchdog must retain the deadline category.
+                    category = attempt.timeout_category() or (
+                        'connect_timeout' if upstream_socket is None else 'read_idle_timeout'
+                    )
+                    record.update(status='interrupted', error_category=category)
+                    if not streaming and not stopping.is_set():
+                        self.reject(504, category)
+                except json.JSONDecodeError:
+                    record.update(status='interrupted', error_category='invalid_json')
                 except Exception:
                     record['status'] = 'interrupted'
+                    if category := attempt.timeout_category():
+                        record['error_category'] = category
                     if not streaming and not stopping.is_set():
                         self.reject(502, 'upstream_unavailable')
                 finally:
@@ -296,6 +376,76 @@ def task_gateway(context, upstream_url, upstream_key, mode, audit_path=None, on_
                         on_event({'type': 'model_observation', 'record': record})
             finally:
                 lock.release()
+
+        def forward_stream(self, response, record, attempt):
+            size = 0
+            event_name = b''
+            source_complete = output_reported = message_stopped = False
+            while True:
+                line = response.readline(65537)
+                attempt.check()
+                if not line:
+                    break
+                size += len(line)
+                if len(line) > 65536 or size > 2097152:
+                    raise RuntimeError('Response budget exceeded')
+                if line.startswith(b'event:'):
+                    event_name = line[6:].strip()
+                if line.startswith(b':') or event_name == b'ping':
+                    record.setdefault('first_keepalive_at', monotonic())
+                if line.startswith(b'data:') and event_name != b'ping':
+                    event = json.loads(line[5:])
+                    event_type = event.get('type')
+                    now = monotonic()
+                    if event_type == 'ping':
+                        record.setdefault('first_keepalive_at', now)
+                    if event_type == 'content_block_delta':
+                        delta = event.get('delta') or {}
+                        delta_type = delta.get('type')
+                        if delta_type == 'thinking_delta' and delta.get('thinking'):
+                            record.setdefault('first_reasoning_at', now)
+                        if delta_type == 'text_delta' and delta.get('text'):
+                            record.setdefault('first_content_at', now)
+                            record['last_valid_delta_at'] = now
+                            attempt.delta(now)
+                        if delta_type == 'input_json_delta' and delta.get('partial_json'):
+                            record.setdefault('first_tool_delta_at', now)
+                            record['last_valid_delta_at'] = now
+                            attempt.delta(now)
+                    public = text_delta(event)
+                    if on_event and public:
+                        on_event(public)
+                    if event_type == 'message_start':
+                        model = event.get('message', {}).get('model')
+                        if isinstance(model, str) and len(model) <= 160:
+                            record['reported_model'] = model
+                    if event_type == 'content_block_start':
+                        block = event.get('content_block')
+                        if isinstance(block, dict) and block.get('type') == 'tool_use':
+                            name = block.get('name')
+                            record['submitted_tools'].append(name if name in record['offered_tools'] else '<unoffered>')
+                    usage = event.get('usage', event.get('message', {}).get('usage', {}))
+                    counts = {key: value for key, value in usage.items()
+                              if key in ('input_tokens', 'output_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens')
+                              and type(value) is int and value >= 0} if isinstance(usage, dict) else {}
+                    record['usage'].update(counts)
+                    if event_type == 'message_delta':
+                        output_reported = 'output_tokens' in counts
+                    if event_type == 'message_stop':
+                        message_stopped = True
+                        source_complete = all(key in record['usage'] for key in ('input_tokens', 'output_tokens'))
+                        record['usage_complete'] = source_complete and output_reported
+                        attempt.finish()
+                self.wfile.write(line)
+                self.wfile.flush()
+                if not line.strip():
+                    if message_stopped:
+                        break
+                    event_name = b''
+            if source_complete:
+                record.update(status='completed', completed_at=monotonic())
+            else:
+                record['status'] = 'interrupted' if stopping.is_set() else 'incomplete'
 
     # Open the local audit destination before any paid request can be admitted.
     audit = os.fdopen(os.open(audit_path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600), 'a') if audit_path else None
@@ -310,7 +460,7 @@ def task_gateway(context, upstream_url, upstream_key, mode, audit_path=None, on_
     deadline.start()
     try:
         yield {'url': f'http://127.0.0.1:{server.server_port}/v1', 'credential': capability,
-               'requests': requests, 'mode': mode, 'policy': policy, 'task_id': task_id}
+               'requests': requests, 'mode': mode, 'policy': policy, 'task_id': task_id, 'deadline': expires}
     finally:
         stop_io()
         server.shutdown()

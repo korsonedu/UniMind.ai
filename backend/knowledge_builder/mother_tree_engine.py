@@ -3,6 +3,7 @@
 from collections import defaultdict
 from copy import deepcopy
 from dataclasses import asdict
+from functools import partial
 import hashlib
 import json
 
@@ -85,7 +86,7 @@ def _assemble(context, graph, internals, corpus):
 
 def run_mother_tree_pipeline(
     *, subject, corpus=None, requirements=None, archetype="auto", requested_track="auto",
-    ask_fn=None, checkpoint_store=None, on_stage=None,
+    ask_fn=None, checkpoint_store=None, on_stage=None, on_block=None,
 ) -> MotherTreeResult:
     """Build a portable mother tree with a durable checkpoint after every completed block."""
     if not isinstance(subject, str) or not subject.strip() or len(subject.strip()) > 200:
@@ -154,11 +155,16 @@ def run_mother_tree_pipeline(
             summarize_block(block_by_code[source], internals[source]["plan"], internals[source]["atoms"])
             for source in incoming.get(code, ())
         ]
-        internals[code] = generate_block_internals(
+        generate = partial(
+            generate_block_internals,
             call, context, block, module_paths[block["module_code"]],
             prerequisites, [chunk_index[key] for key in block["chunk_keys"]], profile,
         )
-        save()
+        if on_block is None:
+            internals[code] = generate()
+            save()
+        else:
+            internals[code] = on_block(fingerprint, code, generate)
 
     stage("publication")
     if "publication" in stages:

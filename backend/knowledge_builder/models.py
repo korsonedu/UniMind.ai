@@ -12,6 +12,8 @@ class KnowledgeTreeBuild(models.Model):
         RUNNING = 'RUNNING'
         COMPLETED = 'COMPLETED'
         FAILED = 'FAILED'
+        PAUSED = 'PAUSED'
+        CANCELLED = 'CANCELLED'
 
     class GroundingMode(models.TextChoices):
         SOURCE_GROUNDED = 'source_grounded', 'source_grounded'
@@ -31,7 +33,12 @@ class KnowledgeTreeBuild(models.Model):
     status = models.CharField(max_length=20, choices=Status.choices, default=Status.PENDING)
     current_stage = models.CharField(max_length=64, blank=True)
     requires_ulr = models.BooleanField(default=False)
+    run_id = models.UUIDField(null=True, editable=False)
     checkpoint = models.JSONField(default=dict, editable=False)
+    planned_blocks = models.PositiveIntegerField(default=0)
+    completed_blocks = models.PositiveIntegerField(default=0)
+    last_progress_at = models.DateTimeField(null=True, blank=True)
+    stop_reason = models.CharField(max_length=64, blank=True, default='')
     archetype = models.CharField(max_length=40, default='auto')
     dispatch_profile = models.JSONField(default=dict)
     grounding_mode = models.CharField(max_length=24, choices=GroundingMode.choices, default=GroundingMode.UNGROUNDED)

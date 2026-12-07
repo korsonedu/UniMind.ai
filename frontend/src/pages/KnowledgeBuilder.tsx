@@ -6,6 +6,7 @@ import { ArrowClockwise, Path, Plus, Spinner, TreeStructure } from '@phosphor-ic
 import { useAuthStore } from '@/store/useAuthStore';
 import { queryKeys } from '@/lib/queryKeys';
 import {
+  cancelKnowledgeBuild,
   createKnowledgeBuild,
   getKnowledgeBuildDetail,
   getKnowledgeBuildStatus,
@@ -13,10 +14,11 @@ import {
   resumeKnowledgeBuild,
 } from '@/lib/knowledgeBuilderApi';
 import {
-  BUILD_ARCHETYPE_LABELS, BUILD_STAGE_LABELS, isBuildArchetype,
+  BUILD_ARCHETYPE_LABELS, BUILD_STAGE_LABELS, BUILD_STOP_LABELS, isBuildArchetype,
   type BuildArchetype, type BuildStatus, type BuildSummary, type RequirementsDraft,
 } from '@/types/knowledgeBuilder';
 import { KnowledgeIntakeWizard } from '@/components/KnowledgeIntakeWizard';
+import { KnowledgeBuildProgress } from '@/components/KnowledgeBuildProgress';
 import { useXiaoYuChat } from '@/pages/xiaoyu/xiaoYuChatContext';
 import api from '@/lib/api';
 import { normalizeApiError } from '@/lib/apiError';
@@ -41,6 +43,8 @@ const STATUS_LABEL: Record<BuildStatus, string> = {
   RUNNING: '构建中',
   COMPLETED: '已完成',
   FAILED: '失败',
+  PAUSED: '已暂停',
+  CANCELLED: '已取消',
 };
 
 function extractApiError(error: unknown): string {
@@ -111,15 +115,14 @@ export default function KnowledgeBuilder() {
     [activeBuildId, builds]
   );
 
-  const resumeMutation = useMutation({
-    mutationFn: resumeKnowledgeBuild,
-    onSuccess: async resumed => {
-      const statusKey = queryKeys.knowledgeBuilder.status(resumed.id);
-      await queryClient.cancelQueries({ queryKey: statusKey });
-      queryClient.setQueryData(statusKey, resumed);
-      void queryClient.invalidateQueries({ queryKey: queryKeys.knowledgeBuilder.list(userId) });
-    },
-  });
+  const updateBuildStatus = async (build: BuildSummary) => {
+    const statusKey = queryKeys.knowledgeBuilder.status(build.id);
+    await queryClient.cancelQueries({ queryKey: statusKey });
+    queryClient.setQueryData(statusKey, build);
+    void queryClient.invalidateQueries({ queryKey: queryKeys.knowledgeBuilder.list(userId) });
+  };
+  const resumeMutation = useMutation({ mutationFn: resumeKnowledgeBuild, onSuccess: updateBuildStatus });
+  const cancelMutation = useMutation({ mutationFn: cancelKnowledgeBuild, onSuccess: updateBuildStatus });
 
   const shouldPollStatus = Boolean(
     activeBuildId &&
@@ -183,13 +186,21 @@ export default function KnowledgeBuilder() {
 
   const resumeError = resumeMutation.variables === effectiveSummary?.id && resumeMutation.isError
     ? <p role="alert">{extractApiError(resumeMutation.error)}</p> : null;
+  const cancelError = cancelMutation.variables === effectiveSummary?.id && cancelMutation.isError
+    ? <p role="alert">{extractApiError(cancelMutation.error)}</p> : null;
   const resumeButton = effectiveSummary?.can_resume ? (
     <Button
       type="button"
-      disabled={resumeMutation.isPending}
+      disabled={resumeMutation.isPending || cancelMutation.isPending}
       onClick={() => resumeMutation.mutate(effectiveSummary.id)}
     >
       {t('继续构建')}
+    </Button>
+  ) : null;
+  const cancelButton = effectiveSummary ? (
+    <Button type="button" variant="outline" disabled={cancelMutation.isPending || resumeMutation.isPending}
+      onClick={() => cancelMutation.mutate(effectiveSummary.id)}>
+      {t('取消构建')}
     </Button>
   ) : null;
 
@@ -508,26 +519,32 @@ export default function KnowledgeBuilder() {
                 0: t(currentStageLabel ?? (effectiveSummary.status === 'PENDING' ? '等待后台任务启动' : '正在构建知识图谱…')),
               })}
             </p>
-            {effectiveSummary.stats && Object.keys(effectiveSummary.stats).length > 0 && (
-              <p className="text-xs">
-                {t('已生成：{0} 模块 · {1} 原子 · {2} 块', {
-                  0: effectiveSummary.stats.module_count ?? 0,
-                  1: effectiveSummary.stats.atom_count ?? 0,
-                  2: effectiveSummary.stats.block_count ?? 0,
-                })}
-              </p>
-            )}
+            <KnowledgeBuildProgress build={effectiveSummary} />
             <Button type="button" variant="outline" onClick={() => void statusQuery.refetch()}>
               <ArrowClockwise size={15} className="mr-1.5" />
               {t('立即刷新状态')}
             </Button>
             {resumeError}
             {resumeButton}
+            {cancelError}
+            {cancelButton}
+          </div>
+        ) : effectiveSummary.status === 'PAUSED' || effectiveSummary.status === 'CANCELLED' ? (
+          <div className="kb-state-card">
+            <h2>{t(BUILD_STOP_LABELS.get(effectiveSummary.stop_reason ?? '')
+              ?? (effectiveSummary.status === 'PAUSED' ? '构建已暂停' : '构建已取消'))}</h2>
+            {effectiveSummary.error_message && <p>{effectiveSummary.error_message}</p>}
+            <KnowledgeBuildProgress build={effectiveSummary} />
+            {resumeError}
+            {resumeButton}
+            {cancelError}
+            {effectiveSummary.status === 'PAUSED' && cancelButton}
           </div>
         ) : effectiveSummary.status === 'FAILED' ? (
           <div className="kb-state-card">
             <h2>{t('《{0}》构建失败', { 0: effectiveSummary.subject })}</h2>
             <p>{effectiveSummary.error_message || t('后台构建流水线未能正常完成，请重新发起构建。')}</p>
+            <KnowledgeBuildProgress build={effectiveSummary} />
             {resumeError}
             {resumeButton ?? (
               <Button

@@ -1,11 +1,13 @@
 """One temporary DSH structured task, no persistent student session or callbacks."""
 from contextlib import ExitStack
 import json
+from math import ceil
 from pathlib import Path
 import sys
+from time import monotonic
 
 from deepseek_harness import DeepSeekHarness
-from gateway import task_gateway
+from gateway import AttemptTimeout, task_gateway
 from worker import reserve_slot
 
 
@@ -49,12 +51,18 @@ def execute(payload, observations=None):
                 patches=(str(ROOT / 'profile.patch.yml'), str(ROOT / 'structured.patch.yml')),
                 provider='deepseek-official', model=context['model_policy']['model'],
                 base_url=gateway['url'], api_key=gateway['credential'], max_tokens=context['model_policy']['max_tokens'],
-                request_timeout_seconds=90, initialize_timeout_seconds=20,
+                request_timeout_seconds=max(1, ceil(gateway['deadline'] - monotonic())),
+                initialize_timeout_seconds=20,
                 reasoning_effort=context['model_policy'].get('thinking'),
                 env={'UNIMIND_DSH_TASK_INSTRUCTION': context['task_instruction'], 'UNIMIND_DSH_STRUCTURED_TOOL': json.dumps(tool, ensure_ascii=False),
                      'UNIMIND_DSH_RESEARCH': json.dumps({key: context.get(key) for key in ('research_tools', 'research_groups', 'bridge')}, ensure_ascii=False)}) as harness:
                 result = harness.run(payload['prompt'])
         if result.finish_reason != 'completed' or not gateway['requests'] or any(request['status'] != 'completed' for request in gateway['requests']):
+            for request in gateway['requests']:
+                if request.get('error_category') in {
+                    'connect_timeout', 'read_idle_timeout', 'thinking_timeout', 'stream_stall', 'attempt_deadline_exceeded',
+                }:
+                    raise AttemptTimeout(request['error_category'])
             if result.finish_reason == 'error' and turn_error(result) == 'MALFORMED_RESPONSE':
                 raise RetryableTask('MALFORMED_RESPONSE')
             if (context['model_policy']['operation'] in {'assistant.prism_observe', 'assistant.prism_complete'}
@@ -83,6 +91,8 @@ if __name__ == '__main__':
         response = {'status': 200, 'result': execute(payload, observations if payload.get('observe') else None)}
     except RetryableTask as exc:
         response = {'status': 503, 'error': 'DSH 结构化任务未完成。', 'code': exc.code, 'retryable': True}
+    except AttemptTimeout as exc:
+        response = {'status': 503, 'error': 'DSH 结构化任务超时。', 'code': exc.category}
     except Exception as exc:
         code = {'Collector failed': 'COLLECTOR_FAILED', 'Incomplete structured task': 'INCOMPLETE_TASK',
             'Expected one successful collector': 'INVALID_COLLECTOR_COUNT', 'Runtime capacity exhausted': 'CAPACITY_EXHAUSTED'}.get(

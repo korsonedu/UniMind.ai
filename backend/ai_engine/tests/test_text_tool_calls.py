@@ -7,13 +7,19 @@ from ai_engine.service import AIEngine
 
 
 class _StreamingResponse:
+    status_code = 200
+    headers = {'Content-Type': 'text/event-stream'}
+
     def __init__(self, chunks):
         self._chunks = chunks
 
     def raise_for_status(self):
         return None
 
-    def iter_lines(self, decode_unicode=True):
+    def close(self):
+        pass
+
+    def iter_lines(self, **_):
         for chunk in self._chunks:
             payload = {
                 "choices": [{"delta": {"content": chunk}, "finish_reason": None}],
@@ -24,13 +30,19 @@ class _StreamingResponse:
 
 
 class _StreamingToolResponse:
+    status_code = 200
+    headers = {'Content-Type': 'text/event-stream'}
+
     def __init__(self, tool_calls):
         self._tool_calls = tool_calls
 
     def raise_for_status(self):
         return None
 
-    def iter_lines(self, decode_unicode=True):
+    def close(self):
+        pass
+
+    def iter_lines(self, **_):
         payload = {
             "choices": [{
                 "delta": {"tool_calls": self._tool_calls},
@@ -73,7 +85,8 @@ def test_tool_observation_records_submissions_without_arguments(monkeypatch, cap
     calls = [_tool_call_chunk('lookup', {'subject': 'PRIVATE_ARGUMENT'}, 'first'),
              _tool_call_chunk('PRIVATE_UNOFFERED_NAME', {}, 'second')]
     payload = {'choices': [{'message': {'tool_calls': calls}}], 'model': 'test-model'}
-    response = SimpleNamespace(raise_for_status=lambda: None, json=lambda: payload, status_code=200)
+    response = SimpleNamespace(raise_for_status=lambda: None, json=lambda: payload, close=lambda: None,
+                               status_code=200, headers={'Content-Type': 'application/json'})
     monkeypatch.setattr('ai_engine.service._session.post', lambda *a, **k: response)
     monkeypatch.setattr('ai_engine.service.get_model_for_task', lambda _: {
         'api_key': 'test-key', 'base_url': 'https://example.invalid/chat', 'model': 'test-model', 'thinking': False})

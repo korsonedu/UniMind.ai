@@ -7,7 +7,9 @@ import signal
 import shutil
 import subprocess
 from contextlib import contextmanager
+from dataclasses import asdict
 from tempfile import TemporaryDirectory
+from time import monotonic
 from urllib.parse import urlsplit
 from uuid import uuid4
 from threading import Thread
@@ -16,7 +18,7 @@ from django.conf import settings
 from django.db import connection, OperationalError
 from rest_framework.exceptions import APIException
 
-from ai_engine.config import get_model_for_task
+from ai_engine.config import get_model_for_task, get_timeout_policy
 from ai_engine.observability import log_ai_operation, model_token_counts
 from ..dsh_authentication import make_task_token
 from .ulr_config import standalone_ulr
@@ -90,17 +92,21 @@ def log_model_observation(record, reservation=None, *, gateway_id=None):
     completed = record['status'] == 'completed'
     counts = model_token_counts(record.get('usage'), anthropic=True) if record['usage_complete'] else {}
     log_ai_operation(operation=record['operation'], success=completed, duration_ms=record['elapsed_ms'],
-        error_category='none' if completed else record['status'], metadata={
+        error_category='none' if completed else record.get('error_category', record['status']), metadata={
             'runtime': 'dsh', 'gateway_id': gateway_id,
             **({'request_id': reservation.request_id, 'attempt_id': reservation.attempt_id} if reservation else {}),
             'model': record['model'], 'offered_tools': ','.join(record['offered_tools']), 'model_request': record['request'],
             'reported_model': record.get('reported_model'), 'max_output_tokens': record['max_output_tokens'],
             'submitted_tools': ','.join(record['submitted_tools']) if 'submitted_tools' in record else None,
+            **{key: record[key] for key in ('request_started_at', 'response_headers_at', 'first_keepalive_at',
+                'first_reasoning_at', 'first_content_at', 'first_tool_delta_at', 'last_valid_delta_at',
+                'completed_at') if key in record},
             **counts,
         })
 
 
 def run_site_action(user, action, *, message='', session_id=None, reservation=None, on_event=None, chat_context=None):
+    deadline = monotonic() + 120
     python = getattr(settings, 'UNIMIND_DSH_PYTHON', '')
     api_url = getattr(settings, 'UNIMIND_DSH_API_URL', '')
     state_dir = getattr(settings, 'UNIMIND_DSH_STATE_DIR', '')
@@ -122,6 +128,8 @@ def run_site_action(user, action, *, message='', session_id=None, reservation=No
                 raise DshUnavailable('尚未配置已授权的 DeepSeek 官方来源。')
             model = {'url': 'https://api.deepseek.com/anthropic/v1/messages',
                      'key': config['api_key'], 'mode': 'deepseek-official'}
+        model['timeouts'] = asdict(get_timeout_policy('assistant.chat.planner', streaming=True))
+        model['deadline'] = deadline
     create_session = action == 'new' or (action == 'chat' and not session_id)
     session_id = uuid4().hex if create_session else session_id
     payload = {'action': action, 'message': message, 'session_id': session_id, 'api_url': api_url,
@@ -173,7 +181,7 @@ def run_site_action(user, action, *, message='', session_id=None, reservation=No
                 event_write = None
                 event_thread.start()
             try:
-                output, _ = process.communicate(json.dumps(payload).encode(), timeout=120)
+                output, _ = process.communicate(json.dumps(payload).encode(), timeout=max(.001, deadline - monotonic()))
             except subprocess.TimeoutExpired:
                 os.killpg(process.pid, signal.SIGKILL)
                 process.communicate()

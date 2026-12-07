@@ -1,5 +1,6 @@
 import logging
 from hashlib import blake2b
+from time import monotonic
 
 from celery import shared_task
 from django.conf import settings
@@ -17,7 +18,18 @@ logger = logging.getLogger(__name__)
 
 @shared_task(bind=True, max_retries=0)
 def build_knowledge_tree(self, build_id):
-    build = run_build(build_id, redelivered=bool((self.request.delivery_info or {}).get('redelivered')))
+    hard, soft = self.request.timelimit or (None, None)
+    hard = hard or self.time_limit or self.app.conf.task_time_limit
+    soft = soft or self.soft_time_limit or self.app.conf.task_soft_time_limit
+    windows = [limit for limit in (hard, soft) if limit and limit > 0]
+    deadline = None
+    if windows:
+        limit = min(windows)
+        # Leave time for the checkpoint and PAUSED state before the worker signal.
+        deadline = monotonic() + limit - min(30, limit / 10)
+    build = run_build(
+        build_id, redelivered=bool((self.request.delivery_info or {}).get('redelivered')), deadline=deadline,
+    )
     return str(build.pk)
 
 

@@ -68,6 +68,9 @@ function renderIntake(selected: ProjectSourceSummary[], intakeResponse = intake)
       } };
     }
     if (url === '/knowledge-builder/') return { data: build };
+    if (url === '/knowledge-builder/build/cancel/') {
+      return { data: { ...build, status: 'CANCELLED', stop_reason: 'user_cancelled', planned_blocks: 4, completed_blocks: 1 } };
+    }
     throw new Error(`Unexpected POST ${url}`);
   });
 
@@ -106,6 +109,19 @@ it('默认展示向导，跳过问答的按钮在向导上方，可直接构建�
   expect(screen.getByRole<HTMLButtonElement>('button', { name: skipQuestionnaire }).disabled).toBe(true);
   expect(onStartBuild).toHaveBeenCalledExactlyOnceWith('build');
   expect(await screen.findByText('图谱已构建', undefined, { timeout: 4000 })).toBeTruthy();
+});
+
+it('取消后显示已保存的块数并允许新建构建', async () => {
+  const { post } = renderIntake([source('source-1')]);
+  const submit = screen.getByRole<HTMLButtonElement>('button', { name: skipQuestionnaire });
+  fireEvent.click(submit);
+  fireEvent.click(await screen.findByRole('button', { name: '取消构建' }));
+
+  await waitFor(() => expect(post).toHaveBeenCalledWith('/knowledge-builder/build/cancel/'));
+  expect(await screen.findByText('构建已取消')).toBeTruthy();
+  expect(screen.getByText('已保存 1 / 4 个知识块')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: '取消构建' })).toBeNull();
+  expect(submit.disabled).toBe(false);
 });
 
 it.each([

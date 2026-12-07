@@ -4,7 +4,9 @@ import json
 import os
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from math import ceil
 from pathlib import Path
+from time import monotonic
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -85,12 +87,14 @@ def run_session_turn(message, model_config, session_id, on_event=None):
     with task_gateway(context, model_config['url'], model_config['key'], model_config['mode'], audit_path,
                       **({'on_event': on_event} if on_event else {}),
                       **({'refresh_context': refresh_context}
-                         if 'session_registry' in context or context.get('reauthorize_history') else {})) as gateway:
+                         if 'session_registry' in context or context.get('reauthorize_history') else {}),
+                      **{key: model_config[key] for key in ('deadline', 'timeouts') if key in model_config}) as gateway:
         with DeepSeekHarness(
             dsh_home=str(home), cwd=str(home), patches=(str(ROOT / 'profile.patch.yml'),),
             provider='deepseek-official', model=context['model_policy']['model'],
             base_url=gateway['url'], api_key=gateway['credential'], max_tokens=context['model_policy']['max_tokens'],
-            request_timeout_seconds=90, initialize_timeout_seconds=20,
+            request_timeout_seconds=max(1, ceil(gateway['deadline'] - monotonic())) if 'deadline' in model_config else 90,
+            initialize_timeout_seconds=20,
             env={
                 'UNIMIND_API_URL': os.environ.get('UNIMIND_API_URL', 'http://127.0.0.1:8000'),
                 'UNIMIND_AUTH_TOKEN': os.environ.get('UNIMIND_AUTH_TOKEN', ''),

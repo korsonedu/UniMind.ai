@@ -12,6 +12,9 @@ from .mother_tree_engine import CHECKPOINT_KEY, STAGE_NAMES
 
 
 BUILD_RECOVERY_DELAY = timedelta(minutes=5)
+STOPPED_RESUMABLE_STATUSES = (KnowledgeTreeBuild.Status.FAILED, KnowledgeTreeBuild.Status.PAUSED)
+CANCELLABLE_STATUSES = (KnowledgeTreeBuild.Status.PENDING, KnowledgeTreeBuild.Status.RUNNING,
+                        KnowledgeTreeBuild.Status.PAUSED)
 
 
 def build_lock_key(build_id):
@@ -22,17 +25,20 @@ def build_lock_key(build_id):
 def is_block_first_run(build):
     if build.current_stage in STAGE_NAMES[:-1]:
         return True
-    return (
-        build.current_stage == 'publication'
-        and 'block_internals' in build.checkpoint.get(CHECKPOINT_KEY, {}).get('stages', {})
-    )
+    if build.current_stage != 'publication':
+        return False
+    if 'checkpoint' in build.get_deferred_fields():
+        return KnowledgeTreeBuild.objects.filter(
+            pk=build.pk, **{f'checkpoint__{CHECKPOINT_KEY}__stages__has_key': 'block_internals'},
+        ).exists()
+    return 'block_internals' in build.checkpoint.get(CHECKPOINT_KEY, {}).get('stages', {})
 
 
 def can_resume_build(build):
     status = KnowledgeTreeBuild.Status
     if build.requires_ulr and not ulr_enabled():
         return False
-    if build.status == status.FAILED:
+    if build.status in STOPPED_RESUMABLE_STATUSES:
         return True
     if connection.vendor != 'postgresql' or build.updated_at > timezone.now() - BUILD_RECOVERY_DELAY:
         return False
@@ -44,7 +50,7 @@ def can_resume_build(build):
 
 def lock_build_for_resume(build):
     """For in-flight recovery, hold the lock through the retry transaction."""
-    if build.status == KnowledgeTreeBuild.Status.FAILED:
+    if build.status in STOPPED_RESUMABLE_STATUSES:
         return True
     with connection.cursor() as cursor:
         cursor.execute('SELECT pg_try_advisory_xact_lock(%s)', [build_lock_key(build.pk)])
@@ -57,7 +63,7 @@ def reset_for_queue(build):
         pk=build.pk, created_by_id=build.created_by_id, status=build.status, updated_at=build.updated_at,
     ).update(
         status=KnowledgeTreeBuild.Status.PENDING, requires_ulr=build.requires_ulr or ulr_enabled(),
-        error_message='', updated_at=now,
+        error_message='', stop_reason='', run_id=None, updated_at=now,
     )
     if updated:
         build.updated_at = now

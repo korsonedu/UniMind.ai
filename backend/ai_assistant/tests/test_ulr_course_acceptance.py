@@ -65,6 +65,7 @@ def scripted_provider(definitions, reply):
 
     class Response:
         status_code = 200
+        headers = {'Content-Type': 'text/event-stream'}
 
         def __enter__(self):
             return self
@@ -73,6 +74,9 @@ def scripted_provider(definitions, reply):
             return False
 
         def raise_for_status(self):
+            pass
+
+        def close(self):
             pass
 
         def iter_lines(self, **_):
@@ -152,7 +156,7 @@ def scripted_structured_provider(scope, model, operation, collector, limit, resu
     worker.returncode = 0
     worker.communicate.return_value = (json.dumps({'status': 200, 'result': result,
         'observations': [worker_record]}).encode(), b'')
-    provider_response = Mock(status_code=200)
+    provider_response = Mock(status_code=200, headers={'Content-Type': 'application/json'})
     provider_response.json.return_value = {'model': model, 'usage': {'prompt_tokens': 50, 'completion_tokens': 10},
         'choices': [{'finish_reason': 'tool_calls', 'message': {'tool_calls': [
             {'function': {'name': collector, 'arguments': json.dumps(result)}}]}}]}
@@ -345,7 +349,7 @@ def capture_acceptance(case_name, official, auth_client, user, settings, request
                 assert events[-1]['event']['full_content'] == '练习已准备好。'
         tool['write'](output / f'{runtime}-events.json', events)
         reservation = AIUsageReservation.objects.get(request_id=request_id)
-        rows = [row.args[4] for row in caplog.records if row.name == 'ai_engine.observability'
+        rows = [row.args[4] for row in caplog.records if row.name == 'ai_engine.observability' and row.msg.startswith('ai.obs ')
                 and row.args[4].get('request_id') == request_id and row.args[4].get('max_output_tokens')]
         assert all(row['model'] == config['model'] and int(row['max_output_tokens']) == OUTPUT_LIMIT for row in rows)
         count = sum(int(row.get('attempts', 1)) for row in rows)
@@ -573,7 +577,7 @@ def test_capture_grading_acceptance(official, auth_client, user, settings, tmp_p
         item, = result.data['results']
         assert item['user_answer'] == source['answer']
         request_id = f'exam:{exam_id}'
-        rows = [row.args[4] for row in caplog.records if row.name == 'ai_engine.observability'
+        rows = [row.args[4] for row in caplog.records if row.name == 'ai_engine.observability' and row.msg.startswith('ai.obs ')
                 and row.args[4].get('request_id') == request_id and row.args[4].get('max_output_tokens')]
         attempt_id, = attempts[request_id]
         assert all(row['attempt_id'] == attempt_id for row in rows)
@@ -682,7 +686,7 @@ def test_capture_memory_acceptance(official, auth_client, user, settings, tmp_pa
                     prompt = request['prompt']
                 assert question.content in prompt and answer.content not in prompt
         attempt_id, = attempts[request_id]
-        logs = [row.args[4] for row in caplog.records if row.name == 'ai_engine.observability'
+        logs = [row.args[4] for row in caplog.records if row.name == 'ai_engine.observability' and row.msg.startswith('ai.obs ')
                 and row.args[4].get('request_id') == request_id and row.args[4].get('max_output_tokens')]
         assert all(row['attempt_id'] == attempt_id and row['model'] == config['model']
                    and int(row['max_output_tokens']) == 800 and row['source_message_id'] == str(question.pk)
@@ -790,7 +794,7 @@ def test_capture_teaching_parse_acceptance(official, auth_client, admin_user, dj
             approval = {'id': task_id, 'action': 'approve', 'question_indices': matches, 'confirmed': True, 'request_id': str(uuid4())}
             first_review = auth_client.post(task_api + 'pipeline.review/', approval, format='json')
             second_review = auth_client.post(task_api + 'pipeline.review/', {**approval, 'request_id': str(uuid4())}, format='json')
-        rows = [row.args[4] for row in caplog.records if row.name == 'ai_engine.observability'
+        rows = [row.args[4] for row in caplog.records if row.name == 'ai_engine.observability' and row.msg.startswith('ai.obs ')
                 and row.args[4].get('request_id') == request_id and row.args[4].get('max_output_tokens')]
         assert all(row['attempt_id'] == attempt_id and row['model'] == config['model']
                    and int(row['max_output_tokens']) == 3200 for row in rows)

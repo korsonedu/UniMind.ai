@@ -473,7 +473,13 @@ def test_browser_failure_reaches_model_and_mount_finishes_turn(monkeypatch):
         'parameters': {'type': 'object', 'properties': {}, 'additionalProperties': False}}}
 
     class Stream:
+        status_code = 200
+        headers = {'Content-Type': 'text/event-stream'}
+
         def raise_for_status(self):
+            pass
+
+        def close(self):
             pass
 
         def iter_lines(self, **kwargs):

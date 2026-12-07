@@ -28,6 +28,7 @@ def summarize_block(block, plan, atoms):
 def _call_with_repair(call, name, payload, validate, block_code):
     errors = []
     for _ in range(2):
+        cause = None
         request = {**payload, "validation_errors": errors} if errors else payload
         if "source_notes" in request:
             from .prompts import fit_request_text
@@ -36,12 +37,13 @@ def _call_with_repair(call, name, payload, validate, block_code):
         try:
             reply = call(name, request)
         except AIResponseError as exc:
+            cause = exc
             errors = [str(exc)]
         else:
             result, errors = validate(reply)
             if not errors:
                 return result
-    raise PipelineRepairExhaustedError(f"{block_code} {name}: " + " | ".join(errors))
+    raise PipelineRepairExhaustedError(f"{block_code} {name}: " + " | ".join(errors)) from cause
 
 
 def _json_size(value):
