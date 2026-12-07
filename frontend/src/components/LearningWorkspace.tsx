@@ -112,9 +112,9 @@ export function useLearningWorkspace({ autoOpen = true }: { autoOpen?: boolean }
   }, [deepKey, open, setParams]);
 
   const show = (kind: Overview) => setView({ kind });
-  const locateStage = useCallback((stageId?: string | null, block?: BlockLocation) => {
+  const locateStage = useCallback((stageId?: string | null, block?: BlockLocation, { openSidebar = true } = {}) => {
     setView(block ? { kind: 'block', block } : { kind: 'path', stage: stageId ? { id: stageId } : undefined });
-    open();
+    if (openSidebar) open();
   }, [open]);
   const clearStageFocus = useCallback(() => {
     setView(previous => inBlockPath(previous) ? { kind: 'path' } : previous);

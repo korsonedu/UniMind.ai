@@ -5,13 +5,14 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { LearningPathCanvas } from '@/components/LearningPathCanvas';
 import type { LearningWorkspace } from '@/components/LearningWorkspace';
+import { WorkbenchSidebarContext, type WorkbenchSidebarView } from '@/components/WorkspaceContext';
 import { WorkbenchCitationContext } from '@/components/workbench/workbenchCitations';
 import { setLocale } from '@/i18n';
 import api from '@/lib/api';
 import { getBlockResources, getKnowledgeBuildDetail } from '@/lib/knowledgeBuilderApi';
 import type { LearningBuilderAtom, LearningKnowledgeNode, LearningStage, ProjectLearning } from '@/lib/projectLearning';
-import type { KnowledgeTreeBuildDetail } from '@/types/knowledgeBuilder';
-import type { SourceAnchor } from '@/types/workbench';
+import type { KnowledgeTreeBuildDetail, LearningBlock, SourceAlignmentItem } from '@/types/knowledgeBuilder';
+import type { ProjectSourceSummary, SourceAnchor } from '@/types/workbench';
 
 const { showBlockStudy } = vi.hoisted(() => ({ showBlockStudy: vi.fn() }));
 vi.mock('@/components/BlockStudyDialog', () => ({
@@ -65,9 +66,18 @@ const generatedResource = {
   url: '/xiaoyu/knowledge-builder/interest-tree?snapshot=version', excerpt: '图谱快照摘要', read_at: '2026-12-04T09:00:00Z',
 };
 
-function renderCanvas(overrides: Partial<LearningWorkspace> = {}, onSelect?: (anchor: SourceAnchor) => void) {
+type CanvasOptions = {
+  onSelect?: (anchor: SourceAnchor) => void;
+  projectSources?: readonly ProjectSourceSummary[];
+  onOpenSidebar?: (view: WorkbenchSidebarView) => void;
+  onOpenBlock?: (blockId: number) => void;
+  onOpenKnowledgeGraph?: (buildId: string) => void;
+};
+
+function renderCanvas(overrides: Partial<LearningWorkspace> = {}, options: CanvasOptions = {}) {
   const ask = vi.fn();
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+  const { onSelect, projectSources, onOpenSidebar = vi.fn(), onOpenBlock, onOpenKnowledgeGraph } = options;
   function Canvas() {
     const [view, setView] = useState<LearningWorkspace['view']>(overrides.view ?? { kind: 'path' });
     const workspace = {
@@ -76,14 +86,17 @@ function renderCanvas(overrides: Partial<LearningWorkspace> = {}, onSelect?: (an
       show: (kind: 'path' | 'proposal' | 'knowledge' | 'report') => setView({ kind }),
       locateStage: (id: string) => setView({ kind: 'path', stage: { id } }),
     } as unknown as LearningWorkspace;
-    return <LearningPathCanvas conversationId="chat" messages={[]} workspace={workspace} />;
+    return <LearningPathCanvas conversationId="chat" messages={[]} workspace={workspace}
+      onOpenBlock={onOpenBlock} onOpenKnowledgeGraph={onOpenKnowledgeGraph} />;
   }
   return {
     ask,
     ...render(<QueryClientProvider client={client}><MemoryRouter>
-      {onSelect ? <WorkbenchCitationContext.Provider value={{ conversationId: 'chat', onSelect }}>
-        <Canvas />
-      </WorkbenchCitationContext.Provider> : <Canvas />}
+      <WorkbenchSidebarContext.Provider value={{ host: null, view: null, toolboxOpenRequest: 0, open: onOpenSidebar, close: vi.fn() }}>
+        {onSelect ? <WorkbenchCitationContext.Provider value={{ conversationId: 'chat', onSelect, projectSources }}>
+          <Canvas />
+        </WorkbenchCitationContext.Provider> : <Canvas />}
+      </WorkbenchSidebarContext.Provider>
     </MemoryRouter></QueryClientProvider>),
   };
 }
@@ -153,7 +166,7 @@ describe('LearningPathCanvas', () => {
       goal: '新路径', stages: [pendingStage], deadline: null, weekly_minutes: 0,
       knowledge_path: { version_id: 9, targets: [node.id], depth: 'apply' },
     } } };
-    const { ask } = renderCanvas({ project: pendingProject, view: { kind: 'proposal' } }, onSelect);
+    const { ask } = renderCanvas({ project: pendingProject, view: { kind: 'proposal' } }, { onSelect });
     expect(await screen.findByText(pendingNode.core_question)).toBeTruthy();
     expect(get).toHaveBeenCalledWith('/ai/projects/91/learning/knowledge/', expect.objectContaining({ params: { version_id: 9 } }));
     expect(screen.queryByText(node.core_question!)).toBeNull();
@@ -179,7 +192,7 @@ describe('LearningPathCanvas', () => {
       plan: { stages: [sourceStage] }, resources: [generatedResource],
       knowledge: { ...project.knowledge!, nodes: [{ ...node, project_source_anchors: [alignedAnchor] }, secondNode] },
     };
-    renderCanvas({ project: sourceProject }, onSelect);
+    renderCanvas({ project: sourceProject }, { onSelect });
 
     const materials = within(screen.getByRole('heading', { name: '课程与资料' }).closest('section')!);
     const anchors = within(materials.getByRole('list', { name: '已对齐的教材切片' }));
@@ -223,28 +236,77 @@ describe('LearningPathCanvas', () => {
     expect(screen.queryByRole('button', { name: '小宇带练' })).toBeNull();
   });
 
-  it('未采用项目路径时显示当前聊天块的步骤、对齐切片和带练，并隐藏微课件', async () => {
-    const selectedBlock = { ...blockForCompound, code: 'B02', short_title: '理解复利', core_question: '复利如何增长？' };
-    const blockTree = { ...tree, blocks: [selectedBlock, { ...selectedBlock, id: 12, short_title: '其他块' }],
-      atoms: [{ id: 5, name: compound.title, goal_statement: compound.outcome, difficulty_tier: 'L3' }],
-    } as KnowledgeTreeBuildDetail;
-    vi.mocked(getKnowledgeBuildDetail).mockResolvedValue(blockTree);
-    vi.mocked(getBlockResources).mockResolvedValue({ resources: [], web_candidates: [], internal_candidates: [], source_alignments: [{
-      id: 1, source_title: '金融数学教材', locator: '第 12 页', full_excerpt: '复利按每期余额计息',
-    }] } as Awaited<ReturnType<typeof getBlockResources>>);
-    const unplanned = { ...project, planning_enabled: false, plan: {}, knowledge: undefined };
-    const { ask } = renderCanvas({ project: unplanned, view: { kind: 'block', block: { buildId: 'interest-tree', blockId: 11 } } });
+  describe('知识块项目目录', () => {
+    const currentBlock: LearningBlock = {
+      id: 11, code: 'B02', short_title: '理解复利', core_question: '复利如何增长？', narrative_summary: '',
+      structure_type: '', intra_lines: [], layer: 1, order: 2, contraction_group: '', is_entry_block: false, node_shape: {},
+      steps: [interest, compound].map(atom => ({
+        id: atom.step_id!, step_index: atom.step_index!, step_title: atom.step_title!,
+        step_role: '', branch_condition: '', intra_lines: [],
+        step_atoms: [{ atom: atom.id, membership_type: atom.membership, position: 1 }],
+      })),
+    };
+    const firstBlock = { ...currentBlock, id: 12, code: 'B01', short_title: '认识单利', layer: 0, order: 1 };
+    const lastBlock = { ...currentBlock, id: 13, code: 'B03', short_title: '实际利率', order: 3 };
+    const blockTree = { ...tree, modules: [], block_edges: [], interfaces: [], blocks: [lastBlock, currentBlock, firstBlock] };
+    const view = { kind: 'block', block: { buildId: blockTree.id, blockId: currentBlock.id } } as const;
 
-    expect(await screen.findByRole('heading', { name: 'B02 · 理解复利' })).toBeTruthy();
-    expect(screen.getByRole('heading', { name: 'STEP 2 · 理解复利' })).toBeTruthy();
-    expect(screen.queryByText('其他块')).toBeNull();
-    expect(screen.getByText('复利按每期余额计息')).toBeTruthy();
-    expect(getBlockResources).toHaveBeenCalledWith('interest-tree', 11, undefined, { includeCandidates: false });
-    fireEvent.click(atomRow(compound.title).getByRole('button', { name: '小宇带练' }));
-    expect(ask).toHaveBeenCalledWith(expect.stringContaining(compound.outcome), expect.objectContaining({ block_id: 11, atom_id: 5 }));
-    expect(atomRow(compound.title).queryByRole('button', { name: '微课件' })).toBeNull();
-    expect(showBlockStudy).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: '请小宇准备练习' }));
-    expect(ask).toHaveBeenCalledWith('帮我为「理解复利」准备一道练习题', expect.objectContaining({ block_id: 11 }));
+    it('按图谱顺序展示整个项目的知识块和进度，并支持切换知识块与返回图谱', async () => {
+      const onOpenBlock = vi.fn();
+      const onOpenKnowledgeGraph = vi.fn();
+      const onSelect = vi.fn();
+      const alignment = {
+        id: 1, project_source_id: alignedAnchor.source_id, source_chunk_id: alignedAnchor.chunk_id,
+        source_title: alignedAnchor.source_title, locator: alignedAnchor.locator, full_excerpt: '复利按每期余额计息',
+      } as SourceAlignmentItem;
+      const source = { id: alignedAnchor.source_id } as ProjectSourceSummary;
+      vi.mocked(getKnowledgeBuildDetail).mockResolvedValue(blockTree);
+      vi.mocked(getBlockResources).mockResolvedValue({ resources: [], web_candidates: [], internal_candidates: [], source_alignments: [alignment] });
+      const projectWithProgress = { ...project, knowledge: { ...project.knowledge!, nodes: [
+        { ...node, learning_status: 'review' as const },
+        { ...node, id: 'kb_12', builder_block_ids: [firstBlock.id], learning_status: 'supported' as const },
+      ] } };
+      renderCanvas({ project: projectWithProgress, view }, { onOpenBlock, onOpenKnowledgeGraph, onSelect, projectSources: [source] });
+
+      const progressLabel = '项目全局学习路径 (1/3 块)';
+      expect(await screen.findByRole('heading', { name: progressLabel })).toBeTruthy();
+      const progressBar = screen.getByRole<HTMLProgressElement>('progressbar');
+      expect([progressBar.value, progressBar.max]).toEqual([1, 3]);
+      const current = screen.getByText('当前学习中 · Step 1/2').closest('[aria-current="step"]');
+      expect(current?.textContent).toContain('B02 · 理解复利');
+      const before = screen.getByRole('button', { name: /B01 · 认识单利.*已完成/ });
+      const after = screen.getByRole('button', { name: /B03 · 实际利率.*待学 · 2 步/ });
+      expect(before.compareDocumentPosition(current!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+      expect(current!.compareDocumentPosition(after)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+      expect(screen.queryByRole('heading', { name: /^STEP / })).toBeNull();
+      expect(screen.queryByText(compound.title)).toBeNull();
+
+      fireEvent.click(after);
+      expect(onOpenBlock).toHaveBeenCalledExactlyOnceWith(lastBlock.id);
+      fireEvent.click(screen.getByRole('button', { name: '查看知识图谱' }));
+      expect(onOpenKnowledgeGraph).toHaveBeenCalledExactlyOnceWith(blockTree.id);
+
+      const sources = await screen.findByText('本块已对齐的资料切片');
+      expect(sources.closest('details')?.open).toBe(false);
+      fireEvent.click(sources);
+      fireEvent.click(screen.getByText('金融数学教材 · 第 12 页'));
+      expect(screen.getByText(alignment.full_excerpt)).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: '打开原文' }));
+      expect(onSelect).toHaveBeenCalledExactlyOnceWith({ sourceId: alignedAnchor.source_id, chunkId: alignedAnchor.chunk_id });
+      expect(getBlockResources).toHaveBeenCalledWith(blockTree.id, currentBlock.id, undefined, { includeCandidates: false });
+    });
+
+    it('项目未采用学习计划且本块没有对齐切片时，仍展示全局目录并引导打开资料源', async () => {
+      const onOpenSidebar = vi.fn();
+      vi.mocked(getKnowledgeBuildDetail).mockResolvedValue(blockTree);
+      vi.mocked(getBlockResources).mockResolvedValue({ resources: [], web_candidates: [], internal_candidates: [], source_alignments: [] });
+      renderCanvas({ project: { ...project, planning_enabled: false, plan: {}, knowledge: undefined }, view }, { onOpenSidebar });
+
+      expect(await screen.findByRole('heading', { name: '项目全局学习路径 (0/3 块)' })).toBeTruthy();
+      expect(screen.getByText('当前学习中 · Step 0/2')).toBeTruthy();
+      fireEvent.click(await screen.findByRole('button', { name: /本块暂未绑定专属资料 · 点击上传或对齐资料源/ }));
+      expect(onOpenSidebar).toHaveBeenCalledExactlyOnceWith('project-sources');
+      expect(screen.queryByText('本块已对齐的资料切片')).toBeNull();
+    });
   });
 });

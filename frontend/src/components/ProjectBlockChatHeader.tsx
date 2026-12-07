@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, ArrowsOutSimple } from '@phosphor-icons/react';
+import { ArrowLeft, ArrowsOutSimple, CaretRight } from '@phosphor-icons/react';
 import { t, useLocale } from '@/i18n';
 import type { AdaptedBlock, BlockLearningState } from '@/lib/knowledgeBuilderLayout';
 import type { LearningActivityReference, ProjectLearning } from '@/lib/projectLearning';
@@ -12,13 +12,17 @@ import { FullscreenBlock } from './KnowledgeBuilderGraph';
 import '@/styles/knowledge-builder.css';
 import '@/styles/project-knowledge-graph.css';
 
-export function ProjectBlockChatHeader({ tree, block, project, progress, learningActivity, connectBlockChat, onBack }: {
+export function ProjectBlockChatHeader({
+  tree, block, project, progress, learningActivity, connectBlockChat, hasMessages, onStudyStep, onBack,
+}: {
   tree: KnowledgeTreeBuildDetail;
   block: AdaptedBlock;
   project: ProjectLearning;
   progress?: BlockLearningState;
   learningActivity: LearningActivityReference;
   connectBlockChat: () => Promise<boolean>;
+  hasMessages: boolean;
+  onStudyStep: (atomId: number) => void;
   onBack: () => void;
 }) {
   useLocale();
@@ -48,6 +52,21 @@ export function ProjectBlockChatHeader({ tree, block, project, progress, learnin
         <ArrowsOutSimple size={16} aria-hidden="true" /><span>{t('全屏查看本块步骤图')}</span>
       </button>
     </div>
+    {hasMessages && block.steps.length > 0 && <ol className="um-block-chat-steps" role="list" aria-label={t('本块学习步骤')}>
+      {block.steps.map((step, index) => {
+        const atom = (step.atoms.find(item => item.membership === 'core') ?? step.atoms[0])?.atom;
+        const stepLabel = t('STEP {0}', { 0: step.stepIndex });
+        const stepTitle = step.title ? t('STEP {0} · {1}', { 0: step.stepIndex, 1: step.title }) : stepLabel;
+        return <li key={step.id}>
+          {index > 0 && <CaretRight size={12} aria-hidden="true" />}
+          <button type="button" className="um-agent-button" aria-label={stepTitle} title={stepTitle}
+            aria-current={index === completedSteps ? 'step' : undefined}
+            disabled={!atom} onClick={() => { if (atom) onStudyStep(atom.id); }}>
+            {stepLabel}
+          </button>
+        </li>;
+      })}
+    </ol>}
     {fullscreen && <FullscreenBlock block={block} tree={tree} onClose={closeFullscreen}
       stepProgress={{ completedSteps }}
       onStudyBlock={(_, atomId) => { setFullscreen(false); setStudy({ atomId }); }} />}

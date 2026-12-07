@@ -63,6 +63,64 @@
 .um-path-progress progress::-webkit-progress-bar { background: var(--um-color-border); }
 .um-path-progress progress::-webkit-progress-value { background: var(--um-color-accent); }
 .um-path-progress progress::-moz-progress-bar { background: var(--um-color-accent); }
+.um-path-canvas .um-path-directory-heading h2 { font-size: 17px; }
+.um-path-directory-heading .um-agent-button { justify-self: start; }
+.um-path-directory { display: grid; gap: 6px; }
+.um-path-directory-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  min-width: 0;
+  border: 1px solid var(--um-color-border);
+  border-radius: 8px;
+  background: var(--um-color-surface);
+  padding: 8px 10px;
+  text-align: start;
+}
+.um-path-directory-row[aria-current="step"] {
+  border-color: var(--um-color-accent);
+  background: var(--um-color-accent-subtle);
+}
+.um-path-directory-row[aria-current="step"] .um-path-directory-number,
+.um-path-directory-row[aria-current="step"] small {
+  color: var(--um-color-accent);
+}
+.um-path-directory-number {
+  display: grid;
+  place-items: center;
+  min-width: 24px;
+  min-height: 24px;
+  border-radius: 6px;
+  background: var(--um-color-context);
+  color: var(--um-color-text-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.um-path-directory-label { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.um-path-directory-label small { display: block; color: var(--um-color-text-muted); font-variant-numeric: tabular-nums; }
+.um-path-directory-row > svg, .um-path-directory-sources > summary > svg, .um-path-directory-bind > svg { flex-shrink: 0; }
+button.um-path-directory-row:enabled, .um-path-directory-bind { cursor: pointer; }
+button.um-path-directory-row:enabled:hover, .um-path-directory-bind:hover { background: var(--um-color-selected); }
+.um-path-directory-sources > summary, .um-path-block.um-path-directory-bind {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  text-align: start;
+}
+.um-path-directory-sources > summary::-webkit-details-marker { display: none; }
+.um-path-directory-sources > summary > svg:last-child { margin-inline-start: auto; }
+.um-path-directory-sources[open] > summary > svg:last-child { transform: rotate(180deg); }
+.um-path-directory-sources > details {
+  border-top: 1px solid var(--um-color-border);
+  padding-top: 8px;
+  overflow-wrap: anywhere;
+}
+.um-path-block.um-path-directory-bind { width: 100%; border-style: dashed; color: var(--um-color-text-muted); }
+:is(.um-path-directory-row, .um-path-directory-sources summary, .um-path-directory-bind):focus-visible {
+  outline: 2px solid var(--um-color-focus);
+  outline-offset: -2px;
+}
 .um-path-stages { display: grid; gap: 10px; position: relative; }
 .um-path-stages::before {
   content: '';
