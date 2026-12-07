@@ -1,9 +1,9 @@
 import { useState } from 'react';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { LearningPathSidebarContext, WorkspaceSidebarHostContext } from '@/components/WorkspaceContext';
+import { LearningPathSidebarContext, WorkbenchSidebarContext, WorkspaceSidebarHostContext } from '@/components/WorkspaceContext';
 import { setLocale } from '@/i18n';
 import api from '@/lib/api';
 import { queryClient } from '@/lib/queryClient';
@@ -59,6 +59,15 @@ const tree: KnowledgeTreeBuildDetail = {
   parent_build_id: null, source_ids: [], version: 1, stats: {}, error_message: '', created_at: '', updated_at: '',
   completed_at: '', modules: [], atoms: blocks.map(makeAtom), atom_edges: [], block_edges: [], interfaces: [], blocks,
 };
+const alternativeTree: KnowledgeTreeBuildDetail = {
+  ...tree, id: 'alternative-tree', subject: '金融项目的第二份图谱',
+  blocks: [{ ...blocks[0], short_title: '净现值决策' }],
+};
+const failedTree: KnowledgeTreeBuildDetail = {
+  ...tree, id: 'failed-tree', subject: '债券估值实务', status: 'FAILED', can_resume: true,
+  requirements: { learning_goal: '掌握固定收益交易', scope_inclusions: ['收益率曲线'] },
+  error_message: '构建阶段超时',
+};
 const activity = { block_id: 20, stage_id: secondStage.id, version_id: 4 };
 const savedSession = {
   conversation_id: 'duration-conversation', title: 'B02 · 债券久期', project_id: projectId,
@@ -67,22 +76,31 @@ const savedSession = {
 const noop = () => {};
 
 function WorkbenchShell() {
+  const location = useLocation();
   const [left, setLeft] = useState<HTMLDivElement | null>(null);
   const [right, setRight] = useState<HTMLDivElement | null>(null);
   const [learningOpen, setLearningOpen] = useState(false);
+  const [workbenchOpen, setWorkbenchOpen] = useState(false);
   return <>
+    <div data-testid="current-url">{location.pathname}{location.search}</div>
     <div ref={setLeft} data-testid="project-sidebar" />
-    <div ref={setRight} id="um-right-panel" hidden={!learningOpen} />
+    <div ref={setRight} id="um-right-panel" hidden={!learningOpen && !workbenchOpen} />
+    <button id="sidebar-toolbox-trigger" onClick={() => setWorkbenchOpen(true)}>打开工具箱</button>
+    <button type="button" onClick={() => setLearningOpen(true)}>打开学习路径</button>
     <WorkspaceSidebarHostContext.Provider value={{ host: left, enabled: true, collapsed: false, toggle: noop, expand: noop }}>
       <LearningPathSidebarContext.Provider value={{ host: learningOpen ? right : null, visible: learningOpen,
         open: () => setLearningOpen(true), close: () => setLearningOpen(false), openNotes: noop, setAvailable: noop }}>
-        <XiaoYu />
+        <WorkbenchSidebarContext.Provider value={{ host: workbenchOpen ? right : null, view: workbenchOpen ? 'studio' : null,
+          toolboxOpenRequest: 0, open: () => setWorkbenchOpen(true), close: () => setWorkbenchOpen(false) }}>
+          <XiaoYu />
+        </WorkbenchSidebarContext.Provider>
       </LearningPathSidebarContext.Provider>
     </WorkspaceSidebarHostContext.Provider>
   </>;
 }
 
-function renderWorkbench({ built = true, saved = false } = {}) {
+function renderWorkbench({ built = true, saved = false, additionalTrees = [] }:
+  { built?: boolean; saved?: boolean; additionalTrees?: KnowledgeTreeBuildDetail[] } = {}) {
   let current: ProjectLearning = built ? project : { ...project, status: 'preparing', plan: {}, current_stage: '', knowledge: undefined };
   vi.spyOn(api, 'get').mockImplementation(async path => {
     if (path === '/ai/bots/') return { data: [{ id: 1, name: '小宇', avatar: null, bot_type: 'planner' }] };
@@ -90,14 +108,18 @@ function renderWorkbench({ built = true, saved = false } = {}) {
     if (path === '/ai/conversations/') return { data: saved ? [savedSession] : [] };
     if (path === '/ai/projects/') return { data: [{ id: projectId, name: project.name, instructions: '' }] };
     if (path === `/ai/projects/${projectId}/learning/`) return { data: current };
+    if (path === `/ai/projects/${projectId}/learning/knowledge/`) return { data: { maps: [] } };
     if (path === `/ai/projects/${projectId}/learning/tasks/`) return { data: { tasks: [] } };
     if (path === `/ai/projects/${projectId}/sources/`) return { data: { sources: [], total_count: 0, selected_count: 0, ready_count: 0 } };
     if (path === `/knowledge-builder/${buildId}/`) return { data: tree };
+    if (path === `/knowledge-builder/${alternativeTree.id}/`) return { data: alternativeTree };
     if (path === `/knowledge-builder/${buildId}/blocks/20/resources/`) return { data: { source_alignments: [{
       id: 2, atom: null, source_title: '固定收益讲义', locator: '第 12 页', full_excerpt: '久期衡量价格对利率的敏感度。',
     }] } };
     if (path.endsWith('/micro-lesson/')) return { data: { exists: false } };
-    if (path === '/knowledge-builder/') return { data: built ? [tree] : [] };
+    if (path === '/knowledge-builder/') return { data: built ? [tree, ...additionalTrees] : additionalTrees };
+    if (path === `/ai/projects/${projectId}/studio/`) return { data: { artifacts: [] } };
+    if (path === `/ai/projects/${projectId}/question-banks/`) return { data: { project_id: projectId, banks: [] } };
     if (path === '/users/learning/access/') return { data: {} };
     if (path === '/notes/references/') return { data: { note_ids: [] } };
     if (path === '/notes/notebooks/') return { data: [] };
@@ -112,6 +134,7 @@ function renderWorkbench({ built = true, saved = false } = {}) {
       return { data: current };
     }
     if (path === '/knowledge-builder/') return { data: { ...tree, status: 'PENDING' } };
+    if (path === `/knowledge-builder/${failedTree.id}/resume/`) return { data: { ...failedTree, status: 'PENDING' } };
     throw new Error(`Unexpected POST ${path}`);
   });
   render(<QueryClientProvider client={queryClient}><MemoryRouter initialEntries={[`/xiaoyu?project=${projectId}`]}>
@@ -123,6 +146,16 @@ function renderWorkbench({ built = true, saved = false } = {}) {
 const findGraph = () => screen.findByRole('region', { name: '知识结构画布' });
 const blockSidebarButton = /^(未开始|进行中) B02 · 债券久期$/;
 const durationLearningButton = /(?=.*债券久期)(?=.*进入学习)/;
+const intakeTitle = '让我们一起来构建一个知识图谱';
+const skipQuestionnaire = '跳过问答，直接默认构建';
+
+async function openTreePanel() {
+  const panel = screen.queryByRole('region', { name: '知识母树' });
+  if (panel) return within(panel);
+  fireEvent.click(screen.getByRole('button', { name: '打开工具箱' }));
+  fireEvent.click(await screen.findByRole('button', { name: /^知识母树/ }));
+  return within(await screen.findByRole('region', { name: '知识母树' }));
+}
 
 beforeEach(() => {
   setLocale('zh-CN');
@@ -232,15 +265,73 @@ describe('项目工作台', () => {
     expect(post.mock.calls.some(([url]) => url.includes('/micro-lesson/'))).toBe(false);
   });
 
-  it('在未建图谱的项目提供直接建图入口', async () => {
+  it('未建图谱时默认打开项目构建向导，也可以直接构建', async () => {
     const post = renderWorkbench({ built: false });
-    const intake = await screen.findByRole('region', { name: '让我们一起来构建一个知识图谱' });
+    const intake = await screen.findByRole('region', { name: intakeTitle });
     expect(screen.queryByRole('region', { name: '知识结构画布' })).toBeNull();
+    expect(within(intake).getByRole('region', { name: '构建前需求引导' })).toBeTruthy();
     fireEvent.change(within(intake).getByRole('textbox', { name: '学习主题' }), { target: { value: '金融基础' } });
-    fireEvent.click(within(intake).getByRole('button', { name: '构建知识图谱' }));
+    fireEvent.click(within(intake).getByRole('button', { name: skipQuestionnaire }));
     await waitFor(() => expect(post).toHaveBeenCalledWith('/knowledge-builder/', expect.objectContaining({
-      project_id: projectId, subject: '金融基础', source_ids: [],
+      project_id: projectId, subject: '金融基础', source_ids: [], build_track: 'auto', archetype: 'auto',
     }), expect.any(Object)));
+  });
+
+  it('在右栏打开另一张已完成的图谱，中央画布切换且仍在当前项目路由', async () => {
+    renderWorkbench({ additionalTrees: [alternativeTree] });
+    const graph = within(await findGraph());
+    expect(graph.getByRole('button', { name: durationLearningButton })).toBeTruthy();
+
+    const panel = await openTreePanel();
+    const card = panel.getByText(alternativeTree.subject).closest('li')!;
+    const projectUrl = screen.getByTestId('current-url').textContent;
+    fireEvent.click(within(card).getByRole('button', { name: '打开图谱' }));
+
+    expect(await within(await findGraph()).findByRole('button', { name: /净现值决策.*进入学习/ })).toBeTruthy();
+    expect(screen.getByTestId('current-url').textContent).toBe(projectUrl);
+    expect(within(screen.getByTestId('project-sidebar')).getByRole('button', { name: /进入项目：金融基础项目/ })).toBeTruthy();
+  });
+
+  it('右栏的新建和补充需求重建共用中央向导，重建时显示原主题和需求', async () => {
+    renderWorkbench({ additionalTrees: [failedTree] });
+    await findGraph();
+    const panel = await openTreePanel();
+    const projectUrl = screen.getByTestId('current-url').textContent;
+    fireEvent.click(panel.getByRole('button', { name: '新建知识图谱' }));
+    const newIntake = within(await screen.findByRole('region', { name: intakeTitle }));
+    expect(newIntake.getByRole<HTMLInputElement>('textbox', { name: '学习主题' }).value).toBe(project.name);
+    expect(newIntake.getByRole('region', { name: '构建前需求引导' })).toBeTruthy();
+
+    const reopenedPanel = await openTreePanel();
+    fireEvent.click(reopenedPanel.getByRole('button', { name: '补充需求并重建' }));
+    const rebuilt = within(await screen.findByRole('region', { name: intakeTitle }));
+    expect(rebuilt.getByRole<HTMLInputElement>('textbox', { name: '学习主题' }).value).toBe(failedTree.subject);
+    expect(rebuilt.getByText('掌握固定收益交易')).toBeTruthy();
+    expect(rebuilt.getByText('收益率曲线')).toBeTruthy();
+    expect(screen.getByTestId('current-url').textContent).toBe(projectUrl);
+  });
+
+  it('学习路径的生成知识结构入口打开当前项目的构建向导', async () => {
+    renderWorkbench();
+    await findGraph();
+    fireEvent.click(screen.getByRole('button', { name: '打开学习路径' }));
+    const path = within(await screen.findByRole('region', { name: '学习路径画布' }));
+    fireEvent.click(await path.findByRole('button', { name: '知识关系' }));
+    fireEvent.click(await path.findByRole('button', { name: '选择学习范围' }));
+    const projectUrl = screen.getByTestId('current-url').textContent;
+    fireEvent.click(await path.findByRole('button', { name: '生成知识结构' }));
+    expect(await screen.findByRole('region', { name: intakeTitle })).toBeTruthy();
+    expect(screen.getByTestId('current-url').textContent).toBe(projectUrl);
+  });
+
+  it('断点续建只提交原失败任务的续建操作', async () => {
+    const post = renderWorkbench({ additionalTrees: [failedTree] });
+    await findGraph();
+    const panel = await openTreePanel();
+    fireEvent.click(panel.getByRole('button', { name: '断点续建' }));
+    await waitFor(() => expect(post).toHaveBeenCalledExactlyOnceWith(
+      `/knowledge-builder/${failedTree.id}/resume/`, undefined, expect.any(Object),
+    ));
   });
 
   it('只在调整学习范围时选块，提交范围后可继续进入知识块学习', async () => {

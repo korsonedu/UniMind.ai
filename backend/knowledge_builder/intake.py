@@ -3,6 +3,7 @@ import json
 import logging
 import math
 import re
+from collections import Counter
 from pathlib import Path
 
 from django.core import signing
@@ -15,9 +16,11 @@ from core.utils import apply_institution_filter
 from quizzes.models import KnowledgeEdge, KnowledgePoint, Question, UserKnowledgeState
 from . import prompts
 from .archetypes import PROFILES
+from .scale import derive_scale_budget
 
 logger = logging.getLogger(__name__)
 SIGNING_SALT = 'knowledge-builder-diagnostic'
+SEED_MODULE_LIMIT = 12
 
 
 def _normalized(text):
@@ -28,7 +31,39 @@ def _score(value):
     return min(1.0, max(0.0, value)) if math.isfinite(value) else 0.0
 
 
-def inspect_subject_context(subject: str, user=None) -> dict:
+def _toc_sections(nodes, parents=()):
+    for node in nodes:
+        path = (*parents, node['title'])
+        yield node, path
+        yield from _toc_sections(node.get('children') or (), path)
+
+
+def _source_modules(sources):
+    sections = [
+        (source, node, path)
+        for source in sources
+        for node, path in _toc_sections(source.toc_tree or ())
+    ]
+    title_counts = Counter(node['title'] for _, node, _ in sections)
+    modules = []
+    seen_names = set()
+    for source, node, path in sections:
+        code = f"{source.pk}:{node['node_id']}"
+        name = node['title']
+        if title_counts[name] > 1:
+            name = f"{source.title} · {' > '.join(path)}"
+        if name in seen_names:
+            name = f"{name} · {code}"
+        seen_names.add(name)
+        modules.append(dict(
+            code=code, name=name, level='ch' if len(path) == 1 else 'sec',
+            source_id=str(source.pk), source_node_id=node['node_id'], source_title=source.title,
+            heading_path=list(path),
+        ))
+    return modules
+
+
+def inspect_subject_context(subject: str, user=None, *, source_modules=()) -> dict:
     points = apply_institution_filter(KnowledgePoint.objects.all(), user)
     subjects = sorted(filter(None, points.order_by().values_list('subject', flat=True).distinct()))
     needle = _normalized(subject)
@@ -45,7 +80,9 @@ def inspect_subject_context(subject: str, user=None) -> dict:
         modules = list(points.filter(level__in=('sub', 'ch', 'sec')).values('code', 'name', 'level', 'order', 'id'))
         info['module_count'] = len(modules)
         modules.sort(key=lambda m: (('sub', 'ch', 'sec').index(m['level']), m['order'], m['id']))
-        info['existing_modules'] = [{k: m[k] or '' for k in ('code', 'name', 'level')} for m in modules[:12]]
+        info['existing_modules'] = [
+            {k: m[k] or '' for k in ('code', 'name', 'level')} for m in modules[:SEED_MODULE_LIMIT]
+        ]
         info['kp_count'] = points.filter(level='kp').count()
         edges = apply_institution_filter(
             KnowledgeEdge.objects.filter(source__in=points, target__in=points), user,
@@ -64,6 +101,8 @@ def inspect_subject_context(subject: str, user=None) -> dict:
             info.update(assessed_kp_count=len(states), avg_mastery=round(sum(scores) / len(scores), 2) if scores else 0.0,
                         mastered_topics=[s.knowledge_point.name for s in states if _score(s.mastery_score) >= .7][:8],
                         weak_topics=[s.knowledge_point.name for s in states if _score(s.mastery_score) <= .45][:8])
+    if source_modules:
+        info.update(existing_modules=source_modules, module_count=len(source_modules))
     info['needs_diagnostic'] = info['assessed_kp_count'] < 3
     return info
 
@@ -129,7 +168,9 @@ def _chapter(kp, parents):
     return kp.pk
 
 
-def build_diagnostic_questions(subject, matched_subject, existing_modules, self_report, ai_payload=None, user=None):
+def build_diagnostic_questions(
+    subject, matched_subject, existing_modules, self_report, ai_payload=None, user=None, *, minimum=3,
+):
     selected, remaining, chapters = [], [], set()
     if matched_subject:
         points = apply_institution_filter(KnowledgePoint.objects.filter(subject=matched_subject), user)
@@ -150,7 +191,7 @@ def build_diagnostic_questions(subject, matched_subject, existing_modules, self_
             if len(selected) == 4:
                 break
         selected.extend(remaining[:4 - len(selected)])
-    if len(selected) < 3:
+    if len(selected) < minimum:
         candidates = (ai_payload or {}).get('diagnostic_questions', [])
         for raw in candidates:
             item = _normalize_question(raw)
@@ -159,13 +200,13 @@ def build_diagnostic_questions(subject, matched_subject, existing_modules, self_
                 selected.append({**item, 'id': f'probe_{len(selected) + 1}', 'question_id': None, 'kp_id': None, 'source': 'ai_probe'})
             if len(selected) == 4:
                 break
-    if len(selected) < 3:
+    if len(selected) < minimum:
         probes = json.loads((Path(prompts.PROMPT_DIR) / 'diagnostic_probes.json').read_text(encoding='utf-8'))
         family = 'finance' if any(t in subject + (matched_subject or '') for t in ('431', '金融', '理财')) else 'computing' if any(t in subject + (matched_subject or '') for t in ('408', '计算机')) else 'general'
         for raw in probes[family]:
             item = _normalize_question({**raw, 'stem': raw['stem'].replace('{subject}', subject)})
             selected.append({**item, 'id': f'probe_{len(selected) + 1}', 'question_id': None, 'kp_id': None, 'source': 'ai_probe'})
-            if len(selected) >= 3:
+            if len(selected) >= minimum:
                 break
     for item in selected:
         item['signed_payload'] = signing.dumps({'subject': subject, 'question': item.copy()}, salt=SIGNING_SALT, compress=True)
@@ -238,7 +279,10 @@ def _card(dimension, title, question, choices, multi=False):
 
 
 def _default_cards(subject, catalog):
-    modules = [(m['name'], f"已有章节 · {m['code']}") for m in catalog['existing_modules']]
+    modules = [
+        (m['name'], f"资料目录 · {m['source_title']}" if 'source_title' in m else f"已有章节 · {m['code']}")
+        for m in catalog['existing_modules']
+    ]
     return [
         _card('goal', '学习目的', '你希望用这张知识树完成什么？', [(f'{subject}应试复习', '按考点与典型题组织'), ('课程期末', '围绕教材与课程考核'), ('实操应用', '围绕工作任务与实际问题'), ('系统理解', '梳理概念与机制')]),
         _card('scope', '学习范围', '优先展开哪些模块？可在补充中写“排除：…”说明暂不展开的范围。', modules or [(f'{subject}基础概念', '先建立概念骨架'), (f'{subject}核心机制', '理解关系与适用条件'), (f'{subject}综合应用', '连接典型问题')], True),
@@ -266,9 +310,12 @@ def _chat_dimensions(messages, modules):
         current = {}
         for sentence in re.split(r'[。；，,;\n]', text):
             found = [m['name'] for m in modules if m['name'] in sentence]
+            instructions = sentence
+            for name in found:
+                instructions = instructions.replace(name, '')
             matched_keys = [key for key, pattern in patterns.items() if re.search(pattern, sentence)]
             for key in matched_keys:
-                content = found if key == 'scope' and not re.search(r'排除|暂不', sentence) and found else [sentence.strip()]
+                content = found if key == 'scope' and not re.search(r'排除|暂不', instructions) and found else [sentence.strip()]
                 current[key] = current.get(key, []) + content
             if found and not matched_keys:
                 current['scope'] = current.get('scope', []) + found
@@ -278,31 +325,38 @@ def _chat_dimensions(messages, modules):
     return values
 
 
-def inquire_requirements(user, payload: dict) -> dict:
+def inquire_requirements(user, payload: dict, *, sources=()) -> dict:
     subject, mode = payload['subject'].strip(), payload.get('mode', 'card')
-    catalog = inspect_subject_context(subject, user)
+    source_modules = _source_modules(sources)
+    catalog = inspect_subject_context(subject, user, source_modules=source_modules)
+    probe_minimum = 4 if payload.get('project_id') is not None else 3
     messages, answers = payload.get('messages', []), payload.get('card_answers', {})
     self_report = payload.get('self_report', '').strip()
     ai = {}
     if config._get_api_key():
         try:
-            ai = prompts.ask('requirement_intake', dict(subject=subject, mode=mode, messages=messages, card_answers=answers,
-                self_report=self_report, catalog_match=catalog))
+            ai = prompts.ask('requirement_intake', dict(
+                subject=subject, mode=mode, messages=messages, card_answers=answers, self_report=self_report,
+                catalog_match={**catalog, 'existing_modules': catalog['existing_modules'][:SEED_MODULE_LIMIT]},
+                diagnostic_question_minimum=probe_minimum,
+            ))
         except Exception:
             # Intake alone explicitly supports an offline workflow; builds stay fail-fast.
             logger.warning('Requirement intake AI unavailable; using deterministic intake.')
-    cards = ai.get('cards') or _default_cards(subject, catalog)
-    # The scope choices are always the real catalog when one was matched.
-    if catalog['existing_modules']:
+    default_cards = _default_cards(subject, catalog)
+    cards = ai.get('cards') or default_cards
+    if ai.get('cards') and catalog['existing_modules']:
         cards = [c for c in cards if c['dimension'] != 'scope']
-        cards.insert(1, _default_cards(subject, catalog)[1])
+        cards.insert(1, default_cards[1])
     questions = _verified_questions(subject, payload['diagnostic_questions']) if payload.get('diagnostic_questions') else build_diagnostic_questions(
-        subject, catalog['matched_subject'], catalog['existing_modules'], self_report, ai, user=user)
+        subject, catalog['matched_subject'], catalog['existing_modules'], self_report, ai, user=user,
+        minimum=probe_minimum,
+    )
     if payload.get('diagnostic_answers') and not payload.get('diagnostic_questions'):
         raise ValidationError({'diagnostic_questions': '请提交本次摸底题目。'})
     baseline = evaluate_diagnostic_answers(user, questions, payload.get('diagnostic_answers', {}), self_report)
     if baseline['answered_count']:
-        catalog = inspect_subject_context(subject, user)
+        catalog = inspect_subject_context(subject, user, source_modules=source_modules)
     baseline.update({k: catalog[k] for k in ('assessed_kp_count', 'avg_mastery', 'mastered_topics', 'weak_topics')})
     if not baseline['answered_count']:
         baseline['known_topics'], baseline['gap_topics'] = catalog['mastered_topics'], catalog['weak_topics']
@@ -313,22 +367,39 @@ def inquire_requirements(user, payload: dict) -> dict:
                   for d in ('goal', 'scope', 'depth', 'prior_knowledge')}
     raw = ai.get('requirements_draft', {})
     scope = dimensions['scope'] or _texts(raw.get('scope_inclusions'))
+    module_names = {m['name'] for m in catalog['existing_modules']}
     exclusions = _texts(raw.get('scope_exclusions'))
     inclusions = []
     for item in scope:
-        match = re.search(r'(?:排除|暂不(?:展开|学习)?)[：: ]*(.+)', item)
-        if match:
-            exclusions.append(match[1])
-            item = item[:match.start()].strip('，,；; ')
-        if item:
+        if item in module_names:
             inclusions.append(item)
+            continue
+        for part in re.split(r'[；;\n]\s*(?=排除|暂不)', item):
+            match = re.search(r'(?:排除|暂不(?:展开|学习)?)[：: ]*(.+)', part)
+            if match:
+                exclusions.append(match[1])
+                part = part[:match.start()].strip('，,；; ')
+            if part:
+                inclusions.append(part)
     background = self_report or '；'.join(dimensions['prior_knowledge']) or raw.get('learner_background', '')
+    included_titles = set(inclusions)
+    selected_source_modules = [m for m in source_modules if m['name'] in included_titles]
     draft = dict(learning_goal='；'.join(dimensions['goal']) or raw.get('learning_goal', ''),
         recommended_archetype=raw.get('recommended_archetype', 'auto'), scope_inclusions=inclusions,
         scope_exclusions=exclusions, depth_preference='；'.join(dimensions['depth']) or raw.get('depth_preference', ''),
         learner_background=background, baseline_summary=baseline,
         suggested_entry_topics=baseline['gap_topics'][:3] or _texts(raw.get('suggested_entry_topics')) or [m['name'] for m in catalog['existing_modules'][:2]],
-        seed_modules=catalog['existing_modules'], seed_edges=catalog['existing_edges'])
+        seed_modules=(selected_source_modules or catalog['existing_modules'])[:SEED_MODULE_LIMIT],
+        seed_edges=catalog['existing_edges'])
+    if selected_source_modules:
+        draft['scope_source_nodes'] = [
+            {key: module[key] for key in ('source_id', 'source_node_id', 'heading_path')}
+            for module in selected_source_modules
+        ]
+    draft['scale_budget'] = derive_scale_budget({
+        'scope_inclusions': inclusions if dimensions['scope'] else [],
+        'depth_preference': '；'.join(dimensions['depth']),
+    })
     if draft['recommended_archetype'] not in ('auto', *PROFILES):
         draft['recommended_archetype'] = 'auto'
     missing = []

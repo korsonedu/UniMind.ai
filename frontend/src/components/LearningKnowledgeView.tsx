@@ -2,32 +2,28 @@ import { getLocale, t, useLocale } from '@/i18n';
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import { ArrowLeft, ArrowRight, FadersHorizontal, ListBullets, MapTrifold, TreeStructure } from '@phosphor-icons/react';
 import api from '@/lib/api';
-import { learningKey, learningUrl, type LearningKnowledge, type ProjectLearning } from '@/lib/projectLearning';
+import { learningKey, type LearningKnowledge, type ProjectLearning } from '@/lib/projectLearning';
 import { queryClient } from '@/lib/queryClient';
 import { normalizeApiError } from '@/lib/apiError';
 import type { LearningTask } from './LearningTasksPanel';
 import { MarkdownContent } from './MarkdownContent';
 import { useAuthStore } from '@/store/useAuthStore';
-import { useXiaoYuChat } from '@/pages/xiaoyu/xiaoYuChatContext';
 import { ProjectKnowledgeGraph } from './ProjectKnowledgeGraph';
 
 type Node = LearningKnowledge['nodes'][number];
 interface MapVersion { version_id: number; revision: number; title: string; nodes: Node[] }
 
-export function LearningKnowledgeView({ project, selected, tasks, tasksLoading, onSelect, onStudy, onTask, onBack, onProposal, onLocateStage }: {
+export function LearningKnowledgeView({ project, selected, tasks, tasksLoading, onSelect, onStudy, onTask, onBack, onProposal, onLocateStage, onOpenGraph, onOpenIntake }: {
   project: ProjectLearning; selected: string; tasks: LearningTask[]; tasksLoading: boolean; onSelect: (id: string) => void;
   onStudy: (text: string, activity?: Record<string, unknown>) => void; onTask: (id: string) => void; onBack: () => void;
   onProposal: () => void; onLocateStage: (stageId: string) => void;
+  onOpenGraph?: (buildId: string) => void; onOpenIntake?: () => void;
 }) {
   const locale = useLocale();
   const userId = useAuthStore(state => state.user?.id);
-  const { chat } = useXiaoYuChat();
-  const [searchParams] = useSearchParams();
-  const conversationId = (chat.projectId === project.project_id && chat.conversationId)
-    || searchParams.get('conversation') || project.conversation_id || undefined;
   const knowledge = project.knowledge;
   const buildId = knowledge?.builder?.build_id;
   const [allNodes, setAllNodes] = useState(false);
@@ -130,8 +126,10 @@ export function LearningKnowledgeView({ project, selected, tasks, tasksLoading, 
         {!!targets.length && <p>{t('本次纳入：')}{version.data.nodes.filter(item => closure.has(item.id)).map(item => item.title).join('、')}{t('。包含所选目标需要的前置知识。')}</p>}
         {project.planning_enabled ? <button className="um-agent-button um-agent-button-primary" disabled={!targets.length || busy || version.isFetching} onClick={() => void prepare()}>{busy ? t('正在准备来源…') : t('请小宇形成调整方案')}</button> : <button className="um-agent-button" disabled={!targets.length || version.isFetching} onClick={() => onStudy(t('帮我讲讲在「{0}」中选的知识点和它们的关系', { 0: version.data.title }), { version_id: version.data.version_id, targets, depth })}>{t('请小宇解释所选知识')}</button>}</>}
       <div className="um-work-knowledge-actions">
-        <Link className="um-agent-button" to={learningUrl('/xiaoyu/knowledge-builder', project.project_id, conversationId)}>{t('选择知识结构')}</Link>
-        <Link className="um-agent-button" to={learningUrl('/xiaoyu/knowledge-builder?create=1', project.project_id, conversationId)}>{t('生成知识结构')}</Link>
+        {buildId && onOpenGraph && <button type="button" className="um-agent-button" onClick={() => onOpenGraph(buildId)}>
+          {t('打开图谱')}
+        </button>}
+        {onOpenIntake && <button type="button" className="um-agent-button" onClick={onOpenIntake}>{t('生成知识结构')}</button>}
       </div>
       {!project.planning_enabled && <p>{t('当前是自由对话项目。采用学习范围需要')}<Link to="/xiaoyu?new=project">{t('新建规划项目')}</Link>{t('，创建时选择规划模式。')}</p>}
       {error && <p role="alert">{error}</p>}

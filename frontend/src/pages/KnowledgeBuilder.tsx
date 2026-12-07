@@ -12,7 +12,10 @@ import {
   listKnowledgeBuilds,
   resumeKnowledgeBuild,
 } from '@/lib/knowledgeBuilderApi';
-import type { BuildArchetype, BuildStatus, BuildSummary } from '@/types/knowledgeBuilder';
+import {
+  BUILD_ARCHETYPE_LABELS, isBuildArchetype,
+  type BuildArchetype, type BuildStatus, type BuildSummary, type RequirementsDraft,
+} from '@/types/knowledgeBuilder';
 import { KnowledgeIntakeWizard } from '@/components/KnowledgeIntakeWizard';
 import { useXiaoYuChat } from '@/pages/xiaoyu/xiaoYuChatContext';
 import api from '@/lib/api';
@@ -32,14 +35,6 @@ import { AppleSelect } from '@/components/ui/apple-select';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import '../styles/knowledge-builder.css';
-
-const ARCHETYPE_OPTIONS: { value: BuildArchetype; label: string }[] = [
-  { value: 'auto', label: '自动识别结构范式（推荐）' },
-  { value: 'institution_mechanism_theory', label: '制度 · 机制 · 理论辨析型' },
-  { value: 'formula_derivation_chain', label: '公式 · 推导 · 定量演绎型' },
-  { value: 'taskflow_diagnostic_tree', label: '流程 · 排障 · 实务作业型' },
-  { value: 'case_synthesis_deduction', label: '案例 · 要件 · 综合推演型' },
-];
 
 const STATUS_LABEL: Record<BuildStatus, string> = {
   PENDING: '等待中',
@@ -176,6 +171,15 @@ export default function KnowledgeBuilder() {
     },
   });
 
+  const submitBuild = (requirements?: RequirementsDraft) => {
+    const subject = newSubject.trim();
+    if (!subject || createMutation.isPending) return;
+    setFormError(null);
+    const recommended = requirements?.recommended_archetype;
+    const archetype = newArchetype === 'auto' && isBuildArchetype(recommended) ? recommended : newArchetype;
+    createMutation.mutate({ subject, archetype, ...(requirements ? { requirements } : {}) });
+  };
+
   const resumeError = resumeMutation.variables === effectiveSummary?.id && resumeMutation.isError
     ? <p role="alert">{extractApiError(resumeMutation.error)}</p> : null;
   const resumeButton = effectiveSummary?.can_resume ? (
@@ -286,9 +290,9 @@ export default function KnowledgeBuilder() {
               ariaLabel={t('学科结构范式')}
               value={newArchetype}
               onValueChange={val => setNewArchetype(val as BuildArchetype)}
-              options={ARCHETYPE_OPTIONS.map(opt => ({
-                value: opt.value,
-                label: t(opt.label),
+              options={Object.entries(BUILD_ARCHETYPE_LABELS).map(([value, label]) => ({
+                value,
+                label: t(label),
               }))}
               className="w-full"
             />
@@ -300,12 +304,12 @@ export default function KnowledgeBuilder() {
             </p>
           )}
 
+          <Button type="button" variant="outline" disabled={createMutation.isPending || !newSubject.trim()}
+            onClick={() => submitBuild()}>
+            {t('跳过问答，直接默认构建')}
+          </Button>
           <KnowledgeIntakeWizard key={newSubject.trim()} subject={newSubject} archetype={newArchetype} building={createMutation.isPending}
-            onBuild={requirements => {
-              setFormError(null);
-              createMutation.mutate({ subject: newSubject.trim(), archetype: newArchetype === 'auto' && requirements
-                ? requirements.recommended_archetype : newArchetype, ...(requirements ? { requirements } : {}) });
-            }} />
+            onBuild={submitBuild} />
         </div>
       </DialogContent>
     </Dialog>

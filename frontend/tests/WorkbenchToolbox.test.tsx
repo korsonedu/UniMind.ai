@@ -169,7 +169,8 @@ it('工具箱平铺六张卡片，知识母树详情返回后恢复原卡片焦�
 
   fireEvent.click(grid.getByRole('button', { name: /^知识母树/ }));
   const back = toolbox.getByRole('button', { name: '返回工具箱' });
-  expect(toolbox.getByRole('textbox', { name: '母树主题' })).toBeTruthy();
+  expect(toolbox.getByRole('button', { name: '新建知识图谱' })).toBeTruthy();
+  expect(toolbox.queryByRole('textbox', { name: '母树主题' })).toBeNull();
   expect(document.activeElement).toBe(back);
   fireEvent.click(back);
   await waitFor(() => expect(document.activeElement).toBe(toolbox.getByRole('button', { name: /^知识母树/ })));

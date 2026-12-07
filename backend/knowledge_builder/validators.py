@@ -1,5 +1,6 @@
 """Precise validation errors used by bounded semantic repair rounds."""
 from collections import Counter, defaultdict
+from dataclasses import dataclass
 from math import isfinite
 import unicodedata
 
@@ -120,68 +121,121 @@ def find_strong_cycle(edges):
     return []
 
 
-def validate_edges(edges, atoms, profile, *, strict_rules=False):
-    errors = []
+@dataclass(frozen=True)
+class EdgeConflict:
+    message: str
+    pairs: frozenset[tuple[str, str]]
+    synthesis_target: str | None = None
+
+
+def edge_pair_key(edge):
+    return tuple(sorted((edge["from_atom"], edge["to_atom"])))
+
+
+def _strong_cycle_conflicts(edges):
+    cycle = find_strong_cycle(edges)
+    if not cycle:
+        return
+    outgoing = defaultdict(list)
+    for edge in edges:
+        if edge["edge_strength"] == "strong":
+            outgoing[edge["from_atom"]].append(edge)
+
+    # Only inspect reachability when there is a cycle. Find every cyclic component
+    # so a repair round can handle independent cycles without spending a round each.
+    reachable = {code: set() for code in outgoing}
+    for code, visited in reachable.items():
+        pending = [edge["to_atom"] for edge in outgoing[code]]
+        while pending:
+            target = pending.pop()
+            if target not in visited:
+                visited.add(target)
+                pending.extend(edge["to_atom"] for edge in outgoing.get(target, ()))
+    assigned = set()
+    for root, visited in reachable.items():
+        if root in assigned or root not in visited:
+            continue
+        component = {code for code in visited if root in reachable.get(code, ())}
+        assigned.update(component)
+        related = [edge for code in sorted(component) for edge in outgoing[code] if edge["to_atom"] in component]
+        cycle = find_strong_cycle(related)
+        path = [cycle[0]["from_atom"], *(edge["to_atom"] for edge in cycle)]
+        yield EdgeConflict("R1 strong prerequisite cycle: " + " -> ".join(path),
+                           frozenset(map(edge_pair_key, related)))
+
+
+def find_edge_conflicts(edges, atoms, profile, *, strict_rules=False):
+    """Report validation failures with the original candidate pairs a repair can edit."""
+    conflicts = []
     atom_map = {atom["code"]: atom for atom in atoms}
     seen = set()
-    contrast_degree = Counter()
-    contrast_count = 0
+    contrast_incident = defaultdict(list)
+    contrast_pairs = []
     pair_strengths = defaultdict(set)
     strong_incoming = defaultdict(set)
+
+    def report(message, pairs, synthesis_target=None):
+        conflicts.append(EdgeConflict(message, frozenset(pairs), synthesis_target))
+
     for edge in edges:
         source, target = edge["from_atom"], edge["to_atom"]
         pair = (source, target)
+        unordered = edge_pair_key(edge)
         strength = edge["edge_strength"]
         if source not in atom_map or target not in atom_map:
-            errors.append(f"R3 {pair}: unknown atom endpoint")
+            report(f"R3 {pair}: unknown atom endpoint", [unordered])
             continue
         if source == target:
-            errors.append(f"R3 {pair}: self-loop")
+            report(f"R3 {pair}: self-loop", [unordered])
         if pair in seen:
-            errors.append(f"R3 {pair}: duplicate or mutually exclusive ordered relation")
+            report(f"R3 {pair}: duplicate or mutually exclusive ordered relation", [unordered])
         seen.add(pair)
         if strength not in {"strong", "weak", "contrast", "bidirectional"}:
-            errors.append(f"R3 {pair}: invalid edge_strength")
+            report(f"R3 {pair}: invalid edge_strength", [unordered])
         if strict_rules:
-            unordered = frozenset(pair)
             kinds = pair_strengths[unordered]
             if (strength == "contrast" and kinds & {"strong", "weak", "contrast"}
                     or strength in {"strong", "weak"} and "contrast" in kinds):
-                errors.append(f"R3 {pair}: contrast and prerequisite are mutually exclusive on an unordered pair")
+                report(f"R3 {pair}: contrast and prerequisite are mutually exclusive on an unordered pair", [unordered])
             kinds.add(strength)
             if strength == "strong" and source != target:
                 strong_incoming[target].add(source)
                 if atom_map[source].get("overview_role") == "synthesis":
-                    errors.append(f"R3 {pair}: synthesis atom cannot be a strong prerequisite source")
+                    report(f"R3 {pair}: synthesis atom cannot be a strong prerequisite source", [unordered])
         for field, low, high in (("confidence", 0, 1), ("similarity", -1, 1)):
             value = edge.get(field)
             if type(value) not in (int, float) or not isfinite(value) or not low <= value <= high:
-                errors.append(f"R3 {pair}: {field} outside finite [{low}, {high}]")
+                report(f"R3 {pair}: {field} outside finite [{low}, {high}]", [unordered])
         if not _nonempty(edge.get("rationale")):
-            errors.append(f"R3 {pair}: rationale must be nonempty")
+            report(f"R3 {pair}: rationale must be nonempty", [unordered])
         if strength == "contrast":
-            contrast_count += 1
-            contrast_degree.update((source, target))
+            contrast_pairs.append(unordered)
+            contrast_incident[source].append(unordered)
+            contrast_incident[target].append(unordered)
         label = edge.get("relation_label", "").casefold()
         if strength == "strong" and any(term in label for term in ("包含", "从属", "组成", "上下级", "contains", "part_of", "is_a")):
-            errors.append(f"R5 {pair}: containment relation cannot be a strong prerequisite")
-    for code, degree in contrast_degree.items():
+            report(f"R5 {pair}: containment relation cannot be a strong prerequisite", [unordered])
+    for code, incident in contrast_incident.items():
+        degree = len(incident)
         if degree > 5:
-            errors.append(f"R3 {code}: contrast degree {degree} exceeds 5")
-    if edges and contrast_count / len(edges) > profile.max_contrast_ratio:
-        errors.append(f"R3 contrast ratio exceeds profile maximum {profile.max_contrast_ratio}")
+            report(f"R3 {code}: contrast degree {degree} exceeds 5", incident)
+    if edges and len(contrast_pairs) / len(edges) > profile.max_contrast_ratio:
+        report(f"R3 contrast ratio exceeds profile maximum {profile.max_contrast_ratio}", contrast_pairs)
     if strict_rules:
         for code, atom in atom_map.items():
             incoming = strong_incoming[code]
+            incoming_pairs = [tuple(sorted((source, code))) for source in incoming]
             if len(incoming) > 4:
-                errors.append(f"R1 {code}: strong prerequisite count exceeds 4")
+                report(f"R1 {code}: strong prerequisite count exceeds 4", incoming_pairs)
             concrete = sum(atom_map[parent].get("overview_role") != "synthesis" for parent in incoming)
             if atom.get("overview_role") == "synthesis" and concrete < 2:
-                errors.append(f"R3 {code}: synthesis atom requires at least 2 non-synthesis strong prerequisites")
-    cycle = find_strong_cycle(edges)
-    if cycle:
-        errors.append("R1 strong prerequisite cycle: " + " -> ".join([cycle[0]["from_atom"]] + [edge["to_atom"] for edge in cycle]))
-    return errors
+                report(f"R3 {code}: synthesis atom requires at least 2 non-synthesis strong prerequisites", [], code)
+    conflicts.extend(_strong_cycle_conflicts(edges))
+    return conflicts
+
+
+def validate_edges(edges, atoms, profile, *, strict_rules=False):
+    return [conflict.message for conflict in find_edge_conflicts(edges, atoms, profile, strict_rules=strict_rules)]
 
 
 def _reachable(adjacency, source, target):
@@ -318,13 +372,16 @@ def validate_grounded_citations(atoms, valid_cite_keys):
     return errors
 
 
+BLOCK_COUNT_OUTSIDE_BOUNDS = "block repair: block count outside size bounds"
+
+
 def validate_block_repair_plan(repair_result, current_blocks, all_atom_codes, size_bounds):
     blocks = repair_result.get("blocks")
     if not isinstance(blocks, list):
         return ["block repair: blocks must be a list"]
     errors = []
     if not size_bounds["min_blocks"] <= len(blocks) <= size_bounds["max_blocks"]:
-        errors.append("block repair: block count outside size bounds")
+        errors.append(BLOCK_COUNT_OUTSIDE_BOUNDS)
     expected = set(all_atom_codes)
     membership = Counter()
     block_codes = set()

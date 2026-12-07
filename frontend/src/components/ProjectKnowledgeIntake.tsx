@@ -1,84 +1,142 @@
 import { useId, useState } from 'react';
 import { TreeStructure } from '@phosphor-icons/react';
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
+import { KnowledgeIntakeWizard } from '@/components/KnowledgeIntakeWizard';
 import { t, useLocale } from '@/i18n';
 import type { ProjectLearning } from '@/lib/projectLearning';
 import { isBuildingMotherTree, type useWorkbenchMotherTrees } from '@/lib/workbenchMotherTree';
+import { BUILD_ARCHETYPE_LABELS, isBuildArchetype, type BuildArchetype, type RequirementsDraft } from '@/types/knowledgeBuilder';
+import type { MotherTreeTrackPreference, ProjectMotherTreeSummary } from '@/types/motherTree';
 import type { ProjectSourceSummary } from '@/types/workbench';
 
 interface ProjectKnowledgeIntakeProps {
   project: ProjectLearning;
   motherTrees: ReturnType<typeof useWorkbenchMotherTrees>;
   selected: readonly ProjectSourceSummary[];
-  onOpenSources: () => void;
-  compact?: boolean;
-  onStartBuild?: () => void;
+  onOpenSources?: () => void;
+  initialBuild?: ProjectMotherTreeSummary;
+  trackedBuildId?: string;
+  onStartBuild?: (buildId: string) => void;
+  onRebuild?: (build: ProjectMotherTreeSummary) => void;
 }
 
-export function ProjectKnowledgeIntake({ project, motherTrees, selected, onOpenSources, compact, onStartBuild }: ProjectKnowledgeIntakeProps) {
+const trackLabels: Record<MotherTreeTrackPreference, string> = {
+  auto: '自动（推荐）',
+  fast: '快速通道',
+  full: '完整母树',
+};
+
+export function ProjectKnowledgeIntake({
+  project, motherTrees, selected, onOpenSources, initialBuild, trackedBuildId, onStartBuild, onRebuild,
+}: ProjectKnowledgeIntakeProps) {
   useLocale();
   const id = useId();
   const [draft, setDraft] = useState<string>();
-  const [open, setOpen] = useState(false);
-  const subject = draft ?? project.name.trim().slice(0, 200);
+  const [track, setTrack] = useState<MotherTreeTrackPreference>('auto');
+  const [archetype, setArchetype] = useState<BuildArchetype>('auto');
+  const initialSubject = (initialBuild?.subject ?? project.name).trim().slice(0, 200);
+  const subject = draft ?? initialSubject;
+  const trimmedSubject = subject.trim();
+  const savedRequirements = initialBuild?.requirements;
+  const initialRequirements = trimmedSubject === initialSubject && savedRequirements && Object.keys(savedRequirements).length
+    ? savedRequirements : undefined;
   const { list, hasActiveBuilds, pollError, create, resume } = motherTrees;
   const active = list.data?.find(isBuildingMotherTree);
-  const failed = active ? undefined : list.data?.find(tree => tree.status === 'FAILED');
+  const trackedBuild = trackedBuildId ? list.data?.find(tree => tree.id === trackedBuildId) : initialBuild;
+  const candidate = trackedBuildId || initialBuild
+    ? trackedBuild : list.data?.find(tree => tree.status === 'FAILED');
+  const failed = !active && candidate?.status === 'FAILED' ? candidate : undefined;
+  const busy = hasActiveBuilds || create.isPending || resume.isPending;
+  const sourceIds = selected.map(source => source.id);
+  const words = selected.reduce((total, source) => total + source.word_count, 0);
+  const units = selected.reduce((total, source) => total + source.unit_count, 0);
+  const hasUnreadableSource = selected.some(source => source.build_chunk_count === 0);
+  const readableChunks = selected.reduce((total, source) => total + (source.build_chunk_count ?? source.unit_count), 0);
+  const readableChars = selected.reduce((total, source) => total + (source.build_char_count ?? source.word_count), 0);
+  const recommendation = !selected.length ? '将按通用主题构建'
+    : selected.length <= 2 && readableChunks <= 30 && readableChars <= 25_000
+      ? '推荐快速通道' : '推荐完整母树';
   const heading = t('让我们一起来构建一个知识图谱');
   const description = t('输入学习主题，或添加课件、视频和笔记作为构建资料。');
-  const status = active && t(active.status === 'PENDING' ? '等待构建' : '正在构建知识图谱…');
+  const status = active ? t(active.status === 'PENDING' ? '等待构建' : '正在构建知识图谱…')
+    : create.isPending ? t('正在创建…') : undefined;
 
-  const buildControls = <>
-    <form className="grid w-full max-w-sm gap-2 text-start" onSubmit={event => {
-      event.preventDefault();
-      if (!subject.trim() || hasActiveBuilds || create.isPending || resume.isPending) return;
-      create.mutate({ project_id: project.project_id, subject: subject.trim(), source_ids: selected.map(source => source.id) }, { onSuccess: onStartBuild });
-    }}>
-      <label className="text-sm" htmlFor={`${id}-subject`}>{t('学习主题')}</label>
-      <input id={`${id}-subject`} className="um-wb-studio-input" value={subject} maxLength={200}
-        onChange={event => setDraft(event.target.value)} />
-      {!!selected.length && <p className="um-wb-muted">{t('已选 {0} 份资料用于构建', { 0: selected.length })}</p>}
+  const build = (requirements?: RequirementsDraft) => {
+    if (!trimmedSubject || busy || hasUnreadableSource) return;
+    const chosenArchetype = archetype === 'auto' && isBuildArchetype(requirements?.recommended_archetype)
+      ? requirements.recommended_archetype : archetype;
+    create.mutate({
+      project_id: project.project_id,
+      subject: trimmedSubject,
+      source_ids: sourceIds,
+      build_track: track,
+      archetype: chosenArchetype,
+      ...(requirements ? { requirements } : {}),
+    }, {
+      onSuccess: tree => onStartBuild?.(tree.id),
+    });
+  };
+
+  return <section className="mx-auto grid w-full max-w-4xl gap-4 rounded-2xl border border-[var(--um-color-border)] bg-[var(--um-color-context)] p-4 text-start sm:p-6" aria-labelledby={`${id}-heading`}>
+    <div className="flex items-center gap-2">
+      <TreeStructure size={22} weight="duotone" aria-hidden="true" />
+      <h2 id={`${id}-heading`} className="text-lg font-semibold">{heading}</h2>
+    </div>
+    <p className="um-wb-muted">{description}</p>
+    <header className="grid gap-3 border-b pb-4 text-start">
+      <button type="button" className="um-agent-button um-agent-button-primary justify-self-start"
+        disabled={!trimmedSubject || busy || hasUnreadableSource} onClick={() => build()}>
+        {t('跳过问答，直接默认构建')}
+      </button>
+      <label className="grid gap-1 text-sm">
+        {t('学习主题')}
+        <input className="um-wb-studio-input" value={subject} maxLength={200} disabled={busy}
+          onChange={event => setDraft(event.target.value)} />
+      </label>
       <div className="um-wb-studio-tools">
-        <button type="submit" className="um-agent-button um-agent-button-primary"
-          disabled={!subject.trim() || hasActiveBuilds || create.isPending || resume.isPending}>
-          {t(create.isPending ? '正在创建…' : '构建知识图谱')}
-        </button>
-        <button type="button" className="um-agent-button" onClick={() => {
-          setOpen(false);
-          onOpenSources();
-        }}>{t('添加资料')}</button>
+        <p className="um-wb-muted">{t('已选 {0} 份就绪资料 · {1} 字 · {2} 个内容单元', {
+          0: selected.length, 1: words.toLocaleString(), 2: units.toLocaleString(),
+        })}</p>
+        {onOpenSources && <button type="button" className="um-agent-button" onClick={onOpenSources}>
+          {t(selected.length ? '管理资料' : '添加资料')}
+        </button>}
       </div>
-    </form>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <label className="grid gap-1 text-sm">
+          {t('构建通道')}
+          <select className="um-wb-studio-input" value={track} disabled={busy}
+            onChange={event => setTrack(event.target.value as MotherTreeTrackPreference)}>
+            {Object.entries(trackLabels).map(([value, label]) => <option key={value} value={value}>{t(label)}</option>)}
+          </select>
+        </label>
+        <label className="grid gap-1 text-sm">
+          {t('学科结构范式')}
+          <select className="um-wb-studio-input" value={archetype} disabled={busy}
+            onChange={event => setArchetype(event.target.value as BuildArchetype)}>
+            {Object.entries(BUILD_ARCHETYPE_LABELS).map(([value, label]) => <option key={value} value={value}>{t(label)}</option>)}
+          </select>
+        </label>
+      </div>
+      {hasUnreadableSource
+        ? <p className="um-wb-error" role="alert">{t('部分资料没有可读取正文，请取消勾选后再构建。')}</p>
+        : <p className="um-wb-muted">{t(recommendation)}</p>}
+    </header>
     {status && <p role="status" className="um-wb-muted">{status}</p>}
     {pollError && hasActiveBuilds && <p role="status" className="um-wb-muted">
       {t('暂时无法更新构建进度，正在等待下次查询。')}
     </p>}
     {failed && <div className="grid gap-2">
       <p role="alert" className="um-wb-error">{failed.error_message || t('知识母树构建失败')}</p>
-      {failed.can_resume && <button type="button" className="um-agent-button justify-self-center"
-        disabled={create.isPending || resume.isPending} onClick={() => resume.mutate(failed.id, { onSuccess: onStartBuild })}>
-        {t(resume.isPending ? '正在续建…' : '断点续建')}
-      </button>}
+      <div className="um-wb-studio-tools">
+        {failed.can_resume && <button type="button" className="um-agent-button" disabled={busy}
+          onClick={() => resume.mutate(failed.id, { onSuccess: tree => onStartBuild?.(tree.id) })}>
+          {t(resume.isPending ? '正在续建…' : '断点续建')}
+        </button>}
+        {onRebuild && failed.id !== initialBuild?.id && <button type="button" className="um-agent-button" disabled={busy}
+          onClick={() => onRebuild(failed)}>{t('补充需求并重建')}</button>}
+      </div>
     </div>}
-  </>;
-
-  if (compact) return <Dialog open={open} onOpenChange={setOpen}>
-    <div className="um-wb-pane-header um-wb-studio-tools shrink-0">
-      <DialogTrigger asChild><button type="button" className="um-agent-button">
-        <TreeStructure size={16} weight="duotone" aria-hidden="true" />{heading}
-      </button></DialogTrigger>
-      {!open && status && <span role="status" className="um-wb-muted">{status}</span>}
-    </div>
-    <DialogContent>
-      <DialogHeader><DialogTitle>{heading}</DialogTitle><DialogDescription>{description}</DialogDescription></DialogHeader>
-      {buildControls}
-    </DialogContent>
-  </Dialog>;
-
-  return <section className="um-wb-overview um-wb-overview-empty" aria-labelledby={`${id}-heading`}>
-    <div className="um-wb-overview-icon"><TreeStructure size={25} weight="duotone" aria-hidden="true" /></div>
-    <h2 id={`${id}-heading`}>{heading}</h2>
-    <p>{description}</p>
-    {buildControls}
+    <KnowledgeIntakeWizard key={trimmedSubject} subject={trimmedSubject} archetype={archetype} building={busy}
+      buildDisabled={hasUnreadableSource} projectId={project.project_id} sourceIds={sourceIds}
+      initialRequirements={initialRequirements} onBuild={build} />
   </section>;
 }

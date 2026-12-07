@@ -253,6 +253,67 @@ def test_intake_cards_catalog_and_cold_start(client, intake_catalog, subject):
     json.dumps(data, allow_nan=False)
 
 
+@override_settings(UNIMIND_CONTENT_INSTITUTION_ID='global')
+def test_project_intake_uses_source_toc_and_returns_scale_budget(client, user, monkeypatch):
+    monkeypatch.setattr('knowledge_builder.intake.config._get_api_key', lambda: '')
+    project = ConversationProject.objects.create(user=user, name='服务诊断')
+    source = ProjectSource.objects.create(
+        user=user, project=project, title='故障诊断手册', status=ProjectSource.Status.READY,
+        source_type=ProjectSource.Type.TEXT, toc_tree=[{
+            'node_id': 'chapter', 'title': '服务可靠性', 'children': [
+                {'node_id': 'section', 'title': '常见故障排除方法', 'children': []},
+                {'node_id': 'telemetry', 'title': '运行指标', 'children': []},
+            ],
+        }],
+    )
+    endpoint = '/api/knowledge-builder/intake/'
+    payload = {'subject': project.name, 'project_id': project.pk, 'source_ids': [str(source.pk)]}
+    response = client.post(endpoint, payload, format='json')
+    assert response.status_code == 200, response.data
+    scope = next(card for card in response.data['cards'] if card['dimension'] == 'scope')
+    assert [option['value'] for option in scope['options']] == ['服务可靠性', '常见故障排除方法', '运行指标']
+    assert len(response.data['diagnostic_questions']) == 4
+    compact = response.data['requirements_draft']['scale_budget']
+    assert compact['preset'] == 'compact'
+    assert (compact['max_top_level_modules'], compact['max_leaf_modules'],
+            compact['max_atoms'], compact['max_blocks']) == (6, 14, 45, 10)
+
+    payload['card_answers'] = {
+        'goal': {'selected': ['实操应用']},
+        'scope': {'selected': ['常见故障排除方法'], 'custom': '排除：运行指标'},
+        'depth': {'selected': ['逐步推导与计算']},
+        'prior_knowledge': {'selected': ['学过但不熟']},
+    }
+    updated = client.post(endpoint, payload, format='json')
+    assert updated.status_code == 200 and updated.data['ready_to_build'], updated.data
+    draft = updated.data['requirements_draft']
+    assert draft['scope_inclusions'] == ['常见故障排除方法']
+    assert draft['scope_exclusions'] == ['运行指标']
+    assert draft['scope_source_nodes'] == [{
+        'source_id': str(source.pk), 'source_node_id': 'section', 'heading_path': ['服务可靠性', '常见故障排除方法'],
+    }]
+    standard = draft['scale_budget']
+    assert standard['preset'] == 'standard'
+    assert (standard['min_leaf_modules'], standard['max_leaf_modules'],
+            standard['min_atoms'], standard['max_atoms']) == (12, 18, 45, 65)
+
+
+def test_project_intake_rejects_unready_and_out_of_project_sources(client, user):
+    project = ConversationProject.objects.create(user=user, name='当前项目')
+    other_project = ConversationProject.objects.create(user=user, name='其他项目')
+    endpoint = '/api/knowledge-builder/intake/'
+    for source_project, status, expected in (
+        (project, ProjectSource.Status.PROCESSING, 400),
+        (other_project, ProjectSource.Status.READY, 404),
+    ):
+        source = ProjectSource.objects.create(user=user, project=source_project, status=status,
+                                              source_type=ProjectSource.Type.TEXT, title='测试资料')
+        response = client.post(endpoint, {
+            'subject': project.name, 'project_id': project.pk, 'source_ids': [str(source.pk)],
+        }, format='json')
+        assert response.status_code == expected, response.data
+
+
 @override_settings(ROOT_URLCONF='knowledge_builder.urls')
 def test_intake_seed_edges_prioritize_prerequisites_and_limit(client, intake_catalog):
     from quizzes.models import KnowledgeEdge, KnowledgePoint

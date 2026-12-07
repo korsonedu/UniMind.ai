@@ -1,8 +1,8 @@
 from pathlib import Path
 
 from django.db import transaction
-from django.db.models import Case, Count, F, Q, When
-from django.db.models.functions import Now
+from django.db.models import Case, Count, F, Q, Sum, When
+from django.db.models.functions import Length, Now
 from django.http import FileResponse, Http404
 from django.shortcuts import get_object_or_404
 from rest_framework import status
@@ -19,7 +19,7 @@ from users.feature_access import has_learning_feature
 from users.permissions import IsMember
 from users.workspaces.identity import learner_identity
 
-from .models import WORKBENCH_SOURCE_PREFIX, ConversationProject, ProjectSource, ProjectStudioArtifact
+from .models import WORKBENCH_SOURCE_PREFIX, ConversationProject, ProjectSource, ProjectSourceChunk, ProjectStudioArtifact
 from .serializers_workbench import (
     UPLOAD_FORMATS, ProjectNoteSerializer, ProjectSourceBatchSelectSerializer, ProjectSourceDetailSerializer,
     ProjectSourceImportSerializer, ProjectSourcePatchSerializer, ProjectSourceSummarySerializer,
@@ -64,6 +64,22 @@ class ProjectSourceView(ProjectWorkbenchView):
             knowledge_alignments__source_chunk__source_id=F('pk'),
         )
         return sources.annotate(aligned_atom_count=Count('knowledge_alignments__atom_id', filter=aligned, distinct=True))
+
+    @staticmethod
+    def add_build_source_counts(sources):
+        from knowledge_builder.source_corpus import NONREADABLE_SOURCE_CONTENT
+
+        ready_ids = [source.pk for source in sources if source.status == ProjectSource.Status.READY]
+        rows = (ProjectSourceChunk.objects.filter(source_id__in=ready_ids)
+                .exclude(content__regex=NONREADABLE_SOURCE_CONTENT).order_by().values('source_id')
+                .annotate(chunks=Count('pk'), chars=Sum(Length('content'))))
+        counts = {row['source_id']: (row['chunks'], row['chars']) for row in rows}
+        for source in sources:
+            source.build_chunk_count, source.build_char_count = counts.get(source.pk, (0, 0))
+
+    def source_summary(self, source):
+        self.add_build_source_counts([source])
+        return ProjectSourceSummarySerializer(source).data
 
 
 class ProjectStudioView(ProjectWorkbenchView):
@@ -199,6 +215,7 @@ class ProjectNoteListView(ProjectStudioView):
 class ProjectSourceListView(ProjectSourceView):
     def get(self, request, pk):
         sources = list(self.sources(pk, with_alignment=True).order_by('-created_at', 'pk'))
+        self.add_build_source_counts(sources)
         return Response({
             'project_id': pk,
             'total_count': len(sources),
@@ -272,6 +289,7 @@ class ProjectSourceUploadView(ProjectSourceView):
             dispatch_project_source_processing(source)
         refreshed = self.sources(pk, with_alignment=True).in_bulk(source.pk for source in sources)
         sources = [refreshed[source.pk] for source in sources]
+        self.add_build_source_counts(sources)
         return Response({'sources': ProjectSourceSummarySerializer(sources, many=True).data}, status=status.HTTP_201_CREATED)
 
 
@@ -297,7 +315,7 @@ class ProjectSourceImportView(ProjectSourceView):
                 source, created = self.save_web_source(project, sources, data)
                 if kind == ProjectSource.Type.WEB_URL and source.source_type == ProjectSource.Type.TEXT:
                     source = get_object_or_404(self.sources(pk, with_alignment=True), pk=source.pk)
-                    return Response(ProjectSourceSummarySerializer(source).data)
+                    return Response(self.source_summary(source))
             elif kind == ProjectSource.Type.COURSE:
                 source, created = sources.update_or_create(
                     project=project, user=request.user, source_type=kind, course=course,
@@ -323,7 +341,7 @@ class ProjectSourceImportView(ProjectSourceView):
         dispatch_project_source_processing(source)
         source = get_object_or_404(self.sources(pk, with_alignment=True), pk=source.pk)
         return Response(
-            ProjectSourceSummarySerializer(source).data,
+            self.source_summary(source),
             status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
         )
 
@@ -364,6 +382,7 @@ class ProjectSourceImportView(ProjectSourceView):
 class ProjectSourceDetailView(ProjectSourceView):
     def get(self, request, pk, source_id):
         source = get_object_or_404(self.sources(pk, with_alignment=True).prefetch_related('chunks'), pk=source_id)
+        self.add_build_source_counts([source])
         return Response(ProjectSourceDetailSerializer(source).data)
 
     def patch(self, request, pk, source_id):
@@ -389,7 +408,7 @@ class ProjectSourceDetailView(ProjectSourceView):
         if retry:
             dispatch_project_source_processing(source)
         source = get_object_or_404(self.sources(pk, with_alignment=True), pk=source_id)
-        return Response(ProjectSourceSummarySerializer(source).data)
+        return Response(self.source_summary(source))
 
     def delete(self, request, pk, source_id):
         source = get_object_or_404(self.sources(pk), pk=source_id)

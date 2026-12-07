@@ -9,10 +9,10 @@ import {
   AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
 } from '@/components/ui/alert-dialog';
 import { normalizeApiError } from '@/lib/apiError';
-import { useProjectLearning } from '@/lib/projectLearning';
 import type { useWorkbenchMotherTrees } from '@/lib/workbenchMotherTree';
 import { useWorkbenchLinkedNote, useWorkbenchStudio } from '@/lib/workbenchStudioApi';
 import { useWorkbenchQuestionBanks } from '@/lib/workbenchQuestionBankApi';
+import type { ProjectMotherTreeSummary } from '@/types/motherTree';
 import type { ProjectQuestionBankSummary, ProjectSourceSummary, StudioKind } from '@/types/workbench';
 import { CreateQuestionBankDialog } from './qbank/CreateQuestionBankDialog';
 import { QuestionBankModal } from './qbank/QuestionBankModal';
@@ -32,16 +32,17 @@ const studioKindTitle = (kind: StudioKind) => kind === 'faq' ? '核心问答' : 
 
 type StudioView = { kind: 'knowledge-tree' } | { kind: 'artifact'; id: string };
 
-export function WorkbenchStudioPane({ projectId, sources, selected, motherTrees, toolboxOpenRequest, onAskXiaoYu }: {
+export function WorkbenchStudioPane({ projectId, sources, selected, motherTrees, toolboxOpenRequest, onAskXiaoYu, onOpenGraph, onOpenIntake }: {
   projectId: number;
   sources: ProjectSourceSummary[];
   selected: ProjectSourceSummary[];
   motherTrees: ReturnType<typeof useWorkbenchMotherTrees>;
   toolboxOpenRequest: number;
   onAskXiaoYu: (prompt: string) => void;
+  onOpenGraph: (buildId: string) => void;
+  onOpenIntake: (build?: ProjectMotherTreeSummary) => void;
 }) {
   const studio = useWorkbenchStudio(projectId);
-  const { data: project } = useProjectLearning(projectId);
   const publishedTree = motherTrees.list.data?.find(tree => tree.status === 'COMPLETED');
   const treeStats = publishedTree?.stats;
   const treeDescription = treeStats?.block_count !== undefined && treeStats.atom_count !== undefined
@@ -136,8 +137,8 @@ export function WorkbenchStudioPane({ projectId, sources, selected, motherTrees,
       {studio.generate.isPending && <p role="status" className="um-wb-studio-status">
         <Sparkle size={15} />{t('正在生成{0}…', { 0: t(studioKindTitle(studio.generate.variables.kind)) })}
       </p>}
-      {view?.kind === 'knowledge-tree' ? <WorkbenchKnowledgeTreePanel projectId={projectId}
-        projectTitle={project?.name} selected={selected} motherTrees={motherTrees} /> : artifact ? <>
+      {view?.kind === 'knowledge-tree' ? <WorkbenchKnowledgeTreePanel selected={selected} motherTrees={motherTrees}
+        onOpenGraph={onOpenGraph} onOpenIntake={onOpenIntake} /> : artifact ? <>
         <div className="um-wb-artifact-heading"><h3>{artifactTitle}</h3>
           <AlertDialog>
             <AlertDialogTrigger asChild>

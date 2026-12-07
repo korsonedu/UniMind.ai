@@ -7,6 +7,18 @@ export type BuildArchetype =
   | 'taskflow_diagnostic_tree'
   | 'case_synthesis_deduction';
 
+export const BUILD_ARCHETYPE_LABELS: Record<BuildArchetype, string> = {
+  auto: '自动识别结构范式（推荐）',
+  institution_mechanism_theory: '制度 · 机制 · 理论辨析型',
+  formula_derivation_chain: '公式 · 推导 · 定量演绎型',
+  taskflow_diagnostic_tree: '流程 · 排障 · 实务作业型',
+  case_synthesis_deduction: '案例 · 要件 · 综合推演型',
+};
+
+export function isBuildArchetype(value: unknown): value is BuildArchetype {
+  return typeof value === 'string' && Object.hasOwn(BUILD_ARCHETYPE_LABELS, value);
+}
+
 export type BuildStatus = 'PENDING' | 'RUNNING' | 'COMPLETED' | 'FAILED';
 export type MotherTreeBuildTrack = 'auto' | 'fast' | 'full' | 'ungrounded' | 'canonical';
 export type MotherTreeGroundingMode = 'source_grounded' | 'ungrounded' | 'canonical_import';
@@ -228,13 +240,23 @@ export interface BaselineSummary {
   mastered_topics: string[]; weak_topics: string[];
   results: { id: string; selected_answer: string; correct: boolean; correct_answer: string; explanation: string }[];
 }
+export interface BuildScaleBudget {
+  preset: 'compact' | 'standard';
+  min_top_level_modules: number; max_top_level_modules: number;
+  min_leaf_modules: number; max_leaf_modules: number;
+  min_atoms: number; max_atoms: number;
+  min_blocks: number; max_blocks: number;
+  min_atoms_per_leaf: number; max_atoms_per_leaf: number;
+}
 export interface RequirementsDraft extends Record<string, unknown> {
   learning_goal: string; recommended_archetype: BuildArchetype; scope_inclusions: string[]; scope_exclusions: string[];
   depth_preference: string; learner_background: string; baseline_summary: BaselineSummary;
   suggested_entry_topics: string[]; seed_modules: CatalogModule[]; seed_edges: CatalogEdge[];
+  scale_budget?: BuildScaleBudget;
 }
 export interface IntakeRequestPayload {
-  subject: string; mode: IntakeMode; messages?: { role: 'user' | 'assistant'; content: string }[];
+  subject: string; mode: IntakeMode; project_id?: number; source_ids?: string[];
+  messages?: { role: 'user' | 'assistant'; content: string }[];
   card_answers?: Record<string, { selected: string[]; custom: string }>; self_report?: string;
   diagnostic_questions?: DiagnosticProbeQuestion[]; diagnostic_answers?: Record<string, string>;
 }
