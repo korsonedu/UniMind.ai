@@ -36,7 +36,7 @@ import { toast } from 'sonner';
 import '@/styles/settings.css';
 
 const SECTIONS = [
-  { id: 'general', label: '常规', icon: SlidersHorizontal, keywords: '发送 Enter 快捷键 工具 过程 折叠 展开 启动 开机' },
+  { id: 'general', label: '常规', icon: SlidersHorizontal, keywords: '发送 Enter 快捷键 启动 开机' },
   { id: 'notifications', label: '通知', icon: Bell, keywords: '通知 提醒 回复', desktopOnly: true },
   { id: 'appearance', label: '外观', icon: Palette, keywords: '主题 浅色 深色 系统 界面 字号 密度 动效 语言' },
   { id: 'learning', label: '学习与播放', icon: GraduationCap, keywords: '练习 题量 新题 复习 课程 倍速 字幕' },
@@ -61,7 +61,7 @@ export const Settings: React.FC = () => {
   const navigate = useNavigate();
   const desktopSidebar = useWorkspaceSidebarHost();
   const useUnifiedSidebar = Boolean(desktopSidebar?.enabled);
-  const { theme, setTheme, setPageHeader, readingSize, density, reduceMotion, sendShortcut, toolDetails, practiceCount, practicePreference, videoSpeed, videoSubtitles, setExperience } = useSystemStore();
+  const { theme, setTheme, setPageHeader, readingSize, density, reduceMotion, sendShortcut, practiceCount, practicePreference, videoSpeed, videoSubtitles, setExperience } = useSystemStore();
   const user = useAuthStore(state => state.user);
   const logout = useAuthStore(state => state.logout);
   const canConnectAgents = useInstitutionStore(state => state.features.includes('learning.memory.connectors'));
@@ -399,12 +399,13 @@ export const Settings: React.FC = () => {
               <div className="um-settings-row um-settings-server"><p>{t('仅此设备生效。修改服务器地址会清空当前登录态和本地请求缓存。')}</p><ServerConfigControl variant="outline" label={t('更改服务器地址')} onOriginChanged={setServerOriginState} /></div>
             </section>
           </>}
-          <h3 className="um-settings-group-title">{t("对话")}</h3>
-          <section className="um-settings-group">
-            {!isMobile && <div className="um-settings-row"><div><label htmlFor="settings-send-shortcut">{t("发送消息")}</label></div><SelectField id="settings-send-shortcut" value={sendShortcut} onValueChange={value => setExperience({ sendShortcut: value as ExperiencePreferences['sendShortcut'] })}><SelectOption value="enter">{t("Enter 发送")}</SelectOption><SelectOption value="modifier-enter">{t("⌘ / Ctrl+Enter 发送")}</SelectOption></SelectField></div>}
-            <div className="um-settings-row"><div><label htmlFor="settings-tool-details">{t("工具过程")}</label></div><SelectField id="settings-tool-details" value={toolDetails} onValueChange={value => setExperience({ toolDetails: value as ExperiencePreferences['toolDetails'] })}><SelectOption value="auto">{t("完成后自动折叠")}</SelectOption><SelectOption value="expanded">{t("默认保持展开")}</SelectOption></SelectField></div>
-          </section>
-          <footer className="um-settings-footer"><Button type="button" variant="outline" onClick={() => { setExperience({ sendShortcut: DEFAULT_EXPERIENCE.sendShortcut, toolDetails: DEFAULT_EXPERIENCE.toolDetails }); toast.success(t("已恢复对话默认设置")); }}><ArrowCounterClockwise size={16} />{t("恢复对话默认")}</Button></footer>
+          {!isMobile && <>
+            <h3 className="um-settings-group-title">{t("对话")}</h3>
+            <section className="um-settings-group">
+              <div className="um-settings-row"><div><label htmlFor="settings-send-shortcut">{t("发送消息")}</label></div><SelectField id="settings-send-shortcut" value={sendShortcut} onValueChange={value => setExperience({ sendShortcut: value as ExperiencePreferences['sendShortcut'] })}><SelectOption value="enter">{t("Enter 发送")}</SelectOption><SelectOption value="modifier-enter">{t("⌘ / Ctrl+Enter 发送")}</SelectOption></SelectField></div>
+            </section>
+            <footer className="um-settings-footer"><Button type="button" variant="outline" onClick={() => { setExperience({ sendShortcut: DEFAULT_EXPERIENCE.sendShortcut }); toast.success(t("已恢复对话默认设置")); }}><ArrowCounterClockwise size={16} />{t("恢复对话默认")}</Button></footer>
+          </>}
           <DesktopSettings key="general" section="general" />
         </>}
         {current?.id === 'learning' && <>

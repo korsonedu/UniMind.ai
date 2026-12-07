@@ -113,13 +113,6 @@ export function reduceToolRun(
   return { ...previous, items };
 }
 
-export function shouldExpandToolRun(
-  previousRunId: string,
-  data: TaskListData,
-): boolean {
-  return previousRunId !== data.run_id || data.items.some(item => item.status === 'failed');
-}
-
 export function completeToolRun(
   previous: TaskListData | null,
   runId?: string,

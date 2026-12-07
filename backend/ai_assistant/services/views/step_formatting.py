@@ -51,7 +51,6 @@ def generate_step_label(tool_name: str, args: dict) -> str:
         'list_questions': lambda a: "浏览题库" + (f"（{a.get('kp_name', '')}）" if a.get('kp_name') else ""),
         'list_articles': lambda a: "浏览文章库" + (f"（搜索: {a.get('query', '')}）" if a.get('query') else ""),
         'get_report_card': lambda a: "生成学习报告",
-        'generate_student_report': lambda a: f"生成「{a.get('student_name', a.get('student_id', '学生'))}」学情报告",
     }
     generator = labels.get(tool_name)
     if generator:
@@ -133,7 +132,6 @@ def summarize_tool_result(tool_name: str, result) -> str:
             f"已练 {r.get('attempted_questions', 0)} 题 · 最近正确率 {r.get('last_accuracy')}%"
             if r.get('has_attempts') else "尚未开始练习"
         ),
-        'generate_student_report': lambda r: f"{r.get('student_name', '学生')} 学情报告 · {r.get('action', 'preview')}",
     }
 
     fn = summaries.get(tool_name)
