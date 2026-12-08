@@ -71,22 +71,31 @@ class AIService:
     def structured_output(cls, system_prompt, user_prompt, schema,
                           tool_name="output", tool_description="Submit the structured output",
                           temperature=0.7, max_tokens=8192, operation='general',
-                          raise_on_error=False, *, ulr=False):
+                          raise_on_error=False, *, ulr=False, normalize_result=None, request_id=None,
+                          model_override=None, deadline=None, check_active=None):
         """
         强制模型输出符合 JSON Schema 的结构化数据。
         替代 simple_chat_text + extract_json 的脆弱模式。
         """
-        from ai_assistant.services.ulr_structured import run_collector, teaching_enabled
+        from ai_assistant.services.dsh_generation import enabled as legacy_generation_enabled
+        from ai_assistant.services.ulr_structured import KNOWLEDGE_TREE_COLLECTORS, run_collector, teaching_enabled
         instructions = {
             'quizzes.preview_parse': '只解析资料中已有的题干、选项、答案和评分点。缺失的答案留空，由教研人员复核。',
             'quizzes.objective_analysis': '依照给定的题目、作答和标准答案生成解析。不得改变判分。',
         }
         fixed_task = operation in instructions
-        if teaching_enabled(operation) or ((ulr or ulr_enabled()) and fixed_task):
+        native_options = {
+            name: value for name, value in dict(normalize_result=normalize_result, request_id=request_id,
+                model_override=model_override, deadline=deadline, check_active=check_active).items()
+            if value is not None
+        }
+        knowledge_run = (operation in KNOWLEDGE_TREE_COLLECTORS and native_options
+                         and not legacy_generation_enabled(operation))
+        if teaching_enabled(operation) or ((ulr or ulr_enabled()) and fixed_task) or knowledge_run:
             try:
                 return run_collector(user_prompt, operation=f'ulr.{operation}' if fixed_task else operation, name=tool_name,
                     instruction='\n'.join(filter(None, (instructions.get(operation), system_prompt))), schema=schema,
-                    max_tokens=max_tokens, temperature=temperature)
+                    max_tokens=max_tokens, temperature=temperature, **native_options)
             except ValueError:
                 if operation != 'quizzes.objective_analysis':
                     raise
@@ -115,7 +124,7 @@ class AIService:
             messages=messages, schema=schema, tool_name=tool_name,
             tool_description=tool_description, temperature=temperature,
             max_tokens=max_tokens, operation=operation,
-            raise_on_error=raise_on_error,
+            raise_on_error=raise_on_error, **native_options,
         )
 
     @classmethod

@@ -5,6 +5,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from ai_engine.service import AICallError
+from knowledge_builder import mother_tree_engine
 from knowledge_builder.canonical_ir import load_and_validate_canonical_ir
 from knowledge_builder.exceptions import InvariantViolationError, PipelineRepairExhaustedError
 from knowledge_builder.incremental_graft import plan_and_apply_incremental_graft
@@ -285,6 +287,94 @@ def test_unmatched_chunk_without_new_knowledge_is_registered_without_block_gener
     assert graft.tree_ir["atoms"] == tree_ir["atoms"]
     assert graft.tree_ir["plans"] == tree_ir["plans"]
     assert graft.tree_ir["sources"][-1]["cite_keys"] == ["S2#C0"]
+
+
+def test_registered_source_without_grounded_evidence_can_be_grafted(tree_ir):
+    title = NAMES["MBK-0001"]
+    tree_ir['atoms'][0].update(evidence_chunk_keys=[], evidence_roles=[], grounding_mode='ungrounded')
+    corpus = build_corpus_from_project_sources([_source('book', f'{title} 说明{title}')])
+
+    graft = plan_and_apply_incremental_graft(tree_ir, corpus, ask_fn=_unexpected, embed_fn=_embed)
+
+    assert graft.graft_diff['added_evidence_count'] == 1
+    assert graft.tree_ir['atoms'][0]['evidence_chunk_keys'] == ['S1#C0']
+    assert graft.tree_ir['sources'][0]['cite_keys'] == ['S1#C0']
+    repeated = plan_and_apply_incremental_graft(graft.tree_ir, corpus, ask_fn=_unexpected, embed_fn=_unexpected)
+    assert repeated.tree_ir == graft.tree_ir
+
+
+def test_graft_block_uses_the_shared_transport_retry(tree_ir, monkeypatch):
+    corpus = build_corpus_from_project_sources([_source('handout', NEW_NAMES[0])])
+    waits = []
+    monkeypatch.setattr(mother_tree_engine, '_wait_for_retry', waits.append)
+    attempts = []
+    new_code = 'B2-A1'
+
+    def ask(name, payload, _operation):
+        if name == 'incremental_graft':
+            return _placement(payload, 'B2')
+        assert name == 'grounded_block_internals'
+        assert 'validation_errors' not in payload
+        attempts.append(name)
+        if len(attempts) == 1:
+            raise AICallError('rate limited', retryable=True, upstream_status=429, retry_after=1.25)
+        names = {**NAMES, new_code: NEW_NAMES[0]}
+        return _internals([_atom(new_code, names[new_code], cite_key='S2#C0')],
+                          _plan([['MBK-0003'], [new_code], ['MBK-0004']], names))
+
+    graft = plan_and_apply_incremental_graft(tree_ir, corpus, ask_fn=ask, embed_fn=_embed)
+
+    assert len(attempts) == 2
+    assert waits == [1.25]
+    assert graft.graft_diff['added_atom_count'] == 1
+
+
+@pytest.mark.parametrize('defect', ['cycle', 'strong prerequisite count exceeds 4'])
+def test_graft_repairs_local_edges_that_break_historical_global_constraints(tree_ir, defect):
+    first, second, third, fourth = NAMES
+    names = dict(NAMES)
+    tree_ir.pop('interfaces')  # The canonical loader reconstructs historical interfaces.
+    if defect == 'cycle':
+        tree_ir['atom_edges'].append(_edge(fourth, second))
+        tree_ir['block_edges'][0].update(hard_net=0, hard_constraint_count=2)
+        block_code, existing_first, existing_second = 'B1', second, first
+    else:
+        extra_names = {'EXTRA1': '利率期限', 'EXTRA2': '票面利息'}
+        names.update(extra_names)
+        tree_ir['atoms'].extend(_atom(code, name) for code, name in extra_names.items())
+        tree_ir['blocks'][0]['atom_codes'].extend(extra_names)
+        tree_ir['plans']['B1'] = _plan([[first, 'EXTRA1'], [second, 'EXTRA2']], names)
+        tree_ir['atom_edges'].extend(_edge(code, fourth) for code in (second, *extra_names))
+        tree_ir['block_edges'][0].update(hard_net=4, hard_constraint_count=4)
+        block_code, existing_first, existing_second = 'B2', third, fourth
+
+    new_code = f'{block_code}-A1'
+    names[new_code] = NEW_NAMES[0]
+    corpus = build_corpus_from_project_sources([_source('handout', NEW_NAMES[0])])
+    bad_edge = _edge(new_code, existing_second)
+    keep_edge = _edge(existing_first, new_code)
+    requested = []
+
+    def ask(name, payload, _operation):
+        requested.append(name)
+        if name == 'incremental_graft':
+            return _placement(payload, block_code)
+        if name == 'grounded_block_internals':
+            return _internals([_atom(new_code, names[new_code], cite_key='S2#C0')],
+                              _plan([[existing_first], [new_code], [existing_second]], names),
+                              edges=[keep_edge, bad_edge])
+        assert name == 'repair_block_edges'
+        assert defect in str(payload['validation_errors'])
+        return {'remove': [{key: bad_edge[key] for key in ('from_atom', 'to_atom')}], 'upsert': []}
+
+    def unmatched(texts):
+        return [[int(index == item) for item in range(len(texts))] for index in range(len(texts))]
+
+    graft = plan_and_apply_incremental_graft(tree_ir, corpus, ask_fn=ask, embed_fn=unmatched)
+
+    assert requested == ['incremental_graft', 'grounded_block_internals', 'repair_block_edges']
+    assert graft.tree_ir['atom_edges'][-1] == {**keep_edge, 'similarity': 0.0}
+    assert graft.tree_ir['plans'][block_code]['steps'][1]['core_atoms'] == [new_code]
 
 
 def test_graft_cannot_cite_a_registered_chunk_outside_the_block(tree_ir):

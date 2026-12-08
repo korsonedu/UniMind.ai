@@ -400,12 +400,24 @@ def test_bidirectional_block_relation_hands_off_from_already_generated_peer():
 def test_single_block_repairs_structural_or_grounding_errors_once(failure):
     model = BlockFirstModel()
     target_calls = []
+    original = None
 
     def invalid_first_reply(prompt, payload, operation):
+        nonlocal original
+        if prompt == 'repair_block_interfaces':
+            assert failure == 'missing_binding'
+            target_calls.append(payload)
+            return {'interface_bindings': original['interface_bindings']}
+        if prompt == 'repair_block_edges':
+            target_calls.append(payload)
+            assert failure in {'cross_block_edge', 'local_cycle'}
+            source = 'B02-A1' if failure == 'cross_block_edge' else 'B01-A2'
+            return {'remove': [{'from_atom': source, 'to_atom': 'B01-A1'}], 'upsert': []}
         result = model(prompt, payload, operation)
         if prompt == "grounded_block_internals" and payload["block"]["code"] == "B01":
             target_calls.append(payload)
             if len(target_calls) == 1:
+                original = deepcopy(result)
                 atom = result["atoms"][0]
                 if failure == "foreign_citation":
                     atom["evidence_chunk_keys"] = ["S1#C2"]
@@ -421,9 +433,9 @@ def test_single_block_repairs_structural_or_grounding_errors_once(failure):
         return result
 
     build(invalid_first_reply, corpus=sample_corpus())
-    assert model.generated_blocks.count("B01") == 2
+    assert model.generated_blocks.count("B01") == (2 if failure in {'foreign_citation', 'missing_role'} else 1)
     assert model.generated_blocks.count("B02") == model.generated_blocks.count("B03") == 1
-    assert target_calls[1]["validation_errors"]
+    assert len(target_calls) == 2 and target_calls[1]["validation_errors"]
 
 
 def test_schema_failure_uses_same_retry_budget_as_validation():

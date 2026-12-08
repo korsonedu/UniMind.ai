@@ -12,9 +12,10 @@ from .block_internals import generate_block_internals, summarize_block
 from .canonical_ir import load_and_validate_canonical_ir
 from .exceptions import InvariantViolationError
 from .graph_math import layers_for, normalize_embeddings
-from .mother_tree_engine import _default_ask
+from .mother_tree_engine import _call_with_transport_retry, _default_ask
 from .scale import MAX_BLOCKS_HARD_CAP
 from .source_corpus import SourceCorpus
+from .validators import validate_edges
 
 
 MATCH_MIN_COSINE = 0.88
@@ -34,7 +35,21 @@ class GraftResult:
     graft_diff: dict
 
 
-def _register_sources(sources, corpus):
+def _cited_keys(atoms):
+    return {key for atom in atoms for key in atom['evidence_chunk_keys']}
+
+
+def ungrounded_sources(tree_ir, sources):
+    """Select requested sources with no evidence attached to a published atom."""
+    cited_keys = _cited_keys(tree_ir['atoms'])
+    grounded_ids = {
+        str(source['source_id']) for source in tree_ir['sources']
+        if cited_keys.intersection(source['cite_keys'])
+    }
+    return [source for source in sources if str(source.pk) not in grounded_ids]
+
+
+def _register_sources(sources, corpus, cited_keys):
     """Rebase snapshot-local S-numbers onto the existing registry by source ID."""
     by_id = {str(source["source_id"]): source for source in sources}
     next_alias = max((int(source["alias"][1:]) for source in sources), default=0) + 1
@@ -51,10 +66,12 @@ def _register_sources(sources, corpus):
             by_id[source_id] = source
         source = by_id[source_id]
         registered = set(source["cite_keys"])
+        has_evidence = bool(registered & cited_keys)
         for chunk in document.chunks:
             key = f"{source['alias']}#C{chunk.chunk_index}"
-            if key not in registered:
+            if not has_evidence or key not in registered:
                 pending.append(replace(chunk, cite_key=key))
+            if key not in registered:
                 source["cite_keys"].append(key)
                 registered.add(key)
     return pending
@@ -183,6 +200,19 @@ def _reanchor_interfaces(interfaces, plans):
         row["target_step_index"] = positions[row["to_atom"]]
 
 
+def _graft_edge_validator(atoms, edges, existing_codes, profile):
+    outside_atoms = [atom for atom in atoms if atom['code'] not in existing_codes]
+    outside_edges = [edge for edge in edges if not {edge['from_atom'], edge['to_atom']} <= existing_codes]
+    # Canonical graph validation counts strong prerequisites across all blocks.
+    canonical_profile = replace(profile, max_contrast_ratio=1.0)
+
+    def validate(local_atoms, local_edges):
+        return validate_edges([*outside_edges, *local_edges], [*outside_atoms, *local_atoms],
+                              canonical_profile, strict_rules=True)
+
+    return validate
+
+
 def _graft_result(tree, *, added_evidence=0, added_atoms=0, added_blocks=(), adjusted_blocks=()):
     return GraftResult(
         tree.to_dict(),
@@ -201,7 +231,7 @@ def plan_and_apply_incremental_graft(
     """Attach matching evidence, then plan and generate only blocks with unmatched material."""
     original = load_and_validate_canonical_ir(existing_tree_ir)
     tree = original.to_dict()
-    pending = _register_sources(tree["sources"], new_corpus)
+    pending = _register_sources(tree["sources"], new_corpus, _cited_keys(tree['atoms']))
     if not pending:
         return _graft_result(original)
 
@@ -262,7 +292,7 @@ def plan_and_apply_incremental_graft(
         profile = replace(profile, max_contrast_ratio=1.0)
 
     def call_internals(name, payload):
-        return call(name, payload, "knowledge_tree_block")
+        return _call_with_transport_retry(call, name, payload)
 
     def predecessor_summary(code):
         block = by_code[code]
@@ -283,6 +313,7 @@ def plan_and_apply_incremental_graft(
             assignments[code], profile,
             existing_atoms=[atoms_by_code[atom] for atom in block.get("atom_codes", [])],
             existing_atom_edges=local_edges,
+            validate_global_edges=_graft_edge_validator(atoms, edges, existing_codes, profile),
         )
         block["atom_codes"] = [atom["code"] for atom in result["atoms"]]
         for atom in result["atoms"]:

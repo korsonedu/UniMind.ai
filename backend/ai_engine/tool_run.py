@@ -4,6 +4,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError, as_completed
 from contextlib import nullcontext
+from copy import deepcopy
 from dataclasses import dataclass
 from typing import Any
 from uuid import uuid4
@@ -22,7 +23,9 @@ ULR_INSTRUCTION_TOOLS = frozenset({'find_learning_tools', 'run_course_tools', 'r
 
 
 class DuplicateToolArgument(ValueError):
-    pass
+    def __init__(self, key):
+        super().__init__(key)
+        self.key = key
 
 
 class ToolReferenceError(ValueError):
@@ -41,6 +44,62 @@ def unique_tool_arguments(pairs):
 
 
 TOOL_ARGUMENT_DECODER = json.JSONDecoder(object_pairs_hook=unique_tool_arguments)
+
+
+class InvalidStructuredOutput(ValueError):
+    def __init__(self, message, *, error_category='invalid_structured_output', request_id=None,
+                 offset=None, line=None, column=None, duplicate_key=None):
+        super().__init__(message)
+        self.error_category = error_category
+        self.request_id = request_id
+        self.offset = offset
+        self.line = line
+        self.column = column
+        self.duplicate_key = duplicate_key
+
+
+_STRICT_LOCAL_ONLY = frozenset({
+    'minLength', 'maxLength', 'minItems', 'maxItems', 'uniqueItems', 'minProperties', 'maxProperties',
+    'propertyNames', 'patternProperties', 'dependentSchemas', 'dependentRequired', 'unevaluatedProperties',
+    'prefixItems', 'contains', 'minContains', 'maxContains', 'unevaluatedItems', '$schema',
+    'if', 'then', 'else', 'allOf', 'oneOf', 'not',
+})
+
+
+def compile_provider_tool_schema(schema, *, strict=False):
+    """Project to DeepSeek's strict subset, keeping the local schema untouched."""
+    if not strict or not isinstance(schema, dict):
+        return deepcopy(schema)
+
+    result = {key: deepcopy(value) for key, value in schema.items() if key not in _STRICT_LOCAL_ONLY}
+    for key in ('properties', '$defs', '$def'):
+        if key in schema:
+            result[key] = {name: compile_provider_tool_schema(value, strict=True) for name, value in schema[key].items()}
+    if 'items' in schema:
+        result['items'] = compile_provider_tool_schema(schema['items'], strict=True)
+    if 'anyOf' in schema:
+        result['anyOf'] = [compile_provider_tool_schema(value, strict=True) for value in schema['anyOf']]
+    if result.get('type') == 'object' or 'properties' in result:
+        result['required'] = list(result.get('properties', {}))
+        result['additionalProperties'] = False
+    if result.get('format') not in {'email', 'hostname', 'ipv4', 'ipv6', 'uuid'}:
+        result.pop('format', None)
+    return result
+
+
+def provider_tool_schema_can_close(schema):
+    """Keep open-ended payloads usable on strict-capable endpoints."""
+    if not isinstance(schema, dict) or isinstance(schema.get('type'), list) or schema.get('type') == 'null':
+        return False
+    if schema.get('type') == 'object' and (
+            isinstance(schema.get('additionalProperties'), dict) or schema.get('additionalProperties') is True
+            or not schema.get('properties') and schema.get('additionalProperties') is not False):
+        return False
+    children = [*schema.get('properties', {}).values(), *schema.get('$defs', {}).values(),
+                *schema.get('anyOf', ())]
+    if 'items' in schema:
+        children.append(schema['items'])
+    return all(provider_tool_schema_can_close(child) for child in children)
 
 
 @dataclass(frozen=True)

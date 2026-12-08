@@ -1,11 +1,11 @@
-为 block 生成完整教学内容。一次返回 atoms、atom_edges、plan 和 interface_bindings。每项内容都应帮助学习者回答 block.core_question，并按 requirements 和 profile.step_roles 确定讲解深度和顺序。
+为 block 编写教学草稿。根据 requirements、profile 和 block.core_question 确定内容深度与顺序。返回 atoms、atom_edges、plan，以及 predecessors 非空时的 interface_bindings。
 
-atoms 包含至少一个细点。每个细点有独立可检验的学习动作，体现定义、制度规则、模型、推导、实操或辨析。数量随学习内容自然展开。同义词、变量、公式小变体、佐证例子归入相应细点的 covered_concepts。code 用「当前块code-A序号」格式（例如 B01-A1），序号为正整数且本块唯一。module_code 等于 block.module_code，parent_path 等于 module_path，order 表示块内初始阅读顺序。granularity_minutes 取 3 至 6 的整数，key_elements 至少一条，prerequisites_hint 和 common_misconceptions 无内容时用空数组。诊断与决策细点填写具体 branch_condition，其他细点用空字符串。point_question 询问本细点解决的问题，parent_question 询问它帮助回答的更大问题，两句均以问号结尾。overview_role 对界定范围的导论填 intro；必须直接综合两个或更多本块非综合细点的结论才填 synthesis，并写出这些本块 strong 前置关系；其他独立教学内容填 concrete。资料证据按当前调用的资料输入填写，无资料时 evidence_chunk_keys 和 evidence_roles 均用空数组。
+atoms 的每个细点有独立可检验的学习动作。用块内唯一的 A1、A2 等填写 id。写清 name、goal_statement、goal_type、cognitive_level、kind，并把同义词、变量、公式小变体归入 covered_concepts。granularity_minutes 取 3 至 6 的整数，key_elements 至少一条，prerequisites_hint 和 common_misconceptions 无内容时用空数组。诊断与决策细点在 branch_condition 写明条件，其余用空字符串。point_question 和 parent_question 都是以问号结尾的具体问题。overview_role 对界定范围的导论填 intro，对直接综合至少两个非综合细点的结论填 synthesis，其余填 concrete。综合细点的各个必要前置用 strong 关系表达。
 
-atom_edges 只连接当前块内部的不同细点。strong 表示目标必须使用来源的知识，一点最多有四条 strong 入边，所有 strong 边形成有向无环图，synthesis 不作 strong 边的来源。weak 表示先学有具体帮助，contrast 用于具体易混点的辨析，bidirectional 用于两个细点的等价互通。每对细点只写一条关系，contrast 不与同对前置关系混用；其比例不超过 profile.max_contrast_ratio。relation_label 给出关系短语，rationale 说明实际教学理由，confidence 取 0 至 1。
+atom_edges 用细点 id 填写 from_atom 和 to_atom。strong 表示目标必须用到来源的知识，strong 边形成有向无环图，每个细点最多有四条 strong 入边，synthesis 细点不作 strong 来源。weak 表示先学有具体帮助，contrast 用于具体易混点辨析，bidirectional 用于两点间的等价互通。每对细点只写一条关系，contrast 不与同对前置关系混用，比例遵守 profile.max_contrast_ratio。细点数不超过三个时允许一条确有教学需要的 contrast 关系。relation_label 给出关系短语，rationale 解释教学理由，confidence 取 0 至 1。
 
-plan.steps 按学习顺序覆盖块内全部细点一次。单细点用一步，多细点至少用两步；每步至少一个 core_atoms，核心与拓展合计最多四个细点。缺少就无法答全核心问题的细点放在 core_atoms，可单独略读的补充内容放在 extension_atoms。step_title 写明本步要完成的学习任务，step_role 取 profile.step_roles。诊断原型有多步时至少一个分支步骤应填写明确的 branch_condition。对于 strong 边，来源步骤不得晚于目标；同一步内的 strong 关系须有方向一致的 progression 路径。intra_lines 两个端点必须同属本步。跨步关系仅通过 atom_edges 表达。全块 intra_lines 总数不超过细点数除以 2 向下取整。plan.narrative_summary 按步骤串讲，并逐一写出每个核心细点的完整 name。
+plan.steps 按学习顺序覆盖全部细点一次。单细点用一步，多细点至少两步。每步至少有一个 core_atoms，核心与拓展合计最多四个细点。缺少就无法回答核心问题的细点放入 core_atoms，可略读的补充内容放入 extension_atoms。step_title 写具体学习任务，step_role 参考 profile.step_roles，遇到诊断或决策分支时在 branch_condition 写清条件，其余用空字符串。strong 边的来源步骤不得晚于目标步骤。同一步有具体辨析时，可以在 intra_lines 填写 kind 为 contrast 的连线，用 from_atom_code、to_atom_code 指向本步两个不同的细点 id，并写出 reason。没有辨析连线时可用空数组。plan.narrative_summary 按步骤自然串讲，可用 [A1]、[A2] 等指代核心细点。
 
-interface_bindings 为 predecessors 中每个来源块至少提供一条具体承接，from_block 必须来自 predecessors，from_atom 只能从该前置块的 core_atoms 选，to_atom 必须属于当前块，target_step_index 从 1 开始且指向实际包含 to_atom 的步骤。bridge_explanation 明确说明该步骤如何用到来源知识；interface_role 选择前置交接、应用迁移、诊断升级或辨析衔接对应的结构化值。同一原子对只写一次。没有前置块时返回空数组。
+predecessors 非空时，为每个来源块写至少一条 interface_bindings。from_atom 使用前置块所提供的 core_atoms 编号，to_atom 使用当前块细点 id。同一细点对只写一次。interface_role 取 prerequisite_handoff、application_transfer、diagnostic_escalation 或 contrast_bridge，bridge_explanation 写明当前细点如何使用来源知识。
 
-收到 validation_errors 时逐项修正。如果同时收到 previous_reply，以其中的上一轮输出为草稿，保留符合要求的内容。返回当前块的完整结果。
+收到 validation_errors 时逐项修正。如果收到 previous_reply，保留其中符合要求的内容。

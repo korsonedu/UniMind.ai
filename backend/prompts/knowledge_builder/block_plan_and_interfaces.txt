@@ -1,0 +1,5 @@
+当前阶段为给定的 atoms 和 atom_edges 编排教学步骤。沿用输入中的细点编号和关系。
+
+填写 plan.steps 和 plan.narrative_summary。步骤按学习顺序覆盖所有细点各一次。单细点用一步，多细点至少两步。每步至少有一个 core_atoms，核心与拓展合计最多四个细点。必须掌握的细点进入 core_atoms，补充内容进入 extension_atoms。step_title 写明本步学习任务，step_role 参考 profile.step_roles，遇到诊断或决策分支时用 branch_condition 写清条件，其余用空字符串。强关系的来源步骤应位于目标之前或同一步。同一步的辨析可在 intra_lines 提交 kind 为 contrast 的连线和相应 reason。narrative_summary 按步骤顺序自然串讲，可用括号占位符如 [A1] 引用细点。
+
+predecessors 非空时填 interface_bindings，为每个前置块至少给一条交接。from_atom 引用前置块的核心细点编号，to_atom 引用当前块细点编号。每个细点对只写一次。interface_role 说明承接类型，bridge_explanation 讲清来源知识对目标细点的具体用途。

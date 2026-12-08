@@ -2,7 +2,10 @@
 
 from collections import Counter, defaultdict
 
-from .canonical_ir import normalize_modules
+from jsonschema import ValidationError
+
+from .canonical_ir import normalize_modules, validate_graph_storage
+from .draft_compiler import normalize_draft
 from .exceptions import AIResponseError, InvariantViolationError, PipelineRepairExhaustedError
 from .graph_math import reduce_and_layer_block_graph
 from .scale import MAX_BLOCKS_HARD_CAP
@@ -58,19 +61,20 @@ def _request_with_repair(call, name, payload, validate, previous_key):
         try:
             reply = call(name, request)
             return validate(reply)
-        except (AIResponseError, InvariantViolationError) as error:
+        except (AIResponseError, InvariantViolationError, ValidationError) as error:
             if attempt:
                 raise PipelineRepairExhaustedError(f"{name}: {error}") from error
-            repair = {"validation_errors": [str(error)]}
-            if reply is not None:
-                repair[previous_key] = reply
+            repair = {"validation_errors": getattr(error, "issues", ()) or [error.message if isinstance(error, ValidationError) else str(error)]}
+            if (previous := reply if reply is not None else getattr(error, "parsed_payload", None)) is not None:
+                repair[previous_key] = previous
 
 
-def _validate_plan(reply, budget, nodes, corpus):
+def _validate_plan(reply, budget, nodes, corpus, *, name, context):
+    reply = normalize_draft(name, reply, context)
     modules = normalize_modules(reply["modules"])
     if any(len(module["path"]) > 500 for module in modules):
         raise InvariantViolationError("normalized module paths must be at most 500 characters")
-    blocks = reply["blocks"]
+    blocks = [{"source_node_refs": [], **block} for block in reply["blocks"]]
     root_count = sum(not module["parent_code"] for module in modules)
     max_blocks = min(budget["max_blocks"], MAX_BLOCKS_HARD_CAP)
     if not budget["min_blocks"] <= len(blocks) <= max_blocks:
@@ -131,6 +135,7 @@ def _validate_plan(reply, budget, nodes, corpus):
     ]
     if Counter(key for block in result for key in block["chunk_keys"]) != Counter(corpus.chunk_index_map.keys()):
         raise InvariantViolationError("blocks must partition all source chunk keys exactly once")
+    validate_graph_storage({"modules": modules, "blocks": result, "block_edges": []})
     return modules, result
 
 
@@ -145,6 +150,7 @@ def _review_block_graph(call, context, modules, blocks, profile):
         graph = reduce_and_layer_block_graph(
             reviewed, reply["edges"], profile.edge_cap, profile.allow_bidirectional_contraction,
         )
+        validate_graph_storage({"modules": modules, "blocks": reviewed, "block_edges": graph["edges"]})
         return reviewed, graph
 
     if len(blocks) == 1:
@@ -193,7 +199,8 @@ def plan_block_graph(call, context, corpus, track, profile):
         }
 
     modules, blocks = _request_with_repair(
-        call, name, payload, lambda reply: _validate_plan(reply, budget, nodes, corpus), "previous_plan",
+        call, name, payload, lambda reply: _validate_plan(reply, budget, nodes, corpus, name=name, context=payload),
+        "previous_plan",
     )
     blocks, graph = _review_block_graph(call, context, modules, blocks, profile)
     for block in blocks:

@@ -12,6 +12,8 @@ from .mother_tree_engine import CHECKPOINT_KEY, STAGE_NAMES
 
 
 BUILD_RECOVERY_DELAY = timedelta(minutes=5)
+CONTINUATION_KEY = 'auto_continuation'
+WORKER_WINDOW_STOP = 'worker_time_window'
 STOPPED_RESUMABLE_STATUSES = (KnowledgeTreeBuild.Status.FAILED, KnowledgeTreeBuild.Status.PAUSED)
 CANCELLABLE_STATUSES = (KnowledgeTreeBuild.Status.PENDING, KnowledgeTreeBuild.Status.RUNNING,
                         KnowledgeTreeBuild.Status.PAUSED)
@@ -46,6 +48,16 @@ def can_resume_build(build):
     return build.status == status.PENDING or (
         build.status == status.RUNNING and (build.requires_ulr or is_block_first_run(build))
     )
+
+
+def can_claim_continuation(build, token, *, redelivered):
+    state = build.checkpoint.get(CONTINUATION_KEY, {})
+    if state.get('token') != token:
+        return False
+    if build.status == KnowledgeTreeBuild.Status.PAUSED:
+        return build.stop_reason == WORKER_WINDOW_STOP
+    return (redelivered and build.status == KnowledgeTreeBuild.Status.RUNNING
+            and state.get('claimed_run_id') == str(build.run_id))
 
 
 def lock_build_for_resume(build):

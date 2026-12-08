@@ -194,7 +194,7 @@ def assert_failed(build, message):
     assert not build.modules.exists() and not build.atoms.exists() and not build.blocks.exists()
 
 
-@pytest.mark.parametrize(('send_finish', 'category'), [(False, 'incomplete'), (True, 'invalid_json')])
+@pytest.mark.parametrize(('send_finish', 'category'), [(False, 'incomplete'), (True, 'json_syntax_error')])
 def test_partial_tool_stream_leaves_only_previously_validated_blocks(monkeypatch, settings, send_finish, category):
     from knowledge_builder.mother_tree_engine import CHECKPOINT_KEY
 
@@ -295,7 +295,7 @@ def test_ulr_build_resumes_validated_stages_and_publishes_once(
         else:
             if name == 'plan_blocks' and requests.count((name, block_code)) == 2:
                 errors = json.loads(content.split('\n', 1)[1])['validation_errors']
-                assert any('字段 modules 未通过 type 校验' in error for error in errors)
+                assert any(error['path'] == '$.modules' and error['rule'] == 'type' for error in errors)
             output = fixture.ai(tool_name=name, operation=kwargs['operation'], raise_on_error=raise_on_error,
                                 system_prompt=messages[0]['content'], user_prompt=content)
         return {'choices': [{'finish_reason': 'tool_calls', 'message': {'tool_calls': [{
@@ -436,17 +436,25 @@ def test_invalid_local_graph_stops_after_one_repair(monkeypatch):
             result['atom_edges'].append(dict(edge, from_atom=edge['to_atom'], to_atom=edge['from_atom']))
             return result
 
+        def ask(self, name, payload, operation):
+            if name == 'repair_block_edges':
+                self.calls[name] += 1
+                assert 'cycle' in str(payload['validation_errors'])
+                return {'remove': [], 'upsert': []}
+            return super().ask(name, payload, operation)
+
     fixture = CyclicFixture()
     monkeypatch.setattr(AIService, 'structured_output', fixture.ai)
+    monkeypatch.setattr('ai_engine.config.knowledge_tree_fallback_model', lambda: None)
     build = create_build('微积分极限与连续性')
     with pytest.raises(PipelineRepairExhaustedError, match='cycle'):
         run_build(build.pk)
-    assert fixture.calls['block_internals'] == 2
+    assert fixture.calls['block_internals'] == fixture.calls['repair_block_edges'] == 1
     assert_failed(build, 'cycle')
 
 
-def test_service_failure_becomes_typed_domain_error(monkeypatch):
-    failure = AICallError('provider rejected the request', upstream_status=503)
+def test_service_failure_becomes_typed_domain_error(monkeypatch, caplog):
+    failure = AICallError('provider rejected the request', upstream_status=503, request_id='kb-test-request')
 
     def fail(**kwargs):
         assert kwargs['raise_on_error'] is True
@@ -457,6 +465,8 @@ def test_service_failure_becomes_typed_domain_error(monkeypatch):
     with pytest.raises(AIResponseError, match='provider rejected') as raised:
         run_build(build.pk)
     assert raised.value.__cause__ is failure
+    assert raised.value.request_id == failure.request_id
+    assert 'request_id=kb-test-request' in caplog.text
     assert_failed(build, 'AIResponseError')
 
 

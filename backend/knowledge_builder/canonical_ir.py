@@ -18,6 +18,7 @@ from collections import Counter, defaultdict
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field, replace
 from math import isfinite
+import re
 
 from .archetypes import PROFILES
 from .exceptions import InvariantViolationError
@@ -468,3 +469,125 @@ def load_and_validate_canonical_ir(payload) -> MotherTreeResult:
                  node_shapes={block['code']: block['node_shape'] for block in block_rows})
     return MotherTreeResult(subject, track, archetype, modules, list(atoms.values()), atom_edges,
                             block_rows, block_edges, plans, interfaces, stats, sources)
+
+
+def _check_storage_rows(model, rows):
+    from django.db import models
+
+    for row in rows:
+        owner = row.get('code', model.__name__)
+        for field in model._meta.concrete_fields:
+            if field.name not in row:
+                continue
+            value = row[field.name]
+            if isinstance(field, (models.CharField, models.TextField)):
+                if not isinstance(value, str) or '\0' in value:
+                    _fail(f'{owner}.{field.name} must be text without a null character')
+                if field.max_length is not None and len(value) > field.max_length:
+                    _fail(f'{owner}.{field.name} must be at most {field.max_length} characters')
+            elif isinstance(field, (models.PositiveIntegerField, models.PositiveSmallIntegerField)):
+                limit = 32_767 if isinstance(field, models.PositiveSmallIntegerField) else 2_147_483_647
+                if type(value) is not int or not 0 <= value <= limit:
+                    _fail(f'{owner}.{field.name} must be an integer in [0, {limit}]')
+
+
+def _check_jsonb(value, owner):
+    try:
+        json.dumps(value, ensure_ascii=False, allow_nan=False).encode('utf-8')
+    except (UnicodeError, TypeError, ValueError) as error:
+        raise InvariantViolationError(f'{owner} cannot be stored as JSON') from error
+    pending = [value]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, Mapping):
+            pending.extend(item.keys())
+            pending.extend(item.values())
+        elif isinstance(item, (list, tuple)):
+            pending.extend(item)
+        elif isinstance(item, str) and '\0' in item:
+            _fail(f'{owner} must not contain null characters in JSON strings')
+
+
+def validate_graph_storage(graph):
+    """Check the planned graph against the fields used by PostgreSQL publication."""
+    from .models import BlockEdge, LearningBlock, TreeModule
+
+    _check_jsonb(graph, 'block graph')
+    modules = normalize_modules(graph['modules'])
+    by_code = {row['code']: row for row in modules}
+    for row in graph['modules']:
+        for field_name in ('path', 'depth'):
+            if row.get(field_name) != by_code[row['code']][field_name]:
+                _fail(f'{row["code"]}.{field_name} must match the resolved module ancestry')
+    _check_storage_rows(TreeModule, modules)
+    _check_storage_rows(LearningBlock, graph['blocks'])
+    _check_storage_rows(BlockEdge, graph['block_edges'])
+
+
+def _check_block_storage(atoms, atom_edges, plans, interfaces):
+    from .models import BlockStep, CrossBlockInterface, TreeAtomEdge, TreeAtomPoint
+
+    _check_storage_rows(TreeAtomPoint, atoms)
+    _check_storage_rows(TreeAtomEdge, atom_edges)
+    _check_storage_rows(BlockStep, (step for plan in plans for step in plan['steps']))
+    _check_storage_rows(CrossBlockInterface, interfaces)
+
+
+def validate_result_storage(result):
+    """Verify native publication bounds without changing the portable import contract."""
+    from .models import KnowledgeTreeBuild
+
+    _check_jsonb(result.to_dict(), 'mother tree')
+    _check_storage_rows(KnowledgeTreeBuild, [{'subject': result.subject}])
+    validate_graph_storage({'modules': result.modules, 'blocks': result.blocks, 'block_edges': result.block_edges})
+    _check_block_storage(result.atoms, result.atom_edges, result.plans.values(), result.interfaces)
+
+
+def validate_checkpoint_block(generated, *, block, module, predecessors, chunks, profile):
+    """Apply the publication invariants available for a single compiled block."""
+    code = block['code']
+    generated = _mapping(generated, f'{code} checkpoint')
+    _check_jsonb(generated, f'{code} checkpoint')
+
+    raw_atoms = _rows(generated.get('atoms'), f'{code}.atoms')
+    raw_edges = _rows(generated.get('atom_edges'), f'{code}.atom_edges')
+    raw_plan = _mapping(generated.get('plan'), f'{code}.plan')
+    raw_interfaces = _rows(generated.get('interfaces'), f'{code}.interfaces')
+    raw_plan['steps'] = _rows(raw_plan.get('steps'), f'{code}.steps')
+    for step in raw_plan['steps']:
+        for field_name in ('core_atoms', 'extension_atoms'):
+            _strings(step.get(field_name), f'{code}.steps.{field_name}')
+    _check_block_storage(raw_atoms, raw_edges, [raw_plan], raw_interfaces)
+
+    for atom in raw_atoms:
+        atom_code = _text(atom.get('code'), f'{code}.atoms.code')
+        if not re.fullmatch(re.escape(code) + r'-A[1-9][0-9]*', atom_code):
+            _fail(f'{atom_code}: atom code must belong to block {code}')
+        if atom.get('module_code') != module['code'] or atom.get('parent_path') != module['path']:
+            _fail(f'{atom_code}: module_code and parent_path must match the full block module path')
+        for path in _rows(atom.get('section_paths', []), f'{atom_code}.section_paths'):
+            if not _strings(path.get('heading_path'), f'{atom_code}.section_paths.heading_path'):
+                _fail(f'{atom_code}.section_paths.heading_path must contain a heading')
+
+    key_aliases = {chunk.cite_key: chunk.cite_key.split('#', 1)[0] for chunk in chunks}
+    # A block uses one leaf. Its ancestor coverage is checked once at graph planning.
+    local_module = {**module, 'parent_code': ''}
+    atoms = _normalize_atoms(raw_atoms, {module['code']: local_module}, 'fast' if chunks else 'ungrounded', key_aliases)
+    _check(validate_atoms(atoms.values(), [local_module], profile, require_rich=True))
+    if chunks:
+        _check(validate_grounded_citations(atoms.values(), key_aliases, require_roles=True))
+    canonical_profile = replace(profile, max_contrast_ratio=1.0)
+    atom_edges = _normalize_atom_edges(raw_edges, atoms, canonical_profile)
+    blocks = {code: {**block, 'atom_codes': list(atoms)}}
+    plans, _ = _normalize_plans({code: raw_plan}, blocks, atoms, atom_edges, canonical_profile)
+
+    links = []
+    for predecessor in predecessors:
+        source = predecessor['code']
+        plans[source] = {'steps': [{'step_index': 1, 'core_atoms': [atom['code'] for atom in predecessor['core_atoms']],
+                                    'extension_atoms': []}]}
+        links.append({'from_block': source, 'to_block': code, 'is_retained': True, 'edge_kind': 'unidirectional'})
+    interfaces = _normalize_interfaces(raw_interfaces, [], links, plans)
+    if missing := {row['code'] for row in predecessors} - {row['from_block'] for row in interfaces}:
+        _fail(f'{code}: interfaces must cover predecessors {sorted(missing)}')
+    _check_block_storage(atoms.values(), atom_edges, [plans[code]], interfaces)

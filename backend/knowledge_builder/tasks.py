@@ -17,7 +17,7 @@ logger = logging.getLogger(__name__)
 
 
 @shared_task(bind=True, max_retries=0)
-def build_knowledge_tree(self, build_id):
+def build_knowledge_tree(self, build_id, continuation=None):
     hard, soft = self.request.timelimit or (None, None)
     hard = hard or self.time_limit or self.app.conf.task_time_limit
     soft = soft or self.soft_time_limit or self.app.conf.task_soft_time_limit
@@ -28,9 +28,21 @@ def build_knowledge_tree(self, build_id):
         # Leave time for the checkpoint and PAUSED state before the worker signal.
         deadline = monotonic() + limit - min(30, limit / 10)
     build = run_build(
-        build_id, redelivered=bool((self.request.delivery_info or {}).get('redelivered')), deadline=deadline,
+        build_id, redelivered=bool((self.request.delivery_info or {}).get('redelivered')),
+        deadline=deadline, continuation=continuation,
     )
     return str(build.pk)
+
+
+def dispatch_build_continuation(build_id, token, *, using, countdown=None):
+    def dispatch():
+        try:
+            options = {'countdown': countdown} if countdown else {}
+            build_knowledge_tree.apply_async(args=(str(build_id), token), retry=False, **options)
+        except Exception:
+            logger.exception('Could not queue continuation build_id=%s paused_run_id=%s', build_id, token)
+
+    transaction.on_commit(dispatch, using=using)
 
 
 @shared_task(ignore_result=True)

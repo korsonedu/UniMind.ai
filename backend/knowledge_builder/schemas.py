@@ -115,13 +115,37 @@ INTERFACE_BINDING = obj(dict(
 ))
 
 
-def _block_internals(atom):
-    return obj(dict(
-        atoms=array(atom, 1),
-        atom_edges=array(LOCAL_EDGE),
-        plan=PLAN,
-        interface_bindings=array(INTERFACE_BINDING),
-    ))
+SEMANTIC_MODULE = obj({key: MODULE["properties"][key] for key in ("code", "parent_code", "title")})
+SEMANTIC_BLOCK_PLANNING = obj(dict(
+    modules=array(SEMANTIC_MODULE, 1),
+    blocks={**array(obj(BLOCK_FIELDS), 1), 'maxItems': MAX_BLOCKS_HARD_CAP},
+))
+SOURCE_BLOCK_PLANNING = obj(dict(
+    modules=array(SEMANTIC_MODULE, 1),
+    blocks={**array(obj({**BLOCK_FIELDS, 'source_node_refs': {**array(TEXT, 1), 'uniqueItems': True}}), 1),
+            'maxItems': MAX_BLOCKS_HARD_CAP},
+))
+
+SEMANTIC_ATOM_FIELDS = {
+    'id': {**ATOM_CODE, 'pattern': r'^(?:.+-)?A[1-9][0-9]*$'},
+    **{key: value for key, value in ATOM_FIELDS.items()
+       if key not in {'code', 'module_code', 'parent_path', 'order'}},
+}
+SEMANTIC_ATOM = obj(SEMANTIC_ATOM_FIELDS)
+GROUNDED_SEMANTIC_ATOM = obj({
+    **SEMANTIC_ATOM_FIELDS, 'citations': {**array(EVIDENCE_ROLE, 1), 'uniqueItems': True},
+})
+CONTRAST_LINE = obj({**LINE['properties'], 'kind': enum('contrast')})
+SEMANTIC_STEP = obj({**STEP['properties'], 'intra_lines': array(CONTRAST_LINE)})
+SEMANTIC_STEP['required'].remove('intra_lines')
+SEMANTIC_PLAN = obj(dict(steps=array(SEMANTIC_STEP, 1), narrative_summary=TEXT))
+SEMANTIC_INTERFACE = obj({
+    key: value for key, value in INTERFACE_BINDING['properties'].items()
+    if key not in {'from_block', 'target_step_index'}
+})
+SEMANTIC_ATOMS = dict(atoms=array(SEMANTIC_ATOM, 1), atom_edges=array(LOCAL_EDGE))
+GROUNDED_SEMANTIC_ATOMS = {**SEMANTIC_ATOMS, 'atoms': array(GROUNDED_SEMANTIC_ATOM, 1)}
+SEMANTIC_INTERFACES = array(SEMANTIC_INTERFACE)
 
 
 SCHEMAS = {
@@ -129,11 +153,18 @@ SCHEMAS = {
         'institution_mechanism_theory', 'formula_derivation_chain',
         'taskflow_diagnostic_tree', 'case_synthesis_deduction',
     ))),
-    'plan_blocks': BLOCK_PLANNING,
-    'plan_source_blocks': BLOCK_PLANNING,
+    'plan_blocks': SEMANTIC_BLOCK_PLANNING,
+    'plan_source_blocks': SOURCE_BLOCK_PLANNING,
     'interblock_review': obj(dict(edges=array(BLOCK_RELATION), entry_blocks=array(BLOCK_CODE, 1))),
-    'block_internals': _block_internals(UNGROUNDED_ATOM),
-    'grounded_block_internals': _block_internals(GROUNDED_ATOM),
+    'block_internals': obj({**SEMANTIC_ATOMS, 'plan': SEMANTIC_PLAN}),
+    'grounded_block_internals': obj({**GROUNDED_SEMANTIC_ATOMS, 'plan': SEMANTIC_PLAN}),
+    'block_atoms_and_edges': obj(SEMANTIC_ATOMS),
+    'block_plan_and_interfaces': obj(dict(plan=SEMANTIC_PLAN)),
+    'repair_block_interfaces': obj(dict(interface_bindings=SEMANTIC_INTERFACES)),
+    'repair_block_edges': obj(dict(
+        remove=array(obj(dict(from_atom=ATOM_CODE, to_atom=ATOM_CODE))),
+        upsert=array(LOCAL_EDGE),
+    )),
     'block_evidence_window': obj(dict(notes=array(obj(dict(
         cite_key=CITE_KEY, note={**TEXT, 'maxLength': 200},
     ))))),
@@ -143,6 +174,15 @@ SCHEMAS = {
         block_edges=array(obj(BLOCK_RELATION_FIELDS)),
     )),
 }
+
+
+def schema_for(name, context):
+    schema = SCHEMAS[name]
+    if name == 'block_atoms_and_edges' and (context.get('draft_grounded') or context.get('chunks') or context.get('source_notes')):
+        return obj(GROUNDED_SEMANTIC_ATOMS)
+    if name in {'block_internals', 'grounded_block_internals', 'block_plan_and_interfaces'} and context.get('predecessors'):
+        return obj({**schema['properties'], 'interface_bindings': SEMANTIC_INTERFACES})
+    return schema
 
 INTAKE_OPTION = obj(dict(value=TEXT, label=TEXT, description=STRING))
 INTAKE_CARD = obj(dict(id=TEXT, dimension=enum('goal', 'scope', 'depth', 'prior_knowledge'), title=TEXT,

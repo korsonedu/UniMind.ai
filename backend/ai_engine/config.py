@@ -4,6 +4,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, fields
 from math import isfinite
+from urllib.parse import urlsplit
 
 from django.conf import ENVIRONMENT_VARIABLE, settings
 from django.core.exceptions import ImproperlyConfigured
@@ -342,6 +343,24 @@ def get_model_for_task(operation: str = 'general'):
         "model": model,
         "thinking": thinking,
     }
+
+
+def knowledge_tree_fallback_model(operation='knowledge_tree_block'):
+    config = get_model_for_task(operation)
+    override = getattr(settings, 'AI_MODEL_KNOWLEDGE_TREE_FALLBACK',
+                       os.getenv('AI_MODEL_KNOWLEDGE_TREE_FALLBACK', ''))
+    fallback = (override or '').strip()
+    if not fallback and config.get('credential_source', 'platform') == 'platform':
+        if urlsplit(config['base_url']).hostname == 'api.deepseek.com' and config['model'] in _DEEPSEEK_MODELS:
+            fallback = 'deepseek-v4-pro'
+    return fallback if fallback and fallback != config['model'] else None
+
+
+def strict_tool_schema_enabled():
+    enabled = getattr(settings, 'AI_STRICT_TOOL_SCHEMA_ENABLED', None)
+    if enabled is not None:
+        return enabled
+    return os.getenv('AI_STRICT_TOOL_SCHEMA_ENABLED', '').strip().lower() in {'1', 'true', 'yes', 'on'}
 
 
 def messages_contain_images(messages) -> bool:

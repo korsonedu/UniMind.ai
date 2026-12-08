@@ -1,5 +1,8 @@
 """Direct block-graph reduction and historical interface anchoring."""
 
+from collections import Counter
+from itertools import combinations, product
+
 import pytest
 
 from knowledge_builder.exceptions import InvariantViolationError
@@ -43,6 +46,87 @@ def test_cycle_through_contraction_drops_weaker_directed_relationship():
     assert graph["topological_order"] == ["A", "B", "C"]
     assert graph["edges"][2]["exclusion_reason"] == "缩点有向图去环"
     assert [row["is_retained"] for row in graph["edges"]] == [True, True, False]
+
+
+def test_reducer_preserves_entry_reachability_when_the_weakest_edge_is_required():
+    blocks = [{"code": code, "is_entry_block": code == "A"} for code in "ABC"]
+    edges = [relationship("B", "C", 5), relationship("C", "A", 4), relationship("A", "B", 2)]
+
+    graph = reduce_and_layer_block_graph(blocks, edges, edge_cap=2)
+
+    assert graph['topological_order'] == ["A", "B", "C"]
+    assert [row['is_retained'] for row in graph['edges']] == [True, False, True]
+
+
+def test_reducer_swaps_a_preferred_edge_to_obey_degree_and_reachability():
+    blocks = [{"code": code, "is_entry_block": code == "A"} for code in "ABCDE"]
+    edges = [relationship("A", "B", 5), relationship("A", "C", 5), relationship("A", "D", 4),
+             relationship("B", "C", 4), relationship("C", "E", 4)]
+
+    graph = reduce_and_layer_block_graph(blocks, edges, edge_cap=2)
+
+    assert [row['is_retained'] for row in graph['edges']] == [True, False, True, True, True]
+
+
+def _oracle_feasible(nodes, entries, subset, cap):
+    directional = set()
+    peers = {(a, a) for a in nodes}
+    degree = Counter()
+    for source, target, kind in subset:
+        degree.update((source, target))
+        if kind == 'bidirectional':
+            peers.add((source, target))
+            peers.add((target, source))
+        else:
+            directional.add((source, target))
+    if max(degree.values(), default=0) > cap:
+        return False
+
+    def closure(relations):
+        return relations | {(a, c) for a, b in relations for k, c in relations if b == k}
+
+    for _ in nodes:
+        peers = closure(peers)
+    groups = {a: min(b for c, b in peers if a == c) for a in nodes}
+    order = {(groups[a], groups[b]) for a, b in directional}
+    for _ in nodes:
+        order = closure(order)
+    if any(a == b for a, b in order):
+        return False
+    entry_groups = {groups[a] for a in entries}
+    if set(groups.values()) != entry_groups | {b for a, b in order if a in entry_groups}:
+        return False
+    undirected = peers | directional | {(b, a) for a, b in directional}
+    for _ in nodes:
+        undirected = closure(undirected)
+    return len(undirected) == len(nodes) ** 2
+
+
+@pytest.mark.parametrize('entries,cap', [('A', 2), ('AD', 3)])
+def test_reduction_matches_exhaustive_four_node_subset_oracle(entries, cap):
+    nodes = 'ABCD'
+    pairs = list(combinations(nodes, 2))
+    blocks = [{'code': node, 'is_entry_block': node in entries} for node in nodes]
+    choices = [
+        [None, (a, b, 'unidirectional'), (b, a, 'unidirectional'), (a, b, 'bidirectional')]
+        for a, b in pairs
+    ]
+    for model in product(*choices):
+        candidates = [edge for edge in model if edge is not None]
+        expected = any(
+            _oracle_feasible(nodes, entries, subset, cap)
+            for count in range(len(nodes) - 1, len(candidates) + 1)
+            for subset in combinations(candidates, count)
+        )
+        edges = [relationship(a, b, index % 5 + 1, kind) for index, (a, b, kind) in enumerate(candidates)]
+        try:
+            graph = reduce_and_layer_block_graph(blocks, edges, edge_cap=cap)
+        except InvariantViolationError:
+            assert not expected, f'missed feasible candidate graph: {model!r}'
+        else:
+            assert expected, f'accepted infeasible candidate graph: {model!r}'
+            retained = [edge for edge, row in zip(candidates, graph['edges'], strict=True) if row['is_retained']]
+            assert _oracle_feasible(nodes, entries, retained, cap)
 
 
 def test_reduction_rejects_duplicate_pairs_and_nonfinite_scores():

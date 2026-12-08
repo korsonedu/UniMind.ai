@@ -125,17 +125,19 @@ def _answer(value):
 
 def _normalize_question(data):
     options = _options(data.get('options', data.get('choices')))
-    answer = _answer(data.get('correct_answer', ''))
-    if not options and answer in ('对', '错'):
-        options = [dict(key='对', label='对'), dict(key='错', label='错')]
-    for option in options:
-        if _answer(option['label']) == answer:
-            answer = option['key']
-            break
+    raw_answer = str(data.get('correct_answer') or '').strip().upper()
+    keys = {option['key'] for option in options}
+    answer = raw_answer if raw_answer in keys else _answer(raw_answer)
+    if answer not in keys:
+        if not options and answer in ('对', '错'):
+            options = [dict(key='对', label='对'), dict(key='错', label='错')]
+            keys = {'对', '错'}
+        else:
+            answer = next((option['key'] for option in options if _answer(option['label']) == answer), answer)
     stem = data.get('stem') or data.get('question') or data.get('title')
     if not isinstance(stem, str) or not stem.strip() or not 2 <= len(options) <= 4:
         return None
-    if len({o['key'] for o in options}) != len(options) or answer not in {o['key'] for o in options}:
+    if len(keys) != len(options) or answer not in keys:
         return None
     return {**data, 'stem': stem.strip(), 'options': options, 'correct_answer': answer,
             'explanation': str(data.get('explanation') or '')}

@@ -31,3 +31,7 @@ class StaleBuildAttempt(KnowledgeBuilderError):
 
 class WorkerTimeWindowExceeded(KnowledgeBuilderError):
     """The worker reached its deadline for this build run."""
+
+    def __init__(self, message, *, retry_delay=None):
+        super().__init__(message)
+        self.retry_delay = retry_delay
