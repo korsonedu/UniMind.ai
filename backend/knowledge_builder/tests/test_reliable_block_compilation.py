@@ -2,10 +2,12 @@ from copy import deepcopy
 import json
 
 import pytest
+from jsonschema import ValidationError
 
 from ai_assistant.services.runtime.ulr_structured import InvalidStructuredOutput
 from knowledge_builder.archetypes import get_profile
 from knowledge_builder.block_internals import generate_block_internals
+from knowledge_builder.draft_compiler import compile_atoms, normalize_draft
 from knowledge_builder.exceptions import PipelineRepairExhaustedError
 from knowledge_builder.tests.test_block_internals import _chunk
 from knowledge_builder.tests.test_mother_tree_engine import BlockFirstModel, PROFILE, local_edge
@@ -71,7 +73,7 @@ def test_semantic_draft_compiles_and_projects_legacy_echoes():
     result = generate(lambda *_: deepcopy(reply), predecessors=PREDECESSORS)
 
     first, second, third = result["atoms"]
-    assert first["name"] == "A组利率"
+    assert first["name"] == "Ａ组利率"
     assert first["point_question"] == "如何比较利率？"
     assert first["parent_question"] == "如何折现？"
     assert first["key_elements"] == ["通胀"] and first["covered_concepts"] == ["名义利率"]
@@ -89,6 +91,58 @@ def test_semantic_draft_compiles_and_projects_legacy_echoes():
     assert third["name"] in narrative
     binding, = result["interfaces"]
     assert (binding["from_block"], binding["to_block"], binding["target_step_index"]) == ("P1", "B1", 2)
+
+
+def test_draft_normalization_and_compilation_preserve_unicode_math_in_teaching_text():
+    sentence = "令 x₁ = σ²，再求 x₁²。"
+    reply = draft(predecessors=PREDECESSORS, module_path="α₁ > H₂O")
+    prose = {
+        "name": "H₂O 中的 α₁", "goal_statement": sentence,
+        "point_question": "如何计算 x₁²？", "parent_question": "σ² 与 H₂O 如何关联？",
+        "key_elements": ["x²", "H₂O"], "prerequisites_hint": ["已知 α₁"],
+        "common_misconceptions": ["x₁² 与 x² 不同"], "branch_condition": "当 α₁ > 0 时",
+        "covered_concepts": ["x₁²", "σ²"],
+    }
+    reply["atoms"][0].update(prose, id="Ａ１", module_code="Ｍ１", parent_path="α₁ > H₂O", overview_role="ｃｏｎｃｒｅｔｅ")
+    reply["atom_edges"][0].update(from_atom="Ａ１", relation_label="α₁ 的后续计算", rationale=sentence)
+    first_step = {"step_title": "求 x₁²", "step_role": "使用 σ²", "branch_condition": "当 α₁ > 0 时"}
+    reply["plan"]["steps"][0].update(first_step)
+    names = "、".join(atom["name"] for atom in reply["atoms"])
+    summary = f"{sentence}保留数学记号 [A₁]，再学习{names}。"
+    reply["plan"]["narrative_summary"] = summary
+    reply["interface_bindings"][0]["bridge_explanation"] = sentence
+    context = {"block": BLOCK, "module_path": "α₁ > H₂O", "predecessors": PREDECESSORS}
+
+    normalized = normalize_draft("block_internals", reply, context)
+    assert normalized["atoms"][0]["id"] == "A1"
+    assert normalized["atoms"][0]["overview_role"] == "concrete"
+    result = generate_block_internals(
+        lambda *_: deepcopy(reply), {"subject": "金融"}, BLOCK, context["module_path"], PREDECESSORS,
+        (), get_profile(PROFILE),
+    )
+    for first in (normalized["atoms"][0], result["atoms"][0]):
+        assert {field: first[field] for field in prose} == prose
+    for compiled in (normalized, result):
+        edge = compiled["atom_edges"][0]
+        assert edge["relation_label"] == "α₁ 的后续计算"
+        assert edge["rationale"] == sentence
+        step = compiled["plan"]["steps"][0]
+        assert {field: step[field] for field in first_step} == first_step
+        assert compiled["plan"]["narrative_summary"] == summary
+    assert result["plan"]["steps"][0]["intra_lines"][0]["reason"] == sentence
+    assert normalized["interface_bindings"][0]["bridge_explanation"] == result["interfaces"][0]["bridge_explanation"] == sentence
+
+
+def test_planning_preserves_unicode_math_in_titles_and_module_paths():
+    reply = {
+        "modules": [{"code": "Ｍ１", "title": "理解 H₂O 与 α₁", "parent_code": "", "path": "理解 H₂O 与 α₁"}],
+        "blocks": [{"code": "Ｂ１", "module_code": "Ｍ１", "short_title": "推导 σ²", "core_question": "如何求 x₁²？"}],
+    }
+
+    normalized = normalize_draft("plan_blocks", reply, {})
+
+    assert normalized["modules"] == [{"code": "M1", "title": "理解 H₂O 与 α₁", "parent_code": ""}]
+    assert normalized["blocks"] == [{"code": "B1", "module_code": "M1", "short_title": "推导 σ²", "core_question": "如何求 x₁²？"}]
 
 
 @pytest.mark.parametrize(("field", "value"), [("to_block", "OTHER"), ("unexpected_guide", True),
@@ -161,9 +215,15 @@ def test_graft_compilation_keeps_existing_codes_and_remaps_colliding_short_ids()
     assert (edge["from_atom"], edge["to_atom"]) == ("B1-A1", "B1-A2")
 
 
-def test_draft_normalization_is_idempotent_and_does_not_mutate_input():
-    from knowledge_builder.draft_compiler import normalize_draft
+@pytest.mark.parametrize("code", ["A1", "B1-A1"])
+def test_graft_compiler_rejects_a_draft_id_exactly_matching_an_existing_atom_code(code):
+    atom = {**draft(atom_count=1)["atoms"][0], "id": code}
 
+    with pytest.raises(ValidationError, match="already an existing atom code"):
+        compile_atoms([atom], block=BLOCK, module_path="路由 > 常规", existing_atoms=[{"code": code}])
+
+
+def test_draft_normalization_is_idempotent_and_does_not_mutate_input():
     original = draft(predecessors=PREDECESSORS)
     original["atoms"][0].update(module_code="M1", granularity_minutes=4.0)
     original["interface_bindings"][0].update(from_block="P1", to_block="B1", target_step_index=2.0)

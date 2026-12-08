@@ -4,6 +4,8 @@ from collections import Counter, defaultdict
 
 from jsonschema import ValidationError
 
+from ai_engine.transport import current_provider_scope
+
 from .canonical_ir import normalize_modules, validate_graph_storage
 from .draft_compiler import normalize_draft
 from .exceptions import AIResponseError, InvariantViolationError, PipelineRepairExhaustedError
@@ -149,6 +151,7 @@ def _review_block_graph(call, context, modules, blocks, profile):
         reviewed = [{**block, "is_entry_block": block["code"] in entries} for block in blocks]
         graph = reduce_and_layer_block_graph(
             reviewed, reply["edges"], profile.edge_cap, profile.allow_bidirectional_contraction,
+            deadline=current_provider_scope()[0],
         )
         validate_graph_storage({"modules": modules, "blocks": reviewed, "block_edges": graph["edges"]})
         return reviewed, graph

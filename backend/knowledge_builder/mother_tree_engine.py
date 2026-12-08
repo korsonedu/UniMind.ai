@@ -17,7 +17,7 @@ from django.conf import settings
 from django.db import connections
 
 from ai_engine.observability import MODEL_TIMEOUT_CATEGORIES, runtime_observation
-from ai_engine.transport import current_provider_scope, provider_scope
+from ai_engine.transport import MAX_PROVIDER_RETRY_WAIT_SECONDS, current_provider_scope, provider_scope
 
 from .archetypes import get_profile
 from .block_internals import generate_block_internals, summarize_block
@@ -83,9 +83,9 @@ def _transient_error(exc):
 
 def _wait_for_retry(delay):
     deadline, check_active = current_provider_scope()
-    if deadline is not None and delay >= deadline - monotonic():
-        raise WorkerTimeWindowExceeded("worker time window cannot accommodate the transport retry", retry_delay=delay)
-    # Check provider ownership and sibling cancellation during a potentially long Retry-After.
+    if deadline is not None and (delay > MAX_PROVIDER_RETRY_WAIT_SECONDS or delay >= deadline - monotonic()):
+        raise WorkerTimeWindowExceeded("transport retry exceeds the worker's wait budget", retry_delay=delay)
+    # Check provider ownership and sibling cancellation while waiting.
     while check_active is not None and delay > .25:
         _check_scope()
         sleep(.25)
@@ -109,7 +109,8 @@ def _call_with_transport_retry(ask, name, payload, *, model_override=None):
             if current_provider_scope()[0] is None:
                 from ai_engine.config import get_timeout_policy
 
-                if delay >= get_timeout_policy(operation, streaming=True, structured=True).attempt_hard_timeout:
+                timeout = get_timeout_policy(operation, streaming=True, structured=True).attempt_hard_timeout
+                if delay > MAX_PROVIDER_RETRY_WAIT_SECONDS or delay >= timeout:
                     raise
             logger.info("Retrying knowledge builder request operation=%s tool=%s request_id=%s delay=%.3f reason=%s",
                         operation, name, getattr(failure, "request_id", None), delay,

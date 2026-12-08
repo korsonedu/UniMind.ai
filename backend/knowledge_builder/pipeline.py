@@ -3,7 +3,6 @@
 import json
 import logging
 from collections import defaultdict
-from math import ceil
 from threading import local
 from time import monotonic
 from uuid import uuid4
@@ -14,6 +13,7 @@ from django.db import connection, transaction
 from django.utils import timezone
 
 from ai_assistant.models import ProjectSource
+from ai_assistant.services import dsh_generation
 from ai_assistant.services.facts.workbench_parsers import clean_resource_excerpt, flatten_toc_nodes
 from ai_assistant.services.ulr_config import ulr_enabled
 from ai_engine.observability import log_ai_operation, observe_background, runtime_observation
@@ -22,7 +22,10 @@ from ai_engine.transport import provider_scope
 
 from . import incremental_graft, mother_tree_engine, source_corpus
 from .archetypes import get_profile
-from .build_state import CONTINUATION_KEY, WORKER_WINDOW_STOP, build_lock_key, can_claim_continuation, is_block_first_run
+from .build_state import (
+    CONTINUATION_KEY, WORKER_WINDOW_STOP, build_lock_key, can_claim_continuation, is_block_first_run,
+    pending_continuation,
+)
 from .canonical_ir import IR_VERSION, load_and_validate_canonical_ir, validate_result_storage
 from .exceptions import AIResponseError, InvariantViolationError, StaleBuildAttempt, WorkerTimeWindowExceeded
 from .graph_math import derive_step_anchored_interfaces
@@ -409,7 +412,9 @@ class BuildCheckpoint(dict):
                 schedule = count < settings.KNOWLEDGE_TREE_MAX_CONTINUATIONS
                 state = {'count': count + int(schedule)}
                 if schedule:
-                    state['token'] = str(self.run_id)
+                    state.update(token=str(self.run_id), dispatched=False)
+                    if retry_delay:
+                        state['not_before'] = timezone.now().timestamp() + retry_delay
                 checkpoint[CONTINUATION_KEY] = state
                 checkpoint.pop('active_block_attempts', None)
                 checkpoint.pop('active_block_attempt', None)
@@ -419,10 +424,7 @@ class BuildCheckpoint(dict):
                 locked.error_message = ''
                 locked.save(update_fields=['status', 'run_id', 'stop_reason', 'error_message', 'checkpoint', 'updated_at'])
                 if schedule:
-                    dispatch_build_continuation(
-                        locked.pk, state['token'], using=locked._state.db,
-                        countdown=ceil(retry_delay) if retry_delay else None,
-                    )
+                    dispatch_build_continuation(locked.pk, state['token'], using=locked._state.db)
                 logger.info('Build paused build_id=%s build_run_id=%s continuation_count=%s scheduled=%s',
                             locked.pk, self.run_id, state['count'], schedule)
         self.build.refresh_from_db()
@@ -438,7 +440,7 @@ class BuildCheckpoint(dict):
 
 def run_build(build_id, progress=None, *, redelivered=False, deadline=None, continuation=None):
     if connection.vendor != 'postgresql':
-        return _run_build(build_id, progress, resume_running=False, deadline=deadline, continuation=continuation)
+        return _run_build(build_id, progress, redelivered=redelivered, deadline=deadline, continuation=continuation)
     # The database releases the session lock when the worker exits.
     key = build_lock_key(build_id)
     with connection.cursor() as cursor:
@@ -456,7 +458,7 @@ def run_build(build_id, progress=None, *, redelivered=False, deadline=None, cont
                     raise InvariantViolationError('build is already running')
             cursor.execute('SELECT pg_advisory_lock(%s)', [key])
     try:
-        return _run_build(build_id, progress, resume_running=redelivered, deadline=deadline, continuation=continuation)
+        return _run_build(build_id, progress, redelivered=redelivered, deadline=deadline, continuation=continuation)
     finally:
         with connection.cursor() as cursor:
             cursor.execute('SELECT pg_advisory_unlock(%s)', [key])
@@ -495,10 +497,15 @@ def _claim_build(build_id, *, native, resume_running, continuation):
     raise InvariantViolationError('build must be PENDING to start')
 
 
-def _run_build(build_id, progress, *, resume_running, deadline, continuation):
+def _run_build(build_id, progress, *, redelivered, deadline, continuation):
     native = ulr_enabled()
+    resume_running = redelivered and connection.vendor == 'postgresql'
     build, claimed = _claim_build(build_id, native=native, resume_running=resume_running, continuation=continuation)
     if not claimed:
+        if redelivered and (state := pending_continuation(build)):
+            from .tasks import dispatch_build_continuation
+
+            dispatch_build_continuation(build.pk, state['token'], using=build._state.db)
         return build
     logger.info('Build claimed build_id=%s build_run_id=%s', build.pk, build.run_id)
     with observe_background('ulr' if native else 'legacy', f'build:{build.pk}',
@@ -548,13 +555,17 @@ def _build_stages(build, progress, *, native, deadline):
             not sources or any(not document.chunks for document in corpus.documents)
         ):
             raise InvariantViolationError(source_corpus.MISSING_SOURCE_TEXT)
+        block_concurrency = settings.KNOWLEDGE_TREE_BLOCK_CONCURRENCY
+        block_operation = mother_tree_engine.PROMPT_OPERATIONS['block_internals']
+        if connection.in_atomic_block or (not native and dsh_generation.enabled(block_operation)):
+            block_concurrency = 1
         with provider_scope(deadline=deadline, check_active=checkpoint.check_owner):
             result = mother_tree_engine.run_mother_tree_pipeline(
                 subject=build.subject, corpus=corpus, requirements=build.requirements,
                 archetype=build.archetype, requested_track=build.build_track,
                 checkpoint_store=checkpoint, on_stage=lambda name: stage(STAGE_NAMES[name]),
                 on_block_start=checkpoint.begin_block, on_block_complete=checkpoint.save_block,
-                block_concurrency=1 if connection.in_atomic_block else settings.KNOWLEDGE_TREE_BLOCK_CONCURRENCY,
+                block_concurrency=block_concurrency,
             )
         checkpoint.check_window()
         _persist(build, result, corpus=corpus, sources=sources)

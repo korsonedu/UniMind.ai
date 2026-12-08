@@ -1,9 +1,14 @@
 """Deterministic reduction and layering of the knowledge block graph."""
 from collections import Counter, defaultdict, deque
+from time import monotonic
 
 import numpy as np
 
-from .exceptions import InvariantViolationError
+from .exceptions import InvariantViolationError, WorkerTimeWindowExceeded
+
+
+_BACKBONE_MAX_STEPS = 8_192
+_BACKBONE_SEARCH_SECONDS = 0.75
 
 
 def normalize_embeddings(values):
@@ -176,7 +181,7 @@ def _connected_groups(nodes, edges, selected):
     return groups
 
 
-def _feasible_backbone(nodes, entries, edges, ranked, edge_cap):
+def _feasible_backbone(nodes, entries, edges, ranked, edge_cap, *, deadline=None):
     """Find a spanning tree that is reachable from all entry points together.
 
     Every feasible graph contains such a tree: choose one reaching edge for
@@ -188,17 +193,53 @@ def _feasible_backbone(nodes, entries, edges, ranked, edge_cap):
     endpoints = [(edge['from_block'], edge['to_block']) for edge in edges]
     if len(nodes) * edge_cap < 2 * (len(nodes) - 1):
         return None
+    incoming, incident = defaultdict(set), defaultdict(set)
+    for index, (source, target) in enumerate(endpoints):
+        incident[source].add(index)
+        incident[target].add(index)
+        incoming[target].add(index)
+        if edges[index]['edge_kind'] == 'bidirectional':
+            incoming[source].add(index)
+    search_deadline = monotonic() + _BACKBONE_SEARCH_SECONDS
+    steps = 0
 
     def search(selected, available, reached, degree):
+        nonlocal steps
+        now = monotonic()
+        if deadline is not None and now >= deadline:
+            raise WorkerTimeWindowExceeded('worker time window exhausted during block graph search')
+        if steps >= _BACKBONE_MAX_STEPS or now >= search_deadline:
+            raise InvariantViolationError(
+                'Block graph search exceeded its budget. Simplify candidate edges while preserving entry reachability and the degree cap.'
+            )
+        steps += 1
         if len(selected) == len(nodes) - 1:
             return selected
 
-        possible = selected.union(available)
+        remaining = set(available)
+        # Unreached blocks need an incoming edge, and isolated entries need an
+        # incident edge to join the tree. A sole option already consumes degree.
+        required = set()
+        for node in nodes:
+            if node not in reached:
+                options = incoming[node] & remaining
+            elif not degree[node]:
+                options = incident[node] & remaining
+            else:
+                continue
+            if not options:
+                return None
+            if len(options) == 1:
+                required.update(options)
+        required_degree = Counter(node for index in required for node in endpoints[index])
+        if any(degree[node] + count > edge_cap for node, count in required_degree.items()):
+            return None
+
+        possible = selected | remaining
         if (len(_reachable_blocks(entries, _block_neighbors(edges, possible))) != len(nodes)
                 or len(_reachable_blocks([nodes[0]], _block_neighbors(edges, possible, undirected=True))) != len(nodes)):
             return None
         groups = _connected_groups(nodes, edges, selected) if len(reached) == len(nodes) else None
-        remaining = set(available)
         for index in available:
             source, target = endpoints[index]
             if groups is not None:
@@ -229,7 +270,7 @@ def _feasible_backbone(nodes, entries, edges, ranked, edge_cap):
     return search(set(), tuple(ranked), entries, Counter())
 
 
-def reduce_and_layer_block_graph(blocks, edges, edge_cap=4, allow_bidirectional_contraction=True):
+def reduce_and_layer_block_graph(blocks, edges, edge_cap=4, allow_bidirectional_contraction=True, *, deadline=None):
     """Reduce reviewed block relations to a reachable, degree-bounded contracted DAG."""
     nodes = [block['code'] for block in blocks]
     entries = {block['code'] for block in blocks if block['is_entry_block']}
@@ -261,7 +302,7 @@ def reduce_and_layer_block_graph(blocks, edges, edge_cap=4, allow_bidirectional_
         return (-edge['directness_score'], edge['from_block'], edge['to_block'])
 
     ranked = sorted(range(len(edges)), key=rank)
-    selected = _feasible_backbone(nodes, entries, edges, ranked, edge_cap)
+    selected = _feasible_backbone(nodes, entries, edges, ranked, edge_cap, deadline=deadline)
     if selected is None:
         raise InvariantViolationError('Block graph cannot satisfy incoming reachability and connectivity within the degree cap')
     degree = Counter(node for index in selected for node in (edges[index]['from_block'], edges[index]['to_block']))

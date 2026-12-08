@@ -1,7 +1,8 @@
 """WorkBench sources through the real API, worker, publication and graft."""
 
 import json
-from threading import Barrier, Event
+from datetime import UTC, datetime
+from threading import Barrier, Event, get_ident
 from uuid import uuid4
 
 import numpy as np
@@ -15,6 +16,7 @@ from kombu.exceptions import OperationalError
 from rest_framework.test import APIClient
 
 from ai_assistant.models import ConversationProject, ProjectSource, ProjectSourceChunk
+from ai_assistant.services import dsh_generation
 from ai_engine.service import AICallError
 from knowledge_builder import embedding_client, incremental_graft, mother_tree_engine, pipeline, tasks
 from knowledge_builder.build_state import CONTINUATION_KEY
@@ -295,9 +297,14 @@ def test_cancel_during_model_call_keeps_last_completed_block(auth_client, projec
     assert [payload['block']['code'] for name, payload in model.requests if name == 'block_internals'] == ['B01', 'B02']
 
 
-def test_parallel_branches_checkpoint_independently_before_join(worker, settings, monkeypatch):
+@pytest.mark.parametrize('runtime', ['ulr', 'legacy'], ids=['standalone-ulr', 'ulr-prototype'])
+def test_parallel_branches_checkpoint_independently_before_join(worker, settings, monkeypatch, runtime):
     model, _ = worker
+    settings.UNIMIND_LEARNING_RUNTIME = runtime
+    settings.DEBUG = True
+    settings.UNIMIND_ULR_PROTOTYPE = runtime == 'legacy'
     settings.KNOWLEDGE_TREE_BLOCK_CONCURRENCY = 2
+    settings.UNIMIND_DSH_GENERATION_ENABLED = True
     build = pipeline.create_build('并行分支发布')
     branches = Barrier(2, timeout=5)
     right_saved = Event()
@@ -340,6 +347,28 @@ def test_parallel_branches_checkpoint_independently_before_join(worker, settings
     assert list(build.blocks.order_by('pk').values_list('code', flat=True)) == [f'B{i:02}' for i in range(1, 11)]
 
 
+def test_legacy_dsh_generates_blocks_serially(worker, settings, monkeypatch):
+    model, _ = worker
+    settings.UNIMIND_LEARNING_RUNTIME = 'legacy'
+    settings.UNIMIND_DSH_GENERATION_ENABLED = True
+    settings.UNIMIND_ULR_PROTOTYPE = False
+    settings.KNOWLEDGE_TREE_BLOCK_CONCURRENCY = 2
+    assert dsh_generation.enabled('knowledge_tree_block')
+    build = pipeline.create_build('共享 DSH 容量下串行构建')
+    block_threads = []
+
+    def ask(name, payload, operation):
+        if name == 'block_internals':
+            block_threads.append(get_ident())
+        return model.ask(name, payload, operation)
+
+    monkeypatch.setattr(mother_tree_engine, '_default_ask', ask)
+    assert build_knowledge_tree(str(build.pk)) == str(build.pk)
+    build.refresh_from_db()
+    assert build.status == 'COMPLETED'
+    assert block_threads == [get_ident()] * 10
+
+
 @pytest.mark.parametrize('soft_limit', [False, True], ids=['planned-boundary', 'celery-soft-limit'])
 def test_worker_window_retains_progress_and_resumes_next_block(
         auth_client, project, worker, monkeypatch, soft_limit):
@@ -369,6 +398,7 @@ def test_worker_window_retains_progress_and_resumes_next_block(
     else:
         monkeypatch.setattr(pipeline, 'monotonic', lambda: clock[0])
         monkeypatch.setattr(mother_tree_engine, 'monotonic', lambda: clock[0])
+        monkeypatch.setattr('knowledge_builder.graph_math.monotonic', lambda: clock[0])
         monkeypatch.setattr(tasks, 'monotonic', lambda: clock[0])
         monkeypatch.setattr(pipeline.BuildCheckpoint, 'save_block', save_and_advance)
         build_knowledge_tree.push_request(timelimit=(150, 110))
@@ -519,9 +549,62 @@ def test_failed_auto_enqueue_preserves_manual_resume(auth_client, project, worke
     assert KnowledgeTreeBuild.objects.get(pk=build_id).status == 'COMPLETED'
 
 
+def test_redelivered_task_repairs_lost_postcommit_continuation(worker, monkeypatch):
+    model, _ = worker
+    build = pipeline.create_build('暂停落库后的消息补发')
+    build_id = str(build.pk)
+    lost_callbacks, submitted = [], []
+
+    def pause_after_first_block(name, payload, operation):
+        if name == 'block_internals' and payload['block']['code'] == 'B02':
+            raise WorkerTimeWindowExceeded('pause after first checkpoint', retry_delay=17.5)
+        return model.ask(name, payload, operation)
+
+    monkeypatch.setattr(mother_tree_engine, '_default_ask', pause_after_first_block)
+    monkeypatch.setattr(build_knowledge_tree, 'apply_async', lambda **kwargs: submitted.append(kwargs))
+    with monkeypatch.context() as crashed:
+        # Simulate the worker disappearing after the write commits, before on_commit can publish.
+        crashed.setattr(tasks.transaction, 'on_commit', lambda callback, **kwargs: lost_callbacks.append(callback))
+        assert build_knowledge_tree(build_id) == build_id
+
+    build.refresh_from_db()
+    state = build.checkpoint[CONTINUATION_KEY]
+    assert build.status == 'PAUSED' and build.completed_blocks == 1
+    assert state['dispatched'] is False and state['count'] == 1
+    assert not submitted and len(lost_callbacks) == 1
+
+    monkeypatch.setattr(mother_tree_engine, '_default_ask', model.ask)
+    model.requests.clear()
+    build_knowledge_tree.push_request(delivery_info={'redelivered': True})
+    try:
+        with monkeypatch.context() as clock:
+            redispatch_at = datetime.fromtimestamp(state['not_before'] - 3.5, UTC)
+            clock.setattr(tasks.timezone, 'now', lambda: redispatch_at)
+            assert build_knowledge_tree.run(build_id) == build_id
+            assert build_knowledge_tree.run(build_id) == build_id
+    finally:
+        build_knowledge_tree.pop_request()
+    lost_callbacks[0]()
+    message, = submitted
+    assert message['args'] == (build_id, state['token'])
+    assert message['countdown'] == 4
+    assert not model.requests
+    build.refresh_from_db()
+    assert build.checkpoint[CONTINUATION_KEY] == {**state, 'dispatched': True}
+
+    assert build_knowledge_tree(*message['args']) == build_id
+    build.refresh_from_db()
+    assert build.status == 'COMPLETED' and build.completed_blocks == 10
+    assert [(name, payload['block']['code']) for name, payload in model.requests] == [
+        ('block_internals', f'B{i:02}') for i in range(2, 11)
+    ]
+
+
 def test_retry_after_delays_continuation_and_old_delivery_cannot_reclaim_it(worker, monkeypatch):
     build = pipeline.create_build('按上游限流窗口续跑')
     messages = []
+    now = tasks.timezone.now()
+    monkeypatch.setattr(tasks.timezone, 'now', lambda: now)
 
     def postpone(*args):
         raise WorkerTimeWindowExceeded('retry does not fit', retry_delay=17.5)

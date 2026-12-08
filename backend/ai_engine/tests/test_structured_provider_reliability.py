@@ -125,6 +125,27 @@ def test_retry_after_accepts_http_date(provider, monkeypatch):
     assert raised.value.retry_after == 5
 
 
+@pytest.mark.parametrize(('retry_after', 'deadline_in'), [(3600, None), (3600, 7200), (3, 2)])
+def test_retry_after_cannot_exceed_transport_wait_cap_or_deadline(provider, monkeypatch, retry_after, deadline_in):
+    requests, sleeps = [], []
+    monkeypatch.setattr('ai_engine.service.time', SimpleNamespace(
+        time=time.time, monotonic=time.monotonic, sleep=sleeps.append,
+    ))
+
+    def script(handler, request):
+        requests.append(request)
+        send_json(handler, 429, {'error': {'message': 'rate limited'}}, retry_after=retry_after)
+
+    with provider(script), pytest.raises(AICallError) as raised:
+        deadline = None if deadline_in is None else time.monotonic() + deadline_in
+        AIEngine.call_provider(MESSAGES, operation=OPERATION, raise_on_error=True,
+                               max_retries=1, deadline=deadline)
+
+    assert (raised.value.error_category, raised.value.upstream_status) == ('rate_limit', 429)
+    assert raised.value.retry_after == retry_after
+    assert len(requests) == 1 and sleeps == []
+
+
 def test_sse_tools_without_index_are_tracked_by_id_and_length_is_sticky():
     calls = lambda *rows: {"tool_calls": list(rows)}
     first = {"id": "left", "function": {"name": "emit", "arguments": '{"a":'}}
@@ -145,7 +166,27 @@ def test_sse_tools_without_index_are_tracked_by_id_and_length_is_sticky():
     }
 
 
-@pytest.mark.parametrize("row", [None, {"id": "broken"}, {"function": None}, {"function": {"arguments": 12}}])
+def test_sse_ignores_null_optional_tool_delta_fields(provider):
+    def script(handler, request):
+        handler.begin_sse()
+        frames = [
+            {'index': 0, 'id': 'fixture-call', 'type': 'function', 'function': {'name': 'emit', 'arguments': ''}},
+            {'id': None, 'type': None, 'function': {'name': None, 'arguments': '{"rows":'}},
+            {'index': 0, 'id': None, 'function': {'name': None, 'arguments': None}},
+            {'index': 0, 'function': {'arguments': '[{"title":"金融"}]}'}},
+        ]
+        for row in frames:
+            handler.wfile.write(_delta({'tool_calls': [row]}))
+        handler.wfile.write(_delta({}, 'tool_calls') + DONE)
+
+    with provider(script):
+        assert collect() == {'rows': [{'title': '金融'}]}
+
+
+@pytest.mark.parametrize("row", [
+    None, {"id": "broken"}, {"function": None}, {"function": {"arguments": 12}},
+    {"function": {"name": 123}}, {"id": [], "function": {}}, {"type": False, "function": {}},
+])
 def test_malformed_sse_tool_rows_produce_typed_errors(provider, row):
     def script(handler, request):
         handler.begin_sse()
@@ -153,7 +194,7 @@ def test_malformed_sse_tool_rows_produce_typed_errors(provider, row):
 
     with provider(script), pytest.raises(InvalidStructuredOutput) as raised:
         collect(request_id="malformed-stream")
-    assert raised.value.request_id == "malformed-stream"
+    assert raised.value.request_id == "malformed-stream" and raised.value.error_category == "incomplete"
 
 
 @pytest.mark.parametrize("status", [400, 401, 403, 404, 422])

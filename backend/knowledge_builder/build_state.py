@@ -60,6 +60,14 @@ def can_claim_continuation(build, token, *, redelivered):
             and state.get('claimed_run_id') == str(build.run_id))
 
 
+def pending_continuation(build):
+    if build.status == KnowledgeTreeBuild.Status.PAUSED and build.stop_reason == WORKER_WINDOW_STOP:
+        state = build.checkpoint.get(CONTINUATION_KEY, {})
+        if state.get('token') and not state.get('dispatched'):
+            return state
+    return None
+
+
 def lock_build_for_resume(build):
     """For in-flight recovery, hold the lock through the retry transaction."""
     if build.status in STOPPED_RESUMABLE_STATUSES:

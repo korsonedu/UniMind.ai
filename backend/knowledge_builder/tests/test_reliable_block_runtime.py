@@ -249,3 +249,24 @@ def test_retry_after_larger_than_worker_window_pauses_before_another_attempt():
     with provider_scope(deadline=monotonic() + 0.2), pytest.raises(WorkerTimeWindowExceeded):
         build(ask)
     assert calls == ["archetype_classify"]
+
+
+def test_long_retry_after_does_not_hold_the_build_worker(monkeypatch):
+    from time import monotonic
+
+    calls, delays = [], []
+    monkeypatch.setattr(mother_tree_engine, "sleep", delays.append)
+    limited = RetryableProviderFailure("rate limited", upstream_status=429, retry_after=60)
+
+    def ask(name, payload, operation):
+        calls.append(name)
+        raise limited
+
+    with pytest.raises(RetryableProviderFailure) as unscoped:
+        build(ask)
+    assert unscoped.value is limited
+    with provider_scope(deadline=monotonic() + 600), pytest.raises(WorkerTimeWindowExceeded) as scoped:
+        build(ask)
+    assert scoped.value.retry_delay == 60
+    assert calls == ["archetype_classify", "archetype_classify"]
+    assert not delays

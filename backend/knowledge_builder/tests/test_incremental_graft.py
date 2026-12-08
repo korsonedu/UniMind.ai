@@ -208,6 +208,38 @@ def test_graft_replans_only_changed_block_and_reanchors_existing_interfaces(tree
     assert result["interfaces"] == [{**row, "target_step_index": 3} for row in old["interfaces"]]
 
 
+def test_graft_preserves_imported_short_code_alongside_new_full_code(tree_ir):
+    old_code, new_code = "A1", "B1-A1"
+    tree_ir["atoms"][0]["code"] = old_code
+    tree_ir["blocks"][0]["atom_codes"][0] = old_code
+    tree_ir["plans"]["B1"]["steps"][0]["core_atoms"] = [old_code]
+    tree_ir["atom_edges"][0]["from_atom"] = old_code
+    tree_ir["interfaces"][0]["from_atom"] = old_code
+    existing_atom = deepcopy(tree_ir["atoms"][0])
+    corpus = build_corpus_from_project_sources([_source("new-book", NEW_NAMES[0])])
+    names = {**NAMES, old_code: existing_atom["name"], new_code: NEW_NAMES[0]}
+    prompts = []
+
+    def ask(name, payload, _operation):
+        prompts.append(name)
+        if name == "incremental_graft":
+            return _placement(payload, "B1")
+        assert name == "grounded_block_internals"
+        assert payload["existing_atoms"][0]["code"] == old_code
+        point = _atom(new_code, names[new_code], cite_key=payload["chunks"][0]["cite_key"])
+        return _internals([point], _plan([[old_code], [new_code], ["MBK-0002"]], names),
+                          edges=[_edge(old_code, new_code)])
+
+    graft = plan_and_apply_incremental_graft(tree_ir, corpus, ask_fn=ask, embed_fn=_embed)
+
+    assert prompts == ["incremental_graft", "grounded_block_internals"]
+    assert graft.graft_diff["added_atom_count"] == 1
+    assert graft.tree_ir["atoms"][0] == existing_atom
+    assert graft.tree_ir["atoms"][-1]["code"] == new_code
+    assert [step["core_atoms"] for step in graft.tree_ir["plans"]["B1"]["steps"]] == [[old_code], [new_code], ["MBK-0002"]]
+    assert graft.tree_ir["atom_edges"][-1] == {**_edge(old_code, new_code), "similarity": 0.0}
+
+
 def test_new_block_uses_explicit_predecessor_and_local_evidence(tree_ir):
     source = _source("new-book", NEW_NAMES[0])
     source.chunks.append(SimpleNamespace(chunk_index=1, content=NEW_NAMES[1]))

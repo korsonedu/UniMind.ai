@@ -2,10 +2,12 @@
 
 from collections import Counter
 from itertools import combinations, product
+from time import monotonic
 
 import pytest
 
-from knowledge_builder.exceptions import InvariantViolationError
+from knowledge_builder import graph_math
+from knowledge_builder.exceptions import InvariantViolationError, WorkerTimeWindowExceeded
 from knowledge_builder.graph_math import derive_step_anchored_interfaces, reduce_and_layer_block_graph
 
 
@@ -66,6 +68,64 @@ def test_reducer_swaps_a_preferred_edge_to_obey_degree_and_reachability():
     graph = reduce_and_layer_block_graph(blocks, edges, edge_cap=2)
 
     assert [row['is_retained'] for row in graph['edges']] == [True, False, True, True, True]
+
+
+def _dense_graph_with_late_bottleneck(*, feasible):
+    nodes = [f'B{index:02}' for index in range(24)]
+    blocks = [{'code': code, 'is_entry_block': code == nodes[0]} for code in nodes]
+    # All of the early choices are equally ranked, and none can fix the late hub.
+    early = [(start, start + span) for span in (1, 2, 3, 4) for start in range(18 - span)][:49]
+    leaf_parents = [18, 18, 18, 15, 16] if feasible else [18] * 5
+    late = [(17, 18), *zip(leaf_parents, range(19, 24), strict=True)]
+    edges = [relationship(nodes[a], nodes[b], 5) for a, b in early]
+    edges.extend(relationship(nodes[a], nodes[b], 3) for a, b in late)
+    return blocks, edges
+
+
+def test_dense_infeasible_graph_rejects_late_degree_bottleneck_promptly():
+    blocks, edges = _dense_graph_with_late_bottleneck(feasible=False)
+    assert (len(blocks), len(edges)) == (24, 55)
+
+    started = monotonic()
+    with pytest.raises(InvariantViolationError, match='degree cap'):
+        reduce_and_layer_block_graph(blocks, edges)
+    assert monotonic() - started < 1.5
+
+
+def test_dense_feasible_graph_preserves_reachability_and_degree_cap():
+    blocks, edges = _dense_graph_with_late_bottleneck(feasible=True)
+
+    graph = reduce_and_layer_block_graph(blocks, edges)
+
+    retained = [row for row in graph['edges'] if row['is_retained']]
+    degrees = Counter(row[key] for row in retained for key in ('from_block', 'to_block'))
+    assert max(degrees.values()) <= 4
+    assert {row['to_block'] for row in retained} == {block['code'] for block in blocks[1:]}
+    assert all(graph['layers'][row['from_block']] < graph['layers'][row['to_block']] for row in retained)
+
+
+@pytest.mark.parametrize('limit', ['steps', 'clock'])
+def test_backbone_search_budget_is_distinct_from_proven_infeasibility(monkeypatch, limit):
+    blocks = [{'code': node, 'is_entry_block': node == 'A'} for node in 'ABC']
+    edges = [relationship('A', 'B'), relationship('B', 'C')]
+    if limit == 'steps':
+        monkeypatch.setattr(graph_math, '_BACKBONE_MAX_STEPS', 1)
+    else:
+        clock = iter((0.0, 0.0, 1.0))
+        monkeypatch.setattr(graph_math, 'monotonic', lambda: next(clock))
+
+    with pytest.raises(InvariantViolationError, match='search exceeded its budget'):
+        reduce_and_layer_block_graph(blocks, edges)
+
+
+def test_backbone_search_stops_at_worker_deadline_during_recursion(monkeypatch):
+    blocks = [{'code': node, 'is_entry_block': node == 'A'} for node in 'ABC']
+    edges = [relationship('A', 'B'), relationship('B', 'C')]
+    clock = iter((0.0, 0.0, 0.2))
+    monkeypatch.setattr(graph_math, 'monotonic', lambda: next(clock))
+
+    with pytest.raises(WorkerTimeWindowExceeded, match='during block graph search'):
+        reduce_and_layer_block_graph(blocks, edges, deadline=0.1)
 
 
 def _oracle_feasible(nodes, entries, subset, cap):

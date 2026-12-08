@@ -30,8 +30,8 @@ from .observability import (
     resolve_request_id, runtime_observation,
 )
 from .transport import (
-    CancellableHTTPAdapter, ProviderAttempt, ProviderInactive, ProviderTimeout, current_provider_scope,
-    request_timeout_category,
+    MAX_PROVIDER_RETRY_WAIT_SECONDS, CancellableHTTPAdapter, ProviderAttempt, ProviderInactive,
+    ProviderTimeout, current_provider_scope, request_timeout_category,
 )
 from .tool_policy import READ_ONLY_TOOLS
 from .tool_run import (
@@ -65,7 +65,7 @@ def _mark_codex_result_progress(payload, attempt):
     if (message.get('content') or '').strip():
         attempt.mark('first_content_at')
         attempt.mark('last_valid_delta_at')
-    if any(_tool_delta(call).get('arguments', '').strip() for call in message.get('tool_calls') or ()):
+    if any(_tool_function(call).get('arguments', '').strip() for call in message.get('tool_calls') or ()):
         attempt.mark('first_tool_delta_at')
         attempt.mark('last_valid_delta_at')
 
@@ -160,10 +160,11 @@ def _stream_error(error):
     return AICallError('AI 服务中断了响应。', error_category='upstream_stream_error')
 
 
-def _tool_delta(chunk):
-    function = chunk.get('function') if isinstance(chunk, dict) else None
+def _tool_function(call, *, delta=False):
+    function = call.get('function') if isinstance(call, dict) else None
     if not isinstance(function, dict) or any(
-            name in function and not isinstance(function[name], str) for name in ('name', 'arguments')):
+            field in function and not isinstance(function[field], str) and not (delta and function[field] is None)
+            for field in ('name', 'arguments')):
         raise InvalidStructuredOutput('模型返回了格式无效的工具调用。', error_category='incomplete')
     return function
 
@@ -608,10 +609,11 @@ class AIEngine:
             if chunks is not None and not isinstance(chunks, list):
                 raise InvalidStructuredOutput('模型返回了格式无效的工具调用列表。', error_category='incomplete')
             for chunk in chunks or ():
-                function = _tool_delta(chunk)
+                function = _tool_function(chunk, delta=True)
                 index, call_id = chunk.get('index'), chunk.get('id')
                 if (index is not None and (type(index) is not int or index < 0)
-                        or call_id is not None and not isinstance(call_id, str)):
+                        or any(chunk.get(field) is not None and not isinstance(chunk[field], str)
+                               for field in ('id', 'type'))):
                     raise InvalidStructuredOutput('模型返回了无效的工具调用标识。', error_category='incomplete')
                 slot = indexed.get(index) if index is not None else None
                 id_slot = identified.get(call_id) if call_id else None
@@ -632,10 +634,10 @@ class AIEngine:
                     identified[call_id] = slot
                     call['id'] = call_id
                 last_slot = slot
-                if function.get('arguments', '').strip():
+                if (function.get('arguments') or '').strip():
                     mark_delta('first_tool_delta_at')
                 for field in ('name', 'arguments'):
-                    call['function'][field] += function.get(field, '')
+                    call['function'][field] += function.get(field) or ''
         check()
         if not finish:
             raise AICallError('生成结果未完整返回。', error_category='incomplete')
@@ -893,8 +895,10 @@ class AIEngine:
                     metadata['status'] = failure.upstream_status
                 delay = getattr(failure, 'retry_after', None)
                 if delay is None:
-                    delay = min(2 ** index, 4)
+                    delay = min(2 ** index, MAX_PROVIDER_RETRY_WAIT_SECONDS)
+                # Propagate a long Retry-After to the caller without occupying this thread.
                 retry = (provider_failed and failure.retryable and index < max_retries
+                         and delay <= MAX_PROVIDER_RETRY_WAIT_SECONDS
                          and (deadline is None or time.monotonic() + delay < deadline))
                 if retry:
                     log_ai_operation(operation, False, duration_ms, failure.error_category, {**metadata, 'retrying': True})
@@ -1030,7 +1034,7 @@ class AIEngine:
     def _tool_arguments_decodable(cls, payload):
         try:
             for call in cls._extract_tool_calls(payload):
-                function = _tool_delta(call)
+                function = _tool_function(call)
                 arguments = TOOL_ARGUMENT_DECODER.decode(function['arguments'])
                 if not isinstance(arguments, dict):
                     return False

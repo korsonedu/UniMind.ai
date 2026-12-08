@@ -21,20 +21,24 @@ BLOCK_DRAFTS = {
 NORMALIZED_DRAFTS = BLOCK_DRAFTS | {"plan_blocks", "plan_source_blocks"}
 LOCAL_ID = re.compile(r"A[1-9][0-9]*\Z")
 SUMMARY_ID = re.compile(r"\[([^\[\]\n]+)\]|\{([^{}\n]+)\}")
-# Keep ordinary Chinese typography while folding full-width letters and digits.
-PROSE_PUNCTUATION = re.compile(r"([，！？；：（）])")
+MACHINE_FIELDS = {
+    "id", "code", "parent_code", "module_code", "from_atom", "to_atom", "from_atom_code", "to_atom_code",
+    "from_block", "to_block", "cite_key", "evidence_chunk_keys", "source_node_refs", "core_atoms", "extension_atoms",
+    "cognitive_level", "edge_strength", "goal_type", "interface_role", "kind", "overview_role", "role",
+}
 
 
-def _normalized(value):
+def _identifier(value):
+    return unicodedata.normalize("NFKC", value).strip()
+
+
+def _normalize_fields(value, field=None):
     if isinstance(value, str):
-        return "".join(
-            part if PROSE_PUNCTUATION.fullmatch(part) else unicodedata.normalize("NFKC", part)
-            for part in PROSE_PUNCTUATION.split(value)
-        ).strip()
+        return _identifier(value) if field in MACHINE_FIELDS else value.strip()
     if isinstance(value, list):
-        return [_normalized(item) for item in value]
+        return [_normalize_fields(item, field) for item in value]
     if isinstance(value, dict):
-        return {key: _normalized(item) for key, item in value.items()}
+        return {key: _normalize_fields(item, key) for key, item in value.items()}
     return value
 
 
@@ -100,7 +104,7 @@ def _normalize_planning(reply, context, grounded, projected):
                          lambda value: _bounded_integer(value, 1) and _whole_int(value) == expected["depth"],
                          "must match the module ancestry")
         _remove_echo(row, "order", path, projected, _bounded_integer, "must be a PostgreSQL non-negative integer")
-    refs = {_normalized(node["source_node_ref"]): node["source_node_ref"] for node in context.get("source_nodes", ())}
+    refs = {_identifier(node["source_node_ref"]): node["source_node_ref"] for node in context.get("source_nodes", ())}
     for index, row in _rows(reply, "blocks"):
         path = ("blocks", index)
         _remove_echo(row, "is_entry_block", path, projected, lambda value: type(value) is bool,
@@ -121,7 +125,7 @@ def _predecessor_owners(predecessors):
 
 def _normalize_atoms(reply, context, grounded, projected):
     block = context["block"]
-    prefix = _normalized(f'{block["code"]}-')
+    prefix = _identifier(f'{block["code"]}-')
     for index, row in _rows(reply, "atoms"):
         path = ("atoms", index)
         if "code" in row:
@@ -139,9 +143,9 @@ def _normalize_atoms(reply, context, grounded, projected):
             if not atom_id.startswith(prefix) or not LOCAL_ID.fullmatch(atom_id.removeprefix(prefix)):
                 raise ValidationError(f"{atom_id!r} is not an A<number> ID in block {block['code']}",
                                       path=(*path, "id"), validator="atom_id")
-        _remove_echo(row, "module_code", path, projected, lambda value: value == _normalized(block["module_code"]),
+        _remove_echo(row, "module_code", path, projected, lambda value: value == _identifier(block["module_code"]),
                      "must match the block's module_code")
-        _remove_echo(row, "parent_path", path, projected, lambda value: value == _normalized(context["module_path"]),
+        _remove_echo(row, "parent_path", path, projected, lambda value: value == context["module_path"].strip(),
                      "must match the full module_path")
         _remove_echo(row, "order", path, projected, _bounded_integer, "must be a PostgreSQL non-negative integer")
         for field in ("key_elements", "covered_concepts"):
@@ -208,8 +212,8 @@ def _normalize_interfaces(name, reply, context, projected):
         _remove_echo(reply, "interface_bindings", (), projected, lambda value: value == [],
                      "must be empty when there are no predecessors")
         return
-    owners = {_normalized(code): _normalized(block) for code, block in _predecessor_owners(predecessors).items()}
-    block_code = _normalized(context["block"]["code"])
+    owners = {_identifier(code): _identifier(block) for code, block in _predecessor_owners(predecessors).items()}
+    block_code = _identifier(context["block"]["code"])
     prefix = block_code + "-"
     plan = reply.get("plan", context.get("plan"))
     placement = {}
@@ -219,7 +223,7 @@ def _normalize_interfaces(name, reply, context, projected):
                 if isinstance(codes := step.get(field), list):
                     for code in codes:
                         if isinstance(code, str):
-                            placement[_normalized(code)] = index + 1
+                            placement[_identifier(code)] = index + 1
     for code, index in list(placement.items()):
         alias = code.removeprefix(prefix)
         if LOCAL_ID.fullmatch(alias):
@@ -243,7 +247,7 @@ def _normalize_interfaces(name, reply, context, projected):
 def normalize_draft(name, reply, context, *, validate=True, on_projection=None):
     """Project recognized echoes and keep unknown or conflicting fields visible."""
     if name in NORMALIZED_DRAFTS and isinstance(reply, dict):
-        reply = _normalized(reply)
+        reply = _normalize_fields(reply)
         projected = []
         if name in {"plan_blocks", "plan_source_blocks"}:
             _normalize_planning(reply, context, name == "plan_source_blocks", projected)
@@ -274,33 +278,35 @@ def normalize_draft(name, reply, context, *, validate=True, on_projection=None):
 def compile_atoms(rows, *, block, module_path, existing_atoms=()):
     """Allocate canonical atom codes without changing historical atom identities."""
     prefix = f'{block["code"]}-'
-    draft_prefix = _normalized(prefix)
-    used = {row["code"] for row in existing_atoms}
-    aliases = {_normalized(code): code for code in used}
+    draft_prefix = _identifier(prefix)
+    existing = {_identifier(row["code"]): row["code"] for row in existing_atoms}
+    used = set(existing)
+    aliases = dict(existing)
     ids = [row["id"] for row in rows]
     if len(ids) != len(set(value.removeprefix(draft_prefix) for value in ids)):
         raise ValidationError("duplicate local atom id", path=("atoms",), validator="uniqueItems")
-    reserved = {prefix + atom_id.removeprefix(draft_prefix) for atom_id in ids}
+    reserved = {draft_prefix + atom_id.removeprefix(draft_prefix) for atom_id in ids}
     mapping = {}
     next_number = 1
     for atom_id in ids:
+        if atom_id in existing:
+            raise ValidationError(f"{atom_id!r} is already an existing atom code; choose an unused id for the new atom",
+                                  path=("atoms",), validator="atom_id")
         short_id = atom_id.removeprefix(draft_prefix)
         code = prefix + short_id
-        if code in used or len(code) > 40:
-            if atom_id != short_id and atom_id in aliases:
-                raise ValidationError(f"{atom_id!r} is already an existing atom code; use a short ID for a new atom",
-                                      path=("atoms",), validator="atom_id")
-            while prefix + f"A{next_number}" in used | reserved:
+        if draft_prefix + short_id in used or len(code) > 40:
+            while draft_prefix + f"A{next_number}" in used | reserved:
                 next_number += 1
             code = prefix + f"A{next_number}"
             if len(code) > 40:
                 raise ValidationError(f"block {block['code']!r} cannot allocate an atom code up to 40 characters",
                                       path=("atoms",), validator="atom_id")
-        used.add(code)
+        canonical_id = _identifier(code)
+        used.add(canonical_id)
         mapping[atom_id] = code
-        aliases[short_id] = code
+        aliases.setdefault(short_id, code)
         aliases.setdefault(draft_prefix + short_id, code)
-        aliases.setdefault(_normalized(code), code)
+        aliases.setdefault(canonical_id, code)
 
     atoms = []
     for order, row in enumerate(rows, len(existing_atoms)):
@@ -318,7 +324,7 @@ def compile_atoms(rows, *, block, module_path, existing_atoms=()):
 
 
 def resolve_atom_id(value, id_map):
-    value = _normalized(value)
+    value = _identifier(value)
     return id_map.get(value, value)
 
 
@@ -466,7 +472,8 @@ def compile_plan_draft(plan, atoms, edges, id_map):
         placeholder = match.group(1) or match.group(2)
         if placeholder is None:
             return match.group()
-        code = resolve_atom_id(placeholder, id_map)
+        # Compatibility-looking math such as [A₁] is literal teaching text.
+        code = id_map.get(placeholder.strip())
         return names.get(code, match.group())
 
     # Literal atom names can themselves contain bracketed notation. Match
@@ -487,7 +494,7 @@ def compile_plan_draft(plan, atoms, edges, id_map):
 
 def compile_interfaces(rows, *, block, predecessors, plan, id_map):
     owners = _predecessor_owners(predecessors)
-    sources = {_normalized(code): code for code in owners}
+    sources = {_identifier(code): code for code in owners}
     positions = {code: step["step_index"] for step in plan["steps"]
                  for code in step["core_atoms"] + step["extension_atoms"]}
     result = []

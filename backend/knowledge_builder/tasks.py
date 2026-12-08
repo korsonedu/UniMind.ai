@@ -1,5 +1,6 @@
 import logging
 from hashlib import blake2b
+from math import ceil
 from time import monotonic
 
 from celery import shared_task
@@ -10,6 +11,8 @@ from kombu.exceptions import OperationalError
 
 from ai_assistant.services.ulr_config import standalone_ulr
 from ai_engine.observability import observe_background
+from .build_state import CONTINUATION_KEY, pending_continuation
+from .models import KnowledgeTreeBuild
 from .pipeline import run_build
 
 
@@ -34,15 +37,29 @@ def build_knowledge_tree(self, build_id, continuation=None):
     return str(build.pk)
 
 
-def dispatch_build_continuation(build_id, token, *, using, countdown=None):
+def dispatch_build_continuation(build_id, token, *, using):
     def dispatch():
+        builds = KnowledgeTreeBuild.objects.using(using).filter(pk=build_id)
+        build = builds.filter(status=KnowledgeTreeBuild.Status.PAUSED).first()
+        state = pending_continuation(build) if build is not None else None
+        if not state or state['token'] != token:
+            return
+        options = {}
+        if 'not_before' in state:
+            remaining = ceil(state['not_before'] - timezone.now().timestamp())
+            if remaining > 0:
+                options['countdown'] = remaining
         try:
-            options = {'countdown': countdown} if countdown else {}
             build_knowledge_tree.apply_async(args=(str(build_id), token), retry=False, **options)
         except Exception:
             logger.exception('Could not queue continuation build_id=%s paused_run_id=%s', build_id, token)
+            return
+        # A broker message may have been consumed before this acknowledgement.
+        # Preserve any newer checkpoint, and let token fencing handle duplicate deliveries.
+        checkpoint = {**build.checkpoint, CONTINUATION_KEY: {**state, 'dispatched': True}}
+        builds.filter(status=build.status, updated_at=build.updated_at, checkpoint=build.checkpoint).update(checkpoint=checkpoint)
 
-    transaction.on_commit(dispatch, using=using)
+    transaction.on_commit(dispatch, using=using, robust=True)
 
 
 @shared_task(ignore_result=True)
