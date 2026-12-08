@@ -1,4 +1,5 @@
 """Single prompt loader and fail-fast structured DeepSeek boundary."""
+from contextvars import ContextVar
 import json
 import logging
 from pathlib import Path
@@ -14,6 +15,7 @@ from .schemas import schema_for
 
 PROMPT_DIR = Path(__file__).resolve().parent.parent / 'prompts' / 'knowledge_builder'
 logger = logging.getLogger(__name__)
+draft_request_observation = ContextVar('knowledge_builder_draft_request_observation', default=None)
 
 # Only build-wide fields belong to the shared cache prefix of per-block calls.
 BUILD_PREFIX_KEYS = ('subject', 'requirements', 'profile', 'track')
@@ -94,6 +96,8 @@ def ask(name, context, operation='knowledge_tree_decompose', *, max_attempts=2, 
         raise ValueError('max_attempts must be a positive integer')
     schema = schema_for(name, context)
     request_id = request_id or str(uuid4())
+    if (observation := draft_request_observation.get()) is not None:
+        observation['request_id'] = request_id
     options = {'request_id': request_id}
     if model_override is not None:
         options['model_override'] = model_override

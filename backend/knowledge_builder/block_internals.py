@@ -16,6 +16,7 @@ from .draft_compiler import (
     compile_atom_edges, compile_atoms, compile_interfaces, compile_plan_draft, normalize_draft, resolve_atom_id,
 )
 from .exceptions import AIResponseError, InvariantViolationError, PipelineRepairExhaustedError
+from .prompts import draft_request_observation
 from .schemas import schema_for
 from .validators import validate_atoms, validate_edges, validate_grounded_citations, validate_steps
 
@@ -304,6 +305,7 @@ class _DraftAssessment:
     plan: dict | None = None
     interfaces: list = field(default_factory=list)
     cause: Exception | None = None
+    request_id: str | None = None
 
     def result(self):
         return {"atoms": self.atoms, "atom_edges": self.edges, "plan": self.plan, "interfaces": self.interfaces}
@@ -378,7 +380,9 @@ class _BlockCompiler:
             return checked
         # New invalid edges must not block validation of the teaching content.
         step_edges = self.existing_edges if "atom_edges" in checked.errors else checked.edges
-        checked.plan = compile_plan_draft(sections["plan"], checked.atoms, step_edges, checked.id_map)
+        checked.plan = compile_plan_draft(
+            sections["plan"], checked.atoms, step_edges, checked.id_map, legacy_plan=reply["plan"],
+        )
         if plan_errors := validate_steps(checked.plan, checked.atoms, step_edges, self.profile):
             checked.errors["plan"] = plan_errors
         if "interface_bindings" not in checked.errors:
@@ -398,16 +402,24 @@ class _BlockCompiler:
 
 
 def _request_draft(call, name, payload):
+    observation = {}
+    token = draft_request_observation.set(observation)
     try:
-        return call(name, _bounded_request(name, payload)), None
+        reply = call(name, _bounded_request(name, payload))
     except (AIResponseError, InvalidStructuredOutput) as exc:
         if _error_detail(exc, "error_category") == "circuit_open":
             raise
-        return _error_detail(exc, "parsed_payload"), exc
+        return (_error_detail(exc, "parsed_payload"), exc,
+                _error_detail(exc, "request_id") or observation.get("request_id"))
+    else:
+        return reply, None, observation.get("request_id")
+    finally:
+        draft_request_observation.reset(token)
 
 
-def _assess_reply(compiler, name, reply, error):
+def _assess_reply(compiler, name, reply, error, request_id):
     checked = compiler.assess(name, reply) if reply is not None or error is None else _DraftAssessment()
+    checked.request_id = request_id
     if error is not None:
         checked.cause = error
         issues = _error_detail(error, "issues") or [str(error)]
@@ -429,7 +441,7 @@ def _repair_exhausted(block_code, name, assessment):
     failure = PipelineRepairExhaustedError(f"{block_code} {name}: {_describe(errors)}")
     failure.issues = errors
     failure.parsed_payload = assessment.reply
-    failure.request_id = _error_detail(assessment.cause, "request_id")
+    failure.request_id = assessment.request_id
     raise failure from assessment.cause
 
 
@@ -456,6 +468,8 @@ def _surgical_repair(call, name, payload, previous, compiler):
     fields = set(previous.errors)
     if fields == {"interface_bindings"} and compiler.predecessors:
         tool = "repair_block_interfaces"
+    elif "plan" in fields and fields <= {"plan", "interface_bindings"} and previous.atoms:
+        tool = "block_plan_and_interfaces"
     elif (fields == {"atom_edges"} and isinstance(previous.reply.get("atom_edges"), list)
           and all(isinstance(row, dict) and all(isinstance(row.get(key), str) for key in ("from_atom", "to_atom"))
                   for row in previous.reply["atom_edges"])):
@@ -466,31 +480,44 @@ def _surgical_repair(call, name, payload, previous, compiler):
     # The repair tools see precisely the locked teaching atoms and placement.
     request = {key: value for key, value in payload.items() if key not in {"chunks", "source_notes"}}
     request.update(atoms=previous.atoms, plan=previous.plan, validation_errors=previous.diagnostics())
+    previous_bindings = {}
     if tool == "repair_block_edges":
         request["atom_edges"] = previous.reply["atom_edges"]
     else:
         request["atom_edges"] = previous.edges
-    reply, error = _request_draft(call, tool, request)
+    if tool == "block_plan_and_interfaces":
+        for key in ("plan", "existing_atoms", "existing_atom_edges"):
+            request.pop(key, None)
+        if "plan" in previous.reply:
+            request["previous_reply"] = {"plan": previous.plan if previous.plan is not None else previous.reply["plan"]}
+        if "interface_bindings" not in fields and previous.interfaces:
+            # Keep the semantic handoff and derive its target step again after the repair.
+            bindings = [{key: row[key] for key in ("from_atom", "to_atom", "interface_role", "bridge_explanation")}
+                        for row in previous.interfaces]
+            request["previous_interface_bindings"] = bindings
+            previous_bindings["interface_bindings"] = bindings
+    reply, error, request_id = _request_draft(call, tool, request)
     if error is not None:
-        return _assess_reply(compiler, tool, reply, error)
+        return _assess_reply(compiler, tool, reply, error, request_id)
     patch, errors = _draft_sections(tool, reply, request)
     if errors:
-        return _DraftAssessment(reply=reply, errors=errors)
+        return _DraftAssessment(reply=reply, errors=errors, request_id=request_id)
     if tool == "repair_block_interfaces":
         merged = {**previous.reply, **patch}
+    elif tool == "block_plan_and_interfaces":
+        merged = {**previous.reply, **previous_bindings, **patch, "plan": reply["plan"]}
     else:
         try:
             edges = _apply_edge_patch(previous.reply["atom_edges"], patch, previous.id_map)
         except InvariantViolationError as exc:
-            return _DraftAssessment(reply=reply, errors={"atom_edges": [str(exc)]})
+            return _DraftAssessment(reply=reply, errors={"atom_edges": [str(exc)]}, request_id=request_id)
         merged = {**previous.reply, "atom_edges": edges}
-    return compiler.assess(name, merged)
+    return _assess_reply(compiler, name, merged, None, request_id)
 
 
 def _split_draft(call, name, payload, compiler):
     tool = "block_atoms_and_edges"
-    reply, error = _request_draft(call, tool, payload)
-    checked = _assess_reply(compiler, tool, reply, error)
+    checked = _assess_reply(compiler, tool, *_request_draft(call, tool, payload))
     code = payload["block"]["code"]
     if checked.errors:
         _repair_exhausted(code, tool, checked)
@@ -499,35 +526,37 @@ def _split_draft(call, name, payload, compiler):
     request = {key: value for key, value in payload.items()
                if key not in {"chunks", "source_notes", "existing_atoms", "existing_atom_edges"}}
     request.update(atoms=checked.atoms, atom_edges=checked.edges)
-    second, error = _request_draft(call, tool, request)
+    second, error, request_id = _request_draft(call, tool, request)
     # Only merge declared stage-two fields. A malformed second call must never replace the validated atoms.
     plan, errors = _draft_sections(tool, second, request)
     if errors or error is not None:
         diagnostics = _error_detail(error, "issues") or [str(error)]
-        failed = _DraftAssessment(reply=second, errors=errors or {"$": diagnostics}, cause=error)
+        failed = _DraftAssessment(reply=second, errors=errors or {"$": diagnostics}, cause=error, request_id=request_id)
         _repair_exhausted(code, tool, failed)
-    combined = _assess_reply(compiler, name, {**reply, **plan}, None)
+    combined = _assess_reply(compiler, name, {**checked.reply, **plan, "plan": second["plan"]}, None, request_id)
     if combined.errors:
         _repair_exhausted(code, tool, combined)
     return combined.result()
 
 
 def _generate_draft(call, name, payload, compiler):
-    reply, error = _request_draft(call, name, payload)
+    reply, error, request_id = _request_draft(call, name, payload)
     if _error_detail(error, "error_category") == "truncated_length":
         return _split_draft(call, name, payload, compiler)
-    previous = _assess_reply(compiler, name, reply, error)
+    previous = _assess_reply(compiler, name, reply, error, request_id)
     if not previous.errors:
         return previous.result()
-    logger.info("Repairing knowledge builder block block_code=%s tool=%s request_id=%s sections=%s",
-                payload["block"]["code"], name, _error_detail(error, "request_id"), sorted(previous.errors))
+    diagnostics = previous.diagnostics()
+    summaries = [" ".join((issue["message"] if isinstance(issue, dict) else issue).split())[:240]
+                 for issue in diagnostics]
+    logger.info("Repairing knowledge builder block block_code=%s tool=%s request_id=%s sections=%s errors=%s",
+                payload["block"]["code"], name, previous.request_id, sorted(previous.errors), summaries)
     repaired = _surgical_repair(call, name, payload, previous, compiler)
     if repaired is None:
-        request = {**payload, "validation_errors": previous.diagnostics()}
+        request = {**payload, "validation_errors": diagnostics}
         if reply is not None:
             request["previous_reply"] = reply
-        reply, error = _request_draft(call, name, request)
-        repaired = _assess_reply(compiler, name, reply, error)
+        repaired = _assess_reply(compiler, name, *_request_draft(call, name, request))
     if _error_detail(repaired.cause, "error_category") == "truncated_length":
         return _split_draft(call, name, payload, compiler)
     if repaired.errors:
@@ -548,8 +577,7 @@ def _escalate_block(fallback_call, name, payload, compiler, failure):
     request = {**payload, "validation_errors": _error_detail(failure, "issues") or [str(failure)]}
     if (previous := _error_detail(failure, "parsed_payload")) is not None:
         request["previous_reply"] = previous
-    reply, error = _request_draft(scoped_fallback, name, request)
-    checked = _assess_reply(compiler, name, reply, error)
+    checked = _assess_reply(compiler, name, *_request_draft(scoped_fallback, name, request))
     if checked.errors:
         _repair_exhausted(payload["block"]["code"], name, checked)
     return checked.result()

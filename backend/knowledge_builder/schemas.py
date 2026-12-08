@@ -135,9 +135,7 @@ SEMANTIC_ATOM = obj(SEMANTIC_ATOM_FIELDS)
 GROUNDED_SEMANTIC_ATOM = obj({
     **SEMANTIC_ATOM_FIELDS, 'citations': {**array(EVIDENCE_ROLE, 1), 'uniqueItems': True},
 })
-CONTRAST_LINE = obj({**LINE['properties'], 'kind': enum('contrast')})
-SEMANTIC_STEP = obj({**STEP['properties'], 'intra_lines': array(CONTRAST_LINE)})
-SEMANTIC_STEP['required'].remove('intra_lines')
+SEMANTIC_STEP = obj({key: value for key, value in STEP['properties'].items() if key != 'intra_lines'})
 SEMANTIC_PLAN = obj(dict(steps=array(SEMANTIC_STEP, 1), narrative_summary=TEXT))
 SEMANTIC_INTERFACE = obj({
     key: value for key, value in INTERFACE_BINDING['properties'].items()
@@ -181,7 +179,9 @@ def schema_for(name, context):
     if name == 'block_atoms_and_edges' and (context.get('draft_grounded') or context.get('chunks') or context.get('source_notes')):
         return obj(GROUNDED_SEMANTIC_ATOMS)
     if name in {'block_internals', 'grounded_block_internals', 'block_plan_and_interfaces'} and context.get('predecessors'):
-        return obj({**schema['properties'], 'interface_bindings': SEMANTIC_INTERFACES})
+        schema = obj({**schema['properties'], 'interface_bindings': SEMANTIC_INTERFACES})
+        if name == 'block_plan_and_interfaces' and context.get('previous_interface_bindings'):
+            schema['required'].remove('interface_bindings')
     return schema
 
 INTAKE_OPTION = obj(dict(value=TEXT, label=TEXT, description=STRING))

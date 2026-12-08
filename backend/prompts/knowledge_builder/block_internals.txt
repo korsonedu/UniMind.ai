@@ -4,7 +4,7 @@ atoms 的每个细点有独立可检验的学习动作。用块内唯一的 A1�
 
 atom_edges 用细点 id 填写 from_atom 和 to_atom。strong 表示目标必须用到来源的知识，strong 边形成有向无环图，每个细点最多有四条 strong 入边，synthesis 细点不作 strong 来源。weak 表示先学有具体帮助，contrast 用于具体易混点辨析，bidirectional 用于两点间的等价互通。每对细点只写一条关系，contrast 不与同对前置关系混用，比例遵守 profile.max_contrast_ratio。细点数不超过三个时允许一条确有教学需要的 contrast 关系。relation_label 给出关系短语，rationale 解释教学理由，confidence 取 0 至 1。
 
-plan.steps 按学习顺序覆盖全部细点一次。单细点用一步，多细点至少两步。每步至少有一个 core_atoms，核心与拓展合计最多四个细点。缺少就无法回答核心问题的细点放入 core_atoms，可略读的补充内容放入 extension_atoms。step_title 写具体学习任务，step_role 参考 profile.step_roles，遇到诊断或决策分支时在 branch_condition 写清条件，其余用空字符串。strong 边的来源步骤不得晚于目标步骤。同一步有具体辨析时，可以在 intra_lines 填写 kind 为 contrast 的连线，用 from_atom_code、to_atom_code 指向本步两个不同的细点 id，并写出 reason。没有辨析连线时可用空数组。plan.narrative_summary 按步骤自然串讲，可用 [A1]、[A2] 等指代核心细点。
+plan.steps 按学习顺序覆盖全部细点一次。单细点用一步，多细点至少两步。每步至少有一个 core_atoms，核心与拓展合计最多四个细点。缺少就无法回答核心问题的细点放入 core_atoms，可略读的补充内容放入 extension_atoms。step_title 写具体学习任务，step_role 参考 profile.step_roles，遇到诊断或决策分支时在 branch_condition 写清条件，其余用空字符串。strong 边的来源步骤不得晚于目标步骤。辨析关系写入 atom_edges，步骤内的连线由系统生成。plan.narrative_summary 按步骤自然串讲，可用 [A1]、[A2] 等指代核心细点。
 
 predecessors 非空时，为每个来源块写至少一条 interface_bindings。from_atom 使用前置块所提供的 core_atoms 编号，to_atom 使用当前块细点 id。同一细点对只写一次。interface_role 取 prerequisite_handoff、application_transfer、diagnostic_escalation 或 contrast_bridge，bridge_explanation 写明当前细点如何使用来源知识。
 

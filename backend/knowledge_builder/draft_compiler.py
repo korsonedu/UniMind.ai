@@ -10,7 +10,7 @@ from jsonschema import Draft202012Validator, ValidationError
 
 from .canonical_ir import normalize_modules
 from .exceptions import InvariantViolationError
-from .schemas import LINE, schema_for
+from .schemas import schema_for
 
 
 MAX_ORDER = 2_147_483_647
@@ -188,22 +188,9 @@ def _normalize_plan(reply, projected):
         _remove_echo(step, "step_index", path, projected,
                      lambda value: _bounded_integer(value, 1) and _whole_int(value) == index + 1,
                      "must match its position in the draft")
-        if not isinstance(lines := step.get("intra_lines"), list):
-            continue
-        # Legacy drafts supplied progression lines. Project well-formed rows
-        # only; the compiler derives the published paths from the strong edges.
-        keep = []
-        for line_index, line in enumerate(lines):
-            if isinstance(line, dict) and line.get("kind") == "progression":
-                try:
-                    Draft202012Validator(LINE).validate(line)
-                except ValidationError as exc:
-                    exc.path.extendleft(reversed((*path, "intra_lines", line_index)))
-                    raise
-                projected.append((*path, "intra_lines", line_index))
-            else:
-                keep.append(line)
-        step["intra_lines"] = _unique(keep)
+        if "intra_lines" in step:
+            del step["intra_lines"]
+            projected.append((*path, "intra_lines"))
 
 
 def _normalize_interfaces(name, reply, context, projected):
@@ -329,14 +316,19 @@ def resolve_atom_id(value, id_map):
 
 
 def compile_atom_edges(rows, id_map):
-    return _unique([
-        {**edge, "from_atom": resolve_atom_id(edge["from_atom"], id_map),
-         "to_atom": resolve_atom_id(edge["to_atom"], id_map), "similarity": 0.0}
-        for edge in rows
-    ])
+    unique = {}
+    for row in rows:
+        source, target = (resolve_atom_id(row[key], id_map) for key in ("from_atom", "to_atom"))
+        edge = {**row, "from_atom": source, "to_atom": target, "similarity": 0.0}
+        identity = edge
+        if edge["edge_strength"] in {"contrast", "bidirectional"}:
+            first, second = sorted((source, target))
+            identity = {**edge, "from_atom": first, "to_atom": second}
+        unique.setdefault(json.dumps(identity, sort_keys=True, ensure_ascii=False), edge)
+    return list(unique.values())
 
 
-def _lines(step, strong):
+def _progression_lines(step, strong):
     members = set(step["core_atoms"] + step["extension_atoms"])
     # A path of shorter dependencies already expresses its transitive edge.
     local = [edge for edge in strong if {edge["from_atom"], edge["to_atom"]} <= members]
@@ -356,7 +348,7 @@ def _lines(step, strong):
         if target not in visited:
             progression.append({"from_atom_code": source, "to_atom_code": target, "kind": "progression",
                                 "reason": edge["rationale"]})
-    return _unique([*progression, *step["intra_lines"]])
+    return progression
 
 
 def _topological(membership, strong):
@@ -387,28 +379,20 @@ def _step_slice(step, codes):
         **step,
         "core_atoms": core or codes[:1],
         "extension_atoms": [code for code in codes if code not in (core or codes[:1])],
-        "intra_lines": [
-            line for line in step["intra_lines"] if line["from_atom_code"] in codes and line["to_atom_code"] in codes
-        ],
     }
 
 
 def _rebalance(steps, atoms, strong):
     count = len(atoms)
     membership = [code for step in steps for code in step["core_atoms"] + step["extension_atoms"]]
-    if (Counter(membership) != Counter(atoms.keys()) or any(not step["core_atoms"] for step in steps)
-            or any(line["from_atom_code"] == line["to_atom_code"]
-                   or not {line["from_atom_code"], line["to_atom_code"]} <= set(step["core_atoms"] + step["extension_atoms"])
-                   for step in steps for line in step["intra_lines"])
-            or any(len({(line["from_atom_code"], line["to_atom_code"]) for line in step["intra_lines"]})
-                   != len(step["intra_lines"]) for step in steps)):
+    if Counter(membership) != Counter(atoms.keys()) or any(not step["core_atoms"] for step in steps):
         return steps
     locations = {code: index for index, step in enumerate(steps) for code in step["core_atoms"] + step["extension_atoms"]}
     backwards = any(
         edge["from_atom"] in locations and edge["to_atom"] in locations
         and locations[edge["from_atom"]] > locations[edge["to_atom"]] for edge in strong
     )
-    lines = [len(_lines(step, strong)) for step in steps]
+    lines = [len(_progression_lines(step, strong)) for step in steps]
     if (not backwards and sum(lines) <= count // 2
             and (count == 1 or len(steps) >= 2)
             and all(len(step["core_atoms"]) + len(step["extension_atoms"]) <= 4 for step in steps)):
@@ -423,7 +407,7 @@ def _rebalance(steps, atoms, strong):
             groups.append((origin, []))
         groups[-1][1].append(code)
     steps = [_step_slice(steps[origin], codes) for origin, codes in groups]
-    lines = [len(_lines(step, strong)) for step in steps]
+    lines = [len(_progression_lines(step, strong)) for step in steps]
     rank = {code: index for index, code in enumerate(ordered)}
     while sum(lines) > count // 2 or (count >= 2 and len(steps) == 1):
         candidates = []
@@ -431,16 +415,15 @@ def _rebalance(steps, atoms, strong):
             codes = sorted(step["core_atoms"] + step["extension_atoms"], key=rank.__getitem__)
             for cut in range(1, len(codes)):
                 pieces = [_step_slice(step, codes[:cut]), _step_slice(step, codes[cut:])]
-                line_counts = [len(_lines(piece, strong)) for piece in pieces]
+                line_counts = [len(_progression_lines(piece, strong)) for piece in pieces]
                 promoted = sum(len(piece["core_atoms"]) for piece in pieces) - len(step["core_atoms"])
-                lost_contrasts = len(step["intra_lines"]) - sum(len(piece["intra_lines"]) for piece in pieces)
-                score = (promoted, lost_contrasts, sum(line_counts) - lines[index], index, cut)
+                score = (promoted, sum(line_counts) - lines[index], index, cut)
                 if sum(lines) <= count // 2 or sum(line_counts) < lines[index]:
                     candidates.append((score, pieces, line_counts))
         # Splitting a valid multi-atom step into singleton steps always removes its
         # lines. For a DAG, a cut separating at least one endpoint exists.
         score, pieces, line_counts = min(candidates, key=lambda item: item[0])
-        index = score[3]
+        index = score[2]
         steps[index:index + 1] = pieces
         lines[index:index + 1] = line_counts
     return steps
@@ -450,23 +433,56 @@ def _append_sentence(summary, sentence):
     return summary + ("" if summary.endswith(("。", "！", "？", ".", "!", "?")) else "。") + sentence
 
 
-def compile_plan_draft(plan, atoms, edges, id_map):
+def _legacy_contrasts(plan, names, id_map):
+    contrasts = {}
+    for _, step in _rows(plan, "steps"):
+        for _, raw in _rows(step, "intra_lines"):
+            line = _normalize_fields(raw)
+            source, target, reason = (line.get(key) for key in ("from_atom_code", "to_atom_code", "reason"))
+            if line.get("kind") != "contrast" or not all(isinstance(value, str) and value for value in (source, target, reason)):
+                continue
+            source, target = (resolve_atom_id(code, id_map) for code in (source, target))
+            if source != target and source in names and target in names:
+                contrasts.setdefault((frozenset((source, target)), reason), {
+                    "from_atom_code": source, "to_atom_code": target, "kind": "contrast", "reason": reason,
+                })
+    return list(contrasts.values())
+
+
+def _project_contrasts(steps, edges, legacy, atom_count):
+    positions = {code: step for step in steps for code in step["core_atoms"] + step["extension_atoms"]}
+    slots = atom_count // 2 - sum(len(step["intra_lines"]) for step in steps)
+    displayed = set()
+    notes = []
+    edge_lines = [{"from_atom_code": edge["from_atom"], "to_atom_code": edge["to_atom"],
+                   "kind": "contrast", "reason": edge["rationale"]}
+                  for edge in edges if edge["edge_strength"] == "contrast"]
+    for index, line in enumerate([*legacy, *edge_lines]):
+        source, target = line["from_atom_code"], line["to_atom_code"]
+        pair = frozenset((source, target))
+        step = positions.get(source)
+        if slots > 0 and step is not None and step is positions.get(target) and pair not in displayed:
+            step["intra_lines"].append(line)
+            displayed.add(pair)
+            slots -= 1
+        elif index < len(legacy):
+            notes.append(line)
+    return notes
+
+
+def compile_plan_draft(plan, atoms, edges, id_map, *, legacy_plan=None):
     names = {atom["code"]: atom["name"] for atom in atoms}
     steps = [{
-        **step,
+        **_without_echoes(step, {"intra_lines"}),
         "core_atoms": [resolve_atom_id(code, id_map) for code in step["core_atoms"]],
         "extension_atoms": [resolve_atom_id(code, id_map) for code in step["extension_atoms"]],
-        "intra_lines": [
-            {**line, "from_atom_code": resolve_atom_id(line["from_atom_code"], id_map),
-             "to_atom_code": resolve_atom_id(line["to_atom_code"], id_map)}
-            for line in step.get("intra_lines", [])
-        ],
     } for step in plan["steps"]]
-    contrasts = [line for step in steps for line in step["intra_lines"]]
+    legacy = _legacy_contrasts(plan if legacy_plan is None else legacy_plan, names, id_map)
     strong = [edge for edge in edges if edge["edge_strength"] == "strong"]
     steps = _rebalance(steps, names, strong)
-    steps = [{**step, "step_index": index, "intra_lines": _lines(step, strong)}
+    steps = [{**step, "step_index": index, "intra_lines": _progression_lines(step, strong)}
              for index, step in enumerate(steps, 1)]
+    contrast_notes = _project_contrasts(steps, edges, legacy, len(atoms))
 
     def render(match):
         placeholder = match.group(1) or match.group(2)
@@ -481,11 +497,10 @@ def compile_plan_draft(plan, atoms, edges, id_map):
     literals = sorted({name for name in names.values() if SUMMARY_ID.search(name)}, key=lambda name: (-len(name), name))
     placeholders = re.compile("|".join([*(re.escape(name) for name in literals), SUMMARY_ID.pattern])) if literals else SUMMARY_ID
     summary = placeholders.sub(render, plan["narrative_summary"])
-    for line in contrasts:
-        if not any(line in step["intra_lines"] for step in steps):
-            source, target = (names[line[field]] for field in ("from_atom_code", "to_atom_code"))
-            reason = line["reason"].rstrip("。！？.!?")
-            summary = _append_sentence(summary, f"学习时还要对照“{source}”和“{target}”，{reason}。")
+    for line in contrast_notes:
+        source, target = (names[line[field]] for field in ("from_atom_code", "to_atom_code"))
+        reason = line["reason"].rstrip("。！？.!?")
+        summary = _append_sentence(summary, f"学习时还要对照“{source}”和“{target}”，{reason}。")
     core_names = _unique([names[code] for step in steps for code in step["core_atoms"] if code in names])
     if summary and (missing := [name for name in core_names if name not in summary]):
         summary = _append_sentence(summary, "本块还要掌握" + "、".join(f"“{name}”" for name in missing) + "。")

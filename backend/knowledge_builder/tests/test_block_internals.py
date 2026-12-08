@@ -73,7 +73,7 @@ def test_grounded_block_coverage_repair_keeps_draft_and_fits_request_budget():
     from ai_assistant.services.ulr_structured import _within_request_budget
     from ai_engine.service import AIEngine
     from knowledge_builder.prompts import render_messages
-    from knowledge_builder.schemas import SCHEMAS
+    from knowledge_builder.schemas import schema_for
     from knowledge_builder.tests.test_mother_tree_engine import point
 
     raw = "比较实际利率、名义利率和风险调整折现率。" * 60
@@ -99,24 +99,28 @@ def test_grounded_block_coverage_repair_keeps_draft_and_fits_request_budget():
     def call(name, payload):
         if name == "block_evidence_window":
             return {"notes": [{"cite_key": chunk["cite_key"], "note": note} for chunk in payload["chunks"]]}
-        assert name == "grounded_block_internals"
         system, user = render_messages(name, payload)
         messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
-        tool = AIEngine._tool_def(name, "提交本次结构化结果", SCHEMAS[name])
+        tool = AIEngine._tool_def(name, "提交本次结构化结果", schema_for(name, payload))
         assert _within_request_budget(messages, [tool], "knowledge_tree_block")
-        rows = payload["source_notes"]
-        assert [row["cite_key"] for row in rows] == keys
-        assert all(row["note"] and row["note"] != note and note.startswith(row["note"]) for row in rows)
         requests.append(payload)
         if len(requests) == 1:
+            assert name == "grounded_block_internals"
+            rows = payload["source_notes"]
+            assert [row["cite_key"] for row in rows] == keys
+            assert all(row["note"] and row["note"] != note and note.startswith(row["note"]) for row in rows)
             assert "previous_reply" not in payload
             return deepcopy(draft)
 
+        assert name == "block_plan_and_interfaces"
+        assert "source_notes" not in payload and "chunks" not in payload
+        assert [atom["name"] for atom in payload["atoms"]] == [atom["name"] for atom in atoms]
+        assert [atom["evidence_chunk_keys"] for atom in payload["atoms"]] == [[keys[-1]]] * 3
+        assert payload["atom_edges"] == []
         errors = payload["validation_errors"]
         assert len(errors) == 1 and errors[0].startswith("coverage:") and "B1-A3" in errors[0]
-        assert payload["previous_reply"] == draft
-        assert len(rows[0]["note"]) < len(requests[0]["source_notes"][0]["note"])
         corrected = deepcopy(payload["previous_reply"])
+        assert [step["core_atoms"] for step in corrected["plan"]["steps"]] == [["B1-A1"], ["B1-A2"]]
         corrected["plan"]["steps"][1]["extension_atoms"] = ["B1-A3"]
         return corrected
 
