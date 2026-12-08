@@ -331,7 +331,9 @@ def test_planning_repairs_normalized_module_path_that_cannot_be_persisted():
     result = build(long_module_titles)
     planning = [payload for prompt, payload in model.calls if prompt == "plan_blocks"]
     assert len(planning) == 2
-    assert "normalized module paths" in planning[1]["validation_errors"][0]
+    assert planning[1]["validation_errors"][0] == {
+        "path": "$.modules", "rule": "maxLength", "message": "normalized module paths must be at most 500 characters",
+    }
     assert all(len(module["path"]) <= 500 for module in result.modules)
 
 

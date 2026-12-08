@@ -279,12 +279,14 @@ def run_mother_tree_pipeline(
             succeeded = True
             return result
         finally:
+            block = {"block_code": payload["block"]["code"]} if "block" in payload else {}
             log_ai_operation("knowledge_tree.model_escalation", succeeded, (monotonic() - started) * 1000,
-                             reason, metadata={"escalated": True, "block_code": payload["block"]["code"],
+                             reason, metadata={"escalated": True, "tool": name, **block,
                                                "from_model": get_model_for_task(operation)["model"],
                                                "to_model": fallback_model, "reason": reason,
                                                "request_id": getattr(detail, "request_id", None)})
 
+    fallback_call = escalate if fallback_model else None
     stages = {}
     fingerprint = None
     if checkpoint_store is not None:
@@ -321,7 +323,7 @@ def run_mother_tree_pipeline(
             for name in STAGE_NAMES[1:]:
                 stages.pop(name, None)
     if "blocks_and_graph" not in stages:
-        graph = plan_block_graph(call, context, corpus, track, profile)
+        graph = plan_block_graph(call, context, corpus, track, profile, fallback_call=fallback_call)
         validate_graph_storage(graph)
         stages["blocks_and_graph"] = graph
         save()
@@ -378,7 +380,7 @@ def run_mother_tree_pipeline(
             generated = generate_block_internals(
                 call, context, inputs["block"], inputs["module"]["path"], inputs["predecessors"],
                 inputs["chunks"], profile, validate_checkpoint=check,
-                fallback_call=escalate if fallback_model else None,
+                fallback_call=fallback_call,
             )
             check(generated)
             _check_scope()

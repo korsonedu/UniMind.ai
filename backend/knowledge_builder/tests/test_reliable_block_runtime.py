@@ -8,7 +8,8 @@ from ai_assistant.services.runtime.ulr_structured import (
 from ai_engine.service import AICallError
 from ai_engine.transport import current_provider_scope, provider_scope
 from knowledge_builder import mother_tree_engine
-from knowledge_builder.exceptions import StaleBuildAttempt, WorkerTimeWindowExceeded
+from knowledge_builder.canonical_ir import load_and_validate_canonical_ir
+from knowledge_builder.exceptions import AIResponseError, PipelineRepairExhaustedError, StaleBuildAttempt, WorkerTimeWindowExceeded
 from knowledge_builder.source_corpus import build_corpus_from_project_sources
 from knowledge_builder.tests.test_mother_tree_engine import (
     BlockFirstModel, INTERNAL_PROMPTS, build, chunk, relation, sample_corpus, source,
@@ -176,6 +177,73 @@ def test_windowed_evidence_uses_grounded_excerpts_on_a_pro_block_escalation():
     result = build(ask, corpus=corpus, fallback_model="deepseek-v4-pro")
     assert calls[-2:] == [("block_evidence_window", None), ("grounded_block_internals", "deepseek-v4-pro")]
     assert all(row["evidence_chunk_keys"] == ["S1#C0"] for row in result.atoms)
+
+
+@pytest.mark.parametrize('target', ['plan_blocks', 'plan_source_blocks', 'interblock_review'])
+def test_planning_stage_escalates_once_with_latest_draft_and_validation_errors(target, caplog):
+    model = BlockFirstModel()
+    rejected, models = [], []
+    previous_key = 'previous_graph' if target == 'interblock_review' else 'previous_plan'
+
+    def ask(name, payload, operation, *, model_override=None):
+        if name != target:
+            assert model_override is None
+            return model(name, payload, operation)
+        models.append(model_override or 'deepseek-flash')
+        if rejected:
+            assert payload[previous_key] == rejected[-1]
+            issue, = payload['validation_errors']
+            assert issue['path'] == '$' and issue['rule'] == 'invariant'
+            if target == 'interblock_review':
+                assert 'degree_bottlenecks=' in issue['message'] and 'mandatory degree 4 > edge_cap 3' in issue['message']
+            else:
+                assert f'unknown{len(rejected)}' in issue['message']
+        if model_override:
+            return model(name, payload, operation)
+        if target == 'interblock_review':
+            first, *rest = [block['code'] for block in payload['blocks']]
+            children, tail = rest[:4], rest[4:]
+            reply = {'entry_blocks': [first], 'edges': [
+                *(relation(first, child) for child in children),
+                *(relation(source, dest) for source, dest in zip([children[-1], *tail], tail)),
+            ]}
+            reply['edges'][0]['directness_score'] = 3 + len(rejected)
+        else:
+            reply = model(name, payload, operation)
+            reply['blocks'][0]['module_code'] = f'unknown{len(rejected) + 1}'
+        rejected.append(reply)
+        return reply
+
+    result = mother_tree_engine.run_mother_tree_pipeline(
+        subject='408考研', requirements={'scope_inclusions': ['algo_design', 'cn']},
+        archetype='formula_derivation_chain', ask_fn=ask, fallback_model='deepseek-v4-pro',
+        corpus=sample_corpus() if target == 'plan_source_blocks' else None,
+    )
+
+    assert models == ['deepseek-flash', 'deepseek-flash', 'deepseek-v4-pro']
+    assert result.atoms and load_and_validate_canonical_ir(result).to_dict() == result.to_dict()
+    if target == 'interblock_review':
+        assert 'interblock_review draft rejected' in caplog.text and "B01 (mandatory degree 4" in caplog.text
+
+
+def test_pro_planning_failure_ends_repair_and_preserves_schema_diagnostics():
+    attempts = []
+    previous = {'modules': [], 'blocks': []}
+    issues = [{'path': '$.blocks', 'rule': 'minItems', 'message': 'blocks must not be empty'}]
+
+    def ask(name, payload, operation, *, model_override=None):
+        assert name == 'plan_blocks'
+        if attempts:
+            assert payload['previous_plan'] == previous and payload['validation_errors'] == issues
+        attempts.append(model_override)
+        error = AIResponseError('blocks must not be empty')
+        error.parsed_payload = previous
+        error.issues = issues
+        raise error
+
+    with pytest.raises(PipelineRepairExhaustedError, match='plan_blocks: blocks must not be empty'):
+        build(ask, archetype='formula_derivation_chain', fallback_model='deepseek-v4-pro')
+    assert attempts == [None, None, 'deepseek-v4-pro']
 
 
 @pytest.mark.parametrize("stage", [

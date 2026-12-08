@@ -7,6 +7,7 @@ from time import monotonic
 import pytest
 
 from knowledge_builder import graph_math
+from knowledge_builder.canonical_ir import load_and_validate_canonical_ir
 from knowledge_builder.exceptions import InvariantViolationError, WorkerTimeWindowExceeded
 from knowledge_builder.graph_math import derive_step_anchored_interfaces, reduce_and_layer_block_graph
 
@@ -70,6 +71,91 @@ def test_reducer_swaps_a_preferred_edge_to_obey_degree_and_reachability():
     assert [row['is_retained'] for row in graph['edges']] == [True, False, True, True, True]
 
 
+def test_408_independent_subjects_publish_as_an_entry_rooted_forest():
+    titles = {'DS': '数据结构', 'CN': '计算机网络'}
+    topics = ('线性表', '树', '图', '分层协议', '网络层', '传输层')
+    codes = [f'{module}{index:02}' for module in titles for index in range(1, 4)]
+    blocks = [
+        {'code': code, 'module_code': code[:2], 'short_title': topic, 'core_question': f'如何理解{topic}？',
+         'is_entry_block': code.endswith('01')}
+        for code, topic in zip(codes, topics, strict=True)
+    ]
+    edges = [relationship(f'{module}{index:02}', f'{module}{index + 1:02}')
+             for module in titles for index in range(1, 3)]
+
+    graph = reduce_and_layer_block_graph(blocks, edges, edge_cap=3)
+
+    assert graph['entry_blocks'] == ['CN01', 'DS01']
+    assert graph['topological_order'] == ['CN01', 'DS01', 'CN02', 'DS02', 'CN03', 'DS03']
+    assert graph['layers'] == {code: int(code[-2:]) for code in codes}
+    result = load_and_validate_canonical_ir({
+        'version': 1, 'subject': '408考研', 'track': 'ungrounded', 'archetype': 'formula_derivation_chain',
+        'modules': [{'code': code, 'title': title} for code, title in titles.items()],
+        'blocks': blocks, 'block_edges': graph['edges'],
+        'atoms': [{'code': f'{code}-A1', 'name': topic, 'kind': '概念', 'module_code': code[:2]}
+                  for code, topic in zip(codes, topics, strict=True)],
+        'plans': {block['code']: [{'step_title': block['short_title'], 'core_atoms': [f"{block['code']}-A1"]}]
+                  for block in blocks},
+    })
+    assert result.stats['layers'] == graph['layers']
+    assert len(result.block_edges) == 4 and all(row['is_retained'] for row in result.block_edges)
+
+
+@pytest.mark.parametrize('cap,bridge_retained', [(2, False), (3, True)])
+def test_real_low_score_bridge_is_preferred_when_its_degree_is_available(cap, bridge_retained):
+    blocks = [{'code': code, 'is_entry_block': code in 'AD'} for code in 'ABCDEF']
+    edges = [relationship('A', 'B'), relationship('B', 'C'), relationship('D', 'E'), relationship('D', 'F'),
+             relationship('B', 'D', score=1)]
+
+    graph = reduce_and_layer_block_graph(blocks, edges, edge_cap=cap)
+
+    assert [edge['is_retained'] for edge in graph['edges']] == [True] * 4 + [bridge_retained]
+    assert graph['layers']['D'] == (3 if bridge_retained else 1)
+
+
+def test_bridge_preference_can_swap_a_rooted_edge_to_free_degree():
+    blocks = [{'code': code, 'is_entry_block': code in 'AC'} for code in 'ABCDE']
+    edges = [relationship('A', 'B'), relationship('A', 'D'), relationship('B', 'E'),
+             relationship('C', 'B', score=2), relationship('C', 'A', score=1)]
+
+    graph = reduce_and_layer_block_graph(blocks, edges, edge_cap=2)
+
+    assert [edge['is_retained'] for edge in graph['edges']] == [False, True, True, True, True]
+
+
+def test_optional_bridge_budget_exhaustion_keeps_a_reachable_forest(monkeypatch):
+    blocks = [{'code': code, 'is_entry_block': True} for code in 'AB']
+    monkeypatch.setattr(graph_math, '_BACKBONE_MAX_STEPS', 1)
+
+    graph = reduce_and_layer_block_graph(blocks, [relationship('A', 'B', score=1)], edge_cap=1)
+
+    assert not graph['edges'][0]['is_retained']
+    assert graph['entry_blocks'] == graph['topological_order'] == ['A', 'B']
+
+
+def test_degree_cap_diagnostic_names_hub_and_its_sole_dependents():
+    blocks = [{'code': code, 'is_entry_block': code == 'A'} for code in 'ABCDE']
+    edges = [relationship('A', target) for target in 'BCDE']
+
+    with pytest.raises(InvariantViolationError, match='degree cap') as error:
+        reduce_and_layer_block_graph(blocks, edges, edge_cap=3)
+
+    assert "A (mandatory degree 4 > edge_cap 3; sole prerequisite for ['B', 'C', 'D', 'E'])" in str(error.value)
+    assert 'chain dependent blocks' in str(error.value) and 'add independent entry_blocks' in str(error.value)
+
+
+def test_incoming_diagnostic_names_unreachable_blocks_and_trap():
+    blocks = [{'code': code, 'is_entry_block': code == 'A'} for code in 'ABCDEF']
+    edges = [relationship('A', 'B'), relationship('C', 'D'), relationship('D', 'E'), relationship('E', 'C')]
+
+    with pytest.raises(InvariantViolationError, match='incoming') as error:
+        reduce_and_layer_block_graph(blocks, edges)
+
+    assert "unreachable_blocks=['C', 'D', 'E', 'F']" in str(error.value)
+    assert "zero_in_degree_blocks=['F']" in str(error.value)
+    assert 'trapped_cycle_path=C -> D -> E -> C' in str(error.value)
+
+
 def _dense_graph_with_late_bottleneck(*, feasible):
     nodes = [f'B{index:02}' for index in range(24)]
     blocks = [{'code': code, 'is_entry_block': code == nodes[0]} for code in nodes]
@@ -128,7 +214,7 @@ def test_backbone_search_stops_at_worker_deadline_during_recursion(monkeypatch):
         reduce_and_layer_block_graph(blocks, edges, deadline=0.1)
 
 
-def _oracle_feasible(nodes, entries, subset, cap):
+def _oracle_feasible(nodes, entries, subset, cap, *, connected=False):
     directional = set()
     peers = {(a, a) for a in nodes}
     degree = Counter()
@@ -159,7 +245,9 @@ def _oracle_feasible(nodes, entries, subset, cap):
     undirected = peers | directional | {(b, a) for a, b in directional}
     for _ in nodes:
         undirected = closure(undirected)
-    return len(undirected) == len(nodes) ** 2
+    if connected:
+        return len(undirected) == len(nodes) ** 2
+    return all(any((node, entry) in undirected for entry in entries) for node in nodes)
 
 
 @pytest.mark.parametrize('entries,cap', [('A', 2), ('AD', 3)])
@@ -173,20 +261,23 @@ def test_reduction_matches_exhaustive_four_node_subset_oracle(entries, cap):
     ]
     for model in product(*choices):
         candidates = [edge for edge in model if edge is not None]
-        expected = any(
-            _oracle_feasible(nodes, entries, subset, cap)
-            for count in range(len(nodes) - 1, len(candidates) + 1)
+        feasible = [
+            subset
+            for count in range(len(nodes) - len(entries), len(candidates) + 1)
             for subset in combinations(candidates, count)
-        )
+            if _oracle_feasible(nodes, entries, subset, cap)
+        ]
         edges = [relationship(a, b, index % 5 + 1, kind) for index, (a, b, kind) in enumerate(candidates)]
         try:
             graph = reduce_and_layer_block_graph(blocks, edges, edge_cap=cap)
         except InvariantViolationError:
-            assert not expected, f'missed feasible candidate graph: {model!r}'
+            assert not feasible, f'missed feasible candidate graph: {model!r}'
         else:
-            assert expected, f'accepted infeasible candidate graph: {model!r}'
+            assert feasible, f'accepted infeasible candidate graph: {model!r}'
             retained = [edge for edge, row in zip(candidates, graph['edges'], strict=True) if row['is_retained']]
             assert _oracle_feasible(nodes, entries, retained, cap)
+            if any(_oracle_feasible(nodes, entries, subset, cap, connected=True) for subset in feasible):
+                assert _oracle_feasible(nodes, entries, retained, cap, connected=True), model
 
 
 def test_reduction_rejects_duplicate_pairs_and_nonfinite_scores():
