@@ -1,7 +1,7 @@
-根据 subject、requirements、profile 和 scale_budget 直接规划知识母树的模块与知识块。先确定学习者需要逐个回答的核心问题，再安排这些问题的目录归属。
+根据 subject、requirements、profile 和 scale_budget 规划知识母树的模块与知识块。先确定学习者需要逐个回答的核心问题，再安排这些问题的目录归属。
 
-modules 是一至三层目录。每项包含 code、parent_code、title、path、depth、order。code 唯一，根模块 parent_code 为空字符串，depth 从 1 开始，path 按从根到当前模块的标题用「 > 」连接，order 表示同级阅读顺序。根模块数须在 scale_budget.min_top_level_modules 至 max_top_level_modules 之间。每个末级模块至少有一个知识块。
+modules 是一至三层目录，每项填写 code、parent_code、title。code 唯一，根模块的 parent_code 为空字符串。按阅读顺序列出模块。根模块数遵守 scale_budget.min_top_level_modules 至 max_top_level_modules，每个末级模块至少分到一个知识块。
 
-blocks 是教学顺序的候选清单。每项包含唯一且不超过 30 字符的 code、末级 module_code、简明 short_title、以问号结尾且有具体教学目标的 core_question、可独立起学的 is_entry_block 候选和 source_node_refs。块数须在 scale_budget.min_blocks 至 max_blocks 之间，且最多 40 块。每块聚焦一个核心问题，相邻块问题应有明确区别。可合并同一问题下的定义、方法、例题与变体。没有 source_nodes 时，source_node_refs 用空数组。
+blocks 按候选教学顺序列出。每项填写 code、module_code、short_title、core_question。code 唯一且不超过 30 个字符，module_code 引用末级模块，short_title 简短，core_question 以问号结尾并聚焦一个可具体回答的问题。块数遵守 scale_budget.min_blocks 至 max_blocks，且最多 40 块。相邻块的问题应有明确区别，可合并同一问题下的定义、方法、例题与变体。
 
-遵循指定的学习目标、范围和深度，保留回答核心问题所需的前置知识。学习者基础用于选推荐入口和调整讲解侧重。当前阶段只安排 modules 和 blocks。收到 validation_errors 或 previous_plan 时，逐项修正并返回完整规划。
+遵循学习目标、范围和深度，给回答核心问题所需的前置知识留出位置。依据学习者基础调整讲解侧重。收到 validation_errors 或 previous_plan 时，逐项修正并返回完整 modules 和 blocks。

@@ -1,11 +1,22 @@
 """Plan knowledge blocks and their prerequisite graph before generating atoms."""
 
 from collections import Counter, defaultdict
+import logging
 
-from .canonical_ir import normalize_modules
+from jsonschema import ValidationError
+
+from ai_assistant.services.ulr_structured import StructuredProviderFailure
+from ai_engine.service import AICallError
+from ai_engine.transport import current_provider_scope
+
+from .canonical_ir import normalize_modules, validate_graph_storage
+from .draft_compiler import normalize_draft
 from .exceptions import AIResponseError, InvariantViolationError, PipelineRepairExhaustedError
 from .graph_math import reduce_and_layer_block_graph
 from .scale import MAX_BLOCKS_HARD_CAP
+
+
+logger = logging.getLogger(__name__)
 
 
 def _source_nodes(corpus):
@@ -46,9 +57,11 @@ def _source_nodes(corpus):
     return nodes
 
 
-def _request_with_repair(call, name, payload, validate, previous_key):
+def _request_with_repair(call, name, payload, validate, previous_key, *, fallback_call=None):
     repair = {}
-    for attempt in range(2):
+    last_error = None
+    attempts = 3 if fallback_call is not None else 2
+    for attempt in range(attempts):
         reply = None
         request = {**payload, **repair}
         if name == "plan_source_blocks":
@@ -56,21 +69,35 @@ def _request_with_repair(call, name, payload, validate, previous_key):
 
             request = fit_request_text(name, request, "knowledge_tree_decompose", "source_nodes", "summary")
         try:
-            reply = call(name, request)
+            reply = call(name, request) if attempt < 2 else fallback_call(name, request, last_error)
             return validate(reply)
-        except (AIResponseError, InvariantViolationError) as error:
-            if attempt:
+        except (AICallError, StructuredProviderFailure) as error:
+            if attempt < 2:
+                raise
+            raise PipelineRepairExhaustedError(f"{name}: fallback request failed: {error}") from error
+        except (AIResponseError, InvariantViolationError, ValidationError) as error:
+            if attempt + 1 == attempts:
                 raise PipelineRepairExhaustedError(f"{name}: {error}") from error
-            repair = {"validation_errors": [str(error)]}
-            if reply is not None:
-                repair[previous_key] = reply
+            last_error = error
+            if isinstance(error, ValidationError):
+                detail = {"path": error.json_path, "rule": error.validator, "message": error.message}
+            else:
+                detail = {"path": "$", "rule": getattr(error, "error_category", "invariant"), "message": str(error)}
+            issues = getattr(error, "issues", ()) or [detail]
+            repair["validation_errors"] = issues
+            if (previous := reply if reply is not None else getattr(error, "parsed_payload", None)) is not None:
+                repair[previous_key] = previous
+            if name == "interblock_review":
+                logger.warning("interblock_review draft rejected attempt=%d/%d validation_errors=%s",
+                               attempt + 1, attempts, issues)
 
 
-def _validate_plan(reply, budget, nodes, corpus):
+def _validate_plan(reply, budget, nodes, corpus, *, name, context):
+    reply = normalize_draft(name, reply, context)
     modules = normalize_modules(reply["modules"])
     if any(len(module["path"]) > 500 for module in modules):
         raise InvariantViolationError("normalized module paths must be at most 500 characters")
-    blocks = reply["blocks"]
+    blocks = [{"source_node_refs": [], **block} for block in reply["blocks"]]
     root_count = sum(not module["parent_code"] for module in modules)
     max_blocks = min(budget["max_blocks"], MAX_BLOCKS_HARD_CAP)
     if not budget["min_blocks"] <= len(blocks) <= max_blocks:
@@ -131,10 +158,11 @@ def _validate_plan(reply, budget, nodes, corpus):
     ]
     if Counter(key for block in result for key in block["chunk_keys"]) != Counter(corpus.chunk_index_map.keys()):
         raise InvariantViolationError("blocks must partition all source chunk keys exactly once")
+    validate_graph_storage({"modules": modules, "blocks": result, "block_edges": []})
     return modules, result
 
 
-def _review_block_graph(call, context, modules, blocks, profile):
+def _review_block_graph(call, context, modules, blocks, profile, *, fallback_call=None):
     def validate(reply):
         entries = reply["entry_blocks"]
         known_codes = {block["code"] for block in blocks}
@@ -144,7 +172,9 @@ def _review_block_graph(call, context, modules, blocks, profile):
         reviewed = [{**block, "is_entry_block": block["code"] in entries} for block in blocks]
         graph = reduce_and_layer_block_graph(
             reviewed, reply["edges"], profile.edge_cap, profile.allow_bidirectional_contraction,
+            deadline=current_provider_scope()[0],
         )
+        validate_graph_storage({"modules": modules, "blocks": reviewed, "block_edges": graph["edges"]})
         return reviewed, graph
 
     if len(blocks) == 1:
@@ -162,10 +192,11 @@ def _review_block_graph(call, context, modules, blocks, profile):
         },
         validate,
         "previous_graph",
+        fallback_call=fallback_call,
     )
 
 
-def plan_block_graph(call, context, corpus, track, profile):
+def plan_block_graph(call, context, corpus, track, profile, *, fallback_call=None):
     nodes = _source_nodes(corpus) if track != "ungrounded" else {}
     budget = context["scale_budget"]
     payload = context
@@ -193,9 +224,10 @@ def plan_block_graph(call, context, corpus, track, profile):
         }
 
     modules, blocks = _request_with_repair(
-        call, name, payload, lambda reply: _validate_plan(reply, budget, nodes, corpus), "previous_plan",
+        call, name, payload, lambda reply: _validate_plan(reply, budget, nodes, corpus, name=name, context=payload),
+        "previous_plan", fallback_call=fallback_call,
     )
-    blocks, graph = _review_block_graph(call, context, modules, blocks, profile)
+    blocks, graph = _review_block_graph(call, context, modules, blocks, profile, fallback_call=fallback_call)
     for block in blocks:
         code = block["code"]
         block["layer"] = graph["layers"][code]

@@ -1,0 +1,5 @@
+当前阶段只为 block 生成 atoms 和 atom_edges。每个新细点以 A1、A2 等唯一短 id 标记。按照 block.core_question、requirements 和 profile 选择独立的学习动作，合理设置 goal_type、granularity_minutes、cognitive_level、overview_role。point_question 和 parent_question 都以问号结尾。把同义词、变量和例子放进相应细点的 covered_concepts。诊断和决策细点填写具体 branch_condition，其余用空字符串。
+
+若输入有 chunks 或 source_notes，每个新细点在 citations 用真实 cite_key 和 role 标明具体依据。若有 existing_atoms，只生成新增细点，为它们选择未被旧细点占用的 id，并用原有编号引用旧细点。每条新增边至少有一端是新细点。
+
+strong 表示目标必须使用来源，形成有向无环图，每个目标最多有四条 strong 入边。synthesis 至少有两条来自非综合细点的 strong 入边，且不作 strong 来源。weak 表示具体帮助，contrast 用于易混点辨析，bidirectional 用于等价互通。每对细点只写一条关系。contrast 比例遵守 profile.max_contrast_ratio，细点数不超过三时允许一条必要的比较。

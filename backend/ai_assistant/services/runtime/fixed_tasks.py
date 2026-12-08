@@ -12,11 +12,11 @@ from tempfile import TemporaryDirectory
 from urllib.parse import urlsplit
 
 from django.conf import settings
-from jsonschema import validate, ValidationError as SchemaError
+from jsonschema import Draft202012Validator, validate, ValidationError as SchemaError
 from ai_engine.config import (
     FALLBACK_FAST, effective_llm_config, get_model_for_task, get_timeout_policy, instance_codex_config, use_user_llm_config,
 )
-from ai_engine.observability import runtime_observation
+from ai_engine.observability import MODEL_TIMEOUT_CATEGORIES, record_schema_event, runtime_observation
 from ai_engine.tools import GRADING_RESULT_SCHEMA, OBJECTIVE_ANALYSIS_SCHEMA, QUESTION_LIST_SCHEMA
 from ai_assistant.services.dsh_runtime import DshUnavailable, log_model_observation
 from ai_assistant.services.runtime.scope import generation_scope, current_execution
@@ -115,7 +115,7 @@ TASKS = {
 RETRY_ONCE_OPERATIONS = {'quizzes.grade_question', 'assistant.prism_observe', 'assistant.prism_complete'}
 
 
-def wire_schema(schema):
+def wire_schema(schema, *, allow_draft_echoes=False):
     """Translate unsupported SDK schema constraints without changing server validation."""
     result = deepcopy(schema)
     constraints = ('minimum', 'maximum', 'minLength', 'minItems', 'maxItems', 'maxLength', 'pattern', 'uniqueItems')
@@ -124,18 +124,43 @@ def wire_schema(schema):
         result['description'] = (result.get('description', '') + ' ' + json.dumps(descriptions)).strip()
     if isinstance(result.get('type'), list):
         types = result.pop('type')
-        return {'oneOf': [wire_schema({**result, 'type': kind}) if kind != 'null' else {'type': 'null'} for kind in types]}
+        return {'oneOf': [wire_schema({**result, 'type': kind}, allow_draft_echoes=allow_draft_echoes)
+                          if kind != 'null' else {'type': 'null'} for kind in types]}
     if result.get('type') == 'string' and 'enum' in result:
         result['enum'] = [value for value in result['enum'] if isinstance(value, str)]
     if 'properties' in result:
-        result['properties'] = {name: wire_schema(value) for name, value in result['properties'].items()}
+        result['properties'] = {name: wire_schema(value, allow_draft_echoes=allow_draft_echoes)
+                                for name, value in result['properties'].items()}
+    if allow_draft_echoes and result.get('type') == 'object':
+        # Collect echoes in the SDK and validate them after the local draft
+        # projection. An old atom may use code and evidence_roles here.
+        result['additionalProperties'] = True
+        result['required'] = [key for key in result.get('required', []) if key not in {'id', 'citations'}]
     if 'items' in result:
-        result['items'] = wire_schema(result['items'])
+        result['items'] = wire_schema(result['items'], allow_draft_echoes=allow_draft_echoes)
     return result
+
+
+def _communicate(process, payload, deadline, check_active):
+    if check_active is None:
+        return process.communicate(payload, timeout=max(.01, min(120, deadline - monotonic() + 2)))
+    limit = min(monotonic() + 120, deadline + 2)
+    while True:
+        check_active()
+        remaining = limit - monotonic()
+        if remaining <= 0:
+            raise subprocess.TimeoutExpired(process.args, 0)
+        try:
+            return process.communicate(payload, timeout=min(.25, remaining))
+        except subprocess.TimeoutExpired:
+            # communicate retains its partial output and remaining input.
+            payload = None
 
 
 @generation_scope()
 def run_structured(operation, prompt, *, internal=None, reuse_prepared=False):
+    from .ulr_structured import InvalidStructuredOutput, StructuredProviderFailure, _validate_result
+
     if internal and effective_llm_config():
         raise DshUnavailable('此生成入口仅支持平台算力。')
     if (operation not in TASKS and not (operation == 'server.generate' and internal)
@@ -151,7 +176,9 @@ def run_structured(operation, prompt, *, internal=None, reuse_prepared=False):
         schema['required'].remove('features')
     if operation == 'quizzes.grade_question':
         schema['properties']['error_analysis']['type'] = ['object', 'null']
-    wire = wire_schema(schema)
+    normalize_result = internal.get('normalize_result') if internal else None
+    request_id = internal.get('request_id') if internal else None
+    wire = wire_schema(schema, allow_draft_echoes=normalize_result is not None)
     if operation == 'quizzes.grade_question':
         rating = wire['properties']['memorix_rating']
         rating['enum'] = [1, 2, 3, 4]
@@ -220,6 +247,8 @@ def run_structured(operation, prompt, *, internal=None, reuse_prepared=False):
     # Without an instance override, fixed system tasks still use the server's dedicated source.
     with use_user_llm_config(None):
         config = get_model_for_task(internal['operation'] if internal else operation)
+    if internal and internal.get('model_override'):
+        config['model'] = internal['model_override']
     if tier == 'fast' and not internal:
         override = os.getenv('AI_MODEL_OBJECTIVE_ANALYSIS') if operation == 'quizzes.objective_analysis' else None
         config['model'] = override or os.getenv('AI_MODEL_FAST') or FALLBACK_FAST
@@ -236,7 +265,8 @@ def run_structured(operation, prompt, *, internal=None, reuse_prepared=False):
                                'max_requests': 1, 'max_tokens': tokens, 'max_request_bytes': 65536},
                'tools': [{'function': {'name': name, 'description': '提交本次结构化结果', 'parameters': wire}}],
                'task_instruction': instruction}
-    context['model_policy']['deadline'] = current_execution()['deadline']
+    deadline = min(current_execution()['deadline'], internal['deadline']) if internal else current_execution()['deadline']
+    context['model_policy']['deadline'] = deadline
     context['model_policy']['timeouts'] = asdict(get_timeout_policy(
         internal['operation'] if internal else operation, streaming=True, structured=True,
     ))
@@ -258,20 +288,29 @@ def run_structured(operation, prompt, *, internal=None, reuse_prepared=False):
     environment = {key: os.environ[key] for key in ('PATH', 'LANG', 'LC_ALL', 'TMPDIR', 'SSL_CERT_FILE', 'SSL_CERT_DIR') if key in os.environ}
     worker = Path(settings.BASE_DIR).parent / 'dsh' / 'structured_worker.py'
     observe = bool(runtime_observation.get())
+    check_active = internal.get('check_active') if internal else None
     try:
         root.mkdir(mode=0o700, parents=True, exist_ok=True)
         tasks.mkdir(mode=0o700, exist_ok=True)
         for attempt in range(2):
+            if check_active is not None:
+                check_active()
+            if request_id and monotonic() >= deadline:
+                raise StructuredProviderFailure('结构化任务超出执行时限。',
+                                                error_category='attempt_deadline_exceeded', request_id=request_id)
             with TemporaryDirectory(prefix='structured-', dir=tasks) as home:
                 payload = {'prompt': prompt, 'context': context, 'model': model, 'home': home, 'state_dir': state_dir,
                            'observe': observe}
                 with subprocess.Popen([python, str(worker)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                       stderr=subprocess.DEVNULL, env=environment, start_new_session=True) as process:
                     try:
-                        output, _ = process.communicate(json.dumps(payload).encode(), timeout=max(.01, min(120, current_execution()['deadline'] - monotonic() + 2)))
+                        output, _ = _communicate(process, json.dumps(payload).encode(), deadline, check_active)
                     except subprocess.TimeoutExpired:
                         os.killpg(process.pid, signal.SIGKILL)
                         process.communicate()
+                        if request_id:
+                            raise StructuredProviderFailure('结构化任务超出执行时限。',
+                                error_category='attempt_deadline_exceeded', request_id=request_id) from None
                         raise DshUnavailable('DSH 任务超时，请稍后重试。') from None
                     except BaseException:
                         if process.poll() is None:
@@ -290,6 +329,10 @@ def run_structured(operation, prompt, *, internal=None, reuse_prepared=False):
                 except (KeyError, TypeError, ValueError, AttributeError):
                     logger.warning('DSH structured observation missing fields: operation=%s', operation)
             if response.get('status') != 200:
+                code = response.get('code')
+                if request_id and code in MODEL_TIMEOUT_CATEGORIES:
+                    raise StructuredProviderFailure('结构化任务未完成。',
+                                                    error_category=code, request_id=request_id)
                 if (response.get('retryable') is True and attempt == 0
                         and operation in RETRY_ONCE_OPERATIONS
                         and (not internal or operation == 'quizzes.grade_question')
@@ -304,9 +347,21 @@ def run_structured(operation, prompt, *, internal=None, reuse_prepared=False):
                     raise ValueError()
                 result = result['questions']
             json.dumps(result, allow_nan=False)
+            if check_active is not None:
+                check_active()
+            if normalize_result is not None:
+                try:
+                    result = _validate_result(result, Draft202012Validator(schema), normalize_result, None, request_id)
+                except InvalidStructuredOutput as exc:
+                    record_schema_event(internal['operation'], 'structured_output', False, exc.error_category)
+                    raise
+                record_schema_event(internal['operation'], 'structured_output', True)
+                return result
             validate(result, schema)
             return result
         raise ValueError()
+    except (InvalidStructuredOutput, StructuredProviderFailure):
+        raise
     except (OSError, ValueError, KeyError, TypeError, SchemaError) as exc:
         if isinstance(exc, SchemaError):
             logger.warning('DSH structured schema rejected: operation=%s validator=%s', operation, exc.validator)

@@ -1,9 +1,18 @@
 """Deterministic reduction and layering of the knowledge block graph."""
 from collections import Counter, defaultdict, deque
+from time import monotonic
 
 import numpy as np
 
-from .exceptions import InvariantViolationError
+from .exceptions import InvariantViolationError, WorkerTimeWindowExceeded
+
+
+_BACKBONE_MAX_STEPS = 8_192
+_BACKBONE_SEARCH_SECONDS = 0.75
+
+
+class _BackboneSearchExhausted(InvariantViolationError):
+    """No backbone was found before the local search budget expired."""
 
 
 def normalize_embeddings(values):
@@ -145,12 +154,212 @@ def _generation_order(nodes, retained_edges, levels, groups, entries):
     return ordered
 
 
-def reduce_and_layer_block_graph(blocks, edges, edge_cap=4, allow_bidirectional_contraction=True):
-    """Reduce reviewed block relations to a connected DAG after contraction."""
+def _block_neighbors(edges, selected, *, undirected=False):
+    adjacent = defaultdict(list)
+    for index in selected:
+        edge = edges[index]
+        source, target = edge['from_block'], edge['to_block']
+        adjacent[source].append(target)
+        if undirected or edge['edge_kind'] == 'bidirectional':
+            adjacent[target].append(source)
+    return adjacent
+
+
+def _reachable_blocks(starts, adjacent):
+    seen = set(starts)
+    queue = deque(starts)
+    while queue:
+        for node in adjacent[queue.popleft()]:
+            if node not in seen:
+                seen.add(node)
+                queue.append(node)
+    return seen
+
+
+def _connected_groups(nodes, edges, selected):
+    adjacent = _block_neighbors(edges, selected, undirected=True)
+    groups = {}
+    for node in nodes:
+        if node not in groups:
+            groups.update(dict.fromkeys(_reachable_blocks([node], adjacent), node))
+    return groups
+
+
+def _incoming_candidates(edges):
+    incoming = defaultdict(set)
+    for index, edge in enumerate(edges):
+        source, target = edge['from_block'], edge['to_block']
+        incoming[target].add(index)
+        if edge['edge_kind'] == 'bidirectional':
+            incoming[source].add(index)
+    return incoming
+
+
+def _diagnose_infeasible_block_graph(nodes, entries, edges, edge_cap):
+    candidates = range(len(edges))
+    unreachable = set(nodes) - _reachable_blocks(entries, _block_neighbors(edges, candidates))
+    details = ['Block graph cannot satisfy incoming reachability within the degree cap']
+    if unreachable:
+        details.append(f'unreachable_blocks={sorted(unreachable)} from entry_blocks={sorted(entries)}')
+        trapped = [index for index in candidates
+                   if {edges[index]['from_block'], edges[index]['to_block']} <= unreachable]
+        groups = _contracted(sorted(unreachable), edges, trapped)
+        incoming_groups = {groups[edges[index]['to_block']] for index in trapped
+                           if edges[index]['edge_kind'] == 'unidirectional'
+                           and groups[edges[index]['from_block']] != groups[edges[index]['to_block']]}
+        if roots := sorted(node for node in unreachable if groups[node] not in incoming_groups):
+            details.append(f'zero_in_degree_blocks={roots} after bidirectional contraction')
+        if cycle := _cycle(sorted(unreachable), edges, trapped):
+            path = [groups[edges[cycle[0]]['from_block']], *(groups[edges[index]['to_block']] for index in cycle)]
+            details.append('trapped_cycle_path=' + ' -> '.join(path) + ' after bidirectional contraction')
+
+    incoming = _incoming_candidates(edges)
+    required_by = defaultdict(list)
+    for node in sorted(set(nodes) - entries):
+        if len(incoming[node]) == 1:
+            required_by[next(iter(incoming[node]))].append(node)
+    mandatory = defaultdict(list)
+    for index in required_by:
+        edge = edges[index]
+        for endpoint in (edge['from_block'], edge['to_block']):
+            mandatory[endpoint].append(index)
+    bottlenecks = []
+    for node, required in sorted(mandatory.items()):
+        if len(required) > edge_cap:
+            dependents = {dependent for index in required for dependent in required_by[index]}
+            incoming_detail = '; includes its sole incoming edge' if node in dependents else ''
+            bottlenecks.append(
+                f'{node} (mandatory degree {len(required)} > edge_cap {edge_cap}; '
+                f'sole prerequisite for {sorted(dependents - {node})}{incoming_detail})'
+            )
+    if bottlenecks:
+        details.append(f'degree_bottlenecks={bottlenecks}')
+    details.append('Connect unreachable blocks through real prerequisites, chain dependent blocks, or add independent entry_blocks.')
+    return '. '.join(details)
+
+
+def _feasible_backbone(nodes, entries, edges, ranked, edge_cap, *, deadline=None):
+    """Find an entry-rooted spanning forest, then join components where feasible."""
+    endpoints = [(edge['from_block'], edge['to_block']) for edge in edges]
+    incoming, incident = _incoming_candidates(edges), defaultdict(set)
+    for index, (source, target) in enumerate(endpoints):
+        incident[source].add(index)
+        incident[target].add(index)
+    search_deadline = monotonic() + _BACKBONE_SEARCH_SECONDS
+    steps = 0
+
+    def search(component, roots, candidates, *, connected):
+        # A reachable forest needs one crossing edge per unreached node. A
+        # connected solution can extend such a forest by joining its roots.
+        def visit(selected, available, reached, degree):
+            nonlocal steps
+            now = monotonic()
+            if deadline is not None and now >= deadline:
+                raise WorkerTimeWindowExceeded('worker time window exhausted during block graph search')
+            if steps >= _BACKBONE_MAX_STEPS or now >= search_deadline:
+                raise _BackboneSearchExhausted(
+                    'Block graph search exceeded its budget. Simplify candidate edges while preserving entry reachability and the degree cap.'
+                )
+            steps += 1
+            all_reached = len(reached) == len(component)
+            if all_reached and (not connected or len(selected) == len(component) - 1):
+                return selected
+
+            remaining = set(available)
+            # A sole option for an unreached block or isolated root in a
+            # connected search already consumes degree.
+            required = set()
+            for node in component:
+                if node not in reached:
+                    options = incoming[node] & remaining
+                elif connected and not degree[node]:
+                    options = incident[node] & remaining
+                else:
+                    continue
+                if not options:
+                    return None
+                if len(options) == 1:
+                    required.update(options)
+            required_degree = Counter(node for index in required for node in endpoints[index])
+            if any(degree[node] + count > edge_cap for node, count in required_degree.items()):
+                return None
+
+            possible = selected | remaining
+            if len(_reachable_blocks(roots, _block_neighbors(edges, possible))) != len(component):
+                return None
+            if connected and len(_reachable_blocks(
+                component[:1], _block_neighbors(edges, possible, undirected=True),
+            )) != len(component):
+                return None
+            groups = _connected_groups(component, edges, selected) if all_reached else None
+            for index in available:
+                source, target = endpoints[index]
+                if groups is not None:
+                    if groups[source] == groups[target]:
+                        continue
+                elif ((source in reached) == (target in reached)
+                      or target in reached and edges[index]['edge_kind'] != 'bidirectional'):
+                    continue
+                # Try the highest-ranked crossing edge and leave edges outside
+                # the current cut available for later choices.
+                remaining.remove(index)
+                extended = selected | {index}
+                if _cycle(component, edges, extended):
+                    continue
+                new_degree = degree.copy()
+                new_degree.update((source, target))
+                result = visit(
+                    extended,
+                    tuple(item for item in available if item in remaining
+                          and all(new_degree[node] < edge_cap for node in endpoints[item])),
+                    reached | {source, target}, new_degree,
+                )
+                if result is not None:
+                    return result
+            return None
+
+        return visit(set(), tuple(candidates), roots, Counter())
+
+    if len(entries) == 1:
+        return search(nodes, entries, ranked, connected=False)
+
+    components = defaultdict(list)
+    component_by_node = _connected_groups(nodes, edges, ranked)
+    for node in nodes:
+        components[component_by_node[node]].append(node)
+    selected, bridge_searches = set(), []
+    # Resolve reachability within each candidate component before spending any
+    # of the shared budget on optional connectivity.
+    for root, component in components.items():
+        roots = entries.intersection(component)
+        local_edges = [index for index in ranked if component_by_node[endpoints[index][0]] == root]
+        forest = search(component, roots, local_edges, connected=False)
+        if forest is None:
+            return None
+        selected.update(forest)
+        if len(roots) > 1 and len(component) * edge_cap >= 2 * (len(component) - 1):
+            bridge_searches.append((component, roots, local_edges))
+    for component, roots, local_edges in bridge_searches:
+        try:
+            joined = search(component, roots, local_edges, connected=True)
+        except _BackboneSearchExhausted:
+            break  # Connectivity preference shares the budget and cannot invalidate a reachable forest.
+        if joined is not None:
+            selected.difference_update(local_edges)
+            selected.update(joined)
+    return selected
+
+
+def reduce_and_layer_block_graph(blocks, edges, edge_cap=4, allow_bidirectional_contraction=True, *, deadline=None):
+    """Reduce reviewed block relations to a reachable, degree-bounded contracted DAG."""
     nodes = [block['code'] for block in blocks]
     entries = {block['code'] for block in blocks if block['is_entry_block']}
     if not nodes or len(nodes) != len(set(nodes)) or edge_cap < 1:
         raise InvariantViolationError('Invalid block graph nodes or edge cap')
+    if not entries:
+        raise InvariantViolationError(
+            f'Block graph needs an entry to establish incoming reachability. unreachable_blocks={sorted(nodes)}'
+        )
     edges = [dict(edge) for edge in edges]
     pairs = set()
     for edge in edges:
@@ -169,72 +378,44 @@ def reduce_and_layer_block_graph(blocks, edges, edge_cap=4, allow_bidirectional_
         # These v1 fields describe historical atom-edge evidence, which direct
         # block planning does not produce.
         edge.update(similarity=0.0, hard_net=0, hard_constraint_count=0)
-    selected = set(range(len(edges)))
-    reasons = {}
+
     def rank(index):
         edge = edges[index]
         return (-edge['directness_score'], edge['from_block'], edge['to_block'])
-    def remove(index, reason):
-        selected.remove(index)
-        reasons[index] = reason
-    def incoming(node, subset):
-        groups = _contracted(nodes, edges, subset)
-        entry_groups = {groups[entry] for entry in entries}
-        return groups[node] in entry_groups or any(edges[index]['edge_kind'] == 'unidirectional' and groups[edges[index]['to_block']] == groups[node] for index in subset)
-    def connected(subset):
-        return all(_path(nodes[0], node, edges, subset, undirected=True) for node in nodes)
-    def degrees():
-        return Counter(node for index in selected for node in (edges[index]['from_block'], edges[index]['to_block']))
-    for index in sorted(list(selected), key=rank):
-        edge = edges[index]
-        if edge['edge_kind'] == 'unidirectional' and 3 <= edge['directness_score'] <= 4 and _path(edge['from_block'], edge['to_block'], edges, selected, exclude=index, threshold=edge['directness_score']):
-            remove(index, '同分以上替代路径')
-    for index in list(selected):
-        if edges[index]['directness_score'] < 3:
-            remove(index, '直接性得分不足')
-    top = {node: set(sorted([index for index in selected if node in (edges[index]['from_block'], edges[index]['to_block'])], key=rank)[:edge_cap]) for node in nodes}
-    for index in list(selected):
-        edge = edges[index]
-        if index not in top[edge['from_block']] or index not in top[edge['to_block']]:
-            remove(index, '未进入两端最高排名')
-    for node in nodes:
-        candidates = sorted([index for index, edge in enumerate(edges) if node in (edge['from_block'], edge['to_block'])], key=rank)
-        if candidates:
-            selected.add(candidates[0])
-    cycle = _cycle(nodes, edges, selected)
-    while cycle:
-        remove(max(cycle, key=rank), '缩点有向图去环')
-        cycle = _cycle(nodes, edges, selected)
-    groups = _contracted(nodes, edges, selected)
-    for node in nodes:
-        if node in entries or incoming(node, selected):
+
+    ranked = sorted(range(len(edges)), key=rank)
+    selected = _feasible_backbone(nodes, entries, edges, ranked, edge_cap, deadline=deadline)
+    if selected is None:
+        raise InvariantViolationError(_diagnose_infeasible_block_graph(nodes, entries, edges, edge_cap))
+    degree = Counter(node for index in selected for node in (edges[index]['from_block'], edges[index]['to_block']))
+    reasons = {}
+    for index in ranked:
+        if index in selected:
             continue
-        candidates = sorted(
-            (index for index, edge in enumerate(edges)
-             if index not in selected and edge['edge_kind'] == 'unidirectional'
-             and groups[edge['to_block']] == groups[node]),
-            key=rank,
-        )
-        choice = next((index for index in candidates if not _cycle(nodes, edges, selected | {index})), None)
-        if choice is None:
-            raise InvariantViolationError(f'Non-entry block {node} has no acyclic incoming candidate')
-        selected.add(choice)
-    while not connected(selected):
-        candidates = sorted([index for index, edge in enumerate(edges) if index not in selected and not _path(edge['from_block'], edge['to_block'], edges, selected, undirected=True)], key=rank)
-        choice = next((index for index in candidates if not _cycle(nodes, edges, selected | {index})), None)
-        if choice is None:
-            raise InvariantViolationError('Block graph cannot be connected without a cycle')
-        selected.add(choice)
-    while max(degrees().values(), default=0) > edge_cap + 1:
-        degree = degrees()
-        candidates = sorted([index for index in selected if max(degree[edges[index]['from_block']], degree[edges[index]['to_block']]) > edge_cap + 1], key=rank, reverse=True)
-        choice = next((index for index in candidates if connected(selected - {index}) and all(node in entries or incoming(node, selected - {index}) for node in nodes)), None)
-        if choice is None:
-            raise InvariantViolationError('Mandatory block graph exceeds the degree cap')
-        remove(choice, '恢复连线后修整度数')
+        edge = edges[index]
+        source, target, score = edge['from_block'], edge['to_block'], edge['directness_score']
+        if _cycle(nodes, edges, selected | {index}):
+            reasons[index] = '缩点有向图去环'
+        elif score < 3:
+            reasons[index] = '直接性得分不足'
+        elif edge['edge_kind'] == 'unidirectional' and score <= 4 and _path(
+            source, target, edges, selected, threshold=score,
+        ):
+            reasons[index] = '同分以上替代路径'
+        elif max(degree[source], degree[target]) >= edge_cap:
+            reasons[index] = '保留入门可达路径和度数上限'
+        else:
+            selected.add(index)
+            degree.update((source, target))
+
+    for index in reversed(ranked):
+        edge = edges[index]
+        score = edge['directness_score']
+        if (index in selected and edge['edge_kind'] == 'unidirectional' and 3 <= score <= 4
+                and _path(edge['from_block'], edge['to_block'], edges, selected, exclude=index, threshold=score)):
+            selected.remove(index)
+            reasons[index] = '同分以上替代路径'
     levels, groups = layers_for(nodes, edges, selected)
-    if not connected(selected) or any(not incoming(node, selected) for node in nodes):
-        raise InvariantViolationError('Final graph lacks connectivity or non-entry incoming edges')
     if any(edge['edge_kind'] == 'unidirectional' and levels[edge['from_block']] >= levels[edge['to_block']] for index, edge in enumerate(edges) if index in selected):
         raise InvariantViolationError('Final graph violates strict directed layers')
     shapes = {}

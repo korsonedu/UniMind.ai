@@ -11,6 +11,8 @@ from django.db import close_old_connections
 from jsonschema import validate
 
 from ai_engine.config import effective_llm_config, get_model_for_task, get_model_tier_for_operation
+from ai_engine.observability import runtime_observation
+from ai_engine.transport import current_provider_scope
 from ai_assistant.services.dsh_runtime import DshUnavailable
 from ai_assistant.services.runtime.fixed_tasks import run_structured
 from ai_assistant.services.runtime.scope import generation_scope, current_execution, check_execution
@@ -97,7 +99,8 @@ def callbacks(tools, executor, execution=None):
 
 @generation_scope()
 def generate(messages, operation, *, schema=None, tool_name='submit_result',
-             tools=(), executor=None, max_tokens=8192, max_requests=5, temperature=.7):
+             tools=(), executor=None, max_tokens=8192, max_requests=5, temperature=.7,
+             normalize_result=None, request_id=None, model_override=None, deadline=None, check_active=None):
     from backoffice.teaching_executor import TeachingExecutor
     tools = list(tools or [])
     if tools:
@@ -114,18 +117,35 @@ def generate(messages, operation, *, schema=None, tool_name='submit_result',
     groups = {}
     if len(tools) > 6:
         groups = {str(index // 6): tools[index:index + 6] for index in range(0, len(tools), 6)}
+    scope_deadline, scope_check = current_provider_scope() if request_id else (None, None)
+    deadlines = [value for value in (deadline, scope_deadline, current_execution()['deadline']) if value is not None]
+
+    def check_request():
+        if scope_check is not None:
+            scope_check()
+        if check_active is not None:
+            check_active()
+
     with callbacks(tools, executor, current_execution()) as bridge:
         internal = {'operation': operation, 'schema': TEXT_SCHEMA if schema is None else schema,
                     'name': tool_name if schema is not None else 'submit_text',
-                    'tier': get_model_tier_for_operation(operation) or 'fast',
+                    'tier': 'pro' if model_override else get_model_tier_for_operation(operation) or 'fast',
                     'tokens': min(max(1, int(max_tokens)), 8192),
                     'max_requests': min(max(1, int(max_requests)), 8) if tools else 1,
                     'thinking': config.get('thinking'), 'tools': tools, 'groups': groups,
-                    'deadline': current_execution()['deadline'], 'temperature': temperature,
+                    'deadline': min(deadlines), 'temperature': temperature,
                     'bridge': bridge,
+                    'normalize_result': normalize_result, 'request_id': request_id, 'model_override': model_override,
+                    'check_active': check_request if scope_check is not None or check_active is not None else None,
                     'instruction': '\n'.join(str(row.get('content') or '') for row in messages if row.get('role') == 'system')}
         prompt = json.dumps([row for row in messages if row.get('role') != 'system'], ensure_ascii=False)
-        return run_structured('server.generate', prompt, internal=internal)
+        if not request_id:
+            return run_structured('server.generate', prompt, internal=internal)
+        token = runtime_observation.set({**runtime_observation.get(), 'request_id': request_id})
+        try:
+            return run_structured('server.generate', prompt, internal=internal)
+        finally:
+            runtime_observation.reset(token)
 
 
 def chat_result(result):

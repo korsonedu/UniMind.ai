@@ -3,6 +3,7 @@
 import json
 import logging
 from collections import defaultdict
+from threading import local
 from time import monotonic
 from uuid import uuid4
 
@@ -12,17 +13,20 @@ from django.db import connection, transaction
 from django.utils import timezone
 
 from ai_assistant.models import ProjectSource
+from ai_assistant.services import dsh_generation
 from ai_assistant.services.facts.workbench_parsers import clean_resource_excerpt, flatten_toc_nodes
 from ai_assistant.services.ulr_config import ulr_enabled
-from ai_assistant.services.ulr_structured import StructuredProviderFailure
 from ai_engine.observability import log_ai_operation, observe_background, runtime_observation
 from ai_engine.service import AICallError
 from ai_engine.transport import provider_scope
 
 from . import incremental_graft, mother_tree_engine, source_corpus
 from .archetypes import get_profile
-from .build_state import build_lock_key, is_block_first_run
-from .canonical_ir import IR_VERSION, load_and_validate_canonical_ir
+from .build_state import (
+    CONTINUATION_KEY, WORKER_WINDOW_STOP, build_lock_key, can_claim_continuation, is_block_first_run,
+    pending_continuation,
+)
+from .canonical_ir import IR_VERSION, load_and_validate_canonical_ir, validate_result_storage
 from .exceptions import AIResponseError, InvariantViolationError, StaleBuildAttempt, WorkerTimeWindowExceeded
 from .graph_math import derive_step_anchored_interfaces
 from .models import (
@@ -212,7 +216,7 @@ def _locked_sources(sources):
     return rows
 
 
-def _write_evidence(build, result, atoms, memberships, sources, corpus):
+def _write_evidence(build, result, atoms, memberships, sources, corpus, *, updating=False):
     source_by_id = {str(source.pk): source for source in sources}
     chunks = {(str(source.pk), chunk.chunk_index): chunk for source in sources for chunk in source.chunks.all()}
     cited_chunks = {
@@ -225,7 +229,17 @@ def _write_evidence(build, result, atoms, memberships, sources, corpus):
         (str(source.pk), node['node_id']): node
         for source in sources for node in flatten_toc_nodes(source.toc_tree)
     }
-    rows = []
+    def evidence_key(row):
+        return row.project_source_id, row.block_id, row.atom_id, row.source_node_id, row.source_chunk_id
+
+    existing = {}
+    if updating:
+        # Grafting can promote a suggestion that already has the citation's unique key.
+        existing = {evidence_key(row): row for row in build.source_alignments.filter(
+            project_source__in=sources, atom__isnull=False, source_chunk__isnull=False,
+        )}
+    rows, promoted = [], []
+    now = timezone.now()
     for data in result.atoms:
         atom = atoms[data['code']]
         for key in data['evidence_chunk_keys']:
@@ -239,7 +253,7 @@ def _write_evidence(build, result, atoms, memberships, sources, corpus):
             if chunk.content != original.content:
                 raise GraftConflictError('构建所用的资料内容已更新，请重新执行。')
             node = by_node.get((source_id, original.section_node_id), {})
-            rows.append(SourceAlignment(
+            evidence = SourceAlignment(
                 build=build, project_source=source, source_chunk=chunk,
                 block=memberships[data['code']], atom=atom,
                 source_node_id=original.section_node_id,
@@ -248,13 +262,23 @@ def _write_evidence(build, result, atoms, memberships, sources, corpus):
                 excerpt_quote=clean_resource_excerpt(chunk.content, max_len=300),
                 alignment_role=_default_role_for_source(source.source_type),
                 match_reason=MOTHER_TREE_EVIDENCE_REASON, confidence=1.0,
-            ))
+            )
+            if prior := existing.get(evidence_key(evidence)):
+                prior.match_reason = evidence.match_reason
+                prior.confidence = evidence.confidence
+                prior.updated_at = now
+                promoted.append(prior)
+            else:
+                rows.append(evidence)
     SourceAlignment.objects.bulk_create(rows)
+    SourceAlignment.objects.bulk_update(promoted, ('match_reason', 'confidence', 'updated_at'))
 
 
 @transaction.atomic
 def _persist(build, result, *, corpus=None, sources=()):
     """Atomically publish an engine result or a validated canonical import."""
+    if corpus is not None:
+        validate_result_storage(result)
     locked = KnowledgeTreeBuild.objects.select_for_update().get(pk=build.pk)
     if build.run_id is not None and (locked.run_id != build.run_id or locked.status != build.status):
         raise StaleBuildAttempt('build changed before publication')
@@ -295,7 +319,7 @@ class BuildCheckpoint(dict):
         self.run_id = build.run_id
         self.deadline = deadline
         self.replayed = True
-        self.next_owner_check = 0.0
+        self.owner_checks = local()
 
     def _owner(self):
         return KnowledgeTreeBuild.objects.filter(pk=self.build.pk, status='RUNNING', run_id=self.run_id)
@@ -308,10 +332,10 @@ class BuildCheckpoint(dict):
 
     def check_owner(self):
         now = monotonic()
-        if now >= self.next_owner_check:
+        if now >= getattr(self.owner_checks, 'next_check', 0.0):
             if not self._owner().exists():
                 raise StaleBuildAttempt('build ownership changed')
-            self.next_owner_check = now + 1
+            self.owner_checks.next_check = now + 1
 
     def expired(self):
         return self.deadline is not None and monotonic() >= self.deadline
@@ -340,7 +364,10 @@ class BuildCheckpoint(dict):
     def __setitem__(self, key, value):
         with transaction.atomic():
             locked = self._locked_owner()
-            self._write_snapshot(locked, {key: value})
+            snapshot = {key: value}
+            if CONTINUATION_KEY in locked.checkpoint:
+                snapshot[CONTINUATION_KEY] = locked.checkpoint[CONTINUATION_KEY]
+            self._write_snapshot(locked, snapshot)
 
     @transaction.atomic
     def begin_block(self, fingerprint, code):
@@ -350,12 +377,14 @@ class BuildCheckpoint(dict):
         saved = value[mother_tree_engine.CHECKPOINT_KEY]
         stages = saved['stages']
         internals = stages.get('block_internals', {})
-        order = stages['blocks_and_graph']['generation_order']
-        next_code = next((item for item in order if item not in internals), None)
-        if saved['fingerprint'] != fingerprint or code != next_code:
+        graph = stages['blocks_and_graph']
+        predecessors = mother_tree_engine._predecessors(graph).get(code, ())
+        if (saved['fingerprint'] != fingerprint or code not in graph['generation_order']
+                or code in internals or not all(source in internals for source in predecessors)):
             raise StaleBuildAttempt('block no longer matches the current checkpoint')
         attempt_id = str(uuid4())
-        value['active_block_attempt'] = {'fingerprint': fingerprint, 'block_code': code, 'attempt_id': attempt_id}
+        value.pop('active_block_attempt', None)  # Checkpoints from the serial worker.
+        value.setdefault('active_block_attempts', {})[code] = attempt_id
         locked.save(update_fields=['checkpoint', 'updated_at'])
         return attempt_id
 
@@ -364,55 +393,64 @@ class BuildCheckpoint(dict):
         locked = self._locked_owner()
         value = locked.checkpoint
         saved = value[mother_tree_engine.CHECKPOINT_KEY]
-        expected = {'fingerprint': fingerprint, 'block_code': code, 'attempt_id': attempt_id}
-        if saved['fingerprint'] != fingerprint or value.get('active_block_attempt') != expected:
+        attempts = value.get('active_block_attempts', {})
+        if saved['fingerprint'] != fingerprint or attempts.get(code) != attempt_id:
             raise StaleBuildAttempt('block attempt is no longer current')
         saved['stages'].setdefault('block_internals', {})[code] = generated
-        del value['active_block_attempt']
+        del attempts[code]
         self._write_snapshot(locked, value)
+        logger.info('Block saved build_id=%s block_code=%s attempt_id=%s', self.build.pk, code, attempt_id)
 
-    def run_block(self, fingerprint, code, generate):
-        observation = runtime_observation.get()
-        try:
-            for is_retry in (False, True):
-                attempt_id = self.begin_block(fingerprint, code)
-                observation.update(block_code=code, block_attempt_id=attempt_id)
-                try:
-                    generated = generate()
-                except (AICallError, StructuredProviderFailure) as exc:
-                    transient = exc.upstream_status in (429, 503) or (
-                        exc.retryable and exc.error_category in ('connect_timeout', 'read_idle_timeout', 'stream_stall')
-                    )
-                    if is_retry or not transient or self.expired():
-                        raise
-                    logger.info('Retrying block build_id=%s block_code=%s attempt_id=%s reason=%s',
-                                self.build.pk, code, attempt_id, exc.error_category)
-                    continue
-                self.save_block(fingerprint, code, attempt_id, generated)
-                logger.info('Block saved build_id=%s block_code=%s attempt_id=%s', self.build.pk, code, attempt_id)
-                return generated
-        finally:
-            observation.pop('block_code', None)
-            observation.pop('block_attempt_id', None)
+    def pause(self, *, retry_delay=None):
+        from .tasks import dispatch_build_continuation
 
-    def stop(self, status, reason, message=''):
+        with transaction.atomic():
+            locked = self._owner().select_for_update().first()
+            if locked is not None:
+                checkpoint = locked.checkpoint
+                count = checkpoint.get(CONTINUATION_KEY, {}).get('count', 0)
+                schedule = count < settings.KNOWLEDGE_TREE_MAX_CONTINUATIONS
+                state = {'count': count + int(schedule)}
+                if schedule:
+                    state.update(token=str(self.run_id), dispatched=False)
+                    if retry_delay:
+                        state['not_before'] = timezone.now().timestamp() + retry_delay
+                checkpoint[CONTINUATION_KEY] = state
+                checkpoint.pop('active_block_attempts', None)
+                checkpoint.pop('active_block_attempt', None)
+                locked.status = KnowledgeTreeBuild.Status.PAUSED
+                locked.run_id = None
+                locked.stop_reason = WORKER_WINDOW_STOP
+                locked.error_message = ''
+                locked.save(update_fields=['status', 'run_id', 'stop_reason', 'error_message', 'checkpoint', 'updated_at'])
+                if schedule:
+                    dispatch_build_continuation(locked.pk, state['token'], using=locked._state.db)
+                logger.info('Build paused build_id=%s build_run_id=%s continuation_count=%s scheduled=%s',
+                            locked.pk, self.run_id, state['count'], schedule)
+        self.build.refresh_from_db()
+
+    def stop(self, status, reason, message='', *, request_id=None):
         changed = self._owner().update(status=status, run_id=None, stop_reason=reason, error_message=message,
                                        updated_at=timezone.now())
         if changed:
-            logger.info('Build stopped build_id=%s build_run_id=%s status=%s reason=%s',
-                        self.build.pk, self.run_id, status, reason)
+            logger.info('Build stopped build_id=%s build_run_id=%s status=%s reason=%s request_id=%s',
+                        self.build.pk, self.run_id, status, reason, request_id)
         self.build.refresh_from_db()
 
 
-def run_build(build_id, progress=None, *, redelivered=False, deadline=None):
+def run_build(build_id, progress=None, *, redelivered=False, deadline=None, continuation=None):
     if connection.vendor != 'postgresql':
-        return _run_build(build_id, progress, resume_running=False, deadline=deadline)
+        return _run_build(build_id, progress, redelivered=redelivered, deadline=deadline, continuation=continuation)
     # The database releases the session lock when the worker exits.
     key = build_lock_key(build_id)
     with connection.cursor() as cursor:
         cursor.execute('SELECT pg_try_advisory_lock(%s)', [key])
         if not cursor.fetchone()[0]:
-            if not redelivered:
+            if continuation is not None:
+                build = KnowledgeTreeBuild.objects.get(pk=build_id)
+                if not can_claim_continuation(build, continuation, redelivered=redelivered):
+                    return build
+            elif not redelivered:
                 build = KnowledgeTreeBuild.objects.only('status').get(pk=build_id)
                 if build.status in (KnowledgeTreeBuild.Status.PAUSED, KnowledgeTreeBuild.Status.CANCELLED):
                     return build
@@ -420,19 +458,29 @@ def run_build(build_id, progress=None, *, redelivered=False, deadline=None):
                     raise InvariantViolationError('build is already running')
             cursor.execute('SELECT pg_advisory_lock(%s)', [key])
     try:
-        return _run_build(build_id, progress, resume_running=redelivered, deadline=deadline)
+        return _run_build(build_id, progress, redelivered=redelivered, deadline=deadline, continuation=continuation)
     finally:
         with connection.cursor() as cursor:
             cursor.execute('SELECT pg_advisory_unlock(%s)', [key])
 
 
 @transaction.atomic
-def _claim_build(build_id, *, native, resume_running):
+def _claim_build(build_id, *, native, resume_running, continuation):
     statuses = KnowledgeTreeBuild.Status
     builds = KnowledgeTreeBuild.objects.filter(pk=build_id)
     changes = dict(status=statuses.RUNNING, run_id=uuid4(), updated_at=timezone.now())
     if native:
         changes['requires_ulr'] = True
+    if continuation is not None:
+        build = builds.select_for_update().get()
+        if ((build.requires_ulr and not native)
+                or not can_claim_continuation(build, continuation, redelivered=resume_running)):
+            return build, False
+        build.checkpoint[CONTINUATION_KEY]['claimed_run_id'] = str(changes['run_id'])
+        changes['checkpoint'] = build.checkpoint
+        if builds.filter(status=build.status, run_id=build.run_id, updated_at=build.updated_at).update(**changes):
+            return builds.get(), True
+        return builds.get(), False
     if builds.filter(status=statuses.PENDING).update(**changes):
         return builds.get(), True
     build = builds.first()
@@ -441,16 +489,23 @@ def _claim_build(build_id, *, native, resume_running):
     if build.status in (statuses.PAUSED, statuses.CANCELLED) or (resume_running and build.status == statuses.COMPLETED):
         return build, False
     if resume_running and build.status == statuses.RUNNING and (build.requires_ulr or is_block_first_run(build)):
+        if build.checkpoint.get(CONTINUATION_KEY, {}).get('claimed_run_id') == str(build.run_id):
+            return build, False
         if builds.filter(status=statuses.RUNNING, run_id=build.run_id).update(**changes):
             return builds.get(), True
         return builds.get(), False
     raise InvariantViolationError('build must be PENDING to start')
 
 
-def _run_build(build_id, progress, *, resume_running, deadline):
+def _run_build(build_id, progress, *, redelivered, deadline, continuation):
     native = ulr_enabled()
-    build, claimed = _claim_build(build_id, native=native, resume_running=resume_running)
+    resume_running = redelivered and connection.vendor == 'postgresql'
+    build, claimed = _claim_build(build_id, native=native, resume_running=resume_running, continuation=continuation)
     if not claimed:
+        if redelivered and (state := pending_continuation(build)):
+            from .tasks import dispatch_build_continuation
+
+            dispatch_build_continuation(build.pk, state['token'], using=build._state.db)
         return build
     logger.info('Build claimed build_id=%s build_run_id=%s', build.pk, build.run_id)
     with observe_background('ulr' if native else 'legacy', f'build:{build.pk}',
@@ -489,7 +544,7 @@ def _build_stages(build, progress, *, native, deadline):
             log_ai_operation('knowledge_tree.worker_guard', False, (monotonic() - started) * 1000, 'runtime_mismatch',
                              metadata={'kind': 'build_local', 'attempts': 0})
             raise InvariantViolationError('build requires an ULR worker')
-        if build.checkpoint and mother_tree_engine.CHECKPOINT_KEY not in build.checkpoint:
+        if build.checkpoint.keys() - {CONTINUATION_KEY} and mother_tree_engine.CHECKPOINT_KEY not in build.checkpoint:
             if build.checkpoint.get('version') != 1:
                 raise InvariantViolationError('unsupported knowledge build checkpoint')
             # The previous engine's stage values cannot be replayed by the IR engine.
@@ -500,12 +555,17 @@ def _build_stages(build, progress, *, native, deadline):
             not sources or any(not document.chunks for document in corpus.documents)
         ):
             raise InvariantViolationError(source_corpus.MISSING_SOURCE_TEXT)
+        block_concurrency = settings.KNOWLEDGE_TREE_BLOCK_CONCURRENCY
+        block_operation = mother_tree_engine.PROMPT_OPERATIONS['block_internals']
+        if connection.in_atomic_block or (not native and dsh_generation.enabled(block_operation)):
+            block_concurrency = 1
         with provider_scope(deadline=deadline, check_active=checkpoint.check_owner):
             result = mother_tree_engine.run_mother_tree_pipeline(
                 subject=build.subject, corpus=corpus, requirements=build.requirements,
                 archetype=build.archetype, requested_track=build.build_track,
                 checkpoint_store=checkpoint, on_stage=lambda name: stage(STAGE_NAMES[name]),
-                on_block=checkpoint.run_block,
+                on_block_start=checkpoint.begin_block, on_block_complete=checkpoint.save_block,
+                block_concurrency=block_concurrency,
             )
         checkpoint.check_window()
         _persist(build, result, corpus=corpus, sources=sources)
@@ -535,12 +595,16 @@ def _build_stages(build, progress, *, native, deadline):
         if isinstance(exc, (WorkerTimeWindowExceeded, SoftTimeLimitExceeded)) or (
             reason == 'attempt_deadline_exceeded' and checkpoint.expired()
         ):
-            checkpoint.stop(KnowledgeTreeBuild.Status.PAUSED, 'worker_time_window')
+            checkpoint.pause(retry_delay=getattr(exc, 'retry_delay', None))
             return build
         # Preserve the original exception at the orchestration boundary.
-        failure = AIResponseError(str(exc)) if isinstance(exc, AICallError) else exc
+        failure = exc
+        if isinstance(exc, AICallError):
+            failure = AIResponseError(str(exc))
+            failure.request_id = exc.request_id
+            failure.error_category = exc.error_category
         message = f'{build.current_stage}: {type(failure).__name__}: {failure}'
-        checkpoint.stop(KnowledgeTreeBuild.Status.FAILED, reason, message)
+        checkpoint.stop(KnowledgeTreeBuild.Status.FAILED, reason, message, request_id=getattr(failure, 'request_id', None))
         if build.status == KnowledgeTreeBuild.Status.CANCELLED:
             return build
         if failure is not exc:
@@ -641,13 +705,14 @@ def run_incremental_graft(build, new_sources, *, ask_fn=None, embed_fn=None):
         if original.status != KnowledgeTreeBuild.Status.COMPLETED:
             raise GraftConflictError('仅可为已完成的知识母树追加资料。')
         linked_sources = _linked_sources(original)
-        linked_ids = {source.pk for source in linked_sources}
-        new_sources = [source for source in new_sources if source.pk not in linked_ids]
-        if not new_sources:
-            return _graft_summary(original)
+        linked_by_id = {source.pk: source for source in linked_sources}
+        requested = {source.pk: linked_by_id.get(source.pk, source) for source in new_sources}
         ready_sources = [source for source in linked_sources if source.status == ProjectSource.Status.READY]
         corpus = source_corpus.build_corpus_from_project_sources(ready_sources)
         existing_ir = _export_tree(original, corpus)
+        new_sources = incremental_graft.ungrounded_sources(existing_ir, requested.values())
+        if not new_sources:
+            return _graft_summary(original)
 
     new_corpus = source_corpus.build_corpus_from_project_sources(new_sources)
     if any(not document.chunks for document in new_corpus.documents):
@@ -662,6 +727,7 @@ def run_incremental_graft(build, new_sources, *, ask_fn=None, embed_fn=None):
             existing_ir, new_corpus, ask_fn=ask_fn, embed_fn=embed_fn, requirements=original.requirements,
         )
     result = load_and_validate_canonical_ir(graft.tree_ir)
+    validate_result_storage(result)
     matched = sum(
         bool(set(atom['evidence_chunk_keys']) - old_evidence[atom['code']])
         for atom in result.atoms if atom['code'] in old_evidence
@@ -669,13 +735,13 @@ def run_incremental_graft(build, new_sources, *, ask_fn=None, embed_fn=None):
     with transaction.atomic():
         locked = KnowledgeTreeBuild.objects.select_for_update().get(pk=build.pk)
         if (locked.status != original.status or locked.version != original.version
-                or set(locked.sources.values_list('pk', flat=True)) != linked_ids):
+                or set(locked.sources.values_list('pk', flat=True)) != linked_by_id.keys()):
             raise GraftConflictError('知识母树或关联资料已更新，请重新追加。')
         current_sources = _locked_sources([*ready_sources, *new_sources])
         new_ids = {source.pk for source in new_sources}
         current_new = [source for source in current_sources if source.pk in new_ids]
         atoms, memberships = _write_graph(locked, result, updating=True)
-        _write_evidence(locked, result, atoms, memberships, current_new, new_corpus)
+        _write_evidence(locked, result, atoms, memberships, current_new, new_corpus, updating=True)
         locked.sources.add(*current_new)
         locked.version += 1
         locked.stats = result.stats

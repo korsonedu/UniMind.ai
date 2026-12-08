@@ -43,6 +43,10 @@ class SourceChunkItem:
     page_number: int | None = None
     slide_number: int | None = None
 
+    def __post_init__(self):
+        path = (self.heading_path,) if isinstance(self.heading_path, str) else self.heading_path
+        object.__setattr__(self, 'heading_path', tuple(text for part in path if (text := part.strip())))
+
 
 @dataclass(frozen=True)
 class SourceDocumentItem:
@@ -134,15 +138,13 @@ def build_corpus_from_project_sources(sources):
             heading_path = getattr(chunk, "heading_path", None)
             if not heading_path:
                 heading_path = getattr(chunk, "heading", "") or ()
-            if isinstance(heading_path, str):
-                heading_path = (heading_path,)
             section_id = getattr(chunk, "section_node_id", None)
             items.append(SourceChunkItem(
                 cite_key=f"{alias}#C{chunk.chunk_index}",
                 source_id=source_id, source_title=source.title, source_type=source.source_type,
                 chunk_index=chunk.chunk_index,
                 section_node_id=str(chunk.chunk_index if section_id in (None, "") else section_id),
-                heading_path=tuple(heading_path),
+                heading_path=heading_path,
                 locator_label=getattr(chunk, "locator_label", "") or f"Chunk {chunk.chunk_index}",
                 content=chunk.content, char_count=len(chunk.content),
                 start_seconds=getattr(chunk, "start_seconds", None),

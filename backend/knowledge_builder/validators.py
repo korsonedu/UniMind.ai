@@ -162,7 +162,10 @@ def validate_edges(edges, atoms, profile, *, strict_rules=False):
     for code, degree in contrast_degree.items():
         if degree > 5:
             errors.append(f"R3 {code}: contrast degree {degree} exceeds 5")
-    if edges and contrast_count / len(edges) > profile.max_contrast_ratio:
+    # In a small block, one real comparison can exceed the fractional cap
+    # even when every available pair already has a teaching relationship.
+    small_block_comparison = len(atom_map) <= 3 and contrast_count == 1 and profile.max_contrast_ratio > 0
+    if edges and not small_block_comparison and contrast_count / len(edges) > profile.max_contrast_ratio:
         errors.append(f"R3 contrast ratio exceeds profile maximum {profile.max_contrast_ratio}")
     if strict_rules:
         for code, atom in atom_map.items():

@@ -110,9 +110,23 @@ class CircuitBreakerTests(TestCase):
         def _delete(key):
             store.pop(key, None)
 
+        def _add(key, value, timeout=None):
+            if key in store:
+                return False
+            store[key] = value
+            return True
+
+        def _incr(key):
+            if key not in store:
+                raise ValueError('Key not found')
+            store[key] += 1
+            return store[key]
+
         mock.get.side_effect = _get
         mock.set.side_effect = _set
         mock.delete.side_effect = _delete
+        mock.add.side_effect = _add
+        mock.incr.side_effect = _incr
         return mock
 
     def test_closed_allows_request(self):

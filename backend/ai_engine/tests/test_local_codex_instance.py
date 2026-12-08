@@ -79,3 +79,37 @@ def test_offline_model_config_without_a_django_settings_module(monkeypatch):
 
     assert instance_codex_config() is None
     assert get_model_for_task()['model'] == 'offline-model'
+
+
+def test_knowledge_draft_custom_compute_uses_native_projection_and_keeps_diagnostics(codex_instance, monkeypatch):
+    import json
+
+    from knowledge_builder.exceptions import AIResponseError
+    from knowledge_builder.prompts import ask
+
+    codex_instance.UNIMIND_DSH_GENERATION_ENABLED = True
+    draft = {
+        'modules': [{'code': 'M1', 'title': '路由', 'parent_code': '', 'path': '路由', 'depth': 1, 'order': 0}],
+        'blocks': [{'code': 'B1', 'module_code': 'M1', 'short_title': '路由', 'core_question': '如何路由？',
+                    'is_entry_block': True, 'source_node_refs': []}],
+    }
+    arguments = json.dumps(draft)
+
+    def provider(config, *, json, attempt, **_):
+        assert config['model'] == 'codex' and config['credential_source'] == 'local_codex'
+        assert attempt.trace['request_id'] == 'codex-draft-test'
+        tool, = json['tools']
+        assert tool['function']['name'] == 'plan_blocks'
+        assert 'path' not in tool['function']['parameters']['properties']['modules']['items']['properties']
+        return {'choices': [{'finish_reason': 'tool_calls', 'message': {'tool_calls': [{
+            'id': 'fixture-call', 'function': {'name': 'plan_blocks', 'arguments': arguments},
+        }]}}]}
+
+    monkeypatch.setattr('ai_engine.service.run_codex_execution', provider)
+    options = dict(max_attempts=1, request_id='codex-draft-test')
+    assert ask('plan_blocks', {'subject': '网络'}, **options) == draft
+    arguments = '{"modules":'
+    with pytest.raises(AIResponseError) as error:
+        ask('plan_blocks', {'subject': '网络'}, **options)
+    assert error.value.error_category == 'json_syntax_error'
+    assert error.value.request_id == 'codex-draft-test'

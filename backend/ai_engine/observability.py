@@ -44,6 +44,11 @@ def resolve_trace_id(explicit: Any = None, *, fallback: Any = None) -> str:
     return str(uuid4())
 
 
+def resolve_request_id(explicit=None):
+    return (normalize_trace_id(explicit) or normalize_trace_id(runtime_observation.get().get('request_id'))
+            or str(uuid4()))
+
+
 @contextmanager
 def observe_runtime(runtime, request_id, *, trace_id=None, attempt_id=None, **source):
     resolved_trace = resolve_trace_id(trace_id, fallback=request_id)
@@ -202,3 +207,11 @@ def record_schema_event(
         success,
         meta,
     )
+
+
+def record_projected_fields(operation, count, *, request_id=None):
+    if count:
+        bucket = timezone.now().strftime('%Y%m%d%H')
+        _safe_incr(f'ai:schema:{operation}:{bucket}:projected_fields', amount=count)
+        record_schema_event(operation, 'draft_projection', True,
+                            metadata={'request_id': request_id, 'projected_fields': count})

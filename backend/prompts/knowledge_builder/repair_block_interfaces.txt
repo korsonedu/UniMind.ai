@@ -1,0 +1,1 @@
+只提交修复后的 interface_bindings。沿用已给出的教学细点、学习步骤和前置块信息。为 predecessors 中每个前置块至少写一条实际承接。from_atom 原样使用该前置块中给出的核心细点编号，to_atom 原样使用当前块细点编号。interface_role 取 prerequisite_handoff、application_transfer、diagnostic_escalation 或 contrast_bridge，bridge_explanation 说明目标细点具体怎样使用来源知识。每对细点只提交一次，保留已有正确承接。

@@ -144,10 +144,11 @@ def local_codex_attempt_headers(headers, attempt):
 class CodexExecutionError(Exception):
     """A failed asynchronous execution whose HTTP status query succeeded."""
 
-    def __init__(self, error_category, *, upstream_status):
+    def __init__(self, error_category, *, upstream_status, retry_after=None):
         super().__init__('本地 Codex 执行未完成。')
         self.error_category = error_category
         self.upstream_status = upstream_status
+        self.retry_after = retry_after
         self.retryable = error_category in {'rate_limit', 'upstream_5xx'}
         self.status_code = 503 if self.retryable else 502
 
@@ -175,7 +176,7 @@ def _check_codex_execution_result(envelope):
         else 'upstream_5xx' if status >= 500
         else 'upstream_4xx'
     )
-    raise CodexExecutionError(category, upstream_status=status)
+    raise CodexExecutionError(category, upstream_status=status, retry_after=error.get('retry_after'))
 
 
 def run_codex_execution(config, *, headers, json, attempt):

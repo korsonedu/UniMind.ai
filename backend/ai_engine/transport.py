@@ -17,6 +17,8 @@ from urllib3.exceptions import ReadTimeoutError
 from . import AIExecutionCancelled
 
 
+MAX_PROVIDER_RETRY_WAIT_SECONDS = 4
+
 _attempt = ContextVar('model_transport_attempt', default=None)
 _scope = ContextVar('model_provider_scope', default=(None, None))
 

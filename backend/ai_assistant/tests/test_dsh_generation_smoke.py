@@ -128,7 +128,7 @@ def test_collector_preserves_transport_failure_without_retrying(collect_block, c
 
 
 @pytest.mark.parametrize(('arguments', 'finish_reason', 'category'), [
-    ('{"score": 1}', None, 'incomplete'), ('{"score":', 'tool_calls', 'invalid_json'),
+    ('{"score": 1}', None, 'incomplete'), ('{"score":', 'tool_calls', 'json_syntax_error'),
     ('{"score": NaN}', 'tool_calls', 'non_finite_number'), ('{"score": "1"}', 'tool_calls', 'schema_validation'),
 ])
 def test_collector_rejects_unvalidated_tool_output(collect_block, arguments, finish_reason, category):
@@ -374,3 +374,102 @@ def test_teaching_executor_rechecks_current_admin_and_content(settings):
     settings.UNIMIND_CONTENT_INSTITUTION_ID = str(scope.pk)
     with pytest.raises(PermissionError):
         executor.check_dsh_scope()
+
+
+def test_dsh_knowledge_draft_projects_legacy_fields_before_local_validation(settings, monkeypatch, tmp_path, caplog):
+    import json
+    import sys
+
+    from ai_assistant.services.runtime import fixed_tasks
+    from ai_assistant.services.runtime.ulr_structured import StructuredProviderFailure
+    from knowledge_builder.exceptions import AIResponseError, StaleBuildAttempt
+    from knowledge_builder.prompts import ask
+
+    settings.DEBUG = True
+    settings.UNIMIND_LEARNING_RUNTIME = 'legacy'
+    settings.UNIMIND_DSH_GENERATION_ENABLED = True
+    settings.UNIMIND_DSH_PYTHON = sys.executable
+    settings.UNIMIND_DSH_STATE_DIR = str(tmp_path)
+    settings.UNIMIND_DSH_FIXTURE_URL = 'http://127.0.0.1:50000/v1/messages'
+    legacy = {
+        'modules': [{'code': 'M1', 'parent_code': '', 'title': '路由 > 常规',
+                     'path': '路由 > 常规', 'depth': 1, 'order': 0.0}],
+        'blocks': [{'code': 'B1', 'module_code': 'M1', 'short_title': '常规路由', 'core_question': '如何路由？',
+                    'is_entry_block': True, 'source_node_refs': []}],
+    }
+    requests = []
+    deadline = monotonic() + 30
+
+    class Process:
+        returncode = 0
+
+        def __init__(self, *_args, **_kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            pass
+
+        def communicate(self, payload, *, timeout):
+            request = json.loads(payload)
+            requests.append(request)
+            return json.dumps({'status': 200, 'result': legacy}).encode(), b''
+
+    monkeypatch.setattr(fixed_tasks.subprocess, 'Popen', Process)
+    caplog.set_level('INFO', logger='ai_engine.observability')
+    options = dict(max_attempts=1, model_override='deepseek-v4-pro', deadline=deadline, request_id='dsh-draft-test')
+    assert ask('plan_blocks', {'subject': '网络'}, **options) == legacy
+    policy = requests[0]['context']['model_policy']
+    assert (policy['model'], policy['tier'], policy['deadline']) == ('deepseek-v4-pro', 'pro', deadline)
+    module_schema = requests[0]['context']['tools'][0]['function']['parameters']['properties']['modules']['items']
+    assert module_schema['additionalProperties'] is True and 'path' not in module_schema['properties']
+    assert any('projected_fields' in row.message and 'dsh-draft-test' in row.message for row in caplog.records)
+
+    legacy['blocks'][0]['invented_field'] = True
+    with pytest.raises(AIResponseError, match='invented_field') as raised:
+        ask('plan_blocks', {'subject': '网络'}, **options)
+    assert raised.value.parsed_payload == legacy and raised.value.request_id == 'dsh-draft-test'
+
+    cleanup = []
+    timed_out = False
+
+    class CancelledProcess(Process):
+        pid = 100
+        running = False
+
+        def __enter__(self):
+            type(self).running = True
+            return self
+
+        def poll(self):
+            return None if self.running else -9
+
+        def communicate(self, payload=None, *, timeout=None):
+            if timed_out and payload is not None:
+                raise fixed_tasks.subprocess.TimeoutExpired('fixture', timeout)
+            assert payload is None and not self.running
+            cleanup.append('reaped')
+
+        def __exit__(self, *_args):
+            assert not self.running and cleanup == ['terminated', 'reaped']
+
+    def killpg(pid, sig):
+        assert pid == CancelledProcess.pid
+        CancelledProcess.running = False
+        cleanup.append('terminated')
+
+    def check_active():
+        if CancelledProcess.running:
+            raise StaleBuildAttempt('已取消')
+
+    monkeypatch.setattr(fixed_tasks.os, 'killpg', killpg)
+    monkeypatch.setattr(fixed_tasks.subprocess, 'Popen', CancelledProcess)
+    with pytest.raises(StaleBuildAttempt, match='已取消'):
+        ask('plan_blocks', {'subject': '网络'}, check_active=check_active, **options)
+    cleanup.clear()
+    timed_out = True
+    with pytest.raises(StructuredProviderFailure) as interrupted:
+        ask('plan_blocks', {'subject': '网络'}, **options)
+    assert interrupted.value.error_category == 'attempt_deadline_exceeded'
