@@ -5,7 +5,6 @@ import unicodedata
 
 from .source_corpus import CITE_KEY_PATTERN
 
-BRANCH_TERMS = ("分支", "分流", "路由", "鉴别", "诊断", "决策")
 GOAL_TYPES = {"概念辨析", "公式推导", "实操计算", "机制分析", "对比区分", "综合应用", "操作方法", "排错诊断"}
 COGNITIVE_LEVELS = {"记忆", "理解", "应用", "分析", "评价"}
 ATOM_KINDS = ("概念", "制度分类", "理论", "模型", "公式计算", "比较辨析")
@@ -16,10 +15,6 @@ RICH_ATOM_FIELDS = ("kind", "overview_role", "point_question", "parent_question"
 
 def _nonempty(value):
     return isinstance(value, str) and bool(value.strip())
-
-
-def _branch_role(value):
-    return any(term in value for term in BRANCH_TERMS)
 
 
 def validate_atoms(atoms, modules, profile, *, require_rich=False, atom_blocks=None):
@@ -73,10 +68,6 @@ def validate_atoms(atoms, modules, profile, *, require_rich=False, atom_blocks=N
         if module_code not in module_map:
             errors.append(f"{code}: unknown module_code {module_code!r}")
             continue
-        module = module_map[module_code]
-        branch_text = f"{module['title']} {atom['name']} {atom.get('goal_type', '')}"
-        if profile.require_branch_condition and _branch_role(branch_text) and not _nonempty(atom.get("branch_condition")):
-            errors.append(f"{code}: diagnostic/decision atom requires branch_condition")
         ancestors = set()
         while module_code:
             if module_code in ancestors or module_code not in module_map:
@@ -242,8 +233,6 @@ def validate_steps(plan, atoms, edges, profile):
                 adjacency[source].append(target)
         adjacencies.append(adjacency)
         lines_count += len(step["intra_lines"])
-        if profile.require_branch_condition and _branch_role(step["step_role"]) and not _nonempty(step.get("branch_condition")):
-            errors.append(f"step {index + 1}: branching step requires branch_condition")
     frequency = Counter(memberships)
     missing = sorted(set(atom_map) - set(memberships))
     duplicated = sorted(code for code, value in frequency.items() if value > 1)
@@ -273,8 +262,6 @@ def validate_steps(plan, atoms, edges, profile):
                 f"same-step strong edge lacks directed intra-line path: {source} -> {target} "
                 f"(move {target} to a later step than {source}, or add progression intra_line {source}->{target} in step {positions[source] + 1})"
             )
-    if profile.require_branch_condition and len(steps) >= 2 and not any(_nonempty(step.get("branch_condition")) for step in steps):
-        errors.append("diagnostic plan: at least one branching step requires branch_condition")
     summary = plan.get("narrative_summary", "")
     for code in core_codes:
         if code in atom_map and atom_map[code]["name"] not in summary:

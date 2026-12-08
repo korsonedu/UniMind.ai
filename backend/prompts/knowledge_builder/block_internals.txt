@@ -8,4 +8,4 @@ plan.steps 按学习顺序覆盖块内全部细点一次。单细点用一步，
 
 interface_bindings 为 predecessors 中每个来源块至少提供一条具体承接，from_block 必须来自 predecessors，from_atom 只能从该前置块的 core_atoms 选，to_atom 必须属于当前块，target_step_index 从 1 开始且指向实际包含 to_atom 的步骤。bridge_explanation 明确说明该步骤如何用到来源知识；interface_role 选择前置交接、应用迁移、诊断升级或辨析衔接对应的结构化值。同一原子对只写一次。没有前置块时返回空数组。
 
-收到 validation_errors 时逐项修正并返回当前块的完整结果。
+收到 validation_errors 时逐项修正。如果同时收到 previous_reply，以其中的上一轮输出为草稿，保留符合要求的内容。返回当前块的完整结果。

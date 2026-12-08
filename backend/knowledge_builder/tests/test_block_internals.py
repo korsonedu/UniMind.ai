@@ -1,7 +1,9 @@
+from copy import deepcopy
 import json
 
 from knowledge_builder.archetypes import get_profile
 from knowledge_builder.block_internals import SOURCE_WINDOW_BYTES, generate_block_internals
+from knowledge_builder.exceptions import AIResponseError
 from knowledge_builder.source_corpus import SourceChunkItem
 
 
@@ -20,12 +22,14 @@ def test_large_source_block_windows_keep_citations_and_repair_foreign_notes():
     profile = get_profile("institution_mechanism_theory")
     sent = {chunk.cite_key: [] for chunk in chunks}
     repair = []
+    invalid_notes = {"notes": [{"cite_key": "S2#C0", "note": "其他块资料"}]}
 
     def call(name, payload):
         if name == "block_evidence_window":
             if not any(sent.values()) and not payload.get("validation_errors"):
-                return {"notes": [{"cite_key": "S2#C0", "note": "其他块资料"}]}
+                return deepcopy(invalid_notes)
             if payload.get("validation_errors"):
+                assert payload["previous_reply"] == invalid_notes
                 repair.extend(payload["validation_errors"])
             window = payload["chunks"]
             assert len(json.dumps(window, ensure_ascii=False, separators=(",", ":")).encode()) <= SOURCE_WINDOW_BYTES
@@ -65,7 +69,7 @@ def test_large_source_block_windows_keep_citations_and_repair_foreign_notes():
     assert atom["section_paths"] == [{"source_alias": "S1", "heading_path": ["利率"]}]
 
 
-def test_combined_window_notes_fit_request_budget_without_dropping_citations():
+def test_grounded_block_coverage_repair_keeps_draft_and_fits_request_budget():
     from ai_assistant.services.ulr_structured import _within_request_budget
     from ai_engine.service import AIEngine
     from knowledge_builder.prompts import render_messages
@@ -80,6 +84,18 @@ def test_combined_window_notes_fit_request_budget_without_dropping_citations():
              "chunk_keys": keys}
     profile = get_profile("institution_mechanism_theory")
 
+    atoms = [point(block, "利率", index, [keys[-1]]) for index in range(1, 4)]
+    for atom in atoms:
+        del atom["parent_path"]
+    steps = [
+        {"step_title": atom["name"], "step_role": "核心概念", "branch_condition": "",
+         "core_atoms": [atom["code"]], "extension_atoms": [], "intra_lines": []}
+        for atom in atoms[:2]
+    ]
+    draft = {"atoms": atoms, "atom_edges": [], "interface_bindings": [],
+             "plan": {"steps": steps, "narrative_summary": "、".join(atom["name"] for atom in atoms[:2])}}
+    requests = []
+
     def call(name, payload):
         if name == "block_evidence_window":
             return {"notes": [{"cite_key": chunk["cite_key"], "note": note} for chunk in payload["chunks"]]}
@@ -88,14 +104,45 @@ def test_combined_window_notes_fit_request_budget_without_dropping_citations():
         messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
         tool = AIEngine._tool_def(name, "提交本次结构化结果", SCHEMAS[name])
         assert _within_request_budget(messages, [tool], "knowledge_tree_block")
-        assert [row["cite_key"] for row in payload["source_notes"]] == keys
-        assert all(row["note"] and row["note"] != note and note.startswith(row["note"])
-                   for row in payload["source_notes"])
-        atom = point(block, "利率", 1, [keys[-1]])
-        step = {"step_title": "比较利率", "step_role": "核心概念", "branch_condition": "",
-                "core_atoms": [atom["code"]], "extension_atoms": [], "intra_lines": []}
-        return {"atoms": [atom], "atom_edges": [], "interface_bindings": [],
-                "plan": {"steps": [step], "narrative_summary": atom["name"]}}
+        rows = payload["source_notes"]
+        assert [row["cite_key"] for row in rows] == keys
+        assert all(row["note"] and row["note"] != note and note.startswith(row["note"]) for row in rows)
+        requests.append(payload)
+        if len(requests) == 1:
+            assert "previous_reply" not in payload
+            return deepcopy(draft)
+
+        errors = payload["validation_errors"]
+        assert len(errors) == 1 and errors[0].startswith("coverage:") and "B1-A3" in errors[0]
+        assert payload["previous_reply"] == draft
+        assert len(rows[0]["note"]) < len(requests[0]["source_notes"][0]["note"])
+        corrected = deepcopy(payload["previous_reply"])
+        corrected["plan"]["steps"][1]["extension_atoms"] = ["B1-A3"]
+        return corrected
 
     result = generate_block_internals(call, {"subject": "金融基础"}, block, "利率", [], chunks, profile)
-    assert result["atoms"][0]["evidence_chunk_keys"] == [keys[-1]]
+    assert len(requests) == 2
+    assert result["plan"]["steps"][1]["extension_atoms"] == ["B1-A3"]
+    assert [atom["evidence_chunk_keys"] for atom in result["atoms"]] == [[keys[-1]]] * 3
+
+
+def test_invalid_structured_response_retries_without_a_previous_reply():
+    from knowledge_builder.tests.test_mother_tree_engine import BlockFirstModel
+
+    block = {"code": "B1", "module_code": "M1", "short_title": "利率", "core_question": "利率如何比较？"}
+    profile = get_profile("institution_mechanism_theory")
+    model = BlockFirstModel()
+    requests = []
+
+    def call(name, payload):
+        assert name == "block_internals"
+        assert "previous_reply" not in payload
+        requests.append(payload)
+        if len(requests) == 1:
+            raise AIResponseError("invalid structured response")
+        assert payload["validation_errors"] == ["invalid structured response"]
+        return model(name, payload, "knowledge_tree_block")
+
+    result = generate_block_internals(call, {"subject": "金融基础"}, block, "利率", [], [], profile)
+    assert len(requests) == 2
+    assert len(result["atoms"]) == 3

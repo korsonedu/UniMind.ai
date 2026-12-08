@@ -1,5 +1,6 @@
 """Exercise strict trust boundaries and repair-driving invariant reports."""
 import httpx
+import jsonschema
 import numpy as np
 import pytest
 
@@ -127,7 +128,7 @@ def test_steps_can_cover_more_than_twenty_atoms():
     BlockStep._meta.get_field("step_index").run_validators(len(plan["steps"]))
 
 
-@pytest.mark.parametrize("violation", ["backward", "capacity", "lines", "missing", "duplicate", "summary", "same_step", "branch"])
+@pytest.mark.parametrize("violation", ["backward", "capacity", "lines", "missing", "duplicate", "summary", "same_step"])
 def test_step_invariant_failures(violation):
     atoms = atoms_fixture()
     plan = plan_fixture(atoms)
@@ -150,8 +151,6 @@ def test_step_invariant_failures(violation):
         plan["narrative_summary"] = "学习点0"
     elif violation == "same_step":
         edges = [edge("A0", "A1")]
-    else:
-        profile = get_profile("taskflow_diagnostic_tree")
     assert validate_steps(plan, atoms, edges, profile)
 
 
@@ -207,14 +206,55 @@ def test_embedding_malformed_response_raises(monkeypatch, bad):
         _request_batch(["术语", "示例"])
 
 
-def test_diagnostic_atoms_require_explicit_branch_conditions():
+@pytest.mark.parametrize(("title", "name", "goal_type"), [
+    ("数据结构", "折半查找", "实操计算"),
+    ("网络层与路由", "转发表查找", "机制分析"),
+    ("计算机网络", "路由表查找", "机制分析"),
+    ("数据结构", "查找失效排查", "排错诊断"),
+])
+def test_diagnostic_atoms_allow_empty_branch_conditions(title, name, goal_type):
     atoms = atoms_fixture()
-    modules = [{"code": "M1", "title": "鉴别诊断", "parent_code": ""}]
+    atoms[0].update(name=name, goal_type=goal_type)
+    modules = [{"code": "M1", "title": title, "parent_code": ""}]
     profile = get_profile("taskflow_diagnostic_tree")
-    assert any("branch_condition" in message for message in validate_atoms(atoms, modules, profile))
-    for atom in atoms:
-        atom["branch_condition"] = "出现危险征象时转入紧急处置路径"
     assert validate_atoms(atoms, modules, profile) == []
+
+
+@pytest.mark.parametrize("step_role", ["典型计算与建模", "路由表查找"])
+def test_diagnostic_steps_allow_empty_branch_conditions(step_role):
+    atoms = atoms_fixture()
+    plan = plan_fixture(atoms)
+    plan["steps"][1]["step_role"] = step_role
+    assert validate_steps(plan, atoms, [], get_profile("taskflow_diagnostic_tree")) == []
+
+
+@pytest.mark.parametrize("target", ["atom", "step"])
+def test_branch_conditions_preserve_string_contract(target):
+    from knowledge_builder.canonical_ir import load_and_validate_canonical_ir
+    from knowledge_builder.exceptions import InvariantViolationError
+    from knowledge_builder.schemas import STEP, UNGROUNDED_ATOM
+
+    atoms = atoms_fixture()
+    plan = plan_fixture(atoms)
+    payload = {
+        "version": 1,
+        "subject": "408 数据结构",
+        "archetype": "taskflow_diagnostic_tree",
+        "modules": [{"code": "M1", "title": "查找"}],
+        "atoms": atoms,
+        "blocks": [{"code": "ds_search", "module_code": "M1", "short_title": "查找", "core_question": "如何查找？"}],
+        "plans": {"ds_search": plan},
+    }
+    row, schema = {"atom": (atoms[0], UNGROUNDED_ATOM), "step": (plan["steps"][0], STEP)}[target]
+    branch_schema = schema["properties"]["branch_condition"]
+    jsonschema.validate(row["branch_condition"], branch_schema)
+    load_and_validate_canonical_ir(payload)
+
+    row["branch_condition"] = 1
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(row["branch_condition"], branch_schema)
+    with pytest.raises(InvariantViolationError, match=r"branch_condition must be a string"):
+        load_and_validate_canonical_ir(payload)
 
 
 def test_bge_model_omits_dimensions_param_for_siliconflow(monkeypatch):
