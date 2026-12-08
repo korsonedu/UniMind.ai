@@ -222,9 +222,19 @@ def test_resume_uses_persisted_engine_checkpoint(auth_client, project, worker, m
     build_id = request_build(auth_client, project, [], submissions, subject='续建测试')['id']
 
     def interrupted(prompt, payload, operation):
-        if prompt == 'block_internals' and payload['block']['code'] == 'B02':
+        if prompt != 'block_internals':
+            return model.ask(prompt, payload, operation)
+        if payload['block']['code'] == 'B02':
             raise RuntimeError('worker interrupted')
-        return model.ask(prompt, payload, operation)
+        if 'validation_errors' in payload:
+            assert any(error.startswith('R5 ') for error in payload['validation_errors'])
+            draft = payload['previous_reply']
+            first, *remaining = draft['atom_edges']
+            assert first['relation_label'] == '包含'
+            return {**draft, 'atom_edges': [{**first, 'relation_label': '比较输入'}, *remaining]}
+        result = model.ask(prompt, payload, operation)
+        result['atom_edges'][0]['relation_label'] = '包含'
+        return result
 
     monkeypatch.setattr(mother_tree_engine, '_default_ask', interrupted)
     with pytest.raises(RuntimeError, match='worker interrupted'):
@@ -235,6 +245,8 @@ def test_resume_uses_persisted_engine_checkpoint(auth_client, project, worker, m
     checkpoint = build.checkpoint[mother_tree_engine.CHECKPOINT_KEY]['stages']
     assert 'blocks_and_graph' in checkpoint
     assert set(checkpoint['block_internals']) == {'B01'}
+    saved_edge = checkpoint['block_internals']['B01']['atom_edges'][0]
+    assert saved_edge['relation_label'] == '比较输入'
     assert not build.atoms.exists()
     assert auth_client.get(build_url(build_id, 'status/')).data['can_resume']
     response = auth_client.post(build_url(build_id, 'resume/'))
@@ -247,6 +259,8 @@ def test_resume_uses_persisted_engine_checkpoint(auth_client, project, worker, m
         ('block_internals', f'B{i:02}') for i in range(2, 11)
     ]
     assert auth_client.get(build_url(build_id, 'status/')).data['status'] == 'COMPLETED'
+    published_edge = build.atom_edges.get(from_atom__code='B01-A1', to_atom__code='B01-A2')
+    assert published_edge.relation_label == '比较输入'
 
 
 def test_cancel_during_model_call_keeps_last_completed_block(auth_client, project, worker, monkeypatch):
