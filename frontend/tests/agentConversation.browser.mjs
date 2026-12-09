@@ -64,11 +64,12 @@ async function fresh() {
   await page.evaluate(() => window.chat.setBot({id: 1, name: '小宇', bot_type: 'planner'}));
   await page.waitForFunction(() => !!window.chat.bot);
 }
-async function emit(index, payload) {
+async function finish(index, payload) {
   await page.evaluate(({index, payload}) => {
-    window.requests[index].controller.enqueue(new TextEncoder().encode('data: ' + JSON.stringify(payload) + '\n\n'));
+    const { controller } = window.requests[index];
+    controller.enqueue(new TextEncoder().encode('data: ' + JSON.stringify({ ...payload, done: true }) + '\n\n'));
+    controller.close();
   }, { index, payload });
-  await page.waitForTimeout(30);
 }
 try {
   await check('首次发送立即进入侧栏，标题和消息持续同步', async () => {
@@ -76,8 +77,7 @@ try {
     await page.evaluate(() => { void window.chat.doSend('复习利率'); });
     await page.waitForFunction(() => window.requests.length === 1);
     assert.equal(await page.evaluate(() => window.chat.sessions.length), 1);
-    await emit(0, {done: true, full_content: '开始复习', conversation_title: '利率复习', message_id: 42});
-    await page.evaluate(() => window.requests[0].controller.close());
+    await finish(0, {full_content: '开始复习', conversation_title: '利率复习', message_id: 42});
     await page.waitForFunction(() => !window.chat.loading);
     assert.equal(await page.evaluate(() => window.chat.sessions[0].title), '利率复习');
     assert.equal(await page.evaluate(() => window.chat.sessions[0].messages.length), 2);
@@ -100,8 +100,7 @@ try {
     await page.waitForFunction(() => window.requests.length === 1);
     await page.evaluate(() => window.chat.handleLoadSession({id: 7, label: 'B', conversationId: 'b', messages: [{role: 'user', content: 'B', conversation_id: 'b'}], lastTime: ''}));
     assert.equal(await page.evaluate(() => window.requests[0].init.signal.aborted), false);
-    await emit(0, {done: true, full_content: 'A迟到回复', message_id: 43});
-    await page.evaluate(() => window.requests[0].controller.close());
+    await finish(0, {full_content: 'A迟到回复', message_id: 43});
     await page.waitForFunction(cid => {
       const session = window.chat.sessions.find(item => item.conversationId === cid);
       return session && session.messages.length === 2;
@@ -140,8 +139,7 @@ try {
     await fresh();
     await page.evaluate(() => { void window.chat.doSend('A问题'); });
     await page.waitForFunction(() => window.chat.sessions.length === 1);
-    await emit(0, {done: true, full_content: 'A回答'});
-    await page.evaluate(() => window.requests[0].controller.close());
+    await finish(0, {full_content: 'A回答'});
     await page.waitForFunction(() => !window.chat.loading);
     await page.evaluate(() => {
       window.savedA = window.chat.sessions[0];

@@ -709,12 +709,20 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
                 or (permitted_tools(user, chat_context), planning_for_chat(user, chat_context)) != permission_snapshot):
             raise ULRTurnUnavailable('当前学习权限或记忆已变化，请重新提问。')
 
+    reply_parts = []
+
+    def emit_reply_text(text):
+        nonlocal sent_chars, responding_emitted
+        if text and not responding_emitted:
+            responding_emitted = True
+            emit({'type': 'thinking_stage', 'stage': 'responding'})
+        separator = '\n\n' if reply_parts and not sent_chars else ''
+        emit({'type': 'text_delta', 'text': separator + text})
+        sent_chars += len(text)
+
     def stream_reply(text):
         nonlocal next_text_at, responding_emitted
-        if not (buffer_reply or hold_project_reply or course_card_request or PRACTICE_NAME in available_programs
-                or course_ids or transcript_sources or practice_sources or practice_point or question_answers
-                or practice_reviews or project_change or strategy_use_ids
-                or used_revisions or experiments or artifacts.changes or program_phase in ('selected', 'repair')):
+        if stream_round:
             pending_text.append(text)
         # Bound reservation reads during streaming. The final event carries the complete answer.
         now = monotonic()
@@ -726,8 +734,12 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
             emit({'type': 'thinking_stage', 'stage': 'responding'})
         next_text_at = now + 0.25
         if pending_text:
-            emit({'type': 'text_delta', 'text': ''.join(pending_text)})
+            emit_reply_text(''.join(pending_text))
             pending_text.clear()
+
+    def reset_incomplete_reply():
+        if sent_chars:
+            emit({'type': 'text_reset', 'content': '\n\n'.join(reply_parts)})
 
     model_context = {**source_context, **turn_context}
     if image_revision:
@@ -893,7 +905,11 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
         if index and source_context['notes'] and task_context_data(user, chat_context, message, history_limit=0) != source_context:
             raise ULRTurnUnavailable('引用资料已变化，请重新打开资料后提问。')
         check_active()
-        pending_text, next_text_at, responding_emitted = [], 0, False
+        stream_round = not (buffer_reply or hold_project_reply or course_card_request or PRACTICE_NAME in available_programs
+                            or course_ids or transcript_sources or practice_sources or practice_point or question_answers
+                            or practice_reviews or project_change or strategy_use_ids or used_revisions or experiments
+                            or artifacts.changes or program_phase in ('selected', 'repair'))
+        pending_text, next_text_at, sent_chars, responding_emitted = [], 0, 0, False
         if card_reply:
             finish, assistant, calls = 'stop', {'content': card_reply}, []
         elif local_round:
@@ -951,7 +967,7 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
             require_current_context()
             task_reply_retry = True
             buffer_reply = True
-            emit({'type': 'step', 'step': index + 1})
+            reset_incomplete_reply()
             retry_instructions.append('上次没有给出完整正文。请依据当前题目、已核验结果和通用知识作答，直接给出可显示的正文，无需再检索。')
             tool_transcript.append(readonly_message({'instructions': retry_instructions[-1:]}))
             continue
@@ -961,6 +977,7 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
                 and (incomplete_text or not calls and (finish == 'length' or (finish == 'stop' and not content)))):
             require_current_context()
             program_phase = 'reply'
+            reset_incomplete_reply()
             retry_instructions.append('上次讲解未完整返回。请根据已有查询结果给出简短、完整的答复。')
             tool_transcript.append(readonly_message({'instructions': retry_instructions[-1:]}))
             continue
@@ -1014,14 +1031,16 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
                                      int((monotonic() - render_started) * 1000), type(error).__name__,
                                      metadata={'reason': str(error) if type(error) is ValueError else ''})
                     structured_scene = False
+                    reset_incomplete_reply()
                     continue
                 log_ai_operation('assistant.artifact.geometry', True, int((monotonic() - render_started) * 1000))
             artifact = artifact_source(content) if image_request else None
             if artifact and (image_review or 'data-diagram-part' in artifact[1]):
-                emit({'type': 'step', 'step': index + 1})
+                reset_incomplete_reply()
                 content = review_and_refine(content, message, deadline=deadline, check_active=check_active,
                                             operation=generation_operation, visual=image_review, repair=not structured_scene)
                 require_current_context()
+            content = '\n\n'.join(part for part in [*reply_parts, content] if part)
             context_sources = {'courses': sorted(course_ids), 'notes': source_context['note_versions'],
                                'selection': bool(current.metadata.get('note_selection')),
                                'question_answers': sorted(question_answers), 'transcripts': sorted(transcript_sources)}
@@ -1059,7 +1078,11 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
         if len(calls) > 1 and any(call.get('function', {}).get('name') in PROGRAM_TOOLS.keys() | {'find_learning_tools'}
                                   for call in calls):
             raise ULRTurnUnavailable('请单独提交工具发现或组合指令。')
-        emit({'type': 'step', 'step': index + 1})
+        if stream_round and content:
+            if tail := content[sent_chars:]:
+                emit_reply_text(tail)
+            reply_parts.append(content)
+        emit({'type': 'tool_round', 'round': index + 1})
         # A program advertised through discovery can also be submitted by its own name.
         # Direct and wrapped instructions keep the compiler's version and argument handling.
         advertised = [PROGRAM_TOOLS[name] for name in advertised_programs]

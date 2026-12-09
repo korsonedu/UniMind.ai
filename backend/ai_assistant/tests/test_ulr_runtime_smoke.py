@@ -763,7 +763,66 @@ def test_ulr_builds_sorting_widget_after_choice_and_repairs_reply_card(auth_clie
 
 
 @pytest.mark.django_db(transaction=True)
-def test_ulr_retries_empty_task_reply_without_catalog_or_more_tools(auth_client, user, settings):
+def test_ulr_preserves_streamed_teaching_across_visual_tool(auth_client, user, settings):
+    settings.UNIMIND_LEARNING_RUNTIME = 'ulr'
+    settings.UNIMIND_CONTENT_INSTITUTION_ID = 'global'
+    settings.USE_MEM0 = False
+    CourseStudentStatus.objects.create(user=user, is_course_student=True)
+    WeeklyAIQuotaConfig.objects.update_or_create(pk=1, defaults={'course_calls': 20})
+    bot, _ = Bot.objects.get_or_create(is_xiaoyu=True, defaults={'name': '小宇'})
+    intro = '先写速率方程。'
+    derivation = intro + '初始速率等于 k[A]²。'
+    conclusion = '所以浓度加倍时，速率变为四倍。'
+    card = {'type': 'comparison_table', 'payload': {'title': '浓度与速率', 'columns': ['初始浓度', '加倍后'],
+            'rows': [{'dimension': '相对速率', 'cells': ['1', '4']}]}}
+    submitted_card = {**card, 'payload': {**card['payload'], 'columns': ["Student's step", *card['payload']['columns']]}}
+
+    def model(messages, **kwargs):
+        results = [json.loads(row['content']) for row in messages if row['role'] == 'tool']
+        if not results:
+            kwargs['on_text'](intro)
+            kwargs['on_text'](derivation[len(intro):])
+            return {'choices': [{'finish_reason': 'tool_calls', 'message': {'content': derivation, 'tool_calls': [{
+                'id': str(uuid4()), 'type': 'function',
+                'function': {'name': 'find_learning_tools', 'arguments': json.dumps({'group': 'presentation'})},
+            }]}}]}
+        if len(results) == 1:
+            return {'choices': [{'finish_reason': 'tool_calls', 'message': {'content': '', 'tool_calls': [{
+                'id': str(uuid4()), 'type': 'function',
+                'function': {'name': 'present_learning_visual', 'arguments': json.dumps(submitted_card)},
+            }]}}]}
+        assert results[1] == {'presented': True}
+        kwargs['on_text'](conclusion)
+        return {'choices': [{'finish_reason': 'stop', 'message': {'content': conclusion}}]}
+
+    async def consume(response):
+        return [json.loads(frame[6:]) async for frame in response.streaming_content if frame.startswith(b'data: ')]
+
+    with patch('ai_engine.service.AIEngine.call_provider', side_effect=model):
+        response = auth_client.post('/api/ai/chat/stream/', {
+            'bot_id': bot.pk, 'conversation_id': str(uuid4()), 'request_id': str(uuid4()),
+            'message': '请用表格比较浓度，并解释速率方程的公式推导。',
+        }, format='json')
+        assert response.status_code == 200
+        events = async_to_sync(consume)(response)
+    assert not any(event.get('type') == 'text_reset' for event in events)
+    step_index = next(i for i, event in enumerate(events) if event.get('status') == 'running')
+    assert events[step_index]['round'] == 1
+    assert ''.join(event.get('delta', '') for event in events[:step_index]) == derivation
+    expected = derivation + '\n\n' + conclusion
+    assert ''.join(event.get('delta', '') for event in events) == expected
+    final = events[-1]
+    assert final['full_content'] == expected
+    expected_cards = [{'tool': 'present_learning_visual', **card}]
+    assert final['metadata']['dsh_cards'] == expected_cards
+    stored = AIChatMessage.objects.get(pk=final['message_id'])
+    assert stored.content == expected
+    assert stored.metadata['dsh_cards'] == expected_cards
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize('partial_reply', [False, True])
+def test_ulr_retries_incomplete_task_reply_without_catalog_or_more_tools(auth_client, user, settings, partial_reply):
     settings.UNIMIND_LEARNING_RUNTIME = 'ulr'
     settings.UNIMIND_CONTENT_INSTITUTION_ID = 'global'
     CourseStudentStatus.objects.create(user=user, is_course_student=True)
@@ -776,6 +835,8 @@ def test_ulr_retries_empty_task_reply_without_catalog_or_more_tools(auth_client,
         'instructions': '写一句现在完成时的英文句子。', 'definition': {
             'prompt': '请写一句现在完成时的英文句子。', 'response_type': 'explanation', 'criteria': ['时态结构正确']}})
     answer = '现在完成时用 have 或 has 加过去分词。'
+    teaching_intro = '先回顾完成时的结构。'
+    discarded = '这段说明还没讲完'
 
     def model(messages, **kwargs):
         assert '查无匹配就停止同类检索' in json.dumps(messages, ensure_ascii=False)
@@ -784,12 +845,19 @@ def test_ulr_retries_empty_task_reply_without_catalog_or_more_tools(auth_client,
         if len(results) < 3:
             name = 'search_knowledge_tree' if len(results) < 2 else 'search_courses'
             assert name in {tool['function']['name'] for tool in kwargs['tools']}
-            return {'choices': [{'finish_reason': 'tool_calls', 'message': {'tool_calls': [{
+            intro = teaching_intro if partial_reply and not results else ''
+            if intro:
+                kwargs['on_text'](intro)
+            return {'choices': [{'finish_reason': 'tool_calls', 'message': {'content': intro, 'tool_calls': [{
                 'id': str(uuid4()), 'type': 'function',
                 'function': {'name': name, 'arguments': json.dumps({'query': '现在完成时'})},
             }]}}]}
         assert kwargs['tools'] is None
-        content = answer if '上次没有给出完整正文' in json.dumps(messages, ensure_ascii=False) else ''
+        encoded_messages = json.dumps(messages, ensure_ascii=False)
+        if partial_reply and '上次没有给出完整正文' not in encoded_messages:
+            kwargs['on_text'](discarded)
+            return {'choices': [{'finish_reason': 'length', 'message': {'content': discarded}}]}
+        content = answer if '上次没有给出完整正文' in encoded_messages else ''
         return {'choices': [{'finish_reason': 'stop', 'message': {'content': content}}]}
 
     async def consume(response):
@@ -801,8 +869,17 @@ def test_ulr_retries_empty_task_reply_without_catalog_or_more_tools(auth_client,
             'message': '请解释英语现在完成时。', 'learning_activity': {'task_id': str(task.pk)},
         }, format='json')
         assert response.status_code == 200
-        final = async_to_sync(consume)(response)[-1]
-        assert final.get('engine') == 'ulr' and final['full_content'] == answer, final
+        events = async_to_sync(consume)(response)
+        final = events[-1]
+        expected = teaching_intro + '\n\n' + answer if partial_reply else answer
+        assert final.get('engine') == 'ulr' and final['full_content'] == expected, final
+        assert AIChatMessage.objects.get(pk=final['message_id']).content == expected
+        reset_events = [event for event in events if event.get('type') == 'text_reset']
+        if partial_reply:
+            assert ''.join(event.get('delta', '') for event in events) == teaching_intro + '\n\n' + discarded
+            assert reset_events == [{'type': 'text_reset', 'content': teaching_intro}]
+        else:
+            assert not reset_events
         assert provider.call_count == 5
     assert WeeklyAIUsage.objects.get(user=user).ai_calls == 1
 

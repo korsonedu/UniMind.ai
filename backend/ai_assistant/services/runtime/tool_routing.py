@@ -7,6 +7,17 @@ from ai_assistant.services.learning_experiments import EXPERIMENT_BUILDERS, EXER
 from .ulr_continuation import CONTINUATION_NAME, SHORT_ACCEPTANCES, short_reply
 
 
+_DRAWING_NOUN = r'(?:chart|diagram|graph|sketch)'
+_DRAWING_CONDITION = r'if (?:useful|helpful|it helps)'
+NON_REQUIRED_DRAWING = re.compile(
+    r'(?:不用|不必|无需|不要|别)\s*(?:重新|重|再)?画|只用文字'
+    r"|\b(?:(?:do not|don['’]t|no need to)\s+(?:re)?(?:draw|plot|sketch)|no (?:chart|graph|sketch))\b"
+    rf'|\b{_DRAWING_NOUN}(?: is (?:fine|okay|optional))? (?:only )?{_DRAWING_CONDITION}\b'
+    rf'|\b{_DRAWING_CONDITION},? +(?:please +)?(?:plot|sketch|(?:draw|include|show|use) +(?:\w+ +){{0,3}}{_DRAWING_NOUN})\b',
+    re.IGNORECASE,
+)
+
+
 GROUPS = {
     'workbench': ('项目资料', '检索和阅读本轮选中的项目资料。',
                   ('search_workbench_sources', 'read_workbench_source_chunks')),
@@ -96,6 +107,7 @@ def grouped_tools(allowed, message, recent_messages=None, project=False, *, ulr=
     course_read = ulr and COURSE_READ_REQUEST.search(message)
     concept_read = ulr and not project and CONCEPT_QUESTION.search(message) and not PRACTICE_QUESTION.search(message)
     intent = classify_intent_keywords(message, None if course_read or concept_read else recent_messages, bot_type='planner')
+    promote_visual = not NON_REQUIRED_DRAWING.search(message)
     if concept_read and intent == 'general':
         intent = 'qa'
     initial = {'resource': 'resources', 'learning_sessions': 'progress', 'analysis': 'progress',
@@ -107,7 +119,7 @@ def grouped_tools(allowed, message, recent_messages=None, project=False, *, ulr=
         initial = 'resources'
     if any(word in message for word in ('诊断', '初始评估')):
         initial = 'practice'
-    if any(word in message for word in ('公式推导', '函数图', '解题步骤', '选项卡')):
+    if any(word in message for word in ('公式推导', '解题步骤', '选项卡')) or (promote_visual and '函数图' in message):
         initial = 'presentation'
     exercise_request = EXERCISE_REQUEST.search(message)
     if 'authoring' in groups and not exercise_request and any(word in message for word in ('计算工具', '会话工具', '交互实验', '注册工具')):
@@ -123,7 +135,7 @@ def grouped_tools(allowed, message, recent_messages=None, project=False, *, ulr=
         initial = 'project'
     if project and initial not in ('interactive', 'authoring', 'presentation', 'knowledge') and any(word in message for word in ('任务', '原作答', '评价', '成果', '复盘', '补救', '复测', '提交')):
         initial = 'tasks'
-    if can_build and not exercise_request and (VISUAL_DEMO_REQUEST.search(message)
+    if can_build and not exercise_request and promote_visual and (VISUAL_DEMO_REQUEST.search(message)
             or ulr and any(word in message for word in ('排序卡', '配对卡'))):
         initial = 'interactive' if '题' in message else 'authoring'
     if 'external_mcp' in groups and not exercise_request and any(word in message.lower() for word in (
@@ -145,7 +157,7 @@ def grouped_tools(allowed, message, recent_messages=None, project=False, *, ulr=
     selected = list(groups[initial]['tools']) if initial else []
     if concept_read and intent == 'qa' and initial == 'practice':
         selected = [tool for tool in selected if tool['function']['name'] in {'search_knowledge_tree', 'lookup_question'}]
-    elif not ulr and intent == 'general' and initial in ('', 'project') and can_build:
+    elif not ulr and intent == 'general' and initial in ('', 'project') and can_build and promote_visual:
         # Keep a first-round choice for open-ended goals within the eight-tool budget.
         builders = [tool for name, tool in definitions.items() if name in EXPERIMENT_BUILDERS]
         selected = [*selected[:7 - len(builders)], *builders]
