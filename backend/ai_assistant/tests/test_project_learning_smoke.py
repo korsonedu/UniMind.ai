@@ -259,6 +259,35 @@ class ProjectLearningSmoke(APITestCase):
         with self.assertRaises(PermissionDenied):
             turn_project_context(self.user, self.context)
 
+    def test_ulr_snapshot_includes_recorded_stage_state_and_guidance(self):
+        CourseStudentStatus.objects.create(user=self.user, is_course_student=True)
+        self.make_plan()
+        self.state.refresh_from_db()
+        self.state.current_stage = 'graph'
+        self.state.feedback = '横轴变量的标注需要修正。'
+        self.state.next_action = '重新标注横轴并读取两点。'
+        self.state.save(update_fields=['current_stage', 'feedback', 'next_action'])
+        self.project.learning_events.create(kind='progress', content={
+            'stage': 'function', 'outcome': 'completed', 'completed': True,
+        })
+        self.project.learning_events.create(kind='progress', content={
+            'stage': 'graph', 'outcome': 'completed', 'completed': True, 'mainline': False,
+        })
+        self.project.learning_events.create(kind='probe', content={'rubric': 'PRIVATE_RUBRIC'})
+
+        context = build_context(self.user, self.message.content, chat_context=self.context, ulr=True)
+        snapshot = context['turn_context']['learning_snapshot']
+        self.assertEqual(snapshot['status'], 'active')
+        self.assertEqual(snapshot['goal'], self.plan['goal'])
+        self.assertEqual(snapshot['active_stage_id'], 'graph')
+        self.assertEqual(snapshot['stages'], [
+            {key: stage[key] for key in ('id', 'title', 'outcome', 'prerequisites')} for stage in self.plan['stages']
+        ])
+        self.assertEqual(snapshot['stage_progress'], [{'stage': 'function', 'outcome': 'completed', 'completed': True}])
+        self.assertEqual(snapshot['feedback'], self.state.feedback)
+        self.assertEqual(snapshot['next_action'], self.state.next_action)
+        self.assertNotIn('PRIVATE_RUBRIC', str(snapshot))
+
     def test_context_does_not_repeat_historical_plans(self):
         from ai_assistant.services.project_learning import project_context
         self.make_plan()

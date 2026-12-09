@@ -96,7 +96,9 @@ def test_ulr_plans_from_a_graded_diagnostic(auth_client, user, submitted_diagnos
         context = json.loads(prompt[prompt.index('\n{') + 1:])
         pointer = context['learning_snapshot']
         assert pointer == {'project_id': state.project_id, 'title': '货币供给', 'active_stage_id': None,
-                           'active_task_id': str(task.pk), 'pending_plan': messages[question_index]['content'] != PLAN_REQUEST}
+                           'active_task_id': str(task.pk), 'pending_plan': messages[question_index]['content'] != PLAN_REQUEST,
+                           'status': 'preparing', 'goal': None, 'stages': [], 'stage_progress': [],
+                           'feedback': state.feedback, 'next_action': state.next_action}
         names = {tool['function']['name'] for tool in kwargs['tools'] or []}
         if messages[question_index]['content'] != PLAN_REQUEST:
             assert {'read_learning_project', 'plan_learning_project', 'find_learning_tools'} <= names

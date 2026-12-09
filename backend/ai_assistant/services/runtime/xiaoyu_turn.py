@@ -558,12 +558,15 @@ async def turn_events(request, bot, conversation_id, message, *, course_context=
                     if event['call_id'] in pending:
                         event['round'] = pending[event['call_id']]['round']
                     pending.pop(event['call_id'], None)
+            elif event['type'] == 'tool_round':
+                round_number = event['round']
+                continue
             elif event['type'] == 'step':
                 round_number = event.get('step', round_number)
                 event = {'type': 'text_reset'}
             elif event['type'] == 'error':
                 event = {'done': True, 'is_error': True, 'full_content': ui_text(event['error'], request_language(request))}
-            elif event['type'] not in ('user_message', 'thinking_stage'):
+            elif event['type'] not in ('user_message', 'thinking_stage', 'text_reset'):
                 continue
             if event.get('type') == 'step':
                 event['label'] = ui_text(event.get('label', ''), request_language(request))

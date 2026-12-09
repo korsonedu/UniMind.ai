@@ -7,6 +7,17 @@ from ai_assistant.services.learning_experiments import EXPERIMENT_BUILDERS, EXER
 from .ulr_continuation import CONTINUATION_NAME, SHORT_ACCEPTANCES, short_reply
 
 
+_DRAWING_NOUN = r'(?:chart|diagram|graph|sketch)'
+_DRAWING_CONDITION = r'if (?:useful|helpful|it helps)'
+NON_REQUIRED_DRAWING = re.compile(
+    r'(?:不用|不必|无需|不要|别)\s*(?:重新|重|再)?画|只用文字'
+    r"|\b(?:(?:do not|don['’]t|no need to)\s+(?:re)?(?:draw|plot|sketch)|no (?:chart|graph|sketch))\b"
+    rf'|\b{_DRAWING_NOUN}(?: is (?:fine|okay|optional))? (?:only )?{_DRAWING_CONDITION}\b'
+    rf'|\b{_DRAWING_CONDITION},? +(?:please +)?(?:plot|sketch|(?:draw|include|show|use) +(?:\w+ +){{0,3}}{_DRAWING_NOUN})\b',
+    re.IGNORECASE,
+)
+
+
 GROUPS = {
     'workbench': ('项目资料', '检索和阅读本轮选中的项目资料。',
                   ('search_workbench_sources', 'read_workbench_source_chunks')),
@@ -43,6 +54,8 @@ GROUPS = {
 ULR_READ_TOOL_PRIORITY = {name: index for index, name in enumerate((
     'search_knowledge_tree', 'search_courses', 'search_asr', 'lookup_question',
 ))}
+ULR_CONVERSATION_READ_TOOLS = ('search_knowledge_tree', 'lookup_question')
+ULR_CONVERSATION_RECALL_TOOLS = ('get_user_wrong_questions', 'read_learning_source', 'recall_learning')
 COURSE_READ_REQUEST = re.compile(r'讲稿|讲义|课件|\btranscript\b|\blecture notes\b', re.I)
 CONCEPT_QUESTION = re.compile(
     r'^\s*(?:(?:请问|请|帮我)\s*)?(?:什么是|解释|\b(?:what (?:is|are)|define|explain)\b)'
@@ -55,6 +68,10 @@ PRACTICE_QUESTION = re.compile(
 ULR_MEMORY_RECALL = re.compile(
     r'回忆|我(?:的)?(?:学习)?(?:偏好|习惯)|\bmy (?:learning |study )?(?:preferences|habits)\b', re.I,
 )
+PERSONAL_WRONG_QUESTIONS = re.compile(
+    r'(?:我|最近|上次|之前).{0,12}(?:错题|(?:做|答)错的题)'
+    r'|\b(?:my (?:recent )?wrong answers|questions i (?:got|answered) wrong)\b', re.I,
+)
 
 
 def ulr_tool_sort_key(tool):
@@ -63,7 +80,8 @@ def ulr_tool_sort_key(tool):
     return control_tool, ULR_READ_TOOL_PRIORITY.get(name, len(ULR_READ_TOOL_PRIORITY)), name
 
 
-def grouped_tools(allowed, message, recent_messages=None, project=False, *, ulr=False):
+def grouped_tools(allowed, message, recent_messages=None, project=False, *, ulr=False,
+                  memory_available=False, history_window_evicted=False, exact_history_reference=False):
     if (recent_messages and len(recent_messages) >= 2
             and recent_messages[-2]['role'] == 'user' and recent_messages[-1]['role'] == 'assistant'
             and short_reply(message) in SHORT_ACCEPTANCES):
@@ -95,7 +113,11 @@ def grouped_tools(allowed, message, recent_messages=None, project=False, *, ulr=
             group['tools'].sort(key=ulr_tool_sort_key)
     course_read = ulr and COURSE_READ_REQUEST.search(message)
     concept_read = ulr and not project and CONCEPT_QUESTION.search(message) and not PRACTICE_QUESTION.search(message)
-    intent = classify_intent_keywords(message, None if course_read or concept_read else recent_messages, bot_type='planner')
+    # Ordinary ULR turns route from the current request. Short acceptances
+    # already reuse the previous user request above.
+    routing_history = recent_messages if not ulr or (project and not course_read) else None
+    intent = classify_intent_keywords(message, routing_history, bot_type='planner')
+    promote_visual = not NON_REQUIRED_DRAWING.search(message)
     if concept_read and intent == 'general':
         intent = 'qa'
     initial = {'resource': 'resources', 'learning_sessions': 'progress', 'analysis': 'progress',
@@ -107,7 +129,7 @@ def grouped_tools(allowed, message, recent_messages=None, project=False, *, ulr=
         initial = 'resources'
     if any(word in message for word in ('诊断', '初始评估')):
         initial = 'practice'
-    if any(word in message for word in ('公式推导', '函数图', '解题步骤', '选项卡')):
+    if any(word in message for word in ('公式推导', '解题步骤', '选项卡')) or (promote_visual and '函数图' in message):
         initial = 'presentation'
     exercise_request = EXERCISE_REQUEST.search(message)
     if 'authoring' in groups and not exercise_request and any(word in message for word in ('计算工具', '会话工具', '交互实验', '注册工具')):
@@ -123,7 +145,7 @@ def grouped_tools(allowed, message, recent_messages=None, project=False, *, ulr=
         initial = 'project'
     if project and initial not in ('interactive', 'authoring', 'presentation', 'knowledge') and any(word in message for word in ('任务', '原作答', '评价', '成果', '复盘', '补救', '复测', '提交')):
         initial = 'tasks'
-    if can_build and not exercise_request and (VISUAL_DEMO_REQUEST.search(message)
+    if can_build and not exercise_request and promote_visual and (VISUAL_DEMO_REQUEST.search(message)
             or ulr and any(word in message for word in ('排序卡', '配对卡'))):
         initial = 'interactive' if '题' in message else 'authoring'
     if 'external_mcp' in groups and not exercise_request and any(word in message.lower() for word in (
@@ -143,9 +165,33 @@ def grouped_tools(allowed, message, recent_messages=None, project=False, *, ulr=
         initial = 'workbench'
     initial = initial if initial in groups else ''
     selected = list(groups[initial]['tools']) if initial else []
-    if concept_read and intent == 'qa' and initial == 'practice':
-        selected = [tool for tool in selected if tool['function']['name'] in {'search_knowledge_tree', 'lookup_question'}]
-    elif not ulr and intent == 'general' and initial in ('', 'project') and can_build:
+    if ulr and not project:
+        shared_memory = memory_available and 'recall' in groups
+        history_reader = history_window_evicted and 'read_learning_source' in definitions
+        ordinary_qa = (intent == 'qa' and not PRACTICE_QUESTION.search(message)
+                       or intent == 'error_review' and concept_read)
+        personal_wrong_questions = (
+            'recall' in groups and PERSONAL_WRONG_QUESTIONS.search(message)
+            and (initial == 'recall' or initial == 'practice' and intent == 'error_review')
+        )
+        recent_concept = not initial and any(
+            row.get('role') == 'user' and not PRACTICE_QUESTION.search(text := row.get('content', ''))
+            and classify_intent_keywords(text, bot_type='planner') == 'qa'
+            for row in recent_messages or ()
+        )
+        if ((not initial and (shared_memory or history_reader or recent_concept))
+                or initial == 'practice' and ordinary_qa
+                or initial == 'recall' and (shared_memory or exact_history_reference)
+                or personal_wrong_questions):
+            read_tools = ULR_CONVERSATION_READ_TOOLS
+            if shared_memory:
+                read_tools += ULR_CONVERSATION_RECALL_TOOLS
+            elif personal_wrong_questions:
+                read_tools += ('get_user_wrong_questions', 'read_learning_source')
+            elif history_reader:
+                read_tools += ('read_learning_source',)
+            selected = [definitions[name] for name in read_tools if name in definitions]
+    elif not ulr and intent == 'general' and initial in ('', 'project') and can_build and promote_visual:
         # Keep a first-round choice for open-ended goals within the eight-tool budget.
         builders = [tool for name, tool in definitions.items() if name in EXPERIMENT_BUILDERS]
         selected = [*selected[:7 - len(builders)], *builders]

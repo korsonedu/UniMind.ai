@@ -41,6 +41,46 @@ def turn_context(messages):
 
 
 @pytest.mark.django_db(transaction=True)
+def test_ulr_recovers_an_explicit_old_user_turn_before_model_request(auth_client, user, settings):
+    settings.UNIMIND_LEARNING_RUNTIME = 'ulr'
+    settings.UNIMIND_LEARNING_MEMORY_CONNECTORS = True
+    settings.UNIMIND_CONTENT_INSTITUTION_ID = 'global'
+    WeeklyAIQuotaConfig.objects.update_or_create(pk=1, defaults={'course_calls': 20})
+    CourseStudentStatus.objects.create(user=user, is_course_student=True)
+    bot, _ = Bot.objects.get_or_create(is_xiaoyu=True, defaults={'name': '小宇'})
+    room = Conversation.objects.create(user=user, bot=bot, conversation_id=uuid4())
+    scope = {'user': user, 'bot': bot, 'conversation_id': room.conversation_id}
+    earlier = '我给风机取名为青槐。'
+    first = AIChatMessage.objects.create(**scope, role='user', content=earlier)
+    AIChatMessage.objects.create(**scope, role='assistant', content='收到。')
+    for number in range(2, 16):
+        AIChatMessage.objects.create(**scope, role='user', content=f'这里是第 {number} 轮。')
+        AIChatMessage.objects.create(**scope, role='assistant', content='继续。')
+
+    answer = '你给风机取名为青槐。'
+
+    def model(messages, **kwargs):
+        assert all(earlier not in row['content'] for row in messages[1:-2])
+        assert turn_context(messages)['referenced_user_turn'] == {'source': f'message:{first.pk}', 'text': earlier}
+        kwargs['on_text'](answer)
+        return {'choices': [{'finish_reason': 'stop', 'message': {'content': answer}}]}
+
+    async def consume(response):
+        return [json.loads(frame[6:]) async for frame in response.streaming_content if frame.startswith(b'data: ')]
+
+    with patch('ai_engine.service.AIEngine.call_provider', side_effect=model) as provider, \
+            patch('ai_assistant.services.dsh_xiaoyu.schedule_conversation_title'), \
+            patch('ai_assistant.services.dsh_xiaoyu.extract_memories_async'):
+        response = auth_client.post('/api/ai/chat/stream/', {'bot_id': bot.pk, 'conversation_id': str(room.conversation_id),
+            'request_id': str(uuid4()), 'message': '请回忆第 1 轮我告诉你的风机名字是什么？'}, format='json')
+        events = async_to_sync(consume)(response)
+
+    assert events[-1].get('engine') == 'ulr' and events[-1]['full_content'] == answer
+    assert not any(event.get('type') == 'text_delta' for event in events)
+    assert provider.call_count == 1
+
+
+@pytest.mark.django_db(transaction=True)
 def test_ulr_recovery_honors_deletion_of_pre_runtime_chat_receipts(auth_client, user, settings):
     from ai_assistant.views import _reserve_chat_request
     from users.learning import confirm_ai_call
@@ -390,7 +430,8 @@ def test_ulr_general_chat_can_discover_tools_and_resume_with_notes(auth_client, 
                              'stages': [{'id': 'first', 'title': '折现率直觉', 'outcome': '能解释要求回报',
                                          'task': '完成一个讲解', 'prerequisites': [], 'sources': []}]}})
             receipt = json.loads(messages[-1]['content'])
-            assert receipt['phase'] == 'prepared' and receipt['status'] == 'active' and not names
+            assert receipt['phase'] == 'prepared' and receipt['status'] == 'active'
+            assert kwargs['tool_choice'] == 'none'
             return {'choices': [{'finish_reason': 'stop', 'message': {'content': '阶段计划已建立。'}}]}
         assert 'plan_learning_project' not in names
         assert 'NOTE_SOURCE_MARKER' in turn_context(messages)['notes']
@@ -763,7 +804,66 @@ def test_ulr_builds_sorting_widget_after_choice_and_repairs_reply_card(auth_clie
 
 
 @pytest.mark.django_db(transaction=True)
-def test_ulr_retries_empty_task_reply_without_catalog_or_more_tools(auth_client, user, settings):
+def test_ulr_preserves_streamed_teaching_across_visual_tool(auth_client, user, settings):
+    settings.UNIMIND_LEARNING_RUNTIME = 'ulr'
+    settings.UNIMIND_CONTENT_INSTITUTION_ID = 'global'
+    settings.USE_MEM0 = False
+    CourseStudentStatus.objects.create(user=user, is_course_student=True)
+    WeeklyAIQuotaConfig.objects.update_or_create(pk=1, defaults={'course_calls': 20})
+    bot, _ = Bot.objects.get_or_create(is_xiaoyu=True, defaults={'name': '小宇'})
+    intro = '先写速率方程。'
+    derivation = intro + '初始速率等于 k[A]²。'
+    conclusion = '所以浓度加倍时，速率变为四倍。'
+    card = {'type': 'comparison_table', 'payload': {'title': '浓度与速率', 'columns': ['初始浓度', '加倍后'],
+            'rows': [{'dimension': '相对速率', 'cells': ['1', '4']}]}}
+    submitted_card = {**card, 'payload': {**card['payload'], 'columns': ["Student's step", *card['payload']['columns']]}}
+
+    def model(messages, **kwargs):
+        results = [json.loads(row['content']) for row in messages if row['role'] == 'tool']
+        if not results:
+            kwargs['on_text'](intro)
+            kwargs['on_text'](derivation[len(intro):])
+            return {'choices': [{'finish_reason': 'tool_calls', 'message': {'content': derivation, 'tool_calls': [{
+                'id': str(uuid4()), 'type': 'function',
+                'function': {'name': 'find_learning_tools', 'arguments': json.dumps({'group': 'presentation'})},
+            }]}}]}
+        if len(results) == 1:
+            return {'choices': [{'finish_reason': 'tool_calls', 'message': {'content': '', 'tool_calls': [{
+                'id': str(uuid4()), 'type': 'function',
+                'function': {'name': 'present_learning_visual', 'arguments': json.dumps(submitted_card)},
+            }]}}]}
+        assert results[1] == {'presented': True}
+        kwargs['on_text'](conclusion)
+        return {'choices': [{'finish_reason': 'stop', 'message': {'content': conclusion}}]}
+
+    async def consume(response):
+        return [json.loads(frame[6:]) async for frame in response.streaming_content if frame.startswith(b'data: ')]
+
+    with patch('ai_engine.service.AIEngine.call_provider', side_effect=model):
+        response = auth_client.post('/api/ai/chat/stream/', {
+            'bot_id': bot.pk, 'conversation_id': str(uuid4()), 'request_id': str(uuid4()),
+            'message': '请用表格比较浓度，并解释速率方程的公式推导。',
+        }, format='json')
+        assert response.status_code == 200
+        events = async_to_sync(consume)(response)
+    assert not any(event.get('type') == 'text_reset' for event in events)
+    step_index = next(i for i, event in enumerate(events) if event.get('status') == 'running')
+    assert events[step_index]['round'] == 1
+    assert ''.join(event.get('delta', '') for event in events[:step_index]) == derivation
+    expected = derivation + '\n\n' + conclusion
+    assert ''.join(event.get('delta', '') for event in events) == expected
+    final = events[-1]
+    assert final['full_content'] == expected
+    expected_cards = [{'tool': 'present_learning_visual', **card}]
+    assert final['metadata']['dsh_cards'] == expected_cards
+    stored = AIChatMessage.objects.get(pk=final['message_id'])
+    assert stored.content == expected
+    assert stored.metadata['dsh_cards'] == expected_cards
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize('partial_reply', [False, True])
+def test_ulr_retries_incomplete_task_reply_without_catalog_or_more_tools(auth_client, user, settings, partial_reply):
     settings.UNIMIND_LEARNING_RUNTIME = 'ulr'
     settings.UNIMIND_CONTENT_INSTITUTION_ID = 'global'
     CourseStudentStatus.objects.create(user=user, is_course_student=True)
@@ -776,6 +876,8 @@ def test_ulr_retries_empty_task_reply_without_catalog_or_more_tools(auth_client,
         'instructions': '写一句现在完成时的英文句子。', 'definition': {
             'prompt': '请写一句现在完成时的英文句子。', 'response_type': 'explanation', 'criteria': ['时态结构正确']}})
     answer = '现在完成时用 have 或 has 加过去分词。'
+    teaching_intro = '先回顾完成时的结构。'
+    discarded = '这段说明还没讲完'
 
     def model(messages, **kwargs):
         assert '查无匹配就停止同类检索' in json.dumps(messages, ensure_ascii=False)
@@ -784,12 +886,20 @@ def test_ulr_retries_empty_task_reply_without_catalog_or_more_tools(auth_client,
         if len(results) < 3:
             name = 'search_knowledge_tree' if len(results) < 2 else 'search_courses'
             assert name in {tool['function']['name'] for tool in kwargs['tools']}
-            return {'choices': [{'finish_reason': 'tool_calls', 'message': {'tool_calls': [{
+            intro = teaching_intro if partial_reply and not results else ''
+            if intro:
+                kwargs['on_text'](intro)
+            return {'choices': [{'finish_reason': 'tool_calls', 'message': {'content': intro, 'tool_calls': [{
                 'id': str(uuid4()), 'type': 'function',
                 'function': {'name': name, 'arguments': json.dumps({'query': '现在完成时'})},
             }]}}]}
-        assert kwargs['tools'] is None
-        content = answer if '上次没有给出完整正文' in json.dumps(messages, ensure_ascii=False) else ''
+        assert kwargs['tool_choice'] == 'none'
+        assert kwargs['tools'] == provider.call_args_list[0].kwargs['tools']
+        encoded_messages = json.dumps(messages, ensure_ascii=False)
+        if partial_reply and '上次没有给出完整正文' not in encoded_messages:
+            kwargs['on_text'](discarded)
+            return {'choices': [{'finish_reason': 'length', 'message': {'content': discarded}}]}
+        content = answer if '上次没有给出完整正文' in encoded_messages else ''
         return {'choices': [{'finish_reason': 'stop', 'message': {'content': content}}]}
 
     async def consume(response):
@@ -801,8 +911,17 @@ def test_ulr_retries_empty_task_reply_without_catalog_or_more_tools(auth_client,
             'message': '请解释英语现在完成时。', 'learning_activity': {'task_id': str(task.pk)},
         }, format='json')
         assert response.status_code == 200
-        final = async_to_sync(consume)(response)[-1]
-        assert final.get('engine') == 'ulr' and final['full_content'] == answer, final
+        events = async_to_sync(consume)(response)
+        final = events[-1]
+        expected = teaching_intro + '\n\n' + answer if partial_reply else answer
+        assert final.get('engine') == 'ulr' and final['full_content'] == expected, final
+        assert AIChatMessage.objects.get(pk=final['message_id']).content == expected
+        reset_events = [event for event in events if event.get('type') == 'text_reset']
+        if partial_reply:
+            assert ''.join(event.get('delta', '') for event in events) == teaching_intro + '\n\n' + discarded
+            assert reset_events == [{'type': 'text_reset', 'content': teaching_intro}]
+        else:
+            assert not reset_events
         assert provider.call_count == 5
     assert WeeklyAIUsage.objects.get(user=user).ai_calls == 1
 
@@ -1576,7 +1695,8 @@ def test_ulr_practice_program_binds_the_exact_point_and_keeps_the_question_out_o
                 'id': 'practice', 'type': 'function', 'function': {'name': 'run_practice_tools',
                     'arguments': json.dumps(arguments)},
             }]}}]}
-        assert not kwargs['tools']
+        assert kwargs['tool_choice'] == 'none'
+        assert 'run_practice_tools' in {tool['function']['name'] for tool in kwargs['tools']}
         receipt = json.loads(messages[-1]['content'])
         if selection:
             assert receipt['error']['code'] == selection[0]
@@ -1833,7 +1953,8 @@ def test_ulr_recovers_a_course_program_missing_from_the_initial_tools(auth_clien
 
     def model(messages, **kwargs):
         tools = {tool['function']['name']: tool['function'] for tool in kwargs['tools'] or ()}
-        catalogs.append(set(tools))
+        reply_only = kwargs['tool_choice'] == 'none'
+        catalogs.append(set() if reply_only else set(tools))
         if messages[-1]['role'] == 'user':
             assert 'find_learning_tools' in tools and 'run_course_tools' not in tools and 'search_asr' not in tools
             if mode in ('text_open', 'text_complete', 'text_invoke'):
@@ -1878,7 +1999,7 @@ def test_ulr_recovers_a_course_program_missing_from_the_initial_tools(auth_clien
             if mode == 'unavailable':
                 assert receipt['error']['code'] == 'unknown_tool' and not receipt['error']['repairable']
                 return {'choices': [{'finish_reason': 'stop', 'message': {'content': '当前工具不适用于这次请求。'}}]}
-            if not tools:
+            if reply_only:
                 if mode == 'direct_forged_source':
                     assert receipt['field'] == '$.course_id' and not receipt['steps_executed']
                     return {'choices': [{'finish_reason': 'stop', 'message': {'content': '没有执行查询。'}}]}
@@ -2075,7 +2196,8 @@ def test_ulr_recovers_course_program_reply_without_repeating_queries(auth_client
                 'id': 'lookup', 'type': 'function',
                 'function': {'name': 'run_course_tools', 'arguments': json.dumps(arguments)},
             }]}}]}
-        assert not kwargs['tools']
+        assert kwargs['tool_choice'] == 'none'
+        assert 'run_course_tools' in {tool['function']['name'] for tool in kwargs['tools']}
         assert turn_prefill(messages) == initial_prefill
         outcome, = outcomes
         if messages[-1]['role'] == 'user':
@@ -2184,7 +2306,7 @@ def test_ulr_checks_course_scope_before_model_use_and_publication(auth_client, u
         if anchored and messages[-1]['role'] == 'tool':
             receipt = json.loads(latest)
             if 'legacy' not in withdraw_stage:
-                assert not names and receipt['steps_executed'] == ['search_asr']
+                assert kwargs['tool_choice'] == 'none' and receipt['steps_executed'] == ['search_asr']
             assert [row['course_id'] for row in receipt['segments']] == [course.pk] and 'OTHER_COURSE' not in latest
             return {'choices': [{'finish_reason': 'stop', 'message': {'content': '折现率用于把未来现金流换算成现值。'}}]}
         if withdraw_stage == 'course_context':
@@ -2357,7 +2479,7 @@ def test_ulr_project_plan_commits_with_the_answer_and_still_requires_confirmatio
 
 
 @pytest.mark.django_db(transaction=True)
-@pytest.mark.parametrize('failure', ['incomplete_reply', 'graph_changed', None])
+@pytest.mark.parametrize('failure', ['incomplete_reply', 'graph_changed', 'reply_only_tool_call', None])
 def test_ulr_graph_proposal_is_committed_only_with_the_answer(auth_client, user, settings, failure):
     from ai_assistant.models import LearningResource, LearningResourceVersion
     from knowledge_builder.models import KnowledgeTreeBuild, LearningBlock
@@ -2379,11 +2501,18 @@ def test_ulr_graph_proposal_is_committed_only_with_the_answer(auth_client, user,
         if messages[-1]['role'] == 'tool':
             state.refresh_from_db()
             provisional.append((state.pending_plan, LearningKnowledgeVersion.objects.count()))
+            assert kwargs['tool_choice'] == 'none'
+            assert kwargs['tools'] == provider.call_args_list[0].kwargs['tools']
             if failure == 'graph_changed':
                 LearningBlock.objects.filter(pk=block.pk).update(narrative_summary='图谱已更新。')
+            if failure == 'reply_only_tool_call':
+                return {'choices': [{'finish_reason': 'tool_calls', 'message': {'tool_calls': [{
+                    'id': 'unexpected', 'type': 'function', 'function': {
+                        'name': 'manage_learning_knowledge', 'arguments': json.dumps(args)},
+                }]}}]}
             if not failure:
                 receipt = json.loads(messages[-1]['content'])
-                assert receipt['phase'] == 'prepared' and 'href' not in receipt and not kwargs['tools']
+                assert receipt['phase'] == 'prepared' and 'href' not in receipt
             kwargs['on_text']('请打开学习路径确认。')
             return {'choices': [{'finish_reason': 'length' if failure == 'incomplete_reply' else 'stop',
                                 'message': {'content': '请打开学习路径确认。'}}]}
@@ -2454,7 +2583,9 @@ def test_ulr_project_task_is_committed_only_with_the_answer(auth_client, user, s
             if reject:
                 raise AICallError('合成最终响应失败。', status_code=422)
             receipt = json.loads(messages[-1]['content'])
-            assert receipt['phase'] == 'prepared' and receipt['title'] == args['title'] and not kwargs['tools']
+            assert receipt['phase'] == 'prepared' and receipt['title'] == args['title']
+            assert kwargs['tool_choice'] == 'none'
+            assert kwargs['tools'] == call.call_args_list[-2].kwargs['tools']
             assert not ({'href', 'id', '_ulr_project_ticket'} & receipt.keys())
             kwargs['on_text']('请打开学习任务。')
             return {'choices': [{'finish_reason': 'stop', 'message': {'content': '请打开学习任务。'}}]}

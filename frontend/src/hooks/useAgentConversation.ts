@@ -782,7 +782,7 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
       },
     });
 
-    // 流式文字平滑器只服务本次请求，每次轮次边界重新创建。
+    // 流式文字平滑器只服务本次请求，工具轮次继续追加到当前回复。
     let smoother: ReturnType<typeof createStreamSmoother> | null = null;
     const entry: StreamEntry = { controller, reveal, smoother: null };
     streamsRef.current.set(requestConversationId, entry);
@@ -918,12 +918,18 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
             }
           } else if (payload.type === 'text_reset') {
             setConversationThinkingStage(requestConversationId, null);
-            stopSmoother(undefined, true);
-            if (streamingId) {
-              const id = streamingId;
-              updateConversationMessages(requestConversationId, previous => previous.filter(message => message._id !== id));
+            streamingContent = typeof payload.content === 'string' ? payload.content : '';
+            if (streamingContent) {
+              streamingId ??= nextId();
+              ensureSmoother().flush(streamingContent);
+            } else {
+              stopSmoother(undefined, true);
+              if (streamingId) {
+                const id = streamingId;
+                updateConversationMessages(requestConversationId, previous => previous.filter(message => message._id !== id));
+              }
+              streamingId = null;
             }
-            streamingId = null; streamingContent = '';
           } else if (payload.type === 'text_delta') {
             if (!payload.delta) continue;
             setConversationThinkingStage(requestConversationId, 'responding');

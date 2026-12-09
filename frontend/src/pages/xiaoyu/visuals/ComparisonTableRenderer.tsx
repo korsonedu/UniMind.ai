@@ -14,10 +14,23 @@ export interface ComparisonTablePayload {
   rows: ComparisonTableRow[];
 }
 
+const dimensionHeaders = new Set([
+  '对比维度', '比较维度', '维度', '对比项目', '比较项目',
+  'dimension', 'comparison dimension', 'criterion', 'criteria', 'test', 'species',
+  "student's step", 'student’s step',
+]);
+
 export const ComparisonTableRenderer: React.FC<{ payload: ComparisonTablePayload }> = ({ payload }) => {
-  const columns = Array.isArray(payload?.columns) ? payload.columns : [];
+  const headers = Array.isArray(payload?.columns) ? payload.columns : [];
   const rows = Array.isArray(payload?.rows) ? payload.rows : [];
-  if (!columns.length || !rows.length) return null;
+  if (!headers.length || !rows.length) return null;
+  const rowsMatch = (width: number) => rows.every(row => Array.isArray(row?.cells) && row.cells.length === width);
+  // Older tool results may include the dimension header alongside the data headers.
+  const columns = typeof headers[0] === 'string' && dimensionHeaders.has(headers[0].trim().toLowerCase())
+    && rowsMatch(headers.length - 1)
+    ? headers.slice(1)
+    : headers;
+  if (!columns.length || !rowsMatch(columns.length)) return null;
   const hasPitfall = rows.some(row => Boolean(row.pitfall?.trim()));
 
   return (
@@ -41,10 +54,10 @@ export const ComparisonTableRenderer: React.FC<{ payload: ComparisonTablePayload
             {rows.map((row, rowIndex) => (
               <tr key={rowIndex}>
                 <th scope="row">{row.dimension}</th>
-                {columns.map((_, colIndex) => (
+                {row.cells.map((cell, colIndex) => (
                   <td key={colIndex}>
                     <MarkdownContent
-                      content={row.cells?.[colIndex] ?? '—'}
+                      content={cell}
                       className="prose prose-sm max-w-none dark:prose-invert"
                     />
                   </td>
