@@ -16,6 +16,27 @@ def active():
     return getattr(settings, 'UNIMIND_SDTM_TASK_MEMORY_MODE', 'off') == 'active'
 
 
+def observation_mode():
+    """Feature gate for hybrid_observation evidence retrieval: 'off' | 'shadow' | 'active'."""
+    from django.conf import settings
+    mode = str(getattr(settings, 'UNIMIND_SDTM_OBSERVATION_EVIDENCE_MODE', 'off') or 'off').strip().lower()
+    return mode if mode in ('off', 'shadow', 'active') else 'off'
+
+
+def retrieve_evidence_packets(user, query, *, project=None, now=None, max_packets=5, char_budget=2400, embed_fn=None):
+    """Retrieve scope-verified observation evidence packets (hybrid_observation)."""
+    from ai_assistant.services.state.sdtm.observation_evidence import retrieve_scoped_observations
+    return retrieve_scoped_observations(
+        user,
+        query,
+        project=project,
+        now=now,
+        max_packets=max_packets,
+        char_budget=char_budget,
+        embed_fn=embed_fn,
+    )
+
+
 def digest(value):
     return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True, default=str).encode()).hexdigest()
 
