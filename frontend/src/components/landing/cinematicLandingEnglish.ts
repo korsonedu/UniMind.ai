@@ -11,6 +11,8 @@ export const englishLandingCopy: Record<string, string> = {
   "探索小宇": "Explore Xiaoyu",
   "架构": "Architecture",
   "理念": "Teaching",
+  "技术报告": "Technical Report",
+  "技术报告：从一次答疑到持续学习": "Technical Report: From a Single Answer to Continuous Learning",
   "服务对象": "Who it's for",
   "切换到 English": "Switch to Simplified Chinese",
   "登录": "Log in",
