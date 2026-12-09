@@ -105,6 +105,11 @@ def _array(items, limit, minimum=1):
 _NUMBER = {'type': 'number', 'minimum': -1000000, 'maximum': 1000000}
 _POINT = _object({'x': _NUMBER, 'y': _NUMBER}, ['x', 'y'])
 _RANGE = {**_array(_NUMBER, 2), 'minItems': 2}
+_DIMENSION_HEADERS = {
+    '对比维度', '比较维度', '维度', '对比项目', '比较项目',
+    'dimension', 'comparison dimension', 'criterion', 'criteria', 'test', 'species',
+    "student's step", 'student’s step',
+}
 VISUAL_SCHEMAS = {
     'latex_derivation': _object({'title': _text(120), 'steps': _array(_object({
         'latex': _text(2000), 'note': _text(500, 0)}, ['latex']), 12)}, ['title', 'steps']),
@@ -139,10 +144,12 @@ VISUAL_SCHEMAS = {
     'comparison_table': _object({
         'title': _text(120),
         'subtitle': _text(240, 0),
-        'columns': _array(_text(60), 5, 2),
+        # Accept one extra header at the boundary so an accidental dimension label can be removed.
+        'columns': {**_array(_text(60), 6, 2),
+                    'description': '仅填写“对比维度”右侧的 2 到 5 个数据列表头。'},
         'rows': _array(_object({
-            'dimension': _text(80),
-            'cells': _array(_text(240), 5, 2),
+            'dimension': {**_text(80), 'description': '左侧“对比维度”列中的行名。'},
+            'cells': {**_array(_text(240), 5, 2), 'description': '按 columns 的顺序填写，每列恰好一个单元格。'},
             'pitfall': _text(200, 0),
         }, ['dimension', 'cells']), 8, 1),
     }, ['title', 'columns', 'rows']),
@@ -162,6 +169,7 @@ VISUAL_SCHEMAS = {
 PRESENTATION_TOOL = {'type': 'function', 'function': {
     'name': 'present_learning_visual',
     'description': '展示受控教学卡片：公式推导、分步解题、概念流程图(concept_diagram)、辨析对比表(comparison_table)、分步板书(storyboard)、有限采样点函数图或回复选项与站内导航。仅展示，不执行表达式，不代学生提交、写笔记或改变成绩。函数图每条曲线只提供2到100个有限坐标点，最多3条，不接受formula；导航只允许课程、习题、诊断，以及工具返回的知识结构和小宇路径确认站内路由。reply的url是回复文字，input模式可为空；input与rating每组只能有一张卡，rating的url必须为评分：{rating}。'
+                   '对比表的 columns 只包含右侧数据列表头，左侧行名单独填 dimension，每行 cells 与 columns 等长。'
                    '参数顶层只允许type和payload，如{"type":"latex_derivation","payload":{"title":"恒等式","steps":[{"latex":"A=L+E","note":"简短说明"}]}}。',
     'parameters': _object({'type': {'type': 'string', 'enum': list(VISUAL_SCHEMAS)},
         'payload': {'oneOf': list(VISUAL_SCHEMAS.values())}}, ['type', 'payload']),
@@ -207,6 +215,15 @@ def build_learning_visual(arguments):
             if len(modes) > 1:
                 raise ValueError()
         # Copy only the validated JSON, never an unchecked model object or HTML.
-        return json.loads(encoded)
+        visual = json.loads(encoded)
+        if kind == 'comparison_table':
+            table = visual['payload']
+            columns, rows = table['columns'], table['rows']
+            if (columns[0].strip().lower() in _DIMENSION_HEADERS
+                    and all(len(row['cells']) == len(columns) - 1 for row in rows)):
+                table['columns'] = columns = columns[1:]
+            if any(len(row['cells']) != len(columns) for row in rows):
+                raise ValidationError({'arguments': '对比表每行的 cells 必须与 columns 等长，左侧维度单独填入 dimension。'})
+        return visual
     except (ValueError, TypeError, KeyError):
         raise ValidationError({'arguments': '展示内容不符合受控格式、大小、采样点或站内链接限制。'})

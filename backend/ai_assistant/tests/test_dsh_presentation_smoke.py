@@ -70,6 +70,41 @@ def test_visual_schema_and_navigation_bounds():
     assert build_learning_visual(visual) == visual
 
 
+@pytest.mark.parametrize(('dimension_header', 'data_column_count'), [
+    ('对比维度', 2), (' Dimension ', 2), ('Test', 2), ('Species', 5),
+    ("Student's step", 2), ('Student’s step', 2),
+])
+def test_comparison_table_strips_only_the_extra_dimension_header(dimension_header, data_column_count):
+    columns = [f'数据 {i}' for i in range(data_column_count)]
+    rows = [{'dimension': '示例', 'cells': [str(i) for i in range(data_column_count)]}]
+    visual = {'type': 'comparison_table', 'payload': {
+        'title': '对比表', 'columns': [dimension_header, *columns], 'rows': rows,
+    }}
+
+    assert build_learning_visual(visual)['payload'] == {'title': '对比表', 'columns': columns, 'rows': rows}
+    assert visual['payload']['columns'] == [dimension_header, *columns]
+
+
+def test_comparison_table_preserves_a_real_data_header_named_species():
+    visual = {'type': 'comparison_table', 'payload': {
+        'title': '物种对比', 'columns': ['Species', 'Habitat'],
+        'rows': [{'dimension': '示例', 'cells': ['lion', 'savanna']}],
+    }}
+    assert build_learning_visual(visual) == visual
+
+
+@pytest.mark.parametrize(('first_header', 'cell_counts'), [
+    ('真实数据列', [2, 2]), ('对比维度', [2, 3]), ('对比维度', [4, 4]), ("Student's step", [2, 3]),
+])
+def test_comparison_table_rejects_inconsistent_widths(first_header, cell_counts):
+    visual = {'type': 'comparison_table', 'payload': {
+        'title': '对比表', 'columns': [first_header, '参考解', '学生答案'],
+        'rows': [{'dimension': str(i), 'cells': ['内容'] * width} for i, width in enumerate(cell_counts)],
+    }}
+    with pytest.raises(ValidationError, match='cells 必须与 columns 等长'):
+        build_learning_visual(visual)
+
+
 def test_discovery_is_not_business_execution():
     assert {'find_learning_tools', 'present_learning_visual'}.isdisjoint(M0_TOOLS)
     selected, groups, initial = grouped_tools([PRESENTATION_TOOL], '解释一下')
@@ -83,6 +118,38 @@ def test_discovery_is_not_business_execution():
             execute_tool(None, 'find_learning_tools', {'group': 'presentation'}, 'same')
         with pytest.raises(PermissionDenied):
             execute_tool(None, 'save_session_note', {}, 'same')
+
+
+@pytest.mark.parametrize('message', [
+    '看附件的函数图。请用文字指出我哪一步错了，不用重画。',
+    '请解释这个函数图，不要画，只给我一句提示。',
+    'Please give me one hint. A sketch is fine only if it helps.',
+    'If useful, draw a sketch. Just give me one hint.',
+    'Just give me one hint. Add a diagram if helpful.',
+])
+def test_drawing_constraints_do_not_promote_visual_tools(message):
+    builder = {'type': 'function', 'function': {'name': 'build_learning_experiment'}}
+    selected, groups, initial = grouped_tools([PRESENTATION_TOOL, builder], message)
+    assert initial == ''
+    assert [tool['function']['name'] for tool in selected] == ['find_learning_tools']
+    assert groups['presentation']['tools'] == [PRESENTATION_TOOL]
+
+
+@pytest.mark.parametrize('message', [
+    '请画函数图并标注横纵轴',
+    '请画函数图并标注横纵轴。If useful, give a numerical example.',
+])
+def test_explicit_function_plot_keeps_presentation_group(message):
+    selected, _, initial = grouped_tools([PRESENTATION_TOOL], message)
+    assert initial == 'presentation'
+    assert selected[0] == PRESENTATION_TOOL
+
+
+def test_non_visual_condition_keeps_normal_tool_selection():
+    builder = {'type': 'function', 'function': {'name': 'build_learning_experiment'}}
+    message = 'Explain the equation; if useful, give a numerical example.'
+    selected, _, _ = grouped_tools([builder], message)
+    assert selected[0] == builder
 
 
 def test_sse_steps_preserve_call_ids_failures_and_final_content(settings):
