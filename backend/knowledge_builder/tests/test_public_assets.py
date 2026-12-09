@@ -665,7 +665,8 @@ def test_domestic_patch_rejects_legacy_forbidden_resource(tree, auth_client, url
 
 def test_deepseek_search_parses_official_response_and_filters_web(monkeypatch):
     from knowledge_builder import public_asset_discovery as discovery
-    monkeypatch.setattr('ai_engine.config._get_api_key', lambda: 'test-key')
+    monkeypatch.delenv('LLM_API_KEYS', raising=False)
+    monkeypatch.setenv('LLM_API_KEY', 'test-key')
     monkeypatch.delenv('TENCENT_WSA_SECRET_ID', raising=False)
     monkeypatch.delenv('TENCENT_WSA_SECRET_KEY', raising=False)
     calls = []

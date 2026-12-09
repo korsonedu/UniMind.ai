@@ -310,6 +310,50 @@ class GatewaySmoke(unittest.TestCase):
             upstream.shutdown()
             upstream.server_close()
 
+    def test_structured_key_failover_keeps_one_model_request(self):
+        for status in (401, 402, 429):
+            with self.subTest(status=status):
+                seen = []
+
+                class Model(BaseHTTPRequestHandler):
+                    def log_message(self, *_args):
+                        pass
+
+                    def do_POST(self):
+                        self.rfile.read(int(self.headers['Content-Length']))
+                        key = self.headers['x-api-key']
+                        seen.append(key)
+                        if key == 'primary':
+                            self.send_response(status)
+                            self.end_headers()
+                            return
+                        self.send_response(200)
+                        self.send_header('Content-Type', 'text/event-stream')
+                        self.end_headers()
+                        self.wfile.write(sse('message_start', message={'usage': {'input_tokens': 1}})
+                                         + sse('message_delta', usage={'output_tokens': 1}) + sse('message_stop'))
+
+                context = {'model_policy': {'operation': 'server.generate', 'tier': 'fast',
+                           'model': 'deepseek-v4-flash', 'max_requests': 1, 'max_tokens': 128,
+                           'max_request_bytes': 4096}, 'tools': []}
+                with ThreadingHTTPServer(('127.0.0.1', 0), Model) as upstream:
+                    server = Thread(target=upstream.serve_forever, kwargs={'poll_interval': .01})
+                    server.start()
+                    try:
+                        with task_gateway(context, f'http://127.0.0.1:{upstream.server_port}/v1/messages',
+                                          None, 'local-protocol-smoke', api_keys=('primary', 'backup')) as gateway:
+                            body = {'model': 'deepseek-v4-flash', 'stream': True, 'max_tokens': 128, 'messages': []}
+                            request = Request(gateway['url'] + '/messages', json.dumps(body).encode(),
+                                              {'x-api-key': gateway['credential']})
+                            with urlopen(request, timeout=5) as response:
+                                self.assertIn(b'message_stop', response.read())
+                        self.assertEqual(seen, ['primary', 'backup'])
+                        self.assertEqual(gateway['key_failures'], [(0, status)])
+                        self.assertEqual([row['status'] for row in gateway['requests']], ['completed'])
+                    finally:
+                        upstream.shutdown()
+                        server.join()
+
     def check_interrupted_stream(self, deadline):
         upstream, ready = slow_fixture()
         context = {'model_policy': {'operation': 'assistant.chat.planner', 'tier': 'fast',
