@@ -97,6 +97,195 @@ class MisconceptionEntry:
         return " ".join(p.strip() for p in parts if p and p.strip())
 
 
+def _normalize_construct_title(text: str) -> str:
+    return "".join(ch.casefold() for ch in (text or "") if ch.isalnum())
+
+
+class CurriculumGraphIndex:
+    """Offline/in-memory curriculum construct -> misconception graph index (v4).
+
+    Supplies three orthogonal signals validated on the Full Eedi Graph (8,117 misconceptions):
+    1. 1-hop neighbor construct voting + Topic/SubTopic sibling priors (seen labels)
+    2. 2-hop sparse misconception co-occurrence expansion P(m_j | m_i)
+    3. Observed `linked_examples` (up to 2 nearest training constructs per candidate) for
+       single-pass Direct Evidence LLM reranking without bucketed selection loss.
+    """
+
+    def __init__(
+        self,
+        construct_edges: Mapping[str, Iterable[str]],
+        construct_meta: Mapping[str, Sequence[str]],
+        *,
+        embed_fn: Optional[Callable[[List[str]], List[List[float]]]] = None,
+    ):
+        self._construct_ids: List[str] = sorted(str(cid) for cid in construct_meta.keys())
+        self._meta: Dict[str, Tuple[str, str, str, str]] = {}
+        self._paths: List[str] = []
+        self._titles: List[str] = []
+        self._title_keys: List[str] = []
+        self._edges: Dict[str, Tuple[str, ...]] = {}
+        self._seen_ids: set[str] = set()
+        self._topic_counts: Dict[Tuple[str, str], Counter] = defaultdict(Counter)
+        self._subtopic_counts: Dict[Tuple[str, str, str], Counter] = defaultdict(Counter)
+        self._cooccurrence: Dict[str, Counter] = defaultdict(Counter)
+        self._misconception_degree: Counter = Counter()
+
+        for cid in self._construct_ids:
+            raw_meta = tuple(str(x).strip() for x in construct_meta[cid])
+            padded = (raw_meta + ("", "", "", ""))[:4]
+            self._meta[cid] = padded
+            path = " > ".join(p for p in padded if p)
+            self._paths.append(path)
+            title = padded[3] or path
+            self._titles.append(title)
+            self._title_keys.append(_normalize_construct_title(title))
+
+            mids = tuple(sorted({str(m) for m in construct_edges.get(cid, ()) if str(m).strip()}))
+            self._edges[cid] = mids
+            self._seen_ids.update(mids)
+            topic_key = (padded[0].casefold(), padded[1].casefold())
+            subtopic_key = (padded[0].casefold(), padded[1].casefold(), padded[2].casefold())
+            for mid in mids:
+                self._misconception_degree[mid] += 1
+                if padded[0] or padded[1]:
+                    self._topic_counts[topic_key][mid] += 1
+                if padded[2]:
+                    self._subtopic_counts[subtopic_key][mid] += 1
+            for i, left in enumerate(mids):
+                for right in mids[i + 1 :]:
+                    self._cooccurrence[left][right] += 1
+                    self._cooccurrence[right][left] += 1
+
+        self._title_tokens = [set(tokenize_bilingual(p)) for p in self._paths]
+        self._embed_fn = embed_fn
+        self._path_vecs: Optional[List[List[float]]] = None
+        if self._embed_fn is not None and self._paths:
+            try:
+                self._path_vecs = MisconceptionDiagnoser._normalize_vecs(self._embed_fn(self._paths))
+            except Exception as exc:
+                logger.warning("CurriculumGraphIndex embedding init failed, using lexical neighbor similarity: %s", exc)
+                self._path_vecs = None
+
+    @property
+    def seen_misconception_ids(self) -> frozenset[str]:
+        return frozenset(self._seen_ids)
+
+    def _neighbor_similarities(
+        self,
+        construct_path: str,
+        *,
+        subject: str = "",
+        topic: str = "",
+        subtopic: str = "",
+        exclude_title: str = "",
+    ) -> List[Tuple[int, float]]:
+        if not self._construct_ids:
+            return []
+        excluded_key = _normalize_construct_title(exclude_title)
+        q_text = construct_path.strip() or " > ".join(p for p in (subject, topic, subtopic) if p and p.strip())
+        q_tokens = set(tokenize_bilingual(q_text))
+
+        dense_sims: Optional[List[float]] = None
+        if self._embed_fn is not None and self._path_vecs and q_text:
+            try:
+                q_vec = MisconceptionDiagnoser._normalize_vecs(self._embed_fn([q_text]))[0]
+                dense_sims = [sum(a * b for a, b in zip(q_vec, d_vec)) for d_vec in self._path_vecs]
+            except Exception as exc:
+                logger.warning("CurriculumGraphIndex query embedding failed, falling back to lexical similarity: %s", exc)
+                dense_sims = None
+
+        subj_low = (subject or "").strip().casefold()
+        topic_low = (topic or "").strip().casefold()
+        subtopic_low = (subtopic or "").strip().casefold()
+
+        scored: List[Tuple[int, float]] = []
+        for idx, cid in enumerate(self._construct_ids):
+            if excluded_key and self._title_keys[idx] == excluded_key:
+                continue
+            if dense_sims is not None:
+                sim = dense_sims[idx]
+            else:
+                t_set = self._title_tokens[idx]
+                union = len(q_tokens | t_set)
+                sim = (len(q_tokens & t_set) / union) if union else 0.0
+            m_subj, m_topic, m_subtopic, _ = self._meta[cid]
+            same_topic = bool(subj_low and topic_low and m_subj.casefold() == subj_low and m_topic.casefold() == topic_low)
+            same_subtopic = bool(same_topic and subtopic_low and m_subtopic.casefold() == subtopic_low)
+            if same_topic:
+                sim += 0.035
+            if same_subtopic:
+                sim += 0.045
+            if sim > 0:
+                scored.append((idx, sim))
+        scored.sort(key=lambda pair: (-pair[1], pair[0]))
+        return scored
+
+    def query_signals(
+        self,
+        construct_path: str,
+        *,
+        subject: str = "",
+        topic: str = "",
+        subtopic: str = "",
+        exclude_title: str = "",
+        top_neighbors: int = 32,
+        max_examples: int = 2,
+        include_cooccurrence: bool = True,
+    ) -> Dict[str, object]:
+        """Compute 1-hop neighbor votes, 2-hop co-occurrence scores, and linked examples."""
+        neighbors = self._neighbor_similarities(
+            construct_path,
+            subject=subject,
+            topic=topic,
+            subtopic=subtopic,
+            exclude_title=exclude_title,
+        )[:top_neighbors]
+        votes: Dict[str, float] = defaultdict(float)
+        linked_examples: Dict[str, List[str]] = {}
+        if neighbors:
+            top_sim = neighbors[0][1]
+            for idx, sim in neighbors:
+                cid = self._construct_ids[idx]
+                mids = self._edges.get(cid, ())
+                if not mids:
+                    continue
+                sharp = math.exp((sim - top_sim) / 0.045) / math.sqrt(len(mids))
+                broad = math.exp((sim - top_sim) / 0.14) / math.sqrt(len(mids))
+                weight = sharp + 0.35 * broad
+                path = self._paths[idx]
+                for mid in mids:
+                    votes[mid] += weight
+                    ex_list = linked_examples.setdefault(mid, [])
+                    if len(ex_list) < max_examples and path not in ex_list:
+                        ex_list.append(path)
+
+        # Add topic / subtopic priors
+        topic_key = ((subject or "").strip().casefold(), (topic or "").strip().casefold())
+        subtopic_key = (topic_key[0], topic_key[1], (subtopic or "").strip().casefold())
+        for mid, cnt in self._topic_counts.get(topic_key, {}).items():
+            votes[mid] += 0.15 * math.log1p(cnt)
+        for mid, cnt in self._subtopic_counts.get(subtopic_key, {}).items():
+            votes[mid] += 0.30 * math.log1p(cnt)
+
+        # Optional 2-hop sparse misconception co-occurrence expansion from top anchor predictions
+        cooc_scores: Dict[str, float] = defaultdict(float)
+        if include_cooccurrence and votes:
+            anchors = sorted(votes.items(), key=lambda pair: (-pair[1], pair[0]))[:12]
+            for anchor_mid, anchor_weight in anchors:
+                deg = self._misconception_degree.get(anchor_mid, 1)
+                for nbr_mid, co_cnt in self._cooccurrence.get(anchor_mid, {}).items():
+                    if nbr_mid == anchor_mid:
+                        continue
+                    cond_prob = co_cnt / max(1, deg)
+                    cooc_scores[nbr_mid] += anchor_weight * cond_prob
+
+        return {
+            "votes": dict(votes),
+            "cooccurrence": dict(cooc_scores),
+            "linked_examples": linked_examples,
+        }
+
+
 class MisconceptionDiagnoser:
     """Hybrid BM25 + optional dense embedding + optional LLM error-diff misconception diagnoser."""
 
@@ -224,6 +413,13 @@ class MisconceptionDiagnoser:
         *,
         hypotheses: Sequence[str] = (),
         topic_priors: Optional[Mapping[str, float]] = None,
+        graph_index: Optional[CurriculumGraphIndex] = None,
+        construct_path: str = "",
+        topic: str = "",
+        subtopic: str = "",
+        exclude_construct_title: str = "",
+        seen_quota_ratio: Optional[float] = None,
+        include_cooccurrence: bool = True,
         top_k: int = 25,
         subject: str | None = '',
         rrf_k: int = 30,
@@ -232,8 +428,10 @@ class MisconceptionDiagnoser:
         hypothesis_weight: float = 0.9,
         maxsim_weight: float = 1.8,
         prior_weight: float = 0.55,
+        graph_weight: float = 1.6,
+        cooc_weight: float = 0.45,
     ) -> List[Dict[str, object]]:
-        """Multi-view hybrid retrieval fusing Stem-BM25, dense views, HyDE hypotheses, and curriculum priors."""
+        """Multi-view hybrid retrieval fusing Stem-BM25, dense views, HyDE, and optional curriculum graph (v4)."""
         if not self.catalog:
             return []
         _, scoped_indices = _catalog_scope(subject, self.catalog)
@@ -241,11 +439,11 @@ class MisconceptionDiagnoser:
             return []
         clean_queries = [q.strip() for q in queries if isinstance(q, str) and q.strip()]
         clean_hyps = [h.strip() for h in hypotheses if isinstance(h, str) and h.strip()]
-        if not clean_queries and not clean_hyps and not topic_priors:
+        if not clean_queries and not clean_hyps and not topic_priors and graph_index is None:
             return []
 
         pool = min(len(scoped_indices), max(100, top_k * 3))
-        rrf: Dict[int, float] = defaultdict(float)
+        content_rrf: Dict[int, float] = defaultdict(float)
 
         # 1. Multi-view BM25 over query views (weighted descending by view priority)
         if clean_queries:
@@ -259,7 +457,7 @@ class MisconceptionDiagnoser:
             bm_order = sorted(scoped_indices, key=lambda i: (-bm25_sum[i], i))
             for rank, idx in enumerate(bm_order[:pool], 1):
                 if bm25_sum[idx] > 0:
-                    rrf[idx] += bm25_weight / (rrf_k + rank)
+                    content_rrf[idx] += bm25_weight / (rrf_k + rank)
 
         # 2. BM25 over concatenated error-space hypotheses (HyDE)
         if clean_hyps:
@@ -267,7 +465,7 @@ class MisconceptionDiagnoser:
             hyp_bm_order = sorted(scoped_indices, key=lambda i: (-hyp_bm[i], i))
             for rank, idx in enumerate(hyp_bm_order[:pool], 1):
                 if hyp_bm[idx] > 0:
-                    rrf[idx] += 1.4 / (max(15, rrf_k - 5) + rank)
+                    content_rrf[idx] += 1.4 / (max(15, rrf_k - 5) + rank)
 
         # 3. Single batched dense encoding across query views + error hypotheses
         all_dense_inputs = clean_queries + clean_hyps
@@ -283,7 +481,7 @@ class MisconceptionDiagnoser:
                         q_dense_sum[idx] += w * row[idx]
                 q_dense_order = sorted(scoped_indices, key=lambda i: (-q_dense_sum[i], i))
                 for rank, idx in enumerate(q_dense_order[:pool], 1):
-                    rrf[idx] += dense_weight / (rrf_k + rank)
+                    content_rrf[idx] += dense_weight / (rrf_k + rank)
 
             hyp_rows = dense_batch[n_q:]
             if hyp_rows:
@@ -292,16 +490,18 @@ class MisconceptionDiagnoser:
                 for row in hyp_rows:
                     h_order = sorted(scoped_indices, key=lambda i: (-row[i], i))
                     for rank, idx in enumerate(h_order[:per_hyp_pool], 1):
-                        rrf[idx] += hypothesis_weight / (20 + rank)
+                        content_rrf[idx] += hypothesis_weight / (20 + rank)
                 # Max-sim dense across all hypotheses
                 max_sim = {idx: max(row[idx] for row in hyp_rows) for idx in scoped_indices}
                 max_order = sorted(scoped_indices, key=lambda i: (-max_sim[i], i))
                 for rank, idx in enumerate(max_order[:pool], 1):
-                    rrf[idx] += maxsim_weight / (max(20, rrf_k - 5) + rank)
+                    content_rrf[idx] += maxsim_weight / (max(20, rrf_k - 5) + rank)
+
+        rrf: Dict[int, float] = defaultdict(float, content_rrf)
 
         # 4. Optional curriculum-tree sibling prior (e.g. SubTopic/Topic misconception counts)
+        id_to_idx = {self.catalog[idx].misconception_id: idx for idx in scoped_indices}
         if topic_priors:
-            id_to_idx = {self.catalog[idx].misconception_id: idx for idx in scoped_indices}
             prior_items = [
                 (id_to_idx[str(mid)], float(weight))
                 for mid, weight in topic_priors.items()
@@ -311,11 +511,97 @@ class MisconceptionDiagnoser:
             for rank, (idx, weight) in enumerate(prior_items[: min(len(prior_items), 40)], 1):
                 rrf[idx] += prior_weight * min(2.0, math.log1p(weight)) / (15 + rank)
 
+        # 5. Optional v4 CurriculumGraphIndex (1-hop votes + 2-hop co-occurrence + partitioned seen/unseen quota)
+        linked_examples_map: Dict[str, List[str]] = {}
+        seen_ids: frozenset[str] = frozenset()
+        if graph_index is not None:
+            seen_ids = graph_index.seen_misconception_ids
+            q_construct = construct_path.strip() or (clean_queries[0] if clean_queries else "")
+            signals = graph_index.query_signals(
+                q_construct,
+                subject=subject or "",
+                topic=topic,
+                subtopic=subtopic,
+                exclude_title=exclude_construct_title,
+                include_cooccurrence=include_cooccurrence,
+            )
+            linked_examples_map = signals["linked_examples"]
+            vote_items = [
+                (id_to_idx[mid], float(w))
+                for mid, w in signals["votes"].items()
+                if mid in id_to_idx and float(w) > 0
+            ]
+            vote_items.sort(key=lambda pair: (-pair[1], pair[0]))
+            for rank, (idx, _) in enumerate(vote_items[:pool], 1):
+                rrf[idx] += graph_weight / (20 + rank)
+
+            cooc_items = [
+                (id_to_idx[mid], float(w))
+                for mid, w in signals["cooccurrence"].items()
+                if mid in id_to_idx and float(w) > 0
+            ]
+            cooc_items.sort(key=lambda pair: (-pair[1], pair[0]))
+            for rank, (idx, _) in enumerate(cooc_items[:pool], 1):
+                rrf[idx] += cooc_weight / (25 + rank)
+
+            # Partitioned recall (v4 P0): reserve dedicated unseen slots from pure content/HyDE
+            # so high-degree seen graph neighbors cannot crowd out unseen misconceptions.
+            ratio = 0.72 if seen_quota_ratio is None else max(0.0, min(1.0, float(seen_quota_ratio)))
+            if 0.0 < ratio < 1.0 and seen_ids:
+                seen_budget = max(1, int(round(top_k * ratio)))
+                unseen_budget = max(0, top_k - seen_budget)
+                seen_ranked = [
+                    idx for idx, _ in sorted(rrf.items(), key=lambda x: (-x[1], x[0]))
+                    if self.catalog[idx].misconception_id in seen_ids
+                ]
+                unseen_ranked = [
+                    idx for idx, _ in sorted(content_rrf.items(), key=lambda x: (-x[1], x[0]))
+                    if self.catalog[idx].misconception_id not in seen_ids
+                ]
+                chosen: List[int] = []
+                chosen_set: set[int] = set()
+                for idx in seen_ranked[:seen_budget]:
+                    chosen.append(idx)
+                    chosen_set.add(idx)
+                for idx in unseen_ranked[:unseen_budget]:
+                    if idx not in chosen_set:
+                        chosen.append(idx)
+                        chosen_set.add(idx)
+                # Backfill any remaining slots from combined RRF, then scoped catalog order
+                if len(chosen) < top_k:
+                    for idx, _ in sorted(rrf.items(), key=lambda x: (-x[1], x[0])):
+                        if idx not in chosen_set:
+                            chosen.append(idx)
+                            chosen_set.add(idx)
+                            if len(chosen) >= top_k:
+                                break
+                if len(chosen) < top_k:
+                    for idx in scoped_indices:
+                        if idx not in chosen_set:
+                            chosen.append(idx)
+                            chosen_set.add(idx)
+                            if len(chosen) >= top_k:
+                                break
+                hits = self._format_hits(chosen[:top_k], rrf)
+                for hit in hits:
+                    mid = str(hit["misconception_id"])
+                    hit["is_seen_in_graph"] = mid in seen_ids
+                    if mid in linked_examples_map:
+                        hit["linked_examples"] = list(linked_examples_map[mid])
+                return hits
+
         if not rrf:
             fallback = scoped_indices[:top_k]
             return self._format_hits(fallback, {})
         ranked_indices = [idx for idx, _ in sorted(rrf.items(), key=lambda x: (-x[1], x[0]))[:top_k]]
-        return self._format_hits(ranked_indices, rrf)
+        hits = self._format_hits(ranked_indices, rrf)
+        if graph_index is not None:
+            for hit in hits:
+                mid = str(hit["misconception_id"])
+                hit["is_seen_in_graph"] = mid in seen_ids
+                if mid in linked_examples_map:
+                    hit["linked_examples"] = list(linked_examples_map[mid])
+        return hits
 
     def diagnose_with_llm(
         self,
@@ -328,40 +614,89 @@ class MisconceptionDiagnoser:
         candidate_pool: int = 20,
         error_hypotheses: Sequence[str] = (),
         topic_priors: Optional[Mapping[str, float]] = None,
+        graph_index: Optional[CurriculumGraphIndex] = None,
+        construct_path: str = "",
+        topic: str = "",
+        subtopic: str = "",
+        exclude_construct_title: str = "",
+        linked_examples: Optional[Mapping[str, Sequence[str]]] = None,
+        deterministic_presentation: bool = False,
         subject: str | None = '',
         fuse_stage1_rrf: bool = True,
         llm_weight: float = 2.0,
         stage1_weight: float = 1.0,
         rrf_k: int = 12,
     ) -> Dict[str, object]:
-        """Two-stage diagnosis: multi-view hybrid retrieval -> LLM error-diff reranking + RRF calibration."""
+        """Two-stage diagnosis: v4 multi-view/graph retrieval -> single-pass Direct Evidence LLM reranking."""
         query = f"Question: {question}\nCorrect answer: {correct_answer}\nStudent wrong answer: {student_answer}"
-        if error_hypotheses or topic_priors:
+        if error_hypotheses or topic_priors or graph_index is not None:
             candidates = self.retrieve_multiview(
                 [query, question],
                 hypotheses=error_hypotheses,
                 topic_priors=topic_priors,
+                graph_index=graph_index,
+                construct_path=construct_path,
+                topic=topic,
+                subtopic=subtopic,
+                exclude_construct_title=exclude_construct_title,
                 top_k=candidate_pool,
                 subject=subject,
             )
         else:
             candidates = self.retrieve(query, top_k=candidate_pool, subject=subject)
         if not candidates:
-            return {"candidates": [], "ranked_ids": [], "reasoning": ""}
+            return {"candidates": [], "ranked_ids": [], "reasoning": "", "candidate_trace": {"pool_size": 0}}
 
-        cand_lines = "\n".join(
-            f"- [{c['misconception_id']}] {c['name']}" for c in candidates
-        )
+        # Merge explicit linked_examples with any graph-supplied linked_examples
+        examples_by_id: Dict[str, List[str]] = {}
+        for cand in candidates:
+            mid = str(cand["misconception_id"])
+            exs: List[str] = []
+            for item in cand.get("linked_examples") or ():
+                text = str(item).strip()
+                if text and text not in exs:
+                    exs.append(text)
+            if linked_examples and mid in linked_examples:
+                for item in linked_examples[mid]:
+                    text = str(item).strip()
+                    if text and text not in exs:
+                        exs.append(text)
+            if exs:
+                examples_by_id[mid] = exs[:2]
+
+        presented = list(candidates)
+        if deterministic_presentation:
+            seed_prefix = construct_path.strip() or question.strip()
+            presented.sort(
+                key=lambda c: sha256(f"{seed_prefix}:{c['misconception_id']}".encode("utf-8")).digest()
+            )
+
+        cand_lines_list = []
+        for c in presented:
+            mid = str(c["misconception_id"])
+            exs = examples_by_id.get(mid)
+            ex_suffix = f" | linked examples: {'; '.join(exs)}" if exs else ""
+            cand_lines_list.append(f"- [{mid}] {c['name']}{ex_suffix}")
+        cand_lines = "\n".join(cand_lines_list)
+
         hyp_block = ""
         if error_hypotheses:
             hyp_lines = "\n".join(f"- {h}" for h in error_hypotheses if str(h).strip())
             if hyp_lines:
                 hyp_block = f"Expected student error patterns:\n{hyp_lines}\n\n"
+        evidence_note = (
+            "Linked examples, when supplied, are observed curriculum constructs where that misconception occurs; "
+            "they support transfer only when the error applies to the same mathematical step and direction, "
+            "and missing examples do not disqualify a candidate.\n"
+            if examples_by_id
+            else ""
+        )
         prompt = (
             "You are a math/education misconception diagnostician.\n"
             "Analyze WHY the student produced the wrong answer compared to the correct answer, "
             "verify the exact direction of any confusion (e.g., substituting X when Y is required vs Y when X is required), "
             "then rank the most likely misconception IDs from the candidate list.\n"
+            f"{evidence_note}"
             f"Question: {question}\n"
             f"Correct answer: {correct_answer}\n"
             f"Student answer: {student_answer}\n\n"
@@ -411,10 +746,19 @@ class MisconceptionDiagnoser:
             if mid not in ranked_ids:
                 ranked_ids.append(mid)
         ordered = [by_id[mid] for mid in ranked_ids[:top_k]]
+        seen_in_pool = sum(1 for c in candidates if c.get("is_seen_in_graph") is True)
+        unseen_in_pool = sum(1 for c in candidates if c.get("is_seen_in_graph") is False)
         return {
             "reasoning": reasoning,
             "ranked_ids": ranked_ids,
             "candidates": ordered,
+            "candidate_trace": {
+                "pool_size": len(candidates),
+                "seen_in_pool": seen_in_pool,
+                "unseen_in_pool": unseen_in_pool,
+                "with_linked_examples": len(examples_by_id),
+                "top_ids": ranked_ids[:top_k],
+            },
         }
 
 
