@@ -18,6 +18,7 @@ import { useNotesSidebarAvailability, WorkbenchSidebarContext } from '@/componen
 import { useAuthStore } from '@/store/useAuthStore';
 import { useXiaoYuChat } from './xiaoyu/xiaoYuChatContext';
 import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import '@/components/workbench/workbench.css';
 import { WorkbenchOverviewBanner } from '@/components/workbench/WorkbenchOverviewBanner';
 import { WorkbenchSourcesPane } from '@/components/workbench/WorkbenchSourcesPane';
@@ -34,7 +35,8 @@ import { BlockStudyDialog } from '@/components/BlockStudyDialog';
 import { ProjectBlockChatHeader } from '@/components/ProjectBlockChatHeader';
 import { ProjectBlockOnboarding } from '@/components/ProjectBlockOnboarding';
 import { ProjectKnowledgeIntake } from '@/components/ProjectKnowledgeIntake';
-import { useWorkbenchMotherTrees } from '@/lib/workbenchMotherTree';
+import { isBuildingMotherTree, isStoppedMotherTree, useWorkbenchMotherTrees } from '@/lib/workbenchMotherTree';
+import { BUILD_STAGE_LABELS } from '@/types/knowledgeBuilder';
 import { adaptKnowledgeTree, deriveBlockStates, type AdaptedBlock } from '@/lib/knowledgeBuilderLayout';
 import type { ConversationSession } from '@/hooks/useAgentConversation';
 
@@ -154,7 +156,7 @@ function XiaoYuProject({ selectView, openProjectGraph }: ProjectNavigationAction
       getExtraPayload={workspace.getExtraPayload}
       workbench={knowledgeCanvas ? { canvas: knowledgeCanvas, canSend: true, renderEmpty: () => null } : undefined}
       onSelectProjectSession={() => { setKnowledgeView(undefined); return false; }}
-      toolbarAction={(!isMobile || chat.projectId) ? { icon: BookOpen, label: t('学习路径'), tooltip: t('在右侧查看学习路径'), onClick: workspace.openLearning } : undefined}
+      toolbarAction={chat.projectId !== null || (!isMobile && courseSpace !== 'personal') ? { icon: BookOpen, label: t('学习路径'), tooltip: t('在右侧查看学习路径'), onClick: workspace.openLearning } : undefined}
       landingShortcuts={isMobile ? ({ fillPrompt }) => (
         <div className="um-m-landing-prompts" aria-label={t('学习快捷入口')}>
           <div className="um-m-prompt-pills">
@@ -227,10 +229,6 @@ function matchBlockSessions(
   return { byBlock, bySession };
 }
 
-type KnowledgeCanvas =
-  | { kind: 'graph'; buildId?: string }
-  | { kind: 'intake'; request: number; initialBuild?: ProjectMotherTreeSummary; buildId?: string };
-
 function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGraph }: ProjectNavigationActions & {
   projectId: number;
   preferredView?: 'graph' | 'chat';
@@ -249,13 +247,17 @@ function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGrap
   const query = useWorkbenchSources(projectId, sourcesVisible || workspace.sidebar.visible);
   const motherTrees = useWorkbenchMotherTrees(projectId);
   const client = useQueryClient();
-  const [knowledgeCanvas, setKnowledgeCanvas] = useState<KnowledgeCanvas>({ kind: 'graph' });
-  const intakeRequest = useRef(0);
+  const [selectedBuildId, setSelectedBuildId] = useState<string>();
+  const [trackedBuildId, setTrackedBuildId] = useState<string>();
+  const [intake, setIntake] = useState<{ initialBuild?: ProjectMotherTreeSummary }>();
+  const [intakeSources, setIntakeSources] = useState(false);
+  const [intakeAnchor, setIntakeAnchor] = useState<SourceAnchor | null>(null);
+  const intakeHeading = useRef<HTMLHeadingElement>(null);
   const projectBuildId = project?.knowledge?.builder?.build_id;
-  const defaultBuildId = projectBuildId ?? motherTrees.list.data?.find(tree => tree.status === 'COMPLETED')?.id;
-  const requestedBuild = motherTrees.list.data?.find(tree => tree.id === knowledgeCanvas.buildId);
-  const configuring = knowledgeCanvas.kind === 'intake' && requestedBuild?.status !== 'COMPLETED';
-  const buildId = configuring ? defaultBuildId : knowledgeCanvas.buildId ?? defaultBuildId;
+  const builds = motherTrees.list.data ?? [];
+  const buildId = selectedBuildId ?? projectBuildId ?? builds.find(tree => tree.status === 'COMPLETED')?.id;
+  const buildNotice = builds.find(isBuildingMotherTree) ?? builds.find(tree => tree.id === trackedBuildId)
+    ?? builds.find(isStoppedMotherTree);
   const graph = useProjectKnowledgeBuild(buildId);
   const tree = graph.data;
   const adapted = useMemo(() => tree && adaptKnowledgeTree(tree, locale === 'en' ? t : undefined), [tree, locale]);
@@ -268,7 +270,7 @@ function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGrap
   const projectSessions = useMemo(() => chat.sessions.filter(session => session.projectId === projectId), [chat.sessions, projectId]);
   const matches = useMemo(() => matchBlockSessions(blocks ?? [], projectSessions, graphState.stageByBlock), [blocks, projectSessions, graphState]);
   const hasGeneralConversation = projectSessions.some(session => session.learningActivity?.block_id === undefined && !matches.bySession.has(session.id));
-  const projectViewMode = preferredView !== 'chat' && (buildId || configuring || preferredView === 'graph') ? 'graph' : 'chat';
+  const projectViewMode = preferredView ?? 'chat';
   const boundBlockId = chat.learningActivity?.block_id;
   const legacyBlockId = !boundBlockId && projectViewMode === 'chat' ? matches.bySession.get(chat.activeSessionId ?? -1) : undefined;
   const legacySession = legacyBlockId === undefined ? undefined : matches.byBlock.get(legacyBlockId);
@@ -307,19 +309,21 @@ function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGrap
     selectView(projectId, 'graph');
   };
   const openGraph = (buildId?: string) => {
-    setKnowledgeCanvas({ kind: 'graph', buildId });
+    setSelectedBuildId(buildId);
+    setTrackedBuildId(undefined);
     if (isMobile) sidebar.close();
     showGraph();
   };
   const openIntake = (initialBuild?: ProjectMotherTreeSummary) => {
-    setKnowledgeCanvas({ kind: 'intake', request: ++intakeRequest.current, initialBuild });
-    if (isMobile) sidebar.close();
-    showGraph();
+    setIntakeSources(false);
+    setIntakeAnchor(null);
+    setIntake({ initialBuild });
   };
   const startBuild = (buildId: string) => {
-    const request = intakeRequest.current;
-    setKnowledgeCanvas(previous => previous.kind === 'intake' ? { ...previous, buildId } : { kind: 'intake', request, buildId });
-    showGraph();
+    setTrackedBuildId(buildId);
+    setIntake(undefined);
+    if (sidebar.view || workspace.sidebar.visible) sidebar.close();
+    showChat();
   };
   const showChat = () => {
     ++pendingBlockEntry.current;
@@ -360,9 +364,9 @@ function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGrap
     }
     showChat();
   };
-  const projectNavigation: ProjectSidebarNavigation | undefined = buildId ? {
+  const projectNavigation: ProjectSidebarNavigation = {
     projectId,
-    graphActive: projectViewMode === 'graph' && !configuring,
+    graphActive: projectViewMode === 'graph' || !!intake,
     activeBlockId: activeBlock?.id,
     blocks: (blocks ?? []).flatMap(block => {
       const session = matches.byBlock.get(block.id);
@@ -372,9 +376,12 @@ function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGrap
         status: status === 'supported' ? 'completed' : status === 'review' || status === 'recheck' ||
           activeBlock?.id === block.id || session.messages.some(message => message.role === 'user') ? 'active' : 'unstarted' }];
     }),
-    onOpenGraph: configuring ? () => openGraph(buildId) : showGraph,
+    onOpenGraph: () => {
+      if (buildId) openGraph(buildId);
+      else showGraph();
+    },
     onOpenBlock: openBlockById,
-  } : undefined;
+  };
 
   const proposalVersionId = workspace.project?.pending_plan.plan?.knowledge_path?.version_id;
   useEffect(() => {
@@ -420,6 +427,13 @@ function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGrap
   }, [getSources, legacyBlockId]);
   const graphLookupPending = workspace.query.isPending || (!buildId && motherTrees.list.isPending);
   const graphLookupError = (!project && workspace.query.isError) || (!buildId && motherTrees.list.isError);
+  useEffect(() => {
+    if (projectViewMode !== 'graph' || buildId || graphLookupPending || graphLookupError) return;
+    setIntakeSources(false);
+    setIntakeAnchor(null);
+    setIntake({});
+    selectView(projectId, 'chat');
+  }, [buildId, graphLookupError, graphLookupPending, projectId, projectViewMode, selectView]);
   const renderIntake = () => {
     if (!project) return null;
     if (!query.data) return query.isError
@@ -428,32 +442,22 @@ function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGrap
         <Button variant="outline" onClick={() => void query.refetch()}>{t('重试')}</Button>
       </div>
       : <p role="status">{t('正在读取项目资料…')}</p>;
-    return <ProjectKnowledgeIntake key={knowledgeCanvas.kind === 'intake' ? knowledgeCanvas.request : 0}
-      initialBuild={knowledgeCanvas.kind === 'intake' ? knowledgeCanvas.initialBuild : undefined}
-      trackedBuildId={knowledgeCanvas.kind === 'intake' ? knowledgeCanvas.buildId : undefined}
+    return <ProjectKnowledgeIntake key={intake?.initialBuild?.id} embedded
+      initialBuild={intake?.initialBuild} trackedBuildId={trackedBuildId}
       project={project} motherTrees={motherTrees} selected={selected} onStartBuild={startBuild} onRebuild={openIntake}
-      onOpenSources={() => openSidebar('project-sources')} />;
+      onOpenSources={() => setIntakeSources(true)} />;
   };
-  const buildCanvas = projectViewMode === 'graph' && project && buildId && !configuring
+  const buildCanvas = projectViewMode === 'graph' && project && buildId
     ? <ProjectKnowledgeGraph key={`${buildId}:${versionId}`} buildId={buildId} project={project} mode="workbench"
       onProposal={() => { workspace.show('proposal'); workspace.openLearning(); }}
       onOpenGeneralChat={openGeneralChat} onOpenBlockChat={(_id, block) => void enterBlockChat(block)} />
     : undefined;
-  const intakeCanvas = projectViewMode === 'graph' && project && (configuring || (!buildId && !graphLookupPending))
-    ? <section className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4">
-      <div className="shrink-0">
-        <Button variant="ghost" size="sm" onClick={buildId ? () => openGraph(buildId) : showChat}>
-          <ArrowLeft size={16} />{t(buildId ? '返回知识图谱' : '返回项目对话')}
-        </Button>
-      </div>
-      {renderIntake()}
-    </section> : undefined;
-  const projectCanvas = buildCanvas ?? intakeCanvas ?? (graphLookupError
+  const projectCanvas = projectViewMode === 'graph' ? (buildCanvas ?? (graphLookupError
     ? <div className="flex flex-1 flex-col items-center justify-center gap-3 p-4" role="alert">
       <p>{t('项目暂时无法打开，请重试。')}</p>
       <Button variant="outline" onClick={() => { void workspace.query.refetch(); void motherTrees.list.refetch(); }}>{t('重试')}</Button>
     </div> : graphLookupPending ?
-      <p className="p-4" role="status">{t('正在读取项目信息…')}</p> : undefined);
+      <p className="p-4" role="status">{t('正在读取项目信息…')}</p> : undefined)) : undefined;
   const pathWorkspace = projectViewMode === 'graph' ? { ...workspace, ask: (...args: Parameters<typeof workspace.ask>) => {
     showChat();
     workspace.ask(...args);
@@ -496,24 +500,55 @@ function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGrap
       workbench={{
         canSend: !!query.data && legacyBlockId === undefined,
         canvas: projectCanvas,
-        chatHeader: activeBlock && tree && project
+        chatHeader: <>
+          {buildNotice && <div className="um-wb-graph-notice"><p role="status">{t(buildNotice.status === 'COMPLETED'
+            ? '知识图谱已就绪' : buildNotice.status === 'RUNNING' ? BUILD_STAGE_LABELS.get(buildNotice.current_stage) ?? '正在构建知识图谱…'
+              : buildNotice.status === 'PENDING' ? '等待构建' : '构建未完成')}</p>
+            <button type="button" className="um-wb-text-action" onClick={() => {
+              if (buildNotice.status === 'COMPLETED') openGraph(buildNotice.id);
+              else openIntake();
+            }}>{t(buildNotice.status === 'COMPLETED' ? '打开图谱' : '查看进度')}</button>
+          </div>}
+          {activeBlock && tree && project
           ? <ProjectBlockChatHeader key={`${tree.id}:${activeBlock.id}`} tree={tree} block={activeBlock} project={project}
             progress={blockProgress} learningActivity={blockActivity(activeBlock.id)} hasMessages={chat.messages.length > 0}
             connectBlockChat={() => connectBlockChat(activeBlock)} onBack={showGraph}
             onStudyStep={atomId => openBlockStudy(atomId, 'overview')} />
-          : buildId ? <div className="shrink-0 px-3 pt-2"><Button variant="ghost" size="sm" onClick={showGraph}><ArrowLeft size={16} />{t('返回知识图谱')}</Button></div>
-          : chat.messages.length > 0 && <div className="shrink-0 px-3 pt-2">
-            <Button variant="ghost" size="sm" onClick={() => openIntake()}>{t('构建知识图谱')}</Button>
-          </div>,
-        renderEmpty: (onSend, canSend) => {
+          : null}
+        </>,
+        renderEmpty: (onSend, canSend, projectPicker) => {
           if (learningBlock && tree && project) return <ProjectBlockOnboarding key={`${tree.id}:${learningBlock.id}`}
             tree={tree} block={learningBlock} progress={blockProgress} onOpenStudy={openBlockStudy} onOpenSources={openSources}
             canSend={canSend} onSend={onSend} />;
-          if (!buildId && project) return renderIntake();
-          return !activeBlock && !hasGeneralConversation && query.data && <WorkbenchOverviewBanner
+          if (selected.length > 0 && !hasGeneralConversation && query.data) return <WorkbenchOverviewBanner
             projectId={projectId} totalCount={query.data.total_count} selected={selected} canSend={canSend} onSend={onSend} />;
+          const [before, after] = t('我们想在{0}中做点什么？').split('{0}');
+          return <section className="um-wb-project-start">
+            <h2>{before}{projectPicker(project?.name)}{after}</h2>
+          </section>;
         },
       }} />
+    <Dialog open={!!intake} onOpenChange={open => { if (!open) setIntake(undefined); }}>
+      <DialogContent className="um-native-agent um-project-intake-dialog" onOpenAutoFocus={event => {
+        event.preventDefault();
+        intakeHeading.current?.focus();
+      }}>
+        <header className="um-project-intake-heading">
+          {intakeSources && <button type="button" className="um-wb-text-action" onClick={() => setIntakeSources(false)}>
+            {t('返回构建设置')}
+          </button>}
+          <DialogTitle ref={intakeHeading} tabIndex={-1} className="outline-none">{t(intakeSources ? '构建资料' : '构建知识图谱')}</DialogTitle>
+          {intakeSources
+            ? <DialogDescription className="sr-only">{t('添加资料')}</DialogDescription>
+            : <DialogDescription className="um-project-intake-subject"><span className="sr-only">{t('学习主题')} </span>{intake?.initialBuild?.subject ?? project?.name}</DialogDescription>}
+        </header>
+        <div className="um-project-intake-scroll">
+          <div hidden={intakeSources}>{renderIntake()}</div>
+          {intakeSources && <WorkbenchSourcesPane projectId={projectId} query={query} activeAnchor={intakeAnchor}
+            onSelect={setIntakeAnchor} onBack={() => setIntakeAnchor(null)} conversationId={chat.conversationId} />}
+        </div>
+      </DialogContent>
+    </Dialog>
     {blockStudy && learningBlock && activeBlock && tree && project && <BlockStudyDialog tree={tree} block={learningBlock}
       project={project} inProjectWorkspace enableMicroLessons initialAtomId={blockStudy.atomId} initialTab={blockStudy.tab}
       learningActivity={blockActivity(activeBlock.id)} connectBlockChat={() => connectBlockChat(activeBlock)}
@@ -533,23 +568,29 @@ function XiaoYuConversation({ selectView, openProjectGraph, onSelectProjectSessi
     projectNavigation?: ProjectSidebarNavigation;
     onSelectProjectSession?: (session: ConversationSession) => boolean;
   }) {
-  const { chat } = useXiaoYuChat();
+  const { chat, openProject } = useXiaoYuChat();
   const isMobile = useIsMobile();
   const personal = isPersonalWorkspace();
+  const openProjectChat = (id: number) => {
+    selectView(id, 'chat');
+    if (id !== chat.projectId) void openProject(id);
+  };
   return <AgentChatLayout
     {...props} composerId={learningComposerId}
     appearance="native" layout="inline" enableNoteMentions inputTourClass="xiaoyu-input"
     sidebar={props => <NativeSessionSidebar initialInstructions={chat.input} claimMenuRequest={props.claimMenuRequest}
       sessions={props.sessions} activeSessionId={props.activeSessionId} thinkingIds={props.thinkingIds} unreadIds={props.unreadIds}
       onSelect={props.onLoadSession} onUpdate={props.onUpdateSession} onDelete={props.onDeleteSession}
-      onNew={props.onNewConversation} botDisplayName={props.botDisplayName} projectControls={props.projectControls}
+      onNew={props.onNewConversation} botDisplayName={props.botDisplayName}
+      projectControls={personal ? { ...props.projectControls, open: openProjectChat } : props.projectControls}
       projectNavigation={projectNavigation} onOpenProjectGraph={personal ? openProjectGraph : undefined}
       onNewInProject={id => { selectView(id, 'chat'); props.onNewInProject(id); }} />}
     skills={SKILLS.map(skill => ({ ...skill, label: t(skill.label), prompt: t(skill.prompt) }))} typewriterWords={[t('让小宇分析薄弱知识点'), t('让小宇安排今天的复习'), t('让小宇推荐适合的课程'), t('让小宇看看复习进度')]}
     chatPlaceholder={isMobile ? t('问问小宇') : t('和小宇对话，@ 引用笔记…')}
+    landingPlaceholder={personal && chat.projectId === null ? t('说说你想学什么，或直接贴一道题') : undefined}
     landingTitle={t('小宇')} landingDescription="" botDisplayName={t('小宇')}
     onDeleteSession={() => {}}
-    onOpenProject={personal ? openProjectGraph : undefined}
+    onOpenProject={personal ? openProjectChat : undefined}
     onLoadSession={(session, handler) => {
       if (onSelectProjectSession?.(session)) return;
       if (session.projectId) selectView(session.projectId, 'chat');

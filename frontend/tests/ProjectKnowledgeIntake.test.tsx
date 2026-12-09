@@ -1,3 +1,4 @@
+import { TooltipProvider } from '@/components/ui/tooltip';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -15,8 +16,8 @@ const source = (id: string, overrides: Partial<ProjectSourceSummary> = {}) => ({
   id, is_selected: true, status: 'ready', word_count: 500, unit_count: 3, ...overrides,
 } as ProjectSourceSummary);
 const build = { id: 'build', project_id: 8, source_ids: ['source-1'], status: 'PENDING' };
-const skipQuestionnaire = '跳过问答，直接默认构建';
-const intakeTitle = '让我们一起来构建一个知识图谱';
+const skipQuestionnaire = '跳过问答，直接构建';
+const intakeTitle = '构建知识图谱';
 const intake: IntakeResponsePayload = {
   subject: '公司法实务', mode: 'card', needs_diagnostic: true, ready_to_build: true,
   assistant_reply: '从股东会的决议规则开始学习。',
@@ -81,18 +82,18 @@ function renderIntake(selected: ProjectSourceSummary[], intakeResponse = intake)
       onOpenSources={openSources} onStartBuild={onStartBuild} />;
   }
 
-  render(<QueryClientProvider client={client}><Intake /></QueryClientProvider>);
+  render(<TooltipProvider><QueryClientProvider client={client}><Intake /></QueryClientProvider></TooltipProvider>);
   return { get, post, openSources, onStartBuild };
 }
 
-it('默认展示向导，跳过问答的按钮在向导上方，可直接构建并跟踪完成', async () => {
+it('默认展示向导，跳过问答的入口在向导后，可直接构建并跟踪完成', async () => {
   const { get, post, openSources, onStartBuild } = renderIntake([source('source-1')]);
   await waitFor(() => expect(get).toHaveBeenCalledWith('/knowledge-builder/', expect.objectContaining({ params: { project: 8 } })));
   expect(screen.getByRole('heading', { name: intakeTitle })).toBeTruthy();
   expect(screen.getByRole<HTMLInputElement>('textbox', { name: '学习主题' }).value).toBe('公司法实务');
   const wizard = screen.getByRole('region', { name: '构建前需求引导' });
   const skip = screen.getByRole<HTMLButtonElement>('button', { name: skipQuestionnaire });
-  expect(skip.compareDocumentPosition(wizard) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(wizard.compareDocumentPosition(skip) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(wizard.contains(skip)).toBe(false);
   expect(within(wizard).getByRole('tab', { name: '卡片模式（推荐）', selected: true })).toBeTruthy();
   expect(within(wizard).getByRole('button', { name: '生成需求卡片' })).toBeTruthy();
@@ -129,8 +130,11 @@ it.each([
   ['formula_derivation_chain', 'formula_derivation_chain'],
 ])('使用范式 %s 时合并项目资料、通道和完整的需求确认单', async (archetype, expectedArchetype) => {
   const { post } = renderIntake([source('source-1'), source('unready', { status: 'processing' })]);
-  fireEvent.change(screen.getByRole('combobox', { name: '构建通道' }), { target: { value: 'full' } });
-  fireEvent.change(screen.getByRole('combobox', { name: /结构范式/ }), { target: { value: archetype } });
+  fireEvent.click(screen.getByRole('button', { name: '构建选项' }));
+  fireEvent.keyDown(screen.getByRole('combobox', { name: '构建方式' }), { key: 'Enter' });
+  fireEvent.click(screen.getByRole('option', { name: '完整' }));
+  fireEvent.keyDown(screen.getByRole('combobox', { name: '组织方式' }), { key: 'Enter' });
+  fireEvent.click(screen.getByRole('option', { name: archetype === 'auto' ? '自动' : '公式与推导' }));
   fireEvent.click(screen.getByRole('tab', { name: '详细对话模式' }));
   expect(screen.getByRole('tabpanel', { name: '详细需求对话' })).toBeTruthy();
   fireEvent.click(screen.getByRole('tab', { name: '卡片模式（推荐）' }));
@@ -175,28 +179,15 @@ it('标准学科确认单显示顶层模块和知识块的预算', async () => {
   expect(summary.getByText('标准学科 · 4–8 个顶层模块 · 20–36 个知识块')).toBeTruthy();
 });
 
-it.each([
-  { ready: 2, units: 30, words: 25_000, recommendation: '推荐快速通道' },
-  { ready: 3, units: 30, words: 25_000, recommendation: '推荐完整母树' },
-  { ready: 2, units: 31, words: 25_000, recommendation: '推荐完整母树' },
-  { ready: 2, units: 30, words: 25_001, recommendation: '推荐完整母树' },
-])('按已就绪的 $ready 份、$units 个内容单元和 $words 字推荐通道', ({ ready, units, words, recommendation }) => {
+it('只显示已选且就绪的资料数量，构建选项默认收起', () => {
   renderIntake([
-    source('first', { unit_count: units, word_count: words }),
-    ...Array.from({ length: ready - 1 }, (_, i) => source(`ready-${i}`, { unit_count: 0, word_count: 0 })),
-    source('processing', { status: 'processing', word_count: 50_000, unit_count: 50 }),
-    source('unselected', { is_selected: false, word_count: 50_000, unit_count: 50 }),
+    source('first'),
+    source('processing', { status: 'processing' }),
+    source('unselected', { is_selected: false }),
   ]);
-  expect(screen.getByText(new RegExp(`已选\\s*${ready}\\s*份就绪资料`))).toBeTruthy();
-  expect(screen.getByText(new RegExp(`${units}\\s*个内容单元`))).toBeTruthy();
-  expect(screen.getByText(new RegExp(recommendation))).toBeTruthy();
-  expect(screen.getByRole<HTMLSelectElement>('combobox', { name: '构建通道' }).value).toBe('auto');
-});
-
-it('按后端实际可读取的字符数推荐通道，同时显示资料字数', () => {
-  renderIntake([source('source-1', { build_chunk_count: 3, build_char_count: 25_001 })]);
-  expect(screen.getByText(/已选 1 份就绪资料 · 500 字/)).toBeTruthy();
-  expect(screen.getByText('推荐完整母树')).toBeTruthy();
+  expect(screen.getByText('已选 1 份资料')).toBeTruthy();
+  expect(screen.getByRole('button', { name: '构建选项', expanded: false })).toBeTruthy();
+  expect(screen.queryByRole('combobox', { name: '构建方式' })).toBeNull();
 });
 
 it('已选资料没有可读取正文时，显示处理方式并暂停构建', () => {
