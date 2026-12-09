@@ -1,5 +1,5 @@
 import { t, useLocale } from '@/i18n';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { inquireKnowledgeRequirements } from '@/lib/knowledgeBuilderApi';
 import { BUILD_ARCHETYPE_LABELS, isBuildArchetype, type BuildArchetype, type IntakeCard,
   type IntakeMode, type IntakeRequestPayload, type IntakeResponsePayload, type RequirementsDraft } from '@/types/knowledgeBuilder';
@@ -15,6 +15,7 @@ interface Props {
   sourceIds?: string[];
   initialRequirements?: Record<string, unknown>;
   onBuild: (requirements: RequirementsDraft) => void;
+  secondaryAction?: ReactNode;
 }
 
 const readString = (value: unknown) => typeof value === 'string' ? value : '';
@@ -43,7 +44,7 @@ function cardOptions(card: IntakeCard, selected: string[]) {
 }
 
 export function KnowledgeIntakeWizard({
-  subject, archetype, building, buildDisabled, projectId, sourceIds, initialRequirements, onBuild,
+  subject, archetype, building, buildDisabled, projectId, sourceIds, initialRequirements, onBuild, secondaryAction,
 }: Props) {
   useLocale();
   const [mode, setMode] = useState<IntakeMode>('card');
@@ -94,6 +95,14 @@ export function KnowledgeIntakeWizard({
   const summaryArchetype = summary?.recommended_archetype;
   const displayArchetype = archetype === 'auto' && isBuildArchetype(summaryArchetype) ? summaryArchetype : archetype;
   const scale = draft?.scale_budget;
+  const actions = <div className="kb-intake-actions">
+    {mode === 'chat' ? <Button type="button" disabled={busy || !subject.trim() || !chatInput.trim()} onClick={() => void request(true)}>
+      {t('发送需求')}
+    </Button> : !response && <Button type="button" disabled={busy || !subject.trim()} onClick={() => void request()}>
+      {t('生成需求卡片')}
+    </Button>}
+    {secondaryAction}
+  </div>;
 
   return <section className="kb-intake" aria-label={t('构建前需求引导')}>
     <div role="tablist" aria-label={t('需求引导模式')} className="kb-intake-tabs">
@@ -105,7 +114,7 @@ export function KnowledgeIntakeWizard({
       {t('已有 {0} 个掌握度记录，平均掌握度 {1}%。', { 0: response.catalog_match.assessed_kp_count, 1: Math.round(response.catalog_match.avg_mastery * 100) })}
     </div>}
     {mode === 'card' ? <div role="tabpanel" aria-label={t('卡片问答')}>
-      {!response ? <Button type="button" disabled={busy || !subject.trim()} onClick={() => void request()}>{t('生成需求卡片')}</Button> : <div className="kb-intake-cards">
+      {!response ? actions : <div className="kb-intake-cards">
         {response.cards.map(card => {
           const selected = cardAnswers[card.dimension]?.selected ?? [];
           return <fieldset key={card.id} className="kb-intake-card" disabled={busy}>
@@ -125,11 +134,15 @@ export function KnowledgeIntakeWizard({
         })}
       </div>}
     </div> : <div role="tabpanel" aria-label={t('详细需求对话')} className="kb-intake-chat">
-      <div className="kb-intake-messages" aria-live="polite">{messages.length === 0 && <p>{t('可以粘贴考纲、说明教材版本，或从学习目标和薄弱章节开始。')}</p>}
+      <div className="kb-intake-messages" aria-live="polite">
         {messages.map((message, i) => <p key={i} data-role={message.role}><strong>{message.role === 'user' ? t('我') : t('需求助手')} · </strong>{message.content}</p>)}
       </div>
-      <label>{t('补充你的学习需求')}<textarea value={chatInput} disabled={busy} onChange={e => setChatInput(e.target.value)} placeholder={t('例如，我想先补齐基础，再结合例题学习难点。')} /></label>
-      <Button type="button" disabled={busy || !subject.trim() || !chatInput.trim()} onClick={() => void request(true)}>{t('发送并提炼需求')}</Button>
+      <label>
+        <span>{t('学习需求')}</span>
+        <textarea value={chatInput} disabled={busy} onChange={e => setChatInput(e.target.value)}
+          placeholder={t(messages.length ? '补充学习需求…' : '写下学习目标、薄弱章节，或粘贴考纲。')} />
+      </label>
+      {actions}
     </div>}
     {response && <>
       <button type="button" className="kb-intake-link" aria-expanded={diagnosticVisible}
@@ -183,6 +196,7 @@ export function KnowledgeIntakeWizard({
           onClick={() => draft && onBuild(draft)}>{t('按此需求构建知识树')}</Button>
       </>}
     </section>}
+    {mode === 'card' && response && secondaryAction && actions}
     {pending && <p role="status">{t('正在整理需求与摸底题目…')}</p>}
     {error && <p role="alert" className="text-destructive">{t(error)}</p>}
   </section>;

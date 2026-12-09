@@ -66,7 +66,7 @@ const DESKTOP_SIDEBAR_WIDTH_KEY = 'unimind-desktop-sidebar-width';
 const clampDesktopSidebarWidth = (width: number) => Math.min(DESKTOP_SIDEBAR_MAX, Math.max(DESKTOP_SIDEBAR_MIN, width));
 
 const TOUR_STEPS: TourStep[] = [
-  { target: '[data-tour="xiaoyu-input"]', title: '跟小宇对话', content: '问知识点、刷题、看分析。试试「帮我复习一下三角函数」', placement: 'bottom' },
+  { target: '[data-tour="xiaoyu-input"]', title: '跟小宇对话', content: '说说你想学什么，或直接贴一道题', placement: 'bottom' },
   { target: '[data-tour="sidebar"]', title: '你的学习空间', content: '从这里打开笔记和习题训练。', placement: 'right' },
   { target: '#avatar-btn', title: '账户菜单', content: '修改资料', placement: 'right' },
 ];
