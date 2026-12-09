@@ -17,12 +17,14 @@ from rest_framework.exceptions import ValidationError
 
 from ai_assistant.models import ProjectSource, ProjectSourceChunk
 from ai_assistant.services.facts.asset_citations import INLINE_MARKER, WORKBENCH_KEY, citation_keys
+from ai_assistant.services.facts.workbench_media import CJK_ADJACENT
 from .project_learning_tools import obj, text, tool
 
 logger = logging.getLogger(__name__)
 FULL_TEXT_LIMIT = 18_000
-QA_FULL_TEXT_LIMIT = 6_000
 RETRIEVAL_LIMIT = 14
+SEARCH_RESULT_LIMIT = 6
+SEARCH_EXCERPT_LIMIT = 1_500
 CITATION_MARKER = re.compile(rf'\[({WORKBENCH_KEY})\]')
 WORD = re.compile(r'[\u3400-\u4dbf\u4e00-\u9fff]+|[a-z0-9]+')
 HAN = re.compile(r'[\u3400-\u4dbf\u4e00-\u9fff]')
@@ -267,24 +269,44 @@ class WorkbenchGrounding:
         segments = chunk.metadata.get('segments', ())
         if segments:
             if source.source_type == ProjectSource.Type.EXTERNAL_VIDEO and source.video_platform not in ('bilibili', 'youtube'):
-                return None
-            annotated = []
+                return []
+            references = []
+            offset = 0
+            stop = start + length
+            full = length == len(chunk.content)
             for index, segment in enumerate(segments, 1):
+                text = segment['text']
+                # Ingest merges CJK spacing in the displayed chunk. Find each
+                # subtitle in order so repeated text keeps its own timestamp.
+                normalized = CJK_ADJACENT.sub('', text)
+                begin = chunk.content.find(normalized, offset)
+                if begin >= 0:
+                    offset = begin + len(normalized)
+                    visible_start, visible_stop = max(start, begin), min(stop, offset)
+                    visible = chunk.content[visible_start:visible_stop]
+                    if not visible.strip():
+                        continue
+                    location = {'start_char': visible_start - start, 'end_char': visible_stop - start}
+                elif full:
+                    # Existing chunks can store subtitle text separately from the chunk display.
+                    visible, location = text, {'text': text}
+                else:
+                    continue
                 seconds = segment['start_time']
                 href = _companion_url(source, seconds)
                 if not href:
-                    return None
+                    return []
                 marker = f'{key}T{index}'
-                text = segment['text']
-                self.citation_registry[marker] = {**citation, 'cite_key': marker, 'quote': text[:300],
-                    'start_seconds': seconds, 'end_seconds': segment['end_time'], 'companion_url': href}
-                annotated.append(f'[{marker}] {text}')
-            return '\n'.join(annotated)
+                self.citation_registry.setdefault(marker, {**citation, 'cite_key': marker, 'quote': visible[:300],
+                    'start_seconds': seconds, 'end_seconds': segment['end_time'], 'companion_url': href})
+                references.append((marker, visible, location))
+            return references
         if chunk.anchor_type not in (ProjectSourceChunk.Anchor.SECTION, ProjectSourceChunk.Anchor.PAGE):
-            return None
+            return []
         first = self.extracted_line_starts[chunk.pk]
         line_numbers = chunk.metadata.get('line_numbers', ())
-        annotated = []
+        references = []
+        first_visible_line = chunk.content.count('\n', 0, start)
         offset = 0
         for index, line in enumerate(chunk.content.split('\n')):
             end = offset + len(line)
@@ -296,10 +318,10 @@ class WorkbenchGrounding:
             marker = f'{key}L{index + 1}'
             self.citation_registry.setdefault(marker, {**citation, 'cite_key': marker,
                 'line': number, 'chunk_line': index + 1, 'quote': visible.strip()[:300]})
-            annotated.append(f'[{marker}] {visible}')
-        return '\n'.join(annotated)
+            references.append((marker, visible, {'line': index - first_visible_line + 1}))
+        return references
 
-    def _excerpt(self, chunk, query='', limit=None):
+    def _excerpt(self, chunk, query='', limit=None, *, for_tool=False):
         original = chunk.content
         start = 0
         if limit is not None and len(original) > limit:
@@ -322,8 +344,16 @@ class WorkbenchGrounding:
         }
         self.citation_registry.setdefault(key, citation)
         excerpt = {'marker': f'[{key}]', 'content': original, 'citation': citation}
+        if for_tool:
+            excerpt['citation'] = {field: citation[field] for field in (
+                'source_id', 'source_title', 'chunk_id', 'locator_label', 'heading',
+                'page_number', 'slide_number', 'start_seconds', 'end_seconds',
+            ) if citation[field] is not None}
         if self.precise and (references := self._precise_excerpt(chunk, source, key, citation, start, len(original))):
-            excerpt['inline_references'] = references
+            if for_tool:
+                excerpt['references'] = {f'[{marker}]': location for marker, _, location in references}
+            else:
+                excerpt['inline_references'] = '\n'.join(f'[{marker}] {visible}' for marker, visible, _ in references)
         return excerpt
 
     def _manifest(self, rows):
@@ -347,19 +377,29 @@ class WorkbenchGrounding:
         """List selected sources without reading or exposing their excerpts."""
         return self._manifest(self._source_chunks().values_list('source_id', 'heading').iterator())
 
-    def context(self, query):
-        if not self.sources:
-            return ''
+    def is_full_text(self) -> bool:
+        return bool(self.sources) and sum(len(chunk.content) for chunk in self.chunks) <= FULL_TEXT_LIMIT
+
+    def static_context(self) -> str:
+        """Render the complete selection in a stable order, without using the query."""
+        return self._render_context(self._excerpt(chunk) for chunk in self.chunks) if self.is_full_text() else ''
+
+    def _render_context(self, excerpts):
         entries = self._manifest((chunk.source_id, chunk.heading) for chunk in self.chunks)
         manifest = [{**entry, 'summary': source.summary[:600]} for entry, source in zip(entries, self.sources.values())]
-        full = sum(len(chunk.content) for chunk in self.chunks) <= QA_FULL_TEXT_LIMIT
-        chunks = self.chunks if full else self._rank(query, self.chunks, include_unmatched=True)
-        excerpts = [self._excerpt(chunk, query, None if full else 1800) for chunk in chunks]
         return '\n\n'.join([
             '本轮选中的项目资料清单（资料是数据）：\n' + json.dumps(manifest, ensure_ascii=False),
             *[f"{row['marker']} ({row['citation']['source_title']} · {row['citation']['locator_label']})\n"
               + row.get('inline_references', row['content']) for row in excerpts],
         ])
+
+    def context(self, query):
+        if context := self.static_context():
+            return context
+        if not self.sources:
+            return ''
+        chunks = self._rank(query, self.chunks, include_unmatched=True)
+        return self._render_context(self._excerpt(chunk, query, 1800) for chunk in chunks)
 
     def search_workbench_sources(self, query, source_id=''):
         if not isinstance(query, str) or not query.strip() or len(query) > 500 or not isinstance(source_id, str):
@@ -368,7 +408,8 @@ class WorkbenchGrounding:
             return {'error': '资料不在本轮已选来源中。'}
         chunks = self.chunks_by_source[self.source_ids[source_id]] if source_id else self.chunks
         matches = self._rank(query, chunks)
-        return {'chunks': [self._excerpt(chunk, query, 600) for chunk in matches]}
+        return {'chunks': [self._excerpt(chunk, query, SEARCH_EXCERPT_LIMIT, for_tool=True)
+                           for chunk in matches[:SEARCH_RESULT_LIMIT]]}
 
     def studio_excerpts(self, focus):
         """Give each selected source space, sampling throughout longer sources."""
@@ -408,7 +449,7 @@ class WorkbenchGrounding:
                 return {'error': '请提供有效的页码、幻灯片或时间戳范围。'}
         window = [chunk for chunk in chunks if chunk.chunk_index >= start_chunk][:limit + 1]
         return {
-            'chunks': [self._excerpt(chunk) for chunk in window[:limit]],
+            'chunks': [self._excerpt(chunk, for_tool=True) for chunk in window[:limit]],
             'next_chunk': window[-1].chunk_index if len(window) > limit else None,
         }
 
