@@ -252,7 +252,9 @@ def test_ulr_grounding_preserves_selection_tools_and_receipt(
         if messages[-1]['role'] != 'tool':
             assert messages[-2]['role'] == 'user'
             context = json.loads(messages[-2]['content'].split('\n', 1)[1])
-            assert selected.content in context['workbench']
+            pinned = json.loads(messages[1]['content'].split('\n', 1)[1])
+            assert selected.content in pinned['workbench']
+            assert 'workbench' not in context
             assert '私有伴学讲稿' in context['course']
             initial_messages[:] = messages
             return {'choices': [{'finish_reason': 'tool_calls', 'message': {'tool_calls': [{
@@ -350,8 +352,9 @@ def test_workbench_manifest_reads_chunk_metadata_only(project):
     assert grounding.citation_registry == {}
 
 
-def test_ulr_workbench_follow_up_uses_manifest_and_reads_excerpts_on_demand(
-    auth_client, bot, project, materials, settings, tmp_path, monkeypatch,
+@pytest.mark.parametrize('padding', [0, 6_100])
+def test_ulr_workbench_pins_full_text_before_history_and_updates_selection(
+    auth_client, bot, project, materials, settings, tmp_path, monkeypatch, padding,
 ):
     settings.UNIMIND_LEARNING_RUNTIME = 'ulr'
     settings.UNIMIND_DSH_STATE_DIR = str(tmp_path)
@@ -359,38 +362,37 @@ def test_ulr_workbench_follow_up_uses_manifest_and_reads_excerpts_on_demand(
     monkeypatch.setattr('ai_assistant.services.dsh_xiaoyu.schedule_conversation_title', Mock())
     monkeypatch.setattr('ai_assistant.utils._THREAD_POOL.submit', lambda fn: fn())
     selected, changed, _ = materials
+    selected.content += '甲' * padding
+    selected.save(update_fields=['content'])
     payload = chat_payload(bot, project, workbench_source_ids=[str(selected.source_id)])
 
     def stop(content):
         return {'choices': [{'finish_reason': 'stop', 'message': {'content': content}}]}
 
     def context(messages):
-        return json.loads(messages[-2]['content'].split('\n', 1)[1])
+        pinned = messages[1]
+        assert pinned['role'] == 'user'
+        return json.loads(pinned['content'].split('\n', 1)[1])
 
     def initial(messages, **kwargs):
         assert selected.content in context(messages)['workbench']
         return stop('教材说明了存款创造的第一步[S1#C0]。')
 
     def follow_up(messages, tools, **kwargs):
-        if messages[-1]['role'] == 'tool':
-            assert json.loads(messages[-1]['content'])['chunks'][0]['content'] == selected.content
-            return stop('推导从原始存款开始[S1#C0]。')
         assert WORKBENCH_TOOL_NAMES <= {tool['function']['name'] for tool in tools}
-        readonly = context(messages)
+        assert selected.content in context(messages)['workbench']
+        assert messages[2:-2] == [
+            {'role': 'user', 'content': payload['message']},
+            {'role': 'assistant', 'content': '教材说明了存款创造的第一步。'},
+        ]
+        readonly = json.loads(messages[-2]['content'].split('\n', 1)[1])
         assert 'workbench' not in readonly
-        assert readonly['workbench_manifest'] == [{
-            'alias': 'S1', 'source_id': str(selected.source_id), 'title': selected.source.title,
-            'type': 'pdf', 'unit_count': 8, 'chunk_count': 1, 'headings': [],
-        }]
-        assert all(selected.content not in row['content'] for row in messages)
-        return {'choices': [{'finish_reason': 'tool_calls', 'message': {'tool_calls': [{
-            'id': 'read-source', 'type': 'function', 'function': {
-                'name': 'read_workbench_source_chunks', 'arguments': json.dumps({'source_id': 'S1'}),
-            },
-        }]}}]}
+        assert 'workbench_manifest' not in readonly
+        return stop('推导从原始存款开始[S1#C0]。')
 
     def new_selection(messages, **kwargs):
         assert changed.content in context(messages)['workbench']
+        assert all(selected.content not in row['content'] for row in messages)
         return stop('课件给出准备金率关系[S1#C0]。')
 
     def submit(turn):
@@ -400,7 +402,7 @@ def test_ulr_workbench_follow_up_uses_manifest_and_reads_excerpts_on_demand(
         assert saved['status'] == 'completed', saved
         return saved['response']
 
-    answers = iter((initial, follow_up, follow_up, new_selection))
+    answers = iter((initial, follow_up, new_selection))
     model = Mock(side_effect=lambda messages, **kwargs: next(answers)(messages, **kwargs))
     monkeypatch.setattr(AIEngine, 'call_provider', model)
     submit(payload)
@@ -413,28 +415,95 @@ def test_ulr_workbench_follow_up_uses_manifest_and_reads_excerpts_on_demand(
     done = submit(changed_turn)
     citation, = done['metadata']['workbench_citations']
     assert citation['chunk_id'] == changed.pk
-    assert model.call_count == 4
-    prefixes = [json.dumps([call.args[0][0], call.kwargs['tools']], ensure_ascii=False)
-                for call in model.call_args_list]
-    assert len(set(prefixes)) == 1
+    assert model.call_count == 3
+    first, following, changed_call = model.call_args_list
+    assert first.args[0][:2] == following.args[0][:2]
+    assert first.kwargs['tools'] == following.kwargs['tools']
+    assert first.args[0][0] == changed_call.args[0][0]
+    assert first.args[0][1] != changed_call.args[0][1]
 
 
-@pytest.mark.parametrize('total_chars', [6_000, 6_001])
-def test_qa_and_studio_use_separate_full_text_limits(project, monkeypatch, total_chars):
+@pytest.mark.parametrize('total_chars', [6_001, 18_000, 18_001])
+def test_static_context_covers_complete_sources_through_18k(project, monkeypatch, total_chars):
     monkeypatch.delenv('AI_EMBEDDING_BASE_URL', raising=False)
-    source = add_source(project, '项目讲义')
+    source = add_source(project, '项目讲义', summary='摘' * 600 + '不进资料清单')
     relevant = '法定准备金率影响存款创造。'
     unrelated = '甲' * (total_chars - len(relevant))
     add_chunk(source, 0, unrelated)
-    add_chunk(source, 1, relevant)
-    grounding = WorkbenchGrounding(project, active_sources(project))
+    appendix = add_source(project, '项目讲义附录')
+    add_chunk(appendix, 0, relevant)
+    grounding = WorkbenchGrounding(project, active_sources(project, [source.pk, appendix.pk]), precise=True)
 
     context = grounding.context('准备金率')
     assert relevant in context
-    assert ('[S1#C0]' in context) == (total_chars == 6_000)
-    if total_chars == 6_000:
+    full = total_chars <= 18_000
+    assert grounding.is_full_text() == full
+    assert ('[S1#C0]' in context) == full
+    assert '不进资料清单' not in context
+    if full:
+        fresh = WorkbenchGrounding(project, active_sources(project, [appendix.pk, source.pk]), precise=True)
+        assert grounding.source_versions == fresh.source_versions
+        assert grounding.static_context() == fresh.context('另一个问题') == context
+        assert fresh.citation_registry['S2#C0L1']['quote'] == relevant
         assert unrelated in context
-    assert [row['content'] for row in grounding.studio_excerpts('准备金率')] == [unrelated, relevant]
+        assert [row['content'] for row in grounding.studio_excerpts('准备金率')] == [unrelated, relevant]
+    else:
+        assert grounding.static_context() == ''
+
+
+def test_workbench_tool_excerpts_keep_raw_text_and_compact_precise_references(project, monkeypatch):
+    monkeypatch.delenv('AI_EMBEDDING_BASE_URL', raising=False)
+    source = add_source(project, '项目讲义')
+    content = '开头\n' + '甲' * 1700 + '\nreinvestment risk\n' + '乙' * 1500
+    chunk = add_chunk(source, 0, content)
+    grounding = WorkbenchGrounding(project, active_sources(project), precise=True)
+
+    match, = grounding.search_workbench_sources('reinvestment risk')['chunks']
+    assert len(match['content']) == 1_500
+    assert match['content'].split('\n')[1] == 'reinvestment risk'
+    assert match['references']['[S1#C0L3]'] == {'line': 2}
+    assert '[S1#C0L1]' not in match['references']
+    assert 'S1#C0L1' not in grounding.citation_registry
+    assert 'inline_references' not in match
+    assert 'quote' not in match['citation']
+    assert json.dumps(match).count('reinvestment risk') == 1
+    assert match['citation']['chunk_id'] == chunk.pk
+    found, = extract_workbench_citations('见原文[S1#C0L3]', grounding.citation_registry)
+    assert (found['line'], found['quote']) == (3, 'reinvestment risk')
+
+    row, = grounding.read_workbench_source_chunks('S1')['chunks']
+    assert row['content'] == content
+    assert row['references']['[S1#C0L3]'] == {'line': 3}
+    assert 'inline_references' not in row
+
+
+def test_search_tool_caps_results_and_transcript_references_to_visible_excerpts(project, monkeypatch):
+    monkeypatch.delenv('AI_EMBEDDING_BASE_URL', raising=False)
+    course = Course.objects.create(title='演示', author=project.user, is_workbench_companion=True)
+    video = add_source(project, '演示.mp4', 'uploaded_media', companion_course=course)
+    parts = ['前' * 1300, '甲' * 1600, 'needle', '后' * 1800]
+    for index in range(8):
+        add_chunk(
+            video, index, ''.join(parts[:2]) + ' ' + ' '.join(parts[2:]), anchor='timestamp',
+            start_seconds=0, end_seconds=4, metadata={'segments': [
+                {'text': part, 'start_time': number, 'end_time': number + 1}
+                for number, part in enumerate(parts)
+            ]},
+        )
+    grounding = WorkbenchGrounding(project, active_sources(project), precise=True)
+
+    rows = grounding.search_workbench_sources('needle')['chunks']
+    assert len(rows) == 6
+    row = rows[0]
+    key = row['marker'][1:-1]
+    assert len(row['content']) == 1_500
+    assert f'[{key}T1]' not in row['references']
+    assert f'{key}T1' not in grounding.citation_registry
+    span = row['references'][f'[{key}T3]']
+    assert row['content'][span['start_char']:span['end_char']] == 'needle'
+    assert 'inline_references' not in row
+    citation, = extract_workbench_citations(f'见字幕[{key}T3]', grounding.citation_registry)
+    assert (citation['quote'], citation['start_seconds']) == ('needle', 2)
 
 
 def test_configured_embeddings_add_semantic_matches(project, monkeypatch):

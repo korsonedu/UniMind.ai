@@ -7,7 +7,7 @@ import re
 from django.apps import apps
 from django.db.models import F, Q
 from django.db.models.functions import Substr
-from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 
 from ai_assistant.models import AIChatMessage, Conversation
 from ai_assistant.services.facts.asset_citations import INLINE_MARKER
@@ -205,6 +205,13 @@ def unversioned_history_courses(row):
 HISTORY_MESSAGE_LIMIT = 800
 HISTORY_WINDOW_LIMIT = 24
 HISTORY_EVICTION_CHUNK = 8
+USER_TURN_RECALL = re.compile(
+    r'(?:回忆|回顾|复述)[^。！？\n]{0,40}?第\s*([1-9][0-9]{0,5})\s*轮(?:中|里|时)?[，,\s]*'
+    r'我(?:给你|发给你|告诉你|(?:跟你|和你|对你)?(?:说|提到|提供|写下))'
+    r'|\b(?:recall|repeat)\b[^.!?\n]{0,80}?\bI (?:told|gave|sent) you\b[^.!?\n]{0,40}?'
+    r'\b(?:in|on) turn ([1-9][0-9]{0,5})\b', re.IGNORECASE,
+)
+TURN_NUMBER = re.compile(r'第\s*[0-9]+\s*轮|\bturn [0-9]+\b', re.IGNORECASE)
 
 
 def native_history_messages(history):
@@ -227,6 +234,36 @@ def history_eviction_count(messages):
 
 
 def scoped_history(user, current, note_versions, *, include_continuation=False, include_workbench=False):
+    rows, _, _ = scoped_history_window(user, current, note_versions, include_continuation=include_continuation,
+                                       include_workbench=include_workbench)
+    return rows
+
+
+def _evicted_user_turn(history, before, message):
+    match = USER_TURN_RECALL.search(message)
+    if not match or len(TURN_NUMBER.findall(message)) != 1:
+        return None
+    ordinal = int(match[1] or match[2])
+    timestamp, pk = before
+    earlier = history.filter(role='user').filter(Q(timestamp__lt=timestamp) | Q(timestamp=timestamp, pk__lt=pk))
+    ids = earlier.order_by('timestamp', 'pk').values_list('pk', flat=True)[ordinal - 1:ordinal]
+    return f'message:{ids[0]}' if ids else None
+
+
+def read_referenced_user_turn(user, source, chat_context, memory_version):
+    # An ordinal gives an identifier only. The usual reader reauthorizes its current scope and records dependencies.
+    from .bridge import execute_tool
+
+    try:
+        result = execute_tool(user, 'read_learning_source', {'source': source}, memory_version, chat_context=chat_context)
+    except NotFound:
+        return None
+    row, = result['conversation']
+    return {'source': source, 'text': row['text'], 'course_dependencies': result['course_dependencies']}
+
+
+def scoped_history_window(user, current, note_versions, *, include_continuation=False, include_workbench=False,
+                          recall_message=''):
     # The extra row detects overflow and can supply source provenance.
     history = AIChatMessage.objects.filter(user_id=current.user_id, bot_id=current.bot_id,
         conversation_id=current.conversation_id).exclude(pk=current.pk).exclude(content='[Thinking...]')
@@ -236,7 +273,9 @@ def scoped_history(user, current, note_versions, *, include_continuation=False, 
     recent = list(history.order_by('-timestamp', '-pk').values(
         'pk', 'timestamp', 'role', 'content', engine=F('metadata__engine'), **fields)[:HISTORY_WINDOW_LIMIT + 1])
     window = recent[::-1]
-    if len(recent) > HISTORY_WINDOW_LIMIT:
+    evicted = len(recent) > HISTORY_WINDOW_LIMIT
+    referenced_source = None
+    if evicted:
         latest = recent[0]
         total = history.filter(Q(timestamp__lt=latest['timestamp']) |
             Q(timestamp=latest['timestamp'], pk__lte=latest['pk'])).count()
@@ -244,6 +283,10 @@ def scoped_history(user, current, note_versions, *, include_continuation=False, 
         size = HISTORY_WINDOW_LIMIT - (HISTORY_WINDOW_LIMIT - total) % HISTORY_EVICTION_CHUNK
         window = window[-size:]
         window = window[_user_boundary(window, 0):]
+        if window and recall_message:
+            first_visible = window[0]
+            before = min((first_visible['timestamp'], first_visible['pk']), (current.timestamp, current.pk))
+            referenced_source = _evicted_user_turn(history, before, recall_message)
     window_ids = {row['pk'] for row in window}
     project_id = conversation_project_id(user, current.conversation_id)
     workbench_ids = {pk for row in recent for pk in (row['sources'] or {}).get('workbench_sources', ())}
@@ -328,7 +371,8 @@ def scoped_history(user, current, note_versions, *, include_continuation=False, 
     visible_reviews = visible_practice_review_sources(user, all_reviews)
     current_transcripts = current_transcript_sources(all_transcripts)
     matched_excerpts = match_legacy_transcript_excerpts({ref for ref in all_excerpts if ref[0] in authorized})
-    return [(row, courses, answers, reviews, transcripts | {matched_excerpts[ref] for ref in excerpts})
+    rows = [(row, courses, answers, reviews, transcripts | {matched_excerpts[ref] for ref in excerpts})
             for row, courses, answers, reviews, transcripts, excerpts in entries
             if courses <= authorized and answers.isdisjoint(protected) and reviews <= visible_reviews
             and transcripts <= current_transcripts and excerpts <= matched_excerpts.keys()]
+    return rows, evicted, referenced_source

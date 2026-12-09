@@ -36,6 +36,57 @@ def test_ulr_concept_questions_keep_the_same_read_only_tool_prefix():
     }
 
 
+def test_ulr_conversation_and_memory_keep_the_same_permitted_read_tools():
+    names = ('search_knowledge_tree', 'lookup_question', 'get_user_wrong_questions',
+             'read_learning_source', 'recall_learning', 'get_practice_questions',
+             'search_courses', 'search_asr')
+    allowed = [{'type': 'function', 'function': {'name': name}} for name in names]
+    history = [{'role': 'assistant', 'content': '刚才的阶段复习计划涉及讲稿、资料、课程和练习。'}]
+    messages = (
+        '票息越高通常有什么影响？',
+        '请用一个例子解释期限和久期的区别。',
+        '请回忆第 3 轮发给你的例子。',
+        '我最近的错题覆盖哪些知识点？',
+    )
+    selected, _, _ = grouped_tools(allowed, messages[0], history, ulr=True, memory_available=True)
+    assert [tool['function']['name'] for tool in selected] == [
+        *names[:5], 'find_learning_tools',
+    ]
+    for message in messages[1:]:
+        tools, _, _ = grouped_tools(list(reversed(allowed)), message, history, ulr=True, memory_available=True)
+        assert tools == selected
+
+    for message, group, expected in (
+        ('从我的错题里找一道题库练习。', 'practice', 'get_practice_questions'),
+        ('请定位对应的课程讲稿。', 'resources', 'search_asr'),
+    ):
+        tools, _, initial = grouped_tools(allowed, message, history, ulr=True, memory_available=True)
+        assert initial == group
+        assert expected in {tool['function']['name'] for tool in tools}
+
+
+def test_ulr_older_history_adds_only_the_permitted_history_reader():
+    names = ('search_knowledge_tree', 'lookup_question', 'read_learning_source', 'recall_learning')
+    allowed = [{'type': 'function', 'function': {'name': name}} for name in names]
+    opener = '用一句话说说折现的作用。'
+    tools, _, _ = grouped_tools(allowed, opener, ulr=True)
+    assert [tool['function']['name'] for tool in tools] == ['find_learning_tools']
+
+    concept = '解释一下折现率。'
+    concept_tools, _, _ = grouped_tools(allowed, concept, ulr=True)
+    follow_up, _, _ = grouped_tools(allowed, opener, [{'role': 'user', 'content': concept}], ulr=True)
+    assert follow_up == concept_tools
+
+    tools, _, _ = grouped_tools(allowed, opener, ulr=True, history_window_evicted=True)
+    assert [tool['function']['name'] for tool in tools] == [*names[:3], 'find_learning_tools']
+    recalled, _, _ = grouped_tools(allowed, '请回忆第 3 轮中我给你的例子。', ulr=True,
+                                   history_window_evicted=True, exact_history_reference=True)
+    assert recalled == tools
+
+    preference, _, _ = grouped_tools(allowed, '请回忆我的学习偏好。', ulr=True, history_window_evicted=True)
+    assert 'recall_learning' in {tool['function']['name'] for tool in preference}
+
+
 def test_ulr_registered_and_external_tool_groups_have_stable_order():
     allowed = [{'type': 'function', 'function': {'name': name}} for name in (
         'session_z', 'session_a', 'read_session_tool', 'mcp__z', 'mcp__a',
