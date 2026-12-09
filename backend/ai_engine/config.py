@@ -1,5 +1,8 @@
 import os
 import re
+import threading
+import time
+from collections.abc import Iterable
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, fields
@@ -22,6 +25,11 @@ user_llm_override: ContextVar[dict | None] = ContextVar('user_llm_override', def
 _DEEPSEEK_MODELS = frozenset({'deepseek-flash', 'deepseek-v4-pro'})
 _EXTERNAL_CREDENTIAL_SOURCES = frozenset({'user_api_key', 'local_codex'})
 _INSTANCE_TOKEN = re.compile(r'[A-Za-z0-9_-]{32,128}')
+_KEY_SPLIT_RE = re.compile(r'[\s,;]+')
+API_KEY_COOLDOWNS = {401: 1800, 402: 1800, 429: 60}
+_KEY_POOL_LOCK = threading.Lock()
+_KEY_COOLDOWN_UNTIL: dict[str, float] = {}
+_KEY_POOL_CURSORS: dict[tuple[str, ...], int] = {}
 
 
 @contextmanager
@@ -309,6 +317,7 @@ def get_model_for_task(operation: str = 'general'):
         if not personal and (api_key := xiaoyu_artifact_glm_key()):
             return {
                 'api_key': api_key,
+                'api_keys': (api_key,),
                 'base_url': 'https://open.bigmodel.cn/api/paas/v4/chat/completions',
                 'model': 'glm-5.4',
                 'thinking': 'high',
@@ -330,6 +339,7 @@ def get_model_for_task(operation: str = 'general'):
     if personal:
         return {
             'api_key': personal['api_key'],
+            'api_keys': (personal['api_key'],),
             'base_url': personal['base_url'],
             'model': personal['model'],
             'thinking': thinking,
@@ -337,8 +347,10 @@ def get_model_for_task(operation: str = 'general'):
             'credential_source': personal['mode'],
         }
 
+    api_keys = platform_api_keys()
     return {
-        "api_key": _get_api_key(),
+        "api_key": api_keys[0] if api_keys else '',
+        "api_keys": api_keys,
         "base_url": _get_base_url(),
         "model": model,
         "thinking": thinking,
@@ -377,21 +389,69 @@ def messages_contain_images(messages) -> bool:
 def get_vision_model_for_task(operation: str = 'general'):
     """Select the vision model, with optional dedicated model, endpoint and key overrides."""
     base_cfg = get_model_for_task(operation)
-    if effective_llm_config() or (operation == XIAOYU_ARTIFACT_GENERATE and 'output_token_field' in base_cfg):
+    if base_cfg.get('credential_source', 'platform') != 'platform' or (
+            operation == XIAOYU_ARTIFACT_GENERATE and 'output_token_field' in base_cfg):
         return base_cfg
     vision_model = os.getenv('AI_MODEL_VISION') or FALLBACK_VISION
     vision_base_url = os.getenv('AI_VISION_BASE_URL') or base_cfg['base_url']
-    vision_api_key = os.getenv('AI_VISION_API_KEY') or base_cfg['api_key']
+    api_keys = _configured_api_keys('AI_VISION_API_KEYS', os.getenv('AI_VISION_API_KEY', '')) or base_cfg['api_keys']
     return {
-        "api_key": vision_api_key,
+        "api_key": api_keys[0] if api_keys else '',
+        "api_keys": api_keys,
         "base_url": vision_base_url,
         "model": vision_model,
         "thinking": base_cfg['thinking'],
     }
 
 
+def _configured_api_keys(env_name: str, single_key: str) -> tuple[str, ...]:
+    keys = tuple(dict.fromkeys(key for key in _KEY_SPLIT_RE.split(os.getenv(env_name, '')) if key))
+    single_key = single_key.strip()
+    return keys or ((single_key,) if single_key else ())
+
+
+def platform_api_keys() -> tuple[str, ...]:
+    return _configured_api_keys('LLM_API_KEYS', _get_api_key())
+
+
 def _get_api_key():
     return os.getenv('LLM_API_KEY', '')
+
+
+def ordered_api_keys(keys: Iterable[str]) -> list[str]:
+    """Rotate healthy keys first, then try cooling keys in expiration order."""
+    pool = tuple(dict.fromkeys(keys))
+    if len(pool) <= 1:
+        return list(pool)
+    with _KEY_POOL_LOCK:
+        now = time.monotonic()
+        healthy, cooling = [], []
+        for key in pool:
+            if _KEY_COOLDOWN_UNTIL.get(key, 0) > now:
+                cooling.append(key)
+            else:
+                _KEY_COOLDOWN_UNTIL.pop(key, None)
+                healthy.append(key)
+        if len(healthy) > 1:
+            cursor = _KEY_POOL_CURSORS.get(pool, 0)
+            offset = cursor % len(healthy)
+            healthy = healthy[offset:] + healthy[:offset]
+            _KEY_POOL_CURSORS[pool] = cursor + 1
+        return healthy + sorted(cooling, key=_KEY_COOLDOWN_UNTIL.__getitem__)
+
+
+def mark_api_key_unavailable(api_key: str, *, status_code: int) -> None:
+    cooldown = API_KEY_COOLDOWNS.get(status_code)
+    if not api_key or cooldown is None:
+        return
+    with _KEY_POOL_LOCK:
+        _KEY_COOLDOWN_UNTIL[api_key] = max(_KEY_COOLDOWN_UNTIL.get(api_key, 0), time.monotonic() + cooldown)
+
+
+def reset_api_key_pool_state() -> None:
+    with _KEY_POOL_LOCK:
+        _KEY_COOLDOWN_UNTIL.clear()
+        _KEY_POOL_CURSORS.clear()
 
 
 def model_provider_configured(operation: str = 'general') -> bool:

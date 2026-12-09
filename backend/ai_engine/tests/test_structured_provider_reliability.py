@@ -66,6 +66,7 @@ def send_json(handler, status, payload, *, retry_after=None):
     handler.send_response(status)
     handler.send_header("Content-Type", "application/json")
     handler.send_header("Content-Length", str(len(data)))
+    handler.send_header("Connection", "close")
     if retry_after is not None:
         handler.send_header("Retry-After", str(retry_after))
     handler.end_headers()
@@ -197,7 +198,7 @@ def test_malformed_sse_tool_rows_produce_typed_errors(provider, row):
     assert raised.value.request_id == "malformed-stream" and raised.value.error_category == "incomplete"
 
 
-@pytest.mark.parametrize("status", [400, 401, 403, 404, 422])
+@pytest.mark.parametrize("status", [400, 403, 404, 422])
 def test_non_retryable_http_errors_do_not_record_breaker_failure(provider, status):
     def script(handler, request):
         send_json(handler, status, {"error": {"message": "invalid client request"}})

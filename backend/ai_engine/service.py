@@ -18,9 +18,10 @@ from urllib3.response import HTTPResponse
 from django.conf import settings
 from . import AIExecutionCancelled
 from .config import (
-    XIAOYU_ARTIFACT_GENERATE, active_user_llm_config, effective_llm_config, get_model_for_task,
-    get_timeout_policy, get_vision_model_for_task, messages_contain_images, normalize_reasoning_effort,
-    strict_tool_schema_enabled, timeout_tier, use_user_llm_config,
+    API_KEY_COOLDOWNS, XIAOYU_ARTIFACT_GENERATE, active_user_llm_config, effective_llm_config,
+    get_model_for_task, get_timeout_policy, get_vision_model_for_task, mark_api_key_unavailable,
+    messages_contain_images, normalize_reasoning_effort, ordered_api_keys, strict_tool_schema_enabled,
+    timeout_tier, use_user_llm_config,
 )
 from .external_provider import (
     CodexExecutionError, local_codex_attempt_headers, post_external_completion, run_codex_execution,
@@ -769,10 +770,7 @@ class AIEngine:
         route = sha256(repr((credential_source, config['base_url'], config['model'],
                              None if platform else config['api_key'])).encode()).hexdigest()
         breaker_scope = (operation, model_tier, route)
-        headers = {
-            'Authorization': f"Bearer {config['api_key'].strip()}",
-            'Content-Type': 'application/json',
-        }
+        active_key = config['api_key']
         body = cls._build_body(config, messages, temperature, max_tokens, tools, tool_choice, stream=stream,
             _preserve_tool_choice=_preserve_tool_choice, _response_format=_response_format)
         strict_request = _strict_tool_request(config, body) if strict_schema and strict_tool_schema_enabled() else None
@@ -800,6 +798,9 @@ class AIEngine:
                     raise AICallError(str(exc), status_code=503, retryable=True, error_category='circuit_open',
                                       request_id=request_id) from exc
                 return None
+            if index == 0 and platform:
+                candidates = iter(ordered_api_keys(config.get('api_keys') or (active_key,)))
+                active_key = next(candidates)
             if runtime_observation.get():
                 metadata['offered_tools'] = ','.join(tool['function']['name'] for tool in body.get('tools', ()))
                 if tool_aliases:
@@ -807,20 +808,36 @@ class AIEngine:
                 metadata['max_output_tokens'] = max_tokens
             attempt = ProviderAttempt(policy, streaming=stream, deadline=deadline,
                                       timeout_seconds=timeout_seconds, trace=metadata)
-            failure = cause = None
+            failure = None
             provider_failed = False
+            keys_exhausted = False
 
             def request():
-                nonlocal strict_request
-                if strict_request is not None:
+                nonlocal active_key, strict_request
+                while True:
+                    headers = {'Authorization': f'Bearer {active_key.strip()}', 'Content-Type': 'application/json'}
                     try:
-                        strict_config, strict_body = strict_request
-                        return cls._perform_provider_request(strict_config, headers, strict_body, attempt,
-                                                             stream=stream, strict=True)
-                    except _StrictToolSchemaRejected:
-                        strict_request = None
-                        metadata['strict_schema_fallback'] = True
-                return cls._perform_provider_request(config, headers, body, attempt, stream=stream)
+                        if strict_request is not None:
+                            try:
+                                strict_config, strict_body = strict_request
+                                return cls._perform_provider_request(strict_config, headers, strict_body, attempt,
+                                                                     stream=stream, strict=True)
+                            except _StrictToolSchemaRejected:
+                                strict_request = None
+                                metadata['strict_schema_fallback'] = True
+                        return cls._perform_provider_request(config, headers, body, attempt, stream=stream)
+                    except requests.HTTPError as exc:
+                        upstream = exc.response.status_code if exc.response is not None else None
+                        if not platform or upstream not in API_KEY_COOLDOWNS:
+                            raise
+                        mark_api_key_unavailable(active_key, status_code=upstream)
+                        backup_key = next(candidates, None)
+                        if backup_key is None:
+                            raise
+                        logger.warning('AI API key failover: operation=%s request_id=%s status=%s',
+                                       operation, request_id, upstream)
+                        metadata.pop('response_headers_at', None)
+                        active_key = backup_key
 
             try:
                 status, payload = attempt.run(
@@ -845,8 +862,8 @@ class AIEngine:
                 failure = exc
                 provider_failed = exc.retryable and (not exc.upstream_status or _retryable_status(exc.upstream_status))
             except requests.HTTPError as exc:
-                cause = exc
                 upstream = exc.response.status_code if exc.response is not None else 502
+                keys_exhausted = platform and upstream in API_KEY_COOLDOWNS
                 retryable = _retryable_status(upstream)
                 category = ('rate_limit' if upstream == 429 else 'upstream_5xx' if upstream >= 500
                             else 'upstream_4xx' if upstream >= 400 else 'upstream_http')
@@ -855,14 +872,12 @@ class AIEngine:
                                       error_category=category, upstream_status=upstream,
                                       retry_after=_retry_after(exc.response.headers.get('Retry-After'))
                                       if exc.response is not None else None)
-                provider_failed = retryable
+                provider_failed = keys_exhausted or retryable
             except (ValueError, TypeError, KeyError) as exc:
-                cause = exc
                 position = {'offset': exc.pos, 'line': exc.lineno, 'column': exc.colno} if isinstance(exc, json.JSONDecodeError) else {}
                 failure = AICallError('AI 服务返回格式异常，请稍后重试。', retryable=True,
                                       error_category='invalid_json', **position)
             except (requests.RequestException, ReadTimeoutError, ProtocolError) as exc:
-                cause = exc
                 category = request_timeout_category(exc)
                 if category:
                     retryable = category in {'connect_timeout', 'read_idle_timeout', 'stream_stall'} or (
@@ -878,9 +893,8 @@ class AIEngine:
                     failure.error_category == 'attempt_deadline_exceeded' and deadline is not None
                     and time.monotonic() >= deadline)
             except Exception as exc:
-                cause = exc
                 if platform:
-                    logger.exception('AI 调用异常: operation=%s', operation)
+                    logger.error('AI 调用异常: operation=%s error=%s', operation, type(exc).__name__)
                 failure = AICallError('AI 服务内部异常，请稍后重试。', status_code=500, error_category='unexpected')
 
             duration_ms = int((time.monotonic() - started_at) * 1000)
@@ -897,7 +911,7 @@ class AIEngine:
                 if delay is None:
                     delay = min(2 ** index, MAX_PROVIDER_RETRY_WAIT_SECONDS)
                 # Propagate a long Retry-After to the caller without occupying this thread.
-                retry = (provider_failed and failure.retryable and index < max_retries
+                retry = (provider_failed and not keys_exhausted and failure.retryable and index < max_retries
                          and delay <= MAX_PROVIDER_RETRY_WAIT_SECONDS
                          and (deadline is None or time.monotonic() + delay < deadline))
                 if retry:
@@ -907,7 +921,7 @@ class AIEngine:
                 record_ai_operation(operation=operation, success=False, duration_ms=duration_ms,
                                     error_category=failure.error_category, metadata=metadata)
                 if raise_on_error:
-                    raise failure from (cause if platform else None)
+                    raise failure from None
                 return None
 
             usage = payload.get('usage', {}) if isinstance(payload, dict) else {}

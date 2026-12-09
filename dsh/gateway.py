@@ -149,13 +149,13 @@ def attach_course_visual(body, context):
 
 @contextmanager
 def task_gateway(context, upstream_url, upstream_key, mode, audit_path=None, on_event=None, refresh_context=None,
-                 *, deadline=None, timeouts=None):
+                 *, deadline=None, timeouts=None, api_keys=()):
     target = urlsplit(upstream_url)
     official = upstream_url == 'https://api.deepseek.com/anthropic/v1/messages'
     fixture = target.scheme == 'http' and target.hostname in ('127.0.0.1', 'localhost', '::1')
     if not ((mode == 'deepseek-official' and official) or (mode == 'local-protocol-smoke' and fixture)):
         raise ValueError('Unsupported model destination')
-    if not upstream_key:
+    if not upstream_key and not api_keys:
         raise ValueError('Missing upstream credential')
     policy = context['model_policy']
     budgets = {'assistant.chat.planner': ('fast', 4, 1024),
@@ -178,6 +178,8 @@ def task_gateway(context, upstream_url, upstream_key, mode, audit_path=None, on_
     allowed_tools = {t['function']['name'] for t in context.get('available_tools', context['tools']) + context['tools']}
     capability = secrets.token_urlsafe(32)
     requests = []
+    key_failures = []
+    key_index = 0
     fatal_status = None
     lock = Lock()
     expires = min(monotonic() + TASK_TIMEOUT_SECONDS, policy.get('deadline', float('inf')))
@@ -226,6 +228,43 @@ def task_gateway(context, upstream_url, upstream_key, mode, audit_path=None, on_
             self.send_header('Content-Length', str(len(body)))
             self.end_headers()
             self.wfile.write(body)
+
+        @contextmanager
+        def upstream_response(self, body, attempt):
+            nonlocal key_index
+            while True:
+                attempt.check()
+                self.upstream_connected = False
+                connection = (HTTPSConnection if official else HTTPConnection)(
+                    target.hostname, target.port,
+                    timeout=max(0.001, min(timeouts['connect_timeout'], attempt.limit()[0] - monotonic())),
+                )
+                upstream_socket = None
+                try:
+                    connection.connect()
+                    upstream_socket = connection.sock
+                    self.upstream_connected = True
+                    track(upstream_socket)
+                    attempt.track(upstream_socket)
+                    upstream_socket.settimeout(timeouts['read_idle_timeout'])
+                    key = api_keys[key_index] if api_keys else upstream_key
+                    connection.request('POST', target.path, body, {
+                        'Content-Type': 'application/json', 'x-api-key': key,
+                        'anthropic-version': '2023-06-01',
+                    })
+                    with connection.getresponse() as response:
+                        attempt.check()
+                        if api_keys and response.status in (401, 402, 429):
+                            key_failures.append((key_index, response.status))
+                            if key_index + 1 < len(api_keys):
+                                key_index += 1
+                                continue
+                        yield response
+                        return
+                finally:
+                    with io_lock:
+                        active_sockets.discard(upstream_socket)
+                    connection.close()
 
         def do_POST(self):
             nonlocal fatal_status
@@ -312,41 +351,26 @@ def task_gateway(context, upstream_url, upstream_key, mode, audit_path=None, on_
                 record['request_started_at'] = started
                 streaming = False
                 attempt = AttemptWatchdog(started, expires, timeouts)
-                connection = (HTTPSConnection if official else HTTPConnection)(
-                    target.hostname, target.port,
-                    timeout=max(0.001, min(timeouts['connect_timeout'], attempt.limit()[0] - started)),
-                )
-                upstream_socket = None
                 try:
-                    with attempt:
-                        connection.connect()
-                        upstream_socket = connection.sock
-                        track(upstream_socket)
-                        attempt.track(upstream_socket)
-                        upstream_socket.settimeout(timeouts['read_idle_timeout'])
-                        connection.request('POST', target.path, json.dumps(body).encode(), {
-                            'Content-Type': 'application/json', 'x-api-key': upstream_key,
-                            'anthropic-version': '2023-06-01',
-                        })
-                        with connection.getresponse() as response:
-                            attempt.check()
-                            record['response_headers_at'] = monotonic()
-                            if response.status != 200:
-                                record['status'] = f'upstream_http_{response.status}'
-                                if 400 <= response.status < 500 and response.status not in (408, 409, 429):
-                                    fatal_status = response.status
-                                    return self.reject(response.status, 'upstream_non_retryable')
-                                return self.reject(502, 'upstream_unavailable')
-                            if 'text/event-stream' not in response.headers.get('Content-Type', ''):
-                                record['status'] = 'invalid_protocol'
-                                return self.reject(502, 'upstream_protocol_error')
-                            self.send_response(200)
-                            self.send_header('Content-Type', 'text/event-stream')
-                            self.send_header('Cache-Control', 'no-store')
-                            self.end_headers()
-                            streaming = True
-                            attempt.track(self.connection)
-                            self.forward_stream(response, record, attempt)
+                    with attempt, self.upstream_response(json.dumps(body).encode(), attempt) as response:
+                        record['response_headers_at'] = monotonic()
+                        if response.status != 200:
+                            record['status'] = f'upstream_http_{response.status}'
+                            if (400 <= response.status < 500 and response.status not in (408, 409, 429)
+                                    or api_keys and response.status == 429):
+                                fatal_status = response.status
+                                return self.reject(response.status, 'upstream_non_retryable')
+                            return self.reject(502, 'upstream_unavailable')
+                        if 'text/event-stream' not in response.headers.get('Content-Type', ''):
+                            record['status'] = 'invalid_protocol'
+                            return self.reject(502, 'upstream_protocol_error')
+                        self.send_response(200)
+                        self.send_header('Content-Type', 'text/event-stream')
+                        self.send_header('Cache-Control', 'no-store')
+                        self.end_headers()
+                        streaming = True
+                        attempt.track(self.connection)
+                        self.forward_stream(response, record, attempt)
                 except AttemptTimeout as exc:
                     record.update(status='interrupted', error_category=exc.category)
                     if not streaming and not stopping.is_set():
@@ -354,7 +378,7 @@ def task_gateway(context, upstream_url, upstream_key, mode, audit_path=None, on_
                 except TimeoutError:
                     # A read racing the watchdog must retain the deadline category.
                     category = attempt.timeout_category() or (
-                        'connect_timeout' if upstream_socket is None else 'read_idle_timeout'
+                        'read_idle_timeout' if self.upstream_connected else 'connect_timeout'
                     )
                     record.update(status='interrupted', error_category=category)
                     if not streaming and not stopping.is_set():
@@ -368,9 +392,6 @@ def task_gateway(context, upstream_url, upstream_key, mode, audit_path=None, on_
                     if not streaming and not stopping.is_set():
                         self.reject(502, 'upstream_unavailable')
                 finally:
-                    connection.close()
-                    with io_lock:
-                        active_sockets.discard(upstream_socket)
                     record['elapsed_ms'] = round((monotonic() - started) * 1000)
                     if on_event:
                         on_event({'type': 'model_observation', 'record': record})
@@ -460,7 +481,8 @@ def task_gateway(context, upstream_url, upstream_key, mode, audit_path=None, on_
     deadline.start()
     try:
         yield {'url': f'http://127.0.0.1:{server.server_port}/v1', 'credential': capability,
-               'requests': requests, 'mode': mode, 'policy': policy, 'task_id': task_id, 'deadline': expires}
+               'requests': requests, 'mode': mode, 'policy': policy, 'task_id': task_id, 'deadline': expires,
+               'key_failures': key_failures}
     finally:
         stop_io()
         server.shutdown()

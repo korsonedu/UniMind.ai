@@ -226,7 +226,7 @@ def search_block_web_resources(block, query='', region_pref='cn'):
     query = query.strip() or f'{block.build.subject} {block.short_title}'
     if len(query) > 300:
         raise ValidationError('查询词最多 300 字，请缩小搜索范围。')
-    if learning_resources.public_text is _DEFAULT_PUBLIC_TEXT and config._get_api_key():
+    if learning_resources.public_text is _DEFAULT_PUBLIC_TEXT and config.platform_api_keys():
         from .public_asset_discovery import search_public_web
         results = search_public_web(query, region_pref=region_pref, limit=5)
         if results:
