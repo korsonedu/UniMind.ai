@@ -270,7 +270,11 @@ function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGrap
   const projectSessions = useMemo(() => chat.sessions.filter(session => session.projectId === projectId), [chat.sessions, projectId]);
   const matches = useMemo(() => matchBlockSessions(blocks ?? [], projectSessions, graphState.stageByBlock), [blocks, projectSessions, graphState]);
   const hasGeneralConversation = projectSessions.some(session => session.learningActivity?.block_id === undefined && !matches.bySession.has(session.id));
-  const projectViewMode = preferredView ?? 'chat';
+  const graphLookupPending = workspace.query.isPending || (!buildId && motherTrees.list.isPending);
+  const graphLookupError = (!project && workspace.query.isError) || (!buildId && motherTrees.list.isError);
+  const firstIntake = preferredView === 'graph' && !buildId && !graphLookupPending && !graphLookupError;
+  const intakeOpen = firstIntake || !!intake;
+  const projectViewMode = firstIntake ? 'chat' : preferredView ?? 'chat';
   const boundBlockId = chat.learningActivity?.block_id;
   const legacyBlockId = !boundBlockId && projectViewMode === 'chat' ? matches.bySession.get(chat.activeSessionId ?? -1) : undefined;
   const legacySession = legacyBlockId === undefined ? undefined : matches.byBlock.get(legacyBlockId);
@@ -322,6 +326,8 @@ function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGrap
   const startBuild = (buildId: string) => {
     setTrackedBuildId(buildId);
     setIntake(undefined);
+    setIntakeSources(false);
+    setIntakeAnchor(null);
     if (sidebar.view || workspace.sidebar.visible) sidebar.close();
     showChat();
   };
@@ -366,7 +372,7 @@ function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGrap
   };
   const projectNavigation: ProjectSidebarNavigation = {
     projectId,
-    graphActive: projectViewMode === 'graph' || !!intake,
+    graphActive: projectViewMode === 'graph' || intakeOpen,
     activeBlockId: activeBlock?.id,
     blocks: (blocks ?? []).flatMap(block => {
       const session = matches.byBlock.get(block.id);
@@ -425,15 +431,6 @@ function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGrap
     if (legacyBlockId !== undefined) throw new Error(t('正在打开知识块对话…'));
     if (!getSources()) throw new Error(t('请先加载项目资料，再发送消息。'));
   }, [getSources, legacyBlockId]);
-  const graphLookupPending = workspace.query.isPending || (!buildId && motherTrees.list.isPending);
-  const graphLookupError = (!project && workspace.query.isError) || (!buildId && motherTrees.list.isError);
-  useEffect(() => {
-    if (projectViewMode !== 'graph' || buildId || graphLookupPending || graphLookupError) return;
-    setIntakeSources(false);
-    setIntakeAnchor(null);
-    setIntake({});
-    selectView(projectId, 'chat');
-  }, [buildId, graphLookupError, graphLookupPending, projectId, projectViewMode, selectView]);
   const renderIntake = () => {
     if (!project) return null;
     if (!query.data) return query.isError
@@ -528,7 +525,13 @@ function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGrap
           </section>;
         },
       }} />
-    <Dialog open={!!intake} onOpenChange={open => { if (!open) setIntake(undefined); }}>
+    <Dialog open={intakeOpen} onOpenChange={open => {
+      if (open) return;
+      setIntake(undefined);
+      setIntakeSources(false);
+      setIntakeAnchor(null);
+      if (firstIntake) showChat();
+    }}>
       <DialogContent className="um-native-agent um-project-intake-dialog" onOpenAutoFocus={event => {
         event.preventDefault();
         intakeHeading.current?.focus();
