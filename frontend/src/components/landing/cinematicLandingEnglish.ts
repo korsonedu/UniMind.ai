@@ -131,6 +131,8 @@ export const englishLandingCopy: Record<string, string> = {
   "重新获取下载链接": "Retry loading downloads",
   "下载系统": "Download platform",
   "macOS · Apple 芯片": "macOS · Apple silicon",
+  "Mac 测试版（Apple Silicon）": "Mac preview (Apple silicon)",
+  "可与正式版共存；内测包未签名且需手动更新，首次打开若受系统拦截，请在「系统设置 → 隐私与安全性」中允许运行。": "Installs alongside the release app; unsigned test build with manual updates—if macOS blocks first launch, allow it in System Settings → Privacy & Security.",
   "© {COPYRIGHT_YEAR} 北京融知高科 · UniMind.ai": "© {COPYRIGHT_YEAR} Beijing Rongzhi Gaoke · UniMind.ai",
   "京ICP备2023012726号-2": "ICP filing 2023012726-2",
   "用户协议": "Terms of use",

@@ -395,6 +395,8 @@ export function mountCinematicLanding(root, english, onLanguage) {
 
   const titles = { mac: 'macOS', windows: 'Windows', android: 'Android' };
   const download = root.querySelector('#download-link');
+  const previewDownload = root.querySelector('#preview-download-link');
+  const previewDownloadNote = root.querySelector('#preview-download-note');
   const retry = root.querySelector('#download-retry');
   const osButtons = [...root.querySelectorAll('[data-os]')];
   let platform = /Android/i.test(navigator.userAgent) ? 'android' : /Windows/i.test(navigator.userAgent) ? 'windows' : 'mac';
@@ -422,6 +424,21 @@ export function mountCinematicLanding(root, english, onLanguage) {
       }
     }
   }
+  async function loadPreviewRelease() {
+    try {
+      const response = await fetch(`${import.meta.env.VITE_API_URL || '/api'}/desktop-preview-release/`, { signal, cache: 'no-store' });
+      if (!response.ok) return;
+      const preview = await response.json();
+      const url = preview?.packages?.mac;
+      if (!signal.aborted && typeof url === 'string' && url.startsWith('https://')) {
+        previewDownload.href = new URL(url).href;
+        previewDownload.hidden = false;
+        previewDownloadNote.hidden = false;
+      }
+    } catch {
+      // The preview download stays hidden while the installer is unavailable.
+    }
+  }
   osButtons.forEach(button => button.addEventListener('click', () => {
     platform = button.dataset.os;
     selectOS();
@@ -429,6 +446,7 @@ export function mountCinematicLanding(root, english, onLanguage) {
   retry.addEventListener('click', loadRelease, { signal });
   selectOS();
   void loadRelease();
+  void loadPreviewRelease();
 
   root.querySelectorAll('#schedule-list .schedule-slot').forEach(btn => {
     btn.addEventListener('click', () => {

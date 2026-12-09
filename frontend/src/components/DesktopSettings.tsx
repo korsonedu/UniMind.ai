@@ -16,6 +16,7 @@ export function DesktopSettings({ section = 'all' }: { section?: 'all' | 'genera
   const [websiteResult, setWebsiteResult] = useState<WebsiteUpdate | 'current' | null>(null);
   const desktop = window.unimindDesktop;
   if (!desktop) return null;
+  const isPreview = desktop.isPreview === true;
   const run = async (key: string, action: () => Promise<DesktopState | void>) => {
     if (busy) return;
     setBusy(key); setActionError('');
@@ -69,11 +70,11 @@ export function DesktopSettings({ section = 'all' }: { section?: 'all' | 'genera
     </section>
     </>}
     {(section === 'all' || section === 'shortcuts') && <>
-    <h3 className="um-settings-group-title">{t('全局快捷键')}</h3><section className="um-settings-group">
+    {!isPreview && <><h3 className="um-settings-group-title">{t('全局快捷键')}</h3><section className="um-settings-group">
       {state.preferences.quickEntry !== undefined && <div className="um-settings-row"><div><label htmlFor="desktop-quick-entry">{t('全局快捷键')}</label></div><Switch id="desktop-quick-entry" checked={state.preferences.quickEntry} disabled={!!busy} onCheckedChange={quickEntry => void run('quick-entry', () => desktop.updatePreferences({ quickEntry }))} /></div>}
       <div className="um-settings-row"><span>{t('唤起 UniMind.ai')}</span><kbd>{state.platform === 'darwin' ? '⌘' : 'Ctrl'} ⇧ U</kbd></div>
       <div className="um-settings-row"><span>{t('快速新建笔记')}</span><kbd>{state.platform === 'darwin' ? '⌘' : 'Ctrl'} ⇧ N</kbd></div>
-    </section>
+    </section></>}
     <h3 className="um-settings-group-title">{t('应用内快捷键')}</h3><section className="um-settings-group">
       {[['打开设置', ','], ['打开课程中心', '2'], ['新聊天', 'T'], ['离线课程库', '⇧ O']].map(([label, key]) => <div className="um-settings-row" key={label}><span>{t(label)}</span><kbd>{state.platform === 'darwin' ? '⌘' : 'Ctrl'} {key}</kbd></div>)}
     </section></>}
@@ -100,22 +101,24 @@ export function DesktopSettings({ section = 'all' }: { section?: 'all' | 'genera
     <section className="um-settings-group">
       <div className="um-settings-row">
         <div>
-          <span>{t('客户端版本')} {state.version}</span>
-          {!['unconfigured', 'idle'].includes(state.update.status) && <p role="status">{updateLabels[state.update.status]}{state.update.version ? ` · ${state.update.version}` : ''}</p>}
-          {state.update.status === 'error' && state.update.error && <p>{t(state.update.error)}</p>}
-          {checkWebsite && busy === 'update' && <p role="status">{t('正在检查更新…')}</p>}
-          {checkWebsite && websiteResult === 'current' && <p role="status">{t('当前已是最新版')}</p>}
-          {websiteUpdate && <>
-            <p role="status">{t('发现新版本')} · {websiteUpdate.version}{websiteUpdate.prerelease && t(' · 预发布版')}</p>
-            <p>{websiteUpdate.url ? t('下载后请退出 App 并手动安装。') : t('暂无对应安装包')}</p>
+          <span>{isPreview ? 'UniMind Preview' : t('客户端版本')} {state.version}</span>
+          {!isPreview && <>
+            {!['unconfigured', 'idle'].includes(state.update.status) && <p role="status">{updateLabels[state.update.status]}{state.update.version ? ` · ${state.update.version}` : ''}</p>}
+            {state.update.status === 'error' && state.update.error && <p>{t(state.update.error)}</p>}
+            {checkWebsite && busy === 'update' && <p role="status">{t('正在检查更新…')}</p>}
+            {checkWebsite && websiteResult === 'current' && <p role="status">{t('当前已是最新版')}</p>}
+            {websiteUpdate && <>
+              <p role="status">{t('发现新版本')} · {websiteUpdate.version}{websiteUpdate.prerelease && t(' · 预发布版')}</p>
+              <p>{websiteUpdate.url ? t('下载后请退出 App 并手动安装。') : t('暂无对应安装包')}</p>
+            </>}
           </>}
         </div>
-        <div className="um-desktop-actions">
+        {!isPreview && <div className="um-desktop-actions">
           {websiteUpdate?.url && <Button asChild><a href={websiteUpdate.url} download>{t('下载新版')}</a></Button>}
           {state.update.status === 'downloaded'
             ? <Button disabled={!!busy} onClick={() => void run('install', desktop.installUpdate)}>{t('重启并更新')}</Button>
             : <Button variant="outline" disabled={!!busy || ['checking', 'available', 'downloading'].includes(state.update.status)} onClick={() => void run('update', checkForUpdates)}>{t('检查更新')}</Button>}
-        </div>
+        </div>}
       </div>
     </section>
     </>}

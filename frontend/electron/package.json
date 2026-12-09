@@ -17,6 +17,7 @@
     "dev": "UNIMIND_DESKTOP_URL=http://127.0.0.1:5173 electron dist/main.cjs",
     "dev:local-codex": "esbuild local-codex-dev.ts --bundle --platform=node --format=cjs --target=node20 --outfile=.cache/local-codex-dev.cjs && node .cache/local-codex-dev.cjs",
     "preview": "UNIMIND_DESKTOP_PREVIEW=1 electron dist/main.cjs",
+    "preview:mac": "npm run build && electron-builder --config electron-builder.preview.yml --mac dmg zip --arm64 --publish never",
     "pack": "npm run build && electron-builder --config electron-builder.yml --dir",
     "dist": "npm run build && electron-builder --config electron-builder.yml",
     "dist:win": "npm run build && electron-builder --config electron-builder.yml --win nsis",

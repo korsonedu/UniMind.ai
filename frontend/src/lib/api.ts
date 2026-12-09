@@ -89,8 +89,8 @@ let desktopRefresh: Promise<void> | null = null;
 let desktopSigningOut = false;
 
 export function usesDesktopBrowserAuth(): boolean {
-  // The local Electron development build has no registered browser callback.
-  return !!window.unimindDesktop && !(import.meta.env.DEV && isLocalCodexBackend());
+  // The local Electron development build and UniMind Preview have no registered browser callback.
+  return !!window.unimindDesktop && !window.unimindDesktop.isPreview && !(import.meta.env.DEV && isLocalCodexBackend());
 }
 
 function refreshDesktopSession(): Promise<void> {

@@ -18,6 +18,7 @@ export interface DesktopState {
   update: { status: 'unconfigured' | 'idle' | 'checking' | 'available' | 'downloading' | 'downloaded' | 'error'; version?: string; error?: string };
 }
 interface DesktopBridge {
+  isPreview?: true;
   getState(): Promise<DesktopState>;
   getCodexStatus?(): Promise<{ available: boolean; loggedIn: boolean; version?: string; localProxyUrl?: string; error?: string }>;
   setCodexBridgeEnabled?(enabled: boolean): Promise<{ enabled: boolean; localProxyUrl?: string; token?: string }>;
