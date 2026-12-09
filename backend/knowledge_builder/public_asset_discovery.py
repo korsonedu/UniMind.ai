@@ -108,21 +108,25 @@ class DeepSeekSearchProvider(SearchProvider):
         self.fetcher = fetcher
 
     def _post(self, endpoint, payload):
-        key = config._get_api_key()
-        if not key:
-            return {}
-        try:
-            response = (self.fetcher or httpx.post)(
-                'https://api.deepseek.com/v1/tools/' + endpoint,
-                headers={'Authorization': 'Bearer ' + key}, json=payload, timeout=15)
-            if isinstance(response, (dict, list)):
-                return response
-            response.raise_for_status()
-            return response.json()
-        except (httpx.HTTPError, ValueError, OSError) as exc:
-            # Avoid response/request repr: it may contain credentials.
-            logger.warning('DeepSeek %s unavailable (%s)', endpoint, type(exc).__name__)
-            return {}
+        for key in config.ordered_api_keys(config.platform_api_keys()):
+            try:
+                response = (self.fetcher or httpx.post)(
+                    'https://api.deepseek.com/v1/tools/' + endpoint,
+                    headers={'Authorization': 'Bearer ' + key}, json=payload, timeout=15)
+                if isinstance(response, (dict, list)):
+                    return response
+                response.raise_for_status()
+                return response.json()
+            except httpx.HTTPStatusError as exc:
+                status = exc.response.status_code
+                logger.warning('DeepSeek %s unavailable (status=%s)', endpoint, status)
+                if status not in config.API_KEY_COOLDOWNS:
+                    break
+                config.mark_api_key_unavailable(key, status_code=status)
+            except (httpx.HTTPError, ValueError, OSError) as exc:
+                logger.warning('DeepSeek %s unavailable (%s)', endpoint, type(exc).__name__)
+                break
+        return {}
 
     def search(self, query):
         return [result for item in _rows(self._post('search', {'query': query}))

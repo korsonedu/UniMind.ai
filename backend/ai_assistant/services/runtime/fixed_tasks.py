@@ -13,8 +13,10 @@ from urllib.parse import urlsplit
 
 from django.conf import settings
 from jsonschema import Draft202012Validator, validate, ValidationError as SchemaError
+from ai_engine.circuit_breaker import AICircuitBreaker, CircuitBreakerError
 from ai_engine.config import (
-    FALLBACK_FAST, effective_llm_config, get_model_for_task, get_timeout_policy, instance_codex_config, use_user_llm_config,
+    FALLBACK_FAST, effective_llm_config, get_model_for_task, get_timeout_policy,
+    instance_codex_config, mark_api_key_unavailable, ordered_api_keys, use_user_llm_config,
 )
 from ai_engine.observability import MODEL_TIMEOUT_CATEGORIES, record_schema_event, runtime_observation
 from ai_engine.tools import GRADING_RESULT_SCHEMA, OBJECTIVE_ANALYSIS_SCHEMA, QUESTION_LIST_SCHEMA
@@ -260,7 +262,7 @@ def run_structured(operation, prompt, *, internal=None, reuse_prepared=False):
     else:
         if urlsplit(config['base_url']).hostname != 'api.deepseek.com' or not config['api_key']:
             raise DshUnavailable('尚未配置已授权的 DeepSeek 官方来源。')
-        model = {'url': 'https://api.deepseek.com/anthropic/v1/messages', 'key': config['api_key'], 'mode': 'deepseek-official'}
+        model = {'url': 'https://api.deepseek.com/anthropic/v1/messages', 'mode': 'deepseek-official'}
     context = {'model_policy': {'operation': operation, 'tier': tier, 'model': config['model'],
                                'max_requests': 1, 'max_tokens': tokens, 'max_request_bytes': 65536},
                'tools': [{'function': {'name': name, 'description': '提交本次结构化结果', 'parameters': wire}}],
@@ -289,7 +291,16 @@ def run_structured(operation, prompt, *, internal=None, reuse_prepared=False):
     worker = Path(settings.BASE_DIR).parent / 'dsh' / 'structured_worker.py'
     observe = bool(runtime_observation.get())
     check_active = internal.get('check_active') if internal else None
+    task_operation = internal['operation'] if internal else operation
+    breaker_scope = (task_operation, tier, f"dsh.anthropic:{config['model']}")
+    probe = None
     try:
+        if not fixture:
+            try:
+                probe = AICircuitBreaker.check(*breaker_scope, probe_timeout=max(1, int(deadline - monotonic()) + 1))
+            except CircuitBreakerError:
+                raise DshUnavailable('DeepSeek 暂时不可用，请稍后重试。') from None
+            model['api_keys'] = ordered_api_keys(config['api_keys'])
         root.mkdir(mode=0o700, parents=True, exist_ok=True)
         tasks.mkdir(mode=0o700, exist_ok=True)
         for attempt in range(2):
@@ -322,6 +333,19 @@ def run_structured(operation, prompt, *, internal=None, reuse_prepared=False):
             response = json.loads(output)
             if not isinstance(response, dict):
                 raise ValueError()
+            if key_failures := response.get('key_failures'):
+                keys = model['api_keys']
+                for key_index, status in key_failures:
+                    mark_api_key_unavailable(keys[key_index], status_code=status)
+                    logger.warning('DSH API key unavailable: operation=%s status=%s', task_operation, status)
+                if len(key_failures) == len(keys):
+                    AICircuitBreaker.record_failure(*breaker_scope, probe=probe)
+                    if request_id:
+                        category = 'rate_limit' if status == 429 else 'upstream_4xx'
+                        raise StructuredProviderFailure('结构化任务未完成。', error_category=category,
+                                                        upstream_status=status, request_id=request_id)
+                    raise DshUnavailable(f'DeepSeek 请求失败（HTTP {status}）。')
+                model['api_keys'] = keys[len(key_failures):]
             if observe:
                 try:
                     for record in response.get('observations', []):
@@ -356,8 +380,10 @@ def run_structured(operation, prompt, *, internal=None, reuse_prepared=False):
                     record_schema_event(internal['operation'], 'structured_output', False, exc.error_category)
                     raise
                 record_schema_event(internal['operation'], 'structured_output', True)
-                return result
-            validate(result, schema)
+            else:
+                validate(result, schema)
+            if not fixture:
+                AICircuitBreaker.record_success(*breaker_scope, probe=probe)
             return result
         raise ValueError()
     except (InvalidStructuredOutput, StructuredProviderFailure):
@@ -366,3 +392,6 @@ def run_structured(operation, prompt, *, internal=None, reuse_prepared=False):
         if isinstance(exc, SchemaError):
             logger.warning('DSH structured schema rejected: operation=%s validator=%s', operation, exc.validator)
         raise DshUnavailable('DSH 未返回有效结构化结果，本轮未写入业务结果。') from None
+    finally:
+        if probe is not None:
+            AICircuitBreaker.record_neutral(*breaker_scope, probe=probe)

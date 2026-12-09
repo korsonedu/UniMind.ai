@@ -33,7 +33,7 @@ def turn_error(result):
     return None
 
 
-def execute(payload, observations=None):
+def execute(payload, diagnostics):
     context, model = payload['context'], payload['model']
     tool = context['tools'][0]['function']
     with ExitStack() as stack:
@@ -44,9 +44,11 @@ def execute(payload, observations=None):
             directory = Path(payload['state_dir']).parent / 'usage'
             directory.mkdir(mode=0o700, exist_ok=True)
             audit = directory / 'gateway-usage.jsonl'
-        with task_gateway(context, model['url'], model['key'], model['mode'], audit) as gateway:
-            if observations is not None:
-                observations.append(gateway['requests'])
+        with task_gateway(context, model['url'], model.get('key'), model['mode'], audit,
+                          api_keys=model.get('api_keys', ())) as gateway:
+            diagnostics['key_failures'] = gateway['key_failures']
+            if payload.get('observe'):
+                diagnostics['observations'] = gateway['requests']
             with DeepSeekHarness(dsh_home=payload['home'], cwd=payload['home'],
                 patches=(str(ROOT / 'profile.patch.yml'), str(ROOT / 'structured.patch.yml')),
                 provider='deepseek-official', model=context['model_policy']['model'],
@@ -85,10 +87,10 @@ def execute(payload, observations=None):
 
 
 if __name__ == '__main__':
-    observations = []
+    diagnostics = {}
     try:
         payload = json.load(sys.stdin)
-        response = {'status': 200, 'result': execute(payload, observations if payload.get('observe') else None)}
+        response = {'status': 200, 'result': execute(payload, diagnostics)}
     except RetryableTask as exc:
         response = {'status': 503, 'error': 'DSH 结构化任务未完成。', 'code': exc.code, 'retryable': True}
     except AttemptTimeout as exc:
@@ -98,6 +100,5 @@ if __name__ == '__main__':
             'Expected one successful collector': 'INVALID_COLLECTOR_COUNT', 'Runtime capacity exhausted': 'CAPACITY_EXHAUSTED'}.get(
                 str(exc), 'TASK_FAILED')
         response = {'status': 503, 'error': 'DSH 结构化任务未完成。', 'code': code}
-    if observations:
-        response['observations'] = observations[0]
+    response.update(diagnostics)
     print(json.dumps(response, ensure_ascii=False, allow_nan=False))
