@@ -25,6 +25,9 @@ function landingContent(english: boolean) {
   }
   template.content.querySelector('.landing-language')?.setAttribute('lang', 'zh-CN');
   template.content.querySelector('.gallery-image')?.setAttribute('src', landingScreenshot('lesson', true));
+  template.content.querySelectorAll('a[data-report-link]').forEach(link => {
+    link.setAttribute('href', '/technical-report/?lang=en');
+  });
   return { __html: template.innerHTML.replace('{COPYRIGHT_YEAR}', String(COPYRIGHT_YEAR)) };
 }
 
