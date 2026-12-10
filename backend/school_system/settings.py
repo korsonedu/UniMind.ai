@@ -283,6 +283,9 @@ if UNIMIND_PRISM_MODE not in ('off', 'shadow', 'active'):
 UNIMIND_SDTM_TASK_MEMORY_MODE = os.getenv('UNIMIND_SDTM_TASK_MEMORY_MODE', 'off')
 if UNIMIND_SDTM_TASK_MEMORY_MODE not in ('off', 'shadow', 'active'):
     raise ImproperlyConfigured('UNIMIND_SDTM_TASK_MEMORY_MODE must be off, shadow or active.')
+UNIMIND_SDTM_OBSERVATION_EVIDENCE_MODE = os.getenv('UNIMIND_SDTM_OBSERVATION_EVIDENCE_MODE', 'off').strip().lower()
+if UNIMIND_SDTM_OBSERVATION_EVIDENCE_MODE not in ('off', 'shadow', 'active'):
+    raise ImproperlyConfigured('UNIMIND_SDTM_OBSERVATION_EVIDENCE_MODE must be off, shadow or active.')
 UNIMIND_SDTM_STRUCTURED_DIAGNOSTICS = _get_bool('UNIMIND_SDTM_STRUCTURED_DIAGNOSTICS')
 try:
     UNIMIND_SDTM_DIAGNOSTIC_PROJECTS = frozenset(int(value) for value in
