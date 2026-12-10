@@ -580,6 +580,7 @@ CELERY_TASK_QUEUES = (
 
 CELERY_TASK_ROUTES = {
     "knowledge_builder.tasks.build_knowledge_tree": {"queue": "low_priority"},
+    "knowledge_builder.tasks.materialize_single_block": {"queue": "low_priority"},
     # ── high_priority ──
     "ai_assistant.tasks.record_trajectory_async": {"queue": "high_priority"},
     "ai_assistant.tasks.generate_conversation_title": {"queue": "high_priority"},

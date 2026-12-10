@@ -46,7 +46,9 @@ def can_resume_build(build):
         return False
     # Old RUNNING jobs might still be owned by workers from before advisory locking.
     return build.status == status.PENDING or (
-        build.status == status.RUNNING and (build.requires_ulr or is_block_first_run(build))
+        build.status == status.RUNNING and (
+            build.requirements.get('streaming_cold_start') or build.requires_ulr or is_block_first_run(build)
+        )
     )
 
 

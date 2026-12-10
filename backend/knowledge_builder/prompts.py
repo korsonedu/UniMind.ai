@@ -91,7 +91,7 @@ def fit_request_text(name, context, operation, collection, field, *, minimum=0):
 
 
 def ask(name, context, operation='knowledge_tree_decompose', *, max_attempts=2, model_override=None,
-        deadline=None, check_active=None, request_id=None):
+        deadline=None, check_active=None, request_id=None, max_tokens=None, temperature=None):
     if type(max_attempts) is not int or max_attempts < 1:
         raise ValueError('max_attempts must be a positive integer')
     schema = schema_for(name, context)
@@ -105,6 +105,10 @@ def ask(name, context, operation='knowledge_tree_decompose', *, max_attempts=2, 
         options['deadline'] = deadline
     if check_active is not None:
         options['check_active'] = check_active
+    if max_tokens is not None:
+        options['max_tokens'] = max_tokens
+    if temperature is not None:
+        options['temperature'] = temperature
     payload = context
     for attempt in range(max_attempts):
         parsed = []

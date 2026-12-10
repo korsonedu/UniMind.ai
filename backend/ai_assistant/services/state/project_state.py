@@ -172,7 +172,9 @@ def rank_task_methods(project, message, task_id, prepared):
 def learning_data(project, language='zh-CN', *, current_message=None, memory_read=None, diagnostic_excluded=None):
     state, _ = ProjectLearning.objects.get_or_create(project=project)
     from users.feature_access import has_learning_feature
-    event_rows = ProjectLearningEvent.objects.filter(project=project).exclude(kind__in=('turn', 'knowledge_view', 'agent_checkpoint'))
+    event_rows = ProjectLearningEvent.objects.filter(project=project).exclude(
+        kind__in=('turn', 'knowledge_view', 'agent_checkpoint', 'block_recharge'),
+    )
     hidden_plans = unconfirmed_plan_ids(project)
     event_rows = event_rows.exclude(pk__in=hidden_plans)
     unconfirmed = unconfirmed_progress_ids(project.user_id, project.pk)

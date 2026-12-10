@@ -159,6 +159,61 @@ def build_corpus_from_project_sources(sources):
     return SourceCorpus(tuple(documents))
 
 
+def streaming_source_preview(build):
+    """Use bounded text already visible to the build, without invoking an ingester."""
+    from django.db.models import Q
+    from django.db.models.functions import Substr
+    from ai_assistant.models import ProjectSourceChunk
+    from .source_alignment import linked_sources
+
+    sources = linked_sources(build).order_by('created_at', 'pk').values(
+        'pk', 'title', 'source_type', 'toc_tree',
+    )[:3]
+    remaining = 2000
+    preview = []
+    for source in sources:
+        item = {'title': source['title'][:120], 'source_type': source['source_type']}
+        if remaining:
+            titles = _preview_toc(source['toc_tree'], remaining)
+            if titles:
+                item['toc'] = titles
+                remaining -= sum(map(len, titles))
+            else:
+                chunks = ProjectSourceChunk.objects.filter(source_id=source['pk']).filter(
+                    Q(start_seconds__isnull=True) | Q(start_seconds__lt=900, end_seconds__lte=900),
+                ).exclude(content__regex=NONREADABLE_SOURCE_CONTENT).order_by('chunk_index')
+                pieces = []
+                for text in chunks.annotate(preview_text=Substr('content', 1, remaining)).values_list('preview_text', flat=True)[:12]:
+                    excerpt = text.strip()[:remaining]
+                    if excerpt:
+                        pieces.append(excerpt)
+                        remaining -= len(excerpt) + (1 if remaining > len(excerpt) else 0)
+                    if not remaining:
+                        break
+                if pieces:
+                    item['excerpt'] = '\n'.join(pieces)
+        preview.append(item)
+    return preview
+
+
+def _preview_toc(tree, budget):
+    """Read real headings in TOC order, skipping placeholder page/timestamp locators."""
+    stack = [iter(tree)]
+    titles = []
+    while stack and len(titles) < 16 and budget:
+        node = next(stack[-1], None)
+        if node is None:
+            stack.pop()
+            continue
+        title = (node.get('title') or '').strip()[:min(100, budget)]
+        if title and title != node.get('locator') and title not in titles:
+            titles.append(title)
+            budget -= len(title)
+        if node.get('children'):
+            stack.append(iter(node['children']))
+    return titles
+
+
 def select_build_track(corpus, requested_track="auto"):
     if requested_track not in {"auto", "fast", "full"}:
         raise InvariantViolationError(f"unsupported requested track: {requested_track!r}")

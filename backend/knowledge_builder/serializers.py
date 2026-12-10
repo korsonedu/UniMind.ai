@@ -11,6 +11,10 @@ from .public_asset_service import compute_atom_difficulty
 from .source_alignment import alignment_chunk, api_source_kind
 
 
+INTENT_MODES = ('quick_concept', 'hands_on', 'deep_exam')
+BASELINE_LEVELS = ('beginner', 'intermediate', 'advanced')
+
+
 def validate_json_object(value):
     if not isinstance(value, dict):
         raise serializers.ValidationError('请提供 JSON 对象。')
@@ -36,6 +40,14 @@ class CreateBuildSerializer(serializers.Serializer):
     build_track = serializers.ChoiceField(choices=('auto', 'fast', 'full'), default='auto')
     archetype = serializers.ChoiceField(choices=('auto', *PROFILES), default='auto')
     requirements = serializers.JSONField(required=False, default=dict, validators=[validate_json_object])
+    intent_mode = serializers.ChoiceField(choices=INTENT_MODES, required=False)
+    baseline_level = serializers.ChoiceField(choices=BASELINE_LEVELS, required=False)
+    custom_note = serializers.CharField(required=False, allow_blank=True, max_length=200)
+
+    def validate_custom_note(self, value):
+        if len(value.splitlines()) > 1:
+            raise serializers.ValidationError('请用一行填写备注。')
+        return value
 
     def validate(self, attrs):
         if 'subject' not in attrs and not attrs['source_ids']:
@@ -43,7 +55,40 @@ class CreateBuildSerializer(serializers.Serializer):
         return attrs
 
     class Meta:
-        fields = ('subject', 'project_id', 'source_ids', 'build_track', 'archetype', 'requirements')
+        fields = ('subject', 'project_id', 'source_ids', 'build_track', 'archetype', 'requirements',
+                  'intent_mode', 'baseline_level', 'custom_note')
+
+
+class LearnerSignalSerializer(serializers.Serializer):
+    block_code = serializers.CharField(max_length=32)
+    event = serializers.ChoiceField(choices=(
+        'quick_check_first_try_pass', 'need_intuition', 'fast_forward', 'misconception',
+    ))
+    detail = serializers.JSONField(required=False)
+
+    def validate_detail(self, value):
+        if not isinstance(value, (dict, str)):
+            raise serializers.ValidationError('请提供文字或 JSON 对象。')
+        if isinstance(value, dict):
+            validate_json_object(value)
+        if len(json.dumps(value, ensure_ascii=False)) > 1000:
+            raise serializers.ValidationError('校准事件详情不能超过 1000 字符。')
+        return value
+
+    class Meta:
+        fields = ('block_code', 'event', 'detail')
+
+
+class AdjustBuildSerializer(serializers.Serializer):
+    instruction = serializers.CharField(max_length=500)
+
+    def validate_instruction(self, value):
+        if len(value.splitlines()) > 1:
+            raise serializers.ValidationError('请用一行描述调整方向。')
+        return value
+
+    class Meta:
+        fields = ('instruction',)
 
 
 class GraftBuildSerializer(serializers.Serializer):
@@ -53,6 +98,28 @@ class GraftBuildSerializer(serializers.Serializer):
 
     class Meta:
         fields = ('source_ids',)
+
+
+class BlockRechargeSerializer(serializers.Serializer):
+    action = serializers.ChoiceField(choices=('prepare', 'complete'))
+    block_ids = serializers.ListField(
+        child=serializers.IntegerField(min_value=1, max_value=2**63 - 1),
+        max_length=3, allow_empty=False, required=False,
+    )
+    block_id = serializers.IntegerField(min_value=1, max_value=2**63 - 1, required=False)
+    passed = serializers.BooleanField(required=False)
+
+    def validate_block_ids(self, ids):
+        if len(set(ids)) != len(ids):
+            raise serializers.ValidationError('知识块列表不能包含重复项。')
+        return ids
+
+    def validate(self, attrs):
+        if attrs['action'] == 'complete':
+            missing = {'block_id', 'passed'} - attrs.keys()
+            if missing:
+                raise serializers.ValidationError({field: '此字段为必填项。' for field in missing})
+        return attrs
 
 
 class IntakeMessageSerializer(serializers.Serializer):
@@ -105,6 +172,7 @@ class BuildSummarySerializer(serializers.ModelSerializer):
             'build_track', 'grounding_mode', 'project_id', 'parent_build_id', 'source_ids', 'version',
             'stats', 'error_message', 'created_at', 'updated_at', 'completed_at', 'can_resume',
             'planned_blocks', 'completed_blocks', 'last_progress_at', 'stop_reason',
+            'learner_signal', 'priority_block_codes',
         )
 
     def get_can_resume(self, obj):
@@ -263,6 +331,7 @@ class BlockQuizRequestSerializer(serializers.Serializer):
 
 class BlockSerializer(serializers.ModelSerializer):
     difficulty_summary = serializers.SerializerMethodField()
+    has_source_alignment = serializers.SerializerMethodField()
     steps = StepSerializer(many=True, read_only=True)
     resources = BlockResourceSerializer(many=True, read_only=True)
 
@@ -278,8 +347,13 @@ class BlockSerializer(serializers.ModelSerializer):
                 summary[tier] += 1
         return summary
 
+    def get_has_source_alignment(self, instance):
+        return instance.pk in self.context.get('aligned_block_ids', ())
+
     def to_representation(self, instance):
         data = super().to_representation(instance)
+        if not data['resources']:
+            return data
         request = self.context.get('request')
         from .block_study import visible_block_resources
         visible_ids = set(visible_block_resources(request.user if request else None, instance, request=request).values_list('pk', flat=True))
@@ -291,6 +365,7 @@ class BlockSerializer(serializers.ModelSerializer):
         fields = (
             'id', 'code', 'short_title', 'narrative_summary', 'core_question', 'structure_type', 'intra_lines',
             'layer', 'contraction_group', 'is_entry_block', 'node_shape', 'order', 'difficulty_summary', 'steps', 'resources',
+            'materialization_status', 'materialization_error', 'priority', 'has_source_alignment',
         )
 
 

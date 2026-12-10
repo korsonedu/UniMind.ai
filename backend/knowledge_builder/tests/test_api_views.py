@@ -26,6 +26,7 @@ def client(user):
 def test_serializers_explicit_fields():
     for serializer in (
         serializers.CreateBuildSerializer, serializers.GraftBuildSerializer, serializers.BuildSummarySerializer,
+        serializers.LearnerSignalSerializer, serializers.AdjustBuildSerializer,
         serializers.RequirementIntakeSerializer, serializers.IntakeMessageSerializer,
         serializers.ModuleSerializer, serializers.AtomSerializer, serializers.AtomEdgeSerializer,
         serializers.StepAtomSerializer, serializers.StepSerializer, serializers.BlockSerializer,
@@ -948,6 +949,7 @@ def test_block_difficulty_summary_counts_distinct_atoms(study_block):
         'id', 'code', 'short_title', 'narrative_summary', 'core_question', 'structure_type', 'intra_lines',
         'layer', 'contraction_group',
         'is_entry_block', 'node_shape', 'order', 'difficulty_summary', 'steps', 'resources',
+        'materialization_status', 'materialization_error', 'priority', 'has_source_alignment',
     )
 
 

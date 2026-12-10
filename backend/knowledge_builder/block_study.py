@@ -24,7 +24,7 @@ from quizzes.services.question_generator import QuestionGenerator
 from quizzes.services.question_normalizer import normalize_options, normalize_objective_answer
 from quizzes.services.single_generate_pipeline import _check_latex_integrity, _check_objective_integrity
 from .intake import _bank_question
-from .models import BlockResource, BlockStepAtom
+from .models import BlockResource, BlockStepAtom, KnowledgeTreeBuild, LearningBlock
 from .serializers import BlockResourceSerializer
 
 logger = logging.getLogger(__name__)
@@ -41,7 +41,15 @@ def ensure_block_learning_project(user, block, project_id=None, atom_id=None):
     from ai_assistant.services.project_learning import change_learning
 
     # Project names have no uniqueness constraint. Serialize automatic creation for this user.
-    get_user_model().objects.select_for_update().get(pk=user.pk)
+    get_user_model().objects.select_for_update(no_key=True).get(pk=user.pk)
+    if block.materialization_status != LearningBlock.MaterializationStatus.READY:
+        raise ValidationError('请等待知识块生成完成。')
+    streaming = (block.build.status == KnowledgeTreeBuild.Status.STREAMING
+                 or block.build.requirements.get('streaming_cold_start') is True)
+    if streaming and block.build.project_id:
+        if project_id and project_id != block.build.project_id:
+            raise ValidationError('请在图谱所属项目中学习当前知识块。')
+        project_id = block.build.project_id
     project = ConversationProject.objects.filter(pk=project_id, user=user).first() if project_id else None
     if project is None:
         version_ids = list(LearningKnowledgeVersion.objects.filter(
@@ -56,6 +64,20 @@ def ensure_block_learning_project(user, block, project_id=None, atom_id=None):
             user=user, name=block.build.subject[:60],
             instructions=f'围绕《{block.build.subject}》知识结构图谱进行分步学习、概念速通与难点检验。')
 
+    if streaming:
+        from ai_assistant.services.state.knowledge.knowledge_build_path import sync_streaming_project_path
+
+        ConversationProject.objects.select_for_update(no_key=True).get(pk=project.pk)
+        build = KnowledgeTreeBuild.objects.select_for_update(no_key=True).get(pk=block.build_id, created_by=user)
+        if build.project_id not in (None, project.pk):
+            raise ValidationError('请在图谱所属项目中学习当前知识块。')
+        if not build.blocks.filter(pk=block.pk, materialization_status=LearningBlock.MaterializationStatus.READY).exists():
+            raise ValidationError('请等待知识块生成完成。')
+        if build.project_id is None:
+            build.project = project
+            build.save(update_fields=['project', 'updated_at'])
+        sync_streaming_project_path(build, activate=True)
+
     state, _ = ProjectLearning.objects.get_or_create(project=project, defaults={'planning_enabled': True})
     state = ProjectLearning.objects.select_for_update().get(pk=state.pk)
     if not state.planning_enabled:
@@ -67,8 +89,9 @@ def ensure_block_learning_project(user, block, project_id=None, atom_id=None):
         snapshot__builder__build_id=str(block.build_id)).first()
     included = version and any(
         block.pk in node.get('builder_block_ids', []) for node in version.snapshot.get('nodes', []))
-    if state.status != 'active' or not included:
-        target_block_ids = list(block.build.blocks.values_list('pk', flat=True)[:26])
+    if not streaming and (state.status != 'active' or not included):
+        target_block_ids = list(block.build.blocks.filter(materialization_status=LearningBlock.MaterializationStatus.READY)
+                                .values_list('pk', flat=True)[:26])
         if len(target_block_ids) > 25:
             target_block_ids = [block.pk]
         knowledge_operation(project, {

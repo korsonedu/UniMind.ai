@@ -14,9 +14,10 @@ from quizzes.models import Question
 IN_PROGRESS = ('pending', 'running')
 
 
-def context(user, block, project_id):
+def context(user, block, project_id, *, lock_state=False):
     project = get_object_or_404(ConversationProject, pk=project_id, user=user)
-    state = get_object_or_404(ProjectLearning, project=project)
+    states = ProjectLearning.objects.select_for_update() if lock_state else ProjectLearning.objects
+    state = get_object_or_404(states, project=project)
     path = state.plan.get('knowledge_path') or {}
     from ai_assistant.services.learning_knowledge import owned_version
     if not path.get('version_id'):
@@ -170,9 +171,8 @@ def enqueue_preparation(event_id, queued):
 def block_assessment(user, block, project_id, *, action='read', mode='objective', retest=False):
     from django.utils import timezone
     from users.feature_access import has_learning_feature
-    project, state, version, node, stage = context(user, block, project_id)
     with transaction.atomic():
-        ProjectLearning.objects.select_for_update().get(project=project)
+        project, state, version, node, stage = context(user, block, project_id, lock_state=True)
         preparation = ProjectLearningEvent.objects.filter(project=project, kind='block_prepare',
             content__block_id=block.pk, content__version_id=version.pk).order_by('-pk').first()
         if preparation and preparation.content['status'] in IN_PROGRESS:

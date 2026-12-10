@@ -4,6 +4,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ComponentProps } from 'react';
 import { BlockStudyDialog } from '@/components/BlockStudyDialog';
+import { ProjectBlockLesson } from '@/components/ProjectBlockLesson';
 import { WorkbenchCitationContext } from '@/components/workbench/workbenchCitations';
 import { setLocale } from '@/i18n';
 import { learningKey, type LearningActivityReference, type LearningPlan, type ProjectLearning } from '@/lib/projectLearning';
@@ -36,6 +37,11 @@ vi.mock('@/lib/knowledgeBuilderApi', async importOriginal => {
     get KNOWLEDGE_MICRO_LESSONS_ENABLED() { return microLessons.override ?? actual.KNOWLEDGE_MICRO_LESSONS_ENABLED; },
   };
 });
+
+vi.mock('@/lib/workbenchApi', async importOriginal => ({
+  ...await importOriginal<typeof import('@/lib/workbenchApi')>(),
+  useWorkbenchSourceDetail: () => ({ isPending: true }),
+}));
 
 vi.mock('@/pages/xiaoyu/xiaoYuChatContext', () => ({
   useXiaoYuChat: () => ({
@@ -155,9 +161,10 @@ function renderInProject(
   connectBlockChat?: () => Promise<boolean>,
   options: Pick<ComponentProps<typeof BlockStudyDialog>, 'initialTab' | 'enableMicroLessons'> & {
     cachedMicroLesson?: AtomMicroLessonResponse;
+    withStreamLesson?: boolean;
   } = {},
 ) {
-  const { cachedMicroLesson, ...dialogOptions } = options;
+  const { cachedMicroLesson, withStreamLesson, ...dialogOptions } = options;
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } });
   client.setQueryData(learningKey(7, currentProject.project_id, 'zh-CN'), currentProject);
   if (cachedAlignments) {
@@ -171,6 +178,8 @@ function renderInProject(
   const content = () => <QueryClientProvider client={client}>
     <MemoryRouter>
       <WorkbenchCitationContext.Provider value={{ conversationId: 'live-conversation', projectSources, onSelect }}>
+        {withStreamLesson && <ProjectBlockLesson tree={tree} block={block} step={block.steps[1]}
+          atom={calculation} active canSend onSend={vi.fn()} onCheckAttempt={vi.fn()} renderActions={() => null} />}
         <BlockStudyDialog inProjectWorkspace project={currentProject} tree={tree} block={block}
           initialAtomId={calculation.id} learningActivity={learningActivity} connectBlockChat={connectBlockChat}
           onClose={onClose} onChanged={vi.fn()} {...dialogOptions} />
@@ -203,9 +212,11 @@ describe('项目工作台中的原生微课件', () => {
     expect(screen.queryByRole('tab', { name: /微课件/ })).toBeNull();
     expect(screen.getByRole('textbox', { name: '向小宇提问' })).toBeTruthy();
     const source = await screen.findByText('《金融学教材》');
-    fireEvent.click(within(source.closest('article')!).getByRole('button', { name: '查看原文切片' }));
-    expect(await screen.findByText(lessonCitation.full_excerpt!)).toBeTruthy();
-    fireEvent.click(screen.getAllByRole('button', { name: 'Close' }).at(-1)!);
+    const trigger = within(source.closest('article')!).getByRole('button', { name: '查看原文切片' });
+    fireEvent.click(trigger);
+    expect(screen.getByText(lessonCitation.quote, { selector: 'mark' }).parentElement?.textContent).toBe(lessonCitation.full_excerpt);
+    fireEvent.keyDown(trigger, { key: 'Escape' });
+    expect(screen.queryByText(lessonCitation.quote, { selector: 'mark' })).toBeNull();
     fireEvent.click(screen.getByRole('tab', { name: /项目检测/ }));
     expect(screen.getByRole('tabpanel', { name: /项目检测/ })).toBeTruthy();
     expect(api.getAtomMicroLesson).not.toHaveBeenCalled();
@@ -229,6 +240,25 @@ describe('项目工作台中的原生微课件', () => {
     expect(screen.getByText(/基于通用学科知识生成/)).toBeTruthy();
     expect(api.getAtomMicroLesson).toHaveBeenCalledWith(tree.id, calculation.id, expect.any(AbortSignal));
     expect(api.generateAtomMicroLesson).toHaveBeenCalledExactlyOnceWith(tree.id, calculation.id, { regenerate: false, style: 'balanced' });
+  });
+
+  it('切到弹窗微课件时等待学习流正在生成的同一知识点', async () => {
+    const generation = Promise.withResolvers<AtomMicroLessonResponse>();
+    api.getAtomMicroLesson.mockResolvedValueOnce({ ...lesson, exists: false });
+    api.generateAtomMicroLesson.mockReturnValue(generation.promise);
+    renderInProject(project, undefined, [], undefined, undefined, { initialTab: 'quiz', withStreamLesson: true });
+
+    await waitFor(() => expect(api.generateAtomMicroLesson).toHaveBeenCalledExactlyOnceWith(
+      tree.id, calculation.id, { regenerate: false, style: 'intuition' },
+    ));
+    fireEvent.click(screen.getByRole('tab', { name: /原生微课件/ }));
+    expect((await screen.findByRole<HTMLButtonElement>('button', { name: '生成中…' })).disabled).toBe(true);
+    expect(api.generateAtomMicroLesson).toHaveBeenCalledTimes(1);
+
+    await act(async () => generation.resolve({ ...lesson, style: 'intuition' }));
+    expect(await within(screen.getByRole('dialog')).findByText(lesson.hook_summary!)).toBeTruthy();
+    expect(api.getAtomMicroLesson).toHaveBeenCalledTimes(1);
+    expect(api.generateAtomMicroLesson).toHaveBeenCalledTimes(1);
   });
 
   it('从图谱打开微课件时等待目标块对话接入再发送问题', async () => {
@@ -265,7 +295,7 @@ describe('项目工作台中的原生微课件', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /权威出处与延伸资源（1）/ }));
     fireEvent.click(screen.getByRole('button', { name: '查看原文切片' }));
-    expect(await screen.findByText(lesson.citations[0].full_excerpt!)).toBeTruthy();
+    expect(screen.getByText(lessonCitation.quote, { selector: 'mark' }).parentElement?.textContent).toBe(lessonCitation.full_excerpt);
     expect(api.ensureBlockProject).not.toHaveBeenCalled();
     expect(chat.openProject).not.toHaveBeenCalled();
   });
@@ -286,15 +316,44 @@ describe('项目工作台中的原生微课件', () => {
     expect(api.getBlockResources).toHaveBeenCalledWith(tree.id, block.id, undefined, { includeCandidates: false });
     const alignedSource = screen.getByText('《项目现值讲义》').closest('article')!;
     expect(within(alignedSource).getByText(/已对齐项目资料/)).toBeTruthy();
-    expect(screen.getAllByRole('button', { name: '在资料源中定位' })).toHaveLength(1);
     expect(screen.queryByText('《已撤除资料》')).toBeNull();
     expect(screen.queryByText('《另一 Atom 的资料》')).toBeNull();
 
+    const externalSource = screen.getByText('《外部参考》').closest('article')!;
+    const externalTrigger = within(externalSource).getByRole('button', { name: '查看原文切片' });
+    fireEvent.click(externalTrigger);
+    expect(screen.getByText(newAlignment.excerpt_quote, { selector: 'mark' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '在完整资料源中展开 →' })).toBeNull();
+    fireEvent.keyDown(externalTrigger, { key: 'Escape' });
+
     fireEvent.click(within(alignedSource).getByRole('button', { name: '查看原文切片' }));
-    expect(await screen.findByText(newAlignment.full_excerpt)).toBeTruthy();
-    fireEvent.click(screen.getAllByRole('button', { name: 'Close' }).at(-1)!);
-    fireEvent.click(within(alignedSource).getByRole('button', { name: '在资料源中定位' }));
-    expect(onSelect).toHaveBeenCalledWith({ sourceId: projectSource.id, chunkId: 23, quote: newAlignment.excerpt_quote });
+    expect(screen.getByText(newAlignment.excerpt_quote, { selector: 'mark' }).parentElement?.textContent).toBe(newAlignment.full_excerpt);
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: '在完整资料源中展开 →' }));
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ sourceId: projectSource.id, chunkId: 23, quote: newAlignment.excerpt_quote }));
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it('在资源抽屉中原地查看切片，展开完整资料时关闭资源抽屉', async () => {
+    api.getBlockResources.mockResolvedValue({ resources: [], source_alignments: [newAlignment] });
+    const { onClose, onSelect } = renderInProject(project, undefined, [projectSource]);
+    fireEvent.click(screen.getByRole('button', { name: /资源抽屉/ }));
+    const drawer = await screen.findByRole('dialog', { name: /权威出处与延伸资源管理/ });
+    const trigger = await within(drawer).findByRole('button', { name: '查看原文切片' });
+
+    fireEvent.click(trigger);
+    expect(screen.getByText(newAlignment.excerpt_quote, { selector: 'mark' }).parentElement?.textContent).toBe(newAlignment.full_excerpt);
+    fireEvent.keyDown(trigger, { key: 'Escape' });
+    expect(screen.queryByText(newAlignment.excerpt_quote, { selector: 'mark' })).toBeNull();
+    expect(screen.getByRole('dialog', { name: /权威出处与延伸资源管理/ })).toBe(drawer);
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+
+    fireEvent.click(trigger);
+    fireEvent.click(screen.getByRole('button', { name: '在完整资料源中展开 →' }));
+    expect(screen.queryByRole('dialog', { name: /权威出处与延伸资源管理/ })).toBeNull();
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ sourceId: projectSource.id, chunkId: 23 }));
     expect(onClose).toHaveBeenCalledOnce();
   });
 

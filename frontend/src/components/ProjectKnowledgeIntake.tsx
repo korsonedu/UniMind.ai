@@ -1,12 +1,12 @@
 import { useId, useState } from 'react';
-import { TreeStructure } from '@phosphor-icons/react';
-import { KnowledgeIntakeWizard } from '@/components/KnowledgeIntakeWizard';
 import { KnowledgeBuildProgress } from '@/components/KnowledgeBuildProgress';
 import { t, useLocale } from '@/i18n';
+import { formatApiErrorToast } from '@/lib/apiError';
 import type { ProjectLearning } from '@/lib/projectLearning';
+import { sourceIsProcessing, useWorkbenchSourceActions, type SourceChange } from '@/lib/workbenchApi';
 import { isBuildingMotherTree, isStoppedMotherTree, type useWorkbenchMotherTrees } from '@/lib/workbenchMotherTree';
-import { BUILD_ARCHETYPE_LABELS, BUILD_STOP_LABELS, isBuildArchetype, type BuildArchetype, type RequirementsDraft } from '@/types/knowledgeBuilder';
-import type { MotherTreeTrackPreference, ProjectMotherTreeSummary } from '@/types/motherTree';
+import { BUILD_STOP_LABELS, type BaselineLevel, type IntentMode } from '@/types/knowledgeBuilder';
+import type { ProjectMotherTreeSummary } from '@/types/motherTree';
 import type { ProjectSourceSummary } from '@/types/workbench';
 
 interface ProjectKnowledgeIntakeProps {
@@ -16,114 +16,224 @@ interface ProjectKnowledgeIntakeProps {
   onOpenSources?: () => void;
   initialBuild?: ProjectMotherTreeSummary;
   trackedBuildId?: string;
-  onStartBuild?: (buildId: string) => void;
+  onStartBuild?: (buildId: string, newBuild: boolean) => void;
   onRebuild?: (build: ProjectMotherTreeSummary) => void;
 }
 
-const trackLabels: Record<MotherTreeTrackPreference, string> = {
-  auto: '自动（推荐）',
-  fast: '快速通道',
-  full: '完整母树',
-};
+const goals = {
+  quick_concept: '🔥 速通搞懂概念',
+  hands_on: '🛠️ 实战上手项目',
+  deep_exam: '🎓 系统啃透·备考',
+} satisfies Record<IntentMode, string>;
+
+const experience = {
+  beginner: '🌱 零基础',
+  intermediate: '🧭 懂点概念',
+  advanced: '⚡ 有实战经验',
+} satisfies Record<BaselineLevel, string>;
+
+function AnchorChoices<Value extends string>({ label, options, value, onChange, disabled }: {
+  label: string;
+  options: Record<Value, string>;
+  value: Value;
+  onChange: (value: Value) => void;
+  disabled?: boolean;
+}) {
+  return <fieldset disabled={disabled} className="flex flex-wrap justify-center gap-2">
+    <legend className="mb-2 w-full text-center text-xs font-medium text-[var(--um-color-text-muted)]">{t(label)}</legend>
+    {(Object.keys(options) as Value[]).map(option => <button type="button" key={option}
+      aria-pressed={value === option} onClick={() => onChange(option)}
+      className="rounded-full border border-[var(--um-color-border)] bg-[var(--um-color-surface)] px-3.5 py-2 text-sm transition-colors hover:border-[var(--um-color-accent)] disabled:cursor-not-allowed disabled:opacity-60 aria-pressed:border-[var(--um-color-accent)] aria-pressed:bg-[var(--um-color-selected)] aria-pressed:text-[var(--um-color-accent)]">
+      {t(options[option])}
+    </button>)}
+  </fieldset>;
+}
+
+export function KnowledgeColdStartAnchors({ intent, baseline, onIntentChange, onBaselineChange, disabled }: {
+  intent: IntentMode;
+  baseline: BaselineLevel;
+  onIntentChange: (value: IntentMode) => void;
+  onBaselineChange: (value: BaselineLevel) => void;
+  disabled?: boolean;
+}) {
+  return <div className="grid gap-3">
+    <AnchorChoices label="学习目标" options={goals} value={intent} onChange={onIntentChange} disabled={disabled} />
+    <AnchorChoices label="已有基础" options={experience} value={baseline} onChange={onBaselineChange} disabled={disabled} />
+  </div>;
+}
+
+function savedNote(requirements?: Record<string, unknown>) {
+  if (typeof requirements?.custom_note === 'string') return requirements.custom_note.slice(0, 200);
+  const scope = Array.isArray(requirements?.scope_inclusions) ? requirements.scope_inclusions : [];
+  return [requirements?.learning_goal, ...scope].filter(value => typeof value === 'string' && value.trim())
+    .join(' · ').replace(/\s*\r?\n\s*/g, ' ').slice(0, 200);
+}
+
+function videoLink(value: string) {
+  if (!URL.canParse(value)) return;
+  const url = new URL(value);
+  if (url.protocol !== 'https:' || url.username || url.password) return;
+  const host = url.hostname;
+  if (host === 'youtu.be' || host === 'youtube.com' || host.endsWith('.youtube.com')) {
+    return { url: url.href, subject: t('YouTube 视频') };
+  }
+  if (host === 'b23.tv' || host === 'bilibili.com' || host.endsWith('.bilibili.com')) {
+    return { url: url.href, subject: t('B 站视频') };
+  }
+}
 
 export function ProjectKnowledgeIntake({
   project, motherTrees, selected, onOpenSources, initialBuild, trackedBuildId, onStartBuild, onRebuild,
 }: ProjectKnowledgeIntakeProps) {
   useLocale();
   const id = useId();
-  const [draft, setDraft] = useState<string>();
-  const [track, setTrack] = useState<MotherTreeTrackPreference>('auto');
-  const [archetype, setArchetype] = useState<BuildArchetype>('auto');
   const initialSubject = (initialBuild?.subject ?? project.name).trim().slice(0, 200);
-  const subject = draft ?? initialSubject;
-  const trimmedSubject = subject.trim();
   const savedRequirements = initialBuild?.requirements;
-  const initialRequirements = trimmedSubject === initialSubject && savedRequirements && Object.keys(savedRequirements).length
-    ? savedRequirements : undefined;
+  const [draft, setSubject] = useState<string>();
+  const subject = draft ?? initialSubject;
+  const [intent, setIntent] = useState<IntentMode>(() => {
+    const value = savedRequirements?.intent_mode;
+    return value === 'hands_on' || value === 'deep_exam' ? value : 'quick_concept';
+  });
+  const [baseline, setBaseline] = useState<BaselineLevel>(() => {
+    const value = savedRequirements?.baseline_level;
+    return value === 'intermediate' || value === 'advanced' ? value : 'beginner';
+  });
+  const [note, setNote] = useState(() => savedNote(savedRequirements));
+  const [sourceError, setSourceError] = useState('');
+  const sourceActions = useWorkbenchSourceActions(project.project_id);
+  const trimmedSubject = subject.trim();
   const { list, hasActiveBuilds, pollError, create, resume, cancel } = motherTrees;
-  const active = list.data?.find(isBuildingMotherTree);
+  const preparing = list.data?.find(tree => tree.status === 'PENDING' || tree.status === 'RUNNING');
+  const active = preparing ?? list.data?.find(isBuildingMotherTree);
   const trackedBuild = trackedBuildId ? list.data?.find(tree => tree.id === trackedBuildId) : initialBuild;
-  const candidate = trackedBuildId || initialBuild
-    ? trackedBuild : list.data?.find(isStoppedMotherTree);
-  const stopped = !active && candidate && isStoppedMotherTree(candidate) ? candidate : undefined;
-  const busy = hasActiveBuilds || create.isPending || resume.isPending || cancel.isPending;
-  const cancellable = active ?? (stopped?.status === 'PAUSED' ? stopped : undefined);
-  const sourceIds = selected.map(source => source.id);
-  const words = selected.reduce((total, source) => total + source.word_count, 0);
-  const units = selected.reduce((total, source) => total + source.unit_count, 0);
-  const hasUnreadableSource = selected.some(source => source.build_chunk_count === 0);
-  const readableChunks = selected.reduce((total, source) => total + (source.build_chunk_count ?? source.unit_count), 0);
-  const readableChars = selected.reduce((total, source) => total + (source.build_char_count ?? source.word_count), 0);
-  const recommendation = !selected.length ? '将按通用主题构建'
-    : selected.length <= 2 && readableChunks <= 30 && readableChars <= 25_000
-      ? '推荐快速通道' : '推荐完整母树';
-  const heading = t('让我们一起来构建一个知识图谱');
-  const description = t('输入学习主题，或添加课件、视频和笔记作为构建资料。');
-  const status = active ? t(active.status === 'PENDING' ? '等待构建' : '正在构建知识图谱…')
-    : create.isPending ? t('正在创建…') : undefined;
+  const candidate = trackedBuildId || initialBuild ? trackedBuild : list.data?.find(isStoppedMotherTree);
+  const stopped = !preparing && candidate && isStoppedMotherTree(candidate) ? candidate : undefined;
+  const busy = !!preparing || create.isPending || resume.isPending || cancel.isPending || sourceActions.isPending;
+  const cancellable = preparing ?? (stopped?.status === 'PAUSED' ? stopped : undefined);
 
-  const build = (requirements?: RequirementsDraft) => {
-    if (!trimmedSubject || busy || hasUnreadableSource) return;
-    const chosenArchetype = archetype === 'auto' && isBuildArchetype(requirements?.recommended_archetype)
-      ? requirements.recommended_archetype : archetype;
+  const build = (topic: string, sources: readonly ProjectSourceSummary[]) => {
+    if (busy || (!topic && !sources.length)) return;
+    const customNote = note.trim();
+    const requirements = topic === initialSubject && savedRequirements
+      ? Object.fromEntries(Object.entries(savedRequirements).filter(([field]) => field !== 'custom_note'))
+      : undefined;
     create.mutate({
       project_id: project.project_id,
-      subject: trimmedSubject,
-      source_ids: sourceIds,
-      build_track: track,
-      archetype: chosenArchetype,
+      ...(topic ? { subject: topic } : {}),
+      source_ids: sources.map(source => source.id),
+      intent_mode: intent,
+      baseline_level: baseline,
+      ...(customNote ? { custom_note: customNote } : {}),
       ...(requirements ? { requirements } : {}),
     }, {
-      onSuccess: tree => onStartBuild?.(tree.id),
+      onSuccess: tree => onStartBuild?.(tree.id, true),
     });
   };
 
-  return <section className="mx-auto grid w-full max-w-4xl gap-4 rounded-2xl border border-[var(--um-color-border)] bg-[var(--um-color-context)] p-4 text-start sm:p-6" aria-labelledby={`${id}-heading`}>
-    <div className="flex items-center gap-2">
-      <TreeStructure size={22} weight="duotone" aria-hidden="true" />
-      <h2 id={`${id}-heading`} className="text-lg font-semibold">{heading}</h2>
-    </div>
-    <p className="um-wb-muted">{description}</p>
-    <header className="grid gap-3 border-b pb-4 text-start">
-      <button type="button" className="um-agent-button um-agent-button-primary justify-self-start"
-        disabled={!trimmedSubject || busy || hasUnreadableSource} onClick={() => build()}>
-        {t('跳过问答，直接默认构建')}
-      </button>
-      <label className="grid gap-1 text-sm">
-        {t('学习主题')}
-        <input className="um-wb-studio-input" value={subject} maxLength={200} disabled={busy}
-          onChange={event => setDraft(event.target.value)} />
-      </label>
-      <div className="um-wb-studio-tools">
-        <p className="um-wb-muted">{t('已选 {0} 份就绪资料 · {1} 字 · {2} 个内容单元', {
-          0: selected.length, 1: words.toLocaleString(), 2: units.toLocaleString(),
-        })}</p>
-        {onOpenSources && <button type="button" className="um-agent-button" onClick={onOpenSources}>
-          {t(selected.length ? '管理资料' : '添加资料')}
+  const attach = async (
+    change: Extract<SourceChange, { type: 'upload' | 'import' }>,
+    link?: NonNullable<ReturnType<typeof videoLink>>,
+    launch = false,
+  ) => {
+    if (busy) return;
+    setSourceError('');
+    try {
+      const added = await sourceActions.mutateAsync(change);
+      const failed = added.find(source => source.status === 'failed');
+      if (failed) {
+        setSourceError(failed.error_message || t('资料操作失败，请重试。'));
+        return;
+      }
+      for (const source of added) {
+        if (!source.is_selected) {
+          await sourceActions.mutateAsync({ type: 'patch', sourceId: source.id, patch: { is_selected: true } });
+        }
+      }
+      const longTitle = added[0].title.trim();
+      const sourceTitle = (link && videoLink(longTitle) ? link.subject : longTitle).slice(0, 200);
+      const shouldUseTitle = !trimmedSubject || (!initialBuild && trimmedSubject === initialSubject)
+        || Boolean(videoLink(trimmedSubject));
+      const topic = shouldUseTitle ? sourceTitle : trimmedSubject;
+      if (shouldUseTitle) setSubject(topic);
+      if (launch) {
+        const addedIds = new Set(added.map(source => source.id));
+        build(topic, [...added, ...selected.filter(source => !addedIds.has(source.id))]);
+      }
+    } catch (error) {
+      setSourceError(formatApiErrorToast(error, t('资料操作失败，请重试。')));
+    }
+  };
+
+  const addVideo = (link: NonNullable<ReturnType<typeof videoLink>>, launch = false) =>
+    attach({ type: 'import', input: { kind: 'web_url', url: link.url } }, link, launch);
+
+  return <section className="mx-auto my-auto grid w-full max-w-2xl gap-5 px-2 py-8 sm:px-6" aria-labelledby={`${id}-heading`}>
+    <h2 id={`${id}-heading`} className="text-center text-3xl font-semibold tracking-tight sm:text-4xl">
+      {t('今天想搞懂什么？')}
+    </h2>
+    <form className="grid gap-4" aria-busy={sourceActions.isPending || create.isPending} onSubmit={event => {
+      event.preventDefault();
+      const link = onOpenSources && videoLink(trimmedSubject);
+      if (link) void addVideo(link, true);
+      else build(trimmedSubject, selected);
+    }}>
+      <div className="grid gap-2 rounded-2xl border border-[var(--um-color-border)] bg-[var(--um-color-surface)] p-2 shadow-sm transition-colors focus-within:border-[var(--um-color-accent)] sm:grid-cols-[minmax(0,1fr)_auto]"
+        onDragOver={event => {
+          if (!onOpenSources || !event.dataTransfer.types.includes('Files')) return;
+          event.preventDefault();
+          event.dataTransfer.dropEffect = busy ? 'none' : 'copy';
+        }} onDrop={event => {
+          if (!onOpenSources || !event.dataTransfer.files.length) return;
+          event.preventDefault();
+          const files = Array.from(event.dataTransfer.files).filter(file => file.name.toLowerCase().endsWith('.pdf'));
+          if (files.length) void attach({ type: 'upload', files, onProgress: () => undefined });
+        }}>
+        <label htmlFor={`${id}-subject`} className="sr-only">{t('学习主题')}</label>
+        <input id={`${id}-subject`} className="min-w-0 rounded-xl bg-transparent px-3 py-2 text-[var(--um-color-text)] focus-visible:outline-none"
+          placeholder={t(onOpenSources ? '输入主题，或粘贴视频链接 / 拖入 PDF' : '输入想学的主题')}
+          value={subject} maxLength={200} disabled={busy}
+          onChange={event => setSubject(event.target.value)}
+          onPaste={event => {
+            const link = onOpenSources && videoLink(event.clipboardData.getData('text').trim());
+            if (!link) return;
+            event.preventDefault();
+            void addVideo(link);
+          }} />
+        <button type="submit" className="um-agent-button um-agent-button-primary whitespace-nowrap px-4"
+          disabled={busy || (!trimmedSubject && !selected.length)}>
+          {t(create.isPending ? '正在创建…' : '⚡ 3 秒开局 →')}
+        </button>
+      </div>
+      {(onOpenSources || selected.length > 0) && <div className="flex min-w-0 items-center justify-center gap-2 text-xs">
+        {selected.length > 0 && <ul aria-label={t('已选资料')} className="flex min-w-0 items-center gap-1.5 overflow-x-auto">
+          {selected.map(source => <li key={source.id} title={source.title}
+            className="max-w-44 shrink-0 truncate rounded-full bg-[var(--um-color-selected)] px-2.5 py-1 text-[var(--um-color-text-muted)]">
+            {source.title}{sourceIsProcessing(source) && ` · ${t('解析中…')}`}
+          </li>)}
+        </ul>}
+        {onOpenSources && <button type="button" className="shrink-0 rounded-full px-2.5 py-1.5 font-medium text-[var(--um-color-accent)] hover:bg-[var(--um-color-hover)]"
+          onClick={onOpenSources}>
+          {t('+ 添加 PDF / 链接 / 视频')}
         </button>}
-      </div>
-      <div className="grid gap-3 sm:grid-cols-2">
-        <label className="grid gap-1 text-sm">
-          {t('构建通道')}
-          <select className="um-wb-studio-input" value={track} disabled={busy}
-            onChange={event => setTrack(event.target.value as MotherTreeTrackPreference)}>
-            {Object.entries(trackLabels).map(([value, label]) => <option key={value} value={value}>{t(label)}</option>)}
-          </select>
-        </label>
-        <label className="grid gap-1 text-sm">
-          {t('学科结构范式')}
-          <select className="um-wb-studio-input" value={archetype} disabled={busy}
-            onChange={event => setArchetype(event.target.value as BuildArchetype)}>
-            {Object.entries(BUILD_ARCHETYPE_LABELS).map(([value, label]) => <option key={value} value={value}>{t(label)}</option>)}
-          </select>
-        </label>
-      </div>
-      {hasUnreadableSource
-        ? <p className="um-wb-error" role="alert">{t('部分资料没有可读取正文，请取消勾选后再构建。')}</p>
-        : <p className="um-wb-muted">{t(recommendation)}</p>}
-    </header>
-    {status && <p role="status" className="um-wb-muted">{status}</p>}
-    {active && <KnowledgeBuildProgress build={active} />}
+      </div>}
+      {sourceActions.isPending && <p role="status" className="um-wb-muted text-center">{t('正在添加资料…')}</p>}
+      {sourceError && <p role="alert" className="um-wb-error text-center">{sourceError}</p>}
+      <KnowledgeColdStartAnchors intent={intent} baseline={baseline}
+        onIntentChange={setIntent} onBaselineChange={setBaseline} disabled={busy} />
+      <label className="block">
+        <span className="sr-only">{t('补充范围')}</span>
+        <input className="um-wb-studio-input text-sm" value={note} maxLength={200} disabled={busy}
+          placeholder={t('可选：补充具体范围，如“只看第 3–5 章”')} onChange={event => setNote(event.target.value)} />
+      </label>
+    </form>
+    {active && <div className="grid gap-2">
+      {onStartBuild
+        ? <button type="button" className="um-agent-button justify-self-start" onClick={() => onStartBuild(active.id, false)}>
+          {t('打开图谱')}
+        </button>
+        : <KnowledgeBuildProgress build={active} />}
+    </div>}
     {cancellable && <button type="button" className="um-agent-button justify-self-start"
       disabled={cancel.isPending || resume.isPending} onClick={() => cancel.mutate(cancellable.id)}>
       {t('取消构建')}
@@ -139,15 +249,12 @@ export function ProjectKnowledgeIntake({
       <KnowledgeBuildProgress build={stopped} />
       <div className="um-wb-studio-tools">
         {stopped.can_resume && <button type="button" className="um-agent-button" disabled={busy}
-          onClick={() => resume.mutate(stopped.id, { onSuccess: tree => onStartBuild?.(tree.id) })}>
+          onClick={() => resume.mutate(stopped.id, { onSuccess: tree => onStartBuild?.(tree.id, false) })}>
           {t(resume.isPending ? '正在续建…' : '断点续建')}
         </button>}
         {onRebuild && stopped.id !== initialBuild?.id && <button type="button" className="um-agent-button" disabled={busy}
           onClick={() => onRebuild(stopped)}>{t('补充需求并重建')}</button>}
       </div>
     </div>}
-    <KnowledgeIntakeWizard key={trimmedSubject} subject={trimmedSubject} archetype={archetype} building={busy}
-      buildDisabled={hasUnreadableSource} projectId={project.project_id} sourceIds={sourceIds}
-      initialRequirements={initialRequirements} onBuild={build} />
   </section>;
 }

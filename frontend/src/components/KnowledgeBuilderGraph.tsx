@@ -3,9 +3,9 @@ import {
   ArrowsInSimple, ArrowsOutSimple, Bank, BookOpen, CaretDown, ChartLineUp, ChatCircleDots, Check,
   Compass, Database, Graph, LockSimple, MagnifyingGlass, MapTrifold, Plus, Stack, X,
 } from '@phosphor-icons/react';
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, ReactNode, RefObject } from 'react';
-import type { BaselineSummary, KnowledgeTreeBuildDetail } from '@/types/knowledgeBuilder';
+import type { BaselineSummary, BlockRetentionMap, KnowledgeTreeBuildDetail } from '@/types/knowledgeBuilder';
 import { inferAtomDifficultyTier, KNOWLEDGE_MICRO_LESSONS_ENABLED, resolvePublicAssetLink } from '@/lib/knowledgeBuilderApi';
 import {
   adaptKnowledgeTree, computeCanvasGeometry, computeColumnLayout, computeOuterWireRoutes,
@@ -19,6 +19,15 @@ interface KnowledgeBuilderGraphProps {
   cardMode?: 'study' | 'scope';
   headerLeftSlot?: ReactNode;
   headerRightSlot?: ReactNode;
+  canvasStatus?: ReactNode;
+  autoEnterEntryBlock?: boolean;
+  onEntryAutoEnterHandled?: () => void;
+  onPrioritizeBlock?: (id: number) => void;
+  pendingPriorityBlockIds?: ReadonlySet<number>;
+  canvasTopSlot?: ReactNode;
+  blockRetention?: BlockRetentionMap;
+  rechargedBlockIds?: ReadonlySet<number>;
+  onRechargeBlock?: (blockId: number) => void;
   selectedBlockIds?: ReadonlySet<number>;
   pathBlockIds?: ReadonlySet<number>;
   onToggleBlockSelection?: (id: number) => void;
@@ -273,7 +282,15 @@ function PlanButton({ selected, compact, onClick }: { selected: boolean; compact
   </button>;
 }
 
-function CanvasCard({ block, box, state, progress, blocker, className, cardMode, expanded, selected, inProjectPath, onToggle, onPlan, onFullscreen, onOpenBlockChat, onHover, previewId }: {
+const RETENTION_LABELS = {
+  fresh: '✓ 满血 {0}%',
+  fading: '⏳ 褪色 {0}%',
+  rusty: '🌫️ 生锈 {0}%',
+} as const;
+
+const RECHARGE_CANVAS_TOP_INSET = 68;
+
+function CanvasCard({ block, box, state, progress, blocker, className, cardMode, expanded, selected, inProjectPath, retention, justRecharged, onRecharge, onToggle, onPlan, onFullscreen, onOpenBlockChat, onHover, previewId, showCode }: {
   block: AdaptedBlock;
   box: BoxRect;
   state: BlockLearningState;
@@ -284,12 +301,16 @@ function CanvasCard({ block, box, state, progress, blocker, className, cardMode,
   expanded: boolean;
   selected: boolean;
   inProjectPath: boolean;
+  retention?: BlockRetentionMap[number];
+  justRecharged?: boolean;
+  onRecharge?: () => void;
   onToggle: () => void;
   onPlan?: () => void;
   onFullscreen: () => void;
   onOpenBlockChat?: KnowledgeBuilderGraphProps['onOpenBlockChat'];
   onHover: (id: number | null) => void;
   previewId: string;
+  showCode: boolean;
 }) {
   const status = t({ completed: '已掌握', ready: '可学', locked: '前置锁定' }[state.status]);
   const progressLabel = blocker
@@ -301,19 +322,30 @@ function CanvasCard({ block, box, state, progress, blocker, className, cardMode,
   const onActivate = cardMode === 'study' ? onOpenBlockChat && (() => onOpenBlockChat(block.id, block))
     : cardMode === 'scope' ? onPlan : onToggle;
   const ScopeIcon = selected ? Check : Plus;
+  const accessibilityLabel = [showCode ? block.code : '', block.shortTitle, status, progressLabel,
+    block.hasSourceAlignment ? t('原文已对齐') : '', inProjectPath ? t('当前项目路径中的知识块') : '', actionLabel]
+    .filter(Boolean).join(' · ');
+  const memoryLabel = retention && t(RETENTION_LABELS[retention.state], { 0: retention.retention });
+  const canRecharge = retention && retention.state !== 'fresh' && onRecharge;
   return (
-    <article className={`kb-card ${className}`} data-block-id={block.id} data-state={state.status} data-depth={state.lockDepth}
-      data-in-project-path={inProjectPath || undefined} data-card-mode={cardMode}
-      style={{ left: box.x, top: box.y, width: box.w, height: box.h, '--kb-color': block.color } as CSSProperties}
+    <article className={`kb-card ${className}${justRecharged && retention?.state === 'fresh' ? ' kb-retention-bloom' : ''}`}
+      data-block-id={block.id} data-state={state.status} data-depth={state.lockDepth} data-retention-state={retention?.state}
+      data-in-project-path={inProjectPath || undefined} data-card-mode={cardMode} data-materialization-status="ready"
+      style={{ left: box.x, top: box.y, width: box.w, height: box.h, '--kb-color': block.color,
+        '--kb-retention-level': retention && `${retention.retention}%` } as CSSProperties}
       onMouseEnter={() => onHover(block.id)} onMouseLeave={() => onHover(null)}>
       <button type="button" className="kb-toggle" aria-expanded={cardMode ? undefined : expanded} aria-haspopup={cardMode ? undefined : 'dialog'}
         aria-controls={!cardMode && expanded ? previewId : undefined} aria-pressed={cardMode === 'scope' ? selected : undefined}
         title={`${block.domainTitle} · ${block.shortTitle}`}
-        aria-label={`${block.shortTitle} · ${status} · ${progressLabel}${inProjectPath ? ` · ${t('当前项目路径中的知识块')}` : ''}${actionLabel ? ` · ${actionLabel}` : ''}`}
+        aria-label={accessibilityLabel}
         disabled={!onActivate} onClick={onActivate}>
-        <span className="kb-card-heading"><DomainIcon block={block} /><strong>{block.shortTitle}</strong></span>
+        <span className="kb-card-heading">
+          {showCode ? <span className="kb-streaming-code">{block.code}</span> : <DomainIcon block={block} />}
+          <strong>{block.shortTitle}</strong>
+        </span>
         <span className="kb-card-footer">
-          <span className="kb-step-dots" aria-hidden="true">{state.dots.map((dot, index) => <i key={index} data-progress={dot} />)}</span>
+          {block.hasSourceAlignment ? <span className="kb-source-aligned">📌 {t('原文已对齐')}</span>
+            : <span className="kb-step-dots" aria-hidden="true">{state.dots.map((dot, index) => <i key={index} data-progress={dot} />)}</span>}
           {blocker ? <span className="kb-lock" title={progressLabel}>
             <LockSimple size={12} /><span>{blocker.shortTitle}</span>
           </span> : <ProgressTally state={state} label={progressLabel} />}
@@ -323,6 +355,10 @@ function CanvasCard({ block, box, state, progress, blocker, className, cardMode,
           </span>}
         </span>
       </button>
+      {memoryLabel && (canRecharge ? <button type="button" className="kb-retention-badge" title={t('10 秒回血')}
+        aria-label={t('10 秒回血：{0} · {1}', { 0: block.shortTitle, 1: memoryLabel })}
+        aria-haspopup="dialog" onClick={onRecharge}>{memoryLabel}</button>
+        : <span className="kb-retention-badge">{memoryLabel}</span>)}
       {!cardMode && <div className="kb-quick-actions">
         {onPlan && <PlanButton selected={selected} compact onClick={onPlan} />}
         {onOpenBlockChat && <button type="button" className="kb-quick-chat" title={t('进入小宇学习')} aria-label={t('进入小宇学习')}
@@ -332,6 +368,57 @@ function CanvasCard({ block, box, state, progress, blocker, className, cardMode,
       </div>}
     </article>
   );
+}
+
+function GrowingCanvasCard({ block, box, className, priorityPending, onPrioritize, onHover }: {
+  block: AdaptedBlock;
+  box: BoxRect;
+  className: string;
+  priorityPending: boolean;
+  onPrioritize?: () => void;
+  onHover: (id: number | null) => void;
+}) {
+  const failed = block.materializationStatus === 'failed' && !priorityPending;
+  const prioritized = priorityPending || (!failed && block.prioritized);
+  const label = prioritized ? t('优先为你生成中…') : failed ? t('重试生成本块')
+    : block.materializationStatus === 'generating' || !onPrioritize ? t('生长中…') : t('点击优先生成');
+  return <article className={`kb-card kb-growing-card ${className}`} data-block-id={block.id}
+    data-materialization-status={block.materializationStatus} data-prioritized={prioritized || undefined}
+    style={{ left: box.x, top: box.y, width: box.w, height: box.h }}
+    onMouseEnter={() => onHover(block.id)} onMouseLeave={() => onHover(null)}>
+    <button type="button" className="kb-toggle" disabled={!onPrioritize || prioritized} onClick={onPrioritize}
+      aria-label={`${block.code} · ${block.shortTitle} · ${label}`} title={failed ? block.materializationError : undefined}>
+      <span className="kb-card-heading"><span className="kb-streaming-code">{block.code}</span><strong>{block.shortTitle}</strong></span>
+      <span className="kb-growing-card-footer">
+        {!failed && <span className="kb-growing-shimmer" aria-hidden="true" />}
+        <span className="kb-growing-label">{prioritized ? '⚡ ' : failed ? '↻ ' : ''}{label}</span>
+      </span>
+    </button>
+  </article>;
+}
+
+function EntryAutoStart({ onEnter, onStay }: { onEnter: () => void; onStay: () => void }) {
+  const [seconds, setSeconds] = useState(3);
+  const enterAfterCountdown = useEffectEvent(onEnter);
+  useEffect(() => {
+    const end = Date.now() + 3000;
+    const timer = window.setInterval(() => {
+      const remaining = Math.ceil((end - Date.now()) / 1000);
+      if (remaining > 0) setSeconds(remaining);
+      else {
+        window.clearInterval(timer);
+        enterAfterCountdown();
+      }
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+  return <div className="kb-entry-autostart">
+    <span role="timer">⚡ {t('B01 已抢跑就绪！{0} 秒后自动进入学习', { 0: seconds })}</span>
+    <span className="kb-entry-actions">
+      <button type="button" className="kb-entry-start" onClick={onEnter}>{t('立刻进入 B01 →')}</button>
+      <button type="button" className="kb-entry-stay" onClick={onStay}>{t('留在图谱')}</button>
+    </span>
+  </div>;
 }
 
 type CanvasView = { left: number; top: number; w: number; h: number };
@@ -681,15 +768,19 @@ export function KnowledgeBuilderGraph(props: KnowledgeBuilderGraphProps) {
 }
 
 function KnowledgeCanvas({
-  tree, blockProgress, headerLeftSlot, headerRightSlot, selectedBlockIds, onToggleBlockSelection, onStudyBlock,
-  pathBlockIds, onLocateBlock, studyLabel, onOpenBlockChat, cardMode,
+  tree, blockProgress, headerLeftSlot, headerRightSlot, canvasTopSlot, selectedBlockIds, onToggleBlockSelection, onStudyBlock,
+  pathBlockIds, onLocateBlock, studyLabel, onOpenBlockChat, cardMode, canvasStatus,
+  autoEnterEntryBlock, onEntryAutoEnterHandled, onPrioritizeBlock, pendingPriorityBlockIds,
+  blockRetention, rechargedBlockIds, onRechargeBlock,
 }: KnowledgeBuilderGraphProps) {
   const locale = useLocale();
   const uid = useId();
   const adapted = useMemo(() => adaptKnowledgeTree(tree, locale === 'en' ? t : undefined), [tree, locale]);
+  const streamingGraph = tree.requirements?.streaming_cold_start === true || tree.status === 'STREAMING';
   const activeEdges = useMemo(() => adapted.edges.filter(edge => edge.isRetained), [adapted.edges]);
   const layout = useMemo(() => computeColumnLayout(adapted.blocks, activeEdges), [adapted.blocks, activeEdges]);
-  const geometry = useMemo(() => computeCanvasGeometry(layout), [layout]);
+  const rechargeInset = canvasTopSlot && blockRetention && Object.keys(blockRetention).length ? RECHARGE_CANVAS_TOP_INSET : 0;
+  const geometry = useMemo(() => computeCanvasGeometry(layout, rechargeInset), [layout, rechargeInset]);
   const routes = useMemo(() => computeOuterWireRoutes({
     ...geometry, headerBoxes: geometry.blockBoxes, activeEdges,
   }), [activeEdges, geometry]);
@@ -704,10 +795,17 @@ function KnowledgeCanvas({
   const viewportRef = useRef<HTMLDivElement>(null);
   const [view, setView] = useState<CanvasView>({ left: 0, top: 0, w: 0, h: 0 });
   const [search, setSearch] = useState('');
+  const [entrySettled, setEntrySettled] = useState(false);
+  const entrySettledRef = useRef(false);
   const { showTooltip, hideTooltip, tooltipElement } = useWireTooltip();
   const previewId = `${uid}-preview`;
-  const preview = cardMode || popoverBlockId === null ? undefined : adapted.blockById.get(popoverBlockId);
-  const fullscreen = cardMode || fullscreenBlockId === null ? undefined : adapted.blockById.get(fullscreenBlockId);
+  const previewBlock = popoverBlockId === null ? undefined : adapted.blockById.get(popoverBlockId);
+  const fullscreenBlock = fullscreenBlockId === null ? undefined : adapted.blockById.get(fullscreenBlockId);
+  const preview = !cardMode && previewBlock?.materializationStatus === 'ready' ? previewBlock : undefined;
+  const fullscreen = !cardMode && fullscreenBlock?.materializationStatus === 'ready' ? fullscreenBlock : undefined;
+  const entryBlock = adapted.entryBlockId === null ? undefined : adapted.blockById.get(adapted.entryBlockId);
+  const fastEntry = autoEnterEntryBlock && !entrySettled && (onOpenBlockChat || onStudyBlock) &&
+    entryBlock?.materializationStatus === 'ready' ? entryBlock : undefined;
 
   const searchTerm = normalizeTopicName(search);
   const searchResults = useMemo(() => searchTerm ? adapted.blocks.filter(block =>
@@ -776,7 +874,14 @@ function KnowledgeCanvas({
     setFullscreenBlockId(null);
     if (fullscreen) requestAnimationFrame(() => focusCard(fullscreen.id));
   }
+  function settleEntry() {
+    if (!autoEnterEntryBlock || entrySettledRef.current) return;
+    entrySettledRef.current = true;
+    setEntrySettled(true);
+    onEntryAutoEnterHandled?.();
+  }
   const openBlockChat = onOpenBlockChat && ((id: number, block: AdaptedBlock) => {
+    settleEntry();
     setPopoverBlockId(null);
     setFullscreenBlockId(null);
     setHoveredBlockId(null);
@@ -786,6 +891,7 @@ function KnowledgeCanvas({
   });
   function study(id: number, atomId?: number | null) {
     if (onStudyBlock) {
+      settleEntry();
       setPopoverBlockId(null);
       setFullscreenBlockId(null);
       setHoveredBlockId(null);
@@ -805,7 +911,7 @@ function KnowledgeCanvas({
     setSearch('');
     setHoveredBlockId(null);
     setHoveredEdge(null);
-    if (cardMode) focusCard(id);
+    if (cardMode || adapted.blockById.get(id)?.materializationStatus !== 'ready') focusCard(id);
     else if (fullscreen) setFullscreenBlockId(id);
     else setPopoverBlockId(id);
     setFlashBlockId(id);
@@ -831,7 +937,7 @@ function KnowledgeCanvas({
   }
 
   return (
-    <div className="kb-workspace">
+    <div className="kb-workspace" data-streaming-graph={streamingGraph || undefined}>
       <header className="kb-header">
         {headerLeftSlot && <div className="kb-brand">{headerLeftSlot}</div>}
         <div className="kb-find-bar" onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setSearch(''); }}>
@@ -864,7 +970,8 @@ function KnowledgeCanvas({
             if (event.button !== 0) return;
             const el = event.currentTarget;
             dragRef.current = {
-              active: event.pointerType === 'mouse', moved: false, x: event.clientX, y: event.clientY,
+              active: event.pointerType === 'mouse' && !(event.target as Element).closest('button.kb-retention-badge'),
+              moved: false, x: event.clientX, y: event.clientY,
               left: el.scrollLeft, top: el.scrollTop,
             };
           }}
@@ -893,24 +1000,33 @@ function KnowledgeCanvas({
           <div className="kb-map" style={{ width: geometry.width, height: geometry.height }}>
             <svg className="kb-wires" width={geometry.width} height={geometry.height} aria-hidden="true">
               <defs>
-                {['default', 'active'].map(name => <marker key={name} id={`${uid}-${name}`} viewBox="0 0 10 10"
+                {Object.entries({ default: '--kb-wire', active: '--kb-accent', fresh: '--kb-wire-fresh', fading: '--kb-wire-fading' }).map(([name, color]) => <marker key={name} id={`${uid}-${name}`} viewBox="0 0 10 10"
                   refX="9" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto-start-reverse">
-                  <path d="M1 1 9 5 1 9Z" fill={name === 'active' ? 'var(--kb-accent)' : 'var(--kb-wire)'} />
+                  <path d="M1 1 9 5 1 9Z" fill={`var(${color})`} />
                 </marker>)}
               </defs>
               {routes.map(({ edge, d }) => {
                 const active = focus.edges.has(edge.id);
                 const span = Math.abs(geometry.columnIndexByBlockId.get(edge.from)! - geometry.columnIndexByBlockId.get(edge.to)!);
                 const cls = active ? 'active' : focus.blocks.size ? 'dimmed' : span === 1 ? '' : 'quiet';
-                const marker = `url(#${uid}-${active ? 'active' : 'default'})`;
+                const from = blockRetention?.[edge.from]?.state;
+                const to = blockRetention?.[edge.to]?.state;
+                const decaying = from === 'fading' || from === 'rusty' || to === 'fading' || to === 'rusty';
+                const memoryState = decaying ? 'fading' : from === 'fresh' && to === 'fresh' ? 'fresh' : undefined;
                 const bi = edge.kind === 'bidirectional';
+                const fog = adapted.blockById.get(edge.from)?.materializationStatus !== 'ready' ||
+                  adapted.blockById.get(edge.to)?.materializationStatus !== 'ready';
+                const marker = `url(#${uid}-${(fog ? undefined : memoryState) ?? (active ? 'active' : 'default')})`;
                 const title = `${edge.fromCode} ${bi ? '↔' : '→'} ${edge.toCode}`;
                 const body = edge.rationale || t('跨块先修推理连线');
                 return <g className="edge-group" key={edge.id}
                   onMouseEnter={event => { setHoveredEdge(edge); showTooltip(event, title, body); }}
                   onMouseMove={event => showTooltip(event, title, body)}
                   onMouseLeave={() => { setHoveredEdge(null); hideTooltip(); }}>
-                  <path className={`wire-main ${cls}`} d={d} markerEnd={marker} markerStart={bi ? marker : undefined} />
+                  {(streamingGraph || fog) && <path className={`wire-main materialization-fog ${cls}`}
+                    data-hidden={!fog || undefined} d={d} markerEnd={marker} markerStart={bi ? marker : undefined} />}
+                  <path className={`wire-main ${cls}`} data-hidden={fog || undefined} data-retention-state={memoryState} d={d}
+                    markerEnd={marker} markerStart={bi ? marker : undefined} />
                   <path className="wire-hit" d={d} />
                 </g>;
               })}
@@ -927,19 +1043,32 @@ function KnowledgeCanvas({
               const className = [
                 related ? 'highlighted' : focus.blocks.size ? 'dimmed' : '',
                 !hoveredEdge && focusId === block.id ? 'focused' : '', flashBlockId === block.id ? 'flash' : '',
+                fastEntry?.id === block.id ? 'kb-entry-pulse' : '',
               ].join(' ');
-              return <CanvasCard key={block.id} block={block} box={geometry.blockBoxes.get(block.id)!} state={state}
+              const box = geometry.blockBoxes.get(block.id)!;
+              if (block.materializationStatus !== 'ready') return <GrowingCanvasCard key={block.id}
+                block={block} box={box} className={className} priorityPending={!!pendingPriorityBlockIds?.has(block.id)}
+                onPrioritize={onPrioritizeBlock && (() => onPrioritizeBlock(block.id))} onHover={setHoveredBlockId} />;
+              return <CanvasCard key={block.id} block={block} box={box} state={state} showCode={streamingGraph}
                 progress={blockProgress?.[block.id]} blocker={state.status === 'locked' ? adapted.blockById.get(state.blockingPrerequisiteIds[0]) : undefined}
                 className={className} cardMode={cardMode} expanded={popoverBlockId === block.id} previewId={previewId} selected={!!selectedBlockIds?.has(block.id)}
                 inProjectPath={!!pathBlockIds?.has(block.id)}
+                retention={blockRetention?.[block.id]} justRecharged={rechargedBlockIds?.has(block.id)}
+                onRecharge={onRechargeBlock && (() => onRechargeBlock(block.id))}
                 onToggle={() => setPopoverBlockId(current => current === block.id ? null : block.id)}
                 onPlan={onToggleBlockSelection && (() => onToggleBlockSelection(block.id))}
                 onFullscreen={() => openFullscreen(block.id)} onOpenBlockChat={openBlockChat} onHover={setHoveredBlockId} />;
             }))}
           </div>
         </div>
-        <CanvasMinimap geometry={geometry} states={states} view={view} highlighted={focus.blocks}
-          focused={hoveredEdge ? null : focusId} viewportRef={viewportRef} />
+        {!!adapted.blocks.length && <CanvasMinimap geometry={geometry} states={states} view={view} highlighted={focus.blocks}
+          focused={hoveredEdge ? null : focusId} viewportRef={viewportRef} />}
+        {canvasStatus}
+        {fastEntry && <EntryAutoStart key={fastEntry.id} onStay={settleEntry} onEnter={() => {
+          if (entrySettledRef.current) return;
+          if (openBlockChat) openBlockChat(fastEntry.id, fastEntry);
+          else study(fastEntry.id);
+        }} />}
         {preview && <BlockPreview key={preview.id} id={previewId} block={preview} box={geometry.blockBoxes.get(preview.id)!} view={view}
           blockers={states.get(preview.id)!.status === 'locked' ? states.get(preview.id)!.blockingPrerequisiteIds.map(id => adapted.blockById.get(id)!) : []}
           selected={!!selectedBlockIds?.has(preview.id)} onClose={closePreview} onJump={jumpToBlock}
@@ -947,6 +1076,7 @@ function KnowledgeCanvas({
           onPlan={onToggleBlockSelection && (() => onToggleBlockSelection(preview.id))}
           onFullscreen={() => openFullscreen(preview.id)} onOpenBlockChat={openBlockChat} studyLabel={studyLabel}
           onLocate={onLocateBlock && pathBlockIds?.has(preview.id) ? () => onLocateBlock(preview.id) : undefined} />}
+        {canvasTopSlot}
       </div>
       {tooltipElement}
       {fullscreen && <FullscreenBlock block={fullscreen} tree={tree} onClose={closeFullscreen}

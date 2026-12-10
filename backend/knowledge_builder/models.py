@@ -10,6 +10,7 @@ class KnowledgeTreeBuild(models.Model):
     class Status(models.TextChoices):
         PENDING = 'PENDING'
         RUNNING = 'RUNNING'
+        STREAMING = 'STREAMING'
         COMPLETED = 'COMPLETED'
         FAILED = 'FAILED'
         PAUSED = 'PAUSED'
@@ -30,6 +31,8 @@ class KnowledgeTreeBuild(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     subject = models.CharField(max_length=200)
     requirements = models.JSONField(default=dict, blank=True)
+    learner_signal = models.JSONField(default=dict, blank=True)
+    priority_block_codes = models.JSONField(default=list, blank=True)
     status = models.CharField(max_length=20, choices=Status.choices, default=Status.PENDING)
     current_stage = models.CharField(max_length=64, blank=True)
     requires_ulr = models.BooleanField(default=False)
@@ -125,6 +128,12 @@ class TreeAtomEdge(models.Model):
 
 
 class LearningBlock(models.Model):
+    class MaterializationStatus(models.TextChoices):
+        SKELETON = 'skeleton', 'skeleton'
+        GENERATING = 'generating', 'generating'
+        READY = 'ready', 'ready'
+        FAILED = 'failed', 'failed'
+
     build = models.ForeignKey(KnowledgeTreeBuild, on_delete=models.CASCADE, related_name='blocks')
     code = models.CharField(max_length=32)
     short_title = models.CharField(max_length=120)
@@ -137,6 +146,11 @@ class LearningBlock(models.Model):
     is_entry_block = models.BooleanField(default=False)
     node_shape = models.JSONField(default=dict)
     order = models.PositiveIntegerField(default=0)
+    materialization_status = models.CharField(
+        max_length=16, choices=MaterializationStatus.choices, default=MaterializationStatus.READY,
+    )
+    materialization_error = models.TextField(blank=True, default='')
+    priority = models.PositiveSmallIntegerField(default=0)
 
     class Meta:
         ordering = ('order', 'pk')

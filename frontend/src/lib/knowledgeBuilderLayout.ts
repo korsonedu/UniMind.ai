@@ -4,6 +4,7 @@ import type {
   BlockNodeShape,
   KnowledgeTreeBuildDetail,
   LearningBlock,
+  MaterializationStatus,
   TreeAtomPoint,
   TreeModule,
 } from '../types/knowledgeBuilder.ts';
@@ -53,6 +54,10 @@ export interface AdaptedBlock {
   order: number;
   contractionGroup: string;
   isEntry: boolean;
+  materializationStatus: MaterializationStatus;
+  materializationError: string;
+  prioritized: boolean;
+  hasSourceAlignment: boolean;
   nodeShape: BlockNodeShape;
   shapeTags: string[];
   structureType: string;
@@ -277,6 +282,7 @@ export function adaptKnowledgeTree(
   }
 
   const usedRootIds = new Set<number>();
+  const priorityCodes = new Set(tree.priority_block_codes);
   const adaptedBlocks: AdaptedBlock[] = [...tree.blocks]
     .sort((a, b) => a.order - b.order || a.code.localeCompare(b.code))
     .map(block => {
@@ -356,6 +362,10 @@ export function adaptKnowledgeTree(
         order: block.order,
         contractionGroup: block.contraction_group,
         isEntry: block.is_entry_block,
+        materializationStatus: block.materialization_status ?? 'ready',
+        materializationError: block.materialization_error ?? '',
+        prioritized: !!block.priority || priorityCodes.has(block.code),
+        hasSourceAlignment: !!block.has_source_alignment,
         nodeShape: block.node_shape ?? {},
         shapeTags,
         structureType: buildStructureType(sortedSteps, shapeTags, translate),
@@ -539,19 +549,20 @@ const SIDE_PADDING = 32;
 const FIRST_CARD_Y = 64;
 const BOTTOM_PADDING = 64;
 
-export function computeCanvasGeometry({ columns }: ColumnLayoutResult) {
+export function computeCanvasGeometry({ columns }: ColumnLayoutResult, topInset = 0) {
   const blockBoxes = new Map<number, BoxRect>();
   const columnIndexByBlockId = new Map<number, number>();
   const layerHeaderBoxes: BoxRect[] = [];
   const maxRows = Math.max(0, ...columns.map(column => column.blocks.length));
   const rowPitch = CARD_HEIGHT + ROW_GAP;
+  const firstCardY = FIRST_CARD_Y + topInset;
 
   columns.forEach((column, index) => {
     const x = SIDE_PADDING + index * (CARD_WIDTH + COLUMN_GAP);
     const pad = Math.min(column.colPadPx, (maxRows - column.blocks.length) * rowPitch / 2);
-    layerHeaderBoxes.push({ x, y: FIRST_CARD_Y - 28 - 14, w: CARD_WIDTH, h: 14 });
+    layerHeaderBoxes.push({ x, y: firstCardY - 28 - 14, w: CARD_WIDTH, h: 14 });
     column.blocks.forEach((block, row) => {
-      blockBoxes.set(block.id, { x, y: FIRST_CARD_Y + pad + row * rowPitch, w: CARD_WIDTH, h: CARD_HEIGHT });
+      blockBoxes.set(block.id, { x, y: firstCardY + pad + row * rowPitch, w: CARD_WIDTH, h: CARD_HEIGHT });
       columnIndexByBlockId.set(block.id, index);
     });
   });
@@ -561,7 +572,7 @@ export function computeCanvasGeometry({ columns }: ColumnLayoutResult) {
     columnIndexByBlockId,
     layerHeaderBoxes,
     width: 2 * SIDE_PADDING + columns.length * CARD_WIDTH + Math.max(0, columns.length - 1) * COLUMN_GAP,
-    height: FIRST_CARD_Y + maxRows * CARD_HEIGHT + Math.max(0, maxRows - 1) * ROW_GAP + BOTTOM_PADDING,
+    height: firstCardY + maxRows * CARD_HEIGHT + Math.max(0, maxRows - 1) * ROW_GAP + BOTTOM_PADDING,
   };
 }
 

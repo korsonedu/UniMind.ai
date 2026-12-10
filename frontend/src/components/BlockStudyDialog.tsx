@@ -1,11 +1,12 @@
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { getBlockStudySourceScope } from '@/lib/blockStudyResources';
 import { getBlockStudySteps, preferredStudyEntry } from '@/lib/blockStudySteps';
 import {
+  atomMicroLessonMutationKey,
   blockAssessment,
   ensureBlockProject,
   generateAtomMicroLesson,
@@ -13,6 +14,7 @@ import {
   getBlockResources,
   inferAtomDifficultyTier,
   KNOWLEDGE_MICRO_LESSONS_ENABLED,
+  reportLearnerSignal,
   resolvePublicAssetLink,
 } from '@/lib/knowledgeBuilderApi';
 import type {
@@ -24,14 +26,14 @@ import type {
   LearningBlock,
   MicroLessonCitation,
   MicroLessonStyle,
-  SourceAlignmentItem,
   TreeAtomPoint,
 } from '@/types/knowledgeBuilder';
+import type { SourceAnchor } from '@/types/workbench';
 import { learningKey, learningUrl, useProjectLearning, type LearningActivityReference, type ProjectLearning } from '@/lib/projectLearning';
 import { MarkdownContent } from '@/components/MarkdownContent';
 import { InlineVisualCard } from '@/components/InlineVisualCard';
 import { DshToolCard, type DshCard } from '@/components/DshToolCard';
-import { BlockResourceDrawer } from '@/components/BlockResourceDrawer';
+import { BlockResourceDrawer, BlockSourcePeekButton } from '@/components/BlockResourceDrawer';
 import { WorkbenchCitationContext } from '@/components/workbench/workbenchCitations';
 import { PracticeQuizCard } from '@/pages/xiaoyu/visuals/PracticeQuizCard';
 import type { VisualData } from '@/pages/xiaoyu/visuals';
@@ -40,6 +42,7 @@ import { useSpeechNarration } from '@/hooks/useSpeechNarration';
 import { Link } from 'react-router-dom';
 import { useAuthStore } from '@/store/useAuthStore';
 import { t, useLocale } from '@/i18n';
+import { MicroLessonQuickCheck } from './MicroLessonQuickCheck';
 
 type Props = {
   tree: KnowledgeTreeBuildDetail;
@@ -164,6 +167,8 @@ export function BlockStudyDialog({
   // Native multimodal micro-lesson lazy fetch + auto-generate
   const loadMicroLesson = enableMicroLessons && tab === 'overview' && Boolean(activeAtomId);
   const microLessonKey = ['knowledge-atom-micro-lesson', userId, tree.id, activeAtomId];
+  const generationKey = atomMicroLessonMutationKey(userId, tree.id, activeAtomId);
+  const generatingLesson = useIsMutating({ mutationKey: generationKey, exact: true }) > 0;
   const microLessonQuery = useQuery({
     queryKey: microLessonKey,
     enabled: loadMicroLesson,
@@ -172,29 +177,34 @@ export function BlockStudyDialog({
   });
 
   const [lessonStyle, setLessonStyle] = useState<MicroLessonStyle>('balanced');
-  const [selectedCheckKey, setSelectedCheckKey] = useState<string | null>(null);
   const [sourcesExpanded, setSourcesExpanded] = useState(!enableMicroLessons);
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [focusedCitation, setFocusedCitation] = useState<MicroLessonCitation | SourceAlignmentItem | null>(null);
   const autoGenAttempted = useRef<Set<number>>(new Set());
 
-  const generateLessonMutation = useMutation({
+  const { mutate: mutateLesson, isError: lessonGenerationFailed, error: lessonGenerationError } = useMutation({
+    mutationKey: generationKey,
     mutationFn: ({ atomId, regenerate, style }: { atomId: number; regenerate?: boolean; style?: MicroLessonStyle }) =>
       generateAtomMicroLesson(tree.id, atomId, { regenerate, style }),
-    onSuccess: (data, vars) => {
-      queryClient.setQueryData(['knowledge-atom-micro-lesson', userId, tree.id, vars.atomId], data);
-      setSelectedCheckKey(null);
+    onSuccess: async (data, vars) => {
+      const queryKey = ['knowledge-atom-micro-lesson', userId, tree.id, vars.atomId];
+      await queryClient.cancelQueries({ queryKey, exact: true });
+      queryClient.setQueryData(queryKey, data);
     },
   });
 
+  const generateLesson = useCallback((atomId: number, regenerate: boolean, style: MicroLessonStyle) => {
+    if (queryClient.isMutating({ mutationKey: atomMicroLessonMutationKey(userId, tree.id, atomId), exact: true })) return false;
+    mutateLesson({ atomId, regenerate, style });
+    return true;
+  }, [mutateLesson, queryClient, tree.id, userId]);
+
   useEffect(() => {
-    if (!loadMicroLesson || !activeAtomId) return;
-    const data = microLessonQuery.data;
-    if (data && !data.exists && !generateLessonMutation.isPending && !autoGenAttempted.current.has(activeAtomId)) {
+    if (!loadMicroLesson || !activeAtomId || generatingLesson || microLessonQuery.data?.exists !== false ||
+      autoGenAttempted.current.has(activeAtomId)) return;
+    if (generateLesson(activeAtomId, false, 'balanced')) {
       autoGenAttempted.current.add(activeAtomId);
-      generateLessonMutation.mutate({ atomId: activeAtomId, regenerate: false, style: 'balanced' });
     }
-  }, [activeAtomId, generateLessonMutation, loadMicroLesson, microLessonQuery.data]);
+  }, [activeAtomId, generateLesson, generatingLesson, loadMicroLesson, microLessonQuery.data]);
 
   const microLesson: AtomMicroLessonResponse | undefined = enableMicroLessons ? microLessonQuery.data : undefined;
 
@@ -415,17 +425,30 @@ export function BlockStudyDialog({
 
   const atomResources = activeAtomId ? blockResources.filter(r => r.atom === activeAtomId || r.atom === null) : blockResources;
   const totalSourceCount = displayCitations.length + atomResources.length;
+  const readerSources = inProjectWorkspace
+    ? workbenchCitations?.projectSources?.filter(source => source.project_id === project.project_id && source.status === 'ready')
+    : undefined;
+  const sourceConversationId = workbenchCitations?.conversationId || (connected ? conversationId : projectConversation) || undefined;
+  const openSource = workbenchCitations ? (anchor: SourceAnchor) => {
+    workbenchCitations.onSelect(anchor);
+    onClose();
+  } : undefined;
 
   const selectAtom = (id: number | null, stepId?: number) => {
     speech.stop();
-    setSelectedCheckKey(null);
     setSelection({ atomId: id, stepId });
   };
 
   const handleStyleChange = (nextStyle: MicroLessonStyle) => {
-    setLessonStyle(nextStyle);
-    if (activeAtomId) {
-      generateLessonMutation.mutate({ atomId: activeAtomId, regenerate: true, style: nextStyle });
+    if (activeAtomId && generateLesson(activeAtomId, true, nextStyle)) {
+      setLessonStyle(nextStyle);
+      if (nextStyle === 'intuition' && tree.requirements.streaming_cold_start === true && activeAtom && activeStep) {
+        void reportLearnerSignal(tree.id, {
+          block_code: block.code,
+          event: 'need_intuition',
+          detail: { atom_code: activeAtom.code, step_index: activeStep.step_index },
+        }).catch(() => {});
+      }
     }
   };
 
@@ -433,7 +456,7 @@ export function BlockStudyDialog({
     ? microLesson.pitfalls
     : (activeAtom?.common_misconceptions ?? []);
   const quickCheck = microLesson?.exists ? microLesson.quick_check : undefined;
-  const isLessonGenerating = microLessonQuery.isLoading || generateLessonMutation.isPending;
+  const isLessonGenerating = microLessonQuery.isLoading || generatingLesson;
 
   return (
     <>
@@ -509,7 +532,7 @@ export function BlockStudyDialog({
                   size="sm"
                   variant="ghost"
                   className="text-xs"
-                  onClick={() => { setFocusedCitation(null); setDrawerOpen(true); }}
+                  onClick={() => setDrawerOpen(true)}
                 >
                   📚 资源抽屉 ({totalSourceCount})
                 </Button>
@@ -557,9 +580,9 @@ export function BlockStudyDialog({
                               variant="outline"
                               className="h-8 rounded-full text-xs"
                               disabled={isLessonGenerating}
-                              onClick={() => generateLessonMutation.mutate({ atomId: activeAtom.id, regenerate: true, style: lessonStyle })}
+                              onClick={() => generateLesson(activeAtom.id, true, lessonStyle)}
                             >
-                              {generateLessonMutation.isPending ? t('生成中…') : `↻ ${t('换种讲法')}`}
+                              {generatingLesson ? t('生成中…') : `↻ ${t('换种讲法')}`}
                             </Button>
                           </div>}
                         </div>
@@ -597,11 +620,11 @@ export function BlockStudyDialog({
                           </div>
                           <div className="h-36 rounded-xl bg-muted/50 animate-pulse" aria-hidden="true" />
                         </div>
-                      ) : generateLessonMutation.isError && !microLesson?.exists ? (
+                      ) : lessonGenerationFailed && !microLesson?.exists ? (
                         <div className="rounded-xl border border-red-200 bg-red-50/50 p-4 space-y-2 text-sm">
-                          <p className="text-red-700">{errorMessage(generateLessonMutation.error)}</p>
+                          <p className="text-red-700">{errorMessage(lessonGenerationError)}</p>
                           <p className="text-muted-foreground">{activeAtom.goal_statement}</p>
-                          <Button size="sm" variant="outline" onClick={() => generateLessonMutation.mutate({ atomId: activeAtom.id, regenerate: true, style: lessonStyle })}>
+                          <Button size="sm" variant="outline" onClick={() => generateLesson(activeAtom.id, true, lessonStyle)}>
                             {t('重新生成微课件')}
                           </Button>
                         </div>
@@ -624,46 +647,11 @@ export function BlockStudyDialog({
 
                           {/* 30-second Inline Quick Check */}
                           {quickCheck && quickCheck.options?.length >= 2 && (
-                            <details className="rounded-xl border bg-muted/20 p-3.5" open>
-                              <summary className="cursor-pointer text-sm font-semibold">
-                                ⚡ {t('30 秒快检题')}
-                                {selectedCheckKey && (
-                                  <span className={`ml-2 text-xs ${selectedCheckKey === quickCheck.answer ? 'text-emerald-600' : 'text-rose-600'}`}>
-                                    {selectedCheckKey === quickCheck.answer ? `✓ ${t('答对了')}` : `✕ ${t('正确答案 {answer}', { answer: quickCheck.answer })}`}
-                                  </span>
-                                )}
-                              </summary>
-                              <div className="mt-2.5 space-y-2.5">
-                                <p className="text-sm leading-relaxed">{quickCheck.question}</p>
-                                <div className="grid gap-1.5">
-                                  {quickCheck.options.map(opt => {
-                                    const picked = selectedCheckKey === opt.key;
-                                    const isCorrect = opt.key === quickCheck.answer;
-                                    let btnStyle = 'border bg-background hover:bg-muted/60';
-                                    if (selectedCheckKey) {
-                                      if (isCorrect) btnStyle = 'border-emerald-500 bg-emerald-50 text-emerald-950 dark:bg-emerald-950/40 dark:text-emerald-100';
-                                      else if (picked) btnStyle = 'border-rose-500 bg-rose-50 text-rose-950 dark:bg-rose-950/40 dark:text-rose-100';
-                                    }
-                                    return (
-                                      <button
-                                        key={opt.key}
-                                        type="button"
-                                        className={`w-full rounded-lg px-3 py-2 text-left text-sm transition ${btnStyle}`}
-                                        onClick={() => setSelectedCheckKey(opt.key)}
-                                      >
-                                        <strong className="mr-2">{opt.key}.</strong>
-                                        <span>{opt.label}</span>
-                                      </button>
-                                    );
-                                  })}
-                                </div>
-                                {selectedCheckKey && (
-                                  <p className="rounded-lg bg-muted/60 px-3 py-2 text-xs leading-relaxed">
-                                    <strong>{t('解析：')}</strong>{quickCheck.explanation}
-                                  </p>
-                                )}
-                              </div>
-                            </details>
+                            <MicroLessonQuickCheck key={`${activeAtom.id}:${activeStep?.id}:${microLesson?.version}`} check={quickCheck}
+                              calibration={tree.requirements.streaming_cold_start === true && activeStep ? {
+                                buildId: tree.id, blockCode: block.code, atomCode: activeAtom.code,
+                                stepIndex: activeStep.step_index, lessonVersion: microLesson?.version,
+                              } : undefined} />
                           )}
 
                           {/* Pitfalls capsule */}
@@ -679,7 +667,7 @@ export function BlockStudyDialog({
                       ) : (
                         <div className="space-y-3">
                           <p className="text-sm leading-relaxed">{activeAtom.goal_statement}</p>
-                          <Button size="sm" onClick={() => generateLessonMutation.mutate({ atomId: activeAtom.id, regenerate: false, style: lessonStyle })}>
+                          <Button size="sm" onClick={() => generateLesson(activeAtom.id, false, lessonStyle)}>
                             ✨ {t('生成多模态微课件')}
                           </Button>
                         </div>
@@ -754,9 +742,7 @@ export function BlockStudyDialog({
                               {displayCitations.map(citation => {
                                 const href = citation.url ? resolvePublicAssetLink(citation.url, citation.locator) : undefined;
                                 const heading = citation.heading_path || citation.section_title;
-                                const chunkId = citation.source_chunk_id;
-                                const projectSource = inProjectWorkspace && chunkId != null && workbenchCitations?.projectSources?.find(source =>
-                                  source.project_id === project.project_id && source.status === 'ready' && source.id === citation.project_source_id);
+                                const projectSource = readerSources?.find(source => source.id === citation.project_source_id);
                                 return (
                                   <article key={citation.alignment_id} className="rounded-lg border bg-muted/20 p-2.5 text-xs space-y-1">
                                     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -767,22 +753,8 @@ export function BlockStudyDialog({
                                         {heading && <span className="text-muted-foreground">{heading}</span>}
                                       </div>
                                       <div className="flex items-center gap-2">
-                                        <Button
-                                          size="sm"
-                                          variant="outline"
-                                          className="h-6 px-2 text-xs"
-                                          onClick={() => { setFocusedCitation(citation); setDrawerOpen(true); }}
-                                        >
-                                          {t('查看原文切片')}
-                                        </Button>
-                                        {projectSource && workbenchCitations && chunkId != null && (
-                                          <Button size="sm" variant="ghost" className="h-6 px-2 text-xs" onClick={() => {
-                                            workbenchCitations.onSelect({ sourceId: projectSource.id, chunkId, quote: citation.quote });
-                                            onClose();
-                                          }}>
-                                            {t('在资料源中定位')}
-                                          </Button>
-                                        )}
+                                        <BlockSourcePeekButton citation={citation} summary={projectSource}
+                                          conversationId={sourceConversationId} onOpenSource={openSource} />
                                         {href && (
                                           <a href={href} target="_blank" rel="noopener noreferrer" className="underline underline-offset-4">
                                             直达链接 →
@@ -821,7 +793,7 @@ export function BlockStudyDialog({
 
                         <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                           <span className="text-xs text-muted-foreground">可在「主线资料与切片对齐」整树绑定教材/B站合集，或在此单块补充。</span>
-                          <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => { setFocusedCitation(null); setDrawerOpen(true); }}>
+                          <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => setDrawerOpen(true)}>
                             + 补充与管理外部资源
                           </Button>
                         </div>
@@ -992,7 +964,9 @@ export function BlockStudyDialog({
         atoms={atoms}
         activeAtom={activeAtom}
         taskProjectId={taskProjectId}
-        focusedCitation={focusedCitation}
+        projectSources={readerSources}
+        conversationId={sourceConversationId}
+        onOpenSource={openSource}
         onClose={() => setDrawerOpen(false)}
         onChanged={onChanged}
       />

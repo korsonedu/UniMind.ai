@@ -14,7 +14,7 @@ from ai_assistant.services.facts.workbench_parsers import clean_resource_excerpt
 from ai_engine import config
 from users.workspaces.identity import learner_identity
 from . import prompts, source_corpus
-from .models import BlockStepAtom, KnowledgeTreeBuild, SourceAlignment
+from .models import BlockStepAtom, KnowledgeTreeBuild, LearningBlock, SourceAlignment
 
 logger = logging.getLogger(__name__)
 
@@ -46,13 +46,15 @@ def linked_sources(build: KnowledgeTreeBuild):
 
 
 def _writable_builds(project):
-    return KnowledgeTreeBuild.objects.filter(
-        created_by_id=project.user_id, status=KnowledgeTreeBuild.Status.COMPLETED,
-    ).filter(Q(project__isnull=True) | Q(project__user_id=project.user_id))
+    status = KnowledgeTreeBuild.Status
+    return KnowledgeTreeBuild.objects.filter(created_by_id=project.user_id).filter(
+        Q(status=status.COMPLETED) & (Q(project__isnull=True) | Q(project__user_id=project.user_id))
+        | Q(status=status.STREAMING, project_id=project.pk)
+    )
 
 
 def project_source_builds(project):
-    """Return completed, writable builds associated with the current learning plans or project."""
+    """Return writable builds attached to the project or one of its visible plans."""
     from ai_assistant.services.state.project_state import unconfirmed_pending_plan, unconfirmed_plan_ids
 
     candidates = Q(project_id=project.pk)
@@ -70,7 +72,7 @@ def project_source_builds(project):
     return _writable_builds(project).filter(candidates)
 
 
-def sync_project_sources_to_build(project, build=None):
+def sync_project_sources_to_build(project, build=None, *, block_id=None):
     """Link ready project sources and align any that lack current citations."""
     if not project.user.is_active or learner_identity(project.user) is not None:
         return
@@ -84,23 +86,44 @@ def sync_project_sources_to_build(project, build=None):
             target = builds.select_for_update(of=('self',)).defer('checkpoint').filter(pk=build_id).first()
             if target is None:
                 continue
-            sources = list(ready_sources.select_for_update())
+            streaming = (target.status == KnowledgeTreeBuild.Status.STREAMING
+                         or target.requirements.get('streaming_cold_start') is True)
+            candidates = ready_sources
+            if streaming:
+                candidates = candidates.filter(Q(is_selected=True) | Q(pk__in=target.sources.values('pk')))
+            sources = list(candidates.select_for_update())
             if not sources:
-                return
+                continue
             target.sources.add(*sources)
             if target.primary_source_id is None:
                 target.primary_source = sources[0]
                 target.save(update_fields=('primary_source', 'updated_at'))
 
-        aligned_at = dict(build_alignments(target).filter(project_source_id__in=[source.pk for source in sources])
-                          .order_by().values('project_source_id').annotate(latest=Max('created_at'))
-                          .values_list('project_source_id', 'latest'))
-        for source in sources:
-            last_alignment = aligned_at.get(source.pk)
-            if last_alignment is not None and last_alignment >= source.updated_at:
+        block_ids = None
+        if block_id is not None or streaming:
+            blocks = target.blocks.filter(materialization_status=LearningBlock.MaterializationStatus.READY)
+            if block_id is not None:
+                blocks = blocks.filter(pk=block_id)
+            block_ids = set(blocks.values_list('pk', flat=True))
+            if not block_ids:
                 continue
+        aligned = build_alignments(target).filter(project_source_id__in=[source.pk for source in sources]).order_by()
+        fields = ['project_source_id'] if block_ids is None else ['project_source_id', 'block_id']
+        aligned_at = {tuple(row[:-1]): row[-1] for row in aligned.values(*fields).annotate(latest=Max('created_at'))
+                      .values_list(*fields, 'latest')}
+        for source in sources:
+            scope = None
+            if block_ids is None:
+                last_alignment = aligned_at.get((source.pk,))
+                if last_alignment is not None and last_alignment >= source.updated_at:
+                    continue
+            else:
+                scope = {pk for pk in block_ids if (source.pk, pk) not in aligned_at
+                         or aligned_at[(source.pk, pk)] < source.updated_at}
+                if not scope:
+                    continue
             try:
-                align_project_source(target, source, skip_if_current=True)
+                align_project_source(target, source, skip_if_current=True, block_ids=scope)
             except Exception:
                 logger.exception('Could not align project source %s with knowledge build %s', source.pk, target.pk)
 
@@ -275,6 +298,7 @@ def align_project_source(
     *,
     confidence_threshold: float = DEFAULT_CONFIDENCE_THRESHOLD,
     skip_if_current: bool = False,
+    block_ids: set[int] | None = None,
 ) -> dict:
     """Align this build's atoms with the linked source's TOC and chunks."""
     if source.status != ProjectSource.Status.READY or not linked_sources(build).filter(pk=source.pk).exists():
@@ -295,10 +319,12 @@ def align_project_source(
     raw_sections = {node_id: chunks[0].content for node_id, chunks in chunks_by_node.items() if chunks}
     default_role = _default_role_for_source(source.source_type)
 
-    assignments = list(
-        BlockStepAtom.objects.filter(step__block__build=build, atom__build=build)
-        .select_related('atom', 'step__block')
-        .order_by('step__block__order', 'step__step_index', 'position', 'pk')
+    assignments = BlockStepAtom.objects.filter(step__block__build=build, atom__build=build,
+        step__block__materialization_status=LearningBlock.MaterializationStatus.READY)
+    if block_ids is not None:
+        assignments = assignments.filter(step__block_id__in=block_ids)
+    assignments = assignments.select_related('atom', 'step__block').order_by(
+        'step__block__order', 'step__step_index', 'position', 'pk',
     )
     atom_meta_by_code = {}
     atom_payloads = []
@@ -378,14 +404,22 @@ def align_project_source(
             raise ValidationError('该资料已从当前构建移除。')
         if current_source.status != ProjectSource.Status.READY or current_source.updated_at != source.updated_at:
             raise ValidationError('该资料在对齐期间已更新，请重新对齐。')
-        if skip_if_current:
-            current = build_alignments(build).filter(project_source=source)
-            if current.filter(created_at__gte=source.updated_at).exists():
-                return {
-                    'source_id': str(source.pk), 'used_ai': used_ai, 'created_count': 0,
-                    'coverage': build_source_coverage_summary(build, source), 'alignments': list(current),
-                }
         source_rows = SourceAlignment.objects.filter(build=build, project_source=source)
+        current = build_alignments(build).filter(project_source=source)
+        scoped_blocks = block_ids
+        if scoped_blocks is not None:
+            if skip_if_current:
+                scoped_blocks = scoped_blocks.difference(current.filter(created_at__gte=source.updated_at)
+                    .values_list('block_id', flat=True))
+            assignments = assignments.filter(step__block_id__in=scoped_blocks)
+            source_rows = source_rows.filter(block_id__in=scoped_blocks)
+        elif skip_if_current and current.filter(created_at__gte=source.updated_at).exists():
+            return {
+                'source_id': str(source.pk), 'used_ai': used_ai, 'created_count': 0,
+                'coverage': build_source_coverage_summary(build, source), 'alignments': list(current),
+            }
+        # An adjustment may have removed atom assignments during the source request.
+        valid_assignments = set(assignments.values_list('step__block_id', 'atom_id'))
         # Re-alignment replaces its own suggestions and preserves the tree's original citations.
         suggestions = source_rows.filter(is_verified=False).exclude(match_reason=MOTHER_TREE_EVIDENCE_REASON)
         preserved_keys = set(
@@ -395,6 +429,8 @@ def align_project_source(
 
         for code, candidates in per_atom_best.items():
             block, atom = atom_meta_by_code[code]
+            if (block.pk, atom.pk) not in valid_assignments:
+                continue
             atom_tokens = _tokenize(f"{atom.name} {atom.goal_statement} {' '.join(atom.key_elements or [])}")
             dedup = {}
             for cand in sorted(candidates, key=lambda c: -c['confidence']):

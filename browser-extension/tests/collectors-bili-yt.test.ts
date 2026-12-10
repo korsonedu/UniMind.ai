@@ -249,6 +249,16 @@ describe('视频 URL 与字幕窗口', () => {
     expect(sliceTranscriptWindow(segments, 100, 5, 5)).toEqual([]);
   });
 
+  it('按指定上限截取过去五分钟的密集字幕，保留最近的片段', () => {
+    const segments = Array.from({ length: 212 }, (_, index) => ({
+      start_time: 190 + index * 1.5, end_time: 190.25 + index * 1.5,
+      text: `句 ${index}`,
+    }));
+    const window = sliceTranscriptWindow(segments, 500, 300, 0, 1000);
+    expect(window).toEqual(segments.slice(7, 207));
+    expect(sliceTranscriptWindow(segments, 500, 300, 0, 120)).toEqual(window.slice(-120));
+  });
+
   it('保留最近 80 条超长字幕并按字符截断至 1000 字', () => {
     const segments = Array.from({ length: 100 }, (_, index) => ({
       start_time: 55 + index * 0.75, end_time: 55.25 + index * 0.75,

@@ -198,6 +198,7 @@ _TASK_MODEL_MAP = {
     'knowledge_tree_block': ('AI_MODEL_GENERATE_KNOWLEDGE_TREE', 'fast'),
     'knowledge_builder_source_align': ('AI_MODEL_PARSE_TEXT', 'fast'),
     'knowledge_builder_micro_lesson': ('AI_MODEL_CHAT', 'fast'),
+    'knowledge_builder_block_recharge': ('AI_MODEL_FAST', 'fast'),
     # ── Chat ──
     'assistant.chat.planner': ('AI_MODEL_CHAT', 'fast'),
     'assistant.chat.planner.learning': ('AI_MODEL_CHAT_LEARNING', 'fast'),

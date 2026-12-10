@@ -19,12 +19,39 @@ export function isBuildArchetype(value: unknown): value is BuildArchetype {
   return typeof value === 'string' && Object.hasOwn(BUILD_ARCHETYPE_LABELS, value);
 }
 
-export type BuildStatus = 'PENDING' | 'RUNNING' | 'COMPLETED' | 'FAILED' | 'PAUSED' | 'CANCELLED';
+export type BuildStatus = 'PENDING' | 'RUNNING' | 'STREAMING' | 'COMPLETED' | 'FAILED' | 'PAUSED' | 'CANCELLED';
+export type MaterializationStatus = 'skeleton' | 'generating' | 'ready' | 'failed';
+export type IntentMode = 'quick_concept' | 'hands_on' | 'deep_exam';
+export type BaselineLevel = 'beginner' | 'intermediate' | 'advanced';
+export type LearnerSignalEvent = 'quick_check_first_try_pass' | 'need_intuition' | 'fast_forward' | 'misconception';
+
+export interface KnowledgeBuildAnchors {
+  intent_mode?: IntentMode;
+  baseline_level?: BaselineLevel;
+  custom_note?: string;
+}
+
+export interface LearnerSignal extends KnowledgeBuildAnchors {
+  effective_depth?: BaselineLevel;
+  fast_forward_blocks?: string[];
+  intuition_requests?: number;
+  misconception_tags?: string[];
+  [key: string]: unknown;
+}
+
+export interface LearnerSignalReport {
+  block_code: string;
+  event: LearnerSignalEvent;
+  detail?: string | Record<string, unknown>;
+}
 
 export const BUILD_STAGE_LABELS = new Map([
   ['dispatch', '正在识别学科结构'],
+  ['streaming_seed', '正在勾画图谱…'],
+  ['streaming_entry', '正在生成入口知识块…'],
   ['blocks_and_graph', '正在规划知识块与块间关系'],
   ['block_internals', '正在生成块内知识点与学习步骤'],
+  ['streaming_blocks', '知识块生长中'],
   ['publication', '正在发布知识图谱'],
   ['completed', '发布完成'],
 ]);
@@ -66,6 +93,8 @@ export interface BuildSummary {
   stats: BuildStats;
   planned_blocks?: number;
   completed_blocks?: number;
+  learner_signal?: LearnerSignal;
+  priority_block_codes?: string[];
   last_progress_at?: string | null;
   stop_reason?: string;
   error_message: string;
@@ -193,7 +222,47 @@ export interface LearningBlock {
   is_entry_block: boolean;
   node_shape: BlockNodeShape;
   order: number;
+  materialization_status?: MaterializationStatus;
+  materialization_error?: string;
+  priority?: number;
+  has_source_alignment?: boolean;
   steps: BlockStep[];
+}
+
+export interface BlockRetention {
+  retention: number;
+  state: 'fresh' | 'fading' | 'rusty';
+  stability_days: number;
+  last_reviewed_at: string;
+}
+
+export type BlockRetentionMap = Record<number, BlockRetention>;
+
+export interface BuildRetention {
+  blocks: BlockRetentionMap;
+  due_block_ids: number[];
+  streak_days: number;
+}
+
+export interface GraphRechargeQuestion {
+  block_id: number;
+  block_title: string;
+  prompt: string;
+  choices: string[];
+  correct_index: number;
+  explanation: string;
+  choice_feedback?: string[];
+}
+
+export interface GraphRechargePrepareResult {
+  questions: GraphRechargeQuestion[];
+  unavailable_block_ids?: number[];
+}
+
+export interface GraphRechargeCompleteResult extends BlockRetention {
+  block_id: number;
+  next_review_days: number;
+  streak_days: number;
 }
 
 export interface BlockEdge {

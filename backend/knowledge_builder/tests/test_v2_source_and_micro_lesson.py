@@ -13,6 +13,7 @@ from ai_assistant.services.dsh_cards import build_learning_visual
 from ai_assistant.services.facts import workbench_parsers
 from ai_assistant.tests.test_workbench_sources_pipeline import _docx, _pdf, _pptx
 from knowledge_builder import block_study, models, source_alignment
+from knowledge_builder.tasks import sync_project_source_alignments
 
 pytestmark = pytest.mark.django_db
 
@@ -430,6 +431,43 @@ def test_project_sync_continues_after_one_failure_and_refreshes_stale_alignment(
     assert refreshed_ids and refreshed_ids.isdisjoint(current_ids)
     assert align(build, current, skip_if_current=True)['created_count'] == 0
     assert set(rows.values_list('pk', flat=True)) == refreshed_ids
+
+
+def test_streaming_source_alignment_preserves_previous_rows_and_skips_skeletons(sample_tree, user, monkeypatch):
+    monkeypatch.setattr('ai_engine.config._get_api_key', lambda: '')
+    build, entry, _, later_atom = sample_tree
+    project = ConversationProject.objects.create(user=user, name='边学边长')
+    build.project = project
+    build.status = models.KnowledgeTreeBuild.Status.STREAMING
+    build.requirements = {'streaming_cold_start': True}
+    build.save(update_fields=['project', 'status', 'requirements'])
+    source = _ready_project_source(project, '先分后税讲义')
+    unselected = _ready_project_source(project, '未选的讲义')
+    unselected.is_selected = False
+    unselected.save(update_fields=['is_selected'])
+    later = models.LearningBlock.objects.create(build=build, code='B2', short_title='先分后税练习',
+        materialization_status=models.LearningBlock.MaterializationStatus.SKELETON)
+    step = models.BlockStep.objects.create(block=later, step_index=1, step_title='税负穿透', step_role='foundation')
+    later_atom.name = '先分后税'
+    later_atom.save(update_fields=['name'])
+    models.BlockStepAtom.objects.filter(atom=later_atom).update(step=step, position=1)
+
+    sync_project_source_alignments(project.pk, str(build.pk), later.pk)
+    assert not source_alignment.build_alignments(build).exists()
+    sync_project_source_alignments(project.pk, str(build.pk), entry.pk)
+    alignments = source_alignment.build_alignments(build)
+    entry_rows = set(alignments.filter(block=entry).values_list('pk', flat=True))
+    assert entry_rows
+    assert not alignments.filter(block=later).exists()
+    assert not build.sources.filter(pk=unselected.pk).exists()
+
+    later.materialization_status = models.LearningBlock.MaterializationStatus.READY
+    later.save(update_fields=['materialization_status'])
+    build.status = models.KnowledgeTreeBuild.Status.COMPLETED
+    build.save(update_fields=['status'])
+    sync_project_source_alignments(project.pk, str(build.pk), later.pk)
+    assert alignments.filter(block=later, atom=later_atom, project_source=source).exists()
+    assert set(alignments.filter(block=entry).values_list('pk', flat=True)) == entry_rows
 
 
 def test_dsh_visual_cards_validate_v2_multimodal_types():

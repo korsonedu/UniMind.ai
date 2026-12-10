@@ -119,6 +119,7 @@ export interface AgentChatLayoutProps {
 
   workbench?: {
     renderEmpty: (onSend: (text: string) => void, canSend: boolean) => React.ReactNode;
+    renderStudy?: (onSend: (text: string) => void, canSend: boolean) => React.ReactNode;
     canSend: boolean;
     canvas?: React.ReactNode;
     chatHeader?: React.ReactNode;
@@ -252,6 +253,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
 
   const showWorkbenchCanvas = !!workbench?.canvas;
   const showWorkbenchEmpty = !!workbench && messages.length === 0;
+  const showWorkbenchStudy = !!workbench?.renderStudy && !showWorkbenchCanvas;
   const hasNativeTimeline = initialized && appearance === 'native' && layout === 'inline' && !showWorkbenchCanvas
     && messages.length > 0 && (hasConversation || !!workbench);
   const timelineInSidebar = !!workspace?.active;
@@ -484,6 +486,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
   const compactComposer = appearance === 'native';
   const canSend = !loading && !!bot && (workbench?.canSend ?? true);
   const sendDraft = () => {
+    if (showWorkbenchStudy) scrollToLatest('instant');
     void doSend(input, false, {
       onDraftSent: isMobile && compactComposer ? () => {
         const frame = composerFrameRef.current;
@@ -832,10 +835,15 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
           {/* Messages — 内联视觉卡片 */}
           <AgentReplyContext.Provider value={{ onReply: onActionReply, projectId, conversationId }}>
             <div className="relative flex min-h-0 flex-1 flex-col">
-            <div key={showWorkbenchEmpty ? conversationId : 'timeline'} ref={showWorkbenchEmpty ? undefined : bindScrollPane}
+            <div key={showWorkbenchStudy ? 'study' : showWorkbenchEmpty ? conversationId : 'timeline'} ref={showWorkbenchEmpty ? undefined : bindScrollPane}
               tabIndex={-1} className="um-agent-scroll flex-1 overflow-y-auto min-h-0">
-              <div className={cn('max-w-3xl mx-auto p-4', appearance === 'native' ? 'um-agent-message-list' : 'space-y-4')}>
-                {!messages.length && workbench?.renderEmpty(text => { void doSend(text, false, { preserveDraft: true }); }, canSend)}
+              {workbench?.renderStudy?.(text => {
+                scrollToLatest('instant');
+                void doSend(text, false, { preserveDraft: true });
+              }, canSend)}
+              <div className={cn('max-w-3xl mx-auto p-4', appearance === 'native' ? 'um-agent-message-list' : 'space-y-4',
+                showWorkbenchStudy && 'um-zen-message-list empty:hidden')}>
+                {!showWorkbenchStudy && !messages.length && workbench?.renderEmpty(text => { void doSend(text, false, { preserveDraft: true }); }, canSend)}
                 {messages.filter(m => m.role === 'user' || m.visible !== false).map((msg, i) => {
                   // render_visual → 内联 VisualCard
                   // 只用 toolStep.visual 渲染，避免与 done 消息的 metadata visual 重复渲染。
@@ -893,7 +901,8 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
           </AgentReplyContext.Provider>
 
           {/* Input */}
-          {!useMobileDock && <div className={cn("shrink-0 px-4 pb-4 pt-2", appearance === 'native' && 'um-agent-chat-input')}>
+          {!useMobileDock && <div className={cn("shrink-0 px-4 pb-4 pt-2", appearance === 'native' && 'um-agent-chat-input',
+            showWorkbenchStudy && 'um-zen-composer')}>
             <div className={cn('mx-auto', compactComposer ? 'max-w-[680px]' : 'max-w-3xl')}>
               {compactComposer && noteMentions.panel}
               <div ref={compactComposer ? composerFrameRef : undefined} data-tour={inputTourClass} className={compactComposer ? 'um-agent-composer um-agent-compact-composer' : 'rounded-2xl border border-border bg-white shadow-[0_2px_12px_rgba(0,0,0,0.06),0_0_0_1px_rgba(0,0,0,0.02)] overflow-hidden focus-within:border-primary/40 focus-within:ring-1 focus-within:ring-primary/20 transition-all'}>
@@ -965,7 +974,8 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
           onExitProject={exitProject}
           label={botDisplayName} action={nativeToolbarAction}
           title={workbench ? selectedProjectName || conversationTitle || t('项目') : conversationTitle || t('新对话')}>
-          {workbench ? workbench.canvas ?? <section className="um-wb-chat" aria-label={t('项目对话')}>{workbench.chatHeader}{inlineChat}</section> : inlineChat}
+          {workbench ? workbench.canvas ?? <section className={cn('um-wb-chat', showWorkbenchStudy && 'um-zen-view-enter-study')}
+            aria-label={t('项目对话')}>{workbench.chatHeader}{inlineChat}</section> : inlineChat}
         </NativeAgentShell>
       </TooltipProvider>
     );

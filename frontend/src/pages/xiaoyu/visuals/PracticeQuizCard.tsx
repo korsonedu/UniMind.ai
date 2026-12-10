@@ -1,5 +1,5 @@
 import { t, useLocale } from '@/i18n';
-import { useContext, useEffect, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { isAxiosError } from 'axios';
 import { CaretLeft, CaretRight } from '@phosphor-icons/react';
@@ -14,6 +14,9 @@ import { useExamActivityStore, isActiveExamStatus, type ExamActivityStatus } fro
 import { useLearningSession } from '@/hooks/useLearningSession';
 import { learningUrl } from '@/lib/projectLearning';
 import { WorkspaceActiveContext } from '@/components/WorkspaceContext';
+import {
+  MisconceptionBugRadar, MisconceptionMirrorPanel, type MisconceptionBugSummary, type MisconceptionResolution,
+} from './MisconceptionMirrorPanel';
 import '@/styles/inline-practice.css';
 
 export interface PracticeQuestion {
@@ -54,6 +57,7 @@ export interface PracticeResult {
   correct_count: number;
   label_source?: string;
   results: { position: number; status: string; score: number; max_score: number;
+    question_id?: number | null; question_text?: string; user_answer?: string; misconception_label?: string;
     is_correct: boolean; label_source?: string; correct_answer: string; feedback: string; analysis: string }[];
 }
 
@@ -62,6 +66,9 @@ interface SubmittedPractice {
   assistance?: string | null;
   answers: { position: number; answer: string }[];
 }
+
+type RadarBug = MisconceptionBugSummary & { cleared: boolean };
+type RadarOccurrence = RadarBug & { position: number };
 
 export function PracticeQuizCard({ payload, onResult }: { payload: PracticePayload; onResult?: () => void }) {
   useLocale();
@@ -83,7 +90,37 @@ export function PracticeQuizCard({ payload, onResult }: { payload: PracticePaylo
   const inFlight = useRef(false);
   const questions = payload.questions;
   const index = Math.max(0, Math.min(draft.index, questions.length - 1));
+  const position = index + 1;
   const question = questions[index];
+  const radarScope = `${storageKey}:${draft.examId}`;
+  const [radar, setRadar] = useState<{ scope: string; occurrences: RadarOccurrence[] }>({ scope: radarScope, occurrences: [] });
+  const bugsById = new Map<string, RadarBug>();
+  if (radar.scope === radarScope) {
+    for (const occurrence of radar.occurrences) {
+      if (!bugsById.has(occurrence.bug_id) || !occurrence.cleared) bugsById.set(occurrence.bug_id, occurrence);
+    }
+  }
+  const recordDetectedBug = useCallback((bug: MisconceptionBugSummary, cleared: boolean) => {
+    setRadar(previous => {
+      const occurrences = previous.scope === radarScope ? previous.occurrences : [];
+      const existing = occurrences.find(item => item.position === position);
+      if (existing?.bug_id === bug.bug_id && existing.bug_name === bug.bug_name && existing.cleared === cleared) return previous;
+      const occurrence = { ...bug, position, cleared };
+      return {
+        scope: radarScope,
+        occurrences: existing ? occurrences.map(item => item === existing ? occurrence : item) : [...occurrences, occurrence],
+      };
+    });
+  }, [radarScope, position]);
+  const updateBugStatuses = useCallback(({ cleared_bugs }: MisconceptionResolution) => {
+    const clearedIds = new Set(cleared_bugs.map(bug => bug.bug_id));
+    setRadar(previous => previous.scope === radarScope ? {
+      ...previous,
+      occurrences: previous.occurrences.map(bug => bug.position === position || clearedIds.has(bug.bug_id)
+        ? { ...bug, cleared: true }
+        : bug),
+    } : previous);
+  }, [radarScope, position]);
   const answeredCount = questions.filter(item => draft.answers[item.id]?.trim()).length;
   const submission = useQuery<SubmittedPractice | null>({
     queryKey: queryKeys.exams.submission(userId, payload.practice_id),
@@ -140,8 +177,9 @@ export function PracticeQuizCard({ payload, onResult }: { payload: PracticePaylo
   useEffect(() => {
     if (resultVersion) onResult?.();
   }, [resultVersion, onResult]);
-  const itemResult = result?.results.find(item => item.position === index + 1);
+  const itemResult = result?.results.find(item => item.position === position);
   const graded = itemResult?.status === 'graded';
+  const bankQuestionId = itemResult?.question_id === undefined ? question?.id : itemResult.question_id;
   const gradeSource = itemResult?.label_source || result?.label_source || payload.label_source;
   const modelEvaluation = gradeSource === 'model_rubric_grade';
   const modelResult = result?.label_source === 'model_rubric_grade' || result?.label_source === 'mixed' || (!result?.label_source && modelEvaluation);
@@ -189,6 +227,7 @@ export function PracticeQuizCard({ payload, onResult }: { payload: PracticePaylo
         if (active) setActive(false); else activate();
       }}>{active ? t('暂停练习') : t('开始／继续')}</button>}
     </header>
+    {bugsById.size > 0 && <MisconceptionBugRadar bugs={[...bugsById.values()]} />}
     <div className="um-inline-practice-progress"><span>{t('答题进度')}</span><span role="status">{answeredCount}/{questions.length}</span></div>
     <div className="um-inline-practice-segments" aria-hidden="true">{questions.map(item => <span key={item.id} data-complete={!!draft.answers[item.id]?.trim()} />)}</div>
     <nav className="um-inline-practice-nav" aria-label={t('切换练习题目')}>{questions.map((item, position) => <button type="button" key={item.id}
@@ -222,9 +261,23 @@ export function PracticeQuizCard({ payload, onResult }: { payload: PracticePaylo
           {graded ? <>
             <p>{t('本题')} {itemResult.score}/{itemResult.max_score} {t('分')}</p>
             {payload.learning_task_id && <p className="um-inline-practice-caption">{modelEvaluation ? <span title={t('模型依据任务标准评价，尚未独立复核。')}>{t('AI 评分参考')}</span> : t('按标准答案评分')}{payload.response_type === 'code' && t('代码仅作文本审阅，未执行或验证测试结果。')}</p>}
+            {itemResult.is_correct === false && <MisconceptionMirrorPanel
+              key={`${radarScope}:${position}`}
+              examId={draft.examId}
+              position={position}
+              questionId={bankQuestionId && bankQuestionId > 0 ? bankQuestionId : undefined}
+              projectId={payload.project_id}
+              questionText={itemResult.question_text || question.text}
+              userAnswer={itemResult.user_answer ?? draft.answers[question.id] ?? ''}
+              correctAnswer={itemResult.correct_answer}
+              analysis={itemResult.analysis}
+              misconceptionLabel={itemResult.misconception_label}
+              onDetected={recordDetectedBug}
+              onResolved={updateBugStatuses}
+            />}
             {itemResult.correct_answer && <div><span className="um-inline-practice-caption">{t('参考答案')}</span><MarkdownContent content={processMathContent(itemResult.correct_answer)} /></div>}
             {itemResult.feedback && <MarkdownContent content={processMathContent(itemResult.feedback)} />}
-            {itemResult.analysis && <div><span className="um-inline-practice-caption">{t('解析')}</span><MarkdownContent content={processMathContent(itemResult.analysis)} /></div>}
+            {itemResult.is_correct !== false && itemResult.analysis && <div><span className="um-inline-practice-caption">{t('解析')}</span><MarkdownContent content={processMathContent(itemResult.analysis)} /></div>}
           </> : <p>{itemResult?.status === 'failed' ? t('本题批改未完成，可在逐题复盘中重试。') : t('本题正在批改，请稍候。')}</p>}
           <Link className="um-inline-practice-text-button" to={learningUrl(`/tests/results/${draft.examId}`, payload.project_id || null, payload.conversation_id)}>{t('打开逐题复盘')}</Link>
         </>}
