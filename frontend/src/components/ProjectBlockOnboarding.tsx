@@ -3,10 +3,10 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { t, useLocale } from '@/i18n';
 import { getBlockStudySourceScope } from '@/lib/blockStudyResources';
 import { compactStepTitle, getBlockStudySteps, preferredStudyEntry } from '@/lib/blockStudySteps';
-import { getBlockResources, reportLearnerSignal } from '@/lib/knowledgeBuilderApi';
+import { atomMicroLessonQueryKey, getBlockResources, reportLearnerSignal } from '@/lib/knowledgeBuilderApi';
 import type { AdaptedBlock } from '@/lib/knowledgeBuilderLayout';
 import { useAuthStore } from '@/store/useAuthStore';
-import type { AtomMicroLessonResponse, KnowledgeTreeBuildDetail, LearningBlock } from '@/types/knowledgeBuilder';
+import type { AtomMicroLessonResponse, KnowledgeTreeBuildDetail, LearnerLevel, LearningBlock } from '@/types/knowledgeBuilder';
 import { ProjectBlockLesson, type QuickCheckAttempt } from './ProjectBlockLesson';
 import '@/styles/project-block-onboarding.css';
 
@@ -27,12 +27,15 @@ type Props = {
   onOpenNextBlock?: () => void;
   selectedAtoms: Readonly<Record<number, number>>;
   onSelectAtom: (stepId: number, atomId: number) => void;
+  learnerLevel?: LearnerLevel;
+  requireScaffold?: boolean;
+  onNeedScaffold?: () => void;
 };
 
 export function ProjectBlockOnboarding({
   tree, block, canSend, onSend, conversation, onOpenAssessment,
   activeStepIndex, completedStepIndices, skippedStepIndices, mastery, onStepChange,
-  onBack, nextBlock, onOpenNextBlock, selectedAtoms, onSelectAtom,
+  onBack, nextBlock, onOpenNextBlock, selectedAtoms, onSelectAtom, learnerLevel, requireScaffold, onNeedScaffold,
 }: Props) {
   useLocale();
   const id = useId();
@@ -134,8 +137,8 @@ export function ProjectBlockOnboarding({
                 {t(item.atom.name)}
               </button>)}
             </div>}
-            {atom ? <ProjectBlockLesson key={atom.id} tree={tree} block={block} step={step} atom={atom}
-              canSend={canSend} onSend={onSend} active={active}
+            {atom ? <ProjectBlockLesson key={`${atom.id}:${learnerLevel ?? ''}`} tree={tree} block={block} step={step} atom={atom}
+              canSend={canSend} onSend={onSend} active={active} learnerLevel={learnerLevel} requireScaffold={active && requireScaffold}
               checkAttempt={checkAttempts[attemptKey]}
               onCheckAttempt={attempt => setCheckAttempts(current => ({ ...current, [attemptKey]: attempt }))}
               renderActions={({ hasQuickCheck, quickCheckCorrect, firstTryCorrect, ready }) => active && <>
@@ -159,7 +162,12 @@ export function ProjectBlockOnboarding({
                 </div>}
                 <div className="um-zen-action-dock">
                   {advanceAction(ready && (!hasQuickCheck || quickCheckCorrect), quickCheckCorrect)}
-                  <button type="button" className="um-agent-button um-zen-secondary" disabled={!canSend} onClick={() => {
+                  <button type="button" className="um-agent-button um-zen-secondary"
+                    disabled={!canSend && !(learnerLevel === 'review' && onNeedScaffold)} onClick={() => {
+                    if (learnerLevel === 'review' && onNeedScaffold) {
+                      onNeedScaffold();
+                      return;
+                    }
                     if (tree.requirements.streaming_cold_start === true) {
                       void reportLearnerSignal(tree.id, {
                         block_code: block.code,
@@ -195,7 +203,7 @@ export function ProjectBlockOnboarding({
         {groups.map(({ step, entries }) => {
           const atom = preferredStudyEntry(entries)?.atom;
           if (!atom) return null;
-          const lesson = queryClient.getQueryData<AtomMicroLessonResponse>(['knowledge-atom-micro-lesson', userId, tree.id, atom.id]);
+          const lesson = queryClient.getQueryData<AtomMicroLessonResponse>(atomMicroLessonQueryKey(userId, tree.id, atom.id, learnerLevel));
           const takeaway = lesson?.hook_summary?.trim() || atom.goal_statement?.trim() || atom.key_elements?.[0];
           return <li className="um-zen-mastery-point" key={step.id}>
             <strong>{compactStepTitle(t(step.step_title)) || t(atom.name)}</strong>

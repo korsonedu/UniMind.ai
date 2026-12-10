@@ -76,7 +76,7 @@ class Command(BaseCommand):
         atoms = {
             atom.code: atom for atom in build.atoms.filter(
                 code__in=PREVIEW_431_STAGES, block_assignment__step__block__build=build,
-            ).select_related('block_assignment__step__block')
+            ).select_related('block_assignment__step__block').select_for_update(of=('self',)).order_by('pk')
         }
         for code, raw in PREVIEW_431_STAGES.items():
             script = validate_and_normalize_stages(raw)
@@ -97,11 +97,13 @@ class Command(BaseCommand):
                 'error_message': '',
                 'stage_script': script,
             }
-            lesson, created = AtomMicroLesson.objects.get_or_create(atom=atom, defaults=fields)
-            if not created and any(getattr(lesson, field) != value for field, value in fields.items()):
+            lesson = AtomMicroLesson.objects.filter(atom=atom, learner_level='novice').first()
+            if lesson is None:
+                AtomMicroLesson.objects.create(atom=atom, version=AtomMicroLesson.next_version(atom.pk), **fields)
+            elif any(getattr(lesson, field) != value for field, value in fields.items()):
                 for field, value in fields.items():
                     setattr(lesson, field, value)
-                lesson.version += 1
+                lesson.version = AtomMicroLesson.next_version(atom.pk)
                 lesson.save(update_fields=[*fields, 'version', 'updated_at'])
 
         self.stdout.write(f'project.id={build.project_id} build.id={build.pk} B001b/B001c ready')

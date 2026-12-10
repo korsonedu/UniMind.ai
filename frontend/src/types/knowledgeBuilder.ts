@@ -479,6 +479,7 @@ export type TreeSourceKind =
   | 'uploaded_media' | 'course' | 'external_video' | 'bilibili_series' | 'course_album' | 'web_repo';
 export type AlignmentRole = 'primary_textbook' | 'official_syllabus' | 'video_lecture' | 'worked_example';
 export type MicroLessonStyle = 'balanced' | 'intuition' | 'exam' | 'visual';
+export type LearnerLevel = 'novice' | 'review';
 
 export interface SourceTocNode {
   node_id: string;
@@ -625,6 +626,7 @@ export interface AtomMicroLessonResponse {
   difficulty_tier: AtomDifficultyTier;
   difficulty_label: string;
   style?: MicroLessonStyle;
+  learner_level?: LearnerLevel;
   is_source_grounded: boolean;
   grounded_source_ids?: number[];
   hook_summary?: string;

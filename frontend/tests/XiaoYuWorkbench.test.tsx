@@ -690,8 +690,8 @@ describe('项目工作台', () => {
     expect(stream.getByText('久期示意图')).toBeTruthy();
     expect(stream.getByText(durationQuickCheck.question)).toBeTruthy();
     expect(screen.queryByRole('dialog')).toBeNull();
-    expect(api.get).toHaveBeenCalledWith(microLessonPath(2000), expect.anything());
-    expect(queryClient.getQueryData(['knowledge-atom-micro-lesson', user.id, buildId, 2000])).toMatchObject({
+    expect(api.get).toHaveBeenCalledWith(microLessonPath(2000), expect.objectContaining({ params: { learner_level: 'novice' } }));
+    expect(queryClient.getQueryData(['knowledge-atom-micro-lesson', user.id, buildId, 2000, 'novice'])).toMatchObject({
       hook_summary: microLessonSummary, quick_check: durationQuickCheck,
     });
     fireEvent.click(stream.getByRole('button', { name: /价格上涨/ }));
@@ -713,7 +713,7 @@ describe('项目工作台', () => {
     const chat = await openBlockLearning();
     const stream = within(await chat.findByRole('region', { name: '本块学习流' }));
     await waitFor(() => expect(post).toHaveBeenCalledWith(microLessonPath(2000),
-      { regenerate: true, style: 'intuition' }, undefined));
+      { regenerate: true, style: 'intuition', learner_level: 'novice' }, undefined));
     expect(stream.getByText('小宇正在为本幕准备微课与快检…')).toBeTruthy();
     expect(stream.queryByRole('table')).toBeNull();
     expect(stream.queryByText(/核心在于把握|需结合.+场景验证|忽略前提条件直接套用结论/)).toBeNull();

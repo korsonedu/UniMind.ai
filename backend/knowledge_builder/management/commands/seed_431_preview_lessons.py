@@ -5,7 +5,7 @@ from uuid import UUID
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
-from knowledge_builder.models import AtomMicroLesson, KnowledgeTreeBuild
+from knowledge_builder.models import AtomMicroLesson, KnowledgeTreeBuild, TreeAtomPoint
 from knowledge_builder.preview_431_lessons import PREVIEW_431_LESSONS
 from knowledge_builder.preview_431_money_system_and_supply import PREVIEW_431_SYSTEM_AND_SUPPLY_LESSONS
 
@@ -49,9 +49,10 @@ class Command(BaseCommand):
                 raise CommandError(f'The preview build must contain the {len(lessons)} curated atoms in {block_code}.')
             content_by_atom.update({atoms[code]: content for code, content in lessons.items()})
 
+        list(TreeAtomPoint.objects.select_for_update().filter(pk__in=content_by_atom).order_by('pk').values_list('pk', flat=True))
         existing = {
             lesson.atom_id: lesson
-            for lesson in AtomMicroLesson.objects.select_for_update().filter(atom_id__in=content_by_atom)
+            for lesson in AtomMicroLesson.objects.filter(atom_id__in=content_by_atom, learner_level='novice')
         }
         changed = 0
         for atom_id, content in content_by_atom.items():
@@ -68,11 +69,11 @@ class Command(BaseCommand):
             }
             lesson = existing.get(atom_id)
             if lesson is None:
-                AtomMicroLesson.objects.create(atom_id=atom_id, **fields)
+                AtomMicroLesson.objects.create(atom_id=atom_id, version=AtomMicroLesson.next_version(atom_id), **fields)
             elif any(getattr(lesson, key) != value for key, value in fields.items()):
                 for key, value in fields.items():
                     setattr(lesson, key, value)
-                lesson.version += 1
+                lesson.version = AtomMicroLesson.next_version(atom_id)
                 lesson.save(update_fields=[*fields, 'version', 'updated_at'])
             else:
                 continue

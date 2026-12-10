@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import type { PropsWithChildren } from 'react';
+import { t } from '@/i18n';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { BeforeAfterMirrorStage } from '@/components/stages/BeforeAfterMirrorStage';
 import { StageRegistry, STAGE_REGISTRY } from '@/components/stages/StageRegistry';
@@ -165,7 +166,9 @@ describe('ScenarioDuelStage', () => {
 
     clickButton(/银币的法定价值高于实际价值/);
     clickButton('法定比价');
-    expect(screen.getByText(duel.reveal.inline_terms[0].definition)).toBeTruthy();
+    expect(within(screen.getByRole('dialog', { name: '法定比价' }))
+      .getByText(duel.reveal.inline_terms[0].definition)).toBeTruthy();
+    clickButton(t('关闭术语卡'));
     expect(screen.queryByText('优先用银币结账')).toBeNull();
     expect(screen.queryByText('银币充斥流通市场')).toBeNull();
 

@@ -510,6 +510,57 @@ def test_micro_lesson_structured_stage_isolation_and_versioned_cache(
 
 
 @override_settings(ROOT_URLCONF='knowledge_builder.urls')
+def test_micro_lesson_learner_level_selects_independent_cache_versions(client, sample_tree, monkeypatch):
+    build, _, atom, _ = sample_tree
+    build.requirements = {'learner_level': 'review'}
+    build.save(update_fields=['requirements'])
+    url = f'/{build.pk}/atoms/{atom.pk}/micro-lesson/'
+    seen = []
+
+    def ask(name, context, **kwargs):
+        seen.append(context['learner_level'])
+        return kwargs['normalize_result'](_micro_lesson_response(name, context))
+
+    monkeypatch.setattr(micro_lesson_service.config, 'model_provider_configured', lambda operation: True)
+    monkeypatch.setattr(micro_lesson_service.prompts, 'ask', ask)
+
+    assert client.get(url).data['learner_level'] == 'review'
+    review = client.post(url, {}, format='json').data
+    assert (review['learner_level'], review['status'], review['version']) == ('review', 'ready', 1)
+    assert client.get(url, {'learner_level': 'novice'}).data['exists'] is False
+
+    novice = client.post(url, {'learner_level': 'novice'}, format='json').data
+    assert (novice['learner_level'], novice['status'], novice['version']) == ('novice', 'ready', 2)
+    assert client.get(url, {'learner_level': 'novice'}).data == novice
+    assert client.post(url, {}, format='json').data == review
+    assert client.get(url, {'learner_level': 'unknown'}).status_code == 400
+    assert client.post(url, {'learner_level': 'unknown'}, format='json').status_code == 400
+
+    refreshed = client.post(url, {'regenerate': True}, format='json').data
+    assert (refreshed['learner_level'], refreshed['version']) == ('review', 3)
+    assert client.post(url, {'learner_level': 'novice'}, format='json').data == novice
+    assert seen == ['review', 'novice', 'review']
+
+
+@override_settings(ROOT_URLCONF='knowledge_builder.urls')
+def test_micro_lesson_review_can_read_existing_novice_without_generation(client, sample_tree, monkeypatch):
+    build, _, atom, _ = sample_tree
+    original = models.AtomMicroLesson.objects.create(build=build, atom=atom, hook_summary='已备好的基础微课。')
+    url = f'/{build.pk}/atoms/{atom.pk}/micro-lesson/'
+
+    def unexpected_generation(operation):
+        pytest.fail(f'Cache lookup called generation operation {operation}.')
+
+    monkeypatch.setattr(micro_lesson_service.config, 'model_provider_configured', unexpected_generation)
+
+    novice = client.get(url).data
+    assert novice['learner_level'] == 'novice'
+    review_bootstrap = client.get(url, {'learner_level': 'review'}).data
+    assert review_bootstrap == novice
+    assert review_bootstrap['id'] == original.pk
+
+
+@override_settings(ROOT_URLCONF='knowledge_builder.urls')
 def test_sources_multipart_markdown_file_upload_and_bilibili_outline(client, sample_tree, settings, tmp_path):
     settings.MEDIA_ROOT = tmp_path
     build, _, _, _ = sample_tree

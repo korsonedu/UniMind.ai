@@ -9,7 +9,7 @@ import type { AdaptedBlock, BlockLearningState } from '@/lib/knowledgeBuilderLay
 import { queryKeys } from '@/lib/queryKeys';
 import type { ArchivedStagePitfall } from '@/lib/stageSignals';
 import { useAuthStore } from '@/store/useAuthStore';
-import type { KnowledgeTreeBuildDetail } from '@/types/knowledgeBuilder';
+import type { KnowledgeTreeBuildDetail, LearnerLevel } from '@/types/knowledgeBuilder';
 import { FullscreenBlock } from './KnowledgeBuilderGraph';
 import { StagePitfallArchive } from './stages/StagePitfallArchive';
 import type { StageProgress } from './stages/useProjectBlockStages';
@@ -20,7 +20,7 @@ export function ProjectBlockChatHeader({
   tree, block, progress, activeStepIndex,
   completedStepIndices, skippedStepIndices, mastery, onStepChange, onBack,
   onOpenAtom, onToggleNavigation, navigationOpen, onToggleResources, resourcesOpen,
-  stageProgress, stagePitfalls, closedBook, assessment,
+  stageProgress, stagePitfalls, closedBook, assessment, learnerLevel,
 }: {
   tree: KnowledgeTreeBuildDetail;
   block: AdaptedBlock;
@@ -39,6 +39,7 @@ export function ProjectBlockChatHeader({
   stageProgress?: StageProgress;
   stagePitfalls?: readonly ArchivedStagePitfall[];
   closedBook?: boolean;
+  learnerLevel?: { level: LearnerLevel; selectLevel: (level: LearnerLevel) => void };
   assessment?: {
     index: number;
     total: number;
@@ -100,8 +101,8 @@ export function ProjectBlockChatHeader({
             return <li key={index}>
               <button type="button" className="um-zen-segment"
                 aria-label={t('第 {stepIndex} 幕', { stepIndex: index + 1 })}
-                aria-current={active ? 'step' : undefined} disabled={index > stageProgress.visitedThrough}
-                data-state={active ? 'active' : stageProgress.completed.has(index) ? 'done' : 'pending'}
+                aria-current={active ? 'step' : undefined} disabled={index > stageProgress.visitedThrough || stageProgress.skipped?.has(index)}
+                data-state={active ? 'active' : stageProgress.completed.has(index) ? 'done' : stageProgress.skipped?.has(index) ? 'skipped' : 'pending'}
                 onClick={() => stageProgress.onChange(index)} />
             </li>;
           })}
@@ -131,6 +132,10 @@ export function ProjectBlockChatHeader({
       </div>)}
     </div>
     {(assessment || !closedBook) && <div className="um-zen-header-right">
+      {!assessment && learnerLevel && <div className="um-zen-level-switch" role="group" aria-label={t('学习基础')}>
+        <button type="button" aria-pressed={learnerLevel.level === 'novice'} onClick={() => learnerLevel.selectLevel('novice')}>🌱 {t('零基础')}</button>
+        <button type="button" aria-pressed={learnerLevel.level === 'review'} onClick={() => learnerLevel.selectLevel('review')}>⚡ {t('有基础')}</button>
+      </div>}
       {(assessment || stagePitfalls !== undefined) &&
         <StagePitfallArchive pitfalls={assessment?.pitfalls ?? stagePitfalls ?? []} />}
       {!assessment && <button id="um-notes-toggle" type="button" className="um-agent-button um-zen-header-icon"

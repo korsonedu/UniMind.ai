@@ -1,9 +1,11 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { t, useLocale } from '@/i18n';
+import { hasAtomMicroLessonScaffold } from '@/lib/knowledgeBuilderApi';
 import type { StageSignalPayload } from '@/lib/stageSignals';
 import type { LearningBlock, TreeAtomPoint } from '@/types/knowledgeBuilder';
 import { StageRegistry } from './StageRegistry';
 import { BeforeAfterMirrorStage } from './BeforeAfterMirrorStage';
+import { InlineTermScope } from './InlineTerms';
 import { StageReview } from './StageReview';
 import type { StageItem, StagePitfall, StageResult } from './types';
 import type { StageFlow } from './useProjectBlockStages';
@@ -26,11 +28,16 @@ function completionSignal(stageIndex: number, result: StageResult): StageSignalP
       };
     case 'asset_sort':
       return { action: 'complete', stage_index: stageIndex, choices: { placements: result.placements } };
+    case 'faded_derivation':
+    case 'decision_probe':
+      return { action: 'complete', stage_index: stageIndex, choices: { answer_id: result.answerId } };
+    case 'feynman_skeleton':
+      return { action: 'complete', stage_index: stageIndex, choices: { block_ids: result.blockIds } };
   }
 }
 
 export function ProjectBlockStageFlow({
-  flow, block, atom, onAsk, onFinish, onBack, onContinuePractice, onReviewStart, onOpenAssessment, entries, onSelectAtom,
+  flow, block, atom, onAsk, onFinish, onBack, onContinuePractice, onReviewStart, onOpenAssessment, entries, onSelectAtom, onNeedScaffold,
 }: {
   flow: StageFlow;
   block: LearningBlock;
@@ -43,6 +50,7 @@ export function ProjectBlockStageFlow({
   onOpenAssessment: (skippedLearning: boolean) => void;
   entries: ReadonlyArray<{ atom: TreeAtomPoint }>;
   onSelectAtom: (atomId: number) => void;
+  onNeedScaffold?: (reason: 'terms' | 'confused') => void;
 }) {
   useLocale();
   const shell = useRef<HTMLElement>(null);
@@ -50,6 +58,7 @@ export function ProjectBlockStageFlow({
   const [pending, setPending] = useState(0);
   const [failed, setFailed] = useState<StageSignalPayload[]>([]);
   const active = flow.progress.index;
+  const termOpens = useRef<{ index: number; terms: Set<string> }>(null);
   const showingMirror = flow.showMirror && active === flow.stages.length;
   const reviewQuestion = flow.reviewQuestion;
   const stageEvidence = Object.values(flow.run.results);
@@ -60,10 +69,26 @@ export function ProjectBlockStageFlow({
   }, []);
 
   useLayoutEffect(() => {
+    termOpens.current = null;
+  }, [active, flow.learnerLevel]);
+
+  useLayoutEffect(() => {
     const container = shell.current?.closest('.um-agent-scroll');
     if (container instanceof HTMLElement) container.scrollTop = 0;
-    shell.current?.focus({ preventScroll: true });
-  }, [active, reviewQuestion]);
+    if (!document.querySelector('.stage-term-card[data-state="open"]')) shell.current?.focus({ preventScroll: true });
+  }, [active, flow.learnerLevel, reviewQuestion]);
+
+  function openTerm(index: number, term: string) {
+    if (flow.learnerLevel !== 'review' || index !== active) return;
+    if (termOpens.current?.index !== index) termOpens.current = { index, terms: new Set() };
+    termOpens.current.terms.add(term);
+    if (termOpens.current.terms.size !== 2) return;
+    if (flow.lesson.learner_level === 'review' || !hasAtomMicroLessonScaffold(flow.lesson)) {
+      // Opening the novice track can replace this scene. Let the learner finish reading the card.
+      return () => onNeedScaffold?.('terms');
+    }
+    onNeedScaffold?.('terms');
+  }
 
   async function send(signal: StageSignalPayload) {
     setPending(count => count + 1);
@@ -78,16 +103,17 @@ export function ProjectBlockStageFlow({
   }
 
   function recordPitfall(index: number, stage: StageItem, pitfall: StagePitfall) {
-    if (stage.kind !== 'scenario_duel' && stage.kind !== 'spot_the_trap') return;
-    void send({
-      action: 'pitfall', stage_index: index, source: stage.kind === 'scenario_duel' ? 'reason' : 'trap',
-      item_id: pitfall.id,
-    });
+    const source = stage.kind === 'scenario_duel' ? 'reason'
+      : stage.kind === 'spot_the_trap' ? 'trap'
+      : stage.kind === 'faded_derivation' || stage.kind === 'decision_probe' ? 'answer'
+      : stage.kind === 'feynman_skeleton' ? 'decoy' : undefined;
+    if (source) void send({ action: 'pitfall', stage_index: index, source, item_id: pitfall.id });
   }
 
   async function finishStage(index: number, result: StageResult) {
     const terminal = !flow.showMirror && index === flow.stages.length - 1;
-    const recorded = flow.run.results[index] ?? result;
+    const previous = flow.run.results[index];
+    const recorded = previous?.kind === result.kind ? previous : result;
     const signal = completionSignal(index, recorded);
     flow.stepCompleted(index, recorded);
     const state = signal ? await send(signal) : undefined;
@@ -119,22 +145,27 @@ export function ProjectBlockStageFlow({
               onChange={event => onSelectAtom(Number(event.target.value))}>
               {entries.map(entry => <option key={entry.atom.id} value={entry.atom.id}>{t(entry.atom.name)}</option>)}
             </select>}
-            {flow.stages.slice(0, flow.progress.visitedThrough + 1).map((stage, index) => (
+            {flow.stages.slice(0, flow.run.visitedThrough + 1).map((stage, index) => (
               <div key={index} hidden={index !== active}>
-                <StageRegistry stage={stage} stageNumber={index + 1} nextStageKind={flow.stages[index + 1]?.kind}
-                  initialResult={flow.run.results[index]} hasClosingMirror={flow.showMirror && index === flow.stages.length - 1}
-                  duelDraft={flow.run.duelDrafts[index]}
-                  onDuelDraftChange={draft => flow.saveDuelDraft(index, draft)}
-                  fallbackSummary={flow.lesson.hook_summary || atom.goal_statement}
-                  fallbackPoints={atom.key_elements}
-                  onBack={index > 0 ? () => flow.progress.onChange(index - 1) : undefined}
-                  onAsk={onAsk && (question => onAsk(t('【学习上下文】\n知识块：{block}\n知识点：{atom}\n互动舞台：第 {act} 幕\n\n【我的问题】\n{question}', {
-                    block: `${block.code} · ${block.short_title}`, atom: atom.name, act: index + 1, question,
-                  })))}
-                  onStageComplete={result => void finishStage(index, result)}
-                  onMisconceptionHit={pitfall => recordPitfall(index, stage, pitfall)} />
+                <InlineTermScope onOpen={term => openTerm(index, term)}>
+                  <StageRegistry stage={stage} stageNumber={index + 1} nextStageKind={flow.stages[index + 1]?.kind}
+                    initialResult={flow.run.results[index]} hasClosingMirror={flow.showMirror && index === flow.stages.length - 1}
+                    duelDraft={flow.run.duelDrafts[index]}
+                    onDuelDraftChange={draft => flow.saveDuelDraft(index, draft)}
+                    fallbackSummary={flow.lesson.hook_summary || atom.goal_statement}
+                    fallbackPoints={atom.key_elements}
+                    onBack={index > 0 && !flow.progress.skipped?.has(index - 1) ? () => flow.progress.onChange(index - 1) : undefined}
+                    onAsk={flow.learnerLevel !== 'review' && onAsk ? (question => onAsk(t('【学习上下文】\n知识块：{block}\n知识点：{atom}\n互动舞台：第 {act} 幕\n\n【我的问题】\n{question}', {
+                      block: `${block.code} · ${block.short_title}`, atom: atom.name, act: index + 1, question,
+                    }))) : undefined}
+                    onStageComplete={result => void finishStage(index, result)}
+                    onMisconceptionHit={pitfall => recordPitfall(index, stage, pitfall)} />
+                </InlineTermScope>
               </div>
             ))}
+            {flow.learnerLevel === 'review' && !showingMirror && !terminal && onNeedScaffold && <div className="stage-action-dock">
+              <button type="button" className="stage-ghost" onClick={() => onNeedScaffold('confused')}>{t('有点晕')}</button>
+            </div>}
             {active === 0 && !terminal && <div className="stage-action-dock">
               <button type="button" className="stage-ghost" onClick={() => onOpenAssessment(true)}>
                 {t('我有基础，直接做本块检测')}

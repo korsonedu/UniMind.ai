@@ -40,9 +40,11 @@ export type StageSignalPayload =
         trap_segment_id?: string;
         preset_index?: number;
         placements?: Record<string, string>;
+        answer_id?: string;
+        block_ids?: string[];
       };
     }
-  | { action: 'pitfall'; stage_index: number; source: 'reason' | 'trap'; item_id: string }
+  | { action: 'pitfall'; stage_index: number; source: 'reason' | 'trap' | 'answer' | 'decoy'; item_id: string }
   | ({ action: 'answer_review' } & StageReviewAnswer);
 
 function stageSignalRequest(context: StageSignalContext) {

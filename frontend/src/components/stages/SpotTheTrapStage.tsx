@@ -1,4 +1,5 @@
 import { useId, useState } from 'react';
+import { InlineTerms } from './InlineTerms';
 import type { StageProps } from './types';
 import './SpotTheTrapStage.css';
 
@@ -66,7 +67,7 @@ export function SpotTheTrapStage({
 
       <section className="stage-reason neutral" aria-labelledby={transferQuestionId}>
         <h3 className="stage-reason-question" id={transferQuestionId}>
-          1. 换壳迁移：{stage.transfer_check.prompt}
+          1. 换壳迁移：<InlineTerms text={stage.transfer_check.prompt} terms={stage.inline_terms} showUnmatched />
         </h3>
         <div className="stage-reason-options">
           {stage.transfer_check.options.map((option, index) => {

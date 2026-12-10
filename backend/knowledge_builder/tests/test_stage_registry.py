@@ -189,6 +189,150 @@ def test_requires_exactly_one_bug(trap, marked):
     assert validate_and_normalize_stages(script(trap)) is None
 
 
+@pytest.fixture
+def binary_tree_duel(duel):
+    duel["prompt"] = "三个位于 1、2、4 的结点算哪种树？"
+    duel["options"][0].update(title="完全二叉树", desc="只看结点是否都靠左。")
+    duel["options"][1].update(title="两者都不是", desc="检查是否跳过了第 3 个位置。")
+    duel["reason_gate"]["question"] = "为什么要检查第 3 个位置？"
+    duel["reason_gate"]["options"][1]["label"] = "连续占位时中间不能缺号"
+    duel["reveal"].update(
+        left_title="完全二叉树", right_title="满二叉树",
+        compare_rows=[{"dim": "占位规则", "left": "按层连续占位", "right": "每一层都坐满"}],
+    )
+    return duel
+
+
+@pytest.mark.parametrize("level", [None, "novice", "review"])
+def test_l4_quarantines_binary_tree_classification_without_a_definition(
+    binary_tree_duel, asset_sort, level, caplog,
+):
+    with caplog.at_level(logging.WARNING, logger="knowledge_builder.stage_registry"):
+        normalized = validate_and_normalize_stages(script(binary_tree_duel, asset_sort), learner_level=level)
+
+    assert normalized["stages"] == [asset_sort]
+    assert "reason=jargon_leak" in caplog.text
+    assert binary_tree_duel["prompt"] not in caplog.text
+
+
+def test_l4_requires_both_definitions_for_abbreviated_binary_tree_labels(binary_tree_duel):
+    binary_tree_duel["options"][0]["title"] = "属于满/完全二叉树"
+    binary_tree_duel["inline_terms"] = [{"term": "完全二叉树", "definition": "按层从左到右连续占位"}]
+
+    assert validate_and_normalize_stages(script(binary_tree_duel), learner_level="novice") is None
+
+
+def test_generation_routes_a_quarantined_question_to_the_v2_point_card(binary_tree_duel):
+    from knowledge_builder.micro_lesson_service import _normalize_lesson_result
+
+    normalized = _normalize_lesson_result(script(binary_tree_duel), learner_level="novice")
+
+    assert normalized["stages"] == [{"kind": "custom_sandbox"}]
+
+
+def test_l4_promotes_glossary_or_reveal_definition_with_examples_before_the_question(binary_tree_duel):
+    term = {
+        "term": "完全二叉树", "definition": "按层编号从 1 起连续不断，只允许右下角缺位。",
+        "good_example": "1、2、3、4 都占位。", "bad_example": "占了 1、2、4，跳过第 3 号。",
+    }
+    binary_tree_duel["reveal"].update(summary="完全二叉树的座位编号连续。", inline_terms=[term])
+    value = validate_and_normalize_stages(script(binary_tree_duel), learner_level="novice")
+    assert value["stages"][0]["inline_terms"] == [term]
+    assert "inline_terms" not in binary_tree_duel
+    assert validate_and_normalize_stages(value, learner_level="novice") == value
+
+    binary_tree_duel["reveal"]["inline_terms"] = [{"term": "编号", "definition": "座位的号码。"}]
+    value = validate_and_normalize_stages(
+        script(binary_tree_duel), learner_level="review",
+        key_terms=[{"term": term["term"], "explanation": term["definition"]}],
+    )
+    assert value["stages"][0]["inline_terms"] == [{"term": term["term"], "definition": term["definition"]}]
+
+
+def test_l4_uses_audit_vocabulary_for_novice_and_leaves_review_reasoning_compatible(duel):
+    duel["options"][0]["desc"] = "仅根据资产久期决定"
+    value = {**script(duel), "assessment_terms": ["资产久期"]}
+
+    assert validate_and_normalize_stages(value, learner_level="novice") is None
+    assert validate_and_normalize_stages(value, learner_level="review") == script(duel)
+
+
+def test_l4_uses_the_atoms_declared_core_terms_for_novice(duel):
+    duel["options"][0]["desc"] = "只根据资产久期决定"
+
+    assert validate_and_normalize_stages(
+        script(duel), learner_level="novice", core_terms=("资产久期",),
+    ) is None
+
+
+@pytest.mark.parametrize("anchor_kind", ["diagram_anatomy", "slot_builder"])
+def test_l4_requires_anchor_before_classification_and_keeps_definition_on_the_review_path(
+    binary_tree_duel, anchor_kind,
+):
+    note = "按层从左到右连续占位，只允许最下层右边留空。"
+    slots = [{"id": "1", "label": "第一排"}, {"id": "2", "label": "第二排"}]
+    if anchor_kind == "diagram_anatomy":
+        anchor = {
+            "kind": "diagram_anatomy", "layout": "slots",
+            "title": "看电影院怎样连续占座", "lead": "先观察上排和下排。",
+            "canvas_data": {"slots": slots},
+            "parts": [
+                {"id": "tree", "label": "完全二叉树", "highlight_ids": ["1", "2"], "analogy": note},
+                {"id": "last", "label": "末层", "highlight_ids": ["2"], "analogy": "像电影院的最后一排。"},
+            ],
+        }
+    else:
+        anchor = {
+            "kind": "slot_builder", "layout": "slots", "prompt": "先占第一排，再点亮第二排。",
+            "slots": slots, "locked_ids": ["1"], "target_ids": ["1", "2"],
+            "reveal_term": "完全二叉树", "reveal_note": note, "wrong_hint": "先看空位在哪一排。",
+        }
+
+    later = validate_and_normalize_stages(script(binary_tree_duel, anchor), learner_level="novice")
+    assert later["stages"] == [anchor]
+    earlier = validate_and_normalize_stages(script(anchor, binary_tree_duel), learner_level="novice")
+    assert [stage["kind"] for stage in earlier["stages"]] == [anchor_kind, "scenario_duel"]
+    assert earlier["stages"][1]["inline_terms"] == [{"term": "完全二叉树", "definition": note}]
+    assert validate_and_normalize_stages(script(earlier["stages"][1]), learner_level="review")
+
+
+@pytest.mark.parametrize(
+    "title, labels",
+    [
+        ("这个案件属于哪种罪名？", ("盗窃罪", "抢劫罪")),
+        ("找出这次缓存故障的原因", ("缓存击穿", "缓存雪崩")),
+    ],
+)
+@pytest.mark.parametrize("level", ["novice", "review"])
+def test_l4_finds_bare_diagnostic_categories_even_without_authored_audit_vocabulary(
+    title, labels, level,
+):
+    stage = {
+        "kind": "decision_probe",
+        "title": title,
+        "lead": "先翻开线索，再作判断。",
+        "clues": [
+            {"title": "发生时间", "body": "事发前后的记录都有时间戳。"},
+            {"title": "影响范围", "body": "后面只有一条记录发生异常。"},
+        ],
+        "options": [
+            {"id": "a", "label": labels[0], "is_correct": True, "feedback": "第二条记录给出了判断范围。"},
+            {"id": "b", "label": labels[1], "is_correct": False, "feedback": "需要更大的影响范围才成立。"},
+        ],
+    }
+
+    assert validate_and_normalize_stages(script(stage), learner_level=level) is None
+
+    explanations = {
+        "盗窃罪": "非法取得由他人占有的财物，例如趁人不注意时拿走。",
+        "抢劫罪": "使用暴力或胁迫等手段强行取得他人财物。",
+        "缓存击穿": "一个热门键失效，大量请求同时转向后端。",
+        "缓存雪崩": "一批缓存同时失效，造成后端请求量骤增。",
+    }
+    stage["inline_terms"] = [{"term": label, "definition": explanations[label]} for label in labels]
+    assert validate_and_normalize_stages(script(stage), learner_level=level) == script(stage)
+
+
 @pytest.mark.parametrize("marked", [(False, False), (True, True), (False, "true")])
 def test_requires_one_strict_boolean_optimal_choice(duel, marked):
     for option, is_optimal in zip(duel["options"], marked, strict=True):
@@ -212,6 +356,188 @@ def test_invalid_stage_is_logged_and_valid_stages_survive_in_order(duel, trap, a
     assert [stage["kind"] for stage in value["stages"]] == ["scenario_duel", "asset_sort"]
     assert any(record.name == "knowledge_builder.stage_registry" for record in caplog.records)
     assert trap["trap_passage"]["segments"][1]["text"] not in caplog.text
+
+
+@pytest.fixture
+def golden_stages():
+    items = [{"id": "a", "label": "纸条甲"}, {"id": "b", "label": "纸条乙"}]
+    edges = [{"id": "ab", "source_id": "a", "target_id": "b"}]
+    choices = [
+        {"id": "keep", "label": "保留两份", "is_correct": True, "feedback": "还要用到两份。"},
+        {"id": "drop", "label": "扔掉一份", "is_correct": False, "feedback": "现在还缺一份。"},
+    ]
+    return {
+        "diagram_anatomy": {
+            "kind": "diagram_anatomy", "layout": "node_edge",
+            "title": "看清两张纸条", "lead": "从第一张纸条往下找。",
+            "canvas_data": {"nodes": items, "edges": edges},
+            "parts": [
+                {"id": "first", "label": "起点", "highlight_ids": ["a"], "analogy": "像门口的指示牌。"},
+                {"id": "second", "label": "下一站", "highlight_ids": ["ab", "b"], "analogy": "沿着箭头就能找到。"},
+            ],
+        },
+        "slot_builder": {
+            "kind": "slot_builder", "layout": "node_edge", "prompt": "选中第一张和第二张纸条。",
+            "slots": [items[0], {**items[1], "parent_id": "a"}, {"id": "c", "label": "纸条丙"}],
+            "locked_ids": ["a"], "target_ids": ["a", "b"], "reveal_term": "相邻纸条",
+            "reveal_note": "两张纸条刚好挨在一起。", "wrong_hint": "再看看有没有选中第三张。",
+        },
+        "step_trace": {
+            "kind": "step_trace", "layout": "slots",
+            "title": "顺着箭头看", "lead": "每次只向前找一张。",
+            "frames": [
+                {"items": items, "pointers": [{"item_id": "a", "label": "起点"}], "highlights": [], "caption": "从第一张开始。"},
+                {"items": items, "pointers": [], "highlights": [{"item_id": "b", "state": "sorted"}], "caption": "现在到了第二张。"},
+            ],
+        },
+        "faded_derivation": {
+            "kind": "faded_derivation", "title": "数一数还剩几张", "lead": "填上中间缺失的一步。",
+            "steps": [
+                {"label": "先数原来的", "expr": "1 + 1"},
+                {"label": "把两张加起来", "expr": "2", "is_gap": True},
+            ],
+            "gap_options": choices,
+        },
+        "decision_probe": {
+            "kind": "decision_probe", "title": "纸条还用不用留？", "lead": "翻开线索再决定。",
+            "clues": [
+                {"title": "第一张", "body": "第一张纸条上写着地址。"},
+                {"title": "第二张", "body": "第二张纸条上写着时间。"},
+            ],
+            "options": choices,
+        },
+        "feynman_skeleton": {
+            "kind": "feynman_skeleton", "title": "说清出门的顺序", "lead": "选出需要用到的线索。",
+            "blocks": [
+                {"id": "a", "text": "先看纸条上的地址。", "is_required": True},
+                {"id": "b", "text": "再核对约好的时间。", "is_required": True},
+                {"id": "c", "text": "扔掉地址。", "is_required": False, "decoy_reason": "没有地址就找不到地点。"},
+                {"id": "d", "text": "忘掉时间。", "is_required": False, "decoy_reason": "会错过约好的时间。"},
+            ],
+            "model_answer_note": "找出地址再核对时间，按约定出发。",
+        },
+        "balance_sim": {
+            "kind": "balance_sim", "preset_engine": "discrete_states",
+            "title": "对照三次整理的结果", "subtitle": "切换状态，查看三种纸条各有几张。",
+            "presets": [
+                {"label": label, "params": {"metrics": [
+                    {"label": "地址", "value": address}, {"label": "出发时间", "value": time},
+                    {"label": "联系方式", "value": contact},
+                ]}, "feedback": detail}
+                for label, address, time, contact, detail in [
+                    ("起始", 1, 0, 0, "先放进地址。"),
+                    ("补上时间", 1, 1, 0, "第二张写着时间。"),
+                    ("补上联系方式", 1, 1, 1, "第三张写着联系方式。"),
+                ]
+            ],
+        },
+    }
+
+
+@pytest.mark.parametrize("kind", [
+    "diagram_anatomy", "slot_builder", "step_trace", "faded_derivation",
+    "decision_probe", "feynman_skeleton", "balance_sim",
+])
+def test_golden_stages_normalize_and_round_trip(golden_stages, kind):
+    raw = script(golden_stages[kind])
+    value = validate_and_normalize_stages(raw)
+
+    assert value == raw
+    assert validate_and_normalize_stages(value) == value
+
+
+def test_anatomy_accepts_slots_with_matching_references(golden_stages):
+    anatomy = golden_stages["diagram_anatomy"]
+    anatomy["layout"] = "slots"
+    anatomy["canvas_data"] = {"slots": anatomy["canvas_data"]["nodes"]}
+    anatomy["parts"][1]["highlight_ids"] = ["b"]
+
+    assert validate_and_normalize_stages(script(anatomy)) == script(anatomy)
+
+
+def test_slot_builder_accepts_a_distinct_warmup_and_initial_occupancy(golden_stages):
+    builder = golden_stages["slot_builder"]
+    builder["warmup"] = {
+        "prompt": "先选中全部三张纸条。", "target_ids": ["a", "b", "c"],
+        "reveal_term": "排满一行", "reveal_note": "三个位置都被填满。",
+    }
+    builder["initial_ids"] = ["b"]
+
+    assert validate_and_normalize_stages(script(builder)) == script(builder)
+
+    builder["warmup"]["target_ids"] = ["b", "c"]
+    assert validate_and_normalize_stages(script(builder)) is None
+
+
+def test_step_trace_accepts_node_edge_frames(golden_stages):
+    trace = golden_stages["step_trace"]
+    trace["layout"] = "node_edge"
+    trace["frames"][1]["edges"] = golden_stages["diagram_anatomy"]["canvas_data"]["edges"]
+
+    assert validate_and_normalize_stages(script(trace)) == script(trace)
+
+
+def test_inline_term_preserves_examples_in_pre_answer_and_reveal_cards(duel):
+    term = {
+        "term": "法定比价", "definition": "法律规定的金银兑换比例。",
+        "good_example": "法规规定一金可兑十五银。", "bad_example": "市场卖家自行报价一金兑十六银。",
+    }
+    duel["inline_terms"] = [term]
+    duel["reveal"]["inline_terms"] = [term]
+
+    assert validate_and_normalize_stages(script(duel)) == script(duel)
+
+
+@pytest.mark.parametrize(("kind", "path", "invalid_value", "error"), [
+    ("diagram_anatomy", ("layout",), "slots", "invalid_canvas_layout"),
+    ("diagram_anatomy", ("canvas_data", "edges", 0, "含义"), "下一站", "extra_forbidden"),
+    ("diagram_anatomy", ("parts", 0, "highlight_ids"), ["missing"], "invalid_highlight_id"),
+    ("diagram_anatomy", ("canvas_data", "edges", 0, "target_id"), "missing", "invalid_edge_endpoint"),
+    ("slot_builder", ("locked_ids",), ["c"], "invalid_slot_target"),
+    ("slot_builder", ("slots", 0, "parent_id"), "b", "invalid_slot_parent"),
+    ("slot_builder", ("target_ids",), ["a", "missing"], "invalid_slot_target"),
+    ("slot_builder", ("initial_ids",), ["missing"], "invalid_initial_slot"),
+    ("step_trace", ("frames",), [], "too_short"),
+    ("step_trace", ("frames", 0, "pointers", 0, "item_id"), "missing", "invalid_pointer_id"),
+    ("step_trace", ("frames", 1, "highlights", 0, "state"), "wrong", "literal_error"),
+    ("faded_derivation", ("steps", 1, "is_gap"), False, "wrong_gap_count"),
+    ("faded_derivation", ("steps", 0, "is_gap"), True, "wrong_gap_count"),
+    ("faded_derivation", ("gap_options", 0, "is_correct"), False, "wrong_correct_count"),
+    ("decision_probe", ("clues",), [], "too_short"),
+    ("decision_probe", ("options", 1, "is_correct"), True, "wrong_correct_count"),
+    ("feynman_skeleton", ("blocks",), [], "too_short"),
+    ("feynman_skeleton", ("blocks", 0, "is_required"), False, "invalid_skeleton_mix"),
+    ("balance_sim", ("presets",), [], "too_short"),
+    ("balance_sim", ("presets", 0, "params", "metrics"), [], "too_short"),
+    ("balance_sim", ("presets", 0, "params", "metrics", 0, "value"), float("inf"), "finite_number"),
+    ("balance_sim", ("presets", 1, "params", "metrics", 0, "label"), "邮编", "different_metric_labels"),
+])
+def test_golden_validation_quarantines_invalid_stage(golden_stages, kind, path, invalid_value, error, caplog):
+    stage = golden_stages[kind]
+    field = stage
+    for key in path[:-1]:
+        field = field[key]
+    field[path[-1]] = invalid_value
+
+    assert validate_and_normalize_stages(script(stage)) is None
+    assert f"reason={error}" in caplog.text
+
+
+def test_feynman_requires_at_least_one_decoy(golden_stages):
+    skeleton = golden_stages["feynman_skeleton"]
+    for block in skeleton["blocks"]:
+        block["is_required"] = True
+
+    assert validate_and_normalize_stages(script(skeleton)) is None
+
+
+def test_primitive_schema_can_use_strict_tool_transport():
+    from ai_engine.tool_run import provider_tool_schema_can_close
+    from knowledge_builder.stage_registry import stage_script_json_schema
+
+    schema = stage_script_json_schema()
+    assert provider_tool_schema_can_close(schema)
+    assert all(model["additionalProperties"] is False for model in schema["$defs"].values())
 
 
 def test_preview_stages_match_reference_and_pass_all_validation():
@@ -246,6 +572,47 @@ def test_preview_stages_match_reference_and_pass_all_validation():
         label, = [label for label in expected if label in item["label"]]
         assert bucket_titles[item["target_bucket_id"]].startswith(expected[label])
     assert len(sort_stage["items"]) == len(sort_stage["buckets"]) == 3
+
+
+@pytest.mark.django_db
+def test_cached_script_quarantines_leaked_stage_without_moving_later_signal_indices(
+    auth_client, user, binary_tree_duel, trap,
+):
+    from ai_assistant.models import ConversationProject
+    from knowledge_builder.models import (
+        AtomMicroLesson, BlockStep, BlockStepAtom, KnowledgeTreeBuild, LearningBlock, TreeAtomPoint, TreeModule,
+    )
+    from knowledge_builder.stage_signals import LESSON_EVENT
+
+    project = ConversationProject.objects.create(user=user, name="缓存剧本")
+    build = KnowledgeTreeBuild.objects.create(
+        subject=project.name, status=KnowledgeTreeBuild.Status.COMPLETED, project=project, created_by=user,
+    )
+    module = TreeModule.objects.create(build=build, code="M1", title="旧版微课", depth=1)
+    atom = TreeAtomPoint.objects.create(build=build, module=module, code="A1", name="旧版知识点", granularity_minutes=3)
+    block = LearningBlock.objects.create(build=build, code="B01", short_title=atom.name)
+    step = BlockStep.objects.create(block=block, step_index=1, step_title=atom.name)
+    BlockStepAtom.objects.create(step=step, atom=atom, membership_type="core")
+    original = script(binary_tree_duel, trap)
+    lesson = AtomMicroLesson.objects.create(build=build, atom=atom, version=5, stage_script=original)
+
+    path = f"/api/knowledge-builder/{build.pk}/atoms/{atom.pk}/micro-lesson/"
+    response = auth_client.get(path)
+    assert response.status_code == 200, response.data
+    assert response.data["version"] == 5
+    assert response.data["stages"] == [{"kind": "custom_sandbox"}, trap]
+    assert "完全二叉树" not in response.content.decode()
+
+    signal = {
+        "project_id": project.pk, "block_id": block.pk, "lesson_version": 5,
+        "action": "complete", "choices": {"transfer_option_id": "usd", "trap_segment_id": "purity"},
+    }
+    assert auth_client.post(path + "stage-signal/", {**signal, "stage_index": 0}, format="json").status_code == 400
+    recorded = auth_client.post(path + "stage-signal/", {**signal, "stage_index": 1}, format="json")
+    assert recorded.status_code == 200, recorded.data
+    assert set(project.learning_events.get(kind=LESSON_EVENT).content["stages"]) == {"1"}
+    lesson.refresh_from_db()
+    assert lesson.stage_script == original
 
 
 @pytest.mark.django_db

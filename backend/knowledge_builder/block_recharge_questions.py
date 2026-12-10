@@ -61,7 +61,7 @@ def _quick_checks(build, blocks):
             continue
         # Use the checked version of any cached text grounded in source alignments.
         if lesson.citations:
-            lesson, _ = micro_lesson_service.get_or_generate_micro_lesson(build, lesson.atom)
+            lesson, _ = micro_lesson_service.get_or_generate_micro_lesson(build, lesson.atom, learner_level=lesson.learner_level)
         if lesson is None or lesson.status != AtomMicroLesson.Status.READY:
             continue
         raw = lesson.quick_check

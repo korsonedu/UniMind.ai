@@ -9,6 +9,7 @@ from .archetypes import PROFILES
 from .build_state import STOPPED_RESUMABLE_STATUSES, can_resume_build, lock_build_for_resume
 from .public_asset_service import compute_atom_difficulty
 from .source_alignment import alignment_chunk, api_source_kind
+from .stage_registry import normalize_cached_stages
 
 
 INTENT_MODES = ('quick_concept', 'hands_on', 'deep_exam')
@@ -543,9 +544,8 @@ class AtomMicroLessonSerializer(serializers.ModelSerializer):
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
-        stages = instance.stage_script
-        if isinstance(stages, dict) and stages.get('schema_version') == 'v2' and stages.get('stages'):
-            data.update(schema_version='v2', stages=stages['stages'])
+        if script := normalize_cached_stages(instance.stage_script):
+            data.update(script)
         return data
 
     def get_exists(self, instance):
@@ -558,7 +558,7 @@ class AtomMicroLessonSerializer(serializers.ModelSerializer):
         model = models.AtomMicroLesson
         fields = (
             'exists', 'id', 'build', 'atom', 'version', 'difficulty_tier', 'difficulty_label',
-            'style', 'is_source_grounded', 'grounded_source_ids', 'hook_summary', 'pitfalls',
+            'style', 'learner_level', 'is_source_grounded', 'grounded_source_ids', 'hook_summary', 'pitfalls',
             'narration_script', 'key_terms', 'scenario_decision', 'visuals', 'quick_check', 'citations', 'status',
             'error_message', 'created_at', 'updated_at',
         )
@@ -567,6 +567,7 @@ class AtomMicroLessonSerializer(serializers.ModelSerializer):
 class AtomMicroLessonRequestSerializer(serializers.Serializer):
     regenerate = serializers.BooleanField(default=False)
     style = serializers.ChoiceField(choices=('balanced', 'intuition', 'exam', 'visual'), default='balanced')
+    learner_level = serializers.ChoiceField(choices=models.AtomMicroLesson.LearnerLevel.values, required=False)
 
     class Meta:
-        fields = ('regenerate', 'style')
+        fields = ('regenerate', 'style', 'learner_level')

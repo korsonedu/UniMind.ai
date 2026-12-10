@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { InlineTerms } from './InlineTerms';
 import type { AssetSortResult, AssetSortScript, StageProps } from './types';
 import './AssetSortStage.css';
 
@@ -39,7 +40,9 @@ export function AssetSortStage({ stage, initialResult, nextStageKind, onStageCom
         {moneyLevels ? '动手按流动性从高到低归类' : '动手归类'}
       </p>
       <h2 className="stage-headline">{stage.prompt}</h2>
-      <p className="stage-lead">{stage.subtitle || '先点选下方项目，再点它所属的分类桶。'}</p>
+      <p className="stage-lead">
+        <InlineTerms text={stage.subtitle || '先点选下方项目，再点它所属的分类桶。'} terms={stage.inline_terms} showUnmatched />
+      </p>
       <div className="asset-sort-pool" role="group" aria-label="待归类项目">
         {stage.items.map(item => (
           <button key={item.id} type="button" className="asset-sort-chip" aria-pressed={selected === item.id}

@@ -31,19 +31,21 @@ def project_stage_progress(project):
         atom_id__in={review['atom_id'] for review in reviews if review['atom_id'] in assignment_by_atom},
         status=AtomMicroLesson.Status.READY, stage_script__schema_version='v2',
     ).select_related('atom', 'build').defer('build__checkpoint', 'stage_script', 'visuals', 'quick_check')
-    lesson_by_atom = {lesson.atom_id: lesson for lesson in lessons}
+    lessons_by_atom = defaultdict(list)
+    for lesson in lessons:
+        lessons_by_atom[lesson.atom_id].append(lesson)
     reviewed = defaultdict(dict)
     now = timezone.now()
     for review in reviews:
         block_id, atom_id = review['block_id'], review['atom_id']
-        lesson = lesson_by_atom.get(atom_id)
-        if assignment_by_atom.get(atom_id) != block_id or lesson is None or str(lesson.build_id) != review['build_id']:
+        candidates = lessons_by_atom[atom_id]
+        if assignment_by_atom.get(atom_id) != block_id or not candidates or str(candidates[0].build_id) != review['build_id']:
             continue
         mastered = bool(review.get('mastered_at'))
         frozen_citations = [] if mastered else review.get('citations', [])
-        if lesson.citations or frozen_citations:
-            alignments = collect_atom_alignments(lesson.build, lesson.atom)
-            if not cached_citations_visible(lesson.citations + frozen_citations, alignments):
+        if frozen_citations or all(lesson.citations for lesson in candidates):
+            alignments = collect_atom_alignments(candidates[0].build, candidates[0].atom)
+            if not any(cached_citations_visible(lesson.citations + frozen_citations, alignments) for lesson in candidates):
                 continue
         due_at = parse_datetime(review['due_at'])
         reviewed[block_id][atom_id] = (mastered, due_at)

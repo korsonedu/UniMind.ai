@@ -47,6 +47,17 @@ def stage_context(auth_client, user):
     return project, lesson, url, context
 
 
+def test_stage_signals_find_the_requested_learner_track_version(auth_client, stage_context):
+    _, novice, url, context = stage_context
+    review = AtomMicroLesson.objects.create(
+        build=novice.build, atom=novice.atom, learner_level='review', version=novice.version + 1,
+        stage_script={**novice.stage_script, 'stages': []},
+    )
+    assert auth_client.get(url, context).status_code == 200
+    assert auth_client.get(url, {**context, 'lesson_version': review.version}).status_code == 404
+    assert auth_client.get(url, {**context, 'lesson_version': review.version + 1}).status_code == 400
+
+
 def test_pitfall_is_verified_persisted_and_repeat_safe(auth_client, user, stage_context):
     project, _, url, context = stage_context
     payload = {**context, 'action': 'pitfall', 'stage_index': 0, 'source': 'trap', 'item_id': 'purity'}
@@ -219,3 +230,69 @@ def test_asset_sort_review_filters_keys_and_grades_all_placements(auth_client, s
     assert auth_client.post(url, {**answer, 'placements': {'cash': 'm0'}}, format='json').status_code == 400
     result = auth_client.post(url, {**answer, 'placements': correct}, format='json')
     assert result.data['review_status'] == 'mastered'
+
+
+@pytest.mark.parametrize('kind', ['faded_derivation', 'decision_probe'])
+def test_new_choice_stage_verifies_completion_and_archives_the_wrong_answer(auth_client, stage_context, kind):
+    project, lesson, url, context = stage_context
+    options = [
+        {'id': 'right', 'label': '先核对证据', 'is_correct': True, 'feedback': '相关线索已经齐全。'},
+        {'id': 'wrong', 'label': '直接下结论', 'is_correct': False, 'feedback': '先把两条信息合起来看。'},
+    ]
+    stage = {'kind': kind, 'title': '补齐判断过程', 'lead': '用手头的两条信息做判断。'}
+    if kind == 'faded_derivation':
+        stage.update(steps=[{'label': '关键一步', 'expr': '先核对证据', 'is_gap': True}], gap_options=options)
+    else:
+        stage.update(clues=[{'title': '第一条', 'body': '先查看位置。'}, {'title': '第二条', 'body': '再查看顺序。'}],
+                     options=options, inline_terms=[
+                         {'term': '先核对证据', 'definition': '结合位置和顺序做判断。'},
+                         {'term': '直接下结论', 'definition': '还没核对信息就给出选择。'},
+                     ])
+    lesson.stage_script['stages'] = [stage]
+    lesson.save(update_fields=['stage_script'])
+
+    signal = {**context, 'stage_index': 0}
+    pitfall = {**signal, 'action': 'pitfall', 'source': 'answer', 'item_id': 'wrong'}
+    assert auth_client.post(url, {**pitfall, 'item_id': 'right'}, format='json').status_code == 400
+    recorded = auth_client.post(url, pitfall, format='json')
+    assert recorded.status_code == 200, recorded.data
+    assert recorded.data['pitfalls'][0]['body'] == options[1]['feedback']
+    assert auth_client.post(url, pitfall, format='json').data == recorded.data
+    assert project.learning_events.filter(kind=PITFALL_EVENT).count() == 1
+
+    complete = {**signal, 'action': 'complete', 'choices': {'answer_id': 'wrong'}}
+    assert auth_client.post(url, complete, format='json').status_code == 400
+    assert auth_client.post(url, {**complete, 'choices': {'answer_id': 'right'}}, format='json').status_code == 200
+    assert project.learning_events.get(kind=LESSON_EVENT).content['stages'] == {
+        '0': {'answer_id': 'right', 'verified': True},
+    }
+
+
+def test_skeleton_signal_verifies_all_required_blocks_and_archives_a_decoy(auth_client, stage_context):
+    project, lesson, url, context = stage_context
+    lesson.stage_script['stages'] = [{
+        'kind': 'feynman_skeleton', 'title': '组装论证', 'lead': '把共同条件和结论拼到一起。',
+        'blocks': [
+            {'id': 'premise', 'text': '先说明成立条件。', 'is_required': True},
+            {'id': 'inference', 'text': '由条件推得结论。', 'is_required': True},
+            {'id': 'decoy', 'text': '叙述作者的生平。', 'is_required': False, 'decoy_reason': '作者生平与当前论证无关。'},
+            {'id': 'other', 'text': '改做下一道试题。', 'is_required': False},
+        ],
+        'model_answer_note': '答案应包含成立条件和由此得到的结论。',
+    }]
+    lesson.save(update_fields=['stage_script'])
+    signal = {**context, 'stage_index': 0}
+    pitfall = {**signal, 'action': 'pitfall', 'source': 'decoy', 'item_id': 'decoy'}
+    assert auth_client.post(url, {**pitfall, 'item_id': 'premise'}, format='json').status_code == 400
+    recorded = auth_client.post(url, pitfall, format='json')
+    assert recorded.status_code == 200, recorded.data
+    assert recorded.data['pitfalls'][0]['body'] == '作者生平与当前论证无关。'
+
+    complete = {**signal, 'action': 'complete'}
+    for blocks in (['premise'], ['premise', 'premise'], ['premise', 'decoy']):
+        assert auth_client.post(url, {**complete, 'choices': {'block_ids': blocks}}, format='json').status_code == 400
+    blocks = ['inference', 'premise']
+    assert auth_client.post(url, {**complete, 'choices': {'block_ids': blocks}}, format='json').status_code == 200
+    assert project.learning_events.get(kind=LESSON_EVENT).content['stages'] == {
+        '0': {'block_ids': blocks, 'verified': True},
+    }

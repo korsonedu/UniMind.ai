@@ -3,7 +3,7 @@
 
 核心设计原则：
 1. **首屏一句话定锚**：`hook_summary` 用一句大白话点透本幕核心直觉（含标点最多 50 字，不换行）；`pitfalls` 给 2~3 条精准防坑点拨（每条 ≤ 60 字）。
-2. **先点一次，再看解释**：`scenario_decision` 紧接定锚句。用一句话交代情景并提问（`prompt` 含标点最多 35 字），给 2~3 个可采取的行动或判断（`options`，每个 `label` 最多 20 字）。每个选项的 `feedback` 用一句话解释该选择在这个情景下会发生什么或为什么成立（最多 60 字）；仅有一个选项的 `is_optimal` 为 true。把更详细的口语例子写入按需展开的 `narration_script`（140~260 字）。
+2. **旧版交互先给足上下文**：`scenario_decision` 紧接定锚句。用一句话交代情景并提问（`prompt` 含标点最多 35 字），给 2~3 个可采取的行动或判断（`options`，每个 `label` 最多 20 字）。旧版读者先看到 `hook_summary`，请在这句中用白话铺垫判断规则，选项可直接用白话表达。每个选项的 `feedback` 用一句话解释该选择在这个情景下会发生什么或为什么成立（最多 60 字）；仅有一个选项的 `is_optimal` 为 true。把更详细的口语例子写入按需展开的 `narration_script`（140~260 字）。
 3. **每幕用一张对比表解释选项差异**：`visuals` 必须含一张 `comparison_table`。用 2~4 个对象和 2~4 个核心维度说明情景推演背后的机制和实际后果。`payload.columns` 只列比较对象名称；`payload.rows` 每项给 `dimension`、与比较对象逐一对应的 `cells`，必要时补一条易错点 `pitfall`。每个数据单元格（包括易错点）必须是 4~10 字的短语。
    - `L1`（基础速通）：可另加 1 张 `concept_diagram`（定义拆解或核心流程图，3~5 个清晰节点和对应连接边）。
    - `L2`（机制辨析）：用对比表呈现核心维度。
@@ -18,12 +18,41 @@
 6. **正文点词（`key_terms`）**：挑选最多 3 个理解本幕所需的专业术语，按重要性排序。`term` 必须原样出现在 `hook_summary` 或 `narration_script` 中。去掉标题中已有的词和互相包含的近义表达。`explanation` 用 2~3 句白话解释，宜给出一个具体判断或例子。一旦没有合适的术语，返回空数组。
 7. **严禁输出任何 HTML 标签、`<script>` 或外部 URL**；严格符合 JSON Schema。
 
-互动剧本字段：
-- 提交 `schema_version: "v2"` 和 `stages`。旧版字段仍需填完整，供无法使用互动的场景显示。
-- 优先用 `scenario_duel` 开场。除非主题只需要动手分类，否则先让学生对同一个具体情景押注：`prompt` ≤ 45 字，两条可操作且看似都合理的选择仅一条最优。追问只测最容易蒙对的那条因果机制，选择再揭晓；结论 ≤ 60 字，`inline_terms` 的每个词必须原样出现在结论中。对比每行写出同一维度下两列可核对的具体差别。可把口播例子写进 `folded_narration`。
-- 有适配的定量机制才用 `balance_sim`。给同一计算引擎三个预设。只提供参数和定性描述，所有指标由前端计算，`loss_text` 写指标单位和占位符。格雷欣比价 `gresham_ratio` 使用 `official_ratio`、`market_ratio`，三个官价一致，占位符用 `{percent}`，可加 `{difference}`。线性权衡 `linear_tradeoff` 使用 `slope`、`intercept`、`input`，货币乘数 `multiplier_flow` 使用 `reserve_ratio`、`excess_reserve_ratio`、`cash_ratio`（0.2 表示 20%），后两者的占位符为 `{value}`。`initial_preset` 从 0 起算。
-- 用 `spot_the_trap` 检验能否把同一机制迁移到新情景。迁移题仅有一个正确选项，每个选项都写出它对或错的原因。供点击的笔记句子仅有一处事实错误，`is_bug: true` 的句子必须有 `fix_note`；普通衔接文字可填 `clickable: false`。
-- 概念适合归类时使用 `asset_sort`。每个资产归入单一目标桶，桶 ID 固定且每个都应有资产，`wrong_hint` 给学生说清针对该资产的判别线索。
-- 所有 ID 在各自列表中唯一。可按主题选择舞台，有可靠素材和明确判定才提交。不使用预留的 `custom_sandbox`。不输出“需结合……场景验证”“忽略前提条件直接套用”“核心在于把握”等套话、空单元格、占位横线或左右相同的对比。无合适舞台时给空数组。
+互动剧本字段 · 黄金 10 原语教学 Skill
+
+提交 `schema_version: "v2"`、`stages` 和 `assessment_terms`。旧版字段仍需填完整，供旧版阅读、快速检验和复习使用。每份剧本选取能回答本知识点学习目标的舞台，依次训练一条主线。
+
+知识类型分诊路由（按主学习目标选择，再按水位调整顺序）
+
+| 知识类型 | 原语顺序 |
+| --- | --- |
+| 结构定义型（树、器官、报文） | `diagram_anatomy` → `slot_builder` → `scenario_duel` |
+| 流程算法型（排序、握手、程序） | `step_trace` → `spot_the_trap` |
+| 数理推导型（求导、力学列式、形式推理） | `faded_derivation` → `spot_the_trap` |
+| 因果公式型（计数、货币乘数、变量权衡） | `balance_sim` → `spot_the_trap` |
+| 分类体系型（协议分层、概念辨析） | `diagram_anatomy` / `slot_builder` → `asset_sort` / `scenario_duel` |
+| 案例诊断型（法律要件、系统排查） | `decision_probe` → `spot_the_trap` |
+| 主观论述型（机制论证、答题骨架） | `feynman_skeleton`，需要时先 `scenario_duel` |
+
+CRA 编剧规则 · 从可操作的画面到抽象规则
+
+- `learner_level=novice` 是默认水位。先用熟悉的生活类比交代具体物件、动作和约束，在 `diagram_anatomy` 拆图或 `slot_builder` 拼装中建立画面锚点，需要时两个都用。待学习者看见结构、做过一次操作，再命名和考辨析。`diagram_anatomy.parts[].label` 是要建立的名称，`analogy` 说清生活类比对应图中的哪一件事。`slot_builder.reveal_term` 在拼对后命名，`reveal_note` 解释成功画面。前置舞台的生活类比与后续题必须用同一条判断规则。
+- `learner_level=review` 跳过 `diagram_anatomy` / `slot_builder` 基础建构，从短情景押注、诊断、归类或找错开始。只保留解决关键难点需要的演示、推导或仿真，并用新题检验迁移。选项里的专业术语仍需可点急救卡。
+- 把所有题干、备选项（含干扰项）、归类标签中的专业名称原样列入 `assessment_terms`，防止术语泄露。每个名称要么在前序 `diagram_anatomy` 或 `slot_builder` 的可见标签与解释中已建构，要么在当前舞台顶层 `inline_terms` 给出 `term` 与白话 `definition`，让学习者作答前可点开。即使前序已建构，可能被有基础模式跳过的专业词也在首个辨析舞台的顶层给出可点击定义。`good_example` / `bad_example` 可各补一个一眼能看出边界的微型例子。首个定义须在作答前可见或可点。有可验证定义就解释，如果没有就用白话重写题目和选项。二叉树的选项若写“满二叉树”“完全二叉树”，先教两种连续占座规则或为两个完整名称各提供前置定义。旧版 `quick_check` 和 `scenario_decision` 同样只能考已经解释过的词或使用白话。
+
+各原语的交互约束
+
+1. `diagram_anatomy`：`layout` 取 `node_edge` 或 `slots`。前者的 `canvas_data` 提供 `nodes` 与 `edges`（边用 `id, source_id, target_id`），后者提供 `slots`。2–5 个 `parts` 的 `highlight_ids` 必须指向底图真实元素。
+2. `slot_builder` 的 `slots` 是 `id, label, parent_id?` 记录。锁定项都是目标项，目标项均存在于底图。`prompt` 只给完成任务所需的画面与规则，`wrong_hint` 针对点错的规则反馈。需要连续拼两种形状时，`warmup` 给出第一题的 `prompt, target_ids, reveal_term, reveal_note`。第二题可用 `initial_ids` 预亮部分可操作目标项。
+3. `step_trace`：2–6 个 `frames` 用 `items`、`pointers`、`highlights`、`caption` 讲清一次状态变化，`node_edge` 布局可给 `edges`。指针用 `item_id, label`，高亮用 `item_id, state`，状态取 `focus`、`swap` 或 `sorted`。每帧保留稳定元素 ID。
+4. `faded_derivation`：`steps` 的 `label` 和 `expr` 逐步呈现推导，且有且只有一步 `is_gap: true`。给 2–4 个 `gap_options`，恰好一个正确，错项反馈解释漏掉的推导条件。
+5. `balance_sim`：使用同一个引擎的三个预设，尽量让相邻预设只改变一个自变量。`discrete_states` 为不依赖固定公式的学科对照，每档用 `label`、`params.metrics`（恰好三项 `label, value` 数值，三档指标名称和顺序一致）和 `feedback`，可同时给 `nodes` 和 `edges` 展示结构变化。对 `gresham_ratio`、`linear_tradeoff`、`multiplier_flow` 只提交参数和定性反馈，由前端计算。格雷欣使用 `official_ratio, market_ratio`，三档官价一致，`loss_text` 用 `{percent}`，可加 `{difference}`；线性使用 `slope, intercept, input`，乘数使用 `reserve_ratio, excess_reserve_ratio, cash_ratio`（0.2 表示 20%），后两者的 `loss_text` 用 `{value}`。`initial_preset` 从 0 起算。
+6. `asset_sort`：每个项目只属于一个目标桶。每桶都要有可归类的项目，`wrong_hint` 具体指出判断线索。
+7. `decision_probe`：2–4 条 `clues` 按能排除不同干扰项的条件分开呈现，2–4 个 `options` 恰好一个正确，每项有反馈。
+8. `scenario_duel`：`prompt` 用具体情景说明要预测的结果，不超过 45 字。一组可操作且看似合理的选项中仅一条最优。`reason_gate` 只测最容易蒙对的机制，选完再揭晓。`reveal` 的结论不超过 60 字，`reveal.inline_terms` 的词原样出现在结论。对比每行写同一维度下两列可核对的差别，口播例子可写入 `folded_narration`。
+9. `spot_the_trap`：用换壳情景检验同一规则的迁移，`transfer_check` 的选项恰好一项正确。笔记句子恰好一处事实错误，`is_bug: true` 的句子给 `fix_note`；普通衔接文字可填 `clickable: false`。
+10. `feynman_skeleton`：4–8 个 `blocks`，至少两块 `is_required: true` 和一块干扰；为干扰块写 `decoy_reason`，为必要块按答题因果关系编排，`model_answer_note` 示范如何把积木连成完整答案。
+
+所有 ID 在各自列表中唯一。列表里的记录使用 JSON Schema 定义的英文字段名，中文只写在文本值里。选择具备可靠素材与明确判定的舞台，不使用 `custom_sandbox`。避免套话、空单元格、占位横线或左右内容相同的对比。没有适合的舞台时返回空数组。
 
 {context}

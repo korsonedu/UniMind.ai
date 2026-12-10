@@ -1,6 +1,8 @@
 """Source-Grounded native multimodal AtomMicroLesson lazy generation & caching."""
 import logging
 import re
+from functools import partial
+from typing import Literal
 
 from django.db import transaction
 
@@ -12,11 +14,12 @@ from .exceptions import AIResponseError
 from .models import AtomMicroLesson, BlockStepAtom, KnowledgeTreeBuild, SourceAlignment, TreeAtomPoint
 from .public_asset_service import compute_atom_difficulty
 from .source_alignment import alignment_chunk, api_source_kind, build_alignments
-from .stage_registry import validate_and_normalize_stages
+from .stage_registry import normalize_cached_stages, validate_and_normalize_stages
 
 logger = logging.getLogger(__name__)
 
 VALID_STYLES = ('balanced', 'intuition', 'exam', 'visual')
+LearnerLevel = Literal['novice', 'review']
 _DANGEROUS_HTML_RE = re.compile(r'</?[A-Za-z][^>]*>|<![^>]*>|\\(?:href|url|html\w*)\b|(?:javascript|data):', re.I)
 _COMPARISON_DIMENSION_HEADERS = {
     '对比维度', '比较维度', '维度', '对比项目', '比较项目', 'dimension', 'comparison dimension',
@@ -273,7 +276,7 @@ def _has_legacy_placeholder_check(quick_check: dict) -> bool:
 
 
 def _has_usable_cached_content(lesson: AtomMicroLesson) -> bool:
-    if validate_and_normalize_stages(lesson.stage_script):
+    if normalize_cached_stages(lesson.stage_script):
         return True
     return bool(lesson.hook_summary.strip() or lesson.narration_script.strip() or lesson.visuals) and (
         not _has_legacy_placeholder_check(lesson.quick_check)
@@ -335,11 +338,23 @@ def _citations_and_excerpts(alignments: list[SourceAlignment]) -> tuple[list[dic
     return citations, excerpts
 
 
-def _normalize_lesson_result(raw):
+def resolve_learner_level(build: KnowledgeTreeBuild, requested: LearnerLevel | None = None) -> LearnerLevel:
+    if requested is not None:
+        return requested
+    configured = build.requirements.get('learner_level') if isinstance(build.requirements, dict) else None
+    return 'review' if configured == 'review' else 'novice'
+
+
+def _normalize_lesson_result(raw, *, learner_level: LearnerLevel, core_terms=()):
     if not isinstance(raw, dict):
         return raw
-    script = validate_and_normalize_stages(raw)
-    normalized = {**raw, 'schema_version': 'v2', 'stages': script['stages'] if script else []}
+    script = validate_and_normalize_stages(
+        raw, learner_level=learner_level, key_terms=raw.get('key_terms'), core_terms=core_terms,
+        quarantine_jargon=True,
+    )
+    normalized = {
+        'assessment_terms': [], **raw, 'schema_version': 'v2', 'stages': script['stages'] if script else [],
+    }
     # Canonicalize the comparison formats supported by the existing sanitizer before strict validation.
     if isinstance(raw.get('visuals'), list):
         normalized['visuals'] = [
@@ -357,16 +372,24 @@ def get_or_generate_micro_lesson(
     generate: bool = False,
     regenerate: bool = False,
     style: str = 'balanced',
+    learner_level: LearnerLevel | None = None,
 ) -> tuple[AtomMicroLesson | None, list[dict]]:
     """Read cached AtomMicroLesson or lazily generate a source-grounded multimodal micro-lesson."""
     style = style if style in VALID_STYLES else 'balanced'
+    learner_level = resolve_learner_level(build, learner_level)
     tier, tier_label = compute_atom_difficulty(atom)
     alignments = collect_atom_alignments(build, atom)
     citations, excerpts = _citations_and_excerpts(alignments)
-    existing = AtomMicroLesson.objects.filter(build=build, atom=atom).first()
+    lessons = AtomMicroLesson.objects.filter(build=build, atom=atom)
+    track = lessons.filter(learner_level=learner_level)
+    existing = track.first()
     visible_cache = existing is not None and cached_citations_visible(existing.citations, alignments)
     usable_cache = visible_cache and existing.status == AtomMicroLesson.Status.READY and _has_usable_cached_content(existing)
     if not generate:
+        if learner_level == 'review' and not usable_cache:
+            novice = lessons.filter(learner_level='novice', status=AtomMicroLesson.Status.READY).first()
+            if novice and cached_citations_visible(novice.citations, alignments) and _has_usable_cached_content(novice):
+                return novice, citations
         if visible_cache and (existing.status != AtomMicroLesson.Status.READY or usable_cache):
             return existing, citations
         return None, citations
@@ -397,22 +420,31 @@ def get_or_generate_micro_lesson(
             'atom': {
                 'code': atom.code,
                 'name': atom.name,
+                'kind': atom.kind,
                 'goal_statement': atom.goal_statement,
                 'goal_type': atom.goal_type,
                 'cognitive_level': atom.cognitive_level,
                 'difficulty_tier': tier,
                 'difficulty_label': tier_label,
                 'key_elements': list(atom.key_elements or []),
+                'covered_concepts': list(atom.covered_concepts or []),
+                'prerequisites_hint': list(atom.prerequisites_hint or []),
                 'common_misconceptions': list(atom.common_misconceptions or []),
             },
             'preferred_visual_type': target_modality,
             'style': style,
+            'learner_level': learner_level,
             'source_excerpts': excerpts[:3],
         }
+        atom_context = context['atom']
         try:
             raw = prompts.ask(
                 'atom_micro_lesson', context, operation='knowledge_builder_micro_lesson',
-                normalize_result=_normalize_lesson_result,
+                normalize_result=partial(
+                    _normalize_lesson_result,
+                    learner_level=learner_level,
+                    core_terms=(*atom_context['covered_concepts'], *atom_context['key_elements']),
+                ),
             )
             if not isinstance(raw, dict) or not all(isinstance(raw.get(field), list) for field in ('visuals', 'pitfalls')):
                 raise AIResponseError('微课内容格式无效。')
@@ -444,7 +476,7 @@ def get_or_generate_micro_lesson(
     with transaction.atomic():
         # Serialize the final write per atom without holding a database lock during the model request.
         TreeAtomPoint.objects.select_for_update().get(pk=atom.pk)
-        current = AtomMicroLesson.objects.filter(atom=atom).first()
+        current = track.first()
         if (
             not generated and current and (not existing or current.version != existing.version)
             and current.status == AtomMicroLesson.Status.READY and _has_usable_cached_content(current)
@@ -454,9 +486,10 @@ def get_or_generate_micro_lesson(
             return current, citations
         lesson, _ = AtomMicroLesson.objects.update_or_create(
             atom=atom,
+            learner_level=learner_level,
             defaults={
                 'build': build,
-                'version': current.version + 1 if current else 1,
+                'version': AtomMicroLesson.next_version(atom.pk),
                 'difficulty_tier': tier,
                 'style': style,
                 'is_source_grounded': bool(citations),

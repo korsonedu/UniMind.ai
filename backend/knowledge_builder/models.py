@@ -369,7 +369,11 @@ class SourceAlignment(models.Model):
 
 
 class AtomMicroLesson(models.Model):
-    """Lazily generated, source-grounded multimodal micro-lesson cached per TreeAtomPoint."""
+    """A source-grounded micro-lesson cached per atom and learner level."""
+
+    class LearnerLevel(models.TextChoices):
+        NOVICE = 'novice', 'novice'
+        REVIEW = 'review', 'review'
 
     class DifficultyTier(models.TextChoices):
         L1 = 'L1', 'L1'
@@ -382,8 +386,9 @@ class AtomMicroLesson(models.Model):
         FAILED = 'failed', 'failed'
 
     build = models.ForeignKey(KnowledgeTreeBuild, on_delete=models.CASCADE, related_name='micro_lessons')
-    atom = models.OneToOneField(TreeAtomPoint, on_delete=models.CASCADE, related_name='micro_lesson')
+    atom = models.ForeignKey(TreeAtomPoint, on_delete=models.CASCADE, related_name='micro_lessons')
     version = models.PositiveIntegerField(default=1)
+    learner_level = models.CharField(max_length=8, choices=LearnerLevel.choices, default=LearnerLevel.NOVICE)
     difficulty_tier = models.CharField(max_length=8, choices=DifficultyTier.choices, default=DifficultyTier.L1)
     style = models.CharField(max_length=24, default='balanced')
     is_source_grounded = models.BooleanField(default=False)
@@ -404,3 +409,13 @@ class AtomMicroLesson(models.Model):
 
     class Meta:
         ordering = ('-updated_at', '-id')
+        constraints = [
+            models.UniqueConstraint(fields=('atom', 'learner_level'), name='kb_lesson_atom_learner_level'),
+            models.UniqueConstraint(fields=('atom', 'version'), name='kb_lesson_atom_version'),
+        ]
+
+    @classmethod
+    def next_version(cls, atom_id):
+        """Allocate under the atom row's lock so stage signals identify one script across tracks."""
+        latest = cls.objects.filter(atom_id=atom_id).aggregate(latest=models.Max('version'))['latest']
+        return (latest or 0) + 1

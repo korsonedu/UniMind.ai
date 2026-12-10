@@ -45,6 +45,7 @@
 }
 
 .lesson-stages .stage-duel-option strong { font-size: 16px; font-weight: 700; }
+.lesson-stages .stage-duel-option-copy { display: grid; gap: 4px; }
 .lesson-stages .stage-duel-description { color: var(--stage-muted); font-size: 13px; line-height: 1.45; }
 .lesson-stages .stage-duel-gate { animation: stage-fade-up 0.35s var(--stage-spring); }
 
@@ -55,29 +56,69 @@
   animation: stage-fade-up 0.42s var(--stage-spring);
 }
 
-.lesson-stages .stage-duel-term {
-  padding: 0 0 1px;
-  border-bottom: 1.5px dashed rgb(79 70 229 / 55%);
-  color: var(--stage-accent);
-  background: transparent;
-  cursor: pointer;
+.lesson-stages .stage-duel-panel {
+  display: grid;
+  gap: 16px;
+  border: 1px solid var(--stage-line);
+  border-radius: 20px;
+  background: var(--stage-surface);
+  padding: 24px;
+  box-shadow: 0 2px 14px rgb(24 24 27 / 3.5%);
 }
 
-.lesson-stages .stage-duel-term:hover { background: var(--stage-accent-soft); }
+.lesson-stages .stage-duel-layout {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: center;
+  gap: 20px;
+}
 
-.stage-duel-term-popover.stage-duel-term-popover {
-  width: min(300px, calc(100vw - 32px));
-  border: none;
+.lesson-stages .stage-duel-panel .stage-duel-options { grid-template-columns: 1fr; gap: 10px; }
+.lesson-stages .stage-duel-panel .stage-duel-option {
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 11px;
+  padding: 13px 15px;
   border-radius: 14px;
-  padding: 14px 16px;
-  background: #18181b;
-  color: #fff;
-  font-size: 13px;
-  line-height: 1.55;
+  background: var(--stage-bg);
+  box-shadow: none;
+}
+.lesson-stages .stage-duel-panel .stage-duel-option:hover:not(:disabled) { background: var(--stage-accent-soft); }
+.lesson-stages .stage-duel-panel .stage-duel-option[data-feedback='right'] { background: var(--stage-emerald-soft); }
+.lesson-stages .stage-duel-panel .stage-duel-option[data-feedback='wrong'] { background: var(--stage-rose-soft); }
+.lesson-stages .stage-duel-panel .stage-duel-option[data-feedback='dimmed'] { opacity: 1; }
+.lesson-stages .stage-duel-panel .stage-duel-option strong { font-size: 14px; }
+
+.lesson-stages .stage-duel-key {
+  display: grid;
+  place-items: center;
+  flex: 0 0 23px;
+  height: 23px;
+  border: 1px solid rgb(24 24 27 / 15%);
+  border-radius: 7px;
+  background: var(--stage-surface);
+  color: var(--stage-ink-2);
+  font-size: 12px;
+  font-weight: 700;
 }
 
-.stage-duel-term-popover strong { display: block; color: #a5b4fc; font-size: 12.5px; margin-bottom: 4px; }
-.stage-duel-term-popover p { margin: 0; }
+.lesson-stages .stage-duel-option[data-feedback='right'] .stage-duel-key { background: var(--stage-emerald); color: #fff; }
+.lesson-stages .stage-duel-option[data-feedback='wrong'] .stage-duel-key { background: var(--stage-rose); color: #fff; }
+.lesson-stages .stage-duel-panel .stage-duel-gate,
+.lesson-stages .stage-duel-panel .stage-duel-compare {
+  border: 0;
+  box-shadow: none;
+}
+.lesson-stages .stage-duel-panel .stage-duel-gate { padding: 0; }
+.lesson-stages .stage-duel-panel .stage-duel-compare-head { background: transparent; }
+
+.lesson-stages .stage-duel-actions { justify-content: flex-end; }
+.lesson-stages .stage-duel-actions .stage-primary {
+  min-height: auto;
+  padding: 10px 20px;
+  border-radius: 999px;
+  font-size: 13.5px;
+}
 
 .lesson-stages .stage-duel-compare {
   overflow: hidden;
@@ -145,6 +186,10 @@
   .lesson-stages .stage-duel-options { grid-template-columns: minmax(0, 1fr); }
   .lesson-stages .stage-duel-compare-head,
   .lesson-stages .stage-duel-compare-row { grid-template-columns: 78px minmax(0, 1fr) minmax(0, 1fr); }
+}
+
+@media (max-width: 640px) {
+  .lesson-stages .stage-duel-layout { grid-template-columns: minmax(0, 1fr); }
 }
 
 @media (prefers-reduced-motion: reduce) {

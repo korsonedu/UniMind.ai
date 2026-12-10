@@ -895,7 +895,11 @@ class AtomMicroLessonView(BuildStatusView):
     def get(self, request, build_id, atom_id):
         build = get_object_or_404(_visible_builds(request.user), pk=build_id)
         atom = get_object_or_404(TreeAtomPoint, build=build, pk=atom_id)
-        lesson, citations = micro_lesson_service.get_or_generate_micro_lesson(build, atom, generate=False)
+        requested = request.query_params.get('learner_level')
+        serializer = AtomMicroLessonRequestSerializer(data={'learner_level': requested} if requested is not None else {})
+        serializer.is_valid(raise_exception=True)
+        learner_level = micro_lesson_service.resolve_learner_level(build, serializer.validated_data.get('learner_level'))
+        lesson, citations = micro_lesson_service.get_or_generate_micro_lesson(build, atom, learner_level=learner_level)
         if lesson is None:
             tier, label = public_asset_service.compute_atom_difficulty(atom)
             return Response({
@@ -904,6 +908,7 @@ class AtomMicroLessonView(BuildStatusView):
                 'build': str(build.pk),
                 'difficulty_tier': tier,
                 'difficulty_label': label,
+                'learner_level': learner_level,
                 'is_source_grounded': bool(citations),
                 'citations': citations,
             }, status=status.HTTP_200_OK)
@@ -924,6 +929,7 @@ class AtomMicroLessonView(BuildStatusView):
             generate=True,
             regenerate=payload['regenerate'],
             style=payload['style'],
+            learner_level=payload.get('learner_level'),
         )
         data = AtomMicroLessonSerializer(lesson).data
         if citations and not data.get('citations'):

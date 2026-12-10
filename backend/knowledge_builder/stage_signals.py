@@ -24,12 +24,13 @@ from users.permissions import IsMember
 
 from .micro_lesson_service import cached_citations_visible, collect_atom_alignments
 from .models import AtomMicroLesson, BlockStepAtom
-from .stage_registry import validate_and_normalize_stages
+from .stage_registry import normalize_cached_stages
 
 
 LESSON_EVENT = 'stage_lesson'
 PITFALL_EVENT = 'stage_pitfall'
 REVIEW_EVENT = 'stage_review'
+PRACTICE_OPTIONS = {'faded_derivation': 'gap_options', 'decision_probe': 'options'}
 
 
 class StageContextInput(serializers.Serializer):
@@ -45,13 +46,15 @@ class StageChoicesInput(serializers.Serializer):
     trap_segment_id = serializers.CharField(required=False, max_length=120)
     preset_index = serializers.IntegerField(required=False, min_value=0)
     placements = serializers.DictField(child=serializers.CharField(max_length=120), required=False)
+    answer_id = serializers.CharField(required=False, max_length=120)
+    block_ids = serializers.ListField(child=serializers.CharField(max_length=120), max_length=8, required=False)
 
 
 class StageSignalInput(StageContextInput):
     action = serializers.ChoiceField(choices=('complete', 'pitfall', 'answer_review'))
     stage_index = serializers.IntegerField(required=False, min_value=0)
     choices = StageChoicesInput(required=False)
-    source = serializers.ChoiceField(choices=('reason', 'trap'), required=False)
+    source = serializers.ChoiceField(choices=('reason', 'trap', 'answer', 'decoy'), required=False)
     item_id = serializers.CharField(required=False, max_length=120)
     option_id = serializers.CharField(required=False, max_length=120)
     placements = serializers.DictField(child=serializers.CharField(max_length=120), required=False)
@@ -99,6 +102,17 @@ def _verify_completion(stage, choices):
         if index is None or index >= len(stage['presets']):
             raise ValidationError('请选择有效的仿真预设。')
         return {'preset_index': index, 'verified': False}
+    if kind in PRACTICE_OPTIONS:
+        answer = _item(stage[PRACTICE_OPTIONS[kind]], choices.get('answer_id'))
+        if not answer['is_correct']:
+            raise ValidationError('请先选出正确答案。')
+        return {'answer_id': answer['id'], 'verified': True}
+    if kind == 'feynman_skeleton':
+        chosen = choices.get('block_ids', [])
+        required = {block['id'] for block in stage['blocks'] if block['is_required']}
+        if len(chosen) != len(required) or set(chosen) != required:
+            raise ValidationError('请先拼出完整的答题骨架。')
+        return {'block_ids': chosen, 'verified': True}
     raise ValidationError('当前舞台没有可记录的检验。')
 
 
@@ -197,6 +211,17 @@ def _pitfall_content(block, stage, source, item_id):
                 f'{block.code} · {option.get("misconception_tag") or block.short_title}',
                 f'我当时选了：{option["label"]}\n\n正确原因：{correct["label"]}\n\n{stage["reveal"]["summary"]}',
             )
+    if source == 'answer' and stage['kind'] in PRACTICE_OPTIONS:
+        option = _item(stage[PRACTICE_OPTIONS[stage['kind']]], item_id)
+        if not option['is_correct']:
+            return (
+                f'{block.code} · {option.get("misconception_tag") or option["label"]}',
+                option['feedback'],
+            )
+    if source == 'decoy' and stage['kind'] == 'feynman_skeleton':
+        decoy = _item(stage['blocks'], item_id)
+        if not decoy['is_required']:
+            return f'{block.code} · {decoy["text"]}', decoy.get('decoy_reason') or stage['model_answer_note']
     raise ValidationError('该选项没有对应的防坑记录。')
 
 
@@ -278,13 +303,15 @@ class AtomStageSignalView(APIView):
         lessons = AtomMicroLesson.objects.filter(build_id=build_id, atom_id=atom_id, status=AtomMicroLesson.Status.READY)
         if request.method == 'POST':
             lessons = lessons.select_for_update()
-        lesson = get_object_or_404(lessons)
+        lesson = lessons.filter(version=data['lesson_version']).first() or lessons.first()
+        if lesson is None:
+            raise NotFound()
         alignments = collect_atom_alignments(block.build, assignment.atom)
         if not cached_citations_visible(lesson.citations, alignments):
             raise NotFound()
         if lesson.version != data['lesson_version']:
             raise ValidationError('微课版本已变化，请重新打开当前舞台。')
-        script = validate_and_normalize_stages(lesson.stage_script)
+        script = normalize_cached_stages(lesson.stage_script)
         if not script:
             raise NotFound()
         stages = script['stages']

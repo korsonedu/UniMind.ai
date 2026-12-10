@@ -35,9 +35,11 @@ import { ProjectBlockOnboarding } from '@/components/ProjectBlockOnboarding';
 import { ProjectBlockLesson } from '@/components/ProjectBlockLesson';
 import { ZenBlockAssessment } from '@/components/ZenBlockAssessment';
 import { useProjectBlockStages } from '@/components/stages/useProjectBlockStages';
+import { useLearnerLevel } from '@/components/stages/useLearnerLevel';
 import { useZenBlockAssessment } from '@/hooks/useZenBlockAssessment';
 import { getBlockStudySteps, preferredStudyEntry } from '@/lib/blockStudySteps';
-import { getAtomMicroLesson } from '@/lib/knowledgeBuilderApi';
+import { atomMicroLessonQueryKey, atomMicroLessonStages, getAtomMicroLesson, hasAtomMicroLessonScaffold } from '@/lib/knowledgeBuilderApi';
+import type { AtomMicroLessonResponse, LearnerLevel } from '@/types/knowledgeBuilder';
 import { ProjectKnowledgeIntake } from '@/components/ProjectKnowledgeIntake';
 import { isBuildingMotherTree, useWorkbenchMotherTrees } from '@/lib/workbenchMotherTree';
 import { adaptKnowledgeTree, deriveBlockStates, type AdaptedBlock } from '@/lib/knowledgeBuilderLayout';
@@ -278,6 +280,7 @@ function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGrap
   const buildId = configuring ? defaultBuildId : knowledgeCanvas.buildId ?? defaultBuildId;
   const graph = useProjectKnowledgeBuild(buildId);
   const tree = graph.data;
+  const learnerLevel = useLearnerLevel(projectId, userId, tree?.requirements.learner_level);
   const streamingProjectStatus = tree?.project_id === projectId && (tree.status === 'STREAMING'
     || (tree.status === 'COMPLETED' && tree.requirements.streaming_cold_start === true)) ? tree.status : undefined;
   const alignmentWatch = streamingProjectStatus === 'COMPLETED' && tree?.completed_at && tree.source_ids.length
@@ -365,15 +368,39 @@ function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGrap
   const stageEntry = studyGroup && (studyGroup.entries.find(entry => entry.atom.id === (reviewGroup ? reviewAtomId : selectedAtoms[studyGroup.step.id]))
     ?? preferredStudyEntry(studyGroup.entries));
   const atomId = stageEntry?.atom.id;
-  const stageLesson = useQuery({
-    queryKey: ['knowledge-atom-micro-lesson', userId, tree?.id, atomId],
-    queryFn: ({ signal }) => getAtomMicroLesson(tree!.id, atomId!, signal),
+  const lessonBuildId = tree?.id;
+  const lessonScope = lessonBuildId && atomId !== undefined ? `${lessonBuildId}:${atomId}` : undefined;
+  const [scaffoldScope, setScaffoldScope] = useState<string>();
+  const requireScaffold = learnerLevel.level === 'novice' && lessonScope !== undefined && scaffoldScope === lessonScope;
+  function selectLearnerLevel(next: LearnerLevel, reason?: 'terms' | 'confused') {
+    if (next === learnerLevel.level) return;
+    setScaffoldScope(next === 'novice' ? lessonScope : undefined);
+    learnerLevel.selectLevel(next, reason);
+  }
+  const stageLesson = useQuery<AtomMicroLessonResponse>({
+    queryKey: atomMicroLessonQueryKey(userId, lessonBuildId, atomId, learnerLevel.level),
+    queryFn: ({ signal }) => getAtomMicroLesson(tree!.id, atomId!, signal, learnerLevel.level),
     enabled: !!tree && atomId !== undefined,
     staleTime: 60_000,
+    placeholderData: () => {
+      if (learnerLevel.level !== 'review') return undefined;
+      const noviceLesson = client.getQueryData<AtomMicroLessonResponse>(atomMicroLessonQueryKey(userId, lessonBuildId, atomId, 'novice'));
+      return atomMicroLessonStages(noviceLesson) ? noviceLesson : undefined;
+    },
   });
+  useEffect(() => {
+    if (!lessonBuildId || atomId === undefined || learnerLevel.level !== 'review' || stageLesson.data?.learner_level !== 'review') return;
+    void client.prefetchQuery({
+      queryKey: atomMicroLessonQueryKey(userId, lessonBuildId, atomId, 'novice'),
+      queryFn: ({ signal }) => getAtomMicroLesson(lessonBuildId, atomId, signal, 'novice'),
+      staleTime: 60_000,
+    });
+  }, [atomId, client, learnerLevel.level, lessonBuildId, stageLesson.data?.learner_level, userId]);
   const interactive = useProjectBlockStages({
     userId, treeId: tree?.id, blockId: activeBlockId, projectId, atomId,
-    lesson: stageLesson.data,
+    lesson: requireScaffold && !hasAtomMicroLessonScaffold(stageLesson.data) ? undefined : stageLesson.data,
+    learnerLevel: learnerLevel.level,
+    waitForReview: !!reviewGroup,
     restartToken: remediation && remediation.key === streamKey && remediation.atomId === atomId ? remediation.token : undefined,
   });
   const archivedPitfalls = [...new Map(
@@ -699,7 +726,7 @@ function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGrap
               pitfalls: archivedPitfalls,
             } : undefined}
             stageProgress={interactive?.progress} stagePitfalls={interactive || archivedPitfalls.length ? archivedPitfalls : undefined}
-            closedBook={closedBook} />
+            closedBook={closedBook} learnerLevel={{ level: learnerLevel.level, selectLevel: selectLearnerLevel }} />
           : buildId ? <div className="shrink-0 px-3 pt-2"><Button variant="ghost" size="sm" onClick={showGraph}><ArrowLeft size={16} />{t('返回知识图谱')}</Button></div>
           : chat.messages.length > 0 && <div className="shrink-0 px-3 pt-2">
             <Button variant="ghost" size="sm" onClick={() => openIntake()}>{t('构建知识图谱')}</Button>
@@ -714,6 +741,7 @@ function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGrap
           : interactive && stageEntry && studyGroup
           ? <ProjectBlockLesson key={interactive.key} flow={interactive} block={learningBlock} atom={stageEntry.atom}
             conversation={conversation}
+            onNeedScaffold={reason => selectLearnerLevel('novice', reason)}
             onAsk={canSend ? onSend : undefined} onFinish={finishInteractiveLesson} onBack={showGraph}
             onContinuePractice={nextStudyStep === -1 ? undefined : () => onStepChange(nextStudyStep)}
             onReviewStart={() => {
@@ -723,6 +751,7 @@ function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGrap
             entries={studyGroup.entries} onSelectAtom={atomId => selectAtom(studyGroup.step.id, atomId)} />
           : <ProjectBlockOnboarding key={streamKey}
           tree={tree} block={learningBlock} onOpenAssessment={openAssessment}
+          learnerLevel={learnerLevel.level} requireScaffold={requireScaffold} onNeedScaffold={() => selectLearnerLevel('novice', 'confused')}
           canSend={canSend} onSend={onSend} conversation={conversation} onBack={showGraph}
           nextBlock={nextBlock} onOpenNextBlock={onOpenNextBlock}
           activeStepIndex={activeStepIndex} completedStepIndices={completedStepIndices} skippedStepIndices={skippedStepIndices}
