@@ -53,14 +53,18 @@
   display: grid;
   grid-template-columns: 1fr auto 1fr;
   align-items: center;
+  column-gap: clamp(12px, 2vw, 28px);
   border-bottom: 1px solid var(--rule);
 }
 :where(.cinematic-landing) .brand { width: clamp(92px, 8.65vw, 126px); }
 :where(.cinematic-landing) .brand img { display: block; width: 100%; height: auto; }
-:where(.cinematic-landing) .header-links, :where(.cinematic-landing) .header-actions { display: flex; align-items: center; gap: clamp(14px, 2vw, 34px); }
+:where(.cinematic-landing) .header-links, :where(.cinematic-landing) .header-actions { display: flex; align-items: center; gap: clamp(14px, 1.8vw, 28px); }
+:where(.cinematic-landing) .header-links-divider { width: 1px; height: 12px; background: var(--rule); flex: none; }
 :where(.cinematic-landing) .header-actions { justify-content: flex-end; gap: 21px; }
 :where(.cinematic-landing) .header-links a, :where(.cinematic-landing) .header-actions > a:not(.button) { font-size: 13px; color: #ccc9c2; }
 :where(.cinematic-landing) .header-links a { letter-spacing: .055em; }
+:where(.cinematic-landing) .header-links a, :where(.cinematic-landing) .header-actions a { white-space: nowrap; }
+:where(.cinematic-landing) .header-links a[aria-current="page"] { color: var(--accent-amber); }
 :where(.cinematic-landing) .header-links a:hover, :where(.cinematic-landing) .header-actions > a:hover { color: #fff; }
 
 :where(.cinematic-landing) .button {
@@ -656,9 +660,19 @@
 }
 :where(.cinematic-landing) input.glass-range:focus-visible { outline: 2px solid #d8e0e6; }
 
+@media (max-width: 1080px) {
+  :where(.cinematic-landing) .header-links .site-anchor-secondary,
+  :where(.cinematic-landing) .header-links .header-links-divider { display: none; }
+}
 @media (max-width: 850px) {
-  :where(.cinematic-landing) .header-row { grid-template-columns: 1fr auto; }
-  :where(.cinematic-landing) .header-links { display: none; }
+  :where(.cinematic-landing) .header-row { grid-template-columns: 1fr auto; grid-template-rows: 58px auto; }
+  :where(.cinematic-landing) .header-actions { grid-column: 2; grid-row: 1; }
+  :where(.cinematic-landing) .header-links {
+    grid-column: 1 / -1;
+    flex-wrap: wrap;
+    gap: 8px clamp(18px, 4vw, 32px);
+    padding-block: 5px 13px;
+  }
   :where(.cinematic-landing) .gallery { grid-template-columns: 1fr; }
   :where(.cinematic-landing) .rail-links {
     position: static;
@@ -670,7 +684,6 @@
   :where(.cinematic-landing) .schedule-list, :where(.cinematic-landing) .bond-layout, :where(.cinematic-landing) .kg-layout, :where(.cinematic-landing) .quiz-layout { grid-template-columns: 1fr; }
 }
 @media (max-width: 600px) {
-  :where(.cinematic-landing) .header-row { min-height: 62px; }
   :where(.cinematic-landing) .hero {
     align-items: start;
     min-height: max(630px, 92svh);

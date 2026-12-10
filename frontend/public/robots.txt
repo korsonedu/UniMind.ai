@@ -3,6 +3,14 @@
 
 User-agent: *
 Allow: /$
+Allow: /enterprise$
+Allow: /blog$
+Allow: /resources$
+Allow: /resources/getting-started$
+Allow: /resources/manual$
+Allow: /resources/help$
+Allow: /resources/docs$
+Allow: /technical-report/
 Allow: /privacy$
 Allow: /terms$
 Allow: /sitemap.xml

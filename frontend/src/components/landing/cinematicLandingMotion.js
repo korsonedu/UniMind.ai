@@ -332,7 +332,7 @@ function dustField(element, index, signal) {
   }, { signal });
 }
 
-export function mountCinematicLanding(root, english, onLanguage) {
+export function mountCinematicLanding(root, english) {
   const controller = new AbortController();
   const { signal } = controller;
   const copy = (source, values = {}) => {
@@ -340,7 +340,6 @@ export function mountCinematicLanding(root, english, onLanguage) {
     return text.replace(/\{(\w+)\}/g, (_, key) => String(values[key] ?? ''));
   };
   root.querySelectorAll('[data-dust]').forEach((canvas, index) => dustField(canvas, index, signal));
-  root.querySelector('.landing-language').addEventListener('click', onLanguage, { signal });
   const initialHash = location.hash.slice(1);
   const initialScroll = initialHash ? requestAnimationFrame(() => {
     root.querySelector(`#${CSS.escape(initialHash)}`)?.scrollIntoView();
