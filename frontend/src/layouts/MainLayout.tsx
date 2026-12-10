@@ -63,6 +63,7 @@ const DESKTOP_SIDEBAR_DEFAULT = 252;
 const DESKTOP_SIDEBAR_MIN = 216;
 const DESKTOP_SIDEBAR_MAX = 320;
 const DESKTOP_SIDEBAR_WIDTH_KEY = 'unimind-desktop-sidebar-width';
+const DESKTOP_SIDEBAR_COMPACT_QUERY = '(width < 1024px)';
 const clampDesktopSidebarWidth = (width: number) => Math.min(DESKTOP_SIDEBAR_MAX, Math.max(DESKTOP_SIDEBAR_MIN, width));
 
 const TOUR_STEPS: TourStep[] = [
@@ -85,7 +86,19 @@ export const MainLayout: React.FC = () => {
   const [toolbarHost, setToolbarHost] = useState<HTMLDivElement | null>(null);
   const isMobile = useIsMobile();
   const [desktopSidebarHost, setDesktopSidebarHost] = useState<HTMLDivElement | null>(null);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const isDesktopClient = document.documentElement.classList.contains('um-desktop');
+  const [wideSidebarCollapsed, setWideSidebarCollapsed] = useState(false);
+  const [compactSidebarCollapsed, setCompactSidebarCollapsed] = useState<boolean | null>(() =>
+    isDesktopClient && window.matchMedia(DESKTOP_SIDEBAR_COMPACT_QUERY).matches ? true : null);
+  useLayoutEffect(() => {
+    if (!isDesktopClient) return;
+    const media = window.matchMedia(DESKTOP_SIDEBAR_COMPACT_QUERY);
+    const sync = (event: MediaQueryListEvent) => setCompactSidebarCollapsed(event.matches ? true : null);
+    media.addEventListener('change', sync);
+    return () => media.removeEventListener('change', sync);
+  }, [isDesktopClient]);
+  const sidebarCollapsed = compactSidebarCollapsed ?? wideSidebarCollapsed;
+  const setSidebarCollapsed: (collapsed: boolean) => void = compactSidebarCollapsed === null ? setWideSidebarCollapsed : setCompactSidebarCollapsed;
   const [focusActive, setFocusActive] = useState(false);
   const [focusNavigationOpen, setFocusNavigationOpen] = useState(false);
   const [desktopSidebarWidth, setDesktopSidebarWidth] = useState(() => {
@@ -567,7 +580,7 @@ export const MainLayout: React.FC = () => {
 
   return <TooltipProvider delayDuration={0}>
     <WorkspaceFocusContext.Provider value={{ active: focusMode, setActive: setFocusMode, navigationOpen: focusNavigationVisible, setNavigationOpen: showFocusNavigation }}>
-    <WorkspaceSidebarHostContext.Provider value={{ host: desktopSidebarHost, enabled: !isMobile, collapsed: sidebarCollapsed, toggle: () => setSidebarCollapsed(value => !value), expand: () => setSidebarCollapsed(false) }}>
+    <WorkspaceSidebarHostContext.Provider value={{ host: desktopSidebarHost, enabled: !isMobile, collapsed: sidebarCollapsed, toggle: () => setSidebarCollapsed(!sidebarCollapsed), expand: () => setSidebarCollapsed(false) }}>
     <div ref={shellRef} data-focus-mode={focusMode || undefined} data-desktop-sidebar-collapsed={(!isMobile && sidebarCollapsed) || undefined} data-mobile-xiaoyu={mobileXiaoyu || undefined} data-mobile-notes={(isMobile && inNotesPage) || undefined} data-mobile-canvas={isMobilePracticeCanvas || undefined} data-mobile-immersive={isMobileImmersivePage || undefined} className="um-app-shell flex flex-col h-dvh bg-background text-foreground overflow-hidden font-sans selection:bg-primary selection:text-primary-foreground" data-nav-history={historyIndex > 0 || historyIndex < historyEnd ? 'true' : undefined} onKeyDown={event => {
       if (!focusMode || event.key !== 'Escape' || event.defaultPrevented) return;
       if (!isMobile && focusNavigationVisible) closeDesktopFocusNavigation();
