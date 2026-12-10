@@ -219,6 +219,7 @@ const WorkspaceEntry = () => {
   const { loading, hasFeature, fetchFeatures } = useInstitutionStore();
   const [entered, setEntered] = useState(false);
   const needsChat = pathname === '/xiaoyu' && hasFeature('ai.assistant');
+  const floating = pathname === '/xiaoyu' && window.unimindDesktop?.isFloatingWindow;
   const waiting = loading || (needsChat && !chat.initialized);
 
   useEffect(() => {
@@ -242,7 +243,7 @@ const WorkspaceEntry = () => {
   return <RequireAuth>
     {!entered && <PageLoader />}
     <Suspense fallback={entered ? <PageLoader /> : null}>
-      {(native || entered || !waiting) && <div className="contents" ref={reveal}><MainLayout /></div>}
+      {(native || entered || !waiting) && <div className="contents" ref={reveal}>{floating ? <Outlet /> : <MainLayout />}</div>}
     </Suspense>
   </RequireAuth>;
 };

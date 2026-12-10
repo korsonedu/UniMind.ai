@@ -96,7 +96,9 @@ export const Settings: React.FC = () => {
     .filter(item => !('desktopOnly' in item) || !!window.unimindDesktop)
     .filter(item => {
       const keywords = item.id === 'learning' && !showPracticeSettings ? '课程 倍速 字幕' : item.keywords;
-      return `${t(item.label)} ${t(keywords)} ${keywords}`.toLowerCase().includes(query.trim().toLowerCase());
+      const floating = window.unimindDesktop && (item.id === 'general' || item.id === 'shortcuts')
+        ? '全局小宇浮窗 截屏 剪贴板' : '';
+      return `${t(item.label)} ${t(keywords)} ${keywords} ${t(floating)} ${floating}`.toLowerCase().includes(query.trim().toLowerCase());
     });
   const current = filtered.find(item => item.id === section) || filtered[0];
   const previewUrl = `https://api.dicebear.com/7.x/${avatar.style}/svg?seed=${encodeURIComponent(avatar.seed)}`;
