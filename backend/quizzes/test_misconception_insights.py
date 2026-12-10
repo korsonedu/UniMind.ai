@@ -149,6 +149,7 @@ def test_insights_prefers_latest_graded_result_and_reads_status_and_open_diagnos
     legacy.assert_not_called()
 
 
+@pytest.mark.usefixtures('seeded_misconception_catalog')
 def test_insights_reads_current_catalog_cache_in_bulk(user, monkeypatch):
     legacy = _block_legacy(monkeypatch)
     kp = KnowledgePoint.objects.create(name="久期", subject="金融431")

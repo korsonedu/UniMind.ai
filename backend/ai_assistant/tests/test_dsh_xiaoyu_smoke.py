@@ -4,11 +4,11 @@ from uuid import uuid4
 from unittest.mock import patch
 import pytest
 from ai_assistant.models import Bot, Conversation, AIChatMessage
-from users.models import WeeklyAIQuotaConfig, WeeklyAIUsage, AIUsageReservation
+from users.models import WeeklyAIUsage, AIUsageReservation
 
 
 @pytest.mark.django_db
-def test_failed_experiment_keeps_replayable_evidence(user, settings, tmp_path):
+def test_failed_experiment_keeps_replayable_evidence(user, settings, tmp_path, weekly_ai_quota):
     from ai_assistant.services.dsh_xiaoyu import complete_turn
     from ai_assistant.services.dsh_runtime import DshUnavailable
     from ai_assistant.services.dsh_service import execute_tool, memory_snapshot
@@ -41,12 +41,11 @@ def test_failed_experiment_keeps_replayable_evidence(user, settings, tmp_path):
 
 
 @pytest.mark.django_db
-def test_official_turn_persists_once_and_uses_auxiliary_tasks(user, settings, tmp_path):
+def test_official_turn_persists_once_and_uses_auxiliary_tasks(user, settings, tmp_path, weekly_ai_quota):
     from ai_assistant.services.dsh_xiaoyu import complete_turn
     settings.UNIMIND_DSH_ENABLED = settings.UNIMIND_DSH_SITE_ENABLED = settings.UNIMIND_DSH_XIAOYU_ENABLED = True
     settings.UNIMIND_DSH_TITLE_ENABLED = settings.UNIMIND_DSH_MEMORY_ENABLED = True
     settings.UNIMIND_DSH_STATE_DIR = str(tmp_path)
-    WeeklyAIQuotaConfig.objects.update_or_create(pk=1, defaults={'experience_calls': 20, 'course_calls': 200})
     bot = Bot.objects.create(is_xiaoyu=True, name='小宇', bot_type='planner', system_prompt='合成提示词')
     cid = uuid4()
     body = {'message': '我喜欢先举例', 'request_id': str(uuid4()), 'conversation_id': str(cid), 'bot_id': bot.pk}
@@ -68,7 +67,7 @@ def test_official_turn_persists_once_and_uses_auxiliary_tasks(user, settings, tm
 
 
 @pytest.mark.django_db
-def test_official_turn_failure_releases_and_never_uses_legacy(user, settings, tmp_path):
+def test_official_turn_failure_releases_and_never_uses_legacy(user, settings, tmp_path, weekly_ai_quota):
     from ai_assistant.services.dsh_xiaoyu import complete_turn
     from ai_assistant.services.dsh_runtime import DshUnavailable
     settings.UNIMIND_DSH_STATE_DIR = str(tmp_path)

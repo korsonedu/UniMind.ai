@@ -21,6 +21,13 @@ User = get_user_model()
 
 
 @pytest.fixture
+def weekly_ai_quota(db):
+    from users.learning import set_weekly_quota_config
+
+    set_weekly_quota_config(experience_calls=20, course_calls=200)
+
+
+@pytest.fixture
 def api_client():
     return APIClient()
 
