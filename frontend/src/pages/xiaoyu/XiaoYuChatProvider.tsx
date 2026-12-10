@@ -3,6 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 import api from '@/lib/api';
+import { normalizeApiError } from '@/lib/apiError';
 import { restoreVisualSteps } from '@/lib/visualHistory';
 import { useAgentConversation, type Bot, type Message } from '@/hooks/useAgentConversation';
 import { useAuthStore } from '@/store/useAuthStore';
@@ -177,7 +178,7 @@ export function XiaoYuChatProvider({ children }: { children: ReactNode }) {
         if (status === 404) {
           if (chatRef.current.projectId === id) chatRef.current.handleReset(false);
         }
-        toast.error(status === 404 ? t('这个项目或对话已删除，无法恢复旧安排。') : error instanceof Error ? error.message : t('项目暂时无法打开，请重试。'));
+        toast.error(status === 404 ? t('这个项目或对话已删除，无法恢复旧安排。') : normalizeApiError(error, '项目暂时无法打开，请重试。').message);
       }
     } finally {
       if (sequence === openSequence.current) setOpeningProject(false);
