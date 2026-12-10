@@ -1,17 +1,16 @@
 import { useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, ArrowsClockwise } from '@phosphor-icons/react';
 import { t } from '@/i18n';
-import type { FlashcardMastery, SourceAnchor, StudioFlashcard, WorkbenchCitation } from '@/types/workbench';
+import type { FlashcardMastery, StudioFlashcard, WorkbenchCitation } from '@/types/workbench';
 import { CitationPill } from './CitationPill';
 import { flashcardStep } from './studioPractice';
+import type { WorkbenchCitationContextValue } from './workbenchCitations';
 
 type Rating = Exclude<FlashcardMastery, 'unseen'>;
 
-export function FlashcardDeckView({ cards, citations, conversationId, onSelect, onRate, saving }: {
+export function FlashcardDeckView({ cards, citations, onRate, saving, ...citationContext }: WorkbenchCitationContextValue & {
   cards: StudioFlashcard[];
   citations: WorkbenchCitation[];
-  conversationId: string;
-  onSelect: (anchor: SourceAnchor) => void;
   onRate: (cardId: string, rating: Rating) => void;
   saving: boolean;
 }) {
@@ -49,7 +48,7 @@ export function FlashcardDeckView({ cards, citations, conversationId, onSelect, 
       <div className="um-wb-card-face um-wb-card-back" aria-hidden={!flipped || undefined} inert={!flipped}>
         <small>{t('背面 · 答案')}</small>
         <p>{card.back}</p>
-        {citation && <CitationPill citation={citation} conversationId={conversationId} onSelect={onSelect} />}
+        {citation && <CitationPill citation={citation} {...citationContext} />}
       </div>
     </div>
     <div className="um-wb-studio-tools">

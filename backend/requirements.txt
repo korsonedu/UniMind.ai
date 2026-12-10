@@ -27,6 +27,7 @@ py-ubjson==0.16.1
 pyasn1==0.6.5
 pyasn1_modules==0.4.2
 pycparser==3.0
+pydantic==2.13.5
 pyOpenSSL==26.4.0
 pypdf==7.1.1
 pypdfium2==5.15.2

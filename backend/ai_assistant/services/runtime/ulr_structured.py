@@ -11,7 +11,7 @@ from jsonschema import Draft202012Validator, ValidationError as SchemaError
 
 from ai_engine.observability import record_schema_event, resolve_request_id
 from ai_engine.service import AICallError, AIEngine
-from ai_engine.tool_run import DuplicateToolArgument, InvalidStructuredOutput, TOOL_ARGUMENT_DECODER
+from ai_engine.tool_run import DuplicateToolArgument, InvalidStructuredOutput, decode_tool_arguments
 from ai_assistant.services.dsh_runtime import DshUnavailable
 from ai_assistant.services.dsh_scope import check_teaching_task, current_execution
 from ai_assistant.services.runtime.ulr_config import ulr_enabled
@@ -143,9 +143,9 @@ def _within_request_budget(messages, tools, operation):
     return image_bytes <= 16 * 1024 * 1024 and text_bytes <= text_limit
 
 
-def _decode_arguments(arguments, request_id):
+def _decode_arguments(arguments, request_id, *, repair_invalid_apostrophes=False):
     try:
-        result = TOOL_ARGUMENT_DECODER.decode(arguments)
+        result = decode_tool_arguments(arguments, repair_invalid_apostrophes=repair_invalid_apostrophes)
     except DuplicateToolArgument as exc:
         raise InvalidStructuredOutput(f'结构化结果重复提交了字段 {exc.key!r}。', error_category='duplicate_key',
                                       request_id=request_id, duplicate_key=exc.key) from None
@@ -291,7 +291,10 @@ def collect_messages(messages, *, operation, name, schema, max_tokens, temperatu
                 message, content, calls = _tool_reply(response, offered, request_id)
                 names = [call['function']['name'] for call in calls]
                 if names == [name]:
-                    parsed = _decode_arguments(calls[0]['function']['arguments'], request_id)
+                    parsed = _decode_arguments(
+                        calls[0]['function']['arguments'], request_id,
+                        repair_invalid_apostrophes=operation == 'knowledge_builder_micro_lesson',
+                    )
                     result = _validate_result(parsed, validator, normalize_result, output_array_key, request_id)
                     check_scope()
                     accepted = True

@@ -1,5 +1,6 @@
 import type { LearningTask } from '@/components/LearningTasksPanel';
 import type { VisualData } from '@/pages/xiaoyu/visuals';
+import type { StageItem } from '@/components/stages/types';
 export type BuildArchetype =
   | 'auto'
   | 'institution_mechanism_theory'
@@ -19,12 +20,39 @@ export function isBuildArchetype(value: unknown): value is BuildArchetype {
   return typeof value === 'string' && Object.hasOwn(BUILD_ARCHETYPE_LABELS, value);
 }
 
-export type BuildStatus = 'PENDING' | 'RUNNING' | 'COMPLETED' | 'FAILED' | 'PAUSED' | 'CANCELLED';
+export type BuildStatus = 'PENDING' | 'RUNNING' | 'STREAMING' | 'COMPLETED' | 'FAILED' | 'PAUSED' | 'CANCELLED';
+export type MaterializationStatus = 'skeleton' | 'generating' | 'ready' | 'failed';
+export type IntentMode = 'quick_concept' | 'hands_on' | 'deep_exam';
+export type BaselineLevel = 'beginner' | 'intermediate' | 'advanced';
+export type LearnerSignalEvent = 'quick_check_first_try_pass' | 'need_intuition' | 'fast_forward' | 'misconception';
+
+export interface KnowledgeBuildAnchors {
+  intent_mode?: IntentMode;
+  baseline_level?: BaselineLevel;
+  custom_note?: string;
+}
+
+export interface LearnerSignal extends KnowledgeBuildAnchors {
+  effective_depth?: BaselineLevel;
+  fast_forward_blocks?: string[];
+  intuition_requests?: number;
+  misconception_tags?: string[];
+  [key: string]: unknown;
+}
+
+export interface LearnerSignalReport {
+  block_code: string;
+  event: LearnerSignalEvent;
+  detail?: string | Record<string, unknown>;
+}
 
 export const BUILD_STAGE_LABELS = new Map([
   ['dispatch', '正在识别学科结构'],
+  ['streaming_seed', '正在勾画图谱…'],
+  ['streaming_entry', '正在生成入口知识块…'],
   ['blocks_and_graph', '正在规划知识块与块间关系'],
   ['block_internals', '正在生成块内知识点与学习步骤'],
+  ['streaming_blocks', '知识块生长中'],
   ['publication', '正在发布知识图谱'],
   ['completed', '发布完成'],
 ]);
@@ -66,6 +94,8 @@ export interface BuildSummary {
   stats: BuildStats;
   planned_blocks?: number;
   completed_blocks?: number;
+  learner_signal?: LearnerSignal;
+  priority_block_codes?: string[];
   last_progress_at?: string | null;
   stop_reason?: string;
   error_message: string;
@@ -193,8 +223,55 @@ export interface LearningBlock {
   is_entry_block: boolean;
   node_shape: BlockNodeShape;
   order: number;
+  materialization_status?: MaterializationStatus;
+  materialization_error?: string;
+  priority?: number;
+  has_source_alignment?: boolean;
   steps: BlockStep[];
 }
+
+export interface BlockRetention {
+  retention: number;
+  state: 'fresh' | 'fading' | 'rusty';
+  stability_days: number;
+  last_reviewed_at: string;
+}
+
+export type BlockRetentionMap = Record<number, BlockRetention>;
+
+export interface BuildRetention {
+  blocks: BlockRetentionMap;
+  due_block_ids: number[];
+  assessment_due_block_ids?: number[];
+  streak_days: number;
+}
+
+type GraphRechargeQuestionContent = {
+  block_id: number;
+  block_title: string;
+  prompt: string;
+  choices: string[];
+};
+
+export type GraphRechargeQuestion = GraphRechargeQuestionContent & (
+  | { review_id?: never; correct_index: number; explanation: string; choice_feedback?: string[] }
+  | { review_id: number; correct_index?: never; explanation?: never; choice_feedback?: never }
+);
+
+export interface GraphRechargePrepareResult {
+  questions: GraphRechargeQuestion[];
+  unavailable_block_ids?: number[];
+}
+
+export interface GraphRechargeCompleteResult extends BlockRetention {
+  block_id: number;
+  next_review_days: number;
+  streak_days: number;
+  passed?: true;
+  explanation?: string;
+}
+
+export type GraphRechargeAnswerResult = GraphRechargeCompleteResult | { passed: false; feedback: string };
 
 export interface BlockEdge {
   id: number;
@@ -387,8 +464,15 @@ export interface BlockResourcesResponse {
 }
 export interface BlockAssessment {
   id: number; block_id: number; mode: BlockQuizMode; complete: boolean; passed: boolean; accuracy: number | null;
+  review_due_at?: string | null;
   items: { task_id: string; atom_id: number; atom_name: string; membership_type: 'core' | 'extension'; q_type: 'objective' | 'subjective'; task: LearningTask }[];
 }
+export interface BlockAssessmentResponse {
+  assessment: BlockAssessment | null;
+  preparation: { status: 'pending' | 'completed' | 'failed'; error: string } | null;
+  pitfalls?: { id: number; title: string; body: string }[];
+}
+
 
 export type TreeSourceKind =
   | 'pdf' | 'pptx' | 'docx' | 'markdown' | 'text' | 'web_url'
@@ -519,6 +603,17 @@ export interface MicroLessonQuickCheck {
   options: { key: string; label: string }[];
   answer: string;
   explanation: string;
+  option_feedback?: Record<string, string>;
+}
+
+export interface MicroLessonKeyTerm {
+  term: string;
+  explanation: string;
+}
+
+export interface MicroLessonScenarioDecision {
+  prompt: string;
+  options: { label: string; feedback: string; is_optimal: boolean }[];
 }
 
 export interface AtomMicroLessonResponse {
@@ -535,8 +630,12 @@ export interface AtomMicroLessonResponse {
   hook_summary?: string;
   pitfalls?: string[];
   narration_script?: string;
+  key_terms?: MicroLessonKeyTerm[];
+  scenario_decision?: MicroLessonScenarioDecision | null;
   visuals?: VisualData[];
   quick_check?: MicroLessonQuickCheck;
+  schema_version?: 'v2' | 2;
+  stages?: StageItem[];
   citations: MicroLessonCitation[];
   status?: 'ready' | 'generating' | 'failed';
   error_message?: string;

@@ -1,6 +1,7 @@
 import logging
 from collections import defaultdict
 
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
 from django.db.models import Case, F, Q, When
 from django.shortcuts import get_object_or_404
@@ -14,10 +15,12 @@ from rest_framework.views import APIView
 
 from ai_assistant.models import ConversationProject, ProjectSource
 from ai_assistant.services.facts.workbench_ingest import backfill_source_toc, process_project_source
+from ai_engine.service import AICallError
 from core.authentication import CookieTokenAuthentication
 from users.permissions import is_platform_admin
 from users.workspaces.identity import learner_identity
 from .build_state import CANCELLABLE_STATUSES, can_resume_build, lock_build_for_resume, reset_for_queue
+from .exceptions import AIResponseError
 from .models import (
     BlockResourceFeedback,
     BlockStepAtom,
@@ -30,17 +33,22 @@ from .models import (
 )
 from .pipeline import GraftConflictError, GraftSourceError, create_build, run_incremental_graft
 from .serializers import (
+    BASELINE_LEVELS,
+    AdjustBuildSerializer,
     AtomMicroLessonRequestSerializer,
     AtomMicroLessonSerializer,
     AttachBlockResourceSerializer,
     BlockQuizRequestSerializer,
+    BlockRechargeSerializer,
     BlockResourceSerializer,
     BlockResourceUpdateSerializer,
+    BlockSerializer,
     BuildSummarySerializer,
     CreateBuildSerializer,
     CreateTreeSourceSerializer,
     FullKnowledgeTreeSerializer,
     GraftBuildSerializer,
+    LearnerSignalSerializer,
     PublicAssetCatalogSerializer,
     RequirementIntakeSerializer,
     SourceAlignmentSerializer,
@@ -49,7 +57,7 @@ from .serializers import (
     TreeSourceSerializer,
 )
 from . import block_study, intake, micro_lesson_service, public_asset_service, source_alignment, source_corpus
-from .tasks import build_knowledge_tree
+from .tasks import build_knowledge_tree, dispatch_next_skeleton_blocks
 
 logger = logging.getLogger(__name__)
 
@@ -73,7 +81,7 @@ def _owned_project(user, project_id):
     return get_object_or_404(ConversationProject, user=user, pk=project_id)
 
 
-def _ready_build_sources(user, source_ids, project_id, *, require_readable_text=True):
+def _ready_build_sources(user, source_ids, project_id, *, require_readable_text=True, allow_inflight=False):
     if not source_ids:
         return []
     sources = ProjectSource.objects.filter(user=user).filter(Q(project__isnull=True) | Q(project__user=user))
@@ -87,8 +95,12 @@ def _ready_build_sources(user, source_ids, project_id, *, require_readable_text=
     ordered = [by_id[source_id] for source_id in source_ids]
     if any(source.project_id is not None for source in ordered) and learner_identity(user) is not None:
         raise PermissionDenied('请在本人个人空间中处理项目来源。')
-    if any(source.status != ProjectSource.Status.READY for source in ordered):
-        raise ValidationError({'source_ids': '请使用已解析就绪的资料。'})
+    allowed = {ProjectSource.Status.READY}
+    if allow_inflight:
+        allowed.update((ProjectSource.Status.PENDING, ProjectSource.Status.PROCESSING))
+    if any(source.status not in allowed for source in ordered):
+        message = '请重试或移除解析失败的资料。' if allow_inflight else '请使用已解析就绪的资料。'
+        raise ValidationError({'source_ids': message})
     if require_readable_text and any(
         not any(map(source_corpus.has_readable_text, source.chunks.all())) for source in ordered
     ):
@@ -117,18 +129,34 @@ class BuildCreateView(APIView):
         data = serializer.validated_data
         project_id = data.get('project_id')
         project = _owned_project(request.user, project_id) if project_id is not None else None
-        sources = _ready_build_sources(request.user, data['source_ids'], project_id)
+        streaming = any(key in data for key in ('intent_mode', 'baseline_level', 'custom_note'))
+        sources = _ready_build_sources(
+            request.user, data['source_ids'], project_id,
+            require_readable_text=not streaming, allow_inflight=streaming,
+        )
         subject = data.get('subject')
         if subject is None:
             subject = sources[0].title.strip() or (project.name.strip() if project else '')
             if not subject:
                 raise ValidationError({'subject': '请输入母树主题。'})
             subject = subject[:200]
+        requirements = dict(data['requirements'])
+        requirements.pop('streaming_cold_start', None)
+        learner_signal = {}
+        if streaming:
+            anchors = {
+                'intent_mode': data.get('intent_mode', 'quick_concept'),
+                'baseline_level': data.get('baseline_level', 'beginner'),
+                'custom_note': data.get('custom_note', ''),
+            }
+            requirements.update(anchors, streaming_cold_start=True)
+            learner_signal = {**anchors, 'effective_depth': anchors['baseline_level']}
         build = create_build(
             subject,
             archetype_override=data['archetype'],
             created_by=request.user,
-            requirements=data['requirements'],
+            requirements=requirements,
+            learner_signal=learner_signal,
             project=project,
             sources=sources,
             build_track=data['build_track'],
@@ -155,6 +183,8 @@ class BuildIntakeView(APIView):
 def enqueue_build(build):
     """Record broker submission failure and preserve the original exception."""
     try:
+        if build.requirements.get('streaming_cold_start') is True:
+            return build_knowledge_tree.apply_async(args=(str(build.pk),), queue='high_priority')
         return build_knowledge_tree.delay(str(build.pk))
     except Exception as exc:
         KnowledgeTreeBuild.objects.filter(
@@ -237,13 +267,171 @@ class BuildDetailView(BuildStatusView):
             'block_edges', 'cross_block_interfaces', 'blocks__resources', 'sources',
         )
         build = get_object_or_404(queryset, pk=build_id)
-        return Response(self.serializer_class(build, context={'request': request}).data)
+        aligned_block_ids = set()
+        if build.sources.all():
+            aligned_block_ids.update(
+                source_alignment.build_alignments(build).order_by().values_list('block_id', flat=True).distinct()
+            )
+        return Response(self.serializer_class(build, context={
+            'request': request, 'aligned_block_ids': aligned_block_ids,
+        }).data)
+
+
+class PrioritizeBlockView(BuildStatusView):
+    http_method_names = ('post', 'options')
+
+    @transaction.atomic
+    def post(self, request, build_id, block_id):
+        builds = _visible_builds(request.user).filter(created_by=request.user).select_for_update(of=('self',))
+        build = get_object_or_404(builds, pk=build_id)
+        block = get_object_or_404(build.blocks.select_for_update(), pk=block_id)
+        states = LearningBlock.MaterializationStatus
+        if block.materialization_status == states.READY:
+            alignment = source_alignment.build_alignments(build).filter(block=block).exists()
+            serializer = BlockSerializer(block, context={
+                'request': request, 'aligned_block_ids': {block.pk} if alignment else (),
+            })
+            return Response({'block': serializer.data})
+        can_prioritize = build.status == KnowledgeTreeBuild.Status.STREAMING or (
+            build.status == KnowledgeTreeBuild.Status.RUNNING and build.requirements.get('streaming_cold_start') is True
+        )
+        if not can_prioritize:
+            return Response({'detail': '该图谱当前无法调整生成顺序。'}, status=status.HTTP_409_CONFLICT)
+        if block.materialization_status == states.FAILED:
+            block.materialization_status = states.SKELETON
+            block.materialization_error = ''
+        block.priority = 1
+        block.save(update_fields=('materialization_status', 'materialization_error', 'priority'))
+        build.priority_block_codes = [block.code, *(code for code in build.priority_block_codes if code != block.code)]
+        build.save(update_fields=('priority_block_codes', 'updated_at'))
+        if build.status == KnowledgeTreeBuild.Status.STREAMING:
+            transaction.on_commit(lambda: dispatch_next_skeleton_blocks(str(build.pk)))
+        return Response({'block': BlockSerializer(block, context={'request': request}).data},
+                        status=status.HTTP_202_ACCEPTED)
+
+
+def _signal_observation(block_code, detail):
+    step = detail.get('step_index')
+    atom = detail.get('atom_code')
+    return ':'.join((block_code, str(step) if type(step) is int else '',
+                     atom[:40] if isinstance(atom, str) else '')).rstrip(':')
+
+
+def _merge_learner_signal(signal, block_code, event, detail):
+    signal = dict(signal)
+    context = detail if isinstance(detail, dict) else {}
+    observation = _signal_observation(block_code, context)
+    correct_check = event == 'quick_check_first_try_pass'
+    wrong_check = event == 'misconception' and context.get('source') == 'quick_check'
+    if correct_check or wrong_check:
+        passes = signal.get('quick_check_first_try_passes', [])
+        misses = signal.get('quick_check_first_try_misses', [])
+        version = context.get('lesson_version')
+        attempt = f'{observation}@{version}' if type(version) is int else observation
+        if attempt in passes or attempt in misses:
+            return signal
+        key = 'quick_check_first_try_passes' if correct_check else 'quick_check_first_try_misses'
+        signal[key] = [*signal.get(key, []), attempt][-24:]
+    if event == 'need_intuition':
+        signal['intuition_requests'] = signal.get('intuition_requests', 0) + 1
+    elif event == 'misconception':
+        tags = context.get('tags', [context.get('tag') if isinstance(detail, dict) else detail])
+        if isinstance(tags, list):
+            cleaned = (tag.strip()[:120] for tag in tags if isinstance(tag, str) and tag.strip())
+            signal['misconception_tags'] = list(dict.fromkeys([*signal.get('misconception_tags', []), *cleaned]))[-12:]
+    elif event == 'fast_forward':
+        key = 'fast_forward_observations'
+        signal[key] = list(dict.fromkeys([*signal.get(key, []), observation]))[-24:]
+        signal['fast_forward_blocks'] = list(dict.fromkeys([*signal.get('fast_forward_blocks', []), block_code]))
+
+    baseline = BASELINE_LEVELS.index(signal.get('baseline_level', 'beginner'))
+    passes = {attempt.rsplit('@', 1)[0] for attempt in signal.get('quick_check_first_try_passes', [])}
+    fluency = len(passes.union(signal.get('fast_forward_observations', [])))
+    depth = baseline + (fluency >= 2) - (signal.get('intuition_requests', 0) >= 2)
+    signal['effective_depth'] = BASELINE_LEVELS[max(0, min(depth, len(BASELINE_LEVELS) - 1))]
+    return signal
+
+
+class BuildLearnerSignalView(BuildStatusView):
+    http_method_names = ('post', 'options')
+
+    @transaction.atomic
+    def post(self, request, build_id):
+        serializer = LearnerSignalSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        builds = _visible_builds(request.user).filter(created_by=request.user).select_for_update(of=('self',))
+        build = get_object_or_404(builds, pk=build_id)
+        if build.status not in (KnowledgeTreeBuild.Status.STREAMING, KnowledgeTreeBuild.Status.COMPLETED):
+            return Response({'detail': '该图谱当前无法记录学习反馈。'}, status=status.HTTP_409_CONFLICT)
+        get_object_or_404(
+            build.blocks, code=data['block_code'], materialization_status=LearningBlock.MaterializationStatus.READY,
+        )
+        build.learner_signal = _merge_learner_signal(
+            build.learner_signal, data['block_code'], data['event'], data.get('detail'),
+        )
+        build.save(update_fields=('learner_signal',))
+        return Response({'learner_signal': build.learner_signal})
+
+
+class BuildAdjustView(BuildDetailView):
+    http_method_names = ('post', 'options')
+
+    def post(self, request, build_id):
+        from .incremental_graft import adjust_knowledge_graph
+
+        serializer = AdjustBuildSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        build = get_object_or_404(_visible_builds(request.user).filter(created_by=request.user), pk=build_id)
+        try:
+            adjust_knowledge_graph(build, serializer.validated_data['instruction'], user=request.user)
+        except DjangoValidationError as exc:
+            raise ValidationError({'instruction': exc.messages}) from exc
+        except (AICallError, AIResponseError):
+            logger.exception('Could not plan adjustment for knowledge build %s', build.pk)
+            return Response({'detail': '图谱调整生成失败，请稍后重试。'}, status=status.HTTP_502_BAD_GATEWAY)
+        return super().get(request, build_id)
+
+
+class BuildRetentionView(BuildStatusView):
+    def get(self, request, build_id):
+        from .block_retention import build_retention
+
+        build = get_object_or_404(_visible_builds(request.user), pk=build_id)
+        return Response(build_retention(request.user, build))
+
+
+class BuildRechargeView(BuildStatusView):
+    http_method_names = ('post', 'options')
+    parser_classes = (JSONParser,)
+
+    def post(self, request, build_id):
+        from .block_retention import assessment_recharge_questions, complete_assessment_recharge, complete_recharge, recharge_blocks
+
+        build = get_object_or_404(_visible_builds(request.user), pk=build_id)
+        serializer = BlockRechargeSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        if data['action'] == 'prepare':
+            from .block_recharge_questions import prepare_recharge_questions
+
+            blocks = recharge_blocks(request.user, build, data.get('block_ids'))
+            scheduled = assessment_recharge_questions(request.user, build, [block.pk for block in blocks])
+            prepared = prepare_recharge_questions(build, request.user, [block for block in blocks if block.pk not in scheduled])
+            questions = {**scheduled, **{question['block_id']: question for question in prepared['questions']}}
+            return Response({**prepared, 'questions': [questions[block.pk] for block in blocks if block.pk in questions]})
+        if 'review_id' in data:
+            return Response(complete_assessment_recharge(request.user, build, data['block_id'], data['review_id'], data['choice_index']))
+        return Response(complete_recharge(request.user, build, data['block_id'], data['passed']))
 
 
 class BlockResourceView(BuildStatusView):
     def get_block(self, request, build_id, block_id):
         build = get_object_or_404(_visible_builds(request.user), pk=build_id)
-        return get_object_or_404(LearningBlock.objects.select_related('build'), build=build, pk=block_id)
+        return get_object_or_404(
+            LearningBlock.objects.select_related('build'), build=build, pk=block_id,
+            materialization_status=LearningBlock.MaterializationStatus.READY,
+        )
 
     def get(self, request, build_id, block_id):
         block = self.get_block(request, build_id, block_id)
@@ -305,8 +493,9 @@ class BlockResourceView(BuildStatusView):
                 atom_id = serializers.IntegerField(min_value=1).run_validation(atom_id)
             else:
                 atom_id = None
+            assessment_only = serializers.BooleanField().run_validation(request.data.get('assessment_only', False))
             result = block_study.ensure_block_learning_project(
-                request.user, block, project_id=project_id, atom_id=atom_id)
+                request.user, block, project_id=project_id, atom_id=atom_id, assessment_only=assessment_only)
             return Response(result, status=status.HTTP_200_OK)
         if request.data.get('action') == 'vote':
             resource_id = serializers.IntegerField(min_value=1).run_validation(request.data.get('resource_id'))

@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { InlineSourcePeekPopover } from '@/components/workbench/InlineSourcePeekPopover';
 import {
   attachBlockResource,
   attachBlockResourceToProject,
@@ -26,6 +27,7 @@ import type {
   SourceAlignmentItem,
   TreeAtomPoint,
 } from '@/types/knowledgeBuilder';
+import type { ProjectSourceSummary, SourceAnchor } from '@/types/workbench';
 import { useAuthStore } from '@/store/useAuthStore';
 import { t } from '@/i18n';
 
@@ -36,7 +38,9 @@ interface Props {
   atoms: TreeAtomPoint[];
   activeAtom?: TreeAtomPoint;
   taskProjectId: number | null;
-  focusedCitation?: MicroLessonCitation | SourceAlignmentItem | null;
+  projectSources?: readonly ProjectSourceSummary[];
+  conversationId?: string;
+  onOpenSource?: (anchor: SourceAnchor) => void;
   onClose: () => void;
   onChanged: () => void;
 }
@@ -64,6 +68,41 @@ function resourceTrack(resource: BlockResourceItem): AssetTrack {
   return resource.asset_track ?? (resource.source_kind === 'course' ? 'spine' : resource.source_kind === 'wikipedia' ? 'wiki' : 'spotlight');
 }
 
+export function BlockSourcePeekButton({ citation, summary, conversationId, onOpenSource }: {
+  citation: MicroLessonCitation | SourceAlignmentItem;
+  summary?: ProjectSourceSummary;
+  conversationId?: string;
+  onOpenSource?: (anchor: SourceAnchor) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const id = useId();
+  const isAlignment = 'source_title' in citation;
+  const sourceTitle = isAlignment ? citation.source_title : citation.title;
+  const quote = isAlignment ? citation.excerpt_quote : citation.quote;
+
+  return <>
+    <Button ref={triggerRef} type="button" size="sm" variant="outline" className="h-6 px-2 text-xs"
+      aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? id : undefined}
+      onClick={() => setOpen(value => !value)}>
+      {t('查看原文切片')}
+    </Button>
+    {open && <InlineSourcePeekPopover
+      id={id}
+      triggerRef={triggerRef}
+      projectId={summary?.project_id}
+      anchor={{ sourceId: citation.project_source_id || '', chunkId: citation.source_chunk_id ?? undefined, quote }}
+      summary={summary}
+      conversationId={conversationId}
+      sourceTitle={sourceTitle}
+      locatorLabel={citation.locator || citation.heading_path || citation.section_title}
+      excerpt={citation.full_excerpt || quote}
+      onClose={() => setOpen(false)}
+      onExpand={summary && onOpenSource}
+    />}
+  </>;
+}
+
 export function BlockResourceDrawer({
   open,
   tree,
@@ -71,7 +110,9 @@ export function BlockResourceDrawer({
   atoms,
   activeAtom,
   taskProjectId,
-  focusedCitation,
+  projectSources,
+  conversationId,
+  onOpenSource,
   onClose,
   onChanged,
 }: Props) {
@@ -176,16 +217,10 @@ export function BlockResourceDrawer({
     });
   };
 
-  const citationTitle = focusedCitation
-    ? ('source_title' in focusedCitation ? focusedCitation.source_title : focusedCitation.title)
-    : '';
-  const citationUrl = focusedCitation
-    ? ('source_url' in focusedCitation ? focusedCitation.source_url : focusedCitation.url)
-    : '';
-  const citationExcerpt = focusedCitation
-    ? (focusedCitation.full_excerpt || ('excerpt_quote' in focusedCitation ? focusedCitation.excerpt_quote : focusedCitation.quote))
-    : '';
-  const citationHeading = focusedCitation?.heading_path || focusedCitation?.section_title;
+  const openSource = onOpenSource && ((anchor: SourceAnchor) => {
+    onClose();
+    onOpenSource(anchor);
+  });
 
   return (
     <Dialog open={open} onOpenChange={nextOpen => { if (!nextOpen) onClose(); }}>
@@ -200,34 +235,13 @@ export function BlockResourceDrawer({
         {notice && <p role="status" className="rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-sm text-emerald-900 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-100">{notice}</p>}
         {error && <p role="alert" className="rounded-lg border border-red-200 bg-red-50/70 px-3 py-2 text-sm text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200">{error}</p>}
 
-        {focusedCitation && (
-          <section className="space-y-2 rounded-xl border border-primary/30 bg-primary/5 p-4">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="kb-badge">📌 主线原文切片</span>
-              <strong className="text-sm">{citationTitle}</strong>
-              {citationHeading && <span className="text-xs text-muted-foreground">· {citationHeading}</span>}
-              {focusedCitation.locator && <span className="kb-badge kb-resource-locator">{focusedCitation.locator}</span>}
-            </div>
-            <p className="whitespace-pre-wrap text-sm leading-relaxed">{citationExcerpt || '暂无原文切片文本。'}</p>
-            {citationUrl && (
-              <a
-                href={resolvePublicAssetLink(citationUrl, focusedCitation.locator) ?? citationUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-block text-sm font-medium underline underline-offset-4"
-              >
-                直达原始出处（{focusedCitation.locator || '打开链接'}） →
-              </a>
-            )}
-          </section>
-        )}
-
         {alignments.length > 0 && (
           <section className="space-y-2">
             <h3 className="font-semibold text-sm">🧭 本块已对齐主线出处（{alignments.length}）</h3>
             <div className="space-y-2">
               {alignments.map(item => {
                 const href = item.source_url ? resolvePublicAssetLink(item.source_url, item.locator) : undefined;
+                const summary = projectSources?.find(source => source.id === item.project_source_id);
                 return (
                   <article key={item.id} className="rounded-lg border bg-card p-3 space-y-1.5 text-sm">
                     <div className="flex flex-wrap items-center gap-2">
@@ -238,11 +252,15 @@ export function BlockResourceDrawer({
                     </div>
                     <p className="text-xs text-muted-foreground">{item.heading_path || item.section_title}{item.match_reason ? ` · ${item.match_reason}` : ''}</p>
                     {item.excerpt_quote && <p className="text-xs leading-relaxed text-muted-foreground whitespace-pre-wrap">{item.excerpt_quote}</p>}
-                    {href && (
-                      <a href={href} target="_blank" rel="noopener noreferrer" className="text-xs underline underline-offset-4">
-                        打开对应分 P / 原文 →
-                      </a>
-                    )}
+                    <div className="flex flex-wrap items-center gap-2">
+                      <BlockSourcePeekButton citation={item} summary={summary}
+                        conversationId={conversationId} onOpenSource={openSource} />
+                      {href && (
+                        <a href={href} target="_blank" rel="noopener noreferrer" className="text-xs underline underline-offset-4">
+                          打开对应分 P / 原文 →
+                        </a>
+                      )}
+                    </div>
                   </article>
                 );
               })}

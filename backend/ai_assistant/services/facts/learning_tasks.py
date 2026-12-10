@@ -2,6 +2,7 @@
 import hashlib
 import json
 import logging
+from functools import partial
 from uuid import UUID
 
 from django.db import transaction
@@ -63,6 +64,7 @@ class DefinitionInput(serializers.Serializer):
     options = serializers.DictField(child=serializers.CharField(max_length=2000), required=False)
     criteria = serializers.ListField(child=serializers.CharField(max_length=500), min_length=1, max_length=8)
     reference_answer = serializers.CharField(max_length=8000, required=False, allow_blank=True, default='')
+    explanation = serializers.CharField(max_length=8000, required=False, allow_blank=True)
     sources = serializers.ListField(child=serializers.CharField(max_length=60), max_length=10, default=list)
 
     def validate(self, data):
@@ -124,6 +126,7 @@ def personal_question(definition):
     return Question(text=definition['prompt'], q_type='objective' if objective else 'subjective',
         subjective_type='calculate' if definition['response_type'] == 'calculation' else 'short',
         options=definition.get('options', []), correct_answer=definition.get('reference_answer', ''),
+        ai_answer=definition.get('explanation', ''),
         grading_points='\n'.join(definition['criteria']), difficulty_level='normal')
 
 
@@ -321,6 +324,8 @@ def sync_task_result(result):
         request_key=hashlib.sha256(f'exam_result:{result.pk}'.encode()).hexdigest(),
         defaults={'project': task.project, 'kind': 'assessment', 'content': content},
     )
+    from knowledge_builder.block_assessments import record_assessment_grade
+    transaction.on_commit(partial(record_assessment_grade, task, result, snapshot), robust=True)
     if task.strategy_use_id:
         from ai_assistant.services.facts.teaching_sidecar import observe, record_task_outcome
         observe(record_task_outcome, task, result, event)

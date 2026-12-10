@@ -264,6 +264,39 @@ class ExamAsyncTests(APITestCase):
         self.assertEqual(history.status_code, 200, history.data)
         self.assertEqual(history.data['items'][0]['id'], exam.pk)
 
+    def test_detail_exposes_only_saved_misconception_labels(self):
+        response, _ = self.submit()
+        exam_id = response.data['exam_id']
+        results = ExamQuestionResult.objects.filter(exam_id=exam_id)
+        graded_at = timezone.now()
+        results.filter(position=1).update(status='graded', graded_at=graded_at, user_answer='A', error_metadata={
+            'misconception_diagnosis': {
+                'misconception_name': '混淆利率与债券价格方向',
+                'error_operation': '把利率上涨当成债券价格上涨',
+            },
+        })
+        results.filter(position=2).update(status='graded', graded_at=graded_at, error_metadata={
+            'misconception_diagnosis': None,
+        })
+
+        detail = self.client.get(f'/api/quizzes/exams/{exam_id}/')
+        self.assertEqual(detail.status_code, 200, detail.data)
+        first, second = detail.data['results']
+        self.assertEqual(first['misconception_label'], '混淆利率与债券价格方向')
+        self.assertEqual(first['user_answer'], 'A')
+        self.assertNotIn('misconception_label', second)
+
+        results.filter(position=1).update(error_metadata={
+            'misconception_diagnosis': {
+                'misconception_name': {'legacy': '意外的标签格式'},
+                'error_operation': '把利率上涨当成债券价格上涨',
+            },
+        })
+
+        detail = self.client.get(f'/api/quizzes/exams/{exam_id}/')
+        self.assertEqual(detail.status_code, 200, detail.data)
+        self.assertEqual(detail.data['results'][0]['misconception_label'], '把利率上涨当成债券价格上涨')
+
     def test_partial_failure_and_retry_complete_without_elo(self):
         response, _ = self.submit()
         exam = QuizExam.objects.get(pk=response.data['exam_id'])
