@@ -11,7 +11,7 @@ interface ContactAdminModalProps {
   planLabel?: string;
 }
 
-const CONTACT_EMAIL = 'eular@unimind-ai.com';
+export const CONTACT_EMAIL = 'eular@unimind-ai.com';
 
 export function ContactAdminModal({ open, onOpenChange, planLabel }: ContactAdminModalProps) {
   useLocale();
