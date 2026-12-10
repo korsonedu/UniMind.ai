@@ -164,6 +164,7 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
   );
 
   const scrollRef = useRef<HTMLDivElement>(null);
+  const scrollEndRef = useRef<() => HTMLElement | null>(undefined);
   const followScrollRef = useRef(true);
   const lastScrollTop = useRef(0);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -641,42 +642,70 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
 
   // ── Auto-scroll ──
 
-  const bindScrollPane = useCallback((pane: HTMLDivElement | null) => {
+  const getLatestScrollTop = useCallback(() => {
+    const pane = scrollRef.current;
+    if (!pane) return 0;
+    // Study history can continue below the conversation inside the same pane.
+    const end = scrollEndRef.current?.();
+    const contentBottom = end
+      ? pane.scrollTop + end.getBoundingClientRect().bottom - pane.getBoundingClientRect().top - pane.clientTop
+      : pane.scrollHeight;
+    return Math.max(0, contentBottom - pane.clientHeight);
+  }, []);
+
+  const bindScrollPane = useCallback((pane: HTMLDivElement | null, getScrollEnd?: () => HTMLElement | null) => {
     if (!pane) return;
     scrollRef.current = pane;
-    if (followScrollRef.current) pane.scrollTop = pane.scrollHeight;
+    scrollEndRef.current = getScrollEnd;
+    if (followScrollRef.current) pane.scrollTop = getLatestScrollTop();
     lastScrollTop.current = pane.scrollTop;
     const onScroll = () => {
       if (!pane.clientHeight) return;
       lastScrollTop.current = pane.scrollTop;
-      followScrollRef.current = pane.scrollHeight - pane.clientHeight - pane.scrollTop < CHAT_FOLLOW_DISTANCE;
+      const distance = getLatestScrollTop() - pane.scrollTop;
+      followScrollRef.current = (getScrollEnd ? Math.abs(distance) : distance) < CHAT_FOLLOW_DISTANCE;
     };
     pane.addEventListener('scroll', onScroll, { passive: true });
     return () => {
       pane.removeEventListener('scroll', onScroll);
-      if (scrollRef.current === pane) scrollRef.current = null;
+      if (scrollRef.current === pane) {
+        scrollRef.current = null;
+        scrollEndRef.current = undefined;
+      }
     };
+  }, [getLatestScrollTop]);
+
+  const scrollToStart = useCallback(() => {
+    const pane = scrollRef.current;
+    if (!pane) return;
+    pane.scrollTop = 0;
+    followScrollRef.current = false;
+    lastScrollTop.current = 0;
+  }, []);
+
+  const followNextReply = useCallback(() => {
+    const pane = scrollRef.current;
+    if (!pane) return;
+    followScrollRef.current = true;
+    lastScrollTop.current = pane.scrollTop;
   }, []);
 
   const scrollToLatest = useCallback((behavior: ScrollBehavior) => {
     const pane = scrollRef.current;
     if (!pane) return;
-    pane.scrollTo({ top: pane.scrollHeight, behavior });
-    if (behavior === 'instant') {
-      followScrollRef.current = true;
-      lastScrollTop.current = pane.scrollTop;
-    }
-  }, []);
+    pane.scrollTo({ top: scrollEndRef.current ? getLatestScrollTop() : pane.scrollHeight, behavior });
+    if (behavior === 'instant') followNextReply();
+  }, [followNextReply, getLatestScrollTop]);
 
   useLayoutEffect(() => {
-    followScrollRef.current = true;
+    followScrollRef.current = !scrollEndRef.current;
     lastScrollTop.current = 0;
   }, [conversationId]);
 
   useLayoutEffect(() => {
     const pane = scrollRef.current;
     if (!pane?.clientHeight || !followScrollRef.current) return;
-    const bottom = Math.max(0, pane.scrollHeight - pane.clientHeight);
+    const bottom = getLatestScrollTop();
     // A new stream chunk can arrive before the browser dispatches the user's scroll event.
     if (Math.min(lastScrollTop.current, bottom) - pane.scrollTop >= CHAT_FOLLOW_DISTANCE) {
       followScrollRef.current = false;
@@ -684,7 +713,7 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
     }
     pane.scrollTop = bottom;
     lastScrollTop.current = pane.scrollTop;
-  }, [conversationId, messages, loading]);
+  }, [conversationId, messages, loading, getLatestScrollTop]);
 
   // ── SSE streaming ──
 
@@ -1108,6 +1137,9 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
     // Refs
     scrollRef,
     bindScrollPane,
+    getLatestScrollTop,
+    scrollToStart,
+    followNextReply,
     scrollToLatest,
     inputRef,
 

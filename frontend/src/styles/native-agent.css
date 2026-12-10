@@ -61,7 +61,6 @@
 .um-project-mode input { flex-shrink: 0; width: 16px; height: 16px; accent-color: var(--um-color-accent); }
 .um-agent-project-dialog footer { display: flex; justify-content: flex-end; gap: 8px; }
 .um-agent-project-editor > form { margin-top: 20px; }
-.um-agent-project-dialog .um-agent-project-goal textarea { min-height: 72px; }
 .um-agent-project-hint, .um-agent-project-retry { margin: 4px 8px 8px; font-size: 12px; color: var(--um-color-text-muted); }
 .um-agent-project-retry { text-decoration: underline; }
 .um-agent-project-empty button { color: var(--um-color-text-muted); font-size: 12px; }
@@ -97,18 +96,6 @@
 .um-agent-landing { overflow-y: auto; flex: 1; min-height: 0; background: var(--um-color-surface); }
 .um-agent-start { position: relative; min-height: 100%; display: flex; flex-direction: column; gap: 28px; align-items: center; justify-content: center; padding: 72px 24px; }
 .um-agent-start-title { max-width: 800px; margin: 0; font-size: 30px; font-weight: var(--um-weight-medium); line-height: 1.45; letter-spacing: -.5px; text-align: center; overflow-wrap: anywhere; text-wrap: balance; }
-.um-agent-first-prompt { display: grid; justify-items: center; gap: clamp(42px, 7dvh, 62px); width: min(100%, 680px); margin-block-end: clamp(24px, 9dvh, 72px); }
-.um-native-agent .um-agent-first-prompt .um-agent-composer.um-agent-compact-composer {
-  position: relative;
-  flex-direction: column;
-  align-items: stretch;
-  padding: 10px 12px 7px;
-}
-.um-native-agent .um-agent-first-prompt .um-agent-composer.um-agent-compact-composer textarea {
-  min-height: clamp(54px, 8dvh, 72px);
-  padding: 6px 8px;
-}
-.um-agent-first-prompt .um-agent-composer footer { align-self: flex-end; }
 .um-agent-first-xiaoyu {
   position: absolute;
   z-index: 1;

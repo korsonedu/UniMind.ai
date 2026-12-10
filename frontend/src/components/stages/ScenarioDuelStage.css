@@ -1,0 +1,153 @@
+.lesson-stages .stage-duel-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.lesson-stages .stage-duel-headline {
+  white-space: pre-line;
+}
+
+.lesson-stages .stage-duel-option {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 20px;
+  border: 1.5px solid var(--stage-line);
+  border-radius: 18px;
+  background: var(--stage-surface);
+  box-shadow: var(--stage-shadow-sm);
+  text-align: left;
+  color: var(--stage-ink);
+  cursor: pointer;
+  transition: transform 0.22s var(--stage-spring), border-color 0.22s var(--stage-spring), background 0.22s var(--stage-spring), box-shadow 0.22s var(--stage-spring);
+}
+
+.lesson-stages .stage-duel-option:hover:not(:disabled) {
+  transform: translateY(-2px);
+  border-color: var(--stage-accent);
+  box-shadow: var(--stage-shadow-md);
+}
+
+.lesson-stages .stage-duel-option:disabled { cursor: default; }
+.lesson-stages .stage-duel-option[data-feedback='right'] { border-color: var(--stage-emerald); background: var(--stage-emerald-soft); }
+.lesson-stages .stage-duel-option[data-feedback='wrong'] { border-color: var(--stage-rose); background: var(--stage-rose-soft); }
+.lesson-stages .stage-duel-option[data-feedback='dimmed'] { opacity: 0.5; }
+
+.lesson-stages .stage-duel-icon {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  background: var(--stage-surface-soft);
+  font-size: 20px;
+}
+
+.lesson-stages .stage-duel-option strong { font-size: 16px; font-weight: 700; }
+.lesson-stages .stage-duel-description { color: var(--stage-muted); font-size: 13px; line-height: 1.45; }
+.lesson-stages .stage-duel-gate { animation: stage-fade-up 0.35s var(--stage-spring); }
+
+.lesson-stages .stage-duel-reveal {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  animation: stage-fade-up 0.42s var(--stage-spring);
+}
+
+.lesson-stages .stage-duel-term {
+  padding: 0 0 1px;
+  border-bottom: 1.5px dashed rgb(79 70 229 / 55%);
+  color: var(--stage-accent);
+  background: transparent;
+  cursor: pointer;
+}
+
+.lesson-stages .stage-duel-term:hover { background: var(--stage-accent-soft); }
+
+.stage-duel-term-popover.stage-duel-term-popover {
+  width: min(300px, calc(100vw - 32px));
+  border: none;
+  border-radius: 14px;
+  padding: 14px 16px;
+  background: #18181b;
+  color: #fff;
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.stage-duel-term-popover strong { display: block; color: #a5b4fc; font-size: 12.5px; margin-bottom: 4px; }
+.stage-duel-term-popover p { margin: 0; }
+
+.lesson-stages .stage-duel-compare {
+  overflow: hidden;
+  border: 1px solid var(--stage-line);
+  border-radius: 16px;
+  background: var(--stage-surface);
+  box-shadow: var(--stage-shadow-sm);
+}
+
+.lesson-stages .stage-duel-compare-head,
+.lesson-stages .stage-duel-compare-row {
+  display: grid;
+  grid-template-columns: minmax(68px, 112px) minmax(0, 1fr) minmax(0, 1fr);
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 12px 16px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.lesson-stages .stage-duel-compare-head {
+  background: var(--stage-surface-soft);
+  border-bottom: 1px solid var(--stage-line);
+  color: var(--stage-ink-2);
+  font-size: 12.5px;
+  font-weight: 700;
+}
+
+.lesson-stages .stage-duel-compare-row {
+  padding-block: 13px;
+  border-bottom: 1px solid var(--stage-line-soft);
+  background: transparent;
+  font-size: 13.5px;
+  cursor: pointer;
+}
+
+.lesson-stages .stage-duel-compare-row:last-child { border-bottom: 0; }
+.lesson-stages .stage-duel-compare-row:hover { background: var(--stage-bg); }
+.lesson-stages .stage-duel-compare-row:nth-child(2) span:nth-child(2) { color: var(--stage-amber); font-weight: 600; }
+.lesson-stages .stage-duel-compare-row:nth-child(2) span:nth-child(3) { color: var(--stage-emerald); font-weight: 600; }
+.lesson-stages .stage-duel-mask { justify-self: start; padding: 2px 10px; border-radius: 999px; background: var(--stage-surface-soft); color: var(--stage-muted); font-size: 12px; }
+
+.lesson-stages .stage-duel-fold {
+  align-self: flex-start;
+  padding: 4px 0;
+  color: var(--stage-muted);
+  background: transparent;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.lesson-stages .stage-duel-narration {
+  margin: 0;
+  padding: 14px 16px;
+  border-radius: 12px;
+  color: var(--stage-ink-2);
+  background: var(--stage-surface-soft);
+  font-size: 13.5px;
+  line-height: 1.7;
+  animation: stage-fade-up 0.25s var(--stage-spring);
+}
+
+@media (max-width: 780px) {
+  .lesson-stages .stage-duel-options { grid-template-columns: minmax(0, 1fr); }
+  .lesson-stages .stage-duel-compare-head,
+  .lesson-stages .stage-duel-compare-row { grid-template-columns: 78px minmax(0, 1fr) minmax(0, 1fr); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lesson-stages .stage-duel-option { transition: none; }
+  .lesson-stages :is(.stage-duel-reveal, .stage-duel-gate, .stage-duel-narration) { animation: none; }
+}

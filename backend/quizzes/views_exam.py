@@ -154,7 +154,19 @@ class ExamDetailView(APIView):
 
     def get(self, request, pk):
         exam = get_object_or_404(QuizExam, pk=pk, user=request.user)
-        return Response(exam_result_payload(exam))
+        payload = exam_result_payload(exam)
+        for item in payload['results']:
+            if item['status'] != 'graded' or item['is_correct']:
+                continue
+            metadata = item['error_metadata']
+            diagnosis = metadata.get('misconception_diagnosis') if isinstance(metadata, dict) else None
+            if isinstance(diagnosis, dict):
+                for key in ('misconception_name', 'error_operation'):
+                    label = diagnosis.get(key)
+                    if isinstance(label, str) and label.strip():
+                        item['misconception_label'] = label.strip()
+                        break
+        return Response(payload)
 
 
 class ExamSubmissionView(APIView):

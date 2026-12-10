@@ -26,6 +26,7 @@ def client(user):
 def test_serializers_explicit_fields():
     for serializer in (
         serializers.CreateBuildSerializer, serializers.GraftBuildSerializer, serializers.BuildSummarySerializer,
+        serializers.LearnerSignalSerializer, serializers.AdjustBuildSerializer,
         serializers.RequirementIntakeSerializer, serializers.IntakeMessageSerializer,
         serializers.ModuleSerializer, serializers.AtomSerializer, serializers.AtomEdgeSerializer,
         serializers.StepAtomSerializer, serializers.StepSerializer, serializers.BlockSerializer,
@@ -948,7 +949,106 @@ def test_block_difficulty_summary_counts_distinct_atoms(study_block):
         'id', 'code', 'short_title', 'narrative_summary', 'core_question', 'structure_type', 'intra_lines',
         'layer', 'contraction_group',
         'is_entry_block', 'node_shape', 'order', 'difficulty_summary', 'steps', 'resources',
+        'materialization_status', 'materialization_error', 'priority', 'has_source_alignment',
     )
+
+
+@override_settings(ROOT_URLCONF='knowledge_builder.urls', UNIMIND_CONTENT_INSTITUTION_ID='global')
+@pytest.mark.parametrize('project_path', ['new_project', 'pending_project_path', 'pending_standalone_path'])
+def test_direct_project_block_quiz_activates_path_and_reuses_tasks(
+        client, user, study_block, project_path, monkeypatch, django_capture_on_commit_callbacks):
+    from ai_assistant.models import Conversation, LearningKnowledgeVersion, ProjectLearning, ProjectLearningEvent, ProjectLearningTask
+    from ai_assistant.services.learning_knowledge import knowledge_operation
+    from knowledge_builder.tasks import prepare_block_assessment
+
+    project = ConversationProject.objects.create(user=user, name='估值复习')
+    if project_path != 'pending_standalone_path':
+        study_block.build.project = project
+        study_block.build.save(update_fields=['project'])
+    if project_path != 'new_project':
+        state = ProjectLearning.objects.create(project=project, planning_enabled=True)
+        knowledge_operation(project, {'action': 'from_build', 'build_id': str(study_block.build_id),
+                                      'block_ids': [study_block.pk], 'revision': state.revision, 'depth': 'apply'})
+        state.refresh_from_db()
+        assert state.pending_plan.get('plan') and state.status != 'active'
+    else:
+        assert not ProjectLearning.objects.filter(project=project).exists()
+
+    monkeypatch.setattr('users.feature_access.has_learning_feature', lambda *args: True)
+    monkeypatch.setattr('ai_assistant.services.learning_tasks.has_learning_feature', lambda *args: True)
+    monkeypatch.setattr('knowledge_builder.tasks.prepare_block_assessment.delay', prepare_block_assessment)
+
+    generated_atoms = []
+
+    def generate(row, block, q_type, seen, source_context='', *, before_retry=None):
+        generated_atoms.append(row.atom_id)
+        return dict(stem=f'{row.atom.name}如何影响现值？', q_type=q_type,
+                    options={'A': '改变现值', 'B': '始终不变'}, correct_answer='A',
+                    grading_points='分析时间价值', subjective_type='short', question_id=None)
+
+    monkeypatch.setattr('knowledge_builder.block_assessments._generate_question', generate)
+    quiz_url = f'/{study_block.build_id}/blocks/{study_block.pk}/quiz/'
+    payload = {'project_id': project.pk, 'action': 'generate', 'mode': 'objective'}
+    with django_capture_on_commit_callbacks(execute=True):
+        first = client.post(quiz_url, payload, format='json')
+        repeated = client.post(quiz_url, payload, format='json')
+        for response in (first, repeated):
+            assert response.status_code == 200, response.data
+            assert response.data['preparation']['status'] == 'pending'
+
+    state = ProjectLearning.objects.get(project=project)
+    assert state.planning_enabled and state.status == 'active'
+    version = LearningKnowledgeVersion.objects.get(pk=state.plan['knowledge_path']['version_id'])
+    assert version.snapshot['builder']['build_id'] == str(study_block.build_id)
+    assert any(study_block.pk in node['builder_block_ids'] for node in version.snapshot['nodes'])
+
+    restored = client.post(quiz_url, {**payload, 'action': 'read'}, format='json')
+    reused = client.post(quiz_url, payload, format='json')
+    for response in (restored, reused):
+        assert response.status_code == 200, response.data
+        assert response.data['preparation']['status'] == 'completed'
+    assert restored.data['assessment']['id'] == reused.data['assessment']['id']
+    items = restored.data['assessment']['items']
+    assert {item['atom_id'] for item in items} == set(generated_atoms)
+    assert len(items) == len(generated_atoms) == ProjectLearningTask.objects.filter(project=project).count() == 4
+    assert ProjectLearningEvent.objects.filter(project=project, kind='block_prepare').count() == 1
+    assert not Conversation.objects.filter(project=project).exists()
+
+
+@override_settings(ROOT_URLCONF='knowledge_builder.urls')
+@pytest.mark.parametrize('foreign_owner', [False, True])
+def test_direct_project_block_quiz_rejects_unrelated_project(client, user, study_block, foreign_owner):
+    from ai_assistant.models import ProjectLearning, ProjectLearningEvent
+
+    project = ConversationProject.objects.create(user=user, name='本图谱项目')
+    study_block.build.project = project
+    study_block.build.save(update_fields=['project'])
+    other_user = get_user_model().objects.create_user(username='other_assessment_user') if foreign_owner else user
+    other_project = ConversationProject.objects.create(user=other_user, name='无关项目')
+
+    quiz_url = f'/{study_block.build_id}/blocks/{study_block.pk}/quiz/'
+    response = client.post(quiz_url, {'project_id': other_project.pk, 'action': 'generate'}, format='json')
+
+    assert response.status_code == 404, response.data
+    assert not ProjectLearning.objects.filter(project__in=[project, other_project]).exists()
+    assert not ProjectLearningEvent.objects.filter(project__in=[project, other_project]).exists()
+
+
+@override_settings(ROOT_URLCONF='knowledge_builder.urls', UNIMIND_CONTENT_INSTITUTION_ID='global')
+def test_direct_project_block_quiz_preserves_quiz_feature_gate(client, user, study_block, monkeypatch):
+    from ai_assistant.models import ProjectLearning, ProjectLearningEvent
+
+    project = ConversationProject.objects.create(user=user, name='本图谱项目')
+    study_block.build.project = project
+    study_block.build.save(update_fields=['project'])
+    monkeypatch.setattr('users.feature_access.has_learning_feature', lambda *args: False)
+
+    quiz_url = f'/{study_block.build_id}/blocks/{study_block.pk}/quiz/'
+    response = client.post(quiz_url, {'project_id': project.pk, 'action': 'generate'}, format='json')
+
+    assert response.status_code == 403, response.data
+    assert not ProjectLearning.objects.filter(project=project).exists()
+    assert not ProjectLearningEvent.objects.filter(project=project).exists()
 
 
 @override_settings(ROOT_URLCONF='knowledge_builder.urls', UNIMIND_CONTENT_INSTITUTION_ID='global')
@@ -1038,6 +1138,30 @@ def test_ensure_project_without_planner_still_activates_path(client, study_block
     assert response.status_code == 200, response.data
     assert response.data['status'] == 'active'
     assert response.data['conversation_id'] is None and response.data['bot_id'] is None
+
+
+@override_settings(ROOT_URLCONF='knowledge_builder.urls', UNIMIND_CONTENT_INSTITUTION_ID='global')
+def test_ensure_assessment_project_preserves_existing_block_conversation(client, user, study_block):
+    from ai_assistant.models import Bot, Conversation, ProjectLearning
+
+    bot = Bot.objects.create(name='小宇', bot_type='planner', system_prompt='学习教练')
+    project = ConversationProject.objects.create(user=user, name='本图谱项目')
+    study_block.build.project = project
+    study_block.build.save(update_fields=['project'])
+    block_chat = Conversation.objects.create(user=user, project=project, bot=bot, conversation_id=uuid4(),
+                                             knowledge_block_id=study_block.pk, title='B1 · 伴学')
+    state = ProjectLearning.objects.create(project=project, planning_enabled=False, last_conversation=block_chat)
+
+    path = f'/{study_block.build_id}/blocks/{study_block.pk}/resources/'
+    response = client.post(path, {'action': 'ensure_project', 'project_id': project.pk, 'assessment_only': True}, format='json')
+
+    assert response.status_code == 200, response.data
+    assert response.data['project_id'] == project.pk
+    assert response.data['status'] == 'active'
+    assert response.data['bot_id'] is None and response.data['conversation_id'] is None
+    assert list(project.conversations.values_list('pk', flat=True)) == [block_chat.pk]
+    state.refresh_from_db()
+    assert state.last_conversation_id == block_chat.pk
 
 
 @override_settings(ROOT_URLCONF='knowledge_builder.urls', UNIMIND_CONTENT_INSTITUTION_ID='global')

@@ -1,0 +1,176 @@
+:is(.stage-pitfall-pill, .stage-pitfall-drawer) {
+  --pitfall-line: #e4e4e7;
+  --pitfall-ink: #18181b;
+  --pitfall-secondary: #52525b;
+  --pitfall-amber: #d97706;
+  --pitfall-amber-soft: #fffbeb;
+  --pitfall-amber-border: #fde68a;
+  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  line-height: 1.6;
+}
+
+.stage-pitfall-pill {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border: 1px solid var(--pitfall-line);
+  border-radius: 999px;
+  background: #fff;
+  color: var(--pitfall-secondary);
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color 0.18s ease, background-color 0.18s ease, color 0.18s ease;
+}
+
+.stage-pitfall-pill:hover {
+  border-color: var(--pitfall-amber-border);
+  background: var(--pitfall-amber-soft);
+  color: var(--pitfall-amber);
+}
+
+.stage-pitfall-count {
+  display: inline-grid;
+  place-items: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--pitfall-amber-soft);
+  color: var(--pitfall-amber);
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.stage-pitfall-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 49;
+  background: rgba(24, 24, 27, 0.22);
+}
+
+.stage-pitfall-drawer {
+  position: fixed;
+  inset: 0 0 0 auto;
+  z-index: 50;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  width: min(380px, 92vw);
+  padding: 22px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-left: 1px solid var(--pitfall-line);
+  background: #fff;
+  color: var(--pitfall-ink);
+  box-shadow: 0 20px 48px rgba(24, 24, 27, 0.1);
+}
+
+.stage-pitfall-drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.stage-pitfall-drawer-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 800;
+}
+
+.stage-pitfall-close {
+  padding: 6px 11px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--pitfall-secondary);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.16s ease, color 0.16s ease;
+}
+
+.stage-pitfall-close:hover {
+  background: rgba(24, 24, 27, 0.05);
+  color: var(--pitfall-ink);
+}
+
+:is(.stage-pitfall-pill, .stage-pitfall-close):focus-visible {
+  outline: 2px solid #4f46e5;
+  outline-offset: 2px;
+}
+
+.stage-pitfall-description {
+  margin: 0;
+  color: #71717a;
+  font-size: 12.5px;
+}
+
+.stage-pitfall-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.stage-pitfall-entry {
+  padding: 13px 14px;
+  border: 1px solid var(--pitfall-amber-border);
+  border-radius: 12px;
+  background: var(--pitfall-amber-soft);
+  font-size: 13px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.stage-pitfall-entry strong {
+  display: block;
+  margin-bottom: 4px;
+  color: #92400e;
+}
+
+.stage-pitfall-entry p {
+  margin: 0;
+  white-space: pre-line;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-reduce-motion="true"]) .stage-pitfall-overlay[data-state="open"] {
+    animation: stage-pitfall-overlay-in 0.25s ease;
+  }
+
+  html:not([data-reduce-motion="true"]) .stage-pitfall-overlay[data-state="closed"] {
+    animation: stage-pitfall-overlay-out 0.25s ease;
+  }
+
+  html:not([data-reduce-motion="true"]) .stage-pitfall-drawer[data-state="open"] {
+    animation: stage-pitfall-drawer-in 0.32s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  html:not([data-reduce-motion="true"]) .stage-pitfall-drawer[data-state="closed"] {
+    animation: stage-pitfall-drawer-out 0.32s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+}
+
+@keyframes stage-pitfall-overlay-in { from { opacity: 0; } }
+@keyframes stage-pitfall-overlay-out { to { opacity: 0; } }
+@keyframes stage-pitfall-drawer-in { from { transform: translateX(100%); } }
+@keyframes stage-pitfall-drawer-out { to { transform: translateX(100%); } }
+
+@container um-zen-chat (width < 365px) {
+  .stage-pitfall-pill-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}

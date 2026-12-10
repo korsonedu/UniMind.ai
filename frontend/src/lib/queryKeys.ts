@@ -24,7 +24,7 @@ export const queryKeys = {
     linkedNote: (projectId: number, noteId: number | null) => ['workbench', projectId, 'linked-note', noteId] as const,
     sources: (projectId: number) => ['workbench', projectId, 'sources'] as const,
     courses: (projectId: number, search: string) => ['workbench', projectId, 'courses', search] as const,
-    source: (projectId: number, sourceId: string, status?: string, updatedAt?: string) =>
+    source: (projectId: number | undefined, sourceId: string, status?: string, updatedAt?: string) =>
       ['workbench', projectId, 'source', sourceId, status, updatedAt] as const,
     overview: (projectId: number, selection: string[][], generate: boolean) =>
       ['workbench', projectId, 'overview', selection, generate] as const,
@@ -32,6 +32,7 @@ export const queryKeys = {
   knowledgeBuilder: {
     list: (userId: number | undefined) => ['knowledge-builder', 'list', userId] as const,
     detail: (buildId: string) => ['knowledge-builder', 'detail', buildId] as const,
+    retention: (userId: number | undefined, buildId: string) => ['knowledge-builder', 'retention', userId, buildId] as const,
     status: (buildId: string) => ['knowledge-builder', 'status', buildId] as const,
   },
 };

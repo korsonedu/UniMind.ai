@@ -1,14 +1,15 @@
 import { defineContentScript } from 'wxt/utils/define-content-script';
 import { parseBilibiliVideoUrl } from '../collectors/bilibili';
-import { findPlayerVideo, observePlayerUi, readPlayerTitle } from '../collectors/playerUi';
+import { createVideoRescuePlayerUi, findPlayerVideo, observePlayerUi, readPlayerTitle } from '../collectors/playerUi';
 import {
   readPageMediaUpdate, requestPageMedia, sliceTranscriptWindow, type PageMediaData,
 } from '../collectors/transcriptWindow';
 import { parseYouTubeVideoUrl } from '../collectors/youtube';
 import { fullWorkbenchTranscript, readPlayerSubtitles } from '../collectors/workbenchVideo';
 import {
-  sendRuntimeMessage, UNIMIND_COLLECT_PAGE_SNAPSHOT, UNIMIND_GET_ACTIVE_VIDEO,
-  UNIMIND_COLLECT_WORKBENCH_VIDEO, UNIMIND_OPEN_SIDEPANEL, UNIMIND_SEEK_VIDEO, UNIMIND_VIDEO_STATE_CHANGED,
+  sendRuntimeMessage, TIMELINE_MARK_CONQUERED, UNIMIND_COLLECT_PAGE_SNAPSHOT, UNIMIND_COLLECT_WORKBENCH_VIDEO,
+  UNIMIND_GET_ACTIVE_VIDEO, UNIMIND_OPEN_SIDEPANEL, UNIMIND_SEEK_VIDEO, UNIMIND_VIDEO_STATE_CHANGED,
+  VIDEO_COLLECT_RESCUE_TRANSCRIPT, VIDEO_GET_PLAYBACK, VIDEO_PAUSE, VIDEO_RESUME,
   type BridgeMessage, type MessageResponses,
 } from '../shared/bridge';
 import type {
@@ -21,6 +22,8 @@ const MAX_BUFFERED_FRAMES = 8;
 const MAX_IMAGE_EDGE = 1280;
 const MAX_IMAGE_BYTES = 500 * 1024;
 const PAGE_MEDIA_TIMEOUT_MS = 2000;
+const RESCUE_WINDOW_SECONDS = 300;
+const RESCUE_MAX_CUES = 1000;
 const JPEG_PREFIX = 'data:image/jpeg;base64,';
 
 function readPosition(video: HTMLVideoElement | null): number {
@@ -104,6 +107,7 @@ export default defineContentScript({
   main(ctx) {
     const platform = /(?:^|\.)bilibili\.com$/i.test(location.hostname) ? 'bilibili' : 'youtube';
     const parseUrl = platform === 'bilibili' ? parseBilibiliVideoUrl : parseYouTubeVideoUrl;
+    const rescuePlayerUi = createVideoRescuePlayerUi(platform);
     let activeKey: string | null = null;
     let activeVideo: HTMLVideoElement | null = null;
     let activeSrc = '';
@@ -138,6 +142,7 @@ export default defineContentScript({
       const resetFrames = keyChanged || video !== activeVideo || src !== activeSrc || readPosition(video) < lastVideoTime;
       activeVideo = video;
       activeSrc = src;
+      rescuePlayerUi.sync(activeKey, video);
       if (resetFrames) clearFrames();
       lastVideoTime = readPosition(video);
 
@@ -186,6 +191,30 @@ export default defineContentScript({
         pendingMedia.set(requestId, finish);
         requestPageMedia(videoKey, requestId);
       });
+    }
+
+    function findVideoForKey(videoKey: string | undefined): HTMLVideoElement | null {
+      const descriptor = syncActiveVideo();
+      return descriptor && descriptor.video_key === videoKey ? activeVideo : null;
+    }
+
+    async function collectRescueTranscript(
+      videoKey: string | undefined, seconds: number | undefined,
+    ): Promise<MessageResponses[typeof VIDEO_COLLECT_RESCUE_TRANSCRIPT]> {
+      const video = findVideoForKey(videoKey);
+      if (!video || !videoKey || typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds < 0) return null;
+      const version = navigationVersion;
+      const slice = (segments: PageMediaData['segments']) =>
+        sliceTranscriptWindow(segments, seconds, RESCUE_WINDOW_SECONDS, 0, RESCUE_MAX_CUES);
+      const native = slice(pageMedia?.segments ?? []);
+      if (native.length) return { segments: native };
+      const player = slice(readPlayerSubtitles(video));
+      if (player.length) return { segments: player };
+
+      const collected = await collectPageMedia(videoKey);
+      if (findVideoForKey(videoKey) !== video || navigationVersion !== version) return null;
+      const segments = slice((collected ?? pageMedia)?.segments ?? []);
+      return { segments: segments.length ? segments : slice(readPlayerSubtitles(video)) };
     }
 
     async function collectWorkbenchVideo(): Promise<WorkbenchVideoSnapshot | null> {
@@ -257,6 +286,57 @@ export default defineContentScript({
           case UNIMIND_GET_ACTIVE_VIDEO:
             respond(syncActiveVideo());
             return;
+          case VIDEO_GET_PLAYBACK: {
+            const video = findVideoForKey(message.payload?.videoKey);
+            respond(video ? {
+              currentTime: readPosition(video),
+              paused: video.paused,
+              conqueredCount: rescuePlayerUi.conqueredCount(),
+            } : null);
+            return;
+          }
+          case VIDEO_PAUSE: {
+            const video = findVideoForKey(message.payload?.videoKey);
+            if (!video) {
+              respond({ ok: false });
+              return;
+            }
+            const wasPaused = video.paused;
+            video.pause();
+            rescuePlayerUi.showPaused();
+            respond({ ok: true, currentTime: readPosition(video), wasPaused });
+            return;
+          }
+          case VIDEO_RESUME: {
+            const { videoKey } = message.payload ?? {};
+            const video = findVideoForKey(videoKey);
+            if (!video) {
+              respond({ ok: false });
+              return;
+            }
+            const version = navigationVersion;
+            void video.play().then(() => {
+              const ok = findVideoForKey(videoKey) === video && navigationVersion === version;
+              if (ok) rescuePlayerUi.hidePaused();
+              respond({ ok });
+            }, () => respond({ ok: false }));
+            return true;
+          }
+          case TIMELINE_MARK_CONQUERED: {
+            const { videoKey, seconds, conceptTitle, kind } = message.payload ?? {};
+            const video = findVideoForKey(videoKey);
+            if (!video || typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds < 0 ||
+                typeof conceptTitle !== 'string' || !conceptTitle.trim()) {
+              respond({ ok: false });
+              return;
+            }
+            rescuePlayerUi.mark(seconds, conceptTitle, kind);
+            respond({ ok: true, conqueredCount: rescuePlayerUi.conqueredCount() });
+            return;
+          }
+          case VIDEO_COLLECT_RESCUE_TRANSCRIPT:
+            void collectRescueTranscript(message.payload?.videoKey, message.payload?.seconds).then(respond, () => respond(null));
+            return true;
           case UNIMIND_SEEK_VIDEO:
             syncActiveVideo();
             respond(seekVideo(activeVideo, message.payload?.seconds, clearFrames));
@@ -277,6 +357,9 @@ export default defineContentScript({
     ctx.addEventListener(document, 'seeking', event => {
       if (event.target === activeVideo) clearFrames();
     }, { capture: true });
+    ctx.addEventListener(document, 'play', event => {
+      if (event.target === activeVideo) rescuePlayerUi.hidePaused();
+    }, { capture: true });
     ctx.setInterval(syncActiveVideo, 700);
     ctx.setInterval(sampleFrame, FRAME_INTERVAL_MS);
     chrome.runtime.onMessage.addListener(onMessage);
@@ -287,6 +370,7 @@ export default defineContentScript({
     ctx.onInvalidated(() => {
       chrome.runtime.onMessage.removeListener(onMessage);
       removePlayerUi();
+      rescuePlayerUi.dispose();
       for (const finish of pendingMedia.values()) finish(null);
     });
     syncActiveVideo();

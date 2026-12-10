@@ -61,7 +61,6 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
   const personalSpace = isPersonalWorkspace();
-  const creatingPersonalProject = personalSpace && editing?.id === undefined;
   const newAction = searchParams.get('new');
   const planNewProject = searchParams.get('planning') === '1' || !personalSpace;
   useEffect(() => {
@@ -135,9 +134,6 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
         </Dialog.Content></Dialog.Portal>
       </Dialog.Root>
     </div>;
-  const projectInstructions = editing && <textarea aria-label={t(creatingPersonalProject ? '学习目标' : '项目背景与要求')}
-    maxLength={4000} rows={creatingPersonalProject ? 3 : isMobile ? 2 : 5} value={editing.instructions} disabled={controls.pending}
-    onChange={event => setEditing({ ...editing, instructions: event.target.value })} />;
   return <aside className="um-agent-sessions" aria-label={t('历史对话')}>
     <header><h2>{t('对话')}</h2>{directoryActions}</header>
     <nav aria-label={t('会话列表')}>
@@ -154,7 +150,7 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
           const generalSessions = otherSessions.filter(session => session.learningActivity?.block_id == null);
           return <section key={project.id} className="um-agent-project" aria-label={t('项目：{0}', { 0: project.name })}>
             <div className="um-agent-project-heading" data-current={controls.projectId === project.id}>
-              <button className="um-learning-project-disclosure" aria-label={t('{0}项目目录：{1}', { 0: closed ? t('展开') : t('收起'), 1: project.name })} aria-expanded={!closed} aria-controls={`${projectsId}-${project.id}`} onClick={() => setClosedProjects(previous => closed ? previous.filter(id => id !== project.id) : [...previous, project.id])}><CaretRight size={12} className="um-disclosure-chevron" /></button><button className="um-learning-project-entry" data-session-open title={project.name} onClick={() => controls.open(project.id)} aria-label={t('进入项目：{0}', { 0: project.name })}><Folder size={16} /><span>{project.name}</span></button>
+              <button className="um-learning-project-disclosure" aria-label={t('{0}项目目录：{1}', { 0: closed ? t('展开') : t('收起'), 1: project.name })} aria-expanded={!closed} aria-controls={`${projectsId}-${project.id}`} onClick={() => setClosedProjects(previous => closed ? previous.filter(id => id !== project.id) : [...previous, project.id])}><CaretRight size={12} className="um-disclosure-chevron" /></button><button className="um-learning-project-entry" data-session-open title={project.name} onClick={openGraph ?? (() => controls.open(project.id))} aria-label={t('进入项目：{0}', { 0: project.name })}><Folder size={16} /><span>{project.name}</span></button>
               <button className="um-agent-icon-button" data-session-new aria-label={t('在项目「{0}」中新建对话', { 0: project.name })} title={t('新建对话')} onClick={() => { setClosedProjects(previous => previous.filter(id => id !== project.id)); onNewInProject(project.id); }}><NotePencil size={17} /></button>
               <DropdownMenu><DropdownMenuTrigger asChild><button className="um-agent-icon-button" aria-label={t('项目菜单：{0}', { 0: project.name })}><DotsThree size={18} /></button></DropdownMenuTrigger><DropdownMenuContent className="um-native-menu" align="start" onCloseAutoFocus={event => { if (editing && !editing.closed) event.preventDefault(); }}>
                 <DropdownMenuItem data-session-new onSelect={() => { setClosedProjects(previous => previous.filter(id => id !== project.id)); onNewInProject(project.id); }}><NotePencil size={15} />{t('在项目中新建对话')}</DropdownMenuItem>
@@ -202,15 +198,13 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
         </header>
         {editing && <form onSubmit={async event => {
           event.preventDefault();
-          const saved = editing.id === undefined ? await controls.create(editing.name, editing.instructions, personalSpace || !!editing.planning) : await controls.update(editing.id, editing.name, editing.instructions);
+          const saved = editing.id === undefined ? await controls.create(editing.name, editing.instructions, !!editing.planning) : await controls.update(editing.id, editing.name, editing.instructions);
           if (saved) closeProjectEditor();
         }}>
           <div className="um-agent-project-fields">
-            <label>{t('项目名称')}<input autoFocus={!isMobile} required aria-label={t('项目名称')} placeholder={t(creatingPersonalProject ? '给这个项目起个名字' : '例如：金融学考研复习')} maxLength={60} value={editing.name} disabled={controls.pending} onChange={event => setEditing({ ...editing, name: event.target.value })} /></label>
-            <label className={creatingPersonalProject ? 'um-agent-project-goal' : undefined}>
-              {t(creatingPersonalProject ? '学习目标（选填）' : '项目背景与要求（选填）')}{projectInstructions}
-            </label>
-            {!personalSpace && editing.id === undefined && <fieldset className="um-project-mode" disabled={controls.pending}>
+            <label>{t('项目名称')}<input autoFocus={!isMobile} required aria-label={t('项目名称')} placeholder={t('例如：金融学考研复习')} maxLength={60} value={editing.name} disabled={controls.pending} onChange={event => setEditing({ ...editing, name: event.target.value })} /></label>
+            <label>{t('项目背景与要求（选填）')}<textarea aria-label={t('项目背景与要求')} maxLength={4000} rows={isMobile ? 2 : 5} value={editing.instructions} disabled={controls.pending} onChange={event => setEditing({ ...editing, instructions: event.target.value })} /></label>
+            {editing.id === undefined && <fieldset className="um-project-mode" disabled={controls.pending}>
               <legend>{t('项目模式')}</legend>
               <label><input type="radio" name="project-mode" checked={!editing.planning} onChange={() => setEditing({ ...editing, planning: false })} />{t('自由对话')}</label>
               <label><input type="radio" name="project-mode" checked={!!editing.planning} onChange={() => setEditing({ ...editing, planning: true })} />{t('规划模式')}</label>

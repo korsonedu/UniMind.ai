@@ -158,6 +158,39 @@ describe('项目知识关系', () => {
     expect(onOpenGeneralChat).toHaveBeenCalledOnce();
   });
 
+  it('用服务端舞台状态解锁后续节点，并区分初通、到期和长期掌握', async () => {
+    const previewTree = { ...tree, requirements: { stage_preview: 'finance_431_stage_preview' },
+      blocks: [tree.blocks[0], { ...tree.blocks[1], layer: 2 }], block_edges: [{
+        id: 1, from_block: 10, to_block: 20, edge_kind: 'unidirectional' as const, is_retained: true,
+        directness_score: 1, hard_constraint_count: 0, hard_net: 0, similarity: 0, exclusion_reason: '', rationale: '',
+      }],
+    };
+    vi.mocked(getKnowledgeBuildDetail).mockResolvedValue(previewTree);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const onOpenBlockChat = vi.fn();
+    const graph = (stageProgress?: ProjectLearning['stage_progress']) => <QueryClientProvider client={client}>
+      <ProjectKnowledgeGraph project={{ ...project, knowledge: undefined, stage_progress: stageProgress }} buildId={buildId}
+        mode="workbench" onProposal={vi.fn()} onOpenBlockChat={onOpenBlockChat} />
+    </QueryClientProvider>;
+    const view = render(graph());
+    const locked = await screen.findByRole<HTMLButtonElement>('button', { name: /债券久期.*前置锁定/ });
+    expect(locked.disabled).toBe(true);
+    view.rerender(graph({ 10: { status: 'partial' } }));
+    expect(locked.disabled).toBe(true);
+
+    view.rerender(graph({ 10: { status: 'initial' } }));
+    expect(screen.getByRole('button', { name: /现金流折现.*初通完成/ })).toBeTruthy();
+    const unlocked = screen.getByRole<HTMLButtonElement>('button', { name: /债券久期.*可学/ });
+    expect(unlocked.disabled).toBe(false);
+    fireEvent.click(unlocked);
+    expect(onOpenBlockChat).toHaveBeenCalledWith(20, expect.objectContaining({ id: 20 }));
+
+    view.rerender(graph({ 10: { status: 'due', review_atom_id: 101 } }));
+    expect(screen.getByRole('button', { name: /现金流折现.*待闭卷回血/ })).toBeTruthy();
+    view.rerender(graph({ 10: { status: 'mastered' } }));
+    expect(screen.getByRole('button', { name: /现金流折现.*长期掌握/ })).toBeTruthy();
+  });
+
   it('用当前项目和原学习深度生成待确认方案', async () => {
     const pendingPlan = { ...project, revision: 7, pending_plan: { reason: '根据新目标调整范围' } };
     vi.mocked(api.post).mockResolvedValue({ data: pendingPlan });

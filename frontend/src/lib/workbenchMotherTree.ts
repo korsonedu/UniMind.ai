@@ -12,7 +12,8 @@ import type { CreateMotherTreePayload, GraftMotherTreeResponse, ProjectMotherTre
 
 const POLL_DELAY = 2500;
 
-export const isBuildingMotherTree = ({ status }: ProjectMotherTreeSummary) => status === 'PENDING' || status === 'RUNNING';
+export const isBuildingMotherTree = ({ status }: ProjectMotherTreeSummary) =>
+  status === 'PENDING' || status === 'RUNNING' || status === 'STREAMING';
 
 export const isStoppedMotherTree = ({ status }: ProjectMotherTreeSummary) =>
   status === 'FAILED' || status === 'PAUSED' || status === 'CANCELLED';
@@ -46,7 +47,8 @@ export function useWorkbenchMotherTrees(projectId: number) {
       const updates = new Map(results.flatMap(result => result.status === 'fulfilled' ? [[result.value.id, result.value] as const] : []));
       client.setQueryData<ProjectMotherTreeSummary[]>(key, rows => rows?.map(row =>
         requested.get(row.id) === row ? updates.get(row.id) ?? row : row));
-      if ([...updates.values()].some(row => row.status === 'COMPLETED')) {
+      if ([...updates.values()].some(row =>
+        row.status !== requested.get(row.id)?.status && (row.status === 'STREAMING' || row.status === 'COMPLETED'))) {
         void client.invalidateQueries({ queryKey: learningKey(userId, projectId) }, { cancelRefetch: false });
       }
       setPollError(results.some(result => result.status === 'rejected'));

@@ -12,18 +12,29 @@ import { RightSidebarLayoutContext } from '@/components/WorkspaceContext';
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { useBlocker, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { toast } from 'sonner';
-import { FilePlus, FolderPlus, Notebook as NotebookIcon, MagnifyingGlass, ArrowClockwise, ArrowCounterClockwise, ClockCounterClockwise, DownloadSimple, Export, Folders, FunnelX, NotePencil, PencilSimple, Stack, Star, Trash, SidebarSimple, DotsThree, Plus, CaretDown, X } from '@phosphor-icons/react';
-import { notesApi, notebookPath, type Note, type Notebook } from '@/lib/notes';
+import { FilePlus, FolderPlus, Notebook as NotebookIcon, MagnifyingGlass, ArrowClockwise, ArrowCounterClockwise, ClockCounterClockwise, DownloadSimple, Export, Folders, FunnelX, NotePencil, PencilSimple, Stack, Star, Trash, SidebarSimple, DotsThree, Plus, CaretDown, X, ShieldCheck, Lightning } from '@phosphor-icons/react';
+import { AUTO_CAPTURE_TAG, filterAutoCaptured, notesApi, notebookPath, type Note, type Notebook } from '@/lib/notes';
 import { cacheNote, cacheNotebooks, cacheNotes, cacheTags, flushOfflineOutbox, getCachedNote, loadOfflineCache, offlineCacheSupported } from '@/lib/offlineData';
 import { useAuthStore } from '@/store/useAuthStore';
 import NoteEditor from './NoteEditor';
 import NoteAISettings from './NoteAISettings';
+import AutoCaptureArchive, { type ArchiveKindFilter } from './AutoCaptureArchive';
+import EmergencyKitModal from './EmergencyKitModal';
 import { ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuSub, ContextMenuSubTrigger, ContextMenuSubContent } from '@/components/ui/context-menu';
 import { Collapse } from '@/components/ui/collapse';
 import { WorkspaceTrail } from '@/components/WorkspaceTrail';
 import NoteDialog, { type NoteDialogOptions } from './NoteDialog';
 import { useNoteSave } from './useNoteSave';
 import '@/styles/notes.css';
+
+const quickViews = [
+  ['all', '全部', Stack],
+  ['recent', '最近', ClockCounterClockwise],
+  ['favorite', '收藏', Star],
+  ['trash', '回收站', Trash],
+  ['archive', '自动防坑档案', ShieldCheck],
+] as const;
+type NotesView = typeof quickViews[number][0];
 
 function filterCachedNotes(notes: Note[], filters: { query: string; folder: string; tag: string; view: string }) {
   return notes.filter(note => {
@@ -71,7 +82,9 @@ export default function NotesPage() {
   const [query, setQuery] = useState('');
   const [folder, setFolder] = useState('');
   const [tag, setTag] = useState('');
-  const [view, setView] = useState<'all' | 'favorite' | 'recent' | 'trash'>('all');
+  const [view, setView] = useState<NotesView>('all');
+  const [archiveKind, setArchiveKind] = useState<ArchiveKindFilter>('');
+  const [kit, setKit] = useState<{ notebook: Notebook | null; trigger: HTMLButtonElement } | null>(null);
   const [mobileView, setMobileView] = useState<'directory' | 'editor'>(id ? 'editor' : 'directory');
   const [refresh, setRefresh] = useState(0);
   const [loading, setLoading] = useState(!!id);
@@ -150,7 +163,8 @@ export default function NotesPage() {
     const unsubscribe = subscribeOffline(reconnect);
     return () => { active = false; window.removeEventListener('online', reconnect); unsubscribe(); };
   }, [userId, reload, syncSaved]);
-  const listKey = JSON.stringify([query, folder, tag, view, refresh]);
+  const listTag = view === 'archive' ? AUTO_CAPTURE_TAG : tag;
+  const listKey = JSON.stringify([query, folder, listTag, view, refresh]);
   const [previousListKey, setPreviousListKey] = useState(listKey);
   if (previousListKey !== listKey) {
     setPreviousListKey(listKey); setListLoading(true); setListError('');
@@ -161,7 +175,7 @@ export default function NotesPage() {
       void loadOfflineCache(userId).then(cached => {
         if (controller.signal.aborted) return;
         // The cache is already on disk; applying it after the async read is the offline path.
-        if (cached) { setItems(filterCachedNotes(cached.notes, { query, folder, tag, view })); setOfflineMode(true); setListError(''); }
+        if (cached) { setItems(filterCachedNotes(cached.notes, { query, folder, tag: listTag, view })); setOfflineMode(true); setListError(''); }
         else setListError(t('离线，且没有本地缓存。'));
       }).finally(() => { if (!controller.signal.aborted) setListLoading(false); });
       return () => controller.abort();
@@ -170,23 +184,23 @@ export default function NotesPage() {
       const params: Record<string, string> = {};
       if (query) params.q = query;
       if (folder) params.notebook = folder;
-      if (tag) params.tag = tag;
+      if (listTag) params.tag = listTag;
       if (view === 'favorite') params.favorite = '1';
       if (view === 'trash') params.trash = '1';
       void notesApi.list(params, controller.signal).then(result => {
         if (controller.signal.aborted) return;
         setItems(result); setOfflineMode(false); setListError('');
-        if (userId) void cacheNotes(userId, result, !query && !folder && !tag && view === 'all');
+        if (userId) void cacheNotes(userId, result, !query && !folder && !listTag && view === 'all');
       }).catch(async () => {
         if (controller.signal.aborted) return;
         const cached = userId ? await loadOfflineCache(userId) : null;
         if (controller.signal.aborted) return;
-        if (cached) { setItems(filterCachedNotes(cached.notes, { query, folder, tag, view })); setOfflineMode(true); setListError(''); }
+        if (cached) { setItems(filterCachedNotes(cached.notes, { query, folder, tag: listTag, view })); setOfflineMode(true); setListError(''); }
         else setListError(t('搜索失败，请重试。'));
       }).finally(() => { if (!controller.signal.aborted) setListLoading(false); });
     }, query ? 220 : 0);
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [query, folder, tag, view, refresh, userId]);
+  }, [query, folder, listTag, view, refresh, userId]);
   const [previousId, setPreviousId] = useState(id);
   if (previousId !== id) {
     setPreviousId(id); setDialog(null); setPageError(''); setLoading(!!id);
@@ -230,6 +244,17 @@ export default function NotesPage() {
     try { await flush(); await work(); } catch (cause) { toast.error(cause instanceof Error ? cause.message : t('操作失败，请重试。')); } finally { if (mounted.current) setBusy(false); }
   };
   const open = (target: number) => { navigate(`/notes/${target}`); setMobileView('editor'); };
+  const chooseView = (target: NotesView) => {
+    setView(target);
+    if (target !== 'archive') return;
+    if (view !== 'archive') {
+      setFolder('');
+      setTag('');
+      setArchiveKind('');
+    }
+    setDirectoryHidden(false);
+    if (id) navigate('/notes');
+  };
   const createNote = () => void run(async () => {
     const created = await notesApi.create(folder && folder !== 'unfiled' ? Number(folder) : null);
     setView('all'); reload(); navigate(`/notes/${created.id}`, { replace: createOnOpen }); setMobileView('editor');
@@ -289,6 +314,21 @@ export default function NotesPage() {
     </div>{notebooks.some(child => child.parent === book.id) && <Collapse open={!collapsed.has(book.id)}><div>{tree(book.id, depth + 1)}</div></Collapse>}
   </div>);
   const orderedItems = [...items].sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+  const archiveHome = view === 'archive' && !id && !isPhone;
+  const shownItems = view === 'archive' ? filterAutoCaptured(orderedItems, archiveKind) : orderedItems;
+  const archive = <AutoCaptureArchive
+    notes={shownItems} kind={archiveKind} onKindChange={setArchiveKind} onOpen={open}
+    notebooks={notebooks} loading={listLoading} unavailable={!!listError} filtered={!!(query || folder)} disabled={busy}
+  />;
+  const emergencyKitButton = (compact = false) => (
+    <button type="button" className="notes-emergency-cta" aria-label={t('生成我的 10 分钟急救包')} title={t('生成我的 10 分钟急救包')}
+      data-compact={compact || undefined} disabled={busy || loading || offlineMode} onClick={event => {
+        const notebook = selectedNotebook ?? notebooks.find(book => book.id === note?.notebook) ?? null;
+        setKit({ notebook, trigger: event.currentTarget });
+      }}>
+      <Lightning size={16} weight="fill" aria-hidden="true" /><span>{t('生成我的 10 分钟急救包')}</span>
+    </button>
+  );
   const hasFilters = Boolean(folder || tag || view !== 'all');
   const phoneDirectoryLabel = view === 'trash'
     ? t('回收站')
@@ -296,9 +336,11 @@ export default function NotesPage() {
       ? t('收藏')
       : view === 'recent'
         ? t('最近')
-        : folder === 'unfiled'
-          ? t('未分类')
-          : selectedNotebook?.name || t('笔记');
+        : view === 'archive'
+          ? t('自动防坑档案')
+          : folder === 'unfiled'
+            ? t('未分类')
+            : selectedNotebook?.name || t('笔记');
   const noteActions = note && !pageError ? [
     { label: t('导出笔记'), icon: Export, danger: false, run: () => void run(() => notesApi.export('items', note.id)) },
     ...(note.deleted_at ? [{ label: t('恢复笔记'), icon: ArrowCounterClockwise, danger: false, run: () => void run(async () => { load(await notesApi.restore(note.id)); setView('all'); reload(); }) }] : []),
@@ -333,7 +375,13 @@ export default function NotesPage() {
         <label className="notes-search"><MagnifyingGlass size={16} /><input ref={phoneSearchInputRef} aria-label={t('搜索全部笔记标题和正文')} placeholder={t('搜索标题、正文')} value={query} onChange={e => setQuery(e.target.value)} />{isPhone && (phoneSearchOpen || query) && <button type="button" className="notes-phone-search-clear" aria-label={t('关闭搜索')} onClick={() => { setQuery(''); setPhoneSearchOpen(false); }}><X size={15} /></button>}</label>
       </div>
       <div id={filtersId} className="notes-directory-filters" hidden={isPhone}>
-      <div className="notes-quickviews">{(['all', 'recent', 'favorite', 'trash'] as const).map(value => <button key={value} aria-label={({ all: t('全部'), recent: t('最近'), favorite: t('收藏'), trash: t('回收站') })[value]} title={({ all: t('全部'), recent: t('最近'), favorite: t('收藏'), trash: t('回收站') })[value]} aria-pressed={view === value} onClick={() => setView(value)}>{({ all: <Stack size={19} />, recent: <ClockCounterClockwise size={19} />, favorite: <Star size={19} />, trash: <Trash size={19} /> })[value]}</button>)}</div>
+      <div className="notes-quickviews">
+        {quickViews.map(([value, label, Icon]) => (
+          <button key={value} type="button" className={value === 'archive' ? 'notes-archive-entry' : undefined} aria-label={t(label)} title={t(label)} aria-pressed={view === value} onClick={() => chooseView(value)}>
+            <Icon size={19} aria-hidden="true" />{value === 'archive' && <span>{t(label)}</span>}
+          </button>
+        ))}
+      </div>
       <div className="notes-tree"><button className={`notes-tree-root ${folder === '' ? 'is-active' : ''}`} onClick={() => setFolder('')}>{t('所有笔记本')}</button><button className={`notes-tree-root ${folder === 'unfiled' ? 'is-active' : ''}`} onClick={() => setFolder('unfiled')}>{t('未分类')}</button>{tree(null)}</div>
       {selectedNotebook && <details className="notes-book-actions"><summary>{selectedNotebook.name}</summary><div className="notes-book-toolbar">
         <button aria-label={t('重命名笔记本')} title={t('重命名')} disabled={busy} onClick={() => setDialog({ title: t('笔记本名称'), initialValue: selectedNotebook.name, onConfirm: name => void run(() => changeNotebook({ name })) })}><PencilSimple size={18} /></button>
@@ -341,18 +389,18 @@ export default function NotesPage() {
         <button aria-label={t('导出笔记本')} title={t('导出 ZIP')} disabled={busy} onClick={() => void run(() => notesApi.export('notebooks', selectedNotebook.id))}><Export size={18} /></button>
         <button aria-label={t('删除笔记本')} title={t('删除笔记本')} className="notes-danger" disabled={busy} onClick={() => setDialog({ title: t('删除笔记本？'), description: t('笔记和子目录移到上一级。'), confirmText: t('删除'), destructive: true, onConfirm: () => void run(async () => { await notesApi.removeNotebook(selectedNotebook.id); setFolder(selectedNotebook.parent ? String(selectedNotebook.parent) : ''); if (note?.notebook === selectedNotebook.id) load(await notesApi.get(note.id)); reload(); }) })}><Trash size={18} /></button>
       </div></details>}
-      <div className="notes-filters"><SelectField aria-label={t('按标签筛选')} value={tag} onValueChange={value => setTag(value)}><SelectOption value="">{t('所有标签')}</SelectOption>{tags.map(label => <SelectOption key={label.id} value={label.name}>{label.name}</SelectOption>)}</SelectField></div>
+      {view !== 'archive' && <div className="notes-filters"><SelectField aria-label={t('按标签筛选')} value={tag} onValueChange={value => setTag(value)}><SelectOption value="">{t('所有标签')}</SelectOption>{tags.map(label => <SelectOption key={label.id} value={label.name}>{label.name}</SelectOption>)}</SelectField></div>}
       </div>
       {(query || hasFilters) && (
         <div className="notes-phone-active-bar">
-          <span>{tag ? `#${tag}` : phoneDirectoryLabel} · {listLoading ? t('加载中…') : t('{0} 篇', { 0: items.length })}</span>
+          <span>{tag ? `#${tag}` : phoneDirectoryLabel} · {listLoading ? t('加载中…') : t('{0} 篇', { 0: shownItems.length })}</span>
           <button type="button" aria-label={t('清除筛选')} title={t('清除筛选')} className="notes-clear-filters" onClick={() => { setQuery(''); setFolder(''); setTag(''); setView('all'); setPhoneSearchOpen(false); }}><FunnelX size={14} />{isPhone && <span>{t('清除筛选')}</span>}</button>
         </div>
       )}
-      <div className="notes-list-heading" data-default={!query && !hasFilters && !listLoading || undefined}><span>{view === 'trash' ? t('回收站') : selectedNotebook?.name || t('笔记')}</span><small>{listLoading ? t('加载中…') : t('{0} 篇', { 0: items.length })}</small></div>
+      <div className="notes-list-heading" data-default={!query && !hasFilters && !listLoading || undefined}><span>{view === 'archive' ? selectedNotebook?.name || t('自动防坑档案') : view === 'trash' ? t('回收站') : selectedNotebook?.name || t('笔记')}</span><small>{listLoading ? t('加载中…') : t('{0} 篇', { 0: shownItems.length })}</small></div>
       {offlineMode && <p className="mx-4 mt-2 rounded-lg bg-muted px-3 py-2 text-xs leading-5 text-muted-foreground" role="status">{t('离线模式：显示本地缓存，笔记修改会在联网后同步。')}</p>}
       {listError && <p className="notes-error" role="alert">{listError}<button onClick={reload}>{t('重试')}</button></p>}
-      <div className="notes-list" aria-busy={listLoading}>{orderedItems.map(item => isPhone ? (
+      {view === 'archive' && isPhone ? archive : !archiveHome && <div className="notes-list" aria-busy={listLoading}>{shownItems.map(item => isPhone ? (
         <article key={item.id} className={`notes-phone-card um-m-card${item.id === note?.id ? ' is-active' : ''}`}>
           <div className="notes-phone-card-head">
             <time className="notes-phone-card-time" dateTime={item.updated_at}>
@@ -394,8 +442,8 @@ export default function NotesPage() {
           <ContextMenuSeparator />
           <ContextMenuItem disabled={busy || offlineMode} className="text-destructive focus:text-destructive" onSelect={() => removeNote(item)}><Trash size={16} />{item.deleted_at ? t('永久删除') : t('移入回收站')}</ContextMenuItem>
         </ContextMenuContent>
-      </ContextMenu>)}{!listLoading && !items.length && !listError && <p className="notes-empty">{view === 'trash' ? t('回收站是空的。') : t('没有匹配的笔记。')}{view !== 'trash' && <button onClick={createNote}>{t('写一篇新笔记')}</button>}</p>}</div>
-      {isPhone && (
+      </ContextMenu>)}{!listLoading && !shownItems.length && !listError && view !== 'archive' && <p className="notes-empty">{view === 'trash' ? t('回收站是空的。') : t('没有匹配的笔记。')}{view !== 'trash' && <button onClick={createNote}>{t('写一篇新笔记')}</button>}</p>}</div>}
+      {isPhone && view !== 'archive' && (
         <div className="notes-phone-dock">
           <button type="button" className="notes-phone-fab" disabled={busy} onClick={createNote} aria-label={t('新建笔记')}>
             <Plus size={18} weight="regular" />
@@ -405,7 +453,7 @@ export default function NotesPage() {
       )}
     </aside>
   );
-  return <div className={`notes-workspace notes-page notes-mobile-${mobileView}`} data-directory-hidden={!useUnifiedSidebar && directoryHidden} data-unified-sidebar={useUnifiedSidebar || undefined}>
+  return <div className={`notes-workspace notes-page notes-mobile-${mobileView}`} data-directory-hidden={!useUnifiedSidebar && directoryHidden} data-unified-sidebar={useUnifiedSidebar || undefined} data-archive-home={archiveHome || undefined}>
     <nav className="notes-mobile-tabs" aria-label={t('笔记视图')}><button aria-label={t('目录')} title={t('目录')} aria-pressed={mobileView === 'directory'} onClick={() => { setMobileView('directory'); setDirectoryHidden(false); }}><Folders size={20} /></button><button aria-label={t('笔记')} title={t('笔记')} aria-pressed={mobileView === 'editor'} disabled={!note} onClick={() => { setMobileView('editor'); setDirectoryHidden(true); }}><NotePencil size={20} /></button></nav>
     {useUnifiedSidebar ? <WorkspaceSidebar>{directory}</WorkspaceSidebar> : directory}
     <main className="notes-main" aria-busy={loading}>
@@ -420,14 +468,9 @@ export default function NotesPage() {
             </PopoverTrigger>
             <PopoverContent align="start" side="bottom" sideOffset={8} className="um-native-menu notes-phone-filter-popover">
               <div className="notes-phone-filter-views" role="group" aria-label={t('笔记视图')}>
-                {([
-                  ['all', t('全部'), Stack],
-                  ['recent', t('最近'), ClockCounterClockwise],
-                  ['favorite', t('收藏'), Star],
-                  ['trash', t('回收站'), Trash],
-                ] as const).map(([value, label, Icon]) => (
-                  <button key={value} type="button" aria-pressed={view === value} onClick={() => { setView(value); setFiltersOpen(false); }}>
-                    <Icon size={15} /><span>{label}</span>
+                {quickViews.map(([value, label, Icon]) => (
+                  <button key={value} type="button" className={value === 'archive' ? 'notes-archive-entry' : undefined} aria-pressed={view === value} onClick={() => { chooseView(value); setFiltersOpen(false); }}>
+                    <Icon size={15} aria-hidden="true" /><span>{t(label)}</span>
                   </button>
                 ))}
               </div>
@@ -446,7 +489,7 @@ export default function NotesPage() {
                   ))}
                 </div>
               </div>
-              {tags.length > 0 && (
+              {view !== 'archive' && tags.length > 0 && (
                 <div className="notes-phone-filter-section">
                   <div className="notes-phone-filter-section-head"><span>{t('所有标签')}</span></div>
                   <div className="notes-phone-filter-tags">
@@ -460,6 +503,7 @@ export default function NotesPage() {
             </PopoverContent>
           </Popover>
           <div className="notes-phone-toolbar-actions">
+            {emergencyKitButton()}
             <button type="button" className="um-agent-icon-button" aria-label={t('搜索笔记')} aria-pressed={phoneSearchOpen} onClick={() => {
               setPhoneSearchOpen(open => {
                 const next = !open;
@@ -474,6 +518,7 @@ export default function NotesPage() {
             {note ? `${t(status)}${dirty && status === '已保存' ? t(' · 未保存') : ''}` : ''}
           </span>
           <div className="notes-phone-toolbar-actions">
+            {emergencyKitButton(true)}
             {note && !pageError && !note.deleted_at && !citedLine && <button type="button" className="notes-phone-done"
               onMouseDown={event => event.preventDefault()} disabled={busy} onClick={() => {
                 if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
@@ -501,9 +546,10 @@ export default function NotesPage() {
               setMobileView(hidden ? 'editor' : 'directory');
             }
           }}><SidebarSimple size={18} /></button>}
-          <WorkspaceTrail title={note?.title || (note ? t('未命名笔记') : t('全部笔记'))} crumbs={[{ label: t('笔记'), to: '/notes' }, ...(note ? [{ label: notebookPath(note.notebook, notebooks) }] : [])]} />
+          <WorkspaceTrail title={note?.title || (note ? t('未命名笔记') : t(view === 'archive' ? '自动防坑档案' : '全部笔记'))} crumbs={[{ label: t('笔记'), to: '/notes' }, ...(note ? [{ label: notebookPath(note.notebook, notebooks) }] : [])]} />
           <div>
             <span aria-live="polite" className="notes-save-status">{note ? `${t(status)}${dirty && status === '已保存' ? t(' · 未保存') : ''}` : ''}</span>
+            {emergencyKitButton()}
             {noteActions.map(action => <button key={action.label} type="button" aria-label={action.label} title={action.label} disabled={busy} className={action.danger ? 'notes-danger' : undefined} onClick={action.run}><action.icon size={19} /></button>)}
           </div>
         </>}
@@ -520,8 +566,12 @@ export default function NotesPage() {
             <CitationLines content={note.content} line={citedVersion === note.version ? citedLine : null} />
           </> : <NoteEditor key={`${note.id}:${documentKey}`} note={note} notebooks={notebooks} onChange={change} onOpen={open} />}
         </div>
-      </> : !loading && !pageError && <div className="notes-welcome"><NotebookIcon size={34} weight="thin" /><button onClick={createNote}>{t('写一篇笔记')}</button></div>}
+      </> : !loading && !pageError && (archiveHome ? archive : <div className="notes-welcome"><NotebookIcon size={34} weight="thin" /><button onClick={createNote}>{t('写一篇笔记')}</button></div>)}
     </main>
+    {kit && <EmergencyKitModal notebook={kit.notebook} trigger={kit.trigger} onClose={() => setKit(null)} onSaved={saved => {
+      if (userId) void cacheNote(userId, saved);
+      reload();
+    }} />}
     <NoteAISettings onboarding />
     {dialog && <NoteDialog {...dialog} onClose={() => setDialog(null)} />}
   </div>;

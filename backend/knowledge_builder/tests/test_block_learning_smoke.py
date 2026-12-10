@@ -5,6 +5,7 @@ from unittest.mock import patch
 from django.db import connection
 from django.test import override_settings
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 from rest_framework.test import APITestCase
 
 from ai_assistant.models import ConversationProject, ProjectLearning, ProjectLearningEvent, ProjectLearningTask
@@ -66,13 +67,18 @@ class BlockLearningSmoke(APITestCase):
 
     def finish(self, assessment, assistance='independent'):
         for item in assessment['items']:
-            task = item['task']
-            with patch('quizzes.views_exam.dispatch_exam_grading'), self.captureOnCommitCallbacks(execute=True):
-                response = self.client.post('/api/quizzes/submit-exam/', {'learning_task_id': task['id'], 'submission_id': task['id'],
-                    'assistance': assistance, 'answers': [{'question_id': 0, 'answer': 'A'}]}, format='json')
-            self.assertEqual(response.status_code, 202, response.data)
-            with patch('quizzes.ai_workflow._queue_experience_verification'), self.captureOnCommitCallbacks(execute=True):
-                run_exam_grading(self.user.pk, response.data['exam_id'])
+            self.grade_answer(item['task'], 'A', assistance)
+
+    def grade_answer(self, task, answer, assistance='independent'):
+        payload = {'learning_task_id': task['id'], 'submission_id': task['id'], 'assistance': assistance,
+                   'answers': [{'question_id': task['payload']['questions'][0]['id'], 'answer': answer}]}
+        with patch('quizzes.views_exam.dispatch_exam_grading'), self.captureOnCommitCallbacks(execute=True):
+            response = self.client.post('/api/quizzes/submit-exam/', payload, format='json')
+        self.assertEqual(response.status_code, 202, response.data)
+        exam_id = response.data['exam_id']
+        with patch('quizzes.ai_workflow._queue_experience_verification'), self.captureOnCommitCallbacks(execute=True):
+            run_exam_grading(self.user.pk, exam_id)
+        return exam_id
 
     def enqueue_assessment(self):
         with patch('knowledge_builder.tasks.prepare_block_assessment.delay') as dispatch, self.captureOnCommitCallbacks(execute=True):
@@ -440,6 +446,93 @@ class BlockLearningSmoke(APITestCase):
         self.assertEqual(ProjectLearningTask.objects.filter(project=self.project).count(), 4)
         self.assertNotEqual(state['recommendations'][0]['node_id'], f'kb_{self.block.pk}')
 
+    def test_one_answer_is_graded_archived_and_restored_before_the_next(self):
+        assessment = self.assessment().data['assessment']
+        first, second = assessment['items']
+
+        exam_id = self.grade_answer(first['task'], 'B')
+        result = self.client.get(f'/api/quizzes/exams/{exam_id}/')
+        self.assertEqual(result.status_code, 200, result.data)
+        (graded,) = result.data['results']
+        self.assertEqual((graded['user_answer'], graded['correct_answer'], graded['is_correct']), ('B', 'A', False))
+
+        resumed = self.assessment(retest=True)
+        self.assertEqual(resumed.status_code, 200, resumed.data)
+        self.assertEqual(ProjectLearningEvent.objects.filter(project=self.project, kind='block_prepare').count(), 1)
+        restored = resumed.data
+        current = restored['assessment']
+        self.assertEqual(current['id'], assessment['id'])
+        self.assertFalse(current['complete'])
+        self.assertEqual(current['items'][0]['task']['exam_id'], exam_id)
+        self.assertEqual(current['items'][0]['task']['status'], 'completed')
+        self.assertIsNone(current['items'][1]['task']['exam_id'])
+        self.assertEqual(current['items'][1]['task']['status'], 'ready')
+        self.assertEqual(current['items'][1]['task_id'], second['task_id'])
+        self.assertNotIn('correct_answer', current['items'][1]['task']['payload']['questions'][0])
+        (pitfall,) = restored['pitfalls']
+        self.assertIn(first['atom_name'], pitfall['title'])
+        self.assertIn('忽略时间', pitfall['body'])
+        self.assertEqual(self.assessment(action='read').data['pitfalls'], [pitfall])
+
+        self.grade_answer(second['task'], 'A')
+        settlement = self.assessment(action='read').data['assessment']
+        self.assertTrue(settlement['complete'])
+        self.assertFalse(settlement['passed'])
+        self.assertEqual(settlement['accuracy'], 0.5)
+        self.assertIsNone(settlement['review_due_at'])
+
+    def test_passed_block_opens_verified_graph_review_after_72_hours(self):
+        project_url = f'/api/ai/projects/{self.project.pk}/learning/'
+        retention_url = f'/api/knowledge-builder/{self.build.pk}/retention/'
+        recharge_url = f'/api/knowledge-builder/{self.build.pk}/recharge/'
+
+        def graph_status():
+            response = self.client.get(project_url)
+            self.assertEqual(response.status_code, 200, response.data)
+            return response.data['stage_progress'][self.block.pk]['status']
+
+        assessment = self.assessment().data['assessment']
+        before = timezone.now()
+        self.finish(assessment)
+        self.assertEqual(graph_status(), 'initial')
+        first_read = self.assessment(action='read').json()['assessment']
+        after = timezone.now()
+
+        self.assertTrue(first_read['passed'])
+        due = parse_datetime(first_read['review_due_at'])
+        self.assertLessEqual(before + timedelta(hours=72), due)
+        self.assertLessEqual(due, after + timedelta(hours=72))
+        self.assertEqual(self.assessment(action='read').json()['assessment']['review_due_at'], first_read['review_due_at'])
+
+        with patch('django.utils.timezone.now', return_value=due - timedelta(seconds=1)):
+            self.assertEqual(graph_status(), 'initial')
+            self.assertNotIn(self.block.pk, self.client.get(retention_url).data['due_block_ids'])
+
+        with patch('django.utils.timezone.now', return_value=due):
+            self.assertEqual(graph_status(), 'due')
+            self.assertIn(self.block.pk, self.client.get(retention_url).data['due_block_ids'])
+            forged = self.client.post(recharge_url, {'action': 'complete', 'block_id': self.block.pk, 'passed': True}, format='json')
+            self.assertEqual(forged.status_code, 400, forged.data)
+
+            prepared = self.client.post(recharge_url, {'action': 'prepare', 'block_ids': [self.block.pk]}, format='json')
+            self.assertEqual(prepared.status_code, 200, prepared.data)
+            (question,) = prepared.data['questions']
+            self.assertEqual(question['block_id'], self.block.pk)
+            self.assertFalse({'correct_index', 'explanation', 'choice_feedback'} & question.keys())
+
+            payload = {'action': 'complete', 'block_id': self.block.pk, 'review_id': question['review_id']}
+            wrong = self.client.post(recharge_url, {**payload, 'choice_index': question['choices'].index('忽略时间')}, format='json')
+            self.assertEqual(wrong.status_code, 200, wrong.data)
+            self.assertFalse(wrong.data['passed'])
+            self.assertEqual(graph_status(), 'due')
+
+            right = self.client.post(recharge_url, {**payload, 'choice_index': question['choices'].index('折为现值')}, format='json')
+            self.assertEqual(right.status_code, 200, right.data)
+            self.assertTrue(right.data['passed'])
+            self.assertEqual(right.data['retention'], 100)
+            self.assertEqual(graph_status(), 'mastered')
+            self.assertNotIn(self.block.pk, self.client.get(retention_url).data['due_block_ids'])
+
     def test_generation_failure_and_project_resource_snapshot(self):
         from rest_framework.exceptions import ValidationError
         with patch('knowledge_builder.block_assessments._generate_question', side_effect=ValidationError('暂时无法出题')), self.captureOnCommitCallbacks(execute=True):
@@ -468,4 +561,6 @@ class BlockLearningSmoke(APITestCase):
         self.assertFalse(restored['passed'])
         self.assertEqual(restored['items'][-1]['task']['status'], 'failed')
         self.assertEqual(knowledge_state(self.project, self.state)['evidence'], [])
-        self.assertEqual(self.assessment(retest=True).status_code, 400)
+        resumed = self.assessment(retest=True)
+        self.assertEqual(resumed.status_code, 200, resumed.data)
+        self.assertEqual(resumed.data['assessment'], restored)

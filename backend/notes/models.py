@@ -8,9 +8,13 @@ class Notebook(models.Model):
     parent = models.ForeignKey('self', null=True, blank=True, on_delete=models.SET_NULL, related_name='children')
     name = models.CharField(max_length=200)
     position = models.IntegerField(default=0)
+    capture_archive_key = models.CharField(max_length=205, null=True, blank=True, editable=False)
 
     class Meta:
         ordering = ['position', 'id']
+        constraints = [
+            models.UniqueConstraint(fields=['user', 'capture_archive_key'], name='notes_capture_archive_unique'),
+        ]
 
 
 class Tag(models.Model):
@@ -23,6 +27,12 @@ class Tag(models.Model):
 
 
 class Note(models.Model):
+    class CaptureKind(models.TextChoices):
+        PITFALL = 'pitfall_rule', '防坑口诀'
+        ANALOGY = 'aha_analogy', '顿悟比喻'
+        RESCUE = 'video_rescue', '视频救场'
+        TAKEAWAY = 'block_takeaway', '认知卡片'
+
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
     notebook = models.ForeignKey(Notebook, null=True, blank=True, on_delete=models.SET_NULL, related_name='notes')
     title = models.CharField(max_length=300, blank=True, default='')
@@ -33,10 +43,22 @@ class Note(models.Model):
     deleted_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+    capture_kind = models.CharField(max_length=20, choices=CaptureKind, blank=True, default='', editable=False)
+    capture_project = models.ForeignKey(
+        'ai_assistant.ConversationProject', null=True, blank=True, editable=False, on_delete=models.SET_NULL,
+        related_name='+',
+    )
+    capture_block_code = models.CharField(max_length=100, blank=True, default='', editable=False)
+    capture_source_url = models.CharField(max_length=2048, blank=True, default='', editable=False)
+    capture_dedupe_key = models.CharField(max_length=255, null=True, blank=True, editable=False)
+    capture_signature = models.CharField(max_length=64, blank=True, default='', editable=False)
 
     class Meta:
         ordering = ['-updated_at', '-id']
         indexes = [models.Index(fields=['user', 'deleted_at'], name='notes_user_deleted_idx')]
+        constraints = [
+            models.UniqueConstraint(fields=['user', 'capture_dedupe_key'], name='notes_capture_dedupe_unique'),
+        ]
 
 
 class NoteLink(models.Model):

@@ -1,7 +1,9 @@
 import api from '@/lib/api';
 import { hasInstanceLocalCodex } from '@/lib/llmConfig';
-import type { BlockResourceItem, BlockResourcePayload, BlockResourcesResponse, BlockQuizMode, BlockAssessment } from '@/types/knowledgeBuilder';
+import type { BlockResourceItem, BlockResourcePayload, BlockResourcesResponse, BlockQuizMode, BlockAssessmentResponse } from '@/types/knowledgeBuilder';
 import type { BuildArchetype, BuildSummary, KnowledgeTreeBuildDetail, IntakeRequestPayload, IntakeResponsePayload } from '@/types/knowledgeBuilder';
+import type { KnowledgeBuildAnchors, LearnerSignal, LearnerSignalReport, LearningBlock } from '@/types/knowledgeBuilder';
+import type { BuildRetention, GraphRechargeAnswerResult, GraphRechargePrepareResult } from '@/types/knowledgeBuilder';
 import type { AssetTrack, BlockResourceUpdatePayload, BlockResourceVotePayload, TreeAutoDiscoverResponse, TreePublicAssetImportPayload, TreePublicAssetsResponse } from '@/types/knowledgeBuilder';
 import type { AtomDifficultyInfo, AtomMicroLessonResponse, CreateTreeSourcePayload, EnsureBlockProjectResponse, MicroLessonStyle, SourceAlignmentItem, SourceCoverageSummary, TreeAtomPoint, TreeSourceAlignResponse, TreeSourceItem, TreeSourcesListResponse } from '@/types/knowledgeBuilder';
 
@@ -79,12 +81,35 @@ export async function getKnowledgeBuildDetail(buildId: string, signal?: AbortSig
   return data;
 }
 
+export async function getBuildRetention(buildId: string, signal?: AbortSignal): Promise<BuildRetention> {
+  const { data } = await api.get<BuildRetention>(`/knowledge-builder/${encodeURIComponent(buildId)}/retention/`, { signal });
+  return data;
+}
+
+export async function prepareGraphRecharge(buildId: string, blockIds?: number[]): Promise<GraphRechargePrepareResult> {
+  const { data } = await api.post<GraphRechargePrepareResult>(
+    `/knowledge-builder/${encodeURIComponent(buildId)}/recharge/`,
+    { action: 'prepare', block_ids: blockIds },
+  );
+  return data;
+}
+
+export async function completeGraphRecharge(
+  buildId: string, blockId: number, answer: { passed: boolean } | { review_id: number; choice_index: number },
+): Promise<GraphRechargeAnswerResult> {
+  const { data } = await api.post<GraphRechargeAnswerResult>(
+    `/knowledge-builder/${encodeURIComponent(buildId)}/recharge/`,
+    { action: 'complete', block_id: blockId, ...answer },
+  );
+  return data;
+}
+
 export async function getKnowledgeBuildStatus(buildId: string, signal?: AbortSignal): Promise<BuildSummary> {
   const { data } = await api.get<BuildSummary>(`/knowledge-builder/${encodeURIComponent(buildId)}/status/`, { signal });
   return data;
 }
 
-export async function createKnowledgeBuild(payload: { subject: string; archetype?: BuildArchetype; requirements?: Record<string, unknown> }): Promise<BuildSummary> {
+export async function createKnowledgeBuild(payload: KnowledgeBuildAnchors & { subject: string; archetype?: BuildArchetype; requirements?: Record<string, unknown> }): Promise<BuildSummary> {
   const { data } = await api.post<BuildSummary>('/knowledge-builder/', payload);
   return data;
 }
@@ -109,15 +134,38 @@ export async function inquireKnowledgeRequirements(payload: IntakeRequestPayload
 
 const blockPath = (buildId: string, blockId: number) => `/knowledge-builder/${encodeURIComponent(buildId)}/blocks/${blockId}`;
 
+export async function prioritizeBlock(buildId: string, blockId: number): Promise<{ block: LearningBlock }> {
+  const { data } = await api.post<{ block: LearningBlock }>(`${blockPath(buildId, blockId)}/prioritize/`);
+  return data;
+}
+
+export async function reportLearnerSignal(buildId: string, payload: LearnerSignalReport): Promise<{ learner_signal: LearnerSignal }> {
+  const { data } = await api.post<{ learner_signal: LearnerSignal }>(
+    `/knowledge-builder/${encodeURIComponent(buildId)}/learner-signal/`,
+    payload,
+  );
+  return data;
+}
+
+export async function adjustKnowledgeGraph(buildId: string, instruction: string): Promise<KnowledgeTreeBuildDetail> {
+  const { data } = await api.post<KnowledgeTreeBuildDetail>(
+    `/knowledge-builder/${encodeURIComponent(buildId)}/adjust/`,
+    { instruction },
+    { timeout: 180_000 },
+  );
+  return data;
+}
+
 export async function ensureBlockProject(
   buildId: string,
   blockId: number,
-  payload?: { project_id?: number | null; atom_id?: number | null }
+  payload?: { project_id?: number | null; atom_id?: number | null; assessment_only?: boolean }
 ): Promise<EnsureBlockProjectResponse> {
   const { data } = await api.post<EnsureBlockProjectResponse>(`${blockPath(buildId, blockId)}/resources/`, {
     action: 'ensure_project',
     ...(payload?.project_id ? { project_id: payload.project_id } : {}),
     ...(payload?.atom_id ? { atom_id: payload.atom_id } : {}),
+    ...(payload?.assessment_only ? { assessment_only: true } : {}),
   });
   return data;
 }
@@ -199,6 +247,29 @@ export async function updateSourceAlignment(
 export async function deleteSourceAlignment(buildId: string, sourceId: string, alignmentId: number): Promise<void> {
   await api.delete(`${treeSourcePath(buildId, sourceId)}alignments/${alignmentId}/`);
 }
+
+export function atomMicroLessonMutationKey(userId: number | undefined, buildId: string, atomId: number | undefined) {
+  return ['generate-knowledge-atom-micro-lesson', userId, buildId, atomId] as const;
+}
+
+export function readyAtomMicroLesson(lesson: AtomMicroLessonResponse | undefined) {
+  if (!lesson?.exists || lesson.status === 'generating' || lesson.status === 'failed') return undefined;
+  return lesson.hook_summary?.trim() || lesson.narration_script?.trim() || lesson.visuals?.length
+    || atomMicroLessonStages(lesson) ? lesson : undefined;
+}
+
+export function atomMicroLessonStages(lesson: AtomMicroLessonResponse | undefined) {
+  if (!lesson?.exists || lesson.status === 'generating' || lesson.status === 'failed') return undefined;
+  if (lesson.schema_version !== 'v2' && lesson.schema_version !== 2) return undefined;
+  return Array.isArray(lesson.stages) && lesson.stages.length ? lesson.stages : undefined;
+}
+
+export function atomMicroLessonQuickCheck(lesson: AtomMicroLessonResponse | undefined) {
+  const check = lesson?.quick_check;
+  if (!check?.question?.trim() || !Array.isArray(check.options) || check.options.length < 2) return undefined;
+  return check.options.some(option => option.key === check.answer) ? check : undefined;
+}
+
 export async function getAtomMicroLesson(
   buildId: string,
   atomId: number,
@@ -253,8 +324,8 @@ export async function voteBlockResource(buildId: string, blockId: number, resour
 export async function deleteBlockResource(buildId: string, blockId: number, resourceId: number): Promise<void> {
   await api.delete(`${blockPath(buildId, blockId)}/resources/`, { data: { resource_id: resourceId } });
 }
-export async function blockAssessment(buildId: string, blockId: number, payload: { project_id: number; action: 'read' | 'generate'; mode?: BlockQuizMode; retest?: boolean }): Promise<{ assessment: BlockAssessment | null; preparation: { status: 'pending' | 'completed' | 'failed'; error: string } | null }> {
-  const { data } = await api.post(`${blockPath(buildId, blockId)}/quiz/`, payload);
+export async function blockAssessment(buildId: string, blockId: number, payload: { project_id: number; action: 'read' | 'generate'; mode?: BlockQuizMode; retest?: boolean }): Promise<BlockAssessmentResponse> {
+  const { data } = await api.post<BlockAssessmentResponse>(`${blockPath(buildId, blockId)}/quiz/`, payload);
   return data;
 }
 export async function attachBlockResourceToProject(buildId: string, blockId: number, projectId: number, resourceId: number): Promise<{ notice: string }> {
