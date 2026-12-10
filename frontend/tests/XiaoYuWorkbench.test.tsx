@@ -1,4 +1,3 @@
-import { TooltipProvider } from '@/components/ui/tooltip';
 import { useCallback, useState } from 'react';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -180,7 +179,7 @@ function renderWorkbench({ built = true, saved = false, additionalTrees = [] }:
     if (path === `/ai/projects/${projectId}/learning/tasks/`) return { data: { tasks: [] } };
     if (path === `/ai/projects/${projectId}/sources/`) return { data: { sources: [durationSource], total_count: 1, selected_count: 1, ready_count: 1 } };
     if (path === `/ai/projects/${projectId}/sources/${durationSource.id}/`) return { data: durationSourceDetail };
-    if (path === `/knowledge-builder/${buildId}/` || path === `/knowledge-builder/${buildId}/status/`) return { data: tree };
+    if (path === `/knowledge-builder/${buildId}/`) return { data: tree };
     if (path === `/knowledge-builder/${alternativeTree.id}/`) return { data: alternativeTree };
     if (path === `/knowledge-builder/${buildId}/blocks/20/resources/`) return { data: { source_alignments: [durationAlignment] } };
     if (path === `/knowledge-builder/${buildId}/blocks/10/resources/`) return { data: { source_alignments: [] } };
@@ -214,9 +213,9 @@ function renderWorkbench({ built = true, saved = false, additionalTrees = [] }:
     if (path === `/knowledge-builder/${buildId}/blocks/20/quiz/`) return { data: { assessment: null, preparation: null } };
     throw new Error(`Unexpected POST ${path}`);
   });
-  render(<TooltipProvider><QueryClientProvider client={queryClient}><MemoryRouter initialEntries={[`/xiaoyu?project=${projectId}`]}>
+  render(<QueryClientProvider client={queryClient}><MemoryRouter initialEntries={[`/xiaoyu?project=${projectId}`]}>
     <XiaoYuChatProvider><WorkbenchShell /></XiaoYuChatProvider>
-  </MemoryRouter></QueryClientProvider></TooltipProvider>);
+  </MemoryRouter></QueryClientProvider>);
   return post;
 }
 
@@ -224,15 +223,8 @@ const findGraph = () => screen.findByRole('region', { name: '知识结构画布'
 const blockSidebarButton = /^(未开始|进行中) B02 · 债券久期$/;
 const durationLearningButton = /(?=.*债券久期)(?=.*进入学习)/;
 const studyDialogTitle = /B02 · 债券久期.*第 2 层/;
-const intakeTitle = '构建知识图谱';
-const skipQuestionnaire = '跳过问答，直接构建';
-
-async function openGraphFromDirectory() {
-  await screen.findByRole('region', { name: '项目对话' });
-  const sidebar = within(screen.getByTestId('project-sidebar'));
-  fireEvent.click(await sidebar.findByRole('button', { name: '知识结构图谱' }));
-  return findGraph();
-}
+const intakeTitle = '让我们一起来构建一个知识图谱';
+const skipQuestionnaire = '跳过问答，直接默认构建';
 
 async function openTreePanel() {
   const panel = screen.queryByRole('region', { name: '知识母树' });
@@ -278,7 +270,7 @@ afterEach(() => {
 describe('项目工作台', () => {
   it('从图谱进入知识块时在中栏导学，右栏展示项目目录，返回后复用同一会话', async () => {
     const post = renderWorkbench();
-    const graph = await openGraphFromDirectory();
+    const graph = await findGraph();
     const sidebar = within(screen.getByTestId('project-sidebar'));
     await sidebar.findByRole('button', { name: '知识结构图谱' });
     expect(sidebar.queryByRole('button', { name: /B01 · 现金流折现|B02 · 债券久期/ })).toBeNull();
@@ -365,7 +357,7 @@ describe('项目工作台', () => {
 
   it('切换步骤和知识点，支持直达检测、查看微课件及从当前步骤开始对话', async () => {
     renderWorkbench();
-    fireEvent.click(within(await openGraphFromDirectory()).getByRole('button', { name: durationLearningButton }));
+    fireEvent.click(within(await findGraph()).getByRole('button', { name: durationLearningButton }));
     const chat = within(await screen.findByRole('region', { name: '项目对话' }));
     const steps = within(await chat.findByRole('group', { name: '本块递进步骤' }));
     expect(chat.getByText('能完成计算')).toBeTruthy();
@@ -424,7 +416,7 @@ describe('项目工作台', () => {
 
   it('从右栏目录切换知识块，已对齐资料可定位原文，未对齐时可打开资料源', async () => {
     const post = renderWorkbench();
-    fireEvent.click(within(await openGraphFromDirectory()).getByRole('button', { name: durationLearningButton }));
+    fireEvent.click(within(await findGraph()).getByRole('button', { name: durationLearningButton }));
     const path = () => within(screen.getByRole('region', { name: '学习路径画布' }));
     const chat = within(await screen.findByRole('region', { name: '项目对话' }));
     fireEvent.click(await path().findByText('本块已对齐的资料切片', { selector: 'summary' }));
@@ -471,31 +463,21 @@ describe('项目工作台', () => {
     expect(await findGraph()).toBeTruthy();
   });
 
-  it('从项目对话打开构图弹窗，提交后可以对话并打开完成的图谱', async () => {
+  it('未建图谱时默认打开项目构建向导，也可以直接构建', async () => {
     const post = renderWorkbench({ built: false });
-    await screen.findByRole('region', { name: '项目对话' });
-    expect(screen.queryByRole('dialog', { name: intakeTitle })).toBeNull();
-    const sidebar = within(screen.getByTestId('project-sidebar'));
-    fireEvent.click(await sidebar.findByRole('button', { name: '知识结构图谱' }));
-    const intake = within(await screen.findByRole('dialog', { name: intakeTitle }));
-    expect(intake.getByText(project.name)).toBeTruthy();
-    expect(intake.queryByRole('textbox', { name: '学习主题' })).toBeNull();
-    fireEvent.click(intake.getByRole('button', { name: skipQuestionnaire }));
+    const intake = await screen.findByRole('region', { name: intakeTitle });
+    expect(screen.queryByRole('region', { name: '知识结构画布' })).toBeNull();
+    expect(within(intake).getByRole('region', { name: '构建前需求引导' })).toBeTruthy();
+    fireEvent.change(within(intake).getByRole('textbox', { name: '学习主题' }), { target: { value: '金融基础' } });
+    fireEvent.click(within(intake).getByRole('button', { name: skipQuestionnaire }));
     await waitFor(() => expect(post).toHaveBeenCalledWith('/knowledge-builder/', expect.objectContaining({
-      project_id: projectId, subject: project.name, source_ids: [], build_track: 'auto', archetype: 'auto',
+      project_id: projectId, subject: '金融基础', source_ids: [], build_track: 'auto', archetype: 'auto',
     }), expect.any(Object)));
-    await screen.findByText('等待构建');
-    expect(screen.queryByRole('dialog', { name: intakeTitle })).toBeNull();
-    fireEvent.change(screen.getByRole('textbox', { name: '和小宇对话' }), { target: { value: '如何开始学习？' } });
-    fireEvent.click(screen.getByRole('button', { name: '发送消息' }));
-    await screen.findByText('我们来计算债券久期。');
-    fireEvent.click(await screen.findByRole('button', { name: '打开图谱', exact: true }, { timeout: 4000 }));
-    await findGraph();
-  }, 8000);
+  });
 
   it('在右栏打开另一张已完成的图谱，中央画布切换且仍在当前项目路由', async () => {
     renderWorkbench({ additionalTrees: [alternativeTree] });
-    const graph = within(await openGraphFromDirectory());
+    const graph = within(await findGraph());
     expect(graph.getByRole('button', { name: durationLearningButton })).toBeTruthy();
 
     const panel = await openTreePanel();
@@ -508,21 +490,20 @@ describe('项目工作台', () => {
     expect(within(screen.getByTestId('project-sidebar')).getByRole('button', { name: /进入项目：金融基础项目/ })).toBeTruthy();
   });
 
-  it('右栏的新建和补充需求重建共用弹窗，重建时保留原主题和需求', async () => {
+  it('右栏的新建和补充需求重建共用中央向导，重建时显示原主题和需求', async () => {
     renderWorkbench({ additionalTrees: [failedTree] });
-    await openGraphFromDirectory();
+    await findGraph();
     const panel = await openTreePanel();
     const projectUrl = screen.getByTestId('current-url').textContent;
     fireEvent.click(panel.getByRole('button', { name: '新建知识图谱' }));
-    const newIntake = within(await screen.findByRole('dialog', { name: intakeTitle }));
-    expect(newIntake.getByText(project.name)).toBeTruthy();
+    const newIntake = within(await screen.findByRole('region', { name: intakeTitle }));
+    expect(newIntake.getByRole<HTMLInputElement>('textbox', { name: '学习主题' }).value).toBe(project.name);
     expect(newIntake.getByRole('region', { name: '构建前需求引导' })).toBeTruthy();
 
-    fireEvent.click(newIntake.getByRole('button', { name: 'Close' }));
     const reopenedPanel = await openTreePanel();
     fireEvent.click(reopenedPanel.getByRole('button', { name: '补充需求并重建' }));
-    const rebuilt = within(await screen.findByRole('dialog', { name: intakeTitle }));
-    expect(rebuilt.getByText(failedTree.subject)).toBeTruthy();
+    const rebuilt = within(await screen.findByRole('region', { name: intakeTitle }));
+    expect(rebuilt.getByRole<HTMLInputElement>('textbox', { name: '学习主题' }).value).toBe(failedTree.subject);
     expect(rebuilt.getByText('掌握固定收益交易')).toBeTruthy();
     expect(rebuilt.getByText('收益率曲线')).toBeTruthy();
     expect(screen.getByTestId('current-url').textContent).toBe(projectUrl);
@@ -530,20 +511,20 @@ describe('项目工作台', () => {
 
   it('学习路径的生成知识结构入口打开当前项目的构建向导', async () => {
     renderWorkbench();
-    await openGraphFromDirectory();
+    await findGraph();
     fireEvent.click(screen.getByRole('button', { name: '打开学习路径' }));
     const path = within(await screen.findByRole('region', { name: '学习路径画布' }));
     fireEvent.click(await path.findByRole('button', { name: '知识关系' }));
     fireEvent.click(await path.findByRole('button', { name: '选择学习范围' }));
     const projectUrl = screen.getByTestId('current-url').textContent;
     fireEvent.click(await path.findByRole('button', { name: '生成知识结构' }));
-    expect(await screen.findByRole('dialog', { name: intakeTitle })).toBeTruthy();
+    expect(await screen.findByRole('region', { name: intakeTitle })).toBeTruthy();
     expect(screen.getByTestId('current-url').textContent).toBe(projectUrl);
   });
 
   it('断点续建只提交原失败任务的续建操作', async () => {
     const post = renderWorkbench({ additionalTrees: [failedTree] });
-    await openGraphFromDirectory();
+    await findGraph();
     const panel = await openTreePanel();
     fireEvent.click(panel.getByRole('button', { name: '断点续建' }));
     await waitFor(() => expect(post).toHaveBeenCalledExactlyOnceWith(
@@ -553,7 +534,7 @@ describe('项目工作台', () => {
 
   it('只在调整学习范围时选块，提交范围后可继续进入知识块学习', async () => {
     const post = renderWorkbench();
-    const graph = within(await openGraphFromDirectory());
+    const graph = within(await findGraph());
     expect(screen.queryByRole('button', { name: '查看并确认学习路径' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '调整学习范围' }));
 
@@ -580,7 +561,7 @@ describe('项目工作台', () => {
 
   it('重新打开项目时复用已绑定且尚未发消息的知识块会话', async () => {
     const post = renderWorkbench({ saved: true });
-    await openGraphFromDirectory();
+    await findGraph();
     const sidebar = within(screen.getByTestId('project-sidebar'));
     fireEvent.click(await sidebar.findByRole('button', { name: blockSidebarButton }));
     await screen.findByRole('button', { name: /返回知识图谱/ });

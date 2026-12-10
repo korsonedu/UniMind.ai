@@ -1,13 +1,11 @@
 import { useId, useState } from 'react';
-import { CaretDown } from '@phosphor-icons/react';
+import { TreeStructure } from '@phosphor-icons/react';
 import { KnowledgeIntakeWizard } from '@/components/KnowledgeIntakeWizard';
 import { KnowledgeBuildProgress } from '@/components/KnowledgeBuildProgress';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { t, useLocale } from '@/i18n';
 import type { ProjectLearning } from '@/lib/projectLearning';
 import { isBuildingMotherTree, isStoppedMotherTree, type useWorkbenchMotherTrees } from '@/lib/workbenchMotherTree';
-import { BUILD_STOP_LABELS, isBuildArchetype, type BuildArchetype, type RequirementsDraft } from '@/types/knowledgeBuilder';
+import { BUILD_ARCHETYPE_LABELS, BUILD_STOP_LABELS, isBuildArchetype, type BuildArchetype, type RequirementsDraft } from '@/types/knowledgeBuilder';
 import type { MotherTreeTrackPreference, ProjectMotherTreeSummary } from '@/types/motherTree';
 import type { ProjectSourceSummary } from '@/types/workbench';
 
@@ -15,7 +13,6 @@ interface ProjectKnowledgeIntakeProps {
   project: ProjectLearning;
   motherTrees: ReturnType<typeof useWorkbenchMotherTrees>;
   selected: readonly ProjectSourceSummary[];
-  embedded?: boolean;
   onOpenSources?: () => void;
   initialBuild?: ProjectMotherTreeSummary;
   trackedBuildId?: string;
@@ -24,30 +21,21 @@ interface ProjectKnowledgeIntakeProps {
 }
 
 const trackLabels: Record<MotherTreeTrackPreference, string> = {
-  auto: '自动',
-  fast: '快速',
-  full: '完整',
-};
-
-const structureLabels: Record<BuildArchetype, string> = {
-  auto: '自动',
-  institution_mechanism_theory: '概念与原理',
-  formula_derivation_chain: '公式与推导',
-  taskflow_diagnostic_tree: '操作步骤',
-  case_synthesis_deduction: '案例分析',
+  auto: '自动（推荐）',
+  fast: '快速通道',
+  full: '完整母树',
 };
 
 export function ProjectKnowledgeIntake({
-  project, motherTrees, selected, embedded, onOpenSources, initialBuild, trackedBuildId, onStartBuild, onRebuild,
+  project, motherTrees, selected, onOpenSources, initialBuild, trackedBuildId, onStartBuild, onRebuild,
 }: ProjectKnowledgeIntakeProps) {
   useLocale();
   const id = useId();
   const [draft, setDraft] = useState<string>();
-  const [optionsOpen, setOptionsOpen] = useState(false);
   const [track, setTrack] = useState<MotherTreeTrackPreference>('auto');
   const [archetype, setArchetype] = useState<BuildArchetype>('auto');
   const initialSubject = (initialBuild?.subject ?? project.name).trim().slice(0, 200);
-  const subject = embedded ? initialSubject : draft ?? initialSubject;
+  const subject = draft ?? initialSubject;
   const trimmedSubject = subject.trim();
   const savedRequirements = initialBuild?.requirements;
   const initialRequirements = trimmedSubject === initialSubject && savedRequirements && Object.keys(savedRequirements).length
@@ -61,8 +49,16 @@ export function ProjectKnowledgeIntake({
   const busy = hasActiveBuilds || create.isPending || resume.isPending || cancel.isPending;
   const cancellable = active ?? (stopped?.status === 'PAUSED' ? stopped : undefined);
   const sourceIds = selected.map(source => source.id);
+  const words = selected.reduce((total, source) => total + source.word_count, 0);
+  const units = selected.reduce((total, source) => total + source.unit_count, 0);
   const hasUnreadableSource = selected.some(source => source.build_chunk_count === 0);
-  const heading = t('构建知识图谱');
+  const readableChunks = selected.reduce((total, source) => total + (source.build_chunk_count ?? source.unit_count), 0);
+  const readableChars = selected.reduce((total, source) => total + (source.build_char_count ?? source.word_count), 0);
+  const recommendation = !selected.length ? '将按通用主题构建'
+    : selected.length <= 2 && readableChunks <= 30 && readableChars <= 25_000
+      ? '推荐快速通道' : '推荐完整母树';
+  const heading = t('让我们一起来构建一个知识图谱');
+  const description = t('输入学习主题，或添加课件、视频和笔记作为构建资料。');
   const status = active ? t(active.status === 'PENDING' ? '等待构建' : '正在构建知识图谱…')
     : create.isPending ? t('正在创建…') : undefined;
 
@@ -81,50 +77,50 @@ export function ProjectKnowledgeIntake({
       onSuccess: tree => onStartBuild?.(tree.id),
     });
   };
-  const skipQuestions = <button type="button" className="um-wb-text-action" disabled={!trimmedSubject || busy || hasUnreadableSource} onClick={() => build()}>
-    {t('跳过问答，直接构建')}
-  </button>;
 
-  return <section className="um-wb-graph-intake" aria-label={heading}>
-    {!embedded && <h2 className="text-lg font-semibold">{heading}</h2>}
-    <header className="um-wb-graph-settings">
-      {!embedded && <label className="um-wb-graph-field">
+  return <section className="mx-auto grid w-full max-w-4xl gap-4 rounded-2xl border border-[var(--um-color-border)] bg-[var(--um-color-context)] p-4 text-start sm:p-6" aria-labelledby={`${id}-heading`}>
+    <div className="flex items-center gap-2">
+      <TreeStructure size={22} weight="duotone" aria-hidden="true" />
+      <h2 id={`${id}-heading`} className="text-lg font-semibold">{heading}</h2>
+    </div>
+    <p className="um-wb-muted">{description}</p>
+    <header className="grid gap-3 border-b pb-4 text-start">
+      <button type="button" className="um-agent-button um-agent-button-primary justify-self-start"
+        disabled={!trimmedSubject || busy || hasUnreadableSource} onClick={() => build()}>
+        {t('跳过问答，直接默认构建')}
+      </button>
+      <label className="grid gap-1 text-sm">
         {t('学习主题')}
         <input className="um-wb-studio-input" value={subject} maxLength={200} disabled={busy}
           onChange={event => setDraft(event.target.value)} />
-      </label>}
-      <div className="um-wb-graph-tools">
-        <div className="um-wb-graph-source-row">
-          <span>{t('构建资料')}{selected.length > 0 && <small>{t('已选 {0} 份资料', { 0: selected.length })}</small>}</span>
-          {onOpenSources && <Tooltip>
-            <TooltipTrigger asChild><button type="button" className="um-wb-text-action" onClick={onOpenSources}>
-              {t(selected.length ? '管理资料' : '添加资料')}
-            </button></TooltipTrigger>
-            <TooltipContent>{t('你也可以稍后再添加资料。')}</TooltipContent>
-          </Tooltip>}
-        </div>
-        <button type="button" className="um-wb-graph-options" aria-expanded={optionsOpen} aria-controls={`${id}-options`}
-          onClick={() => setOptionsOpen(open => !open)}>{t('构建选项')}<CaretDown size={13} aria-hidden="true" /></button>
+      </label>
+      <div className="um-wb-studio-tools">
+        <p className="um-wb-muted">{t('已选 {0} 份就绪资料 · {1} 字 · {2} 个内容单元', {
+          0: selected.length, 1: words.toLocaleString(), 2: units.toLocaleString(),
+        })}</p>
+        {onOpenSources && <button type="button" className="um-agent-button" onClick={onOpenSources}>
+          {t(selected.length ? '管理资料' : '添加资料')}
+        </button>}
       </div>
-      <div id={`${id}-options`} hidden={!optionsOpen}>
-        <div className="um-wb-graph-option-fields">
-          <div className="um-wb-graph-field">
-            <label htmlFor={`${id}-track`}>{t('构建方式')}</label>
-            <Select value={track} disabled={busy} onValueChange={value => setTrack(value as MotherTreeTrackPreference)}>
-              <SelectTrigger id={`${id}-track`} className="um-wb-graph-select"><SelectValue /></SelectTrigger>
-              <SelectContent>{Object.entries(trackLabels).map(([value, label]) => <SelectItem key={value} value={value}>{t(label)}</SelectItem>)}</SelectContent>
-            </Select>
-          </div>
-          <div className="um-wb-graph-field">
-            <label htmlFor={`${id}-structure`}>{t('组织方式')}</label>
-            <Select value={archetype} disabled={busy} onValueChange={value => setArchetype(value as BuildArchetype)}>
-              <SelectTrigger id={`${id}-structure`} className="um-wb-graph-select"><SelectValue /></SelectTrigger>
-              <SelectContent>{Object.entries(structureLabels).map(([value, label]) => <SelectItem key={value} value={value}>{t(label)}</SelectItem>)}</SelectContent>
-            </Select>
-          </div>
-        </div>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <label className="grid gap-1 text-sm">
+          {t('构建通道')}
+          <select className="um-wb-studio-input" value={track} disabled={busy}
+            onChange={event => setTrack(event.target.value as MotherTreeTrackPreference)}>
+            {Object.entries(trackLabels).map(([value, label]) => <option key={value} value={value}>{t(label)}</option>)}
+          </select>
+        </label>
+        <label className="grid gap-1 text-sm">
+          {t('学科结构范式')}
+          <select className="um-wb-studio-input" value={archetype} disabled={busy}
+            onChange={event => setArchetype(event.target.value as BuildArchetype)}>
+            {Object.entries(BUILD_ARCHETYPE_LABELS).map(([value, label]) => <option key={value} value={value}>{t(label)}</option>)}
+          </select>
+        </label>
       </div>
-      {hasUnreadableSource && <p className="um-wb-error" role="alert">{t('部分资料没有可读取正文，请取消勾选后再构建。')}</p>}
+      {hasUnreadableSource
+        ? <p className="um-wb-error" role="alert">{t('部分资料没有可读取正文，请取消勾选后再构建。')}</p>
+        : <p className="um-wb-muted">{t(recommendation)}</p>}
     </header>
     {status && <p role="status" className="um-wb-muted">{status}</p>}
     {active && <KnowledgeBuildProgress build={active} />}
@@ -152,7 +148,6 @@ export function ProjectKnowledgeIntake({
     </div>}
     <KnowledgeIntakeWizard key={trimmedSubject} subject={trimmedSubject} archetype={archetype} building={busy}
       buildDisabled={hasUnreadableSource} projectId={project.project_id} sourceIds={sourceIds}
-      initialRequirements={initialRequirements} onBuild={build} secondaryAction={embedded ? skipQuestions : undefined} />
-    {!embedded && <footer className="um-wb-graph-footer">{skipQuestions}</footer>}
+      initialRequirements={initialRequirements} onBuild={build} />
   </section>;
 }
