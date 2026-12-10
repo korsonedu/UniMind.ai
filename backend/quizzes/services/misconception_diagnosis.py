@@ -895,7 +895,7 @@ _DEFAULT_DIAGNOSER: Optional[MisconceptionDiagnoser] = None
 _DEFAULT_EMBED_DIAGNOSER: Optional[MisconceptionDiagnoser] = None
 
 
-def build_production_embed_fn(*, timeout: float = 5.0) -> Optional[Callable[[List[str]], List[List[float]]]]:
+def build_production_embed_fn(*, timeout: float = 15.0, batch_size: int = 16) -> Optional[Callable[[List[str]], List[List[float]]]]:
     """Return a batched embedding callable backed by the configured local/online Qwen3-Embedding service.
 
     Returns None when embeddings are not configured, and individual calls raise cleanly so
@@ -915,17 +915,22 @@ def build_production_embed_fn(*, timeout: float = 5.0) -> Optional[Callable[[Lis
 
         endpoint = _embeddings_endpoint(ai_config.EMBEDDING_BASE_URL)
         expected_dim = int(getattr(ai_config, "EMBEDDING_DIMENSIONS", 0) or 0)
-        body: Dict[str, object] = {"model": ai_config.EMBEDDING_MODEL, "input": texts}
-        if _should_send_dimensions(ai_config.EMBEDDING_MODEL, expected_dim):
-            body["dimensions"] = expected_dim
         headers = {"Content-Type": "application/json"}
         api_key = (getattr(ai_config, "EMBEDDING_API_KEY", "") or "").strip()
         if api_key:
             headers["Authorization"] = f"Bearer {api_key}"
-        resp = httpx.post(endpoint, json=body, headers=headers, timeout=timeout)
-        resp.raise_for_status()
-        matrix = _validated_matrix(resp.json(), len(texts), expected_dim)
-        return matrix.tolist()
+        step = max(1, int(batch_size))
+        rows: List[List[float]] = []
+        for start in range(0, len(texts), step):
+            chunk = texts[start : start + step]
+            body: Dict[str, object] = {"model": ai_config.EMBEDDING_MODEL, "input": chunk}
+            if _should_send_dimensions(ai_config.EMBEDDING_MODEL, expected_dim):
+                body["dimensions"] = expected_dim
+            resp = httpx.post(endpoint, json=body, headers=headers, timeout=timeout)
+            resp.raise_for_status()
+            matrix = _validated_matrix(resp.json(), len(chunk), expected_dim)
+            rows.extend(matrix.tolist())
+        return rows
 
     return _embed
 
