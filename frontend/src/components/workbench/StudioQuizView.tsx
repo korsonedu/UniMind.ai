@@ -1,23 +1,22 @@
 import { useId, useState } from 'react';
 import { ArrowClockwise } from '@phosphor-icons/react';
 import { t } from '@/i18n';
-import type { SourceAnchor, StudioQuizAnswer, StudioQuizAttempt, StudioQuizQuestion, StudioQuizResult } from '@/types/workbench';
+import type { StudioQuizAnswer, StudioQuizAttempt, StudioQuizQuestion, StudioQuizResult } from '@/types/workbench';
 import { CitationPill } from './CitationPill';
 import { studioQuizAnswers, type StudioQuizDrafts } from './studioPractice';
+import type { WorkbenchCitationContextValue } from './workbenchCitations';
 
 function answerLabel(question: StudioQuizQuestion, value: StudioQuizResult['answer']) {
   if (value === null) return t('未作答');
   return question.type === 'single_choice' && typeof value === 'number' ? question.options[value] : value;
 }
 
-export function StudioQuizView({ questions, attempt, submitting, generating, generateHint, conversationId, onSelect, onSubmit, onGenerate }: {
+export function StudioQuizView({ questions, attempt, submitting, generating, generateHint, onSubmit, onGenerate, ...citationContext }: WorkbenchCitationContextValue & {
   questions: StudioQuizQuestion[];
   attempt?: StudioQuizAttempt;
   submitting: boolean;
   generating: boolean;
   generateHint?: string;
-  conversationId: string;
-  onSelect: (anchor: SourceAnchor) => void;
   onSubmit: (answers: StudioQuizAnswer[]) => Promise<boolean>;
   onGenerate: () => void;
 }) {
@@ -46,7 +45,7 @@ export function StudioQuizView({ questions, attempt, submitting, generating, gen
           <p><b>{t('参考答案')}</b> {answerLabel(question, result.correct_answer)}</p>
           {result.explanation && <p><b>{t('解析')}</b> {result.explanation}</p>}
           {result.feedback && <p>{result.feedback}</p>}
-          <CitationPill citation={result.citation} conversationId={conversationId} onSelect={onSelect} />
+          <CitationPill citation={result.citation} {...citationContext} />
         </div> : question.type === 'single_choice' ? <div className="um-wb-quiz-options">
           {question.options.map((option, optionIndex) => <label key={option}>
             <input type="radio" name={`${formId}-${question.id}`} checked={drafts[question.id] === optionIndex}

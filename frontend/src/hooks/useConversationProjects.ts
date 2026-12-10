@@ -1,11 +1,7 @@
 import { t, useLocale } from '@/i18n';
 import { useCallback, useEffect, useState, type Dispatch, type SetStateAction } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import api from '@/lib/api';
-import { learningKey } from '@/lib/projectLearning';
-import { isPersonalWorkspace } from '@/lib/workbenchMode';
-import { useAuthStore } from '@/store/useAuthStore';
 import type { ConversationSession } from './useAgentConversation';
 
 export interface ConversationProject { id: number; name: string; instructions: string; }
@@ -23,8 +19,6 @@ export interface ConversationProjectControls {
 
 export function useConversationProjects(enabled: boolean, projectId: number | null, setProjectId: Dispatch<SetStateAction<number | null>>, setSessions: Dispatch<SetStateAction<ConversationSession[]>>, openProject: (id: number, conversationId?: string, draft?: string) => Promise<void>): ConversationProjectControls {
   useLocale();
-  const queryClient = useQueryClient();
-  const userId = useAuthStore(state => state.user?.id);
   const [projects, setProjects] = useState<ConversationProject[]>([]);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState(false);
@@ -46,8 +40,7 @@ export function useConversationProjects(enabled: boolean, projectId: number | nu
         ? await api.post<ConversationProject>('/ai/projects/', { name: name.trim(), instructions: instructions.trim(), planning_enabled: planning })
         : await api.patch<ConversationProject>(`/ai/projects/${id}/`, { name: name.trim(), instructions: instructions.trim() });
       setProjects(previous => id === undefined ? [...previous, response.data] : previous.map(project => project.id === id ? response.data : project));
-      if (id === undefined) await openProject(response.data.id, undefined, isPersonalWorkspace() ? undefined : instructions.trim());
-      else if (isPersonalWorkspace()) void queryClient.invalidateQueries({ queryKey: learningKey(userId, id) });
+      if (id === undefined) await openProject(response.data.id, undefined, instructions.trim());
       return true;
     } catch { toast.error(t('项目保存失败，请重试')); return false; }
     finally { setPending(false); }

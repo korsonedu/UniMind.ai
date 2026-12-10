@@ -3,7 +3,7 @@ import { ArrowLeft, ArrowUpRight, Spinner } from '@phosphor-icons/react';
 import { t } from '@/i18n';
 import { sourceIsProcessing, useWorkbenchSourceDetail } from '@/lib/workbenchApi';
 import type { ProjectSourceSummary, SourceAnchor } from '@/types/workbench';
-import { WorkbenchPlaybackLink } from './CitationPill';
+import { WorkbenchPlaybackLink } from './WorkbenchPlaybackLink';
 import { useWorkbenchBlob } from './useWorkbenchBlob';
 import { findAnchoredChunk, formatTimestamp, sourcePlaybackHref, sourceTypeLabel } from './workbenchSourcePresentation';
 
@@ -57,7 +57,7 @@ export function SourceInspectorDrawer({ projectId, activeAnchor, summary, conver
     });
   }, [activeAnchor, activeChunk, preview]);
 
-  const seconds = activeChunk?.start_seconds ?? activeAnchor.startSeconds ?? null;
+  const seconds = activeAnchor.startSeconds ?? activeChunk?.start_seconds ?? null;
   const entry = source ?? summary;
   const topPlayback = source && sourcePlaybackHref(source, seconds, conversationId);
 

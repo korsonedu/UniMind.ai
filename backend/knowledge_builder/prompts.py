@@ -91,7 +91,7 @@ def fit_request_text(name, context, operation, collection, field, *, minimum=0):
 
 
 def ask(name, context, operation='knowledge_tree_decompose', *, max_attempts=2, model_override=None,
-        deadline=None, check_active=None, request_id=None):
+        deadline=None, check_active=None, request_id=None, max_tokens=None, temperature=None, normalize_result=None):
     if type(max_attempts) is not int or max_attempts < 1:
         raise ValueError('max_attempts must be a positive integer')
     schema = schema_for(name, context)
@@ -105,12 +105,20 @@ def ask(name, context, operation='knowledge_tree_decompose', *, max_attempts=2, 
         options['deadline'] = deadline
     if check_active is not None:
         options['check_active'] = check_active
+    if max_tokens is not None:
+        options['max_tokens'] = max_tokens
+    if temperature is not None:
+        options['temperature'] = temperature
+    uses_draft_compiler = name in NORMALIZED_DRAFTS
+    needs_normalization = uses_draft_compiler or normalize_result is not None
     payload = context
     for attempt in range(max_attempts):
         parsed = []
 
         def normalize(result):
             parsed.append(result)
+            if normalize_result is not None:
+                return normalize_result(result)
             return normalize_draft(
                 name, result, context, validate=False,
                 on_projection=lambda count: record_projected_fields(operation, count, request_id=request_id),
@@ -122,19 +130,19 @@ def ask(name, context, operation='knowledge_tree_decompose', *, max_attempts=2, 
                 system_prompt=system_prompt, user_prompt=user_prompt,
                 schema=schema, tool_name=name, operation=operation, raise_on_error=True,
                 **options,
-                **({'normalize_result': normalize} if name in NORMALIZED_DRAFTS else {}),
+                **({'normalize_result': normalize} if needs_normalization else {}),
             )
         except InvalidStructuredOutput as exc:
             error = exc
         else:
             try:
-                if name in NORMALIZED_DRAFTS and not parsed:
+                if needs_normalization and not parsed:
                     result = normalize(result)
                 json.dumps(result, allow_nan=False)
                 jsonschema.validate(result, schema)
                 # Keep legacy direct callers' shape. Compilation and repair
                 # consume the same raw draft for both old and slim responses.
-                return parsed[0] if parsed else result
+                return parsed[0] if uses_draft_compiler and parsed else result
             except (ValueError, TypeError, jsonschema.ValidationError) as exc:
                 error = exc
         if attempt + 1 == max_attempts:

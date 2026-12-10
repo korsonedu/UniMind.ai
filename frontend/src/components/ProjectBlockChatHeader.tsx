@@ -1,83 +1,198 @@
-import { useRef, useState } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, ArrowsOutSimple, CaretRight } from '@phosphor-icons/react';
+import { useEffect, useRef, useState } from 'react';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { ArrowLeft, ArrowsOutSimple, Paperclip, SidebarSimple } from '@phosphor-icons/react';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { t, useLocale } from '@/i18n';
+import { compactStepTitle } from '@/lib/blockStudySteps';
+import { prioritizeBlock } from '@/lib/knowledgeBuilderApi';
 import type { AdaptedBlock, BlockLearningState } from '@/lib/knowledgeBuilderLayout';
-import type { LearningActivityReference, ProjectLearning } from '@/lib/projectLearning';
 import { queryKeys } from '@/lib/queryKeys';
+import type { ArchivedStagePitfall } from '@/lib/stageSignals';
 import { useAuthStore } from '@/store/useAuthStore';
 import type { KnowledgeTreeBuildDetail } from '@/types/knowledgeBuilder';
-import { BlockStudyDialog } from './BlockStudyDialog';
 import { FullscreenBlock } from './KnowledgeBuilderGraph';
+import { StagePitfallArchive } from './stages/StagePitfallArchive';
+import type { StageProgress } from './stages/useProjectBlockStages';
 import '@/styles/knowledge-builder.css';
-import '@/styles/project-knowledge-graph.css';
+import '@/styles/project-block-onboarding.css';
 
 export function ProjectBlockChatHeader({
-  tree, block, project, progress, learningActivity, connectBlockChat, hasMessages, onStudyStep, onBack,
+  tree, block, progress, activeStepIndex,
+  completedStepIndices, skippedStepIndices, mastery, onStepChange, onBack,
+  onOpenAtom, onToggleNavigation, navigationOpen, onToggleResources, resourcesOpen,
+  stageProgress, stagePitfalls, closedBook, assessment,
 }: {
   tree: KnowledgeTreeBuildDetail;
   block: AdaptedBlock;
-  project: ProjectLearning;
   progress?: BlockLearningState;
-  learningActivity: LearningActivityReference;
-  connectBlockChat: () => Promise<boolean>;
-  hasMessages: boolean;
-  onStudyStep: (atomId: number) => void;
+  activeStepIndex: number;
+  completedStepIndices: ReadonlySet<number>;
+  skippedStepIndices: ReadonlySet<number>;
+  mastery: boolean;
+  onStepChange: (index: number) => void;
   onBack: () => void;
+  onOpenAtom: (atomId?: number | null) => void;
+  onToggleNavigation: () => void;
+  navigationOpen: boolean;
+  onToggleResources: () => void;
+  resourcesOpen: boolean;
+  stageProgress?: StageProgress;
+  stagePitfalls?: readonly ArchivedStagePitfall[];
+  closedBook?: boolean;
+  assessment?: {
+    index: number;
+    total: number;
+    onBack: () => void;
+    pitfalls: readonly ArchivedStagePitfall[];
+  };
 }) {
   useLocale();
   const userId = useAuthStore(state => state.user?.id);
   const queryClient = useQueryClient();
   const [fullscreen, setFullscreen] = useState(false);
-  const [study, setStudy] = useState<{ atomId?: number | null }>();
   const fullscreenButton = useRef<HTMLButtonElement>(null);
-  const title = `${block.code} · ${block.shortTitle}`;
+  const title = `${block.code} · ${t(block.shortTitle)}`;
   const completedSteps = progress?.completedSteps ?? 0;
-  const studyBlock = study && tree.blocks.find(item => item.id === block.id);
+  const studyBlock = tree.blocks.find(item => item.id === block.id);
+  const sourceAligned = studyBlock?.has_source_alignment;
+  const wasAligned = useRef(sourceAligned);
+  useEffect(() => {
+    if (sourceAligned && !wasAligned.current) {
+      void queryClient.invalidateQueries({ queryKey: ['knowledge-block-resources', userId, tree.id, block.id] });
+      void queryClient.invalidateQueries({ queryKey: ['knowledge-atom-micro-lesson', userId, tree.id] });
+    }
+    wasAligned.current = sourceAligned;
+  }, [block.id, queryClient, sourceAligned, tree.id, userId]);
+  const stepCount = block.steps.length;
   function closeFullscreen() {
     setFullscreen(false);
     requestAnimationFrame(() => fullscreenButton.current?.focus());
   }
 
-  return <header className="um-block-chat-header">
-    <div className="um-block-chat-heading">
-      <button type="button" className="um-agent-button" onClick={onBack}
-        aria-label={t('返回知识图谱')} title={t('返回知识图谱')}>
-        <ArrowLeft size={16} aria-hidden="true" /><span>{t('返回知识图谱')}</span>
-      </button>
-      <h1 title={title}>{title}</h1>
-      <button type="button" className="um-agent-button um-block-chat-fullscreen"
-        ref={fullscreenButton} aria-label={t('全屏查看本块步骤图')} title={t('全屏查看本块步骤图')}
-        onClick={() => setFullscreen(true)}>
-        <ArrowsOutSimple size={16} aria-hidden="true" /><span>{t('全屏查看本块步骤图')}</span>
+  const assessmentTitle = t('⚡ {code} 通关检测', { code: block.code });
+  return <header className="um-zen-header" data-mode={assessment ? 'assessment' : 'learn'}>
+    <div className="um-zen-header-left">
+      {!assessment && !closedBook && <button id="um-focus-navigation-toggle" type="button" className="um-agent-button um-zen-header-icon"
+        aria-label={t('打开侧栏')} title={t('打开侧栏')} aria-expanded={navigationOpen} onClick={onToggleNavigation}>
+        <SidebarSimple size={17} aria-hidden="true" />
+      </button>}
+      <button type="button" className="um-agent-button" onClick={assessment?.onBack ?? onBack}
+        aria-label={t(assessment ? '返回本块学习' : '返回知识图谱')} title={t(assessment ? '返回本块学习' : '返回知识图谱')}>
+        <ArrowLeft size={16} aria-hidden="true" /><span>{t(assessment ? '返回本块学习' : '图谱')}</span>
       </button>
     </div>
-    {hasMessages && block.steps.length > 0 && <ol className="um-block-chat-steps" role="list" aria-label={t('本块学习步骤')}>
-      {block.steps.map((step, index) => {
-        const atom = (step.atoms.find(item => item.membership === 'core') ?? step.atoms[0])?.atom;
-        const stepLabel = t('STEP {0}', { 0: step.stepIndex });
-        const stepTitle = step.title ? t('STEP {0} · {1}', { 0: step.stepIndex, 1: step.title }) : stepLabel;
-        return <li key={step.id}>
-          {index > 0 && <CaretRight size={12} aria-hidden="true" />}
-          <button type="button" className="um-agent-button" aria-label={stepTitle} title={stepTitle}
-            aria-current={index === completedSteps ? 'step' : undefined}
-            disabled={!atom} onClick={() => { if (atom) onStudyStep(atom.id); }}>
-            {stepLabel}
-          </button>
-        </li>;
-      })}
-    </ol>}
-    {fullscreen && <FullscreenBlock block={block} tree={tree} onClose={closeFullscreen}
+    <div className="um-zen-header-center">
+      <h1 className="um-zen-header-title" title={assessment ? assessmentTitle : title}>{assessment ? assessmentTitle : title}</h1>
+      {assessment ? assessment.total > 0 && <div className="um-zen-ribbon" role="progressbar"
+        aria-label={t('检测题目进度')} aria-valuemin={1} aria-valuemax={assessment.total}
+        aria-valuenow={Math.min(assessment.index + 1, assessment.total)}>
+        <ol className="um-zen-ribbon-steps" aria-hidden="true">
+          {Array.from({ length: assessment.total }, (_, index) => <li key={index}>
+            <span className="um-zen-segment"
+              data-state={index < assessment.index ? 'done' : index === assessment.index ? 'active' : 'pending'} />
+          </li>)}
+        </ol>
+        <span className="um-zen-ribbon-count">{Math.min(assessment.index + 1, assessment.total)} / {assessment.total}</span>
+      </div> : !closedBook && (stageProgress ? <div className="um-zen-ribbon">
+        <ol className="um-zen-ribbon-steps" role="list" aria-label={t('互动舞台进度')}>
+          {Array.from({ length: stageProgress.total }, (_, index) => {
+            const active = index === stageProgress.index;
+            return <li key={index}>
+              <button type="button" className="um-zen-segment"
+                aria-label={t('第 {stepIndex} 幕', { stepIndex: index + 1 })}
+                aria-current={active ? 'step' : undefined} disabled={index > stageProgress.visitedThrough}
+                data-state={active ? 'active' : stageProgress.completed.has(index) ? 'done' : 'pending'}
+                onClick={() => stageProgress.onChange(index)} />
+            </li>;
+          })}
+        </ol>
+        <span className="um-zen-ribbon-count">{stageProgress.index + 1} / {stageProgress.total}</span>
+      </div> : stepCount > 0 && <div className="um-zen-ribbon">
+        <ol className="um-zen-ribbon-steps" role="list" aria-label={t('本块学习步骤')}>
+          {block.steps.map((step, index) => {
+            const active = !mastery && index === activeStepIndex;
+            const skipped = skippedStepIndices.has(index);
+            const completed = completedStepIndices.has(index);
+            const progressState = completed ? 'done' : skipped ? 'skipped' : 'pending';
+            const stepLabel = t('第 {0} 步', { 0: step.stepIndex });
+            const stepTitle = compactStepTitle(t(step.title)) || stepLabel;
+            const status = completed ? t('已完成') : skipped ? t('已快进') : '';
+            return <li key={step.id}>
+              <button type="button" className="um-zen-segment" title={stepTitle}
+                aria-label={[stepLabel, stepTitle === stepLabel ? '' : stepTitle, status].filter(Boolean).join(' · ')}
+                aria-current={active ? 'step' : undefined}
+                data-state={active ? 'active' : progressState}
+                data-progress={progressState}
+                onClick={() => onStepChange(index)} />
+            </li>;
+          })}
+        </ol>
+        <span className="um-zen-ribbon-count">{mastery ? stepCount : Math.min(activeStepIndex + 1, stepCount)} / {stepCount}</span>
+      </div>)}
+    </div>
+    {(assessment || !closedBook) && <div className="um-zen-header-right">
+      {(assessment || stagePitfalls !== undefined) &&
+        <StagePitfallArchive pitfalls={assessment?.pitfalls ?? stagePitfalls ?? []} />}
+      {!assessment && <button id="um-notes-toggle" type="button" className="um-agent-button um-zen-header-icon"
+        aria-label={t('资料与笔记')} title={t('资料与笔记')} aria-expanded={resourcesOpen}
+        aria-controls="um-right-panel" onClick={onToggleResources}>
+        <Paperclip size={16} aria-hidden="true" />
+      </button>}
+      {!assessment && stageProgress === undefined && <button type="button" className="um-agent-button um-zen-header-icon"
+        ref={fullscreenButton} aria-label={t('全屏查看本块步骤图')} title={t('全屏查看本块步骤图')}
+        onClick={() => setFullscreen(true)}>
+        <ArrowsOutSimple size={16} aria-hidden="true" />
+      </button>}
+    </div>}
+    {!assessment && fullscreen && <FullscreenBlock block={block} tree={tree} onClose={closeFullscreen}
       stepProgress={{ completedSteps }}
-      onStudyBlock={(_, atomId) => { setFullscreen(false); setStudy({ atomId }); }} />}
-    {studyBlock && <BlockStudyDialog tree={tree} block={studyBlock} project={project} inProjectWorkspace
-      learningActivity={learningActivity} connectBlockChat={connectBlockChat}
-      initialAtomId={study?.atomId} onClose={() => {
-        setStudy(undefined);
-        requestAnimationFrame(() => fullscreenButton.current?.focus());
-      }} onChanged={() => {
-        void queryClient.invalidateQueries({ queryKey: queryKeys.knowledgeBuilder.detail(tree.id) });
-        void queryClient.invalidateQueries({ queryKey: ['knowledge-tree-public-assets', userId, tree.id] });
-      }} />}
+      onStudyBlock={(_, atomId) => { closeFullscreen(); onOpenAtom(atomId); }} />}
   </header>;
+}
+
+export function ProjectBlockGrowthStatus({ tree }: { tree: KnowledgeTreeBuildDetail }) {
+  useLocale();
+  const queryClient = useQueryClient();
+  const generation = useMutation({
+    mutationFn: (blockId: number) => prioritizeBlock(tree.id, blockId),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.knowledgeBuilder.detail(tree.id) }),
+  });
+
+  const streaming = tree.status === 'STREAMING';
+  if (!streaming && !(tree.status === 'COMPLETED' && tree.requirements.streaming_cold_start === true)) return null;
+
+  const growthLabel = streaming
+    ? t('🌱 后台生长中 {completed}/{planned} 块', {
+      completed: tree.completed_blocks ?? tree.blocks.filter(item => item.materialization_status === 'ready').length,
+      planned: tree.planned_blocks ?? tree.blocks.length,
+    })
+    : t('✨ 全图谱已就绪');
+
+  return <Popover>
+    <PopoverTrigger asChild>
+      <button type="button" className="um-agent-button rounded-full border border-border text-muted-foreground">
+        {growthLabel}
+      </button>
+    </PopoverTrigger>
+    <PopoverContent align="start" aria-label={t('后台图谱实时生长状态')} className="z-[var(--z-tooltip)] max-w-[calc(100vw-2rem)] rounded-xl p-3">
+      <p className="mb-2 text-xs font-semibold">{t('后台图谱实时生长状态')}</p>
+      <ul className="grid max-h-72 gap-2 overflow-auto text-xs" aria-label={t('后台图谱实时生长状态')}>
+        {tree.blocks.map(item => {
+          const ready = item.materialization_status === 'ready';
+          const failed = item.materialization_status === 'failed';
+          return <li key={item.id} className="flex items-center justify-between gap-2">
+            <span>{item.code} · {item.short_title}</span>
+            {failed ? <button type="button" className="shrink-0 underline underline-offset-2"
+              aria-label={`${item.code} · ${t('重试生成本块')}`}
+              disabled={generation.isPending} onClick={() => generation.mutate(item.id)}>
+              {t('重试生成本块')}
+            </button> : <span className={ready ? 'shrink-0 text-emerald-700 dark:text-emerald-300' : 'shrink-0 text-muted-foreground'}>
+              {t(ready ? '✓ 就绪' : '生长中…')}
+            </span>}
+          </li>;
+        })}
+      </ul>
+      {generation.isError && <p className="mt-2 text-xs text-destructive" role="alert">{t('优先生成请求失败，请重试。')}</p>}
+    </PopoverContent>
+  </Popover>;
 }

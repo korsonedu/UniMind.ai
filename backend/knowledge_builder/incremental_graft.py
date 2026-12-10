@@ -6,12 +6,23 @@ import re
 import unicodedata
 
 import numpy as np
+from django.core.exceptions import ValidationError
+from django.db import transaction
+from django.utils import timezone
+
+from ai_assistant.models import (
+    Conversation, ConversationProject, LearningKnowledgeVersion, ProjectLearning,
+    ProjectLearningEvent, ProjectLearningTask,
+)
+from ai_assistant.services.ulr_config import ulr_enabled
+from ai_engine.observability import observe_background
 
 from .archetypes import get_profile
 from .block_internals import generate_block_internals, summarize_block
 from .canonical_ir import load_and_validate_canonical_ir
 from .exceptions import InvariantViolationError
 from .graph_math import layers_for, normalize_embeddings
+from .models import BlockEdge, KnowledgeTreeBuild, LearningBlock, TreeAtomPoint, TreeModule
 from .mother_tree_engine import _call_with_transport_retry, _default_ask
 from .scale import MAX_BLOCKS_HARD_CAP
 from .source_corpus import SourceCorpus
@@ -343,3 +354,213 @@ def plan_and_apply_incremental_graft(
         result, added_evidence=added_evidence, added_atoms=added_atoms,
         added_blocks=new_blocks, adjusted_blocks=modified,
     )
+
+
+def _check_adjustable(build, user):
+    if (build.created_by_id != user.pk or build.requirements.get('streaming_cold_start') is not True
+            or build.status not in (KnowledgeTreeBuild.Status.STREAMING, KnowledgeTreeBuild.Status.COMPLETED)):
+        raise ValidationError('当前图谱无法局部调整。')
+    if build.requires_ulr and not ulr_enabled():
+        raise ValidationError('当前图谱需要恢复 ULR 后才能调整。')
+
+
+def _protected_blocks(build, user, blocks, edges, *, lock=False):
+    by_id = {block.pk: block.code for block in blocks.values()}
+    protected_ids = set(Conversation.objects.filter(
+        user=user, knowledge_block_id__in=by_id,
+    ).values_list('knowledge_block_id', flat=True))
+
+    versions = {
+        version.pk: {node['id']: node.get('builder_block_ids', []) for node in version.snapshot['nodes']}
+        for version in LearningKnowledgeVersion.objects.filter(
+            knowledge_map__user=user, snapshot__builder__build_id=str(build.pk),
+        )
+    }
+    states = ProjectLearning.objects.filter(
+        project__user=user, plan__knowledge_path__version_id__in=versions,
+    ).order_by('pk')
+    if lock:
+        states = states.select_for_update(of=('self',), no_key=True)
+    for state in states:
+        version_nodes = versions[state.plan['knowledge_path']['version_id']]
+        progressed = set(ProjectLearningEvent.objects.filter(
+            project_id=state.project_id, kind='progress',
+        ).values_list('content__stage', flat=True))
+        progressed.add(state.current_stage)
+        for stage in state.plan.get('stages', []):
+            if state.status == 'completed' or stage['id'] in progressed:
+                for node_id in stage.get('knowledge_nodes', []):
+                    protected_ids.update(version_nodes.get(node_id, []))
+    protected_ids.update(ProjectLearningEvent.objects.filter(
+        project__user=user, kind__in=('block_prepare', 'block_assessment'), content__block_id__in=by_id,
+    ).values_list('content__block_id', flat=True))
+    by_stage = {f'kb_stage_{pk}': pk for pk in by_id}
+    protected_ids.update(by_stage[stage] for stage in ProjectLearningEvent.objects.filter(
+        project__user=user, kind='progress', content__stage__in=by_stage,
+    ).values_list('content__stage', flat=True))
+    for version_id, node_id in ProjectLearningTask.objects.filter(
+        project__user=user, knowledge_version_id__in=versions,
+    ).values_list('knowledge_version_id', 'node_id').distinct():
+        protected_ids.update(versions[version_id].get(node_id, []))
+
+    # Earlier stages keep their definitions as well as their IDs.
+    protected = {by_id[pk] for pk in protected_ids if pk in by_id}
+    protected.update(block.code for block in blocks.values()
+                     if block.is_entry_block or block.materialization_status == LearningBlock.MaterializationStatus.GENERATING)
+    parents = defaultdict(set)
+    for source, target in edges:
+        parents[target].add(source)
+    for code in tuple(protected):
+        protected.update(_reachable(code, parents))
+    return protected
+
+
+def _reachable(code, edges):
+    visited = set()
+    pending = list(edges[code])
+    while pending:
+        current = pending.pop()
+        if current not in visited:
+            visited.add(current)
+            pending.extend(edges[current] - visited)
+    return visited
+
+
+def _adjustment_plan(reply, blocks, edges, protected, module_codes):
+    removed = set(reply['remove_codes'])
+    if removed - blocks.keys() or removed & protected:
+        raise ValidationError('要替换的学习块已变化或正在使用，请调整其他分支。')
+    additions = reply['new_blocks']
+    if not removed and not additions:
+        raise ValidationError('请说明要删减或拆分哪个主题。已开始学习的块会保留。')
+    surviving = blocks.keys() - removed
+    if len(surviving) + len(additions) > 20:
+        raise ValidationError('调整后最多保留 20 个学习块，请缩小范围。')
+    next_number = max(int(code[1:]) for code in blocks.keys() | set(module_codes) if re.fullmatch(r'B[0-9]+', code))
+    new_blocks = {
+        row['ref']: (f'B{next_number + offset:02d}', row)
+        for offset, row in enumerate(additions, 1)
+    }
+    if len(new_blocks) != len(additions):
+        raise ValidationError('新增学习块的编号重复，请重试。')
+    codes = {**{code: code for code in surviving}, **{ref: code for ref, (code, _) in new_blocks.items()}}
+    retained = {(source, target) for source, target in edges if source in surviving and target in surviving}
+    intended = set(retained)
+    for code, row in new_blocks.values():
+        if row['ref'] in row['after'] + row['before'] or not set(row['after'] + row['before']) <= codes.keys():
+            raise ValidationError('新增学习块引用了无效的前置或后续学习块。')
+        if protected.intersection(row['before']):
+            raise ValidationError('已开始学习的块及其前置安排会保留。')
+        intended.update((codes[parent], code) for parent in row['after'])
+        intended.update((code, codes[child]) for child in row['before'])
+
+    # A deleted branch may have survivors downstream. Reconnect those survivors
+    # at the edges of the removed section, unless the new branch already does so.
+    previous_children, intended_children = defaultdict(set), defaultdict(set)
+    for source, target in edges:
+        previous_children[source].add(target)
+    for source, target in intended:
+        intended_children[source].add(target)
+    for source in sorted(surviving):
+        pending = list(previous_children[source] & removed)
+        visited = set(pending)
+        while pending:
+            for target in sorted(previous_children[pending.pop()] - visited):
+                visited.add(target)
+                if target in removed:
+                    pending.append(target)
+                elif target not in _reachable(source, intended_children):
+                    intended.add((source, target))
+                    intended_children[source].add(target)
+    rows = [{'from_block': source, 'to_block': target, 'edge_kind': 'unidirectional'}
+            for source, target in sorted(intended)]
+    try:
+        layers, _ = layers_for(sorted(codes.values()), rows, set(range(len(rows))))
+    except InvariantViolationError as exc:
+        raise ValidationError('调整结果的前置关系形成了环，请换一种表述。') from exc
+    entries = {code for code in surviving if blocks[code].is_entry_block}
+    reachable = entries.union(*(_reachable(code, intended_children) for code in entries))
+    if set(layers) != reachable:
+        raise ValidationError('调整结果中有学习块无法从入口到达。')
+    return removed, list(new_blocks.values()), layers, intended - retained
+
+
+def adjust_knowledge_graph(build, instruction, *, user, ask_fn=None):
+    """Plan an edit outside the transaction, then apply it to the still-editable branch."""
+    from .streaming_queue import INTERFACE_DRAFTS
+    from .tasks import dispatch_next_skeleton_blocks
+
+    _check_adjustable(build, user)
+    blocks = {block.code: block for block in build.blocks.all()}
+    edges = list(build.block_edges.filter(is_retained=True).values_list('from_block__code', 'to_block__code'))
+    protected = _protected_blocks(build, user, blocks, edges)
+    context = {
+        'subject': build.subject,
+        'instruction': instruction,
+        'blocks': [{'code': code, 'short_title': block.short_title, 'core_question': block.core_question[:250],
+                    'locked': code in protected} for code, block in blocks.items()],
+        'edges': edges,
+    }
+    with observe_background('ulr' if ulr_enabled() else 'legacy', f'build:{build.pk}:adjust'):
+        reply = (ask_fn or _default_ask)('adjust_streaming_graph', context, 'knowledge_tree_dispatch')
+
+    with transaction.atomic():
+        if build.project_id:
+            ConversationProject.objects.select_for_update(no_key=True).get(pk=build.project_id)
+        locked = KnowledgeTreeBuild.objects.select_for_update().get(pk=build.pk)
+        _check_adjustable(locked, user)
+        if locked.version != build.version or locked.project_id != build.project_id:
+            raise ValidationError('图谱已更新，请根据最新图谱重新调整。')
+        blocks = {block.code: block for block in locked.blocks.all()}
+        protected = _protected_blocks(locked, user, blocks, edges, lock=True)
+        removed, additions, layers, new_edges = _adjustment_plan(
+            reply, blocks, edges, protected, locked.modules.values_list('code', flat=True),
+        )
+        dropped = [blocks.pop(code) for code in removed]
+        dropped_ids = [block.pk for block in dropped]
+        TreeAtomPoint.objects.filter(block_assignment__step__block_id__in=dropped_ids).delete()
+        locked.blocks.filter(pk__in=dropped_ids).delete()
+        locked.modules.filter(code__in=removed, atoms__isnull=True, children__isnull=True).delete()
+
+        order = max(block.order for block in blocks.values()) + 1
+        for index, (code, data) in enumerate(additions, order):
+            title, question = data['short_title'].strip(), data['core_question'].strip()
+            if not title or not question or '\0' in title or '\0' in question:
+                raise ValidationError('新增学习块需要填写标题和学习问题。')
+            TreeModule.objects.create(build=locked, code=code, title=title, path=title, order=index)
+            blocks[code] = LearningBlock.objects.create(
+                build=locked, code=code, short_title=title, narrative_summary=question,
+                core_question=question, layer=layers[code], order=index,
+                materialization_status=LearningBlock.MaterializationStatus.SKELETON,
+            )
+        changed = [block for code, block in blocks.items() if block.layer != layers[code]]
+        for block in changed:
+            block.layer = layers[block.code]
+        LearningBlock.objects.bulk_update(changed, ['layer'])
+        BlockEdge.objects.bulk_create([
+            BlockEdge(build=locked, from_block=blocks[source], to_block=blocks[target], edge_kind='unidirectional')
+            for source, target in sorted(new_edges)
+        ])
+        if removed and INTERFACE_DRAFTS in locked.checkpoint:
+            locked.checkpoint[INTERFACE_DRAFTS] = {
+                code: [draft for draft in drafts if draft['from_block'] not in removed]
+                for code, drafts in locked.checkpoint[INTERFACE_DRAFTS].items() if code not in removed
+            }
+        locked.priority_block_codes = [code for code in locked.priority_block_codes if code not in removed]
+        locked.planned_blocks = len(blocks)
+        ready = LearningBlock.MaterializationStatus.READY
+        locked.completed_blocks = sum(block.materialization_status == ready for block in blocks.values())
+        locked.status = KnowledgeTreeBuild.Status.STREAMING
+        locked.current_stage = 'streaming_blocks'
+        locked.completed_at = None
+        locked.last_progress_at = timezone.now()
+        locked.version += 1
+        locked.save(update_fields=[
+            'checkpoint', 'priority_block_codes', 'planned_blocks', 'completed_blocks', 'status', 'current_stage', 'completed_at',
+            'last_progress_at', 'version', 'updated_at',
+        ])
+        if locked.project_id and any(block.materialization_status == ready for block in dropped):
+            from ai_assistant.services.state.knowledge.knowledge_build_path import sync_streaming_project_path
+            sync_streaming_project_path(locked)
+        transaction.on_commit(lambda: dispatch_next_skeleton_blocks(str(locked.pk)))
+    return locked

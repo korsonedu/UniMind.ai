@@ -10,6 +10,8 @@ from .views_memorix import (
     ToggleFavoriteView, ToggleMasteredView, QuizStatsView,
     WrongQuestionInsightsView,
 )
+from .views_misconception import MisconceptionDiagnoseView
+from .views_misconception_resolution import MisconceptionResolveView
 from .views_knowledge import (
     KnowledgePointListView, KnowledgePointDetailView,
 )
@@ -26,6 +28,8 @@ urlpatterns = [
     path('favorite/toggle/', ToggleFavoriteView.as_view(), name='favorite-toggle'),
     path('mastered/toggle/', ToggleMasteredView.as_view(), name='mastered-toggle'),
     path('wrong-questions/insights/', WrongQuestionInsightsView.as_view(), name='wrong-questions-insights'),
+    path('misconceptions/diagnose/', MisconceptionDiagnoseView.as_view(), name='misconception-diagnose'),
+    path('misconceptions/resolve/', MisconceptionResolveView.as_view(), name='misconception-resolve'),
     path('knowledge-points/', KnowledgePointListView.as_view(), name='knowledge-point-list'),
     path('knowledge-points/<int:pk>/', KnowledgePointDetailView.as_view(), name='knowledge-point-detail'),
     path('admin/questions/', AdminQuestionListView.as_view(), name='admin-question-list'),

@@ -1,11 +1,11 @@
-import type { BuildArchetype, BuildSummary } from '@/types/knowledgeBuilder';
+import type { BuildArchetype, BuildSummary, KnowledgeBuildAnchors } from '@/types/knowledgeBuilder';
 
 export type MotherTreeTrackPreference = 'auto' | 'fast' | 'full';
 export type { MotherTreeBuildTrack, MotherTreeGroundingMode } from '@/types/knowledgeBuilder';
 
 export type ProjectMotherTreeSummary = BuildSummary;
 
-export interface CreateMotherTreePayload {
+export interface CreateMotherTreePayload extends KnowledgeBuildAnchors {
   subject?: string;
   project_id?: string | number;
   source_ids?: string[];

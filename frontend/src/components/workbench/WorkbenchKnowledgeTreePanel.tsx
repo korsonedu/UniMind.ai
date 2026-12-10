@@ -24,7 +24,7 @@ export function WorkbenchKnowledgeTreePanel({ selected, motherTrees, onOpenGraph
   const id = useId();
   const { list, hasActiveBuilds, pollError, resume, cancel, graft } = motherTrees;
   const sourceIds = selectedReadySources(selected).map(source => source.id);
-  const hasGraph = list.data?.some(tree => tree.status === 'COMPLETED');
+  const hasGraph = list.data?.some(tree => tree.status === 'COMPLETED' || tree.status === 'STREAMING');
 
   return <section className="um-wb-mother-tree" aria-labelledby={`${id}-heading`}>
     <h3 id={`${id}-heading`}><TreeStructure size={18} weight="duotone" aria-hidden="true" />{t('知识母树')}</h3>
@@ -41,7 +41,9 @@ export function WorkbenchKnowledgeTreePanel({ selected, motherTrees, onOpenGraph
         const grafting = graft.isPending && graft.variables.buildId === tree.id;
         const resuming = resume.isPending && resume.variables === tree.id;
         const building = isBuildingMotherTree(tree);
-        const newSourceIds = tree.status === 'COMPLETED'
+        const streaming = tree.status === 'STREAMING';
+        const completed = tree.status === 'COMPLETED';
+        const newSourceIds = completed
           ? sourceIds.filter(sourceId => !tree.source_ids.includes(sourceId))
           : [];
         return <li className="um-wb-mother-tree-card" key={tree.id}>
@@ -73,16 +75,16 @@ export function WorkbenchKnowledgeTreePanel({ selected, motherTrees, onOpenGraph
               {t('补充需求并重建')}
             </button>
           </div>}
-          {(building || tree.status === 'PAUSED') && <button className="um-agent-button" type="button"
+          {((building && !streaming) || tree.status === 'PAUSED') && <button className="um-agent-button" type="button"
             disabled={cancel.isPending || resume.isPending} onClick={() => cancel.mutate(tree.id)}>
             {t('取消构建')}
           </button>}
-          {tree.status === 'COMPLETED' && <>
-            <p className="um-wb-muted">{[
+          {(completed || streaming) && <>
+            {completed && <p className="um-wb-muted">{[
               tree.stats.block_count !== undefined && t('{0} 个块', { 0: tree.stats.block_count }),
               tree.stats.atom_count !== undefined && t('{0} 个细点', { 0: tree.stats.atom_count }),
               t('已纳入 {0} 份资料', { 0: tree.source_ids.length }),
-            ].filter(Boolean).join(' · ')}</p>
+            ].filter(Boolean).join(' · ')}</p>}
             <div className="um-wb-studio-tools">
               <button className="um-agent-button" type="button" onClick={() => onOpenGraph(tree.id)}>{t('打开图谱')}</button>
               {!!newSourceIds.length && <button className="um-agent-button um-wb-mother-tree-graft" type="button"

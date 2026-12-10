@@ -1,7 +1,7 @@
 from uuid import uuid4
 
 from django.db import transaction
-from django.db.models import Count
+from django.db.models import Count, Q
 from django.shortcuts import get_object_or_404
 from rest_framework import generics, serializers
 from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
@@ -143,13 +143,27 @@ class BlockConversationInput(serializers.Serializer):
     learning_activity = BlockActivityInput()
 
 
-def project_block_reference(project, block_id):
-    from knowledge_builder.models import LearningBlock
+def _project_ready_blocks(project):
+    from knowledge_builder.models import KnowledgeTreeBuild, LearningBlock
     from knowledge_builder.views import _visible_builds
+
+    visible = _visible_builds(project.user).filter(
+        Q(status=KnowledgeTreeBuild.Status.COMPLETED)
+        | Q(status=KnowledgeTreeBuild.Status.STREAMING, project=project, created_by=project.user),
+    )
+    return LearningBlock.objects.select_related('build').filter(
+        build__in=visible, materialization_status=LearningBlock.MaterializationStatus.READY,
+    )
+
+
+def project_block_reference(project, block_id):
+    from knowledge_builder.models import KnowledgeTreeBuild
     from .services.state.project_state import unconfirmed_pending_plan, unconfirmed_plan_ids
 
-    block = get_object_or_404(LearningBlock.objects.select_related('build'), pk=block_id,
-        build__in=_visible_builds(project.user).filter(status='COMPLETED'))
+    ready = _project_ready_blocks(project)
+    build_ids = ready.filter(pk=block_id).values('build_id')
+    get_object_or_404(KnowledgeTreeBuild.objects.select_for_update(no_key=True).only('pk'), pk__in=build_ids)
+    block = get_object_or_404(ready, pk=block_id)
     state = ProjectLearning.objects.filter(project=project).first()
     plans = [state.plan] if state else []
     if state and (pending := state.pending_plan).get('plan') and not unconfirmed_pending_plan(project, pending, unconfirmed_plan_ids(project)):
@@ -175,7 +189,7 @@ class ProjectBlockConversationView(APIView):
         data = BlockConversationInput(data=request.data)
         data.is_valid(raise_exception=True)
         values = data.validated_data
-        project = get_object_or_404(ConversationProject.objects.select_for_update(), pk=pk, user=request.user)
+        project = get_object_or_404(ConversationProject.objects.select_for_update(no_key=True), pk=pk, user=request.user)
         bot = get_object_or_404(Bot, pk=values['bot_id'], is_xiaoyu=True, is_active=True)
         block, stage_id, version_id = project_block_reference(project, values['learning_activity']['block_id'])
         conversations = Conversation.objects.filter(project=project, user=request.user)
@@ -246,9 +260,7 @@ def learning_activity_metadata(request, conversation_id):
         project__user=request.user).select_related('project', 'bot')
     bound = conversations.filter(knowledge_block_id__isnull=False).first()
     if bound:
-        from knowledge_builder.models import LearningBlock
         from knowledge_builder.block_study import block_activity_content
-        from knowledge_builder.views import _visible_builds
         from .views import _workbench_source_ids
 
         if raw is not None and not isinstance(raw, dict):
@@ -259,8 +271,7 @@ def learning_activity_metadata(request, conversation_id):
         block_id = activity.validated_data['block_id']
         if block_id != bound.knowledge_block_id:
             raise ValidationError('请从知识图谱打开对应知识块的对话。')
-        block = get_object_or_404(LearningBlock.objects.select_related('build'), pk=block_id,
-            build__in=_visible_builds(request.user).filter(status='COMPLETED'))
+        block = get_object_or_404(_project_ready_blocks(bound.project), pk=block_id)
         content = block_activity_content(block, bound.project, atom_id=activity.validated_data.get('atom_id'),
             source_ids=_workbench_source_ids(request, bound.bot))
         if any(raw.get(key) for key in ('task_id', 'resource_id', 'node_id', 'targets')) or (

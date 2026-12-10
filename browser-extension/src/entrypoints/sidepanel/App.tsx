@@ -9,6 +9,7 @@ import { PracticeQuizCard, type PracticePayload } from '../../components/Practic
 import { ProjectSelector } from '../../components/ProjectSelector';
 import { QuickActionsBar } from '../../components/QuickActionsBar';
 import { APPEARANCE_STORAGE_KEY, SettingsDrawer } from '../../components/SettingsDrawer';
+import { VideoRescueCard } from '../../components/VideoRescueCard';
 import {
   sendRuntimeMessage, sendTabMessage, UNIMIND_CAPTURE_CONTEXT_FOR_ASK,
   UNIMIND_CAPTURE_SOURCE_FOR_WORKBENCH, UNIMIND_GET_ACTIVE_VIDEO, UNIMIND_VIDEO_STATE_CHANGED, type BridgeMessage,
@@ -38,6 +39,7 @@ interface HistoryMessage {
   content?: string;
   metadata?: Record<string, unknown>;
 }
+interface VideoTab { id: number; descriptor: ActiveVideoDescriptor }
 
 function errorMessage(error: unknown, fallback: string): string {
   return error instanceof Error ? error.message : fallback;
@@ -195,7 +197,8 @@ function LearningPanel({ session, onSettings }: { session: ExtensionSession; onS
   const [botId, setBotId] = useState<number | null>(session.botId ?? null);
   const [botLoading, setBotLoading] = useState(true);
   const [botRevision, setBotRevision] = useState(0);
-  const [video, setVideo] = useState<ActiveVideoDescriptor | null>(null);
+  const [videoTab, setVideoTab] = useState<VideoTab | null>(null);
+  const [rescueSuspended, setRescueSuspended] = useState(false);
   const [conversation, setConversation] = useState<Conversation | null>(null);
   const [restoring, setRestoring] = useState(false);
   const [restoreRevision, setRestoreRevision] = useState(0);
@@ -215,6 +218,9 @@ function LearningPanel({ session, onSettings }: { session: ExtensionSession; onS
   const keepAtBottom = useRef(true);
   const textarea = useRef<HTMLTextAreaElement>(null);
   const unknownIdentityScope = useRef(crypto.randomUUID());
+  const video = videoTab?.descriptor ?? null;
+  const rescueTab = !rescueSuspended && (video?.platform === 'bilibili' || video?.platform === 'youtube') ? videoTab : null;
+  const rescueKey = rescueTab ? `${rescueTab.id}:${rescueTab.descriptor.video_key}` : null;
   const routeKey = `${botId}:${video?.video_key ?? 'generic'}`;
   const currentRoute = useRef(routeKey);
   currentRoute.current = routeKey;
@@ -258,35 +264,52 @@ function LearningPanel({ session, onSettings }: { session: ExtensionSession; onS
 
   useEffect(() => {
     let mounted = true;
-    async function refreshTab() {
+    let loadingTab: number | undefined;
+    async function refreshTab(activated?: { tabId: number; windowId: number }) {
       const version = ++tabVersion.current;
-      const tabs = await chrome.tabs.query({ active: true, currentWindow: true }).catch(() => []);
-      const tab = tabs[0];
+      const tab = activated ? { id: activated.tabId, windowId: activated.windowId }
+        : (await chrome.tabs.query({ active: true, currentWindow: true }).catch(() => []))[0];
       if (!mounted || version !== tabVersion.current) return;
-      const changed = activeTab.current !== tab?.id;
-      activeTab.current = tab?.id;
+      const tabId = tab?.id;
+      if (activeTab.current !== tabId) {
+        loadingTab = undefined;
+        setVideoTab(null);
+      }
+      activeTab.current = tabId;
       activeWindow.current = tab?.windowId;
-      if (changed) setVideo(null);
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {
-        const descriptor = tab?.id === undefined ? null : await Promise.race([
-          sendTabMessage(tab.id, UNIMIND_GET_ACTIVE_VIDEO).catch(() => null),
+        const descriptor = tabId === undefined ? null : await Promise.race([
+          sendTabMessage(tabId, UNIMIND_GET_ACTIVE_VIDEO).catch(() => null),
           new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), 1500); }),
         ]);
-        if (mounted && version === tabVersion.current) setVideo(descriptor ?? null);
+        if (mounted && version === tabVersion.current && loadingTab === undefined) {
+          setVideoTab(tabId !== undefined && descriptor ? { id: tabId, descriptor } : null);
+          setRescueSuspended(false);
+        }
       } finally { clearTimeout(timer); }
     }
     function onActivated(info: { tabId: number; windowId: number }) {
-      if (activeWindow.current === undefined || activeWindow.current === info.windowId) void refreshTab();
+      if (activeWindow.current === undefined || activeWindow.current === info.windowId) void refreshTab(info);
     }
     function onUpdated(tabId: number, change: { url?: string; status?: string }) {
-      if (tabId === activeTab.current && (change.url || change.status === 'complete')) void refreshTab();
+      if (tabId !== activeTab.current) return;
+      if (change.status === 'loading') {
+        // A reload invalidates the lesson without switching the conversation away from this video.
+        loadingTab = tabId;
+        ++tabVersion.current;
+        setRescueSuspended(true);
+      } else if (change.status === 'complete') {
+        loadingTab = undefined;
+        void refreshTab();
+      } else if (change.url && loadingTab !== tabId) void refreshTab();
     }
     function onMessage(message: BridgeMessage, sender: chrome.runtime.MessageSender) {
-      if (message?.type !== UNIMIND_VIDEO_STATE_CHANGED) return;
-      if (sender.tab?.id !== undefined && sender.tab.id !== activeTab.current) return;
+      const tabId = sender.tab?.id;
+      if (message?.type !== UNIMIND_VIDEO_STATE_CHANGED || tabId === undefined || tabId !== activeTab.current || tabId === loadingTab) return;
       ++tabVersion.current;
-      setVideo(message.payload ?? null);
+      setVideoTab(message.payload ? { id: tabId, descriptor: message.payload } : null);
+      setRescueSuspended(false);
     }
     void refreshTab();
     chrome.tabs.onActivated.addListener(onActivated);
@@ -353,6 +376,13 @@ function LearningPanel({ session, onSettings }: { session: ExtensionSession; onS
     });
     return () => { controller.abort(); streaming.current?.abort(); };
   }, [api, botId, video?.video_key, restoreRevision]);
+
+  useEffect(() => {
+    if (rescueKey && scroller.current) {
+      keepAtBottom.current = false;
+      scroller.current.scrollTop = 0;
+    }
+  }, [rescueKey]);
 
   useEffect(() => {
     if (keepAtBottom.current && scroller.current) scroller.current.scrollTop = scroller.current.scrollHeight;
@@ -501,6 +531,8 @@ function LearningPanel({ session, onSettings }: { session: ExtensionSession; onS
       const element = scroller.current;
       if (element) keepAtBottom.current = element.scrollHeight - element.scrollTop - element.clientHeight < 100;
     }}>
+      {rescueTab && <VideoRescueCard key={rescueKey} video={rescueTab.descriptor} tabId={rescueTab.id}
+        api={api} projectId={conversation?.projectId ?? null} onAuthError={expireAuth} />}
       {(botLoading || restoring) && <div className="loading-state" role="status"><Spinner size={18} className="spin" />{botLoading ? '正在连接小宇…' : '接续这段视频的学习记录…'}</div>}
       {restoreError && <div className="restore-error" role="alert"><p>{restoreError}</p><button type="button" className="secondary-button" onClick={() => setRestoreRevision(value => value + 1)}>重新读取历史</button><button type="button" className="text-button" onClick={startNewConversation}>开启新对话</button></div>}
       {ready && !conversation.messages.length && <section className="chat-welcome">

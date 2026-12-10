@@ -57,6 +57,7 @@ def _pick_latest_wrong_results_by_question(user, question_ids: List[int]) -> Dic
             question_id__in=question_ids,
         )
         .annotate(
+            exam_created_at=F("exam__created_at"),
             attempt_order=Window(
                 expression=RowNumber(),
                 partition_by=F("question_id"),
@@ -167,7 +168,7 @@ def _record_catalog_hit(bucket, hit, question_id, wrong_count):
     item["question_count"] += 1
 
 
-def build_wrong_question_insights(user, top_k: int = 3) -> Dict[str, object]:
+def build_wrong_question_insights(user, top_k: int = 3, *, mirror_attempts=()) -> Dict[str, object]:
     verified_misconceptions = []
     suspected_misconceptions = []
     open_misconceptions = []
@@ -194,6 +195,16 @@ def build_wrong_question_insights(user, top_k: int = 3) -> Dict[str, object]:
     question_ids = [status.question_id for status in statuses]
     wrong_results = _pick_latest_wrong_results_by_question(user=user, question_ids=question_ids)
     diagnoses = _read_persisted_diagnoses(statuses, wrong_results)
+    cleared_result_ids = set()
+    catalog_clearances = {}
+    for attempt in mirror_attempts:
+        if not attempt["resolved_at"]:
+            continue
+        cleared_result_ids.add(attempt["exam_result_id"])
+        bug_id = attempt["bug_id"]
+        if bug_id.startswith("catalog:"):
+            cleared_at = attempt["resolved_at"]
+            catalog_clearances[bug_id] = max(cleared_at, catalog_clearances.get(bug_id, cleared_at))
 
     cause_bucket = defaultdict(lambda: {"question_ids": [], "wrong_attempts": 0, "question_count": 0})
     kp_bucket = defaultdict(
@@ -213,22 +224,25 @@ def build_wrong_question_insights(user, top_k: int = 3) -> Dict[str, object]:
         cause_item["wrong_attempts"] += wrong_count
         cause_item["question_count"] += 1
 
-        hit = None
-        diagnosis = diagnoses.get(qid)
-        if qid not in diagnoses:
-            hit = _retrieve_legacy_misconception(status.question, result)
-        elif diagnosis is not None:
-            item = {**diagnosis, "question_id": qid, "wrong_attempts": wrong_count}
-            evidence = diagnosis.get("evidence_level")
-            if diagnosis.get("catalog_match") is False and diagnosis.get("error_operation"):
-                open_misconceptions.append(item)
-            elif evidence in ("verified_work", "verified_tutoring"):
-                verified_misconceptions.append(item)
-            elif evidence == "suspected_choice":
-                suspected_misconceptions.append(item)
-            hit = _catalog_hit(diagnosis)
-        if hit:
-            _record_catalog_hit(misc_bucket, hit, qid, wrong_count)
+        if result is None or result.pk not in cleared_result_ids:
+            diagnosis = diagnoses.get(qid)
+            hit = _catalog_hit(diagnosis) if diagnosis is not None else None
+            if qid not in diagnoses:
+                hit = _retrieve_legacy_misconception(status.question, result)
+            cleared_at = catalog_clearances.get(f'catalog:{hit["misconception_id"]}') if hit else None
+            wrong_at = (result.graded_at or result.exam_created_at) if result else status.last_review
+            if cleared_at is None or (wrong_at is not None and wrong_at > cleared_at):
+                if diagnosis is not None:
+                    item = {**diagnosis, "question_id": qid, "wrong_attempts": wrong_count}
+                    evidence = diagnosis.get("evidence_level")
+                    if diagnosis.get("catalog_match") is False and diagnosis.get("error_operation"):
+                        open_misconceptions.append(item)
+                    elif evidence in ("verified_work", "verified_tutoring"):
+                        verified_misconceptions.append(item)
+                    elif evidence == "suspected_choice":
+                        suspected_misconceptions.append(item)
+                if hit:
+                    _record_catalog_hit(misc_bucket, hit, qid, wrong_count)
 
         kp = status.question.knowledge_point
         kp_key = kp.id if kp else "unknown"

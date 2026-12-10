@@ -10,6 +10,7 @@ export function sliceTranscriptWindow(
   seconds: number,
   windowBefore = 45,
   windowAfter = 30,
+  maxSegments = MAX_SEGMENTS,
 ): TranscriptSegmentItem[] {
   const start = Math.max(0, seconds - Math.max(0, windowBefore));
   const end = seconds + Math.max(0, windowAfter);
@@ -37,11 +38,11 @@ export function sliceTranscriptWindow(
     lastByText.set(text, cue);
     cleaned.push(cue);
   }
-  if (cleaned.length <= MAX_SEGMENTS) return cleaned;
+  if (cleaned.length <= maxSegments) return cleaned;
 
   const distance = (segment: TranscriptSegmentItem) =>
     Math.max(0, seconds - segment.end_time, segment.start_time - seconds);
-  return cleaned.sort((a, b) => distance(a) - distance(b)).slice(0, MAX_SEGMENTS).sort(byStart);
+  return cleaned.sort((a, b) => distance(a) - distance(b)).slice(0, maxSegments).sort(byStart);
 }
 
 // Both worlds use this relay to share page-owned subtitle and DASH data.

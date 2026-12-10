@@ -799,7 +799,12 @@ def test_workbench_reparse_invalidates_published_and_cached_citations(auth_clien
     lesson_url = build_url(build_id, f'atoms/{row.atom_id}/micro-lesson/')
     lesson = auth_client.get(lesson_url).data
     assert lesson['is_source_grounded']
-    AtomMicroLesson.objects.create(build_id=build_id, atom_id=row.atom_id, citations=lesson['citations'])
+    AtomMicroLesson.objects.create(
+        build_id=build_id,
+        atom_id=row.atom_id,
+        hook_summary='货币让交易双方能用同一个单位报价，并让买入和卖出分开进行。',
+        citations=lesson['citations'],
+    )
     assert auth_client.get(lesson_url).data['exists']
 
     # Emulate a dangling citation written before the new chunk deletion policy.

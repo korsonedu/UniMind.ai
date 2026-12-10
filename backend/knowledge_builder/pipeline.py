@@ -67,7 +67,7 @@ class GraftSourceError(InvariantViolationError):
 @transaction.atomic
 def create_build(
     subject: str, archetype_override: str = 'auto', created_by=None, requirements: dict | None = None,
-    *, project=None, sources=None, build_track='auto', grounding_mode=None,
+    *, project=None, sources=None, build_track='auto', grounding_mode=None, learner_signal=None,
 ) -> KnowledgeTreeBuild:
     subject = subject.strip()
     if not subject or len(subject) > 200:
@@ -87,7 +87,8 @@ def create_build(
         raise InvariantViolationError(f'unsupported requested track: {build_track!r}')
     build = KnowledgeTreeBuild.objects.create(
         subject=subject, archetype=archetype_override, created_by=created_by,
-        requirements=requirements or {}, requires_ulr=ulr_enabled(), project=project,
+        requirements=requirements or {}, learner_signal=learner_signal or {},
+        requires_ulr=ulr_enabled(), project=project,
         primary_source=sources[0] if sources else None, build_track=build_track,
         grounding_mode=grounding_mode,
     )
@@ -451,8 +452,10 @@ def run_build(build_id, progress=None, *, redelivered=False, deadline=None, cont
                 if not can_claim_continuation(build, continuation, redelivered=redelivered):
                     return build
             elif not redelivered:
-                build = KnowledgeTreeBuild.objects.only('status').get(pk=build_id)
+                build = KnowledgeTreeBuild.objects.only('status', 'requirements').get(pk=build_id)
                 if build.status in (KnowledgeTreeBuild.Status.PAUSED, KnowledgeTreeBuild.Status.CANCELLED):
+                    return build
+                if build.requirements.get('streaming_cold_start') and build.status != KnowledgeTreeBuild.Status.PENDING:
                     return build
                 if build.status != KnowledgeTreeBuild.Status.PENDING:
                     raise InvariantViolationError('build is already running')
@@ -486,6 +489,11 @@ def _claim_build(build_id, *, native, resume_running, continuation):
     build = builds.first()
     if build is None:
         raise InvariantViolationError('build must be PENDING to start')
+    if build.requirements.get('streaming_cold_start'):
+        if resume_running and build.status == statuses.RUNNING:
+            if builds.filter(status=statuses.RUNNING, run_id=build.run_id).update(**changes):
+                return builds.get(), True
+        return builds.get(), False
     if build.status in (statuses.PAUSED, statuses.CANCELLED) or (resume_running and build.status == statuses.COMPLETED):
         return build, False
     if resume_running and build.status == statuses.RUNNING and (build.requires_ulr or is_block_first_run(build)):
@@ -544,6 +552,10 @@ def _build_stages(build, progress, *, native, deadline):
             log_ai_operation('knowledge_tree.worker_guard', False, (monotonic() - started) * 1000, 'runtime_mismatch',
                              metadata={'kind': 'build_local', 'attempts': 0})
             raise InvariantViolationError('build requires an ULR worker')
+        if build.requirements.get('streaming_cold_start'):
+            from .streaming_seed import run_streaming_seed
+
+            return run_streaming_seed(build, checkpoint, stage)
         if build.checkpoint.keys() - {CONTINUATION_KEY} and mother_tree_engine.CHECKPOINT_KEY not in build.checkpoint:
             if build.checkpoint.get('version') != 1:
                 raise InvariantViolationError('unsupported knowledge build checkpoint')

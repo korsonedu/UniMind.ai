@@ -11,6 +11,7 @@ from core.authentication import CookieTokenAuthentication
 from core.interface_language import ui_text
 from users.permissions import IsMember
 from .access import accessible_bot, notebook_ids
+from .auto_capture import AutoCaptureInputSerializer, capture_note
 from .awareness import after_note_save, enqueue, xiaoyu_bot
 from .exports import export_note, export_notebook
 from .links import index_links
@@ -86,6 +87,33 @@ class NoteListView(PrivateNotesView, generics.ListCreateAPIView):
         note = serializer.save()
         index_links(note)
         after_note_save(note)
+
+
+class AutoCaptureNoteView(PrivateNotesView, APIView):
+    @transaction.atomic
+    def post(self, request):
+        payload = AutoCaptureInputSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        note, created = capture_note(request.user, **payload.validated_data)
+        return Response(
+            NoteSerializer(note, context={'request': request}).data,
+            status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
+        )
+
+
+class EmergencyKitInputSerializer(serializers.Serializer):
+    notebook_id = serializers.IntegerField(min_value=1, required=False)
+    project_id = serializers.IntegerField(min_value=1, required=False)
+    focus = serializers.ChoiceField(choices=('exam', 'interview', 'review'), default='review')
+
+
+class EmergencyKitView(PrivateNotesView, APIView):
+    def post(self, request):
+        from .emergency_kit import generate_emergency_kit
+
+        payload = EmergencyKitInputSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        return Response(generate_emergency_kit(request.user, **payload.validated_data))
 
 
 class CourseReplyNoteView(PrivateNotesView, APIView):
