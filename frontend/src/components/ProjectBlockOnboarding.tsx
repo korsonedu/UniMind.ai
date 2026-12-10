@@ -16,7 +16,7 @@ type Props = {
   canSend: boolean;
   onSend: (text: string) => void;
   conversation: ReactNode;
-  onOpenStudy: (atomId: number, tab: 'overview' | 'quiz') => void;
+  onOpenAssessment: (skippedLearning: boolean) => void;
   activeStepIndex: number;
   completedStepIndices: ReadonlySet<number>;
   skippedStepIndices: ReadonlySet<number>;
@@ -30,7 +30,7 @@ type Props = {
 };
 
 export function ProjectBlockOnboarding({
-  tree, block, canSend, onSend, conversation, onOpenStudy,
+  tree, block, canSend, onSend, conversation, onOpenAssessment,
   activeStepIndex, completedStepIndices, skippedStepIndices, mastery, onStepChange,
   onBack, nextBlock, onOpenNextBlock, selectedAtoms, onSelectAtom,
 }: Props) {
@@ -74,9 +74,6 @@ export function ProjectBlockOnboarding({
     const next = later === -1 ? earlier : later;
     onStepChange(next === -1 ? index : next, { complete: index, finish: next === -1 });
   };
-  const quizAtom = mastery ? preferredStudyEntry(groups[activeStepIndex]?.entries ?? [])?.atom ??
-    groups.map(group => preferredStudyEntry(group.entries)?.atom).find(Boolean) : undefined;
-
   if (!groups.length) return <section className="um-zen-stream" aria-label={t('本块学习流')}>
     <article className="um-zen-scene">
       <h2 className="um-zen-scene-title">{t(block.short_title)}</h2>
@@ -174,7 +171,7 @@ export function ProjectBlockOnboarding({
                   }}>
                     {t('有点晕，换种大白话讲')}
                   </button>
-                  <button type="button" className="um-agent-button um-zen-shortcut" onClick={() => onOpenStudy(atom.id, 'quiz')}>
+                  <button type="button" className="um-agent-button um-zen-shortcut" onClick={() => onOpenAssessment(true)}>
                     {t('我有基础，直接做本块检测')}
                   </button>
                 </div>
@@ -207,8 +204,8 @@ export function ProjectBlockOnboarding({
         })}
       </ul>
       <div className="um-zen-action-dock">
-        {quizAtom && <button type="button" className="um-agent-button um-agent-button-primary um-zen-primary"
-          onClick={() => onOpenStudy(quizAtom.id, 'quiz')}>{t('⚡ 开始本块通关检测')}</button>}
+        <button type="button" className="um-agent-button um-agent-button-primary um-zen-primary"
+          onClick={() => onOpenAssessment(false)}>{t('⚡ 开始本块通关检测')}</button>
         <button type="button" className="um-agent-button um-zen-secondary" onClick={onBack}>{t('✨ 返回图谱看进度')}</button>
         {nextBlock && onOpenNextBlock && <button type="button" className="um-agent-button um-zen-secondary" onClick={onOpenNextBlock}>
           {t('下一块：{code} · {title} →', { code: nextBlock.code, title: t(nextBlock.shortTitle) })}

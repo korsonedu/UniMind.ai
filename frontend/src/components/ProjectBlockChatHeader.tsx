@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ComponentProps } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, ArrowsOutSimple, Paperclip, SidebarSimple } from '@phosphor-icons/react';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -6,11 +6,10 @@ import { t, useLocale } from '@/i18n';
 import { compactStepTitle } from '@/lib/blockStudySteps';
 import { prioritizeBlock } from '@/lib/knowledgeBuilderApi';
 import type { AdaptedBlock, BlockLearningState } from '@/lib/knowledgeBuilderLayout';
-import type { LearningActivityReference, ProjectLearning } from '@/lib/projectLearning';
 import { queryKeys } from '@/lib/queryKeys';
+import type { ArchivedStagePitfall } from '@/lib/stageSignals';
 import { useAuthStore } from '@/store/useAuthStore';
 import type { KnowledgeTreeBuildDetail } from '@/types/knowledgeBuilder';
-import { BlockStudyDialog } from './BlockStudyDialog';
 import { FullscreenBlock } from './KnowledgeBuilderGraph';
 import { StagePitfallArchive } from './stages/StagePitfallArchive';
 import type { StageProgress } from './stages/useProjectBlockStages';
@@ -18,36 +17,39 @@ import '@/styles/knowledge-builder.css';
 import '@/styles/project-block-onboarding.css';
 
 export function ProjectBlockChatHeader({
-  tree, block, project, progress, learningActivity, connectBlockChat, activeStepIndex,
+  tree, block, progress, activeStepIndex,
   completedStepIndices, skippedStepIndices, mastery, onStepChange, onBack,
-  onToggleNavigation, navigationOpen, onToggleResources, resourcesOpen,
-  stageProgress, stagePitfalls, closedBook,
+  onOpenAtom, onToggleNavigation, navigationOpen, onToggleResources, resourcesOpen,
+  stageProgress, stagePitfalls, closedBook, assessment,
 }: {
   tree: KnowledgeTreeBuildDetail;
   block: AdaptedBlock;
-  project: ProjectLearning;
   progress?: BlockLearningState;
-  learningActivity: LearningActivityReference;
-  connectBlockChat: () => Promise<boolean>;
   activeStepIndex: number;
   completedStepIndices: ReadonlySet<number>;
   skippedStepIndices: ReadonlySet<number>;
   mastery: boolean;
   onStepChange: (index: number) => void;
   onBack: () => void;
+  onOpenAtom: (atomId?: number | null) => void;
   onToggleNavigation: () => void;
   navigationOpen: boolean;
   onToggleResources: () => void;
   resourcesOpen: boolean;
   stageProgress?: StageProgress;
-  stagePitfalls?: ComponentProps<typeof StagePitfallArchive>['pitfalls'];
+  stagePitfalls?: readonly ArchivedStagePitfall[];
   closedBook?: boolean;
+  assessment?: {
+    index: number;
+    total: number;
+    onBack: () => void;
+    pitfalls: readonly ArchivedStagePitfall[];
+  };
 }) {
   useLocale();
   const userId = useAuthStore(state => state.user?.id);
   const queryClient = useQueryClient();
   const [fullscreen, setFullscreen] = useState(false);
-  const [study, setStudy] = useState<{ atomId?: number | null }>();
   const fullscreenButton = useRef<HTMLButtonElement>(null);
   const title = `${block.code} · ${t(block.shortTitle)}`;
   const completedSteps = progress?.completedSteps ?? 0;
@@ -67,20 +69,31 @@ export function ProjectBlockChatHeader({
     requestAnimationFrame(() => fullscreenButton.current?.focus());
   }
 
-  return <header className="um-zen-header">
+  const assessmentTitle = t('⚡ {code} 通关检测', { code: block.code });
+  return <header className="um-zen-header" data-mode={assessment ? 'assessment' : 'learn'}>
     <div className="um-zen-header-left">
-      {!closedBook && <button id="um-focus-navigation-toggle" type="button" className="um-agent-button um-zen-header-icon"
+      {!assessment && !closedBook && <button id="um-focus-navigation-toggle" type="button" className="um-agent-button um-zen-header-icon"
         aria-label={t('打开侧栏')} title={t('打开侧栏')} aria-expanded={navigationOpen} onClick={onToggleNavigation}>
         <SidebarSimple size={17} aria-hidden="true" />
       </button>}
-      <button type="button" className="um-agent-button" onClick={onBack}
-        aria-label={t('返回知识图谱')} title={t('返回知识图谱')}>
-        <ArrowLeft size={16} aria-hidden="true" /><span>{t('图谱')}</span>
+      <button type="button" className="um-agent-button" onClick={assessment?.onBack ?? onBack}
+        aria-label={t(assessment ? '返回本块学习' : '返回知识图谱')} title={t(assessment ? '返回本块学习' : '返回知识图谱')}>
+        <ArrowLeft size={16} aria-hidden="true" /><span>{t(assessment ? '返回本块学习' : '图谱')}</span>
       </button>
     </div>
     <div className="um-zen-header-center">
-      <h1 className="um-zen-header-title" title={title}>{title}</h1>
-      {!closedBook && (stageProgress ? <div className="um-zen-ribbon">
+      <h1 className="um-zen-header-title" title={assessment ? assessmentTitle : title}>{assessment ? assessmentTitle : title}</h1>
+      {assessment ? assessment.total > 0 && <div className="um-zen-ribbon" role="progressbar"
+        aria-label={t('检测题目进度')} aria-valuemin={1} aria-valuemax={assessment.total}
+        aria-valuenow={Math.min(assessment.index + 1, assessment.total)}>
+        <ol className="um-zen-ribbon-steps" aria-hidden="true">
+          {Array.from({ length: assessment.total }, (_, index) => <li key={index}>
+            <span className="um-zen-segment"
+              data-state={index < assessment.index ? 'done' : index === assessment.index ? 'active' : 'pending'} />
+          </li>)}
+        </ol>
+        <span className="um-zen-ribbon-count">{Math.min(assessment.index + 1, assessment.total)} / {assessment.total}</span>
+      </div> : !closedBook && (stageProgress ? <div className="um-zen-ribbon">
         <ol className="um-zen-ribbon-steps" role="list" aria-label={t('互动舞台进度')}>
           {Array.from({ length: stageProgress.total }, (_, index) => {
             const active = index === stageProgress.index;
@@ -117,31 +130,23 @@ export function ProjectBlockChatHeader({
         <span className="um-zen-ribbon-count">{mastery ? stepCount : Math.min(activeStepIndex + 1, stepCount)} / {stepCount}</span>
       </div>)}
     </div>
-    {!closedBook && <div className="um-zen-header-right">
-      {stagePitfalls !== undefined && <StagePitfallArchive pitfalls={stagePitfalls} />}
-      <button id="um-notes-toggle" type="button" className="um-agent-button um-zen-header-icon"
+    {(assessment || !closedBook) && <div className="um-zen-header-right">
+      {(assessment || stagePitfalls !== undefined) &&
+        <StagePitfallArchive pitfalls={assessment?.pitfalls ?? stagePitfalls ?? []} />}
+      {!assessment && <button id="um-notes-toggle" type="button" className="um-agent-button um-zen-header-icon"
         aria-label={t('资料与笔记')} title={t('资料与笔记')} aria-expanded={resourcesOpen}
         aria-controls="um-right-panel" onClick={onToggleResources}>
         <Paperclip size={16} aria-hidden="true" />
-      </button>
-      {stagePitfalls === undefined && <button type="button" className="um-agent-button um-zen-header-icon"
+      </button>}
+      {!assessment && stageProgress === undefined && <button type="button" className="um-agent-button um-zen-header-icon"
         ref={fullscreenButton} aria-label={t('全屏查看本块步骤图')} title={t('全屏查看本块步骤图')}
         onClick={() => setFullscreen(true)}>
         <ArrowsOutSimple size={16} aria-hidden="true" />
       </button>}
     </div>}
-    {fullscreen && <FullscreenBlock block={block} tree={tree} onClose={closeFullscreen}
+    {!assessment && fullscreen && <FullscreenBlock block={block} tree={tree} onClose={closeFullscreen}
       stepProgress={{ completedSteps }}
-      onStudyBlock={(_, atomId) => { setFullscreen(false); setStudy({ atomId }); }} />}
-    {study && studyBlock && <BlockStudyDialog tree={tree} block={studyBlock} project={project} inProjectWorkspace
-      learningActivity={learningActivity} connectBlockChat={connectBlockChat}
-      initialAtomId={study?.atomId} onClose={() => {
-        setStudy(undefined);
-        requestAnimationFrame(() => fullscreenButton.current?.focus());
-      }} onChanged={() => {
-        void queryClient.invalidateQueries({ queryKey: queryKeys.knowledgeBuilder.detail(tree.id) });
-        void queryClient.invalidateQueries({ queryKey: ['knowledge-tree-public-assets', userId, tree.id] });
-      }} />}
+      onStudyBlock={(_, atomId) => { closeFullscreen(); onOpenAtom(atomId); }} />}
   </header>;
 }
 

@@ -8,7 +8,6 @@ import { getBlockStudySteps, preferredStudyEntry } from '@/lib/blockStudySteps';
 import {
   atomMicroLessonMutationKey,
   atomMicroLessonQuickCheck,
-  blockAssessment,
   ensureBlockProject,
   generateAtomMicroLesson,
   getAtomMicroLesson,
@@ -22,7 +21,6 @@ import {
 import type {
   AtomDifficultyTier,
   AtomMicroLessonResponse,
-  BlockQuizMode,
   BlockStep,
   KnowledgeTreeBuildDetail,
   LearningBlock,
@@ -37,7 +35,6 @@ import { InlineVisualCard } from '@/components/InlineVisualCard';
 import { DshToolCard, type DshCard } from '@/components/DshToolCard';
 import { BlockResourceDrawer, BlockSourcePeekButton } from '@/components/BlockResourceDrawer';
 import { WorkbenchCitationContext } from '@/components/workbench/workbenchCitations';
-import { PracticeQuizCard } from '@/pages/xiaoyu/visuals/PracticeQuizCard';
 import type { VisualData } from '@/pages/xiaoyu/visuals';
 import { useXiaoYuChat } from '@/pages/xiaoyu/xiaoYuChatContext';
 import { useSpeechNarration } from '@/hooks/useSpeechNarration';
@@ -50,7 +47,6 @@ type Props = {
   tree: KnowledgeTreeBuildDetail;
   block: LearningBlock;
   initialAtomId?: number | null;
-  initialTab?: 'overview' | 'quiz';
   enableMicroLessons?: boolean;
   onClose: () => void;
   onChanged: () => void;
@@ -129,7 +125,7 @@ function errorMessage(error: unknown): string {
 }
 
 export function BlockStudyDialog({
-  tree, block, initialAtomId, initialTab = 'overview', enableMicroLessons = KNOWLEDGE_MICRO_LESSONS_ENABLED,
+  tree, block, initialAtomId, enableMicroLessons = KNOWLEDGE_MICRO_LESSONS_ENABLED,
   project, inProjectWorkspace, learningActivity, connectBlockChat, onClose, onChanged,
 }: Props) {
   useLocale();
@@ -164,10 +160,8 @@ export function BlockStudyDialog({
     refetchOnMount: 'always',
   });
 
-  const [tab, setTab] = useState<'overview' | 'quiz'>(initialTab);
-
   // Native multimodal micro-lesson lazy fetch + auto-generate
-  const loadMicroLesson = enableMicroLessons && tab === 'overview' && Boolean(activeAtomId);
+  const loadMicroLesson = enableMicroLessons && Boolean(activeAtomId);
   const microLessonKey = ['knowledge-atom-micro-lesson', userId, tree.id, activeAtomId];
   const generationKey = atomMicroLessonMutationKey(userId, tree.id, activeAtomId);
   const generatingLesson = useIsMutating({ mutationKey: generationKey, exact: true }) > 0;
@@ -214,9 +208,7 @@ export function BlockStudyDialog({
     }
   }, [activeAtomId, generateLesson, generatingLesson, lessonNeedsGeneration, lessonResponse?.exists, loadMicroLesson]);
 
-  const [mode, setMode] = useState<BlockQuizMode>('objective');
   const [error, setError] = useState('');
-  const onError = (err: unknown) => setError(errorMessage(err));
 
   // Project companion wiring
   const existingProjectId = project?.status === 'active' && blockNode(project, tree.id, block.id) ? project.project_id : null;
@@ -225,10 +217,10 @@ export function BlockStudyDialog({
   const projectQuery = useProjectLearning(projectId);
   const currentProject = projectQuery.data ?? (project?.project_id === projectId ? project : undefined);
   const projectConversation = boundProject?.conversation_id ?? currentProject?.conversation_id;
-  const canAssess = projectId !== null && (boundProject ? boundProject.status === 'active' : existingProjectId !== null)
+  const hasActiveBlockProject = projectId !== null && (boundProject ? boundProject.status === 'active' : existingProjectId !== null)
     && (!learningActivity || learningActivity.version_id === currentProject?.knowledge?.version_id);
   const chatReady = !!userId && initialized && !!bot;
-  const connected = chatReady && (inProjectWorkspace || canAssess) && chatProjectId === projectId
+  const connected = chatReady && (inProjectWorkspace || hasActiveBlockProject) && chatProjectId === projectId
     && (!connectBlockChat || chat.learningActivity?.block_id === block.id)
     && (!boundProject?.conversation_id || conversationId === boundProject.conversation_id);
   const bindingInFlight = useRef(false);
@@ -241,7 +233,7 @@ export function BlockStudyDialog({
         if (!await connectBlockChat()) throw new Error(t('项目暂时无法关联，请重试。'));
         return;
       }
-      const result = canAssess ? boundProject : await ensureBlockProject(tree.id, block.id, {
+      const result = hasActiveBlockProject ? boundProject : await ensureBlockProject(tree.id, block.id, {
         project_id: project?.project_id ?? chatProjectId,
         atom_id: atomId,
       });
@@ -340,7 +332,6 @@ export function BlockStudyDialog({
     </Button>
   );
   const workspaceLink = learningUrl('/xiaoyu', projectId, (connected ? conversationId : projectConversation) || undefined);
-  const quizWorkspaceLink = learningUrl('/xiaoyu?learning_view=knowledge', projectId ?? project?.project_id ?? null, (projectConversation ?? project?.conversation_id) || undefined);
 
   const visibleQuestions = localQuestions.filter(row => row.conversationId === conversationId
     && !messages.slice(row.position).some(message => message.role === 'user' && message.content === row.prompt));
@@ -378,29 +369,6 @@ export function BlockStudyDialog({
       },
     ];
   }).concat(visibleQuestions.filter(row => row.position >= messages.length).map(row => ({ key: row.id, role: 'user', content: row.text }))) : [];
-
-  // Block Quiz assessment query
-  const assessmentKey = ['block-assessment', userId, projectId, tree.id, block.id];
-  const assessmentQuery = useQuery({
-    queryKey: assessmentKey,
-    enabled: !!canAssess && tab === 'quiz',
-    queryFn: () => blockAssessment(tree.id, block.id, { project_id: projectId!, action: 'read' }),
-    refetchInterval: query => query.state.data?.preparation?.status === 'pending' || query.state.data?.assessment?.items.some(item => item.task.status === 'processing') ? 2500 : false,
-  });
-  const assessment = assessmentQuery.data?.assessment;
-  const preparing = assessmentQuery.data?.preparation?.status === 'pending';
-  const taskProjectId = projectId ?? project?.project_id ?? null;
-  const refreshTasks = () => {
-    void queryClient.invalidateQueries({ queryKey: assessmentKey });
-    void queryClient.invalidateQueries({ queryKey: ['learning-tasks', userId, taskProjectId] });
-    void queryClient.invalidateQueries({ queryKey: learningKey(userId, taskProjectId) });
-    onChanged();
-  };
-  const generateQuiz = useMutation({
-    mutationFn: () => blockAssessment(tree.id, block.id, { project_id: projectId!, action: 'generate', mode, retest: !!assessment }),
-    onSuccess: data => { queryClient.setQueryData(assessmentKey, data); refreshTasks(); },
-    onError,
-  });
 
   // Combined citations & extended resources for collapsible bottom anchor bar
   const blockResources = resourcesQuery.data?.resources ?? block.resources ?? [];
@@ -477,7 +445,7 @@ export function BlockStudyDialog({
               <span>{block.code} · {block.short_title}</span>
               <span className="text-xs font-normal text-muted-foreground">第 {block.layer} 层</span>
             </DialogTitle>
-            <DialogDescription>{t('学习资料 · 项目检测 · 小宇伴学')}</DialogDescription>
+            <DialogDescription>{t('学习资料 · 小宇伴学')}</DialogDescription>
           </DialogHeader>
 
           {/* Top compact single-row / wrapping atom switcher */}
@@ -513,31 +481,10 @@ export function BlockStudyDialog({
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
             <div className="min-w-0 space-y-4 lg:col-span-7">
-              <div className="flex flex-wrap items-center justify-between gap-2" role="tablist" aria-label={t('知识块学习')}>
-                <div className="flex gap-2">
-                  <Button
-                    id="kb-study-overview-tab"
-                    role="tab"
-                    size="sm"
-                    aria-selected={tab === 'overview'}
-                    aria-controls="kb-study-overview"
-                    variant={tab === 'overview' ? 'default' : 'outline'}
-                    onClick={() => setTab('overview')}
-                  >
-                    {enableMicroLessons ? `✨ ${t('原生微课件')}` : t('学习资料')}
-                  </Button>
-                  <Button
-                    id="kb-study-quiz-tab"
-                    role="tab"
-                    size="sm"
-                    aria-selected={tab === 'quiz'}
-                    aria-controls="kb-study-quiz"
-                    variant={tab === 'quiz' ? 'default' : 'outline'}
-                    onClick={() => setTab('quiz')}
-                  >
-                    📝 {t('项目检测')}
-                  </Button>
-                </div>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 id="kb-study-overview-title" className="text-sm font-semibold">
+                  {enableMicroLessons ? `✨ ${t('原生微课件')}` : t('学习资料')}
+                </h2>
                 <Button
                   size="sm"
                   variant="ghost"
@@ -550,326 +497,266 @@ export function BlockStudyDialog({
 
               {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
 
-              {tab === 'overview' ? (
-                <section id="kb-study-overview" role="tabpanel" aria-labelledby="kb-study-overview-tab" className="space-y-4">
-                  {activeAtom && activeStep && activeDiff && guide ? (
-                    <article className="space-y-4 break-words rounded-2xl border bg-card p-4 sm:p-5 shadow-sm">
-                      {/* Micro-lesson compact header strip */}
-                      <header className="space-y-2 border-b pb-3">
-                        <div className="flex flex-wrap items-start justify-between gap-2">
-                          <div className="space-y-1 min-w-0">
-                            <p className="text-xs font-medium text-muted-foreground">
-                              STEP {activeStep.step_index} · {activeStep.step_title} · {activeAtom.code}
-                            </p>
-                            <h2 className="text-xl font-bold tracking-tight sm:text-2xl">{activeAtom.name}</h2>
-                          </div>
-                          {enableMicroLessons && <div className="flex flex-wrap items-center gap-1.5">
-                            {speech.supported && microLesson?.exists && microLesson.narration_script && (
-                              <Button
-                                size="sm"
-                                variant={speech.speakingKey === `lesson-${activeAtom.id}` ? 'default' : 'outline'}
-                                className="h-8 rounded-full text-xs"
-                                onClick={() => speech.toggleSpeak(`lesson-${activeAtom.id}`, microLesson.narration_script!)}
-                              >
-                                {speech.speakingKey === `lesson-${activeAtom.id}` ? `⏹ ${t('停止朗读')}` : `🎧 ${t('听 1 分钟串讲')}`}
-                              </Button>
-                            )}
-                            <select
-                              aria-label={t('微课件讲解风格')}
-                              className="kb-study-select h-8 rounded-full text-xs"
-                              value={microLesson?.style ?? lessonStyle}
-                              disabled={isLessonGenerating}
-                              onChange={e => handleStyleChange(e.target.value as MicroLessonStyle)}
-                            >
-                              {styleOptions.map(opt => (
-                                <option key={opt.value} value={opt.value}>{t(opt.label)}</option>
-                              ))}
-                            </select>
+              <section aria-labelledby="kb-study-overview-title" className="space-y-4">
+                {activeAtom && activeStep && activeDiff && guide ? (
+                  <article className="space-y-4 break-words rounded-2xl border bg-card p-4 sm:p-5 shadow-sm">
+                    {/* Micro-lesson compact header strip */}
+                    <header className="space-y-2 border-b pb-3">
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div className="space-y-1 min-w-0">
+                          <p className="text-xs font-medium text-muted-foreground">
+                            STEP {activeStep.step_index} · {activeStep.step_title} · {activeAtom.code}
+                          </p>
+                          <h2 className="text-xl font-bold tracking-tight sm:text-2xl">{activeAtom.name}</h2>
+                        </div>
+                        {enableMicroLessons && <div className="flex flex-wrap items-center gap-1.5">
+                          {speech.supported && microLesson?.exists && microLesson.narration_script && (
                             <Button
                               size="sm"
-                              variant="outline"
+                              variant={speech.speakingKey === `lesson-${activeAtom.id}` ? 'default' : 'outline'}
                               className="h-8 rounded-full text-xs"
-                              disabled={isLessonGenerating}
-                              onClick={() => generateLesson(activeAtom.id, true, lessonStyle)}
+                              onClick={() => speech.toggleSpeak(`lesson-${activeAtom.id}`, microLesson.narration_script!)}
                             >
-                              {generatingLesson ? t('生成中…') : `↻ ${t('换种讲法')}`}
+                              {speech.speakingKey === `lesson-${activeAtom.id}` ? `⏹ ${t('停止朗读')}` : `🎧 ${t('听 1 分钟串讲')}`}
                             </Button>
-                          </div>}
-                        </div>
-                        <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                          <span className={`rounded-full border px-2.5 py-0.5 font-semibold ${guide.theme}`}>
-                            {guide.mark} {activeDiff.tier} {t(activeDiff.label)}
-                          </span>
-                          <span className="rounded-full border px-2.5 py-0.5">
-                            {t(activeAtom.cognitive_level)} · {t(activeAtom.goal_type)}
-                          </span>
-                          <span className="rounded-full border px-2.5 py-0.5">
-                            {t('预计 {minutes} 分钟', { minutes: activeAtom.granularity_minutes })}
-                          </span>
-                          {enableMicroLessons && microLesson?.exists && <span className={`rounded-full border px-2.5 py-0.5 ${microLesson.is_source_grounded ? 'border-sky-200 bg-sky-50 text-sky-900 dark:border-sky-900 dark:bg-sky-950/40 dark:text-sky-100' : 'text-muted-foreground'}`}>
-                            {microLesson.is_source_grounded ? `📌 ${t('基于已对齐主线资料提炼')}` : `🌐 ${t('基于通用学科知识生成')}`}
-                          </span>}
-                        </div>
-                      </header>
-
-                      {/* Core intuition / skeleton during lazy generation */}
-                      {!enableMicroLessons ? (
-                        <p className="text-sm leading-relaxed">{activeAtom.goal_statement}</p>
-                      ) : isLessonGenerating && !microLesson?.exists ? (
-                        <div className="space-y-3">
-                          <div className="rounded-xl border bg-muted/30 p-3.5 space-y-2">
-                            <p className="text-xs font-medium text-primary animate-pulse">✨ {t('正在按 {tier} 难度编排多模态微课件…', { tier: activeDiff.tier })}</p>
-                            <p className="text-sm leading-relaxed">{activeAtom.goal_statement}</p>
-                            {!!activeAtom.key_elements?.length && (
-                              <ul className="flex flex-wrap gap-1.5 pt-1">
-                                {activeAtom.key_elements.map((el, i) => (
-                                  <li key={i} className="rounded-md bg-muted px-2 py-0.5 text-xs">{el}</li>
-                                ))}
-                              </ul>
-                            )}
-                          </div>
-                          <div className="h-36 rounded-xl bg-muted/50 animate-pulse" aria-hidden="true" />
-                        </div>
-                      ) : lessonError && !microLesson ? (
-                        <div className="rounded-xl border border-red-200 bg-red-50/50 p-4 space-y-2 text-sm">
-                          <p className="text-red-700" role="alert">{lessonError}</p>
-                          <p className="text-muted-foreground">{activeAtom.goal_statement}</p>
-                          <Button size="sm" variant="outline" onClick={() => generateLesson(activeAtom.id, true, lessonStyle)}>
-                            {t('重新生成微课件')}
-                          </Button>
-                        </div>
-                      ) : microLesson?.exists ? (
-                        <div className="space-y-4">
-                          {/* 1-sentence core intuition */}
-                          {!!microLesson.hook_summary?.trim() && <div className="rounded-xl border border-primary/20 bg-primary/5 px-4 py-3">
-                            <p className="text-xs font-semibold text-primary mb-1">💡 {t('一句话核心直觉')}</p>
-                            <p className="text-sm leading-relaxed font-medium">{microLesson.hook_summary}</p>
-                          </div>}
-
-                          {/* Inline Multimodal Visual Cards */}
-                          {Array.isArray(microLesson.visuals) && microLesson.visuals.length > 0 && (
-                            <div className="space-y-2">
-                              {microLesson.visuals.map((visual, idx) => (
-                                <InlineVisualCard key={`${activeAtom.id}-v-${idx}`} visual={visual} index={idx} />
-                              ))}
-                            </div>
                           )}
-
-                          {/* 30-second Inline Quick Check */}
-                          {quickCheck && (
-                            <MicroLessonQuickCheck key={`${activeAtom.id}:${activeStep?.id}:${microLesson?.version}`} check={quickCheck}
-                              calibration={tree.requirements.streaming_cold_start === true && activeStep ? {
-                                buildId: tree.id, blockCode: block.code, atomCode: activeAtom.code,
-                                stepIndex: activeStep.step_index, lessonVersion: microLesson?.version,
-                              } : undefined} />
-                          )}
-
-                          {/* Pitfalls capsule */}
-                          {activePitfalls.length > 0 && (
-                            <section className="rounded-xl border border-amber-200 bg-amber-50/60 p-3 dark:border-amber-900 dark:bg-amber-950/30">
-                              <h3 className="text-xs font-semibold">⚠️ {t('易混误区与防坑点拨')}</h3>
-                              <ul className="mt-1 list-disc space-y-1 pl-5 text-xs leading-relaxed">
-                                {activePitfalls.map((item, index) => <li key={index}>{item}</li>)}
-                              </ul>
-                            </section>
-                          )}
-                        </div>
-                      ) : (
-                        <div className="space-y-3">
-                          <p className="text-sm leading-relaxed">{activeAtom.goal_statement}</p>
-                          <Button size="sm" onClick={() => generateLesson(activeAtom.id, false, lessonStyle)}>
-                            ✨ {t('生成多模态微课件')}
-                          </Button>
-                        </div>
-                      )}
-                      {activeDiff.tier === 'L3' && (!enableMicroLessons || microLesson?.exists) && (
-                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50/50 px-4 py-2.5 dark:border-rose-900 dark:bg-rose-950/30">
-                          <span className="text-xs font-medium">🔴 硬核攻坚点：建议结合分步板书，让右侧小宇手把手带练推导</span>
+                          <select
+                            aria-label={t('微课件讲解风格')}
+                            className="kb-study-select h-8 rounded-full text-xs"
+                            value={microLesson?.style ?? lessonStyle}
+                            disabled={isLessonGenerating}
+                            onChange={e => handleStyleChange(e.target.value as MicroLessonStyle)}
+                          >
+                            {styleOptions.map(opt => (
+                              <option key={opt.value} value={opt.value}>{t(opt.label)}</option>
+                            ))}
+                          </select>
                           <Button
                             size="sm"
                             variant="outline"
-                            className="h-7 rounded-full text-xs"
-                            disabled={!canAsk}
-                            onClick={() => askXiaoYu(`请围绕「${activeAtom.name}」启动交互式分步推导带练，先给我第一步并让我作答。`)}
+                            className="h-8 rounded-full text-xs"
+                            disabled={isLessonGenerating}
+                            onClick={() => generateLesson(activeAtom.id, true, lessonStyle)}
                           >
-                            🧪 启动小宇交互带练
+                            {generatingLesson ? t('生成中…') : `↻ ${t('换种讲法')}`}
                           </Button>
-                        </div>
-                      )}
-                    </article>
-                  ) : (
-                    /* Block overview mode */
-                    <div className="space-y-3 rounded-2xl border bg-card p-5">
-                      <h2 className="text-lg font-bold">{block.short_title} · 整块导览</h2>
-                      {block.narrative_summary && <p className="whitespace-pre-wrap text-sm leading-relaxed text-muted-foreground">{block.narrative_summary}</p>}
-                      <div className="grid gap-2 sm:grid-cols-2">
-                        {entries.map(({ atom, step, difficulty }) => (
-                          <button
-                            key={`${step.id}-${atom.id}`}
-                            type="button"
-                            className="rounded-xl border p-3 text-left hover:bg-muted/40 transition space-y-1"
-                            onClick={() => selectAtom(atom.id, step.id)}
-                          >
-                            <div className="flex items-center justify-between gap-2 text-xs">
-                              <span className="font-semibold">{studyGuides[difficulty.tier].mark} {difficulty.tier} {difficulty.label}</span>
-                              <span className="text-muted-foreground">STEP {step.step_index}</span>
-                            </div>
-                            <p className="font-semibold text-sm">{atom.name}</p>
-                            <p className="text-xs text-muted-foreground line-clamp-2">{atom.goal_statement}</p>
-                          </button>
-                        ))}
+                        </div>}
                       </div>
-                    </div>
-                  )}
+                      <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                        <span className={`rounded-full border px-2.5 py-0.5 font-semibold ${guide.theme}`}>
+                          {guide.mark} {activeDiff.tier} {t(activeDiff.label)}
+                        </span>
+                        <span className="rounded-full border px-2.5 py-0.5">
+                          {t(activeAtom.cognitive_level)} · {t(activeAtom.goal_type)}
+                        </span>
+                        <span className="rounded-full border px-2.5 py-0.5">
+                          {t('预计 {minutes} 分钟', { minutes: activeAtom.granularity_minutes })}
+                        </span>
+                        {enableMicroLessons && microLesson?.exists && <span className={`rounded-full border px-2.5 py-0.5 ${microLesson.is_source_grounded ? 'border-sky-200 bg-sky-50 text-sky-900 dark:border-sky-900 dark:bg-sky-950/40 dark:text-sky-100' : 'text-muted-foreground'}`}>
+                          {microLesson.is_source_grounded ? `📌 ${t('基于已对齐主线资料提炼')}` : `🌐 ${t('基于通用学科知识生成')}`}
+                        </span>}
+                      </div>
+                    </header>
 
-                  {/* Bottom Lightweight Collapsible Anchor Bar: 📚 权威出处与延伸资源（N） */}
-                  <section className="rounded-xl border bg-card/80">
-                    <button
-                      type="button"
-                      className="flex w-full items-center justify-between gap-2 px-4 py-2.5 text-left text-sm"
-                      aria-expanded={sourcesExpanded}
-                      onClick={() => setSourcesExpanded(prev => !prev)}
-                    >
-                      <span className="font-semibold shrink-0">{sourceScope.blockFallback
-                        ? `📌 ${t('本块已对齐的资料切片')} (${displayCitations.length})`
-                        : `📚 权威出处与延伸资源（${totalSourceCount}）`}</span>
-                      <span className="truncate text-xs text-muted-foreground">
-                        {displayCitations.length > 0
-                          ? displayCitations.slice(0, 2).map(c => `《${c.title}》${c.locator || c.heading_path || c.section_title}`).join(' · ')
-                          : atomResources.length > 0
-                            ? atomResources.slice(0, 2).map(r => r.title).join(' · ')
-                            : '点击查看或补充外部参考'}
-                      </span>
-                      <span className="text-xs text-muted-foreground shrink-0">{sourcesExpanded ? '收起 ▲' : '展开 ▼'}</span>
-                    </button>
-
-                    {sourcesExpanded && (
-                      <div className="border-t px-4 py-3 space-y-3">
-                        {displayCitations.length > 0 && (
-                          <div className="space-y-2">
-                            {!sourceScope.blockFallback && <p className="text-xs font-semibold text-muted-foreground">📌 主线资料精准锚点</p>}
-                            <div className="grid gap-2">
-                              {displayCitations.map(citation => {
-                                const href = citation.url ? resolvePublicAssetLink(citation.url, citation.locator) : undefined;
-                                const heading = citation.heading_path || citation.section_title;
-                                const projectSource = readerSources?.find(source => source.id === citation.project_source_id);
-                                return (
-                                  <article key={citation.alignment_id} className="rounded-lg border bg-muted/20 p-2.5 text-xs space-y-1">
-                                    <div className="flex flex-wrap items-center justify-between gap-2">
-                                      <div className="flex flex-wrap items-center gap-1.5">
-                                        <strong>《{citation.title}》</strong>
-                                        {projectSource && <span className="kb-badge">📌 {t('已对齐项目资料')}</span>}
-                                        {citation.locator && <span className="kb-badge kb-resource-locator">{citation.locator}</span>}
-                                        {heading && <span className="text-muted-foreground">{heading}</span>}
-                                      </div>
-                                      <div className="flex items-center gap-2">
-                                        <BlockSourcePeekButton citation={citation} summary={projectSource}
-                                          conversationId={sourceConversationId} onOpenSource={openSource} />
-                                        {href && (
-                                          <a href={href} target="_blank" rel="noopener noreferrer" className="underline underline-offset-4">
-                                            直达链接 →
-                                          </a>
-                                        )}
-                                      </div>
-                                    </div>
-                                    {!sourceScope.blockFallback && citation.match_reason && <p className="text-muted-foreground">看点：{citation.match_reason}</p>}
-                                  </article>
-                                );
-                              })}
-                            </div>
-                          </div>
-                        )}
-
-                        {atomResources.length > 0 && (
-                          <div className="space-y-1.5">
-                            <p className="text-xs font-semibold text-muted-foreground">🔗 延伸参考</p>
-                            <ul className="space-y-1.5">
-                              {atomResources.slice(0, 4).map(resource => {
-                                const href = resource.source_kind === 'course' && resource.course_id
-                                  ? `/course/${resource.course_id}`
-                                  : resolvePublicAssetLink(resource.url, resource.locator);
-                                return (
-                                  <li key={resource.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-xs">
-                                    <a href={href} target="_blank" rel="noopener noreferrer" className="font-medium underline underline-offset-4">
-                                      {resource.title}
-                                    </a>
-                                    {resource.locator && <span className="kb-badge kb-resource-locator">{resource.locator}</span>}
-                                  </li>
-                                );
-                              })}
+                    {/* Core intuition / skeleton during lazy generation */}
+                    {!enableMicroLessons ? (
+                      <p className="text-sm leading-relaxed">{activeAtom.goal_statement}</p>
+                    ) : isLessonGenerating && !microLesson?.exists ? (
+                      <div className="space-y-3">
+                        <div className="rounded-xl border bg-muted/30 p-3.5 space-y-2">
+                          <p className="text-xs font-medium text-primary animate-pulse">✨ {t('正在按 {tier} 难度编排多模态微课件…', { tier: activeDiff.tier })}</p>
+                          <p className="text-sm leading-relaxed">{activeAtom.goal_statement}</p>
+                          {!!activeAtom.key_elements?.length && (
+                            <ul className="flex flex-wrap gap-1.5 pt-1">
+                              {activeAtom.key_elements.map((el, i) => (
+                                <li key={i} className="rounded-md bg-muted px-2 py-0.5 text-xs">{el}</li>
+                              ))}
                             </ul>
+                          )}
+                        </div>
+                        <div className="h-36 rounded-xl bg-muted/50 animate-pulse" aria-hidden="true" />
+                      </div>
+                    ) : lessonError && !microLesson ? (
+                      <div className="rounded-xl border border-red-200 bg-red-50/50 p-4 space-y-2 text-sm">
+                        <p className="text-red-700" role="alert">{lessonError}</p>
+                        <p className="text-muted-foreground">{activeAtom.goal_statement}</p>
+                        <Button size="sm" variant="outline" onClick={() => generateLesson(activeAtom.id, true, lessonStyle)}>
+                          {t('重新生成微课件')}
+                        </Button>
+                      </div>
+                    ) : microLesson?.exists ? (
+                      <div className="space-y-4">
+                        {/* 1-sentence core intuition */}
+                        {!!microLesson.hook_summary?.trim() && <div className="rounded-xl border border-primary/20 bg-primary/5 px-4 py-3">
+                          <p className="text-xs font-semibold text-primary mb-1">💡 {t('一句话核心直觉')}</p>
+                          <p className="text-sm leading-relaxed font-medium">{microLesson.hook_summary}</p>
+                        </div>}
+
+                        {/* Inline Multimodal Visual Cards */}
+                        {Array.isArray(microLesson.visuals) && microLesson.visuals.length > 0 && (
+                          <div className="space-y-2">
+                            {microLesson.visuals.map((visual, idx) => (
+                              <InlineVisualCard key={`${activeAtom.id}-v-${idx}`} visual={visual} index={idx} />
+                            ))}
                           </div>
                         )}
 
-                        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                          <span className="text-xs text-muted-foreground">可在「主线资料与切片对齐」整树绑定教材/B站合集，或在此单块补充。</span>
-                          <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => setDrawerOpen(true)}>
-                            + 补充与管理外部资源
-                          </Button>
-                        </div>
+                        {/* 30-second Inline Quick Check */}
+                        {quickCheck && (
+                          <MicroLessonQuickCheck key={`${activeAtom.id}:${activeStep?.id}:${microLesson?.version}`} check={quickCheck}
+                            calibration={tree.requirements.streaming_cold_start === true && activeStep ? {
+                              buildId: tree.id, blockCode: block.code, atomCode: activeAtom.code,
+                              stepIndex: activeStep.step_index, lessonVersion: microLesson?.version,
+                            } : undefined} />
+                        )}
+
+                        {/* Pitfalls capsule */}
+                        {activePitfalls.length > 0 && (
+                          <section className="rounded-xl border border-amber-200 bg-amber-50/60 p-3 dark:border-amber-900 dark:bg-amber-950/30">
+                            <h3 className="text-xs font-semibold">⚠️ {t('易混误区与防坑点拨')}</h3>
+                            <ul className="mt-1 list-disc space-y-1 pl-5 text-xs leading-relaxed">
+                              {activePitfalls.map((item, index) => <li key={index}>{item}</li>)}
+                            </ul>
+                          </section>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="space-y-3">
+                        <p className="text-sm leading-relaxed">{activeAtom.goal_statement}</p>
+                        <Button size="sm" onClick={() => generateLesson(activeAtom.id, false, lessonStyle)}>
+                          ✨ {t('生成多模态微课件')}
+                        </Button>
                       </div>
                     )}
-                  </section>
-                </section>
-              ) : (
-                <section id="kb-study-quiz" role="tabpanel" aria-labelledby="kb-study-quiz-tab" className="space-y-4">
-                  <p className="text-sm text-muted-foreground">检测与小宇共用项目任务、原始作答和后续建议。本次通过后仍需换题检验。</p>
-                  {!canAssess ? (
-                    <div className="space-y-2">
-                      {inProjectWorkspace ? <p className="text-sm">{t('采用包含此知识块的学习路径并开始学习后，即可进行项目检测。')}</p> : linkProjectButton}
-                      {connectionFailed && <p role="alert">{bindingError ? errorMessage(bindingError) : t('项目暂时无法关联，请重试。')}</p>}
-                    </div>
-                  ) : (
-                    <>
-                      <label className="block text-sm">
-                        题型模式
-                        <select className="kb-study-select ml-2" value={mode} disabled={generateQuiz.isPending || (!!assessment && !assessment.complete)} onChange={event => setMode(event.target.value as BlockQuizMode)}>
-                          <option value="objective">客观题快测</option>
-                          <option value="challenge">进阶挑战（加一道开放题）</option>
-                        </select>
-                      </label>
-                      <p className="text-sm text-muted-foreground">逐个覆盖本块核心点，核心题均达到 75%，且平均得分率达到 75%，视为本次检测通过。开放题为模型参考评价。</p>
-                      {assessmentQuery.isLoading && <p>正在恢复项目任务…</p>}
-                      {assessmentQuery.error && <p role="alert">{errorMessage(assessmentQuery.error)} <Button variant="ghost" onClick={() => void assessmentQuery.refetch()}>重试</Button></p>}
-                      {!assessmentQuery.isError && (
-                        <Button disabled={generateQuiz.isPending || preparing || assessmentQuery.isLoading || (!!assessment && !assessment.complete)} onClick={() => { setError(''); generateQuiz.mutate(); }}>
-                          {generateQuiz.isPending || preparing ? '正在准备项目任务…' : assessment ? '换题再检验' : '开始本块检测'}
+                    {activeDiff.tier === 'L3' && (!enableMicroLessons || microLesson?.exists) && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50/50 px-4 py-2.5 dark:border-rose-900 dark:bg-rose-950/30">
+                        <span className="text-xs font-medium">🔴 硬核攻坚点：建议结合分步板书，让右侧小宇手把手带练推导</span>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="h-7 rounded-full text-xs"
+                          disabled={!canAsk}
+                          onClick={() => askXiaoYu(`请围绕「${activeAtom.name}」启动交互式分步推导带练，先给我第一步并让我作答。`)}
+                        >
+                          🧪 启动小宇交互带练
                         </Button>
-                      )}
-                      {assessmentQuery.data?.preparation?.error && <p role="alert">{assessmentQuery.data.preparation.error}</p>}
-                      {preparing && <p role="status">正在后台逐点准备题目，关闭后可以从本块或小宇恢复。</p>}
-                      {assessment?.items.map(item => (
-                        <article key={item.task.id} className="kb-study-resource space-y-2">
-                          <p>{item.atom_name} · {item.membership_type === 'core' ? '核心点' : '拓展点'}</p>
-                          {item.task.status === 'unavailable' || (item.task.is_current === false && !item.task.exam_id) ? (
-                            <p>当前任务已停止使用，请回小宇确认新的学习安排。</p>
-                          ) : (
-                            <PracticeQuizCard
-                              payload={{
-                                ...item.task.payload,
-                                learning_task_id: item.task.id,
-                                project_id: projectId!,
-                                conversation_id: projectConversation || undefined,
-                                assistance: item.task.assistance,
-                                response_type: item.task.response_type,
-                                label_source: item.task.summary?.label_source,
-                              }}
-                              onResult={refreshTasks}
-                            />
-                          )}
-                        </article>
+                      </div>
+                    )}
+                  </article>
+                ) : (
+                  /* Block overview mode */
+                  <div className="space-y-3 rounded-2xl border bg-card p-5">
+                    <h2 className="text-lg font-bold">{block.short_title} · 整块导览</h2>
+                    {block.narrative_summary && <p className="whitespace-pre-wrap text-sm leading-relaxed text-muted-foreground">{block.narrative_summary}</p>}
+                    <div className="grid gap-2 sm:grid-cols-2">
+                      {entries.map(({ atom, step, difficulty }) => (
+                        <button
+                          key={`${step.id}-${atom.id}`}
+                          type="button"
+                          className="rounded-xl border p-3 text-left hover:bg-muted/40 transition space-y-1"
+                          onClick={() => selectAtom(atom.id, step.id)}
+                        >
+                          <div className="flex items-center justify-between gap-2 text-xs">
+                            <span className="font-semibold">{studyGuides[difficulty.tier].mark} {difficulty.tier} {difficulty.label}</span>
+                            <span className="text-muted-foreground">STEP {step.step_index}</span>
+                          </div>
+                          <p className="font-semibold text-sm">{atom.name}</p>
+                          <p className="text-xs text-muted-foreground line-clamp-2">{atom.goal_statement}</p>
+                        </button>
                       ))}
-                      {assessment?.complete && (
-                        <p className={`kb-study-status ${assessment.passed ? 'is-complete' : 'is-review'}`} role="status">
-                          {assessment.passed ? '本次检测通过' : '本次检测待强化'} · {Math.round((assessment.accuracy ?? 0) * 100)}%。长期状态与下一步建议请在小宇查看。
-                        </p>
+                    </div>
+                  </div>
+                )}
+
+                {/* Bottom Lightweight Collapsible Anchor Bar: 📚 权威出处与延伸资源（N） */}
+                <section className="rounded-xl border bg-card/80">
+                  <button
+                    type="button"
+                    className="flex w-full items-center justify-between gap-2 px-4 py-2.5 text-left text-sm"
+                    aria-expanded={sourcesExpanded}
+                    onClick={() => setSourcesExpanded(prev => !prev)}
+                  >
+                    <span className="font-semibold shrink-0">{sourceScope.blockFallback
+                      ? `📌 ${t('本块已对齐的资料切片')} (${displayCitations.length})`
+                      : `📚 权威出处与延伸资源（${totalSourceCount}）`}</span>
+                    <span className="truncate text-xs text-muted-foreground">
+                      {displayCitations.length > 0
+                        ? displayCitations.slice(0, 2).map(c => `《${c.title}》${c.locator || c.heading_path || c.section_title}`).join(' · ')
+                        : atomResources.length > 0
+                          ? atomResources.slice(0, 2).map(r => r.title).join(' · ')
+                          : '点击查看或补充外部参考'}
+                    </span>
+                    <span className="text-xs text-muted-foreground shrink-0">{sourcesExpanded ? '收起 ▲' : '展开 ▼'}</span>
+                  </button>
+
+                  {sourcesExpanded && (
+                    <div className="border-t px-4 py-3 space-y-3">
+                      {displayCitations.length > 0 && (
+                        <div className="space-y-2">
+                          {!sourceScope.blockFallback && <p className="text-xs font-semibold text-muted-foreground">📌 主线资料精准锚点</p>}
+                          <div className="grid gap-2">
+                            {displayCitations.map(citation => {
+                              const href = citation.url ? resolvePublicAssetLink(citation.url, citation.locator) : undefined;
+                              const heading = citation.heading_path || citation.section_title;
+                              const projectSource = readerSources?.find(source => source.id === citation.project_source_id);
+                              return (
+                                <article key={citation.alignment_id} className="rounded-lg border bg-muted/20 p-2.5 text-xs space-y-1">
+                                  <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                      <strong>《{citation.title}》</strong>
+                                      {projectSource && <span className="kb-badge">📌 {t('已对齐项目资料')}</span>}
+                                      {citation.locator && <span className="kb-badge kb-resource-locator">{citation.locator}</span>}
+                                      {heading && <span className="text-muted-foreground">{heading}</span>}
+                                    </div>
+                                    <div className="flex items-center gap-2">
+                                      <BlockSourcePeekButton citation={citation} summary={projectSource}
+                                        conversationId={sourceConversationId} onOpenSource={openSource} />
+                                      {href && (
+                                        <a href={href} target="_blank" rel="noopener noreferrer" className="underline underline-offset-4">
+                                          直达链接 →
+                                        </a>
+                                      )}
+                                    </div>
+                                  </div>
+                                  {!sourceScope.blockFallback && citation.match_reason && <p className="text-muted-foreground">看点：{citation.match_reason}</p>}
+                                </article>
+                              );
+                            })}
+                          </div>
+                        </div>
                       )}
-                    </>
+
+                      {atomResources.length > 0 && (
+                        <div className="space-y-1.5">
+                          <p className="text-xs font-semibold text-muted-foreground">🔗 延伸参考</p>
+                          <ul className="space-y-1.5">
+                            {atomResources.slice(0, 4).map(resource => {
+                              const href = resource.source_kind === 'course' && resource.course_id
+                                ? `/course/${resource.course_id}`
+                                : resolvePublicAssetLink(resource.url, resource.locator);
+                              return (
+                                <li key={resource.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-xs">
+                                  <a href={href} target="_blank" rel="noopener noreferrer" className="font-medium underline underline-offset-4">
+                                    {resource.title}
+                                  </a>
+                                  {resource.locator && <span className="kb-badge kb-resource-locator">{resource.locator}</span>}
+                                </li>
+                              );
+                            })}
+                          </ul>
+                        </div>
+                      )}
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                        <span className="text-xs text-muted-foreground">可在「主线资料与切片对齐」整树绑定教材/B站合集，或在此单块补充。</span>
+                        <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => setDrawerOpen(true)}>
+                          + 补充与管理外部资源
+                        </Button>
+                      </div>
+                    </div>
                   )}
-                  {inProjectWorkspace ? <button type="button" className="underline text-sm" onClick={onClose}>{t('返回项目工作台')}</button>
-                    : <Link className="underline text-sm" to={quizWorkspaceLink} onClick={onClose}>回小宇查看学习安排与下一步</Link>}
                 </section>
-              )}
+              </section>
             </div>
 
             {/* RIGHT XIAOYU COMPANION PANEL */}
@@ -973,7 +860,7 @@ export function BlockStudyDialog({
         block={block}
         atoms={atoms}
         activeAtom={activeAtom}
-        taskProjectId={taskProjectId}
+        taskProjectId={projectId ?? project?.project_id ?? null}
         projectSources={readerSources}
         conversationId={sourceConversationId}
         onOpenSource={openSource}

@@ -23,7 +23,7 @@ export interface PracticeQuestion {
   id: number;
   text: string;
   q_type: string;
-  options: string[];
+  options: string[] | Record<string, string>;
   kp_name?: string;
 }
 

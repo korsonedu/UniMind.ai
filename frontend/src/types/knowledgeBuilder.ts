@@ -242,18 +242,21 @@ export type BlockRetentionMap = Record<number, BlockRetention>;
 export interface BuildRetention {
   blocks: BlockRetentionMap;
   due_block_ids: number[];
+  assessment_due_block_ids?: number[];
   streak_days: number;
 }
 
-export interface GraphRechargeQuestion {
+type GraphRechargeQuestionContent = {
   block_id: number;
   block_title: string;
   prompt: string;
   choices: string[];
-  correct_index: number;
-  explanation: string;
-  choice_feedback?: string[];
-}
+};
+
+export type GraphRechargeQuestion = GraphRechargeQuestionContent & (
+  | { review_id?: never; correct_index: number; explanation: string; choice_feedback?: string[] }
+  | { review_id: number; correct_index?: never; explanation?: never; choice_feedback?: never }
+);
 
 export interface GraphRechargePrepareResult {
   questions: GraphRechargeQuestion[];
@@ -264,7 +267,11 @@ export interface GraphRechargeCompleteResult extends BlockRetention {
   block_id: number;
   next_review_days: number;
   streak_days: number;
+  passed?: true;
+  explanation?: string;
 }
+
+export type GraphRechargeAnswerResult = GraphRechargeCompleteResult | { passed: false; feedback: string };
 
 export interface BlockEdge {
   id: number;
@@ -457,8 +464,15 @@ export interface BlockResourcesResponse {
 }
 export interface BlockAssessment {
   id: number; block_id: number; mode: BlockQuizMode; complete: boolean; passed: boolean; accuracy: number | null;
+  review_due_at?: string | null;
   items: { task_id: string; atom_id: number; atom_name: string; membership_type: 'core' | 'extension'; q_type: 'objective' | 'subjective'; task: LearningTask }[];
 }
+export interface BlockAssessmentResponse {
+  assessment: BlockAssessment | null;
+  preparation: { status: 'pending' | 'completed' | 'failed'; error: string } | null;
+  pitfalls?: { id: number; title: string; body: string }[];
+}
+
 
 export type TreeSourceKind =
   | 'pdf' | 'pptx' | 'docx' | 'markdown' | 'text' | 'web_url'

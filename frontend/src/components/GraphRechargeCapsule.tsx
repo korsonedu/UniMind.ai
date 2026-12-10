@@ -6,36 +6,42 @@ import { t, useLocale, type Locale } from '@/i18n';
 import { normalizeApiError } from '@/lib/apiError';
 import { completeGraphRecharge, prepareGraphRecharge } from '@/lib/knowledgeBuilderApi';
 import { useAuthStore } from '@/store/useAuthStore';
-import type { GraphRechargeCompleteResult } from '@/types/knowledgeBuilder';
+import type { GraphRechargeCompleteResult, GraphRechargeQuestion } from '@/types/knowledgeBuilder';
 import '@/styles/graph-recharge.css';
 
 type Props = {
   buildId: string;
   dueBlockIds: readonly number[];
+  closedBookBlockIds?: readonly number[];
   request?: { blockIds: number[] };
   onOpen: (blockIds: number[]) => void;
   onClose: () => void;
-  onComplete: (result: GraphRechargeCompleteResult) => void;
+  onComplete: (result: GraphRechargeCompleteResult) => void | Promise<void>;
 };
 
-export function GraphRechargeCapsule({ buildId, dueBlockIds, request, onOpen, onClose, onComplete }: Props) {
+export function GraphRechargeCapsule({ buildId, dueBlockIds, closedBookBlockIds = [], request, onOpen, onClose, onComplete }: Props) {
   const locale = useLocale();
   const noticeId = useId();
   const capsule = useRef<HTMLDivElement>(null);
   const count = dueBlockIds.length;
+  const closedBookCount = closedBookBlockIds.length;
+  const suggestedBlocks = closedBookCount ? closedBookBlockIds : dueBlockIds;
+  const startLabel = t(closedBookCount ? '⚡ 10 秒闭卷回血' : '⚡ 3 分钟一键回血');
 
   return <>
     {count > 0 && <div ref={capsule} className="kb-recharge-capsule-host">
       <button
         type="button"
         className="kb-recharge-capsule"
-        aria-label={t('⚡ 3 分钟一键回血')}
+        aria-label={startLabel}
         aria-describedby={noticeId}
         aria-haspopup="dialog"
-        onClick={() => onOpen(dueBlockIds.slice(0, 3))}
+        onClick={() => onOpen(suggestedBlocks.slice(0, 3))}
       >
-        <span id={noticeId}>{t('🔋 {0} 个节点正在褪色 · 仅需 {0} 分钟即可满血擦亮', { 0: count })}</span>
-        <span className="kb-recharge-capsule-action" aria-hidden="true">{t('⚡ 3 分钟一键回血')}</span>
+        <span id={noticeId}>{closedBookCount
+          ? t('🔋 {0} 个节点已到闭卷回血时间', { 0: closedBookCount })
+          : t('🔋 {0} 个节点正在褪色 · 仅需 {0} 分钟即可满血擦亮', { 0: count })}</span>
+        <span className="kb-recharge-capsule-action" aria-hidden="true">{startLabel}</span>
       </button>
     </div>}
     {request && <GraphRechargeSession
@@ -44,6 +50,7 @@ export function GraphRechargeCapsule({ buildId, dueBlockIds, request, onOpen, on
       blockIds={request.blockIds}
       locale={locale}
       hasDueBlocks={count > 0}
+      closedBook={request.blockIds.some(id => closedBookBlockIds.includes(id))}
       onClose={onClose}
       onComplete={onComplete}
       getCanvas={() => capsule.current?.closest('.kb-canvas-shell')?.querySelector<HTMLElement>('.kb-viewport') ?? null}
@@ -51,10 +58,11 @@ export function GraphRechargeCapsule({ buildId, dueBlockIds, request, onOpen, on
   </>;
 }
 
-function GraphRechargeSession({ buildId, blockIds, locale, hasDueBlocks, onClose, onComplete, getCanvas }: Pick<Props, 'buildId' | 'onClose' | 'onComplete'> & {
+function GraphRechargeSession({ buildId, blockIds, locale, hasDueBlocks, closedBook, onClose, onComplete, getCanvas }: Pick<Props, 'buildId' | 'onClose' | 'onComplete'> & {
   blockIds: number[];
   locale: Locale;
   hasDueBlocks: boolean;
+  closedBook: boolean;
   getCanvas: () => HTMLElement | null;
 }) {
   const userId = useAuthStore(state => state.user?.id);
@@ -75,13 +83,22 @@ function GraphRechargeSession({ buildId, blockIds, locale, hasDueBlocks, onClose
     refetchOnWindowFocus: false,
   });
   const complete = useMutation({
-    mutationFn: (blockId: number) => completeGraphRecharge(buildId, blockId, true),
-    onSuccess: onComplete,
+    mutationFn: ({ question, index }: { question: GraphRechargeQuestion; index: number }) => completeGraphRecharge(
+      buildId, question.block_id, question.review_id === undefined
+        ? { passed: true }
+        : { review_id: question.review_id, choice_index: index },
+    ),
+    onSuccess: answer => {
+      if (answer.passed !== false) return onComplete(answer);
+    },
   });
   const questions = prepare.data?.questions ?? [];
   const question = questions[position];
   const questionId = question?.block_id;
-  const result = complete.data;
+  const failedAttempt = complete.data?.passed === false ? complete.data : undefined;
+  const result = complete.data?.passed !== false ? complete.data : undefined;
+  const chosenIndex = complete.variables?.index;
+  const incorrectIndex = failedAttempt ? chosenIndex : wrongChoice;
   const isLastQuestion = position === questions.length - 1;
   const finishLabel = hasDueBlocks ? '本轮回血完成，返回图谱' : '🏆 全部回血完成，回到满血图谱';
 
@@ -109,7 +126,9 @@ function GraphRechargeSession({ buildId, blockIds, locale, hasDueBlocks, onClose
           target?.focus({ preventScroll: true });
         }}
       >
-        <Dialog.Title className="sr-only">{t('🔋 今日 3 分钟回血胶囊')}</Dialog.Title>
+        <Dialog.Title className="sr-only">
+          {t(closedBook || question?.review_id !== undefined ? '⚡ 10 秒闭卷回血' : '🔋 今日 3 分钟回血胶囊')}
+        </Dialog.Title>
         <Dialog.Close asChild>
           <button type="button" className="kb-recharge-close" aria-label={t('关闭')} disabled={complete.isPending}>
             <X size={18} aria-hidden="true" />
@@ -133,12 +152,12 @@ function GraphRechargeSession({ buildId, blockIds, locale, hasDueBlocks, onClose
               type="button"
               key={index}
               className="kb-recharge-choice"
-              data-answer={index === wrongChoice ? 'wrong' : result && index === question.correct_index ? 'right' : undefined}
+              data-answer={index === incorrectIndex ? 'wrong' : result && index === chosenIndex ? 'right' : undefined}
               disabled={complete.isPending || !!result}
               onClick={() => {
-                if (index === question.correct_index) {
+                if (question.review_id !== undefined || index === question.correct_index) {
                   setWrongChoice(undefined);
-                  complete.mutate(question.block_id);
+                  complete.mutate({ question, index });
                 } else {
                   setWrongChoice(index);
                   complete.reset();
@@ -147,8 +166,8 @@ function GraphRechargeSession({ buildId, blockIds, locale, hasDueBlocks, onClose
             >{choice}</button>)}
           </div>
 
-          {wrongChoice !== undefined && <p className="kb-recharge-feedback" data-answer="wrong" role="status">
-            {question.choice_feedback?.[wrongChoice] || t('这次还没选对，再试一次。')}
+          {incorrectIndex !== undefined && <p className="kb-recharge-feedback" data-answer="wrong" role="status">
+            {failedAttempt?.feedback || question.choice_feedback?.[incorrectIndex] || t('这次还没选对，再试一次。')}
           </p>}
           {complete.isPending && <p className="kb-recharge-notice" role="status">{t('正在保存…')}</p>}
           {complete.isError && <p className="kb-recharge-feedback" data-answer="wrong" role="alert">
@@ -157,7 +176,8 @@ function GraphRechargeSession({ buildId, blockIds, locale, hasDueBlocks, onClose
           {result && <>
             <div className="kb-recharge-feedback" data-answer="right" role="status">
               <strong>{t('✨ 已满血点亮（{0}%）', { 0: result.retention })}</strong>
-              {question.explanation && <p>{question.explanation}</p>}
+              {result.passed && <p>{t('长期掌握')}</p>}
+              {(result.explanation || question.explanation) && <p>{result.explanation || question.explanation}</p>}
               <p>{t('建议 {0} 天后复习', { 0: new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(result.next_review_days) })}</p>
             </div>
             <button className="kb-recharge-continue" type="button" ref={nextButton} onClick={() => {

@@ -28,6 +28,7 @@ interface KnowledgeBuilderGraphProps {
   pendingPriorityBlockIds?: ReadonlySet<number>;
   canvasTopSlot?: ReactNode;
   blockRetention?: BlockRetentionMap;
+  assessmentDueBlockIds?: ReadonlySet<number>;
   rechargedBlockIds?: ReadonlySet<number>;
   onRechargeBlock?: (blockId: number) => void;
   selectedBlockIds?: ReadonlySet<number>;
@@ -292,7 +293,7 @@ const RETENTION_LABELS = {
 
 const RECHARGE_CANVAS_TOP_INSET = 68;
 
-function CanvasCard({ block, box, state, progress, blocker, className, cardMode, expanded, selected, inProjectPath, retention, justRecharged, onRecharge, onToggle, onPlan, onFullscreen, onOpenBlockChat, onHover, previewId, showCode }: {
+function CanvasCard({ block, box, state, progress, blocker, className, cardMode, expanded, selected, inProjectPath, retention, assessmentReviewDue, justRecharged, onRecharge, onToggle, onPlan, onFullscreen, onOpenBlockChat, onHover, previewId, showCode }: {
   block: AdaptedBlock;
   box: BoxRect;
   state: BlockLearningState;
@@ -304,6 +305,7 @@ function CanvasCard({ block, box, state, progress, blocker, className, cardMode,
   selected: boolean;
   inProjectPath: boolean;
   retention?: BlockRetentionMap[number];
+  assessmentReviewDue?: boolean;
   justRecharged?: boolean;
   onRecharge?: () => void;
   onToggle: () => void;
@@ -315,7 +317,9 @@ function CanvasCard({ block, box, state, progress, blocker, className, cardMode,
   showCode: boolean;
 }) {
   const stageStatus = state.stageProgress?.status;
-  const readyForRecall = !!state.stageProgress?.review_atom_id;
+  const stageReviewDue = !!state.stageProgress?.review_atom_id;
+  const readyForRecall = stageReviewDue || assessmentReviewDue;
+  const openAssessmentReview = cardMode === 'study' && assessmentReviewDue && !stageReviewDue ? onRecharge : undefined;
   const stageLabel = readyForRecall ? t('待闭卷回血') : stageStatus === 'mastered' ? t('长期掌握')
     : stageStatus === 'initial' ? t('初通完成') : undefined;
   const status = stageLabel ?? t({ completed: '已掌握', ready: '可学', locked: '前置锁定' }[state.status]);
@@ -324,9 +328,9 @@ function CanvasCard({ block, box, state, progress, blocker, className, cardMode,
     : t(progress === 'review' || progress === 'recheck' ? '按学习状态估算：{0} / {1} 步' : '{0} / {1} 步', {
       0: state.completedSteps, 1: state.totalSteps,
     });
-  const actionLabel = cardMode === 'study' && onOpenBlockChat ? t(readyForRecall ? '闭卷回血' : '进入学习')
+  const actionLabel = cardMode === 'study' && (openAssessmentReview || onOpenBlockChat) ? t(readyForRecall ? '闭卷回血' : '进入学习')
     : cardMode === 'scope' ? t('选择') : undefined;
-  const onActivate = cardMode === 'study' ? onOpenBlockChat && (() => onOpenBlockChat(block.id, block))
+  const onActivate = cardMode === 'study' ? openAssessmentReview ?? (onOpenBlockChat && (() => onOpenBlockChat(block.id, block)))
     : cardMode === 'scope' ? onPlan : onToggle;
   const ScopeIcon = selected ? Check : Plus;
   const accessibilityLabel = [showCode ? block.code : '', block.shortTitle, status, progressLabel,
@@ -342,7 +346,7 @@ function CanvasCard({ block, box, state, progress, blocker, className, cardMode,
       style={{ left: box.x, top: box.y, width: box.w, height: box.h, '--kb-color': block.color,
         '--kb-retention-level': retention && `${retention.retention}%` } as CSSProperties}
       onMouseEnter={() => onHover(block.id)} onMouseLeave={() => onHover(null)}>
-      <button type="button" className="kb-toggle" aria-expanded={cardMode ? undefined : expanded} aria-haspopup={cardMode ? undefined : 'dialog'}
+      <button type="button" className="kb-toggle" aria-expanded={cardMode ? undefined : expanded} aria-haspopup={!cardMode || openAssessmentReview ? 'dialog' : undefined}
         aria-controls={!cardMode && expanded ? previewId : undefined} aria-pressed={cardMode === 'scope' ? selected : undefined}
         title={`${block.domainTitle} · ${block.shortTitle}`}
         aria-label={accessibilityLabel}
@@ -780,7 +784,7 @@ function KnowledgeCanvas({
   tree, blockProgress, stageProgress, headerLeftSlot, headerRightSlot, canvasTopSlot, selectedBlockIds, onToggleBlockSelection, onStudyBlock,
   pathBlockIds, onLocateBlock, studyLabel, onOpenBlockChat, cardMode, canvasStatus,
   autoEnterEntryBlock, onEntryAutoEnterHandled, onPrioritizeBlock, pendingPriorityBlockIds,
-  blockRetention, rechargedBlockIds, onRechargeBlock,
+  blockRetention, assessmentDueBlockIds, rechargedBlockIds, onRechargeBlock,
 }: KnowledgeBuilderGraphProps) {
   const locale = useLocale();
   const uid = useId();
@@ -1065,6 +1069,7 @@ function KnowledgeCanvas({
                 className={className} cardMode={cardMode} expanded={popoverBlockId === block.id} previewId={previewId} selected={!!selectedBlockIds?.has(block.id)}
                 inProjectPath={!!pathBlockIds?.has(block.id)}
                 retention={blockRetention?.[block.id]} justRecharged={rechargedBlockIds?.has(block.id)}
+                assessmentReviewDue={assessmentDueBlockIds?.has(block.id)}
                 onRecharge={onRechargeBlock && (() => onRechargeBlock(block.id))}
                 onToggle={() => setPopoverBlockId(current => current === block.id ? null : block.id)}
                 onPlan={onToggleBlockSelection && (() => onToggleBlockSelection(block.id))}

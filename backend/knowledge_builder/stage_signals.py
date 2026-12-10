@@ -203,20 +203,31 @@ def _pitfall_content(block, stage, source, item_id):
 def _archive_pitfall(project, block, stage, source, item_id):
     title, body = _pitfall_content(block, stage, source, item_id)
     key = _request_key(PITFALL_EVENT, project.pk, block.pk, title, body)
+    archive_pitfall(project, block.code, title, body, key)
+
+
+@transaction.atomic
+def archive_pitfall(project, block_code, title, body, key):
     if project.learning_events.filter(request_key=key).exists():
         return
     note, _ = capture_note(
         project.user, kind=Note.CaptureKind.PITFALL, title=title[:300], content=body,
-        project_id=project.pk, block_code=block.code, dedupe_key=key,
+        project_id=project.pk, block_code=block_code, dedupe_key=key,
     )
-    ProjectLearningEvent.objects.create(project=project, request_key=key, kind=PITFALL_EVENT, content={'note_id': note.pk})
+    ProjectLearningEvent.objects.get_or_create(request_key=key, defaults={
+        'project': project, 'kind': PITFALL_EVENT, 'content': {'note_id': note.pk},
+    })
+
+
+def pitfall_archive(project):
+    note_ids = project.learning_events.filter(kind=PITFALL_EVENT).values_list('content__note_id', flat=True)
+    pitfalls = Note.objects.filter(user_id=project.user_id, pk__in=list(note_ids), deleted_at__isnull=True)
+    return [{'id': note.pk, 'title': note.title, 'body': note.content} for note in pitfalls]
 
 
 def _snapshot(project, review, now, outcome=None):
-    note_ids = project.learning_events.filter(kind=PITFALL_EVENT).values_list('content__note_id', flat=True)
-    pitfalls = Note.objects.filter(user_id=project.user_id, pk__in=list(note_ids), deleted_at__isnull=True)
     response = {
-        'pitfalls': [{'id': note.pk, 'title': note.title, 'body': note.content} for note in pitfalls],
+        'pitfalls': pitfall_archive(project),
         'review_status': 'unscheduled', 'review_due_at': None,
     }
     if review is not None:

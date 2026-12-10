@@ -174,7 +174,7 @@ def learning_data(project, language='zh-CN', *, current_message=None, memory_rea
     from users.feature_access import has_learning_feature
     # Stage events carry private answer keys and are read through the lesson endpoint.
     event_rows = ProjectLearningEvent.objects.filter(project=project).exclude(
-        kind__in=('turn', 'knowledge_view', 'agent_checkpoint', 'block_recharge', 'stage_lesson', 'stage_pitfall', 'stage_review'),
+        kind__in=('turn', 'knowledge_view', 'agent_checkpoint', 'block_recharge', 'block_quiz_review', 'stage_lesson', 'stage_pitfall', 'stage_review'),
     )
     hidden_plans = unconfirmed_plan_ids(project)
     event_rows = event_rows.exclude(pk__in=hidden_plans)
@@ -265,7 +265,7 @@ def learning_data(project, language='zh-CN', *, current_message=None, memory_rea
                                  'responded': bool(event.content.get('response_message_id'))} if event.kind == 'followup' else None,
                     'created_at': event.created_at} for event in events],
     }
-    if memory_read is None and current_message is None:
+    if current_message is None:
         from knowledge_builder.stage_progress import project_stage_progress
 
         if stage_progress := project_stage_progress(project):

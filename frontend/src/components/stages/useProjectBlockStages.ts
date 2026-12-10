@@ -22,12 +22,13 @@ type Run = {
   visitedThrough: number;
   results: Record<number, StageResult>;
   duelDrafts: Record<number, DuelDraft>;
+  restartToken?: number;
 };
 
 const emptyRun: Run = { index: 0, visitedThrough: 0, results: {}, duelDrafts: {} };
 
 export function useProjectBlockStages({
-  userId, treeId, blockId, projectId, atomId, lesson,
+  userId, treeId, blockId, projectId, atomId, lesson, restartToken,
 }: {
   userId?: number;
   treeId?: string;
@@ -35,6 +36,7 @@ export function useProjectBlockStages({
   projectId: number;
   atomId?: number;
   lesson?: AtomMicroLessonResponse;
+  restartToken?: number;
 }) {
   const client = useQueryClient();
   const stages = atomMicroLessonStages(lesson);
@@ -45,6 +47,9 @@ export function useProjectBlockStages({
   const signalKey = ['micro-lesson-stage-signals', userId, scriptKey];
   const [runs, setRuns] = useState<Record<string, Run>>({});
   const run = runs[scriptKey] ?? emptyRun;
+  if (stages && restartToken !== undefined && run.restartToken !== restartToken) {
+    setRuns(previous => ({ ...previous, [scriptKey]: { ...emptyRun, restartToken } }));
+  }
   const signalQuery = useQuery({
     queryKey: signalKey,
     enabled: !!stages && !!context,
@@ -54,7 +59,9 @@ export function useProjectBlockStages({
   const [reviewAttempt, setReviewAttempt] = useState<{ scriptKey: string; question: StageReviewQuestion }>();
   if (reviewAttempt && reviewAttempt.scriptKey !== scriptKey) setReviewAttempt(undefined);
   const currentQuestion = signalState?.review_status === 'due' ? signalState.review_question : undefined;
-  const reviewQuestion = currentQuestion ?? (reviewAttempt?.scriptKey === scriptKey ? reviewAttempt.question : undefined);
+  const reviewQuestion = restartToken === undefined
+    ? currentQuestion ?? (reviewAttempt?.scriptKey === scriptKey ? reviewAttempt.question : undefined)
+    : undefined;
 
   const { mutateAsync } = useMutation({
     scope: { id: scriptKey },
@@ -84,14 +91,15 @@ export function useProjectBlockStages({
     })),
   };
   return {
-    key: scriptKey,
+    key: `${scriptKey}:${run.restartToken ?? ''}`,
     stages,
     lesson,
     showMirror,
     progress,
     run,
     reviewQuestion,
-    closedBook: !!reviewQuestion || (signalQuery.isFetching && (!signalState || signalState.review_status === 'scheduled')),
+    closedBook: restartToken === undefined &&
+      (!!reviewQuestion || (signalQuery.isFetching && (!signalState || signalState.review_status === 'scheduled'))),
     pitfalls: signalState?.pitfalls ?? [],
     reviewDueAt: signalState?.review_due_at,
     reviewStatus: signalState?.review_status,

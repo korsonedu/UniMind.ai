@@ -4,13 +4,15 @@ from collections import defaultdict
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
+from .block_retention import ASSESSMENT_REVIEW_EVENT
 from .micro_lesson_service import cached_citations_visible, collect_atom_alignments
-from .models import AtomMicroLesson, BlockStepAtom, KnowledgeTreeBuild
+from .models import AtomMicroLesson, BlockStepAtom, KnowledgeTreeBuild, LearningBlock
 
 
 def project_stage_progress(project):
     reviews = list(project.learning_events.filter(kind='stage_review').values_list('content', flat=True))
-    if not reviews:
+    assessment_reviews = list(project.learning_events.filter(kind=ASSESSMENT_REVIEW_EVENT).values_list('content', flat=True))
+    if not (reviews or assessment_reviews):
         return {}
 
     from .views import _visible_builds
@@ -65,4 +67,24 @@ def project_stage_progress(project):
             if due:
                 result['review_atom_id'] = next_review[1]
         progress[block_id] = result
+    if assessment_reviews:
+        visible_assessments = _visible_builds(project.user).filter(
+            status__in=(KnowledgeTreeBuild.Status.COMPLETED, KnowledgeTreeBuild.Status.STREAMING),
+        )
+        visible_ids = set(LearningBlock.objects.filter(build__in=visible_assessments,
+            pk__in=[review['block_id'] for review in assessment_reviews]).values_list('pk', flat=True))
+        for review in assessment_reviews:
+            block_id = review['block_id']
+            current = progress.get(block_id, {})
+            if block_id not in visible_ids or current.get('status') == 'mastered':
+                continue
+            if review.get('mastered_at'):
+                progress[block_id] = {'status': 'mastered'}
+                continue
+            due_at = parse_datetime(review['due_at'])
+            status = 'due' if now >= due_at or current.get('status') == 'due' else 'initial'
+            result = {'status': status, 'review_due_at': min(review['due_at'], current.get('review_due_at', review['due_at']))}
+            if 'review_atom_id' in current:
+                result['review_atom_id'] = current['review_atom_id']
+            progress[block_id] = result
     return progress

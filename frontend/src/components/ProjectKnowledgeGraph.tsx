@@ -78,9 +78,13 @@ export function ProjectKnowledgeGraph({
     queryClient.setQueryData<BuildRetention>(retentionKey, current => current && ({
       blocks: { ...current.blocks, [block_id]: { retention, state, stability_days, last_reviewed_at } },
       due_block_ids: state === 'fresh' ? current.due_block_ids.filter(id => id !== block_id) : current.due_block_ids,
+      assessment_due_block_ids: result.passed
+        ? current.assessment_due_block_ids?.filter(id => id !== block_id)
+        : current.assessment_due_block_ids,
       streak_days,
     }));
     if (state === 'fresh') setRechargedBlockIds(new Set([block_id]));
+    if (result.passed) void queryClient.invalidateQueries({ queryKey: learningKey(userId, project.project_id) });
     void queryClient.invalidateQueries({ queryKey: retentionKey });
   };
   const scopeChanged = selectedBlocks.size !== targetBlockIds.size || [...selectedBlocks].some(id => !targetBlockIds.has(id));
@@ -153,8 +157,10 @@ export function ProjectKnowledgeGraph({
     {!workbench && pathKey}
     <KnowledgeBuilderGraph tree={tree} blockProgress={blockProgress} stageProgress={project.stage_progress} pathBlockIds={pathBlockIds}
       blockRetention={retention.data?.blocks} rechargedBlockIds={rechargedBlockIds}
+      assessmentDueBlockIds={new Set(retention.data?.assessment_due_block_ids)}
       onRechargeBlock={blockId => openRecharge([blockId])}
       canvasTopSlot={<GraphRechargeCapsule key={buildId} buildId={buildId} dueBlockIds={retention.data?.due_block_ids ?? []}
+        closedBookBlockIds={retention.data?.assessment_due_block_ids}
         request={rechargeRequest} onOpen={openRecharge} onClose={() => setRechargeRequest(undefined)} onComplete={applyRecharge} />}
       headerLeftSlot={workbench ? <h1 className="um-project-graph-title" title={graphTitle}>{graphTitle}</h1> : undefined}
       headerRightSlot={<>{growth}<KnowledgeGraphAdjust tree={tree}

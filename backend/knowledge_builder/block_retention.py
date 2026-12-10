@@ -9,6 +9,7 @@ from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.db.models.functions import TruncDate
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 from rest_framework.exceptions import ValidationError
 
 from ai_assistant.models import (
@@ -20,7 +21,8 @@ from ai_assistant.models import (
 from ai_assistant.services.state.knowledge.learning_knowledge import knowledge_state
 from quizzes.memorix.optimizer import W_INIT_D
 from quizzes.memorix.service import load_optimizer
-from quizzes.models import UserQuestionStatus
+from quizzes.models import ExamQuestionResult, UserQuestionStatus
+from quizzes.services.question_normalizer import normalize_objective_answer, normalize_options
 
 
 INITIAL_STABILITY_DAYS = 5.0
@@ -29,6 +31,7 @@ FADING_RETENTION = 55
 BATCH_SIZE = 3
 LEARNED_STATES = {'supported', 'review', 'recheck'}
 RECHARGE_EVENT = 'block_recharge'
+ASSESSMENT_REVIEW_EVENT = 'block_quiz_review'
 
 
 @dataclass
@@ -40,6 +43,7 @@ class BlockMemory:
     difficulty: float | None = None
     stability_updated_at: datetime | None = None
     recharged: bool = False
+    assessment_review_due_at: datetime | None = None
 
     def elapsed_days(self, now):
         return max(0.0, (now - self.last_reviewed_at).total_seconds() / 86400)
@@ -49,6 +53,8 @@ class BlockMemory:
 
     def snapshot(self, now):
         retention = round(self.retrievability(now) * 100)
+        if self.assessment_review_due_at is not None:
+            retention = max(FRESH_RETENTION, retention) if now < self.assessment_review_due_at else min(FRESH_RETENTION - 1, retention)
         state = 'fresh' if retention >= FRESH_RETENTION else 'fading' if retention >= FADING_RETENTION else 'rusty'
         return {
             'retention': retention,
@@ -56,6 +62,69 @@ class BlockMemory:
             'stability_days': self.stability_days,
             'last_reviewed_at': self.last_reviewed_at.isoformat(),
         }
+
+
+def assessment_review(project, build_id, block_id):
+    return project.learning_events.filter(kind=ASSESSMENT_REVIEW_EVENT,
+        content__build_id=build_id, content__block_id=block_id).first()
+
+
+def schedule_assessment_review(project, group):
+    from .block_assessments import assessment_passed
+    from .block_recharge_questions import _stored_question
+    from .models import LearningBlock
+    from .stage_signals import _request_key
+
+    manifest = group['items']
+    build_id, block_id = group['build_id'], group['block_id']
+    key = _request_key(ASSESSMENT_REVIEW_EVENT, project.pk, build_id, block_id)
+    if project.learning_events.filter(request_key=key).exists():
+        return
+    scores = {row['task_id']: row for row in project.learning_events.filter(kind='assessment',
+        content__task_id__in=[item['task_id'] for item in manifest]).values_list('content', flat=True) if row['max_score']}
+    if len(scores) != len(manifest) or not assessment_passed(manifest, {
+        task_id: row['score'] / row['max_score'] for task_id, row in scores.items()
+    }):
+        return
+    results = ExamQuestionResult.objects.filter(pk__in=[row['result_id'] for row in scores.values()],
+        exam__user_id=project.user_id, exam__learning_task__project=project, status='graded', graded_at__isnull=False)
+    grades = {row['id']: row for row in results.values('id', 'graded_at', 'question_snapshot')}
+    if len(grades) != len(manifest):
+        return
+    graded_at = max(row['graded_at'] for row in grades.values())
+    candidates = (grades[scores[item['task_id']]['result_id']]['question_snapshot'] for item in manifest
+                  if item['membership_type'] == 'core' and item['q_type'] == 'objective')
+    block = LearningBlock.objects.filter(pk=block_id, build_id=build_id).first()
+    if block is None:
+        return
+    questions = []
+    for snapshot in candidates:
+        options = normalize_options(snapshot['options'])
+        question = _stored_question(block, {
+            'options': options, 'correct_answer': normalize_objective_answer(snapshot['correct_answer'], options),
+            'stem': snapshot['text'], 'explanation': snapshot['ai_answer'],
+        })
+        if question:
+            questions.append(question)
+    if not questions:
+        return
+    question = min(questions, key=lambda row: len(row['prompt']) + sum(map(len, row['choices'])))
+    project.learning_events.get_or_create(request_key=key, defaults={'kind': ASSESSMENT_REVIEW_EVENT, 'content': {
+        'build_id': build_id, 'block_id': block_id, 'version_id': group['version_id'],
+        'passed_at': graded_at.isoformat(), 'due_at': (graded_at + timedelta(hours=72)).isoformat(), 'question': question,
+    }})
+
+
+def _assessment_reviews(user, build):
+    return ProjectLearningEvent.objects.filter(project__user=user,
+        kind=ASSESSMENT_REVIEW_EVENT, content__build_id=str(build.pk))
+
+
+def _latest_block_reviews(reviews):
+    latest = {}
+    for review in reviews:
+        latest.setdefault(review.content['block_id'], review)
+    return latest
 
 
 def _learning_states(user, build, *, lock):
@@ -124,6 +193,13 @@ def _recharge_events(user, build):
 def _block_memories(user, build, *, lock=False):
     memories, task_blocks = _observed_blocks(user, build, lock=lock)
     _seed_from_quiz_memory(user, memories, task_blocks)
+    reviews = _latest_block_reviews(_assessment_reviews(user, build))
+    for block_id, review in reviews.items():
+        content = review.content
+        passed_at = parse_datetime(content['passed_at'])
+        memory = memories.setdefault(block_id, BlockMemory(review.project_id, content['version_id'], passed_at))
+        if not content.get('mastered_at'):
+            memory.assessment_review_due_at = parse_datetime(content['due_at'])
     # An unchanged block keeps its recharge history when a new path still has evidence for it.
     events = _recharge_events(user, build).filter(content__block_id__in=list(memories)).order_by('-pk')
     seen = set()
@@ -163,8 +239,11 @@ def _due_ids(blocks):
 
 def build_retention(user, build):
     now = timezone.now()
-    blocks = {block_id: memory.snapshot(now) for block_id, memory in _block_memories(user, build).items()}
-    return {'blocks': blocks, 'due_block_ids': _due_ids(blocks), 'streak_days': _streak_days(user, build, now)}
+    memories = _block_memories(user, build)
+    blocks = {block_id: memory.snapshot(now) for block_id, memory in memories.items()}
+    due = _due_ids(blocks)
+    return {'blocks': blocks, 'due_block_ids': due, 'streak_days': _streak_days(user, build, now),
+            'assessment_due_block_ids': [block_id for block_id in due if memories[block_id].assessment_review_due_at]}
 
 
 def recharge_blocks(user, build, block_ids):
@@ -178,14 +257,51 @@ def recharge_blocks(user, build, block_ids):
     return [blocks[block_id] for block_id in block_ids]
 
 
+def assessment_recharge_questions(user, build, block_ids):
+    questions = {}
+    reviews = _latest_block_reviews(_assessment_reviews(user, build).filter(content__block_id__in=block_ids))
+    for block_id, review in reviews.items():
+        if review.content.get('mastered_at'):
+            continue
+        question = review.content['question']
+        questions[block_id] = {key: question[key] for key in ('block_id', 'block_title', 'prompt', 'choices')}
+        questions[block_id]['review_id'] = review.pk
+    return questions
+
+
 @transaction.atomic
-def complete_recharge(user, build, block_id, passed):
+def complete_assessment_recharge(user, build, block_id, review_id, choice_index):
+    get_user_model().objects.select_for_update(no_key=True).get(pk=user.pk)
+    reviews = _assessment_reviews(user, build).filter(content__block_id=block_id)
+    review = reviews.select_for_update().filter(pk=review_id).first()
+    if review is None or parse_datetime(review.content['due_at']) > timezone.now():
+        raise ValidationError('当前知识块的闭卷回血尚未到期。')
+    question = review.content['question']
+    if choice_index >= len(question['choices']):
+        raise ValidationError('所选项不在本次闭卷回血题中。')
+    if choice_index != question['correct_index']:
+        return {'passed': False, 'feedback': '这次还没选对，想想判断依据再试一次。'}
+    if result := review.content.get('result'):
+        return result
+    if reviews.values_list('pk', flat=True).first() != review.pk:
+        raise ValidationError('闭卷回血题已更新，请返回图谱后重新打开。')
+    result = {**complete_recharge(user, build, block_id, passed=True, verified_review=review),
+              'passed': True, 'explanation': question['explanation']}
+    review.content.update(mastered_at=result['last_reviewed_at'], result=result)
+    review.save(update_fields=['content'])
+    return result
+
+
+@transaction.atomic
+def complete_recharge(user, build, block_id, passed, *, verified_review=None):
     # Match Memorix's user-first locking. A path writer holding ProjectLearning can still take user FK locks.
     get_user_model().objects.select_for_update(no_key=True).get(pk=user.pk)
     memory = _block_memories(user, build, lock=True).get(block_id)
     now = timezone.now()
     if memory is None:
         raise ValidationError({'block_id': '请选择当前图谱中待回血的知识块。'})
+    if memory.assessment_review_due_at is not None and verified_review is None:
+        raise ValidationError('请提交本次闭卷回血的选项。')
     if memory.snapshot(now)['state'] == 'fresh':
         if not (passed and memory.recharged):
             raise ValidationError({'block_id': '该知识块当前无需回血。'})
@@ -204,6 +320,7 @@ def complete_recharge(user, build, block_id, passed):
         if passed:
             memory.last_reviewed_at = now
             memory.stability_days = stability
+            memory.assessment_review_due_at = None
         else:
             # A lapse leaves the existing clock in place and cannot increase stability.
             memory.stability_days = max(0.01, min(stability, memory.stability_days * 0.8))

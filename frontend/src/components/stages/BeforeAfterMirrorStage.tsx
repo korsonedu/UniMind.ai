@@ -1,3 +1,4 @@
+import { t } from '@/i18n';
 import type { StageResult } from './types';
 import type { StageSignalsResponse } from '@/lib/stageSignals';
 import './BeforeAfterMirrorStage.css';
@@ -10,10 +11,11 @@ type Props = {
   continuesToNextStep?: boolean;
   isSaving?: boolean;
   onFinish: () => void;
+  onOpenAssessment?: () => void;
 };
 
 export function BeforeAfterMirrorStage({
-  results, blockCode, reviewDueAt, reviewStatus, continuesToNextStep, isSaving, onFinish,
+  results, blockCode, reviewDueAt, reviewStatus, continuesToNextStep, isSaving, onFinish, onOpenAssessment,
 }: Props) {
   const first = results[0];
   const prediction = first?.kind === 'scenario_duel' ? first : undefined;
@@ -62,9 +64,12 @@ export function BeforeAfterMirrorStage({
         </div>
       )}
       <div className="stage-action-dock">
-        <button type="button" className="stage-primary emerald" disabled={isSaving} onClick={onFinish}>
-          {isSaving ? '正在保存学习记录…' : continuesToNextStep ? '继续学习下一步 →' : '返回知识图谱 →'}
+        <button type="button" className="stage-primary emerald" disabled={isSaving} onClick={onOpenAssessment ?? onFinish}>
+          {t(isSaving ? '正在保存学习记录…' : onOpenAssessment ? '开始本块通关检测' : continuesToNextStep ? '继续学习下一步 →' : '返回知识图谱 →')}
         </button>
+        {onOpenAssessment && <button type="button" className="stage-ghost" onClick={onFinish}>
+          {t('返回知识图谱 →')}
+        </button>}
       </div>
     </section>
   );

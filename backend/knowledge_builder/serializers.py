@@ -108,6 +108,8 @@ class BlockRechargeSerializer(serializers.Serializer):
     )
     block_id = serializers.IntegerField(min_value=1, max_value=2**63 - 1, required=False)
     passed = serializers.BooleanField(required=False)
+    review_id = serializers.IntegerField(min_value=1, max_value=2**63 - 1, required=False)
+    choice_index = serializers.IntegerField(min_value=0, max_value=3, required=False)
 
     def validate_block_ids(self, ids):
         if len(set(ids)) != len(ids):
@@ -116,9 +118,13 @@ class BlockRechargeSerializer(serializers.Serializer):
 
     def validate(self, attrs):
         if attrs['action'] == 'complete':
-            missing = {'block_id', 'passed'} - attrs.keys()
+            verified = 'review_id' in attrs or 'choice_index' in attrs
+            required = {'block_id', 'review_id', 'choice_index'} if verified else {'block_id', 'passed'}
+            missing = required - attrs.keys()
             if missing:
                 raise serializers.ValidationError({field: '此字段为必填项。' for field in missing})
+            if verified and 'passed' in attrs:
+                raise serializers.ValidationError({'passed': '闭卷回血由服务端判定结果。'})
         return attrs
 
 

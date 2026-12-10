@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ProjectKnowledgeGraph } from '@/components/ProjectKnowledgeGraph';
 import { setLocale } from '@/i18n';
 import api from '@/lib/api';
-import type { ProjectLearning } from '@/lib/projectLearning';
+import { learningKey, type ProjectLearning } from '@/lib/projectLearning';
 import type { KnowledgeTreeBuildDetail, LearningBlock } from '@/types/knowledgeBuilder';
 
 const reviewedAt = '2026-12-09T14:00:00Z';
@@ -59,9 +59,10 @@ function renderGraph(readRetention: () => unknown) {
     if (url === `${endpoint}retention/`) return { data: await readRetention() };
     throw new Error(`Unexpected GET ${url}`);
   });
-  return render(<QueryClientProvider client={client}>
+  const view = render(<QueryClientProvider client={client}>
     <ProjectKnowledgeGraph buildId={tree.id} project={project} mode="workbench" onProposal={vi.fn()} onOpenBlockChat={vi.fn()} />
   </QueryClientProvider>);
+  return { ...view, client };
 }
 
 it.each([
@@ -141,4 +142,51 @@ it('选错后可以立即重选，答对后无需等待刷新就能擦亮节点�
   await act(async () => refreshed.resolve({ blocks: { [block.id]: updated }, due_block_ids: [], streak_days: 1 }));
   expect(screen.queryByRole('button', { name: startLabel })).toBeNull();
   expect(screen.getByText('✓ 满血 100%')).toBeTruthy();
+});
+
+it('通关后的闭卷回血由服务端逐次判分，答对后刷新项目长期掌握状态', async () => {
+  const verifiedQuestion = {
+    block_id: block.id, block_title: block.short_title, prompt: question.prompt, choices: question.choices, review_id: 42,
+  };
+  const updated = { state: 'fresh', retention: 100, stability_days: 9, last_reviewed_at: reviewedAt };
+  const readRetention = vi.fn()
+    .mockReturnValueOnce({
+      blocks: { [block.id]: { state: 'fading', retention: 64, stability_days: 5, last_reviewed_at: reviewedAt } },
+      due_block_ids: [block.id], assessment_due_block_ids: [block.id], streak_days: 0,
+    })
+    .mockReturnValue({ blocks: { [block.id]: updated }, due_block_ids: [], assessment_due_block_ids: [], streak_days: 1 });
+  const post = vi.spyOn(api, 'post').mockImplementation(async (url, payload) => {
+    if (url === `${endpoint}recharge/` && payload.action === 'prepare') return { data: { questions: [verifiedQuestion] } };
+    if (url === `${endpoint}recharge/` && payload.action === 'complete') {
+      if (payload.choice_index === 1) return { data: { passed: false, feedback: '想想折现率的方向。' } };
+      return { data: {
+        ...updated, passed: true, block_id: block.id, explanation: question.explanation, next_review_days: 2, streak_days: 1,
+      } };
+    }
+    throw new Error(`Unexpected POST ${url}`);
+  });
+  const { client } = renderGraph(readRetention);
+  const projectKey = learningKey(undefined, project.project_id, 'zh-CN');
+  client.setQueryData(projectKey, project);
+
+  expect(await screen.findByRole('button', { name: '⚡ 10 秒闭卷回血' })).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: /债券久期.*待闭卷回血.*闭卷回血/ }));
+  const dialog = within(await screen.findByRole('dialog', { name: '⚡ 10 秒闭卷回血' }));
+  expect(await dialog.findByText(question.prompt)).toBeTruthy();
+  expect(dialog.queryByText(question.explanation)).toBeNull();
+
+  fireEvent.click(dialog.getByRole('button', { name: '上升' }));
+  expect(await dialog.findByText('想想折现率的方向。')).toBeTruthy();
+  expect(post.mock.calls[1]?.[1]).toEqual({ action: 'complete', block_id: block.id, review_id: 42, choice_index: 1 });
+  expect(dialog.queryByText('长期掌握')).toBeNull();
+  expect(dialog.queryByText(question.explanation)).toBeNull();
+  expect(client.getQueryState(projectKey)?.isInvalidated).toBe(false);
+
+  fireEvent.click(dialog.getByRole('button', { name: '下降' }));
+  expect(await dialog.findByText('长期掌握')).toBeTruthy();
+  expect(dialog.getByText(question.explanation)).toBeTruthy();
+  expect(post.mock.calls[2]?.[1]).toEqual({ action: 'complete', block_id: block.id, review_id: 42, choice_index: 0 });
+  expect(client.getQueryState(projectKey)?.isInvalidated).toBe(true);
+  expect(screen.getByText('✓ 满血 100%')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: '⚡ 10 秒闭卷回血' })).toBeNull();
 });

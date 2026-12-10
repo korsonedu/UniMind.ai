@@ -48,8 +48,9 @@ interface Props {
   correctAnswer: string;
   analysis: string;
   misconceptionLabel?: string;
-  onDetected: (bug: MisconceptionBugSummary, cleared: boolean) => void;
-  onResolved: (result: MisconceptionResolution) => void;
+  compact?: boolean;
+  onDetected?: (bug: MisconceptionBugSummary, cleared: boolean) => void;
+  onResolved?: (result: MisconceptionResolution) => void;
 }
 
 export function MisconceptionBugRadar({ bugs }: { bugs: (MisconceptionBugSummary & { cleared: boolean })[] }) {
@@ -73,7 +74,7 @@ export function MisconceptionBugRadar({ bugs }: { bugs: (MisconceptionBugSummary
 
 export function MisconceptionMirrorPanel({
   questionId, examId, position, projectId, questionText, userAnswer, correctAnswer,
-  analysis, misconceptionLabel, onDetected, onResolved,
+  analysis, misconceptionLabel, compact, onDetected, onResolved,
 }: Props) {
   const locale = useLocale();
   const userId = useAuthStore(state => state.user?.id);
@@ -109,7 +110,7 @@ export function MisconceptionMirrorPanel({
   const cleared = diagnosis?.cleared === true;
 
   useEffect(() => {
-    if (bugId && bugName) onDetected({ bug_id: bugId, bug_name: bugName }, cleared);
+    if (bugId && bugName) onDetected?.({ bug_id: bugId, bug_name: bugName }, cleared);
   }, [bugId, bugName, cleared, onDetected]);
 
   useEffect(() => {
@@ -149,7 +150,7 @@ export function MisconceptionMirrorPanel({
         await queryClient.cancelQueries(currentQuestion);
         queryClient.setQueryData<Diagnosis>(diagnosisKey, markCleared);
       }
-      onResolved(result);
+      onResolved?.(result);
     },
   });
 
@@ -165,6 +166,12 @@ export function MisconceptionMirrorPanel({
         <h4 id={headingId}><span aria-hidden="true">🔮 </span>{t('小宇读心诊断')}</h4>
         {bugName && <span className="um-misconception-chip" data-cleared={cleared}>{t('Bug · {0}', { 0: bugName })}</span>}
       </header>
+      {!diagnosis && compact && (analysis || correctAnswer) && (
+        <div className="um-misconception-status">
+          <strong>{t('关键解析')}</strong>
+          <MarkdownContent content={processMathContent(analysis || correctAnswer)} />
+        </div>
+      )}
       {!diagnosis && (diagnosisQuery.isError ? (
         <div className="um-misconception-status" role="alert">
           <span>{t('暂时无法生成读心诊断。')}</span>
@@ -186,12 +193,12 @@ export function MisconceptionMirrorPanel({
           </div>
           {!rematchOpen && !cleared && (
             <button type="button" className="um-misconception-start" onClick={() => setRematchOpen(true)}>
-              <span aria-hidden="true">⚡ </span>{t('懂了，10 秒换壳再考我一次')}<span aria-hidden="true"> →</span>
+              <span aria-hidden="true">⚡ </span>{compact ? t('10 秒换壳再战') : t('懂了，10 秒换壳再考我一次')}<span aria-hidden="true"> →</span>
             </button>
           )}
         </>
       )}
-      {analysis && (
+      {analysis && (!compact || diagnosis) && (
         <details className="um-misconception-analysis">
           <summary>{t('查看传统详细解析')} <span aria-hidden="true">▾</span></summary>
           <MarkdownContent className="um-misconception-analysis-text" content={processMathContent(analysis)} />

@@ -40,7 +40,7 @@ export function ProjectBlockStageFlow({
   onBack: () => void;
   onContinuePractice?: () => void;
   onReviewStart?: () => void;
-  onOpenAssessment: () => void;
+  onOpenAssessment: (skippedLearning: boolean) => void;
   entries: ReadonlyArray<{ atom: TreeAtomPoint }>;
   onSelectAtom: (atomId: number) => void;
 }) {
@@ -91,7 +91,8 @@ export function ProjectBlockStageFlow({
     const signal = completionSignal(index, recorded);
     flow.stepCompleted(index, recorded);
     const state = signal ? await send(signal) : undefined;
-    if (terminal && mounted.current && (state?.review_due_at || state?.review_status === 'mastered')) onFinish();
+    if (terminal && onContinuePractice && mounted.current &&
+      (state?.review_due_at || state?.review_status === 'mastered')) onFinish();
   }
 
   async function retrySave() {
@@ -103,6 +104,7 @@ export function ProjectBlockStageFlow({
   const terminal = !flow.showMirror && active === flow.stages.length - 1 && active in flow.run.results;
   const reviewSaved = !!flow.reviewDueAt || flow.reviewStatus === 'mastered';
   const finishButton = reviewSaved ? onFinish : onBack;
+  const lastLearningStep = !onContinuePractice;
 
   return <section className="lesson-stages" aria-label={t('本块学习流')} tabIndex={-1} ref={shell}>
     <div className="stage-wrap">
@@ -133,18 +135,26 @@ export function ProjectBlockStageFlow({
                   onMisconceptionHit={pitfall => recordPitfall(index, stage, pitfall)} />
               </div>
             ))}
+            {active === 0 && !terminal && <div className="stage-action-dock">
+              <button type="button" className="stage-ghost" onClick={() => onOpenAssessment(true)}>
+                {t('我有基础，直接做本块检测')}
+              </button>
+            </div>}
             {showingMirror && <BeforeAfterMirrorStage
               results={stageEvidence} reviewDueAt={flow.reviewDueAt} isSaving={pending > 0}
               reviewStatus={flow.reviewStatus} continuesToNextStep={reviewSaved && !!onContinuePractice}
-              blockCode={block.code} onFinish={finishButton} />}
-            {(showingMirror || terminal) && !reviewSaved && pending === 0 && !failed.length &&
+              blockCode={block.code} onFinish={finishButton}
+              onOpenAssessment={lastLearningStep ? () => onOpenAssessment(false) : undefined} />}
+            {terminal && lastLearningStep && <div className="stage-action-dock">
+              <button type="button" className="stage-primary emerald" disabled={pending > 0}
+                onClick={() => onOpenAssessment(false)}>{t('开始本块通关检测')}</button>
+              <button type="button" className="stage-ghost" onClick={finishButton}>{t('返回知识图谱')}</button>
+            </div>}
+            {(showingMirror || terminal) && onContinuePractice && !reviewSaved && pending === 0 && !failed.length &&
               <div className="stage-action-dock">
-                <button type="button" className="stage-ghost" onClick={onOpenAssessment}>{t('开始本块通关检测')}</button>
-                {onContinuePractice
-                  ? <button type="button" className="stage-ghost" onClick={onContinuePractice}>{t('继续学习下一步 →')}</button>
-                  : terminal && <button type="button" className="stage-ghost" onClick={onBack}>{t('返回知识图谱')}</button>}
+                <button type="button" className="stage-ghost" onClick={onContinuePractice}>{t('继续学习下一步 →')}</button>
               </div>}
-            {terminal && reviewSaved && !pending && <div className="stage-action-dock">
+            {terminal && onContinuePractice && reviewSaved && !pending && <div className="stage-action-dock">
               <button type="button" className="stage-primary emerald" onClick={onFinish}>{t('保存并继续 →')}</button>
             </div>}
             {failed.length > 0 && <p role="alert" className="stage-flow-status">

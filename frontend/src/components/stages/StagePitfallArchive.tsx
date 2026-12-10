@@ -24,7 +24,7 @@ export function StagePitfallArchive({ pitfalls }: { pitfalls: readonly ArchivedS
           </Dialog.Close>
         </div>
         <Dialog.Description className="stage-pitfall-description">
-          {t('推演中遇到的误区和抓到的错误会自动记在这里，方便考前回看。')}
+          {t('学习和检测中发现的误区会自动记在这里，方便考前回看。')}
         </Dialog.Description>
         {pitfalls.length ? <ul className="stage-pitfall-list" role="list">
           {pitfalls.map(pitfall => <li className="stage-pitfall-entry" key={pitfall.id}>

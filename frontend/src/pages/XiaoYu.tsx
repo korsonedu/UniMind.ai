@@ -30,11 +30,12 @@ import type { ProjectSourceList, SourceAnchor } from '@/types/workbench';
 import type { ProjectMotherTreeSummary } from '@/types/motherTree';
 import { ProjectKnowledgeGraph } from '@/components/ProjectKnowledgeGraph';
 import { getProjectGraphState, useProjectKnowledgeBuild } from '@/lib/projectKnowledgeGraph';
-import { BlockStudyDialog } from '@/components/BlockStudyDialog';
 import { ProjectBlockChatHeader, ProjectBlockGrowthStatus } from '@/components/ProjectBlockChatHeader';
 import { ProjectBlockOnboarding } from '@/components/ProjectBlockOnboarding';
 import { ProjectBlockLesson } from '@/components/ProjectBlockLesson';
+import { ZenBlockAssessment } from '@/components/ZenBlockAssessment';
 import { useProjectBlockStages } from '@/components/stages/useProjectBlockStages';
+import { useZenBlockAssessment } from '@/hooks/useZenBlockAssessment';
 import { getBlockStudySteps, preferredStudyEntry } from '@/lib/blockStudySteps';
 import { getAtomMicroLesson } from '@/lib/knowledgeBuilderApi';
 import { ProjectKnowledgeIntake } from '@/components/ProjectKnowledgeIntake';
@@ -333,9 +334,20 @@ function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGrap
   const skippedStepIndices = new Set([...(savedStream?.skippedStepIndices ?? [])].filter(index => !completedStepIndices.has(index)));
   const activeStepIndex = Math.min(savedStream?.activeStepIndex ?? learnedSteps, Math.max(0, totalSteps - 1));
   const mastery = savedStream?.mastery ?? (totalSteps > 0 && learnedSteps === totalSteps);
+  const [assessmentEntry, setAssessmentEntry] = useState<{ key: string; atomId?: number; skippedLearning: boolean; retest: boolean }>();
+  const [retestBlockKey, setRetestBlockKey] = useState<string>();
+  const [remediation, setRemediation] = useState<{ key: string; atomId: number; token: number }>();
+  const remediationSequence = useRef(0);
+  if (assessmentEntry && assessmentEntry.key !== streamKey) setAssessmentEntry(undefined);
+  if (remediation && remediation.key !== streamKey) setRemediation(undefined);
+  const mode = assessmentEntry && assessmentEntry.key === streamKey ? 'assessment' : 'learning';
+  const assessment = useZenBlockAssessment(tree && learningBlock && project ? {
+    tree, block: learningBlock, project, projectId, enabled: mode === 'assessment',
+    atomId: assessmentEntry?.atomId, skippedLearning: assessmentEntry?.skippedLearning, retest: assessmentEntry?.retest,
+  } : undefined);
   const studyGroups = tree && learningBlock ? getBlockStudySteps(learningBlock, tree.atoms) : [];
   const [selectedAtomsByBlock, setSelectedAtomsByBlock] = useState<Record<string, Record<number, number>>>({});
-  const [reviewFocus, setReviewFocus] = useState<{ blockId: number; atomId: number }>();
+  const [reviewFocus, setReviewFocus] = useState<{ blockId: number; atomId?: number }>();
   if (reviewFocus && reviewFocus.blockId !== activeBlockId) setReviewFocus(undefined);
   const selectedAtoms = (streamKey && selectedAtomsByBlock[streamKey]) || {};
   const selectAtom = (stepId: number, atomId: number) => {
@@ -362,9 +374,13 @@ function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGrap
   const interactive = useProjectBlockStages({
     userId, treeId: tree?.id, blockId: activeBlockId, projectId, atomId,
     lesson: stageLesson.data,
+    restartToken: remediation && remediation.key === streamKey && remediation.atomId === atomId ? remediation.token : undefined,
   });
+  const archivedPitfalls = [...new Map(
+    [...(interactive?.pitfalls ?? []), ...assessment.pitfalls].map(pitfall => [pitfall.id, pitfall]),
+  ).values()];
   const loadingReviewLesson = !!reviewGroup && stageLesson.isPending;
-  const closedBook = loadingReviewLesson || !!interactive?.closedBook;
+  const closedBook = mode === 'learning' && (loadingReviewLesson || !!interactive?.closedBook);
   const onStepChange = (index: number, { complete, skip, finish = false }: {
     complete?: number; skip?: number; finish?: boolean;
   } = {}) => {
@@ -383,14 +399,6 @@ function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGrap
       } };
     });
   };
-  const [blockStudy, setBlockStudy] = useState<{
-    buildId: string;
-    blockId: number;
-    atomId: number;
-    tab: 'overview' | 'quiz';
-    trigger: HTMLElement | null;
-  }>();
-  if (blockStudy && (blockStudy.blockId !== activeBlockId || blockStudy.buildId !== tree?.id)) setBlockStudy(undefined);
   const stageId = activeBlockId === undefined ? undefined : graphState.stageByBlock.get(activeBlockId);
   const versionId = project?.knowledge?.version_id;
   const blockVersionId = knowledge?.version_id;
@@ -471,10 +479,37 @@ function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGrap
     const block = adapted?.blockById.get(id);
     if (block) void enterBlockChat(block);
   };
-  const openBlockStudy = (atomId: number, tab: 'overview' | 'quiz') => {
-    if (!tree || !learningBlock) return;
-    setBlockStudy({ buildId: tree.id, blockId: learningBlock.id, atomId, tab,
-      trigger: document.activeElement instanceof HTMLElement ? document.activeElement : null });
+  const openAssessment = (skippedLearning: boolean) => {
+    if (!streamKey) return;
+    if (sidebar.view || workspace.sidebar.visible || notesVisible) sidebar.close();
+    if (navigationOpen) setNavigationOpen(false);
+    setAssessmentEntry({ key: streamKey, atomId, skippedLearning, retest: retestBlockKey === streamKey });
+    setRetestBlockKey(undefined);
+  };
+  const openStudyAtom = (targetAtomId?: number | null) => {
+    const index = studyGroups.findIndex(group => group.entries.some(entry => entry.atom.id === targetAtomId));
+    if (index === -1 || targetAtomId == null || activeBlockId === undefined) return;
+    setReviewFocus({ blockId: activeBlockId });
+    selectAtom(studyGroups[index].step.id, targetAtomId);
+    onStepChange(index);
+  };
+  const reviewAssessmentWeakness = (targetAtomId: number) => {
+    setAssessmentEntry(undefined);
+    if (!streamKey) return;
+    setRetestBlockKey(streamKey);
+    setRemediation({ key: streamKey, atomId: targetAtomId, token: ++remediationSequence.current });
+    openStudyAtom(targetAtomId);
+  };
+  const returnFromAssessment = async () => {
+    if (!tree) return;
+    const request = ++pendingBlockEntry.current;
+    await Promise.all([
+      client.invalidateQueries({ queryKey: learningKey(userId, projectId) }),
+      client.invalidateQueries({ queryKey: ['learning-tasks', userId, projectId] }),
+      client.invalidateQueries({ queryKey: queryKeys.knowledgeBuilder.detail(tree.id) }),
+      client.invalidateQueries({ queryKey: queryKeys.knowledgeBuilder.retention(userId, tree.id), refetchType: 'all' }),
+    ]);
+    if (request === pendingBlockEntry.current) showGraph();
   };
   const openGeneralChat = () => {
     if (!boundBlockId && !matches.bySession.has(chat.activeSessionId ?? -1) && (chat.messages.length || chat.input.trim())) {
@@ -650,22 +685,31 @@ function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGrap
       workbench={{
         canSend: !!query.data && legacyBlockId === undefined,
         canvas: projectCanvas,
-        interactiveStage: !!interactive,
+        interactiveStage: focusActive,
         closedBook,
         chatHeader: activeBlock && tree && project
-          ? <ProjectBlockChatHeader key={streamKey} tree={tree} block={activeBlock} project={project}
-            progress={blockProgress} learningActivity={blockActivity(activeBlock.id)}
-            connectBlockChat={() => connectBlockChat(activeBlock)} onBack={showGraph} onStepChange={onStepChange}
+          ? <ProjectBlockChatHeader key={streamKey} tree={tree} block={activeBlock}
+            progress={blockProgress} onBack={showGraph} onStepChange={onStepChange}
+            onOpenAtom={id => id == null ? openSources() : openStudyAtom(id)}
             activeStepIndex={activeStepIndex} completedStepIndices={completedStepIndices} skippedStepIndices={skippedStepIndices} mastery={mastery}
             onToggleNavigation={() => setNavigationOpen(!navigationOpen)} navigationOpen={navigationOpen}
             onToggleResources={toggleResources} resourcesOpen={resourcesOpen}
-            stageProgress={interactive?.progress} stagePitfalls={interactive?.pitfalls} closedBook={closedBook} />
+            assessment={mode === 'assessment' ? {
+              index: assessment.index, total: assessment.total, onBack: () => setAssessmentEntry(undefined),
+              pitfalls: archivedPitfalls,
+            } : undefined}
+            stageProgress={interactive?.progress} stagePitfalls={interactive || archivedPitfalls.length ? archivedPitfalls : undefined}
+            closedBook={closedBook} />
           : buildId ? <div className="shrink-0 px-3 pt-2"><Button variant="ghost" size="sm" onClick={showGraph}><ArrowLeft size={16} />{t('返回知识图谱')}</Button></div>
           : chat.messages.length > 0 && <div className="shrink-0 px-3 pt-2">
             <Button variant="ghost" size="sm" onClick={() => openIntake()}>{t('构建知识图谱')}</Button>
           </div>,
-        studySceneKey: `${streamKey}:${mastery ? 'mastery' : activeStepIndex}`,
-        renderStudy: learningBlock && tree && project ? (onSend, canSend, conversation) => loadingReviewLesson
+        studySceneKey: `${streamKey}:${mode === 'assessment' ? `assessment:${assessment.index}` : mastery ? 'mastery' : activeStepIndex}`,
+        renderStudy: learningBlock && tree && project ? (onSend, canSend, conversation) => mode === 'assessment' ? <>
+          <ZenBlockAssessment {...assessment.view} onReturnToGraph={() => void returnFromAssessment()}
+            onReviewWeakness={reviewAssessmentWeakness} />
+          {conversation}
+        </> : loadingReviewLesson
           ? <section className="lesson-stages"><div className="stage-wrap"><p role="status">{t('正在读取复习安排…')}</p></div></section>
           : interactive && stageEntry && studyGroup
           ? <ProjectBlockLesson key={interactive.key} flow={interactive} block={learningBlock} atom={stageEntry.atom}
@@ -675,10 +719,10 @@ function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGrap
             onReviewStart={() => {
               if (activeBlockId !== undefined) setReviewFocus({ blockId: activeBlockId, atomId: stageEntry.atom.id });
             }}
-            onOpenAssessment={() => openBlockStudy(stageEntry.atom.id, 'quiz')}
+            onOpenAssessment={openAssessment}
             entries={studyGroup.entries} onSelectAtom={atomId => selectAtom(studyGroup.step.id, atomId)} />
           : <ProjectBlockOnboarding key={streamKey}
-          tree={tree} block={learningBlock} onOpenStudy={openBlockStudy}
+          tree={tree} block={learningBlock} onOpenAssessment={openAssessment}
           canSend={canSend} onSend={onSend} conversation={conversation} onBack={showGraph}
           nextBlock={nextBlock} onOpenNextBlock={onOpenNextBlock}
           activeStepIndex={activeStepIndex} completedStepIndices={completedStepIndices} skippedStepIndices={skippedStepIndices}
@@ -689,17 +733,6 @@ function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGrap
             projectId={projectId} totalCount={query.data.total_count} selected={selected} canSend={canSend} onSend={onSend} />;
         },
       }} />
-    {blockStudy && learningBlock && activeBlock && tree && project && <BlockStudyDialog tree={tree} block={learningBlock}
-      project={project} inProjectWorkspace enableMicroLessons initialAtomId={blockStudy.atomId} initialTab={blockStudy.tab}
-      learningActivity={blockActivity(activeBlock.id)} connectBlockChat={() => connectBlockChat(activeBlock)}
-      onClose={() => {
-        setBlockStudy(undefined);
-        requestAnimationFrame(() => blockStudy.trigger?.focus());
-      }} onChanged={() => {
-        workspace.refresh();
-        void client.invalidateQueries({ queryKey: queryKeys.knowledgeBuilder.detail(tree.id) });
-        void client.invalidateQueries({ queryKey: ['knowledge-tree-public-assets', userId, tree.id] });
-      }} />}
   </WorkbenchCitationContext.Provider>;
 }
 

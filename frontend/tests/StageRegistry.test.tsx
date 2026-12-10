@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
+import type { PropsWithChildren } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { BeforeAfterMirrorStage } from '@/components/stages/BeforeAfterMirrorStage';
 import { StageRegistry, STAGE_REGISTRY } from '@/components/stages/StageRegistry';
@@ -242,6 +243,41 @@ const lesson: AtomMicroLessonResponse = {
 
 const unscheduled: StageSignalsResponse = { review_status: 'unscheduled', review_due_at: null, pitfalls: [] };
 const signalContext = { buildId: lesson.build, atomId: atom.id, projectId: 17, blockId: block.id, lessonVersion: 1 };
+
+it('reopens only the weak atom on its first stage while retaining saved review and pitfall data', async () => {
+  const reviewQuestion = { kind: 'choice', prompt: '哪种货币退出流通？', options: [] } as const;
+  const pitfalls = [{ id: 9, title: '混淆官价与市场价', body: '比较两种比价。' }];
+  vi.mocked(getStageSignals).mockResolvedValue({
+    review_status: 'due', review_due_at: '2026-12-13T09:00:00Z',
+    review_question: { ...reviewQuestion, options: [{ id: 'silver', label: '银币' }] }, pitfalls,
+  });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const { result, rerender } = renderHook(({ atomId, restartToken }: { atomId: number; restartToken?: number }) =>
+    useProjectBlockStages({
+      userId: 7, treeId: lesson.build, blockId: block.id, projectId: 17, atomId,
+      lesson: { ...lesson, atom: atomId }, restartToken,
+    }), {
+    initialProps: { atomId: atom.id },
+    wrapper: ({ children }: PropsWithChildren) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+  });
+
+  await waitFor(() => expect(result.current?.reviewQuestion?.prompt).toBe(reviewQuestion.prompt));
+  act(() => result.current?.progress.onChange(1));
+  rerender({ atomId: atom.id + 1 });
+  act(() => result.current?.saveDuelDraft(0, { predictionId: 'silver' }));
+  rerender({ atomId: atom.id, restartToken: 1 });
+  expect(result.current?.progress.index).toBe(0);
+  expect(result.current?.closedBook).toBe(false);
+  expect(result.current?.pitfalls).toEqual(pitfalls);
+
+  act(() => result.current?.saveDuelDraft(0, { predictionId: 'gold' }));
+  rerender({ atomId: atom.id, restartToken: 1 });
+  expect(result.current?.run.duelDrafts[0]?.predictionId).toBe('gold');
+  rerender({ atomId: atom.id });
+  expect(result.current?.reviewQuestion?.prompt).toBe(reviewQuestion.prompt);
+  rerender({ atomId: atom.id + 1 });
+  expect(result.current?.run.duelDrafts[0]?.predictionId).toBe('silver');
+});
 
 function renderStageFlow() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });

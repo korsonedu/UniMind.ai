@@ -11,7 +11,7 @@ import type { LearningKnowledgeNode, LearningStage, ProjectLearning } from '@/li
 import { XiaoYu } from '@/pages/XiaoYu';
 import { XiaoYuChatProvider } from '@/pages/xiaoyu/XiaoYuChatProvider';
 import { useAuthStore } from '@/store/useAuthStore';
-import type { AtomMicroLessonResponse, KnowledgeTreeBuildDetail, LearningBlock, SourceAlignmentItem, TreeAtomPoint } from '@/types/knowledgeBuilder';
+import type { AtomMicroLessonResponse, BlockAssessment, KnowledgeTreeBuildDetail, LearningBlock, SourceAlignmentItem, TreeAtomPoint } from '@/types/knowledgeBuilder';
 import type { ProjectSourceDetail, ProjectSourceSummary } from '@/types/workbench';
 
 const { readChatStream } = vi.hoisted(() => ({ readChatStream: vi.fn() }));
@@ -76,12 +76,13 @@ const makeNode = (block: LearningBlock): LearningKnowledgeNode => ({
     step: block.steps[0].step_title, membership: 'core', outcome: '能完成计算' }],
   citation: { resource_id: 1, revision: 1, quote: '', url: '', title: '', read_at: '' },
 });
+const knowledgePath = { version_id: 4, targets: ['kb_10', 'kb_20'], depth: 'apply' as const };
 const project: ProjectLearning = {
   project_id: projectId, revision: 2, conversation_id: null, name: '金融基础项目', instructions: '', status: 'active',
-  planning_enabled: true, reminders_enabled: false, server_time: '', plan: { stages: [firstStage, secondStage] },
+  planning_enabled: true, reminders_enabled: false, server_time: '', plan: { stages: [firstStage, secondStage], knowledge_path: knowledgePath },
   resources: [], current_stage: firstStage.id, pending_plan: {}, feedback: '', next_action: '', followup_at: null,
   followup_text: '', resume_at: null, events: [], knowledge: { title: '金融基础', version_id: 4,
-    builder: { build_id: buildId }, algorithm: '', path: { version_id: 4, targets: ['kb_10', 'kb_20'], depth: 'apply' },
+    builder: { build_id: buildId }, algorithm: '', path: knowledgePath,
     nodes: blocks.map(makeNode), recommendations: [] },
 };
 const tree: KnowledgeTreeBuildDetail = {
@@ -196,6 +197,37 @@ const entryCheck = {
   answer: 'A',
   explanation: '先统一计价时点，再比较现金流。',
 };
+const assessmentStem = '用修正久期估算价格时，收益率上升意味着什么？';
+const assessmentOptions = ['价格下跌', '价格上涨'];
+const weakAssessmentAtom = makeAtom(durationBlock);
+const quizPath = (blockId: number) => `/knowledge-builder/${buildId}/blocks/${blockId}/quiz/`;
+const resourcesPath = (blockId: number) => `/knowledge-builder/${buildId}/blocks/${blockId}/resources/`;
+
+function durationAssessment(result?: 'pass' | 'fail'): BlockAssessment {
+  return {
+    id: 51, block_id: durationBlock.id, mode: 'objective', complete: !!result,
+    passed: result === 'pass', accuracy: result === 'pass' ? 1 : result === 'fail' ? 0 : null,
+    review_due_at: result === 'pass' ? '2026-12-13T09:00:00Z' : null,
+    items: [{
+      task_id: 'assess-duration',
+      atom_id: weakAssessmentAtom.id,
+      atom_name: weakAssessmentAtom.name,
+      membership_type: 'core',
+      q_type: 'objective',
+      task: {
+        id: 'assess-duration', title: weakAssessmentAtom.name,
+        stage_id: secondStage.id, instructions: '', version_id: 4, node_id: 'kb_20',
+        status: result ? 'completed' : 'ready', exam_id: result ? 61 : null,
+        assistance: 'independent', review_due_at: null,
+        summary: result ? { total_score: result === 'pass' ? 1 : 0, max_score: 1, graded_count: 1, total_questions: 1 } : null,
+        payload: {
+          practice_id: 'assessment-practice', title: weakAssessmentAtom.name,
+          questions: [{ id: 71, text: assessmentStem, q_type: 'objective', options: assessmentOptions }],
+        },
+      },
+    }],
+  };
+}
 const noop = () => {};
 
 function WorkbenchShell() {
@@ -234,14 +266,20 @@ function WorkbenchShell() {
 }
 
 function renderWorkbench({ built = true, saved = false, additionalTrees = [], currentTree = tree,
-  lesson, generateLesson, streaming, sourceSelected = false }:
+  lesson, generateLesson, streaming, sourceSelected = false, assessmentResult, pendingPathBinding }:
   { built?: boolean; saved?: boolean; additionalTrees?: KnowledgeTreeBuildDetail[];
     currentTree?: KnowledgeTreeBuildDetail;
     lesson?: (atomId: number) => AtomMicroLessonResponse | Promise<AtomMicroLessonResponse>;
     generateLesson?: (atomId: number, regenerate: boolean) => AtomMicroLessonResponse | Promise<AtomMicroLessonResponse>;
-    streaming?: StreamingScenario; sourceSelected?: boolean } = {}) {
+    streaming?: StreamingScenario; sourceSelected?: boolean;
+    assessmentResult?: 'pass' | 'fail'; pendingPathBinding?: Promise<void> } = {}) {
   let current: ProjectLearning = built ? project : { ...project, status: 'preparing', plan: {}, current_stage: '', knowledge: undefined };
+  if (pendingPathBinding) current = {
+    ...project, status: 'preparing', plan: {}, current_stage: '',
+    knowledge: { ...project.knowledge!, path: null },
+  };
   let created = false;
+  let submitted = false;
   const sources: ProjectSourceSummary[] = [{ ...durationSource, is_selected: sourceSelected }];
   vi.spyOn(api, 'get').mockImplementation(async path => {
     if (path === '/ai/bots/') return { data: [{ id: 1, name: '小宇', avatar: null, bot_type: 'planner' }] };
@@ -280,6 +318,18 @@ function renderWorkbench({ built = true, saved = false, additionalTrees = [], cu
     if (path === '/users/learning/access/') return { data: {} };
     if (path === '/notes/references/') return { data: { note_ids: [] } };
     if (path === '/notes/notebooks/') return { data: [] };
+    if (path === '/quizzes/exams/61/' && submitted) {
+      const correct = assessmentResult === 'pass';
+      return { data: {
+        status: 'completed', total_score: correct ? 1 : 0, max_score: 1, graded_count: 1, total_questions: 1,
+        correct_count: correct ? 1 : 0, results: [{
+          position: 1, status: 'graded', score: correct ? 1 : 0, max_score: 1,
+          question_id: 71, question_text: assessmentStem, is_correct: correct,
+          user_answer: correct ? assessmentOptions[0] : assessmentOptions[1], correct_answer: assessmentOptions[0],
+          analysis: '收益率上升会导致未来现金流折现值下降。', feedback: '',
+        }],
+      } };
+    }
     throw new Error(`Unexpected GET ${path}`);
   });
   const post = vi.spyOn(api, 'post').mockImplementation(async (path, body) => {
@@ -325,7 +375,26 @@ function renderWorkbench({ built = true, saved = false, additionalTrees = [], cu
       return { data: streamingBuild(streaming) };
     }
     if (path === `/knowledge-builder/${failedTree.id}/resume/`) return { data: { ...failedTree, status: 'PENDING' } };
-    if (path === `/knowledge-builder/${buildId}/blocks/20/quiz/`) return { data: { assessment: null, preparation: null } };
+    if (path === resourcesPath(durationBlock.id) && body.action === 'ensure_project' && pendingPathBinding) {
+      await pendingPathBinding;
+      current = project;
+      return { data: {
+        project_id: projectId, project_name: project.name, status: 'active', block_id: durationBlock.id,
+        atom_id: body.atom_id ?? null, conversation_id: savedSession.conversation_id, bot_id: 1,
+      } };
+    }
+    if (path === quizPath(durationBlock.id)) {
+      if (!current.knowledge?.path) throw new Error('Assessment was requested before binding the project path');
+      return { data: { assessment: durationAssessment(submitted ? assessmentResult : undefined), preparation: null } };
+    }
+    if (path === '/quizzes/submit-exam/' && assessmentResult) {
+      submitted = true;
+      if (assessmentResult === 'pass') current = {
+        ...current,
+        stage_progress: { [durationBlock.id]: { status: 'initial', review_due_at: '2026-12-13T09:00:00Z' } },
+      };
+      return { data: { exam_id: 61 } };
+    }
     const atomId = Number(path.match(/\/atoms\/(\d+)\/micro-lesson\/$/)?.[1]);
     if (atomId) return { data: generateLesson ? await generateLesson(atomId, body.regenerate)
       : { ...lessonFor(atomId), style: body.style, hook_summary: intuitionSummary } };
@@ -340,7 +409,6 @@ function renderWorkbench({ built = true, saved = false, additionalTrees = [], cu
 const findGraph = () => screen.findByRole('region', { name: '知识结构画布' });
 const blockSidebarButton = /^(未开始|进行中) B02 · 债券久期$/;
 const durationLearningButton = /(?=.*债券久期)(?=.*进入学习)/;
-const studyDialogTitle = /B02 · 债券久期.*第 2 层/;
 const intakeTitle = '今天想搞懂什么？';
 const launchLabel = /3 秒开局/;
 const findIntake = () => screen.findByRole('region', { name: intakeTitle }).then(within);
@@ -429,6 +497,111 @@ describe('项目工作台', () => {
     expect(pane.scrollTop).toBe(0);
     expect(study.firstElementChild).toBe(current);
     expect(within(study).getByRole('article', { name: '债券久期原理' }).classList.contains('past')).toBe(true);
+  });
+
+  it('直接做检测时静默挂载路径，在同一舞台和小宇会话中显示第一题', async () => {
+    let bindPath: () => void = noop;
+    const pendingPathBinding = new Promise<void>(resolve => { bindPath = resolve; });
+    const post = renderWorkbench({ pendingPathBinding });
+    const chat = await openBlockLearning();
+    const study = await chat.findByRole('region', { name: '本块学习流' });
+    const pane = study.closest('.um-agent-scroll');
+    const composer = chat.getByRole<HTMLTextAreaElement>('textbox', { name: '和小宇对话' });
+    const studyHeader = chat.getByRole('heading', { name: savedSession.title }).closest('header');
+    const ask = '哪种情况下久期近似不再可靠？';
+    fireEvent.change(composer, { target: { value: ask } });
+    const url = screen.getByTestId('current-url').textContent;
+
+    fireEvent.click(within(study).getByRole('button', { name: '我有基础，直接做本块检测' }));
+    const loading = await chat.findByText('正在为你准备本块检测题…');
+    expect(loading.closest('.um-agent-scroll')).toBe(pane);
+    await waitFor(() => expect(post).toHaveBeenCalledWith(resourcesPath(durationBlock.id),
+      expect.objectContaining({ action: 'ensure_project', project_id: projectId })));
+    expect(post.mock.calls.some(([path]) => path === quizPath(durationBlock.id))).toBe(false);
+    expect(screen.queryByText(/采用包含此知识块的学习路径/)).toBeNull();
+
+    bindPath();
+    const heading = await chat.findByText(assessmentStem);
+    expect(heading.closest('.um-agent-scroll')).toBe(pane);
+    const title = chat.getByRole('heading', { name: /B02 通关检测/ });
+    expect(title.closest('header')).toBe(studyHeader);
+    expect(chat.getByRole('progressbar', { name: '检测题目进度' })).toBeTruthy();
+    expect(chat.getByText('1 / 1')).toBeTruthy();
+    expect(chat.getByRole('button', { name: /防坑档案/ })).toBeTruthy();
+    expect(chat.getAllByRole('textbox', { name: '和小宇对话' })).toEqual([composer]);
+    expect(composer.value).toBe(ask);
+    expect(screen.getByTestId('current-url').textContent).toBe(url);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(chat.queryByRole('tab', { name: '项目检测' })).toBeNull();
+    expect(post).toHaveBeenCalledWith(quizPath(durationBlock.id),
+      expect.objectContaining({ project_id: projectId, action: 'generate', mode: 'objective' }));
+
+    fireEvent.click(chat.getByRole('button', { name: '发送消息' }));
+    await waitFor(() => expect(readChatStream).toHaveBeenCalledWith(expect.objectContaining({
+      body: expect.objectContaining({
+        conversation_id: savedSession.conversation_id, project_id: projectId, message: ask,
+        learning_activity: expect.objectContaining({ block_id: durationBlock.id }),
+      }),
+    })));
+    await chat.findByText('我们来计算债券久期。');
+
+    fireEvent.click(chat.getByRole('button', { name: /返回本块学习/ }));
+    expect(await chat.findByText(microLessonSummary)).toBeTruthy();
+    expect(chat.getByRole('textbox', { name: '和小宇对话' })).toBe(composer);
+    expect(chat.getByText('我们来计算债券久期。')).toBeTruthy();
+    expect(post.mock.calls.filter(([path]) => path === `/ai/projects/${projectId}/block-conversations/`)).toHaveLength(1);
+  });
+
+  it('跳级通关后刷新项目进度，返回图谱显示初通状态', async () => {
+    renderWorkbench({ assessmentResult: 'pass' });
+    const chat = await openBlockLearning();
+    const study = within(await chat.findByRole('region', { name: '本块学习流' }));
+    fireEvent.click(study.getByRole('button', { name: '我有基础，直接做本块检测' }));
+    const assessment = within(await chat.findByRole('region', { name: '本块通关检测' }));
+    fireEvent.click(await assessment.findByRole('button', { name: /价格下跌/ }));
+    fireEvent.click(await assessment.findByRole('button', { name: /查看结算/ }));
+    expect(await assessment.findByRole('heading', { name: '本块已初通' })).toBeTruthy();
+    expect(assessment.getByText('跳级通关')).toBeTruthy();
+    expect(assessment.getByText(/72 小时后图谱将提醒 10 秒闭卷回血/)).toBeTruthy();
+
+    vi.mocked(api.get).mockClear();
+    fireEvent.click(assessment.getByRole('button', { name: /返回图谱，点亮本块并解锁下一块/ }));
+    const graph = within(await findGraph());
+    expect(await graph.findByRole('button', { name: /债券久期.*初通完成/ })).toBeTruthy();
+    expect(api.get).toHaveBeenCalledWith(`/ai/projects/${projectId}/learning/`, expect.anything());
+  });
+
+  it('学完最后一幕原地检测，结算时可返回答错知识点所在的幕', async () => {
+    renderWorkbench({ assessmentResult: 'fail' });
+    const chat = await openBlockLearning();
+    const study = await chat.findByRole('region', { name: '本块学习流' });
+    const pane = study.closest('.um-agent-scroll');
+    const composer = chat.getByRole('textbox', { name: '和小宇对话' });
+
+    fireEvent.click(within(study).getByRole('button', { name: /秒懂，下一幕/ }));
+    await within(study).findByRole('heading', { name: '用久期估算价格变动' });
+    fireEvent.click(within(study).getByRole('button', { name: /完成本块，生成认知卡片/ }));
+    fireEvent.click(await within(study).findByRole('button', { name: /开始本块通关检测/ }));
+
+    expect((await chat.findByText(assessmentStem)).closest('.um-agent-scroll')).toBe(pane);
+    expect(chat.getByRole('textbox', { name: '和小宇对话' })).toBe(composer);
+    expect(screen.queryByRole('dialog')).toBeNull();
+
+    fireEvent.click(chat.getByRole('button', { name: /价格上涨/ }));
+    const continueToResult = await chat.findByRole('button', { name: /查看结算/ });
+    expect(chat.getByText('收益率上升会导致未来现金流折现值下降。')).toBeTruthy();
+    expect(chat.getByRole('button', { name: /防坑档案 1/ })).toBeTruthy();
+    fireEvent.click(continueToResult);
+    const weakSpots = within(await chat.findByRole('list', { name: '待补的知识点' }));
+    expect(weakSpots.getByText(weakAssessmentAtom.name, { exact: false })).toBeTruthy();
+    fireEvent.click(chat.getByRole('button', { name: /只补这 1 幕漏洞/ }));
+
+    const learning = within(await chat.findByRole('region', { name: '本块学习流' }));
+    const target = await learning.findByRole('article', { name: '债券久期原理' });
+    expect(target.dataset.active).toBe('true');
+    const progress = within(chat.getByRole('list', { name: '本块学习步骤' }));
+    expect(progress.getByRole('button', { name: /债券久期原理/, current: 'step' })).toBeTruthy();
+    expect(chat.getByRole('textbox', { name: '和小宇对话' })).toBe(composer);
   });
 
   it('从图谱进入知识块后显示块标题和分段步骤进度，学习路径仍按图谱排序', async () => {
@@ -677,9 +850,10 @@ describe('项目工作台', () => {
     expect(stream.getByRole('button', { name: '进入下一幕 →' }).classList.contains('um-zen-primary')).toBe(true);
   });
 
-  it('从图谱进入 v2 互动舞台并提交真实归类结果', async () => {
+  it('v2 互动舞台提交归类结果后，最后一幕可原地进入本块检测', async () => {
     const prompt = '按利率敏感度归类这两只债券';
-    const post = renderWorkbench({ lesson: atomId => atomId === 2000 ? {
+    const currentTree = { ...tree, blocks: [discountBlock, { ...durationBlock, steps: [durationBlock.steps[0]] }] };
+    const post = renderWorkbench({ currentTree, lesson: atomId => atomId === 2000 ? {
       ...lessonFor(atomId),
       version: 2,
       schema_version: 'v2',
@@ -712,6 +886,15 @@ describe('项目工作台', () => {
       action: 'complete', project_id: projectId, block_id: durationBlock.id, lesson_version: 2, stage_index: 0,
       choices: { placements: { 'one-year': 'lower', 'ten-years': 'higher' } },
     }));
+
+    const start = await stream.findByRole<HTMLButtonElement>('button', { name: '开始本块通关检测' });
+    await waitFor(() => expect(start.disabled).toBe(false));
+    const composer = chat.getByRole('textbox', { name: '和小宇对话' });
+    const pane = start.closest('.um-agent-scroll');
+    fireEvent.click(start);
+    expect((await chat.findByText(assessmentStem)).closest('.um-agent-scroll')).toBe(pane);
+    expect(chat.getByRole('textbox', { name: '和小宇对话' })).toBe(composer);
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 
   it('请求大白话讲解时在当前幕下方追加对话并保留原微课', async () => {
@@ -794,12 +977,6 @@ describe('项目工作台', () => {
     expect(api.get).toHaveBeenCalledWith(microLessonPath(2002), expect.anything());
     fireEvent.click(atoms.getByRole('button', { name: modifiedDurationAtom.name }));
 
-    fireEvent.click(stream.getByRole('button', { name: /直接做本块检测/ }));
-    const quiz = within(await screen.findByRole('dialog', { name: studyDialogTitle }));
-    expect(quiz.getByRole('tab', { name: /项目检测/, selected: true })).toBeTruthy();
-    expect(quiz.getByRole('button', { name: /修正久期/, pressed: true })).toBeTruthy();
-    fireEvent.click(quiz.getByRole('button', { name: 'Close' }));
-
     const trigger = stream.getByRole('button', { name: concept });
     const lessonCard = trigger.closest('.um-zen-lesson')!;
     expect(trigger.closest('p')?.className).toBe('um-zen-hook');
@@ -862,10 +1039,9 @@ describe('项目工作台', () => {
     const reopened = within(await screen.findByRole('dialog', { name: savedSession.title }));
     expect(reopened.getByText('本块学习步骤', { selector: 'summary' }).closest('details')?.open).toBe(false);
     fireEvent.click(reopened.getByRole('button', { name: '资源与任务' }));
-    const study = within(await screen.findByRole('dialog', { name: studyDialogTitle }));
-    expect(study.getByRole('navigation', { name: '切换知识点' })).toBeTruthy();
-    expect(study.getByRole('tab', { name: '学习资料', selected: true })).toBeTruthy();
-    expect(await study.findByRole('button', { name: /权威出处与延伸资源.*固定收益讲义/, expanded: true })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: '资料源' })).toBeTruthy();
+    expect(chat.getByRole('button', { name: '资料与笔记', expanded: true })).toBeTruthy();
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 
   it('学习顶栏和学习路径可打开资料，已对齐切片可定位原文', async () => {

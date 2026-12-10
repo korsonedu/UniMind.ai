@@ -406,7 +406,7 @@ class BuildRechargeView(BuildStatusView):
     parser_classes = (JSONParser,)
 
     def post(self, request, build_id):
-        from .block_retention import complete_recharge, recharge_blocks
+        from .block_retention import assessment_recharge_questions, complete_assessment_recharge, complete_recharge, recharge_blocks
 
         build = get_object_or_404(_visible_builds(request.user), pk=build_id)
         serializer = BlockRechargeSerializer(data=request.data)
@@ -416,7 +416,12 @@ class BuildRechargeView(BuildStatusView):
             from .block_recharge_questions import prepare_recharge_questions
 
             blocks = recharge_blocks(request.user, build, data.get('block_ids'))
-            return Response(prepare_recharge_questions(build, request.user, blocks))
+            scheduled = assessment_recharge_questions(request.user, build, [block.pk for block in blocks])
+            prepared = prepare_recharge_questions(build, request.user, [block for block in blocks if block.pk not in scheduled])
+            questions = {**scheduled, **{question['block_id']: question for question in prepared['questions']}}
+            return Response({**prepared, 'questions': [questions[block.pk] for block in blocks if block.pk in questions]})
+        if 'review_id' in data:
+            return Response(complete_assessment_recharge(request.user, build, data['block_id'], data['review_id'], data['choice_index']))
         return Response(complete_recharge(request.user, build, data['block_id'], data['passed']))
 
 
@@ -488,8 +493,9 @@ class BlockResourceView(BuildStatusView):
                 atom_id = serializers.IntegerField(min_value=1).run_validation(atom_id)
             else:
                 atom_id = None
+            assessment_only = serializers.BooleanField().run_validation(request.data.get('assessment_only', False))
             result = block_study.ensure_block_learning_project(
-                request.user, block, project_id=project_id, atom_id=atom_id)
+                request.user, block, project_id=project_id, atom_id=atom_id, assessment_only=assessment_only)
             return Response(result, status=status.HTTP_200_OK)
         if request.data.get('action') == 'vote':
             resource_id = serializers.IntegerField(min_value=1).run_validation(request.data.get('resource_id'))
