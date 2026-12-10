@@ -169,6 +169,7 @@ html:has(.um-app-shell), body:has(.um-app-shell) { overscroll-behavior: none; }
   }
   .um-desktop-primary-nav [aria-current='page'] svg { color: var(--um-color-accent); }
   .um-desktop-sidebar-context { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+  .um-desktop .um-desktop-sidebar-context .um-agent-sessions > header { -webkit-app-region: no-drag; }
   .um-desktop-sidebar-context:not(:empty) { border-top: 1px solid var(--um-color-border); }
   .um-desktop-sidebar-footer {
     height: 50px; padding: 0 10px; border-top: 1px solid var(--um-color-border); background: var(--um-surface-3);
