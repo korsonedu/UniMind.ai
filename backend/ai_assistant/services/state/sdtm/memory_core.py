@@ -65,13 +65,39 @@ def question_facts(user, context=None):
     return fact_snapshot(user, project=project)
 
 
-def fact_prompt(user, limit=10, *, chat_context=None):
+def fact_prompt(user, limit=10, *, chat_context=None, query=''):
     from ai_assistant.services.state.sdtm import fact_evidence
     if fact_evidence.active():
         snapshot = question_facts(user, chat_context)
         view = {'items': snapshot['items'][:limit], 'unavailable': snapshot['unavailable']}
+        obs_mode = fact_evidence.observation_mode()
+        q_text = (query or (chat_context or {}).get('query') or '').strip()
+        if obs_mode in ('shadow', 'active') and q_text:
+            try:
+                project = None
+                if chat_context:
+                    from ai_assistant.models import AIChatMessage, Conversation
+                    question = AIChatMessage.objects.filter(
+                        pk=chat_context.get('message_id'),
+                        user=user,
+                        role='user',
+                        bot_id=chat_context.get('bot_id'),
+                        conversation_id=chat_context.get('conversation_id'),
+                    ).first()
+                    if question:
+                        conversation = Conversation.objects.select_related('project').filter(
+                            user=user,
+                            conversation_id=question.conversation_id,
+                            project__user=user,
+                        ).first()
+                        project = conversation.project if conversation else None
+                obs_result = fact_evidence.retrieve_evidence_packets(user, q_text, project=project)
+                if obs_mode == 'active' and obs_result.get('packets'):
+                    view['observation_evidence'] = obs_result['packets']
+            except Exception:
+                pass
         return ('## 用户记忆\n' + json.dumps(view, ensure_ascii=False, default=str) + '\n'
-            + fact_evidence.CONTEXT_POLICY) if view['items'] or view['unavailable'] else ''
+            + fact_evidence.CONTEXT_POLICY) if view['items'] or view['unavailable'] or view.get('observation_evidence') else ''
     rows = active_facts(user).order_by('-confidence', '-use_count', '-updated_at')[:limit]
     lines, used, size = [], [], 0
     for row in rows:
