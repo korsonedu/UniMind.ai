@@ -116,7 +116,7 @@
   bottom: 100%;
   width: clamp(44px, 6.5vw, 64px);
   height: clamp(34px, calc(4vw + 6px), 45px);
-  overflow: hidden;
+  clip-path: inset(0 -8px);
   pointer-events: none;
 }
 .um-agent-first-xiaoyu svg {
@@ -124,10 +124,10 @@
   top: 1px;
   width: 100%;
   height: auto;
-  transform: rotate(-13deg);
+  transform: rotate(var(--xiaoyu-tilt, -13deg));
   transform-origin: 50% 64%;
   translate: var(--xiaoyu-x, 0px) var(--xiaoyu-y, 0px);
-  transition: translate 650ms ease-out;
+  transition: transform 650ms ease-out, translate 650ms ease-out;
 }
 .um-agent-first-xiaoyu svg rect {
   transform-box: fill-box;
@@ -142,6 +142,7 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .um-agent-first-xiaoyu :is(svg, rect) { translate: none; transition: none; animation: none; }
+  .um-agent-first-xiaoyu svg { transform: rotate(-13deg); }
 }
 .um-native-agent .um-agent-project-picker-trigger { display: inline; padding: 0; font: inherit; text-decoration: underline dashed var(--um-color-text-muted); text-underline-offset: 7px; text-decoration-thickness: 1px; border-radius: 3px; cursor: pointer; }
 .um-agent-project-picker-trigger:hover { color: var(--um-color-accent); }
