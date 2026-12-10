@@ -14,7 +14,6 @@
   ];
   const getLang = () => (window.reportLang === 'en' ? 'en' : 'zh');
   const getTutoringNames = () => (getLang() === 'en' ? ['Bare Flash', 'UniMind.ai'] : ['裸 Flash', 'UniMind.ai 小宇']);
-  const getEediNames = () => (getLang() === 'en' ? ['Staged Retrieval', 'UniMind.ai Direct'] : ['分阶段检索与重排', 'UniMind.ai 全库直出']);
   const percent = (value) => `${value.toFixed(2)}%`;
   const redrawFns = [];
 
@@ -273,7 +272,7 @@
   }
 
   if (typeof benchmarkData === 'undefined') return;
-  const { scale, coverage, roc, eediBars } = benchmarkData;
+  const { coverage, roc } = benchmarkData;
 
   /* Chart 1: TutorBench Coverage vs Threshold */
   lineChart(
@@ -324,35 +323,6 @@
         : `${name}\n${th}\n假阳性率 ${percent((fp * 100) / roc.wrong)}（${fp}/${roc.wrong}）\n真阳性率 ${percent((tp * 100) / roc.correct)}（${tp}/${roc.correct}）`;
     },
     { roc: true }
-  );
-
-  /* Chart 3: Eedi Catalog Scale Coverage */
-  lineChart(
-    'coverage',
-    scale.sizes.map((size) => ({ x: Math.log10(size), label: String(size) })),
-    [{ color: COLOR_ACCENT, values: scale.values }],
-    (i) => (getLang() === 'en'
-      ? `Catalog Size ${scale.sizes[i]}\nNatural Coverage ${scale.values[i]}% (${(scale.total * scale.values[i]) / 100}/${scale.total})`
-      : `候选目录 ${scale.sizes[i]} 类\n自然覆盖率 ${scale.values[i]}%（${(scale.total * scale.values[i]) / 100}/${scale.total}）`)
-  );
-
-  /* Chart 4: Eedi Top 1 & Top 5 */
-  const rankGroups = eediBars.slice(0, 2);
-  lineChart(
-    'rank',
-    [{ x: 1, label: 'Top 1' }, { x: 5, label: 'Top 5' }],
-    seriesMeta.map(({ color }, i) => ({
-      color,
-      dotted: i === 0,
-      values: rankGroups.map(({ values }) => values[i]),
-    })),
-    (i) => {
-      const names = getEediNames();
-      return `${i === 0 ? 'Top 1' : 'Top 5'}\n${names.map((name, j) => {
-        const { values, counts, total } = rankGroups[i];
-        return `${name}  ${percent(values[j])} (${counts[j]}/${total})`;
-      }).join('\n')}`;
-    }
   );
 
   window.redrawCharts = () => redrawFns.forEach((fn) => fn());

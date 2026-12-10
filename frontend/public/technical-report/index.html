@@ -3,17 +3,17 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="UniMind.ai 技术报告：从一次答疑到持续学习。基于四层分层投影架构与 ULE 自研运行时，以及在 TutorBench、MRBench V2、XES3G5M 与 Eedi 上的同批对照评测。">
+  <meta name="description" content="UniMind.ai 技术报告：从一次答疑到持续学习。基于四层分层投影架构与 ULR 运行时，以及在 TutorBench、MRBench V2、XES3G5M、Eedi 与 LongMemEval-V2 上的分组对照评测。">
   <meta name="theme-color" content="#faf8f5">
   <title>UniMind.ai 技术报告｜从一次答疑到持续学习</title>
   <link rel="preconnect" href="https://cdn-font.hyperos.mi.com" crossorigin>
   <link rel="stylesheet" href="https://cdn-font.hyperos.mi.com/font/css?family=MiSans:300,400,500,600,700:Chinese_Simplify,Latin&display=swap">
-  <link rel="stylesheet" href="styles.css?v=20261209-6">
+  <link rel="stylesheet" href="styles.css?v=20261210-1">
   <script src="starfield.js?v=20261209-5" defer></script>
   <script src="architecture.js?v=20261209-5" defer></script>
-  <script src="chart-data.js?v=20261209-5" defer></script>
-  <script src="charts.js?v=20261209-5" defer></script>
-  <script src="i18n.js?v=20261209-5" defer></script>
+  <script src="chart-data.js?v=20261210-1" defer></script>
+  <script src="charts.js?v=20261210-1" defer></script>
+  <script src="i18n.js?v=20261210-1" defer></script>
 </head>
 <body>
   <a class="skip-link" href="#overview" data-i18n="skip">跳到正文</a>
@@ -46,9 +46,9 @@
     <canvas class="star-field" id="star-field" aria-hidden="true"></canvas>
     <div class="hero-wrap">
       <div class="hero-copy">
-        <p class="hero-eyebrow hero-stagger" style="--stagger: 0"><time datetime="2026-12">2026.12</time><span class="dot" aria-hidden="true">·</span><span data-i18n="hero.tag">UniMind.ai 技术报告</span></p>
+        <p class="hero-eyebrow hero-stagger" style="--stagger: 0"><time datetime="2026-12-10">2026.12.10</time><span class="dot" aria-hidden="true">·</span><span data-i18n="hero.tag">UniMind.ai 技术报告</span></p>
         <h1 class="hero-title hero-stagger" id="hero-title" style="--stagger: 1" data-i18n-html="hero.title">从一次答疑<span>，</span><br>到持续学习<span>。</span></h1>
-        <p class="hero-epigraph hero-stagger" style="--stagger: 2" data-i18n-html="hero.epigraph">一片金黄的树林里，岔出了两条路。<br>我们选择了这条难而正确的路。</p>
+        <p class="hero-epigraph hero-stagger" style="--stagger: 2" data-i18n-html="hero.epigraph">一片金黄的树林里，岔出了两条路。<br>我们选择把事情做到下一次。</p>
         <div class="hero-actions hero-stagger" style="--stagger: 3">
           <a class="hero-btn hero-btn-matte" href="#evaluations"><span data-i18n="hero.cta1">查看评测对照</span> <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3.5 12.5 12 4m-6 0h6v6"/></svg></a>
           <a class="hero-btn hero-btn-glass" href="#architecture" data-i18n="hero.cta2">探索系统架构</a>
@@ -71,7 +71,7 @@
       <ol class="toc-list">
         <li><a href="#overview" data-section="overview" class="is-active" data-i18n="toc.overview">概览与核心指标</a></li>
         <li><a href="#cases" data-section="cases" data-i18n="toc.cases">1. 同一道题，系统改变了什么</a></li>
-        <li><a href="#architecture" data-section="architecture" data-i18n="toc.arch">2. 分层投影架构与 ULE 运行时</a></li>
+        <li><a href="#architecture" data-section="architecture" data-i18n="toc.arch">2. 分层投影架构与 ULR 运行时</a></li>
         <li><a href="#dual-clock" data-section="dual-clock" data-i18n="toc.clock">3. 双时钟闭环与跨层硬合同</a></li>
         <li><a href="#evaluations" data-section="evaluations" data-i18n="toc.eval">4. 同题对照与能力评测</a></li>
         <li><a href="#audiences" data-section="audiences" data-i18n="toc.audience">5. UniMind.ai 面向谁</a></li>
@@ -88,8 +88,10 @@
     <!-- Overview -->
     <section class="prose-section" id="overview">
       <div class="prose reveal">
+        <p class="report-date" data-i18n="report.date">数据更新至 2026 年 12 月 10 日</p>
         <p class="lead-paragraph" data-i18n="ov.p1">一道题讲完，学生也会碰到这样的岔口：练习册已经可以翻到下一页，草稿纸上却还留着一步，刚才听了提示才做出来。该继续往下学，还是合上解析，把那一步自己走一遍？做 UniMind.ai 时，我们也面对同样的岔口——一段讲解说清楚，答疑就可以结束；但要把事情做到学生下一次打开小宇，则必须留下原作答、记住哪一步受过提示、并在下一次独立作答回来时验证原先的判断是否成立。</p>
         <p data-i18n-html="ov.p2"><strong>把辅导、正式作答、学情追踪与复习调度接在同一套受控架构里。</strong>在同用 DeepSeek V4 Flash 的离线对照里，小宇在 TutorBench 上通过 <strong>606/833 个关键评分项（72.75%）</strong>，较裸模型（64.47%）提升 8.28 个百分点；按更严格的整题全通过标准提升 <strong>13.08 个百分点</strong>（68/130 vs. 51/130）。在 MRBench V2 的 60 段纠错对话中，小宇有 <strong>95.00%（57/60）</strong>未提前给出答案，而裸模型仅为 26.67%（16/60）。</p>
+        <p data-i18n-html="ov.p3">到了下一次会话，问题变成了能不能找回当时的证据。在 LongMemEval-V2 的 22 道冻结盲测题中，PRISM-SDTM 的新方案答对 <strong>15/22 题（68.2%）</strong>，原有适配器答对 12/22 题。</p>
       </div>
 
       <!-- Breakout Hero KPI Card -->
@@ -168,7 +170,7 @@
 
           <article class="kpi-col">
             <div class="kpi-meta">
-              <h3 data-i18n-html="kpi.c4t">Eedi 错因排序<br>MAP@25</h3>
+              <h3 data-i18n-html="kpi.c4t">Kaggle Eedi 选择题错项<br>MAP@25</h3>
               <p class="kpi-delta" data-i18n="kpi.c4d">+11.21 pp · 201 留出错项</p>
             </div>
             <div class="kpi-bars">
@@ -188,7 +190,7 @@
           </article>
         </div>
 
-        <p class="card-footnote" data-i18n="kpi.foot">同基座离线配对对照：TutorBench 与 MRBench V2 均以 DeepSeek V4 Flash 生成回答、由 DeepSeek V4 Pro 按统一盲评规则打分；Eedi 使用同批 201 个留出错项对比分阶段检索重排与 UniMind.ai 全库直出。</p>
+        <p class="card-footnote" data-i18n="kpi.foot">辅导对照均以 DeepSeek V4 Flash 生成答复、由 DeepSeek V4 Pro 按统一规则盲评。Kaggle Eedi 使用同批 201 个留出错项，比较四阶段检索重排与单次全目录排序。</p>
         <div class="chart-tooltip" hidden></div>
       </figure>
     </section>
@@ -216,7 +218,7 @@
             <div class="case-main">
               <p class="case-eyebrow" data-i18n="case.c1e">EEDI MISCONCEPTIONS • 选择题错因诊断</p>
               <h3 data-i18n="case.c1h">同一道题，辨认不同的错因</h3>
-              <p data-i18n="case.c1p">把同一道数学题的不同错误选项分别交给系统，检验它能否区分表面相似却根源不同的思维误区，并将两个各自对应的正确错因都排在候选首位。在 201 个留出错项组成的 117 对同题异错配对中，UniMind.ai 全库直出在 32 对上实现了双项同时首位命中，显著高于分阶段检索重排的 19 对。</p>
+              <p data-i18n="case.c1p">把同一道数学题的不同错误选项分别交给系统，检验它能否区分这些错因。Kaggle Eedi 的 201 个留出错项组成 117 对同题异错配对，全目录直出有 32 对的两个错因均排在首位，四阶段检索与重排有 19 对。</p>
             </div>
             <aside class="case-metrics-box">
               <div class="case-stat">
@@ -236,13 +238,13 @@
             <div class="case-main">
               <p class="case-eyebrow" data-i18n="case.c2e">MRBENCH V2 • 多轮对话纠错</p>
               <h3 data-i18n="case.c2h">定位错步，给出可执行的下一步</h3>
-              <p data-i18n="case.c2p">输入一段已有的数学辅导对话，要求小宇续写下一轮回应。评测从三个维度独立盲评：是否准确指出学生算错的那一步、是否给出学生立刻能动笔的下一步建议，以及是否克制住没有提前剧透最终答案——把推导权留给学生。</p>
+              <p data-i18n="case.c2p">评测给出一段数学辅导对话，让小宇续写下一轮。41 段压力集检查错步定位、引导和鼓励语气，以及是否提前给出答案。60 段对话对照另行使用同一历史检查给出可执行建议等指标。</p>
             </div>
             <aside class="case-metrics-box">
               <div class="case-stat">
-                <span class="stat-label" data-i18n="case.c2s1l">定位错步 / 建议可执行</span>
+                <span class="stat-label" data-i18n="case.c2s1l">错步定位 / 引导与语气</span>
                 <strong class="stat-num">40<small>/41</small> · 41<small>/41</small></strong>
-                <span class="stat-sub" data-i18n="case.c2s1s">隔离评测子集精确诊断</span>
+                <span class="stat-sub" data-i18n="case.c2s1s">41 段压力集，未提前给答案 39/41</span>
               </div>
               <div class="case-stat">
                 <span class="stat-label" data-i18n="case.c2s2l">60 段对话未提前给答案</span>
@@ -265,9 +267,9 @@
                 <span class="stat-sub" data-i18n="case.c3s1s">裸 Flash 同题仅通过 4/10</span>
               </div>
               <div class="case-stat">
-                <span class="stat-label" data-i18n="case.c3s2l">TutorBench 带图完整输出</span>
+                <span class="stat-label" data-i18n="case.c3s2l">TutorBench 带图题完成输出</span>
                 <strong class="stat-num">24<small>/24</small></strong>
-                <span class="stat-sub" data-i18n="case.c3s2s">100% 完整结合图像条件作答</span>
+                <span class="stat-sub" data-i18n="case.c3s2s">另一组固定 24 题，回复无截断</span>
               </div>
             </aside>
           </article>
@@ -300,15 +302,15 @@
     <!-- Section 2: Architecture (Sand.ai-Refined Parallel Flow Diagram) -->
     <section class="prose-section" id="architecture">
       <div class="prose reveal">
-        <h2 class="section-title" data-i18n="s2.title">2. 分层投影架构与 ULE 自研运行时</h2>
+        <h2 class="section-title" data-i18n="s2.title">2. 分层投影架构与 ULR 运行时</h2>
         <p data-i18n-html="s2.p1">当学习引擎、记忆系统、知识图谱与对话服务混写在同一层提示词上下文中时，教育系统会不可避免地遭遇三个致命问题：<strong>权威漂移</strong>（提示后答对被误判为独立掌握、撤权后历史转述泄密）、<strong>心智割裂</strong>（跨会话续学找不到原题与课程版本），以及<strong>演化断链</strong>（教学策略无法接受后续独立作答的离线检验）。</p>
-        <p data-i18n-html="s2.p2"><strong>第一性原理：底层靠确定性钉死事实，上层靠大模型释放智能。</strong>UniMind.ai 确立了以 <strong>L1 事实层（Fact）→ L2 状态层（State）→ L3 决策层（Decision）→ L4 视图层（View）</strong> 为四层纵向信息平面、以 <strong>ULE 自研运行时</strong> 为纵贯四层的受控执行与权限脊柱的分层投影架构。每一上层都是下一层的有界提取、编排或受权投影；越往下越客观、确定、唯一，越往上越个性、生成、多态。</p>
+        <p data-i18n-html="s2.p2"><strong>第一性原理：底层靠确定性钉死事实，上层靠大模型释放智能。</strong>UniMind.ai 确立了以 <strong>L1 事实层（Fact）→ L2 状态层（State）→ L3 决策层（Decision）→ L4 视图层（View）</strong> 为四层纵向信息平面、以 <strong>ULR 运行时</strong> 为纵贯四层的受控执行与权限脊柱的分层投影架构。每一上层都是下一层的有界提取、编排或受权投影；越往下越客观、确定、唯一，越往上越个性、生成、多态。</p>
       </div>
 
       <!-- Figure 1: Sand.ai-Style Sleek Parallel Animated Comparison -->
-      <figure class="breakout-card arch-card reveal" id="arch-figure" aria-label="传统对话式 AI 辅导与 UniMind 分层投影架构平行对比图">
+      <figure class="breakout-card arch-card reveal" id="arch-figure" aria-label="传统对话式 AI 辅导与 UniMind.ai 分层投影架构平行对比图">
         <header class="card-header arch-card-header">
-          <h3 class="card-title" data-i18n="fig1.title">传统对话式 AI 辅导 vs. UniMind 分层投影架构</h3>
+          <h3 class="card-title" data-i18n="fig1.title">传统对话式 AI 辅导 vs. UniMind.ai 分层投影架构</h3>
         </header>
 
         <div class="arch-parallel">
@@ -353,7 +355,7 @@
           <!-- Right Panel: UniMind Layered Projection (Sand.ai Sleek Schematic Rows) -->
           <div class="arch-panel panel-unimind">
             <div class="panel-top-bar">
-              <span class="panel-name" data-i18n="fig1.uniName">UniMind 分层投影架构（L1–L4 × ULE 运行时）</span>
+              <span class="panel-name" data-i18n="fig1.uniName">UniMind.ai 分层投影架构（L1–L4 × ULR 运行时）</span>
             </div>
 
             <div class="flow-stage unimind-flow" id="unimind-flow">
@@ -416,7 +418,7 @@
 
               <!-- Sleek Vertical ULE Runtime Spine -->
               <div class="spine-column" data-uni="spine">
-                <div class="spine-header" data-i18n="fig1.spineH">ULE 运行时</div>
+                <div class="spine-header" data-i18n="fig1.spineH">ULR 运行时</div>
                 <div class="spine-strip" data-uni="s4"><i class="sp-dot"></i><span data-i18n="fig1.s4">指令直编</span></div>
                 <div class="spine-strip" data-uni="s3"><i class="sp-dot"></i><span data-i18n="fig1.s3">权限复核</span></div>
                 <div class="spine-strip" data-uni="s2"><i class="sp-dot"></i><span data-i18n="fig1.s2">能力挂载</span></div>
@@ -427,7 +429,7 @@
         </div>
 
         <figcaption class="figure-caption" data-i18n-html="fig1.cap">
-          <strong>图 1. 传统单层对话式 AI 与 UniMind 分层投影架构对比。</strong>右侧展示 UniMind 自底向上的四层信息投影（L1 事实层 → L2 状态层 → L3 决策层 → L4 视图层），以及纵贯四层的 ULE 自研运行时脊柱如何承接权限复核、1→4 指令直编与交互核验落盘闭环。
+          <strong>图 1. 传统单层对话式 AI 与 UniMind.ai 分层投影架构对比。</strong>右侧展示 UniMind 自底向上的四层信息投影（L1 事实层 → L2 状态层 → L3 决策层 → L4 视图层），以及纵贯四层的 ULR 运行时脊柱如何承接权限复核、1→4 指令直编与交互核验落盘闭环。
         </figcaption>
       </figure>
 
@@ -468,11 +470,11 @@
             <tr>
               <td data-i18n-html="tbl1.r4c1"><strong>L1 事实层</strong> <code>facts/</code></td>
               <td data-i18n="tbl1.r4c2">100% 确定性：不可变快照、哈希去重、版本锁、权限边界与幂等事务</td>
-              <td data-i18n="tbl1.r4c3">无直接写权威（所有产出须经 ULE 运行时校验后事务落盘）</td>
+              <td data-i18n="tbl1.r4c3">无直接写权威（所有产出须经 ULR 运行时校验后事务落盘）</td>
               <td data-i18n="tbl1.r4c4">只追加不篡改；严格区分学习活动与正式作答证据；最高裁决权</td>
             </tr>
             <tr>
-              <td data-i18n-html="tbl1.r5c1"><strong>ULE 自研运行时</strong> <code>runtime/</code></td>
+              <td data-i18n-html="tbl1.r5c1"><strong>ULR 运行时</strong> <code>runtime/</code></td>
               <td data-i18n-html="tbl1.r5c2">版本化指令编译、权限实时复核、领域能力挂载、Outbox 与全链路 <code>trace_id</code></td>
               <td data-i18n="tbl1.r5c3">按角色与任务动态装配受权工具契约与模型路由</td>
               <td data-i18n="tbl1.r5c4">所有视图交互与外部写入经此闭环落回 L1；支持断线幂等恢复</td>
@@ -480,6 +482,7 @@
           </tbody>
         </table>
       </div>
+      <div class="prose reveal"><p data-i18n="arch.memory">新记忆检索在授权范围内按问题取回历史证据，保留相关操作、时间和来源。下一次打开小宇时，系统可以用这些证据接回原来的作答或任务。</p></div>
     </section>
 
     <hr class="section-rule">
@@ -488,7 +491,7 @@
     <section class="prose-section" id="dual-clock">
       <div class="prose reveal">
         <h2 class="section-title" data-i18n="s3.title">3. 双时钟闭环与三大跨层硬合同</h2>
-        <p data-i18n-html="s3.p1"><strong>在线快环与离线慢环解耦，让教学策略接受真实独立作答的延时检验。</strong>在线快环（秒～分钟级）服务当前学习者：视图交互经 ULE 运行时落盘 L1，增量提取 L2 状态帧，由 L3 决策下一步并投影回 L4。离线慢环（小时～周级，RSI）则按 <code>cutoff_at</code> 冻结只读 L1 事实包（自动剔除泄题与撤权源），在 <code>dev / holdout</code> 上完成贝叶斯参数校准、SDTM 前瞻分化与 G·S·E 影子回放，唯有通过 M 硬门禁与管理员审批的策略才可灰度激活或一键回滚。</p>
+        <p data-i18n-html="s3.p1"><strong>在线快环与离线慢环解耦，让教学策略接受真实独立作答的延时检验。</strong>在线快环（秒～分钟级）服务当前学习者：视图交互经 ULR 运行时落盘 L1，增量提取 L2 状态帧，由 L3 决策下一步并投影回 L4。离线慢环（小时～周级，RSI）则按 <code>cutoff_at</code> 冻结只读 L1 事实包（自动剔除泄题与撤权源），在 <code>dev / holdout</code> 上完成贝叶斯参数校准、SDTM 前瞻分化与 G·S·E 影子回放，唯有通过 M 硬门禁与管理员审批的策略才可灰度激活或一键回滚。</p>
         <p data-i18n-html="s3.p2"><strong>三条跨层硬合同守住系统的一致性与安全边界。</strong>跨会话续学与多端协作不能依赖脆弱的对话摘要，而是靠底层数据契约硬保证。</p>
       </div>
 
@@ -497,7 +500,7 @@
           <article class="clock-box clock-fast">
             <p class="clock-tag" data-i18n="clk.fTag">ONLINE FAST LOOP • 秒～分钟级</p>
             <h3 data-i18n="clk.fTitle">在线快环：服务当前学习者</h3>
-            <p data-i18n-html="clk.fBody"><code>L4 视图交互</code> → ULE 运行时校验落盘 <code>L1</code> → 增量读取 <code>L2</code> 状态帧（SDTM / 贝叶斯路径 / Memorix）→ <code>L3</code> 选讲解、提示或延迟变式复测 → 投影回 <code>L4</code>。</p>
+            <p data-i18n-html="clk.fBody"><code>L4 视图交互</code> → ULR 运行时校验落盘 <code>L1</code> → 增量读取 <code>L2</code> 状态帧（SDTM / 贝叶斯路径 / Memorix）→ <code>L3</code> 选讲解、提示或延迟变式复测 → 投影回 <code>L4</code>。</p>
           </article>
           <article class="clock-box clock-slow">
             <p class="clock-tag" data-i18n="clk.sTag">OFFLINE SLOW LOOP • 小时～周级 (RSI)</p>
@@ -517,7 +520,7 @@
             <span class="contract-num">02</span>
             <h4 data-i18n="ct.c2t">全链路 Trace 合同</h4>
             <p class="contract-en">Unified Trace Contract</p>
-            <p data-i18n-html="ct.c2p">单次交互从 L4 入口（<code>X-Trace-Id</code>）→ ULE 运行时 → L1 落盘与决策旁路 → L2 异步提取任务全程共享同一 <code>trace_id</code>，实现端到端可观测与断线恢复。</p>
+            <p data-i18n-html="ct.c2p">单次交互从 L4 入口（<code>X-Trace-Id</code>）→ ULR 运行时 → L1 落盘与决策旁路 → L2 异步提取任务全程共享同一 <code>trace_id</code>，实现端到端可观测与断线恢复。</p>
           </article>
           <article class="contract-item">
             <span class="contract-num">03</span>
@@ -575,118 +578,36 @@
         </figcaption>
       </figure>
 
-      <div class="prose reveal">
-        <p data-i18n-html="s4.p2"><strong>错因诊断：全库直出大幅减少漏召回与同题混淆。</strong>在 Eedi 同批 201 个留出错项上，传统“先召回再重排”的分阶段流水线容易在首阶段丢失细粒度错因；UniMind.ai 全库直出将首位命中 R@1 从 35.82% 提升至 <strong>47.26%</strong>，前五命中 R@5 从 60.20% 提升至 <strong>74.63%</strong>，MAP@25 达到 <strong>57.99%</strong>。在更大规模的 Eedi Graph（100 个学习目标 × 847 类候选错因）中，结合多视角检索与课程树先验取得 48/100 首位命中与 79/100 Top-25 命中。</p>
-      </div>
-
-      <!-- Figure 3: Eedi Misconception Comparison & Curves -->
-      <figure class="breakout-card viz-card reveal" id="eedi-curves">
-        <header class="card-header">
-          <h3 class="card-title" data-i18n="fig3.title">Eedi 错因排序：同批对照与目录规模覆盖</h3>
-          <ul class="card-legend">
-            <li><i class="swatch baseline"></i><span data-i18n="fig3.leg1">分阶段检索与重排</span></li>
-            <li><i class="swatch accent"></i><span data-i18n="fig3.leg2">UniMind.ai 全库直出</span></li>
-          </ul>
-        </header>
-
-        <div class="kpi-grid eedi-bars-grid">
-          <article class="kpi-col">
-            <div class="kpi-meta">
-              <h3 data-i18n="fig3.b1t">首位命中 R@1</h3>
-              <p class="kpi-delta">+11.44 pp · 95/201</p>
-            </div>
-            <div class="kpi-bars compact-bars">
-              <div class="kpi-bar-slot">
-                <button type="button" class="kpi-bar baseline" style="--h: 35.82%; --d: 0ms" data-tip-zh="首位命中 R@1&#10;分阶段检索与重排 35.82%（72/201）" data-tip-en="Recall@1&#10;Staged Retrieval 35.82% (72/201)" aria-label="首位命中 R@1。分阶段检索与重排 35.82%（72/201）"><span class="kpi-val">35.82%</span></button>
-                <span class="kpi-label" data-i18n="lbl.staged">分阶段</span>
-              </div>
-              <div class="kpi-bar-slot">
-                <button type="button" class="kpi-bar accent" style="--h: 47.26%; --d: 90ms" data-tip-zh="首位命中 R@1&#10;UniMind.ai 全库直出 47.26%（95/201）" data-tip-en="Recall@1&#10;UniMind.ai Direct 47.26% (95/201)" aria-label="首位命中 R@1。UniMind.ai 全库直出 47.26%（95/201）"><span class="kpi-val">47.26%</span></button>
-                <span class="kpi-label" data-i18n="lbl.direct">全库直出</span>
-              </div>
-            </div>
-          </article>
-
-          <article class="kpi-col">
-            <div class="kpi-meta">
-              <h3 data-i18n="fig3.b2t">前五命中 R@5</h3>
-              <p class="kpi-delta">+14.43 pp · 150/201</p>
-            </div>
-            <div class="kpi-bars compact-bars">
-              <div class="kpi-bar-slot">
-                <button type="button" class="kpi-bar baseline" style="--h: 60.20%; --d: 140ms" data-tip-zh="前五命中 R@5&#10;分阶段检索与重排 60.20%（121/201）" data-tip-en="Recall@5&#10;Staged Retrieval 60.20% (121/201)" aria-label="前五命中 R@5。分阶段检索与重排 60.20%（121/201）"><span class="kpi-val">60.20%</span></button>
-                <span class="kpi-label" data-i18n="lbl.staged">分阶段</span>
-              </div>
-              <div class="kpi-bar-slot">
-                <button type="button" class="kpi-bar accent" style="--h: 74.63%; --d: 230ms" data-tip-zh="前五命中 R@5&#10;UniMind.ai 全库直出 74.63%（150/201）" data-tip-en="Recall@5&#10;UniMind.ai Direct 74.63% (150/201)" aria-label="前五命中 R@5。UniMind.ai 全库直出 74.63%（150/201）"><span class="kpi-val">74.63%</span></button>
-                <span class="kpi-label" data-i18n="lbl.direct">全库直出</span>
-              </div>
-            </div>
-          </article>
-
-          <article class="kpi-col">
-            <div class="kpi-meta">
-              <h3>MAP@25</h3>
-              <p class="kpi-delta" data-i18n="fig3.b3d">+11.21 pp · 排序质量</p>
-            </div>
-            <div class="kpi-bars compact-bars">
-              <div class="kpi-bar-slot">
-                <button type="button" class="kpi-bar baseline" style="--h: 46.78%; --d: 280ms" data-tip-zh="MAP@25&#10;分阶段检索与重排 46.78%" data-tip-en="MAP@25&#10;Staged Retrieval 46.78%" aria-label="MAP@25。分阶段检索与重排 46.78%"><span class="kpi-val">46.78%</span></button>
-                <span class="kpi-label" data-i18n="lbl.staged">分阶段</span>
-              </div>
-              <div class="kpi-bar-slot">
-                <button type="button" class="kpi-bar accent" style="--h: 57.99%; --d: 370ms" data-tip-zh="MAP@25&#10;UniMind.ai 全库直出 57.99%" data-tip-en="MAP@25&#10;UniMind.ai Direct 57.99%" aria-label="MAP@25。UniMind.ai 全库直出 57.99%"><span class="kpi-val">57.99%</span></button>
-                <span class="kpi-label" data-i18n="lbl.direct">全库直出</span>
-              </div>
-            </div>
-          </article>
-
-          <article class="kpi-col">
-            <div class="kpi-meta">
-              <h3 data-i18n="fig3.b4t">同题双首位命中</h3>
-              <p class="kpi-delta" data-i18n="fig3.b4d">+11.11 pp · 32/117 对</p>
-            </div>
-            <div class="kpi-bars compact-bars">
-              <div class="kpi-bar-slot">
-                <button type="button" class="kpi-bar baseline" style="--h: 16.24%; --d: 420ms" data-tip-zh="同题双首位命中&#10;分阶段检索与重排 16.24%（19/117）" data-tip-en="Same-Item Pair Top-1&#10;Staged Retrieval 16.24% (19/117)" aria-label="同题双首位命中。分阶段检索与重排 16.24%（19/117）"><span class="kpi-val">16.24%</span></button>
-                <span class="kpi-label" data-i18n="lbl.staged">分阶段</span>
-              </div>
-              <div class="kpi-bar-slot">
-                <button type="button" class="kpi-bar accent" style="--h: 27.35%; --d: 510ms" data-tip-zh="同题双首位命中&#10;UniMind.ai 全库直出 27.35%（32/117）" data-tip-en="Same-Item Pair Top-1&#10;UniMind.ai Direct 27.35% (32/117)" aria-label="同题双首位命中。UniMind.ai 全库直出 27.35%（32/117）"><span class="kpi-val">27.35%</span></button>
-                <span class="kpi-label" data-i18n="lbl.direct">全库直出</span>
-              </div>
-            </div>
-          </article>
-        </div>
-
-        <div class="dual-chart-grid eedi-curve-row">
-          <div class="chart-panel" id="coverage-frame">
-            <div class="chart-subhead">
-              <h4 data-i18n="fig3.c1h">候选目录规模与覆盖率</h4>
-              <span class="chart-meta" data-i18n="fig3.c1m">50 个错项 · 对数轴</span>
-            </div>
-            <canvas id="coverage" tabindex="0" aria-label="Eedi 候选目录规模与覆盖率"></canvas>
-            <p class="axis-title" data-i18n="fig3.c1ax">候选错因数（对数轴）→</p>
-            <div class="chart-tooltip" hidden></div>
-          </div>
-
-          <div class="chart-panel" id="rank-frame">
-            <div class="chart-subhead">
-              <h4 data-i18n="fig3.c2h">首位与前五命中率对比</h4>
-              <span class="chart-meta" data-i18n="fig3.c2m">201 个留出错项</span>
-            </div>
-            <canvas id="rank" tabindex="0" aria-label="Eedi Top 1 和 Top 5 命中率"></canvas>
-            <p class="axis-title" data-i18n="fig3.c2ax">返回的候选数量 →</p>
-            <div class="chart-tooltip" hidden></div>
-          </div>
-        </div>
-
-        <figcaption class="figure-caption" data-i18n-html="fig3.cap">
-          <strong>图 3. Eedi 错因诊断同批对照与扩展曲线。</strong>上方对比同批 201 个留出错项上的四项核心指标；下方展示候选错因目录从 20 类扩展至 600 类时的自然覆盖率，以及 Top 1 至 Top 5 的命中率变化。
-        </figcaption>
-        <div class="chart-tooltip" hidden></div>
-      </figure>
-
+<div class="prose reveal"><p data-i18n-html="tutor.note">TutorBench 的 <strong>+8.28 个百分点</strong>按 833 个评分项汇总。每题等权时，新版比裸 Flash 平均高 <strong>8.77 个百分点</strong>（95% 置信区间 +3.92 至 +13.63），比同批旧版小宇高 <strong>11.24 个百分点</strong>（+6.85 至 +15.83）。旧版通过 519/833 项，新版在该批次的回复中位延迟为 5.1 秒。</p></div>
+<figure class="breakout-card viz-card reveal" id="eedi-curves">
+      <header class="card-header"><h3 class="card-title" data-i18n="eedi.title">错因诊断的两种输入</h3></header>
+      <div class="dual-chart-grid result-grid"><section class="result-panel"><h4 data-i18n="eedi.kTitle">有完整错项 · Kaggle Eedi</h4><p class="result-note" data-i18n="eedi.kNote">201 个留出错项，2,587 类候选。输入包含题干、正解与学生所选干扰项。MAP@25 按同一批错项比较。</p><ul class="result-bars"><li class="result-row">
+          <div class="result-label"><span data-i18n="kaggle.label0">四阶段检索与重排</span><strong>46.78%</strong></div>
+          <div class="result-track" aria-hidden="true"><b style="width:46.78%"></b></div>
+        </li>
+<li class="result-row is-accent">
+          <div class="result-label"><span data-i18n="kaggle.label1">单次全目录排序</span><strong>57.99%</strong></div>
+          <div class="result-track" aria-hidden="true"><b style="width:57.99%"></b></div>
+        </li></ul></section><section class="result-panel"><h4 data-i18n="eedi.gTitle">只有知识点 · Full Eedi Graph</h4><p class="result-note" data-i18n="eedi.gNote">96 个留出知识点，8,117 类候选。输入为知识点名与课程路径。图中为固定方案在已评分过的留出集上复评的 MAP@25。</p><ul class="result-bars"><li class="result-row">
+          <div class="result-label"><span data-i18n="graph.label0">裸模型自由生成后映射</span><strong>5.16%</strong></div>
+          <div class="result-track" aria-hidden="true"><b style="width:5.16%"></b></div>
+        </li>
+<li class="result-row">
+          <div class="result-label"><span data-i18n="graph.label1">纯文本检索加重排</span><strong>26.05%</strong></div>
+          <div class="result-track" aria-hidden="true"><b style="width:26.05%"></b></div>
+        </li>
+<li class="result-row">
+          <div class="result-label"><span data-i18n="graph.label2">旧版系统</span><strong>28.31%</strong></div>
+          <div class="result-track" aria-hidden="true"><b style="width:28.31%"></b></div>
+        </li>
+<li class="result-row is-accent">
+          <div class="result-label"><span data-i18n="graph.label3">100 候选全局重排</span><strong>35.62%</strong></div>
+          <div class="result-track" aria-hidden="true"><b style="width:35.62%"></b></div>
+        </li></ul></section></div>
+      <figcaption class="figure-caption" data-i18n-html="eedi.cap"><strong>图 3．两项 Eedi 评测各自按同一批样本比较 MAP@25。</strong>该指标同时考察正确标签在前 25 名中的命中与位置。</figcaption>
+    </figure>
+<div class="prose reveal"><p data-i18n-html="eedi.detail">课程图谱方案先检索 100 个候选，再结合训练图谱中的例证做一次全局重排。首位命中率为 <strong>55.21%</strong>，前 5 和前 25 名命中率为 <strong>86.46%</strong> 和 <strong>95.83%</strong>。相对旧版 MAP@25 提升 <strong>7.31 个百分点</strong>（95% 配对置信区间 +3.52 至 +11.20）。</p>
+<p data-i18n="eedi.more">此前 847 类目录、100 个学习目标的独立实验中，向量检索加重排的 MAP@25 为 45.99%。在 67 道标量审计题上，我们还验证了计算错因原型，其中 32 道只剩一个候选错因，这 32 个候选均命中标注。</p></div>
       <!-- Full Summary Benchmark Table -->
       <div class="breakout-table-wrap reveal">
         <table class="editorial-table benchmark-table">
@@ -742,16 +663,53 @@
               <td>GPT‑6.2 Sol 0.8473</td>
               <td class="num-delta">+0.0168</td>
             </tr>
-            <tr>
-              <td data-i18n="tbl2.r7c1">中文学科知识 · C-Eval 答题准确率</td>
-              <td data-i18n="tbl2.r7c2">五科验证集，170 题</td>
-              <td class="num-accent">91.18% <span>(155/170)</span></td>
-              <td data-i18n-html="tbl2.r7c4">裸模型 89.41% <span>(152/170)</span></td>
-              <td class="num-delta">+1.76 pp</td>
-            </tr>
           </tbody>
         </table>
       </div>
+    <div class="prose reveal"><h3 class="evaluation-subtitle" data-i18n="kt.title">学情预测：官方全量与学员配对</h3>
+<p data-i18n-html="kt.official">在 XES3G5M 官方题级测试集的 <strong>1,102,810 次作答</strong>中，Memorix-KT v3 的 AUC 从 <strong>0.8103 提升至 0.8295</strong>，LogLoss 从 0.3975 降至 0.3792。其中该生历史中首次出现的题目为 1,054,403 次作答（AUC 0.8251），同题重做为 48,407 次（AUC 0.9063）。Cognitive Tutor 官方测试集的 3,308 次作答中，AUC 从 0.7877 升至 0.7904。</p>
+<p data-i18n-html="kt.paired">ROC 曲线对应 XES3G5M 学员配对的 158 名完整历史子组（共抽取 256 人，裸模型最多读取 160 条历史）。每人预测一次，AUC 差值的 95% 配对置信区间为 <strong>−0.0032 至 +0.0614</strong>。Cognitive Tutor 的 118 人配对区间为 <strong>−0.0064 至 +0.0412</strong>。两个区间均跨零。</p></div>
+<div class="prose reveal"><p data-i18n="mem.method">历史操作可能分布在多个页面和时间点。PRISM-SDTM 结合词法与向量检索，按问题保留相邻步骤、操作链或各页面的状态，缺少关键证据时再补查一次。配置先在 23 道开发题上选定并冻结，开发集由 8/23 升至 16/23。</p></div>
+<figure class="breakout-card viz-card reveal" id="long-memory">
+      <header class="card-header"><h3 class="card-title" data-i18n="mem.title">长期记忆：怎样找回历史证据</h3></header>
+      <div class="dual-chart-grid result-grid"><section class="result-panel"><h4 data-i18n="mem.split0">冻结盲测，22 题</h4><ul class="result-bars"><li class="result-row">
+          <div class="result-label"><span data-i18n="memory0.label0">无记忆</span><strong>0/22 <small>(0.0%)</small></strong></div>
+          <div class="result-track" aria-hidden="true"><b style="width:0.0%"></b></div>
+        </li>
+<li class="result-row">
+          <div class="result-label"><span data-i18n="memory0.label1">BM25 片段检索</span><strong>10/22 <small>(45.5%)</small></strong></div>
+          <div class="result-track" aria-hidden="true"><b style="width:45.5%"></b></div>
+        </li>
+<li class="result-row">
+          <div class="result-label"><span data-i18n="memory0.label2">原有适配器</span><strong>12/22 <small>(54.5%)</small></strong></div>
+          <div class="result-track" aria-hidden="true"><b style="width:54.5%"></b></div>
+        </li>
+<li class="result-row is-accent">
+          <div class="result-label"><span data-i18n="memory0.label3">新方案</span><strong>15/22 <small>(68.2%)</small></strong></div>
+          <div class="result-track" aria-hidden="true"><b style="width:68.2%"></b></div>
+        </li></ul></section><section class="result-panel"><h4 data-i18n="mem.split1">历史确认回放，36 题</h4><ul class="result-bars"><li class="result-row">
+          <div class="result-label"><span data-i18n="memory1.label0">无记忆</span><strong>0/36 <small>(0.0%)</small></strong></div>
+          <div class="result-track" aria-hidden="true"><b style="width:0.0%"></b></div>
+        </li>
+<li class="result-row">
+          <div class="result-label"><span data-i18n="memory1.label1">BM25 片段检索</span><strong>9/36 <small>(25.0%)</small></strong></div>
+          <div class="result-track" aria-hidden="true"><b style="width:25.0%"></b></div>
+        </li>
+<li class="result-row">
+          <div class="result-label"><span data-i18n="memory1.label2">原有适配器</span><strong>13/36 <small>(36.1%)</small></strong></div>
+          <div class="result-track" aria-hidden="true"><b style="width:36.1%"></b></div>
+        </li>
+<li class="result-row is-accent">
+          <div class="result-label"><span data-i18n="memory1.label3">新方案</span><strong>24/36 <small>(66.7%)</small></strong></div>
+          <div class="result-track" aria-hidden="true"><b style="width:66.7%"></b></div>
+        </li></ul></section></div>
+      <figcaption class="figure-caption" data-i18n-html="mem.cap"><strong>图 4．LongMemEval-V2 Small 非图像子集，确定性评分。</strong>22 道题用于冻结盲测，36 道题来自此前做过错题归因的历史确认集。公开榜单覆盖完整题集。</figcaption>
+    </figure>
+<div class="prose reveal"><p data-i18n-html="mem.stats">相对原有适配器，盲测提高 <strong>13.6 个百分点</strong>（95% 配对置信区间 −9.1 至 +36.4，跨零）。历史确认回放提高 <strong>30.6 个百分点</strong>（+16.7 至 +47.2）。</p></div>
+<div class="prose reveal"><h3 class="evaluation-subtitle" data-i18n="ulr.title">ULR 回放：成本与等待时间</h3>
+<p data-i18n-html="ulr.body">12 个场景回放了 144 个会话、1,128 轮。按当时模型计价估算，单会话中位成本由 <strong>0.011308 美元</strong>降至 <strong>0.005713 美元</strong>（−49.48%），首字延迟 p95 由 1,716 毫秒降至 1,439 毫秒，402 项核查事实均恢复。</p>
+<p data-i18n="ulr.limit">该方案通过 9 项验收条件中的 5 项。第 3 轮起缓存命中率为 65.43%，低于 70% 的验收目标，有效引用率比对照下降 2.9 个百分点。成本与延迟均为回放结果。</p>
+<p data-i18n-html="ceval.body"><strong>学科答题检查。</strong>在 C-Eval 五科的 170 道验证题上，低强度推理、4,096 token 上限的配置答对 <strong>159/170（93.53%）</strong>，前一轮 48 token 上限的配置答对 146/170（85.88%）。</p></div>
     </section>
 
     <hr class="section-rule">
@@ -783,8 +741,8 @@
     <section class="prose-section" id="scope">
       <div class="prose reveal">
         <h2 class="section-title" data-i18n="s6.title">6. 评测范围与局限</h2>
-        <p data-i18n="s6.p1">本文使用 2026 年 12 月初归档的评测记录。TutorBench 与 MRBench V2 的通过率来自统一规则下的模型裁判盲评，知识追踪来自公开历史作答数据集（XES3G5M 与 Cognitive Tutor 的学员配对重抽样 95% 置信区间分别为 −0.0032 至 +0.0614 与 −0.0064 至 +0.0412，均跨零），C-Eval 来自五科验证集。</p>
-        <p data-i18n-html="s6.p2">我们同样清楚当前的短板：在 <strong>LongMemEval-V2</strong> 的团队确认抽样中，现有适配器答对 <strong>13/36</strong> 题，暴露了超长历史场景下的召回缺口；跨会话续学案例目前基于合成学员验证端到端协议；<strong>学生使用 UniMind.ai 一段时间后，能否独立做对更多未见过的新题，仍需真实班级对照与延迟后测验证。</strong>这也是我们下一步在真实试点班中推进 RSI 闭环的核心目标。</p>
+        <p data-i18n="s6.p1">本文使用截至 2026 年 12 月 10 日的评测记录。TutorBench 和 MRBench V2 采用离线模型裁判；学情追踪使用公开历史作答；长期记忆是在历史操作轨迹上的离线回放。跨会话续学流程使用合成学员验证。</p>
+        <p data-i18n="s6.p2">截至该日，工程记录显示 Memorix-KT v3、Tutor v3.1 和课程图谱错因排序已部署。PRISM-SDTM 新记忆检索已随代码部署，读取路径由灰度开关控制。学生使用 UniMind.ai 一段时间后，能否独立做对更多没见过的题，仍需真人对照与延迟测验。</p>
       </div>
     </section>
 
@@ -799,8 +757,8 @@
           <li>[2] K12 AI Infrastructure. <em>MRBench V2: Math Tutoring Dialogue Benchmark</em>. <a href="https://platform.k12-ai-infrastructure.org/datasets/3/mrbench/version/3/about/" target="_blank" rel="noopener">https://platform.k12-ai-infrastructure.org/datasets/3/mrbench/version/3/about/ ↗</a></li>
           <li>[3] Eedi. <em>Mining Misconceptions in Mathematics &amp; Misconceptions Graph</em>. <a href="https://www.kaggle.com/competitions/eedi-mining-misconceptions-in-mathematics" target="_blank" rel="noopener">Kaggle ↗</a> · <a href="https://huggingface.co/datasets/Eedi/Eedi-Misconceptions-Graph" target="_blank" rel="noopener">HuggingFace ↗</a></li>
           <li>[4] Zitao Liu et al. <em>XES3G5M: A Knowledge Tracing Benchmark Dataset with Auxiliary Information</em> (NeurIPS 2023). <a href="https://papers.nips.cc/paper_files/paper/2023/hash/67fc628f17c2ad53621fb961c6bafcaf-Abstract-Datasets_and_Benchmarks.html" target="_blank" rel="noopener">NeurIPS Proceedings ↗</a></li>
-          <li>[5] HKUST NLP &amp; LongMemEval. <em>C-Eval</em> &amp; <em>LongMemEval-V2</em>. <a href="https://github.com/hkust-nlp/ceval" target="_blank" rel="noopener">C-Eval ↗</a> · <a href="https://github.com/xiaowu0162/LongMemEval-V2" target="_blank" rel="noopener">LongMemEval-V2 ↗</a></li>
-          <li>[6] UniMind.ai. <em>Release Notes v2.6.3</em>. <a href="https://github.com/korsonedu/UniMind.ai/releases/tag/v2.6.3" target="_blank" rel="noopener">GitHub Release ↗</a></li>
+          <li>[5] HKUST NLP &amp; LongMemEval. <em>C-Eval</em> &amp; <em>LongMemEval-V2</em>. <a href="https://github.com/hkust-nlp/ceval" target="_blank" rel="noopener">C-Eval ↗</a> · <a href="https://xiaowu0162.github.io/longmemeval-v2/" target="_blank" rel="noopener">LongMemEval-V2 ↗</a></li>
+          <li>[6] UniMind.ai. <a href="https://github.com/korsonedu/UniMind.ai/pull/146">Memorix-KT v3</a> · <a href="https://github.com/korsonedu/UniMind.ai/pull/158">Tutor v3.1</a> · <a href="https://github.com/korsonedu/UniMind.ai/pull/194">Full Eedi Graph</a> · <a href="https://github.com/korsonedu/UniMind.ai/pull/200">PRISM-SDTM</a></li>
         </ol>
       </div>
     </section>
