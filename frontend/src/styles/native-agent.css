@@ -96,6 +96,41 @@
 .um-agent-landing { overflow-y: auto; flex: 1; min-height: 0; background: var(--um-color-surface); }
 .um-agent-start { position: relative; min-height: 100%; display: flex; flex-direction: column; gap: 28px; align-items: center; justify-content: center; padding: 72px 24px; }
 .um-agent-start-title { max-width: 800px; margin: 0; font-size: 30px; font-weight: var(--um-weight-medium); line-height: 1.45; letter-spacing: -.5px; text-align: center; overflow-wrap: anywhere; text-wrap: balance; }
+.um-agent-first-xiaoyu {
+  position: absolute;
+  z-index: 1;
+  inset-inline-end: clamp(14px, 3.5%, 30px);
+  bottom: 100%;
+  width: clamp(44px, 6.5vw, 64px);
+  height: clamp(34px, calc(4vw + 6px), 45px);
+  clip-path: inset(0 -8px);
+  pointer-events: none;
+}
+.um-agent-first-xiaoyu svg {
+  position: absolute;
+  top: 1px;
+  width: 100%;
+  height: auto;
+  transform: rotate(var(--xiaoyu-tilt, -13deg));
+  transform-origin: 50% 64%;
+  translate: var(--xiaoyu-x, 0px) var(--xiaoyu-y, 0px);
+  transition: transform 650ms ease-out, translate 650ms ease-out;
+}
+.um-agent-first-xiaoyu svg rect {
+  transform-box: fill-box;
+  transform-origin: center;
+  translate: calc(var(--xiaoyu-x, 0px) * 1.15) calc(var(--xiaoyu-y, 0px) * 1.15);
+  transition: translate 800ms ease-out;
+  animation: um-agent-xiaoyu-blink 6s infinite;
+}
+@keyframes um-agent-xiaoyu-blink {
+  0%, 96%, 100% { transform: scaleY(1); }
+  98% { transform: scaleY(.15); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .um-agent-first-xiaoyu :is(svg, rect) { translate: none; transition: none; animation: none; }
+  .um-agent-first-xiaoyu svg { transform: rotate(-13deg); }
+}
 .um-native-agent .um-agent-project-picker-trigger { display: inline; padding: 0; font: inherit; text-decoration: underline dashed var(--um-color-text-muted); text-underline-offset: 7px; text-decoration-thickness: 1px; border-radius: 3px; cursor: pointer; }
 .um-agent-project-picker-trigger:hover { color: var(--um-color-accent); }
 .um-agent-project-picker { width: min(300px,calc(100vw - 32px)); padding: 6px; }
