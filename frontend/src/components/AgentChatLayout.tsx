@@ -259,6 +259,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
       const distance = Math.max(200, Math.hypot(x, y));
       mark.style.setProperty('--xiaoyu-x', `${4 * x / distance}px`);
       mark.style.setProperty('--xiaoyu-y', `${2.8 * y / distance}px`);
+      mark.style.setProperty('--xiaoyu-tilt', `${13 * x / distance}deg`);
     };
     const leave = (event: PointerEvent) => { if (!event.relatedTarget) track(event); };
     window.addEventListener('pointermove', track, { passive: true, capture: true });
