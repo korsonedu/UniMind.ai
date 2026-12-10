@@ -20,7 +20,6 @@ import {
 } from '@/lib/knowledgeBuilderApi';
 import type {
   AtomDifficultyTier,
-  AtomMicroLessonResponse,
   BlockStep,
   KnowledgeTreeBuildDetail,
   LearningBlock,
