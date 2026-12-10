@@ -36,7 +36,7 @@ def _source(project, kind, title, chunk_index, anchor, locator, content, **posit
 
 
 @pytest.fixture
-def studio(user):
+def studio(user, weekly_ai_quota):
     project = ConversationProject.objects.create(user=user, name='利率复习')
     sources = [
         _source(project, 'pdf', '课本', 2, 'page', 'P.6', '到期收益率是使债券现金流现值等于价格的折现率。', page_number=6),

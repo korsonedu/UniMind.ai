@@ -4,6 +4,7 @@ from unittest.mock import patch
 from django.test import override_settings
 from rest_framework.test import APITestCase
 from rest_framework.exceptions import PermissionDenied, ValidationError
+from users.learning import set_weekly_quota_config
 from users.models import User
 from ai_assistant.models import AIChatMessage, Bot, Conversation, ConversationProject
 from ai_assistant.views_projects import add_project_context, save_new_conversation_project
@@ -109,6 +110,7 @@ class ConversationProjectTests(APITestCase):
         self.assertEqual(Conversation.objects.get(conversation_id=conversation_id).project_id, self.project.id)
 
     def test_stream_rejects_foreign_project_before_creating_messages(self):
+        set_weekly_quota_config(experience_calls=20, course_calls=200)
         conversation_id = uuid.uuid4()
         response = self.client.post('/api/ai/chat/stream/', {
             'bot_id': self.bot.id, 'message': '测试', 'conversation_id': str(conversation_id),

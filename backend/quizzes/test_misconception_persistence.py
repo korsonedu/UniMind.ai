@@ -90,6 +90,7 @@ def test_distractor_cache_normalizes_options_and_reuses_only_current_content(fin
     assert llm.call_count == 3
 
 
+@pytest.mark.usefixtures('seeded_misconception_catalog')
 def test_catalog_change_creates_a_new_version_of_cached_diagnosis(finance_question, llm):
     first = get_or_compute_distractor_diagnosis(finance_question, 'B', llm_call=llm)
     entry = MisconceptionCatalog.objects.filter(subject='金融431').first()
@@ -121,6 +122,7 @@ def test_large_catalog_preserves_top_25_indices_and_caches_top_10_codes(finance_
     assert QuestionDistractorDiagnosis.objects.get(question=finance_question).ranked_codes == cached['ranked_codes']
 
 
+@pytest.mark.usefixtures('seeded_misconception_catalog')
 def test_catalog_code_change_invalidates_cached_ranked_codes_without_changing_prefix(finance_question, llm):
     first = get_or_compute_distractor_diagnosis(finance_question, 'B', llm_call=llm)
     entry = MisconceptionCatalog.objects.get(code=first['misconception_code'])
