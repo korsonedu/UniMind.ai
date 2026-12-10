@@ -228,6 +228,14 @@ MICRO_LESSON_QUICK_CHECK = obj(dict(
     answer=TEXT,
     explanation=TEXT,
 ))
+MICRO_LESSON_DECISION = obj(dict(
+    prompt={**TEXT, 'maxLength': 35},
+    options={**array(obj(dict(
+        label={**TEXT, 'maxLength': 20},
+        feedback={**TEXT, 'maxLength': 60},
+        is_optimal=BOOL,
+    )), 2), 'maxItems': 3},
+))
 MICRO_LESSON_VISUAL = {
     'type': 'object',
     'properties': {
@@ -238,10 +246,11 @@ MICRO_LESSON_VISUAL = {
     'additionalProperties': False,
 }
 SCHEMAS['atom_micro_lesson'] = obj(dict(
-    hook_summary=TEXT,
+    hook_summary={**TEXT, 'maxLength': 50},
     pitfalls={**array(TEXT, 1), 'maxItems': 4},
     narration_script=TEXT,
     key_terms=MICRO_LESSON_KEY_TERMS,
+    scenario_decision=MICRO_LESSON_DECISION,
     visuals={**array(MICRO_LESSON_VISUAL, 1), 'maxItems': 2},
     quick_check=MICRO_LESSON_QUICK_CHECK,
 ))
@@ -266,6 +275,16 @@ SCHEMAS['streaming_entry'] = obj(dict(
         explanation={**TEXT, 'maxLength': 220},
         key_elements={**array({**TEXT, 'maxLength': 40}, 2), 'maxItems': 3, 'uniqueItems': True},
     )), 2), 'maxItems': 3},
+    hook_summary={**TEXT, 'maxLength': 50},
+    scenario_decision=MICRO_LESSON_DECISION,
+    comparison_table=obj(dict(
+        title={**TEXT, 'maxLength': 40},
+        columns={**array({**TEXT, 'maxLength': 20}, 2), 'maxItems': 2},
+        rows={**array(obj(dict(
+            dimension={**TEXT, 'maxLength': 20},
+            cells={**array({'type': 'string', 'minLength': 4, 'maxLength': 10}, 2), 'maxItems': 2},
+        )), 2), 'maxItems': 2},
+    )),
     key_terms=MICRO_LESSON_KEY_TERMS,
     quick_check=obj(dict(
         question={**STREAMING_QUESTION, 'maxLength': 120},

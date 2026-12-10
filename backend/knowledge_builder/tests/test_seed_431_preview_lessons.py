@@ -20,35 +20,70 @@ def test_preview_431_seed_covers_each_act_and_is_repeatable(user):
         status=KnowledgeTreeBuild.Status.COMPLETED,
         grounding_mode=KnowledgeTreeBuild.GroundingMode.CANONICAL_IMPORT,
     )
-    block = build.blocks.create(code='B001c', short_title='货币产生职能', is_entry_block=True)
     module = build.modules.create(code='M01', title='货币与货币制度')
-    acts = [
-        ('解释货币为何产生', ('MBK-0002',)),
-        ('界定货币及其一般等价物属性', ('MBK-0001', 'MBK-0003')),
-        ('比较货币形态及流通基础', ('MBK-0004', 'MBK-0005')),
-        ('按交易情境区分货币职能', ('MBK-0006', 'MBK-0007')),
-    ]
+    blocks = {
+        'B001a': ('货币统计口径', [
+            ('按流动性建立货币分层', ('MBK-0012',)),
+            ('确定中国现金与存款归属', ('MBK-0013',)),
+            ('比较货币指标并解释超额货币', ('MBK-0014', 'MBK-0142')),
+        ]),
+        'B001b': ('货币制度演变', [
+            ('建立制度比较维度', ('MBK-0009',)),
+            ('比较金属本位的比价与兑换安排', ('MBK-0010', 'MBK-0011')),
+            ('识别数字货币的发行主体与法律属性', ('MBK-0015',)),
+        ]),
+        'B001c': ('货币产生职能', [
+            ('解释货币为何产生', ('MBK-0002',)),
+            ('界定货币及其一般等价物属性', ('MBK-0001', 'MBK-0003')),
+            ('比较货币形态及流通基础', ('MBK-0004', 'MBK-0005')),
+            ('按交易情境区分货币职能', ('MBK-0006', 'MBK-0007')),
+        ]),
+    }
     atoms = {}
-    for step_index, (title, codes) in enumerate(acts, 1):
-        step = block.steps.create(step_index=step_index, step_title=title)
-        for position, code in enumerate(codes):
-            atom = build.atoms.create(module=module, code=code, name=title, granularity_minutes=4)
-            BlockStepAtom.objects.create(step=step, atom=atom, membership_type='core', position=position)
-            atoms[code] = atom
+    for block_code, (block_title, acts) in blocks.items():
+        block = build.blocks.create(code=block_code, short_title=block_title, is_entry_block=block_code == 'B001c')
+        for step_index, (title, codes) in enumerate(acts, 1):
+            step = block.steps.create(step_index=step_index, step_title=title)
+            for position, code in enumerate(codes):
+                atom = build.atoms.create(module=module, code=code, name=title, granularity_minutes=4)
+                BlockStepAtom.objects.create(step=step, atom=atom, membership_type='core', position=position)
+                atoms[code] = atom
 
     old = AtomMicroLesson.objects.create(atom=atoms['MBK-0002'], build=build, version=4, hook_summary='旧示例')
-    untouched = build.atoms.create(module=module, code='MBK-0008', name='本块之外', granularity_minutes=4)
+    old_gresham = AtomMicroLesson.objects.create(
+        atom=atoms['MBK-0010'], build=build, version=2,
+        visuals=[{'type': 'comparison_table', 'payload': {'columns': ['比较维度', '银币', '金币'], 'rows': [
+            {'比较维度': '法定比价', '银币': '—', '金币': '—'},
+        ]}}],
+    )
+    untouched = build.atoms.create(module=module, code='MBK-0008', name='预览块之外', granularity_minutes=4)
 
     call_command('seed_431_preview_lessons', '--build-id', str(build.pk))
 
     old.refresh_from_db()
+    old_gresham.refresh_from_db()
     assert old.version == 5
+    assert old_gresham.version == 3
+    assert len(atoms) == AtomMicroLesson.objects.filter(build=build).count() == 15
     assert not AtomMicroLesson.objects.filter(atom=untouched).exists()
     for code, atom in atoms.items():
         lesson, citations = get_or_generate_micro_lesson(build, atom)
         assert lesson.status == AtomMicroLesson.Status.READY
-        assert lesson.hook_summary and lesson.narration_script and lesson.pitfalls
-        assert lesson.visuals[0]['payload']['rows']
+        assert 0 < len(lesson.hook_summary) <= 50
+        assert lesson.narration_script and lesson.pitfalls
+        decision = lesson.scenario_decision
+        assert 0 < len(decision['prompt']) <= 35
+        assert 2 <= len(decision['options']) <= 3
+        assert sum(option['is_optimal'] for option in decision['options']) == 1
+        assert all(0 < len(option['label']) <= 20 and 0 < len(option['feedback']) <= 60
+                   for option in decision['options'])
+        table = lesson.visuals[0]['payload']
+        assert table['rows']
+        columns = table['columns']
+        value_columns = columns[1:] if columns[0] == '比较维度' else columns
+        for row in table['rows']:
+            assert len(row['cells']) == len(value_columns)
+            assert all(4 <= len(cell) <= 10 for cell in [row['dimension'], *row['cells']])
         assert lesson.citations == citations == []
         assert all(term['term'] in lesson.narration_script for term in lesson.key_terms), code
         check = lesson.quick_check
@@ -59,11 +94,17 @@ def test_preview_431_seed_covers_each_act_and_is_repeatable(user):
     assert 'n(n−1)/2' in old.narration_script
     assert 'n−1' in old.narration_script
     assert old.quick_check['answer'] == 'B'
+    optimal = next(option for option in old_gresham.scenario_decision['options'] if option['is_optimal'])
+    assert '银币' in optimal['label']
+    assert any('金币' in column for column in old_gresham.visuals[0]['payload']['columns'])
     output = io.StringIO()
     call_command('seed_431_preview_lessons', '--build-id', str(build.pk), stdout=output)
     old.refresh_from_db()
+    old_gresham.refresh_from_db()
     assert old.version == 5
-    assert '7 ready micro-lessons, 0 changed' in output.getvalue()
+    assert old_gresham.version == 3
+    assert AtomMicroLesson.objects.filter(build=build).count() == 15
+    assert '15 ready micro-lessons, 0 changed' in output.getvalue()
 
 
 @pytest.mark.django_db

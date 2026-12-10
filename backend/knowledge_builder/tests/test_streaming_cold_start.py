@@ -59,6 +59,22 @@ def entry_lesson():
                 'key_elements': ['折现率', '现值'],
             },
         ],
+        'hook_summary': '复利把每期利息计入本金，再一起计息。',
+        'scenario_decision': {
+            'prompt': '100 元按年利率 10% 复利两年，能拿回多少？',
+            'options': [
+                {'label': '120 元', 'feedback': '120 元只算了每年本金的利息，漏掉了第一年的利息再次计息。', 'is_optimal': False},
+                {'label': '121 元', 'feedback': '第二年按 110 元计息，会再赚 11 元。', 'is_optimal': True},
+            ],
+        },
+        'comparison_table': {
+            'title': '复利与单利',
+            'columns': ['复利', '单利'],
+            'rows': [
+                {'dimension': '第二年计息基数', 'cells': ['110 元', '100 元']},
+                {'dimension': '两年到期金额', 'cells': ['121 元', '120 元']},
+            ],
+        },
         'key_terms': [{'term': '本金', 'explanation': '本金是最初拿去计息的钱。这里用起初的 100 元计算第一年的利息。'}],
         'quick_check': {
             'question': '年利率为 10% 时，一年后的 110 元值今天多少钱？',
@@ -143,6 +159,13 @@ def test_seed_publishes_skeleton_then_only_b01_can_be_studied(
     first_atom = entry.steps.first().step_atoms.get().atom
     lesson = AtomMicroLesson.objects.get(build=build, atom=first_atom)
     assert lesson.status == AtomMicroLesson.Status.READY
+    assert lesson.hook_summary == entry_lesson['hook_summary']
+    assert lesson.scenario_decision == entry_lesson['scenario_decision']
+    diagram, comparison = lesson.visuals
+    assert diagram['type'] == 'concept_diagram'
+    assert comparison['type'] == 'comparison_table'
+    assert comparison['payload']['columns'] == ['复利', '单利']
+    assert [row['cells'] for row in comparison['payload']['rows']] == [['110 元', '100 元'], ['121 元', '120 元']]
     assert lesson.quick_check['question'] == entry_lesson['quick_check']['question']
     assert lesson.quick_check['option_feedback']['B'] == entry_lesson['quick_check']['options'][1]['feedback']
     assert lesson.key_terms == entry_lesson['key_terms']
@@ -210,6 +233,7 @@ def test_seed_uses_only_toc_or_bounded_early_source_text(user, streaming_tree):
     assert build.status == 'STREAMING'
     assert [name for name, _, _ in requests] == ['streaming_seed', 'streaming_entry']
     assert requests[0][2]['max_tokens'] <= 800
+    assert requests[1][2]['max_tokens'] <= 1500
     for _, context, options in requests:
         assert options['max_attempts'] == 1
         book, lecture, exercise = context['source_preview']

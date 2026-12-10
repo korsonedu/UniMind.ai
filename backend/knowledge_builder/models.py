@@ -392,6 +392,7 @@ class AtomMicroLesson(models.Model):
     pitfalls = models.JSONField(default=list)
     narration_script = models.TextField(blank=True, default='')
     key_terms = models.JSONField(blank=True, default=list)
+    scenario_decision = models.JSONField(blank=True, null=True)
     visuals = models.JSONField(default=list)
     quick_check = models.JSONField(default=dict)
     citations = models.JSONField(default=list)

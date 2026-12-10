@@ -546,7 +546,7 @@ class AtomMicroLessonSerializer(serializers.ModelSerializer):
         fields = (
             'exists', 'id', 'build', 'atom', 'version', 'difficulty_tier', 'difficulty_label',
             'style', 'is_source_grounded', 'grounded_source_ids', 'hook_summary', 'pitfalls',
-            'narration_script', 'key_terms', 'visuals', 'quick_check', 'citations', 'status',
+            'narration_script', 'key_terms', 'scenario_decision', 'visuals', 'quick_check', 'citations', 'status',
             'error_message', 'created_at', 'updated_at',
         )
 

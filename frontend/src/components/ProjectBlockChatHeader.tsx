@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, ArrowsOutSimple, NotePencil, Paperclip } from '@phosphor-icons/react';
-import { Button } from '@/components/ui/button';
+import { ArrowLeft, ArrowsOutSimple, Paperclip, SidebarSimple } from '@phosphor-icons/react';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { t, useLocale } from '@/i18n';
 import { compactStepTitle } from '@/lib/blockStudySteps';
@@ -18,7 +17,8 @@ import '@/styles/project-block-onboarding.css';
 
 export function ProjectBlockChatHeader({
   tree, block, project, progress, learningActivity, connectBlockChat, activeStepIndex,
-  completedStepIndices, skippedStepIndices, mastery, onStepChange, onBack, onOpenSources, onOpenNotes,
+  completedStepIndices, skippedStepIndices, mastery, onStepChange, onBack,
+  onToggleNavigation, navigationOpen, onToggleResources, resourcesOpen,
 }: {
   tree: KnowledgeTreeBuildDetail;
   block: AdaptedBlock;
@@ -32,21 +32,16 @@ export function ProjectBlockChatHeader({
   mastery: boolean;
   onStepChange: (index: number) => void;
   onBack: () => void;
-  onOpenSources: () => void;
-  onOpenNotes: () => void;
-  nextBlock?: AdaptedBlock;
-  onOpenNextBlock?: () => void;
+  onToggleNavigation: () => void;
+  navigationOpen: boolean;
+  onToggleResources: () => void;
+  resourcesOpen: boolean;
 }) {
   useLocale();
   const userId = useAuthStore(state => state.user?.id);
   const queryClient = useQueryClient();
   const [fullscreen, setFullscreen] = useState(false);
   const [study, setStudy] = useState<{ atomId?: number | null }>();
-  const [resourcesOpen, setResourcesOpen] = useState(false);
-  const generation = useMutation({
-    mutationFn: (blockId: number) => prioritizeBlock(tree.id, blockId),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.knowledgeBuilder.detail(tree.id) }),
-  });
   const fullscreenButton = useRef<HTMLButtonElement>(null);
   const title = `${block.code} · ${t(block.shortTitle)}`;
   const completedSteps = progress?.completedSteps ?? 0;
@@ -60,35 +55,26 @@ export function ProjectBlockChatHeader({
     }
     wasAligned.current = sourceAligned;
   }, [block.id, queryClient, sourceAligned, tree.id, userId]);
-  const streaming = tree.status === 'STREAMING';
-  const showGrowth = streaming || (tree.status === 'COMPLETED' && tree.requirements.streaming_cold_start === true);
-  const growthLabel = streaming
-    ? t('🌱 后台生长中 {completed}/{planned} 块', {
-      completed: tree.completed_blocks ?? tree.blocks.filter(item => item.materialization_status === 'ready').length,
-      planned: tree.planned_blocks ?? tree.blocks.length,
-    })
-    : t('✨ 全图谱已就绪');
   const stepCount = block.steps.length;
   function closeFullscreen() {
     setFullscreen(false);
     requestAnimationFrame(() => fullscreenButton.current?.focus());
   }
 
-  function openResource(open: () => void) {
-    setResourcesOpen(false);
-    open();
-  }
-
   return <header className="um-zen-header">
     <div className="um-zen-header-left">
+      <button id="um-focus-navigation-toggle" type="button" className="um-agent-button um-zen-header-icon"
+        aria-label={t('打开侧栏')} title={t('打开侧栏')} aria-expanded={navigationOpen} onClick={onToggleNavigation}>
+        <SidebarSimple size={17} aria-hidden="true" />
+      </button>
       <button type="button" className="um-agent-button" onClick={onBack}
         aria-label={t('返回知识图谱')} title={t('返回知识图谱')}>
-        <ArrowLeft size={16} aria-hidden="true" /><span>{t('返回知识图谱')}</span>
+        <ArrowLeft size={16} aria-hidden="true" /><span>{t('图谱')}</span>
       </button>
-      <h1 className="um-zen-header-title" title={title}>{title}</h1>
     </div>
-    <div className="um-zen-ribbon">
-      {stepCount > 0 && <>
+    <div className="um-zen-header-center">
+      <h1 className="um-zen-header-title" title={title}>{title}</h1>
+      {stepCount > 0 && <div className="um-zen-ribbon">
         <ol className="um-zen-ribbon-steps" role="list" aria-label={t('本块学习步骤')}>
           {block.steps.map((step, index) => {
             const active = !mastery && index === activeStepIndex;
@@ -109,56 +95,19 @@ export function ProjectBlockChatHeader({
           })}
         </ol>
         <span className="um-zen-ribbon-count">{mastery ? stepCount : Math.min(activeStepIndex + 1, stepCount)} / {stepCount}</span>
-      </>}
+      </div>}
     </div>
     <div className="um-zen-header-right">
-      {showGrowth && <Popover>
-        <PopoverTrigger asChild>
-          <button type="button" className="um-agent-button rounded-full border border-border text-muted-foreground">
-            {growthLabel}
-          </button>
-        </PopoverTrigger>
-        <PopoverContent align="end" aria-label={t('后台图谱实时生长状态')} className="max-w-[calc(100vw-2rem)] rounded-xl p-3">
-          <p className="mb-2 text-xs font-semibold">{t('后台图谱实时生长状态')}</p>
-          <ul className="grid max-h-72 gap-2 overflow-auto text-xs" aria-label={t('后台图谱实时生长状态')}>
-            {tree.blocks.map(item => {
-              const ready = item.materialization_status === 'ready';
-              const failed = item.materialization_status === 'failed';
-              return <li key={item.id} className="flex items-center justify-between gap-2">
-                <span>{item.code} · {item.short_title}</span>
-                {failed ? <button type="button" className="shrink-0 underline underline-offset-2"
-                  aria-label={`${item.code} · ${t('重试生成本块')}`}
-                  disabled={generation.isPending} onClick={() => generation.mutate(item.id)}>
-                  {t('重试生成本块')}
-                </button> : <span className={ready ? 'shrink-0 text-emerald-700 dark:text-emerald-300' : 'shrink-0 text-muted-foreground'}>
-                  {t(ready ? '✓ 就绪' : '生长中…')}
-                </span>}
-              </li>;
-            })}
-          </ul>
-          {generation.isError && <p className="mt-2 text-xs text-destructive" role="alert">{t('优先生成请求失败，请重试。')}</p>}
-        </PopoverContent>
-      </Popover>}
-      <button type="button" className="um-agent-button um-zen-header-fullscreen"
+      <button id="um-notes-toggle" type="button" className="um-agent-button um-zen-header-icon"
+        aria-label={t('资料与笔记')} title={t('资料与笔记')} aria-expanded={resourcesOpen}
+        aria-controls="um-right-panel" onClick={onToggleResources}>
+        <Paperclip size={16} aria-hidden="true" />
+      </button>
+      <button type="button" className="um-agent-button um-zen-header-icon"
         ref={fullscreenButton} aria-label={t('全屏查看本块步骤图')} title={t('全屏查看本块步骤图')}
         onClick={() => setFullscreen(true)}>
         <ArrowsOutSimple size={16} aria-hidden="true" />
       </button>
-      <Popover open={resourcesOpen} onOpenChange={setResourcesOpen}>
-        <PopoverTrigger asChild>
-          <button type="button" className="um-agent-button" aria-label={t('资料与笔记')} title={t('资料与笔记')}>
-            <Paperclip size={16} aria-hidden="true" /><span>{t('资料与笔记')}</span>
-          </button>
-        </PopoverTrigger>
-        <PopoverContent align="end" className="grid w-max min-w-28 gap-1 p-1" aria-label={t('资料与笔记')}>
-          <Button variant="ghost" size="sm" className="justify-start" onClick={() => openResource(onOpenSources)}>
-            <Paperclip size={16} aria-hidden="true" />{t('资料源')}
-          </Button>
-          <Button variant="ghost" size="sm" className="justify-start" onClick={() => openResource(onOpenNotes)}>
-            <NotePencil size={16} aria-hidden="true" />{t('笔记')}
-          </Button>
-        </PopoverContent>
-      </Popover>
     </div>
     {fullscreen && <FullscreenBlock block={block} tree={tree} onClose={closeFullscreen}
       stepProgress={{ completedSteps }}
@@ -173,4 +122,51 @@ export function ProjectBlockChatHeader({
         void queryClient.invalidateQueries({ queryKey: ['knowledge-tree-public-assets', userId, tree.id] });
       }} />}
   </header>;
+}
+
+export function ProjectBlockGrowthStatus({ tree }: { tree: KnowledgeTreeBuildDetail }) {
+  useLocale();
+  const queryClient = useQueryClient();
+  const generation = useMutation({
+    mutationFn: (blockId: number) => prioritizeBlock(tree.id, blockId),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.knowledgeBuilder.detail(tree.id) }),
+  });
+
+  const streaming = tree.status === 'STREAMING';
+  if (!streaming && !(tree.status === 'COMPLETED' && tree.requirements.streaming_cold_start === true)) return null;
+
+  const growthLabel = streaming
+    ? t('🌱 后台生长中 {completed}/{planned} 块', {
+      completed: tree.completed_blocks ?? tree.blocks.filter(item => item.materialization_status === 'ready').length,
+      planned: tree.planned_blocks ?? tree.blocks.length,
+    })
+    : t('✨ 全图谱已就绪');
+
+  return <Popover>
+    <PopoverTrigger asChild>
+      <button type="button" className="um-agent-button rounded-full border border-border text-muted-foreground">
+        {growthLabel}
+      </button>
+    </PopoverTrigger>
+    <PopoverContent align="start" aria-label={t('后台图谱实时生长状态')} className="z-[var(--z-tooltip)] max-w-[calc(100vw-2rem)] rounded-xl p-3">
+      <p className="mb-2 text-xs font-semibold">{t('后台图谱实时生长状态')}</p>
+      <ul className="grid max-h-72 gap-2 overflow-auto text-xs" aria-label={t('后台图谱实时生长状态')}>
+        {tree.blocks.map(item => {
+          const ready = item.materialization_status === 'ready';
+          const failed = item.materialization_status === 'failed';
+          return <li key={item.id} className="flex items-center justify-between gap-2">
+            <span>{item.code} · {item.short_title}</span>
+            {failed ? <button type="button" className="shrink-0 underline underline-offset-2"
+              aria-label={`${item.code} · ${t('重试生成本块')}`}
+              disabled={generation.isPending} onClick={() => generation.mutate(item.id)}>
+              {t('重试生成本块')}
+            </button> : <span className={ready ? 'shrink-0 text-emerald-700 dark:text-emerald-300' : 'shrink-0 text-muted-foreground'}>
+              {t(ready ? '✓ 就绪' : '生长中…')}
+            </span>}
+          </li>;
+        })}
+      </ul>
+      {generation.isError && <p className="mt-2 text-xs text-destructive" role="alert">{t('优先生成请求失败，请重试。')}</p>}
+    </PopoverContent>
+  </Popover>;
 }

@@ -3,7 +3,7 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { LearningPathSidebarContext, WorkbenchSidebarContext, WorkspaceSidebarHostContext, type WorkbenchSidebarView } from '@/components/WorkspaceContext';
+import { LearningPathSidebarContext, WorkbenchSidebarContext, WorkspaceFocusContext, WorkspaceSidebarHostContext, type WorkbenchSidebarView } from '@/components/WorkspaceContext';
 import { setLocale } from '@/i18n';
 import api from '@/lib/api';
 import { queryClient } from '@/lib/queryClient';
@@ -203,13 +203,15 @@ function WorkbenchShell() {
   const [learningHost, setLearningHost] = useState<HTMLDivElement | null>(null);
   const [workbenchHost, setWorkbenchHost] = useState<HTMLDivElement | null>(null);
   const [sidebarView, setSidebarView] = useState<WorkbenchSidebarView | 'learning-path' | null>(null);
+  const [focusActive, setFocusActive] = useState(false);
+  const [navigationOpen, setNavigationOpen] = useState(false);
   const openLearning = useCallback(() => setSidebarView('learning-path'), []);
   const closeSidebar = useCallback(() => setSidebarView(null), []);
   const learningOpen = sidebarView === 'learning-path';
   const workbenchView = learningOpen ? null : sidebarView;
   return <>
     <div data-testid="current-url">{location.pathname}{location.search}</div>
-    <div ref={setLeft} data-testid="project-sidebar" />
+    <div ref={setLeft} data-testid="project-sidebar" hidden={focusActive && !navigationOpen} />
     <div id="um-right-panel" hidden={sidebarView === null}>
       <div ref={setLearningHost} hidden={!learningOpen} />
       <div ref={setWorkbenchHost} hidden={!workbenchView} />
@@ -221,7 +223,9 @@ function WorkbenchShell() {
         open: openLearning, close: closeSidebar, openNotes: noop, setAvailable: noop }}>
         <WorkbenchSidebarContext.Provider value={{ host: workbenchHost, view: workbenchView,
           toolboxOpenRequest: 0, open: setSidebarView, close: closeSidebar }}>
-          <XiaoYu />
+          <WorkspaceFocusContext.Provider value={{ active: focusActive, setActive: setFocusActive, navigationOpen, setNavigationOpen }}>
+            <XiaoYu />
+          </WorkspaceFocusContext.Provider>
         </WorkbenchSidebarContext.Provider>
       </LearningPathSidebarContext.Provider>
     </WorkspaceSidebarHostContext.Provider>
@@ -422,7 +426,7 @@ describe('项目工作台', () => {
     expect(within(study).getByRole('article', { name: '债券久期原理' }).classList.contains('past')).toBe(true);
   });
 
-  it('从图谱进入知识块后显示步骤丝带，默认收起右栏并保留手动入口', async () => {
+  it('从图谱进入知识块后显示块标题和分段步骤进度，学习路径仍按图谱排序', async () => {
     renderWorkbench();
     const graph = await findGraph();
     const sidebar = within(screen.getByTestId('project-sidebar'));
@@ -436,8 +440,6 @@ describe('项目工作台', () => {
     expect(within(enterLearning.closest('article')!).getAllByRole('button')).toEqual([enterLearning]);
     fireEvent.click(enterLearning);
     const chat = within(await screen.findByRole('region', { name: '项目对话' }));
-    await sidebar.findByRole('button', { name: blockSidebarButton });
-    expect(sidebar.queryByRole('button', { name: /B01 · 现金流折现/ })).toBeNull();
     expect(chat.getByRole('heading', { name: savedSession.title })).toBeTruthy();
     const ribbon = within(chat.getByRole('list', { name: '本块学习步骤' }));
     const active = ribbon.getByRole('button', { name: /债券久期原理/, current: 'step' });
@@ -450,10 +452,6 @@ describe('项目工作台', () => {
     expect(chat.queryByText(/核心讲义速览/)).toBeNull();
     expect(chat.queryByRole('button', { name: /四步脉络导读|让小宇从 Step|用通俗例子讲清|梳理本节的核心对比|概念辨析题考考我/ })).toBeNull();
 
-    fireEvent.click(chat.getByRole('button', { name: '资料与笔记' }));
-    expect(await screen.findByRole('button', { name: '笔记' })).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: '资料源' }));
-    expect(await screen.findByRole('heading', { name: '资料源' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: '打开学习路径' }));
     const path = within(await screen.findByRole('region', { name: '学习路径画布' }));
     expect(path.getByRole('heading', { name: '项目全局学习路径 (0/2 块)' })).toBeTruthy();
@@ -461,6 +459,41 @@ describe('项目工作台', () => {
     expect(path.getByText('当前学习中 · Step 0/2')).toBeTruthy();
     expect(path.queryByText('债券久期计算')).toBeNull();
     expect(path.queryByText(/^STEP 1\b/)).toBeNull();
+  });
+
+  it('进入知识块自动切换 Focus，临时打开侧栏后返回图谱恢复导航', async () => {
+    renderWorkbench();
+    const graph = await findGraph();
+    const sidebar = within(screen.getByTestId('project-sidebar'));
+    await sidebar.findByRole('button', { name: '知识结构图谱' });
+    fireEvent.click(screen.getByRole('button', { name: '打开学习路径' }));
+    await screen.findByRole('region', { name: '学习路径画布' });
+
+    fireEvent.click(within(graph).getByRole('button', { name: durationLearningButton }));
+    const chat = within(await screen.findByRole('region', { name: '项目对话' }));
+    await waitFor(() => expect(sidebar.queryByRole('button', { name: '知识结构图谱' })).toBeNull());
+    expect(screen.queryByRole('region', { name: '学习路径画布' })).toBeNull();
+    expect(screen.queryByRole('heading', { name: '资料源' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '学习路径', exact: true })).toBeNull();
+    expect(screen.getAllByRole('button', { name: '资料与笔记' })).toHaveLength(1);
+
+    const navigation = chat.getByRole('button', { name: '打开侧栏', expanded: false });
+    expect(navigation.id).toBe('um-focus-navigation-toggle');
+    fireEvent.click(navigation);
+    expect(await sidebar.findByRole('button', { name: blockSidebarButton })).toBeTruthy();
+    expect(sidebar.queryByRole('button', { name: /B01 · 现金流折现/ })).toBeNull();
+    fireEvent.click(chat.getByRole('button', { name: '打开侧栏', expanded: true }));
+    expect(sidebar.queryByRole('button', { name: blockSidebarButton })).toBeNull();
+
+    fireEvent.click(chat.getByRole('button', { name: '资料与笔记', expanded: false }));
+    expect(await screen.findByRole('heading', { name: '资料源' })).toBeTruthy();
+    fireEvent.click(chat.getByRole('button', { name: '资料与笔记', expanded: true }));
+    expect(screen.queryByRole('heading', { name: '资料源' })).toBeNull();
+
+    fireEvent.click(chat.getByRole('button', { name: '返回知识图谱' }));
+    expect(await findGraph()).toBeTruthy();
+    expect(await sidebar.findByRole('button', { name: '知识结构图谱' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '打开侧栏' })).toBeNull();
   });
 
   it('首幕自动加载微课件，快检只在真实微课就绪后出现并在当前幕反馈', async () => {
@@ -728,6 +761,8 @@ describe('项目工作台', () => {
     const trigger = stream.getByRole('button', { name: concept });
     const lessonCard = trigger.closest('.um-zen-lesson')!;
     expect(trigger.closest('p')?.className).toBe('um-zen-hook');
+    expect(Array.from(lessonCard.querySelectorAll('.um-zen-term'), term => term.textContent)).toEqual([concept]);
+    fireEvent.click(stream.getByRole('button', { name: '展开详细例子', expanded: false }));
     expect(Array.from(lessonCard.querySelectorAll('.um-zen-term'), term => term.textContent))
       .toEqual([concept, '收益率曲线', '基点']);
     expect(lessonCard.querySelector('.um-zen-concepts')).toBeNull();
@@ -791,11 +826,11 @@ describe('项目工作台', () => {
     expect(await study.findByRole('button', { name: /权威出处与延伸资源.*固定收益讲义/, expanded: true })).toBeTruthy();
   });
 
-  it('学习流与学习路径都保留资料入口，已对齐切片可定位原文', async () => {
+  it('学习顶栏和学习路径可打开资料，已对齐切片可定位原文', async () => {
     const post = renderWorkbench();
     const chat = await openBlockLearning();
-    const aligned = await chat.findByRole('button', { name: /已对齐 1 处资料/ });
-    fireEvent.click(aligned);
+    expect(chat.queryByRole('button', { name: /已对齐 1 处资料/ })).toBeNull();
+    fireEvent.click(chat.getByRole('button', { name: '资料与笔记' }));
     expect(await screen.findByRole('heading', { name: '资料源' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: '打开学习路径' }));
     const path = () => within(screen.getByRole('region', { name: '学习路径画布' }));
@@ -820,8 +855,7 @@ describe('项目工作台', () => {
     fireEvent.click(bindFromPath);
     expect(await screen.findByRole('heading', { name: '资料源' })).toBeTruthy();
     expect(screen.queryByRole('region', { name: '学习路径画布' })).toBeNull();
-    fireEvent.click(await chat.findByRole('button', { name: /绑定资料/ }));
-    expect(await screen.findByRole('heading', { name: '资料源' })).toBeTruthy();
+    expect(chat.queryByRole('button', { name: /绑定资料/ })).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: '打开学习路径' }));
     fireEvent.click(path().getByRole('button', { name: '查看知识图谱' }));
@@ -885,11 +919,15 @@ describe('项目工作台', () => {
     expect(post).toHaveBeenCalledWith(`/ai/projects/${projectId}/block-conversations/`, expect.objectContaining({
       learning_activity: expect.objectContaining({ block_id: 10, stage_id: firstStage.id, version_id: 4 }),
     }));
-    fireEvent.click(chat.getByRole('button', { name: /后台生长中 1\/2 块/ }));
+    expect(chat.queryByRole('button', { name: /后台生长中 1\/2 块/ })).toBeNull();
+    fireEvent.click(chat.getByRole('button', { name: '资料与笔记' }));
+    fireEvent.click(screen.getByRole('button', { name: '打开学习路径' }));
+    const growth = await screen.findByRole('button', { name: /后台生长中 1\/2 块/ });
+    fireEvent.click(growth);
     const radar = within(await screen.findByRole('list', { name: '后台图谱实时生长状态' }));
     expect(radar.getByText('✓ 就绪')).toBeTruthy();
     expect(radar.getByText('生长中…')).toBeTruthy();
-    fireEvent.click(chat.getByRole('button', { name: /后台生长中 1\/2 块/ }));
+    fireEvent.click(growth);
 
     const signalUrl = `/knowledge-builder/${buildId}/learner-signal/`;
     const stream = within(await chat.findByRole('region', { name: '本块学习流' }));
@@ -908,7 +946,7 @@ describe('项目工作台', () => {
     fireEvent.click(stream.getByRole('button', { name: '进入下一幕 →' }));
     expect(await stream.findByRole('heading', { name: '再投资收益率' })).toBeTruthy();
     streaming.status = 'COMPLETED';
-    expect(await chat.findByRole('button', { name: /全图谱已就绪/ }, { timeout: 3_500 })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: /全图谱已就绪/ }, { timeout: 3_500 })).toBeTruthy();
   }, 10_000);
 
   it('立即进入 B01 后，快检答错只上报该次误解', async () => {

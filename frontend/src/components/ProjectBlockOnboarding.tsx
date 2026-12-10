@@ -17,7 +17,6 @@ type Props = {
   onSend: (text: string) => void;
   conversation: ReactNode;
   onOpenStudy: (atomId: number, tab: 'overview' | 'quiz') => void;
-  onOpenSources: () => void;
   activeStepIndex: number;
   completedStepIndices: ReadonlySet<number>;
   skippedStepIndices: ReadonlySet<number>;
@@ -29,7 +28,7 @@ type Props = {
 };
 
 export function ProjectBlockOnboarding({
-  tree, block, canSend, onSend, conversation, onOpenStudy, onOpenSources,
+  tree, block, canSend, onSend, conversation, onOpenStudy,
   activeStepIndex, completedStepIndices, skippedStepIndices, mastery, onStepChange,
   onBack, nextBlock, onOpenNextBlock,
 }: Props) {
@@ -116,9 +115,9 @@ export function ProjectBlockOnboarding({
                 ? <span className="um-zen-resource" role="alert">{t('资料切片暂时无法读取。')}{' '}
                   <button type="button" onClick={() => void resources.refetch()}>{t('重试')}</button>
                 </span>
-                : <button type="button" className="um-agent-button um-zen-resource" onClick={onOpenSources}>
-                  {alignedCount ? t('📌 已对齐 {count} 处资料', { count: alignedCount }) : t('+ 绑定资料')}
-                </button>)}
+                : alignedCount > 0
+                  ? <span className="um-zen-resource">{t('📌 已对齐 {count} 处资料', { count: alignedCount })}</span>
+                  : null)}
             {skipped && <span>{t('已跳过')}</span>}
           </div>
           <h2 id={`${id}-${step.id}`} className="um-zen-scene-title">{title}</h2>

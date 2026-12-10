@@ -203,6 +203,143 @@ beforeEach(() => {
 
 afterEach(cleanup);
 
+describe('Zen 学习流的点击优先微课', () => {
+  const narration = '在市场逛一圈，你会发现商家对不同铸币有不同估价。'.repeat(10);
+  const decision = {
+    prompt: '法定金银比 1:15，市场 1:16，你先花哪种币？',
+    options: [
+      { label: '先花金币', feedback: '按法定比价花掉一枚金币，只能抵十五枚银币的货款。', is_optimal: false },
+      { label: '先花银币', feedback: '用银币付款并留下金币，金币在市场上能换到更多银币。', is_optimal: true },
+    ],
+  };
+  const previewLesson: AtomMicroLessonResponse = {
+    exists: true, id: 51, version: 1, atom: calculation.id, build: tree.id, difficulty_tier: 'L2',
+    difficulty_label: '理解应用', is_source_grounded: false, citations: [],
+    hook_summary: '法定比价低估金币，金币会退出日常流通。',
+    key_terms: [{ term: '法定比价', explanation: '由法令确定的两种铸币的兑换比例。' }],
+    narration_script: narration,
+    scenario_decision: decision,
+    visuals: [{
+      type: 'comparison_table',
+      payload: {
+        title: '同一笔货款的两种付法',
+        columns: ['银币', '金币'],
+        rows: [{ dimension: '市场估值', cells: ['法定高估', '法定低估'] }],
+      },
+    }],
+  };
+
+  function renderZenLesson(currentLesson = previewLesson) {
+    const client = new QueryClient();
+    client.setQueryData(['knowledge-atom-micro-lesson', 7, tree.id, calculation.id], currentLesson);
+    return render(<QueryClientProvider client={client}>
+      <ProjectBlockLesson tree={tree} block={block} step={block.steps[1]} atom={calculation}
+        active canSend onSend={vi.fn()} onCheckAttempt={vi.fn()} renderActions={() => null} />
+    </QueryClientProvider>);
+  }
+
+  it('首屏保留可点术语，长口播稿默认隐藏并可展开和收起', () => {
+    const legacyHook = `法定比价决定当下如何结算。${'金币按两种价格估值，持有者要考虑用哪种币支付。'.repeat(3)}`;
+    renderZenLesson({ ...previewLesson, hook_summary: legacyHook });
+
+    const term = screen.getByRole('button', { name: '法定比价' });
+    const hook = term.closest('p')?.textContent ?? '';
+    expect(hook).toContain('法定比价决定当下如何结算。');
+    expect(Array.from(hook).length).toBeLessThanOrEqual(50);
+    expect(screen.queryByText(narration)).toBeNull();
+    fireEvent.click(term);
+    expect(within(screen.getByRole('dialog', { name: '法定比价' })).getByText('由法令确定的两种铸币的兑换比例。')).toBeTruthy();
+    fireEvent.keyDown(term, { key: 'Escape' });
+
+    fireEvent.click(screen.getByRole('button', { name: '展开详细例子', expanded: false }));
+    expect(screen.getByText(narration)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '收起详细例子', expanded: true }));
+    expect(screen.queryByText(narration)).toBeNull();
+  });
+
+  it('点击任一情景选项时原地显示对应反馈，并展开对比表', () => {
+    renderZenLesson();
+
+    const scenario = within(screen.getByRole('region', { name: decision.prompt }));
+    const [spendGold, spendSilver] = decision.options;
+    expect(screen.getByRole('button', { name: '展开对比表', expanded: false })).toBeTruthy();
+    expect(screen.queryByRole('table')).toBeNull();
+    expect(scenario.queryByText(spendGold.feedback)).toBeNull();
+    expect(scenario.queryByText(spendSilver.feedback)).toBeNull();
+
+    fireEvent.click(scenario.getByRole('button', { name: spendGold.label, pressed: false }));
+    expect(scenario.getByRole('status').textContent).toContain(spendGold.feedback);
+    expect(scenario.getByRole('button', { name: spendGold.label, pressed: true })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '收起对比表', expanded: true })).toBeTruthy();
+    expect(within(screen.getByRole('table')).getByRole('cell', { name: '法定低估' })).toBeTruthy();
+
+    fireEvent.click(scenario.getByRole('button', { name: spendSilver.label, pressed: false }));
+    expect(scenario.getByRole('status').textContent).toContain(spendSilver.feedback);
+    expect(scenario.queryByText(spendGold.feedback)).toBeNull();
+  });
+
+  it('未选择情景选项也可直接展开对比表', () => {
+    renderZenLesson();
+
+    fireEvent.click(screen.getByRole('button', { name: '展开对比表', expanded: false }));
+    expect(within(screen.getByRole('table')).getByRole('cell', { name: '法定高估' })).toBeTruthy();
+    for (const option of decision.options) {
+      expect(screen.queryByText(option.feedback)).toBeNull();
+    }
+  });
+
+  it('情景推演的首屏折叠快检和辅助图示，两者仍可打开', () => {
+    const quickCheck = {
+      question: '金币与银币按同一法定比价结算时，哪种币容易退出流通？',
+      options: [{ key: 'A', label: '被低估的金币' }, { key: 'B', label: '被高估的银币' }],
+      answer: 'A',
+      explanation: '金币在流通中的法定价值偏低，持有人倾向留下金币。',
+    };
+    const diagram = {
+      type: 'concept_diagram',
+      payload: {
+        title: '两种铸币的流向',
+        nodes: [{ id: 'silver', label: '银币进入流通' }, { id: 'gold', label: '金币被留存' }],
+      },
+    };
+    renderZenLesson({
+      ...previewLesson,
+      quick_check: quickCheck,
+      visuals: [...previewLesson.visuals!, diagram],
+    });
+
+    const quickCheckTrigger = screen.getByText('30 秒快检题', { selector: 'summary' });
+    const quickCheckDetails = quickCheckTrigger.closest('details')!;
+    expect(quickCheckDetails.open).toBe(false);
+    expect(screen.queryByRole('heading', { name: diagram.payload.title })).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: /展开对比表/, expanded: false }));
+    expect(screen.getByRole('table')).toBeTruthy();
+    expect(screen.getByRole('heading', { name: diagram.payload.title })).toBeTruthy();
+    expect(quickCheckDetails.open).toBe(false);
+
+    fireEvent.click(quickCheckTrigger);
+    expect(quickCheckDetails.open).toBe(true);
+    expect(within(quickCheckDetails).getByText(quickCheck.question)).toBeTruthy();
+    expect(within(quickCheckDetails).getByRole('button', { name: /被低估的金币/ })).toBeTruthy();
+  });
+
+  it('空白对比表不产生展开入口，情景反馈仍可用', () => {
+    const [visual] = previewLesson.visuals!;
+    renderZenLesson({
+      ...previewLesson,
+      visuals: [{ ...visual, payload: {
+        ...visual.payload, rows: [{ dimension: '市场估值', cells: ['—', ''] }],
+      } }],
+    });
+
+    expect(screen.queryByRole('button', { name: /对比表/ })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: decision.options[1].label }));
+    expect(screen.getByRole('status').textContent).toContain(decision.options[1].feedback);
+    expect(screen.queryByRole('table')).toBeNull();
+  });
+});
+
 describe('项目工作台中的原生微课件', () => {
   it('停用微课件时默认显示可用资料，且不读取或自动生成微课件', async () => {
     microLessons.override = undefined;

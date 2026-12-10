@@ -17,12 +17,15 @@ logger = logging.getLogger(__name__)
 
 VALID_STYLES = ('balanced', 'intuition', 'exam', 'visual')
 _DANGEROUS_HTML_RE = re.compile(r'</?[A-Za-z][^>]*>|<![^>]*>|\\(?:href|url|html\w*)\b|(?:javascript|data):', re.I)
+_COMPARISON_DIMENSION_HEADERS = {
+    '对比维度', '比较维度', '维度', '对比项目', '比较项目', 'dimension', 'comparison dimension',
+}
 
 
-def _safe_str(value, max_len: int = 400) -> str:
+def _safe_str(value, max_len: int | None = 400) -> str:
     text = str(value or '').strip()
-    text = _DANGEROUS_HTML_RE.sub('', text)
-    if len(text) > max_len:
+    text = _DANGEROUS_HTML_RE.sub('', text).strip()
+    if max_len is not None and len(text) > max_len:
         text = text[: max_len - 1].rstrip() + '…'
     return text
 
@@ -39,6 +42,58 @@ def sanitize_micro_lesson_key_terms(raw) -> list[dict]:
         if term and explanation:
             terms.append({'term': term, 'explanation': explanation})
     return terms
+
+
+def _comparison_row(row, columns):
+    if isinstance(row, list) and len(row) == len(columns) + 1:
+        return row[0], row[1:], ''
+    if isinstance(row, dict):
+        dimension = row.get('dimension') or row.get('label') or next(
+            (value for key, value in row.items() if key.strip().lower() in _COMPARISON_DIMENSION_HEADERS), '',
+        )
+        cells = row.get('cells') or row.get('values') or [row.get(column) for column in columns]
+        return dimension, cells, row.get('pitfall')
+    return '', [], ''
+
+
+def sanitize_micro_lesson_comparison(payload) -> dict | None:
+    if not isinstance(payload, dict):
+        return None
+    raw_cols = payload.get('columns') or payload.get('headers')
+    raw_rows = payload.get('rows')
+    if not isinstance(raw_cols, list) or not isinstance(raw_rows, list) or not raw_rows:
+        return None
+    if not all(isinstance(column, str) for column in raw_cols):
+        return None
+    columns = [_safe_str(column, 60) for column in raw_cols]
+    dimension_header = bool(columns and columns[0].lower() in _COMPARISON_DIMENSION_HEADERS)
+    value_columns = raw_cols[1:] if dimension_header else raw_cols
+    if not 2 <= len(value_columns) <= 5 or not all(columns):
+        return None
+    rows = []
+    for row in raw_rows[:8]:
+        dimension, raw_cells, pitfall = _comparison_row(row, value_columns)
+        dimension = _safe_str(dimension, 80)
+        if not dimension or not isinstance(raw_cells, list) or len(raw_cells) != len(value_columns):
+            return None
+        if not all(isinstance(cell, str) for cell in raw_cells):
+            return None
+        cells = [_safe_str(cell, None) for cell in raw_cells]
+        if any(not 4 <= len(cell) <= 10 for cell in cells):
+            return None
+        pitfall = _safe_str(pitfall, None)
+        if pitfall and not 4 <= len(pitfall) <= 10:
+            return None
+        rows.append({'dimension': dimension, 'cells': cells, 'pitfall': pitfall})
+    return {
+        'type': 'comparison_table',
+        'payload': {
+            'title': _safe_str(payload.get('title') or '易混机制对比矩阵', 120),
+            'subtitle': _safe_str(payload.get('subtitle'), 200),
+            'columns': columns,
+            'rows': rows,
+        },
+    }
 
 
 def _sanitize_visual(raw: dict) -> dict | None:
@@ -93,38 +148,7 @@ def _sanitize_visual(raw: dict) -> dict | None:
         }
 
     if vtype == 'comparison_table':
-        raw_cols = payload.get('columns') or []
-        raw_rows = payload.get('rows') or []
-        if not isinstance(raw_cols, list) or len(raw_cols) < 2 or not isinstance(raw_rows, list) or not raw_rows:
-            return None
-        columns = [_safe_str(c, 60) for c in raw_cols[:5] if _safe_str(c, 60)]
-        if len(columns) < 2:
-            return None
-        rows = []
-        for row in raw_rows[:8]:
-            if not isinstance(row, dict):
-                continue
-            dim = _safe_str(row.get('dimension'), 80)
-            cells = [_safe_str(c, 220) for c in (row.get('cells') or [])[: len(columns)]]
-            while len(cells) < len(columns):
-                cells.append('—')
-            if dim:
-                rows.append({
-                    'dimension': dim,
-                    'cells': cells,
-                    'pitfall': _safe_str(row.get('pitfall'), 180),
-                })
-        if not rows:
-            return None
-        return {
-            'type': 'comparison_table',
-            'payload': {
-                'title': _safe_str(payload.get('title') or '易混机制对比矩阵', 120),
-                'subtitle': _safe_str(payload.get('subtitle'), 200),
-                'columns': columns,
-                'rows': rows,
-            },
-        }
+        return sanitize_micro_lesson_comparison(payload)
 
     if vtype == 'storyboard':
         raw_frames = payload.get('frames') or []
@@ -180,6 +204,28 @@ def _sanitize_visual(raw: dict) -> dict | None:
         return {'type': 'step_solution', 'payload': {'title': _safe_str(payload.get('title') or '分步解题', 120), 'steps': steps}}
 
     return None
+
+
+def sanitize_micro_lesson_decision(raw) -> dict:
+    raw_options = raw.get('options') if isinstance(raw, dict) else None
+    if not isinstance(raw_options, list) or not 2 <= len(raw_options) <= 3:
+        raise AIResponseError('微课情景推演缺少选项。')
+    prompt = _safe_str(raw.get('prompt'), None)
+    if not 1 <= len(prompt) <= 35:
+        raise AIResponseError('微课情景推演题干须为 1–35 字。')
+    options = []
+    for option in raw_options:
+        if not isinstance(option, dict):
+            raise AIResponseError('微课情景推演选项格式无效。')
+        label = _safe_str(option.get('label'), None)
+        feedback = _safe_str(option.get('feedback'), None)
+        is_optimal = option.get('is_optimal')
+        if not 1 <= len(label) <= 20 or not 1 <= len(feedback) <= 60 or not isinstance(is_optimal, bool):
+            raise AIResponseError('微课情景推演选项或反馈不完整。')
+        options.append({'label': label, 'feedback': feedback, 'is_optimal': is_optimal})
+    if len({option['label'] for option in options}) != len(options) or sum(option['is_optimal'] for option in options) != 1:
+        raise AIResponseError('微课情景推演必须有不同的选项和唯一最佳选项。')
+    return {'prompt': prompt, 'options': options}
 
 
 def sanitize_micro_lesson_quick_check(raw) -> dict:
@@ -349,9 +395,12 @@ def get_or_generate_micro_lesson(
             raw = prompts.ask('atom_micro_lesson', context, operation='knowledge_builder_micro_lesson')
             if not isinstance(raw, dict) or not all(isinstance(raw.get(field), list) for field in ('visuals', 'pitfalls')):
                 raise AIResponseError('微课内容格式无效。')
-            hook_summary = _safe_str(raw.get('hook_summary'), 260)
+            hook_summary = _safe_str(raw.get('hook_summary'), 50)
             narration_script = _safe_str(raw.get('narration_script'), 800)
-            visuals = [visual for item in raw['visuals'] if (visual := _sanitize_visual(item))]
+            scenario_decision = sanitize_micro_lesson_decision(raw.get('scenario_decision'))
+            visuals = [visual for item in raw['visuals'] if (visual := _sanitize_visual(item))][:2]
+            if not any(visual['type'] == 'comparison_table' for visual in visuals):
+                raise AIResponseError('微课缺少有效的情景对比表。')
             pitfalls = [pitfall for p in raw['pitfalls'] if (pitfall := _safe_str(p, 140))]
             quick_check = sanitize_micro_lesson_quick_check(raw.get('quick_check'))
             if not all((hook_summary, narration_script, visuals, pitfalls)) or _has_legacy_placeholder_check(quick_check):
@@ -360,7 +409,8 @@ def get_or_generate_micro_lesson(
                 'hook_summary': hook_summary,
                 'pitfalls': pitfalls[:4],
                 'narration_script': narration_script,
-                'visuals': visuals[:2],
+                'scenario_decision': scenario_decision,
+                'visuals': visuals,
                 'quick_check': quick_check,
                 'key_terms': sanitize_micro_lesson_key_terms(raw.get('key_terms')),
             }
@@ -394,6 +444,7 @@ def get_or_generate_micro_lesson(
                 'hook_summary': '',
                 'pitfalls': [],
                 'narration_script': '',
+                'scenario_decision': None,
                 'visuals': [],
                 'quick_check': {},
                 'key_terms': [],

@@ -1,6 +1,5 @@
 import { useEffect, useId, type ReactNode } from 'react';
 import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { InlineVisualCard } from '@/components/InlineVisualCard';
 import { t, useLocale } from '@/i18n';
 import {
   atomMicroLessonMutationKey, atomMicroLessonQuickCheck, generateAtomMicroLesson, getAtomMicroLesson,
@@ -34,18 +33,20 @@ type Props = {
   }) => ReactNode;
 };
 
-function QuickCheck({ check, choice, refreshing, onChoose }: {
+function QuickCheck({ check, choice, refreshing, collapsible, onChoose }: {
   check: MicroLessonQuickCheck;
   choice?: string;
   refreshing: boolean;
+  collapsible: boolean;
   onChoose: (choice: string) => void;
 }) {
   const titleId = useId();
+  const title = t('30 秒快检题');
   const correct = choice === check.answer;
   const feedback = choice && !correct ? check.option_feedback?.[choice] || check.explanation : check.explanation;
 
-  return <section className="um-zen-quick-check" aria-labelledby={titleId}>
-    <h4 id={titleId}>{t('30 秒快检题')}</h4>
+  const content = <section className="um-zen-quick-check" aria-labelledby={titleId}>
+    {!collapsible && <h4 id={titleId}>{title}</h4>}
     <p>{t(check.question)}</p>
     <div className="um-zen-options">
       {check.options.map(option => <button key={option.key} type="button" className="um-zen-option flex items-start gap-2"
@@ -61,6 +62,11 @@ function QuickCheck({ check, choice, refreshing, onChoose }: {
       {' '}{t(feedback)}
     </p>}
   </section>;
+
+  return collapsible ? <details className="um-zen-lesson-details">
+    <summary id={titleId}>{title}</summary>
+    {content}
+  </details> : content;
 }
 
 export function ProjectBlockLesson({ tree, block, step, atom, active, canSend, onSend, checkAttempt, onCheckAttempt, renderActions }: Props) {
@@ -134,31 +140,31 @@ export function ProjectBlockLesson({ tree, block, step, atom, active, canSend, o
 
   return <>
     {lesson ? <div className="um-zen-lesson um-zen-lesson-ready">
-      <ProjectBlockLessonBody hook={lesson.hook_summary} narration={lesson.narration_script} terms={lesson.key_terms}
-        atom={atom} block={block} step={step} canSend={canSend} onSend={onSend} />
-      {!!lesson.visuals?.length && <div className="um-zen-visuals">
-        {lesson.visuals.map((visual, index) => <InlineVisualCard key={index} visual={visual} index={index} />)}
-      </div>}
-      {check && <QuickCheck
-        check={check} choice={attempt?.choice} refreshing={generating}
-        onChoose={chooseOption} />}
-      {!!lesson.pitfalls?.length && <details className="um-zen-lesson-details">
-        <summary>{t('易混误区与防坑点拨')}</summary>
-        <ul className="list-disc space-y-1 ps-5">{lesson.pitfalls.map((pitfall, index) => <li key={index}>{t(pitfall)}</li>)}</ul>
-      </details>}
-      {!!lesson.citations?.length && <details className="um-zen-lesson-details">
-        <summary>{t('参考资料')}</summary>
-        <ul className="space-y-2">
-          {lesson.citations.map(citation => {
-            const href = citation.url && resolvePublicAssetLink(citation.url, citation.locator);
-            const label = [citation.title, citation.section_title, citation.locator].filter(Boolean).join(' · ');
-            return <li key={citation.alignment_id}>
-              {href ? <a className="underline" href={href} target="_blank" rel="noopener noreferrer">{label}</a> : <strong>{label}</strong>}
-              {citation.quote && <blockquote>{citation.quote}</blockquote>}
-            </li>;
-          })}
-        </ul>
-      </details>}
+      <ProjectBlockLessonBody key={`${lesson.id}:${lesson.version}`}
+        hook={lesson.hook_summary} narration={lesson.narration_script} terms={lesson.key_terms}
+        decision={lesson.scenario_decision} visuals={lesson.visuals}
+        atom={atom} block={block} step={step} canSend={canSend} onSend={onSend}>
+        {check && <QuickCheck
+          check={check} choice={attempt?.choice} refreshing={generating} collapsible={!!lesson.scenario_decision}
+          onChoose={chooseOption} />}
+        {!!lesson.pitfalls?.length && <details className="um-zen-lesson-details">
+          <summary>{t('易混误区与防坑点拨')}</summary>
+          <ul className="list-disc space-y-1 ps-5">{lesson.pitfalls.map((pitfall, index) => <li key={index}>{t(pitfall)}</li>)}</ul>
+        </details>}
+        {!!lesson.citations?.length && <details className="um-zen-lesson-details">
+          <summary>{t('参考资料')}</summary>
+          <ul className="space-y-2">
+            {lesson.citations.map(citation => {
+              const href = citation.url && resolvePublicAssetLink(citation.url, citation.locator);
+              const label = [citation.title, citation.section_title, citation.locator].filter(Boolean).join(' · ');
+              return <li key={citation.alignment_id}>
+                {href ? <a className="underline" href={href} target="_blank" rel="noopener noreferrer">{label}</a> : <strong>{label}</strong>}
+                {citation.quote && <blockquote>{citation.quote}</blockquote>}
+              </li>;
+            })}
+          </ul>
+        </details>}
+      </ProjectBlockLessonBody>
     </div> : active && <div className="um-zen-lesson">
       {preparing ? <>
         <div className="grid gap-2 rounded-lg bg-muted/40 p-3 motion-safe:animate-pulse" aria-hidden="true">

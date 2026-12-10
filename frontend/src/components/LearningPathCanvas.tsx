@@ -1,4 +1,4 @@
-import { useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, ArrowRight, BookOpen, CaretDown, Check, Clock, NotePencil, Paperclip, PushPin, TreeStructure } from '@phosphor-icons/react';
 import { Link } from 'react-router-dom';
@@ -217,12 +217,13 @@ function BlockLearningPath({ buildId, blockId, project, visible, onOpenKnowledge
 }
 
 export function LearningPathCanvas({ workspace, messages, conversationId, onOpenKnowledgeGraph, onOpenKnowledgeIntake, onOpenBlock,
-  onOpenSources }: {
+  onOpenSources, growthStatus }: {
   workspace: LearningWorkspace; messages: Message[]; conversationId: string;
   onOpenKnowledgeGraph?: (buildId: string) => void;
   onOpenKnowledgeIntake?: () => void;
   onOpenBlock?: (blockId: number) => void;
   onOpenSources?: () => void;
+  growthStatus?: ReactNode;
 }) {
   const locale = useLocale();
   const userId = useAuthStore(state => state.user?.id);
@@ -376,6 +377,7 @@ export function LearningPathCanvas({ workspace, messages, conversationId, onOpen
 
   return <section className="um-path-canvas" aria-label={t('学习路径画布')}>
     <div className="um-path-scroll" ref={scroll}>
+      {growthStatus}
       {blockLocation ? <BlockLearningPath key={`${blockLocation.buildId}:${blockLocation.blockId}`} {...blockLocation} project={project}
         visible={sidebar.visible} onOpenKnowledgeGraph={onOpenKnowledgeGraph} onOpenBlock={onOpenBlock} onOpenSources={onOpenSources} /> : view.kind === 'task' ? <>
         <button className="um-agent-button" onClick={backFromTask}><ArrowLeft size={16} />{t('返回')}</button>

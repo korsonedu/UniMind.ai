@@ -10,8 +10,13 @@ from ai_assistant.models import ConversationProject
 from . import prompts
 from .archetypes import get_profile
 from .canonical_ir import validate_checkpoint_block
-from .exceptions import InvariantViolationError
-from .micro_lesson_service import sanitize_micro_lesson_key_terms, sanitize_micro_lesson_quick_check
+from .exceptions import AIResponseError, InvariantViolationError
+from .micro_lesson_service import (
+    sanitize_micro_lesson_comparison,
+    sanitize_micro_lesson_decision,
+    sanitize_micro_lesson_key_terms,
+    sanitize_micro_lesson_quick_check,
+)
 from .models import AtomMicroLesson, BlockEdge, KnowledgeTreeBuild, LearningBlock, TreeModule
 from .public_asset_service import compute_atom_difficulty
 from .source_corpus import streaming_source_preview
@@ -119,7 +124,10 @@ def _entry_content(module, entry, result):
     }
 
 
-def _warm_entry_lesson(build, atom, quick_check, key_terms):
+def _warm_entry_lesson(build, atom, result):
+    comparison = sanitize_micro_lesson_comparison(result['comparison_table'])
+    if comparison is None:
+        raise AIResponseError('入口微课缺少有效的情景对比表。')
     tier, _ = compute_atom_difficulty(atom)
     nodes = [{'id': 'root', 'label': atom.name, 'highlight': True}]
     edges = []
@@ -129,12 +137,13 @@ def _warm_entry_lesson(build, atom, quick_check, key_terms):
         edges.append({'from': 'root', 'to': node_id, 'label': '要点'})
     AtomMicroLesson.objects.create(
         build=build, atom=atom, difficulty_tier=tier,
-        hook_summary=atom.name, narration_script=atom.goal_statement,
-        quick_check=sanitize_micro_lesson_quick_check(quick_check),
-        key_terms=sanitize_micro_lesson_key_terms(key_terms), visuals=[{
+        hook_summary=result['hook_summary'].strip(), narration_script=atom.goal_statement,
+        scenario_decision=sanitize_micro_lesson_decision(result['scenario_decision']),
+        quick_check=sanitize_micro_lesson_quick_check(result['quick_check']),
+        key_terms=sanitize_micro_lesson_key_terms(result['key_terms']), visuals=[{
             'type': 'concept_diagram',
             'payload': {'title': atom.name, 'layout': 'hierarchy', 'nodes': nodes, 'edges': edges},
-        }],
+        }, comparison],
     )
 
 
@@ -162,7 +171,7 @@ def _publish_entry(checkpoint, entry_id, result):
         predecessors=(), chunks=(), profile=profile,
     )
     atoms = persist_streaming_block_content(build, entry, module, generated)
-    _warm_entry_lesson(build, atoms['B01-A1'], result['quick_check'], result['key_terms'])
+    _warm_entry_lesson(build, atoms['B01-A1'], result)
     entry.materialization_status = LearningBlock.MaterializationStatus.READY
     entry.priority = 0
     entry.save(update_fields=['materialization_status', 'priority'])
@@ -204,7 +213,7 @@ def run_streaming_seed(build, checkpoint, stage):
         stage(ENTRY_STAGE)
     result = _ask(ENTRY_STAGE, {
         **context, 'block': {'code': entry.code, 'short_title': entry.short_title, 'core_question': entry.core_question},
-    }, deadline=deadline, checkpoint=checkpoint, max_tokens=1200)
+    }, deadline=deadline, checkpoint=checkpoint, max_tokens=1500)
     quick_check = result['quick_check']
     options = {option['key'] for option in quick_check['options']}
     labels = {option['label'].strip() for option in quick_check['options']}

@@ -596,6 +596,11 @@ export interface MicroLessonKeyTerm {
   explanation: string;
 }
 
+export interface MicroLessonScenarioDecision {
+  prompt: string;
+  options: { label: string; feedback: string; is_optimal: boolean }[];
+}
+
 export interface AtomMicroLessonResponse {
   exists: boolean;
   id?: number;
@@ -611,6 +616,7 @@ export interface AtomMicroLessonResponse {
   pitfalls?: string[];
   narration_script?: string;
   key_terms?: MicroLessonKeyTerm[];
+  scenario_decision?: MicroLessonScenarioDecision | null;
   visuals?: VisualData[];
   quick_check?: MicroLessonQuickCheck;
   citations: MicroLessonCitation[];

@@ -80,10 +80,20 @@ def _micro_lesson_response(name, context, **kwargs):
             'hook_summary': '把各期现金流折算到期初，净现值恰好为零时的折现率就是 IRR。',
             'narration_script': '期初投出 100 万元，一年后收回 110 万元。把 110 万元按 10% 折回期初正好是 100 万元，因此这笔投资的 IRR 是 10%。',
             'pitfalls': ['遇到多期现金流，需要按每笔现金流发生时点折现。'],
+            'scenario_decision': {
+                'prompt': '投入100万，一年收回110万，哪档折现率使净现值为零？',
+                'options': [
+                    {'label': '按9%折现', 'feedback': '以9%折现，回款现值高于期初投入。', 'is_optimal': False},
+                    {'label': '按10%折现', 'feedback': '回款现值刚好抵消期初投入。', 'is_optimal': True},
+                ],
+            },
             'visuals': [{'type': 'storyboard', 'payload': {'frames': [
                 {'heading': '列出现金流', 'board': '期初支付 100，期末收到 110。'},
                 {'heading': '联立净现值', 'board': '求使 -100 + 110/(1+r) = 0 的 r。'},
-            ]}}],
+            ]}}, {'type': 'comparison_table', 'payload': {
+                'columns': ['9%折现率', '10%折现率'],
+                'rows': [{'dimension': '净现值结果', 'cells': ['净现值为正', '净现值为零']}],
+            }}],
             'quick_check': {
                 'question': '期初投入 100 万元，一年后收到 110 万元，IRR 为多少？',
                 'options': [
@@ -99,6 +109,13 @@ def _micro_lesson_response(name, context, **kwargs):
         'narration_script': '先分后税中的分指确定每位合伙人应分得的所得。确定份额后，自然人和法人合伙人依各自税制纳税。',
         'pitfalls': ['先分后税里的分指所得划分，实际发放现金时点与所得划分时点可能不同。'],
         'key_terms': [{'term': '先分后税', 'explanation': '先划分收益归属，再由各合伙人分别纳税。划分收益无需等到实际汇款。'}],
+        'scenario_decision': {
+            'prompt': '合伙型基金把收益分给法人，谁来缴所得税？',
+            'options': [
+                {'label': '法人合伙人', 'feedback': '法人合伙人按分得的所得适用自己的税制。', 'is_optimal': True},
+                {'label': '合伙型基金', 'feedback': '合伙型基金先划分所得，各合伙人分别计税。', 'is_optimal': False},
+            ],
+        },
         'visuals': [{'type': 'comparison_table', 'payload': {
             'columns': ['合伙型基金', '公司型基金'],
             'rows': [{'dimension': '所得税主体', 'cells': ['各合伙人', '公司依法纳税']}],
@@ -116,7 +133,10 @@ def _micro_lesson_response(name, context, **kwargs):
 
 
 @override_settings(ROOT_URLCONF='knowledge_builder.urls')
-@pytest.mark.parametrize('failure', ['unconfigured', 'provider_error', 'incomplete_result', 'malformed_result'])
+@pytest.mark.parametrize('failure', [
+    'unconfigured', 'provider_error', 'incomplete_result', 'malformed_result',
+    'missing_decision', 'long_decision', 'empty_comparison', 'long_comparison',
+])
 def test_micro_lesson_failed_generation_exposes_retry_without_template_content(client, sample_tree, monkeypatch, failure):
     build, _, atom, _ = sample_tree
     url = f'/{build.pk}/atoms/{atom.pk}/micro-lesson/'
@@ -126,7 +146,17 @@ def test_micro_lesson_failed_generation_exposes_retry_without_template_content(c
         if failure == 'provider_error':
             raise AIResponseError('no valid tool result')
         result = _micro_lesson_response(*args, **kwargs)
-        result['quick_check'] = {} if failure == 'incomplete_result' else {'options': [None, 'A']}
+        if failure == 'incomplete_result':
+            result['quick_check'] = {}
+        elif failure == 'malformed_result':
+            result['quick_check'] = {'options': [None, 'A']}
+        elif failure == 'missing_decision':
+            result.pop('scenario_decision')
+        elif failure == 'long_decision':
+            result['scenario_decision']['prompt'] = '向' * 36
+        elif failure in ('empty_comparison', 'long_comparison'):
+            cells = ['—', '—'] if failure == 'empty_comparison' else ['各合伙人依法分别申报并缴纳税款', '公司依法纳税']
+            result['visuals'][0]['payload']['rows'][0]['cells'] = cells
         return result
 
     monkeypatch.setattr(micro_lesson_service.prompts, 'ask', ask)
@@ -137,6 +167,7 @@ def test_micro_lesson_failed_generation_exposes_retry_without_template_content(c
     assert response.data['error_message']
     assert response.data['hook_summary'] == ''
     assert response.data['narration_script'] == ''
+    assert response.data['scenario_decision'] is None
     assert response.data['pitfalls'] == []
     assert response.data['visuals'] == []
     assert response.data['quick_check'] == {}
@@ -150,6 +181,8 @@ def test_micro_lesson_failed_generation_exposes_retry_without_template_content(c
     assert '税负穿透' in retried.data['quick_check']['option_feedback']['B']
     cached = client.get(url).data
     assert cached['quick_check'] == retried.data['quick_check']
+    assert cached['scenario_decision'] == retried.data['scenario_decision']
+    assert [option['is_optimal'] for option in cached['scenario_decision']['options']] == [True, False]
     assert cached['key_terms'] == retried.data['key_terms'] == [
         {'term': '先分后税', 'explanation': '先划分收益归属，再由各合伙人分别纳税。划分收益无需等到实际汇款。'},
     ]
@@ -206,6 +239,25 @@ def test_micro_lesson_keeps_real_legacy_content_without_new_fields(client, sampl
         assert response.data['id'] == lesson.pk
         assert response.data['version'] == lesson.version
         assert response.data['quick_check'] == lesson.quick_check
+        assert response.data['scenario_decision'] is None
+
+
+@pytest.mark.parametrize('row', [
+    ['法定估值', '银币被高估', '金币被低估'],
+    {'label': '法定估值', 'values': ['银币被高估', '金币被低估']},
+    {'维度': '法定估值', '银币': '银币被高估', '金币': '金币被低估'},
+])
+def test_micro_lesson_comparison_keeps_values_and_explicit_dimension_header(row):
+    visual = micro_lesson_service.sanitize_micro_lesson_comparison({
+        'title': '复本位制下的金银估值',
+        'headers': ['维度', '银币', '金币'],
+        'rows': [row],
+    })
+
+    assert visual['payload']['columns'] == ['维度', '银币', '金币']
+    assert visual['payload']['rows'] == [
+        {'dimension': '法定估值', 'cells': ['银币被高估', '金币被低估'], 'pitfall': ''},
+    ]
 
 
 @override_settings(ROOT_URLCONF='knowledge_builder.urls')
@@ -336,7 +388,7 @@ def test_sources_create_align_verify_delete_and_micro_lesson_flow(client, sample
     l3_lesson = client.post(f'/{build.pk}/atoms/{atom2.pk}/micro-lesson/', {}, format='json')
     assert l3_lesson.status_code == 200
     assert l3_lesson.data['difficulty_tier'] == 'L3'
-    assert l3_lesson.data['visuals'][0]['type'] == 'storyboard'
+    assert [visual['type'] for visual in l3_lesson.data['visuals']] == ['storyboard', 'comparison_table']
 
     # 7. Delete alignment & source
     del_align = client.delete(f'/{build.pk}/sources/{source_id}/alignments/{first_align_id}/')

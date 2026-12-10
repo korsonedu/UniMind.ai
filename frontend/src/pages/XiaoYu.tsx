@@ -1,5 +1,5 @@
 import { t, useLocale } from '@/i18n';
-import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -14,7 +14,7 @@ import { learningComposerId, useLearningWorkspace } from '@/components/LearningW
 import { ArrowLeft, Target, CalendarCheck, CheckCircle, ChartBar, BookOpen, Lightbulb, ChatCircleText, Brain, Stethoscope, WarningCircle, PlayCircle, NotePencil, CaretRight } from '@phosphor-icons/react';
 import AgentChatLayout, { type AgentChatLayoutProps } from '@/components/AgentChatLayout';
 import NativeSessionSidebar, { type ProjectSidebarNavigation } from '@/components/NativeSessionSidebar';
-import { NotesSidebarContext, useNotesSidebarAvailability, WorkbenchSidebarContext } from '@/components/WorkspaceContext';
+import { NotesSidebarContext, useNotesSidebarAvailability, WorkbenchSidebarContext, WorkspaceFocusContext } from '@/components/WorkspaceContext';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useXiaoYuChat } from './xiaoyu/xiaoYuChatContext';
 import { Button } from '@/components/ui/button';
@@ -31,7 +31,7 @@ import type { ProjectMotherTreeSummary } from '@/types/motherTree';
 import { ProjectKnowledgeGraph } from '@/components/ProjectKnowledgeGraph';
 import { getProjectGraphState, useProjectKnowledgeBuild } from '@/lib/projectKnowledgeGraph';
 import { BlockStudyDialog } from '@/components/BlockStudyDialog';
-import { ProjectBlockChatHeader } from '@/components/ProjectBlockChatHeader';
+import { ProjectBlockChatHeader, ProjectBlockGrowthStatus } from '@/components/ProjectBlockChatHeader';
 import { ProjectBlockOnboarding } from '@/components/ProjectBlockOnboarding';
 import { ProjectKnowledgeIntake } from '@/components/ProjectKnowledgeIntake';
 import { isBuildingMotherTree, useWorkbenchMotherTrees } from '@/lib/workbenchMotherTree';
@@ -251,6 +251,7 @@ function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGrap
   const { chat } = useXiaoYuChat();
   const sidebar = useContext(WorkbenchSidebarContext);
   const { open: notesVisible } = useContext(NotesSidebarContext);
+  const { setActive: setFocusActive, navigationOpen, setNavigationOpen } = useContext(WorkspaceFocusContext);
   const isMobile = useIsMobile();
   const { open: openSidebar } = sidebar;
   const workspace = useLearningWorkspace({ autoOpen: false });
@@ -300,6 +301,12 @@ function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGrap
   const legacyBlockId = !boundBlockId && projectViewMode === 'chat' ? matches.bySession.get(chat.activeSessionId ?? -1) : undefined;
   const legacySession = legacyBlockId === undefined ? undefined : matches.byBlock.get(legacyBlockId);
   const activeBlock = projectViewMode === 'chat' && boundBlockId !== undefined ? adapted?.blockById.get(boundBlockId) : undefined;
+  const focusActive = !!activeBlock;
+  useLayoutEffect(() => {
+    if (!focusActive) return;
+    setFocusActive(true);
+    return () => setFocusActive(false);
+  }, [focusActive, setFocusActive]);
   const activeBlockId = activeBlock?.id;
   const learningBlock = activeBlock && tree?.blocks.find(block => block.id === activeBlock.id);
   const blockProgress = activeBlock && progress?.get(activeBlock.id);
@@ -479,6 +486,11 @@ function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGrap
     setAnchor(null);
     openSidebar('project-sources');
   };
+  const resourcesOpen = !!sidebar.view || workspace.sidebar.visible || notesVisible;
+  const toggleResources = () => {
+    if (resourcesOpen) sidebar.close();
+    else openSources();
+  };
   const onSelect = useCallback((target: SourceAnchor) => {
     setAnchor(target);
     openSidebar('project-sources');
@@ -547,6 +559,7 @@ function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGrap
   return <WorkbenchCitationContext.Provider value={citationContext}>
     {workspace.sidebar.host && createPortal(
       <LearningPathCanvas workspace={pathWorkspace} messages={chat.messages} conversationId={chat.conversationId}
+        growthStatus={focusActive && tree && <ProjectBlockGrowthStatus tree={tree} />}
         onOpenKnowledgeGraph={openGraph} onOpenKnowledgeIntake={() => openIntake()}
         onOpenBlock={openBlockById} onOpenSources={openSources} />, workspace.sidebar.host,
     )}
@@ -587,15 +600,15 @@ function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGrap
             progress={blockProgress} learningActivity={blockActivity(activeBlock.id)}
             connectBlockChat={() => connectBlockChat(activeBlock)} onBack={showGraph} onStepChange={onStepChange}
             activeStepIndex={activeStepIndex} completedStepIndices={completedStepIndices} skippedStepIndices={skippedStepIndices} mastery={mastery}
-            onOpenSources={openSources} onOpenNotes={workspace.sidebar.openNotes}
-            nextBlock={nextBlock} onOpenNextBlock={onOpenNextBlock} />
+            onToggleNavigation={() => setNavigationOpen(!navigationOpen)} navigationOpen={navigationOpen}
+            onToggleResources={toggleResources} resourcesOpen={resourcesOpen} />
           : buildId ? <div className="shrink-0 px-3 pt-2"><Button variant="ghost" size="sm" onClick={showGraph}><ArrowLeft size={16} />{t('返回知识图谱')}</Button></div>
           : chat.messages.length > 0 && <div className="shrink-0 px-3 pt-2">
             <Button variant="ghost" size="sm" onClick={() => openIntake()}>{t('构建知识图谱')}</Button>
           </div>,
         studySceneKey: `${streamKey}:${mastery ? 'mastery' : activeStepIndex}`,
         renderStudy: learningBlock && tree && project ? (onSend, canSend, conversation) => <ProjectBlockOnboarding key={streamKey}
-          tree={tree} block={learningBlock} onOpenStudy={openBlockStudy} onOpenSources={openSources}
+          tree={tree} block={learningBlock} onOpenStudy={openBlockStudy}
           canSend={canSend} onSend={onSend} conversation={conversation} onBack={showGraph} nextBlock={nextBlock} onOpenNextBlock={onOpenNextBlock}
           activeStepIndex={activeStepIndex} completedStepIndices={completedStepIndices} skippedStepIndices={skippedStepIndices}
           onStepChange={onStepChange} mastery={mastery} /> : undefined,

@@ -31,7 +31,7 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import GuidedTour, { type TourStep } from '@/components/GuidedTour';
 import { ExamActivityBar } from '@/components/ExamActivityBar';
 import { WorkspaceTrail } from '@/components/WorkspaceTrail';
-import { LearningPathSidebarContext, ProjectChatSidebarContext, CourseSidebarContext, type SidebarView, type SidebarRecentItem, NotesSidebarContext, RightSidebarLayoutContext, WorkbenchSidebarContext, WorkspaceActiveContext, WorkspaceSidebarHostContext, WorkspaceToolbarHostContext } from '@/components/WorkspaceContext';
+import { LearningPathSidebarContext, ProjectChatSidebarContext, CourseSidebarContext, type SidebarView, type SidebarRecentItem, NotesSidebarContext, RightSidebarLayoutContext, WorkbenchSidebarContext, WorkspaceActiveContext, WorkspaceFocusContext, WorkspaceSidebarHostContext, WorkspaceToolbarHostContext } from '@/components/WorkspaceContext';
 import { useExamActivity } from '@/hooks/useExamActivity';
 import '@/styles/app-shell.css';
 import NotesSidebar from '@/pages/notes/NotesSidebar';
@@ -86,6 +86,8 @@ export const MainLayout: React.FC = () => {
   const isMobile = useIsMobile();
   const [desktopSidebarHost, setDesktopSidebarHost] = useState<HTMLDivElement | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [focusActive, setFocusActive] = useState(false);
+  const [focusNavigationOpen, setFocusNavigationOpen] = useState(false);
   const [desktopSidebarWidth, setDesktopSidebarWidth] = useState(() => {
     try {
       const stored = localStorage.getItem(spaceStorageKey(DESKTOP_SIDEBAR_WIDTH_KEY));
@@ -146,6 +148,7 @@ export const MainLayout: React.FC = () => {
   const [learningPathAvailability, setLearningPathAvailability] = useState(false);
   const [learningPathWidth, setLearningPathWidth] = useState(480);
   const selectSidebarView = useCallback((view: SidebarView) => {
+    setFocusNavigationOpen(false);
     setSidebarView(view); setNotesOpen(true);
     if (view !== 'home' && view !== 'studio') {
       setOpenedSidebarTools(previous => previous.includes(view) ? previous : [...previous, view]);
@@ -247,6 +250,28 @@ export const MainLayout: React.FC = () => {
   const isTourPage = location.pathname === '/xiaoyu' && activeWorkspace() === 'personal';
   if (showTour && !isTourPage) { setShowTour(false); setPendingTourDismiss(true); }
   const xiaoyuVisible = location.pathname === '/xiaoyu';
+  const focusMode = xiaoyuVisible && focusActive;
+  const focusNavigationVisible = focusMode && focusNavigationOpen;
+  const setFocusMode = useCallback((active: boolean) => {
+    setFocusActive(active);
+    setFocusNavigationOpen(false);
+    setNotesOpen(false);
+    setSidebarFullscreen(false);
+    setSidebarPreview(null);
+  }, []);
+  const showFocusNavigation = useCallback((open: boolean) => {
+    setFocusNavigationOpen(open);
+    if (open) setNotesOpen(false);
+  }, []);
+  const closeDesktopFocusNavigation = () => {
+    showFocusNavigation(false);
+    requestAnimationFrame(() => document.getElementById('um-focus-navigation-toggle')?.focus({ preventScroll: true }));
+  };
+  useLayoutEffect(() => {
+    if (focusNavigationVisible && !isMobile) {
+      document.getElementById('um-focus-navigation-close')?.focus({ preventScroll: true });
+    }
+  }, [focusNavigationVisible, isMobile]);
   const mobileXiaoyu = isMobile && xiaoyuVisible && hasFeature('ai.assistant');
   const [notesPageAvailability, setNotesPageAvailability] = useState({ key: '', available: false });
   const setNotesAvailable = useCallback((available: boolean) => { setNotesPageAvailability({ key: location.key, available }); }, [location.key]);
@@ -270,12 +295,13 @@ export const MainLayout: React.FC = () => {
     setSidebarView('home');
   }
   useEffect(() => {
-    if (!isMobile || !sidebarVisible || !workbenchHostView) return;
-    const controlId = workbenchHostView === 'project-sources' ? 'sidebar-tab-project-sources' : 'sidebar-toolbox-trigger';
+    if (!sidebarVisible || (!focusMode && (!isMobile || !workbenchHostView))) return;
+    const controlId = focusMode ? `sidebar-tab-${activeSidebarView}`
+      : workbenchHostView === 'project-sources' ? 'sidebar-tab-project-sources' : 'sidebar-toolbox-trigger';
     document.getElementById(controlId)?.focus({ preventScroll: true });
-  }, [isMobile, sidebarVisible, workbenchHostView]);
+  }, [activeSidebarView, focusMode, isMobile, sidebarVisible, workbenchHostView]);
   const notesVisible = sidebarVisible && activeSidebarView === 'notes';
-  const mobileNoteScreen = isMobile && notesVisible && !inNotesPage && !!user;
+  const mobileNoteScreen = !focusMode && isMobile && notesVisible && !inNotesPage && !!user;
   const sidebarTools: { id: SidebarView; label: string; icon: typeof NotePencil }[] = [...(courseSidebarAvailable ? [
     { id: 'chat' as const, label: t('小宇'), icon: ChatCircle },
     { id: 'outline' as const, label: t('课程大纲'), icon: ListBullets },
@@ -286,7 +312,7 @@ export const MainLayout: React.FC = () => {
   const lastSplitWidth = panesWidth > 0 ? clampSidebarWidth(rawSplitWidth, panesWidth) : rawSplitWidth;
   const rightSidebarWidth = isMobile ? rawSplitWidth
     : sidebarPreview ? Math.min(sidebarPreview.width, panesWidth) : sidebarFullscreen ? panesWidth : lastSplitWidth;
-  const workspaceFullscreen = !isMobile && sidebarVisible && panesWidth > 0 && (sidebarPreview ? rightSidebarWidth === panesWidth : sidebarFullscreen);
+  const workspaceFullscreen = !focusMode && !isMobile && sidebarVisible && panesWidth > 0 && (sidebarPreview ? rightSidebarWidth === panesWidth : sidebarFullscreen);
   const commitSidebarLayout = (width: number, fullscreen: boolean) => {
     const splitWidth = clampSidebarWidth(width, panesWidth);
     if (activeSidebarView === 'learning-path') setLearningPathWidth(splitWidth);
@@ -473,12 +499,12 @@ export const MainLayout: React.FC = () => {
   const offlineBanner = nativeOffline && <div role="status" className="flex shrink-0 items-center justify-between gap-2 bg-amber-50 text-amber-950 px-3 py-1 text-xs"><span>{t('离线缓存 · 已使用本地离线缓存')}</span><button type="button" className="min-h-11 underline shrink-0" onClick={() => { setNativeOffline(false); navigate('/settings'); void queryClient.invalidateQueries(); }}>{t('重新连接 / 服务器设置')}</button></div>;
   const windowPanes = (
       <div ref={panesRef} className="um-window-panes" data-notes-open={sidebarVisible} data-fullscreen={workspaceFullscreen} data-resizing={!!sidebarPreview} data-snap={sidebarPreview?.snap ?? undefined} style={{ '--um-notes-width': `${rightSidebarWidth}px` } as React.CSSProperties}>
-      <main inert={(isMobile && sidebarVisible) || workspaceFullscreen} aria-hidden={workspaceFullscreen || undefined} className={cn('um-app-main flex-1 min-w-0 min-h-0 relative z-[var(--z-base)] flex flex-col bg-background',
+      <main inert={(isMobile && sidebarVisible && !focusMode) || (!isMobile && focusNavigationVisible) || workspaceFullscreen} aria-hidden={workspaceFullscreen || undefined} className={cn('um-app-main flex-1 min-w-0 min-h-0 relative z-[var(--z-base)] flex flex-col bg-background',
         isMobileImmersivePage || isIntegratedWorkspace ? 'overflow-hidden' : 'overflow-y-auto')}>
         <ExamActivityBar />
         <div className={cn('um-app-page-content flex-1 w-full relative min-h-0', isMobileImmersivePage ? 'px-0 py-0 h-full overflow-hidden' : isMobileVideoPage ? 'px-0 py-0' : !isIntegratedWorkspace && 'px-4 py-4 md:px-8 md:py-6')}>
           <RightSidebarLayoutContext.Provider value={{ fullscreen: workspaceFullscreen, exitFullscreen: () => { setSidebarPreview(null); setSidebarFullscreen(false); } }}>
-            <WorkspaceToolbarHostContext.Provider value={{ host: toolbarHost, enabled: hasWorkspaceToolbar }}>
+            <WorkspaceToolbarHostContext.Provider value={{ host: toolbarHost, enabled: hasWorkspaceToolbar && !focusMode }}>
               <WorkspaceActiveContext.Provider value={xiaoyuVisible}>
                 <NotesSidebarContext.Provider value={{ open: notesVisible, close: closeNotes, setAvailable: setNotesAvailable }}>
                   <CourseSidebarContext.Provider value={{ host: courseSidebarHost, view: activeSidebarView, visible: sidebarVisible, recordRecent: recordSidebarRecent, setAvailable: setCourseSidebarAvailable }}>
@@ -498,19 +524,19 @@ export const MainLayout: React.FC = () => {
           </RightSidebarLayoutContext.Provider>
         </div>
       </main>
-      {sidebarVisible && !mobileNoteScreen && <button className="um-notes-mobile-backdrop" aria-label={t('收起右侧栏')} onClick={closeNotes} />}
-      {sidebarVisible && !isMobile && <SidebarResizeHandle width={rightSidebarWidth} splitWidth={lastSplitWidth} containerWidth={panesWidth} fullscreen={sidebarFullscreen} preview={sidebarPreview} onPreview={setSidebarPreview} onCommit={commitSidebarLayout} onCollapse={closeNotes} />}
+      {sidebarVisible && !mobileNoteScreen && <button className="um-notes-mobile-backdrop" tabIndex={focusMode ? -1 : undefined} aria-label={t('收起右侧栏')} onClick={closeNotes} />}
+      {sidebarVisible && !isMobile && !focusMode && <SidebarResizeHandle width={rightSidebarWidth} splitWidth={lastSplitWidth} containerWidth={panesWidth} fullscreen={sidebarFullscreen} preview={sidebarPreview} onPreview={setSidebarPreview} onCommit={commitSidebarLayout} onCollapse={closeNotes} />}
       <div id="um-right-panel" className="um-notes-sidebar-host um-unified-sidebar" data-open={sidebarVisible} data-fullscreen={workspaceFullscreen}
         data-mobile-note-screen={mobileNoteScreen || undefined} role={mobileNoteScreen ? 'dialog' : undefined} aria-modal={mobileNoteScreen || undefined} aria-label={mobileNoteScreen ? t('笔记') : undefined}
         aria-hidden={!sidebarVisible} inert={!sidebarVisible} onKeyDownCapture={event => {
         if (event.key === 'Escape' && workspaceFullscreen) { event.preventDefault(); event.stopPropagation(); setSidebarFullscreen(false); }
       }} onKeyDown={event => { if (event.key === 'Escape' && !event.defaultPrevented) { event.preventDefault(); closeNotes(); } }}>
         <header className="um-right-panel-header">
-          <button id="sidebar-toolbox-trigger" type="button" className="um-agent-icon-button" aria-label={t('工具入口')} aria-pressed={toolboxActive}
+          {!focusMode && <button id="sidebar-toolbox-trigger" type="button" className="um-agent-icon-button" aria-label={t('工具入口')} aria-pressed={toolboxActive}
             aria-controls={workbenchAvailable ? 'sidebar-panel-studio' : undefined} onClick={() => {
               if (workbenchAvailable) setToolboxOpenRequest(previous => previous + 1);
               selectSidebarView('home');
-            }}><SquaresFour size={18} /></button>
+            }}><SquaresFour size={18} /></button>}
           <div role="tablist" aria-label={t('侧栏功能')}>{sidebarTabs.map((tab, index) => <div className="um-sidebar-tab" key={tab.id}><button id={`sidebar-tab-${tab.id}`} role="tab" type="button" aria-selected={activeSidebarView === tab.id} aria-controls={`sidebar-panel-${tab.id}`} tabIndex={activeSidebarView === tab.id || (toolboxActive && index === 0) ? 0 : -1} onClick={() => selectSidebarView(tab.id)} onKeyDown={event => {
             if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
             event.preventDefault();
@@ -521,7 +547,7 @@ export const MainLayout: React.FC = () => {
             setOpenedSidebarTools(previous => previous.filter(id => id !== tab.id));
             if (activeSidebarView === tab.id) setSidebarView('home');
           }}><X size={12} /></button>}</div>)}</div>
-          {!isMobile && <button type="button" className="um-agent-icon-button" aria-label={sidebarFullscreen ? t('恢复分屏') : t('全屏展开')} title={sidebarFullscreen ? t('恢复分屏') : t('全屏展开')} aria-pressed={sidebarFullscreen} onClick={() => setSidebarFullscreen(value => !value)}>{sidebarFullscreen ? <ArrowsInSimple size={17} /> : <ArrowsOutSimple size={17} />}</button>}
+          {!isMobile && !focusMode && <button type="button" className="um-agent-icon-button" aria-label={sidebarFullscreen ? t('恢复分屏') : t('全屏展开')} title={sidebarFullscreen ? t('恢复分屏') : t('全屏展开')} aria-pressed={sidebarFullscreen} onClick={() => setSidebarFullscreen(value => !value)}>{sidebarFullscreen ? <ArrowsInSimple size={17} /> : <ArrowsOutSimple size={17} />}</button>}
           <button type="button" className="um-agent-icon-button" aria-label={t('关闭右侧栏')} data-native-back-close={sidebarVisible && !mobileNoteScreen ? true : undefined} onClick={closeNotes}><X size={17} /></button>
         </header>
         {!workbenchAvailable && activeSidebarView === 'home' && <SidebarHome tools={sidebarTools} added={addedSidebarTools} recent={sidebarRecent} onSelect={selectSidebarView} onOpenRecent={openSidebarRecent} />}
@@ -533,16 +559,21 @@ export const MainLayout: React.FC = () => {
           {sidebarVisible && savedCoursesAvailable && activeSidebarView === 'saved-courses' && <SavedCoursesPanel />}
         </div>
         <div id="sidebar-panel-notes" role={mobileNoteScreen ? undefined : 'tabpanel'} aria-labelledby={mobileNoteScreen ? undefined : 'sidebar-tab-notes'} className="um-right-panel-content" hidden={activeSidebarView !== 'notes'}>
-          {notesMounted && !inNotesPage && user && <NotesSidebar key={user.id} userId={user.id} visible={notesVisible} fullScreen={isMobile} openRequest={noteOpenRequest} initialNoteId={noteSession.userId === user.id ? noteSession.id : null} onSelect={rememberNote} onClose={closeNotes} />}
+          {notesMounted && !inNotesPage && user && <NotesSidebar key={user.id} userId={user.id} visible={notesVisible} fullScreen={isMobile && !focusMode} openRequest={noteOpenRequest} initialNoteId={noteSession.userId === user.id ? noteSession.id : null} onSelect={rememberNote} onClose={closeNotes} />}
         </div>
       </div>
       </div>
   );
 
   return <TooltipProvider delayDuration={0}>
+    <WorkspaceFocusContext.Provider value={{ active: focusMode, setActive: setFocusMode, navigationOpen: focusNavigationVisible, setNavigationOpen: showFocusNavigation }}>
     <WorkspaceSidebarHostContext.Provider value={{ host: desktopSidebarHost, enabled: !isMobile, collapsed: sidebarCollapsed, toggle: () => setSidebarCollapsed(value => !value), expand: () => setSidebarCollapsed(false) }}>
-    <div ref={shellRef} data-desktop-sidebar-collapsed={(!isMobile && sidebarCollapsed) || undefined} data-mobile-xiaoyu={mobileXiaoyu || undefined} data-mobile-notes={(isMobile && inNotesPage) || undefined} data-mobile-canvas={isMobilePracticeCanvas || undefined} data-mobile-immersive={isMobileImmersivePage || undefined} className="um-app-shell flex flex-col h-dvh bg-background text-foreground overflow-hidden font-sans selection:bg-primary selection:text-primary-foreground" data-nav-history={historyIndex > 0 || historyIndex < historyEnd ? 'true' : undefined}>
-      {isMobile && (
+    <div ref={shellRef} data-focus-mode={focusMode || undefined} data-desktop-sidebar-collapsed={(!isMobile && sidebarCollapsed) || undefined} data-mobile-xiaoyu={mobileXiaoyu || undefined} data-mobile-notes={(isMobile && inNotesPage) || undefined} data-mobile-canvas={isMobilePracticeCanvas || undefined} data-mobile-immersive={isMobileImmersivePage || undefined} className="um-app-shell flex flex-col h-dvh bg-background text-foreground overflow-hidden font-sans selection:bg-primary selection:text-primary-foreground" data-nav-history={historyIndex > 0 || historyIndex < historyEnd ? 'true' : undefined} onKeyDown={event => {
+      if (!focusMode || event.key !== 'Escape' || event.defaultPrevented) return;
+      if (!isMobile && focusNavigationVisible) closeDesktopFocusNavigation();
+      else if (sidebarVisible) closeNotes();
+    }}>
+      {isMobile && !focusMode && (
         <header className="um-window-toolbar" aria-label={t('工作区功能区')} inert={mobileNoteScreen}>
           {isMobile && isMobileTopLevel && (!mobileXiaoyu || !projectChat.initialized || initError) && (
             <GlobalMobileDrawer
@@ -566,7 +597,15 @@ export const MainLayout: React.FC = () => {
       <div className="um-window-body flex flex-1 min-h-0 overflow-hidden">
         {isMobile ? windowPanes : (
           <>
-            <aside id="um-desktop-sidebar" data-tour="sidebar" aria-label={t('应用导航')} className="um-desktop-sidebar" style={{ width: sidebarCollapsed ? 0 : displayedDesktopSidebarWidth }} inert={sidebarCollapsed || undefined} data-collapsed={sidebarCollapsed || undefined} data-resizing={desktopSidebarPreview !== null || undefined}>
+            {focusNavigationVisible && <button className="um-focus-navigation-backdrop" type="button" tabIndex={-1} aria-hidden="true" onClick={closeDesktopFocusNavigation} />}
+            <aside id="um-desktop-sidebar" data-tour="sidebar" aria-label={t('应用导航')} className="um-desktop-sidebar"
+              style={{ width: !focusMode && sidebarCollapsed ? 0 : displayedDesktopSidebarWidth }}
+              hidden={focusMode && !focusNavigationVisible}
+              inert={focusMode ? !focusNavigationVisible : sidebarCollapsed || undefined}
+              data-collapsed={(!focusMode && sidebarCollapsed) || undefined} data-resizing={desktopSidebarPreview !== null || undefined}
+              onClick={focusMode ? event => {
+                if ((event.target as Element).closest('a')) showFocusNavigation(false);
+              } : undefined}>
               <div className="um-desktop-sidebar-inner" style={{ width: displayedDesktopSidebarWidth }}>
                 <div className="um-desktop-sidebar-header">
                   <SpaceSwitcher leading={
@@ -579,7 +618,12 @@ export const MainLayout: React.FC = () => {
                       </svg>
                     </span>
                   } />
-                  <button type="button" className="um-agent-icon-button um-desktop-sidebar-collapse" aria-label={t('收起侧栏')} title={t('收起侧栏')} aria-controls="um-desktop-sidebar" onClick={() => setSidebarCollapsed(true)}><SidebarSimple size={16} /></button>
+                  <button type="button" id={focusMode ? 'um-focus-navigation-close' : undefined} className="um-agent-icon-button um-desktop-sidebar-collapse"
+                    aria-label={t(focusMode ? '关闭侧栏' : '收起侧栏')} title={t(focusMode ? '关闭侧栏' : '收起侧栏')} aria-controls="um-desktop-sidebar"
+                    data-native-back-close={focusNavigationVisible || undefined}
+                    onClick={focusMode ? closeDesktopFocusNavigation : () => setSidebarCollapsed(true)}>
+                    {focusMode ? <X size={16} /> : <SidebarSimple size={16} />}
+                  </button>
                 </div>
                 <nav className="um-desktop-primary-nav" aria-label={t('功能导航')}>
                   {DESKTOP_NAV_ITEMS.map(({ to, icon: Icon }) => {
@@ -604,7 +648,7 @@ export const MainLayout: React.FC = () => {
                   </div>
                 </div>
               </div>
-              <div className="um-desktop-sidebar-resize" role="separator" tabIndex={0} aria-orientation="vertical" aria-label={t('调整侧栏宽度')} aria-controls="um-desktop-sidebar" aria-valuemin={DESKTOP_SIDEBAR_MIN} aria-valuemax={DESKTOP_SIDEBAR_MAX} aria-valuenow={displayedDesktopSidebarWidth}
+              {!focusMode && <div className="um-desktop-sidebar-resize" role="separator" tabIndex={0} aria-orientation="vertical" aria-label={t('调整侧栏宽度')} aria-controls="um-desktop-sidebar" aria-valuemin={DESKTOP_SIDEBAR_MIN} aria-valuemax={DESKTOP_SIDEBAR_MAX} aria-valuenow={displayedDesktopSidebarWidth}
                 onDoubleClick={() => saveDesktopSidebarWidth(DESKTOP_SIDEBAR_DEFAULT)}
                 onKeyDown={event => {
                   if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
@@ -638,15 +682,15 @@ export const MainLayout: React.FC = () => {
                   desktopSidebarDrag.current = null;
                   setDesktopSidebarPreview(null);
                 }}
-              />
+              />}
             </aside>
             <div className="um-desktop-workspace">
-              <header className="um-window-toolbar um-desktop-workspace-toolbar" aria-label={t('工作区功能区')}>
+              {!focusMode && <header className="um-window-toolbar um-desktop-workspace-toolbar" aria-label={t('工作区功能区')}>
                 {sidebarCollapsed && <button type="button" className="um-agent-icon-button" aria-label={t('展开侧栏')} title={t('展开侧栏')} aria-controls="um-desktop-sidebar" onClick={() => setSidebarCollapsed(false)}><SidebarSimple size={17} /></button>}
                 {windowNavigation}
                 {windowWorkspace}
                 {rightSidebarToggle}
-              </header>
+              </header>}
               {offlineBanner}
               {windowPanes}
             </div>
@@ -687,5 +731,6 @@ export const MainLayout: React.FC = () => {
       {showTour && isTourPage && <GuidedTour steps={tourSteps} onDismiss={handleTourDismiss} />}
     </div>
     </WorkspaceSidebarHostContext.Provider>
+    </WorkspaceFocusContext.Provider>
   </TooltipProvider>;
 };
