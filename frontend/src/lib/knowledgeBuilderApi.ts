@@ -251,7 +251,14 @@ export function atomMicroLessonMutationKey(userId: number | undefined, buildId: 
 
 export function readyAtomMicroLesson(lesson: AtomMicroLessonResponse | undefined) {
   if (!lesson?.exists || lesson.status === 'generating' || lesson.status === 'failed') return undefined;
-  return lesson.hook_summary?.trim() || lesson.narration_script?.trim() || lesson.visuals?.length ? lesson : undefined;
+  return lesson.hook_summary?.trim() || lesson.narration_script?.trim() || lesson.visuals?.length
+    || atomMicroLessonStages(lesson) ? lesson : undefined;
+}
+
+export function atomMicroLessonStages(lesson: AtomMicroLessonResponse | undefined) {
+  if (!lesson?.exists || lesson.status === 'generating' || lesson.status === 'failed') return undefined;
+  if (lesson.schema_version !== 'v2' && lesson.schema_version !== 2) return undefined;
+  return Array.isArray(lesson.stages) && lesson.stages.length ? lesson.stages : undefined;
 }
 
 export function atomMicroLessonQuickCheck(lesson: AtomMicroLessonResponse | undefined) {

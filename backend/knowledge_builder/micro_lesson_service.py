@@ -12,6 +12,7 @@ from .exceptions import AIResponseError
 from .models import AtomMicroLesson, BlockStepAtom, KnowledgeTreeBuild, SourceAlignment, TreeAtomPoint
 from .public_asset_service import compute_atom_difficulty
 from .source_alignment import alignment_chunk, api_source_kind, build_alignments
+from .stage_registry import validate_and_normalize_stages
 
 logger = logging.getLogger(__name__)
 
@@ -272,15 +273,18 @@ def _has_legacy_placeholder_check(quick_check: dict) -> bool:
 
 
 def _has_usable_cached_content(lesson: AtomMicroLesson) -> bool:
+    if validate_and_normalize_stages(lesson.stage_script):
+        return True
     return bool(lesson.hook_summary.strip() or lesson.narration_script.strip() or lesson.visuals) and (
         not _has_legacy_placeholder_check(lesson.quick_check)
     )
 
 
-def _cached_sources_visible(lesson: AtomMicroLesson, current_evidence: set[tuple]) -> bool:
+def cached_citations_visible(citations: list[dict], alignments: list[SourceAlignment]) -> bool:
+    current_evidence = {(row.pk, str(row.project_source_id), row.source_chunk_id) for row in alignments}
     return all(
         (citation.get('alignment_id'), str(citation.get('source_id')), citation.get('source_chunk_id')) in current_evidence
-        for citation in lesson.citations
+        for citation in citations
     )
 
 
@@ -331,6 +335,21 @@ def _citations_and_excerpts(alignments: list[SourceAlignment]) -> tuple[list[dic
     return citations, excerpts
 
 
+def _normalize_lesson_result(raw):
+    if not isinstance(raw, dict):
+        return raw
+    script = validate_and_normalize_stages(raw)
+    normalized = {**raw, 'schema_version': 'v2', 'stages': script['stages'] if script else []}
+    # Canonicalize the comparison formats supported by the existing sanitizer before strict validation.
+    if isinstance(raw.get('visuals'), list):
+        normalized['visuals'] = [
+            (sanitize_micro_lesson_comparison(item.get('payload')) or item)
+            if isinstance(item, dict) and item.get('type') == 'comparison_table' else item
+            for item in raw['visuals']
+        ]
+    return normalized
+
+
 def get_or_generate_micro_lesson(
     build: KnowledgeTreeBuild,
     atom: TreeAtomPoint,
@@ -345,8 +364,7 @@ def get_or_generate_micro_lesson(
     alignments = collect_atom_alignments(build, atom)
     citations, excerpts = _citations_and_excerpts(alignments)
     existing = AtomMicroLesson.objects.filter(build=build, atom=atom).first()
-    current_evidence = {(row.pk, str(row.project_source_id), row.source_chunk_id) for row in alignments}
-    visible_cache = existing is not None and _cached_sources_visible(existing, current_evidence)
+    visible_cache = existing is not None and cached_citations_visible(existing.citations, alignments)
     usable_cache = visible_cache and existing.status == AtomMicroLesson.Status.READY and _has_usable_cached_content(existing)
     if not generate:
         if visible_cache and (existing.status != AtomMicroLesson.Status.READY or usable_cache):
@@ -392,7 +410,10 @@ def get_or_generate_micro_lesson(
             'source_excerpts': excerpts[:3],
         }
         try:
-            raw = prompts.ask('atom_micro_lesson', context, operation='knowledge_builder_micro_lesson')
+            raw = prompts.ask(
+                'atom_micro_lesson', context, operation='knowledge_builder_micro_lesson',
+                normalize_result=_normalize_lesson_result,
+            )
             if not isinstance(raw, dict) or not all(isinstance(raw.get(field), list) for field in ('visuals', 'pitfalls')):
                 raise AIResponseError('微课内容格式无效。')
             hook_summary = _safe_str(raw.get('hook_summary'), 50)
@@ -414,6 +435,8 @@ def get_or_generate_micro_lesson(
                 'quick_check': quick_check,
                 'key_terms': sanitize_micro_lesson_key_terms(raw.get('key_terms')),
             }
+            if raw.get('schema_version') == 'v2' and raw.get('stages'):
+                generated['stage_script'] = {'schema_version': 'v2', 'stages': raw['stages']}
         except (AIResponseError, AICallError, TypeError, ValueError) as exc:
             logger.warning('Atom micro-lesson generation failed for atom %s (%s)', atom.pk, type(exc).__name__)
             error_message = '本幕微课生成失败，请重试。'
@@ -425,7 +448,7 @@ def get_or_generate_micro_lesson(
         if (
             not generated and current and (not existing or current.version != existing.version)
             and current.status == AtomMicroLesson.Status.READY and _has_usable_cached_content(current)
-            and _cached_sources_visible(current, current_evidence)
+            and cached_citations_visible(current.citations, alignments)
         ):
             # A concurrent generation committed a usable lesson while this request failed.
             return current, citations
@@ -448,6 +471,7 @@ def get_or_generate_micro_lesson(
                 'visuals': [],
                 'quick_check': {},
                 'key_terms': [],
+                'stage_script': {},
                 **generated,
             },
         )

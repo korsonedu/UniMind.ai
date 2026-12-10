@@ -8,6 +8,7 @@ import type {
   TreeAtomPoint,
   TreeModule,
 } from '../types/knowledgeBuilder.ts';
+import type { ProjectBlockStageProgress } from './projectLearning.ts';
 
 export interface DomainLegendItem {
   id: number;
@@ -124,6 +125,7 @@ type StepDot = 'complete' | 'current' | 'pending';
 
 export interface BlockLearningState {
   status: 'ready' | 'completed' | 'locked';
+  stageProgress?: ProjectBlockStageProgress;
   totalSteps: number;
   completedSteps: number;
   prerequisiteIds: number[];
@@ -599,6 +601,7 @@ export function deriveBlockStates(
   blocks: readonly AdaptedBlock[],
   activeEdges: readonly AdaptedEdge[],
   blockProgress?: Readonly<Record<number, string>>,
+  stageProgress?: Readonly<Record<number, ProjectBlockStageProgress>>,
 ): Map<number, BlockLearningState> {
   const blocksById = new Map(blocks.map(block => [block.id, block]));
   const incoming = new Map<number, AdaptedEdge[]>();
@@ -613,27 +616,33 @@ export function deriveBlockStates(
     incoming.set(to.id, prerequisites);
   }
 
+  const completedThroughStages = (id: number) => {
+    const status = stageProgress?.[id]?.status;
+    return status === 'initial' || status === 'due' || status === 'mastered';
+  };
   const states = new Map<number, BlockLearningState>();
   for (const block of blocks) {
     const edges = incoming.get(block.id) ?? [];
     edges.sort((a, b) => b.directnessScore - a.directnessScore || a.id - b.id);
     const prerequisiteIds = [...new Set(edges.map(edge => edge.from))];
-    const blockingPrerequisiteIds = prerequisiteIds.filter(id => blockProgress?.[id] !== 'supported');
+    const blockingPrerequisiteIds = prerequisiteIds.filter(id => blockProgress?.[id] !== 'supported' && !completedThroughStages(id));
     const progress = blockProgress?.[block.id];
     const totalSteps = block.steps.length;
     let status: BlockLearningState['status'] = 'locked';
     let completedSteps = 0;
 
-    if (progress === 'supported') {
+    if (progress === 'supported' || completedThroughStages(block.id)) {
       status = 'completed';
       completedSteps = totalSteps;
-    } else if (!blockingPrerequisiteIds.length || progress === 'review' || progress === 'recheck') {
+    } else if (!blockingPrerequisiteIds.length || progress === 'review' || progress === 'recheck' || stageProgress?.[block.id]?.review_atom_id) {
       status = 'ready';
       if (progress === 'review' && totalSteps > 1) completedSteps = 1;
       if (progress === 'recheck' && totalSteps > 0) completedSteps = Math.max(1, totalSteps - 1);
     }
 
-    states.set(block.id, { status, totalSteps, completedSteps, prerequisiteIds, blockingPrerequisiteIds, lockDepth: null, dots: [] });
+    states.set(block.id, { status, totalSteps, completedSteps, prerequisiteIds, blockingPrerequisiteIds, lockDepth: null, dots: [],
+      ...(stageProgress?.[block.id] && { stageProgress: stageProgress[block.id] }),
+    });
   }
 
   const locked = blocks.filter(block => states.get(block.id)!.status === 'locked');

@@ -1,0 +1,68 @@
+"""Project graph projection of persisted stage review evidence."""
+from collections import defaultdict
+
+from django.utils import timezone
+from django.utils.dateparse import parse_datetime
+
+from .micro_lesson_service import cached_citations_visible, collect_atom_alignments
+from .models import AtomMicroLesson, BlockStepAtom, KnowledgeTreeBuild
+
+
+def project_stage_progress(project):
+    reviews = list(project.learning_events.filter(kind='stage_review').values_list('content', flat=True))
+    if not reviews:
+        return {}
+
+    from .views import _visible_builds
+
+    visible_builds = _visible_builds(project.user).filter(status=KnowledgeTreeBuild.Status.COMPLETED)
+    block_ids = {review['block_id'] for review in reviews}
+    assignments = BlockStepAtom.objects.filter(step__block_id__in=block_ids, step__block__build__in=visible_builds)
+    core_atoms = defaultdict(set)
+    assignment_by_atom = {}
+    for block_id, atom_id, membership in assignments.values_list('step__block_id', 'atom_id', 'membership_type'):
+        assignment_by_atom[atom_id] = block_id
+        if membership == 'core':
+            core_atoms[block_id].add(atom_id)
+
+    lessons = AtomMicroLesson.objects.filter(
+        atom_id__in={review['atom_id'] for review in reviews if review['atom_id'] in assignment_by_atom},
+        status=AtomMicroLesson.Status.READY, stage_script__schema_version='v2',
+    ).select_related('atom', 'build').defer('build__checkpoint', 'stage_script', 'visuals', 'quick_check')
+    lesson_by_atom = {lesson.atom_id: lesson for lesson in lessons}
+    reviewed = defaultdict(dict)
+    now = timezone.now()
+    for review in reviews:
+        block_id, atom_id = review['block_id'], review['atom_id']
+        lesson = lesson_by_atom.get(atom_id)
+        if assignment_by_atom.get(atom_id) != block_id or lesson is None or str(lesson.build_id) != review['build_id']:
+            continue
+        mastered = bool(review.get('mastered_at'))
+        frozen_citations = [] if mastered else review.get('citations', [])
+        if lesson.citations or frozen_citations:
+            alignments = collect_atom_alignments(lesson.build, lesson.atom)
+            if not cached_citations_visible(lesson.citations + frozen_citations, alignments):
+                continue
+        due_at = parse_datetime(review['due_at'])
+        reviewed[block_id][atom_id] = (mastered, due_at)
+
+    progress = {}
+    for block_id, atom_reviews in reviewed.items():
+        required = core_atoms[block_id]
+        complete = bool(required) and required.issubset(atom_reviews)
+        mastered = complete and all(atom_reviews[atom_id][0] for atom_id in required)
+        pending = (
+            (due_at, atom_id) for atom_id, (passed, due_at) in atom_reviews.items()
+            if not passed and (not complete or atom_id in required)
+        )
+        next_review = min(pending, default=None)
+        due = next_review is not None and next_review[0] <= now
+        result = {'status': 'partial'}
+        if complete:
+            result['status'] = 'mastered' if mastered else 'due' if due else 'initial'
+        if next_review is not None:
+            result['review_due_at'] = next_review[0].isoformat()
+            if due:
+                result['review_atom_id'] = next_review[1]
+        progress[block_id] = result
+    return progress

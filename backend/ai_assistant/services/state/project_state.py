@@ -172,8 +172,9 @@ def rank_task_methods(project, message, task_id, prepared):
 def learning_data(project, language='zh-CN', *, current_message=None, memory_read=None, diagnostic_excluded=None):
     state, _ = ProjectLearning.objects.get_or_create(project=project)
     from users.feature_access import has_learning_feature
+    # Stage events carry private answer keys and are read through the lesson endpoint.
     event_rows = ProjectLearningEvent.objects.filter(project=project).exclude(
-        kind__in=('turn', 'knowledge_view', 'agent_checkpoint', 'block_recharge'),
+        kind__in=('turn', 'knowledge_view', 'agent_checkpoint', 'block_recharge', 'stage_lesson', 'stage_pitfall', 'stage_review'),
     )
     hidden_plans = unconfirmed_plan_ids(project)
     event_rows = event_rows.exclude(pk__in=hidden_plans)
@@ -264,6 +265,11 @@ def learning_data(project, language='zh-CN', *, current_message=None, memory_rea
                                  'responded': bool(event.content.get('response_message_id'))} if event.kind == 'followup' else None,
                     'created_at': event.created_at} for event in events],
     }
+    if memory_read is None and current_message is None:
+        from knowledge_builder.stage_progress import project_stage_progress
+
+        if stage_progress := project_stage_progress(project):
+            data['stage_progress'] = stage_progress
     if memory_read is not None:
         if data['revision'] != memory_read['packet']['project']['revision']:
             raise LearningConflict()

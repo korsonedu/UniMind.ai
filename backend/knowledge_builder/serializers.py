@@ -535,6 +535,13 @@ class AtomMicroLessonSerializer(serializers.ModelSerializer):
     exists = serializers.SerializerMethodField()
     difficulty_label = serializers.SerializerMethodField()
 
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        stages = instance.stage_script
+        if isinstance(stages, dict) and stages.get('schema_version') == 'v2' and stages.get('stages'):
+            data.update(schema_version='v2', stages=stages['stages'])
+        return data
+
     def get_exists(self, instance):
         return True
 

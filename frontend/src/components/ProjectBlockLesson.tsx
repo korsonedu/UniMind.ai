@@ -1,4 +1,4 @@
-import { useEffect, useId, type ReactNode } from 'react';
+import { useEffect, useId, type ComponentProps, type ReactNode } from 'react';
 import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { t, useLocale } from '@/i18n';
 import {
@@ -8,6 +8,7 @@ import {
 import { useAuthStore } from '@/store/useAuthStore';
 import type { BlockStep, KnowledgeTreeBuildDetail, LearningBlock, MicroLessonQuickCheck, TreeAtomPoint } from '@/types/knowledgeBuilder';
 import { ProjectBlockLessonBody } from './ProjectBlockLessonBody';
+import { ProjectBlockStageFlow } from './stages/ProjectBlockStageFlow';
 
 export type QuickCheckAttempt = {
   identity: string;
@@ -69,7 +70,18 @@ function QuickCheck({ check, choice, refreshing, collapsible, onChoose }: {
   </details> : content;
 }
 
-export function ProjectBlockLesson({ tree, block, step, atom, active, canSend, onSend, checkAttempt, onCheckAttempt, renderActions }: Props) {
+export function ProjectBlockLesson(props: Props | (ComponentProps<typeof ProjectBlockStageFlow> & { conversation: ReactNode })) {
+  if ('flow' in props) {
+    const { conversation, ...stageProps } = props;
+    return <>
+      <ProjectBlockStageFlow {...stageProps} />
+      {!stageProps.flow.closedBook && conversation}
+    </>;
+  }
+  return <ProjectBlockLessonContent {...props} />;
+}
+
+function ProjectBlockLessonContent({ tree, block, step, atom, active, canSend, onSend, checkAttempt, onCheckAttempt, renderActions }: Props) {
   useLocale();
   const userId = useAuthStore(state => state.user?.id);
   const queryClient = useQueryClient();

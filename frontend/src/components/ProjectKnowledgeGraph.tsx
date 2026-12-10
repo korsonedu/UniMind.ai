@@ -151,7 +151,7 @@ export function ProjectKnowledgeGraph({
   </button>;
   return <div className="um-work-project-graph" data-mode={mode}>
     {!workbench && pathKey}
-    <KnowledgeBuilderGraph tree={tree} blockProgress={blockProgress} pathBlockIds={pathBlockIds}
+    <KnowledgeBuilderGraph tree={tree} blockProgress={blockProgress} stageProgress={project.stage_progress} pathBlockIds={pathBlockIds}
       blockRetention={retention.data?.blocks} rechargedBlockIds={rechargedBlockIds}
       onRechargeBlock={blockId => openRecharge([blockId])}
       canvasTopSlot={<GraphRechargeCapsule key={buildId} buildId={buildId} dueBlockIds={retention.data?.due_block_ids ?? []}

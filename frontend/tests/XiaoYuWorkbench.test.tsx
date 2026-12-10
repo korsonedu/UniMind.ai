@@ -179,6 +179,7 @@ const durationQuickCheck = {
   answer: 'A', explanation: '收益率上升后，同一笔未来现金流的折现值会降低。',
 };
 const microLessonPath = (atomId: number) => `/knowledge-builder/${buildId}/atoms/${atomId}/micro-lesson/`;
+const stageSignalPath = `${microLessonPath(2000)}stage-signal/`;
 const lessonFor = (atomId: number): AtomMicroLessonResponse => ({
   exists: true, build: buildId, atom: atomId, difficulty_tier: 'L1', difficulty_label: '',
   is_source_grounded: atomId === 2000,
@@ -264,6 +265,7 @@ function renderWorkbench({ built = true, saved = false, additionalTrees = [], cu
     if (path === `/knowledge-builder/${alternativeTree.id}/`) return { data: alternativeTree };
     if (path === `/knowledge-builder/${buildId}/blocks/20/resources/`) return { data: { source_alignments: [durationAlignment] } };
     if (path === `/knowledge-builder/${buildId}/blocks/10/resources/`) return { data: { source_alignments: [] } };
+    if (path === stageSignalPath) return { data: { review_status: 'unscheduled', review_due_at: null, pitfalls: [] } };
     const lessonAtomId = Number(path.match(/\/atoms\/(\d+)\/micro-lesson\/$/)?.[1]);
     if (lessonAtomId) {
       if (lesson) return { data: await lesson(lessonAtomId) };
@@ -281,6 +283,9 @@ function renderWorkbench({ built = true, saved = false, additionalTrees = [], cu
     throw new Error(`Unexpected GET ${path}`);
   });
   const post = vi.spyOn(api, 'post').mockImplementation(async (path, body) => {
+    if (path === stageSignalPath) {
+      return { data: { review_status: 'scheduled', review_due_at: '2026-12-13T09:00:00Z', pitfalls: [] } };
+    }
     if (path === `/ai/projects/${projectId}/sources/import/`) {
       const video: ProjectSourceSummary = {
         ...durationSource, id: 'video-source', source_type: 'external_video', title: body.url, source_url: body.url,
@@ -670,6 +675,43 @@ describe('项目工作台', () => {
     expect(check.getByRole('status').textContent).toContain('答对了');
     expect(stream.getByText(durationQuickCheck.explanation)).toBeTruthy();
     expect(stream.getByRole('button', { name: '进入下一幕 →' }).classList.contains('um-zen-primary')).toBe(true);
+  });
+
+  it('从图谱进入 v2 互动舞台并提交真实归类结果', async () => {
+    const prompt = '按利率敏感度归类这两只债券';
+    const post = renderWorkbench({ lesson: atomId => atomId === 2000 ? {
+      ...lessonFor(atomId),
+      version: 2,
+      schema_version: 'v2',
+      stages: [{
+        kind: 'asset_sort', prompt,
+        buckets: [
+          { id: 'lower', title: '较低敏感度', sub: '价格对利率的变化幅度较小' },
+          { id: 'higher', title: '较高敏感度', sub: '价格对利率的变化幅度较大' },
+        ],
+        items: [
+          { id: 'one-year', label: '一年期零息债券', target_bucket_id: 'lower', wrong_hint: '现金流更早收回。' },
+          { id: 'ten-years', label: '十年期零息债券', target_bucket_id: 'higher', wrong_hint: '现金流更晚收回。' },
+        ],
+      }],
+    } : lessonFor(atomId) });
+
+    const chat = await openBlockLearning();
+    await chat.findByRole('heading', { name: prompt });
+    const stream = within(chat.getByRole('region', { name: '本块学习流' }));
+    expect(chat.getByRole('list', { name: '互动舞台进度' })).toBeTruthy();
+    expect(chat.getByText('1 / 1')).toBeTruthy();
+    expect(stream.queryByText(durationQuickCheck.question)).toBeNull();
+
+    fireEvent.click(stream.getByRole('button', { name: '一年期零息债券' }));
+    fireEvent.click(stream.getByRole('button', { name: /较低敏感度/ }));
+    fireEvent.click(stream.getByRole('button', { name: '十年期零息债券' }));
+    fireEvent.click(stream.getByRole('button', { name: /较高敏感度/ }));
+    fireEvent.click(stream.getByRole('button', { name: /完成归类/ }));
+    await waitFor(() => expect(post).toHaveBeenCalledWith(stageSignalPath, {
+      action: 'complete', project_id: projectId, block_id: durationBlock.id, lesson_version: 2, stage_index: 0,
+      choices: { placements: { 'one-year': 'lower', 'ten-years': 'higher' } },
+    }));
   });
 
   it('请求大白话讲解时在当前幕下方追加对话并保留原微课', async () => {

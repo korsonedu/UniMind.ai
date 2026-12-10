@@ -155,8 +155,8 @@ function BlockLearningPath({ buildId, blockId, project, visible, onOpenKnowledge
   const progress = useMemo(() => {
     if (!adapted) return undefined;
     const { blockProgress } = getProjectGraphState(knowledge, stages);
-    return deriveBlockStates(adapted.blocks, adapted.edges, blockProgress);
-  }, [adapted, knowledge, stages]);
+    return deriveBlockStates(adapted.blocks, adapted.edges, blockProgress, project.stage_progress);
+  }, [adapted, knowledge, stages, project.stage_progress]);
   if (!adapted || !progress) return treeQuery.isError ? <p role="alert">{t('知识块暂时无法读取。')}{' '}
     <button type="button" className="um-agent-button" onClick={() => void treeQuery.refetch()}>{t('重试')}</button>
   </p> : <p role="status">{t('正在读取知识块…')}</p>;

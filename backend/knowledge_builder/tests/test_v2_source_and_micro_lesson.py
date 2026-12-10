@@ -1,4 +1,5 @@
 """Tests for unified source import, Tree-to-Tree alignment, and grounded micro-lessons."""
+import json
 from datetime import timedelta
 from uuid import UUID
 
@@ -12,6 +13,7 @@ from ai_assistant.models import ConversationProject, ProjectSource, ProjectSourc
 from ai_assistant.services.dsh_cards import build_learning_visual
 from ai_assistant.services.facts import workbench_parsers
 from ai_assistant.tests.test_workbench_sources_pipeline import _docx, _pdf, _pptx
+from ai_engine.service import AIEngine, _strict_tool_request
 from knowledge_builder import block_study, micro_lesson_service, models, source_alignment
 from knowledge_builder.exceptions import AIResponseError
 from knowledge_builder.tasks import sync_project_source_alignments
@@ -373,6 +375,8 @@ def test_sources_create_align_verify_delete_and_micro_lesson_flow(client, sample
     assert cached_lesson.status_code == 200
     assert cached_lesson.data['exists'] is True
     assert cached_lesson.data['version'] == 1
+    assert 'schema_version' not in cached_lesson.data
+    assert 'stages' not in cached_lesson.data
 
     # Regenerate increments version
     regen_lesson = client.post(
@@ -399,6 +403,110 @@ def test_sources_create_align_verify_delete_and_micro_lesson_flow(client, sample
     assert build.primary_source_id is None
     assert not build.sources.filter(pk=source.pk).exists()
     assert not build.source_alignments.filter(project_source=source).exists()
+
+
+@pytest.mark.parametrize('has_valid_stage', [True, False])
+@override_settings(ROOT_URLCONF='knowledge_builder.urls', UNIMIND_DSH_GENERATION_ENABLED=False)
+def test_micro_lesson_structured_stage_isolation_and_versioned_cache(
+    client, sample_tree, monkeypatch, has_valid_stage,
+):
+    build, _, atom, _ = sample_tree
+    stage = {
+        'kind': 'asset_sort',
+        'prompt': '将两项财产按能否随时提取归类。',
+        'buckets': [
+            {'id': 'demand', 'title': '活期', 'sub': '可随时支取'},
+            {'id': 'term', 'title': '定期', 'sub': '存期内提前取款影响利息'},
+        ],
+        'items': [
+            {'id': 'cash_account', 'label': '活期存款', 'target_bucket_id': 'demand',
+             'wrong_hint': '柜台可以随时支取。'},
+            {'id': 'term_account', 'label': "三年期'定存'", 'target_bucket_id': 'term',
+             'wrong_hint': '提前支取会影响定期利率。'},
+        ],
+    }
+    invalid_stage = {**stage, 'items': [{**stage['items'][0], 'target_bucket_id': 'missing'}, stage['items'][1]]}
+    raw_lesson = {
+        'schema_version': 'v2',
+        'stages': [invalid_stage, stage] if has_valid_stage else [invalid_stage],
+        'hook_summary': '存款按支取安排分类。',
+        'pitfalls': ['提前支取会影响定期利率。'],
+        'narration_script': '先看存期内能否随时支取，再比较实际拿到的利息。',
+        'key_terms': [{'term': '存期', 'explanation': '在存入时约定的期限。'}],
+        'scenario_decision': {
+            'prompt': '下月要交房租，这笔钱应存在哪种账户？',
+            'options': [
+                {'label': '活期账户', 'feedback': '活期允许按期支取房租。', 'is_optimal': True},
+                {'label': '三年定存', 'feedback': '提前支取会影响利息。', 'is_optimal': False},
+            ],
+        },
+        'visuals': [
+            {'type': 'concept_diagram', 'payload': {'nodes': [{'label': '活期'}, {'label': '定期'}]}},
+            {'type': 'comparison_table', 'payload': {
+                'headers': ['维度', '活期', '定期'],
+                'rows': [['支取安排', '随时可以支取', '提前影响利息']],
+            }},
+        ],
+        'quick_check': {
+            'question': '哪类存款可以随时支取？',
+            'options': [
+                {'key': 'A', 'label': '活期', 'feedback': '活期没有固定存期。'},
+                {'key': 'B', 'label': '定期', 'feedback': '提前支取会影响定期利率。'},
+            ],
+            'answer': 'A',
+            'explanation': '活期没有固定存期。',
+        },
+    }
+    calls = []
+
+    def fake_provider(messages, **kwargs):
+        calls.append(kwargs)
+        assert kwargs['operation'] == 'knowledge_builder_micro_lesson'
+        assert '互动剧本字段' in messages[0]['content']
+        assert kwargs['strict_schema'] is True
+        config, strict_body = _strict_tool_request(
+            {'base_url': 'https://api.deepseek.com/chat/completions'}, {'tools': kwargs['tools']},
+        )
+        assert config['base_url'].endswith('/beta/chat/completions')
+        function = strict_body['tools'][0]['function']
+        assert function['strict'] is True
+        assert {'schema_version', 'stages'} <= set(function['parameters']['required'])
+        return {'choices': [{
+            'finish_reason': 'tool_calls',
+            'message': {'tool_calls': [{
+                'id': 'fixture_call_1',
+                'type': 'function',
+                'function': {
+                    'name': function['name'],
+                    'arguments': json.dumps(raw_lesson).replace("'", r"'"),
+                },
+            }]},
+        }]}
+
+    monkeypatch.setattr('ai_engine.config.model_provider_configured', lambda operation: True)
+    monkeypatch.setattr(AIEngine, 'call_provider', fake_provider)
+    url = f'/{build.pk}/atoms/{atom.pk}/micro-lesson/'
+    response = client.post(url, {}, format='json')
+    assert response.status_code == 200
+    assert response.data['hook_summary'] == raw_lesson['hook_summary']
+    assert response.data['visuals'][0]['payload']['nodes'][0]['label'] == '活期'
+    assert response.data['visuals'][1]['payload']['columns'] == ['维度', '活期', '定期']
+    assert response.data['visuals'][1]['payload']['rows'][0]['cells'] == ['随时可以支取', '提前影响利息']
+    assert response.data['key_terms'] == raw_lesson['key_terms']
+    assert response.data['scenario_decision'] == raw_lesson['scenario_decision']
+    cache = models.AtomMicroLesson.objects.get(atom=atom)
+    if has_valid_stage:
+        assert cache.stage_script == {'schema_version': 'v2', 'stages': [stage]}
+        assert response.data['schema_version'] == 'v2'
+        assert response.data['stages'] == [stage]
+    else:
+        assert cache.stage_script == {}
+        assert 'schema_version' not in response.data
+        assert 'stages' not in response.data
+
+    assert client.get(url).data == response.data
+    assert client.post(url, {}, format='json').data == response.data
+    assert len(calls) == 1
 
 
 @override_settings(ROOT_URLCONF='knowledge_builder.urls')

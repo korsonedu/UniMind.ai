@@ -25,12 +25,14 @@ type Props = {
   onBack: () => void;
   nextBlock?: AdaptedBlock;
   onOpenNextBlock?: () => void;
+  selectedAtoms: Readonly<Record<number, number>>;
+  onSelectAtom: (stepId: number, atomId: number) => void;
 };
 
 export function ProjectBlockOnboarding({
   tree, block, canSend, onSend, conversation, onOpenStudy,
   activeStepIndex, completedStepIndices, skippedStepIndices, mastery, onStepChange,
-  onBack, nextBlock, onOpenNextBlock,
+  onBack, nextBlock, onOpenNextBlock, selectedAtoms, onSelectAtom,
 }: Props) {
   useLocale();
   const id = useId();
@@ -38,7 +40,6 @@ export function ProjectBlockOnboarding({
   const queryClient = useQueryClient();
   const groups = useMemo(() => getBlockStudySteps(block, tree.atoms), [block, tree.atoms]);
   const [visitedSteps, setVisitedSteps] = useState(() => new Set([activeStepIndex]));
-  const [selectedAtoms, setSelectedAtoms] = useState<Record<number, number>>({});
   const [checkAttempts, setCheckAttempts] = useState<Record<string, QuickCheckAttempt>>({});
   const advanceButton = useRef<HTMLButtonElement>(null);
 
@@ -130,7 +131,7 @@ export function ProjectBlockOnboarding({
             {entries.length > 1 && <div className="um-zen-entries" role="group" aria-label={t('本步知识点')}>
               {entries.map(item => <button type="button" className="um-agent-button um-zen-entry" key={item.atom.id}
                 aria-pressed={atom?.id === item.atom.id} onClick={() => {
-                  setSelectedAtoms(current => ({ ...current, [step.id]: item.atom.id }));
+                  onSelectAtom(step.id, item.atom.id);
                   if (!active) onStepChange(index);
                 }}>
                 {t(item.atom.name)}

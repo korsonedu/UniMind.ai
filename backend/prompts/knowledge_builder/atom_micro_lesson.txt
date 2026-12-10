@@ -18,4 +18,12 @@
 6. **正文点词（`key_terms`）**：挑选最多 3 个理解本幕所需的专业术语，按重要性排序。`term` 必须原样出现在 `hook_summary` 或 `narration_script` 中。去掉标题中已有的词和互相包含的近义表达。`explanation` 用 2~3 句白话解释，宜给出一个具体判断或例子。一旦没有合适的术语，返回空数组。
 7. **严禁输出任何 HTML 标签、`<script>` 或外部 URL**；严格符合 JSON Schema。
 
+互动剧本字段：
+- 提交 `schema_version: "v2"` 和 `stages`。旧版字段仍需填完整，供无法使用互动的场景显示。
+- 优先用 `scenario_duel` 开场。除非主题只需要动手分类，否则先让学生对同一个具体情景押注：`prompt` ≤ 45 字，两条可操作且看似都合理的选择仅一条最优。追问只测最容易蒙对的那条因果机制，选择再揭晓；结论 ≤ 60 字，`inline_terms` 的每个词必须原样出现在结论中。对比每行写出同一维度下两列可核对的具体差别。可把口播例子写进 `folded_narration`。
+- 有适配的定量机制才用 `balance_sim`。给同一计算引擎三个预设。只提供参数和定性描述，所有指标由前端计算，`loss_text` 写指标单位和占位符。格雷欣比价 `gresham_ratio` 使用 `official_ratio`、`market_ratio`，三个官价一致，占位符用 `{percent}`，可加 `{difference}`。线性权衡 `linear_tradeoff` 使用 `slope`、`intercept`、`input`，货币乘数 `multiplier_flow` 使用 `reserve_ratio`、`excess_reserve_ratio`、`cash_ratio`（0.2 表示 20%），后两者的占位符为 `{value}`。`initial_preset` 从 0 起算。
+- 用 `spot_the_trap` 检验能否把同一机制迁移到新情景。迁移题仅有一个正确选项，每个选项都写出它对或错的原因。供点击的笔记句子仅有一处事实错误，`is_bug: true` 的句子必须有 `fix_note`；普通衔接文字可填 `clickable: false`。
+- 概念适合归类时使用 `asset_sort`。每个资产归入单一目标桶，桶 ID 固定且每个都应有资产，`wrong_hint` 给学生说清针对该资产的判别线索。
+- 所有 ID 在各自列表中唯一。可按主题选择舞台，有可靠素材和明确判定才提交。不使用预留的 `custom_sandbox`。不输出“需结合……场景验证”“忽略前提条件直接套用”“核心在于把握”等套话、空单元格、占位横线或左右相同的对比。无合适舞台时给空数组。
+
 {context}

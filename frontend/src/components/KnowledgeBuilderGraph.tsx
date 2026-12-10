@@ -6,6 +6,7 @@ import {
 import { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, ReactNode, RefObject } from 'react';
 import type { BaselineSummary, BlockRetentionMap, KnowledgeTreeBuildDetail } from '@/types/knowledgeBuilder';
+import type { ProjectBlockStageProgress } from '@/lib/projectLearning';
 import { inferAtomDifficultyTier, KNOWLEDGE_MICRO_LESSONS_ENABLED, resolvePublicAssetLink } from '@/lib/knowledgeBuilderApi';
 import {
   adaptKnowledgeTree, computeCanvasGeometry, computeColumnLayout, computeOuterWireRoutes,
@@ -15,6 +16,7 @@ import {
 
 interface KnowledgeBuilderGraphProps {
   blockProgress?: Record<number, string>;
+  stageProgress?: Readonly<Record<number, ProjectBlockStageProgress>>;
   tree: KnowledgeTreeBuildDetail;
   cardMode?: 'study' | 'scope';
   headerLeftSlot?: ReactNode;
@@ -312,13 +314,18 @@ function CanvasCard({ block, box, state, progress, blocker, className, cardMode,
   previewId: string;
   showCode: boolean;
 }) {
-  const status = t({ completed: '已掌握', ready: '可学', locked: '前置锁定' }[state.status]);
+  const stageStatus = state.stageProgress?.status;
+  const readyForRecall = !!state.stageProgress?.review_atom_id;
+  const stageLabel = readyForRecall ? t('待闭卷回血') : stageStatus === 'mastered' ? t('长期掌握')
+    : stageStatus === 'initial' ? t('初通完成') : undefined;
+  const status = stageLabel ?? t({ completed: '已掌握', ready: '可学', locked: '前置锁定' }[state.status]);
   const progressLabel = blocker
     ? t('需先学：{0}', { 0: blocker.shortTitle })
     : t(progress === 'review' || progress === 'recheck' ? '按学习状态估算：{0} / {1} 步' : '{0} / {1} 步', {
       0: state.completedSteps, 1: state.totalSteps,
     });
-  const actionLabel = cardMode === 'study' ? t('进入学习') : cardMode === 'scope' ? t('选择') : undefined;
+  const actionLabel = cardMode === 'study' && onOpenBlockChat ? t(readyForRecall ? '闭卷回血' : '进入学习')
+    : cardMode === 'scope' ? t('选择') : undefined;
   const onActivate = cardMode === 'study' ? onOpenBlockChat && (() => onOpenBlockChat(block.id, block))
     : cardMode === 'scope' ? onPlan : onToggle;
   const ScopeIcon = selected ? Check : Plus;
@@ -331,6 +338,7 @@ function CanvasCard({ block, box, state, progress, blocker, className, cardMode,
     <article className={`kb-card ${className}${justRecharged && retention?.state === 'fresh' ? ' kb-retention-bloom' : ''}`}
       data-block-id={block.id} data-state={state.status} data-depth={state.lockDepth} data-retention-state={retention?.state}
       data-in-project-path={inProjectPath || undefined} data-card-mode={cardMode} data-materialization-status="ready"
+      data-stage-progress={stageStatus} data-stage-recall={readyForRecall || undefined}
       style={{ left: box.x, top: box.y, width: box.w, height: box.h, '--kb-color': block.color,
         '--kb-retention-level': retention && `${retention.retention}%` } as CSSProperties}
       onMouseEnter={() => onHover(block.id)} onMouseLeave={() => onHover(null)}>
@@ -348,8 +356,9 @@ function CanvasCard({ block, box, state, progress, blocker, className, cardMode,
             : <span className="kb-step-dots" aria-hidden="true">{state.dots.map((dot, index) => <i key={index} data-progress={dot} />)}</span>}
           {blocker ? <span className="kb-lock" title={progressLabel}>
             <LockSimple size={12} /><span>{blocker.shortTitle}</span>
-          </span> : <ProgressTally state={state} label={progressLabel} />}
-          {cardMode && <span className="kb-card-action" aria-hidden="true">
+          </span> : stageLabel ? <span className="kb-stage-progress">{stageLabel}</span>
+            : <ProgressTally state={state} label={progressLabel} />}
+          {actionLabel && <span className="kb-card-action" aria-hidden="true">
             {cardMode === 'scope' && <ScopeIcon size={13} />}
             {cardMode === 'scope' && selected ? t('已选择') : actionLabel}
           </span>}
@@ -768,7 +777,7 @@ export function KnowledgeBuilderGraph(props: KnowledgeBuilderGraphProps) {
 }
 
 function KnowledgeCanvas({
-  tree, blockProgress, headerLeftSlot, headerRightSlot, canvasTopSlot, selectedBlockIds, onToggleBlockSelection, onStudyBlock,
+  tree, blockProgress, stageProgress, headerLeftSlot, headerRightSlot, canvasTopSlot, selectedBlockIds, onToggleBlockSelection, onStudyBlock,
   pathBlockIds, onLocateBlock, studyLabel, onOpenBlockChat, cardMode, canvasStatus,
   autoEnterEntryBlock, onEntryAutoEnterHandled, onPrioritizeBlock, pendingPriorityBlockIds,
   blockRetention, rechargedBlockIds, onRechargeBlock,
@@ -784,7 +793,9 @@ function KnowledgeCanvas({
   const routes = useMemo(() => computeOuterWireRoutes({
     ...geometry, headerBoxes: geometry.blockBoxes, activeEdges,
   }), [activeEdges, geometry]);
-  const states = useMemo(() => deriveBlockStates(adapted.blocks, activeEdges, blockProgress), [adapted.blocks, activeEdges, blockProgress]);
+  const states = useMemo(() => deriveBlockStates(adapted.blocks, activeEdges, blockProgress, stageProgress),
+    [adapted.blocks, activeEdges, blockProgress, stageProgress]);
+  const isStagePreview = tree.requirements?.stage_preview === 'finance_431_stage_preview';
 
   const [hoveredBlockId, setHoveredBlockId] = useState<number | null>(null);
   const [hoveredEdge, setHoveredEdge] = useState<AdaptedEdge | null>(null);
@@ -1057,7 +1068,9 @@ function KnowledgeCanvas({
                 onRecharge={onRechargeBlock && (() => onRechargeBlock(block.id))}
                 onToggle={() => setPopoverBlockId(current => current === block.id ? null : block.id)}
                 onPlan={onToggleBlockSelection && (() => onToggleBlockSelection(block.id))}
-                onFullscreen={() => openFullscreen(block.id)} onOpenBlockChat={openBlockChat} onHover={setHoveredBlockId} />;
+                onFullscreen={() => openFullscreen(block.id)}
+                onOpenBlockChat={isStagePreview && cardMode === 'study' && state.status === 'locked' ? undefined : openBlockChat}
+                onHover={setHoveredBlockId} />;
             }))}
           </div>
         </div>

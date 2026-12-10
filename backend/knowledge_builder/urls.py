@@ -1,5 +1,6 @@
 from django.urls import path
 
+from .stage_signals import AtomStageSignalView
 from .views import (
     AtomMicroLessonView,
     BlockQuizView,
@@ -42,6 +43,7 @@ urlpatterns = [
     path('<uuid:build_id>/sources/<uuid:source_id>/align/', TreeSourceAlignView.as_view(), name='knowledge-builder-source-align'),
     path('<uuid:build_id>/sources/<uuid:source_id>/alignments/<int:alignment_id>/', SourceAlignmentDetailView.as_view(), name='knowledge-builder-source-alignment-detail'),
     path('<uuid:build_id>/atoms/<int:atom_id>/micro-lesson/', AtomMicroLessonView.as_view(), name='knowledge-builder-atom-micro-lesson'),
+    path('<uuid:build_id>/atoms/<int:atom_id>/micro-lesson/stage-signal/', AtomStageSignalView.as_view(), name='knowledge-builder-atom-stage-signal'),
     path('<uuid:build_id>/blocks/<int:block_id>/resources/', BlockResourceView.as_view(), name='knowledge-builder-block-resources'),
     path('<uuid:build_id>/blocks/<int:block_id>/quiz/', BlockQuizView.as_view(), name='knowledge-builder-block-quiz'),
     path('<uuid:build_id>/blocks/<int:block_id>/prioritize/', PrioritizeBlockView.as_view(), name='prioritize'),

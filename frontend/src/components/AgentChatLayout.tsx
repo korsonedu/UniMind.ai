@@ -121,6 +121,8 @@ export interface AgentChatLayoutProps {
     renderEmpty: (onSend: (text: string) => void, canSend: boolean) => React.ReactNode;
     renderStudy?: (onSend: (text: string) => void, canSend: boolean, conversation: React.ReactNode) => React.ReactNode;
     studySceneKey?: string;
+    interactiveStage?: boolean;
+    closedBook?: boolean;
     canSend: boolean;
     canvas?: React.ReactNode;
     chatHeader?: React.ReactNode;
@@ -263,7 +265,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
     if (initialized && showWorkbenchStudy) scrollToStart();
   }, [initialized, showWorkbenchStudy, studySceneKey, scrollToStart]);
 
-  const hasNativeTimeline = initialized && appearance === 'native' && layout === 'inline' && !showWorkbenchCanvas
+  const hasNativeTimeline = initialized && appearance === 'native' && layout === 'inline' && !showWorkbenchCanvas && !workbench?.closedBook
     && messages.length > 0 && (hasConversation || !!workbench);
   const timelineInSidebar = !!workspace?.active;
   useEffect(() => {
@@ -494,7 +496,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
   const quotaExhausted = aiUsage && !aiUsage.unlimited && aiUsage.remaining === 0;
   const quotaLow = aiUsage && !aiUsage.unlimited && aiUsage.remaining !== null && aiUsage.remaining > 0 && aiUsage.remaining <= 5;
   const compactComposer = appearance === 'native';
-  const canSend = !loading && !!bot && (workbench?.canSend ?? true);
+  const canSend = !loading && !!bot && (workbench?.canSend ?? true) && !workbench?.closedBook;
   const sendDraft = () => {
     if (showWorkbenchStudy) followNextReply();
     void doSend(input, false, {
@@ -900,7 +902,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
               {showWorkbenchStudy ? workbench?.renderStudy?.(text => {
                 followNextReply();
                 void doSend(text, false, { preserveDraft: true });
-              }, canSend, inlineMessages) : inlineMessages}
+              }, canSend, workbench?.closedBook ? null : inlineMessages) : inlineMessages}
             </div>
             {hasNativeTimeline && awayFromLatestConversation === conversationId && (
               <button type="button" className="um-agent-latest-reply" data-generating={loading}
@@ -913,7 +915,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
           </AgentReplyContext.Provider>
 
           {/* Input */}
-          {!useMobileDock && <div className={cn("shrink-0 px-4 pb-4 pt-2", appearance === 'native' && 'um-agent-chat-input',
+          {!useMobileDock && !workbench?.closedBook && <div className={cn("shrink-0 px-4 pb-4 pt-2", appearance === 'native' && 'um-agent-chat-input',
             showWorkbenchStudy && 'um-zen-composer')}>
             <div className={cn('mx-auto', compactComposer ? 'max-w-[680px]' : 'max-w-3xl')}>
               {compactComposer && noteMentions.panel}
@@ -925,7 +927,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
                   onCompositionStart={() => setIsComposition(true)}
                   onCompositionEnd={() => setIsComposition(false)}
                   onKeyDown={e => { if (noteMentions.onKeyDown(e, isComposing)) return; if (shouldSend(e) && !isComposing && !e.nativeEvent.isComposing && canSend && input.trim()) { e.preventDefault(); sendDraft(); } }}
-                  placeholder={chatPlaceholder}
+                  placeholder={workbench?.interactiveStage ? t('有疑问？随时问小宇…') : chatPlaceholder}
                   aria-label={t('和{0}对话', { 0: botDisplayName })}
                   autoComplete="off"
                   className={cn('w-full bg-transparent border-none resize-none text-sm px-4 py-2 placeholder:text-muted-foreground/55 focus:outline-none min-h-[36px]', compactComposer && 'scrollbar-none')}
@@ -986,7 +988,8 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
           onExitProject={exitProject}
           label={botDisplayName} action={nativeToolbarAction}
           title={workbench ? selectedProjectName || conversationTitle || t('项目') : conversationTitle || t('新对话')}>
-          {workbench ? workbench.canvas ?? <section className={cn('um-wb-chat', showWorkbenchStudy && 'um-zen-view-enter-study')}
+          {workbench ? workbench.canvas ?? <section className={cn('um-wb-chat', showWorkbenchStudy && 'um-zen-view-enter-study',
+            workbench.interactiveStage && 'um-stage-focus')}
             aria-label={t('项目对话')}>{workbench.chatHeader}{inlineChat}</section> : inlineChat}
         </NativeAgentShell>
       </TooltipProvider>

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ComponentProps } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, ArrowsOutSimple, Paperclip, SidebarSimple } from '@phosphor-icons/react';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -12,6 +12,8 @@ import { useAuthStore } from '@/store/useAuthStore';
 import type { KnowledgeTreeBuildDetail } from '@/types/knowledgeBuilder';
 import { BlockStudyDialog } from './BlockStudyDialog';
 import { FullscreenBlock } from './KnowledgeBuilderGraph';
+import { StagePitfallArchive } from './stages/StagePitfallArchive';
+import type { StageProgress } from './stages/useProjectBlockStages';
 import '@/styles/knowledge-builder.css';
 import '@/styles/project-block-onboarding.css';
 
@@ -19,6 +21,7 @@ export function ProjectBlockChatHeader({
   tree, block, project, progress, learningActivity, connectBlockChat, activeStepIndex,
   completedStepIndices, skippedStepIndices, mastery, onStepChange, onBack,
   onToggleNavigation, navigationOpen, onToggleResources, resourcesOpen,
+  stageProgress, stagePitfalls, closedBook,
 }: {
   tree: KnowledgeTreeBuildDetail;
   block: AdaptedBlock;
@@ -36,6 +39,9 @@ export function ProjectBlockChatHeader({
   navigationOpen: boolean;
   onToggleResources: () => void;
   resourcesOpen: boolean;
+  stageProgress?: StageProgress;
+  stagePitfalls?: ComponentProps<typeof StagePitfallArchive>['pitfalls'];
+  closedBook?: boolean;
 }) {
   useLocale();
   const userId = useAuthStore(state => state.user?.id);
@@ -63,10 +69,10 @@ export function ProjectBlockChatHeader({
 
   return <header className="um-zen-header">
     <div className="um-zen-header-left">
-      <button id="um-focus-navigation-toggle" type="button" className="um-agent-button um-zen-header-icon"
+      {!closedBook && <button id="um-focus-navigation-toggle" type="button" className="um-agent-button um-zen-header-icon"
         aria-label={t('打开侧栏')} title={t('打开侧栏')} aria-expanded={navigationOpen} onClick={onToggleNavigation}>
         <SidebarSimple size={17} aria-hidden="true" />
-      </button>
+      </button>}
       <button type="button" className="um-agent-button" onClick={onBack}
         aria-label={t('返回知识图谱')} title={t('返回知识图谱')}>
         <ArrowLeft size={16} aria-hidden="true" /><span>{t('图谱')}</span>
@@ -74,7 +80,21 @@ export function ProjectBlockChatHeader({
     </div>
     <div className="um-zen-header-center">
       <h1 className="um-zen-header-title" title={title}>{title}</h1>
-      {stepCount > 0 && <div className="um-zen-ribbon">
+      {!closedBook && (stageProgress ? <div className="um-zen-ribbon">
+        <ol className="um-zen-ribbon-steps" role="list" aria-label={t('互动舞台进度')}>
+          {Array.from({ length: stageProgress.total }, (_, index) => {
+            const active = index === stageProgress.index;
+            return <li key={index}>
+              <button type="button" className="um-zen-segment"
+                aria-label={t('第 {stepIndex} 幕', { stepIndex: index + 1 })}
+                aria-current={active ? 'step' : undefined} disabled={index > stageProgress.visitedThrough}
+                data-state={active ? 'active' : stageProgress.completed.has(index) ? 'done' : 'pending'}
+                onClick={() => stageProgress.onChange(index)} />
+            </li>;
+          })}
+        </ol>
+        <span className="um-zen-ribbon-count">{stageProgress.index + 1} / {stageProgress.total}</span>
+      </div> : stepCount > 0 && <div className="um-zen-ribbon">
         <ol className="um-zen-ribbon-steps" role="list" aria-label={t('本块学习步骤')}>
           {block.steps.map((step, index) => {
             const active = !mastery && index === activeStepIndex;
@@ -95,20 +115,21 @@ export function ProjectBlockChatHeader({
           })}
         </ol>
         <span className="um-zen-ribbon-count">{mastery ? stepCount : Math.min(activeStepIndex + 1, stepCount)} / {stepCount}</span>
-      </div>}
+      </div>)}
     </div>
-    <div className="um-zen-header-right">
+    {!closedBook && <div className="um-zen-header-right">
+      {stagePitfalls !== undefined && <StagePitfallArchive pitfalls={stagePitfalls} />}
       <button id="um-notes-toggle" type="button" className="um-agent-button um-zen-header-icon"
         aria-label={t('资料与笔记')} title={t('资料与笔记')} aria-expanded={resourcesOpen}
         aria-controls="um-right-panel" onClick={onToggleResources}>
         <Paperclip size={16} aria-hidden="true" />
       </button>
-      <button type="button" className="um-agent-button um-zen-header-icon"
+      {stagePitfalls === undefined && <button type="button" className="um-agent-button um-zen-header-icon"
         ref={fullscreenButton} aria-label={t('全屏查看本块步骤图')} title={t('全屏查看本块步骤图')}
         onClick={() => setFullscreen(true)}>
         <ArrowsOutSimple size={16} aria-hidden="true" />
-      </button>
-    </div>
+      </button>}
+    </div>}
     {fullscreen && <FullscreenBlock block={block} tree={tree} onClose={closeFullscreen}
       stepProgress={{ completedSteps }}
       onStudyBlock={(_, atomId) => { setFullscreen(false); setStudy({ atomId }); }} />}

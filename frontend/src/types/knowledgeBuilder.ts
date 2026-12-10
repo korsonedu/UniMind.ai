@@ -1,5 +1,6 @@
 import type { LearningTask } from '@/components/LearningTasksPanel';
 import type { VisualData } from '@/pages/xiaoyu/visuals';
+import type { StageItem } from '@/components/stages/types';
 export type BuildArchetype =
   | 'auto'
   | 'institution_mechanism_theory'
@@ -619,6 +620,8 @@ export interface AtomMicroLessonResponse {
   scenario_decision?: MicroLessonScenarioDecision | null;
   visuals?: VisualData[];
   quick_check?: MicroLessonQuickCheck;
+  schema_version?: 'v2' | 2;
+  stages?: StageItem[];
   citations: MicroLessonCitation[];
   status?: 'ready' | 'generating' | 'failed';
   error_message?: string;

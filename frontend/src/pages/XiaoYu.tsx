@@ -33,6 +33,10 @@ import { getProjectGraphState, useProjectKnowledgeBuild } from '@/lib/projectKno
 import { BlockStudyDialog } from '@/components/BlockStudyDialog';
 import { ProjectBlockChatHeader, ProjectBlockGrowthStatus } from '@/components/ProjectBlockChatHeader';
 import { ProjectBlockOnboarding } from '@/components/ProjectBlockOnboarding';
+import { ProjectBlockLesson } from '@/components/ProjectBlockLesson';
+import { useProjectBlockStages } from '@/components/stages/useProjectBlockStages';
+import { getBlockStudySteps, preferredStudyEntry } from '@/lib/blockStudySteps';
+import { getAtomMicroLesson } from '@/lib/knowledgeBuilderApi';
 import { ProjectKnowledgeIntake } from '@/components/ProjectKnowledgeIntake';
 import { isBuildingMotherTree, useWorkbenchMotherTrees } from '@/lib/workbenchMotherTree';
 import { adaptKnowledgeTree, deriveBlockStates, type AdaptedBlock } from '@/lib/knowledgeBuilderLayout';
@@ -253,7 +257,7 @@ function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGrap
   const { open: notesVisible } = useContext(NotesSidebarContext);
   const { setActive: setFocusActive, navigationOpen, setNavigationOpen } = useContext(WorkspaceFocusContext);
   const isMobile = useIsMobile();
-  const { open: openSidebar } = sidebar;
+  const { open: openSidebar, close: closeSidebar } = sidebar;
   const workspace = useLearningWorkspace({ autoOpen: false });
   const getLearningPayload = workspace.getExtraPayload;
   const project = workspace.project;
@@ -292,7 +296,10 @@ function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGrap
   const stages = usesProjectPlan ? project?.plan.stages : undefined;
   const graphState = useMemo(() => getProjectGraphState(knowledge, stages), [knowledge, stages]);
   const blocks = adapted?.blocks;
-  const progress = useMemo(() => adapted && deriveBlockStates(adapted.blocks, adapted.edges, graphState.blockProgress), [adapted, graphState]);
+  const stageProgressByBlock = project?.stage_progress;
+  const progress = useMemo(() => adapted &&
+    deriveBlockStates(adapted.blocks, adapted.edges, graphState.blockProgress, stageProgressByBlock),
+  [adapted, graphState, stageProgressByBlock]);
   const projectSessions = useMemo(() => chat.sessions.filter(session => session.projectId === projectId), [chat.sessions, projectId]);
   const matches = useMemo(() => matchBlockSessions(blocks ?? [], projectSessions, graphState.stageByBlock), [blocks, projectSessions, graphState]);
   const hasGeneralConversation = projectSessions.some(session => session.learningActivity?.block_id === undefined && !matches.bySession.has(session.id));
@@ -326,6 +333,38 @@ function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGrap
   const skippedStepIndices = new Set([...(savedStream?.skippedStepIndices ?? [])].filter(index => !completedStepIndices.has(index)));
   const activeStepIndex = Math.min(savedStream?.activeStepIndex ?? learnedSteps, Math.max(0, totalSteps - 1));
   const mastery = savedStream?.mastery ?? (totalSteps > 0 && learnedSteps === totalSteps);
+  const studyGroups = tree && learningBlock ? getBlockStudySteps(learningBlock, tree.atoms) : [];
+  const [selectedAtomsByBlock, setSelectedAtomsByBlock] = useState<Record<string, Record<number, number>>>({});
+  const [reviewFocus, setReviewFocus] = useState<{ blockId: number; atomId: number }>();
+  if (reviewFocus && reviewFocus.blockId !== activeBlockId) setReviewFocus(undefined);
+  const selectedAtoms = (streamKey && selectedAtomsByBlock[streamKey]) || {};
+  const selectAtom = (stepId: number, atomId: number) => {
+    if (!streamKey) return;
+    setSelectedAtomsByBlock(previous => ({
+      ...previous,
+      [streamKey]: { ...previous[streamKey], [stepId]: atomId },
+    }));
+  };
+  const reviewAtomId = reviewFocus && reviewFocus.blockId === activeBlockId ? reviewFocus.atomId
+    : activeBlockId === undefined ? undefined : stageProgressByBlock?.[activeBlockId]?.review_atom_id;
+  const reviewGroup = reviewAtomId === undefined ? undefined : studyGroups.find(group =>
+    group.entries.some(entry => entry.atom.id === reviewAtomId));
+  const studyGroup = reviewGroup ?? studyGroups[activeStepIndex];
+  const stageEntry = studyGroup && (studyGroup.entries.find(entry => entry.atom.id === (reviewGroup ? reviewAtomId : selectedAtoms[studyGroup.step.id]))
+    ?? preferredStudyEntry(studyGroup.entries));
+  const atomId = stageEntry?.atom.id;
+  const stageLesson = useQuery({
+    queryKey: ['knowledge-atom-micro-lesson', userId, tree?.id, atomId],
+    queryFn: ({ signal }) => getAtomMicroLesson(tree!.id, atomId!, signal),
+    enabled: !!tree && atomId !== undefined,
+    staleTime: 60_000,
+  });
+  const interactive = useProjectBlockStages({
+    userId, treeId: tree?.id, blockId: activeBlockId, projectId, atomId,
+    lesson: stageLesson.data,
+  });
+  const loadingReviewLesson = !!reviewGroup && stageLesson.isPending;
+  const closedBook = loadingReviewLesson || !!interactive?.closedBook;
   const onStepChange = (index: number, { complete, skip, finish = false }: {
     complete?: number; skip?: number; finish?: boolean;
   } = {}) => {
@@ -373,6 +412,16 @@ function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGrap
   const showGraph = () => {
     ++pendingBlockEntry.current;
     selectView(projectId, 'graph');
+  };
+  const laterStep = studyGroups.findIndex((_, candidate) => candidate > activeStepIndex && !skippedStepIndices.has(candidate));
+  const earlierStep = studyGroups.findIndex((_, candidate) => candidate !== activeStepIndex &&
+    !completedStepIndices.has(candidate) && !skippedStepIndices.has(candidate));
+  const nextStudyStep = laterStep === -1 ? earlierStep : laterStep;
+  const finishInteractiveLesson = () => {
+    onStepChange(nextStudyStep === -1 ? activeStepIndex : nextStudyStep, {
+      complete: activeStepIndex, finish: nextStudyStep === -1,
+    });
+    if (nextStudyStep === -1) showGraph();
   };
   const openGraph = (buildId?: string) => {
     const target = buildId ?? defaultBuildId;
@@ -487,6 +536,12 @@ function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGrap
     openSidebar('project-sources');
   };
   const resourcesOpen = !!sidebar.view || workspace.sidebar.visible || notesVisible;
+  useLayoutEffect(() => {
+    if (!closedBook) return;
+    setNavigationOpen(false);
+    if (resourcesOpen) closeSidebar();
+  }, [closedBook, closeSidebar, resourcesOpen, setNavigationOpen]);
+
   const toggleResources = () => {
     if (resourcesOpen) sidebar.close();
     else openSources();
@@ -595,23 +650,39 @@ function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGrap
       workbench={{
         canSend: !!query.data && legacyBlockId === undefined,
         canvas: projectCanvas,
+        interactiveStage: !!interactive,
+        closedBook,
         chatHeader: activeBlock && tree && project
           ? <ProjectBlockChatHeader key={streamKey} tree={tree} block={activeBlock} project={project}
             progress={blockProgress} learningActivity={blockActivity(activeBlock.id)}
             connectBlockChat={() => connectBlockChat(activeBlock)} onBack={showGraph} onStepChange={onStepChange}
             activeStepIndex={activeStepIndex} completedStepIndices={completedStepIndices} skippedStepIndices={skippedStepIndices} mastery={mastery}
             onToggleNavigation={() => setNavigationOpen(!navigationOpen)} navigationOpen={navigationOpen}
-            onToggleResources={toggleResources} resourcesOpen={resourcesOpen} />
+            onToggleResources={toggleResources} resourcesOpen={resourcesOpen}
+            stageProgress={interactive?.progress} stagePitfalls={interactive?.pitfalls} closedBook={closedBook} />
           : buildId ? <div className="shrink-0 px-3 pt-2"><Button variant="ghost" size="sm" onClick={showGraph}><ArrowLeft size={16} />{t('返回知识图谱')}</Button></div>
           : chat.messages.length > 0 && <div className="shrink-0 px-3 pt-2">
             <Button variant="ghost" size="sm" onClick={() => openIntake()}>{t('构建知识图谱')}</Button>
           </div>,
         studySceneKey: `${streamKey}:${mastery ? 'mastery' : activeStepIndex}`,
-        renderStudy: learningBlock && tree && project ? (onSend, canSend, conversation) => <ProjectBlockOnboarding key={streamKey}
+        renderStudy: learningBlock && tree && project ? (onSend, canSend, conversation) => loadingReviewLesson
+          ? <section className="lesson-stages"><div className="stage-wrap"><p role="status">{t('正在读取复习安排…')}</p></div></section>
+          : interactive && stageEntry && studyGroup
+          ? <ProjectBlockLesson key={interactive.key} flow={interactive} block={learningBlock} atom={stageEntry.atom}
+            conversation={conversation}
+            onAsk={canSend ? onSend : undefined} onFinish={finishInteractiveLesson} onBack={showGraph}
+            onContinuePractice={nextStudyStep === -1 ? undefined : () => onStepChange(nextStudyStep)}
+            onReviewStart={() => {
+              if (activeBlockId !== undefined) setReviewFocus({ blockId: activeBlockId, atomId: stageEntry.atom.id });
+            }}
+            onOpenAssessment={() => openBlockStudy(stageEntry.atom.id, 'quiz')}
+            entries={studyGroup.entries} onSelectAtom={atomId => selectAtom(studyGroup.step.id, atomId)} />
+          : <ProjectBlockOnboarding key={streamKey}
           tree={tree} block={learningBlock} onOpenStudy={openBlockStudy}
-          canSend={canSend} onSend={onSend} conversation={conversation} onBack={showGraph} nextBlock={nextBlock} onOpenNextBlock={onOpenNextBlock}
+          canSend={canSend} onSend={onSend} conversation={conversation} onBack={showGraph}
+          nextBlock={nextBlock} onOpenNextBlock={onOpenNextBlock}
           activeStepIndex={activeStepIndex} completedStepIndices={completedStepIndices} skippedStepIndices={skippedStepIndices}
-          onStepChange={onStepChange} mastery={mastery} /> : undefined,
+          onStepChange={onStepChange} mastery={mastery} selectedAtoms={selectedAtoms} onSelectAtom={selectAtom} /> : undefined,
         renderEmpty: (onSend, canSend) => {
           if (!buildId && project) return renderIntake();
           return !activeBlock && !hasGeneralConversation && query.data && <WorkbenchOverviewBanner

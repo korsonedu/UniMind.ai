@@ -395,6 +395,7 @@ class AtomMicroLesson(models.Model):
     scenario_decision = models.JSONField(blank=True, null=True)
     visuals = models.JSONField(default=list)
     quick_check = models.JSONField(default=dict)
+    stage_script = models.JSONField(default=dict, blank=True)
     citations = models.JSONField(default=list)
     status = models.CharField(max_length=16, choices=Status.choices, default=Status.READY)
     error_message = models.TextField(blank=True, default='')

@@ -369,11 +369,12 @@ def knowledge_tree_fallback_model(operation='knowledge_tree_block'):
     return fallback if fallback and fallback != config['model'] else None
 
 
-def strict_tool_schema_enabled():
+def strict_tool_schema_enabled(*, default=False):
     enabled = getattr(settings, 'AI_STRICT_TOOL_SCHEMA_ENABLED', None)
     if enabled is not None:
         return enabled
-    return os.getenv('AI_STRICT_TOOL_SCHEMA_ENABLED', '').strip().lower() in {'1', 'true', 'yes', 'on'}
+    value = os.getenv('AI_STRICT_TOOL_SCHEMA_ENABLED')
+    return default if value is None else value.strip().lower() in {'1', 'true', 'yes', 'on'}
 
 
 def messages_contain_images(messages) -> bool:

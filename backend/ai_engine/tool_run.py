@@ -1,5 +1,6 @@
 import json
 import logging
+import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError, as_completed
@@ -44,6 +45,19 @@ def unique_tool_arguments(pairs):
 
 
 TOOL_ARGUMENT_DECODER = json.JSONDecoder(object_pairs_hook=unique_tool_arguments)
+_ESCAPED_APOSTROPHE = re.compile(r"(?<!\\)((?:\\\\)*)\\(?=')")
+
+
+def decode_tool_arguments(arguments, *, repair_invalid_apostrophes=False):
+    try:
+        return TOOL_ARGUMENT_DECODER.decode(arguments)
+    except json.JSONDecodeError as exc:
+        if not repair_invalid_apostrophes or not exc.msg.startswith('Invalid \\escape'):
+            raise
+        repaired = _ESCAPED_APOSTROPHE.sub(r'\1', arguments)
+        if repaired == arguments:
+            raise
+        return TOOL_ARGUMENT_DECODER.decode(repaired)
 
 
 class InvalidStructuredOutput(ValueError):
