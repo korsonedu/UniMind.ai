@@ -5,13 +5,14 @@ import type { Plugin } from 'unified';
 import type { ProjectSourceSummary, SourceAnchor, WorkbenchCitation } from '@/types/workbench';
 import { AssetCitationLink, CitationPill, type AssetCitation } from './CitationPill';
 
-interface CitationContext {
+export interface WorkbenchCitationContextValue {
   conversationId: string;
+  projectId?: number;
   projectSources?: readonly ProjectSourceSummary[];
   onSelect: (anchor: SourceAnchor) => void;
 }
 
-export const WorkbenchCitationContext = createContext<CitationContext | null>(null);
+export const WorkbenchCitationContext = createContext<WorkbenchCitationContextValue | null>(null);
 
 const keyPattern = String.raw`(?:S\d+#C\d+(?:[LT]\d+)?|[NAW]\d+#L\d+|V\d+#T\d+)`;
 const marker = new RegExp(String.raw`\[(${keyPattern}(?:\s*[,，]\s*${keyPattern})*)\]`, 'g');
@@ -56,7 +57,7 @@ const remarkWorkbenchCitations: Plugin<[], Root> = () => tree => {
   transform(tree);
 };
 
-export function workbenchCitationMarkdown(citations: WorkbenchCitation[], context: CitationContext | null, components?: Components, assets: AssetCitation[] = []) {
+export function workbenchCitationMarkdown(citations: WorkbenchCitation[], context: WorkbenchCitationContextValue | null, components?: Components, assets: AssetCitation[] = []) {
   const byKey = new Map(citations.map(citation => [citation.cite_key, citation]));
   const assetsByKey = new Map(assets.map(citation => [citation.key, citation]));
   return {

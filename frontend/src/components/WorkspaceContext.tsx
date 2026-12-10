@@ -16,6 +16,12 @@ export interface WorkspaceSidebarHost {
 }
 
 export const WorkspaceSidebarHostContext = createContext<WorkspaceSidebarHost | null>(null);
+export const WorkspaceFocusContext = createContext<{
+  active: boolean;
+  setActive: (active: boolean) => void;
+  navigationOpen: boolean;
+  setNavigationOpen: (open: boolean) => void;
+}>({ active: false, setActive: () => {}, navigationOpen: false, setNavigationOpen: () => {} });
 export const RightSidebarLayoutContext = createContext<{ fullscreen: boolean; exitFullscreen: () => void }>({ fullscreen: false, exitFullscreen: () => {} });
 export const WorkspaceActiveContext = createContext(true);
 export const NotesSidebarContext = createContext<{ open: boolean; close: () => void; setAvailable: (available: boolean) => void }>({ open: false, close: () => {}, setAvailable: () => {} });

@@ -3,10 +3,19 @@ import { getKnowledgeBuildDetail } from '@/lib/knowledgeBuilderApi';
 import type { ProjectLearning } from '@/lib/projectLearning';
 import { queryKeys } from '@/lib/queryKeys';
 
-export function useProjectKnowledgeBuild(buildId?: string) {
+export function useProjectKnowledgeBuild(buildId?: string, poll = true) {
   return useQuery({
     queryKey: queryKeys.knowledgeBuilder.detail(buildId ?? ''),
     queryFn: buildId ? ({ signal }) => getKnowledgeBuildDetail(buildId, signal) : skipToken,
+    refetchInterval: ({ state }) => {
+      if (!poll) return false;
+      const tree = state.data;
+      if (tree?.status === 'PENDING' || tree?.status === 'RUNNING') {
+        const starting = tree.requirements.streaming_cold_start === true && Date.now() - Date.parse(tree.created_at) < 10_000;
+        return starting ? 500 : 2000;
+      }
+      return tree?.status === 'STREAMING' ? 2000 : false;
+    },
   });
 }
 

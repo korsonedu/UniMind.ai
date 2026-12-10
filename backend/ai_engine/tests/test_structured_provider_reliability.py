@@ -103,6 +103,30 @@ def test_strict_rejection_falls_back_once_and_full_local_validation_still_applie
     assert any("ai.schema" in record.message and "strict-correlation" in record.message for record in caplog.records)
 
 
+@pytest.mark.parametrize(('operation', 'setting', 'strict'), [
+    ('knowledge_builder_micro_lesson', None, True),
+    ('knowledge_builder_micro_lesson', False, False),
+    ('knowledge_tree_block', None, False),
+])
+def test_micro_lesson_prefers_strict_tool_schema_without_global_opt_in(
+    provider, settings, monkeypatch, operation, setting, strict,
+):
+    monkeypatch.delenv('AI_STRICT_TOOL_SCHEMA_ENABLED', raising=False)
+    settings.AI_STRICT_TOOL_SCHEMA_ENABLED = setting
+    functions = []
+
+    def script(handler, request):
+        functions.append(request['tools'][0]['function'])
+        send_json(handler, 200, call_payload('{"rows":[{"title":"合法"}]}'))
+
+    with provider(script):
+        assert collect_messages(
+            MESSAGES, operation=operation, name='emit', schema=SCHEMA, max_tokens=128, temperature=0,
+        ) == {'rows': [{'title': '合法'}]}
+    function, = functions
+    assert function.get('strict', False) is strict
+
+
 @pytest.mark.parametrize('status', [408, 409, 425, 429, 503])
 def test_retry_after_header_reaches_structured_caller(provider, status):
     def script(handler, request):

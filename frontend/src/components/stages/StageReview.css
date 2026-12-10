@@ -1,0 +1,56 @@
+.lesson-stages .stage-review-form {
+  display: grid;
+  gap: 14px;
+}
+
+.lesson-stages .stage-review-form fieldset {
+  min-inline-size: 0;
+  margin: 0;
+}
+
+.lesson-stages .stage-review-choice input {
+  flex: none;
+  margin-block: 0.25em 0;
+  accent-color: var(--stage-accent);
+}
+
+.lesson-stages .stage-review-choice:has(input:checked) {
+  border-color: var(--stage-accent);
+  background: var(--stage-accent-soft);
+}
+
+.lesson-stages .stage-review-sort-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.lesson-stages .stage-review-sort-row select {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--stage-line);
+  border-radius: 12px;
+  background-color: var(--stage-bg);
+  color: var(--stage-ink);
+  font: inherit;
+}
+
+.lesson-stages .stage-review-form :is(input, select):focus-visible {
+  outline: 2px solid var(--stage-accent);
+  outline-offset: 3px;
+}
+
+.lesson-stages .stage-review-error {
+  margin: 0;
+  color: var(--stage-amber);
+  font-size: 13.5px;
+}
+
+@media (max-width: 420px) {
+  .lesson-stages .stage-review-sort-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

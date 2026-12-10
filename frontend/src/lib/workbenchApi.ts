@@ -1,4 +1,4 @@
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { skipToken, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import api from './api';
 import { hasInstanceLocalCodex } from './llmConfig';
 import { queryKeys } from './queryKeys';
@@ -31,22 +31,30 @@ export function selectedReadySources(sources: ProjectSourceSummary[]) {
   return sources.filter(source => source.is_selected && source.status === 'ready');
 }
 
-export function useWorkbenchSources(projectId: number, showAlignments = false) {
+type SourceAlignmentWatch = { sourceIds: readonly string[]; completedAt: string };
+
+export function useWorkbenchSources(projectId: number, showAlignments = false, alignmentWatch?: SourceAlignmentWatch) {
   return useQuery({
     queryKey: queryKeys.workbench.sources(projectId),
     queryFn: async ({ signal }) => (await api.get<ProjectSourceList>(sourcesUrl(projectId), { signal })).data,
     refetchInterval: query => {
       const sources = query.state.data?.sources;
       if (sources?.some(sourceIsProcessing)) return 2500;
+      if (alignmentWatch && sources?.some(source =>
+        source.status === 'ready' && alignmentWatch.sourceIds.includes(source.id) &&
+        Date.now() - Math.max(Date.parse(source.updated_at), Date.parse(alignmentWatch.completedAt)) < 60_000)) {
+        return 3000;
+      }
       return showAlignments && sources?.some(source => source.status === 'ready') ? 30000 : false;
     },
   });
 }
 
-export function useWorkbenchSourceDetail(projectId: number, sourceId: string, summary?: ProjectSourceSummary) {
+export function useWorkbenchSourceDetail(projectId: number | undefined, sourceId: string, summary?: ProjectSourceSummary) {
   return useQuery({
     queryKey: queryKeys.workbench.source(projectId, sourceId, summary?.status, summary?.updated_at),
-    queryFn: async ({ signal }) => (await api.get<ProjectSourceDetail>(sourceUrl(projectId, sourceId), { signal })).data,
+    queryFn: projectId === undefined ? skipToken : async ({ signal }) =>
+      (await api.get<ProjectSourceDetail>(sourceUrl(projectId, sourceId), { signal })).data,
     refetchInterval: query => query.state.data && sourceIsProcessing(query.state.data) ? 2500 : false,
   });
 }

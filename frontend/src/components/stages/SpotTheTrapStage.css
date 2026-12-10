@@ -1,0 +1,83 @@
+.lesson-stages .stage-trap-instruction {
+  margin-bottom: 10px;
+  color: var(--stage-ink);
+  font-size: 13.5px;
+  font-weight: 700;
+}
+
+.lesson-stages .stage-trap-note {
+  padding: 20px 22px;
+  border: 1.5px solid var(--stage-line);
+  border-radius: 18px;
+  background: var(--stage-surface);
+  color: var(--stage-ink);
+  box-shadow: var(--stage-shadow-sm);
+  font-size: 15px;
+  line-height: 1.9;
+  overflow-wrap: anywhere;
+}
+
+.lesson-stages .stage-trap-segment {
+  padding: 3px 6px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: var(--stage-surface-soft);
+  cursor: pointer;
+  transition: background 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+
+.lesson-stages .stage-trap-segment:hover:not([aria-disabled="true"]) {
+  border-color: var(--stage-accent-border);
+  background: var(--stage-accent-soft);
+}
+
+.lesson-stages .stage-trap-segment:focus-visible {
+  outline: 2px solid var(--stage-accent);
+  outline-offset: 2px;
+}
+
+.lesson-stages .stage-trap-segment[aria-disabled="true"] {
+  cursor: default;
+}
+
+.lesson-stages .stage-trap-segment.wrong-pick {
+  border-color: var(--stage-rose-border);
+  background: var(--stage-rose-soft);
+  color: var(--stage-rose);
+}
+
+.lesson-stages .stage-trap-segment.caught {
+  border-color: var(--stage-emerald);
+  background: var(--stage-emerald-soft);
+  color: #065f46;
+  font-weight: 600;
+  text-decoration: line-through;
+}
+
+.lesson-stages .stage-transfer-feedback {
+  padding-top: 4px;
+  color: var(--stage-rose);
+  font-size: 13px;
+}
+
+.lesson-stages .stage-trap-feedback {
+  margin-top: 10px;
+  color: var(--stage-amber);
+  font-size: 13.5px;
+}
+
+.lesson-stages .stage-transfer-feedback:empty {
+  position: absolute;
+  padding: 0;
+}
+
+.lesson-stages .stage-trap-feedback:empty {
+  margin: 0;
+}
+
+.lesson-stages .stage-transfer-feedback.success,
+.lesson-stages .stage-trap-feedback.success {
+  color: var(--stage-emerald);
+}

@@ -1,27 +1,29 @@
 import { t, useLocale } from '@/i18n';
 import { useEffect, useMemo, useState } from 'react';
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useMutationState, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowClockwise, Path, Plus, Spinner, TreeStructure } from '@phosphor-icons/react';
 import { useAuthStore } from '@/store/useAuthStore';
 import { queryKeys } from '@/lib/queryKeys';
 import {
   cancelKnowledgeBuild,
   createKnowledgeBuild,
-  getKnowledgeBuildDetail,
   getKnowledgeBuildStatus,
   listKnowledgeBuilds,
+  prioritizeBlock,
   resumeKnowledgeBuild,
 } from '@/lib/knowledgeBuilderApi';
 import {
-  BUILD_ARCHETYPE_LABELS, BUILD_STAGE_LABELS, BUILD_STOP_LABELS, isBuildArchetype,
-  type BuildArchetype, type BuildStatus, type BuildSummary, type RequirementsDraft,
+  BUILD_STAGE_LABELS, BUILD_STOP_LABELS,
+  type BaselineLevel, type BuildStatus, type BuildSummary, type IntentMode, type KnowledgeTreeBuildDetail,
 } from '@/types/knowledgeBuilder';
-import { KnowledgeIntakeWizard } from '@/components/KnowledgeIntakeWizard';
 import { KnowledgeBuildProgress } from '@/components/KnowledgeBuildProgress';
+import { KnowledgeColdStartAnchors } from '@/components/ProjectKnowledgeIntake';
+import { KnowledgeGraphAdjust } from '@/components/ProjectKnowledgeGraph';
 import { useXiaoYuChat } from '@/pages/xiaoyu/xiaoYuChatContext';
 import api from '@/lib/api';
 import { normalizeApiError } from '@/lib/apiError';
+import { useProjectKnowledgeBuild } from '@/lib/projectKnowledgeGraph';
 import { learningKey, learningUrl, useProjectLearning, type ProjectLearning } from '@/lib/projectLearning';
 import { KnowledgeBuilderGraph } from '@/components/KnowledgeBuilderGraph';
 import { BlockStudyDialog } from '@/components/BlockStudyDialog';
@@ -41,11 +43,15 @@ import '../styles/knowledge-builder.css';
 const STATUS_LABEL: Record<BuildStatus, string> = {
   PENDING: '等待中',
   RUNNING: '构建中',
+  STREAMING: '知识块生长中',
   COMPLETED: '已完成',
   FAILED: '失败',
   PAUSED: '已暂停',
   CANCELLED: '已取消',
 };
+
+const isBuilding = (status?: BuildStatus) => status === 'PENDING' || status === 'RUNNING' || status === 'STREAMING';
+const priorityMutationKey = ['standalone-graph-prioritize'];
 
 function extractApiError(error: unknown): string {
   if (typeof error === 'object' && error !== null && 'response' in error) {
@@ -79,7 +85,10 @@ export default function KnowledgeBuilder() {
   const [planningError, setPlanningError] = useState('');
   const [createOpen, setCreateOpen] = useState(searchParams.get('create') === '1');
   const [newSubject, setNewSubject] = useState(searchParams.get('subject') || '');
-  const [newArchetype, setNewArchetype] = useState<BuildArchetype>('auto');
+  const [intent, setIntent] = useState<IntentMode>('quick_concept');
+  const [baseline, setBaseline] = useState<BaselineLevel>('beginner');
+  const [customNote, setCustomNote] = useState('');
+  const [freshBuildId, setFreshBuildId] = useState<string>();
   const [formError, setFormError] = useState<string | null>(null);
 
   const listQuery = useQuery({
@@ -119,6 +128,8 @@ export default function KnowledgeBuilder() {
     const statusKey = queryKeys.knowledgeBuilder.status(build.id);
     await queryClient.cancelQueries({ queryKey: statusKey });
     queryClient.setQueryData(statusKey, build);
+    queryClient.setQueryData<KnowledgeTreeBuildDetail>(queryKeys.knowledgeBuilder.detail(build.id),
+      tree => tree && { ...tree, ...build });
     void queryClient.invalidateQueries({ queryKey: queryKeys.knowledgeBuilder.list(userId) });
   };
   const resumeMutation = useMutation({ mutationFn: resumeKnowledgeBuild, onSuccess: updateBuildStatus });
@@ -128,8 +139,7 @@ export default function KnowledgeBuilder() {
     activeBuildId &&
       (resumeMutation.variables === activeBuildId ||
         !selectedFromList ||
-        selectedFromList.status === 'PENDING' ||
-        selectedFromList.status === 'RUNNING')
+        (isBuilding(selectedFromList.status) && selectedFromList.requirements.streaming_cold_start !== true))
   );
 
   const statusQuery = useQuery({
@@ -138,25 +148,35 @@ export default function KnowledgeBuilder() {
     enabled: shouldPollStatus,
     refetchInterval: query => {
       const status = query.state.data?.status ?? selectedFromList?.status;
-      return status === 'PENDING' || status === 'RUNNING' ? 3000 : false;
+      return isBuilding(status) ? 3000 : false;
     },
   });
 
-  const effectiveSummary: BuildSummary | null = statusQuery.data ?? selectedFromList;
+  const summary = statusQuery.data ?? selectedFromList;
+  const streamingBuild = summary?.requirements.streaming_cold_start === true;
+  const detailEnabled = Boolean(activeBuildId && (summary?.status === 'COMPLETED' ||
+    summary?.status === 'STREAMING' || (streamingBuild && isBuilding(summary?.status))));
+  const detailQuery = useProjectKnowledgeBuild(detailEnabled ? activeBuildId ?? undefined : undefined);
+  const effectiveSummary = (detailEnabled ? detailQuery.data : undefined) ?? summary;
   const currentStageLabel = BUILD_STAGE_LABELS.get(effectiveSummary?.current_stage ?? '');
 
   useEffect(() => {
     if (!activeBuildId) return;
-    if (statusQuery.data?.status === 'COMPLETED' && selectedFromList?.status !== 'COMPLETED') {
+    if (effectiveSummary?.status === 'COMPLETED' && selectedFromList?.status !== 'COMPLETED') {
       void queryClient.invalidateQueries({ queryKey: queryKeys.knowledgeBuilder.list(userId) });
       void queryClient.invalidateQueries({ queryKey: queryKeys.knowledgeBuilder.detail(activeBuildId) });
     }
-  }, [activeBuildId, queryClient, selectedFromList?.status, statusQuery.data?.status, userId]);
+  }, [activeBuildId, effectiveSummary?.status, queryClient, selectedFromList?.status, userId]);
 
-  const detailQuery = useQuery({
-    queryKey: queryKeys.knowledgeBuilder.detail(activeBuildId ?? ''),
-    queryFn: ({ signal }) => getKnowledgeBuildDetail(activeBuildId!, signal),
-    enabled: Boolean(activeBuildId && effectiveSummary?.status === 'COMPLETED'),
+  const priorityMutation = useMutation({
+    mutationKey: priorityMutationKey,
+    mutationFn: ({ buildId, blockId }: { buildId: string; blockId: number }) => prioritizeBlock(buildId, blockId),
+    onSettled: (_data, _error, { buildId }) =>
+      queryClient.invalidateQueries({ queryKey: queryKeys.knowledgeBuilder.detail(buildId) }),
+  });
+  const pendingPriorityIds = useMutationState({
+    filters: { mutationKey: priorityMutationKey, status: 'pending' },
+    select: mutation => mutation.state.variables as { buildId: string; blockId: number },
   });
 
   const createMutation = useMutation({
@@ -164,8 +184,12 @@ export default function KnowledgeBuilder() {
     onSuccess: created => {
       setCreateOpen(false);
       setNewSubject('');
-      setNewArchetype('auto');
+      setIntent('quick_concept');
+      setBaseline('beginner');
+      setCustomNote('');
       setFormError(null);
+      setFreshBuildId(created.id);
+      queryClient.setQueryData(queryKeys.knowledgeBuilder.status(created.id), created);
       void queryClient.invalidateQueries({ queryKey: queryKeys.knowledgeBuilder.list(userId) });
       const params = new URLSearchParams(searchParams); params.delete('create'); params.delete('subject');
       navigate({ pathname: `/xiaoyu/knowledge-builder/${encodeURIComponent(created.id)}`, search: params.toString() });
@@ -175,13 +199,16 @@ export default function KnowledgeBuilder() {
     },
   });
 
-  const submitBuild = (requirements?: RequirementsDraft) => {
+  const submitBuild = () => {
     const subject = newSubject.trim();
     if (!subject || createMutation.isPending) return;
     setFormError(null);
-    const recommended = requirements?.recommended_archetype;
-    const archetype = newArchetype === 'auto' && isBuildArchetype(recommended) ? recommended : newArchetype;
-    createMutation.mutate({ subject, archetype, ...(requirements ? { requirements } : {}) });
+    createMutation.mutate({
+      subject,
+      intent_mode: intent,
+      baseline_level: baseline,
+      ...(customNote.trim() ? { custom_note: customNote.trim() } : {}),
+    });
   };
 
   const resumeError = resumeMutation.variables === effectiveSummary?.id && resumeMutation.isError
@@ -244,7 +271,10 @@ export default function KnowledgeBuilder() {
             : []),
         ]}
         onValueChange={nextId => {
-          if (nextId) navigate({ pathname: `/xiaoyu/knowledge-builder/${encodeURIComponent(nextId)}`, search: searchParams.toString() });
+          if (nextId) {
+            setFreshBuildId(undefined);
+            navigate({ pathname: `/xiaoyu/knowledge-builder/${encodeURIComponent(nextId)}`, search: searchParams.toString() });
+          }
         }}
       />
     </div>
@@ -273,11 +303,11 @@ export default function KnowledgeBuilder() {
         <DialogHeader>
           <DialogTitle>{t('新建知识结构图谱')}</DialogTitle>
           <DialogDescription>
-            {t('先明确学习需求与基础，再规划知识块和前置关系，逐块生成知识点与学习步骤。也可以跳过问答直接构建。')}
+            {t('选好学习目标和已有基础，即可开始。')}
           </DialogDescription>
         </DialogHeader>
 
-        <div className="space-y-4">
+        <form className="space-y-4" onSubmit={event => { event.preventDefault(); submitBuild(); }}>
           <div className="space-y-1.5">
             <label htmlFor="kb-new-subject" className="text-sm font-medium text-foreground">
               {t('学科 / 科目名称')}
@@ -288,26 +318,20 @@ export default function KnowledgeBuilder() {
               value={newSubject}
               onChange={e => setNewSubject(e.target.value)}
               placeholder={t('例如：公司理财 · 资本结构 / 基金从业《私募股权》')}
-              maxLength={120}
+              maxLength={200}
               autoFocus
             />
           </div>
 
+          <KnowledgeColdStartAnchors intent={intent} baseline={baseline} onIntentChange={setIntent}
+            onBaselineChange={setBaseline} disabled={createMutation.isPending} />
           <div className="space-y-1.5">
-            <label htmlFor="kb-new-archetype" className="text-sm font-medium text-foreground">
-              {t('学科结构范式')}
+            <label htmlFor="kb-new-note" className="text-sm font-medium text-foreground">
+              {t('补充范围')}
             </label>
-            <AppleSelect
-              id="kb-new-archetype"
-              ariaLabel={t('学科结构范式')}
-              value={newArchetype}
-              onValueChange={val => setNewArchetype(val as BuildArchetype)}
-              options={Object.entries(BUILD_ARCHETYPE_LABELS).map(([value, label]) => ({
-                value,
-                label: t(label),
-              }))}
-              className="w-full"
-            />
+            <Input id="kb-new-note" value={customNote} onChange={event => setCustomNote(event.target.value)}
+              maxLength={200} disabled={createMutation.isPending}
+              placeholder={t('可选：补充具体范围，如“只看第 3–5 章”')} />
           </div>
 
           {formError && (
@@ -316,13 +340,10 @@ export default function KnowledgeBuilder() {
             </p>
           )}
 
-          <Button type="button" variant="outline" disabled={createMutation.isPending || !newSubject.trim()}
-            onClick={() => submitBuild()}>
-            {t('跳过问答，直接默认构建')}
+          <Button type="submit" disabled={createMutation.isPending || !newSubject.trim()}>
+            {t('⚡ 3 秒开局 →')}
           </Button>
-          <KnowledgeIntakeWizard key={newSubject.trim()} subject={newSubject} archetype={newArchetype} building={createMutation.isPending}
-            onBuild={submitBuild} />
-        </div>
+        </form>
       </DialogContent>
     </Dialog>
   );
@@ -371,30 +392,43 @@ export default function KnowledgeBuilder() {
     return <Navigate to={`/xiaoyu?${params}`} replace />;
   }
 
-  // Render full 431 v3 interactive graph when completed detail data is ready.
-  if (effectiveSummary?.status === 'COMPLETED' && detailQuery.data) {
+  const complete = effectiveSummary?.status === 'COMPLETED';
+  if (detailQuery.data && (complete || (isBuilding(effectiveSummary?.status) && detailQuery.data.blocks.length > 0))) {
     return (
       <div className="kb-unified-workspace">
         <KnowledgeBuilderGraph
           key={detailQuery.data.id}
           tree={detailQuery.data}
           headerLeftSlot={<div className="kb-page-heading">{workspaceTabs}{buildPicker}</div>}
-          headerRightSlot={createButton}
+          headerRightSlot={<>
+            <KnowledgeGraphAdjust tree={detailQuery.data} onBegin={() => {
+              setFreshBuildId(undefined);
+              setSelection({ buildId: activeBuildId, blocks: new Set() });
+            }} />
+            {createButton}
+          </>}
+          autoEnterEntryBlock={freshBuildId === detailQuery.data.id}
+          onEntryAutoEnterHandled={() => setFreshBuildId(undefined)}
+          onPrioritizeBlock={id => priorityMutation.mutate({ buildId: detailQuery.data.id, blockId: id })}
+          pendingPriorityBlockIds={new Set(pendingPriorityIds.filter(item => item.buildId === detailQuery.data.id).map(item => item.blockId))}
           blockProgress={projectQuery.data?.knowledge?.builder?.build_id === detailQuery.data.id
             ? Object.fromEntries(projectQuery.data.knowledge.nodes.flatMap(node => (node.builder_block_ids || []).map(id => [id, node.learning_status || 'unassessed']))) : undefined}
-          selectedBlockIds={selectedBlocks}
-          onToggleBlockSelection={id => setSelection(current => {
+          selectedBlockIds={complete ? selectedBlocks : undefined}
+          onToggleBlockSelection={complete ? id => setSelection(current => {
             const blocks = new Set(current.blocks);
             if (blocks.has(id)) blocks.delete(id);
             else blocks.add(id);
             return { buildId: activeBuildId, blocks };
-          })}
+          }) : undefined}
           onStudyBlock={(blockId, atomId = null) => {
             setStudyBlockId(blockId);
             setStudyAtomId(atomId ?? null);
           }}
         />
-        {selectedBlocks.size > 0 && (
+        {priorityMutation.isError && priorityMutation.variables?.buildId === detailQuery.data.id && (
+          <p className="kb-status" role="alert">{t('知识块暂时无法优先生成，请重试。')}</p>
+        )}
+        {complete && selectedBlocks.size > 0 && (
           <div className="kb-selection-dock" role="region" aria-label={t('已选知识块操作')}>
             <span aria-live="polite">{t('已选择 {0} 个目标学习块', { 0: selectedBlocks.size })}</span>
             <Button
@@ -447,6 +481,7 @@ export default function KnowledgeBuilder() {
           key={`${detailQuery.data.id}:${block.id}`} tree={detailQuery.data} block={block}
           project={projectQuery.data}
           initialAtomId={studyAtomId}
+          enableMicroLessons={streamingBuild && block.is_entry_block ? true : undefined}
           onClose={() => {
             setStudyBlockId(null);
             setStudyAtomId(null);
@@ -510,17 +545,19 @@ export default function KnowledgeBuilder() {
               {t('立即新建学科')}
             </Button>
           </div>
-        ) : effectiveSummary.status === 'PENDING' || effectiveSummary.status === 'RUNNING' ? (
+        ) : isBuilding(effectiveSummary.status) && !detailQuery.isError ? (
           <div className="kb-state-card">
             <Spinner size={28} className="animate-spin mx-auto mb-3 opacity-80" />
             <h2>{t('正在构建《{0}》', { 0: effectiveSummary.subject })}</h2>
             <p>
-              {t('当前阶段：{0}（每 3 秒自动刷新进度）', {
-                0: t(currentStageLabel ?? (effectiveSummary.status === 'PENDING' ? '等待后台任务启动' : '正在构建知识图谱…')),
-              })}
+              {streamingBuild
+                ? t(currentStageLabel ?? '正在勾画图谱…')
+                : t('当前阶段：{0}（每 3 秒自动刷新进度）', {
+                  0: t(currentStageLabel ?? (effectiveSummary.status === 'PENDING' ? '等待后台任务启动' : '正在构建知识图谱…')),
+                })}
             </p>
             <KnowledgeBuildProgress build={effectiveSummary} />
-            <Button type="button" variant="outline" onClick={() => void statusQuery.refetch()}>
+            <Button type="button" variant="outline" onClick={() => void (detailEnabled ? detailQuery : statusQuery).refetch()}>
               <ArrowClockwise size={15} className="mr-1.5" />
               {t('立即刷新状态')}
             </Button>

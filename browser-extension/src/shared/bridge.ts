@@ -1,5 +1,5 @@
 import type {
-  ActiveVideoDescriptor, CaptureContextResult, PageCollectSnapshot, VideoPlatform,
+  ActiveVideoDescriptor, CaptureContextResult, PageCollectSnapshot, TranscriptSegmentItem, VideoPlatform,
   WorkbenchCaptureResult, WorkbenchVideoSnapshot,
 } from './types';
 
@@ -13,6 +13,11 @@ export const UNIMIND_CAPTURE_SOURCE_FOR_WORKBENCH = 'UNIMIND_CAPTURE_SOURCE_FOR_
 export const UNIMIND_COLLECT_WORKBENCH_VIDEO = 'UNIMIND_COLLECT_WORKBENCH_VIDEO';
 export const UNIMIND_AUTH_SYNC = 'UNIMIND_AUTH_SYNC';
 export const UNIMIND_TOGGLE_TAB_AUDIO = 'UNIMIND_TOGGLE_TAB_AUDIO';
+export const VIDEO_GET_PLAYBACK = 'VIDEO_GET_PLAYBACK';
+export const VIDEO_PAUSE = 'VIDEO_PAUSE';
+export const VIDEO_RESUME = 'VIDEO_RESUME';
+export const VIDEO_COLLECT_RESCUE_TRANSCRIPT = 'VIDEO_COLLECT_RESCUE_TRANSCRIPT';
+export const TIMELINE_MARK_CONQUERED = 'TIMELINE_MARK_CONQUERED';
 
 interface MessagePayloads {
   [UNIMIND_VIDEO_STATE_CHANGED]: ActiveVideoDescriptor | null;
@@ -25,6 +30,16 @@ interface MessagePayloads {
   [UNIMIND_COLLECT_WORKBENCH_VIDEO]: undefined;
   [UNIMIND_AUTH_SYNC]: { serverOrigin?: string } | undefined;
   [UNIMIND_TOGGLE_TAB_AUDIO]: { tabId?: number; enabled: boolean };
+  [VIDEO_GET_PLAYBACK]: { videoKey: string };
+  [VIDEO_PAUSE]: { videoKey: string };
+  [VIDEO_RESUME]: { videoKey: string };
+  [VIDEO_COLLECT_RESCUE_TRANSCRIPT]: { videoKey: string; seconds: number };
+  [TIMELINE_MARK_CONQUERED]: {
+    videoKey: string;
+    seconds: number;
+    conceptTitle: string;
+    kind?: 'bookmark' | 'conquered';
+  };
 }
 
 export interface MessageResponses {
@@ -38,6 +53,11 @@ export interface MessageResponses {
   [UNIMIND_COLLECT_WORKBENCH_VIDEO]: WorkbenchVideoSnapshot | null;
   [UNIMIND_AUTH_SYNC]: { token: string | null };
   [UNIMIND_TOGGLE_TAB_AUDIO]: { enabled: boolean; error?: string };
+  [VIDEO_GET_PLAYBACK]: { currentTime: number; paused: boolean; conqueredCount: number } | null;
+  [VIDEO_PAUSE]: { ok: true; currentTime: number; wasPaused: boolean } | { ok: false };
+  [VIDEO_RESUME]: { ok: boolean };
+  [VIDEO_COLLECT_RESCUE_TRANSCRIPT]: { segments: TranscriptSegmentItem[] } | null;
+  [TIMELINE_MARK_CONQUERED]: { ok: true; conqueredCount: number } | { ok: false };
 }
 
 export type MessageType = keyof MessagePayloads;
@@ -50,7 +70,12 @@ type TabMessageType =
   | typeof UNIMIND_GET_ACTIVE_VIDEO
   | typeof UNIMIND_COLLECT_PAGE_SNAPSHOT
   | typeof UNIMIND_COLLECT_WORKBENCH_VIDEO
-  | typeof UNIMIND_SEEK_VIDEO;
+  | typeof UNIMIND_SEEK_VIDEO
+  | typeof VIDEO_GET_PLAYBACK
+  | typeof VIDEO_PAUSE
+  | typeof VIDEO_RESUME
+  | typeof VIDEO_COLLECT_RESCUE_TRANSCRIPT
+  | typeof TIMELINE_MARK_CONQUERED;
 type RuntimeMessageType = Exclude<MessageType, TabMessageType>;
 type MessageArgs<Type extends MessageType> = undefined extends MessagePayloads[Type]
   ? [payload?: MessagePayloads[Type]]

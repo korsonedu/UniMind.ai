@@ -3,8 +3,9 @@ from uuid import uuid4
 from rest_framework.test import APITestCase
 
 from ai_assistant.models import AIChatMessage, Bot, Conversation, ConversationProject, LearningKnowledgeMap, LearningKnowledgeVersion, ProjectLearning
+from ai_assistant.services.state.knowledge.knowledge_build_path import sync_streaming_project_path
 from ai_assistant.views_projects import learning_activity_metadata
-from knowledge_builder.models import BlockStep, KnowledgeTreeBuild, LearningBlock
+from knowledge_builder.models import BlockEdge, BlockStep, KnowledgeTreeBuild, LearningBlock
 from users.models import User
 
 
@@ -72,3 +73,45 @@ class ProjectBlockConversationsTest(APITestCase):
         activity = learning_activity_metadata(request, legacy.conversation_id)['learning_activity']
         self.assertEqual(activity['kind'], 'block')
         self.assertEqual(activity['content']['steps'][0]['step_title'], '定义域识别')
+
+    def test_ready_streaming_block_keeps_its_conversation_and_stage_as_the_path_grows(self):
+        self.build.status = KnowledgeTreeBuild.Status.STREAMING
+        self.build.save(update_fields=['status'])
+        BlockStep.objects.create(block=self.block, step_index=1, step_title='定义域识别', step_role='foundation')
+        next_block = LearningBlock.objects.create(build=self.build, code='B2', short_title='值域',
+            layer=2, materialization_status=LearningBlock.MaterializationStatus.SKELETON)
+        BlockEdge.objects.create(build=self.build, from_block=self.block, to_block=next_block, edge_kind='unidirectional')
+        previous_plan = {'goal': '阅读函数史', 'stages': []}
+        state = ProjectLearning.objects.create(project=self.project, plan=previous_plan)
+        sync_streaming_project_path(self.build)
+        state.refresh_from_db()
+        self.assertEqual(state.status, 'active')
+        self.assertEqual(self.project.learning_events.get(kind='plan').content['previous_plan'], previous_plan)
+        version_id = state.plan['knowledge_path']['version_id']
+        stage_id = state.current_stage
+        self.assertEqual(self.open_block(self.project, next_block).status_code, 404)
+        another = ConversationProject.objects.create(user=self.user, name='其他项目')
+        self.assertEqual(self.open_block(another, self.block).status_code, 404)
+
+        opened = self.open_block(self.project, self.block)
+        self.assertEqual(opened.status_code, 200, opened.data)
+        self.assertEqual(opened.data['learning_activity'], {'block_id': self.block.pk, 'stage_id': stage_id, 'version_id': version_id})
+        request = type('Request', (), {'user': self.user, 'data': {}})
+        activity = learning_activity_metadata(request, opened.data['conversation_id'])['learning_activity']
+        self.assertEqual(activity['content']['steps'][0]['step_title'], '定义域识别')
+        state.feedback = '掌握了定义域'
+        state.save(update_fields=['feedback'])
+
+        next_block.materialization_status = LearningBlock.MaterializationStatus.READY
+        next_block.save(update_fields=['materialization_status'])
+        self.build.status = KnowledgeTreeBuild.Status.COMPLETED
+        self.build.save(update_fields=['status'])
+        sync_streaming_project_path(self.build)
+        state.refresh_from_db()
+        self.assertEqual(state.plan['knowledge_path']['version_id'], version_id)
+        self.assertEqual(state.current_stage, stage_id)
+        self.assertEqual(state.feedback, '掌握了定义域')
+        self.assertEqual(state.plan['stages'][1]['prerequisites'], [stage_id])
+        reopened = self.open_block(self.project, self.block)
+        self.assertEqual(reopened.data['conversation_id'], opened.data['conversation_id'])
+        self.assertEqual(reopened.data['learning_activity'], opened.data['learning_activity'])

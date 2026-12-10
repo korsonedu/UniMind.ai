@@ -6,17 +6,23 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 from ai_assistant.models import ConversationProject, ProjectLearning, ProjectLearningEvent, ProjectLearningTask
 from ai_assistant.services.learning_tasks import create_task, task_data
 from ai_assistant.services.ulr_config import standalone_ulr
-from .block_study import visible_block_resources, _assignments, _clean_question, _generate_question, _hash, _knowledge_points
+from .block_study import (
+    _assignments, _clean_question, _generate_question, _hash, _knowledge_points,
+    ensure_block_assessment_path, visible_block_resources,
+)
 from .intake import _bank_question
+from .models import LearningBlock
 from quizzes.models import Question
+from quizzes.services.question_normalizer import normalize_objective_answer, normalize_options
 
 
 IN_PROGRESS = ('pending', 'running')
 
 
-def context(user, block, project_id):
+def context(user, block, project_id, *, lock_state=False):
     project = get_object_or_404(ConversationProject, pk=project_id, user=user)
-    state = get_object_or_404(ProjectLearning, project=project)
+    states = ProjectLearning.objects.select_for_update() if lock_state else ProjectLearning.objects
+    state = get_object_or_404(states, project=project)
     path = state.plan.get('knowledge_path') or {}
     from ai_assistant.services.learning_knowledge import owned_version
     if not path.get('version_id'):
@@ -36,20 +42,59 @@ def latest(project, block, version):
         content__block_id=block.pk, content__version_id=version.pk).order_by('-pk').first()
 
 
-def assessment_data(event):
+def record_assessment_grade(task, result, snapshot):
+    if not task.knowledge_version_id or not task.node_id:
+        return
+    groups = task.project.learning_events.filter(kind='block_assessment',
+        content__version_id=task.knowledge_version_id, content__node_id=task.node_id).values_list('content', flat=True)
+    for group in groups:
+        item = next((item for item in group['items'] if item['task_id'] == str(task.pk)), None)
+        if item is not None:
+            break
+    else:
+        return
+    if snapshot['q_type'] == 'objective' and not result.is_correct:
+        _archive_assessment_pitfall(task, result, snapshot, group['block_id'], item['atom_name'])
+    from .block_retention import schedule_assessment_review
+    schedule_assessment_review(task.project, group)
+
+
+def _archive_assessment_pitfall(task, result, snapshot, block_id, atom_name):
+    block_code = LearningBlock.objects.filter(pk=block_id).values_list('code', flat=True).first()
+    if not block_code:
+        return
+    options = normalize_options(snapshot['options'])
+    selected = normalize_objective_answer(result.user_answer, options)
+    expected = normalize_objective_answer(snapshot['correct_answer'], options)
+    lines = [snapshot['text'], f'我当时选了：{options.get(selected) or result.user_answer}',
+             f'正确选项：{options.get(expected) or snapshot["correct_answer"]}', result.analysis or snapshot.get('ai_answer')]
+    from .stage_signals import _request_key, archive_pitfall
+    archive_pitfall(task.project, block_code, f'{block_code} · {atom_name}',
+                    '\n\n'.join(line for line in lines if line), _request_key('assessment_pitfall', result.pk))
+
+
+def assessment_passed(manifest, ratios):
+    core = [ratios[item['task_id']] for item in manifest if item['membership_type'] == 'core']
+    return bool(core and min(core) >= .75 and sum(ratios.values()) / len(ratios) >= .75)
+
+
+def assessment_data(event, *, sync_results=True):
     if not event:
         return None
     tasks = {str(task.pk): task for task in ProjectLearningTask.objects.filter(project=event.project,
         pk__in=[item['task_id'] for item in event.content['items']]).select_related('project', 'exam')}
-    items = [{**item, 'task': task_data(tasks[item['task_id']])} for item in event.content['items'] if item['task_id'] in tasks]
+    items = [{**item, 'task': task_data(tasks[item['task_id']], sync_results=sync_results)}
+             for item in event.content['items'] if item['task_id'] in tasks]
     complete = len(items) == len(event.content['items']) and all(item['task']['status'] == 'completed' for item in items)
-    ratios = [item['task']['summary']['total_score'] / item['task']['summary']['max_score'] for item in items
-              if item['task']['summary'] and item['task']['summary']['max_score'] and item['task']['status'] == 'completed']
-    accuracy = sum(ratios) / len(ratios) if complete and ratios else None
-    core = [item for item in items if item['membership_type'] == 'core']
-    core_passed = complete and bool(core) and all(item['task']['summary']['total_score'] / item['task']['summary']['max_score'] >= .75 for item in core)
+    ratios = {item['task_id']: item['task']['summary']['total_score'] / item['task']['summary']['max_score'] for item in items
+              if item['task']['summary'] and item['task']['summary']['max_score'] and item['task']['status'] == 'completed'}
+    accuracy = sum(ratios.values()) / len(ratios) if complete and ratios else None
+    passed = complete and len(ratios) == len(items) and assessment_passed(event.content['items'], ratios)
+    from .block_retention import assessment_review
+    review = assessment_review(event.project, event.content['build_id'], event.content['block_id']) if passed else None
     return {'id': event.pk, 'block_id': event.content['block_id'], 'mode': event.content['mode'], 'items': items,
-            'complete': complete, 'accuracy': accuracy, 'passed': bool(core_passed and accuracy is not None and accuracy >= .75)}
+            'complete': complete, 'accuracy': accuracy, 'passed': passed,
+            'review_due_at': review.content['due_at'] if review else None}
 
 
 def complete_preparation(preparation, assessment):
@@ -67,7 +112,7 @@ def generate_assessment(preparation, block):
     previous = latest(project, block, version)
     if previous and not retest:
         return complete_preparation(preparation, previous)
-    if previous and not assessment_data(previous)['complete']:
+    if previous and not assessment_data(previous, sync_results=False)['complete']:
         raise ValidationError('请先完成或恢复当前检测的批改，再安排换题检验。')
     from users.feature_access import has_learning_feature
     if not has_learning_feature(user, 'quiz.exam'):
@@ -146,7 +191,8 @@ def generate_assessment(preparation, block):
                 args['question_ids'] = [item['question_id']]
             else:
                 args['definition'] = dict(prompt=item['stem'], response_type='objective' if item['q_type'] == 'objective' else 'calculation' if item['subjective_type'] == 'calculate' else 'reasoning',
-                    options=item['options'], reference_answer=item['correct_answer'], criteria=[item['grading_points'] or '按标准答案比对。'], sources=list(sources))
+                    options=item['options'], reference_answer=item['correct_answer'], explanation=item.get('explanation', '')[:8000],
+                    criteria=[item['grading_points'] or '按标准答案比对。'], sources=list(sources))
             task = create_task(project, args)
             items.append(dict(task_id=str(task.pk), atom_id=row.atom_id, atom_name=row.atom.name,
                               membership_type=row.membership_type, q_type=item['q_type']))
@@ -170,9 +216,11 @@ def enqueue_preparation(event_id, queued):
 def block_assessment(user, block, project_id, *, action='read', mode='objective', retest=False):
     from django.utils import timezone
     from users.feature_access import has_learning_feature
-    project, state, version, node, stage = context(user, block, project_id)
+
     with transaction.atomic():
-        ProjectLearning.objects.select_for_update().get(project=project)
+        if action == 'generate':
+            ensure_block_assessment_path(user, block, project_id)
+        project, state, version, node, stage = context(user, block, project_id, lock_state=True)
         preparation = ProjectLearningEvent.objects.filter(project=project, kind='block_prepare',
             content__block_id=block.pk, content__version_id=version.pk).order_by('-pk').first()
         if preparation and preparation.content['status'] in IN_PROGRESS:
@@ -185,11 +233,10 @@ def block_assessment(user, block, project_id, *, action='read', mode='objective'
                 else:
                     preparation.refresh_from_db()
         event = latest(project, block, version)
-        if action == 'generate' and not (preparation and preparation.content['status'] in IN_PROGRESS) and (not event or retest):
+        if (action == 'generate' and not (preparation and preparation.content['status'] in IN_PROGRESS)
+                and (event is None or (retest and assessment_data(event, sync_results=False)['complete']))):
             if not has_learning_feature(user, 'quiz.exam'):
                 raise PermissionDenied('当前账号尚未开放习题训练。')
-            if event and not assessment_data(event)['complete']:
-                raise ValidationError('请先完成或恢复当前检测的批改，再安排换题检验。')
             retry = (preparation and preparation.content.get('queue_retryable')
                      and (preparation.content['mode'], preparation.content['retest']) == (mode, retest))
             native = standalone_ulr()
@@ -203,8 +250,10 @@ def block_assessment(user, block, project_id, *, action='read', mode='objective'
             else:
                 preparation = ProjectLearningEvent.objects.create(project=project, kind='block_prepare', content=queued)
             enqueue_preparation(preparation.pk, queued)
-    if not preparation:
-        return {'assessment': assessment_data(event), 'preparation': None}
-    status = preparation.content['status']
-    return {'assessment': assessment_data(event), 'preparation': {'status': 'pending' if status in IN_PROGRESS else status,
-                                                                 'error': preparation.content['error']}}
+    from .stage_signals import pitfall_archive
+    assessment = assessment_data(event)
+    progress = None
+    if preparation:
+        status = preparation.content['status']
+        progress = {'status': 'pending' if status in IN_PROGRESS else status, 'error': preparation.content['error']}
+    return {'assessment': assessment, 'preparation': progress, 'pitfalls': pitfall_archive(project)}

@@ -1,0 +1,221 @@
+from datetime import timedelta
+
+import pytest
+from django.utils import timezone
+from django.utils.dateparse import parse_datetime
+
+from ai_assistant.models import ConversationProject
+from knowledge_builder.models import AtomMicroLesson, BlockStep, BlockStepAtom, KnowledgeTreeBuild, LearningBlock, TreeAtomPoint, TreeModule
+from knowledge_builder.stage_signals import LESSON_EVENT, PITFALL_EVENT, REVIEW_EVENT
+from notes.models import Note
+
+pytestmark = pytest.mark.django_db
+
+
+@pytest.fixture
+def stage_context(auth_client, user):
+    project = ConversationProject.objects.create(user=user, name='金融431·货银核心')
+    build = KnowledgeTreeBuild.objects.create(
+        subject='金融431·货银核心', status=KnowledgeTreeBuild.Status.COMPLETED, created_by=user, project=project,
+    )
+    module = TreeModule.objects.create(build=build, code='M1', title='货币制度', depth=1)
+    atom = TreeAtomPoint.objects.create(
+        build=build, module=module, code='A1', name='格雷欣法则', granularity_minutes=4,
+    )
+    block = LearningBlock.objects.create(build=build, code='B001b', short_title=atom.name)
+    step = BlockStep.objects.create(block=block, step_index=1, step_title=atom.name)
+    BlockStepAtom.objects.create(step=step, atom=atom, membership_type='core')
+    lesson = AtomMicroLesson.objects.create(build=build, atom=atom, version=2, stage_script={
+        'schema_version': 'v2',
+        'stages': [{
+            'kind': 'spot_the_trap',
+            'transfer_check': {
+                'prompt': '官方汇率一美元兑六元，市场汇率一美元兑七点五元。居民会藏哪种货币？',
+                'options': [
+                    {'id': 'dollar', 'label': '美元', 'is_correct': True, 'feedback': '美元的市场购买力更高。'},
+                    {'id': 'yuan', 'label': '本币', 'is_correct': False, 'feedback': '花美元按官价支付会损失购买力。'},
+                ],
+            },
+            'trap_passage': {'segments': [
+                {'id': 'context', 'text': '两种货币按法定汇率同时流通。', 'is_bug': False},
+                {'id': 'purity', 'text': '劣币指金属成色低劣的货币。', 'is_bug': True, 'fix_note': '劣币指按官价被高估的货币。'},
+            ]},
+        }],
+    })
+    url = f'/api/knowledge-builder/{build.pk}/atoms/{atom.pk}/micro-lesson/stage-signal/'
+    context = {'project_id': project.pk, 'block_id': block.pk, 'lesson_version': lesson.version}
+    return project, lesson, url, context
+
+
+def test_pitfall_is_verified_persisted_and_repeat_safe(auth_client, user, stage_context):
+    project, _, url, context = stage_context
+    payload = {**context, 'action': 'pitfall', 'stage_index': 0, 'source': 'trap', 'item_id': 'purity'}
+    assert auth_client.post(url, {**payload, 'item_id': 'context'}, format='json').status_code == 400
+    capture = auth_client.post(url, payload, format='json')
+    assert capture.status_code == 200, capture.data
+    repeated = auth_client.post(url, payload, format='json')
+    assert repeated.data == capture.data
+    note = Note.objects.get(user=user)
+    assert note.notebook.parent.name == '自动防坑档案'
+    assert note.capture_project_id == project.pk
+    assert note.capture_block_code == 'B001b'
+    assert note.capture_kind == Note.CaptureKind.PITFALL
+    assert '劣币指按官价被高估的货币' in note.content
+    assert list(project.learning_events.values_list('kind', flat=True)) == [PITFALL_EVENT]
+    assert auth_client.get(url, context).data['pitfalls'] == capture.data['pitfalls'] == [
+        {'id': note.pk, 'title': note.title, 'body': note.content},
+    ]
+    automatic = auth_client.post('/api/notes/auto-capture/', {
+        'kind': 'pitfall_rule', 'title': '留意同一计价单位', 'content': '换算到同一计价单位后比较。',
+        'project_id': project.pk,
+    }, format='json')
+    assert automatic.status_code == 201, automatic.data
+    assert automatic.data['notebook'] == note.notebook_id
+    assert set(automatic.data['tags']) == set(note.tags.values_list('name', flat=True))
+
+
+def test_review_uses_72h_then_verifies_a_closed_book_answer(auth_client, stage_context, monkeypatch):
+    project, lesson, url, context = stage_context
+    now = timezone.now()
+    monkeypatch.setattr('knowledge_builder.stage_signals.timezone.now', lambda: now)
+
+    def graph_progress():
+        response = auth_client.get(f'/api/ai/projects/{project.pk}/learning/')
+        assert response.status_code == 200, response.data
+        assert all(not event['kind'].startswith('stage_') for event in response.data['events'])
+        return response.data.get('stage_progress', {}).get(context['block_id'])
+
+    assert graph_progress() is None
+    complete = {'action': 'complete', 'stage_index': 0, 'choices': {
+        'transfer_option_id': 'dollar', 'trap_segment_id': 'purity',
+    }}
+    wrong_choice = {**complete, 'choices': {**complete['choices'], 'transfer_option_id': 'yuan'}}
+    assert auth_client.post(url, {**context, **wrong_choice}, format='json').status_code == 400
+    assert not project.learning_events.exists()
+    completed = auth_client.post(url, {**context, **complete}, format='json')
+    assert completed.status_code == 200, completed.data
+    assert completed.data['review_status'] == 'scheduled'
+    due_at = parse_datetime(completed.data['review_due_at'])
+    assert due_at == now + timedelta(hours=72)
+    assert 'review_question' not in completed.data
+    assert auth_client.post(url, {**context, **complete}, format='json').data == completed.data
+    assert project.learning_events.filter(kind=LESSON_EVENT).count() == 1
+    assert project.learning_events.filter(kind=REVIEW_EVENT).count() == 1
+    assert graph_progress() == {'status': 'initial', 'review_due_at': due_at.isoformat()}
+
+    extra = TreeAtomPoint.objects.create(
+        build=lesson.build, module=lesson.atom.module, code='A2', name='未学知识点', granularity_minutes=4,
+    )
+    assignment = BlockStepAtom.objects.create(
+        step=lesson.atom.block_assignment.step, atom=extra, membership_type='core',
+    )
+    assert graph_progress()['status'] == 'partial'
+    assignment.delete()
+
+    answer = {**context, 'action': 'answer_review', 'option_id': 'dollar'}
+    assert auth_client.post(url, answer, format='json').status_code == 400
+    now = due_at
+    assert graph_progress() == {'status': 'due', 'review_due_at': now.isoformat(), 'review_atom_id': lesson.atom_id}
+    due = auth_client.get(url, context).data
+    assert due['review_status'] == 'due'
+    assert due['review_question']['options'] == [
+        {'id': 'dollar', 'label': '美元'}, {'id': 'yuan', 'label': '本币'},
+    ]
+    assert 'answer' not in due['review_question']
+    assert auth_client.post(url, {**answer, 'option_id': 'missing'}, format='json').status_code == 400
+    missed = auth_client.post(url, {**answer, 'option_id': 'yuan'}, format='json')
+    assert missed.status_code == 200, missed.data
+    assert missed.data['review_outcome'] == 'incorrect'
+    assert missed.data['review_status'] == 'scheduled'
+    now = parse_datetime(missed.data['review_due_at'])
+    passed = auth_client.post(url, answer, format='json')
+    assert passed.status_code == 200, passed.data
+    assert passed.data['review_status'] == 'mastered'
+    assert passed.data['review_outcome'] == 'correct'
+    assert auth_client.post(url, answer, format='json').data == passed.data
+    assert 'review_question' not in passed.data
+    assert graph_progress() == {'status': 'mastered'}
+
+    # A refreshed teaching script does not discard completed delayed recall.
+    lesson.version += 1
+    lesson.save(update_fields=['version'])
+    assert auth_client.get(url, context).status_code == 400
+    preserved = auth_client.get(url, {**context, 'lesson_version': lesson.version})
+    assert preserved.data['review_status'] == 'mastered'
+
+
+def test_stage_context_requires_owned_project_and_block_assignment(auth_client, user, stage_context, django_user_model):
+    _, _, url, context = stage_context
+    another = django_user_model.objects.create_user(username='next-user')
+    other_project = ConversationProject.objects.create(user=another, name='其他项目')
+    unrelated_own_project = ConversationProject.objects.create(user=user, name='我的另一项目')
+    for project in (other_project, unrelated_own_project):
+        assert auth_client.get(url, {**context, 'project_id': project.pk}).status_code == 404
+    assert auth_client.get(url, {**context, 'block_id': context['block_id'] + 1}).status_code == 404
+    assert auth_client.get(url, {**context, 'lesson_version': 1}).status_code == 400
+
+
+def test_stale_lesson_or_frozen_review_source_cannot_be_read(auth_client, stage_context, monkeypatch):
+    project, lesson, url, context = stage_context
+    now = timezone.now()
+    monkeypatch.setattr('knowledge_builder.stage_signals.timezone.now', lambda: now)
+    complete = {**context, 'action': 'complete', 'stage_index': 0, 'choices': {
+        'transfer_option_id': 'dollar', 'trap_segment_id': 'purity',
+    }}
+    scheduled = auth_client.post(url, complete, format='json')
+    assert scheduled.data['review_status'] == 'scheduled'
+    now = parse_datetime(scheduled.data['review_due_at'])
+    expired_citation = {'alignment_id': 999, 'source_id': 'removed', 'source_chunk_id': 1}
+    lesson.citations = [expired_citation]
+    lesson.save(update_fields=['citations'])
+    assert auth_client.get(url, context).status_code == 404
+
+    lesson.citations = []
+    lesson.save(update_fields=['citations'])
+    # A fresh script may load while the due question still comes from superseded source text.
+    review = project.learning_events.get(kind=REVIEW_EVENT)
+    review.content['citations'] = [expired_citation]
+    review.save(update_fields=['content'])
+    state = auth_client.get(url, context)
+    assert state.data['review_status'] == 'unscheduled'
+    assert 'review_question' not in state.data
+    answer = {**context, 'action': 'answer_review', 'option_id': 'dollar'}
+    assert auth_client.post(url, answer, format='json').status_code == 400
+    fresh = auth_client.post(url, complete, format='json')
+    assert fresh.data['review_status'] == 'scheduled'
+    assert parse_datetime(fresh.data['review_due_at']) == now + timedelta(hours=72)
+    assert project.learning_events.filter(kind=REVIEW_EVENT).count() == 1
+
+
+def test_asset_sort_review_filters_keys_and_grades_all_placements(auth_client, stage_context, monkeypatch):
+    _, lesson, url, context = stage_context
+    now = timezone.now()
+    monkeypatch.setattr('knowledge_builder.stage_signals.timezone.now', lambda: now)
+    lesson.stage_script = {
+        'schema_version': 'v2',
+        'stages': [{
+            'kind': 'asset_sort', 'prompt': '资产归入哪个层次？',
+            'buckets': [
+                {'id': 'm0', 'title': '现金', 'sub': '可直接用于支付'},
+                {'id': 'm2', 'title': '准货币', 'sub': '须取出或转账才可支付'},
+            ],
+            'items': [
+                {'id': 'cash', 'label': '流通现金', 'target_bucket_id': 'm0', 'wrong_hint': '这是流通中的现金。'},
+                {'id': 'time', 'label': '定期储蓄', 'target_bucket_id': 'm2', 'wrong_hint': '须从定存中取出。'},
+            ],
+        }],
+    }
+    lesson.save(update_fields=['stage_script'])
+    correct = {'cash': 'm0', 'time': 'm2'}
+    complete = {**context, 'action': 'complete', 'stage_index': 0, 'choices': {'placements': correct}}
+    completed = auth_client.post(url, complete, format='json')
+    assert completed.status_code == 200, completed.data
+    now = parse_datetime(completed.data['review_due_at'])
+    review = auth_client.get(url, context)
+    assert review.data['review_question']['items'] == [
+        {'id': 'cash', 'label': '流通现金'}, {'id': 'time', 'label': '定期储蓄'},
+    ]
+    answer = {**context, 'action': 'answer_review'}
+    assert auth_client.post(url, {**answer, 'placements': {'cash': 'm0'}}, format='json').status_code == 400
+    result = auth_client.post(url, {**answer, 'placements': correct}, format='json')
+    assert result.data['review_status'] == 'mastered'

@@ -43,11 +43,17 @@ export function WorkbenchStudioPane({ projectId, sources, selected, motherTrees,
   onOpenIntake: (build?: ProjectMotherTreeSummary) => void;
 }) {
   const studio = useWorkbenchStudio(projectId);
-  const publishedTree = motherTrees.list.data?.find(tree => tree.status === 'COMPLETED');
+  const publishedTree = motherTrees.list.data?.find(tree => tree.status === 'COMPLETED' || tree.status === 'STREAMING');
   const treeStats = publishedTree?.stats;
-  const treeDescription = treeStats?.block_count !== undefined && treeStats.atom_count !== undefined
-    ? t('{0} 个块 · {1} 个细点', { 0: treeStats.block_count, 1: treeStats.atom_count })
-    : t('基于已选资料或主题构建知识图谱');
+  let treeDescription = t('基于已选资料或主题构建知识图谱');
+  if (publishedTree?.status === 'STREAMING') {
+    treeDescription = t('已保存 {0} / {1} 个知识块', {
+      0: publishedTree.completed_blocks ?? 0,
+      1: publishedTree.planned_blocks ?? 0,
+    });
+  } else if (treeStats?.block_count !== undefined && treeStats.atom_count !== undefined) {
+    treeDescription = t('{0} 个块 · {1} 个细点', { 0: treeStats.block_count, 1: treeStats.atom_count });
+  }
   const questionBanks = useWorkbenchQuestionBanks(projectId);
   const [creatingBank, setCreatingBank] = useState(false);
   const [createBankError, setCreateBankError] = useState<string>();

@@ -119,6 +119,10 @@ export interface AgentChatLayoutProps {
 
   workbench?: {
     renderEmpty: (onSend: (text: string) => void, canSend: boolean) => React.ReactNode;
+    renderStudy?: (onSend: (text: string) => void, canSend: boolean, conversation: React.ReactNode) => React.ReactNode;
+    studySceneKey?: string;
+    interactiveStage?: boolean;
+    closedBook?: boolean;
     canSend: boolean;
     canvas?: React.ReactNode;
     chatHeader?: React.ReactNode;
@@ -234,11 +238,12 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
   const [quotaOpen, setQuotaOpen] = useState(false);
   const [contactOpen, setContactOpen] = useState(false);
   const [awayFromLatestConversation, setAwayFromLatestConversation] = useState<string | null>(null);
+  const studyMessagesRef = useRef<HTMLDivElement>(null);
 
   const {
     bot, messages, input, loading, waitingForReply, thinkingStage, generatingIds, isComposing, initialized, skillOpen,
     sessions, activeSessionId, sessionOpen, chatWidth, dragging, hasConversation, conversationId, taskList,
-    scrollRef, bindScrollPane, scrollToLatest, projectId, setProjectId,
+    scrollRef, bindScrollPane, getLatestScrollTop, scrollToStart, followNextReply, scrollToLatest, projectId, setProjectId,
     setInput, setSkillOpen, setSessionOpen, setIsComposition, setSessions,
     handleDragStart, handleLoadSession, handleRefreshSessions, handleDeleteSession, handleUpdateSession, handleReset,
     handleSkillSelect, groupIntoSessions, doSend, recoverMissingConversation,
@@ -252,7 +257,15 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
 
   const showWorkbenchCanvas = !!workbench?.canvas;
   const showWorkbenchEmpty = !!workbench && messages.length === 0;
-  const hasNativeTimeline = initialized && appearance === 'native' && layout === 'inline' && !showWorkbenchCanvas
+  const showWorkbenchStudy = !!workbench?.renderStudy && !showWorkbenchCanvas;
+  const studySceneKey = workbench?.studySceneKey;
+  const bindStudyScrollPane = useCallback((pane: HTMLDivElement | null) =>
+    bindScrollPane(pane, () => studyMessagesRef.current), [bindScrollPane]);
+  useLayoutEffect(() => {
+    if (initialized && showWorkbenchStudy) scrollToStart();
+  }, [initialized, showWorkbenchStudy, studySceneKey, scrollToStart]);
+
+  const hasNativeTimeline = initialized && appearance === 'native' && layout === 'inline' && !showWorkbenchCanvas && !workbench?.closedBook
     && messages.length > 0 && (hasConversation || !!workbench);
   const timelineInSidebar = !!workspace?.active;
   useEffect(() => {
@@ -260,18 +273,19 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
     if (!hasNativeTimeline || !pane) return;
     const update = () => {
       if (!pane.clientHeight) return;
-      const distance = pane.scrollHeight - pane.clientHeight - pane.scrollTop;
+      const distance = getLatestScrollTop() - pane.scrollTop;
       setAwayFromLatestConversation(distance >= CHAT_FOLLOW_DISTANCE ? conversationId : null);
     };
     const observer = new ResizeObserver(update);
     observer.observe(pane);
     if (pane.firstElementChild) observer.observe(pane.firstElementChild);
+    if (studyMessagesRef.current) observer.observe(studyMessagesRef.current);
     pane.addEventListener('scroll', update, { passive: true });
     return () => {
       observer.disconnect();
       pane.removeEventListener('scroll', update);
     };
-  }, [hasNativeTimeline, timelineInSidebar, conversationId, scrollRef]);
+  }, [hasNativeTimeline, timelineInSidebar, showWorkbenchStudy, conversationId, scrollRef, getLatestScrollTop]);
 
   const jumpToLatestReply = () => {
     const pane = scrollRef.current;
@@ -482,8 +496,9 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
   const quotaExhausted = aiUsage && !aiUsage.unlimited && aiUsage.remaining === 0;
   const quotaLow = aiUsage && !aiUsage.unlimited && aiUsage.remaining !== null && aiUsage.remaining > 0 && aiUsage.remaining <= 5;
   const compactComposer = appearance === 'native';
-  const canSend = !loading && !!bot && (workbench?.canSend ?? true);
+  const canSend = !loading && !!bot && (workbench?.canSend ?? true) && !workbench?.closedBook;
   const sendDraft = () => {
+    if (showWorkbenchStudy) followNextReply();
     void doSend(input, false, {
       onDraftSent: isMobile && compactComposer ? () => {
         const frame = composerFrameRef.current;
@@ -777,6 +792,56 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
 
   if (layout === 'inline') {
     const useMobileDock = !!mobileComposer && !workbench;
+    const inlineMessages = (
+      <div ref={showWorkbenchStudy ? studyMessagesRef : undefined} className={cn('max-w-3xl mx-auto p-4', appearance === 'native' ? 'um-agent-message-list' : 'space-y-4',
+        showWorkbenchStudy && 'um-zen-message-list empty:hidden')}>
+        {!showWorkbenchStudy && !messages.length && workbench?.renderEmpty(text => { void doSend(text, false, { preserveDraft: true }); }, canSend)}
+        {messages.filter(m => m.role === 'user' || m.visible !== false).map((msg, i) => {
+          // render_visual → 内联 VisualCard
+          // 只用 toolStep.visual 渲染，避免与 done 消息的 metadata visual 重复渲染。
+          // metadata visual 仅用于填充 visual state（split 模式右面板），不在 inline 流中二次展示。
+          // 历史消息已在 init 时将 metadata visual 转换为 toolStep，所以历史也能正常渲染。
+          if (msg.role === 'assistant' && Array.isArray(msg.metadata?.dsh_cards)) {
+            return <React.Fragment key={msg._id || i}>
+              {(msg.metadata.dsh_cards as DshCard[]).map((card, index) => <DshToolCard key={index} card={card} />)}
+              {msg.content && <ChatBubble generatedImages native={appearance === 'native'} msg={msg} isUser={false} index={i} streaming={msg.streaming} markdownComponents={markdownComponents} />}
+            </React.Fragment>;
+          }
+          if (msg.toolStep) {
+            const step = msg.toolStep;
+            const visuals = step.visuals?.length ? step.visuals : (step.visual ? [step.visual] : []);
+            const showVisuals = msg.role !== 'user' && step.status === 'succeeded' && visuals.length > 0;
+            if (!showVisuals && step.status === 'succeeded' &&
+              (step.name === 'quick_generate' || step.name === 'bulk_generate_questions' || step.name === 'render_visual' && !step.visual)) return null;
+            return (
+              <React.Fragment key={msg._id || i}>
+                {(!showVisuals || appearance === 'native' && step.name !== 'render_visual') && (
+                  <ToolStepMessage step={step} index={i} statusLine={appearance === 'native'} live={!!msg._id && step.run_id === taskList?.run_id} />
+                )}
+                {showVisuals && visuals.map((visual, visualIndex) => (
+                  <InlineVisualCard
+                    key={`${msg._id || i}-visual-${visualIndex}`}
+                    visual={visual as VisualData}
+                    index={i}
+                  />
+                ))}
+                {showVisuals && msg.content && (
+                  <ChatBubble generatedImages native={appearance === 'native'} msg={msg} isUser={false} index={i} streaming={msg.streaming} markdownComponents={markdownComponents} />
+                )}
+              </React.Fragment>
+            );
+          }
+          // 普通消息 → ChatBubble
+          return <ChatBubble generatedImages native={appearance === 'native'} key={msg._id || i} msg={msg} isUser={msg.role === 'user'} index={i} streaming={msg.streaming} markdownComponents={markdownComponents} />;
+        })}
+        {appearance === 'native' && waitingForReply && !taskList?.items.some(task => task.status === 'running' || task.status === 'queued') && (
+          <ThinkingStatus key={conversationId} thinkingStage={thinkingStage} />
+        )}
+        {appearance !== 'native' && loading && (
+          <ChatBubble msg={{ role: 'assistant', content: '' }} isUser={false} isThinking index={messages.length} />
+        )}
+      </div>
+    );
     const inlineChat = <>
           {contextPanel?.({ bot, conversationId })}
 
@@ -832,55 +897,12 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
           {/* Messages — 内联视觉卡片 */}
           <AgentReplyContext.Provider value={{ onReply: onActionReply, projectId, conversationId }}>
             <div className="relative flex min-h-0 flex-1 flex-col">
-            <div key={showWorkbenchEmpty ? conversationId : 'timeline'} ref={showWorkbenchEmpty ? undefined : bindScrollPane}
+            <div key={showWorkbenchStudy ? 'study' : showWorkbenchEmpty ? conversationId : 'timeline'} ref={showWorkbenchStudy ? bindStudyScrollPane : showWorkbenchEmpty ? undefined : bindScrollPane}
               tabIndex={-1} className="um-agent-scroll flex-1 overflow-y-auto min-h-0">
-              <div className={cn('max-w-3xl mx-auto p-4', appearance === 'native' ? 'um-agent-message-list' : 'space-y-4')}>
-                {!messages.length && workbench?.renderEmpty(text => { void doSend(text, false, { preserveDraft: true }); }, canSend)}
-                {messages.filter(m => m.role === 'user' || m.visible !== false).map((msg, i) => {
-                  // render_visual → 内联 VisualCard
-                  // 只用 toolStep.visual 渲染，避免与 done 消息的 metadata visual 重复渲染。
-                  // metadata visual 仅用于填充 visual state（split 模式右面板），不在 inline 流中二次展示。
-                  // 历史消息已在 init 时将 metadata visual 转换为 toolStep，所以历史也能正常渲染。
-                  if (msg.role === 'assistant' && Array.isArray(msg.metadata?.dsh_cards)) {
-                    return <React.Fragment key={msg._id || i}>
-                      {(msg.metadata.dsh_cards as DshCard[]).map((card, index) => <DshToolCard key={index} card={card} />)}
-                      {msg.content && <ChatBubble generatedImages native={appearance === 'native'} msg={msg} isUser={false} index={i} streaming={msg.streaming} markdownComponents={markdownComponents} />}
-                    </React.Fragment>;
-                  }
-                  if (msg.toolStep) {
-                    const step = msg.toolStep;
-                    const visuals = step.visuals?.length ? step.visuals : (step.visual ? [step.visual] : []);
-                    const showVisuals = msg.role !== 'user' && step.status === 'succeeded' && visuals.length > 0;
-                    if (!showVisuals && step.status === 'succeeded' &&
-                      (step.name === 'quick_generate' || step.name === 'bulk_generate_questions' || step.name === 'render_visual' && !step.visual)) return null;
-                    return (
-                      <React.Fragment key={msg._id || i}>
-                        {(!showVisuals || appearance === 'native' && step.name !== 'render_visual') && (
-                          <ToolStepMessage step={step} index={i} statusLine={appearance === 'native'} live={!!msg._id && step.run_id === taskList?.run_id} />
-                        )}
-                        {showVisuals && visuals.map((visual, visualIndex) => (
-                          <InlineVisualCard
-                            key={`${msg._id || i}-visual-${visualIndex}`}
-                            visual={visual as VisualData}
-                            index={i}
-                          />
-                        ))}
-                        {showVisuals && msg.content && (
-                          <ChatBubble generatedImages native={appearance === 'native'} msg={msg} isUser={false} index={i} streaming={msg.streaming} markdownComponents={markdownComponents} />
-                        )}
-                      </React.Fragment>
-                    );
-                  }
-                  // 普通消息 → ChatBubble
-                  return <ChatBubble generatedImages native={appearance === 'native'} key={msg._id || i} msg={msg} isUser={msg.role === 'user'} index={i} streaming={msg.streaming} markdownComponents={markdownComponents} />;
-                })}
-                {appearance === 'native' && waitingForReply && !taskList?.items.some(task => task.status === 'running' || task.status === 'queued') && (
-                  <ThinkingStatus key={conversationId} thinkingStage={thinkingStage} />
-                )}
-                {appearance !== 'native' && loading && (
-                  <ChatBubble msg={{ role: 'assistant', content: '' }} isUser={false} isThinking index={messages.length} />
-                )}
-              </div>
+              {showWorkbenchStudy ? workbench?.renderStudy?.(text => {
+                followNextReply();
+                void doSend(text, false, { preserveDraft: true });
+              }, canSend, workbench?.closedBook ? null : inlineMessages) : inlineMessages}
             </div>
             {hasNativeTimeline && awayFromLatestConversation === conversationId && (
               <button type="button" className="um-agent-latest-reply" data-generating={loading}
@@ -893,7 +915,8 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
           </AgentReplyContext.Provider>
 
           {/* Input */}
-          {!useMobileDock && <div className={cn("shrink-0 px-4 pb-4 pt-2", appearance === 'native' && 'um-agent-chat-input')}>
+          {!useMobileDock && !workbench?.closedBook && <div className={cn("shrink-0 px-4 pb-4 pt-2", appearance === 'native' && 'um-agent-chat-input',
+            showWorkbenchStudy && 'um-zen-composer')}>
             <div className={cn('mx-auto', compactComposer ? 'max-w-[680px]' : 'max-w-3xl')}>
               {compactComposer && noteMentions.panel}
               <div ref={compactComposer ? composerFrameRef : undefined} data-tour={inputTourClass} className={compactComposer ? 'um-agent-composer um-agent-compact-composer' : 'rounded-2xl border border-border bg-white shadow-[0_2px_12px_rgba(0,0,0,0.06),0_0_0_1px_rgba(0,0,0,0.02)] overflow-hidden focus-within:border-primary/40 focus-within:ring-1 focus-within:ring-primary/20 transition-all'}>
@@ -904,7 +927,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
                   onCompositionStart={() => setIsComposition(true)}
                   onCompositionEnd={() => setIsComposition(false)}
                   onKeyDown={e => { if (noteMentions.onKeyDown(e, isComposing)) return; if (shouldSend(e) && !isComposing && !e.nativeEvent.isComposing && canSend && input.trim()) { e.preventDefault(); sendDraft(); } }}
-                  placeholder={chatPlaceholder}
+                  placeholder={workbench?.interactiveStage ? t('有疑问？随时问小宇…') : chatPlaceholder}
                   aria-label={t('和{0}对话', { 0: botDisplayName })}
                   autoComplete="off"
                   className={cn('w-full bg-transparent border-none resize-none text-sm px-4 py-2 placeholder:text-muted-foreground/55 focus:outline-none min-h-[36px]', compactComposer && 'scrollbar-none')}
@@ -965,7 +988,9 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
           onExitProject={exitProject}
           label={botDisplayName} action={nativeToolbarAction}
           title={workbench ? selectedProjectName || conversationTitle || t('项目') : conversationTitle || t('新对话')}>
-          {workbench ? workbench.canvas ?? <section className="um-wb-chat" aria-label={t('项目对话')}>{workbench.chatHeader}{inlineChat}</section> : inlineChat}
+          {workbench ? workbench.canvas ?? <section className={cn('um-wb-chat', showWorkbenchStudy && 'um-zen-view-enter-study',
+            workbench.interactiveStage && 'um-stage-focus')}
+            aria-label={t('项目对话')}>{workbench.chatHeader}{inlineChat}</section> : inlineChat}
         </NativeAgentShell>
       </TooltipProvider>
     );

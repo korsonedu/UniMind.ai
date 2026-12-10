@@ -244,7 +244,8 @@ def verified_knowledge_events(project, version_id):
     return {'events': valid, 'total': len(checks), 'excluded_provenance': excluded_count, 'other_algorithm': other_algorithm}
 
 
-def knowledge_state(project, state, *, compact=False, current_message=None, estimates=None, diagnostic_excluded=None):
+def knowledge_state(project, state, *, compact=False, current_message=None, estimates=None, diagnostic_excluded=None,
+                    include_observations=False):
     path = state.plan.get('knowledge_path')
     if not path:
         return {'algorithm': ALGORITHM_VERSION, 'path': None, 'nodes': [], 'recommendations': [], 'probes': []}
@@ -255,7 +256,13 @@ def knowledge_state(project, state, *, compact=False, current_message=None, esti
     verified = verified_knowledge_events(project, version.pk)
     for event, probe in verified['events']:
         check = event.content['knowledge_check']
-        observations.setdefault((check['node_id'], check['mode']), []).append({**check, 'at': event.created_at.isoformat()})
+        observed = {**check, 'at': event.created_at.isoformat()}
+        if include_observations:
+            # Use the activity saved when the messages were sent, before a chat can be rebound.
+            activity = probe.message.metadata.get('learning_activity') or {}
+            reply_activity = event.message.metadata.get('learning_activity') or {}
+            observed['review_block_id'] = activity.get('block_id') or reply_activity.get('block_id')
+        observations.setdefault((check['node_id'], check['mode']), []).append(observed)
         evidence.append({'event_id': event.pk, 'message_id': event.message_id, 'source': event.message.content[:2000], 'conversation_id': str(event.message.conversation_id),
             'at': event.created_at.isoformat(), **check})
     from ai_assistant.services.facts.learning_task_evidence import formal_observations
@@ -347,6 +354,8 @@ def knowledge_state(project, state, *, compact=False, current_message=None, esti
         result['nodes'] = [{'id': node['id'], 'title': node['title'], 'beliefs': node['beliefs'], 'learning_status': node['learning_status']} for node in states]
     else:
         result['evidence'] = evidence[-20:][::-1]
+    if include_observations:
+        result['observations'] = observations
     return result
 
 

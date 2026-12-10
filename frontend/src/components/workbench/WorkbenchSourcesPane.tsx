@@ -12,24 +12,31 @@ import { AddSourceDialog } from './AddSourceDialog';
 import { SourceInspectorDrawer } from './SourceInspectorDrawer';
 import { sourceTypeLabel, sourceUnitLabel } from './workbenchSourcePresentation';
 
-export function WorkbenchSourcesPane({ projectId, query, activeAnchor, onSelect, onBack, conversationId }: {
+export function WorkbenchSourcesPane({ projectId, query, activeAnchor, onSelect, onBack, conversationId, addRequest = 0 }: {
   projectId: number;
   query: ReturnType<typeof useWorkbenchSources>;
   activeAnchor: SourceAnchor | null;
   onSelect: (anchor: SourceAnchor) => void;
   onBack: () => void;
   conversationId: string;
+  addRequest?: number;
 }) {
   const sources = query.data?.sources ?? [];
   const selectedCount = sources.filter(source => source.is_selected).length;
   const allSelected = sources.length > 0 && selectedCount === sources.length;
   const [addOpen, setAddOpen] = useState(false);
+  const [handledAddRequest, setHandledAddRequest] = useState(0);
   const [editing, setEditing] = useState<{ source: ProjectSourceSummary; title: string } | null>(null);
   const [deleting, setDeleting] = useState<ProjectSourceSummary | null>(null);
   const [error, setError] = useState('');
   const [uploading, setUploading] = useState<number | null>(null);
   const actions = useWorkbenchSourceActions(projectId);
   const pending = actions.isPending;
+  if (addRequest !== handledAddRequest) {
+    setHandledAddRequest(addRequest);
+    setError('');
+    setAddOpen(true);
+  }
 
   async function change(action: SourceChange) {
     setError('');

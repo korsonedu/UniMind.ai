@@ -7,6 +7,7 @@ from rest_framework.views import APIView
 from core.utils import get_content_institution_id
 from quizzes.models import UserQuestionStatus, Question
 from users.views import IsMember
+from quizzes.services.misconception_mirror_state import mirror_attempt_states, summarize_misconception_bugs
 from quizzes.services.wrong_question_insights import build_wrong_question_insights
 from quizzes.services.memorix_scheduler import get_memorix_session_plan
 
@@ -58,7 +59,9 @@ class WrongQuestionInsightsView(APIView):
         except (ValueError, TypeError):
             top_k = 3
         top_k = max(1, min(top_k, 8))
-        payload = build_wrong_question_insights(user=request.user, top_k=top_k)
+        attempts = list(mirror_attempt_states(request.user))
+        payload = build_wrong_question_insights(user=request.user, top_k=top_k, mirror_attempts=attempts)
+        payload.update(summarize_misconception_bugs(attempts))
         return Response(payload)
 
 

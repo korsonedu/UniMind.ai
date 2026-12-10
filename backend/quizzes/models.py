@@ -259,6 +259,23 @@ class ExamQuestionResult(models.Model):
         ]
 
 
+class MisconceptionMirrorAttempt(models.Model):
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    exam_result = models.ForeignKey(ExamQuestionResult, on_delete=models.SET_NULL, null=True, blank=True)
+    question_id = models.PositiveBigIntegerField(null=True, blank=True)
+    scope_key = models.CharField(max_length=96)
+    bug_id = models.CharField(max_length=128)
+    bug_name = models.CharField(max_length=16)
+    payload = models.JSONField()
+    resolved_at = models.DateTimeField(null=True, blank=True)
+    # Keep the receipt even after a learner deletes the note.
+    saved_note_id = models.PositiveBigIntegerField(null=True, blank=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['user', 'scope_key'], name='quizzes_mirror_user_scope_uniq')]
+        indexes = [models.Index(fields=['user', 'bug_id'], name='quizzes_mirror_user_bug_idx')]
+
+
 # ── 0013 ContentPipelineTask ──
 class ContentPipelineTask(models.Model):
     TASK_TYPES = [

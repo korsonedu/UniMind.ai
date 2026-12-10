@@ -3,6 +3,8 @@ from . import views
 
 urlpatterns = [
     path('ai-settings/', views.NoteAISettingsView.as_view()),
+    path('auto-capture/', views.AutoCaptureNoteView.as_view()),
+    path('emergency-kit/', views.EmergencyKitView.as_view()),
     path('lookup/', views.NoteLookupView.as_view()),
     path('notebooks/', views.NotebookListView.as_view()),
     path('notebooks/<int:pk>/', views.NotebookDetailView.as_view()),

@@ -7,8 +7,10 @@ from urllib.parse import quote, urlsplit
 from uuid import uuid4
 from xml.etree import ElementTree
 
+from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.db.models import Case, F, Q, When
+from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied, ValidationError
 
@@ -24,7 +26,7 @@ from quizzes.services.question_generator import QuestionGenerator
 from quizzes.services.question_normalizer import normalize_options, normalize_objective_answer
 from quizzes.services.single_generate_pipeline import _check_latex_integrity, _check_objective_integrity
 from .intake import _bank_question
-from .models import BlockResource, BlockStepAtom
+from .models import BlockResource, BlockStepAtom, KnowledgeTreeBuild, LearningBlock
 from .serializers import BlockResourceSerializer
 
 logger = logging.getLogger(__name__)
@@ -32,54 +34,54 @@ _DEFAULT_PUBLIC_TEXT = learning_resources.public_text
 
 
 @transaction.atomic
-def ensure_block_learning_project(user, block, project_id=None, atom_id=None):
-    """Activate an owned graph learning path and reuse its companion conversation."""
-    from django.contrib.auth import get_user_model
-    from ai_assistant.models import (Bot, Conversation, ConversationProject,
-                                     LearningKnowledgeVersion, ProjectLearning)
-    from ai_assistant.services.learning_knowledge import knowledge_operation
-    from ai_assistant.services.project_learning import change_learning
+def ensure_block_learning_project(user, block, project_id=None, atom_id=None, *, assessment_only=False):
+    """Activate an owned graph learning path and optionally reuse its companion conversation."""
+    from ai_assistant.models import ConversationProject, LearningKnowledgeVersion
 
     # Project names have no uniqueness constraint. Serialize automatic creation for this user.
-    get_user_model().objects.select_for_update().get(pk=user.pk)
-    project = ConversationProject.objects.filter(pk=project_id, user=user).first() if project_id else None
+    get_user_model().objects.select_for_update(no_key=True).get(pk=user.pk)
+    if block.materialization_status != LearningBlock.MaterializationStatus.READY:
+        raise ValidationError('请等待知识块生成完成。')
+    streaming = _is_streaming_block(block)
+    if (streaming or assessment_only) and block.build.project_id:
+        if project_id and project_id != block.build.project_id:
+            raise ValidationError('请在图谱所属项目中学习当前知识块。')
+        project_id = block.build.project_id
+    projects = ConversationProject.objects.filter(user=user)
+    if assessment_only and project_id is not None:
+        project = get_object_or_404(projects, pk=project_id)
+    else:
+        project = projects.filter(pk=project_id).first() if project_id else None
     if project is None:
         version_ids = list(LearningKnowledgeVersion.objects.filter(
             knowledge_map__user=user, snapshot__builder__build_id=str(block.build_id)).values_list('pk', flat=True))
-        project = ConversationProject.objects.filter(user=user).filter(
+        project = projects.filter(
             Q(learning__plan__knowledge_path__version_id__in=version_ids)
             | Q(learning__pending_plan__plan__knowledge_path__version_id__in=version_ids)).first()
     if project is None:
-        project = ConversationProject.objects.filter(user=user, name=block.build.subject[:60]).first()
+        project = projects.filter(name=block.build.subject[:60]).first()
     if project is None:
         project = ConversationProject.objects.create(
             user=user, name=block.build.subject[:60],
             instructions=f'围绕《{block.build.subject}》知识结构图谱进行分步学习、概念速通与难点检验。')
 
-    state, _ = ProjectLearning.objects.get_or_create(project=project, defaults={'planning_enabled': True})
-    state = ProjectLearning.objects.select_for_update().get(pk=state.pk)
-    if not state.planning_enabled:
-        state.planning_enabled = True
-        state.save(update_fields=['planning_enabled', 'updated_at'])
-    path = state.plan.get('knowledge_path') or {}
-    version = LearningKnowledgeVersion.objects.filter(
-        pk=path.get('version_id'), knowledge_map__user=user,
-        snapshot__builder__build_id=str(block.build_id)).first()
-    included = version and any(
-        block.pk in node.get('builder_block_ids', []) for node in version.snapshot.get('nodes', []))
-    if state.status != 'active' or not included:
-        target_block_ids = list(block.build.blocks.values_list('pk', flat=True)[:26])
-        if len(target_block_ids) > 25:
-            target_block_ids = [block.pk]
-        knowledge_operation(project, {
-            'action': 'from_build', 'build_id': str(block.build_id),
-            'block_ids': target_block_ids, 'revision': state.revision, 'depth': 'apply',
-        })
-        state.refresh_from_db()
-        if state.pending_plan.get('plan'):
-            change_learning(project, {'action': 'accept', 'revision': state.revision})
-            state.refresh_from_db()
+    state = _activate_block_learning_path(project, block, streaming=streaming, for_assessment=assessment_only)
+    bot, conversation = (None, None) if assessment_only else _ensure_companion(project, block, state)
+    return {
+        'project_id': project.pk,
+        'conversation_id': str(conversation.conversation_id) if conversation else None,
+        'bot_id': bot.pk if bot else None,
+        'project_name': project.name,
+        'status': state.status,
+        'block_id': block.pk,
+        'atom_id': atom_id,
+    }
 
+
+def _ensure_companion(project, block, state):
+    from ai_assistant.models import Bot, Conversation
+
+    user = project.user
     bot = Bot.objects.filter(name='小宇', bot_type='planner', institution__isnull=True, is_active=True).order_by('id').first()
     if bot is None:
         bot = Bot.objects.filter(bot_type='planner').order_by('id').first()
@@ -94,15 +96,88 @@ def ensure_block_learning_project(user, block, project_id=None, atom_id=None):
     if conversation and state.last_conversation_id != conversation.pk:
         state.last_conversation = conversation
         state.save(update_fields=['last_conversation', 'updated_at'])
-    return {
-        'project_id': project.pk,
-        'conversation_id': str(conversation.conversation_id) if conversation else None,
-        'bot_id': bot.pk if bot else None,
-        'project_name': project.name,
-        'status': state.status,
-        'block_id': block.pk,
-        'atom_id': atom_id,
-    }
+    return bot, conversation
+
+
+def _is_streaming_block(block):
+    return (block.build.status == KnowledgeTreeBuild.Status.STREAMING
+            or block.build.requirements.get('streaming_cold_start') is True)
+
+
+def ensure_block_assessment_path(user, block, project_id):
+    """Activate a graph already associated with the project before generating its assessment."""
+    from ai_assistant.models import ConversationProject, LearningKnowledgeVersion, ProjectLearning
+
+    streaming = _is_streaming_block(block)
+    if block.build.project_id not in (None, project_id) or (streaming and block.build.project_id is None):
+        return
+    get_user_model().objects.select_for_update(no_key=True).get(pk=user.pk)
+    project = get_object_or_404(ConversationProject, pk=project_id, user=user)
+    if block.build.project_id is None:
+        state = ProjectLearning.objects.select_for_update().filter(project=project).first()
+        if state is None:
+            return
+        plans = (state.plan, state.pending_plan.get('plan') or {})
+        version_ids = {(plan.get('knowledge_path') or {}).get('version_id') for plan in plans}
+        if not LearningKnowledgeVersion.objects.filter(pk__in=version_ids, knowledge_map__user=user,
+                snapshot__builder__build_id=str(block.build_id)).exists():
+            return
+    _activate_block_learning_path(project, block, streaming=streaming, for_assessment=True)
+
+
+def _activate_block_learning_path(project, block, *, streaming, for_assessment):
+    from ai_assistant.models import ConversationProject, LearningKnowledgeVersion, ProjectLearning
+    from ai_assistant.services.learning_knowledge import knowledge_operation
+    from ai_assistant.services.project_learning import change_learning
+
+    if streaming:
+        ConversationProject.objects.select_for_update(no_key=True).get(pk=project.pk)
+        build = KnowledgeTreeBuild.objects.select_for_update(no_key=True).get(pk=block.build_id, created_by_id=project.user_id)
+        if build.project_id not in (None, project.pk):
+            raise ValidationError('请在图谱所属项目中学习当前知识块。')
+        if not build.blocks.filter(pk=block.pk, materialization_status=LearningBlock.MaterializationStatus.READY).exists():
+            raise ValidationError('请等待知识块生成完成。')
+        if build.project_id is None:
+            build.project = project
+            build.save(update_fields=['project', 'updated_at'])
+
+    state, _ = ProjectLearning.objects.get_or_create(project=project, defaults={'planning_enabled': True})
+    state = ProjectLearning.objects.select_for_update().get(pk=state.pk)
+    if not state.planning_enabled:
+        state.planning_enabled = True
+        state.save(update_fields=['planning_enabled', 'updated_at'])
+    path = state.plan.get('knowledge_path') or {}
+    version = LearningKnowledgeVersion.objects.filter(
+        pk=path.get('version_id'), knowledge_map__user_id=project.user_id,
+        snapshot__builder__build_id=str(block.build_id)).first()
+    included = version and any(
+        block.pk in node.get('builder_block_ids', []) and any(
+            node['id'] in stage.get('knowledge_nodes', []) for stage in state.plan.get('stages', []))
+        for node in version.snapshot.get('nodes', []))
+    needs_activation = state.status != 'active' or not included
+    if streaming and (not for_assessment or needs_activation):
+        from ai_assistant.services.state.knowledge.knowledge_build_path import sync_streaming_project_path
+
+        sync_streaming_project_path(build, activate=True)
+        state.refresh_from_db()
+        if state.status != 'active' and for_assessment:
+            change_learning(project, {'action': 'resume', 'revision': state.revision})
+            state.refresh_from_db()
+    elif needs_activation:
+        target_block_ids = list(block.build.blocks.filter(materialization_status=LearningBlock.MaterializationStatus.READY)
+                                .values_list('pk', flat=True)[:26])
+        if len(target_block_ids) > 25:
+            target_block_ids = [block.pk]
+        knowledge_operation(project, {
+            'action': 'from_build', 'build_id': str(block.build_id),
+            'block_ids': target_block_ids, 'revision': state.revision, 'depth': 'apply',
+        })
+        state.refresh_from_db()
+        if state.pending_plan.get('plan'):
+            change_learning(project, {'action': 'accept', 'revision': state.revision})
+            state.refresh_from_db()
+
+    return state
 
 
 def _assignments(block):
