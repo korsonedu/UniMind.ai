@@ -593,9 +593,10 @@ function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGrap
           : chat.messages.length > 0 && <div className="shrink-0 px-3 pt-2">
             <Button variant="ghost" size="sm" onClick={() => openIntake()}>{t('构建知识图谱')}</Button>
           </div>,
-        renderStudy: learningBlock && tree && project ? (onSend, canSend) => <ProjectBlockOnboarding key={streamKey}
+        studySceneKey: `${streamKey}:${mastery ? 'mastery' : activeStepIndex}`,
+        renderStudy: learningBlock && tree && project ? (onSend, canSend, conversation) => <ProjectBlockOnboarding key={streamKey}
           tree={tree} block={learningBlock} onOpenStudy={openBlockStudy} onOpenSources={openSources}
-          canSend={canSend} onSend={onSend} onBack={showGraph} nextBlock={nextBlock} onOpenNextBlock={onOpenNextBlock}
+          canSend={canSend} onSend={onSend} conversation={conversation} onBack={showGraph} nextBlock={nextBlock} onOpenNextBlock={onOpenNextBlock}
           activeStepIndex={activeStepIndex} completedStepIndices={completedStepIndices} skippedStepIndices={skippedStepIndices}
           onStepChange={onStepChange} mastery={mastery} /> : undefined,
         renderEmpty: (onSend, canSend) => {

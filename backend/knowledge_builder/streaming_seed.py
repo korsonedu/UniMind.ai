@@ -11,6 +11,7 @@ from . import prompts
 from .archetypes import get_profile
 from .canonical_ir import validate_checkpoint_block
 from .exceptions import InvariantViolationError
+from .micro_lesson_service import sanitize_micro_lesson_key_terms, sanitize_micro_lesson_quick_check
 from .models import AtomMicroLesson, BlockEdge, KnowledgeTreeBuild, LearningBlock, TreeModule
 from .public_asset_service import compute_atom_difficulty
 from .source_corpus import streaming_source_preview
@@ -118,7 +119,7 @@ def _entry_content(module, entry, result):
     }
 
 
-def _warm_entry_lesson(build, atom, quick_check):
+def _warm_entry_lesson(build, atom, quick_check, key_terms):
     tier, _ = compute_atom_difficulty(atom)
     nodes = [{'id': 'root', 'label': atom.name, 'highlight': True}]
     edges = []
@@ -129,7 +130,8 @@ def _warm_entry_lesson(build, atom, quick_check):
     AtomMicroLesson.objects.create(
         build=build, atom=atom, difficulty_tier=tier,
         hook_summary=atom.name, narration_script=atom.goal_statement,
-        quick_check=quick_check, visuals=[{
+        quick_check=sanitize_micro_lesson_quick_check(quick_check),
+        key_terms=sanitize_micro_lesson_key_terms(key_terms), visuals=[{
             'type': 'concept_diagram',
             'payload': {'title': atom.name, 'layout': 'hierarchy', 'nodes': nodes, 'edges': edges},
         }],
@@ -160,7 +162,7 @@ def _publish_entry(checkpoint, entry_id, result):
         predecessors=(), chunks=(), profile=profile,
     )
     atoms = persist_streaming_block_content(build, entry, module, generated)
-    _warm_entry_lesson(build, atoms['B01-A1'], result['quick_check'])
+    _warm_entry_lesson(build, atoms['B01-A1'], result['quick_check'], result['key_terms'])
     entry.materialization_status = LearningBlock.MaterializationStatus.READY
     entry.priority = 0
     entry.save(update_fields=['materialization_status', 'priority'])
@@ -202,7 +204,7 @@ def run_streaming_seed(build, checkpoint, stage):
         stage(ENTRY_STAGE)
     result = _ask(ENTRY_STAGE, {
         **context, 'block': {'code': entry.code, 'short_title': entry.short_title, 'core_question': entry.core_question},
-    }, deadline=deadline, checkpoint=checkpoint, max_tokens=950)
+    }, deadline=deadline, checkpoint=checkpoint, max_tokens=1200)
     quick_check = result['quick_check']
     options = {option['key'] for option in quick_check['options']}
     labels = {option['label'].strip() for option in quick_check['options']}

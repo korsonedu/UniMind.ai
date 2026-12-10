@@ -588,6 +588,12 @@ export interface MicroLessonQuickCheck {
   options: { key: string; label: string }[];
   answer: string;
   explanation: string;
+  option_feedback?: Record<string, string>;
+}
+
+export interface MicroLessonKeyTerm {
+  term: string;
+  explanation: string;
 }
 
 export interface AtomMicroLessonResponse {
@@ -604,6 +610,7 @@ export interface AtomMicroLessonResponse {
   hook_summary?: string;
   pitfalls?: string[];
   narration_script?: string;
+  key_terms?: MicroLessonKeyTerm[];
   visuals?: VisualData[];
   quick_check?: MicroLessonQuickCheck;
   citations: MicroLessonCitation[];

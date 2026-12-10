@@ -249,6 +249,17 @@ export function atomMicroLessonMutationKey(userId: number | undefined, buildId: 
   return ['generate-knowledge-atom-micro-lesson', userId, buildId, atomId] as const;
 }
 
+export function readyAtomMicroLesson(lesson: AtomMicroLessonResponse | undefined) {
+  if (!lesson?.exists || lesson.status === 'generating' || lesson.status === 'failed') return undefined;
+  return lesson.hook_summary?.trim() || lesson.narration_script?.trim() || lesson.visuals?.length ? lesson : undefined;
+}
+
+export function atomMicroLessonQuickCheck(lesson: AtomMicroLessonResponse | undefined) {
+  const check = lesson?.quick_check;
+  if (!check?.question?.trim() || !Array.isArray(check.options) || check.options.length < 2) return undefined;
+  return check.options.some(option => option.key === check.answer) ? check : undefined;
+}
+
 export async function getAtomMicroLesson(
   buildId: string,
   atomId: number,

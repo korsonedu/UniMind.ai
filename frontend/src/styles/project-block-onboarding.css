@@ -4,7 +4,7 @@
 
 .um-zen-header {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 17rem) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) clamp(9rem, 24cqw, 17rem) max-content;
   align-items: center;
   gap: 8px 14px;
   flex-shrink: 0;
@@ -25,6 +25,7 @@
 }
 
 .um-zen-header-title {
+  flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -110,13 +111,18 @@
   background: var(--um-color-canvas);
 }
 
+.um-zen-view-enter-study .um-agent-scroll {
+  padding-block-start: clamp(20px, 3vw, 36px);
+  overflow-anchor: none;
+}
+
 .um-zen-view-enter-study .um-agent-chat-body > :has(> .um-agent-scroll)::after {
   background: linear-gradient(to top, var(--um-color-canvas), transparent);
 }
 
 .um-agent-message-list.um-zen-message-list {
   width: 100%;
-  max-width: calc(720px + 2 * var(--um-space-4));
+  max-width: 100%;
 }
 
 .um-zen-stream {
@@ -126,7 +132,7 @@
   max-width: 720px;
   min-width: 0;
   margin-inline: auto;
-  padding-block: clamp(16px, 2.6vw, 32px) 12px;
+  padding-block-end: 12px;
   color: var(--um-color-text);
 }
 
@@ -140,7 +146,6 @@
   background: var(--um-color-surface);
   box-shadow: var(--um-shadow-panel);
   overflow-wrap: anywhere;
-  scroll-margin-block: 12px;
 }
 
 .um-zen-scene.past {
@@ -193,7 +198,6 @@
 }
 
 .um-zen-entries,
-.um-zen-concepts,
 .um-zen-action-dock,
 .um-zen-fast-forward-actions,
 .um-zen-popover-actions {
@@ -235,9 +239,30 @@
   line-height: 1.7;
 }
 
+.um-zen-narration {
+  font-size: 14px;
+  line-height: 1.65;
+  white-space: pre-line;
+}
+
 .um-zen-lesson-status {
   color: var(--um-color-text-muted);
   font-size: 12px;
+}
+
+.um-zen-lesson-details {
+  color: var(--um-color-text-muted);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.um-zen-lesson-details > summary {
+  width: fit-content;
+  cursor: pointer;
+}
+
+.um-zen-lesson-details > ul {
+  margin-block-start: 6px;
 }
 
 .um-zen-visuals {
@@ -273,7 +298,7 @@
 
 .um-zen-option {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 8px;
   min-width: 0;
   min-height: 40px;
@@ -316,10 +341,11 @@
 }
 
 .um-zen-term {
+  display: inline;
   border-radius: 4px;
-  padding: 2px 4px;
+  padding: 0;
   color: var(--um-color-accent);
-  font-size: 13px;
+  font: inherit;
   font-weight: var(--um-weight-medium);
   text-align: start;
   text-decoration: underline dashed;
@@ -350,6 +376,10 @@
 .um-zen-popover > strong {
   color: var(--um-color-accent);
   font-weight: var(--um-weight-semibold);
+}
+
+.um-zen-popover > p {
+  line-height: 1.65;
 }
 
 .um-zen-popover button:focus-visible {
@@ -535,6 +565,14 @@
 
   html:not([data-reduce-motion='true']) .um-zen-fast-forward {
     animation: um-zen-slide-up-fade 220ms ease-out;
+  }
+
+  html:not([data-reduce-motion='true']) .um-zen-lesson-ready {
+    animation: um-agent-enter 180ms ease-out;
+  }
+
+  html:not([data-reduce-motion='true']) .um-zen-message-list > :is(.um-native-chat-bubble, .um-agent-thinking-status) {
+    animation: um-zen-slide-up-fade 180ms ease-out;
   }
 
   html:not([data-reduce-motion='true']) .um-zen-ribbon-steps > li {

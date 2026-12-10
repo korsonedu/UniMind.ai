@@ -217,7 +217,11 @@ SCHEMAS['source_tree_align'] = obj(dict(
     alignments=array(SOURCE_ALIGNMENT_ITEM, 0),
 ))
 
-MICRO_LESSON_OPTION = obj(dict(key=TEXT, label=TEXT))
+MICRO_LESSON_OPTION = obj(dict(key=enum('A', 'B', 'C', 'D'), label=TEXT, feedback=TEXT))
+MICRO_LESSON_KEY_TERMS = {
+    **array(obj(dict(term={**TEXT, 'maxLength': 40}, explanation={**TEXT, 'maxLength': 180}))),
+    'maxItems': 3,
+}
 MICRO_LESSON_QUICK_CHECK = obj(dict(
     question=TEXT,
     options={**array(MICRO_LESSON_OPTION, 2), 'maxItems': 4},
@@ -237,6 +241,7 @@ SCHEMAS['atom_micro_lesson'] = obj(dict(
     hook_summary=TEXT,
     pitfalls={**array(TEXT, 1), 'maxItems': 4},
     narration_script=TEXT,
+    key_terms=MICRO_LESSON_KEY_TERMS,
     visuals={**array(MICRO_LESSON_VISUAL, 1), 'maxItems': 2},
     quick_check=MICRO_LESSON_QUICK_CHECK,
 ))
@@ -261,9 +266,12 @@ SCHEMAS['streaming_entry'] = obj(dict(
         explanation={**TEXT, 'maxLength': 220},
         key_elements={**array({**TEXT, 'maxLength': 40}, 2), 'maxItems': 3, 'uniqueItems': True},
     )), 2), 'maxItems': 3},
+    key_terms=MICRO_LESSON_KEY_TERMS,
     quick_check=obj(dict(
         question={**STREAMING_QUESTION, 'maxLength': 120},
-        options={**array(obj(dict(key=enum('A', 'B', 'C'), label={**TEXT, 'maxLength': 80})), 2), 'maxItems': 3},
+        options={**array(obj(dict(
+            key=enum('A', 'B', 'C'), label={**TEXT, 'maxLength': 80}, feedback={**TEXT, 'maxLength': 120},
+        )), 2), 'maxItems': 3},
         answer=enum('A', 'B', 'C'),
         explanation={**TEXT, 'maxLength': 160},
     )),

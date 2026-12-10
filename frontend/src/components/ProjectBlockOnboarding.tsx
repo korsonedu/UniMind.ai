@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { t, useLocale } from '@/i18n';
 import { getBlockStudySourceScope } from '@/lib/blockStudyResources';
@@ -15,6 +15,7 @@ type Props = {
   block: LearningBlock;
   canSend: boolean;
   onSend: (text: string) => void;
+  conversation: ReactNode;
   onOpenStudy: (atomId: number, tab: 'overview' | 'quiz') => void;
   onOpenSources: () => void;
   activeStepIndex: number;
@@ -28,7 +29,7 @@ type Props = {
 };
 
 export function ProjectBlockOnboarding({
-  tree, block, canSend, onSend, onOpenStudy, onOpenSources,
+  tree, block, canSend, onSend, conversation, onOpenStudy, onOpenSources,
   activeStepIndex, completedStepIndices, skippedStepIndices, mastery, onStepChange,
   onBack, nextBlock, onOpenNextBlock,
 }: Props) {
@@ -40,7 +41,6 @@ export function ProjectBlockOnboarding({
   const [visitedSteps, setVisitedSteps] = useState(() => new Set([activeStepIndex]));
   const [selectedAtoms, setSelectedAtoms] = useState<Record<number, number>>({});
   const [checkAttempts, setCheckAttempts] = useState<Record<string, QuickCheckAttempt>>({});
-  const activeScene = useRef<HTMLElement>(null);
   const advanceButton = useRef<HTMLButtonElement>(null);
 
   if (!mastery && !visitedSteps.has(activeStepIndex)) {
@@ -51,15 +51,6 @@ export function ProjectBlockOnboarding({
     queryKey: ['knowledge-block-resources', userId, tree.id, block.id],
     queryFn: () => getBlockResources(tree.id, block.id, undefined, { includeCandidates: false }),
   });
-
-  useEffect(() => {
-    const frame = window.requestAnimationFrame(() => {
-      const reducedMotion = document.documentElement.dataset.reduceMotion === 'true' ||
-        window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-      activeScene.current?.scrollIntoView?.({ block: 'start', behavior: reducedMotion ? 'instant' : 'smooth' });
-    });
-    return () => window.cancelAnimationFrame(frame);
-  }, [activeStepIndex, mastery]);
 
   useEffect(() => {
     function handleKeyDown(event: KeyboardEvent) {
@@ -91,10 +82,10 @@ export function ProjectBlockOnboarding({
       <h2 className="um-zen-scene-title">{t(block.short_title)}</h2>
       <p>{t('本块暂无学习步骤')}</p>
     </article>
+    {conversation}
   </section>;
 
-  return <section className="um-zen-stream" aria-label={t('本块学习流')}>
-    {groups.map(({ step, entries }, index) => {
+  const scenes = groups.map(({ step, entries }, index) => {
       const active = !mastery && activeStepIndex === index;
       const skipped = skippedStepIndices.has(index) && !active;
       if (!active && !skipped && !visitedSteps.has(index) && !completedStepIndices.has(index)) return null;
@@ -108,12 +99,13 @@ export function ProjectBlockOnboarding({
         : 0;
       const canSkipNext = index + 2 < groups.length && isOutstanding(index + 1) && !skippedStepIndices.has(index + 2);
       const canFinish = index === groups.length - 1 && !groups.some((_, candidate) => candidate !== index && isOutstanding(candidate));
-      const advanceAction = <button ref={advanceButton} type="button" className="um-agent-button um-agent-button-primary um-zen-primary"
+      const advanceAction = (primary: boolean, quickCheckCorrect = false) => <button ref={advanceButton} type="button"
+        className={`um-agent-button ${primary ? 'um-agent-button-primary um-zen-primary' : 'um-zen-secondary'}`}
         aria-keyshortcuts="Space Enter" onClick={() => advance(index)}>
-        {canFinish ? t('完成本块，生成认知卡片 →') : t('秒懂，下一幕 →')}
+        {canFinish ? t('完成本块，生成认知卡片 →') : t(quickCheckCorrect ? '进入下一幕 →' : '秒懂，下一幕 →')}
       </button>;
 
-      return <article key={step.id} ref={active ? activeScene : undefined} aria-labelledby={`${id}-${step.id}`}
+      return <article key={step.id} aria-labelledby={`${id}-${step.id}`}
         className={`um-zen-scene${active ? '' : ' past'}`} data-active={active || undefined}>
         <header className="um-zen-scene-heading">
           <div className="um-zen-scene-eyebrow">
@@ -149,7 +141,7 @@ export function ProjectBlockOnboarding({
               canSend={canSend} onSend={onSend} active={active}
               checkAttempt={checkAttempts[attemptKey]}
               onCheckAttempt={attempt => setCheckAttempts(current => ({ ...current, [attemptKey]: attempt }))}
-              renderActions={(regenerate, isGenerating, firstTryCorrect) => active && <>
+              renderActions={({ hasQuickCheck, quickCheckCorrect, firstTryCorrect, ready }) => active && <>
                 {canSkipNext && firstTryCorrect && <div className="um-zen-fast-forward">
                   <p>{t('一次答对，可以先跳过下一幕。')}</p>
                   <div className="um-zen-fast-forward-actions">
@@ -169,8 +161,17 @@ export function ProjectBlockOnboarding({
                   </div>
                 </div>}
                 <div className="um-zen-action-dock">
-                  {advanceAction}
-                  <button type="button" className="um-agent-button um-zen-secondary" disabled={isGenerating} onClick={regenerate}>
+                  {advanceAction(ready && (!hasQuickCheck || quickCheckCorrect), quickCheckCorrect)}
+                  <button type="button" className="um-agent-button um-zen-secondary" disabled={!canSend} onClick={() => {
+                    if (tree.requirements.streaming_cold_start === true) {
+                      void reportLearnerSignal(tree.id, {
+                        block_code: block.code,
+                        event: 'need_intuition',
+                        detail: { atom_code: atom.code, step_index: step.step_index },
+                      }).catch(() => {});
+                    }
+                    onSend(t('请把本幕的「{concept}」用大白话重新讲一遍，再举一个具体例子。', { concept: atom.name }));
+                  }}>
                     {t('有点晕，换种大白话讲')}
                   </button>
                   <button type="button" className="um-agent-button um-zen-shortcut" onClick={() => onOpenStudy(atom.id, 'quiz')}>
@@ -180,15 +181,17 @@ export function ProjectBlockOnboarding({
               </>} />
               : <>
                 <p>{t('本幕暂无知识点')}</p>
-                {active && <div className="um-zen-action-dock">{advanceAction}</div>}
+                {active && <div className="um-zen-action-dock">{advanceAction(true)}</div>}
               </>}
             {!active && <button type="button" className="um-agent-button um-zen-secondary" onClick={() => onStepChange(index)}>
               {t('查看这一幕')}
             </button>}
           </>}
       </article>;
-    })}
-    {mastery && <article ref={activeScene} className="um-zen-scene um-zen-mastery" data-active
+  });
+
+  const currentScene = mastery
+    ? <article key="mastery" className="um-zen-scene um-zen-mastery" data-active
       aria-labelledby={`${id}-mastery`}>
       <h2 id={`${id}-mastery`} className="um-zen-scene-title">{t('本块认知卡片')}</h2>
       <ul className="um-zen-mastery-points">
@@ -211,6 +214,10 @@ export function ProjectBlockOnboarding({
           {t('下一块：{code} · {title} →', { code: nextBlock.code, title: t(nextBlock.shortTitle) })}
         </button>}
       </div>
-    </article>}
+    </article>
+    : scenes[activeStepIndex];
+  const pastScenes = mastery ? scenes : scenes.filter((_, index) => index !== activeStepIndex);
+  return <section className="um-zen-stream" aria-label={t('本块学习流')}>
+    {[currentScene, <Fragment key="conversation">{conversation}</Fragment>, ...pastScenes]}
   </section>;
 }

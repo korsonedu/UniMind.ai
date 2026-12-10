@@ -59,9 +59,13 @@ def entry_lesson():
                 'key_elements': ['折现率', '现值'],
             },
         ],
+        'key_terms': [{'term': '本金', 'explanation': '本金是最初拿去计息的钱。这里用起初的 100 元计算第一年的利息。'}],
         'quick_check': {
             'question': '年利率为 10% 时，一年后的 110 元值今天多少钱？',
-            'options': [{'key': 'A', 'label': '100 元'}, {'key': 'B', 'label': '110 元'}],
+            'options': [
+                {'key': 'A', 'label': '100 元', 'feedback': '以 10% 折现一年，110 元除以 1.1 得到 100 元。'},
+                {'key': 'B', 'label': '110 元', 'feedback': '110 元是到期收到的金额，还需要按利率折回今天。'},
+            ],
             'answer': 'A',
             'explanation': '110 除以 1.1 等于 100。',
         },
@@ -140,6 +144,8 @@ def test_seed_publishes_skeleton_then_only_b01_can_be_studied(
     lesson = AtomMicroLesson.objects.get(build=build, atom=first_atom)
     assert lesson.status == AtomMicroLesson.Status.READY
     assert lesson.quick_check['question'] == entry_lesson['quick_check']['question']
+    assert lesson.quick_check['option_feedback']['B'] == entry_lesson['quick_check']['options'][1]['feedback']
+    assert lesson.key_terms == entry_lesson['key_terms']
     assert not build.cross_block_interfaces.exists()
     state = ProjectLearning.objects.get(project=project)
     assert state.planning_enabled

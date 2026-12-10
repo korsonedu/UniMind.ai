@@ -12,7 +12,8 @@ from ai_assistant.models import ConversationProject, ProjectSource, ProjectSourc
 from ai_assistant.services.dsh_cards import build_learning_visual
 from ai_assistant.services.facts import workbench_parsers
 from ai_assistant.tests.test_workbench_sources_pipeline import _docx, _pdf, _pptx
-from knowledge_builder import block_study, models, source_alignment
+from knowledge_builder import block_study, micro_lesson_service, models, source_alignment
+from knowledge_builder.exceptions import AIResponseError
 from knowledge_builder.tasks import sync_project_source_alignments
 
 pytestmark = pytest.mark.django_db
@@ -70,6 +71,141 @@ def test_clean_resource_excerpt_strips_html_and_markdown():
     assert '<div' not in cleaned
     assert 'https://example.com' not in cleaned
     assert '加粗' in cleaned and '正文内容' in cleaned
+
+
+def _micro_lesson_response(name, context, **kwargs):
+    assert name == 'atom_micro_lesson'
+    if context['preferred_visual_type'] == 'storyboard':
+        return {
+            'hook_summary': '把各期现金流折算到期初，净现值恰好为零时的折现率就是 IRR。',
+            'narration_script': '期初投出 100 万元，一年后收回 110 万元。把 110 万元按 10% 折回期初正好是 100 万元，因此这笔投资的 IRR 是 10%。',
+            'pitfalls': ['遇到多期现金流，需要按每笔现金流发生时点折现。'],
+            'visuals': [{'type': 'storyboard', 'payload': {'frames': [
+                {'heading': '列出现金流', 'board': '期初支付 100，期末收到 110。'},
+                {'heading': '联立净现值', 'board': '求使 -100 + 110/(1+r) = 0 的 r。'},
+            ]}}],
+            'quick_check': {
+                'question': '期初投入 100 万元，一年后收到 110 万元，IRR 为多少？',
+                'options': [
+                    {'key': 'A', 'label': '10%', 'feedback': '110 万元以 10% 折回期初，价值正好是 100 万元。'},
+                    {'key': 'B', 'label': '9.09%', 'feedback': '9.09% 用期末回款作分母，把实际投入的 100 万元忽略了。'},
+                ],
+                'answer': 'A',
+                'explanation': '净现值为 0 时，110/(1+r)=100，因此 r=10%。',
+            },
+        }
+    return {
+        'hook_summary': '合伙企业所得分配至各合伙人后，由各合伙人按其主体身份纳税。',
+        'narration_script': '先分后税中的分指确定每位合伙人应分得的所得。确定份额后，自然人和法人合伙人依各自税制纳税。',
+        'pitfalls': ['先分后税里的分指所得划分，实际发放现金时点与所得划分时点可能不同。'],
+        'key_terms': [{'term': '先分后税', 'explanation': '先划分收益归属，再由各合伙人分别纳税。划分收益无需等到实际汇款。'}],
+        'visuals': [{'type': 'comparison_table', 'payload': {
+            'columns': ['合伙型基金', '公司型基金'],
+            'rows': [{'dimension': '所得税主体', 'cells': ['各合伙人', '公司依法纳税']}],
+        }}],
+        'quick_check': {
+            'question': '某合伙型基金确认了所得，其中一家法人合伙人分得 20 万元。该所得由谁纳税？',
+            'options': [
+                {'key': 'A', 'label': '法人合伙人', 'feedback': '所得划分至法人合伙人后，由其依适用税制处理。'},
+                {'key': 'B', 'label': '合伙企业直接缴纳企业所得税', 'feedback': '该选项把合伙企业视为公司制所得税主体，忽略了税负穿透。'},
+            ],
+            'answer': 'A',
+            'explanation': '先划分基金所得，再由各合伙人按其各自的税制纳税。',
+        },
+    }
+
+
+@override_settings(ROOT_URLCONF='knowledge_builder.urls')
+@pytest.mark.parametrize('failure', ['unconfigured', 'provider_error', 'incomplete_result', 'malformed_result'])
+def test_micro_lesson_failed_generation_exposes_retry_without_template_content(client, sample_tree, monkeypatch, failure):
+    build, _, atom, _ = sample_tree
+    url = f'/{build.pk}/atoms/{atom.pk}/micro-lesson/'
+    monkeypatch.setattr(micro_lesson_service.config, 'model_provider_configured', lambda operation: failure != 'unconfigured')
+
+    def ask(*args, **kwargs):
+        if failure == 'provider_error':
+            raise AIResponseError('no valid tool result')
+        result = _micro_lesson_response(*args, **kwargs)
+        result['quick_check'] = {} if failure == 'incomplete_result' else {'options': [None, 'A']}
+        return result
+
+    monkeypatch.setattr(micro_lesson_service.prompts, 'ask', ask)
+
+    response = client.post(url, {}, format='json')
+    assert response.status_code == 200
+    assert response.data['status'] == 'failed'
+    assert response.data['error_message']
+    assert response.data['hook_summary'] == ''
+    assert response.data['narration_script'] == ''
+    assert response.data['pitfalls'] == []
+    assert response.data['visuals'] == []
+    assert response.data['quick_check'] == {}
+    assert client.get(url).data['status'] == 'failed'
+
+    monkeypatch.setattr(micro_lesson_service.config, 'model_provider_configured', lambda operation: True)
+    monkeypatch.setattr(micro_lesson_service.prompts, 'ask', _micro_lesson_response)
+    retried = client.post(url, {'regenerate': True}, format='json')
+    assert retried.data['status'] == 'ready'
+    assert retried.data['version'] == 2
+    assert '税负穿透' in retried.data['quick_check']['option_feedback']['B']
+    cached = client.get(url).data
+    assert cached['quick_check'] == retried.data['quick_check']
+    assert cached['key_terms'] == retried.data['key_terms'] == [
+        {'term': '先分后税', 'explanation': '先划分收益归属，再由各合伙人分别纳税。划分收益无需等到实际汇款。'},
+    ]
+
+
+@override_settings(ROOT_URLCONF='knowledge_builder.urls')
+@pytest.mark.parametrize('legacy_placeholder', [True, False])
+def test_micro_lesson_ignores_legacy_placeholder_and_empty_cached_rows(client, sample_tree, monkeypatch, legacy_placeholder):
+    build, _, atom, _ = sample_tree
+    url = f'/{build.pk}/atoms/{atom.pk}/micro-lesson/'
+    legacy_lesson = models.AtomMicroLesson.objects.create(build=build, atom=atom)
+    if legacy_placeholder:
+        legacy_lesson.hook_summary = '旧版本用 atom 字段填充的摘要'
+        legacy_lesson.quick_check = {
+            'options': [
+                {'key': 'A', 'label': '核心在于把握：先分后税'},
+                {'key': 'B', 'label': '可以直接按“忽略前提条件直接套用结论”处理，无需区分边界'},
+            ],
+        }
+        legacy_lesson.save(update_fields=['hook_summary', 'quick_check'])
+    assert client.get(url).data['exists'] is False
+
+    monkeypatch.setattr(micro_lesson_service.config, 'model_provider_configured', lambda operation: True)
+    monkeypatch.setattr(micro_lesson_service.prompts, 'ask', _micro_lesson_response)
+    response = client.post(url, {}, format='json')
+    assert response.data['status'] == 'ready'
+    assert response.data['version'] == 2
+    assert response.data['id'] == legacy_lesson.pk
+    assert response.data['hook_summary'] == '合伙企业所得分配至各合伙人后，由各合伙人按其主体身份纳税。'
+
+
+@override_settings(ROOT_URLCONF='knowledge_builder.urls')
+def test_micro_lesson_keeps_real_legacy_content_without_new_fields(client, sample_tree, monkeypatch):
+    build, _, atom, _ = sample_tree
+    lesson = models.AtomMicroLesson.objects.create(
+        build=build,
+        atom=atom,
+        hook_summary='先确定各合伙人的所得份额，再按其主体身份分别计税。',
+        quick_check={
+            'question': '法人合伙人分得的所得由谁纳税？',
+            'options': [{'key': 'A', 'label': '法人合伙人'}, {'key': 'B', 'label': '合伙企业'}],
+            'answer': 'A',
+            'explanation': '合伙基金的所得划分至各合伙人。',
+        },
+    )
+    url = f'/{build.pk}/atoms/{atom.pk}/micro-lesson/'
+
+    def unexpected_model_request(operation):
+        pytest.fail('A genuine ready lesson must preserve the cache without invoking the model.')
+
+    monkeypatch.setattr(micro_lesson_service.config, 'model_provider_configured', unexpected_model_request)
+    for response in (client.get(url), client.post(url, {}, format='json')):
+        assert response.data['status'] == 'ready'
+        assert response.data['id'] == lesson.pk
+        assert response.data['version'] == lesson.version
+        assert response.data['quick_check'] == lesson.quick_check
 
 
 @override_settings(ROOT_URLCONF='knowledge_builder.urls')
@@ -162,6 +298,8 @@ def test_sources_create_align_verify_delete_and_micro_lesson_flow(client, sample
     assert get_lesson.data['difficulty_tier'] == 'L2'
 
     # 6. Micro-lesson POST lazy generation -> caches in DB & injects source citations
+    monkeypatch.setattr(micro_lesson_service.config, 'model_provider_configured', lambda operation: True)
+    monkeypatch.setattr(micro_lesson_service.prompts, 'ask', _micro_lesson_response)
     gen_lesson = client.post(f'/{build.pk}/atoms/{atom1.pk}/micro-lesson/', {'style': 'balanced'}, format='json')
     assert gen_lesson.status_code == 200
     assert gen_lesson.data['exists'] is True

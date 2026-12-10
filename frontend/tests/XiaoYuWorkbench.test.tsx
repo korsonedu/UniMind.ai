@@ -229,10 +229,11 @@ function WorkbenchShell() {
 }
 
 function renderWorkbench({ built = true, saved = false, additionalTrees = [], currentTree = tree,
-  lesson, streaming, sourceSelected = false }:
+  lesson, generateLesson, streaming, sourceSelected = false }:
   { built?: boolean; saved?: boolean; additionalTrees?: KnowledgeTreeBuildDetail[];
     currentTree?: KnowledgeTreeBuildDetail;
     lesson?: (atomId: number) => AtomMicroLessonResponse | Promise<AtomMicroLessonResponse>;
+    generateLesson?: (atomId: number, regenerate: boolean) => AtomMicroLessonResponse | Promise<AtomMicroLessonResponse>;
     streaming?: StreamingScenario; sourceSelected?: boolean } = {}) {
   let current: ProjectLearning = built ? project : { ...project, status: 'preparing', plan: {}, current_stage: '', knowledge: undefined };
   let created = false;
@@ -317,7 +318,8 @@ function renderWorkbench({ built = true, saved = false, additionalTrees = [], cu
     if (path === `/knowledge-builder/${failedTree.id}/resume/`) return { data: { ...failedTree, status: 'PENDING' } };
     if (path === `/knowledge-builder/${buildId}/blocks/20/quiz/`) return { data: { assessment: null, preparation: null } };
     const atomId = Number(path.match(/\/atoms\/(\d+)\/micro-lesson\/$/)?.[1]);
-    if (atomId) return { data: { ...lessonFor(atomId), style: body.style, hook_summary: intuitionSummary } };
+    if (atomId) return { data: generateLesson ? await generateLesson(atomId, body.regenerate)
+      : { ...lessonFor(atomId), style: body.style, hook_summary: intuitionSummary } };
     throw new Error(`Unexpected POST ${path}`);
   });
   render(<QueryClientProvider client={queryClient}><MemoryRouter initialEntries={[`/xiaoyu?project=${projectId}`]}>
@@ -387,6 +389,39 @@ afterEach(() => {
 });
 
 describe('项目工作台', () => {
+  it('微课可以滚动时，没有聊天消息也不会显示回到底部按钮', async () => {
+    renderWorkbench();
+    const chat = await openBlockLearning();
+    const study = await chat.findByRole('region', { name: '本块学习流' });
+    const pane = study.closest<HTMLElement>('.um-agent-scroll')!;
+    Object.defineProperty(pane, 'scrollHeight', { value: 1200 });
+
+    pane.scrollTop = 160;
+    fireEvent.scroll(pane);
+
+    expect(chat.queryByRole('button', { name: '跳到最新回复' })).toBeNull();
+    expect(pane.parentElement?.querySelector('.um-agent-latest-reply')).toBeNull();
+    expect(within(study).getByRole('button', { name: '我有基础，直接做本块检测' })).toBeTruthy();
+  });
+
+  it('进入知识块和切换下一幕会把学习滚动容器归零，让当前幕从顶部开始', async () => {
+    renderWorkbench();
+    const chat = await openBlockLearning();
+    const study = await chat.findByRole('region', { name: '本块学习流' });
+    const pane = study.closest<HTMLElement>('.um-agent-scroll')!;
+    expect(pane.scrollTop).toBe(0);
+
+    Object.defineProperty(pane, 'scrollHeight', { value: 1200 });
+    pane.scrollTop = 380;
+    fireEvent.scroll(pane);
+    fireEvent.click(within(study).getByRole('button', { name: /秒懂，下一幕|进入下一幕/ }));
+
+    const current = await within(study).findByRole('article', { name: '用久期估算价格变动' });
+    expect(pane.scrollTop).toBe(0);
+    expect(study.firstElementChild).toBe(current);
+    expect(within(study).getByRole('article', { name: '债券久期原理' }).classList.contains('past')).toBe(true);
+  });
+
   it('从图谱进入知识块后显示步骤丝带，默认收起右栏并保留手动入口', async () => {
     renderWorkbench();
     const graph = await findGraph();
@@ -428,13 +463,15 @@ describe('项目工作台', () => {
     expect(path.queryByText(/^STEP 1\b/)).toBeNull();
   });
 
-  it('首幕自动加载微课件，加载时仍显示学习目标，快检在当前幕反馈', async () => {
+  it('首幕自动加载微课件，快检只在真实微课就绪后出现并在当前幕反馈', async () => {
     let finishLesson: (lesson: AtomMicroLessonResponse) => void = noop;
     const pending = new Promise<AtomMicroLessonResponse>(resolve => { finishLesson = resolve; });
     renderWorkbench({ lesson: atomId => atomId === 2000 ? pending : lessonFor(atomId) });
     const chat = await openBlockLearning();
     const stream = within(await chat.findByRole('region', { name: '本块学习流' }));
-    expect(stream.getByText('能完成计算')).toBeTruthy();
+    expect(stream.getByText('小宇正在为本幕准备微课与快检…')).toBeTruthy();
+    expect(stream.queryByText('能完成计算')).toBeNull();
+    expect(stream.queryByRole('heading', { name: '30 秒快检题' })).toBeNull();
     expect(stream.queryByText(microLessonSummary)).toBeNull();
 
     finishLesson(lessonFor(2000));
@@ -450,6 +487,49 @@ describe('项目工作台', () => {
     expect(stream.getByText(durationQuickCheck.explanation)).toBeTruthy();
     fireEvent.click(stream.getByRole('button', { name: /价格下跌/ }));
     expect(stream.getByText('答对了')).toBeTruthy();
+  });
+
+  it('微课正文字段缺失时不渲染假题或辨析表，自动生成失败后可重试', async () => {
+    const incomplete: AtomMicroLessonResponse = {
+      ...lessonFor(2000), hook_summary: '', narration_script: '', visuals: [],
+      quick_check: { ...durationQuickCheck, question: '核心在于把握：债券久期计算' },
+    };
+    let failLesson: (lesson: AtomMicroLessonResponse) => void = noop;
+    const pending = new Promise<AtomMicroLessonResponse>(resolve => { failLesson = resolve; });
+    const generateLesson = vi.fn((atomId: number): AtomMicroLessonResponse | Promise<AtomMicroLessonResponse> => lessonFor(atomId))
+      .mockImplementationOnce(() => pending);
+    const post = renderWorkbench({ lesson: () => incomplete, generateLesson });
+    const chat = await openBlockLearning();
+    const stream = within(await chat.findByRole('region', { name: '本块学习流' }));
+    await waitFor(() => expect(post).toHaveBeenCalledWith(microLessonPath(2000),
+      { regenerate: true, style: 'intuition' }, undefined));
+    expect(stream.getByText('小宇正在为本幕准备微课与快检…')).toBeTruthy();
+    expect(stream.queryByRole('table')).toBeNull();
+    expect(stream.queryByText(/核心在于把握|需结合.+场景验证|忽略前提条件直接套用结论/)).toBeNull();
+    expect(stream.queryByRole('heading', { name: '30 秒快检题' })).toBeNull();
+
+    failLesson({ ...incomplete, status: 'failed' });
+    const retry = await stream.findByRole('button', { name: '重新生成本幕微课' });
+    expect(stream.getByRole('alert').textContent).toBe('暂时无法生成微课件。');
+    expect(stream.queryByRole('heading', { name: '30 秒快检题' })).toBeNull();
+    expect(generateLesson).toHaveBeenCalledTimes(1);
+    fireEvent.click(retry);
+    expect(await stream.findByText(microLessonSummary)).toBeTruthy();
+    expect(stream.getByText(durationQuickCheck.question)).toBeTruthy();
+    expect(generateLesson).toHaveBeenCalledTimes(2);
+  });
+
+  it('微课正在生成时查询就绪状态，不重复发起生成', async () => {
+    const lesson = vi.fn((atomId: number) => lessonFor(atomId))
+      .mockImplementationOnce(atomId => ({ ...lessonFor(atomId), status: 'generating' }));
+    const post = renderWorkbench({ lesson });
+    const chat = await openBlockLearning();
+    const stream = within(await chat.findByRole('region', { name: '本块学习流' }));
+    expect(await stream.findByText('小宇正在为本幕准备微课与快检…')).toBeTruthy();
+    expect(stream.queryByText(microLessonSummary)).toBeNull();
+    expect(await stream.findByText(microLessonSummary, {}, { timeout: 4000 })).toBeTruthy();
+    expect(lesson).toHaveBeenCalledTimes(2);
+    expect(post.mock.calls.some(([path]) => path === microLessonPath(2000))).toBe(false);
   });
 
   it('点选下一幕保留历史幕，Space 和 Enter 可以继续，输入框内的按键留给小宇提问', async () => {
@@ -533,17 +613,50 @@ describe('项目工作台', () => {
     expect(chat.getByText('3 / 4')).toBeTruthy();
   });
 
-  it('请求大白话讲解时原地重新生成直觉风格的微课件', async () => {
+  it('快检答错时显示所选选项的错因，重选答对后高亮下一幕', async () => {
+    const wrongOptionFeedback = '收益率上升会拉高分母中的折现率，所以原有债券的价格会下降。';
+    renderWorkbench({ lesson: atomId => ({
+      ...lessonFor(atomId),
+      ...(atomId === 2000 ? { quick_check: {
+        ...durationQuickCheck, option_feedback: { B: wrongOptionFeedback },
+      } } : {}),
+    }) });
+    const chat = await openBlockLearning();
+    const stream = within(await chat.findByRole('region', { name: '本块学习流' }));
+    const wrongOption = await stream.findByRole('button', { name: /B\. 价格上涨/ });
+    const check = within(wrongOption.closest('section')!);
+    const advance = () => stream.getByRole('button', { name: '秒懂，下一幕 →' });
+    expect(advance().classList.contains('um-zen-secondary')).toBe(true);
+    expect(within(wrongOption).getByText('B.').classList.contains('whitespace-nowrap')).toBe(true);
+    expect(within(wrongOption).getByText('B.').classList.contains('shrink-0')).toBe(true);
+
+    fireEvent.click(wrongOption);
+    expect(check.getByRole('status').textContent).toContain(wrongOptionFeedback);
+    expect(advance().classList.contains('um-zen-secondary')).toBe(true);
+    fireEvent.click(stream.getByRole('button', { name: /A\. 价格下跌/ }));
+    expect(check.getByRole('status').textContent).toContain('答对了');
+    expect(stream.getByText(durationQuickCheck.explanation)).toBeTruthy();
+    expect(stream.getByRole('button', { name: '进入下一幕 →' }).classList.contains('um-zen-primary')).toBe(true);
+  });
+
+  it('请求大白话讲解时在当前幕下方追加对话并保留原微课', async () => {
     const post = renderWorkbench();
     const chat = await openBlockLearning();
     const stream = within(await chat.findByRole('region', { name: '本块学习流' }));
-    expect(await stream.findByText(microLessonSummary)).toBeTruthy();
+    const lesson = await stream.findByText(microLessonSummary);
+    const activeScene = lesson.closest('article')!;
     fireEvent.click(stream.getByRole('button', { name: '有点晕，换种大白话讲' }));
-    await waitFor(() => expect(post).toHaveBeenCalledWith(
-      microLessonPath(2000), { regenerate: true, style: 'intuition' }, undefined,
-    ));
-    expect(await stream.findByText(intuitionSummary)).toBeTruthy();
-    expect(stream.queryByText(microLessonSummary)).toBeNull();
+    await waitFor(() => expect(readChatStream).toHaveBeenCalledWith(expect.objectContaining({
+      body: expect.objectContaining({
+        conversation_id: savedSession.conversation_id,
+        message: expect.stringContaining('把本幕的「债券久期计算」用大白话重新讲一遍'),
+        learning_activity: expect.objectContaining(activity),
+      }),
+    })));
+    const reply = await chat.findByText('我们来计算债券久期。');
+    expect(activeScene.nextElementSibling?.contains(reply)).toBe(true);
+    expect(stream.getByText(microLessonSummary)).toBe(lesson);
+    expect(post).not.toHaveBeenCalledWith(microLessonPath(2000), expect.anything(), undefined);
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
@@ -574,8 +687,23 @@ describe('项目工作台', () => {
     expect(createCalls[0][1]).toMatchObject({ title: savedSession.title, learning_activity: expect.objectContaining(activity) });
   });
 
-  it('点击丝带和知识点可切换当前幕，概念浮窗提问带上术语和知识点', async () => {
-    renderWorkbench({ lesson: atomId => atomId === 2001 ? { ...lessonFor(atomId), exists: false } : lessonFor(atomId) });
+  it('正文仅标注去重后的术语，点词可读解释并在当前幕接着问', async () => {
+    const concept = '价格敏感度';
+    const explanation = '价格敏感度描述利率变化时，债券价格会变动多少。同样涨一个基点，敏感度高的债券跌得更多。';
+    renderWorkbench({ lesson: atomId => atomId === 2001 ? {
+      ...lessonFor(atomId),
+      hook_summary: '修正久期衡量债券的价格敏感度，估算收益率小幅变化时的价格变动。',
+      narration_script: '收益率曲线大致平行移动时，用基点表示收益率变化，再用价格敏感度估算债券的价格变动。持有期收益还会受到利息收入的影响。',
+      key_terms: [
+        { term: concept, explanation },
+        { term: concept, explanation },
+        { term: '敏感度', explanation },
+        { term: '修正久期', explanation: '修正久期度量债券价格随收益率变化的敏感度。' },
+        { term: '收益率曲线', explanation: '把不同期限的债券收益率连成一条线。它反映投资者为持有不同期限的债券所要求的收益。' },
+        { term: '基点', explanation: '一个基点是 0.01 个百分点。例如利率从 3% 升到 3.05%，就上升了 5 个基点。' },
+        { term: '持有期收益', explanation: '持有期收益反映一段时间内投资带来的回报。利息和价格变动都会影响这笔回报。' },
+      ],
+    } : lessonFor(atomId) });
     const chat = await openBlockLearning();
     const ribbon = within(chat.getByRole('list', { name: '本块学习步骤' }));
     const next = ribbon.getByRole('button', { name: /用久期估算价格变动/ });
@@ -585,8 +713,7 @@ describe('项目工作台', () => {
     const stream = within(chat.getByRole('region', { name: '本块学习流' }));
     const atoms = within(await stream.findByRole('group', { name: '本步知识点' }));
     expect(atoms.getByRole('button', { name: modifiedDurationAtom.name, pressed: true })).toBeTruthy();
-    expect(await stream.findByText(intuitionSummary)).toBeTruthy();
-    expect(api.post).toHaveBeenCalledWith(microLessonPath(2001), { regenerate: false, style: 'intuition' }, undefined);
+    expect(await stream.findByRole('button', { name: concept })).toBeTruthy();
     fireEvent.click(atoms.getByRole('button', { name: convexityAtom.name }));
     expect(atoms.getByRole('button', { name: convexityAtom.name, pressed: true })).toBeTruthy();
     expect(api.get).toHaveBeenCalledWith(microLessonPath(2002), expect.anything());
@@ -598,18 +725,24 @@ describe('项目工作台', () => {
     expect(quiz.getByRole('button', { name: /修正久期/, pressed: true })).toBeTruthy();
     fireEvent.click(quiz.getByRole('button', { name: 'Close' }));
 
-    const concept = '收益率与价格反向变动';
-    fireEvent.click(stream.getByRole('button', { name: concept }));
-    const example = await screen.findByRole('button', { name: '生活例子' });
-    expect(screen.getByRole('button', { name: '说人话' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: '为什么关键' })).toBeTruthy();
-    fireEvent.click(example);
+    const trigger = stream.getByRole('button', { name: concept });
+    const lessonCard = trigger.closest('.um-zen-lesson')!;
+    expect(trigger.closest('p')?.className).toBe('um-zen-hook');
+    expect(Array.from(lessonCard.querySelectorAll('.um-zen-term'), term => term.textContent))
+      .toEqual([concept, '收益率曲线', '基点']);
+    expect(lessonCard.querySelector('.um-zen-concepts')).toBeNull();
+    expect(stream.queryByRole('button', { name: '收益率与价格反向变动' })).toBeNull();
+    fireEvent.click(trigger);
+    const popover = within(await screen.findByRole('dialog', { name: concept }));
+    expect(popover.getByText(explanation)).toBeTruthy();
+    fireEvent.click(popover.getByRole('button', { name: '让小宇展开讲' }));
     await waitFor(() => expect(readChatStream).toHaveBeenCalledWith(expect.objectContaining({
       body: expect.objectContaining({ conversation_id: savedSession.conversation_id, learning_activity: expect.objectContaining(activity) }),
     })));
     const [{ body }] = readChatStream.mock.calls[0];
     for (const context of [durationBlock.short_title, modifiedDurationAtom.name, concept]) expect(body.message).toContain(context);
     expect(await chat.findByText('我们来计算债券久期。')).toBeTruthy();
+    expect(stream.getByRole('button', { name: concept })).toBe(trigger);
     expect(stream.getByRole('heading', { name: '用久期估算价格变动' })).toBeTruthy();
   });
 
@@ -772,7 +905,7 @@ describe('项目工作台', () => {
     expect(post).toHaveBeenCalledWith(signalUrl, {
       block_code: 'B01', event: 'need_intuition', detail: { atom_code: 'B01A1', step_index: 1 },
     });
-    fireEvent.click(stream.getByRole('button', { name: /秒懂，下一幕/ }));
+    fireEvent.click(stream.getByRole('button', { name: '进入下一幕 →' }));
     expect(await stream.findByRole('heading', { name: '再投资收益率' })).toBeTruthy();
     streaming.status = 'COMPLETED';
     expect(await chat.findByRole('button', { name: /全图谱已就绪/ }, { timeout: 3_500 })).toBeTruthy();
