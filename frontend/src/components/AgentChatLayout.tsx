@@ -1,4 +1,6 @@
 import { getLocale, t, useLocale } from '@/i18n';
+import { UniMindBrandMark } from '@/components/MobileNavPrimitives';
+import { activeWorkspace } from '@/lib/activeWorkspace';
 import { useNoteMentions } from '@/pages/notes/useNoteMentions';
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react';
 import { useSystemStore } from '@/store/useSystemStore';
@@ -195,6 +197,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
   useLocale();
   const isMobile = useIsMobile();
   const composerFrameRef = useRef<HTMLDivElement>(null);
+  const landingXiaoyu = useRef<HTMLSpanElement>(null);
   const sendShortcut = useSystemStore(state => state.sendShortcut);
   const shouldSend = (event: React.KeyboardEvent<HTMLTextAreaElement>) => event.key === 'Enter' && !event.shiftKey
     && (sendShortcut === 'enter' || event.ctrlKey || event.metaKey);
@@ -248,6 +251,32 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
     handleDragStart, handleLoadSession, handleRefreshSessions, handleDeleteSession, handleUpdateSession, handleReset,
     handleSkillSelect, groupIntoSessions, doSend, recoverMissingConversation,
   } = chat;
+
+  const showLandingXiaoyu = !isMobile && appearance === 'native' && !hasConversation && !workbench && projectId === null && activeWorkspace() === 'personal';
+  useEffect(() => {
+    if (!showLandingXiaoyu) return;
+    const track = (event: PointerEvent) => {
+      const mark = landingXiaoyu.current;
+      if (!mark || event.pointerType !== 'mouse') return;
+      const bounds = mark.getBoundingClientRect();
+      const centerX = bounds.left + bounds.width / 2;
+      const centerY = bounds.top + bounds.height / 2;
+      const x = Math.min(window.innerWidth, Math.max(0, event.clientX)) - centerX;
+      const y = Math.min(window.innerHeight, Math.max(0, event.clientY)) - centerY;
+      const horizontal = x / Math.max(1, x < 0 ? centerX : window.innerWidth - centerX);
+      const vertical = y / Math.max(1, y < 0 ? centerY : window.innerHeight - centerY);
+      mark.style.setProperty('--xiaoyu-x', `${4 * horizontal}px`);
+      mark.style.setProperty('--xiaoyu-y', `${2.8 * vertical}px`);
+      mark.style.setProperty('--xiaoyu-tilt', `${13 * horizontal}deg`);
+    };
+    const leave = (event: PointerEvent) => { if (!event.relatedTarget) track(event); };
+    window.addEventListener('pointermove', track, { passive: true, capture: true });
+    window.addEventListener('pointerout', leave, { passive: true, capture: true });
+    return () => {
+      window.removeEventListener('pointermove', track, true);
+      window.removeEventListener('pointerout', leave, true);
+    };
+  }, [showLandingXiaoyu]);
 
   useEffect(() => { activate(); }, [activate]);
   useEffect(() => {
@@ -592,7 +621,8 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
 
   const nativeComposer = <>
     {noteMentions.panel}
-    <div ref={composerFrameRef} data-tour={inputTourClass} className="um-agent-composer um-agent-compact-composer">
+    <div ref={composerFrameRef} data-tour={inputTourClass} className={cn('um-agent-composer um-agent-compact-composer', showLandingXiaoyu && 'relative')}>
+      {showLandingXiaoyu && <span ref={landingXiaoyu} className="um-agent-first-xiaoyu" aria-hidden="true"><UniMindBrandMark size={64} /></span>}
       <textarea id={composerId} ref={nativeInputRef} rows={1} value={input} className="scrollbar-none"
         onChange={event => { setInput(event.target.value); noteMentions.updateQuery(event.target.value, event.target.selectionStart); }}
         onCompositionStart={() => setIsComposition(true)} onCompositionEnd={() => setIsComposition(false)}
