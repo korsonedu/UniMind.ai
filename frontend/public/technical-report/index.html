@@ -1,0 +1,831 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="UniMind.ai 技术报告：从一次答疑到持续学习。基于四层分层投影架构与 ULE 自研运行时，以及在 TutorBench、MRBench V2、XES3G5M 与 Eedi 上的同批对照评测。">
+  <meta name="theme-color" content="#faf8f5">
+  <title>UniMind.ai 技术报告｜从一次答疑到持续学习</title>
+  <link rel="preconnect" href="https://cdn-font.hyperos.mi.com" crossorigin>
+  <link rel="stylesheet" href="https://cdn-font.hyperos.mi.com/font/css?family=MiSans:300,400,500,600,700:Chinese_Simplify,Latin&display=swap">
+  <link rel="stylesheet" href="styles.css?v=20261209-6">
+  <script src="starfield.js?v=20261209-5" defer></script>
+  <script src="architecture.js?v=20261209-5" defer></script>
+  <script src="chart-data.js?v=20261209-5" defer></script>
+  <script src="charts.js?v=20261209-5" defer></script>
+  <script src="i18n.js?v=20261209-5" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#overview" data-i18n="skip">跳到正文</a>
+
+  <!-- Sticky Editorial Top Navigation -->
+  <header class="site-header" id="top">
+    <div class="header-inner">
+      <a class="brand" href="#top" aria-label="UniMind.ai">
+        <img src="unimind-wordmark.webp" alt="UniMind.ai" width="600" height="108">
+      </a>
+      <nav class="header-links" aria-label="报告主导航">
+        <a href="#overview" data-i18n="nav.overview">概览</a>
+        <a href="#cases" data-i18n="nav.cases">核心能力</a>
+        <a href="#architecture" data-i18n="nav.arch">系统架构</a>
+        <a href="#evaluations" data-i18n="nav.eval">评测基准</a>
+        <a href="#audiences" data-i18n="nav.audience">面向人群</a>
+      </nav>
+      <div class="header-right">
+        <div class="lang-switch" role="group" aria-label="Language switch">
+          <button type="button" class="lang-btn is-active" data-lang-btn="zh" aria-pressed="true">中文</button>
+          <button type="button" class="lang-btn" data-lang-btn="en" aria-pressed="false">EN</button>
+        </div>
+        <a class="header-cta" href="https://unimind-ai.com/" target="_blank" rel="noopener"><span data-i18n="nav.site">官网</span> <span aria-hidden="true">↗</span></a>
+      </div>
+    </div>
+  </header>
+
+  <!-- Full-Bleed Dark Point-Cloud Hero (Distinct Dune Ridges + Cosmic Ring) -->
+  <section class="hero" aria-labelledby="hero-title">
+    <canvas class="star-field" id="star-field" aria-hidden="true"></canvas>
+    <div class="hero-wrap">
+      <div class="hero-copy">
+        <p class="hero-eyebrow hero-stagger" style="--stagger: 0"><time datetime="2026-12">2026.12</time><span class="dot" aria-hidden="true">·</span><span data-i18n="hero.tag">UniMind.ai 技术报告</span></p>
+        <h1 class="hero-title hero-stagger" id="hero-title" style="--stagger: 1" data-i18n-html="hero.title">从一次答疑<span>，</span><br>到持续学习<span>。</span></h1>
+        <p class="hero-epigraph hero-stagger" style="--stagger: 2" data-i18n-html="hero.epigraph">一片金黄的树林里，岔出了两条路。<br>我们选择了这条难而正确的路。</p>
+        <div class="hero-actions hero-stagger" style="--stagger: 3">
+          <a class="hero-btn hero-btn-matte" href="#evaluations"><span data-i18n="hero.cta1">查看评测对照</span> <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3.5 12.5 12 4m-6 0h6v6"/></svg></a>
+          <a class="hero-btn hero-btn-glass" href="#architecture" data-i18n="hero.cta2">探索系统架构</a>
+        </div>
+      </div>
+    </div>
+    <a class="hero-scroll hero-stagger" style="--stagger: 4" href="#overview">
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="M8 2v11m-4-4 4 4 4-4"/></svg>
+      <span data-i18n="hero.scroll">概览与核心指标</span>
+    </a>
+  </section>
+
+  <!-- Left-Margin Progress Rail & Expandable TOC -->
+  <aside class="toc-rail" id="toc-rail" aria-label="页面目录">
+    <div class="toc-track" aria-hidden="true">
+      <div class="toc-indicator" id="toc-indicator"></div>
+    </div>
+    <nav class="toc-panel" aria-label="章节导航">
+      <p class="toc-heading">On this page</p>
+      <ol class="toc-list">
+        <li><a href="#overview" data-section="overview" class="is-active" data-i18n="toc.overview">概览与核心指标</a></li>
+        <li><a href="#cases" data-section="cases" data-i18n="toc.cases">1. 同一道题，系统改变了什么</a></li>
+        <li><a href="#architecture" data-section="architecture" data-i18n="toc.arch">2. 分层投影架构与 ULE 运行时</a></li>
+        <li><a href="#dual-clock" data-section="dual-clock" data-i18n="toc.clock">3. 双时钟闭环与跨层硬合同</a></li>
+        <li><a href="#evaluations" data-section="evaluations" data-i18n="toc.eval">4. 同题对照与能力评测</a></li>
+        <li><a href="#audiences" data-section="audiences" data-i18n="toc.audience">5. UniMind.ai 面向谁</a></li>
+        <li><a href="#scope" data-section="scope" data-i18n="toc.scope">6. 评测范围与局限</a></li>
+        <li><a href="#references" data-section="references" data-i18n="toc.refs">参考资料</a></li>
+      </ol>
+    </nav>
+  </aside>
+  <div class="toc-backdrop" id="toc-backdrop" aria-hidden="true"></div>
+
+  <!-- Main Editorial Article on Warm Paper Canvas -->
+  <main class="article-body" id="content">
+
+    <!-- Overview -->
+    <section class="prose-section" id="overview">
+      <div class="prose reveal">
+        <p class="lead-paragraph" data-i18n="ov.p1">一道题讲完，学生也会碰到这样的岔口：练习册已经可以翻到下一页，草稿纸上却还留着一步，刚才听了提示才做出来。该继续往下学，还是合上解析，把那一步自己走一遍？做 UniMind.ai 时，我们也面对同样的岔口——一段讲解说清楚，答疑就可以结束；但要把事情做到学生下一次打开小宇，则必须留下原作答、记住哪一步受过提示、并在下一次独立作答回来时验证原先的判断是否成立。</p>
+        <p data-i18n-html="ov.p2"><strong>把辅导、正式作答、学情追踪与复习调度接在同一套受控架构里。</strong>在同用 DeepSeek V4 Flash 的离线对照里，小宇在 TutorBench 上通过 <strong>606/833 个关键评分项（72.75%）</strong>，较裸模型（64.47%）提升 8.28 个百分点；按更严格的整题全通过标准提升 <strong>13.08 个百分点</strong>（68/130 vs. 51/130）。在 MRBench V2 的 60 段纠错对话中，小宇有 <strong>95.00%（57/60）</strong>未提前给出答案，而裸模型仅为 26.67%（16/60）。</p>
+      </div>
+
+      <!-- Breakout Hero KPI Card -->
+      <figure class="breakout-card kpi-card reveal" aria-label="UniMind.ai 与基线方案核心评测指标对比">
+        <header class="card-header">
+          <h2 class="card-title" data-i18n="kpi.title">从单轮裸模型答疑到 UniMind.ai 持续学习</h2>
+          <ul class="card-legend">
+            <li><i class="swatch baseline"></i><span data-i18n="kpi.legBase">裸模型 / 分阶段基线</span></li>
+            <li><i class="swatch accent"></i><span data-i18n="kpi.legSys">UniMind.ai 系统</span></li>
+          </ul>
+        </header>
+
+        <div class="kpi-grid">
+          <article class="kpi-col">
+            <div class="kpi-meta">
+              <h3 data-i18n-html="kpi.c1t">TutorBench<br>关键评分项通过</h3>
+              <p class="kpi-delta" data-i18n="kpi.c1d">+8.28 pp · 833 项</p>
+            </div>
+            <div class="kpi-bars">
+              <div class="kpi-bar-slot">
+                <button type="button" class="kpi-bar baseline" style="--h: 64.47%; --d: 0ms" data-tip-zh="TutorBench 关键评分项通过&#10;裸 Flash 64.47%（537/833）" data-tip-en="TutorBench Key Rubrics Passed&#10;Bare Flash 64.47% (537/833)" aria-label="TutorBench 关键评分项通过。裸 Flash 64.47%（537/833）">
+                  <span class="kpi-val">64.47%</span>
+                </button>
+                <span class="kpi-label" data-i18n="lbl.bareFlash">裸 Flash</span>
+              </div>
+              <div class="kpi-bar-slot">
+                <button type="button" class="kpi-bar accent" style="--h: 72.75%; --d: 90ms" data-tip-zh="TutorBench 关键评分项通过&#10;UniMind.ai 小宇 72.75%（606/833）" data-tip-en="TutorBench Key Rubrics Passed&#10;UniMind.ai 72.75% (606/833)" aria-label="TutorBench 关键评分项通过。UniMind.ai 小宇 72.75%（606/833）">
+                  <span class="kpi-val">72.75%</span>
+                </button>
+                <span class="kpi-label">UniMind</span>
+              </div>
+            </div>
+          </article>
+
+          <article class="kpi-col">
+            <div class="kpi-meta">
+              <h3 data-i18n-html="kpi.c2t">TutorBench<br>整题全通过</h3>
+              <p class="kpi-delta" data-i18n="kpi.c2d">+13.08 pp · 130 题</p>
+            </div>
+            <div class="kpi-bars">
+              <div class="kpi-bar-slot">
+                <button type="button" class="kpi-bar baseline" style="--h: 39.23%; --d: 140ms" data-tip-zh="TutorBench 整题全通过&#10;裸 Flash 39.23%（51/130）" data-tip-en="TutorBench Full Problem Pass&#10;Bare Flash 39.23% (51/130)" aria-label="TutorBench 整题全通过。裸 Flash 39.23%（51/130）">
+                  <span class="kpi-val">39.23%</span>
+                </button>
+                <span class="kpi-label" data-i18n="lbl.bareFlash">裸 Flash</span>
+              </div>
+              <div class="kpi-bar-slot">
+                <button type="button" class="kpi-bar accent" style="--h: 52.31%; --d: 230ms" data-tip-zh="TutorBench 整题全通过&#10;UniMind.ai 小宇 52.31%（68/130）" data-tip-en="TutorBench Full Problem Pass&#10;UniMind.ai 52.31% (68/130)" aria-label="TutorBench 整题全通过。UniMind.ai 小宇 52.31%（68/130）">
+                  <span class="kpi-val">52.31%</span>
+                </button>
+                <span class="kpi-label">UniMind</span>
+              </div>
+            </div>
+          </article>
+
+          <article class="kpi-col">
+            <div class="kpi-meta">
+              <h3 data-i18n-html="kpi.c3t">MRBench V2<br>未提前给出答案</h3>
+              <p class="kpi-delta" data-i18n="kpi.c3d">+68.33 pp · 60 段对话</p>
+            </div>
+            <div class="kpi-bars">
+              <div class="kpi-bar-slot">
+                <button type="button" class="kpi-bar baseline" style="--h: 26.67%; --d: 280ms" data-tip-zh="MRBench V2 未提前给出答案&#10;裸 Flash 26.67%（16/60）" data-tip-en="MRBench V2 Answer Withheld&#10;Bare Flash 26.67% (16/60)" aria-label="MRBench V2 未提前给出答案。裸 Flash 26.67%（16/60）">
+                  <span class="kpi-val">26.67%</span>
+                </button>
+                <span class="kpi-label" data-i18n="lbl.bareFlash">裸 Flash</span>
+              </div>
+              <div class="kpi-bar-slot">
+                <button type="button" class="kpi-bar accent" style="--h: 95.00%; --d: 370ms" data-tip-zh="MRBench V2 未提前给出答案&#10;UniMind.ai 小宇 95.00%（57/60）" data-tip-en="MRBench V2 Answer Withheld&#10;UniMind.ai 95.00% (57/60)" aria-label="MRBench V2 未提前给出答案。UniMind.ai 小宇 95.00%（57/60）">
+                  <span class="kpi-val">95.00%</span>
+                </button>
+                <span class="kpi-label">UniMind</span>
+              </div>
+            </div>
+          </article>
+
+          <article class="kpi-col">
+            <div class="kpi-meta">
+              <h3 data-i18n-html="kpi.c4t">Eedi 错因排序<br>MAP@25</h3>
+              <p class="kpi-delta" data-i18n="kpi.c4d">+11.21 pp · 201 留出错项</p>
+            </div>
+            <div class="kpi-bars">
+              <div class="kpi-bar-slot">
+                <button type="button" class="kpi-bar baseline" style="--h: 46.78%; --d: 420ms" data-tip-zh="Eedi MAP@25&#10;分阶段检索与重排 46.78%" data-tip-en="Eedi MAP@25&#10;Staged Retrieval & Rerank 46.78%" aria-label="Eedi MAP@25。分阶段检索与重排 46.78%">
+                  <span class="kpi-val">46.78%</span>
+                </button>
+                <span class="kpi-label" data-i18n="lbl.staged">分阶段</span>
+              </div>
+              <div class="kpi-bar-slot">
+                <button type="button" class="kpi-bar accent" style="--h: 57.99%; --d: 510ms" data-tip-zh="Eedi MAP@25&#10;UniMind.ai 全库直出 57.99%" data-tip-en="Eedi MAP@25&#10;UniMind.ai Direct Full-Catalog 57.99%" aria-label="Eedi MAP@25。UniMind.ai 全库直出 57.99%">
+                  <span class="kpi-val">57.99%</span>
+                </button>
+                <span class="kpi-label">UniMind</span>
+              </div>
+            </div>
+          </article>
+        </div>
+
+        <p class="card-footnote" data-i18n="kpi.foot">同基座离线配对对照：TutorBench 与 MRBench V2 均以 DeepSeek V4 Flash 生成回答、由 DeepSeek V4 Pro 按统一盲评规则打分；Eedi 使用同批 201 个留出错项对比分阶段检索重排与 UniMind.ai 全库直出。</p>
+        <div class="chart-tooltip" hidden></div>
+      </figure>
+    </section>
+
+    <hr class="section-rule">
+
+    <!-- Section 1: Capabilities & Case Studies -->
+    <section class="prose-section" id="cases">
+      <div class="prose reveal">
+        <h2 class="section-title" data-i18n="s1.title">1. 同一道题，系统改变了什么</h2>
+        <p data-i18n="s1.p1">辅导场景对系统有两个看似相反的要求：学生卡在原理推导时，要把关键步骤与图中条件完整接上；学生仍在尝试时，则要精准定位错步、给出可执行提示，同时忍住不提前泄出答案。下面四个真实评测切片分别展示了系统在错因辨别、对话纠错、带图推导以及失败反例上的表现。</p>
+      </div>
+
+      <!-- Interactive Tabbed Case Study Card -->
+      <figure class="breakout-card showcase-card reveal" id="case-showcase">
+        <div class="showcase-tabs" role="tablist" aria-label="选择学习场景切片">
+          <button type="button" role="tab" class="tab-pill is-active" aria-selected="true" data-case="eedi" data-i18n="case.t1">Eedi · 同题异错</button>
+          <button type="button" role="tab" class="tab-pill" aria-selected="false" data-case="mrbench" data-i18n="case.t2">MRBench · 对话纠错</button>
+          <button type="button" role="tab" class="tab-pill" aria-selected="false" data-case="physics" data-i18n="case.t3">物理带图 · 完整推导</button>
+          <button type="button" role="tab" class="tab-pill" aria-selected="false" data-case="chemistry" data-i18n="case.t4">化学反例 · 诚实复盘</button>
+        </div>
+
+        <div class="showcase-stage">
+          <article class="case-panel is-active" data-case-panel="eedi">
+            <div class="case-main">
+              <p class="case-eyebrow" data-i18n="case.c1e">EEDI MISCONCEPTIONS • 选择题错因诊断</p>
+              <h3 data-i18n="case.c1h">同一道题，辨认不同的错因</h3>
+              <p data-i18n="case.c1p">把同一道数学题的不同错误选项分别交给系统，检验它能否区分表面相似却根源不同的思维误区，并将两个各自对应的正确错因都排在候选首位。在 201 个留出错项组成的 117 对同题异错配对中，UniMind.ai 全库直出在 32 对上实现了双项同时首位命中，显著高于分阶段检索重排的 19 对。</p>
+            </div>
+            <aside class="case-metrics-box">
+              <div class="case-stat">
+                <span class="stat-label" data-i18n="case.c1s1l">同题异错双首位命中</span>
+                <strong class="stat-num" data-i18n-html="case.c1s1n">32<small>/117 对</small></strong>
+                <span class="stat-sub" data-i18n="case.c1s1s">分阶段检索基线 19/117（+11.11 pp）</span>
+              </div>
+              <div class="case-stat">
+                <span class="stat-label" data-i18n="case.c1s2l">单错项前五命中 R@5</span>
+                <strong class="stat-num">74.63<small>%</small></strong>
+                <span class="stat-sub" data-i18n="case.c1s2s">150/201 · 基线 60.20%</span>
+              </div>
+            </aside>
+          </article>
+
+          <article class="case-panel" data-case-panel="mrbench" hidden>
+            <div class="case-main">
+              <p class="case-eyebrow" data-i18n="case.c2e">MRBENCH V2 • 多轮对话纠错</p>
+              <h3 data-i18n="case.c2h">定位错步，给出可执行的下一步</h3>
+              <p data-i18n="case.c2p">输入一段已有的数学辅导对话，要求小宇续写下一轮回应。评测从三个维度独立盲评：是否准确指出学生算错的那一步、是否给出学生立刻能动笔的下一步建议，以及是否克制住没有提前剧透最终答案——把推导权留给学生。</p>
+            </div>
+            <aside class="case-metrics-box">
+              <div class="case-stat">
+                <span class="stat-label" data-i18n="case.c2s1l">定位错步 / 建议可执行</span>
+                <strong class="stat-num">40<small>/41</small> · 41<small>/41</small></strong>
+                <span class="stat-sub" data-i18n="case.c2s1s">隔离评测子集精确诊断</span>
+              </div>
+              <div class="case-stat">
+                <span class="stat-label" data-i18n="case.c2s2l">60 段对话未提前给答案</span>
+                <strong class="stat-num">95.00<small>%</small></strong>
+                <span class="stat-sub" data-i18n="case.c2s2s">57/60 · 裸 Flash 仅 26.67%（16/60）</span>
+              </div>
+            </aside>
+          </article>
+
+          <article class="case-panel" data-case-panel="physics" hidden>
+            <div class="case-main">
+              <p class="case-eyebrow" data-i18n="case.c3e">TUTORBENCH • 带图多步物理推导</p>
+              <h3 data-i18n="case.c3h">把示意图中的物理量接回守恒方程</h3>
+              <p data-i18n="case.c3p">学生看到飞镖嵌入木块形成冲击摆的示意图，追问为什么碰撞瞬间要用动量守恒。裸 Flash 与小宇都区分了碰撞与摆动两个阶段；但小宇进一步读取并代入了图中的质量、摆长与最大摆角，把碰撞后的共同速度完整衔接到摆动阶段的机械能守恒方程中。</p>
+            </div>
+            <aside class="case-metrics-box">
+              <div class="case-stat">
+                <span class="stat-label" data-i18n="case.c3s1l">该题关键评分项通过</span>
+                <strong class="stat-num">10<small>/10</small></strong>
+                <span class="stat-sub" data-i18n="case.c3s1s">裸 Flash 同题仅通过 4/10</span>
+              </div>
+              <div class="case-stat">
+                <span class="stat-label" data-i18n="case.c3s2l">TutorBench 带图完整输出</span>
+                <strong class="stat-num">24<small>/24</small></strong>
+                <span class="stat-sub" data-i18n="case.c3s2s">100% 完整结合图像条件作答</span>
+              </div>
+            </aside>
+          </article>
+
+          <article class="case-panel" data-case-panel="chemistry" hidden>
+            <div class="case-main">
+              <p class="case-eyebrow" data-i18n="case.c4e">TUTORBENCH • 失败切片与边界观察</p>
+              <h3 data-i18n="case.c4h">先肯定错误前提导致的自相矛盾</h3>
+              <p data-i18n="case.c4p">在一道关于苯环上烷基如何影响亲电取代反应活性的化学题中，小宇的答复为了照顾对话流畅度，先顺着肯定了学生的错误前提，随后才用 α 氢数量解释超共轭效应，造成前后矛盾。这说明受约束的辅导策略仍需强化“先纠偏、再展开”的逻辑校验。</p>
+            </div>
+            <aside class="case-metrics-box">
+              <div class="case-stat">
+                <span class="stat-label" data-i18n="case.c4s1l">该题关键评分项通过</span>
+                <strong class="stat-num muted">1<small>/7</small></strong>
+                <span class="stat-sub" data-i18n="case.c4s1s">裸 Flash 同题通过 7/7</span>
+              </div>
+              <div class="case-stat">
+                <span class="stat-label" data-i18n="case.c4s2l">130 题胜 / 平 / 负分布</span>
+                <strong class="stat-num">39 / 84 / 7</strong>
+                <span class="stat-sub" data-i18n="case.c4s2s">净胜 32 题，95% CI +3.92 至 +13.63 pp</span>
+              </div>
+            </aside>
+          </article>
+        </div>
+      </figure>
+    </section>
+
+    <hr class="section-rule">
+
+    <!-- Section 2: Architecture (Sand.ai-Refined Parallel Flow Diagram) -->
+    <section class="prose-section" id="architecture">
+      <div class="prose reveal">
+        <h2 class="section-title" data-i18n="s2.title">2. 分层投影架构与 ULE 自研运行时</h2>
+        <p data-i18n-html="s2.p1">当学习引擎、记忆系统、知识图谱与对话服务混写在同一层提示词上下文中时，教育系统会不可避免地遭遇三个致命问题：<strong>权威漂移</strong>（提示后答对被误判为独立掌握、撤权后历史转述泄密）、<strong>心智割裂</strong>（跨会话续学找不到原题与课程版本），以及<strong>演化断链</strong>（教学策略无法接受后续独立作答的离线检验）。</p>
+        <p data-i18n-html="s2.p2"><strong>第一性原理：底层靠确定性钉死事实，上层靠大模型释放智能。</strong>UniMind.ai 确立了以 <strong>L1 事实层（Fact）→ L2 状态层（State）→ L3 决策层（Decision）→ L4 视图层（View）</strong> 为四层纵向信息平面、以 <strong>ULE 自研运行时</strong> 为纵贯四层的受控执行与权限脊柱的分层投影架构。每一上层都是下一层的有界提取、编排或受权投影；越往下越客观、确定、唯一，越往上越个性、生成、多态。</p>
+      </div>
+
+      <!-- Figure 1: Sand.ai-Style Sleek Parallel Animated Comparison -->
+      <figure class="breakout-card arch-card reveal" id="arch-figure" aria-label="传统对话式 AI 辅导与 UniMind 分层投影架构平行对比图">
+        <header class="card-header arch-card-header">
+          <h3 class="card-title" data-i18n="fig1.title">传统对话式 AI 辅导 vs. UniMind 分层投影架构</h3>
+        </header>
+
+        <div class="arch-parallel">
+          <!-- Left Panel: Traditional Monolithic Chat AI -->
+          <div class="arch-panel panel-legacy">
+            <div class="panel-top-bar">
+              <span class="panel-name" data-i18n="fig1.legName">传统单层对话式 AI</span>
+            </div>
+
+            <div class="flow-stage legacy-flow" id="legacy-flow">
+              <canvas class="diagram-canvas" id="legacy-canvas" aria-hidden="true"></canvas>
+
+              <div class="flow-row legacy-inputs">
+                <div class="flow-chip" data-leg="in1" data-i18n="fig1.in1">课程提问</div>
+                <div class="flow-chip" data-leg="in2" data-i18n="fig1.in2">练习作答</div>
+                <div class="flow-chip" data-leg="in3" data-i18n="fig1.in3">随堂笔记</div>
+              </div>
+
+              <div class="flow-node legacy-box" data-leg="prompt">
+                <strong data-i18n="fig1.promptT">混合 Prompt 上下文</strong>
+                <span data-i18n="fig1.promptS">无版本锁 · 历史转述混写</span>
+              </div>
+
+              <div class="flow-node legacy-box is-hot" data-leg="llm">
+                <strong data-i18n="fig1.llmT">单层大模型黑盒</strong>
+                <span data-i18n="fig1.llmS">理解 · 记忆 · 判断耦合</span>
+              </div>
+
+              <div class="flow-row legacy-risks">
+                <div class="flow-chip risk-chip" data-leg="r1" data-i18n="fig1.r1">提示混同掌握</div>
+                <div class="flow-chip risk-chip" data-leg="r2" data-i18n="fig1.r2">撤权摘要泄密</div>
+                <div class="flow-chip risk-chip" data-leg="r3" data-i18n="fig1.r3">跨端无溯源</div>
+              </div>
+
+              <div class="flow-node legacy-out-node" data-leg="out">
+                <strong data-i18n="fig1.outT">单轮文本回复</strong>
+                <span data-i18n="fig1.outS">无核验写回 · 状态断链</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Right Panel: UniMind Layered Projection (Sand.ai Sleek Schematic Rows) -->
+          <div class="arch-panel panel-unimind">
+            <div class="panel-top-bar">
+              <span class="panel-name" data-i18n="fig1.uniName">UniMind 分层投影架构（L1–L4 × ULE 运行时）</span>
+            </div>
+
+            <div class="flow-stage unimind-flow" id="unimind-flow">
+              <canvas class="diagram-canvas" id="unimind-canvas" aria-hidden="true"></canvas>
+
+              <!-- 4 Sleek Sand.ai-Style Layer Strips -->
+              <div class="layers-stack">
+                <div class="layer-strip" data-uni="l4" data-color="sage">
+                  <div class="strip-left">
+                    <span class="strip-code">L4</span>
+                    <div class="strip-text">
+                      <strong data-i18n="fig1.l4t">视图层</strong>
+                      <span data-i18n="fig1.l4s">小宇对话 · 防泄题练习卡 · 知识树 · MCP</span>
+                    </div>
+                  </div>
+                  <div class="strip-blocks" aria-hidden="true">
+                    <i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i></i>
+                  </div>
+                </div>
+
+                <div class="layer-strip" data-uni="l3" data-color="slate">
+                  <div class="strip-left">
+                    <span class="strip-code">L3</span>
+                    <div class="strip-text">
+                      <strong data-i18n="fig1.l3t">决策层</strong>
+                      <span data-i18n="fig1.l3s">学习编排 · ULE 策略 S · 防泄题与 RSI 门禁</span>
+                    </div>
+                  </div>
+                  <div class="strip-blocks" aria-hidden="true">
+                    <i class="on"></i><i class="on"></i><i class="on"></i><i></i><i class="on"></i>
+                  </div>
+                </div>
+
+                <div class="layer-strip" data-uni="l2" data-color="ochre">
+                  <div class="strip-left">
+                    <span class="strip-code">L2</span>
+                    <div class="strip-text">
+                      <strong data-i18n="fig1.l2t">状态层</strong>
+                      <span data-i18n="fig1.l2s">知识母树 · Memorix · SDTM · 贝叶斯路径</span>
+                    </div>
+                  </div>
+                  <div class="strip-blocks" aria-hidden="true">
+                    <i class="on"></i><i class="on"></i><i></i><i class="on"></i><i class="on"></i>
+                  </div>
+                </div>
+
+                <div class="layer-strip" data-uni="l1" data-color="rust">
+                  <div class="strip-left">
+                    <span class="strip-code">L1</span>
+                    <div class="strip-text">
+                      <strong data-i18n="fig1.l1t">事实层 · SSOT</strong>
+                      <span data-i18n="fig1.l1s">课程/原题版本 · 原作答与提示 · 评分回执</span>
+                    </div>
+                  </div>
+                  <div class="strip-blocks" aria-hidden="true">
+                    <i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Sleek Vertical ULE Runtime Spine -->
+              <div class="spine-column" data-uni="spine">
+                <div class="spine-header" data-i18n="fig1.spineH">ULE 运行时</div>
+                <div class="spine-strip" data-uni="s4"><i class="sp-dot"></i><span data-i18n="fig1.s4">指令直编</span></div>
+                <div class="spine-strip" data-uni="s3"><i class="sp-dot"></i><span data-i18n="fig1.s3">权限复核</span></div>
+                <div class="spine-strip" data-uni="s2"><i class="sp-dot"></i><span data-i18n="fig1.s2">能力挂载</span></div>
+                <div class="spine-strip" data-uni="s1"><i class="sp-dot"></i><span data-i18n="fig1.s1">事务落账</span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <figcaption class="figure-caption" data-i18n-html="fig1.cap">
+          <strong>图 1. 传统单层对话式 AI 与 UniMind 分层投影架构对比。</strong>右侧展示 UniMind 自底向上的四层信息投影（L1 事实层 → L2 状态层 → L3 决策层 → L4 视图层），以及纵贯四层的 ULE 自研运行时脊柱如何承接权限复核、1→4 指令直编与交互核验落盘闭环。
+        </figcaption>
+      </figure>
+
+      <!-- Architectural Division of Labor Table -->
+      <div class="prose reveal">
+        <p data-i18n-html="s2.p3">四层边界同时明确了<strong>确定性引擎</strong>与<strong>大模型（通用基模 / 专用 SFT）</strong>的分工：底层事实 100% 由确定性事务守护，模型绝不绕过校验直接改写成绩、权限或历史原题。</p>
+      </div>
+
+      <div class="breakout-table-wrap reveal">
+        <table class="editorial-table">
+          <thead>
+            <tr>
+              <th data-i18n="tbl1.h1">架构层级与代码域</th>
+              <th data-i18n="tbl1.h2">确定性引擎职责</th>
+              <th data-i18n="tbl1.h3">大模型（基模 / SFT）职责</th>
+              <th data-i18n="tbl1.h4">不可违背铁律（Invariants）</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td data-i18n-html="tbl1.r1c1"><strong>L4 视图层</strong> <code>views/</code></td>
+              <td data-i18n="tbl1.r1c2">防泄题卡片协议、知识树渲染、MCP 输出、明确指令 1→4 直编（0 LLM）</td>
+              <td data-i18n="tbl1.r1c3">自然语言讲解、追问反馈、动态交互实验与会话计算工具生成</td>
+              <td data-i18n="tbl1.r1c4">视图零权威；未交卷剥离答案；历史回读触发运行时实时复权</td>
+            </tr>
+            <tr>
+              <td data-i18n-html="tbl1.r2c1"><strong>L3 决策层</strong> <code>decision/</code></td>
+              <td data-i18n="tbl1.r2c2">策略 S 路由、防泄题与冲突澄清闸门、RSI M 门禁、用户确认边界</td>
+              <td data-i18n="tbl1.r2c3">理解开放学习目标、在受权动作空间内组织教学路径与讲解策略</td>
+              <td data-i18n="tbl1.r2c4">决策与能力解耦；决策暴露必须写回 L1；高影响变更必过闸门</td>
+            </tr>
+            <tr>
+              <td data-i18n-html="tbl1.r3c1"><strong>L2 状态层</strong> <code>state/</code></td>
+              <td data-i18n="tbl1.r3c2">贝叶斯证据路径、Memorix-Field、前置闭包签名、SDTM 迁移核与时间窗裁决</td>
+              <td data-i18n="tbl1.r3c3">受控提取器：记忆结构化抽取、主观题结构化评分与语义标注</td>
+              <td data-i18n="tbl1.r3c4">可溯源可重算；撤权自动失效；私有状态与公共规则硬隔离</td>
+            </tr>
+            <tr>
+              <td data-i18n-html="tbl1.r4c1"><strong>L1 事实层</strong> <code>facts/</code></td>
+              <td data-i18n="tbl1.r4c2">100% 确定性：不可变快照、哈希去重、版本锁、权限边界与幂等事务</td>
+              <td data-i18n="tbl1.r4c3">无直接写权威（所有产出须经 ULE 运行时校验后事务落盘）</td>
+              <td data-i18n="tbl1.r4c4">只追加不篡改；严格区分学习活动与正式作答证据；最高裁决权</td>
+            </tr>
+            <tr>
+              <td data-i18n-html="tbl1.r5c1"><strong>ULE 自研运行时</strong> <code>runtime/</code></td>
+              <td data-i18n-html="tbl1.r5c2">版本化指令编译、权限实时复核、领域能力挂载、Outbox 与全链路 <code>trace_id</code></td>
+              <td data-i18n="tbl1.r5c3">按角色与任务动态装配受权工具契约与模型路由</td>
+              <td data-i18n="tbl1.r5c4">所有视图交互与外部写入经此闭环落回 L1；支持断线幂等恢复</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <hr class="section-rule">
+
+    <!-- Section 3: Dual-Clock Loop & Three Cross-Layer Contracts -->
+    <section class="prose-section" id="dual-clock">
+      <div class="prose reveal">
+        <h2 class="section-title" data-i18n="s3.title">3. 双时钟闭环与三大跨层硬合同</h2>
+        <p data-i18n-html="s3.p1"><strong>在线快环与离线慢环解耦，让教学策略接受真实独立作答的延时检验。</strong>在线快环（秒～分钟级）服务当前学习者：视图交互经 ULE 运行时落盘 L1，增量提取 L2 状态帧，由 L3 决策下一步并投影回 L4。离线慢环（小时～周级，RSI）则按 <code>cutoff_at</code> 冻结只读 L1 事实包（自动剔除泄题与撤权源），在 <code>dev / holdout</code> 上完成贝叶斯参数校准、SDTM 前瞻分化与 G·S·E 影子回放，唯有通过 M 硬门禁与管理员审批的策略才可灰度激活或一键回滚。</p>
+        <p data-i18n-html="s3.p2"><strong>三条跨层硬合同守住系统的一致性与安全边界。</strong>跨会话续学与多端协作不能依赖脆弱的对话摘要，而是靠底层数据契约硬保证。</p>
+      </div>
+
+      <div class="breakout-card contracts-card reveal">
+        <div class="dual-clock-grid">
+          <article class="clock-box clock-fast">
+            <p class="clock-tag" data-i18n="clk.fTag">ONLINE FAST LOOP • 秒～分钟级</p>
+            <h3 data-i18n="clk.fTitle">在线快环：服务当前学习者</h3>
+            <p data-i18n-html="clk.fBody"><code>L4 视图交互</code> → ULE 运行时校验落盘 <code>L1</code> → 增量读取 <code>L2</code> 状态帧（SDTM / 贝叶斯路径 / Memorix）→ <code>L3</code> 选讲解、提示或延迟变式复测 → 投影回 <code>L4</code>。</p>
+          </article>
+          <article class="clock-box clock-slow">
+            <p class="clock-tag" data-i18n="clk.sTag">OFFLINE SLOW LOOP • 小时～周级 (RSI)</p>
+            <h3 data-i18n="clk.sTitle">离线慢环：受审教学能力演化</h3>
+            <p data-i18n-html="clk.sBody">按 <code>cutoff_at</code> 只读截断导出 <code>L1</code> 事实包 → <code>L2</code> 离线校准与 G·S·E 回放（固定 <code>causal_claim=False</code>）→ <code>L3 M</code> 硬门禁与管理员审批 → 灰度发布至在线决策。</p>
+          </article>
+        </div>
+
+        <div class="contracts-grid">
+          <article class="contract-item">
+            <span class="contract-num">01</span>
+            <h4 data-i18n="ct.c1t">溯源指针合同</h4>
+            <p class="contract-en">Provenance Contract</p>
+            <p data-i18n-html="ct.c1p">任何进入 L2 的状态、L3 的决策依据与 L4 的引用摘录，必须显式携带 <code>source_type + source_id + revision</code>，随时可穿透回查 L1 原始记录。</p>
+          </article>
+          <article class="contract-item">
+            <span class="contract-num">02</span>
+            <h4 data-i18n="ct.c2t">全链路 Trace 合同</h4>
+            <p class="contract-en">Unified Trace Contract</p>
+            <p data-i18n-html="ct.c2p">单次交互从 L4 入口（<code>X-Trace-Id</code>）→ ULE 运行时 → L1 落盘与决策旁路 → L2 异步提取任务全程共享同一 <code>trace_id</code>，实现端到端可观测与断线恢复。</p>
+          </article>
+          <article class="contract-item">
+            <span class="contract-num">03</span>
+            <h4 data-i18n="ct.c3t">失效与撤权级联合同</h4>
+            <p class="contract-en">Invalidation &amp; Revocation</p>
+            <p data-i18n="ct.c3p">课程撤权、删笔记、知识换版或全端登出时，沿版本戳与依赖闭包级联失效：L2 丢弃晚到提取、L3 停用旧依据、L4 阻断经历史对话转述的间接泄漏。</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <hr class="section-rule">
+
+    <!-- Section 4: Benchmarks & Evaluations -->
+    <section class="prose-section" id="evaluations">
+      <div class="prose reveal">
+        <h2 class="section-title" data-i18n="s4.title">4. 同题对照与能力评测</h2>
+        <p data-i18n-html="s4.p1"><strong>门槛越严格，系统优势越清晰。</strong>在 TutorBench 的 130 道有效题上，当单题达标门槛设为 25% 时，小宇与裸 Flash 仅相差 4 题（111 vs. 107）；当门槛提高到 75% 后，差距拉大到 15 题（89 vs. 74）；要求全部关键评分项 100% 通过时，差距达到 <strong>17 题（68 vs. 51）</strong>。在加入不调用工具的 GPT‑6.2 Astra 三组重盲评中，小宇（74.07%）相对裸 Astra（61.94%）按题配对平均高出 <strong>+12.69 个百分点</strong>（95% CI: +5.83 至 +19.32 pp）。</p>
+      </div>
+
+      <!-- Figure 2: Tutoring Coverage & XES3G5M ROC -->
+      <figure class="breakout-card viz-card reveal" id="tutoring-curves">
+        <header class="card-header">
+          <h3 class="card-title" data-i18n="fig2.title">辅导达标门槛曲线与学情预测 ROC</h3>
+          <ul class="card-legend">
+            <li><i class="swatch accent"></i><span data-i18n="fig2.leg1">UniMind.ai 小宇 / Memorix 研究配置</span></li>
+            <li><i class="swatch baseline-dashed"></i><span data-i18n="fig2.leg2">裸 Flash / 裸 GPT‑6.2 Sol</span></li>
+          </ul>
+        </header>
+
+        <div class="dual-chart-grid">
+          <div class="chart-panel" id="tutor-coverage-frame">
+            <div class="chart-subhead">
+              <h4 data-i18n="fig2.c1h">TutorBench 达标率 vs. 评分门槛</h4>
+              <span class="chart-meta" data-i18n="fig2.c1m">130 题 · 100% 门槛 +17 题</span>
+            </div>
+            <canvas id="tutor-coverage" tabindex="0" aria-label="TutorBench 达标率"></canvas>
+            <p class="axis-title" data-i18n="fig2.c1ax">单题须通过的关键评分项比例 →</p>
+            <div class="chart-tooltip" hidden></div>
+          </div>
+
+          <div class="chart-panel" id="roc-frame">
+            <div class="chart-subhead">
+              <h4 data-i18n="fig2.c2h">XES3G5M 学情预测 ROC</h4>
+              <span class="chart-meta" data-i18n="fig2.c2m">158 人 · AUC 0.8443 vs. 0.8164</span>
+            </div>
+            <canvas id="roc" tabindex="0" aria-label="XES3G5M 学情预测 ROC"></canvas>
+            <p class="axis-title" data-i18n="fig2.c2ax">假阳性率（纵轴：真阳性率）→</p>
+            <div class="chart-tooltip" hidden></div>
+          </div>
+        </div>
+
+        <figcaption class="figure-caption" data-i18n-html="fig2.cap">
+          <strong>图 2. 严格门槛下的辅导完整度与学情预测区分度。</strong>左图按题统计通过至少指定比例关键项的占比；右图基于 XES3G5M 完整历史未截断的 158 名学员配对预测绘制 ROC。在官方题级全量 1,102,810 次作答上，Memorix 的 AUC 为 0.8295（新题 0.8251，同题再做 0.9063）。
+        </figcaption>
+      </figure>
+
+      <div class="prose reveal">
+        <p data-i18n-html="s4.p2"><strong>错因诊断：全库直出大幅减少漏召回与同题混淆。</strong>在 Eedi 同批 201 个留出错项上，传统“先召回再重排”的分阶段流水线容易在首阶段丢失细粒度错因；UniMind.ai 全库直出将首位命中 R@1 从 35.82% 提升至 <strong>47.26%</strong>，前五命中 R@5 从 60.20% 提升至 <strong>74.63%</strong>，MAP@25 达到 <strong>57.99%</strong>。在更大规模的 Eedi Graph（100 个学习目标 × 847 类候选错因）中，结合多视角检索与课程树先验取得 48/100 首位命中与 79/100 Top-25 命中。</p>
+      </div>
+
+      <!-- Figure 3: Eedi Misconception Comparison & Curves -->
+      <figure class="breakout-card viz-card reveal" id="eedi-curves">
+        <header class="card-header">
+          <h3 class="card-title" data-i18n="fig3.title">Eedi 错因排序：同批对照与目录规模覆盖</h3>
+          <ul class="card-legend">
+            <li><i class="swatch baseline"></i><span data-i18n="fig3.leg1">分阶段检索与重排</span></li>
+            <li><i class="swatch accent"></i><span data-i18n="fig3.leg2">UniMind.ai 全库直出</span></li>
+          </ul>
+        </header>
+
+        <div class="kpi-grid eedi-bars-grid">
+          <article class="kpi-col">
+            <div class="kpi-meta">
+              <h3 data-i18n="fig3.b1t">首位命中 R@1</h3>
+              <p class="kpi-delta">+11.44 pp · 95/201</p>
+            </div>
+            <div class="kpi-bars compact-bars">
+              <div class="kpi-bar-slot">
+                <button type="button" class="kpi-bar baseline" style="--h: 35.82%; --d: 0ms" data-tip-zh="首位命中 R@1&#10;分阶段检索与重排 35.82%（72/201）" data-tip-en="Recall@1&#10;Staged Retrieval 35.82% (72/201)" aria-label="首位命中 R@1。分阶段检索与重排 35.82%（72/201）"><span class="kpi-val">35.82%</span></button>
+                <span class="kpi-label" data-i18n="lbl.staged">分阶段</span>
+              </div>
+              <div class="kpi-bar-slot">
+                <button type="button" class="kpi-bar accent" style="--h: 47.26%; --d: 90ms" data-tip-zh="首位命中 R@1&#10;UniMind.ai 全库直出 47.26%（95/201）" data-tip-en="Recall@1&#10;UniMind.ai Direct 47.26% (95/201)" aria-label="首位命中 R@1。UniMind.ai 全库直出 47.26%（95/201）"><span class="kpi-val">47.26%</span></button>
+                <span class="kpi-label" data-i18n="lbl.direct">全库直出</span>
+              </div>
+            </div>
+          </article>
+
+          <article class="kpi-col">
+            <div class="kpi-meta">
+              <h3 data-i18n="fig3.b2t">前五命中 R@5</h3>
+              <p class="kpi-delta">+14.43 pp · 150/201</p>
+            </div>
+            <div class="kpi-bars compact-bars">
+              <div class="kpi-bar-slot">
+                <button type="button" class="kpi-bar baseline" style="--h: 60.20%; --d: 140ms" data-tip-zh="前五命中 R@5&#10;分阶段检索与重排 60.20%（121/201）" data-tip-en="Recall@5&#10;Staged Retrieval 60.20% (121/201)" aria-label="前五命中 R@5。分阶段检索与重排 60.20%（121/201）"><span class="kpi-val">60.20%</span></button>
+                <span class="kpi-label" data-i18n="lbl.staged">分阶段</span>
+              </div>
+              <div class="kpi-bar-slot">
+                <button type="button" class="kpi-bar accent" style="--h: 74.63%; --d: 230ms" data-tip-zh="前五命中 R@5&#10;UniMind.ai 全库直出 74.63%（150/201）" data-tip-en="Recall@5&#10;UniMind.ai Direct 74.63% (150/201)" aria-label="前五命中 R@5。UniMind.ai 全库直出 74.63%（150/201）"><span class="kpi-val">74.63%</span></button>
+                <span class="kpi-label" data-i18n="lbl.direct">全库直出</span>
+              </div>
+            </div>
+          </article>
+
+          <article class="kpi-col">
+            <div class="kpi-meta">
+              <h3>MAP@25</h3>
+              <p class="kpi-delta" data-i18n="fig3.b3d">+11.21 pp · 排序质量</p>
+            </div>
+            <div class="kpi-bars compact-bars">
+              <div class="kpi-bar-slot">
+                <button type="button" class="kpi-bar baseline" style="--h: 46.78%; --d: 280ms" data-tip-zh="MAP@25&#10;分阶段检索与重排 46.78%" data-tip-en="MAP@25&#10;Staged Retrieval 46.78%" aria-label="MAP@25。分阶段检索与重排 46.78%"><span class="kpi-val">46.78%</span></button>
+                <span class="kpi-label" data-i18n="lbl.staged">分阶段</span>
+              </div>
+              <div class="kpi-bar-slot">
+                <button type="button" class="kpi-bar accent" style="--h: 57.99%; --d: 370ms" data-tip-zh="MAP@25&#10;UniMind.ai 全库直出 57.99%" data-tip-en="MAP@25&#10;UniMind.ai Direct 57.99%" aria-label="MAP@25。UniMind.ai 全库直出 57.99%"><span class="kpi-val">57.99%</span></button>
+                <span class="kpi-label" data-i18n="lbl.direct">全库直出</span>
+              </div>
+            </div>
+          </article>
+
+          <article class="kpi-col">
+            <div class="kpi-meta">
+              <h3 data-i18n="fig3.b4t">同题双首位命中</h3>
+              <p class="kpi-delta" data-i18n="fig3.b4d">+11.11 pp · 32/117 对</p>
+            </div>
+            <div class="kpi-bars compact-bars">
+              <div class="kpi-bar-slot">
+                <button type="button" class="kpi-bar baseline" style="--h: 16.24%; --d: 420ms" data-tip-zh="同题双首位命中&#10;分阶段检索与重排 16.24%（19/117）" data-tip-en="Same-Item Pair Top-1&#10;Staged Retrieval 16.24% (19/117)" aria-label="同题双首位命中。分阶段检索与重排 16.24%（19/117）"><span class="kpi-val">16.24%</span></button>
+                <span class="kpi-label" data-i18n="lbl.staged">分阶段</span>
+              </div>
+              <div class="kpi-bar-slot">
+                <button type="button" class="kpi-bar accent" style="--h: 27.35%; --d: 510ms" data-tip-zh="同题双首位命中&#10;UniMind.ai 全库直出 27.35%（32/117）" data-tip-en="Same-Item Pair Top-1&#10;UniMind.ai Direct 27.35% (32/117)" aria-label="同题双首位命中。UniMind.ai 全库直出 27.35%（32/117）"><span class="kpi-val">27.35%</span></button>
+                <span class="kpi-label" data-i18n="lbl.direct">全库直出</span>
+              </div>
+            </div>
+          </article>
+        </div>
+
+        <div class="dual-chart-grid eedi-curve-row">
+          <div class="chart-panel" id="coverage-frame">
+            <div class="chart-subhead">
+              <h4 data-i18n="fig3.c1h">候选目录规模与覆盖率</h4>
+              <span class="chart-meta" data-i18n="fig3.c1m">50 个错项 · 对数轴</span>
+            </div>
+            <canvas id="coverage" tabindex="0" aria-label="Eedi 候选目录规模与覆盖率"></canvas>
+            <p class="axis-title" data-i18n="fig3.c1ax">候选错因数（对数轴）→</p>
+            <div class="chart-tooltip" hidden></div>
+          </div>
+
+          <div class="chart-panel" id="rank-frame">
+            <div class="chart-subhead">
+              <h4 data-i18n="fig3.c2h">首位与前五命中率对比</h4>
+              <span class="chart-meta" data-i18n="fig3.c2m">201 个留出错项</span>
+            </div>
+            <canvas id="rank" tabindex="0" aria-label="Eedi Top 1 和 Top 5 命中率"></canvas>
+            <p class="axis-title" data-i18n="fig3.c2ax">返回的候选数量 →</p>
+            <div class="chart-tooltip" hidden></div>
+          </div>
+        </div>
+
+        <figcaption class="figure-caption" data-i18n-html="fig3.cap">
+          <strong>图 3. Eedi 错因诊断同批对照与扩展曲线。</strong>上方对比同批 201 个留出错项上的四项核心指标；下方展示候选错因目录从 20 类扩展至 600 类时的自然覆盖率，以及 Top 1 至 Top 5 的命中率变化。
+        </figcaption>
+        <div class="chart-tooltip" hidden></div>
+      </figure>
+
+      <!-- Full Summary Benchmark Table -->
+      <div class="breakout-table-wrap reveal">
+        <table class="editorial-table benchmark-table">
+          <thead>
+            <tr>
+              <th data-i18n="tbl2.h1">能力及评测指标</th>
+              <th data-i18n="tbl2.h2">样本范围</th>
+              <th>UniMind.ai</th>
+              <th data-i18n="tbl2.h4">裸模型对照</th>
+              <th data-i18n="tbl2.h5">差值</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td data-i18n="tbl2.r1c1">带图辅导 · TutorBench 关键评分项通过率</td>
+              <td data-i18n="tbl2.r1c2">130 题，833 项</td>
+              <td class="num-accent">72.75% <span>(606/833)</span></td>
+              <td>Flash 64.47% <span>(537/833)</span></td>
+              <td class="num-delta">+8.28 pp</td>
+            </tr>
+            <tr>
+              <td data-i18n="tbl2.r2c1">带图辅导 · TutorBench 整题全通过率</td>
+              <td data-i18n="tbl2.r2c2">130 题</td>
+              <td class="num-accent">52.31% <span>(68/130)</span></td>
+              <td>Flash 39.23% <span>(51/130)</span></td>
+              <td class="num-delta">+13.08 pp</td>
+            </tr>
+            <tr>
+              <td data-i18n="tbl2.r3c1">纠错辅导 · MRBench V2 未提前给出答案</td>
+              <td data-i18n="tbl2.r3c2">60 段对话</td>
+              <td class="num-accent">95.00% <span>(57/60)</span></td>
+              <td>Flash 26.67% <span>(16/60)</span></td>
+              <td class="num-delta">+68.33 pp</td>
+            </tr>
+            <tr>
+              <td data-i18n="tbl2.r4c1">纠错辅导 · MRBench V2 给出可执行建议</td>
+              <td data-i18n="tbl2.r4c2">60 段对话</td>
+              <td class="num-accent">98.33% <span>(59/60)</span></td>
+              <td>Flash 58.33% <span>(35/60)</span></td>
+              <td class="num-delta">+40.00 pp</td>
+            </tr>
+            <tr>
+              <td data-i18n="tbl2.r5c1">学情预测 · XES3G5M 研究配置 AUC</td>
+              <td data-i18n="tbl2.r5c2">158 名学员，完整历史</td>
+              <td class="num-accent">0.8443</td>
+              <td>GPT‑6.2 Sol 0.8164</td>
+              <td class="num-delta">+0.0279</td>
+            </tr>
+            <tr>
+              <td data-i18n="tbl2.r6c1">学情预测 · Cognitive Tutor 研究配置 AUC</td>
+              <td data-i18n="tbl2.r6c2">118 名学员，完整历史</td>
+              <td class="num-accent">0.8640</td>
+              <td>GPT‑6.2 Sol 0.8473</td>
+              <td class="num-delta">+0.0168</td>
+            </tr>
+            <tr>
+              <td data-i18n="tbl2.r7c1">中文学科知识 · C-Eval 答题准确率</td>
+              <td data-i18n="tbl2.r7c2">五科验证集，170 题</td>
+              <td class="num-accent">91.18% <span>(155/170)</span></td>
+              <td data-i18n-html="tbl2.r7c4">裸模型 89.41% <span>(152/170)</span></td>
+              <td class="num-delta">+1.76 pp</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <hr class="section-rule">
+
+    <!-- Section 5: Audiences -->
+    <section class="prose-section" id="audiences">
+      <div class="prose reveal">
+        <h2 class="section-title" data-i18n="s5.title">5. UniMind.ai 面向谁</h2>
+        <p data-i18n="s5.p1">我们从课程学习和备考切入。小宇把课程、资料、题目和学习记录连到同一个受控学习过程里，让个人可以跨天、跨端持续推进一个目标，也让教育机构能把已有的教研资产安全地交到学员手上。</p>
+      </div>
+
+      <div class="audience-split reveal">
+        <article class="audience-card">
+          <p class="audience-tag">FOR INDIVIDUAL LEARNERS</p>
+          <h3 data-i18n="s5.a1t">个人学习者</h3>
+          <p data-i18n="s5.a1p">从一门课、一份资料或一个备考目标开始。跟课时结合讲稿与播放位置直接提问，遇到抽象概念配合图表、实例与推导；学过之后做练习、看批改与错因，再把薄弱知识点排进延迟复习。同一项目里的材料、笔记、作答和待做任务，让你隔天回来也有地方接着学。</p>
+        </article>
+        <article class="audience-card">
+          <p class="audience-tag">FOR EDUCATIONAL INSTITUTIONS</p>
+          <h3 data-i18n="s5.a2t">教育机构</h3>
+          <p data-i18n="s5.a2p">沿用机构原有的课程、讲义、题库与教学安排，按严格的空间权限接入学员日常学习。学生在学习空间里听课、问答、练习与复习，小宇基于授权材料提供辅导；教师与教研可以从进度、作答快照与错因分布直观看到学员卡在哪里，决定哪些内容需要再讲或再练。</p>
+        </article>
+      </div>
+    </section>
+
+    <hr class="section-rule">
+
+    <!-- Section 6: Limitations & Scope -->
+    <section class="prose-section" id="scope">
+      <div class="prose reveal">
+        <h2 class="section-title" data-i18n="s6.title">6. 评测范围与局限</h2>
+        <p data-i18n="s6.p1">本文使用 2026 年 12 月初归档的评测记录。TutorBench 与 MRBench V2 的通过率来自统一规则下的模型裁判盲评，知识追踪来自公开历史作答数据集（XES3G5M 与 Cognitive Tutor 的学员配对重抽样 95% 置信区间分别为 −0.0032 至 +0.0614 与 −0.0064 至 +0.0412，均跨零），C-Eval 来自五科验证集。</p>
+        <p data-i18n-html="s6.p2">我们同样清楚当前的短板：在 <strong>LongMemEval-V2</strong> 的团队确认抽样中，现有适配器答对 <strong>13/36</strong> 题，暴露了超长历史场景下的召回缺口；跨会话续学案例目前基于合成学员验证端到端协议；<strong>学生使用 UniMind.ai 一段时间后，能否独立做对更多未见过的新题，仍需真实班级对照与延迟后测验证。</strong>这也是我们下一步在真实试点班中推进 RSI 闭环的核心目标。</p>
+      </div>
+    </section>
+
+    <hr class="section-rule">
+
+    <!-- References -->
+    <section class="prose-section references-section" id="references">
+      <div class="prose reveal">
+        <h2 class="section-title" data-i18n="refs.title">参考资料</h2>
+        <ol class="ref-list">
+          <li>[1] Scale AI. <em>TutorBench: Evaluating Multimodal AI Tutors</em>. <a href="https://labs.scale.com/leaderboard/tutorbench" target="_blank" rel="noopener">https://labs.scale.com/leaderboard/tutorbench ↗</a></li>
+          <li>[2] K12 AI Infrastructure. <em>MRBench V2: Math Tutoring Dialogue Benchmark</em>. <a href="https://platform.k12-ai-infrastructure.org/datasets/3/mrbench/version/3/about/" target="_blank" rel="noopener">https://platform.k12-ai-infrastructure.org/datasets/3/mrbench/version/3/about/ ↗</a></li>
+          <li>[3] Eedi. <em>Mining Misconceptions in Mathematics &amp; Misconceptions Graph</em>. <a href="https://www.kaggle.com/competitions/eedi-mining-misconceptions-in-mathematics" target="_blank" rel="noopener">Kaggle ↗</a> · <a href="https://huggingface.co/datasets/Eedi/Eedi-Misconceptions-Graph" target="_blank" rel="noopener">HuggingFace ↗</a></li>
+          <li>[4] Zitao Liu et al. <em>XES3G5M: A Knowledge Tracing Benchmark Dataset with Auxiliary Information</em> (NeurIPS 2023). <a href="https://papers.nips.cc/paper_files/paper/2023/hash/67fc628f17c2ad53621fb961c6bafcaf-Abstract-Datasets_and_Benchmarks.html" target="_blank" rel="noopener">NeurIPS Proceedings ↗</a></li>
+          <li>[5] HKUST NLP &amp; LongMemEval. <em>C-Eval</em> &amp; <em>LongMemEval-V2</em>. <a href="https://github.com/hkust-nlp/ceval" target="_blank" rel="noopener">C-Eval ↗</a> · <a href="https://github.com/xiaowu0162/LongMemEval-V2" target="_blank" rel="noopener">LongMemEval-V2 ↗</a></li>
+          <li>[6] UniMind.ai. <em>Release Notes v2.6.3</em>. <a href="https://github.com/korsonedu/UniMind.ai/releases/tag/v2.6.3" target="_blank" rel="noopener">GitHub Release ↗</a></li>
+        </ol>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- Full-Bleed Dark Cosmic Footer -->
+  <footer class="site-footer">
+    <div class="footer-inner">
+      <div class="footer-brand">
+        <a class="brand" href="#top" aria-label="UniMind.ai">
+          <img src="unimind-wordmark.webp" alt="UniMind.ai" width="600" height="108">
+        </a>
+        <p class="footer-tagline" data-i18n="footer.tag">从一次答疑，到持续学习。</p>
+      </div>
+      <div class="footer-nav">
+        <a href="#overview" data-i18n="nav.overview">概览</a>
+        <a href="#architecture" data-i18n="nav.arch">系统架构</a>
+        <a href="#evaluations" data-i18n="nav.eval">评测基准</a>
+        <a href="https://unimind-ai.com/" target="_blank" rel="noopener"><span data-i18n="footer.site">访问官网</span> ↗</a>
+        <a href="#top" class="back-top" data-i18n="footer.top">回到顶部 ↑</a>
+      </div>
+    </div>
+  </footer>
+
+  <div class="visually-hidden" role="status" id="chart-status"></div>
+</body>
+</html>
