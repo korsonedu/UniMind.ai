@@ -215,7 +215,21 @@ jobs:
         if: steps.scope.outputs.run == 'true'
         uses: docker/setup-buildx-action@v3
 
-      - name: Build and start the release containers
+      - name: Build the shared release image
+        if: steps.scope.outputs.run == 'true'
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          load: true
+          build-args: UNIMIND_BUILD_REVISION=${{ github.sha }}
+          cache-from: type=gha,scope=unimind-release
+          cache-to: type=gha,mode=min,scope=unimind-release
+          tags: |
+            ${{ env.COMPOSE_PROJECT_NAME }}-web
+            ${{ env.COMPOSE_PROJECT_NAME }}-celery
+            ${{ env.COMPOSE_PROJECT_NAME }}-celery-beat
+
+      - name: Start the release containers
         if: steps.scope.outputs.run == 'true'
         run: |
           test ! -e .env
@@ -238,13 +252,6 @@ jobs:
           UNIMIND_DSH_TEACHING_ENABLED=true
           UNIMIND_CONTENT_INSTITUTION_ID=global
           ENV
-          docker buildx build --load \
-            --build-arg "UNIMIND_BUILD_REVISION=$GITHUB_SHA" \
-            --cache-from type=gha,scope=unimind-release \
-            --cache-to type=gha,mode=min,scope=unimind-release \
-            -t "${COMPOSE_PROJECT_NAME}-web" .
-          docker tag "${COMPOSE_PROJECT_NAME}-web" "${COMPOSE_PROJECT_NAME}-celery"
-          docker tag "${COMPOSE_PROJECT_NAME}-web" "${COMPOSE_PROJECT_NAME}-celery-beat"
           docker compose up --wait --wait-timeout 90 db redis
           docker compose run --rm --no-deps web python manage.py migrate --noinput
           docker compose up -d --no-build celery celery-beat
