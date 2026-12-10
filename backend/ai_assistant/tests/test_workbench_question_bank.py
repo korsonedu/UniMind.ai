@@ -35,7 +35,7 @@ OPTIONS = [{'key': 'A', 'text': '甲'}, {'key': 'B', 'text': '乙'}, {'key': 'C'
 
 
 @pytest.fixture
-def project(user, settings, tmp_path):
+def project(user, settings, tmp_path, weekly_ai_quota):
     settings.MEDIA_ROOT = tmp_path
     settings.CELERY_TASK_ALWAYS_EAGER = True
     settings.UNIMIND_CONTENT_INSTITUTION_ID = 'global'

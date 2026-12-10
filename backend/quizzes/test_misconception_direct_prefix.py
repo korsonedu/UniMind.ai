@@ -14,7 +14,9 @@ from quizzes.tasks import diagnose_exam_result_misconception_task, precompute_di
 from users.models import CourseStudentStatus
 
 
-@pytest.mark.django_db
+pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures('seeded_misconception_catalog')]
+
+
 def test_seed_migration_preserves_row_identity_when_reapplied():
     migration = import_module('quizzes.migrations.0062_seed_core_misconception_catalog')
     expected = {
@@ -31,7 +33,6 @@ def test_seed_migration_preserves_row_identity_when_reapplied():
     assert dict(seeded.filter(is_active=True).values_list('code', 'pk')) == original_ids
 
 
-@pytest.mark.django_db
 @pytest.mark.parametrize('runtime', ['legacy', 'ulr'])
 def test_warmup_to_wrong_answer_to_insights_uses_one_call_per_distractor(
     user, auth_client, settings, monkeypatch, runtime,

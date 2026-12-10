@@ -50,7 +50,9 @@ def test_observability_trace_helpers_and_context_reset(caplog):
 
 
 @pytest.mark.django_db
-def test_xiaoyu_turn_propagates_trace_id_to_receipt_recovery_and_background_jobs(user, caplog, settings):
+def test_xiaoyu_turn_propagates_trace_id_to_receipt_recovery_and_background_jobs(
+    user, caplog, settings, weekly_ai_quota,
+):
     settings.UNIMIND_ULR_MODE = 'native'
     settings.UNIMIND_DSH_MEMORY_ENABLED = False
     settings.UNIMIND_DSH_TITLE_ENABLED = False

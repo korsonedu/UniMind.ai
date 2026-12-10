@@ -1,4 +1,4 @@
-.PHONY: backend-bootstrap backend-check qa-smoke frontend-bootstrap frontend-check full-check backup
+.PHONY: backend-bootstrap backend-check qa-smoke frontend-bootstrap frontend-check full-check pre-push pre-push-full install-hooks backup
 
 backend-bootstrap:
 	bash scripts/bootstrap_backend.sh
@@ -17,6 +17,15 @@ frontend-check:
 
 full-check:
 	bash scripts/check_all.sh
+
+pre-push:
+	bash scripts/pre_push.sh
+
+pre-push-full:
+	bash scripts/pre_push.sh --full
+
+install-hooks:
+	bash scripts/install_hooks.sh
 
 backup:
 	bash scripts/backup_db.sh
