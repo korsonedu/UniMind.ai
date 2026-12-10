@@ -1,6 +1,7 @@
 import { nt, setNativeLanguage, getNativeLanguage } from './language';
 import { app, BrowserWindow, Menu, clipboard, dialog, session, ipcMain, Notification, protocol, powerMonitor, globalShortcut, type MenuItemConstructorOptions } from 'electron';
 import path from 'node:path';
+import { mkdirSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
 import { OfflineLibrary, courseId } from './offline';
 import { DesktopUpdater } from './updater';
@@ -9,10 +10,20 @@ import { isLoopbackSource, sameOrigin, validResource, validSource } from './secu
 import {
   disableCodexBridge, getCodexStatus, runCodexChatCompletion, runCodexTask, setCodexBridgeEnabled,
 } from './codex-bridge';
+import { entryUrl, previewMode, PREVIEW_NAME } from './entry';
 
-const RELEASE_URL = 'https://unimind-ai.com';
-const DEV_URL = 'http://127.0.0.1:5173';
-const PREVIEW_URL = 'http://127.0.0.1:5175/api/ai/dsh-preview/student-b/';
+const runtime = { isPackaged: app.isPackaged, name: app.getName(), env: process.env };
+const isPreview = previewMode(runtime);
+const packagedPreview = app.isPackaged && isPreview;
+const applicationName = isPreview ? PREVIEW_NAME : 'UniMind';
+const development = !app.isPackaged;
+
+if (isPreview) {
+  const dataDirectory = path.join(app.getPath('appData'), packagedPreview ? PREVIEW_NAME : `${PREVIEW_NAME} Local`);
+  mkdirSync(dataDirectory, { recursive: true });
+  app.setPath('userData', dataDirectory);
+  app.setPath('sessionData', dataDirectory);
+}
 
 const SECURE_WEB_PREFERENCES: Electron.WebPreferences = {
   contextIsolation: true,
@@ -51,6 +62,7 @@ function applyLaunchAtLogin() {
   app.setLoginItemSettings({ openAtLogin: preferences.launchAtLogin });
 }
 function registerGlobalShortcuts() {
+  if (packagedPreview) return;
   globalShortcut.unregisterAll();
   if (!preferences.quickEntry) return;
   if (!globalShortcut.register('CommandOrControl+Shift+U', showMain)) console.warn('无法注册全局快捷键 CommandOrControl+Shift+U');
@@ -134,8 +146,10 @@ function installIPC() {
     runCodexChatCompletion,
     runCodexTask,
     syncIdentity: async () => { await offline.sync(); return state(); },
-    startLogin: async () => { await auth.start(); return state(); },
-    cancelLogin: async () => { await auth.cancel(); return state(); },
+    ...(!packagedPreview && {
+      startLogin: async () => { await auth.start(); return state(); },
+      cancelLogin: async () => { await auth.cancel(); return state(); },
+    }),
     logout: async () => {
       disableCodexBridge();
       try { await auth.logout(); } finally { await offline.logout(); }
@@ -179,27 +193,7 @@ function installIPC() {
   });
 }
 
-function previewMode(): boolean {
-  return app.getName().toLowerCase().includes('preview') || (!app.isPackaged && process.env.UNIMIND_DESKTOP_PREVIEW === '1');
-}
-
-function entryUrl(): string {
-  if (app.isPackaged && !previewMode()) {
-    const target = new URL('/login', RELEASE_URL);
-    target.searchParams.set('next', preferences.startupPage);
-    return target.href;
-  }
-  if (process.env.UNIMIND_DESKTOP_URL) return process.env.UNIMIND_DESKTOP_URL;
-  if (previewMode()) return PREVIEW_URL;
-  return app.isPackaged ? RELEASE_URL : DEV_URL;
-}
-
-function allowsDevelopment(source: string): boolean {
-  return !app.isPackaged || previewMode() || source.startsWith('http://127.0.0.1')
-    || source.startsWith('http://localhost') || source.startsWith('http://[::1]');
-}
-
-function openResourceWindow(target: string, development: boolean): void {
+function openResourceWindow(target: string): void {
   const window = new BrowserWindow({
     width: 900,
     height: 650,
@@ -264,8 +258,7 @@ small{display:block;margin-top:16px;color:#8a8f96}
 }
 
 function createMainWindow(): void {
-  const source = entryUrl();
-  const development = allowsDevelopment(source);
+  const source = entryUrl(runtime, preferences.startupPage);
   if (!validSource(source, development)) {
     dialog.showErrorBox(nt('UniMind 无法启动'), nt('桌面客户端只允许 HTTPS 站点或本机开发地址。'));
     app.quit();
@@ -281,10 +274,14 @@ function createMainWindow(): void {
     resizable: true,
     fullscreen: false,
     show: false,
-    title: previewMode() ? nt('UniMind Preview · 合成数据') : 'UniMind',
+    title: isPreview && development ? nt('UniMind Preview · 合成数据') : applicationName,
     titleBarStyle: 'hidden',
     ...(process.platform === 'darwin' ? { trafficLightPosition: { x: 12, y: 18 } } : { titleBarOverlay: true }),
-    webPreferences: { ...SECURE_WEB_PREFERENCES, preload: path.join(__dirname, 'preload.cjs') },
+    webPreferences: {
+      ...SECURE_WEB_PREFERENCES,
+      preload: path.join(__dirname, 'preload.cjs'),
+      ...(packagedPreview && { additionalArguments: ['--unimind-preview'] }),
+    },
   });
   mainWindows.set(window, {});
   mainWindow = window;
@@ -299,7 +296,7 @@ function createMainWindow(): void {
     if (event.isMainFrame && !sameOrigin(source, event.url)) event.preventDefault();
   });
   window.webContents.setWindowOpenHandler(({ url }) => {
-    if (validResource(source, url, development)) openResourceWindow(url, development);
+    if (validResource(source, url, development)) openResourceWindow(url);
     return { action: 'deny' };
   });
   window.webContents.on('did-finish-load', () => {
@@ -310,7 +307,7 @@ function createMainWindow(): void {
   window.webContents.on('did-fail-load', (_event, code, _description, url, isMainFrame) => {
     if (code === -3 || !isMainFrame || url.startsWith('data:')) return;
     window.show();
-    if (app.isPackaged && !previewMode()) void window.loadURL(fallbackUrl()).catch(() => {});
+    if (app.isPackaged && !isPreview) void window.loadURL(fallbackUrl()).catch(() => {});
     openOffline();
   });
   window.webContents.on('render-process-gone', () => { void offerRecovery(window); });
@@ -341,10 +338,10 @@ function installContextMenu(window: BrowserWindow): void {
     } else if (selectionText.trim()) {
       items.push({ label: nt('复制'), role: 'copy', enabled: flags.canCopy });
     }
-    if (linkURL && validResource(sourceUrl, linkURL, allowsDevelopment(sourceUrl))) {
+    if (linkURL && validResource(sourceUrl, linkURL, development)) {
       if (items.length) items.push({ type: 'separator' });
       items.push(
-        { label: nt('打开链接'), click: () => openResourceWindow(linkURL, allowsDevelopment(sourceUrl)) },
+        { label: nt('打开链接'), click: () => openResourceWindow(linkURL) },
         { label: nt('复制链接地址'), click: () => clipboard.writeText(linkURL) },
       );
     }
@@ -354,7 +351,7 @@ function installContextMenu(window: BrowserWindow): void {
 
 function installMenu(): void {
   const template: MenuItemConstructorOptions[] = [];
-  const appName = previewMode() ? 'UniMind Preview' : 'UniMind';
+  const appName = applicationName;
   const settings: MenuItemConstructorOptions = { label: nt('设置…'), accelerator: 'CommandOrControl+,', click: () => navigate('/settings?section=general') };
   const update: MenuItemConstructorOptions = { label: nt('检查更新…'), click: () => { navigate('/settings?section=about'); void updater.check(); } };
   const quit: MenuItemConstructorOptions = { role: 'quit', label: nt('退出 {0}', { 0: appName }) };
@@ -378,7 +375,7 @@ function installMenu(): void {
       { role: 'about', label: nt('关于 {0}', { 0: appName }) },
       { type: 'separator' },
       settings,
-      update,
+      ...(!packagedPreview ? [update] : []),
       { type: 'separator' },
       { role: 'services', label: nt('服务') },
       { type: 'separator' },
@@ -389,7 +386,7 @@ function installMenu(): void {
       quit,
     ] });
   } else {
-    file.push({ type: 'separator' }, settings, update, quit);
+    file.push({ type: 'separator' }, settings, ...(!packagedPreview ? [update] : []), quit);
   }
   template.push({ label: nt('文件'), submenu: file }, { label: nt('学习'), submenu: study }, { role: 'editMenu', label: nt('编辑') });
   if (process.platform === 'darwin') template.push({ label: nt('显示'), submenu: [
@@ -418,15 +415,15 @@ if (!gotLock) {
   app.quit();
 } else {
   let desktopReady = false;
-  let pendingDeepLink = process.argv.find(arg => arg.startsWith('unimind://')) || '';
+  let pendingDeepLink = packagedPreview ? '' : process.argv.find(arg => arg.startsWith('unimind://')) || '';
   app.on('before-quit', () => {
     quitting = true;
     disableCodexBridge();
   });
   app.on('will-quit', () => globalShortcut.unregisterAll());
-  app.on('open-url', (event, url) => { event.preventDefault(); if (desktopReady) deepLink(url); else pendingDeepLink = url; });
+  if (!packagedPreview) app.on('open-url', (event, url) => { event.preventDefault(); if (desktopReady) deepLink(url); else pendingDeepLink = url; });
   app.on('second-instance', (_event, argv) => {
-    const link = argv.find(arg => arg.startsWith('unimind://'));
+    const link = !packagedPreview && argv.find(arg => arg.startsWith('unimind://'));
     if (!desktopReady) { if (link) pendingDeepLink = link; return; }
     showMain(); if (link) deepLink(link);
   });
@@ -434,8 +431,8 @@ if (!gotLock) {
     if (process.platform !== 'darwin') app.quit();
   });
   app.whenReady().then(async () => {
-    sourceUrl = entryUrl();
-    if (!validSource(sourceUrl, allowsDevelopment(sourceUrl))) throw new Error('桌面客户端只允许 HTTPS 站点或本机开发地址');
+    sourceUrl = entryUrl(runtime, preferences.startupPage);
+    if (!validSource(sourceUrl, development)) throw new Error('桌面客户端只允许 HTTPS 站点或本机开发地址');
     try {
       const saved = JSON.parse(await readFile(path.join(app.getPath('userData'), 'desktop-preferences.json'), 'utf8'));
       if (saved && typeof saved === 'object' && !Array.isArray(saved)) {
@@ -443,10 +440,10 @@ if (!gotLock) {
       }
     } catch { /* Defaults require explicit opt-in. */ }
     setNativeLanguage(preferences.language || app.getLocale());
-    sourceUrl = entryUrl();
+    sourceUrl = entryUrl(runtime, preferences.startupPage);
     offline = new OfflineLibrary(sourceUrl, changed, () => { offlineWindow?.close(); });
     await offline.restore();
-    updater = new DesktopUpdater(previewMode(), changed);
+    updater = new DesktopUpdater(isPreview, changed);
     auth = new DesktopAuth(sourceUrl, changed, () => {
       showMain();
       void mainWindow?.loadURL(new URL(`/account-callback?next=${encodeURIComponent(preferences.startupPage)}`, sourceUrl).href).catch(() => {});
@@ -467,7 +464,7 @@ if (!gotLock) {
       for (const window of mainWindows.keys()) signalRecovery('resume', window);
       if (offlineWindow) offlineWindow.webContents.reload();
     });
-    if (app.isPackaged && !previewMode()) app.setAsDefaultProtocolClient('unimind');
+    if (app.isPackaged && !isPreview) app.setAsDefaultProtocolClient('unimind');
     session.defaultSession.cookies.on('changed', (_event, cookie, cause, removed) => {
       const domain = cookie.domain?.replace(/^\./, '');
       if (cookie.name === 'auth_token' && domain && (new URL(sourceUrl).hostname === domain || new URL(sourceUrl).hostname.endsWith(`.${domain}`))) {
@@ -477,12 +474,12 @@ if (!gotLock) {
     });
     installMenu();
     installSecurity();
-    app.setAboutPanelOptions({ applicationName: 'UniMind', applicationVersion: app.getVersion() });
+    app.setAboutPanelOptions({ applicationName, applicationVersion: app.getVersion() });
     createMainWindow();
     desktopReady = true;
     applyLaunchAtLogin();
     registerGlobalShortcuts();
-    if (app.isPackaged && !previewMode()) {
+    if (app.isPackaged && !isPreview) {
       setTimeout(() => { void updater.check(); }, 8000).unref();
     }
     if (pendingDeepLink) { deepLink(pendingDeepLink); pendingDeepLink = ''; }

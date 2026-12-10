@@ -18,6 +18,7 @@ ipcRenderer.on('desktop:resume', (_event, value: { reason: 'resume' | 'renderer-
   if (!resumeListeners.size) pendingResume = value;
   else for (const callback of resumeListeners) callback(value);
 });
+const isPreview = process.argv.includes('--unimind-preview');
 contextBridge.exposeInMainWorld('unimindDesktop', {
   getState: () => invoke('getState'),
   getCodexStatus: () => invoke('getCodexStatus'),
@@ -25,8 +26,10 @@ contextBridge.exposeInMainWorld('unimindDesktop', {
   runCodexChatCompletion: (payload: unknown) => invoke('runCodexChatCompletion', payload),
   runCodexTask: (payload: unknown) => invoke('runCodexTask', payload),
   syncIdentity: () => invoke('syncIdentity'),
-  startLogin: () => invoke('startLogin'),
-  cancelLogin: () => invoke('cancelLogin'),
+  ...(isPreview ? { isPreview: true } : {
+    startLogin: () => invoke('startLogin'),
+    cancelLogin: () => invoke('cancelLogin'),
+  }),
   logout: () => invoke('logout'),
   updatePreferences: (value: unknown) => invoke('updatePreferences', value),
   notify: (value: unknown) => invoke('notify', value),

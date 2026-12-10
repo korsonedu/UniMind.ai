@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { isLoopbackSource, sameOrigin, validResource, validSource } from './security';
+import { entryUrl, previewMode, PREVIEW_NAME } from './entry';
 
 test('navigation stays on the app origin', () => {
   const source = 'https://unimind-ai.com/xiaoyu';
@@ -52,4 +53,39 @@ test('Codex execution is limited to loopback renderer origins', () => {
   for (const url of ['https://unimind-ai.com/', 'https://localhost.example.test/', 'http://name@localhost/', 'file:///tmp/index.html']) {
     assert.equal(isLoopbackSource(url), false, url);
   }
+});
+
+test('development uses synthetic data only when explicitly requested', () => {
+  const runtime = { isPackaged: false, name: PREVIEW_NAME, env: {} };
+  assert.equal(previewMode(runtime), false);
+  assert.equal(entryUrl(runtime, '/notes'), 'http://127.0.0.1:5173');
+
+  const preview = { ...runtime, env: { UNIMIND_DESKTOP_PREVIEW: '1' } };
+  assert.equal(previewMode(preview), true);
+  assert.equal(entryUrl(preview, '/notes'), 'http://127.0.0.1:5175/api/ai/dsh-preview/student-b/');
+
+  const custom = { ...runtime, env: { UNIMIND_DESKTOP_URL: 'http://127.0.0.1:4173/test' } };
+  assert.equal(entryUrl(custom, '/notes'), 'http://127.0.0.1:4173/test');
+});
+
+test('packaged Preview uses the online login and ignores development settings', () => {
+  const runtime = { isPackaged: true, name: PREVIEW_NAME, env: {} };
+  assert.equal(previewMode(runtime), true);
+  assert.equal(entryUrl(runtime, '/notes'), 'https://unimind-ai.com/login?next=%2Fnotes');
+
+  const developmentEnv = { UNIMIND_DESKTOP_PREVIEW: '1', UNIMIND_DESKTOP_URL: 'http://127.0.0.1:5175/api/ai/dsh-preview/student-b/' };
+  assert.equal(entryUrl({ ...runtime, env: developmentEnv }, '/notes'), 'https://unimind-ai.com/login?next=%2Fnotes');
+
+  const custom = { ...runtime, env: { ...developmentEnv, UNIMIND_PREVIEW_SITE_URL: 'https://preview.example.test' } };
+  assert.equal(entryUrl(custom, '/courses'), 'https://preview.example.test/login?next=%2Fcourses');
+});
+
+test('the packaged release ignores Preview settings', () => {
+  const runtime = {
+    isPackaged: true,
+    name: 'UniMind',
+    env: { UNIMIND_DESKTOP_PREVIEW: '1', UNIMIND_PREVIEW_SITE_URL: 'https://preview.example.test' },
+  };
+  assert.equal(previewMode(runtime), false);
+  assert.equal(entryUrl(runtime, '/xiaoyu'), 'https://unimind-ai.com/login?next=%2Fxiaoyu');
 });

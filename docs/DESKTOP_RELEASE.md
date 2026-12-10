@@ -122,3 +122,22 @@ WIN_CSC_KEY_PASSWORD=...
 - `desktop-update.json` 未生成，更新状态保持 `unconfigured`。
 - 客户端已有检查、下载、重启安装入口；新增了启动后 8 秒自动检查。
 - 在拿到证书和 HTTPS feed 之前，桌面壳更新仍只能手动替换安装包。
+
+## Mac 测试版（Preview）受控分发
+
+### 主干与发布开关
+
+在 `main` 维护 `frontend/electron/electron-builder.preview.yml`、`/api/desktop-preview-release/` 和官网的次级下载入口。代码通过 `isPreview` 区分客户端，分发使用 `preview-vX.Y.Z` 标签，团队无需长期维护 `preview` 分支。没有已发布的 Preview Release 时，接口返回 404，官网自动隐藏链接和说明。
+
+### 打包、验证与发布
+
+1. 在 Apple Silicon Mac 上进入 `frontend/electron`，安装依赖后运行 `npm run preview:mac`。DMG 和 ZIP 输出到 `release/preview-<version>/`，DMG 名为 `UniMind-Preview-<version>-arm64-unsigned.dmg`。
+2. 本地打开 DMG 并安装，确认 `UniMind Preview` 可与正式版同时运行，能在应用内登录，设置中显示 Preview 版本且隐藏更新入口。默认站点为 `https://unimind-ai.com`。验证测试站时，运行 `UNIMIND_PREVIEW_SITE_URL=https://preview.example.com "/Applications/UniMind Preview.app/Contents/MacOS/UniMind Preview"`，将示例地址换成已包含 Preview 网页登录支持的 HTTPS 测试站。验证本地合成数据时，先按 [本机启动方式](../dsh/PREVIEW.md#当前本机启动方式) 启动隔离后端和 5175 端口的前端，再运行 `npm run preview`，该命令用 `UNIMIND_DESKTOP_PREVIEW=1` 启动未打包的 Electron。
+3. 将 DMG 上传到官网服务器的 `/static/desktop-preview/<version>/`。由另一位成员核对官网地址可下载、文件名和 SHA256 与本地产物一致。
+4. 将 `preview-vX.Y.Z` 标签指向打包所用的 `main` 提交，标签版本与 DMG 一致。创建 GitHub Release，在正文粘贴完整 DMG 下载地址，勾选 **Set as a pre-release** 后发布。发布后确认 `/api/desktop-preview-release/` 返回该地址，官网同时显示「Mac 测试版（Apple Silicon）」和安装说明。
+
+### 使用限制与快速下线
+
+- 测试版没有 Developer ID 签名和 Apple 公证。首次打开若受系统拦截，在「系统设置 → 隐私与安全性」中允许运行。
+- `UniMind Preview` 使用独立的应用数据目录，可与正式版共存。更新时退出测试版，下载并手动安装新的 DMG。
+- 要临时撤下官网入口，将对应的 `preview-vX.Y.Z` Release 转为 draft 或删除。如果还有已发布的旧版，接口会检查其中版本最高的一版，有安装包时官网会重新显示入口。要完全隐藏入口，撤下所有已发布的 Preview Release。等待接口的 300 秒缓存过期后，刷新官网确认链接和说明已隐藏。

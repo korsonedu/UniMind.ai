@@ -415,6 +415,14 @@
 :where(.cinematic-landing) .os-switch { display: flex; justify-content: center; gap: 19px; margin-top: 18px; }
 :where(.cinematic-landing) .os-switch button { padding: 5px 0; border: 0; border-bottom: 1px solid transparent; background: none; color: #bcb9b3; font: 12px var(--font-copy); }
 :where(.cinematic-landing) .os-switch button[aria-pressed="true"] { color: var(--text-primary); border-bottom-color: #cbc1b4; }
+:where(.cinematic-landing) .preview-download { display: inline-block; margin-top: 16px; color: var(--text-secondary); font-size: 12px; text-decoration: underline; text-underline-offset: 3px; }
+:where(.cinematic-landing) .preview-download:hover { color: var(--text-primary); }
+:where(.cinematic-landing) .finale-copy .preview-download-note {
+  max-width: 480px;
+  margin-top: 8px;
+  font-size: 12px;
+  line-height: 1.6;
+}
 :where(.cinematic-landing) .footer-row {
   display: flex;
   flex-wrap: wrap;

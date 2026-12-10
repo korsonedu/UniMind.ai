@@ -4,16 +4,23 @@ extraMetadata:
   productName: UniMind Preview
 copyright: Copyright © 2026 Korson
 directories:
-  output: release-preview
+  output: release/preview-${version}
 files:
   - dist/main.cjs
   - dist/preload.cjs
   - package.json
 asar: true
+publish: null
 mac:
   category: public.app-category.education
   target:
-    - dir
+    - target: dmg
+      arch: [arm64]
+    - target: zip
+      arch: [arm64]
+  identity: '-'
+  notarize: false
+  artifactName: UniMind-Preview-${version}-${arch}-unsigned.${ext}
   icon: icons/icon.icns
 win:
   target:
