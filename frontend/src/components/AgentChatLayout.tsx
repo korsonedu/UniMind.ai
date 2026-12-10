@@ -687,7 +687,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
                     <button className="um-agent-project-picker-none" onClick={() => selectNewProject(null)}>{t('自由对话')}</button>
                   </PopoverContent>
                 </Popover>{` ${t('中做些什么？')}`}</> : contextPanel ? landingTitle : t('我们要做些什么？')}</h2>
-                <div className="w-full max-w-[680px]">{nativeComposer}</div>
+                <div className="w-full max-w-[720px]">{nativeComposer}</div>
               </>
             )}
           </section>
@@ -823,7 +823,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
   if (layout === 'inline') {
     const useMobileDock = !!mobileComposer && !workbench;
     const inlineMessages = (
-      <div ref={showWorkbenchStudy ? studyMessagesRef : undefined} className={cn('max-w-3xl mx-auto p-4', appearance === 'native' ? 'um-agent-message-list' : 'space-y-4',
+      <div ref={showWorkbenchStudy ? studyMessagesRef : undefined} className={cn('max-w-[740px] mx-auto px-6 py-5', appearance === 'native' ? 'um-agent-message-list' : 'space-y-4',
         showWorkbenchStudy && 'um-zen-message-list empty:hidden')}>
         {!showWorkbenchStudy && !messages.length && workbench?.renderEmpty(text => { void doSend(text, false, { preserveDraft: true }); }, canSend)}
         {messages.filter(m => m.role === 'user' || m.visible !== false).map((msg, i) => {
@@ -945,9 +945,9 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
           </AgentReplyContext.Provider>
 
           {/* Input */}
-          {!useMobileDock && !workbench?.closedBook && <div className={cn("shrink-0 px-4 pb-4 pt-2", appearance === 'native' && 'um-agent-chat-input',
+          {!useMobileDock && !workbench?.closedBook && <div className={cn("shrink-0 px-6 pb-4 pt-2", appearance === 'native' && 'um-agent-chat-input',
             showWorkbenchStudy && 'um-zen-composer')}>
-            <div className={cn('mx-auto', compactComposer ? 'max-w-[680px]' : 'max-w-3xl')}>
+            <div className="mx-auto max-w-[740px]">
               {compactComposer && noteMentions.panel}
               <div ref={compactComposer ? composerFrameRef : undefined} data-tour={inputTourClass} className={compactComposer ? 'um-agent-composer um-agent-compact-composer' : 'rounded-2xl border border-border bg-white shadow-[0_2px_12px_rgba(0,0,0,0.06),0_0_0_1px_rgba(0,0,0,0.02)] overflow-hidden focus-within:border-primary/40 focus-within:ring-1 focus-within:ring-primary/20 transition-all'}>
                 {!compactComposer && noteMentions.panel}
