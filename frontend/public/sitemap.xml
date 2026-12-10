@@ -5,6 +5,14 @@
     <changefreq>weekly</changefreq>
     <priority>1.0</priority>
   </url>
+  <url><loc>https://unimind-ai.com/enterprise</loc></url>
+  <url><loc>https://unimind-ai.com/blog</loc></url>
+  <url><loc>https://unimind-ai.com/resources</loc></url>
+  <url><loc>https://unimind-ai.com/resources/getting-started</loc></url>
+  <url><loc>https://unimind-ai.com/resources/manual</loc></url>
+  <url><loc>https://unimind-ai.com/resources/help</loc></url>
+  <url><loc>https://unimind-ai.com/resources/docs</loc></url>
+  <url><loc>https://unimind-ai.com/technical-report/</loc></url>
   <url>
     <loc>https://unimind-ai.com/privacy</loc>
     <changefreq>yearly</changefreq>
