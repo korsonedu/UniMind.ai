@@ -10,6 +10,7 @@ files:
   - dist/preload.cjs
   - package.json
 asar: true
+afterPack: ./scripts/build-selection-helper.cjs
 mac:
   category: public.app-category.education
   target:

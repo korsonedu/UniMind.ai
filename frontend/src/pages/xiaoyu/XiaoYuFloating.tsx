@@ -17,8 +17,8 @@ export function XiaoYuFloating() {
   const composer = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => desktop?.onFloatingContext?.(context => {
-    if (context.text) {
-      const text = context.text;
+    const text = context.quote ? context.quote.split(/\r?\n/).map(line => `> ${line}`).join('\n') : context.text;
+    if (text) {
       setInput(previous => {
         const room = 4000 - previous.length - (previous ? 2 : 0);
         if (room <= 0 || previous === text || previous.endsWith(`\n\n${text}`)) return previous;

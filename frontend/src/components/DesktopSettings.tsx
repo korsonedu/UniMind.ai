@@ -47,6 +47,8 @@ export function DesktopSettings({ section = 'all' }: { section?: 'all' | 'genera
       throw new Error('更新检查失败');
     }
   };
+  const requestAccessibility = desktop.requestAccessibilityPermission;
+  const showAccessibilityHint = state.preferences.floatingSelectionBar && state.permissions?.accessibility === false && requestAccessibility;
   const usedBytes = state.storage?.usedBytes ?? 0;
   const storageLabel = usedBytes >= 1024 ** 3 ? `${(usedBytes / 1024 ** 3).toFixed(1)} GB` : `${(usedBytes / 1024 ** 2).toFixed(1)} MB`;
   return <>
@@ -74,6 +76,12 @@ export function DesktopSettings({ section = 'all' }: { section?: 'all' | 'genera
         <div className="um-settings-row"><label htmlFor="desktop-floating-assistant">{t('启用全局小宇浮窗')}</label>
           <Switch id="desktop-floating-assistant" aria-controls="desktop-floating-options" checked={state.preferences.floatingAssistant} disabled={!!busy} onCheckedChange={floatingAssistant => void run('floating-assistant', () => desktop.updatePreferences({ floatingAssistant }))} /></div>
         <fieldset id="desktop-floating-options" aria-label={t('全局小宇浮窗')} className="um-desktop-notification-types" hidden={!state.preferences.floatingAssistant} disabled={!!busy || !state.preferences.floatingAssistant}>
+          {state.preferences.floatingSelectionBar !== undefined && <div className="um-settings-row"><label htmlFor="desktop-floating-selection">{t('选中文本后弹出悬浮操作条')}</label>
+            <Switch id="desktop-floating-selection" aria-describedby={showAccessibilityHint ? 'desktop-selection-permission' : undefined} checked={state.preferences.floatingSelectionBar} onCheckedChange={floatingSelectionBar => void run('floating-selection', () => desktop.updatePreferences({ floatingSelectionBar }))} /></div>}
+          {showAccessibilityHint && <div className="um-settings-row">
+            <p id="desktop-selection-permission">{t('开启辅助功能权限后，即可在其他应用中划词。')}</p>
+            <Button variant="outline" onClick={() => void run('selection-permission', showAccessibilityHint)}>{t('前往开启辅助功能')}</Button>
+          </div>}
           {['darwin', 'win32'].includes(state.platform) && <div className="um-settings-row"><label htmlFor="desktop-floating-capture">{t(state.platform === 'darwin' ? '允许框选截屏问小宇' : '允许用剪贴板图片问小宇')}</label>
             <Switch id="desktop-floating-capture" checked={!!state.preferences.floatingCaptureScreen} onCheckedChange={floatingCaptureScreen => void run('floating-capture', () => desktop.updatePreferences({ floatingCaptureScreen }))} /></div>}
           <div className="um-settings-row"><label htmlFor="desktop-floating-paste">{t('唤起浮窗时自动检测剪贴板内容')}</label>

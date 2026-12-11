@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
+import { selectionEnabled, selectionGesture, selectionText } from './selection';
 
 const invoke = (method: string, ...args: unknown[]) => ipcRenderer.invoke(`desktop:${method}`, ...args);
 const subscribe = (channel: string, callback: (value: unknown) => void) => {
@@ -6,11 +7,12 @@ const subscribe = (channel: string, callback: (value: unknown) => void) => {
   ipcRenderer.on(channel, listener);
   return () => ipcRenderer.removeListener(channel, listener);
 };
-let pendingRoute: string | undefined;
-const navigationListeners = new Set<(route: string) => void>();
-ipcRenderer.on('desktop:navigate', (_event, route: string) => {
-  if (!navigationListeners.size) pendingRoute = route;
-  else for (const callback of navigationListeners) callback(route);
+type NavigationListener = (route: string, noteText?: string) => void;
+let pendingNavigation: Parameters<NavigationListener> | undefined;
+const navigationListeners = new Set<NavigationListener>();
+ipcRenderer.on('desktop:navigate', (_event, route: string, noteText?: string) => {
+  if (!navigationListeners.size) pendingNavigation = [route, noteText];
+  else for (const callback of navigationListeners) callback(route, noteText);
 });
 let pendingResume: { reason: 'resume' | 'renderer-recovered' } | undefined;
 const resumeListeners = new Set<(event: { reason: 'resume' | 'renderer-recovered' }) => void>();
@@ -19,16 +21,48 @@ ipcRenderer.on('desktop:resume', (_event, value: { reason: 'resume' | 'renderer-
   else for (const callback of resumeListeners) callback(value);
 });
 const isFloatingWindow = process.argv.includes('--unimind-floating-window');
-type FloatingContext = { text?: string; image?: string };
+type FloatingContext = { text?: string; image?: string; quote?: string };
 let pendingFloatingContext: FloatingContext | undefined;
 const floatingListeners = new Set<(value: FloatingContext) => void>();
 if (isFloatingWindow) ipcRenderer.on('desktop:floating-context', (_event, value: FloatingContext) => {
   if (!floatingListeners.size) pendingFloatingContext = value;
   else for (const callback of floatingListeners) callback(value);
 });
+
+let observeSelection = false;
+let selectionStart: MouseEvent | undefined;
+ipcRenderer.on('desktop:state', (_event, state) => {
+  observeSelection = selectionEnabled(state.preferences);
+  if (!observeSelection) selectionStart = undefined;
+});
+window.addEventListener('mousedown', event => {
+  if (!observeSelection || !event.isTrusted) return;
+  selectionStart = event.button === 0 ? event : undefined;
+  ipcRenderer.send('desktop:selection', null);
+}, true);
+window.addEventListener('mouseup', event => {
+  if (!observeSelection || !event.isTrusted || event.button !== 0) return;
+  const start = selectionStart;
+  selectionStart = undefined;
+  if (!start || !selectionGesture({ x: start.screenX, y: start.screenY }, { x: event.screenX, y: event.screenY }, event.detail)) return;
+  const target = event.composedPath()[0];
+  if ([start.target, target].some(element => element instanceof HTMLInputElement && element.type === 'password')) return;
+  setTimeout(() => {
+    if (!observeSelection || !document.hasFocus()) return;
+    const active = document.activeElement;
+    if (active instanceof HTMLInputElement && active.type === 'password') return;
+    const control = target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement ? target : null;
+    const text = selectionText(control
+      ? control.value.slice(control.selectionStart ?? 0, control.selectionEnd ?? 0)
+      : window.getSelection()?.toString());
+    if (text) ipcRenderer.send('desktop:selection', text);
+  }, 0);
+}, true);
+
 contextBridge.exposeInMainWorld('unimindDesktop', {
   isFloatingWindow,
   getState: () => invoke('getState'),
+  requestAccessibilityPermission: () => invoke('requestAccessibilityPermission'),
   getCodexStatus: () => invoke('getCodexStatus'),
   setCodexBridgeEnabled: (enabled: boolean) => invoke('setCodexBridgeEnabled', enabled),
   runCodexChatCompletion: (payload: unknown) => invoke('runCodexChatCompletion', payload),
@@ -59,9 +93,9 @@ contextBridge.exposeInMainWorld('unimindDesktop', {
     }
     return () => floatingListeners.delete(callback);
   },
-  onNavigate: (callback: (route: string) => void) => {
+  onNavigate: (callback: NavigationListener) => {
     navigationListeners.add(callback);
-    if (pendingRoute) { const route = pendingRoute; pendingRoute = undefined; callback(route); }
+    if (pendingNavigation) { const value = pendingNavigation; pendingNavigation = undefined; callback(...value); }
     return () => navigationListeners.delete(callback);
   },
   onResume: (callback: (event: { reason: 'resume' | 'renderer-recovered' }) => void) => {

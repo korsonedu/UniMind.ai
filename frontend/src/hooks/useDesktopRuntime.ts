@@ -11,8 +11,10 @@ export function useDesktopRuntime(userId?: number) {
     if (!desktop) return;
     let active = true;
     const unsubscribeState = desktop.onStateChanged(state => { if (active) useDesktopStore.setState({ state, error: null }); });
-    const unsubscribeNavigation = desktop.onNavigate(route => {
-      if (/^\/(?:(?:settings|xiaoyu|courses|notes|tests)(?:[/?#]|$)|course\/\d+\/?(?:[?#]|$))/.test(route)) navigateRef.current(route);
+    const unsubscribeNavigation = desktop.onNavigate((route, noteText) => {
+      if (/^\/(?:(?:settings|xiaoyu|courses|notes|tests)(?:[/?#]|$)|course\/\d+\/?(?:[?#]|$))/.test(route)) {
+        navigateRef.current(route, noteText && route === '/notes?new=1' ? { state: { noteText } } : undefined);
+      }
     });
     const sync = async () => {
       try {
