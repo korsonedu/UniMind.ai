@@ -1,6 +1,8 @@
 import { nt, setNativeLanguage, getNativeLanguage } from './language';
-import { app, BrowserWindow, Menu, clipboard, dialog, session, ipcMain, Notification, protocol, powerMonitor, globalShortcut, type MenuItemConstructorOptions } from 'electron';
+import { app, BrowserWindow, Menu, clipboard, dialog, session, ipcMain, Notification, nativeImage, protocol, powerMonitor, globalShortcut, type MenuItemConstructorOptions } from 'electron';
 import path from 'node:path';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { readFile, writeFile } from 'node:fs/promises';
 import { OfflineLibrary, courseId } from './offline';
 import { DesktopUpdater } from './updater';
@@ -31,8 +33,14 @@ let offline: OfflineLibrary;
 let updater: DesktopUpdater;
 let auth: DesktopAuth;
 let offlineWindow: BrowserWindow | null = null;
+const FLOATING_ROUTE = '/xiaoyu?compact=1';
+type FloatingContext = { text?: string; image?: string };
+let floatingWindow: BrowserWindow | null = null;
+let pendingFloatingContext: FloatingContext | undefined;
+let capturingScreen = false;
+let floatingRequest = 0;
 let quitting = false;
-let preferences = { language: '', notifications: false, launchAtLogin: false, quickEntry: true, startupPage: '/xiaoyu', notifyChat: true, notifyLearning: true };
+let preferences = { language: '', notifications: false, launchAtLogin: false, quickEntry: true, startupPage: '/xiaoyu', notifyChat: true, notifyLearning: true, floatingAssistant: true, floatingCaptureScreen: false, floatingPasteClipboard: false };
 const noticeTimes = new Map<string, number>();
 protocol.registerSchemesAsPrivileged([{ scheme: 'unimind-offline', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }]);
 
@@ -44,6 +52,9 @@ function changed() {
   for (const window of mainWindows.keys()) {
     if (sameOrigin(sourceUrl, window.webContents.getURL())) window.webContents.send('desktop:state', next);
   }
+  if (floatingWindow && sameOrigin(sourceUrl, floatingWindow.webContents.getURL())) {
+    floatingWindow.webContents.send('desktop:state', next);
+  }
 }
 
 function applyLaunchAtLogin() {
@@ -52,10 +63,136 @@ function applyLaunchAtLogin() {
 }
 function registerGlobalShortcuts() {
   globalShortcut.unregisterAll();
-  if (!preferences.quickEntry) return;
-  if (!globalShortcut.register('CommandOrControl+Shift+U', showMain)) console.warn('无法注册全局快捷键 CommandOrControl+Shift+U');
-  if (!globalShortcut.register('CommandOrControl+Shift+N', () => { showMain(); navigate('/notes?new=1'); })) console.warn('无法注册全局快捷键 CommandOrControl+Shift+N');
+  if (preferences.quickEntry) {
+    if (!globalShortcut.register('CommandOrControl+Shift+U', showMain)) console.warn('无法注册全局快捷键 CommandOrControl+Shift+U');
+    if (!globalShortcut.register('CommandOrControl+Shift+N', () => { showMain(); navigate('/notes?new=1'); })) console.warn('无法注册全局快捷键 CommandOrControl+Shift+N');
+  }
+  if (!preferences.floatingAssistant) return;
+  if (!globalShortcut.register('CommandOrControl+Shift+X', () => void toggleFloating())) console.warn('无法注册全局快捷键 CommandOrControl+Shift+X');
+  if (preferences.floatingCaptureScreen && ['darwin', 'win32'].includes(process.platform)
+    && !globalShortcut.register('CommandOrControl+Shift+S', () => void captureForFloating())) console.warn('无法注册全局快捷键 CommandOrControl+Shift+S');
 }
+
+function maybeQuitAfterFloating() {
+  if (!quitting && process.platform !== 'darwin' && !mainWindows.size && !offlineWindow &&
+      floatingWindow && !floatingWindow.isVisible() && !capturingScreen) app.quit();
+}
+
+function floatingPage(url: string): boolean {
+  if (!sameOrigin(sourceUrl, url)) return false;
+  const { pathname, searchParams } = new URL(url);
+  return pathname === '/xiaoyu' && searchParams.get('compact') === '1';
+}
+
+function flushFloatingContext() {
+  const contents = floatingWindow?.webContents;
+  if (!pendingFloatingContext || !contents || contents.isLoadingMainFrame() || !floatingPage(contents.getURL())) return;
+  contents.send('desktop:floating-context', pendingFloatingContext);
+  pendingFloatingContext = undefined;
+}
+
+function showFloating(context?: FloatingContext) {
+  if (!preferences.floatingAssistant || quitting) return;
+  ++floatingRequest;
+  pendingFloatingContext = context;
+  const target = new URL(FLOATING_ROUTE, sourceUrl).href;
+  if (!floatingWindow) {
+    const window = new BrowserWindow({
+      width: 420, height: 600, minWidth: 360, minHeight: 440, show: false, alwaysOnTop: true,
+      skipTaskbar: true, title: nt('小宇浮窗'),
+      webPreferences: {
+        ...SECURE_WEB_PREFERENCES, preload: path.join(__dirname, 'preload.cjs'),
+        additionalArguments: ['--unimind-floating-window'],
+      },
+    });
+    floatingWindow = window;
+    if (process.platform === 'darwin') window.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+    installContextMenu(window);
+    window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    window.webContents.on('will-navigate', (event, url) => {
+      if (!sameOrigin(sourceUrl, url)) event.preventDefault();
+    });
+    window.webContents.on('will-redirect', event => {
+      if (event.isMainFrame && !sameOrigin(sourceUrl, event.url)) event.preventDefault();
+    });
+    window.webContents.on('did-finish-load', flushFloatingContext);
+    window.webContents.on('did-navigate-in-page', flushFloatingContext);
+    window.webContents.on('before-input-event', (event, input) => {
+      if (input.type === 'keyDown' && input.key === 'Escape') { event.preventDefault(); window.hide(); }
+    });
+    window.on('close', event => { if (!quitting) { event.preventDefault(); window.hide(); } });
+    window.on('hide', () => { pendingFloatingContext = undefined; maybeQuitAfterFloating(); });
+    window.on('closed', () => { floatingWindow = null; pendingFloatingContext = undefined; });
+    window.webContents.on('render-process-gone', () => { if (!window.isDestroyed()) window.destroy(); });
+    void window.loadURL(target).catch(() => {});
+  } else if (!floatingWindow.webContents.isLoadingMainFrame() && !floatingPage(floatingWindow.webContents.getURL())) {
+    void floatingWindow.loadURL(target).catch(() => {});
+  }
+  if (floatingWindow.isMinimized()) floatingWindow.restore();
+  floatingWindow.show();
+  floatingWindow.focus();
+  flushFloatingContext();
+}
+
+async function readClipboardImage(): Promise<Buffer | undefined> {
+  try {
+    const entries = await clipboard.read();
+    for (const type of ['image/png', 'image/jpeg'] as const) {
+      const entry = entries.find(item => item.types.includes(type));
+      if (entry) return Buffer.from(await (await entry.getType(type)).arrayBuffer());
+    }
+  } catch { /* Clipboard access can be unavailable. */ }
+}
+
+function floatingImage(bytes: Buffer): string | undefined {
+  let image = nativeImage.createFromBuffer(bytes);
+  if (image.isEmpty()) return;
+  const { width, height } = image.getSize();
+  const bound = width >= height ? 'width' : 'height';
+  if (Math.max(width, height) > 1600) image = image.resize({ [bound]: 1600, quality: 'best' });
+  let jpeg = image.toJPEG(85);
+  if (jpeg.length > 1_500_000) jpeg = image.resize({ [bound]: 1200, quality: 'best' }).toJPEG(75);
+  if (jpeg.length && jpeg.length <= 1_500_000) return `data:image/jpeg;base64,${jpeg.toString('base64')}`;
+}
+
+async function toggleFloating() {
+  if (!preferences.floatingAssistant || capturingScreen) return;
+  if (floatingWindow?.isVisible()) { floatingWindow.hide(); return; }
+  showFloating();
+  if (!preferences.floatingPasteClipboard) return;
+  const request = floatingRequest;
+  const [text, bytes] = await Promise.all([clipboard.readText().catch(() => ''), readClipboardImage()]);
+  if (request !== floatingRequest || !floatingWindow?.isVisible() || !preferences.floatingPasteClipboard) return;
+  const image = bytes && floatingImage(bytes);
+  if (!text.trim() && !image) return;
+  pendingFloatingContext = { text: text.trim().slice(0, 4000), image };
+  flushFloatingContext();
+}
+
+async function captureForFloating() {
+  if (capturingScreen || !preferences.floatingAssistant || !preferences.floatingCaptureScreen) return;
+  const mac = process.platform === 'darwin';
+  const wasVisible = mac && floatingWindow?.isVisible();
+  capturingScreen = true;
+  const request = ++floatingRequest;
+  let image: string | undefined;
+  try {
+    const before = mac ? await readClipboardImage() : undefined;
+    if (mac) {
+      floatingWindow?.hide();
+      await promisify(execFile)('/usr/sbin/screencapture', ['-i', '-c']);
+    }
+    const captured = await readClipboardImage();
+    if (captured && (!before || !captured.equals(before))) image = floatingImage(captured);
+  } catch { /* An interrupted capture leaves the existing draft intact. */ }
+  finally {
+    capturingScreen = false;
+  }
+  if (request === floatingRequest && (image || wasVisible) && preferences.floatingCaptureScreen) {
+    showFloating(image ? { image } : undefined);
+  } else maybeQuitAfterFloating();
+}
+
 function showMain() {
   const focused = BrowserWindow.getFocusedWindow();
   if (focused && mainWindows.has(focused)) mainWindow = focused;
@@ -94,7 +231,7 @@ function openOffline(id?: number) {
     const guard = (event: Electron.Event, url: string) => { if (!url.startsWith('unimind-offline://library/')) event.preventDefault(); };
     offlineWindow.webContents.on('will-navigate', guard);
     offlineWindow.webContents.on('will-redirect', event => guard(event, event.url));
-    offlineWindow.on('closed', () => { offlineWindow = null; });
+    offlineWindow.on('closed', () => { offlineWindow = null; maybeQuitAfterFloating(); });
   }
   void offlineWindow.loadURL(target); offlineWindow.show();
 }
@@ -114,7 +251,8 @@ function notify(value: unknown) {
   notice.on('click', () => navigate(item.route as string)); notice.show();
 }
 function validPreference(key: string, value: unknown) {
-  if (['notifications', 'launchAtLogin', 'quickEntry', 'notifyChat', 'notifyLearning'].includes(key)) return typeof value === 'boolean';
+  if (['notifications', 'launchAtLogin', 'quickEntry', 'notifyChat', 'notifyLearning',
+    'floatingAssistant', 'floatingCaptureScreen', 'floatingPasteClipboard'].includes(key)) return typeof value === 'boolean';
   if (key === 'language') return value === 'zh-CN' || value === 'en';
   if (key === 'startupPage') return ['/xiaoyu', '/courses', '/notes'].includes(value as string);
   return false;
@@ -137,9 +275,17 @@ function installIPC() {
     startLogin: async () => { await auth.start(); return state(); },
     cancelLogin: async () => { await auth.cancel(); return state(); },
     logout: async () => {
+      ++floatingRequest;
+      floatingWindow?.destroy();
       disableCodexBridge();
       try { await auth.logout(); } finally { await offline.logout(); }
       return state();
+    },
+    openFloatingInMain: (conversationId: unknown) => {
+      const id = typeof conversationId === 'string' && /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(conversationId)
+        ? conversationId : '';
+      navigate(id ? `/xiaoyu?conversation=${id}` : '/xiaoyu');
+      floatingWindow?.hide();
     },
     updatePreferences: async (value: unknown) => {
       if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('无效桌面设置');
@@ -148,6 +294,10 @@ function installIPC() {
       await writeFile(path.join(app.getPath('userData'), 'desktop-preferences.json'), JSON.stringify(next));
       const languageChanged = next.language !== preferences.language;
       preferences = next;
+      if (!preferences.floatingAssistant) {
+        ++floatingRequest;
+        floatingWindow?.destroy();
+      }
       if (languageChanged) {
         setNativeLanguage(preferences.language);
         installMenu();
@@ -170,7 +320,12 @@ function installIPC() {
   };
   for (const [name, handler] of Object.entries(handlers)) ipcMain.handle(`desktop:${name}`, async (event, ...args) => {
     const window = BrowserWindow.fromWebContents(event.sender);
-    if (!window || !mainWindows.has(window) || event.senderFrame !== window.webContents.mainFrame || !sameOrigin(sourceUrl, event.senderFrame.url)) throw new Error(nt('不受信任的桌面请求'));
+    if (!window || !event.senderFrame || event.senderFrame !== window.webContents.mainFrame || !sameOrigin(sourceUrl, event.senderFrame.url)) throw new Error(nt('不受信任的桌面请求'));
+    if (window === floatingWindow) {
+      const login = new URL(event.senderFrame.url).pathname === '/login';
+      if (name !== 'getState' && !(name === 'openFloatingInMain' && floatingPage(event.senderFrame.url))
+        && !(login && ['startLogin', 'cancelLogin'].includes(name))) throw new Error(nt('不受信任的桌面请求'));
+    } else if (!mainWindows.has(window) || name === 'openFloatingInMain') throw new Error(nt('不受信任的桌面请求'));
     if (localCodexActions.has(name) && !isLoopbackSource(event.senderFrame.url)) {
       throw new Error(nt('本地 Codex 桥接需要连接本机 UniMind 服务。'));
     }
@@ -319,6 +474,7 @@ function createMainWindow(): void {
     mainWindows.delete(window);
     if (!mainWindows.size) disableCodexBridge();
     if (mainWindow === window) mainWindow = [...mainWindows.keys()].pop() ?? null;
+    maybeQuitAfterFloating();
   });
   void window.loadURL(source).catch(() => {});
   if (!app.isPackaged) window.webContents.openDevTools({ mode: 'detach' });
@@ -326,7 +482,7 @@ function createMainWindow(): void {
 
 function installContextMenu(window: BrowserWindow): void {
   window.webContents.on('context-menu', (_event, params) => {
-    const { editFlags: flags, isEditable, selectionText, linkURL } = params;
+    const { editFlags: flags, isEditable, selectionText, linkURL, formControlType, frameURL } = params;
     const items: MenuItemConstructorOptions[] = [];
     if (isEditable) {
       items.push(
@@ -340,6 +496,11 @@ function installContextMenu(window: BrowserWindow): void {
       );
     } else if (selectionText.trim()) {
       items.push({ label: nt('复制'), role: 'copy', enabled: flags.canCopy });
+    }
+    if (preferences.floatingAssistant && mainWindows.has(window) && sameOrigin(sourceUrl, frameURL) &&
+        formControlType !== 'input-password' && selectionText.trim()) {
+      if (items.length) items.push({ type: 'separator' });
+      items.push({ label: nt('问小宇'), click: () => showFloating({ text: selectionText.trim().slice(0, 4000) }) });
     }
     if (linkURL && validResource(sourceUrl, linkURL, allowsDevelopment(sourceUrl))) {
       if (items.length) items.push({ type: 'separator' });
@@ -450,6 +611,9 @@ if (!gotLock) {
     auth = new DesktopAuth(sourceUrl, changed, () => {
       showMain();
       void mainWindow?.loadURL(new URL(`/account-callback?next=${encodeURIComponent(preferences.startupPage)}`, sourceUrl).href).catch(() => {});
+      if (floatingWindow && new URL(floatingWindow.webContents.getURL() || sourceUrl).pathname === '/login') {
+        void floatingWindow.loadURL(new URL(FLOATING_ROUTE, sourceUrl).href).catch(() => {});
+      }
     });
     const privateSession = session.fromPartition('unimind-offline');
     privateSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));

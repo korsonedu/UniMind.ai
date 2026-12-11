@@ -1,15 +1,18 @@
-"""L4 View Layer — extended Learning Memory MCP tools (Memorix reviews, practice prep, note writes)."""
+"""L4 protocol projections for Learning Memory MCP tools."""
 
 from uuid import uuid4
 
 from django.core.cache import cache
 from django.db import transaction
-from django.db.models import F
+from django.db.models import F, Prefetch, Q, Value
+from django.db.models.functions import Coalesce
 from django.utils import timezone
 from rest_framework import serializers
 from rest_framework.exceptions import AuthenticationFailed, NotFound, ValidationError
 
-from ai_assistant.models import LearningMemoryCheckpoint, LearningMemoryGrant
+from ai_assistant.models import ConversationProject, LearningMemoryCheckpoint, LearningMemoryGrant
+from ai_assistant.services.facts.learning_tasks import task_states
+from ai_assistant.services.facts.source_reader import _excerpt
 from ai_assistant.services.memory_system import MemorySystem
 from ai_assistant.services.runtime.learning_memory_oauth import digest as _digest
 from core.utils import get_content_institution
@@ -102,6 +105,134 @@ class SaveNoteInput(serializers.Serializer):
         if attrs['mode'] == 'append' and not attrs.get('note_id'):
             raise serializers.ValidationError({'note_id': '追加模式必须提供 note_id。'})
         return attrs
+
+
+class LearningPlanInput(serializers.Serializer):
+    project_id = serializers.IntegerField(min_value=1)
+
+
+class KnowledgeMasteryInput(serializers.Serializer):
+    subject = serializers.CharField(max_length=100, allow_blank=True, default='')
+    topic = serializers.CharField(max_length=120, allow_blank=True, default='')
+
+
+class SearchNotesInput(serializers.Serializer):
+    keyword = serializers.CharField(max_length=120, allow_blank=True, default='')
+    tag = serializers.CharField(max_length=100, allow_blank=True, default='')
+    limit = serializers.IntegerField(min_value=1, max_value=50, default=20)
+
+
+class ReadNoteInput(serializers.Serializer):
+    note_id = serializers.IntegerField(min_value=1)
+
+
+def run_list_learning_projects(user):
+    rows = ConversationProject.objects.filter(user=user).annotate(
+        status=Coalesce('learning__status', Value('unplanned')),
+        updated_at=Coalesce('learning__updated_at', 'created_at'),
+    ).order_by('-updated_at', '-pk')
+    return {'projects': list(rows.values('id', 'name', 'status', 'updated_at'))}
+
+
+def run_get_learning_plan(user, *, project_id):
+    project = ConversationProject.objects.filter(pk=project_id, user=user).select_related('learning').first()
+    if project is None:
+        raise NotFound('Project unavailable for this grant')
+    state = getattr(project, 'learning', None)
+    plan = state.plan if state else {}
+    tasks = [
+        {key: row[key] for key in ('id', 'stage_id', 'title', 'status', 'node_id')}
+        for row in task_states(project, state) if row['is_current'] and row['status'] != 'unavailable'
+    ] if state else []
+    return {
+        'project_id': project.pk,
+        'name': project.name,
+        'status': state.status if state else 'unplanned',
+        'plan': {key: plan[key] for key in ('goal', 'deadline', 'weekly_minutes', 'stages') if key in plan},
+        'tasks': tasks,
+        'progress': {
+            'current_stage': state.current_stage if state else '',
+            'completed_tasks': sum(task['status'] == 'completed' for task in tasks),
+            'total_tasks': len(tasks),
+        },
+    }
+
+
+def run_get_knowledge_mastery(user, *, subject='', topic=''):
+    return {
+        **MemorySystem.query_knowledge_mastery(user, subject=subject, topic=topic),
+        **MemorySystem.query_weak_points(user, subject=subject, topic=topic),
+    }
+
+
+def _personal_notes(user):
+    return Note.objects.filter(user=user, deleted_at__isnull=True).prefetch_related(
+        Prefetch('tags', queryset=Tag.objects.filter(user=user), to_attr='owned_tags'),
+    )
+
+
+def run_search_learning_notes(user, *, keyword='', tag='', limit=20):
+    notes = _personal_notes(user)
+    if keyword:
+        notes = notes.filter(Q(title__icontains=keyword) | Q(content__icontains=keyword))
+    if tag:
+        notes = notes.filter(tags__user=user, tags__name=tag)
+    return {'notes': [{
+        'note_id': note.pk,
+        'title': note.title,
+        'summary': _excerpt(note.content, [keyword] if keyword else [], limit=300)['excerpt'],
+        'tags': [tag.name for tag in note.owned_tags],
+    } for note in notes[:limit]]}
+
+
+def run_read_learning_note(user, *, note_id):
+    note = _personal_notes(user).filter(pk=note_id).first()
+    if note is None:
+        raise NotFound('Note unavailable for this grant')
+    return {'note_id': note.pk, 'title': note.title, 'markdown': note.content,
+            'tags': [tag.name for tag in note.owned_tags]}
+
+
+def _read_tool(name, description, properties, required=()):
+    return {
+        'name': name,
+        'description': description,
+        'inputSchema': {
+            'type': 'object', 'properties': properties, 'required': list(required), 'additionalProperties': False,
+        },
+        'annotations': {'readOnlyHint': True, 'destructiveHint': False, 'idempotentHint': True, 'openWorldHint': False},
+    }
+
+
+ACCOUNT_READ_TOOLS = {
+    'list_learning_projects': (
+        _read_tool('list_learning_projects', '列出当前学习空间中的学习项目及其状态。', {}),
+        serializers.Serializer, run_list_learning_projects,
+    ),
+    'get_learning_plan': (
+        _read_tool('get_learning_plan', '读取指定学习项目的计划、阶段任务与进度摘要。',
+                   {'project_id': {'type': 'integer', 'minimum': 1}}, ('project_id',)),
+        LearningPlanInput, run_get_learning_plan,
+    ),
+    'get_knowledge_mastery': (
+        _read_tool('get_knowledge_mastery', '按学科或知识点查询已有掌握度估计和薄弱点。',
+                   {'subject': {'type': 'string', 'maxLength': 100}, 'topic': {'type': 'string', 'maxLength': 120}}),
+        KnowledgeMasteryInput, run_get_knowledge_mastery,
+    ),
+}
+NOTE_READ_TOOLS = {
+    'search_learning_notes': (
+        _read_tool('search_learning_notes', '按关键词或标签检索当前学习空间的笔记摘要。',
+                   {'keyword': {'type': 'string', 'maxLength': 120}, 'tag': {'type': 'string', 'maxLength': 100},
+                    'limit': {'type': 'integer', 'minimum': 1, 'maximum': 50, 'default': 20}}),
+        SearchNotesInput, run_search_learning_notes,
+    ),
+    'read_learning_note': (
+        _read_tool('read_learning_note', '读取当前学习空间中一篇笔记的完整 Markdown 与标签。',
+                   {'note_id': {'type': 'integer', 'minimum': 1}}, ('note_id',)),
+        ReadNoteInput, run_read_learning_note,
+    ),
+}
 
 
 def run_due_reviews(user, *, limit=10):
@@ -201,9 +332,9 @@ def run_save_learning_note(user, grant, *, mode, title, content, request_id, not
 
     with transaction.atomic():
         valid = LearningMemoryGrant.objects.select_for_update().filter(
+            LearningMemoryGrant.unexpired(timezone.now()),
             pk=grant.pk,
             digest=grant.digest,
-            expires_at__gt=timezone.now(),
             learner_id=user.pk,
             can_write=True,
             share_notes=True,

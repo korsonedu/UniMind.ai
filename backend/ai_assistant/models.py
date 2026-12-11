@@ -1263,7 +1263,8 @@ class LearningMemoryGrant(models.Model):
     can_write = models.BooleanField(default=False)
     share_notes = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
-    expires_at = models.DateTimeField()
+    expires_at = models.DateTimeField(null=True, blank=True)
+    last_used_at = models.DateTimeField(null=True, blank=True)
     oauth_resource = models.URLField(blank=True, default='')
     oauth_client_id = models.CharField(max_length=100, blank=True, default='')
     oauth_account_session_version = models.PositiveIntegerField(null=True)
@@ -1276,6 +1277,10 @@ class LearningMemoryGrant(models.Model):
     @property
     def owner(self):
         return self.learner if self.learner_id else self.project.user
+
+    @staticmethod
+    def unexpired(at):
+        return models.Q(expires_at__isnull=True) | models.Q(expires_at__gt=at)
 
 
 class LearningMemoryCheckpoint(models.Model):

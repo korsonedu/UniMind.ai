@@ -26,7 +26,9 @@ from ai_assistant.services.learning_memory_oauth import (
     READ_SCOPE, digest as _digest, learner_account_active, memory_token, oauth_enabled, registered_client, resource_uri,
 )
 from ai_assistant.services.views.learning_memory_mcp_tools import (
+    ACCOUNT_READ_TOOLS,
     DUE_REVIEWS_TOOL,
+    NOTE_READ_TOOLS,
     SAVE_NOTE_TOOL,
     START_PRACTICE_TOOL,
     DueReviewsInput,
@@ -68,6 +70,7 @@ class GrantInput(serializers.Serializer):
     name = serializers.CharField(max_length=80)
     can_write = serializers.BooleanField(default=False)
     share_notes = serializers.BooleanField(default=False)
+    expires_in_days = serializers.ChoiceField(choices=(30, 90, 365), allow_null=True, default=90)
 
 
 class RecallInput(serializers.Serializer):
@@ -110,20 +113,22 @@ class LearningMemoryGrantsView(APIView):
     def get(self, request, project_id=None):
         _enabled()
         rows = _grant_rows(request.user, project_id).annotate(valid_until=Coalesce('oauth_authorized_until', 'expires_at')).filter(
-            valid_until__gt=timezone.now(),
+            Q(valid_until__isnull=True) | Q(valid_until__gt=timezone.now()),
         ).order_by('-pk')
         return Response([{'expires_at': row.pop('valid_until'), 'project_name': row.pop('project__name'), **row}
-                         for row in rows.values('id', 'name', 'can_write', 'share_notes', 'created_at', 'valid_until', 'project__name')])
+                         for row in rows.values('id', 'name', 'can_write', 'share_notes', 'created_at',
+                                                'valid_until', 'last_used_at', 'project__name')])
 
     def post(self, request, project_id=None):
         _enabled()
         project = get_object_or_404(ConversationProject, pk=project_id, user=request.user) if project_id else None
         data = GrantInput(data=request.data)
         data.is_valid(raise_exception=True)
+        days = data.validated_data.pop('expires_in_days')
         token = memory_token()
         grant = LearningMemoryGrant.objects.create(
             project=project, learner=None if project else request.user,
-            digest=_digest(token), expires_at=timezone.now() + timedelta(days=30),
+            digest=_digest(token), expires_at=timezone.now() + timedelta(days=days) if days is not None else None,
             **data.validated_data,
         )
         return Response({'id': grant.pk, 'token': token, 'expires_at': grant.expires_at},
@@ -148,8 +153,9 @@ class MemoryGrantAuthentication(BaseAuthentication):
         scheme, _, token = request.headers.get('Authorization', '').partition(' ')
         if scheme.lower() != 'bearer' or not token.startswith('umlm_') or len(token) != 48:
             raise AuthenticationFailed('学习记忆授权缺失或无效。')
+        now = timezone.now()
         grant = LearningMemoryGrant.objects.select_related('learner', 'project__user').filter(
-            digest=_digest(token), expires_at__gt=timezone.now(),
+            LearningMemoryGrant.unexpired(now), digest=_digest(token),
         ).first()
         if not grant or not grant.owner.is_active:
             raise AuthenticationFailed('学习记忆授权已撤销或到期。')
@@ -163,6 +169,12 @@ class MemoryGrantAuthentication(BaseAuthentication):
                 raise AuthenticationFailed('学习记忆 OAuth 授权已失效。')
         else:
             membership_for(user)
+        cutoff = now - timedelta(minutes=5)
+        if grant.last_used_at is None or grant.last_used_at < cutoff:
+            LearningMemoryGrant.objects.filter(
+                LearningMemoryGrant.unexpired(now), Q(last_used_at__isnull=True) | Q(last_used_at__lt=cutoff),
+                pk=grant.pk, digest=grant.digest,
+            ).update(last_used_at=now)
         return user, grant
 
     def authenticate_header(self, request):
@@ -212,6 +224,11 @@ class LearningMemoryMcpView(APIView):
                           'serverInfo': {'name': 'unimind-learning-memory', 'version': '1.0.0'}})
         if method == 'ping':
             return reply({})
+        read_tools = {}
+        if request.auth.learner_id:
+            read_tools.update(ACCOUNT_READ_TOOLS)
+            if request.auth.share_notes:
+                read_tools.update(NOTE_READ_TOOLS)
         if method == 'tools/list':
             recall_tool = RECALL_TOOL
             if request.auth.learner_id:
@@ -222,6 +239,7 @@ class LearningMemoryMcpView(APIView):
             tools = [recall_tool]
             if request.auth.learner_id:
                 tools.extend((SOURCE_TOOL, DUE_REVIEWS_TOOL, START_PRACTICE_TOOL))
+                tools.extend(tool for tool, _, _ in read_tools.values())
             if request.auth.can_write:
                 tools.append(CHECKPOINT_TOOL)
                 if request.auth.learner_id and request.auth.share_notes:
@@ -230,6 +248,9 @@ class LearningMemoryMcpView(APIView):
         if method != 'tools/call':
             return reply(code=-32601, message='Method not found')
         name = params.get('name')
+        if not isinstance(name, str):
+            return reply(code=-32602, message='Invalid tool name')
+        read_tool = read_tools.get(name)
         if name == RECALL_TOOL['name']:
             inputs = RecallInput(data=params.get('arguments', {}))
         elif name == SOURCE_TOOL['name'] and request.auth.learner_id:
@@ -243,6 +264,8 @@ class LearningMemoryMcpView(APIView):
         elif (name == SAVE_NOTE_TOOL['name'] and request.auth.learner_id
               and request.auth.can_write and request.auth.share_notes):
             inputs = SaveNoteInput(data=params.get('arguments', {}))
+        elif read_tool:
+            inputs = read_tool[1](data=params.get('arguments', {}))
         else:
             return reply(code=-32602, message='Tool unavailable for this grant')
         if not inputs.is_valid():
@@ -274,6 +297,12 @@ class LearningMemoryMcpView(APIView):
                 result = run_due_reviews(request.user, **inputs.validated_data)
             elif name == START_PRACTICE_TOOL['name']:
                 result = run_start_practice(request.user, **inputs.validated_data)
+            elif read_tool:
+                try:
+                    result = read_tool[2](request.user, **inputs.validated_data)
+                except NotFound as exc:
+                    log_ai_operation(f'mcp.{name}', False, (monotonic() - started_at) * 1000, 'not_found')
+                    return reply(code=-32602, message=str(exc.detail))
             elif name == SAVE_NOTE_TOOL['name']:
                 try:
                     result = run_save_learning_note(request.user, request.auth, **inputs.validated_data)
@@ -288,7 +317,7 @@ class LearningMemoryMcpView(APIView):
                 value = {'agent': request.auth.name, 'text': inputs.validated_data['text']}
                 with transaction.atomic():
                     valid = LearningMemoryGrant.objects.select_for_update().filter(
-                        pk=request.auth.pk, digest=request.auth.digest, expires_at__gt=timezone.now(),
+                        LearningMemoryGrant.unexpired(timezone.now()), pk=request.auth.pk, digest=request.auth.digest,
                         can_write=True,
                     ).first()
                     if not valid:

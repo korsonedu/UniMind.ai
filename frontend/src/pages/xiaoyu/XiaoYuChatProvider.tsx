@@ -24,6 +24,7 @@ export function XiaoYuChatProvider({ children }: { children: ReactNode }) {
   useLocale();
   const location = useLocation();
   const navigate = useNavigate();
+  const floating = !!window.unimindDesktop?.isFloatingWindow;
   const [openingProject, setOpeningProject] = useState(false);
   const openSequence = useRef(0);
   const restored = useRef<string>('');
@@ -43,7 +44,8 @@ export function XiaoYuChatProvider({ children }: { children: ReactNode }) {
   const resetUnread = useChatUnreadStore(state => state.reset);
 
   const chat = useAgentConversation({
-    enableProjects: true,
+    enableProjects: !floating,
+    recoverDrafts: !floating,
     beforeSend: async () => { await pageHooksRef.current.beforeSend?.(); },
     getExtraPayload: () => pageHooksRef.current.getExtraPayload?.() ?? {},
     onDone: () => pageHooksRef.current.onDone?.(),
@@ -80,21 +82,22 @@ export function XiaoYuChatProvider({ children }: { children: ReactNode }) {
         const { data: [found] } = await api.get<Bot[]>('/ai/bots/', config);
         if (cancelled) return;
         if (!found) {
-          if (native) setInitError(true);
+          if (native || floating) setInitError(true);
           else toast.error(t('未找到小宇 bot'));
           return;
         }
+        setBot(found);
+        if (floating) return;
         const saved = readRecovery(recoveryScope(userId, found.id));
         const lastId = saved.lastConversationId;
         const lastProject = lastId && saved.conversations[lastId]?.projectId;
         recoveryProject.current = lastId && lastProject ? { userId, projectId: lastProject, conversationId: lastId } : null;
-        setBot(found);
         const history = await fetchHistorySessions(found.id, config);
         if (cancelled) return;
         setSessions(groupHistorySessions(history));
       } catch {
         if (!cancelled) {
-          if (native) setInitError(true);
+          if (native || floating) setInitError(true);
           else toast.error(t('小宇加载失败'));
         }
       } finally {
@@ -110,7 +113,7 @@ export function XiaoYuChatProvider({ children }: { children: ReactNode }) {
       cancelled = true;
       if (initializingUserIdRef.current === userId) initializingUserIdRef.current = null;
     };
-  }, [shouldActivate, userId, initAttempt, setBot, setInitialized, setSessions, fetchHistorySessions, groupHistorySessions]);
+  }, [shouldActivate, userId, floating, initAttempt, setBot, setInitialized, setSessions, fetchHistorySessions, groupHistorySessions]);
 
 
   const viewed = location.pathname === '/xiaoyu' ? conversationId : null;
@@ -195,7 +198,7 @@ export function XiaoYuChatProvider({ children }: { children: ReactNode }) {
   }, [chat.initialized, chat.projectId, chat.input, userId, location.pathname, location.search, openProject]);
 
   useEffect(() => {
-    if (!userId || !chat.initialized || blockedCourse) return;
+    if (floating || !userId || !chat.initialized || blockedCourse) return;
     const params = new URLSearchParams(location.search);
     const explicit = params.get('project');
     if (!explicit || !/^\d+$/.test(explicit)) return;
@@ -221,7 +224,33 @@ export function XiaoYuChatProvider({ children }: { children: ReactNode }) {
       });
     });
     return () => { cancelled = true; };
-  }, [userId, chat.initialized, blockedCourse, companion, location.key, location.pathname, location.search, navigate, openProject]);
+  }, [floating, userId, chat.initialized, blockedCourse, companion, location.key, location.pathname, location.search, navigate, openProject]);
+  useEffect(() => {
+    if (floating || !userId || !chat.initialized || location.pathname !== '/xiaoyu') return;
+    const params = new URLSearchParams(location.search);
+    const id = params.get('conversation');
+    const bot = chatRef.current.bot;
+    if (params.has('project') || !bot || !id || !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(id)) return;
+    const controller = new AbortController();
+    const selection = chatRef.current.getSelectionVersion();
+    void api.get<Message[]>('/ai/history/', {
+      params: { bot_id: bot.id, conversation_id: id }, signal: controller.signal,
+    }).then(({ data }) => {
+      const current = chatRef.current;
+      if (controller.signal.aborted || current.getSelectionVersion() !== selection || useAuthStore.getState().user?.id !== userId) return;
+      const messages = restoreVisualSteps(data.filter(message => message.content !== '[Thinking...]'));
+      const session = current.groupIntoSessions(messages).find(row => row.conversationId === id && !row.projectId);
+      if (session) {
+        current.setSessions(previous => [...previous.filter(row => row.conversationId !== id), session]);
+        current.handleLoadSession(session, false, true);
+      } else {
+        toast.error(t('对话加载失败'));
+      }
+      params.delete('conversation');
+      navigate({ pathname: '/xiaoyu', search: params.toString() }, { replace: true });
+    }).catch(() => { if (!controller.signal.aborted) toast.error(t('对话加载失败')); });
+    return () => controller.abort();
+  }, [floating, userId, chat.initialized, location.key, location.pathname, location.search, navigate]);
   useEffect(() => {
     if (!chat.loading && chat.projectId && userId) {
       void queryClient.invalidateQueries({ queryKey: learningKey(userId, chat.projectId) });

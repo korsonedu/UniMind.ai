@@ -68,11 +68,28 @@ export function DesktopSettings({ section = 'all' }: { section?: 'all' | 'genera
       {state.preferences.launchAtLogin !== undefined && <div className="um-settings-row"><div><label htmlFor="desktop-launch-at-login">{t('开机自启')}</label></div><Switch id="desktop-launch-at-login" checked={state.preferences.launchAtLogin} disabled={!!busy} onCheckedChange={launchAtLogin => void run('launch-at-login', () => desktop.updatePreferences({ launchAtLogin }))} /></div>}
     </section>
     </>}
+    {(section === 'all' || section === 'general') && state.preferences.floatingAssistant !== undefined && <>
+      <h3 className="um-settings-group-title">{t('全局小宇浮窗')}</h3>
+      <section className="um-settings-group">
+        <div className="um-settings-row"><label htmlFor="desktop-floating-assistant">{t('启用全局小宇浮窗')}</label>
+          <Switch id="desktop-floating-assistant" aria-controls="desktop-floating-options" checked={state.preferences.floatingAssistant} disabled={!!busy} onCheckedChange={floatingAssistant => void run('floating-assistant', () => desktop.updatePreferences({ floatingAssistant }))} /></div>
+        <fieldset id="desktop-floating-options" aria-label={t('全局小宇浮窗')} className="um-desktop-notification-types" hidden={!state.preferences.floatingAssistant} disabled={!!busy || !state.preferences.floatingAssistant}>
+          {['darwin', 'win32'].includes(state.platform) && <div className="um-settings-row"><label htmlFor="desktop-floating-capture">{t(state.platform === 'darwin' ? '允许框选截屏问小宇' : '允许用剪贴板图片问小宇')}</label>
+            <Switch id="desktop-floating-capture" checked={!!state.preferences.floatingCaptureScreen} onCheckedChange={floatingCaptureScreen => void run('floating-capture', () => desktop.updatePreferences({ floatingCaptureScreen }))} /></div>}
+          <div className="um-settings-row"><label htmlFor="desktop-floating-paste">{t('唤起浮窗时自动检测剪贴板内容')}</label>
+            <Switch id="desktop-floating-paste" checked={!!state.preferences.floatingPasteClipboard} onCheckedChange={floatingPasteClipboard => void run('floating-paste', () => desktop.updatePreferences({ floatingPasteClipboard }))} /></div>
+        </fieldset>
+      </section>
+    </>}
     {(section === 'all' || section === 'shortcuts') && <>
     <h3 className="um-settings-group-title">{t('全局快捷键')}</h3><section className="um-settings-group">
       {state.preferences.quickEntry !== undefined && <div className="um-settings-row"><div><label htmlFor="desktop-quick-entry">{t('全局快捷键')}</label></div><Switch id="desktop-quick-entry" checked={state.preferences.quickEntry} disabled={!!busy} onCheckedChange={quickEntry => void run('quick-entry', () => desktop.updatePreferences({ quickEntry }))} /></div>}
       <div className="um-settings-row"><span>{t('唤起 UniMind.ai')}</span><kbd>{state.platform === 'darwin' ? '⌘' : 'Ctrl'} ⇧ U</kbd></div>
       <div className="um-settings-row"><span>{t('快速新建笔记')}</span><kbd>{state.platform === 'darwin' ? '⌘' : 'Ctrl'} ⇧ N</kbd></div>
+      {state.preferences.floatingAssistant !== undefined && <>
+        <div className="um-settings-row"><span>{t('唤起 / 收起小宇浮窗')}</span><kbd>{state.platform === 'darwin' ? '⌘' : 'Ctrl'} ⇧ X</kbd></div>
+        {['darwin', 'win32'].includes(state.platform) && <div className="um-settings-row"><span>{t(state.platform === 'darwin' ? '框选截屏问小宇' : '用剪贴板图片问小宇')}</span><kbd>{state.platform === 'darwin' ? '⌘' : 'Ctrl'} ⇧ S</kbd></div>}
+      </>}
     </section>
     <h3 className="um-settings-group-title">{t('应用内快捷键')}</h3><section className="um-settings-group">
       {[['打开设置', ','], ['打开课程中心', '2'], ['新聊天', 'T'], ['离线课程库', '⇧ O']].map(([label, key]) => <div className="um-settings-row" key={label}><span>{t(label)}</span><kbd>{state.platform === 'darwin' ? '⌘' : 'Ctrl'} {key}</kbd></div>)}

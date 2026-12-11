@@ -6,7 +6,7 @@ MemorySystem - 统一记忆查询接口。
 """
 
 import logging
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone as utc_timezone
 from typing import Dict, Optional
 
 from django.db import models
@@ -156,13 +156,62 @@ class MemorySystem:
         }
 
     @staticmethod
-    def query_weak_points(user, institution=None) -> Dict:
+    def query_knowledge_mastery(user, *, subject='', topic='') -> Dict:
+        """Project the latest scoped diagnostic or practice estimate for each knowledge point."""
+        from quizzes.memorix.service import estimate_user_mastery
+        from quizzes.models import KnowledgePoint, UserKnowledgeState
+
+        points = KnowledgePoint.objects.filter(institution_id=get_content_institution_id(user))
+        if subject:
+            points = points.filter(subject=subject)
+        if topic:
+            points = points.filter(models.Q(name__icontains=topic) | models.Q(code__icontains=topic))
+
+        diagnoses = UserKnowledgeState.objects.filter(user=user, knowledge_point__in=points).select_related('knowledge_point')
+        mastery = {
+            row.knowledge_point_id: (row.knowledge_point, row.mastery_score, row.updated_at, 'diagnostic')
+            for row in diagnoses
+        }
+        practice = estimate_user_mastery(user)['knowledge_mastery']
+        for point in points.filter(pk__in=practice):
+            evidence = practice[point.pk]
+            observed_at = datetime.fromtimestamp(evidence['observed_at'], tz=utc_timezone.utc)
+            previous = mastery.get(point.pk)
+            if previous is None or observed_at > previous[2]:
+                mastery[point.pk] = (point, evidence['score'], observed_at, 'practice')
+
+        result = {}
+        for point, score, _, source in sorted(mastery.values(), key=lambda row: (row[1], row[0].pk)):
+            result.setdefault(point.subject or '未分类', []).append({
+                'kp_id': point.pk, 'kp_code': point.code or '', 'kp_name': point.name,
+                'mastery_score': round(score, 2), 'mastery_source': source,
+            })
+        sources = {row[3] for row in mastery.values()}
+        scores = [row[1] for row in mastery.values()]
+        return {
+            'mastery_map': result,
+            'mastery': {
+                'source': 'mixed' if len(sources) > 1 else next(iter(sources), 'diagnostic'),
+                'kp_count': len(scores),
+                'mastered_kp_count': sum(score >= 80 for score in scores),
+                'avg_mastery': round(sum(scores) / len(scores), 1) if scores else None,
+                'updated_at': max(row[2] for row in mastery.values()).isoformat() if scores else None,
+            },
+        }
+
+    @staticmethod
+    def query_weak_points(user, institution=None, *, subject='', topic='') -> Dict:
         """查询用户薄弱知识点。"""
         from django.db.models import Sum
         from quizzes.models import UserQuestionStatus
 
         qs = UserQuestionStatus.objects.filter(user=user, wrong_count__gt=0)
         qs = qs.filter(question__institution_id=get_content_institution_id(user))
+        if subject:
+            qs = qs.filter(question__knowledge_point__subject=subject)
+        if topic:
+            qs = qs.filter(models.Q(question__knowledge_point__name__icontains=topic)
+                           | models.Q(question__knowledge_point__code__icontains=topic))
 
         aggregated = (
             qs.values('question__knowledge_point__name', 'question__knowledge_point__code')

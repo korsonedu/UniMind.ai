@@ -18,7 +18,16 @@ ipcRenderer.on('desktop:resume', (_event, value: { reason: 'resume' | 'renderer-
   if (!resumeListeners.size) pendingResume = value;
   else for (const callback of resumeListeners) callback(value);
 });
+const isFloatingWindow = process.argv.includes('--unimind-floating-window');
+type FloatingContext = { text?: string; image?: string };
+let pendingFloatingContext: FloatingContext | undefined;
+const floatingListeners = new Set<(value: FloatingContext) => void>();
+if (isFloatingWindow) ipcRenderer.on('desktop:floating-context', (_event, value: FloatingContext) => {
+  if (!floatingListeners.size) pendingFloatingContext = value;
+  else for (const callback of floatingListeners) callback(value);
+});
 contextBridge.exposeInMainWorld('unimindDesktop', {
+  isFloatingWindow,
   getState: () => invoke('getState'),
   getCodexStatus: () => invoke('getCodexStatus'),
   setCodexBridgeEnabled: (enabled: boolean) => invoke('setCodexBridgeEnabled', enabled),
@@ -40,6 +49,16 @@ contextBridge.exposeInMainWorld('unimindDesktop', {
   clearOfflineData: () => invoke('clearOfflineData'),
   checkForUpdates: () => invoke('checkForUpdates'),
   installUpdate: () => invoke('installUpdate'),
+  openFloatingInMain: (conversationId?: string) => invoke('openFloatingInMain', conversationId),
+  onFloatingContext: (callback: (value: FloatingContext) => void) => {
+    floatingListeners.add(callback);
+    if (pendingFloatingContext) {
+      const value = pendingFloatingContext;
+      pendingFloatingContext = undefined;
+      callback(value);
+    }
+    return () => floatingListeners.delete(callback);
+  },
   onNavigate: (callback: (route: string) => void) => {
     navigationListeners.add(callback);
     if (pendingRoute) { const route = pendingRoute; pendingRoute = undefined; callback(route); }

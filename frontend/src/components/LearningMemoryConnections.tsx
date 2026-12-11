@@ -5,14 +5,23 @@ import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import { SelectField, SelectOption } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { ExternalMcpServers } from '@/components/ExternalMcpServers';
-import { t } from '@/i18n';
+import { getLocale, t } from '@/i18n';
 import api from '@/lib/api';
 import { activeWorkspace } from '@/lib/activeWorkspace';
 import { getServerOrigin } from '@/lib/serverConfig';
 
-type Connection = { id: number; name: string; can_write: boolean; share_notes: boolean; project_name: string | null };
+type Connection = {
+  id: number;
+  name: string;
+  can_write: boolean;
+  share_notes: boolean;
+  project_name: string | null;
+  expires_at: string | null;
+  last_used_at: string | null;
+};
 type IssuedCredential = { name: string; token: string };
 
 async function copyText(value: string): Promise<boolean> {
@@ -41,6 +50,7 @@ export function LearningMemoryConnections() {
   const [name, setName] = useState('');
   const [canWrite, setCanWrite] = useState(false);
   const [shareNotes, setShareNotes] = useState(false);
+  const [expiresInDays, setExpiresInDays] = useState('90');
   const [issuedCredential, setIssuedCredential] = useState<IssuedCredential | null>(null);
   const [copiedField, setCopiedField] = useState<'token' | 'endpoint' | null>(null);
   const [error, setError] = useState(false);
@@ -71,12 +81,16 @@ export function LearningMemoryConnections() {
     setError(false);
     const createdName = name.trim();
     try {
-      const response = await api.post<{ token: string }>(url, { name: createdName, can_write: canWrite, share_notes: shareNotes });
+      const response = await api.post<{ token: string }>(url, {
+        name: createdName, can_write: canWrite, share_notes: shareNotes,
+        expires_in_days: expiresInDays === 'never' ? null : Number(expiresInDays),
+      });
       setIssuedCredential({ name: createdName, token: response.data.token });
       setCopiedField(null);
       setName('');
       setCanWrite(false);
       setShareNotes(false);
+      setExpiresInDays('90');
       void connections.refetch();
     } catch {
       setError(true);
@@ -119,6 +133,15 @@ export function LearningMemoryConnections() {
             onChange={event => setName(event.target.value)} />
         </div>
         <div className="um-settings-row">
+          <div><label htmlFor="learning-memory-expiry">{t('凭证有效期')}</label></div>
+          <SelectField id="learning-memory-expiry" value={expiresInDays} onValueChange={setExpiresInDays}>
+            <SelectOption value="30">{t('30 天')}</SelectOption>
+            <SelectOption value="90">{t('90 天（推荐）')}</SelectOption>
+            <SelectOption value="365">{t('1 年')}</SelectOption>
+            <SelectOption value="never">{t('长期有效')}</SelectOption>
+          </SelectField>
+        </div>
+        <div className="um-settings-row">
           <div><label htmlFor="learning-memory-notes">{t('共享学习笔记')}</label></div>
           <Switch id="learning-memory-notes" checked={shareNotes} onCheckedChange={setShareNotes} />
         </div>
@@ -138,7 +161,12 @@ export function LearningMemoryConnections() {
         {connections.data.map(connection => <div className="um-settings-row" key={connection.id}>
           <div><strong>{connection.name}</strong><p>{connection.can_write ? t('读写') : t('只读')}
             {connection.share_notes ? ` · ${t('含笔记')}` : ''}
-            {connection.project_name ? ` · ${connection.project_name}` : ''}</p></div>
+            {connection.project_name ? ` · ${connection.project_name}` : ''}</p>
+            <p>{connection.expires_at ? t('有效至 {date}', { date: connection.expires_at.slice(0, 10) }) : t('长期有效')}</p>
+            <p>{connection.last_used_at
+              ? t('最近使用：{time}', { time: new Date(connection.last_used_at).toLocaleString(getLocale()) })
+              : t('尚未使用')}</p>
+          </div>
           <Button type="button" variant="outline" disabled={busy} onClick={() => void revoke(connection.id)}>{t('断开连接')}</Button>
         </div>)}
       </section>
