@@ -99,6 +99,7 @@ export interface Bot {
 interface UseAgentConversationOptions {
   courseId?: number;
   enableProjects?: boolean;
+  recoverDrafts?: boolean;
   /** Extra SSE payload fields (appended by doSend automatically) */
   getExtraPayload?: () => Record<string, unknown>;
   beforeSend?: () => Promise<void>;
@@ -604,7 +605,7 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
   }, [identity, options.initialConversationId, setConversationId]);
 
   useEffect(() => {
-    if (!initialized || !bot || !userId) return;
+    if (options.recoverDrafts === false || !initialized || !bot || !userId) return;
     const scope = recoveryScope(userId, bot.id) + (options.courseId ? `:course:${options.courseId}` : '');
     if (scopeRef.current === scope) return;
     const saved = readRecovery(scope);
@@ -638,7 +639,7 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
     } else {
       saveRecovery(scope, conversationIdRef.current, { draft: inputValueRef.current }, true);
     }
-  }, [initialized, identity, bot, userId, options.courseId, options.initialConversationId, options.enableProjects, sessions, setConversationId, setProjectId]);
+  }, [initialized, identity, bot, userId, options.recoverDrafts, options.courseId, options.initialConversationId, options.enableProjects, sessions, setConversationId, setProjectId]);
 
   // ── Auto-scroll ──
 

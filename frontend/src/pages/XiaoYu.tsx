@@ -17,6 +17,7 @@ import NativeSessionSidebar, { type ProjectSidebarNavigation } from '@/component
 import { NotesSidebarContext, useNotesSidebarAvailability, WorkbenchSidebarContext, WorkspaceFocusContext } from '@/components/WorkspaceContext';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useXiaoYuChat } from './xiaoyu/xiaoYuChatContext';
+import { XiaoYuFloating } from './xiaoyu/XiaoYuFloating';
 import { Button } from '@/components/ui/button';
 import '@/components/workbench/workbench.css';
 import { WorkbenchOverviewBanner } from '@/components/workbench/WorkbenchOverviewBanner';
@@ -88,6 +89,7 @@ export const XiaoYu = () => {
     <p role="status" className="text-sm text-muted-foreground">{t('小宇加载失败')}</p>
     <Button variant="outline" onClick={retryInitialization}>{t('重试')}</Button>
   </div>;
+  if (window.unimindDesktop?.isFloatingWindow) return <XiaoYuFloating key={userId} />;
   return projectId === null
     ? <XiaoYuProject key={key} selectView={selectView} openProjectGraph={openProjectGraph} />
     : <XiaoYuWorkbench key={key} projectId={projectId} preferredView={view?.projectId === projectId ? view.mode : undefined}

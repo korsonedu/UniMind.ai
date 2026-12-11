@@ -3,12 +3,17 @@
 (() => {
   const EN = {
     skip: 'Skip to content',
-    'nav.overview': 'Overview',
-    'nav.cases': 'Capabilities',
+    'nav.works': 'Explore Xiaoyu',
     'nav.arch': 'Architecture',
+    'nav.philosophy': 'Teaching',
+    'nav.solutions': 'Solutions',
+    'nav.docs': 'Docs',
+    'nav.blog': 'Blog',
+    'nav.login': 'Log in',
+    'nav.start': 'Get started',
+    'nav.overview': 'Overview',
     'nav.eval': 'Benchmarks',
-    'nav.audience': 'Who It’s For',
-    'nav.site': 'Website',
+    'footer.arch': 'Architecture',
 
     'hero.tag': 'UniMind.ai Technical Report',
     'hero.title': 'From a Single Answer<span>,</span><br>to Continuous Learning<span>.</span>',
@@ -261,10 +266,10 @@
       if (val !== undefined) el.innerHTML = val;
     });
 
-    document.querySelectorAll('[data-lang-btn]').forEach((btn) => {
-      const active = btn.dataset.langBtn === window.reportLang;
-      btn.classList.toggle('is-active', active);
-      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    document.querySelectorAll('[data-lang-toggle]').forEach((btn) => {
+      btn.textContent = isEn ? '中文' : 'English';
+      btn.setAttribute('lang', isEn ? 'zh-CN' : 'en');
+      btn.setAttribute('aria-label', isEn ? 'Switch to Simplified Chinese' : '切换到 English');
     });
 
     try { localStorage.setItem('unimind-report-lang', window.reportLang); } catch {}
@@ -272,8 +277,8 @@
     if (typeof window.refreshArchDiagram === 'function') window.refreshArchDiagram();
   }
 
-  document.querySelectorAll('[data-lang-btn]').forEach((btn) => {
-    btn.addEventListener('click', () => setLanguage(btn.dataset.langBtn));
+  document.querySelectorAll('[data-lang-toggle]').forEach((btn) => {
+    btn.addEventListener('click', () => setLanguage(window.reportLang === 'en' ? 'zh' : 'en'));
   });
 
   /* Initialize from URL (?lang=en) or saved preference */

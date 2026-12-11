@@ -33,6 +33,7 @@ let serviceWorkerRegistered = false;
 
 // Lazy-loaded pages — named exports need .then() wrapper
 const Landing = lazy(() => import('./pages/Landing').then(module => ({ default: module.Landing })));
+const CinematicWebsitePage = lazy(() => import('./pages/CinematicWebsitePage'));
 const CourseCenter = lazy(() => import('./pages/CourseCenter').then(module => ({ default: module.CourseCenter })));
 const VideoLesson = lazy(() => import('./pages/VideoLesson').then(module => ({ default: module.VideoLesson })));
 const TestLadder = lazy(() => import('./pages/TestLadder').then(module => ({ default: module.TestLadder })));
@@ -219,6 +220,7 @@ const WorkspaceEntry = () => {
   const { loading, hasFeature, fetchFeatures } = useInstitutionStore();
   const [entered, setEntered] = useState(false);
   const needsChat = pathname === '/xiaoyu' && hasFeature('ai.assistant');
+  const floating = pathname === '/xiaoyu' && window.unimindDesktop?.isFloatingWindow;
   const waiting = loading || (needsChat && !chat.initialized);
 
   useEffect(() => {
@@ -242,7 +244,7 @@ const WorkspaceEntry = () => {
   return <RequireAuth>
     {!entered && <PageLoader />}
     <Suspense fallback={entered ? <PageLoader /> : null}>
-      {(native || entered || !waiting) && <div className="contents" ref={reveal}><MainLayout /></div>}
+      {(native || entered || !waiting) && <div className="contents" ref={reveal}>{floating ? <Outlet /> : <MainLayout />}</div>}
     </Suspense>
   </RequireAuth>;
 };
@@ -377,6 +379,9 @@ const router = createBrowserRouter([
   { path: "/account-callback", element: lazyPage(AccountCallback) },
   { path: "/register", element: lazyPage(Register) },
   { path: "/verify-code", element: lazyPage(VerifyCode) },
+  { path: "/product", element: lazyPage(Landing) },
+  ...['/enterprise', '/blog', '/resources', '/resources/getting-started', '/resources/manual', '/resources/help', '/resources/docs']
+    .map(path => ({ path, element: lazyPage(CinematicWebsitePage) })),
   { path: "/privacy", element: lazyPage(Legal) },
   { path: "/terms", element: lazyPage(Legal) },
   { path: "/diagnostic", element: <RequireAuth>{lazyPage(DiagnosticTest)}</RequireAuth> },

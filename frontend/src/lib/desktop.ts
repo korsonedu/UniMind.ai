@@ -9,7 +9,7 @@ export interface DesktopLoginState {
 export interface DesktopState {
   version: string;
   platform: string;
-  preferences: { language?: '' | 'zh-CN' | 'en'; notifications: boolean; launchAtLogin?: boolean; quickEntry?: boolean; startupPage?: '/xiaoyu' | '/courses' | '/notes'; notifyChat?: boolean; notifyLearning?: boolean };
+  preferences: { language?: '' | 'zh-CN' | 'en'; notifications: boolean; launchAtLogin?: boolean; quickEntry?: boolean; startupPage?: '/xiaoyu' | '/courses' | '/notes'; notifyChat?: boolean; notifyLearning?: boolean; floatingAssistant?: boolean; floatingCaptureScreen?: boolean; floatingPasteClipboard?: boolean };
   downloads: { courseId: number; title: string; status: 'downloading' | 'paused' | 'ready' | 'failed'; receivedBytes: number; totalBytes: number; expiresAt?: number; error?: string }[];
   storage?: { usedBytes: number };
   learningSync?: { pending: number; rejected: number; error?: string };
@@ -18,6 +18,7 @@ export interface DesktopState {
   update: { status: 'unconfigured' | 'idle' | 'checking' | 'available' | 'downloading' | 'downloaded' | 'error'; version?: string; error?: string };
 }
 interface DesktopBridge {
+  isFloatingWindow?: boolean;
   getState(): Promise<DesktopState>;
   getCodexStatus?(): Promise<{ available: boolean; loggedIn: boolean; version?: string; localProxyUrl?: string; error?: string }>;
   setCodexBridgeEnabled?(enabled: boolean): Promise<{ enabled: boolean; localProxyUrl?: string; token?: string }>;
@@ -39,6 +40,8 @@ interface DesktopBridge {
   clearOfflineData?(): Promise<DesktopState>;
   checkForUpdates(): Promise<DesktopState>;
   installUpdate(): Promise<void>;
+  openFloatingInMain?(conversationId?: string): Promise<void>;
+  onFloatingContext?(callback: (value: { text?: string; image?: string }) => void): () => void;
   onNavigate(callback: (route: string) => void): () => void;
   onStateChanged(callback: (state: DesktopState) => void): () => void;
   onResume?(callback: (event: { reason: 'resume' | 'renderer-recovered' }) => void): () => void;
