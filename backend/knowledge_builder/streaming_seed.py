@@ -1,17 +1,21 @@
 """Publish a small graph first, then publish its learnable entry block."""
 
+import logging
+from random import uniform
 from time import monotonic
 
 from django.db import transaction
 from django.utils import timezone
 
 from ai_assistant.models import ConversationProject
+from ai_engine.transport import provider_scope
 
 from . import prompts
 from .archetypes import get_profile
 from .canonical_ir import validate_checkpoint_block
 from .comparison_stage import comparison_anatomy_script
 from .exceptions import AIResponseError, InvariantViolationError
+from .graph_math import _block_neighbors, _cycle, _reachable_blocks, layers_for
 from .micro_lesson_service import (
     resolve_learner_level,
     sanitize_micro_lesson_comparison,
@@ -20,6 +24,7 @@ from .micro_lesson_service import (
     sanitize_micro_lesson_quick_check,
 )
 from .models import AtomMicroLesson, BlockEdge, KnowledgeTreeBuild, LearningBlock, TreeModule
+from .mother_tree_engine import TRANSPORT_ATTEMPTS, _check_scope, _transient_error, _wait_for_retry
 from .public_asset_service import compute_atom_difficulty
 from .source_corpus import streaming_source_preview
 
@@ -32,36 +37,131 @@ BLOCK_COUNTS = {
     'deep_exam': (10, 16),
 }
 COLD_START_REQUEST_WINDOW_SECONDS = 15
+MIN_REPAIR_WINDOW_SECONDS = 4.0
+
+logger = logging.getLogger(__name__)
 
 
 def _ask(name, context, *, deadline, checkpoint, max_tokens):
-    return prompts.ask(
-        name, context, 'knowledge_tree_dispatch', max_attempts=1, max_tokens=max_tokens,
-        temperature=0.2, deadline=deadline, check_active=checkpoint.check_owner,
-    )
+    operation = 'knowledge_tree_dispatch'
+    with provider_scope(deadline=deadline, check_active=checkpoint.check_owner):
+        for attempt in range(TRANSPORT_ATTEMPTS):
+            _check_scope()
+            try:
+                reply = prompts.ask(
+                    name, context, operation, max_attempts=1, max_tokens=max_tokens,
+                    temperature=0.2, deadline=deadline, check_active=checkpoint.check_owner,
+                )
+            except Exception as error:
+                failure = _transient_error(error)
+                if attempt + 1 == TRANSPORT_ATTEMPTS or failure is None:
+                    raise
+                delay = max(getattr(failure, 'retry_after', None) or 0, .25 * 2 ** attempt * uniform(.5, 1.5))
+                logger.info(
+                    'Retrying knowledge builder request operation=%s tool=%s request_id=%s delay=%.3f reason=%s',
+                    operation, name, getattr(failure, 'request_id', None), delay,
+                    getattr(failure, 'error_category', ''),
+                )
+                _wait_for_retry(delay)
+            else:
+                _check_scope()
+                return reply
 
 
-def _validate_graph(result, block_count):
+def _graph_summary(reply):
+    if not isinstance(reply, dict):
+        return {}
+    blocks = reply.get('blocks')
+    edges = reply.get('edges')
+    block_rows = blocks[:16] if isinstance(blocks, list) else []
+    edge_rows = edges[:22] if isinstance(edges, list) else []
+    return {
+        'block_codes': [str(row.get('code'))[:16] for row in block_rows if isinstance(row, dict)],
+        'edges': [(str(row.get('from_block'))[:16], str(row.get('to_block'))[:16])
+                  for row in edge_rows if isinstance(row, dict)],
+    }
+
+
+def _request_with_repair(name, context, validate, *, deadline, checkpoint, max_tokens):
+    for attempt in (1, 2):
+        reply = None
+        try:
+            reply = _ask(name, context, deadline=deadline, checkpoint=checkpoint, max_tokens=max_tokens)
+            return validate(reply)
+        except (AIResponseError, InvariantViolationError) as error:
+            previous = reply if reply is not None else getattr(error, 'parsed_payload', None)
+            issues = getattr(error, 'issues', ()) or [{
+                'path': '$', 'rule': getattr(error, 'error_category', 'invariant'), 'message': str(error),
+            }]
+            details = {
+                'build_id': checkpoint.build.pk, 'stage': name, 'attempt': attempt, 'validation_errors': issues,
+            }
+            if name == SEED_STAGE:
+                details.update(_graph_summary(previous))
+            logger.warning('Streaming knowledge tree response rejected %s', details, extra=details)
+            if attempt == 2 or deadline - monotonic() < MIN_REPAIR_WINDOW_SECONDS:
+                raise
+            context = {**context, 'validation_errors': issues}
+            if previous is not None:
+                context['previous_reply'] = previous
+
+
+def _validate_entry(result):
+    quick_check = result['quick_check']
+    options = quick_check['options']
+    keys = {option['key'] for option in options}
+    labels = {option['label'].strip() for option in options}
+    if len(keys) != len(options):
+        raise InvariantViolationError('B01 快检题的选项编号不能重复')
+    if len(labels) != len(options):
+        raise InvariantViolationError('B01 快检题的选项文本不能重复')
+    if (answer := quick_check['answer']) not in keys:
+        raise InvariantViolationError(f'B01 快检题的答案 {answer!r} 必须在选项编号中')
+    return result
+
+
+def _normalize_and_validate_graph(result, block_count):
     blocks = result['blocks']
-    if not block_count[0] <= len(blocks) <= block_count[1]:
-        raise InvariantViolationError('流式骨架的学习块数量超出当前目标范围')
+    min_blocks, max_blocks = block_count
+    if not min_blocks <= len(blocks) <= max_blocks:
+        raise InvariantViolationError(f'流式骨架有 {len(blocks)} 个学习块，要求 {min_blocks}–{max_blocks} 个')
     codes = [block['code'] for block in blocks]
     if codes != [f'B{index:02}' for index in range(1, len(blocks) + 1)]:
-        raise InvariantViolationError('流式骨架必须从 B01 开始连续编号')
-    if (not blocks[0]['is_entry_block'] or blocks[0]['layer'] != 1
-            or any(block['is_entry_block'] or block['layer'] == 1 for block in blocks[1:])):
-        raise InvariantViolationError('流式骨架只能有一个起点 B01')
-    layers = {block['code']: block['layer'] for block in blocks}
-    edges = {(edge['from_block'], edge['to_block']) for edge in result['edges']}
-    if len(edges) != len(result['edges']) or any(
-        source not in layers or target not in layers or layers[source] >= layers[target]
-        for source, target in edges
-    ):
-        raise InvariantViolationError('骨架连线必须唯一，从已规划的低层块指向高层块')
-    # Every non-entry block has a predecessor, and layers strictly decrease
-    # backwards, so all branches lead back to the same entry block.
-    if {target for _, target in edges} != set(codes[1:]):
-        raise InvariantViolationError('骨架上的每条分支都必须从 B01 可达')
+        raise InvariantViolationError(f'流式骨架必须从 B01 开始连续编号，实际编号为 {codes}')
+
+    known_codes = set(codes)
+    pairs = dict.fromkeys((edge['from_block'], edge['to_block']) for edge in result['edges'])
+    unknown_edges = [(source, target) for source, target in pairs if {source, target} - known_codes]
+    if unknown_edges:
+        unknown_codes = sorted({code for edge in unknown_edges for code in edge} - known_codes)
+        raise InvariantViolationError(f'骨架连线引用未知块 unknown_blocks={unknown_codes}，对应边={unknown_edges}')
+    if self_loops := [source for source, target in pairs if source == target]:
+        raise InvariantViolationError(f'骨架存在自环，自环节点={self_loops}')
+    if entry_predecessors := [source for source, target in pairs if target == 'B01']:
+        raise InvariantViolationError(f'B01 是唯一入口，不能有前置入边，前置块={entry_predecessors}')
+
+    edges = [{'from_block': source, 'to_block': target} for source, target in pairs]
+    directed_edges = [{**edge, 'edge_kind': 'unidirectional'} for edge in edges]
+    selected = range(len(directed_edges))
+    try:
+        layers, _ = layers_for(codes, directed_edges, selected)
+    except InvariantViolationError as error:
+        cycle = _cycle(codes, directed_edges, selected)
+        path = [edges[cycle[0]]['from_block'], *(edges[index]['to_block'] for index in cycle)]
+        raise InvariantViolationError('骨架存在有向环，cycle_path=' + ' -> '.join(path)) from error
+
+    reachable = _reachable_blocks(['B01'], _block_neighbors(directed_edges, selected))
+    if unreachable := [code for code in codes if code not in reachable]:
+        raise InvariantViolationError(f'骨架存在从 B01 不可达的块，unreachable_blocks={unreachable}')
+
+    return {
+        **result,
+        'blocks': [
+            {**block, 'layer': layers[block['code']], 'is_entry_block': block['code'] == 'B01'}
+            for block in blocks
+        ],
+        'edges': edges,
+    }
 
 
 @transaction.atomic
@@ -212,19 +312,16 @@ def run_streaming_seed(build, checkpoint, stage):
     block_count = BLOCK_COUNTS[anchors['intent_mode']]
     context = {'subject': build.subject, **anchors, 'source_preview': streaming_source_preview(build)}
     if entry is None:
-        result = _ask(SEED_STAGE, {**context, 'block_count': list(block_count)},
-                      deadline=deadline, checkpoint=checkpoint,
-                      max_tokens=800 if block_count[1] <= 6 else 100 * block_count[1])
-        _validate_graph(result, block_count)
+        result = _request_with_repair(
+            SEED_STAGE, {**context, 'block_count': list(block_count)},
+            lambda reply: _normalize_and_validate_graph(reply, block_count),
+            deadline=deadline, checkpoint=checkpoint,
+            max_tokens=800 if block_count[1] <= 6 else 100 * block_count[1],
+        )
         entry = _persist_skeleton(checkpoint, result)
         stage(ENTRY_STAGE)
-    result = _ask(ENTRY_STAGE, {
+    result = _request_with_repair(ENTRY_STAGE, {
         **context, 'block': {'code': entry.code, 'short_title': entry.short_title, 'core_question': entry.core_question},
-    }, deadline=deadline, checkpoint=checkpoint, max_tokens=1500)
-    quick_check = result['quick_check']
-    options = {option['key'] for option in quick_check['options']}
-    labels = {option['label'].strip() for option in quick_check['options']}
-    if len(options) != len(quick_check['options']) or len(labels) != len(options) or quick_check['answer'] not in options:
-        raise InvariantViolationError('B01 快检题必须有不同的选项和唯一正确答案')
+    }, _validate_entry, deadline=deadline, checkpoint=checkpoint, max_tokens=1500)
     checkpoint.check_window()
     return _publish_entry(checkpoint, entry.pk, result)

@@ -2,6 +2,7 @@
 
 from collections import defaultdict
 from functools import partial
+from time import monotonic
 
 from django.db import transaction
 from django.db.models import Case, IntegerField, Value, When
@@ -9,7 +10,7 @@ from django.utils import timezone
 
 from ai_assistant.models import ConversationProject
 from .archetypes import get_profile
-from .block_internals import generate_block_internals
+from .block_internals import _error_detail, generate_block_internals
 from .canonical_ir import validate_checkpoint_block
 from .exceptions import StaleBuildAttempt
 from .models import (
@@ -142,7 +143,9 @@ def fail_block(build_id, block_id, owner, attempt, error):
 
 
 def generate_streaming_block(build, block):
-    from .mother_tree_engine import PROMPT_OPERATIONS, _default_ask
+    from ai_engine.config import get_model_for_task, knowledge_tree_fallback_model
+    from ai_engine.observability import log_ai_operation
+    from .mother_tree_engine import PROMPT_OPERATIONS, _call_with_transport_retry, _check_scope, _default_ask
     from .source_corpus import streaming_source_preview
 
     module = build.modules.get(code=block.code)
@@ -185,12 +188,35 @@ def generate_streaming_block(build, block):
         predecessors=predecessors, chunks=(), profile=profile,
     )
 
+    fallback_model = knowledge_tree_fallback_model()
+
     def call(name, payload):
-        return _default_ask(name, payload, PROMPT_OPERATIONS[name])
+        return _call_with_transport_retry(_default_ask, name, payload)
+
+    def escalate(name, payload, error):
+        operation = PROMPT_OPERATIONS[name]
+        reason = _error_detail(error, 'error_category', 'validation_failed')
+        started = monotonic()
+        _check_scope()
+        succeeded = False
+        try:
+            result = _default_ask(name, payload, operation, model_override=fallback_model)
+            _check_scope()
+            succeeded = True
+            return result
+        finally:
+            log_ai_operation(
+                'knowledge_tree.model_escalation', succeeded, (monotonic() - started) * 1000, reason,
+                metadata={
+                    'escalated': True, 'tool': name, 'block_code': block.code,
+                    'from_model': get_model_for_task(operation)['model'], 'to_model': fallback_model,
+                    'reason': reason, 'request_id': _error_detail(error, 'request_id'),
+                },
+            )
 
     generated = generate_block_internals(
         call, context, block_data, module.path, predecessors, (), profile,
-        validate_checkpoint=validate,
+        validate_checkpoint=validate, fallback_call=escalate if fallback_model else None,
     )
     return module, generated
 

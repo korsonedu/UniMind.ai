@@ -252,8 +252,6 @@ SCHEMAS['streaming_seed'] = obj(dict(
         code=STREAMING_BLOCK_CODE,
         short_title={**TEXT, 'maxLength': 24},
         core_question={**STREAMING_QUESTION, 'maxLength': 50},
-        layer={'type': 'integer', 'minimum': 1, 'maximum': 16},
-        is_entry_block=BOOL,
     )), 5), 'maxItems': 16},
     edges={**array(obj(dict(from_block=STREAMING_BLOCK_CODE, to_block=STREAMING_BLOCK_CODE)), 4),
            'maxItems': 22},
