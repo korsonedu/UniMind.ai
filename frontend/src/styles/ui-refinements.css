@@ -57,7 +57,7 @@
   outline: none;
   box-shadow: none;
 }
-.um-agent-composer, .um-agent-search { border-color: transparent; }
+.um-agent-search { border-color: transparent; }
 .um-agent-composer:has(textarea:focus-visible),
 .um-agent-search:has(input:focus-visible) { outline: none; }
 
@@ -97,7 +97,6 @@ html[data-reading-size='larger'] { --um-font-chat: 18px; --um-font-reading: 20px
 html[data-reading-size]:not([data-reading-size='standard']) .um-native-agent { --um-font-chat: inherit; }
 html[data-reading-size]:not([data-reading-size='standard']) .notes-workspace .notes-prose,
 html[data-reading-size]:not([data-reading-size='standard']) .notes-workspace .notes-prose p { font-size: var(--um-font-notes); }
-html[data-reading-size]:not([data-reading-size='standard']) .um-native-chat-bubble .prose :is(h1,h2,h3,h4) { font-size: calc(var(--um-font-chat) + 1px); }
 @media (max-width: 767px) {
   html[data-reading-size]:not([data-reading-size='standard']) .um-native-agent :is(.um-agent-composer, .um-agent-chat-input) textarea { font-size: max(16px, var(--um-font-chat)); }
 }

@@ -126,11 +126,11 @@ const ChatBubble: React.FC<ChatBubbleProps> = React.memo(({
         <div data-native-message={native ? (isUser ? 'user' : 'assistant') : undefined} className={cn(
           "w-fit um-motion-surface animate-in fade-in duration-[180ms] ease-out",
           compact
-            ? "px-2.5 py-1 text-[12px] leading-relaxed"
-            : "px-3 py-1.5 text-[13px] leading-relaxed",
+            ? "px-3 py-1.5 text-[13px] leading-[1.65]"
+            : "px-3.5 py-2 text-[14px] leading-[1.7]",
           isUser
-            ? "bg-foreground text-background font-medium rounded-xl rounded-tr-sm"
-            : "bg-muted text-foreground rounded-xl rounded-tl-sm"
+            ? "bg-foreground text-background font-normal rounded-[18px]"
+            : "bg-muted text-foreground rounded-2xl rounded-tl-sm"
         )}>
           {isThinking ? (
             <div className="flex items-center gap-1 py-0.5">
@@ -141,15 +141,15 @@ const ChatBubble: React.FC<ChatBubbleProps> = React.memo(({
           ) : (
             <div className={cn(
               "prose prose-sm max-w-full text-left overflow-x-auto",
-              "prose-p:my-0.5 prose-p:leading-relaxed",
-              isUser ? "prose-p:text-background prose-strong:text-background prose-li:text-background" : "dark:prose-invert prose-p:text-foreground prose-strong:text-foreground prose-li:text-foreground",
-              "prose-headings:font-bold prose-headings:tracking-tight",
-              "prose-table:text-xs prose-table:border-collapse prose-table:my-2 prose-table:min-w-[200px]",
-              "prose-th:px-2.5 prose-th:py-1.5 prose-th:text-left prose-th:font-bold prose-th:bg-primary/5 prose-th:border prose-th:border-border prose-th:whitespace-nowrap",
+              "prose-p:my-2 prose-p:leading-[1.7] prose-li:my-1",
+              isUser ? "prose-p:my-0 prose-p:leading-[1.6] prose-p:text-background prose-strong:text-background prose-li:text-background" : "dark:prose-invert prose-p:text-foreground prose-strong:text-foreground prose-li:text-foreground",
+              "prose-headings:font-semibold prose-headings:tracking-tight prose-strong:font-semibold",
+              "prose-table:text-[13px] prose-table:border-collapse prose-table:my-3 prose-table:min-w-[200px]",
+              "prose-th:px-2.5 prose-th:py-1.5 prose-th:text-left prose-th:font-semibold prose-th:bg-primary/5 prose-th:border prose-th:border-border prose-th:whitespace-nowrap",
               "prose-td:px-2.5 prose-td:py-1.5 prose-td:border prose-td:border-border",
               "prose-thead:border-b-2 prose-thead:border-primary/20",
-              "prose-code:text-[11px] prose-code:bg-muted prose-code:px-1 prose-code:py-0.5 prose-code:rounded",
-              "prose-pre:bg-muted prose-pre:border prose-pre:border-border",
+              "prose-code:before:content-none prose-code:after:content-none prose-code:text-[12.5px] prose-code:font-normal prose-code:bg-muted prose-code:px-1.5 prose-code:py-0.5 prose-code:rounded-[5px]",
+              "prose-pre:bg-muted prose-pre:border prose-pre:border-border prose-pre:rounded-[10px]",
               // KaTeX display math spacing
               "prose-[.katex-display]:my-2 prose-[.katex-display]:overflow-x-auto",
             )}>

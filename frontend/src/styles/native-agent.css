@@ -2,6 +2,8 @@
 
 .um-native-agent {
   font-family: var(--um-font-family); font-size: 13px; line-height: 1.5;
+  font-weight: var(--um-weight-regular);
+  -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; text-rendering: optimizeLegibility;
   color: var(--um-color-text); background: var(--um-color-surface);
 }
 .um-native-agent :is(button,input,textarea) { font: inherit; }
@@ -35,7 +37,7 @@
 .um-agent-icon-button:hover { color: var(--um-color-text); background: var(--um-color-hover); }
 .um-agent-session-actions { display: flex; gap: 4px; padding: 0 12px 8px; }
 .um-agent-sessions > header .um-agent-session-actions { flex-shrink: 0; padding: 0; }
-.um-agent-section-label { display: flex; align-items: center; justify-content: space-between; min-height: 32px; margin-top: 8px; padding-left: 8px; color: var(--um-color-text-muted); font-size: 12px; }
+.um-agent-section-label { display: flex; align-items: center; justify-content: space-between; min-height: 30px; margin-top: 8px; padding-left: 8px; color: var(--um-color-text-muted); font-size: 11.5px; font-weight: var(--um-weight-medium); letter-spacing: .01em; }
 .um-agent-section-label .um-agent-icon-button { width: 26px; height: 26px; }
 .um-agent-project-heading { display: flex; align-items: center; border-radius: var(--um-radius-control); transition: background-color var(--um-motion-fast); }
 .um-learning-project-disclosure { display: flex; flex: 0 0 18px; align-items: center; justify-content: center; min-height: 32px; border-radius: 6px; }
@@ -77,7 +79,7 @@
 .um-agent-sessions li:hover { background: var(--um-color-hover); }
 .um-agent-sessions li[data-active='true'] { background: var(--um-color-selected); color: var(--um-color-accent); }
 .um-agent-sessions li[data-active='true'] > button:first-child > span:first-child { font-weight: var(--um-weight-medium); }
-.um-agent-sessions li > button:first-child { display: flex; flex: 1; flex-direction: column; min-width: 0; text-align: left; padding: 5px 8px; gap: 2px; border-radius: 6px; }
+.um-agent-sessions li > button:first-child { display: flex; flex: 1; flex-direction: column; min-width: 0; text-align: left; padding: 6px 8px; gap: 2px; border-radius: 6px; font-size: 13px; line-height: 1.4; }
 .um-agent-sessions li > button span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .um-agent-session-title { display: flex; align-items: center; gap: 5px; min-width: 0; }
 .um-agent-session-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -146,11 +148,11 @@
 .um-agent-project-picker-empty { padding: 12px 8px; color: var(--um-color-text-muted); }
 .um-agent-button-danger { color: var(--um-color-on-accent); background: var(--um-color-danger); border-color: var(--um-color-danger); }
 .um-agent-button-danger:hover:not(:disabled) { background: var(--um-color-danger); filter: brightness(.92); }
-.um-agent-composer { width: 100%; max-width: 680px; background: var(--um-color-context); border: 1px solid var(--um-color-border); border-radius: var(--um-radius-composer); transition: border-color var(--um-motion-fast), box-shadow var(--um-motion-fast); animation: um-agent-enter 180ms ease-out; }
-.um-agent-composer textarea { display: block; width: 100%; resize: none; min-height: 70px; max-height: 176px; padding: 16px 18px; font-size: var(--um-font-chat); line-height: var(--um-line-chat); background: transparent; border: 0; border-radius: var(--um-radius-composer) var(--um-radius-composer) 0 0; outline: 0; }
+.um-agent-composer { width: 100%; max-width: 720px; background: var(--um-color-surface); border: 1px solid var(--um-color-border); border-radius: var(--um-radius-composer); transition: border-color var(--um-motion-fast), background-color var(--um-motion-fast), box-shadow var(--um-motion-fast); animation: um-agent-enter 180ms ease-out; }
+.um-agent-composer textarea { display: block; width: 100%; resize: none; min-height: 56px; max-height: 176px; padding: 14px 16px 6px; font-size: var(--um-font-chat); font-weight: var(--um-weight-regular); line-height: 1.6; background: transparent; border: 0; border-radius: var(--um-radius-composer) var(--um-radius-composer) 0 0; outline: 0; }
 .um-native-agent .um-agent-composer textarea { font-size: var(--um-font-chat); }
 .um-native-agent .um-agent-composer textarea:focus-visible { outline: 0; }
-.um-agent-composer textarea::placeholder { color: var(--um-color-text-muted); }
+.um-agent-composer textarea::placeholder { color: var(--um-color-text-muted); opacity: .78; }
 .um-agent-composer footer { display: flex; align-items: center; justify-content: space-between; padding: 0 10px 10px; }
 .um-agent-composer footer button { min-width: 36px; }
 .um-agent-composer .um-agent-send { padding: 0; width: 36px; height: 36px; border-radius: 50%; }
@@ -172,7 +174,8 @@
 .um-agent-chat-input > div > div:focus-within { border-color: transparent; box-shadow: none; }
 .um-agent-chat-input > div > div:has(textarea:focus-visible) { outline: none; }
 .um-native-agent .um-agent-chat-input textarea:focus-visible { outline: none; }
-.um-native-agent .um-agent-chat-input textarea { font-size: var(--um-font-chat); line-height: var(--um-line-chat); display: block; min-height: 56px; max-height: 176px; padding: 14px 18px 8px; }
+.um-native-agent .um-agent-chat-input textarea { font-size: var(--um-font-chat); font-weight: var(--um-weight-regular); line-height: 1.6; display: block; min-height: 44px; max-height: 176px; padding: 13px 16px 6px; }
+.um-native-agent .um-agent-chat-input textarea::placeholder { color: var(--um-color-text-muted); opacity: .78; }
 .um-agent-chat-input .um-agent-send { border-radius: 50%; background: var(--um-color-accent); color: var(--um-color-on-accent); }
 .um-agent-chat-input .um-agent-send:disabled { background: var(--um-color-disabled); color: var(--um-color-text-muted); }
 .um-agent-chat-input > div > div > div { padding: 4px 12px 10px; }
@@ -246,23 +249,43 @@
   @keyframes um-agent-latest-shimmer { from { background-position: 100% 0; } to { background-position: 0 0; } }
 }
 .um-native-agent .um-native-chat-bubble { animation: none; }
-.um-native-chat-bubble > div { max-width: 92%; }
-.um-native-chat-bubble .prose { font-size: var(--um-font-chat); line-height: var(--um-line-chat); }
+.um-native-chat-bubble > div { max-width: 100%; }
+.um-native-chat-bubble.flex-row > div { width: 100%; }
+.um-native-chat-bubble.flex-row-reverse > div { max-width: min(82%, 580px); }
+.um-native-chat-bubble .prose { font-family: var(--um-font-family); font-size: var(--um-font-chat); font-weight: var(--um-weight-regular); line-height: var(--um-line-chat); letter-spacing: .005em; color: var(--um-color-text); }
 .um-native-chat-bubble .prose :is(p,li) { font-size: inherit; line-height: inherit; }
-.um-native-chat-bubble .prose p { margin-block: 0 12px; }
+.um-native-chat-bubble .prose p { margin-block: 0 14px; }
 .um-native-chat-bubble .prose p:last-child { margin-bottom: 0; }
-.um-native-chat-bubble .prose :is(table,code) { font-size: 13px; }
-.um-native-chat-bubble .prose pre code { padding: 0; }
-.um-native-chat-bubble [data-native-message='assistant'] .prose :is(code,pre) { color: var(--um-color-text); background: var(--um-surface-3); }
-.um-native-chat-bubble [data-native-message='assistant'] .prose pre code { background: transparent; }
-.um-native-chat-bubble [data-native-message='assistant'] .prose a { color: var(--um-color-accent); }
-.um-native-chat-bubble [data-native-message='assistant'] .prose hr { border-color: var(--um-color-border); }
-.um-native-chat-bubble .prose :is(ul,ol) { margin-block: 8px; }
-.um-native-chat-bubble .prose :is(h1,h2,h3,h4) { font-size: 15px; line-height: 1.5; font-weight: var(--um-weight-semibold); margin-block: 16px 8px; }
-.um-native-chat-bubble [data-native-message='assistant'] { border: 0; background: transparent; padding: 6px 0; font-size: var(--um-font-chat); }
+.um-native-chat-bubble .prose strong { font-weight: var(--um-weight-semibold); }
+.um-native-chat-bubble .prose code::before,
+.um-native-chat-bubble .prose code::after { content: none; }
+.um-native-chat-bubble .prose code { font-family: var(--um-font-mono); font-size: .88em; font-weight: var(--um-weight-regular); padding: .14em .42em; border-radius: 5px; vertical-align: baseline; }
+.um-native-chat-bubble .prose table { font-size: 13px; line-height: 1.55; margin-block: 14px; }
+.um-native-chat-bubble [data-native-message='assistant'] .prose :not(pre) > code { color: var(--um-color-text); background: var(--um-surface-3); border: 1px solid color-mix(in srgb, var(--um-color-border) 65%, transparent); }
+.um-native-chat-bubble [data-native-message='assistant'] .prose pre { font-family: var(--um-font-mono); font-size: 13px; line-height: 1.6; padding: 12px 16px; border-radius: 10px; margin-block: 12px 14px; color: var(--um-color-text); background: var(--um-surface-3); border: 1px solid var(--um-color-border); }
+.um-native-chat-bubble [data-native-message='assistant'] .prose pre code { background: transparent; border: 0; padding: 0; font-size: inherit; }
+.um-native-chat-bubble [data-native-message='assistant'] .prose a { color: var(--um-color-accent); text-decoration: none; text-underline-offset: 3px; }
+.um-native-chat-bubble [data-native-message='assistant'] .prose a:hover { text-decoration: underline; }
+.um-native-chat-bubble [data-native-message='assistant'] .prose hr { margin-block: 18px; border-color: var(--um-color-border); }
+.um-native-chat-bubble [data-native-message='assistant'] .prose blockquote { margin-block: 12px 14px; padding-left: 14px; border-left: 2px solid var(--um-color-border); color: var(--um-color-text-muted); font-style: normal; }
+.um-native-chat-bubble [data-native-message='assistant'] .prose blockquote p::before,
+.um-native-chat-bubble [data-native-message='assistant'] .prose blockquote p::after { content: none; }
+.um-native-chat-bubble .prose :is(ul,ol) { margin-block: 10px 14px; padding-left: 1.45em; }
+.um-native-chat-bubble .prose :is(ul,ol):last-child { margin-bottom: 0; }
+.um-native-chat-bubble .prose :is(ul,ol) :is(ul,ol) { margin-block: 6px; }
+.um-native-chat-bubble .prose li { margin-block: 5px; padding-left: 2px; }
+.um-native-chat-bubble .prose li > p { margin-block: 0 6px; }
+.um-native-chat-bubble .prose li > p:last-child { margin-bottom: 0; }
+.um-native-chat-bubble .prose li::marker { color: var(--um-color-text-muted); }
+.um-native-chat-bubble .prose h1 { font-size: calc(var(--um-font-chat) + 4px); line-height: 1.4; font-weight: var(--um-weight-semibold); letter-spacing: -.015em; margin-block: 24px 10px; }
+.um-native-chat-bubble .prose h2 { font-size: calc(var(--um-font-chat) + 2px); line-height: 1.45; font-weight: var(--um-weight-semibold); letter-spacing: -.01em; margin-block: 22px 10px; }
+.um-native-chat-bubble .prose h3 { font-size: calc(var(--um-font-chat) + 1px); line-height: 1.5; font-weight: var(--um-weight-semibold); margin-block: 18px 8px; }
+.um-native-chat-bubble .prose h4 { font-size: var(--um-font-chat); line-height: 1.5; font-weight: var(--um-weight-semibold); margin-block: 14px 6px; }
+.um-native-chat-bubble .prose :is(h1,h2,h3,h4):first-child { margin-top: 0; }
+.um-native-chat-bubble [data-native-message='assistant'] { width: 100%; border: 0; background: transparent; padding: 4px 0; font-size: var(--um-font-chat); }
 .um-agent-thinking-status { display: flex; align-items: center; gap: 8px; padding: 6px 0; color: var(--um-color-text-muted); font-size: 13px; }
 .um-agent-thinking-icon { display: block; flex: 0 0 24px; width: 24px; height: 24px; }
-.um-agent-message-list > * + * { margin-block-start: 16px; }
+.um-agent-message-list > * + * { margin-block-start: 20px; }
 .um-agent-message-list > .um-agent-step + .um-agent-step, .um-agent-message-list > .um-agent-step + .um-agent-thinking-status { margin-block-start: 3px; }
 .um-agent-step { color: var(--um-color-text-muted); font-size: 13px; }
 .um-agent-step-row { display: flex; align-items: center; gap: 6px; min-height: 22px; }
@@ -274,10 +297,10 @@
 .um-agent-step-detail { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
 .um-agent-step[data-step-status='queued'] .um-agent-step-icon { opacity: .55; }
 .um-agent-step[data-step-status='failed'] .um-agent-step-icon { color: var(--um-color-danger); }
-.um-native-chat-bubble [data-native-message='user'] { font-size: var(--um-font-chat); }
-.um-native-chat-bubble [data-native-message='user'] { background: var(--um-color-accent); color: var(--um-color-on-accent); border-radius: 14px; padding: 10px 14px; }
+.um-native-chat-bubble [data-native-message='user'] { background: var(--um-color-accent); color: var(--um-color-on-accent); border-radius: 18px; padding: 9px 16px; font-size: var(--um-font-chat); font-weight: var(--um-weight-regular); line-height: 1.6; }
+.um-native-chat-bubble [data-native-message='user'] .prose { font-weight: var(--um-weight-regular); line-height: 1.6; }
 .um-native-chat-bubble [data-native-message='user'] .prose, .um-native-chat-bubble [data-native-message='user'] .prose :is(p,strong,li,h1,h2,h3,h4,a,code) { color: var(--um-color-on-accent); }
-.um-native-chat-bubble [data-native-message='user'] .prose :is(code,pre) { background: color-mix(in srgb,var(--um-color-on-accent) 12%,transparent); }
+.um-native-chat-bubble [data-native-message='user'] .prose :is(code,pre) { background: color-mix(in srgb,var(--um-color-on-accent) 14%,transparent); border: 0; }
 .um-native-chat-bubble .um-agent-feedback { opacity: 1; pointer-events: auto; color: var(--um-color-text-muted); }
 .um-native-chat-bubble .um-agent-feedback button:not([aria-pressed='true']) { color: var(--um-color-text-muted); }
 .um-native-chat-bubble .um-agent-feedback button { min-width: 28px; min-height: 28px; }
@@ -327,7 +350,8 @@
 
   .um-native-chat-bubble [data-native-message='user'] {
     background: var(--um-color-user-bubble); color: var(--um-color-user-bubble-ink);
-    border-radius: 14px 14px 4px 14px; padding: 10px 15px;
+    border-radius: 18px; padding: 9px 16px;
+    font-weight: var(--um-weight-regular); line-height: 1.6;
   }
   .um-native-chat-bubble [data-native-message='user'] .prose,
   .um-native-chat-bubble [data-native-message='user'] .prose :is(p,strong,li,h1,h2,h3,h4,a,code) {
@@ -346,15 +370,17 @@
     background: linear-gradient(to top, var(--um-surface-1), transparent);
   }
   .um-native-agent .um-agent-composer {
-    background: var(--um-color-field); border: 0; border-radius: 14px;
-    box-shadow: var(--um-composer-shadow); transition: background-color var(--um-motion-fast), box-shadow var(--um-motion-fast);
+    background: var(--um-color-surface); border: 1px solid var(--um-color-border); border-radius: 16px;
+    box-shadow: var(--um-composer-shadow); transition: background-color var(--um-motion-fast), border-color var(--um-motion-fast), box-shadow var(--um-motion-fast);
   }
   .um-native-agent .um-agent-composer.um-agent-compact-composer {
-    border-radius: 16px; padding: 7px 9px 7px 14px; min-height: 50px; align-items: center;
+    border-radius: 16px; padding: 8px 10px 8px 16px; min-height: 52px; align-items: center;
   }
-  .um-native-agent .um-agent-composer.um-agent-compact-composer textarea { padding-inline: 2px 8px; padding-block: 7px; }
+  .um-native-agent .um-agent-composer.um-agent-compact-composer textarea { padding-inline: 2px 8px; padding-block: 6px; font-size: var(--um-font-chat); line-height: 1.6; }
   .um-native-agent .um-agent-compact-composer > .um-agent-composer-actions { align-self: flex-end; }
-  .um-native-agent .um-agent-composer:focus-within { background: var(--um-color-field-active); box-shadow: var(--um-composer-shadow-focus); }
+  .um-native-agent .um-agent-composer:focus-within { background: var(--um-color-surface); border-color: color-mix(in srgb, var(--um-color-text-muted) 45%, var(--um-color-border)); box-shadow: var(--um-composer-shadow-focus); }
+  .dark .um-native-agent .um-agent-composer { background: var(--um-surface-3); border-color: var(--um-color-border); }
+  .dark .um-native-agent .um-agent-composer:focus-within { background: var(--um-surface-2); border-color: color-mix(in srgb, var(--um-color-text-muted) 50%, var(--um-color-border)); }
   .um-agent-compact-send > span,
   :is(.um-agent-composer, .um-agent-composer-actions) .um-agent-send { background: var(--um-color-cta); color: var(--um-color-on-cta); }
   .um-agent-compact-send:hover:not(:disabled) > span,
