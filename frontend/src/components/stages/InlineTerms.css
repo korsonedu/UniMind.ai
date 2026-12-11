@@ -1,0 +1,106 @@
+.stage-inline-term {
+  padding: 0 2px;
+  border: 0;
+  border-bottom: 1.5px dashed rgb(79 70 229 / 45%);
+  border-radius: 4px;
+  background: transparent;
+  color: #4f46e5;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.stage-inline-term:hover,
+.stage-inline-term:focus-visible {
+  background: #eef2ff;
+}
+
+.stage-inline-glossary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px 13px;
+  margin-top: 8px;
+  font-size: 13px;
+}
+
+.stage-term-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 310;
+  background: rgb(24 24 27 / 32%);
+  backdrop-filter: blur(4px);
+}
+
+.stage-term-card {
+  position: fixed;
+  z-index: 311;
+  inset-block-start: 50%;
+  inset-inline-start: 50%;
+  width: min(440px, calc(100% - 40px));
+  max-height: calc(100dvh - 40px);
+  overflow: auto;
+  transform: translate(-50%, -50%);
+  border-radius: 20px;
+  padding: 22px 24px;
+  background: #fff;
+  color: #52525b;
+  box-shadow: 0 14px 40px rgb(24 24 27 / 14%);
+  font-size: 14px;
+  line-height: 1.65;
+}
+
+.stage-term-card-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.stage-term-card-header h2 {
+  color: #4f46e5;
+  font-size: 17px;
+  font-weight: 700;
+}
+
+.stage-term-card-header button {
+  flex: 0 0 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: #f3f2ee;
+  color: #52525b;
+  font-size: 15px;
+  cursor: pointer;
+}
+
+.stage-term-examples {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.stage-term-example {
+  padding: 10px 12px;
+  border-radius: 12px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.stage-term-example:only-child { grid-column: 1 / -1; }
+.stage-term-example h3 { margin-bottom: 4px; font-weight: 700; }
+.stage-term-example p { white-space: pre-wrap; }
+.stage-term-example.good { background: #ecfdf5; color: #065f46; }
+.stage-term-example.bad { background: #fff1f2; color: #9f1239; }
+
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-reduce-motion='true']) .stage-term-card {
+    animation: stage-term-in 0.25s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+}
+
+@keyframes stage-term-in {
+  from { opacity: 0; transform: translate(-50%, calc(-50% + 12px)); }
+  to { opacity: 1; transform: translate(-50%, -50%); }
+}

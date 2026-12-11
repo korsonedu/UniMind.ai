@@ -1,8 +1,8 @@
 import { useState } from "react";
-import type { StageProps } from "./types";
+import { NodeEdgeCanvas } from "./canvases/NodeEdgeCanvas";
+import { GoldenActions, GoldenStage } from "./GoldenStage";
+import type { BalanceSimScript, DiscreteBalanceSimScript, FormulaBalanceSimScript, StageProps } from "./types";
 import "./BalanceSimStage.css";
-
-type BalanceSimScript = Extract<StageProps["stage"], { kind: "balance_sim" }>;
 
 const formatNumber = new Intl.NumberFormat("en-US", {
   useGrouping: false,
@@ -37,7 +37,7 @@ const SIMULATION_LABELS = {
   },
 };
 
-function calculateScenario(stage: BalanceSimScript, index: number): {
+function calculateScenario(stage: FormulaBalanceSimScript, index: number): {
   angle: number;
   values: Record<string, string>;
 } {
@@ -127,9 +127,9 @@ function BalanceSubtitle({ subtitle, officialLabel }: { subtitle: string; offici
   );
 }
 
-export function BalanceSimStage({
+function FormulaBalanceSimStage({
   stage, stageNumber, nextStageKind, initialResult, onStageComplete, onBack,
-}: StageProps<BalanceSimScript>) {
+}: StageProps<FormulaBalanceSimScript>) {
   const [selected, setSelected] = useState(
     initialResult?.kind === "balance_sim" ? initialResult.presetIndex : stage.initial_preset ?? 0,
   );
@@ -186,4 +186,47 @@ export function BalanceSimStage({
       </div>
     </section>
   );
+}
+
+function DiscreteBalanceSimStage({
+  stage, stageNumber, initialResult, onStageComplete, onBack,
+}: StageProps<DiscreteBalanceSimScript>) {
+  const [selected, setSelected] = useState(
+    initialResult?.kind === "balance_sim" ? initialResult.presetIndex : stage.initial_preset ?? 0,
+  );
+  const preset = stage.presets[selected];
+
+  return (
+    <GoldenStage stageNumber={stageNumber} label="微扰仿真台" title={stage.title} lead={stage.subtitle} terms={stage.inline_terms}>
+      <div className="golden-panel">
+        <div className="golden-pills golden-presets" role="group" aria-label="仿真预设">
+          {stage.presets.map((item, index) => (
+            <button type="button" key={item.label} className="golden-pill"
+              aria-pressed={selected === index} onClick={() => setSelected(index)}>
+              {item.label}
+            </button>
+          ))}
+        </div>
+        {preset.nodes && <NodeEdgeCanvas nodes={preset.nodes} edges={preset.edges ?? []} ariaLabel={preset.label} />}
+        <dl className="golden-metrics" aria-live="polite">
+          {preset.params.metrics.map(metric => (
+            <div key={metric.label}>
+              <dt>{metric.label}</dt>
+              <dd>{metric.value}</dd>
+            </div>
+          ))}
+        </dl>
+        <p className="golden-feedback" key={selected} role="status">{preset.feedback}</p>
+      </div>
+      <GoldenActions onBack={onBack} onNext={() =>
+        onStageComplete({ kind: "balance_sim", presetIndex: selected, presetLabel: preset.label })
+      } />
+    </GoldenStage>
+  );
+}
+
+export function BalanceSimStage({ stage, ...props }: StageProps<BalanceSimScript>) {
+  return stage.preset_engine === "discrete_states"
+    ? <DiscreteBalanceSimStage stage={stage} {...props} />
+    : <FormulaBalanceSimStage stage={stage} {...props} />;
 }

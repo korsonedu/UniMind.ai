@@ -45,7 +45,7 @@ def _stored_question(block, raw):
                      correct_index, normalized['explanation'])
 
 
-def _quick_checks(build, blocks):
+def _quick_checks(build, user, blocks):
     lessons = AtomMicroLesson.objects.filter(
         build=build, atom__build=build, status=AtomMicroLesson.Status.READY,
         atom__block_assignment__step__block_id__in=blocks,
@@ -61,7 +61,9 @@ def _quick_checks(build, blocks):
             continue
         # Use the checked version of any cached text grounded in source alignments.
         if lesson.citations:
-            lesson, _ = micro_lesson_service.get_or_generate_micro_lesson(build, lesson.atom)
+            lesson, _ = micro_lesson_service.get_or_generate_micro_lesson(
+                build, lesson.atom, style=lesson.style, learner_level=lesson.learner_level, user=user,
+            )
         if lesson is None or lesson.status != AtomMicroLesson.Status.READY:
             continue
         raw = lesson.quick_check
@@ -155,7 +157,7 @@ def prepare_recharge_questions(build: KnowledgeTreeBuild, user, blocks: list[Lea
     requested = {block.pk: block for block in blocks}
     if not requested:
         return {'questions': []}
-    questions = _quick_checks(build, requested)
+    questions = _quick_checks(build, user, requested)
     missing = {block_id: block for block_id, block in requested.items() if block_id not in questions}
     if missing:
         questions.update(_wrong_questions(build, user, missing))

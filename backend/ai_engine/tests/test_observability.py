@@ -1,3 +1,5 @@
+import json
+from contextlib import nullcontext
 from datetime import datetime, timezone
 from unittest.mock import Mock
 
@@ -5,6 +7,7 @@ import pytest
 from django.core.cache import cache
 
 from ai_engine import observability
+from ai_engine.service import AICallError, AIEngine
 
 
 def test_token_counts_are_summed_per_operation_and_hour(monkeypatch):
@@ -69,3 +72,51 @@ def test_planner_cache_failure_does_not_interrupt_observation(monkeypatch, caplo
         observability.record_ai_operation('assistant.chat.planner', True, 10, metadata={'prompt_tokens': 20})
 
     assert 'ai.obs operation=assistant.chat.planner success=True' in caplog.text
+
+
+@pytest.mark.parametrize(('arguments', 'finish'), [
+    ('{"title":"完整"}', 'tool_calls'),
+    ('', 'tool_calls'),
+    ('{"title":', None),
+])
+def test_capture_provider_attempt_reports_sse_timing_usage_and_empty_shell(monkeypatch, arguments, finish):
+    operation = 'knowledge_builder_micro_lesson'
+    monkeypatch.setenv('LLM_API_KEY', 'local-fixture-only')
+    response = Mock(status_code=200, headers={'Content-Type': 'text/event-stream'})
+    packets = [{'choices': [{'delta': {'tool_calls': [{
+        'index': 0, 'id': 'call-1', 'function': {'name': 'output', 'arguments': arguments},
+    }]}}]}]
+    if finish is not None:
+        packets.append({
+            'choices': [{'delta': {}, 'finish_reason': finish}],
+            'usage': {'prompt_tokens': 120, 'completion_tokens': 20, 'prompt_cache_hit_tokens': 100},
+        })
+    response.iter_lines.return_value = iter(
+        [b'data: ' + json.dumps(packet).encode() for packet in packets] + [b'data: [DONE]'],
+    )
+    monkeypatch.setattr('ai_engine.service._session.post', Mock(return_value=response))
+    with observability.collect_provider_attempts(operation) as attempts:
+        observability.log_ai_operation('unrelated', True, 1)
+        expectation = pytest.raises(AICallError) if finish is None else nullcontext()
+        with expectation:
+            AIEngine.call_provider(
+                [{'role': 'user', 'content': 'test'}], operation=operation,
+                stream=True, raise_on_error=True, max_retries=0,
+            )
+    observability.log_ai_operation(operation, True, 1)
+
+    attempt, = attempts
+    assert attempt['progress_observable'] is True
+    if arguments:
+        assert attempt['first_tool_delta_ms'] >= 0
+    else:
+        assert 'first_tool_delta_ms' not in attempt
+    if finish is None:
+        assert attempt['error_category'] == 'incomplete'
+        assert 'empty' not in attempt
+    else:
+        assert attempt['finish_reason'] == finish
+        assert attempt['empty'] is (not arguments)
+        assert attempt['completion_tokens'] == 20
+        assert attempt['cached_tokens'] == 100
+        assert attempt['cache_miss_tokens'] == 20

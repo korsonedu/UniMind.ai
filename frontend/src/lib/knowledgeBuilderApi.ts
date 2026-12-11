@@ -5,7 +5,7 @@ import type { BuildArchetype, BuildSummary, KnowledgeTreeBuildDetail, IntakeRequ
 import type { KnowledgeBuildAnchors, LearnerSignal, LearnerSignalReport, LearningBlock } from '@/types/knowledgeBuilder';
 import type { BuildRetention, GraphRechargeAnswerResult, GraphRechargePrepareResult } from '@/types/knowledgeBuilder';
 import type { AssetTrack, BlockResourceUpdatePayload, BlockResourceVotePayload, TreeAutoDiscoverResponse, TreePublicAssetImportPayload, TreePublicAssetsResponse } from '@/types/knowledgeBuilder';
-import type { AtomDifficultyInfo, AtomMicroLessonResponse, CreateTreeSourcePayload, EnsureBlockProjectResponse, MicroLessonStyle, SourceAlignmentItem, SourceCoverageSummary, TreeAtomPoint, TreeSourceAlignResponse, TreeSourceItem, TreeSourcesListResponse } from '@/types/knowledgeBuilder';
+import type { AtomDifficultyInfo, AtomMicroLessonResponse, CreateTreeSourcePayload, EnsureBlockProjectResponse, LearnerLevel, MicroLessonStyle, SourceAlignmentItem, SourceCoverageSummary, TreeAtomPoint, TreeSourceAlignResponse, TreeSourceItem, TreeSourcesListResponse } from '@/types/knowledgeBuilder';
 
 export const KNOWLEDGE_MICRO_LESSONS_ENABLED = false;
 
@@ -248,8 +248,16 @@ export async function deleteSourceAlignment(buildId: string, sourceId: string, a
   await api.delete(`${treeSourcePath(buildId, sourceId)}alignments/${alignmentId}/`);
 }
 
-export function atomMicroLessonMutationKey(userId: number | undefined, buildId: string, atomId: number | undefined) {
-  return ['generate-knowledge-atom-micro-lesson', userId, buildId, atomId] as const;
+export function zenMicroLessonStyle(tree: KnowledgeTreeBuildDetail | undefined): MicroLessonStyle {
+  return tree?.requirements.streaming_cold_start === true ? 'balanced' : 'intuition';
+}
+
+export function atomMicroLessonMutationKey(userId: number | undefined, buildId: string | undefined, atomId: number | undefined, level?: LearnerLevel, style: MicroLessonStyle = 'balanced') {
+  return ['generate-knowledge-atom-micro-lesson', userId, buildId, atomId, level, style] as const;
+}
+
+export function atomMicroLessonQueryKey(userId: number | undefined, buildId: string | undefined, atomId: number | undefined, level?: LearnerLevel, style: MicroLessonStyle = 'balanced') {
+  return ['knowledge-atom-micro-lesson', userId, buildId, atomId, level, style] as const;
 }
 
 export function readyAtomMicroLesson(lesson: AtomMicroLessonResponse | undefined) {
@@ -264,6 +272,13 @@ export function atomMicroLessonStages(lesson: AtomMicroLessonResponse | undefine
   return Array.isArray(lesson.stages) && lesson.stages.length ? lesson.stages : undefined;
 }
 
+export function hasAtomMicroLessonScaffold(lesson: AtomMicroLessonResponse | undefined) {
+  const firstStage = atomMicroLessonStages(lesson)?.[0];
+  return !!firstStage && [
+    'diagram_anatomy', 'step_trace', 'slot_builder', 'balance_sim', 'asset_sort', 'faded_derivation', 'feynman_skeleton',
+  ].includes(firstStage.kind);
+}
+
 export function atomMicroLessonQuickCheck(lesson: AtomMicroLessonResponse | undefined) {
   const check = lesson?.quick_check;
   if (!check?.question?.trim() || !Array.isArray(check.options) || check.options.length < 2) return undefined;
@@ -273,26 +288,30 @@ export function atomMicroLessonQuickCheck(lesson: AtomMicroLessonResponse | unde
 export async function getAtomMicroLesson(
   buildId: string,
   atomId: number,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  learnerLevel?: LearnerLevel,
+  style: MicroLessonStyle = 'balanced',
+  pollGeneration = false,
 ): Promise<AtomMicroLessonResponse> {
   const { data } = await api.get<AtomMicroLessonResponse>(
     `/knowledge-builder/${encodeURIComponent(buildId)}/atoms/${atomId}/micro-lesson/`,
-    { signal }
+    { signal, params: { learner_level: learnerLevel, style, ...(pollGeneration && { poll_generation: true }) } }
   );
   return data;
 }
 export async function generateAtomMicroLesson(
   buildId: string,
   atomId: number,
-  payload?: { regenerate?: boolean; style?: MicroLessonStyle }
+  payload?: { regenerate?: boolean; style?: MicroLessonStyle; learner_level?: LearnerLevel }
 ): Promise<AtomMicroLessonResponse> {
   const { data } = await api.post<AtomMicroLessonResponse>(
     `/knowledge-builder/${encodeURIComponent(buildId)}/atoms/${atomId}/micro-lesson/`,
     {
       regenerate: payload?.regenerate ?? false,
       style: payload?.style ?? 'balanced',
+      learner_level: payload?.learner_level,
     },
-    localStructuredRequestConfig(),
+    localStructuredRequestConfig() ?? { timeout: 75_000 },
   );
   return data;
 }

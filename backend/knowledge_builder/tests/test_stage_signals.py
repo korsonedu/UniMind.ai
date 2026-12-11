@@ -4,10 +4,12 @@ import pytest
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
-from ai_assistant.models import ConversationProject
+from ai_assistant.models import ConversationProject, ProjectLearningTask
 from knowledge_builder.models import AtomMicroLesson, BlockStep, BlockStepAtom, KnowledgeTreeBuild, LearningBlock, TreeAtomPoint, TreeModule
+from knowledge_builder.stage_progress import has_started_atom
 from knowledge_builder.stage_signals import LESSON_EVENT, PITFALL_EVENT, REVIEW_EVENT
 from notes.models import Note
+from quizzes.models import QuizExam
 
 pytestmark = pytest.mark.django_db
 
@@ -45,6 +47,17 @@ def stage_context(auth_client, user):
     url = f'/api/knowledge-builder/{build.pk}/atoms/{atom.pk}/micro-lesson/stage-signal/'
     context = {'project_id': project.pk, 'block_id': block.pk, 'lesson_version': lesson.version}
     return project, lesson, url, context
+
+
+def test_stage_signals_find_the_requested_learner_track_version(auth_client, stage_context):
+    _, novice, url, context = stage_context
+    review = AtomMicroLesson.objects.create(
+        build=novice.build, atom=novice.atom, learner_level='review', version=novice.version + 1,
+        stage_script={**novice.stage_script, 'stages': []},
+    )
+    assert auth_client.get(url, context).status_code == 200
+    assert auth_client.get(url, {**context, 'lesson_version': review.version}).status_code == 404
+    assert auth_client.get(url, {**context, 'lesson_version': review.version + 1}).status_code == 400
 
 
 def test_pitfall_is_verified_persisted_and_repeat_safe(auth_client, user, stage_context):
@@ -136,12 +149,28 @@ def test_review_uses_72h_then_verifies_a_closed_book_answer(auth_client, stage_c
     assert 'review_question' not in passed.data
     assert graph_progress() == {'status': 'mastered'}
 
-    # A refreshed teaching script does not discard completed delayed recall.
+    # A replaced script may still be open in a tab when it reports progress.
     lesson.version += 1
-    lesson.save(update_fields=['version'])
-    assert auth_client.get(url, context).status_code == 400
+    lesson.stage_script['stages'][0]['stage_id'] = 'new-transfer'
+    lesson.save(update_fields=['version', 'stage_script'])
+    old_tab = auth_client.get(url, context)
+    assert old_tab.status_code == 200
+    assert old_tab.data['review_status'] == 'mastered'
+    late_signal = {**context, **complete, 'stage_id': 'old-transfer'}
+    assert auth_client.post(url, late_signal, format='json').data == old_tab.data
+    assert auth_client.post(url, {**late_signal, 'lesson_version': lesson.version}, format='json').data == old_tab.data
+    assert project.learning_events.filter(kind=LESSON_EVENT).count() == 1
     preserved = auth_client.get(url, {**context, 'lesson_version': lesson.version})
     assert preserved.data['review_status'] == 'mastered'
+    current_signal = {
+        **context, 'action': 'complete', 'choices': complete['choices'],
+        'lesson_version': lesson.version, 'stage_id': 'new-transfer',
+    }
+    assert auth_client.post(url, current_signal, format='json').data == old_tab.data
+    assert project.learning_events.filter(kind=LESSON_EVENT).count() == 2
+    assert graph_progress() == {'status': 'mastered'}
+    lesson.delete()
+    assert graph_progress() == {'status': 'mastered'}
 
 
 def test_stage_context_requires_owned_project_and_block_assignment(auth_client, user, stage_context, django_user_model):
@@ -152,7 +181,46 @@ def test_stage_context_requires_owned_project_and_block_assignment(auth_client, 
     for project in (other_project, unrelated_own_project):
         assert auth_client.get(url, {**context, 'project_id': project.pk}).status_code == 404
     assert auth_client.get(url, {**context, 'block_id': context['block_id'] + 1}).status_code == 404
-    assert auth_client.get(url, {**context, 'lesson_version': 1}).status_code == 400
+    assert auth_client.get(url, {**context, 'lesson_version': 999}).status_code == 400
+
+
+def test_open_lesson_records_start_once_for_the_current_user(auth_client, stage_context, django_user_model):
+    project, lesson, url, context = stage_context
+    another = django_user_model.objects.create_user(username='other-learner')
+    assert not has_started_atom(project.user, lesson.build, lesson.atom)
+    assert auth_client.get(url, context).status_code == 200
+    assert not has_started_atom(project.user, lesson.build, lesson.atom)
+
+    for _ in range(2):
+        response = auth_client.post(url, {**context, 'action': 'start'}, format='json')
+        assert response.status_code == 200
+    event = project.learning_events.get(kind=LESSON_EVENT)
+    assert event.content['stages'] == {}
+    assert has_started_atom(project.user, lesson.build, lesson.atom)
+    assert not has_started_atom(another, lesson.build, lesson.atom)
+
+
+def test_atom_start_includes_quick_check_and_submitted_block_assessment(stage_context, django_user_model):
+    project, lesson, _, context = stage_context
+    user = project.user
+    another = django_user_model.objects.create_user(username='other-learner')
+    build, atom = lesson.build, lesson.atom
+    task = ProjectLearningTask.objects.create(
+        project=project, stage_id='stage-1', title=atom.name, mode='apply', question_ids=[], question_snapshot={},
+    )
+    project.learning_events.create(kind='block_assessment', content={
+        'build_id': str(build.pk), 'block_id': context['block_id'],
+        'items': [{'atom_id': atom.pk, 'task_id': str(task.pk)}],
+    })
+    assert not has_started_atom(user, build, atom)
+    build.learner_signal = {'quick_check_first_try_misses': [f'B001b:1:{atom.code}@{lesson.version}']}
+    assert has_started_atom(user, build, atom)
+    assert not has_started_atom(another, build, atom)
+    build.learner_signal = {}
+    task.exam = QuizExam.objects.create(user=user)
+    task.save(update_fields=['exam'])
+    assert has_started_atom(user, build, atom)
+    assert not has_started_atom(another, build, atom)
 
 
 def test_stale_lesson_or_frozen_review_source_cannot_be_read(auth_client, stage_context, monkeypatch):
@@ -179,6 +247,8 @@ def test_stale_lesson_or_frozen_review_source_cannot_be_read(auth_client, stage_
     state = auth_client.get(url, context)
     assert state.data['review_status'] == 'unscheduled'
     assert 'review_question' not in state.data
+    progress = auth_client.get(f'/api/ai/projects/{project.pk}/learning/').data['stage_progress']
+    assert progress[context['block_id']] == {'status': 'initial'}
     answer = {**context, 'action': 'answer_review', 'option_id': 'dollar'}
     assert auth_client.post(url, answer, format='json').status_code == 400
     fresh = auth_client.post(url, complete, format='json')
@@ -219,3 +289,69 @@ def test_asset_sort_review_filters_keys_and_grades_all_placements(auth_client, s
     assert auth_client.post(url, {**answer, 'placements': {'cash': 'm0'}}, format='json').status_code == 400
     result = auth_client.post(url, {**answer, 'placements': correct}, format='json')
     assert result.data['review_status'] == 'mastered'
+
+
+@pytest.mark.parametrize('kind', ['faded_derivation', 'decision_probe'])
+def test_new_choice_stage_verifies_completion_and_archives_the_wrong_answer(auth_client, stage_context, kind):
+    project, lesson, url, context = stage_context
+    options = [
+        {'id': 'right', 'label': '先核对证据', 'is_correct': True, 'feedback': '相关线索已经齐全。'},
+        {'id': 'wrong', 'label': '直接下结论', 'is_correct': False, 'feedback': '先把两条信息合起来看。'},
+    ]
+    stage = {'kind': kind, 'title': '补齐判断过程', 'lead': '用手头的两条信息做判断。'}
+    if kind == 'faded_derivation':
+        stage.update(steps=[{'label': '关键一步', 'expr': '先核对证据', 'is_gap': True}], gap_options=options)
+    else:
+        stage.update(clues=[{'title': '第一条', 'body': '先查看位置。'}, {'title': '第二条', 'body': '再查看顺序。'}],
+                     options=options, inline_terms=[
+                         {'term': '先核对证据', 'definition': '结合位置和顺序做判断。'},
+                         {'term': '直接下结论', 'definition': '还没核对信息就给出选择。'},
+                     ])
+    lesson.stage_script['stages'] = [stage]
+    lesson.save(update_fields=['stage_script'])
+
+    signal = {**context, 'stage_index': 0}
+    pitfall = {**signal, 'action': 'pitfall', 'source': 'answer', 'item_id': 'wrong'}
+    assert auth_client.post(url, {**pitfall, 'item_id': 'right'}, format='json').status_code == 400
+    recorded = auth_client.post(url, pitfall, format='json')
+    assert recorded.status_code == 200, recorded.data
+    assert recorded.data['pitfalls'][0]['body'] == options[1]['feedback']
+    assert auth_client.post(url, pitfall, format='json').data == recorded.data
+    assert project.learning_events.filter(kind=PITFALL_EVENT).count() == 1
+
+    complete = {**signal, 'action': 'complete', 'choices': {'answer_id': 'wrong'}}
+    assert auth_client.post(url, complete, format='json').status_code == 400
+    assert auth_client.post(url, {**complete, 'choices': {'answer_id': 'right'}}, format='json').status_code == 200
+    assert project.learning_events.get(kind=LESSON_EVENT).content['stages'] == {
+        '0': {'answer_id': 'right', 'verified': True},
+    }
+
+
+def test_skeleton_signal_verifies_all_required_blocks_and_archives_a_decoy(auth_client, stage_context):
+    project, lesson, url, context = stage_context
+    lesson.stage_script['stages'] = [{
+        'kind': 'feynman_skeleton', 'title': '组装论证', 'lead': '把共同条件和结论拼到一起。',
+        'blocks': [
+            {'id': 'premise', 'text': '先说明成立条件。', 'is_required': True},
+            {'id': 'inference', 'text': '由条件推得结论。', 'is_required': True},
+            {'id': 'decoy', 'text': '叙述作者的生平。', 'is_required': False, 'decoy_reason': '作者生平与当前论证无关。'},
+            {'id': 'other', 'text': '改做下一道试题。', 'is_required': False},
+        ],
+        'model_answer_note': '答案应包含成立条件和由此得到的结论。',
+    }]
+    lesson.save(update_fields=['stage_script'])
+    signal = {**context, 'stage_index': 0}
+    pitfall = {**signal, 'action': 'pitfall', 'source': 'decoy', 'item_id': 'decoy'}
+    assert auth_client.post(url, {**pitfall, 'item_id': 'premise'}, format='json').status_code == 400
+    recorded = auth_client.post(url, pitfall, format='json')
+    assert recorded.status_code == 200, recorded.data
+    assert recorded.data['pitfalls'][0]['body'] == '作者生平与当前论证无关。'
+
+    complete = {**signal, 'action': 'complete'}
+    for blocks in (['premise'], ['premise', 'premise'], ['premise', 'decoy']):
+        assert auth_client.post(url, {**complete, 'choices': {'block_ids': blocks}}, format='json').status_code == 400
+    blocks = ['inference', 'premise']
+    assert auth_client.post(url, {**complete, 'choices': {'block_ids': blocks}}, format='json').status_code == 200
+    assert project.learning_events.get(kind=LESSON_EVENT).content['stages'] == {
+        '0': {'block_ids': blocks, 'verified': True},
+    }

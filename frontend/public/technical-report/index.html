@@ -8,41 +8,41 @@
   <title>UniMind.ai 技术报告｜从一次答疑到持续学习</title>
   <link rel="preconnect" href="https://cdn-font.hyperos.mi.com" crossorigin>
   <link rel="stylesheet" href="https://cdn-font.hyperos.mi.com/font/css?family=MiSans:300,400,500,600,700:Chinese_Simplify,Latin&display=swap">
-  <link rel="stylesheet" href="styles.css?v=20261209-6">
+  <link rel="stylesheet" href="styles.css?v=20261211-1">
   <script src="starfield.js?v=20261209-5" defer></script>
   <script src="architecture.js?v=20261209-5" defer></script>
   <script src="chart-data.js?v=20261209-5" defer></script>
   <script src="charts.js?v=20261209-5" defer></script>
-  <script src="i18n.js?v=20261209-5" defer></script>
+  <script src="i18n.js?v=20261211-1" defer></script>
 </head>
 <body>
   <a class="skip-link" href="#overview" data-i18n="skip">跳到正文</a>
 
-  <!-- Sticky Editorial Top Navigation -->
-  <header class="site-header" id="top">
+  <!-- Unified Official Website Header -->
+  <header class="site-header">
     <div class="header-inner">
-      <a class="brand" href="#top" aria-label="UniMind.ai">
-        <img src="unimind-wordmark.webp" alt="UniMind.ai" width="600" height="108">
+      <a class="brand" href="/product" aria-label="UniMind.ai 首页">
+        <img src="unimind-wordmark.webp" alt="" width="600" height="108">
       </a>
-      <nav class="header-links" aria-label="报告主导航">
-        <a href="#overview" data-i18n="nav.overview">概览</a>
-        <a href="#cases" data-i18n="nav.cases">核心能力</a>
-        <a href="#architecture" data-i18n="nav.arch">系统架构</a>
-        <a href="#evaluations" data-i18n="nav.eval">评测基准</a>
-        <a href="#audiences" data-i18n="nav.audience">面向人群</a>
+      <nav class="header-links" aria-label="主导航">
+        <a href="/product#works" class="site-anchor-primary" data-i18n="nav.works">探索小宇</a>
+        <a href="/product#architecture" class="site-anchor-secondary" data-i18n="nav.arch">架构</a>
+        <a href="/product#philosophy" class="site-anchor-secondary" data-i18n="nav.philosophy">理念</a>
+        <span class="header-links-divider" aria-hidden="true"></span>
+        <a href="/enterprise" class="site-page-link" data-i18n="nav.solutions">解决方案</a>
+        <a href="/resources" class="site-page-link" data-i18n="nav.docs">文档</a>
+        <a href="/blog" class="site-page-link" aria-current="page" data-i18n="nav.blog">Blog</a>
       </nav>
-      <div class="header-right">
-        <div class="lang-switch" role="group" aria-label="Language switch">
-          <button type="button" class="lang-btn is-active" data-lang-btn="zh" aria-pressed="true">中文</button>
-          <button type="button" class="lang-btn" data-lang-btn="en" aria-pressed="false">EN</button>
-        </div>
-        <a class="header-cta" href="https://unimind-ai.com/" target="_blank" rel="noopener"><span data-i18n="nav.site">官网</span> <span aria-hidden="true">↗</span></a>
+      <div class="header-actions">
+        <button type="button" class="landing-language" data-lang-toggle aria-label="切换到 English" lang="en">English</button>
+        <a href="/login" data-i18n="nav.login">登录</a>
+        <a href="/login" class="button small matte" data-i18n="nav.start">开始体验</a>
       </div>
     </div>
   </header>
 
   <!-- Full-Bleed Dark Point-Cloud Hero (Distinct Dune Ridges + Cosmic Ring) -->
-  <section class="hero" aria-labelledby="hero-title">
+  <section class="hero" id="top" aria-labelledby="hero-title">
     <canvas class="star-field" id="star-field" aria-hidden="true"></canvas>
     <div class="hero-wrap">
       <div class="hero-copy">
@@ -818,7 +818,7 @@
       </div>
       <div class="footer-nav">
         <a href="#overview" data-i18n="nav.overview">概览</a>
-        <a href="#architecture" data-i18n="nav.arch">系统架构</a>
+        <a href="#architecture" data-i18n="footer.arch">系统架构</a>
         <a href="#evaluations" data-i18n="nav.eval">评测基准</a>
         <a href="https://unimind-ai.com/" target="_blank" rel="noopener"><span data-i18n="footer.site">访问官网</span> ↗</a>
         <a href="#top" class="back-top" data-i18n="footer.top">回到顶部 ↑</a>

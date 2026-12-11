@@ -10,6 +10,7 @@ from ai_assistant.models import (
 )
 from knowledge_builder.models import AtomMicroLesson, KnowledgeTreeBuild, LearningBlock
 from knowledge_builder.pipeline import run_build
+from knowledge_builder.stage_registry import CURRENT_STAGE_PROTOCOL
 from knowledge_builder.tasks import materialize_single_block
 
 
@@ -160,6 +161,13 @@ def test_seed_publishes_skeleton_then_only_b01_can_be_studied(
     lesson = AtomMicroLesson.objects.get(build=build, atom=first_atom)
     assert lesson.status == AtomMicroLesson.Status.READY
     assert lesson.hook_summary == entry_lesson['hook_summary']
+    assert lesson.stage_script['protocol_version'] == CURRENT_STAGE_PROTOCOL
+    assert lesson.stage_script['stages'][0]['kind'] == 'diagram_anatomy'
+    warmed = auth_client.get(f'/{build.pk}/atoms/{first_atom.pk}/micro-lesson/').data
+    assert warmed['id'] == lesson.pk
+    assert warmed['style'] == 'balanced'
+    assert warmed['prefer_micro_lesson_view'] is True
+    assert warmed['stages'] == lesson.stage_script['stages']
     assert lesson.scenario_decision == entry_lesson['scenario_decision']
     diagram, comparison = lesson.visuals
     assert diagram['type'] == 'concept_diagram'

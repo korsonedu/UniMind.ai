@@ -479,6 +479,7 @@ export type TreeSourceKind =
   | 'uploaded_media' | 'course' | 'external_video' | 'bilibili_series' | 'course_album' | 'web_repo';
 export type AlignmentRole = 'primary_textbook' | 'official_syllabus' | 'video_lecture' | 'worked_example';
 export type MicroLessonStyle = 'balanced' | 'intuition' | 'exam' | 'visual';
+export type LearnerLevel = 'novice' | 'review';
 
 export interface SourceTocNode {
   node_id: string;
@@ -625,6 +626,7 @@ export interface AtomMicroLessonResponse {
   difficulty_tier: AtomDifficultyTier;
   difficulty_label: string;
   style?: MicroLessonStyle;
+  learner_level?: LearnerLevel;
   is_source_grounded: boolean;
   grounded_source_ids?: number[];
   hook_summary?: string;
@@ -633,12 +635,16 @@ export interface AtomMicroLessonResponse {
   key_terms?: MicroLessonKeyTerm[];
   scenario_decision?: MicroLessonScenarioDecision | null;
   visuals?: VisualData[];
-  quick_check?: MicroLessonQuickCheck;
+  quick_check?: MicroLessonQuickCheck | null;
   schema_version?: 'v2' | 2;
   stages?: StageItem[];
+  prefer_micro_lesson_view?: boolean;
+  upgrade_available?: boolean;
+  stale_reason?: string;
   citations: MicroLessonCitation[];
   status?: 'ready' | 'generating' | 'failed';
   error_message?: string;
+  failure_reason?: string;
   created_at?: string;
   updated_at?: string;
 }

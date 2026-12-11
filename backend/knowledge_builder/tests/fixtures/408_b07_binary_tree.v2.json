@@ -1,0 +1,172 @@
+{
+  "schema_version": "v2",
+  "stages": [
+    {
+      "kind": "diagram_anatomy",
+      "layout": "node_edge",
+      "title": "还没学过树？把它想成倒过来长的文件夹",
+      "lead": "每个圆圈是一个结点。点开标签，认一认二叉树的四个部位，从根结点看到叶子结点。",
+      "canvas_data": {
+        "nodes": [
+          { "id": "a", "label": "根 A" },
+          { "id": "b", "label": "左 B" },
+          { "id": "c", "label": "右 C" },
+          { "id": "d", "label": "叶 D", "tone": "sorted" },
+          { "id": "empty", "label": "空", "occupied": false }
+        ],
+        "edges": [
+          { "id": "ab", "source_id": "a", "target_id": "b" },
+          { "id": "ac", "source_id": "a", "target_id": "c" },
+          { "id": "bd", "source_id": "b", "target_id": "d" },
+          { "id": "be", "source_id": "b", "target_id": "empty" }
+        ]
+      },
+      "parts": [
+        { "id": "root", "label": "根结点", "highlight_ids": ["a"], "analogy": "像电脑里的根文件夹，A 是整棵树的起点。" },
+        { "id": "children", "label": "左右孩子", "highlight_ids": ["b", "c", "ab", "ac"], "analogy": "像两个挂钩，每个结点最多挂两个孩子。A 的左边挂 B，右边挂 C。B 和 C 各自带上往下长的枝，就是 A 的左右子树。" },
+        { "id": "position", "label": "左右位置", "highlight_ids": ["d", "empty", "bd"], "analogy": "像左手与右手一样，两边的位置有分别。D 挂在 B 的左边，B 的右边现在是空的。" },
+        { "id": "leaf", "label": "叶子结点", "highlight_ids": ["c", "d"], "analogy": "像一根枝条的末端，C 和 D 下面都没有孩子。这样的结点叫叶子。" }
+      ],
+      "inline_terms": [
+        { "term": "二叉树", "definition": "每个结点最多有两个孩子，左右位置各留一个。", "good_example": "A 的左边接 B，右边接 C。", "bad_example": "A 同时接出三条枝。" },
+        { "term": "叶子结点", "definition": "没有孩子的结点，可以出现在不同层。", "good_example": "第二层的 C 和第三层的 D 都没有孩子。", "bad_example": "B 下面接了 D，所以 B 还有孩子。" }
+      ]
+    },
+    {
+      "kind": "slot_builder",
+      "layout": "node_edge",
+      "prompt": "像在电影院选座一样，按层从左往右把 1～5 号座连续点亮，中间别跳号。",
+      "slots": [
+        { "id": "1", "label": "1" },
+        { "id": "2", "label": "2", "parent_id": "1" },
+        { "id": "3", "label": "3", "parent_id": "1" },
+        { "id": "4", "label": "4", "parent_id": "2" },
+        { "id": "5", "label": "5", "parent_id": "2" },
+        { "id": "6", "label": "6", "parent_id": "3" },
+        { "id": "7", "label": "7", "parent_id": "3" }
+      ],
+      "locked_ids": ["1"],
+      "initial_ids": ["2"],
+      "target_ids": ["1", "2", "3", "4", "5"],
+      "reveal_term": "完全二叉树",
+      "reveal_note": "编号从 1 到 5 连成一串，空位都在最末层的右边。刚才每层坐满的树，也遵守这条规则。用从 1 开始的数组存储时，i 号位的左右孩子在 2i 和 2i + 1 号位。",
+      "wrong_hint": "看一眼座号。先补齐 1～5 号的空位，再把多亮的 6 号或 7 号关掉。",
+      "warmup": {
+        "prompt": "把这棵三层树的每一层都坐满，共点亮 7 个座位。",
+        "target_ids": ["1", "2", "3", "4", "5", "6", "7"],
+        "reveal_term": "满二叉树",
+        "reveal_note": "三层从上到下分别坐了 1、2、4 个结点，每层都坐满，一个空位也没有。"
+      }
+    },
+    {
+      "kind": "scenario_duel",
+      "prompt": "三个结点都挂在左边，这棵树属于哪一类？",
+      "subtitle": "沿着电影院的座位号看这棵树，对照满二叉树和完全二叉树的占座规则。",
+      "canvas_data": {
+        "nodes": [
+          { "id": "1", "label": "1" },
+          { "id": "2", "label": "2" },
+          { "id": "3", "label": "3 空", "occupied": false },
+          { "id": "4", "label": "4" }
+        ],
+        "edges": [
+          { "id": "e12", "source_id": "1", "target_id": "2" },
+          { "id": "e13", "source_id": "1", "target_id": "3" },
+          { "id": "e24", "source_id": "2", "target_id": "4" }
+        ]
+      },
+      "reveal_highlight_ids": ["3", "e13"],
+      "options": [
+        { "id": "complete", "icon": "A", "title": "完全二叉树，但不是满二叉树", "desc": "按层从左往右连续占座。", "is_optimal": false },
+        { "id": "full", "icon": "B", "title": "满二叉树", "desc": "每一层都坐满。", "is_optimal": false },
+        { "id": "neither", "icon": "C", "title": "两类都不属于", "desc": "看图上的留空位置。", "is_optimal": true }
+      ],
+      "reason_gate": {
+        "question": "哪个编号让你看出了占座规则被打破？",
+        "options": [
+          { "id": "skipped", "label": "4 号位已经有结点，3 号位还空着。", "is_correct": true },
+          { "id": "visual", "label": "三个结点靠左排，座位号就一定连续。", "is_correct": false, "misconception_tag": "把视觉靠左当作按层连续占座" }
+        ]
+      },
+      "inline_terms": [
+        { "term": "满二叉树", "definition": "每一层都填满。三层从上到下分别有 1、2、4 个结点。", "good_example": "座位 1～7 全部点亮，第三层也填满。\n　　1\n　2　3\n4 5 6 7", "bad_example": "只点亮 1～5，第三层的 6、7 号还空着。\n　　1\n　2　3\n4 5 ○ ○" },
+        { "term": "完全二叉树", "definition": "按层从左到右编号，占用的编号从 1 到 n 连续，空位只在末层右边。", "good_example": "1、2、3、4、5 依次有结点。\n　　1\n　2　3\n4 5 ○ ○", "bad_example": "1、2、4 有结点，跳过了 3 号。\n　　1\n　2　○\n4 ○ ○ ○" }
+      ],
+      "reveal": {
+        "summary": "3 号空着却占了 4 号，编号不连续，因此这棵树既不是满二叉树，也不是完全二叉树。",
+        "inline_terms": [
+          { "term": "满二叉树", "definition": "每一层都填满。三层从上到下分别有 1、2、4 个结点。", "good_example": "座位 1～7 全部点亮，第三层也填满。\n　　1\n　2　3\n4 5 6 7", "bad_example": "只点亮 1～5，第三层的 6、7 号还空着。\n　　1\n　2　3\n4 5 ○ ○" },
+          { "term": "完全二叉树", "definition": "按层从左到右编号，占用的编号从 1 到 n 连续，空位只在末层右边。", "good_example": "1、2、3、4、5 依次有结点。\n　　1\n　2　3\n4 5 ○ ○", "bad_example": "1、2、4 有结点，跳过了 3 号。\n　　1\n　2　○\n4 ○ ○ ○" }
+        ],
+        "left_title": "满二叉树",
+        "right_title": "完全二叉树",
+        "compare_rows": [
+          { "dim": "占座规则", "left": "每一层都坐满。", "right": "从上到下逐层坐，最下一层从左往右连续坐。" },
+          { "dim": "编号特征", "left": "结点总数只能是 1、3、7、15……", "right": "只看 1 到 n 号有没有跳号。" },
+          { "dim": "当前三结点左链", "left": "第二层右侧没有结点。", "right": "3 号空着，4 号却已经有结点。" }
+        ],
+        "folded_narration": "从 1 开始按位置编号时，左孩子在 2i，右孩子在 2i + 1。左链的编号依次是 1、2、4。如果按编号直接放进数组，就必须留空 3 号位置。"
+      }
+    },
+    {
+      "kind": "balance_sim",
+      "preset_engine": "discrete_states",
+      "title": "切换三棵树，看叶子为什么比双叉多一个",
+      "subtitle": "只有一个孩子叫单叉，有两个孩子叫双叉。先让一条枝伸长，再让一条枝分叉，看看叶子总数怎么变。",
+      "inline_terms": [
+        { "term": "单叉", "definition": "只有一个孩子的结点，左边或右边都可以。", "good_example": "A 只接一个左孩子。", "bad_example": "A 的左右两边各接一个孩子。" },
+        { "term": "双叉", "definition": "正好有两个孩子的结点，左边和右边各有一个。", "good_example": "A 的左边接 B、右边接 C。", "bad_example": "A 只有一个孩子。" }
+      ],
+      "presets": [
+        {
+          "label": "小树（3 结点）",
+          "params": { "metrics": [{ "label": "叶子结点 n₀", "value": 2 }, { "label": "单叉结点 n₁", "value": 0 }, { "label": "双叉结点 n₂", "value": 1 }] },
+          "feedback": "最上面的双叉把一条路分成两条路，两条路的末端各有一片叶子。",
+          "nodes": [{ "id": "a", "label": "2 叉", "tone": "focus" }, { "id": "b", "label": "叶", "tone": "sorted" }, { "id": "c", "label": "叶", "tone": "sorted" }],
+          "edges": [{ "id": "ab", "source_id": "a", "target_id": "b" }, { "id": "ac", "source_id": "a", "target_id": "c" }]
+        },
+        {
+          "label": "加单叉（4 结点）",
+          "params": { "metrics": [{ "label": "叶子结点 n₀", "value": 2 }, { "label": "单叉结点 n₁", "value": 1 }, { "label": "双叉结点 n₂", "value": 1 }] },
+          "feedback": "左边添上一条枝后，旧叶子变成单叉，新结点成为叶子。叶子只是往下挪了一格，总数仍是 2。",
+          "nodes": [{ "id": "a", "label": "2 叉", "tone": "focus" }, { "id": "b", "label": "1 叉", "tone": "swap" }, { "id": "c", "label": "叶", "tone": "sorted" }, { "id": "d", "label": "叶", "tone": "sorted" }],
+          "edges": [{ "id": "ab", "source_id": "a", "target_id": "b" }, { "id": "ac", "source_id": "a", "target_id": "c" }, { "id": "bd", "source_id": "b", "target_id": "d" }]
+        },
+        {
+          "label": "再劈叉（6 结点）",
+          "params": { "metrics": [{ "label": "叶子结点 n₀", "value": 3 }, { "label": "单叉结点 n₁", "value": 1 }, { "label": "双叉结点 n₂", "value": 2 }] },
+          "feedback": "右边一片旧叶子长出两个孩子，净增一片叶子。非空二叉树从一片叶子开始，每增加一处双叉就净增一片叶子，因此 n₀ = n₂ + 1。",
+          "nodes": [{ "id": "a", "label": "2 叉", "tone": "focus" }, { "id": "b", "label": "1 叉", "tone": "swap" }, { "id": "c", "label": "2 叉", "tone": "focus" }, { "id": "d", "label": "叶", "tone": "sorted" }, { "id": "e", "label": "叶", "tone": "sorted" }, { "id": "f", "label": "叶", "tone": "sorted" }],
+          "edges": [{ "id": "ab", "source_id": "a", "target_id": "b" }, { "id": "ac", "source_id": "a", "target_id": "c" }, { "id": "bd", "source_id": "b", "target_id": "d" }, { "id": "ce", "source_id": "c", "target_id": "e" }, { "id": "cf", "source_id": "c", "target_id": "f" }]
+        }
+      ]
+    },
+    {
+      "kind": "spot_the_trap",
+      "title": "先数叶子，再找出笔记里的错误",
+      "inline_terms": [
+        { "term": "二叉树", "definition": "每个结点最多有两个孩子，左右位置各留一个。" },
+        { "term": "单叉", "definition": "只有一个孩子的结点，左边或右边都可以。" },
+        { "term": "双叉", "definition": "正好有两个孩子的结点，左边和右边各有一个。" },
+        { "term": "叶子结点", "definition": "没有孩子的结点，可以出现在不同层。" },
+        { "term": "满二叉树", "definition": "每一层都填满。三层从上到下分别有 1、2、4 个结点。", "good_example": "座位 1～7 全部点亮，第三层也填满。\n　　1\n　2　3\n4 5 6 7", "bad_example": "只点亮 1～5，第三层的 6、7 号还空着。\n　　1\n　2　3\n4 5 ○ ○" },
+        { "term": "完全二叉树", "definition": "按层从左到右编号，占用的编号从 1 到 n 连续，空位只在末层右边。", "good_example": "1、2、3、4、5 依次有结点。\n　　1\n　2　3\n4 5 ○ ○", "bad_example": "1、2、4 有结点，跳过了 3 号。\n　　1\n　2　○\n4 ○ ○ ○" }
+      ],
+      "transfer_check": {
+        "prompt": "一棵二叉树有 10 个双叉结点、5 个单叉结点。它有多少个叶子结点？",
+        "options": [
+          { "id": "sixteen", "label": "16 个", "is_correct": false, "feedback": "单叉只是把枝条延长。叶子数由双叉数加 1 决定，再算一次。" },
+          { "id": "eleven", "label": "11 个", "is_correct": true, "feedback": "叶子数 = 双叉数 + 1 = 10 + 1 = 11。" }
+        ]
+      },
+      "trap_passage": {
+        "segments": [
+          { "id": "two", "text": "二叉树的每个结点最多有两个孩子，每个孩子的位置分左和右。", "is_bug": false },
+          { "id": "subset", "text": "满二叉树每层都坐满，所以一定也是完全二叉树。", "is_bug": false },
+          { "id": "left-only", "text": "只要一棵二叉树的所有结点都靠左排列，它就是完全二叉树。", "is_bug": true, "fix_note": "完全二叉树按层从左到右的编号必须从 1 连续到 n。三个结点靠左排的链占用 1、2、4 号，因为跳过 3 号，所以不属于完全二叉树。" },
+          { "id": "count", "text": "非空二叉树的叶子数等于双叉结点数加一。", "is_bug": false }
+        ]
+      }
+    }
+  ]
+}

@@ -12,6 +12,11 @@ from .config import effective_llm_config
 
 logger = logging.getLogger(__name__)
 runtime_observation = ContextVar('runtime_observation', default={})
+_provider_attempt_capture = ContextVar('provider_attempt_capture', default=None)
+_PROVIDER_ATTEMPT_FIELDS = (
+    'first_tool_delta_ms', 'first_content_ms', 'first_reasoning_ms', 'progress_observable', 'finish_reason', 'truncated',
+    'empty', 'completion_tokens', 'prompt_tokens', 'cached_tokens', 'cache_miss_tokens', 'model', 'reported_model',
+)
 _TRACE_ID_MAX_LEN = 128
 MODEL_TIMEOUT_CATEGORIES = frozenset({
     'connect_timeout', 'read_idle_timeout', 'thinking_timeout', 'stream_stall', 'attempt_deadline_exceeded',
@@ -79,6 +84,22 @@ def observe_background(runtime, request_id, *, trace_id=None, **source):
         yield
     finally:
         runtime_observation.reset(token)
+
+
+@contextmanager
+def collect_provider_attempts(operation):
+    """Capture timing and usage for one operation in the current execution context."""
+    attempts = []
+    token = _provider_attempt_capture.set((operation, attempts))
+    try:
+        yield attempts
+    finally:
+        _provider_attempt_capture.reset(token)
+
+
+def capturing_provider_attempts(operation=None):
+    capture = _provider_attempt_capture.get()
+    return capture is not None and (operation is None or capture[0] == operation)
 
 
 def model_token_counts(usage, *, anthropic=False):
@@ -165,6 +186,14 @@ def record_ai_operation(
 
 
 def log_ai_operation(operation, success, duration_ms, error_category='none', metadata=None):
+    duration_ms = max(0, int(duration_ms or 0))
+    capture = _provider_attempt_capture.get()
+    if capture is not None and capture[0] == operation:
+        fields = metadata if isinstance(metadata, dict) else {}
+        capture[1].append({
+            'success': success, 'duration_ms': duration_ms, 'error_category': error_category,
+            **{key: fields[key] for key in _PROVIDER_ATTEMPT_FIELDS if key in fields},
+        })
     config = effective_llm_config()
     meta = {
         'credential_source': config['mode'] if config else 'platform',
@@ -175,7 +204,7 @@ def log_ai_operation(operation, success, duration_ms, error_category='none', met
         "ai.obs operation=%s success=%s duration_ms=%s error=%s meta=%s",
         operation,
         success,
-        max(0, int(duration_ms or 0)),
+        duration_ms,
         error_category,
         meta,
     )

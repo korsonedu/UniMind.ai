@@ -10,8 +10,10 @@ from ai_assistant.models import ConversationProject
 from . import prompts
 from .archetypes import get_profile
 from .canonical_ir import validate_checkpoint_block
+from .comparison_stage import comparison_anatomy_script
 from .exceptions import AIResponseError, InvariantViolationError
 from .micro_lesson_service import (
+    resolve_learner_level,
     sanitize_micro_lesson_comparison,
     sanitize_micro_lesson_decision,
     sanitize_micro_lesson_key_terms,
@@ -128,6 +130,10 @@ def _warm_entry_lesson(build, atom, result):
     comparison = sanitize_micro_lesson_comparison(result['comparison_table'])
     if comparison is None:
         raise AIResponseError('入口微课缺少有效的情景对比表。')
+    hook = result['hook_summary'].strip()
+    stage_script = comparison_anatomy_script(comparison['payload'], hook)
+    if stage_script is None:
+        raise AIResponseError('入口微课缺少有效的对比舞台。')
     tier, _ = compute_atom_difficulty(atom)
     nodes = [{'id': 'root', 'label': atom.name, 'highlight': True}]
     edges = []
@@ -137,7 +143,8 @@ def _warm_entry_lesson(build, atom, result):
         edges.append({'from': 'root', 'to': node_id, 'label': '要点'})
     AtomMicroLesson.objects.create(
         build=build, atom=atom, difficulty_tier=tier,
-        hook_summary=result['hook_summary'].strip(), narration_script=atom.goal_statement,
+        learner_level=resolve_learner_level(build), style='balanced',
+        hook_summary=hook, narration_script=atom.goal_statement, stage_script=stage_script,
         scenario_decision=sanitize_micro_lesson_decision(result['scenario_decision']),
         quick_check=sanitize_micro_lesson_quick_check(result['quick_check']),
         key_terms=sanitize_micro_lesson_key_terms(result['key_terms']), visuals=[{

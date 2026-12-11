@@ -7,6 +7,7 @@ import { BlockStudyDialog } from '@/components/BlockStudyDialog';
 import { ProjectBlockLesson } from '@/components/ProjectBlockLesson';
 import { WorkbenchCitationContext } from '@/components/workbench/workbenchCitations';
 import { setLocale } from '@/i18n';
+import { atomMicroLessonQueryKey } from '@/lib/knowledgeBuilderApi';
 import { learningKey, type LearningActivityReference, type LearningPlan, type ProjectLearning } from '@/lib/projectLearning';
 import type { AtomMicroLessonResponse, KnowledgeTreeBuildDetail, LearningBlock, SourceAlignmentItem, TreeAtomPoint } from '@/types/knowledgeBuilder';
 import type { ProjectSourceSummary } from '@/types/workbench';
@@ -171,7 +172,7 @@ function renderInProject(
     client.setQueryData(['knowledge-block-resources', 7, tree.id, block.id], { resources: [], source_alignments: cachedAlignments });
   }
   if (cachedMicroLesson) {
-    client.setQueryData(['knowledge-atom-micro-lesson', 7, tree.id, calculation.id], cachedMicroLesson);
+    client.setQueryData(atomMicroLessonQueryKey(7, tree.id, calculation.id), cachedMicroLesson);
   }
   const onClose = vi.fn();
   const onSelect = vi.fn();
@@ -180,7 +181,7 @@ function renderInProject(
     <MemoryRouter>
       <WorkbenchCitationContext.Provider value={{ conversationId: 'live-conversation', projectSources, onSelect }}>
         {withStreamLesson && <ProjectBlockLesson tree={tree} block={block} step={block.steps[1]}
-          atom={calculation} active canSend onSend={vi.fn()} onCheckAttempt={vi.fn()} renderActions={() => null} />}
+          atom={calculation} style="balanced" active canSend onSend={vi.fn()} onCheckAttempt={vi.fn()} renderActions={() => null} />}
         {dialogOpen && <BlockStudyDialog inProjectWorkspace project={currentProject} tree={tree} block={block}
           initialAtomId={calculation.id} learningActivity={learningActivity} connectBlockChat={connectBlockChat}
           onClose={onClose} onChanged={vi.fn()} {...dialogOptions} />}
@@ -236,7 +237,7 @@ describe('Zen 学习流的点击优先微课', () => {
 
   function renderZenLesson(currentLesson = previewLesson) {
     const client = new QueryClient();
-    client.setQueryData(['knowledge-atom-micro-lesson', 7, tree.id, calculation.id], currentLesson);
+    client.setQueryData(atomMicroLessonQueryKey(7, tree.id, calculation.id, undefined, 'intuition'), currentLesson);
     return render(<QueryClientProvider client={client}>
       <ProjectBlockLesson tree={tree} block={block} step={block.steps[1]} atom={calculation}
         active canSend onSend={vi.fn()} onCheckAttempt={vi.fn()} renderActions={() => null} />
@@ -372,24 +373,41 @@ describe('项目工作台中的原生微课件', () => {
     renderInProject(project, undefined, [], undefined, undefined, { enableMicroLessons: true });
     expect(await screen.findByText(lesson.hook_summary)).toBeTruthy();
     expect(screen.getByText(/基于通用学科知识生成/)).toBeTruthy();
-    expect(api.getAtomMicroLesson).toHaveBeenCalledWith(tree.id, calculation.id, expect.any(AbortSignal));
+    expect(api.getAtomMicroLesson).toHaveBeenCalledWith(tree.id, calculation.id, expect.any(AbortSignal), undefined, 'balanced');
     expect(api.generateAtomMicroLesson).toHaveBeenCalledExactlyOnceWith(tree.id, calculation.id, { regenerate: false, style: 'balanced' });
   });
 
-  it('打开弹窗微课件时复用学习流正在生成的同一知识点', async () => {
+  it('切换风格读取独立课件，再切回时复用原课件', async () => {
+    api.getAtomMicroLesson.mockImplementation(async (_tree, _atom, _signal, _level, style) => ({
+      ...lesson, style, hook_summary: style === 'exam' ? '考试版课件' : '平衡版课件',
+    }));
+    renderInProject();
+    expect(await screen.findByText('平衡版课件')).toBeTruthy();
+
+    const style = screen.getByRole('combobox', { name: '微课件讲解风格' });
+    fireEvent.change(style, { target: { value: 'exam' } });
+    expect(await screen.findByText('考试版课件')).toBeTruthy();
+
+    fireEvent.change(style, { target: { value: 'balanced' } });
+    expect(await screen.findByText('平衡版课件')).toBeTruthy();
+    expect(api.getAtomMicroLesson.mock.calls.map(call => call[4])).toEqual(['balanced', 'exam']);
+    expect(api.generateAtomMicroLesson).not.toHaveBeenCalled();
+  });
+
+  it('打开弹窗微课件时复用学习流正在生成的同一课件分槽', async () => {
     const generation = Promise.withResolvers<AtomMicroLessonResponse>();
     api.getAtomMicroLesson.mockResolvedValueOnce({ ...lesson, exists: false });
     api.generateAtomMicroLesson.mockReturnValue(generation.promise);
     const { openStudyDialog } = renderInProject(project, undefined, [], undefined, undefined, { withStreamLesson: true });
 
     await waitFor(() => expect(api.generateAtomMicroLesson).toHaveBeenCalledExactlyOnceWith(
-      tree.id, calculation.id, { regenerate: false, style: 'intuition' },
+      tree.id, calculation.id, { regenerate: false, style: 'balanced' },
     ));
     openStudyDialog();
     expect((await screen.findByRole<HTMLButtonElement>('button', { name: '生成中…' })).disabled).toBe(true);
     expect(api.generateAtomMicroLesson).toHaveBeenCalledTimes(1);
 
-    await act(async () => generation.resolve({ ...lesson, style: 'intuition' }));
+    await act(async () => generation.resolve({ ...lesson, style: 'balanced' }));
     expect(await within(screen.getByRole('dialog')).findByText(lesson.hook_summary!)).toBeTruthy();
     expect(api.getAtomMicroLesson).toHaveBeenCalledTimes(1);
     expect(api.generateAtomMicroLesson).toHaveBeenCalledTimes(1);
@@ -420,7 +438,7 @@ describe('项目工作台中的原生微课件', () => {
     renderInProject();
 
     expect(await screen.findByRole('heading', { name: calculation.name })).toBeTruthy();
-    expect(api.getAtomMicroLesson).toHaveBeenCalledWith(tree.id, calculation.id, expect.any(AbortSignal));
+    expect(api.getAtomMicroLesson).toHaveBeenCalledWith(tree.id, calculation.id, expect.any(AbortSignal), undefined, 'balanced');
     expect(await screen.findByRole('heading', { name: '现值公式' })).toBeTruthy();
     expect(screen.getByText('30 秒快检题', { exact: false })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'A. 100 元' }));
