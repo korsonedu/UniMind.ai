@@ -25,16 +25,16 @@ def knowledge_builder_urls(settings):
 @pytest.fixture
 def seed_plan():
     topics = [
-        ('B01', '现值与复利', '如何把未来的钱换算成现在的钱？', 1),
-        ('B02', '折现率', '如何选用与现金流风险对应的折现率？', 2),
-        ('B03', '现金流估算', '哪些现金流属于项目增量？', 2),
-        ('B04', '净现值', '如何将增量现金流折算为净现值？', 3),
-        ('B05', '敏感性分析', '折现率变化会怎样影响投资判断？', 3),
+        ('B01', '现值与复利', '如何把未来的钱换算成现在的钱？'),
+        ('B02', '折现率', '如何选用与现金流风险对应的折现率？'),
+        ('B03', '现金流估算', '哪些现金流属于项目增量？'),
+        ('B04', '净现值', '如何将增量现金流折算为净现值？'),
+        ('B05', '敏感性分析', '折现率变化会怎样影响投资判断？'),
     ]
     return {
         'blocks': [
-            dict(code=code, short_title=title, core_question=question, layer=layer, is_entry_block=code == 'B01')
-            for code, title, question, layer in topics
+            dict(code=code, short_title=title, core_question=question)
+            for code, title, question in topics
         ],
         'edges': [
             {'from_block': source, 'to_block': target}
@@ -151,6 +151,9 @@ def test_seed_publishes_skeleton_then_only_b01_can_be_studied(
     assert build.current_stage == 'streaming_blocks'
     assert (build.completed_blocks, build.planned_blocks) == (1, 5)
     assert dict(build.blocks.values_list('code', 'pk')) == observed_ids
+    assert list(build.blocks.values_list('code', 'layer', 'is_entry_block')) == [
+        ('B01', 1, True), ('B02', 2, False), ('B03', 2, False), ('B04', 3, False), ('B05', 3, False),
+    ]
     assert dict(build.blocks.values_list('code', 'materialization_status')) == {
         'B01': 'ready', 'B02': 'skeleton', 'B03': 'skeleton', 'B04': 'skeleton', 'B05': 'skeleton',
     }
@@ -184,6 +187,102 @@ def test_seed_publishes_skeleton_then_only_b01_can_be_studied(
     snapshot = LearningKnowledgeVersion.objects.get(pk=state.plan['knowledge_path']['version_id']).snapshot
     node, = snapshot['nodes']
     assert node['builder_block_ids'] == [entry.pk]
+
+
+def test_seed_persists_duplicate_edges_once_in_first_seen_order(streaming_tree, seed_plan):
+    expected_edges = [(edge['from_block'], edge['to_block']) for edge in seed_plan['edges']]
+    seed_plan['edges'].insert(2, seed_plan['edges'][0].copy())
+    seed_plan['edges'].append(seed_plan['edges'][1].copy())
+
+    build = streaming_tree()
+
+    assert build.status == 'STREAMING'
+    assert list(build.block_edges.order_by('pk').values_list('from_block__code', 'to_block__code')) == expected_edges
+
+
+def test_seed_persists_layers_from_longest_prerequisite_path(streaming_tree, seed_plan):
+    seed_plan['edges'].append({'from_block': 'B02', 'to_block': 'B03'})
+
+    build = streaming_tree()
+
+    assert build.status == 'STREAMING'
+    assert dict(build.blocks.values_list('code', 'layer')) == {
+        'B01': 1, 'B02': 2, 'B03': 3, 'B04': 4, 'B05': 3,
+    }
+
+
+@pytest.mark.parametrize('failed_index, status, category', [
+    pytest.param(0, 429, 'upstream_4xx', id='seed-rate-limit'),
+    pytest.param(1, 0, 'connect_timeout', id='entry-connect-timeout'),
+])
+def test_cold_start_retries_transient_provider_errors_without_validation_feedback(
+    new_build, seed_plan, entry_lesson, monkeypatch, failed_index, status, category,
+):
+    from ai_engine.service import AICallError
+    from knowledge_builder import mother_tree_engine
+
+    build = new_build()
+    replies = [seed_plan, entry_lesson]
+    replies.insert(failed_index, AICallError('transient failure', upstream_status=status, error_category=category))
+    ask = Mock(side_effect=replies)
+    monkeypatch.setattr('knowledge_builder.streaming_seed.prompts.ask', ask)
+    monkeypatch.setattr(mother_tree_engine, 'sleep', Mock())
+
+    run_build(build.pk)
+
+    build.refresh_from_db()
+    assert (build.status, build.completed_blocks) == ('STREAMING', 1)
+    expected_stages = ['streaming_seed', 'streaming_entry']
+    expected_stages.insert(failed_index, expected_stages[failed_index])
+    assert [request.args[0] for request in ask.call_args_list] == expected_stages
+    first_request, retry = ask.call_args_list[failed_index:failed_index + 2]
+    assert retry == first_request
+    assert retry.kwargs['max_attempts'] == 1
+    assert 'validation_errors' not in retry.args[1]
+    assert 'previous_reply' not in retry.args[1]
+
+
+@pytest.mark.parametrize('option_changes, answer, error_message', [
+    pytest.param({'key': 'A'}, 'A', '选项编号不能重复', id='duplicate-key'),
+    pytest.param({'label': '100 元'}, 'A', '选项文本不能重复', id='duplicate-label'),
+    pytest.param({}, 'C', "答案 'C' 必须在选项编号中", id='answer-outside-options'),
+])
+def test_streaming_entry_repairs_invalid_quick_check(
+    new_build, seed_plan, entry_lesson, monkeypatch, option_changes, answer, error_message,
+):
+    build = new_build()
+    quick_check = entry_lesson['quick_check']
+    first, second = quick_check['options']
+    invalid_lesson = {
+        **entry_lesson,
+        'quick_check': {**quick_check, 'options': [first, {**second, **option_changes}], 'answer': answer},
+    }
+    ask = Mock(side_effect=[seed_plan, invalid_lesson, entry_lesson])
+    monkeypatch.setattr('knowledge_builder.streaming_seed.prompts.ask', ask)
+
+    run_build(build.pk)
+
+    build.refresh_from_db()
+    assert (build.status, build.completed_blocks) == ('STREAMING', 1)
+    entry = build.blocks.get(code='B01')
+    assert entry.materialization_status == LearningBlock.MaterializationStatus.READY
+    lesson = AtomMicroLesson.objects.get(build=build)
+    assert lesson.status == AtomMicroLesson.Status.READY
+    assert lesson.quick_check['answer'] == quick_check['answer']
+    assert [(option['key'], option['label']) for option in lesson.quick_check['options']] == [
+        (option['key'], option['label']) for option in quick_check['options']
+    ]
+    assert [request.args[0] for request in ask.call_args_list] == [
+        'streaming_seed', 'streaming_entry', 'streaming_entry',
+    ]
+    _, first_request, repair_request = ask.call_args_list
+    repair_context = dict(repair_request.args[1])
+    error, = repair_context.pop('validation_errors')
+    assert error_message in error['message']
+    assert repair_context.pop('previous_reply') == invalid_lesson
+    assert repair_context == first_request.args[1]
+    assert repair_request.args[2] == first_request.args[2]
+    assert repair_request.kwargs['max_attempts'] == first_request.kwargs['max_attempts'] == 1
 
 
 def test_light_anchor_accepts_a_pending_owned_source(user, new_build):
@@ -250,6 +349,99 @@ def test_seed_uses_only_toc_or_bounded_early_source_text(user, streaming_tree):
         assert lecture['excerpt'] == '估值以未来现金流为基础。'
         assert exercise['excerpt'].startswith('现金流')
         assert sum(len(item.get('excerpt', '')) for item in context['source_preview']) <= 2000
+
+
+@pytest.mark.parametrize(('extra_edge', 'expected_details'), [
+    pytest.param(('B02', 'B16'), ('未知块', 'B02', 'B16'), id='unknown-block'),
+    pytest.param(('B04', 'B02'), ('有向环', 'B02 -> B04 -> B02'), id='cycle'),
+    pytest.param(None, ('unreachable_blocks', 'B05'), id='unreachable-block'),
+])
+@pytest.mark.parametrize('remaining_seconds', [4.0, 3.9])
+def test_invalid_seed_is_repaired_only_with_enough_time(
+    new_build, seed_plan, entry_lesson, monkeypatch, caplog, extra_edge, expected_details, remaining_seconds,
+):
+    from time import monotonic
+
+    from knowledge_builder.exceptions import InvariantViolationError
+
+    build = new_build()
+    invalid_edges = seed_plan['edges'].copy()
+    if extra_edge is None:
+        invalid_edges.pop()  # Remove the only edge into B05.
+    else:
+        source, target = extra_edge
+        invalid_edges.append({'from_block': source, 'to_block': target})
+    invalid_seed = {**seed_plan, 'edges': invalid_edges}
+    now = monotonic()
+    requests = []
+
+    def ask(name, context, operation, **options):
+        nonlocal now
+        requests.append((name, context, operation, options))
+        if len(requests) == 1:
+            now = options['deadline'] - remaining_seconds
+            return invalid_seed
+        if name == 'streaming_seed':
+            return seed_plan
+        assert name == 'streaming_entry'
+        return entry_lesson
+
+    monkeypatch.setattr('knowledge_builder.streaming_seed.monotonic', lambda: now)
+    monkeypatch.setattr('knowledge_builder.streaming_seed.prompts.ask', ask)
+
+    if remaining_seconds < 4:
+        with pytest.raises(InvariantViolationError) as failure:
+            run_build(build.pk)
+        assert all(detail in str(failure.value) for detail in expected_details)
+        assert [name for name, *_ in requests] == ['streaming_seed']
+        build.refresh_from_db()
+        assert build.status == 'FAILED'
+        assert not build.blocks.exists()
+    else:
+        run_build(build.pk)
+        assert [name for name, *_ in requests] == ['streaming_seed', 'streaming_seed', 'streaming_entry']
+        _, initial_context, operation, initial_options = requests[0]
+        _, repair_context, repair_operation, repair_options = requests[1]
+        assert repair_context['previous_reply'] == invalid_seed
+        errors = repair_context['validation_errors']
+        assert all(any(detail in error['message'] for error in errors) for detail in expected_details)
+        assert initial_context == {
+            key: value for key, value in repair_context.items() if key not in ('validation_errors', 'previous_reply')
+        }
+        assert repair_operation == operation
+        assert initial_options['deadline'] == repair_options['deadline']
+        assert initial_options['max_attempts'] == repair_options['max_attempts'] == 1
+        build.refresh_from_db()
+        assert build.status == 'STREAMING'
+        assert (build.completed_blocks, build.planned_blocks) == (1, len(seed_plan['blocks']))
+
+    warning, = [record for record in caplog.records if record.name == 'knowledge_builder.streaming_seed']
+    assert warning.build_id == build.pk
+    assert warning.stage == 'streaming_seed'
+    assert warning.attempt == 1
+    assert warning.block_codes == [block['code'] for block in invalid_seed['blocks']]
+    assert warning.edges == [(edge['from_block'], edge['to_block']) for edge in invalid_edges]
+    assert all(any(detail in error['message'] for error in warning.validation_errors) for detail in expected_details)
+
+
+def test_seed_schema_failure_retries_only_once_without_a_parsed_reply(new_build, monkeypatch):
+    from knowledge_builder.exceptions import AIResponseError
+
+    build = new_build()
+    ask = Mock(side_effect=[AIResponseError('无法解析输出'), AIResponseError('修复后仍无法解析输出')])
+    monkeypatch.setattr('knowledge_builder.streaming_seed.prompts.ask', ask)
+
+    with pytest.raises(AIResponseError, match='修复后仍无法解析输出'):
+        run_build(build.pk)
+
+    first, repair = ask.call_args_list
+    assert first.args[0] == repair.args[0] == 'streaming_seed'
+    assert 'previous_reply' not in repair.args[1]
+    issue, = repair.args[1]['validation_errors']
+    assert issue['message'] == '无法解析输出'
+    build.refresh_from_db()
+    assert build.status == 'FAILED'
+    assert not build.blocks.exists()
 
 
 @pytest.mark.parametrize('payload', [
@@ -418,6 +610,87 @@ def test_new_learner_signal_is_used_by_next_block_and_published_once(
     assert len(state.plan['stages']) == len(blocks)
     snapshot = LearningKnowledgeVersion.objects.get(pk=version_id).snapshot
     assert {node['builder_block_ids'][0] for node in snapshot['nodes']} == {block.pk for block in blocks}
+
+
+@pytest.mark.parametrize(('status', 'category'), [
+    (429, 'upstream_4xx'),
+    (503, 'upstream_5xx'),
+    (0, 'connect_timeout'),
+])
+def test_streaming_block_retries_transient_provider_failures_before_publishing(
+    streaming_tree, monkeypatch, status, category,
+):
+    from ai_engine.service import AICallError
+    from knowledge_builder import mother_tree_engine
+    from knowledge_builder.tests.test_mother_tree_engine import BlockFirstModel
+
+    build = streaming_tree()
+    block = build.blocks.get(code='B02')
+    drafts = BlockFirstModel()
+    attempts = []
+
+    def ask(name, payload, operation):
+        attempts.append((name, payload, operation))
+        if len(attempts) == 1:
+            raise AICallError('transient failure', upstream_status=status, error_category=category)
+        return drafts(name, payload, operation)
+
+    monkeypatch.setattr(mother_tree_engine, '_default_ask', ask)
+    monkeypatch.setattr(mother_tree_engine, 'sleep', Mock())
+    materialize_single_block.run(str(build.pk), block.pk)
+
+    first, retry = attempts
+    assert first == retry
+    assert retry[0] == 'block_internals'
+    assert retry[2] == 'knowledge_tree_block'
+    assert 'validation_errors' not in retry[1]
+    block.refresh_from_db()
+    assert block.materialization_status == 'ready'
+    assert block.steps.exists()
+
+
+def test_streaming_block_escalates_when_primary_validation_repair_fails(
+    streaming_tree, monkeypatch, settings, caplog,
+):
+    from knowledge_builder import mother_tree_engine
+    from knowledge_builder.tests.test_mother_tree_engine import BlockFirstModel
+
+    monkeypatch.setenv('AI_MODEL_GENERATE_KNOWLEDGE_TREE', 'deepseek-v4-flash')
+    settings.AI_MODEL_KNOWLEDGE_TREE_FALLBACK = 'deepseek-v4-pro'
+    build = streaming_tree()
+    block = build.blocks.get(code='B02')
+    drafts = BlockFirstModel()
+    attempts = []
+
+    def ask(name, payload, operation, *, model_override=None):
+        attempts.append((name, payload, model_override))
+        draft = drafts(name, payload, operation)
+        if model_override is None:
+            draft['atoms'][0]['order'] = 2_147_483_648
+        return draft
+
+    monkeypatch.setattr(mother_tree_engine, '_default_ask', ask)
+    with caplog.at_level('INFO', logger='ai_engine.observability'):
+        materialize_single_block.run(str(build.pk), block.pk)
+
+    first, repair, escalation = attempts
+    assert [(name, override) for name, _, override in attempts] == [
+        ('block_internals', None),
+        ('block_internals', None),
+        ('block_internals', 'deepseek-v4-pro'),
+    ]
+    assert 'validation_errors' not in first[1]
+    for _, payload, _ in (repair, escalation):
+        assert 'order' in str(payload['validation_errors'])
+        assert payload['previous_reply']['atoms'][0]['order'] == 2_147_483_648
+    assert any(
+        'operation=knowledge_tree.model_escalation success=True' in message
+        and 'deepseek-v4-pro' in message and 'B02' in message
+        for message in caplog.messages
+    )
+    block.refresh_from_db()
+    assert block.materialization_status == 'ready'
+    assert block.steps.exists()
 
 
 @pytest.mark.django_db(transaction=True)
