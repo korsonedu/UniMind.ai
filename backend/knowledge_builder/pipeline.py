@@ -1,4 +1,4 @@
-"""Build and publish mother trees, including in-place incremental grafts."""
+"""Build streaming trees, publish canonical imports and apply in-place grafts."""
 
 import json
 import logging
@@ -8,24 +8,18 @@ from time import monotonic
 from uuid import uuid4
 
 from billiard.exceptions import SoftTimeLimitExceeded
-from django.conf import settings
 from django.db import connection, transaction
 from django.utils import timezone
 
 from ai_assistant.models import ProjectSource
-from ai_assistant.services import dsh_generation
 from ai_assistant.services.facts.workbench_parsers import clean_resource_excerpt, flatten_toc_nodes
 from ai_assistant.services.ulr_config import ulr_enabled
 from ai_engine.observability import log_ai_operation, observe_background, runtime_observation
 from ai_engine.service import AICallError
-from ai_engine.transport import provider_scope
 
-from . import incremental_graft, mother_tree_engine, source_corpus
+from . import incremental_graft, source_corpus
 from .archetypes import get_profile
-from .build_state import (
-    CONTINUATION_KEY, WORKER_WINDOW_STOP, build_lock_key, can_claim_continuation, is_block_first_run,
-    pending_continuation,
-)
+from .build_state import WORKER_WINDOW_STOP, build_lock_key, can_recover_running_build, streaming_inputs
 from .canonical_ir import IR_VERSION, load_and_validate_canonical_ir, validate_result_storage
 from .exceptions import AIResponseError, InvariantViolationError, StaleBuildAttempt, WorkerTimeWindowExceeded
 from .graph_math import derive_step_anchored_interfaces
@@ -36,7 +30,6 @@ from .models import (
 from .source_alignment import MOTHER_TREE_EVIDENCE_REASON, _default_role_for_source, mark_lessons_for_new_evidence
 
 
-STAGE_NAMES = {name: name for name in mother_tree_engine.STAGE_NAMES}
 logger = logging.getLogger(__name__)
 MODULE_FIELDS = ('title', 'path', 'depth', 'order')
 ATOM_FIELDS = (
@@ -316,15 +309,13 @@ def _persist(build, result, *, corpus=None, sources=()):
     ])
 
 
-class BuildCheckpoint(dict):
+class BuildCheckpoint:
     def __init__(self, build, deadline=None):
         if build.run_id is None:
             raise InvariantViolationError('build checkpoint requires an active run')
-        super().__init__(build.checkpoint)
         self.build = build
         self.run_id = build.run_id
         self.deadline = deadline
-        self.replayed = True
         self.owner_checks = local()
 
     def _owner(self):
@@ -356,85 +347,6 @@ class BuildCheckpoint(dict):
             raise StaleBuildAttempt('build ownership changed')
         self.build.current_stage = name
 
-    def _write_snapshot(self, locked, value):
-        stages = value[mother_tree_engine.CHECKPOINT_KEY]['stages']
-        locked.checkpoint = value
-        locked.planned_blocks = len(stages.get('blocks_and_graph', {}).get('blocks', ()))
-        locked.completed_blocks = len(stages.get('block_internals', {}))
-        locked.last_progress_at = timezone.now()
-        locked.save(update_fields=['checkpoint', 'planned_blocks', 'completed_blocks', 'last_progress_at', 'updated_at'])
-        self.clear()
-        self.update(value)
-        self.replayed = False
-
-    def __setitem__(self, key, value):
-        with transaction.atomic():
-            locked = self._locked_owner()
-            snapshot = {key: value}
-            if CONTINUATION_KEY in locked.checkpoint:
-                snapshot[CONTINUATION_KEY] = locked.checkpoint[CONTINUATION_KEY]
-            self._write_snapshot(locked, snapshot)
-
-    @transaction.atomic
-    def begin_block(self, fingerprint, code):
-        self.check_window()
-        locked = self._locked_owner()
-        value = locked.checkpoint
-        saved = value[mother_tree_engine.CHECKPOINT_KEY]
-        stages = saved['stages']
-        internals = stages.get('block_internals', {})
-        graph = stages['blocks_and_graph']
-        predecessors = mother_tree_engine._predecessors(graph).get(code, ())
-        if (saved['fingerprint'] != fingerprint or code not in graph['generation_order']
-                or code in internals or not all(source in internals for source in predecessors)):
-            raise StaleBuildAttempt('block no longer matches the current checkpoint')
-        attempt_id = str(uuid4())
-        value.pop('active_block_attempt', None)  # Checkpoints from the serial worker.
-        value.setdefault('active_block_attempts', {})[code] = attempt_id
-        locked.save(update_fields=['checkpoint', 'updated_at'])
-        return attempt_id
-
-    @transaction.atomic
-    def save_block(self, fingerprint, code, attempt_id, generated):
-        locked = self._locked_owner()
-        value = locked.checkpoint
-        saved = value[mother_tree_engine.CHECKPOINT_KEY]
-        attempts = value.get('active_block_attempts', {})
-        if saved['fingerprint'] != fingerprint or attempts.get(code) != attempt_id:
-            raise StaleBuildAttempt('block attempt is no longer current')
-        saved['stages'].setdefault('block_internals', {})[code] = generated
-        del attempts[code]
-        self._write_snapshot(locked, value)
-        logger.info('Block saved build_id=%s block_code=%s attempt_id=%s', self.build.pk, code, attempt_id)
-
-    def pause(self, *, retry_delay=None):
-        from .tasks import dispatch_build_continuation
-
-        with transaction.atomic():
-            locked = self._owner().select_for_update().first()
-            if locked is not None:
-                checkpoint = locked.checkpoint
-                count = checkpoint.get(CONTINUATION_KEY, {}).get('count', 0)
-                schedule = count < settings.KNOWLEDGE_TREE_MAX_CONTINUATIONS
-                state = {'count': count + int(schedule)}
-                if schedule:
-                    state.update(token=str(self.run_id), dispatched=False)
-                    if retry_delay:
-                        state['not_before'] = timezone.now().timestamp() + retry_delay
-                checkpoint[CONTINUATION_KEY] = state
-                checkpoint.pop('active_block_attempts', None)
-                checkpoint.pop('active_block_attempt', None)
-                locked.status = KnowledgeTreeBuild.Status.PAUSED
-                locked.run_id = None
-                locked.stop_reason = WORKER_WINDOW_STOP
-                locked.error_message = ''
-                locked.save(update_fields=['status', 'run_id', 'stop_reason', 'error_message', 'checkpoint', 'updated_at'])
-                if schedule:
-                    dispatch_build_continuation(locked.pk, state['token'], using=locked._state.db)
-                logger.info('Build paused build_id=%s build_run_id=%s continuation_count=%s scheduled=%s',
-                            locked.pk, self.run_id, state['count'], schedule)
-        self.build.refresh_from_db()
-
     def stop(self, status, reason, message='', *, request_id=None):
         changed = self._owner().update(status=status, run_id=None, stop_reason=reason, error_message=message,
                                        updated_at=timezone.now())
@@ -444,81 +356,56 @@ class BuildCheckpoint(dict):
         self.build.refresh_from_db()
 
 
-def run_build(build_id, progress=None, *, redelivered=False, deadline=None, continuation=None):
+def run_build(build_id, progress=None, *, redelivered=False, deadline=None):
     if connection.vendor != 'postgresql':
-        return _run_build(build_id, progress, redelivered=redelivered, deadline=deadline, continuation=continuation)
+        return _run_build(build_id, progress, resume_running=False, deadline=deadline)
     # The database releases the session lock when the worker exits.
     key = build_lock_key(build_id)
     with connection.cursor() as cursor:
         cursor.execute('SELECT pg_try_advisory_lock(%s)', [key])
         if not cursor.fetchone()[0]:
-            if continuation is not None:
+            if not redelivered:
                 build = KnowledgeTreeBuild.objects.get(pk=build_id)
-                if not can_claim_continuation(build, continuation, redelivered=redelivered):
-                    return build
-            elif not redelivered:
-                build = KnowledgeTreeBuild.objects.only('status', 'requirements').get(pk=build_id)
-                if build.status in (KnowledgeTreeBuild.Status.PAUSED, KnowledgeTreeBuild.Status.CANCELLED):
-                    return build
-                if build.requirements.get('streaming_cold_start') and build.status != KnowledgeTreeBuild.Status.PENDING:
-                    return build
                 if build.status != KnowledgeTreeBuild.Status.PENDING:
-                    raise InvariantViolationError('build is already running')
+                    return build
             cursor.execute('SELECT pg_advisory_lock(%s)', [key])
     try:
-        return _run_build(build_id, progress, redelivered=redelivered, deadline=deadline, continuation=continuation)
+        return _run_build(build_id, progress, resume_running=redelivered, deadline=deadline)
     finally:
         with connection.cursor() as cursor:
             cursor.execute('SELECT pg_advisory_unlock(%s)', [key])
 
 
 @transaction.atomic
-def _claim_build(build_id, *, native, resume_running, continuation):
+def _claim_build(build_id, *, native, resume_running):
     statuses = KnowledgeTreeBuild.Status
     builds = KnowledgeTreeBuild.objects.filter(pk=build_id)
-    changes = dict(status=statuses.RUNNING, run_id=uuid4(), updated_at=timezone.now())
-    if native:
-        changes['requires_ulr'] = True
-    if continuation is not None:
-        build = builds.select_for_update().get()
-        if ((build.requires_ulr and not native)
-                or not can_claim_continuation(build, continuation, redelivered=resume_running)):
-            return build, False
-        build.checkpoint[CONTINUATION_KEY]['claimed_run_id'] = str(changes['run_id'])
-        changes['checkpoint'] = build.checkpoint
-        if builds.filter(status=build.status, run_id=build.run_id, updated_at=build.updated_at).update(**changes):
-            return builds.get(), True
-        return builds.get(), False
-    if builds.filter(status=statuses.PENDING).update(**changes):
-        return builds.get(), True
     build = builds.first()
     if build is None:
         raise InvariantViolationError('build must be PENDING to start')
-    if build.requirements.get('streaming_cold_start'):
-        if resume_running and build.status == statuses.RUNNING:
-            if builds.filter(status=statuses.RUNNING, run_id=build.run_id).update(**changes):
-                return builds.get(), True
-        return builds.get(), False
-    if build.status in (statuses.PAUSED, statuses.CANCELLED) or (resume_running and build.status == statuses.COMPLETED):
+    if build.status != statuses.PENDING and not (resume_running and can_recover_running_build(build)):
         return build, False
-    if resume_running and build.status == statuses.RUNNING and (build.requires_ulr or is_block_first_run(build)):
-        if build.checkpoint.get(CONTINUATION_KEY, {}).get('claimed_run_id') == str(build.run_id):
-            return build, False
-        if builds.filter(status=statuses.RUNNING, run_id=build.run_id).update(**changes):
-            return builds.get(), True
-        return builds.get(), False
-    raise InvariantViolationError('build must be PENDING to start')
+
+    changes = dict(status=statuses.RUNNING, run_id=uuid4(), updated_at=timezone.now())
+    if native:
+        changes['requires_ulr'] = True
+    if (build.requirements.get('streaming_cold_start') is not True
+            and (native or not build.requires_ulr)):
+        # Pending and manually resumed legacy builds have no streaming anchors.
+        # Their progress counters refer to a planner checkpoint, before graph rows existed.
+        requirements, learner_signal = streaming_inputs(build.requirements, {})
+        changes.update(
+            requirements=requirements, learner_signal=learner_signal, checkpoint={},
+            current_stage='', planned_blocks=0, completed_blocks=0, last_progress_at=None,
+        )
+    claimed = builds.filter(status=build.status, run_id=build.run_id).update(**changes)
+    return builds.get(), bool(claimed)
 
 
-def _run_build(build_id, progress, *, redelivered, deadline, continuation):
+def _run_build(build_id, progress, *, resume_running, deadline):
     native = ulr_enabled()
-    resume_running = redelivered and connection.vendor == 'postgresql'
-    build, claimed = _claim_build(build_id, native=native, resume_running=resume_running, continuation=continuation)
+    build, claimed = _claim_build(build_id, native=native, resume_running=resume_running)
     if not claimed:
-        if redelivered and (state := pending_continuation(build)):
-            from .tasks import dispatch_build_continuation
-
-            dispatch_build_continuation(build.pk, state['token'], using=build._state.db)
         return build
     logger.info('Build claimed build_id=%s build_run_id=%s', build.pk, build.run_id)
     with observe_background('ulr' if native else 'legacy', f'build:{build.pk}',
@@ -557,53 +444,9 @@ def _build_stages(build, progress, *, native, deadline):
             log_ai_operation('knowledge_tree.worker_guard', False, (monotonic() - started) * 1000, 'runtime_mismatch',
                              metadata={'kind': 'build_local', 'attempts': 0})
             raise InvariantViolationError('build requires an ULR worker')
-        if build.requirements.get('streaming_cold_start'):
-            from .streaming_seed import run_streaming_seed
+        from .streaming_seed import run_streaming_seed
 
-            return run_streaming_seed(build, checkpoint, stage)
-        if build.checkpoint.keys() - {CONTINUATION_KEY} and mother_tree_engine.CHECKPOINT_KEY not in build.checkpoint:
-            if build.checkpoint.get('version') != 1:
-                raise InvariantViolationError('unsupported knowledge build checkpoint')
-            # The previous engine's stage values cannot be replayed by the IR engine.
-            checkpoint.clear()
-        sources = _linked_sources(build)
-        corpus = source_corpus.build_corpus_from_project_sources(sources)
-        if build.grounding_mode == 'source_grounded' and (
-            not sources or any(not document.chunks for document in corpus.documents)
-        ):
-            raise InvariantViolationError(source_corpus.MISSING_SOURCE_TEXT)
-        block_concurrency = settings.KNOWLEDGE_TREE_BLOCK_CONCURRENCY
-        block_operation = mother_tree_engine.PROMPT_OPERATIONS['block_internals']
-        if connection.in_atomic_block or (not native and dsh_generation.enabled(block_operation)):
-            block_concurrency = 1
-        with provider_scope(deadline=deadline, check_active=checkpoint.check_owner):
-            result = mother_tree_engine.run_mother_tree_pipeline(
-                subject=build.subject, corpus=corpus, requirements=build.requirements,
-                archetype=build.archetype, requested_track=build.build_track,
-                checkpoint_store=checkpoint, on_stage=lambda name: stage(STAGE_NAMES[name]),
-                on_block_start=checkpoint.begin_block, on_block_complete=checkpoint.save_block,
-                block_concurrency=block_concurrency,
-            )
-        checkpoint.check_window()
-        _persist(build, result, corpus=corpus, sources=sources)
-        logger.info('Build published build_id=%s build_run_id=%s completed_blocks=%d',
-                    build.pk, checkpoint.run_id, build.completed_blocks)
-        online_mount = getattr(settings, 'UNIMIND_KB_ONLINE_AUTO_MOUNT', False)
-        try:
-            from .block_study import auto_mount_internal_resources
-            from .public_asset_service import auto_mount_public_assets
-            with transaction.atomic():
-                auto_mount_internal_resources(build)
-                auto_mount_public_assets(build)
-            if online_mount:
-                from .public_asset_discovery import auto_discover_and_mount_public_assets
-                auto_discover_and_mount_public_assets(build)
-        except Exception:
-            logger.exception('Initial resource matching failed for build %s', build.pk)
-        if native and checkpoint.replayed and not online_mount:
-            log_ai_operation('knowledge_tree.checkpoint_publication', True, (monotonic() - started) * 1000,
-                             metadata={'kind': 'build_local', 'attempts': 0})
-        return build
+        return run_streaming_seed(build, checkpoint, stage)
     except StaleBuildAttempt:
         build.refresh_from_db()
         return build
@@ -612,7 +455,7 @@ def _build_stages(build, progress, *, native, deadline):
         if isinstance(exc, (WorkerTimeWindowExceeded, SoftTimeLimitExceeded)) or (
             reason == 'attempt_deadline_exceeded' and checkpoint.expired()
         ):
-            checkpoint.pause(retry_delay=getattr(exc, 'retry_delay', None))
+            checkpoint.stop(KnowledgeTreeBuild.Status.PAUSED, WORKER_WINDOW_STOP)
             return build
         # Preserve the original exception at the orchestration boundary.
         failure = exc

@@ -391,12 +391,11 @@ def test_dsh_knowledge_draft_projects_legacy_fields_before_local_validation(sett
     settings.UNIMIND_DSH_PYTHON = sys.executable
     settings.UNIMIND_DSH_STATE_DIR = str(tmp_path)
     settings.UNIMIND_DSH_FIXTURE_URL = 'http://127.0.0.1:50000/v1/messages'
-    legacy = {
-        'modules': [{'code': 'M1', 'parent_code': '', 'title': '路由 > 常规',
-                     'path': '路由 > 常规', 'depth': 1, 'order': 0.0}],
-        'blocks': [{'code': 'B1', 'module_code': 'M1', 'short_title': '常规路由', 'core_question': '如何路由？',
-                    'is_entry_block': True, 'source_node_refs': []}],
-    }
+    legacy = {'remove': [], 'upsert': [{
+        'from_atom': 'B01-A1', 'to_atom': 'B01-A2', 'edge_strength': 'strong',
+        'relation_label': '前置', 'rationale': '先识别 IP 前缀，再选择路由。',
+        'confidence': 0.9, 'similarity': 0,
+    }]}
     requests = []
     deadline = monotonic() + 30
 
@@ -419,17 +418,18 @@ def test_dsh_knowledge_draft_projects_legacy_fields_before_local_validation(sett
 
     monkeypatch.setattr(fixed_tasks.subprocess, 'Popen', Process)
     caplog.set_level('INFO', logger='ai_engine.observability')
-    options = dict(max_attempts=1, model_override='deepseek-v4-pro', deadline=deadline, request_id='dsh-draft-test')
-    assert ask('plan_blocks', {'subject': '网络'}, **options) == legacy
+    options = dict(operation='knowledge_tree_block', max_attempts=1, model_override='deepseek-v4-pro',
+                   deadline=deadline, request_id='dsh-draft-test')
+    assert ask('repair_block_edges', {'subject': '网络'}, **options) == legacy
     policy = requests[0]['context']['model_policy']
     assert (policy['model'], policy['tier'], policy['deadline']) == ('deepseek-v4-pro', 'pro', deadline)
-    module_schema = requests[0]['context']['tools'][0]['function']['parameters']['properties']['modules']['items']
-    assert module_schema['additionalProperties'] is True and 'path' not in module_schema['properties']
+    edge_schema = requests[0]['context']['tools'][0]['function']['parameters']['properties']['upsert']['items']
+    assert edge_schema['additionalProperties'] is True and 'similarity' not in edge_schema['properties']
     assert any('projected_fields' in row.message and 'dsh-draft-test' in row.message for row in caplog.records)
 
-    legacy['blocks'][0]['invented_field'] = True
+    legacy['upsert'][0]['invented_field'] = True
     with pytest.raises(AIResponseError, match='invented_field') as raised:
-        ask('plan_blocks', {'subject': '网络'}, **options)
+        ask('repair_block_edges', {'subject': '网络'}, **options)
     assert raised.value.parsed_payload == legacy and raised.value.request_id == 'dsh-draft-test'
 
     cleanup = []
@@ -467,9 +467,9 @@ def test_dsh_knowledge_draft_projects_legacy_fields_before_local_validation(sett
     monkeypatch.setattr(fixed_tasks.os, 'killpg', killpg)
     monkeypatch.setattr(fixed_tasks.subprocess, 'Popen', CancelledProcess)
     with pytest.raises(StaleBuildAttempt, match='已取消'):
-        ask('plan_blocks', {'subject': '网络'}, check_active=check_active, **options)
+        ask('repair_block_edges', {'subject': '网络'}, check_active=check_active, **options)
     cleanup.clear()
     timed_out = True
     with pytest.raises(StructuredProviderFailure) as interrupted:
-        ask('plan_blocks', {'subject': '网络'}, **options)
+        ask('repair_block_edges', {'subject': '网络'}, **options)
     assert interrupted.value.error_category == 'attempt_deadline_exceeded'

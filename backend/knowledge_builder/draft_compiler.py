@@ -8,22 +8,19 @@ import unicodedata
 
 from jsonschema import Draft202012Validator, ValidationError
 
-from .canonical_ir import normalize_modules
-from .exceptions import InvariantViolationError
 from .schemas import schema_for
 
 
 MAX_ORDER = 2_147_483_647
-BLOCK_DRAFTS = {
+NORMALIZED_DRAFTS = {
     "block_internals", "grounded_block_internals", "block_atoms_and_edges",
     "block_plan_and_interfaces", "repair_block_interfaces", "repair_block_edges",
 }
-NORMALIZED_DRAFTS = BLOCK_DRAFTS | {"plan_blocks", "plan_source_blocks"}
 LOCAL_ID = re.compile(r"A[1-9][0-9]*\Z")
 SUMMARY_ID = re.compile(r"\[([^\[\]\n]+)\]|\{([^{}\n]+)\}")
 MACHINE_FIELDS = {
     "id", "code", "parent_code", "module_code", "from_atom", "to_atom", "from_atom_code", "to_atom_code",
-    "from_block", "to_block", "cite_key", "evidence_chunk_keys", "source_node_refs", "core_atoms", "extension_atoms",
+    "from_block", "to_block", "cite_key", "evidence_chunk_keys", "core_atoms", "extension_atoms",
     "cognitive_level", "edge_strength", "goal_type", "interface_role", "kind", "overview_role", "role",
 }
 
@@ -77,46 +74,6 @@ def _remove_echo(row, key, path, projected, matches, message):
 
 def _without_echoes(row, echoes):
     return {key: value for key, value in row.items() if key not in echoes}
-
-
-def _normalize_planning(reply, context, grounded, projected):
-    module_echoes = {"path", "depth", "order"}
-    modules = reply.get("modules")
-    derived = {}
-    if isinstance(modules, list) and modules and all(isinstance(row, dict) for row in modules):
-        slim = [_without_echoes(row, module_echoes) for row in modules]
-        # Resolve actual paths before checking either the length or echoed values.
-        if all(all(isinstance(row.get(field), str) for field in ("code", "parent_code", "title")) for row in slim):
-            try:
-                derived = {row["code"]: row for row in normalize_modules(slim)}
-            except InvariantViolationError as exc:
-                raise ValidationError(str(exc), path=("modules",), validator="module_ancestry") from exc
-        if any(len(module["path"]) > 500 for module in derived.values()):
-            raise ValidationError("normalized module paths must be at most 500 characters", path=("modules",),
-                                  validator="maxLength")
-    for index, row in _rows(reply, "modules"):
-        path = ("modules", index)
-        expected = derived.get(row.get("code")) if isinstance(row.get("code"), str) else None
-        if expected is not None:
-            _remove_echo(row, "path", path, projected, lambda value: value == expected["path"],
-                         "must match the module ancestry")
-            _remove_echo(row, "depth", path, projected,
-                         lambda value: _bounded_integer(value, 1) and _whole_int(value) == expected["depth"],
-                         "must match the module ancestry")
-        _remove_echo(row, "order", path, projected, _bounded_integer, "must be a PostgreSQL non-negative integer")
-    refs = {_identifier(node["source_node_ref"]): node["source_node_ref"] for node in context.get("source_nodes", ())}
-    for index, row in _rows(reply, "blocks"):
-        path = ("blocks", index)
-        _remove_echo(row, "is_entry_block", path, projected, lambda value: type(value) is bool,
-                     "must be a boolean when supplied")
-        _remove_echo(row, "order", path, projected, _bounded_integer, "must be a PostgreSQL non-negative integer")
-        if not grounded:
-            _remove_echo(row, "source_node_refs", path, projected, lambda value: value == [],
-                         "an ungrounded block cannot claim source nodes")
-        elif isinstance(row.get("source_node_refs"), list):
-            row["source_node_refs"] = [
-                refs.get(ref, ref) if isinstance(ref, str) else ref for ref in row["source_node_refs"]
-            ]
 
 
 def _predecessor_owners(predecessors):
@@ -236,25 +193,22 @@ def normalize_draft(name, reply, context, *, validate=True, on_projection=None):
     if name in NORMALIZED_DRAFTS and isinstance(reply, dict):
         reply = _normalize_fields(reply)
         projected = []
-        if name in {"plan_blocks", "plan_source_blocks"}:
-            _normalize_planning(reply, context, name == "plan_source_blocks", projected)
-        else:
-            properties = schema_for(name, context)["properties"]
-            atom_properties = properties.get("atoms", {}).get("items", {}).get("properties", {})
-            if "atoms" in reply and atom_properties:
-                _normalize_atoms(reply, context, "citations" in atom_properties, projected)
-            if "plan" in properties:
-                _normalize_plan(reply, projected)
-            if "interface_bindings" in reply and ("interface_bindings" in properties or "plan" in properties):
-                _normalize_interfaces(name, reply, context, projected)
-            for key in ("atom_edges", "remove", "upsert"):
-                if key in properties and isinstance(reply.get(key), list):
-                    if key != "remove":
-                        for index, row in _rows(reply, key):
-                            _remove_echo(row, "similarity", (key, index), projected,
-                                         lambda value: type(value) in (int, float) and value == 0,
-                                         "must be the uncomputed similarity 0")
-                    reply[key] = _unique(reply[key])
+        properties = schema_for(name, context)["properties"]
+        atom_properties = properties.get("atoms", {}).get("items", {}).get("properties", {})
+        if "atoms" in reply and atom_properties:
+            _normalize_atoms(reply, context, "citations" in atom_properties, projected)
+        if "plan" in properties:
+            _normalize_plan(reply, projected)
+        if "interface_bindings" in reply and ("interface_bindings" in properties or "plan" in properties):
+            _normalize_interfaces(name, reply, context, projected)
+        for key in ("atom_edges", "remove", "upsert"):
+            if key in properties and isinstance(reply.get(key), list):
+                if key != "remove":
+                    for index, row in _rows(reply, key):
+                        _remove_echo(row, "similarity", (key, index), projected,
+                                     lambda value: type(value) in (int, float) and value == 0,
+                                     "must be the uncomputed similarity 0")
+                reply[key] = _unique(reply[key])
         if projected and on_projection:
             on_projection(len(projected))
     if validate:

@@ -20,9 +20,6 @@ draft_request_observation = ContextVar('knowledge_builder_draft_request_observat
 # Keep only shared context in the system message so variable task details follow the cache prefix.
 BUILD_PREFIX_KEYS = ('subject', 'requirements', 'profile', 'track')
 SYSTEM_PREFIX_KEYS = {
-    'plan_blocks': (*BUILD_PREFIX_KEYS, 'scale_budget'),
-    'plan_source_blocks': (*BUILD_PREFIX_KEYS, 'scale_budget'),
-    'interblock_review': (*BUILD_PREFIX_KEYS, 'modules', 'blocks'),
     'block_internals': BUILD_PREFIX_KEYS,
     'grounded_block_internals': BUILD_PREFIX_KEYS,
     'block_atoms_and_edges': BUILD_PREFIX_KEYS,
@@ -40,7 +37,6 @@ _MICRO_LESSON_ATOM_KEYS = (
     'style', 'prerequisite_atoms', 'grounding_mode', 'source_excerpts',
 )
 GROUNDED_PROMPT_BASE = {
-    'plan_source_blocks': 'plan_blocks',
     'grounded_block_internals': 'block_internals',
 }
 

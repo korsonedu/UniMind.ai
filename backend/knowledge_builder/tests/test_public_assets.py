@@ -12,6 +12,10 @@ from knowledge_builder.public_asset_resolvers import (
     load_seed_public_assets as real_load_seeds,
     search_wikipedia_concepts as real_search_wiki,
 )
+from knowledge_builder.tests.streaming_fixtures import (
+    calculus_streaming_model,  # noqa: F401
+    finish_streaming_build,
+)
 
 
 pytestmark = [pytest.mark.django_db,
@@ -395,15 +399,13 @@ def test_album_import_preserves_all_published_episodes(tree, auth_client):
 
 
 @override_settings(UNIMIND_CONTENT_INSTITUTION_ID='global')
-def test_pipeline_reuses_imported_three_tracks_without_marketplace(
-        tree, user, monkeypatch, isolated_public_catalog):
-    from ai_engine.ai_service import AIService
+def test_streaming_build_reuses_imported_three_tracks_without_marketplace(
+    tree, user, monkeypatch, isolated_public_catalog, calculus_streaming_model, django_capture_on_commit_callbacks,
+):
     from knowledge_builder.pipeline import create_build, run_build
     from knowledge_builder.public_asset_service import import_tree_public_asset
-    from knowledge_builder.tests.test_pipeline_e2e import SemanticFixture
     from quizzes.models import MarketplaceListing
-    fixture = SemanticFixture()
-    monkeypatch.setattr(AIService, 'structured_output', fixture.ai)
+
     spine = series_data()
     # The fixture's generated atoms give the imported resources matching topics.
     spine['segments'][0]['title'] = '极限能力1'
@@ -416,10 +418,10 @@ def test_pipeline_reuses_imported_three_tracks_without_marketplace(
                    source_kind='wikipedia', asset_track='wiki', topic_keywords=['连续性能力1'])
     MarketplaceListing.objects.create(title='极限能力1公开课', subject=tree.subject,
         content_type='course', status='published', license_type='free')
-    stages = []
-    built = run_build(create_build(tree.subject, created_by=user).pk, progress=stages.append)
+    built = run_build(create_build(tree.subject, created_by=user).pk)
+    assert built.status == 'STREAMING' and not built.block_resources.exists()
+    finish_streaming_build(built, django_capture_on_commit_callbacks)
     assert built.status == 'COMPLETED'
-    assert stages == ['dispatch', 'blocks_and_graph', 'block_internals', 'publication']
     resources = built.block_resources.all()
     assert {'spine', 'spotlight', 'wiki'} <= set(resources.values_list('asset_track', flat=True))
     assert {imported['public_asset'].pk, spotlight.pk, wiki.pk} <= set(

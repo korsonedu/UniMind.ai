@@ -1,3 +1,0 @@
-当前规划以 sources 与 source_nodes 中的目录和摘要为依据。按共同讲授的问题归并不同来源的章节，优先覆盖 requirements.scope_inclusions 指定的范围，并依目标深度安排其余资料。
-
-每个块还须填写 source_node_refs。把 source_nodes 中每个 source_node_ref 原样分配给一个且仅一个知识块，每块至少分到一个。该节点下的原文切片会随节点一起分配。沿目录标题和摘要核对所有资料节点的归属，合并相近资料节点以控制块数。

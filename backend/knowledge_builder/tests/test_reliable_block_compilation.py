@@ -10,9 +10,8 @@ from knowledge_builder.block_internals import generate_block_internals
 from knowledge_builder.canonical_ir import load_and_validate_canonical_ir
 from knowledge_builder.draft_compiler import compile_atom_edges, compile_atoms, normalize_draft
 from knowledge_builder.exceptions import PipelineRepairExhaustedError
+from knowledge_builder.tests.build_fixtures import PROFILE, BlockFirstModel, local_edge
 from knowledge_builder.tests.test_block_internals import _chunk
-from knowledge_builder.tests.test_mother_tree_engine import BlockFirstModel, PROFILE, local_edge
-from knowledge_builder.tests.test_pipeline_e2e import SemanticFixture
 
 
 BLOCK = {
@@ -132,18 +131,6 @@ def test_draft_normalization_and_compilation_preserve_unicode_math_in_teaching_t
         assert compiled["plan"]["narrative_summary"] == summary
     assert result["plan"]["steps"][0]["intra_lines"][0]["reason"] == sentence
     assert normalized["interface_bindings"][0]["bridge_explanation"] == result["interfaces"][0]["bridge_explanation"] == sentence
-
-
-def test_planning_preserves_unicode_math_in_titles_and_module_paths():
-    reply = {
-        "modules": [{"code": "Ｍ１", "title": "理解 H₂O 与 α₁", "parent_code": "", "path": "理解 H₂O 与 α₁"}],
-        "blocks": [{"code": "Ｂ１", "module_code": "Ｍ１", "short_title": "推导 σ²", "core_question": "如何求 x₁²？"}],
-    }
-
-    normalized = normalize_draft("plan_blocks", reply, {})
-
-    assert normalized["modules"] == [{"code": "M1", "title": "理解 H₂O 与 α₁", "parent_code": ""}]
-    assert normalized["blocks"] == [{"code": "B1", "module_code": "M1", "short_title": "推导 σ²", "core_question": "如何求 x₁²？"}]
 
 
 @pytest.mark.parametrize(("field", "value"), [("to_block", "OTHER"), ("unexpected_guide", True),
@@ -518,83 +505,3 @@ def test_length_truncation_generates_validated_atoms_before_requesting_plan_and_
 
     assert generate(call, predecessors=PREDECESSORS) == generate(lambda *_: valid, predecessors=PREDECESSORS)
     assert calls == ["block_internals", "block_atoms_and_edges", "block_plan_and_interfaces"]
-
-
-@pytest.mark.django_db
-def test_semantic_drafts_checkpoint_assemble_and_publish_with_the_same_ir(monkeypatch, settings, caplog):
-    from ai_engine.service import AIEngine
-    from knowledge_builder import mother_tree_engine, pipeline
-
-    settings.UNIMIND_LEARNING_RUNTIME = "ulr"
-    settings.UNIMIND_KB_ONLINE_AUTO_MOUNT = False
-    fixture = SemanticFixture()
-    requests = []
-    actual_write = pipeline._write_graph
-
-    def provider(messages, *, tools, operation, **kwargs):
-        tool = tools[0]["function"]
-        name = tool["name"]
-        system, user = [message["content"] for message in messages]
-        local = json.loads(user.split("\n", 1)[1])
-        if name == "repair_block_interfaces":
-            assert local["block"]["code"] == "B03"
-            assert set(tool["parameters"]["properties"]) == {"interface_bindings"}
-            assert any("unknown_binding_field" in issue.get("unexpected_keys", [])
-                       for issue in local["validation_errors"] if isinstance(issue, dict))
-            payload = {"interface_bindings": [{
-                "from_atom": local["predecessors"][0]["core_atoms"][-1]["code"],
-                "to_atom": local["plan"]["steps"][-1]["core_atoms"][0],
-                "interface_role": "prerequisite_handoff", "bridge_explanation": "把前块能力用于后块的具体动作。",
-            }]}
-        else:
-            payload = fixture.ai(tool_name=name, operation=operation, raise_on_error=True,
-                                 system_prompt=system, user_prompt=user)
-        if name == "plan_blocks":
-            for row in payload["modules"]:
-                del row["order"], row["depth"], row["path"]
-            payload["modules"][0]["title"] = "路由 > 常规"
-            for row in payload["blocks"]:
-                del row["is_entry_block"], row["source_node_refs"]
-        if name == "block_internals":
-            payload = slim_reply(payload)
-            # The provider intermittently echoes this deterministic field.
-            if payload.get("interface_bindings"):
-                payload["interface_bindings"][0]["to_block"] = local["block"]["code"]
-                if local["block"]["code"] == "B03":
-                    payload["interface_bindings"][0]["unknown_binding_field"] = "模型擅自添加"
-            atom_schema = tool["parameters"]["properties"]["atoms"]["items"]["properties"]
-            assert {"code", "module_code", "parent_path", "order", "evidence_chunk_keys", "evidence_roles"}.isdisjoint(
-                atom_schema
-            )
-            assert ("interface_bindings" in tool["parameters"]["properties"]) == bool(local["predecessors"])
-        requests.append(name)
-        return {"choices": [{"finish_reason": "tool_calls", "message": {"tool_calls": [
-            {"id": "slim-fixture", "function": {"name": name, "arguments": json.dumps(payload)}},
-        ]}}]}
-
-    def write(build, result):
-        build.refresh_from_db()
-        checkpoint = build.checkpoint[mother_tree_engine.CHECKPOINT_KEY]["stages"]
-        canonical = load_and_validate_canonical_ir(checkpoint["publication"])
-        assert canonical.to_dict() == result.to_dict()
-        for block in result.blocks:
-            saved = checkpoint["block_internals"][block["code"]]
-            assert all(atom["parent_path"] for atom in saved["atoms"])
-            assert [step["step_index"] for step in saved["plan"]["steps"]] == [1, 2]
-            assert saved["plan"]["steps"][0]["intra_lines"][0]["kind"] == "progression"
-        return actual_write(build, result)
-
-    monkeypatch.setattr(AIEngine, "call_provider", provider)
-    monkeypatch.setattr(pipeline, "_write_graph", write)
-    caplog.set_level("INFO", logger="ai_engine.observability")
-    build = pipeline.create_build("最小草稿发布")
-    result = pipeline.run_build(build.pk)
-    assert result.status == "COMPLETED" and not result.checkpoint
-    assert requests.count("block_internals") == result.blocks.count() == 10
-    assert requests.count("repair_block_interfaces") == 1
-    assert result.atoms.count() == 30 and result.atom_edges.count() == 20
-    assert result.cross_block_interfaces.count() == 9
-    assert any("projected_fields" in record.message for record in caplog.records)
-    module = result.modules.get(code="M1")
-    assert module.title == module.path == "路由 > 常规"
-    assert {atom.parent_path for atom in result.atoms.filter(module=module)} == {module.path}
