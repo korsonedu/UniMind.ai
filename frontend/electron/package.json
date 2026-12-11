@@ -1,6 +1,6 @@
 {
   "name": "unimind-desktop",
-  "version": "2.6.7",
+  "version": "2.6.8",
   "private": true,
   "description": "UniMind Electron thin shell",
   "author": "Korson",
@@ -10,6 +10,7 @@
     "version:sync": "node scripts/sync-version.cjs",
     "precompile": "npm run version:sync",
     "compile": "esbuild main.ts --bundle --platform=node --format=cjs --target=node20 --external:electron --external:electron-updater --outfile=dist/main.cjs && esbuild security.test.ts --bundle --platform=node --format=cjs --target=node20 --outfile=dist/security.test.cjs && esbuild preload.ts --bundle --platform=node --format=cjs --target=node20 --external:electron --outfile=dist/preload.cjs",
+    "postcompile": "node scripts/build-selection-helper.cjs",
     "typecheck": "tsc --noEmit",
     "test": "node --test dist/security.test.cjs",
     "build": "npm run compile && npm run typecheck && npm test",

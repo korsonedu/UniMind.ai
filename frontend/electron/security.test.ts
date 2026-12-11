@@ -1,6 +1,35 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { isLoopbackSource, sameOrigin, validResource, validSource } from './security';
+import { nativeSelectionEnabled, selectionBarPosition, selectionEnabled, selectionGesture, selectionText } from './selection';
+
+test('selection is opt-in and accessibility only gates the macOS helper', () => {
+  assert.equal(selectionEnabled({ floatingAssistant: true }), false);
+  assert.equal(selectionEnabled({ floatingAssistant: false, floatingSelectionBar: true }), false);
+  const enabled = selectionEnabled({ floatingAssistant: true, floatingSelectionBar: true });
+  assert.equal(enabled, true);
+  assert.equal(nativeSelectionEnabled('darwin', enabled, false), false);
+  assert.equal(nativeSelectionEnabled('darwin', false, true), false);
+  assert.equal(nativeSelectionEnabled('darwin', enabled, true), true);
+  assert.equal(nativeSelectionEnabled('win32', enabled, true), false);
+});
+
+test('selection requires a drag or double click and at least two characters', () => {
+  const start = { x: 8, y: 9 };
+  assert.equal(selectionGesture(start, { x: 9, y: 9 }, 1), false);
+  assert.equal(selectionGesture(start, start, 2), true);
+  assert.equal(selectionGesture(start, { x: 8, y: 17 }, 1), true);
+  for (const value of [null, '\n ', '字', '😀']) assert.equal(selectionText(value), '');
+  assert.equal(selectionText('  划词\n第二行 '), '划词\n第二行');
+  assert.equal(selectionText('文'.repeat(5000)).length, 4000);
+});
+
+test('the selection bar stays next to the pointer within the current screen', () => {
+  const workArea = { x: -800, y: 25, width: 800, height: 600 };
+  assert.deepEqual(selectionBarPosition({ x: -400, y: 300 }, workArea, 220, 56), { x: -510, y: 302 });
+  assert.deepEqual(selectionBarPosition({ x: -5, y: 620 }, workArea, 220, 56), { x: -220, y: 562 });
+  assert.deepEqual(selectionBarPosition({ x: -799, y: 25 }, workArea, 220, 56), { x: -800, y: 27 });
+});
 
 test('navigation stays on the app origin', () => {
   const source = 'https://unimind-ai.com/xiaoyu';

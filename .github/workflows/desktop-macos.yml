@@ -49,6 +49,8 @@ jobs:
           }
           fs.writeFileSync('mac-build-info.json', JSON.stringify({version, source_commit:cp.execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(), platform:'macos-arm64', signature:'ad-hoc', notarized:false, packaged_code_matches:true, hashes}, null, 2));
           JS
+          lipo release/desktop-*/mac-arm64/UniMind.app/Contents/MacOS/selection-helper -verify_arch arm64
+          codesign --verify --strict release/desktop-*/mac-arm64/UniMind.app/Contents/MacOS/selection-helper
           codesign --verify --deep --strict release/desktop-*/mac-arm64/UniMind.app
       - uses: actions/upload-artifact@v4
         with:

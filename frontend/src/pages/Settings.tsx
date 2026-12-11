@@ -97,7 +97,7 @@ export const Settings: React.FC = () => {
     .filter(item => {
       const keywords = item.id === 'learning' && !showPracticeSettings ? '课程 倍速 字幕' : item.keywords;
       const floating = window.unimindDesktop && (item.id === 'general' || item.id === 'shortcuts')
-        ? '全局小宇浮窗 截屏 剪贴板' : '';
+        ? '全局小宇浮窗 截屏 剪贴板 划词 选中文本 辅助功能' : '';
       return `${t(item.label)} ${t(keywords)} ${keywords} ${t(floating)} ${floating}`.toLowerCase().includes(query.trim().toLowerCase());
     });
   const current = filtered.find(item => item.id === section) || filtered[0];

@@ -61,7 +61,8 @@ function formatNoteTimestamp(iso: string) {
 export default function NotesPage() {
   useLocale();
   const { id } = useParams();
-  const params = new URLSearchParams(useLocation().search);
+  const location = useLocation();
+  const params = new URLSearchParams(location.search);
   const createOnOpen = params.get('new') === '1';
   const citedLine = citationLine(params.get('line'));
   const citedVersion = citationLine(params.get('version'));
@@ -256,21 +257,23 @@ export default function NotesPage() {
     if (id) navigate('/notes');
   };
   const createNote = () => void run(async () => {
-    const created = await notesApi.create(folder && folder !== 'unfiled' ? Number(folder) : null);
+    const noteText = createOnOpen ? location.state?.noteText : undefined;
+    const created = await notesApi.create(folder && folder !== 'unfiled' ? Number(folder) : null,
+      typeof noteText === 'string' ? { content: noteText } : undefined);
     setView('all'); reload(); navigate(`/notes/${created.id}`, { replace: createOnOpen }); setMobileView('editor');
   });
   const createNoteRef = useRef(createNote);
   useLayoutEffect(() => { createNoteRef.current = createNote; });
-  const newNoteRequested = useRef(false);
+  const newNoteRequested = useRef<string>(null);
   useEffect(() => {
-    if (!createOnOpen || newNoteRequested.current || id) return;
+    if (!createOnOpen || newNoteRequested.current === location.key || id) return;
     const timer = window.setTimeout(() => {
-      newNoteRequested.current = true;
+      newNoteRequested.current = location.key;
       if (!navigator.onLine) { toast.error(t('离线时暂不能新建笔记，请联网后重试。')); return; }
       createNoteRef.current();
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [id, createOnOpen]);
+  }, [id, createOnOpen, location.key]);
   const createNotebook = () => setDialog({ title: t('新建笔记本'), initialValue: '', confirmText: t('创建'), onConfirm: name => void run(async () => {
     const book = await notesApi.createNotebook(name, folder && folder !== 'unfiled' ? Number(folder) : null);
     setFolder(String(book.id)); setView('all'); reload();

@@ -9,6 +9,7 @@ files:
   - package.json
   - desktop-update.json
 asar: true
+afterPack: ./scripts/build-selection-helper.cjs
 mac:
   category: public.app-category.education
   target:
