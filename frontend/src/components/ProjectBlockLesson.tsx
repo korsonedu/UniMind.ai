@@ -1,12 +1,14 @@
 import { useEffect, useId, type ComponentProps, type ReactNode } from 'react';
-import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { t, useLocale } from '@/i18n';
 import {
-  atomMicroLessonMutationKey, atomMicroLessonQuickCheck, generateAtomMicroLesson, getAtomMicroLesson,
-  readyAtomMicroLesson, reportLearnerSignal, resolvePublicAssetLink,
+  atomMicroLessonQuickCheck,
+  hasAtomMicroLessonScaffold,
+  readyAtomMicroLesson, reportLearnerSignal, resolvePublicAssetLink, zenMicroLessonStyle,
 } from '@/lib/knowledgeBuilderApi';
+import { useAtomMicroLessonGeneration, useAtomMicroLessonQuery, useStartAtomMicroLesson } from '@/hooks/useAtomMicroLesson';
 import { useAuthStore } from '@/store/useAuthStore';
-import type { BlockStep, KnowledgeTreeBuildDetail, LearningBlock, MicroLessonQuickCheck, TreeAtomPoint } from '@/types/knowledgeBuilder';
+import type { BlockStep, KnowledgeTreeBuildDetail, LearnerLevel, LearningBlock, MicroLessonQuickCheck, MicroLessonStyle, TreeAtomPoint } from '@/types/knowledgeBuilder';
+import { MicroLessonUpgrade } from './MicroLessonUpgrade';
 import { ProjectBlockLessonBody } from './ProjectBlockLessonBody';
 import { ProjectBlockStageFlow } from './stages/ProjectBlockStageFlow';
 
@@ -22,6 +24,10 @@ type Props = {
   step: BlockStep;
   atom: TreeAtomPoint;
   active: boolean;
+  learnerLevel?: LearnerLevel;
+  projectId?: number;
+  style?: MicroLessonStyle;
+  requireScaffold?: boolean;
   canSend: boolean;
   onSend: (text: string) => void;
   checkAttempt?: QuickCheckAttempt;
@@ -81,40 +87,28 @@ export function ProjectBlockLesson(props: Props | (ComponentProps<typeof Project
   return <ProjectBlockLessonContent {...props} />;
 }
 
-function ProjectBlockLessonContent({ tree, block, step, atom, active, canSend, onSend, checkAttempt, onCheckAttempt, renderActions }: Props) {
+function ProjectBlockLessonContent({ tree, block, step, atom, active, learnerLevel, projectId, style = zenMicroLessonStyle(tree), requireScaffold, canSend, onSend, checkAttempt, onCheckAttempt, renderActions }: Props) {
   useLocale();
   const userId = useAuthStore(state => state.user?.id);
-  const queryClient = useQueryClient();
-  const queryKey = ['knowledge-atom-micro-lesson', userId, tree.id, atom.id];
-  const mutationKey = atomMicroLessonMutationKey(userId, tree.id, atom.id);
-  const mutationFilter = { mutationKey, exact: true };
-  const lessonQuery = useQuery({
-    queryKey,
-    queryFn: ({ signal }) => getAtomMicroLesson(tree.id, atom.id, signal),
-    enabled: active,
-    staleTime: 60_000,
-    refetchInterval: query => query.state.data?.status === 'generating' && !query.state.error ? 2000 : false,
-  });
-  const generating = useIsMutating(mutationFilter) > 0;
-  const { mutate: generate, isIdle: generationIdle, isError: generationFailed } = useMutation({
-    mutationKey,
-    mutationFn: (regenerate: boolean) => generateAtomMicroLesson(tree.id, atom.id, { regenerate, style: 'intuition' }),
-    onSuccess: async data => {
-      await queryClient.cancelQueries({ queryKey, exact: true });
-      queryClient.setQueryData(queryKey, data);
-    },
-  });
+  const lessonQuery = useAtomMicroLessonQuery(userId, tree.id, atom.id, learnerLevel, style, active);
+  const { generate, generating, generationIdle, generationFailed } = useAtomMicroLessonGeneration(userId, tree.id, atom.id, learnerLevel, style);
 
   const storedLesson = lessonQuery.data;
-  const lesson = readyAtomMicroLesson(storedLesson);
-  const serverGenerating = storedLesson?.status === 'generating' && !lessonQuery.isError;
+  const availableLesson = lessonQuery.lesson;
+  const lesson = !requireScaffold || availableLesson?.upgrade_available || hasAtomMicroLessonScaffold(availableLesson)
+    ? readyAtomMicroLesson(availableLesson) : undefined;
+  const refreshing = generating || lessonQuery.polling;
+  const refreshFailed = generationFailed || !!lesson?.error_message;
   const shouldGenerate = active && !!storedLesson && !lesson && !lessonQuery.isError
-    && storedLesson.status !== 'generating' && storedLesson.status !== 'failed' && generationIdle && !generating;
+    && storedLesson.status !== 'generating' && storedLesson.status !== 'failed' && !storedLesson.error_message && !generating
+    && (storedLesson.exists ? generationIdle : !generationFailed);
   useEffect(() => {
-    if (shouldGenerate && !queryClient.isMutating({ mutationKey: atomMicroLessonMutationKey(userId, tree.id, atom.id), exact: true })) {
-      generate(storedLesson?.exists === true);
-    }
-  }, [atom.id, generate, queryClient, shouldGenerate, storedLesson?.exists, tree.id, userId]);
+    if (shouldGenerate) generate(storedLesson?.exists === true);
+  }, [generate, shouldGenerate, storedLesson?.exists]);
+
+  useStartAtomMicroLesson({
+    buildId: tree.id, atomId: atom.id, projectId, blockId: block.id, lessonVersion: lesson?.version,
+  }, active && !!lesson);
 
   const check = atomMicroLessonQuickCheck(lesson);
   const checkIdentity = check && JSON.stringify([
@@ -123,11 +117,10 @@ function ProjectBlockLessonContent({ tree, block, step, atom, active, canSend, o
   const attempt = checkAttempt?.identity === checkIdentity ? checkAttempt : undefined;
   const quickCheckCorrect = !!attempt && attempt.choice === check?.answer;
   const firstTryCorrect = quickCheckCorrect && !attempt.hadWrongAnswer;
-  const preparing = active && (lessonQuery.isPending || generating || serverGenerating || shouldGenerate);
+  const preparing = active && (lessonQuery.isPending || refreshing || shouldGenerate);
   const streamingCourse = tree.requirements.streaming_cold_start === true;
   const regenerate = () => {
-    if (!active || preparing || queryClient.isMutating(mutationFilter)) return;
-    generate(true);
+    if (active && !preparing) generate(true);
   };
 
   const chooseOption = (choice: string) => {
@@ -152,12 +145,14 @@ function ProjectBlockLessonContent({ tree, block, step, atom, active, canSend, o
 
   return <>
     {lesson ? <div className="um-zen-lesson um-zen-lesson-ready">
+      {active && (lesson.upgrade_available || refreshing || refreshFailed) && <MicroLessonUpgrade reason={lesson.stale_reason}
+        pending={refreshing} failed={refreshFailed} errorMessage={lesson.error_message} onUpgrade={regenerate} />}
       <ProjectBlockLessonBody key={`${lesson.id}:${lesson.version}`}
         hook={lesson.hook_summary} narration={lesson.narration_script} terms={lesson.key_terms}
         decision={lesson.scenario_decision} visuals={lesson.visuals}
         atom={atom} block={block} step={step} canSend={canSend} onSend={onSend}>
         {check && <QuickCheck
-          check={check} choice={attempt?.choice} refreshing={generating} collapsible={!!lesson.scenario_decision}
+          check={check} choice={attempt?.choice} refreshing={refreshing} collapsible={!!lesson.scenario_decision}
           onChoose={chooseOption} />}
         {!!lesson.pitfalls?.length && <details className="um-zen-lesson-details">
           <summary>{t('易混误区与防坑点拨')}</summary>
@@ -184,10 +179,11 @@ function ProjectBlockLessonContent({ tree, block, step, atom, active, canSend, o
           <span className="h-3 w-3/5 rounded bg-muted" />
           <span className="mt-2 h-10 rounded bg-muted" />
         </div>
-        <p className="um-zen-lesson-status" role="status">{t('小宇正在为本幕准备微课与快检…')}</p>
+        <p className="um-zen-lesson-status" role="status">{t(requireScaffold ? '正在准备零基础图解与动手练习…' : '小宇正在为本幕准备微课与快检…')}</p>
       </> : <div>
         <p className="um-zen-lesson-status" role="alert">{t(
-          lessonQuery.isError && !generationFailed ? '暂时无法读取微课件。' : '暂时无法生成微课件。',
+          lessonQuery.isError && !generationFailed ? '暂时无法读取微课件。'
+            : storedLesson?.error_message || (requireScaffold ? '暂时无法准备本幕的零基础图解。' : '暂时无法生成微课件。'),
         )}</p>
         <button type="button" className="um-agent-button um-zen-secondary mt-2" onClick={regenerate}>
           {t('重新生成本幕微课')}

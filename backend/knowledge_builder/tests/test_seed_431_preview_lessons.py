@@ -10,6 +10,7 @@ from ai_assistant.models import ConversationProject
 from knowledge_builder.management.commands.seed_431_preview_lessons import PREVIEW_PROJECT
 from knowledge_builder.micro_lesson_service import get_or_generate_micro_lesson
 from knowledge_builder.models import AtomMicroLesson, BlockStepAtom, KnowledgeTreeBuild
+from knowledge_builder.stage_registry import CURRENT_STAGE_PROTOCOL
 
 
 @pytest.mark.django_db
@@ -49,9 +50,14 @@ def test_preview_431_seed_covers_each_act_and_is_repeatable(user):
                 BlockStepAtom.objects.create(step=step, atom=atom, membership_type='core', position=position)
                 atoms[code] = atom
 
-    old = AtomMicroLesson.objects.create(atom=atoms['MBK-0002'], build=build, version=4, hook_summary='旧示例')
+    old = AtomMicroLesson.objects.create(
+        atom=atoms['MBK-0002'], build=build, style='intuition', version=4, hook_summary='旧示例',
+    )
+    other_style = AtomMicroLesson.objects.create(
+        atom=atoms['MBK-0002'], build=build, version=3, hook_summary='另一种风格的旧微课',
+    )
     old_gresham = AtomMicroLesson.objects.create(
-        atom=atoms['MBK-0010'], build=build, version=2,
+        atom=atoms['MBK-0010'], build=build, style='intuition', version=2,
         visuals=[{'type': 'comparison_table', 'payload': {'columns': ['比较维度', '银币', '金币'], 'rows': [
             {'比较维度': '法定比价', '银币': '—', '金币': '—'},
         ]}}],
@@ -64,11 +70,17 @@ def test_preview_431_seed_covers_each_act_and_is_repeatable(user):
     old_gresham.refresh_from_db()
     assert old.version == 5
     assert old_gresham.version == 3
-    assert len(atoms) == AtomMicroLesson.objects.filter(build=build).count() == 15
+    other_style.refresh_from_db()
+    assert other_style.version == 3
+    assert other_style.hook_summary == '另一种风格的旧微课'
+    assert len(atoms) == AtomMicroLesson.objects.filter(build=build, style='intuition').count() == 15
     assert not AtomMicroLesson.objects.filter(atom=untouched).exists()
     for code, atom in atoms.items():
-        lesson, citations = get_or_generate_micro_lesson(build, atom)
+        lesson, citations = get_or_generate_micro_lesson(build, atom, style='intuition')
         assert lesson.status == AtomMicroLesson.Status.READY
+        assert lesson.stage_script['protocol_version'] == CURRENT_STAGE_PROTOCOL
+        assert lesson.stage_script['prefer_micro_lesson_view'] is True
+        assert lesson.stage_script['stages'][0]['kind'] == 'diagram_anatomy'
         assert 0 < len(lesson.hook_summary) <= 50
         assert lesson.narration_script and lesson.pitfalls
         decision = lesson.scenario_decision
@@ -103,7 +115,7 @@ def test_preview_431_seed_covers_each_act_and_is_repeatable(user):
     old_gresham.refresh_from_db()
     assert old.version == 5
     assert old_gresham.version == 3
-    assert AtomMicroLesson.objects.filter(build=build).count() == 15
+    assert AtomMicroLesson.objects.filter(build=build).count() == 16
     assert '15 ready micro-lessons, 0 changed' in output.getvalue()
 
 

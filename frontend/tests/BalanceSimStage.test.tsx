@@ -91,3 +91,36 @@ describe('BalanceSimStage', () => {
     expect(screen.getByText('乘数为 2.4')).toBeTruthy();
   });
 });
+
+it('switches generic discrete state metrics and restores the selected state', () => {
+  const onStageComplete = vi.fn();
+  const stage: BalanceStage = {
+    kind: 'balance_sim',
+    title: '叶子的数量怎么变？',
+    subtitle: '切换三个状态看叶子数。',
+    preset_engine: 'discrete_states',
+    presets: [
+      { label: '起始', values: [2, 0, 1], feedback: '两个叶子。' },
+      { label: '加单叉', values: [2, 1, 1], feedback: '叶子数量没变。' },
+      { label: '加双叉', values: [3, 1, 2], feedback: '叶子数量增加。' },
+    ].map(({ label, values, feedback }) => ({
+      label, feedback,
+      params: { metrics: ['叶子', '单叉', '双叉'].map((label, index) => ({ label, value: values[index] })) },
+    })),
+  };
+  const props = { stage, stageNumber: 1, onStageComplete, onMisconceptionHit: vi.fn() };
+  const { rerender } = render(<BalanceSimStage {...props} />);
+
+  expect(screen.getByText('两个叶子。')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: '加单叉' }));
+  expect(screen.getByText('叶子数量没变。')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: '加双叉' }));
+  expect(screen.getByText('叶子').nextElementSibling?.textContent).toBe('3');
+  fireEvent.click(screen.getByRole('button', { name: /继续下一幕/ }));
+  const result = { kind: 'balance_sim', presetIndex: 2, presetLabel: '加双叉' } as const;
+  expect(onStageComplete).toHaveBeenCalledExactlyOnceWith(result);
+
+  rerender(<BalanceSimStage key="reopened" {...props} initialResult={result} />);
+  expect(screen.getByRole('button', { name: '加双叉' }).getAttribute('aria-pressed')).toBe('true');
+  expect(screen.getByText('叶子数量增加。')).toBeTruthy();
+});

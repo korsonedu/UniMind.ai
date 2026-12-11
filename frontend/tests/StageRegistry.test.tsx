@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import type { PropsWithChildren } from 'react';
+import { t } from '@/i18n';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { BeforeAfterMirrorStage } from '@/components/stages/BeforeAfterMirrorStage';
 import { StageRegistry, STAGE_REGISTRY } from '@/components/stages/StageRegistry';
@@ -165,7 +166,9 @@ describe('ScenarioDuelStage', () => {
 
     clickButton(/银币的法定价值高于实际价值/);
     clickButton('法定比价');
-    expect(screen.getByText(duel.reveal.inline_terms[0].definition)).toBeTruthy();
+    expect(within(screen.getByRole('dialog', { name: '法定比价' }))
+      .getByText(duel.reveal.inline_terms[0].definition)).toBeTruthy();
+    clickButton(t('关闭术语卡'));
     expect(screen.queryByText('优先用银币结账')).toBeNull();
     expect(screen.queryByText('银币充斥流通市场')).toBeNull();
 
@@ -277,6 +280,28 @@ it('reopens only the weak atom on its first stage while retaining saved review a
   expect(result.current?.reviewQuestion?.prompt).toBe(reviewQuestion.prompt);
   rerender({ atomId: atom.id + 1 });
   expect(result.current?.run.duelDrafts[0]?.predictionId).toBe('silver');
+});
+
+it('drops results for replaced stage IDs and keeps the atom mastery returned by the progress API', async () => {
+  const pitfalls = [{ id: 9, title: '混淆官价与市场价', body: '比较两种比价。' }];
+  vi.mocked(getStageSignals).mockResolvedValue({ ...unscheduled, review_status: 'mastered', pitfalls });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const { result, rerender } = renderHook(({ content }) => useProjectBlockStages({
+    userId: 7, treeId: lesson.build, blockId: block.id, projectId: 17, atomId: atom.id, lesson: content,
+  }), {
+    initialProps: { content: { ...lesson, stages: [{ ...duel, stage_id: 'previous-duel' }, trap] } },
+    wrapper: ({ children }: PropsWithChildren) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+  });
+
+  await waitFor(() => expect(result.current?.reviewStatus).toBe('mastered'));
+  act(() => result.current?.stepCompleted(0, { kind: 'degraded' }));
+  expect(result.current?.progress.index).toBe(1);
+
+  rerender({ content: { ...lesson, version: 2, stages: [{ ...duel, stage_id: 'updated-duel' }, trap] } });
+  expect(result.current?.progress.index).toBe(0);
+  expect(result.current?.run.results).toEqual({});
+  await waitFor(() => expect(result.current?.reviewStatus).toBe('mastered'));
+  expect(result.current?.pitfalls).toEqual(pitfalls);
 });
 
 function renderStageFlow() {

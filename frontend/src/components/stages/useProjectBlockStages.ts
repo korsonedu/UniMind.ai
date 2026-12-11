@@ -6,7 +6,7 @@ import {
   type StageReviewQuestion, type StageSignalContext, type StageSignalPayload,
 } from '@/lib/stageSignals';
 import { learningKey } from '@/lib/projectLearning';
-import type { AtomMicroLessonResponse } from '@/types/knowledgeBuilder';
+import type { AtomMicroLessonResponse, LearnerLevel } from '@/types/knowledgeBuilder';
 import type { DuelDraft, StageResult } from './types';
 
 export type StageProgress = {
@@ -14,6 +14,7 @@ export type StageProgress = {
   visitedThrough: number;
   total: number;
   completed: ReadonlySet<number>;
+  skipped?: ReadonlySet<number>;
   onChange: (index: number) => void;
 };
 
@@ -23,12 +24,13 @@ type Run = {
   results: Record<number, StageResult>;
   duelDrafts: Record<number, DuelDraft>;
   restartToken?: number;
+  level?: LearnerLevel;
 };
 
 const emptyRun: Run = { index: 0, visitedThrough: 0, results: {}, duelDrafts: {} };
 
 export function useProjectBlockStages({
-  userId, treeId, blockId, projectId, atomId, lesson, restartToken,
+  userId, treeId, blockId, projectId, atomId, lesson, restartToken, learnerLevel = 'novice', waitForReview = false,
 }: {
   userId?: number;
   treeId?: string;
@@ -37,18 +39,31 @@ export function useProjectBlockStages({
   atomId?: number;
   lesson?: AtomMicroLessonResponse;
   restartToken?: number;
+  learnerLevel?: LearnerLevel;
+  waitForReview?: boolean;
 }) {
   const client = useQueryClient();
   const stages = atomMicroLessonStages(lesson);
   const version = lesson?.version;
   const context: StageSignalContext | undefined = treeId && blockId !== undefined && atomId !== undefined && version !== undefined
     ? { buildId: treeId, atomId, projectId, blockId, lessonVersion: version } : undefined;
-  const scriptKey = `${projectId}:${treeId}:${blockId}:${atomId}:${lesson?.id}:${version}`;
+  const scriptKey = JSON.stringify([projectId, treeId, blockId, atomId, lesson?.id, version,
+    stages?.map(stage => stage.stage_id ?? stage.kind),
+  ]);
   const signalKey = ['micro-lesson-stage-signals', userId, scriptKey];
   const [runs, setRuns] = useState<Record<string, Run>>({});
-  const run = runs[scriptKey] ?? emptyRun;
-  if (stages && restartToken !== undefined && run.restartToken !== restartToken) {
-    setRuns(previous => ({ ...previous, [scriptKey]: { ...emptyRun, restartToken } }));
+  const firstCoreIndex = stages?.findIndex(stage => stage.kind !== 'diagram_anatomy' && stage.kind !== 'slot_builder') ?? -1;
+  const scaffoldLength = Math.max(0, firstCoreIndex);
+  const reviewStart = learnerLevel === 'review' ? scaffoldLength : 0;
+  const saved = runs[scriptKey];
+  let run = saved ?? emptyRun;
+  if (stages && (!saved || (restartToken !== undefined && run.restartToken !== restartToken))) {
+    run = { ...emptyRun, index: reviewStart, visitedThrough: reviewStart, restartToken, level: learnerLevel };
+    setRuns(previous => ({ ...previous, [scriptKey]: run }));
+  } else if (stages && run.level !== learnerLevel) {
+    const index = learnerLevel === 'review' ? Math.max(run.index, reviewStart) : scaffoldLength ? 0 : run.index;
+    run = { ...run, index, level: learnerLevel, visitedThrough: Math.max(run.visitedThrough, index) };
+    setRuns(previous => ({ ...previous, [scriptKey]: run }));
   }
   const signalQuery = useQuery({
     queryKey: signalKey,
@@ -77,29 +92,36 @@ export function useProjectBlockStages({
   });
 
   if (!stages || !lesson) return undefined;
-  const showMirror = stages[0]?.kind === 'scenario_duel' &&
+  const showMirror = stages.some(stage => stage.kind === 'scenario_duel') &&
     stages.some(stage => stage?.kind === 'spot_the_trap' || stage?.kind === 'asset_sort');
+  const skipped = new Set(Array.from({ length: reviewStart }, (_, index) => index));
+  const pendingScaffold = learnerLevel === 'novice'
+    ? stages.slice(0, scaffoldLength).findIndex((_, index) => !(index in run.results)) : -1;
+  const visitedThrough = pendingScaffold >= 0 ? Math.min(pendingScaffold, run.visitedThrough) : run.visitedThrough;
   const progress: StageProgress = {
     index: run.index,
-    visitedThrough: run.visitedThrough,
+    visitedThrough,
     total: stages.length + Number(showMirror),
     completed: new Set(Object.entries(run.results).flatMap(([index, result]) =>
       result.kind === 'degraded' ? [] : [Number(index)])),
-    onChange: index => setRuns(previous => ({
-      ...previous,
-      [scriptKey]: { ...(previous[scriptKey] ?? emptyRun), index },
-    })),
+    skipped,
+    onChange: index => {
+      if (index < reviewStart || index > visitedThrough) return;
+      setRuns(previous => ({ ...previous, [scriptKey]: { ...previous[scriptKey], index } }));
+    },
   };
   return {
     key: `${scriptKey}:${run.restartToken ?? ''}`,
     stages,
+    signalContext: context,
     lesson,
     showMirror,
+    learnerLevel,
     progress,
     run,
     reviewQuestion,
     closedBook: restartToken === undefined &&
-      (!!reviewQuestion || (signalQuery.isFetching && (!signalState || signalState.review_status === 'scheduled'))),
+      (!!reviewQuestion || (waitForReview && signalQuery.isFetching && (!signalState || signalState.review_status === 'scheduled'))),
     pitfalls: signalState?.pitfalls ?? [],
     reviewDueAt: signalState?.review_due_at,
     reviewStatus: signalState?.review_status,
@@ -129,7 +151,7 @@ export function useProjectBlockStages({
             ...current,
             index: next,
             visitedThrough: Math.max(current.visitedThrough, next),
-            results: { ...current.results, [index]: current.results[index] ?? result },
+            results: { ...current.results, [index]: result },
           },
         };
       });

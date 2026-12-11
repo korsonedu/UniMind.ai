@@ -9,6 +9,7 @@ from .archetypes import PROFILES
 from .build_state import STOPPED_RESUMABLE_STATUSES, can_resume_build, lock_build_for_resume
 from .public_asset_service import compute_atom_difficulty
 from .source_alignment import alignment_chunk, api_source_kind
+from .stage_registry import normalize_cached_stages
 
 
 INTENT_MODES = ('quick_concept', 'hands_on', 'deep_exam')
@@ -540,16 +541,23 @@ class SourceAlignmentUpdateSerializer(serializers.Serializer):
 class AtomMicroLessonSerializer(serializers.ModelSerializer):
     exists = serializers.SerializerMethodField()
     difficulty_label = serializers.SerializerMethodField()
+    upgrade_available = serializers.SerializerMethodField()
+    stale_reason = serializers.SerializerMethodField()
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
-        stages = instance.stage_script
-        if isinstance(stages, dict) and stages.get('schema_version') == 'v2' and stages.get('stages'):
-            data.update(schema_version='v2', stages=stages['stages'])
+        if script := normalize_cached_stages(instance.stage_script):
+            data.update(script)
         return data
 
     def get_exists(self, instance):
         return True
+
+    def get_upgrade_available(self, instance):
+        return bool(getattr(instance, 'upgrade_reason', ''))
+
+    def get_stale_reason(self, instance):
+        return getattr(instance, 'upgrade_reason', '')
 
     def get_difficulty_label(self, instance):
         return {'L1': '基础速通', 'L2': '机制辨析', 'L3': '硬核攻坚'}.get(instance.difficulty_tier, '基础速通')
@@ -558,15 +566,17 @@ class AtomMicroLessonSerializer(serializers.ModelSerializer):
         model = models.AtomMicroLesson
         fields = (
             'exists', 'id', 'build', 'atom', 'version', 'difficulty_tier', 'difficulty_label',
-            'style', 'is_source_grounded', 'grounded_source_ids', 'hook_summary', 'pitfalls',
+            'style', 'learner_level', 'is_source_grounded', 'grounded_source_ids', 'hook_summary', 'pitfalls',
             'narration_script', 'key_terms', 'scenario_decision', 'visuals', 'quick_check', 'citations', 'status',
-            'error_message', 'created_at', 'updated_at',
+            'error_message', 'failure_reason', 'upgrade_available', 'stale_reason', 'created_at', 'updated_at',
         )
 
 
 class AtomMicroLessonRequestSerializer(serializers.Serializer):
     regenerate = serializers.BooleanField(default=False)
+    poll_generation = serializers.BooleanField(default=False)
     style = serializers.ChoiceField(choices=('balanced', 'intuition', 'exam', 'visual'), default='balanced')
+    learner_level = serializers.ChoiceField(choices=models.AtomMicroLesson.LearnerLevel.values, required=False)
 
     class Meta:
-        fields = ('regenerate', 'style')
+        fields = ('regenerate', 'poll_generation', 'style', 'learner_level')

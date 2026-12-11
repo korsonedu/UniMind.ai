@@ -1,9 +1,15 @@
 import { Component, type ComponentType, type ReactNode } from 'react';
 import { AssetSortStage } from './AssetSortStage';
 import { BalanceSimStage } from './BalanceSimStage';
+import { DecisionProbeStage } from './DecisionProbeStage';
+import { DiagramAnatomyStage } from './DiagramAnatomyStage';
+import { FadedDerivationStage } from './FadedDerivationStage';
+import { FeynmanSkeletonStage } from './FeynmanSkeletonStage';
 import { ScenarioDuelStage } from './ScenarioDuelStage';
+import { SlotBuilderStage } from './SlotBuilderStage';
+import { StepTraceStage } from './StepTraceStage';
 import { SpotTheTrapStage } from './SpotTheTrapStage';
-import type { StageItem, StageKind, StageProps } from './types';
+import type { StageChoice, StageItem, StageKind, StageProps } from './types';
 import './stages.css';
 
 function cleanPoint(value: unknown): value is string {
@@ -56,14 +62,24 @@ export const STAGE_REGISTRY: Record<StageKind, ComponentType<StageProps>> = {
   balance_sim: stageRenderer('balance_sim', BalanceSimStage),
   spot_the_trap: stageRenderer('spot_the_trap', SpotTheTrapStage),
   asset_sort: stageRenderer('asset_sort', AssetSortStage),
+  diagram_anatomy: stageRenderer('diagram_anatomy', DiagramAnatomyStage),
+  slot_builder: stageRenderer('slot_builder', SlotBuilderStage),
+  step_trace: stageRenderer('step_trace', StepTraceStage),
+  faded_derivation: stageRenderer('faded_derivation', FadedDerivationStage),
+  decision_probe: stageRenderer('decision_probe', DecisionProbeStage),
+  feynman_skeleton: stageRenderer('feynman_skeleton', FeynmanSkeletonStage),
   custom_sandbox: StageFallback,
 };
+
+function canRenderChoices(options: StageChoice[]) {
+  return Array.isArray(options) && options.length >= 2 && options.filter(option => option?.is_correct).length === 1;
+}
 
 function canRender(stage: StageItem) {
   switch (stage.kind) {
     case 'scenario_duel':
       return cleanPoint(stage.prompt) &&
-        Array.isArray(stage.options) && stage.options.length === 2 &&
+        Array.isArray(stage.options) && stage.options.length >= 2 && stage.options.length <= 4 &&
         Array.isArray(stage.reason_gate?.options) && stage.reason_gate.options.length > 1 &&
         cleanPoint(stage.reveal?.summary) &&
         cleanPoint(stage.reveal.left_title) && cleanPoint(stage.reveal.right_title) &&
@@ -71,7 +87,13 @@ function canRender(stage: StageItem) {
         stage.reveal.compare_rows.every(row => row && cleanPoint(row.dim) && cleanPoint(row.left) &&
           cleanPoint(row.right) && row.left.trim() !== row.right.trim());
     case 'balance_sim':
-      return Array.isArray(stage.presets) && stage.presets.length === 3 && stage.presets.every(preset => preset &&
+      if (!Array.isArray(stage.presets) || stage.presets.length !== 3) return false;
+      if (stage.preset_engine === 'discrete_states') {
+        return stage.presets.every(preset => preset && cleanPoint(preset.label) && cleanPoint(preset.feedback) &&
+          Array.isArray(preset.params?.metrics) && preset.params.metrics.length === 3 &&
+          preset.params.metrics.every(metric => metric && cleanPoint(metric.label) && Number.isFinite(metric.value)));
+      }
+      return stage.presets.every(preset => preset &&
         cleanPoint(preset.label) && cleanPoint(preset.headline) && cleanPoint(preset.hoard_text) &&
         cleanPoint(preset.dominant_text) && cleanPoint(preset.loss_text));
     case 'spot_the_trap': {
@@ -88,6 +110,20 @@ function canRender(stage: StageItem) {
         Array.isArray(stage.items) && stage.items.length > 0 &&
         stage.items.every(item => item && cleanPoint(item.label) && cleanPoint(item.wrong_hint) &&
           stage.buckets.some(bucket => bucket.id === item.target_bucket_id));
+    case 'diagram_anatomy':
+      return Array.isArray(stage.parts) && stage.parts.length >= 2;
+    case 'slot_builder':
+      return Array.isArray(stage.slots) && Array.isArray(stage.target_ids) && stage.target_ids.length > 0;
+    case 'step_trace':
+      return Array.isArray(stage.frames) && stage.frames.length >= 2;
+    case 'faded_derivation':
+      return Array.isArray(stage.steps) && stage.steps.filter(step => step?.is_gap).length === 1 &&
+        canRenderChoices(stage.gap_options);
+    case 'decision_probe':
+      return Array.isArray(stage.clues) && stage.clues.length >= 2 && canRenderChoices(stage.options);
+    case 'feynman_skeleton':
+      return Array.isArray(stage.blocks) && stage.blocks.filter(block => block?.is_required).length >= 2 &&
+        stage.blocks.some(block => block?.is_required === false);
     case 'custom_sandbox':
       return true;
   }

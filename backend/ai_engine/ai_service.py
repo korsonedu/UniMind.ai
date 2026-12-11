@@ -77,8 +77,8 @@ class AIService:
         强制模型输出符合 JSON Schema 的结构化数据。
         替代 simple_chat_text + extract_json 的脆弱模式。
         """
-        from ai_assistant.services.dsh_generation import enabled as legacy_generation_enabled
-        from ai_assistant.services.ulr_structured import KNOWLEDGE_TREE_COLLECTORS, run_collector, teaching_enabled
+        from ai_assistant.services.runtime.generation_gateway import enabled as legacy_generation_enabled
+        from ai_assistant.services.runtime.ulr_structured import KNOWLEDGE_TREE_COLLECTORS, run_collector, teaching_enabled
         instructions = {
             'quizzes.preview_parse': '只解析资料中已有的题干、选项、答案和评分点。缺失的答案留空，由教研人员复核。',
             'quizzes.objective_analysis': '依照给定的题目、作答和标准答案生成解析。不得改变判分。',

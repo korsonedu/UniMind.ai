@@ -1,21 +1,25 @@
 """Tests for unified source import, Tree-to-Tree alignment, and grounded micro-lessons."""
 import json
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
+from threading import Event
 from uuid import UUID
 
 import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.db import connection
 from django.test import override_settings
 from rest_framework.exceptions import ValidationError
 from rest_framework.test import APIClient
 
-from ai_assistant.models import ConversationProject, ProjectSource, ProjectSourceChunk
+from ai_assistant.models import ConversationProject, ProjectLearningEvent, ProjectSource, ProjectSourceChunk
 from ai_assistant.services.dsh_cards import build_learning_visual
 from ai_assistant.services.facts import workbench_parsers
 from ai_assistant.tests.test_workbench_sources_pipeline import _docx, _pdf, _pptx
 from ai_engine.service import AIEngine, _strict_tool_request
 from knowledge_builder import block_study, micro_lesson_service, models, source_alignment
 from knowledge_builder.exceptions import AIResponseError
+from knowledge_builder.stage_registry import CURRENT_STAGE_PROTOCOL
 from knowledge_builder.tasks import sync_project_source_alignments
 
 pytestmark = pytest.mark.django_db
@@ -32,6 +36,7 @@ def client(user):
 def sample_tree(user):
     build = models.KnowledgeTreeBuild.objects.create(
         subject='私募股权投资基金',
+        archetype='institution_mechanism_theory',
         status=models.KnowledgeTreeBuild.Status.COMPLETED,
         created_by=user,
     )
@@ -75,69 +80,138 @@ def test_clean_resource_excerpt_strips_html_and_markdown():
     assert '加粗' in cleaned and '正文内容' in cleaned
 
 
-def _micro_lesson_response(name, context, **kwargs):
-    assert name == 'atom_micro_lesson'
-    if context['preferred_visual_type'] == 'storyboard':
-        return {
-            'hook_summary': '把各期现金流折算到期初，净现值恰好为零时的折现率就是 IRR。',
-            'narration_script': '期初投出 100 万元，一年后收回 110 万元。把 110 万元按 10% 折回期初正好是 100 万元，因此这笔投资的 IRR 是 10%。',
-            'pitfalls': ['遇到多期现金流，需要按每笔现金流发生时点折现。'],
-            'scenario_decision': {
-                'prompt': '投入100万，一年收回110万，哪档折现率使净现值为零？',
-                'options': [
-                    {'label': '按9%折现', 'feedback': '以9%折现，回款现值高于期初投入。', 'is_optimal': False},
-                    {'label': '按10%折现', 'feedback': '回款现值刚好抵消期初投入。', 'is_optimal': True},
-                ],
-            },
-            'visuals': [{'type': 'storyboard', 'payload': {'frames': [
-                {'heading': '列出现金流', 'board': '期初支付 100，期末收到 110。'},
-                {'heading': '联立净现值', 'board': '求使 -100 + 110/(1+r) = 0 的 r。'},
-            ]}}, {'type': 'comparison_table', 'payload': {
-                'columns': ['9%折现率', '10%折现率'],
-                'rows': [{'dimension': '净现值结果', 'cells': ['净现值为正', '净现值为零']}],
-            }}],
-            'quick_check': {
-                'question': '期初投入 100 万元，一年后收到 110 万元，IRR 为多少？',
-                'options': [
-                    {'key': 'A', 'label': '10%', 'feedback': '110 万元以 10% 折回期初，价值正好是 100 万元。'},
-                    {'key': 'B', 'label': '9.09%', 'feedback': '9.09% 用期末回款作分母，把实际投入的 100 万元忽略了。'},
-                ],
-                'answer': 'A',
-                'explanation': '净现值为 0 时，110/(1+r)=100，因此 r=10%。',
-            },
-        }
+def _teaching_stage():
     return {
-        'hook_summary': '合伙企业所得分配至各合伙人后，由各合伙人按其主体身份纳税。',
-        'narration_script': '先分后税中的分指确定每位合伙人应分得的所得。确定份额后，自然人和法人合伙人依各自税制纳税。',
-        'pitfalls': ['先分后税里的分指所得划分，实际发放现金时点与所得划分时点可能不同。'],
-        'key_terms': [{'term': '先分后税', 'explanation': '先划分收益归属，再由各合伙人分别纳税。划分收益无需等到实际汇款。'}],
-        'scenario_decision': {
-            'prompt': '合伙型基金把收益分给法人，谁来缴所得税？',
-            'options': [
-                {'label': '法人合伙人', 'feedback': '法人合伙人按分得的所得适用自己的税制。', 'is_optimal': True},
-                {'label': '合伙型基金', 'feedback': '合伙型基金先划分所得，各合伙人分别计税。', 'is_optimal': False},
+        'kind': 'asset_sort',
+        'prompt': '将两项存款按能否随时支取归类。',
+        'buckets': [
+            {'id': 'demand', 'title': '活期', 'sub': '可随时支取'},
+            {'id': 'term', 'title': '定期', 'sub': '提前支取影响利息'},
+        ],
+        'items': [
+            {'id': 'cash_account', 'label': '活期存款', 'target_bucket_id': 'demand',
+             'wrong_hint': '活期存款可以随时支取。'},
+            {'id': 'term_account', 'label': '三年期定存', 'target_bucket_id': 'term',
+             'wrong_hint': '三年定存提前支取会影响利率。'},
+        ],
+    }
+
+
+def _sort_dto():
+    return {
+        'kind': 'asset_sort',
+        'prompt': '将两项存款按能否随时支取归类。',
+        'buckets': [
+            {'title': '活期', 'sub': '可随时支取', 'items': [
+                {'label': '活期存款', 'wrong_hint': '活期存款可以随时支取。'},
+            ]},
+            {'title': '定期', 'sub': '提前支取影响利息', 'items': [
+                {'label': '三年期定存', 'wrong_hint': '三年定存提前支取会影响利率。'},
+            ]},
+        ],
+    }
+
+
+def _diagram_stage():
+    return {
+        'kind': 'diagram_anatomy',
+        'layout': 'node_edge',
+        'title': '合伙基金所得如何计税',
+        'lead': '把一笔收益想成一盘需要分给两人的蛋糕，先划分各自的份额。',
+        'canvas_data': {
+            'nodes': [
+                {'id': 'fund', 'label': '基金所得'},
+                {'id': 'partner', 'label': '合伙人所得'},
+            ],
+            'edges': [{'id': 'share', 'source_id': 'fund', 'target_id': 'partner'}],
+        },
+        'parts': [
+            {'id': 'fund', 'label': '基金所得', 'highlight_ids': ['fund'], 'analogy': '分配前的整盘蛋糕。'},
+            {'id': 'partner', 'label': '合伙人所得', 'highlight_ids': ['partner'], 'analogy': '切给其中一人的那一份。'},
+        ],
+    }
+
+
+def _trap_dto():
+    return {
+        'kind': 'spot_the_trap',
+        'title': '找到混淆缴税对象的一句',
+        'transfer_check': {
+            'prompt': '划好每一位合伙人的收益份额后，下一步该怎么做？',
+            'correct_option': {'label': '由每个人对自己的份额缴税', 'feedback': '合伙人按各自身份对分得的所得缴税。'},
+            'distractor_options': [
+                {'label': '由基金统一缴税', 'feedback': '基金先划分所得份额，各合伙人分别缴税。'},
             ],
         },
-        'visuals': [{'type': 'comparison_table', 'payload': {
-            'columns': ['合伙型基金', '公司型基金'],
-            'rows': [{'dimension': '所得税主体', 'cells': ['各合伙人', '公司依法纳税']}],
-        }}],
-        'quick_check': {
-            'question': '某合伙型基金确认了所得，其中一家法人合伙人分得 20 万元。该所得由谁纳税？',
-            'options': [
-                {'key': 'A', 'label': '法人合伙人', 'feedback': '所得划分至法人合伙人后，由其依适用税制处理。'},
-                {'key': 'B', 'label': '合伙企业直接缴纳企业所得税', 'feedback': '该选项把合伙企业视为公司制所得税主体，忽略了税负穿透。'},
-            ],
-            'answer': 'A',
-            'explanation': '先划分基金所得，再由各合伙人按其各自的税制纳税。',
+        'trap_passage': {
+            'lead_segments': ['先划分每一位合伙人的所得份额。'],
+            'bug_segment': {
+                'text': '划好份额后，由基金统一缴所得税。',
+                'fix_note': '划好份额后，由各合伙人按自己的身份缴所得税。',
+            },
         },
     }
 
 
+def _duel_dto():
+    return {
+        'kind': 'scenario_duel',
+        'prompt': '划分合伙人的收益份额后，由谁缴税？',
+        'optimal_option': {'icon': '人', 'title': '各合伙人', 'desc': '依各自身份分别计税。'},
+        'distractor_options': [
+            {'icon': '基', 'title': '合伙基金', 'desc': '基金申报全部收益。'},
+        ],
+        'reason_gate': {
+            'question': '分别计税时，依据什么确定各人的税制？',
+            'correct_option': {'label': '各合伙人的主体身份'},
+            'distractor_options': [{'label': '合伙人的持有份额'}],
+        },
+        'reveal': {
+            'summary': '先分配所得，再由各合伙人按其身份分别纳税。',
+            'inline_terms': [],
+            'left_title': '分配所得',
+            'right_title': '分别纳税',
+            'compare_rows': [{'dim': '依据', 'left': '合伙协议约定', 'right': '合伙人的主体身份'}],
+        },
+    }
+
+
+def _derivation_dto():
+    return {
+        'kind': 'faded_derivation',
+        'title': '从现金流比较投资回报',
+        'lead': '年初投入 100 元，年末回收 110 元。',
+        'lead_steps': [
+            {'label': '净收益', 'expr': '110 - 100 = 10'},
+        ],
+        'gap_step': {'label': '计算收益率', 'expr': '10 / 100 = 10%'},
+        'correct_option': {'label': '以期初投入为分母', 'feedback': '投入的本金为 100 元。'},
+        'distractor_options': [
+            {'label': '以期末回款为分母', 'feedback': '期末回款已经包含收益。'},
+        ],
+    }
+
+
+def _micro_lesson_response(name, context, **kwargs):
+    assert name == 'atom_micro_lesson'
+    stage = {
+        'asset_sort': _sort_dto,
+        'scenario_duel': _duel_dto,
+        'spot_the_trap': _trap_dto,
+        'faded_derivation': _derivation_dto,
+    }[context['stage_kind']]()
+    result = {'stage': stage}
+    if context['stage_index'] == 0:
+        result.update(
+            hook_summary='合伙企业所得分配至各合伙人后，由各合伙人按其主体身份纳税。',
+            pitfalls=['先分后税里的分指所得划分，实际发放现金时点与所得划分时点可能不同。'],
+        )
+    return result
+
+
 @override_settings(ROOT_URLCONF='knowledge_builder.urls')
 @pytest.mark.parametrize('failure', [
-    'unconfigured', 'provider_error', 'incomplete_result', 'malformed_result',
-    'missing_decision', 'long_decision', 'empty_comparison', 'long_comparison',
+    'unconfigured', 'provider_error', 'malformed_result', 'sandbox_only', 'placeholder',
 ])
 def test_micro_lesson_failed_generation_exposes_retry_without_template_content(client, sample_tree, monkeypatch, failure):
     build, _, atom, _ = sample_tree
@@ -147,18 +221,13 @@ def test_micro_lesson_failed_generation_exposes_retry_without_template_content(c
     def ask(*args, **kwargs):
         if failure == 'provider_error':
             raise AIResponseError('no valid tool result')
+        if failure == 'malformed_result':
+            return []
         result = _micro_lesson_response(*args, **kwargs)
-        if failure == 'incomplete_result':
-            result['quick_check'] = {}
-        elif failure == 'malformed_result':
-            result['quick_check'] = {'options': [None, 'A']}
-        elif failure == 'missing_decision':
-            result.pop('scenario_decision')
-        elif failure == 'long_decision':
-            result['scenario_decision']['prompt'] = '向' * 36
-        elif failure in ('empty_comparison', 'long_comparison'):
-            cells = ['—', '—'] if failure == 'empty_comparison' else ['各合伙人依法分别申报并缴纳税款', '公司依法纳税']
-            result['visuals'][0]['payload']['rows'][0]['cells'] = cells
+        if failure == 'sandbox_only':
+            result['stage'] = {'kind': 'custom_sandbox'}
+        elif failure == 'placeholder':
+            result['hook_summary'] = 'N/A'
         return result
 
     monkeypatch.setattr(micro_lesson_service.prompts, 'ask', ask)
@@ -167,27 +236,130 @@ def test_micro_lesson_failed_generation_exposes_retry_without_template_content(c
     assert response.status_code == 200
     assert response.data['status'] == 'failed'
     assert response.data['error_message']
+    assert response.data['failure_reason']
     assert response.data['hook_summary'] == ''
     assert response.data['narration_script'] == ''
     assert response.data['scenario_decision'] is None
     assert response.data['pitfalls'] == []
     assert response.data['visuals'] == []
-    assert response.data['quick_check'] == {}
-    assert client.get(url).data['status'] == 'failed'
+    assert not response.data['quick_check']
+    assert 'stages' not in response.data
+    assert client.get(url).data == response.data
 
     monkeypatch.setattr(micro_lesson_service.config, 'model_provider_configured', lambda operation: True)
     monkeypatch.setattr(micro_lesson_service.prompts, 'ask', _micro_lesson_response)
-    retried = client.post(url, {'regenerate': True}, format='json')
-    assert retried.data['status'] == 'ready'
-    assert retried.data['version'] == 2
-    assert '税负穿透' in retried.data['quick_check']['option_feedback']['B']
-    cached = client.get(url).data
-    assert cached['quick_check'] == retried.data['quick_check']
-    assert cached['scenario_decision'] == retried.data['scenario_decision']
-    assert [option['is_optimal'] for option in cached['scenario_decision']['options']] == [True, False]
-    assert cached['key_terms'] == retried.data['key_terms'] == [
-        {'term': '先分后税', 'explanation': '先划分收益归属，再由各合伙人分别纳税。划分收益无需等到实际汇款。'},
-    ]
+    retried = client.post(url, {'regenerate': True}, format='json').data
+    assert retried['status'] == 'ready'
+    assert retried['version'] == 2
+    assert retried['error_message'] == retried['failure_reason'] == ''
+    assert retried['scenario_decision'] is None and not retried['quick_check']
+    assert retried['key_terms'] == []
+    assert retried['narration_script'] == ''
+    assert client.get(url).data == retried
+
+
+@pytest.mark.django_db(transaction=True)
+@override_settings(ROOT_URLCONF='knowledge_builder.urls')
+def test_micro_lesson_singleflight_prevents_duplicate_model_calls(client, sample_tree, monkeypatch):
+    build, _, atom, _ = sample_tree
+    url = f'/{build.pk}/atoms/{atom.pk}/micro-lesson/'
+    model_entered = Event()
+    release_model = Event()
+    calls = []
+
+    def ask(name, context, **kwargs):
+        calls.append(context['style'])
+        assert not connection.in_atomic_block
+        model_entered.set()
+        assert release_model.wait(timeout=10)
+        return _micro_lesson_response(name, context, **kwargs)
+
+    def generate():
+        first_client = APIClient()
+        first_client.force_authenticate(user=build.created_by)
+        try:
+            return first_client.post(url, {}, format='json')
+        finally:
+            connection.close()
+
+    monkeypatch.setattr(micro_lesson_service.config, 'model_provider_configured', lambda operation: True)
+    monkeypatch.setattr(micro_lesson_service.prompts, 'ask', ask)
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        first_response = executor.submit(generate)
+        try:
+            assert model_entered.wait(timeout=10)
+            duplicate = client.post(url, {}, format='json')
+            assert duplicate.status_code == 200
+            assert duplicate.data['status'] == 'generating'
+            assert duplicate.data['atom'] == atom.pk
+            assert client.get(url, {'poll_generation': 'true'}).data['status'] == 'generating'
+            assert not models.AtomMicroLesson.objects.filter(atom=atom).exists()
+            assert calls == ['balanced']
+        finally:
+            release_model.set()
+        response = first_response.result(timeout=10)
+
+    assert response.status_code == 200
+    assert response.data['status'] == 'ready', response.data
+    assert client.get(url, {'poll_generation': 'true'}).data == response.data
+    assert models.AtomMicroLesson.objects.filter(atom=atom).count() == 1
+    assert calls == ['balanced', 'balanced']
+
+
+@override_settings(ROOT_URLCONF='knowledge_builder.urls')
+@pytest.mark.parametrize('old_protocol', [CURRENT_STAGE_PROTOCOL, '2.0.5'])
+def test_micro_lesson_failed_refresh_preserves_ready_row_and_success_saves_snapshot(
+    client, sample_tree, monkeypatch, old_protocol,
+):
+    build, _, atom, _ = sample_tree
+    url = f'/{build.pk}/atoms/{atom.pk}/micro-lesson/'
+    project = ConversationProject.objects.create(user=build.created_by, name='基金学习')
+    ProjectLearningEvent.objects.create(
+        project=project, kind='stage_lesson', content={'build_id': str(build.pk), 'atom_id': atom.pk},
+    )
+    other_snapshot = {'schema_version': 'v2', 'stages': [_diagram_stage()]}
+    old_script = {
+        'schema_version': 'v2', 'protocol_version': old_protocol, 'stages': [_teaching_stage()],
+    }
+    lesson = models.AtomMicroLesson.objects.create(
+        build=build, atom=atom, stage_script=old_script, previous_stage_script=other_snapshot,
+        hook_summary='旧微课先检查基金的实际组织形式。', needs_refresh=True, stale_reason='new_source_aligned',
+    )
+    row = models.AtomMicroLesson.objects.filter(pk=lesson.pk)
+    original_values = row.values().get()
+    calls = []
+
+    def invalid_response(name, context, **kwargs):
+        calls.append((context['stage_index'], context.get('repair_feedback')))
+        result = _micro_lesson_response(name, context, **kwargs)
+        if context['stage_index'] == 1:
+            result['stage'] = {'kind': 'custom_sandbox'}
+        return result
+
+    monkeypatch.setattr(micro_lesson_service.config, 'model_provider_configured', lambda operation: True)
+    monkeypatch.setattr(micro_lesson_service.prompts, 'ask', invalid_response)
+    failed = client.post(url, {'regenerate': True}, format='json').data
+    assert calls[:2] == [(0, None), (1, None)]
+    assert len(calls) == 3 and calls[2][0] == 1 and calls[2][1]['error_code'] == 'invalid_stage_structure'
+    assert failed['status'] == 'ready' and failed['id'] == lesson.pk
+    assert failed['failure_reason'] and failed['error_message']
+    assert failed['hook_summary'] == lesson.hook_summary and failed['stages'] == old_script['stages']
+    assert row.values().get() == original_values
+    assert client.get(url, {'poll_generation': 'true'}).data['failure_reason'] == failed['failure_reason']
+    assert row.values().get() == original_values
+    if old_protocol == CURRENT_STAGE_PROTOCOL:
+        assert client.get(url).data['failure_reason'] == ''
+
+    monkeypatch.setattr(micro_lesson_service.prompts, 'ask', _micro_lesson_response)
+    refreshed = client.post(url, {'regenerate': True}, format='json').data
+    assert refreshed['status'] == 'ready' and refreshed['id'] == lesson.pk
+    assert refreshed['version'] == lesson.version + 1
+    assert refreshed['protocol_version'] == CURRENT_STAGE_PROTOCOL
+    assert refreshed['failure_reason'] == refreshed['error_message'] == ''
+    lesson.refresh_from_db()
+    assert lesson.stage_script['stages'] != old_script['stages']
+    assert lesson.previous_stage_script == old_script
+    assert (lesson.needs_refresh, lesson.stale_reason, lesson.failure_reason) == (False, '', '')
 
 
 @override_settings(ROOT_URLCONF='knowledge_builder.urls')
@@ -217,11 +389,75 @@ def test_micro_lesson_ignores_legacy_placeholder_and_empty_cached_rows(client, s
 
 
 @override_settings(ROOT_URLCONF='knowledge_builder.urls')
-def test_micro_lesson_keeps_real_legacy_content_without_new_fields(client, sample_tree, monkeypatch):
+@pytest.mark.parametrize('protocol,shell,expected,stored_protocol,miss_reason', [
+    (CURRENT_STAGE_PROTOCOL, False, True, CURRENT_STAGE_PROTOCOL, ''),
+    ('2.1.3', False, True, '2.1.3', ''),
+    ('2.0.5', False, True, CURRENT_STAGE_PROTOCOL, ''),
+    ('1.9.0', False, False, '1.9.0', 'stale_protocol'),
+    (CURRENT_STAGE_PROTOCOL, True, False, CURRENT_STAGE_PROTOCOL, 'empty_or_sandbox_shell'),
+])
+def test_micro_lesson_cache_gates_without_sources(
+    client, sample_tree, monkeypatch, caplog, protocol, shell, expected, stored_protocol, miss_reason,
+):
     build, _, atom, _ = sample_tree
+    original = models.AtomMicroLesson.objects.create(build=build, atom=atom, stage_script={
+        'schema_version': 'v2', 'protocol_version': protocol,
+        'stages': [{'kind': 'custom_sandbox'}] if shell else [_teaching_stage()],
+    })
+    if shell:
+        project = ConversationProject.objects.create(user=build.created_by, name='基金学习')
+        ProjectLearningEvent.objects.create(
+            project=project, kind='stage_lesson', content={'build_id': str(build.pk), 'atom_id': atom.pk},
+        )
+    url = f'/{build.pk}/atoms/{atom.pk}/micro-lesson/'
+    calls = []
+
+    def ask(name, context, **kwargs):
+        calls.append(name)
+        return _micro_lesson_response(name, context, **kwargs)
+
+    monkeypatch.setattr(micro_lesson_service.config, 'model_provider_configured', lambda operation: True)
+    monkeypatch.setattr(micro_lesson_service.prompts, 'ask', ask)
+    with caplog.at_level('INFO', logger=micro_lesson_service.__name__):
+        cached = client.get(url).data
+    assert cached['exists'] is expected
+    assert cached['citations'] == []
+    assert calls == []
+    if miss_reason:
+        assert f'miss_reason={miss_reason}' in caplog.text
+    original.refresh_from_db()
+    assert original.stage_script['protocol_version'] == stored_protocol
+    if expected:
+        assert cached['version'] == original.version
+        assert client.post(url, {}, format='json').data == cached
+        assert calls == []
+    else:
+        new_lesson = client.post(url, {}, format='json').data
+        assert new_lesson['version'] == original.version + 1
+        assert new_lesson['protocol_version'] == CURRENT_STAGE_PROTOCOL
+        assert calls == ['atom_micro_lesson', 'atom_micro_lesson']
+
+
+@override_settings(ROOT_URLCONF='knowledge_builder.urls')
+@pytest.mark.parametrize('version', [None, '1.9.0', CURRENT_STAGE_PROTOCOL])
+def test_micro_lesson_keeps_usable_stale_content_for_learner_with_progress(
+    client, sample_tree, monkeypatch, version,
+):
+    build, _, atom, _ = sample_tree
+    project = ConversationProject.objects.create(user=build.created_by, name='基金学习')
+    progress = ProjectLearningEvent.objects.create(
+        project=project, kind='stage_lesson', content={'build_id': str(build.pk), 'atom_id': atom.pk},
+    )
+    script = {'schema_version': 'v2', 'stages': [_teaching_stage()]}
+    if version is not None:
+        script['protocol_version'] = version
+    dirty = version == CURRENT_STAGE_PROTOCOL
     lesson = models.AtomMicroLesson.objects.create(
         build=build,
         atom=atom,
+        stage_script=script,
+        needs_refresh=dirty,
+        stale_reason='new_source_aligned' if dirty else '',
         hook_summary='先确定各合伙人的所得份额，再按其主体身份分别计税。',
         quick_check={
             'question': '法人合伙人分得的所得由谁纳税？',
@@ -241,7 +477,28 @@ def test_micro_lesson_keeps_real_legacy_content_without_new_fields(client, sampl
         assert response.data['id'] == lesson.pk
         assert response.data['version'] == lesson.version
         assert response.data['quick_check'] == lesson.quick_check
-        assert response.data['scenario_decision'] is None
+        assert response.data['upgrade_available'] is True
+        assert response.data['stale_reason'] == ('new_source_aligned' if dirty else 'stale_protocol')
+
+    monkeypatch.setattr(micro_lesson_service.config, 'model_provider_configured', lambda operation: False)
+    failed_refresh = client.post(url, {'regenerate': True}, format='json').data
+    assert failed_refresh['upgrade_available'] is True and failed_refresh['error_message']
+    assert failed_refresh['failure_reason']
+    assert failed_refresh['status'] == 'ready'
+    assert client.get(url).data['error_message'] == ''
+    lesson.refresh_from_db()
+    assert lesson.stage_script == script and lesson.needs_refresh
+
+    monkeypatch.setattr(micro_lesson_service.config, 'model_provider_configured', lambda operation: True)
+    monkeypatch.setattr(micro_lesson_service.prompts, 'ask', _micro_lesson_response)
+    refreshed = client.post(url, {'regenerate': True}, format='json').data
+    assert refreshed['version'] == lesson.version + 1
+    assert refreshed['upgrade_available'] is False
+    assert refreshed['protocol_version'] == CURRENT_STAGE_PROTOCOL
+    assert ProjectLearningEvent.objects.filter(pk=progress.pk).exists()
+    lesson.refresh_from_db()
+    assert (lesson.needs_refresh, lesson.stale_reason, lesson.failure_reason) == (False, '', '')
+    assert lesson.previous_stage_script == script
 
 
 @pytest.mark.parametrize('row', [
@@ -262,10 +519,30 @@ def test_micro_lesson_comparison_keeps_values_and_explicit_dimension_header(row)
     ]
 
 
+def test_micro_lesson_sanitizers_accept_short_math_cells_and_moderate_decision_prompt():
+    visual = micro_lesson_service.sanitize_micro_lesson_comparison({
+        'columns': ['Θ(g)', 'o(g)'],
+        'rows': [{'dimension': '是否成立', 'cells': ['成立', '不成立'], 'pitfall': 'O(1)'}],
+    })
+    assert visual is not None
+    assert visual['payload']['rows'] == [
+        {'dimension': '是否成立', 'cells': ['成立', '不成立'], 'pitfall': 'O(1)'},
+    ]
+
+    decision = micro_lesson_service.sanitize_micro_lesson_decision({
+        'prompt': '当输入规模趋近无穷且两函数比值极限为零时，下列哪个渐近记号关系一定成立？',
+        'options': [
+            {'label': 'f(n) = o(g(n))', 'feedback': '比值趋于零说明 f 严格低阶于 g。', 'is_optimal': True},
+            {'label': 'f(n) = Θ(g(n))', 'feedback': '同阶要求比值极限为正有限常数。', 'is_optimal': False},
+        ],
+    })
+    assert 36 <= len(decision['prompt']) <= 60
+
+
 @override_settings(ROOT_URLCONF='knowledge_builder.urls')
 def test_sources_create_align_verify_delete_and_micro_lesson_flow(client, sample_tree, monkeypatch):
     build, block, atom1, atom2 = sample_tree
-    monkeypatch.setattr('ai_engine.config._get_api_key', lambda: '')
+    monkeypatch.setattr(source_alignment.config, 'model_provider_configured', lambda operation: False)
 
     # 1. Create Markdown source document with auto_align
     md_content = (
@@ -353,7 +630,13 @@ def test_sources_create_align_verify_delete_and_micro_lesson_flow(client, sample
 
     # 6. Micro-lesson POST lazy generation -> caches in DB & injects source citations
     monkeypatch.setattr(micro_lesson_service.config, 'model_provider_configured', lambda operation: True)
-    monkeypatch.setattr(micro_lesson_service.prompts, 'ask', _micro_lesson_response)
+    seen = {}
+
+    def ask(name, context, **kwargs):
+        seen[context['atom']['code']] = context
+        return _micro_lesson_response(name, context, **kwargs)
+
+    monkeypatch.setattr(micro_lesson_service.prompts, 'ask', ask)
     gen_lesson = client.post(f'/{build.pk}/atoms/{atom1.pk}/micro-lesson/', {'style': 'balanced'}, format='json')
     assert gen_lesson.status_code == 200
     assert gen_lesson.data['exists'] is True
@@ -366,17 +649,20 @@ def test_sources_create_align_verify_delete_and_micro_lesson_flow(client, sample
     assert citation['heading_path'] == chunk.heading_path
     assert citation['locator'] == chunk.locator_label
     assert '先分后税' in citation['full_excerpt']
-    assert len(gen_lesson.data['visuals']) == 1
-    assert gen_lesson.data['visuals'][0]['type'] == 'comparison_table'
-    assert gen_lesson.data['quick_check']['answer'] in ('A', 'B', 'C', 'D')
+    assert gen_lesson.data['status'] == 'ready'
+    assert gen_lesson.data['scenario_decision'] is None and not gen_lesson.data['quick_check']
+    context = seen[atom1.code]
+    assert context['grounding_mode'] == 'source_excerpts'
+    assert 1 <= len(context['source_excerpts']) <= 3
+    assert any('先分后税' in excerpt['excerpt'] for excerpt in context['source_excerpts'])
 
     # Subsequent GET hits cache directly
     cached_lesson = client.get(f'/{build.pk}/atoms/{atom1.pk}/micro-lesson/')
     assert cached_lesson.status_code == 200
     assert cached_lesson.data['exists'] is True
     assert cached_lesson.data['version'] == 1
-    assert 'schema_version' not in cached_lesson.data
-    assert 'stages' not in cached_lesson.data
+    assert cached_lesson.data['protocol_version'] == CURRENT_STAGE_PROTOCOL
+    assert [stage['kind'] for stage in cached_lesson.data['stages']] == ['asset_sort', 'scenario_duel']
 
     # Regenerate increments version
     regen_lesson = client.post(
@@ -387,12 +673,23 @@ def test_sources_create_align_verify_delete_and_micro_lesson_flow(client, sample
     assert regen_lesson.status_code == 200
     assert regen_lesson.data['version'] == 2
     assert regen_lesson.data['style'] == 'exam'
+    assert client.get(f'/{build.pk}/atoms/{atom1.pk}/micro-lesson/').data == cached_lesson.data
+    assert client.get(f'/{build.pk}/atoms/{atom1.pk}/micro-lesson/', {'style': 'exam'}).data == regen_lesson.data
 
-    # L3 atom produces storyboard visual
+    models.TreeAtomEdge.objects.create(
+        build=build, from_atom=atom1, to_atom=atom2, edge_strength='strong', rationale='先确定基金的组织形式。',
+    )
     l3_lesson = client.post(f'/{build.pk}/atoms/{atom2.pk}/micro-lesson/', {}, format='json')
     assert l3_lesson.status_code == 200
+    assert l3_lesson.data['status'] == 'ready'
     assert l3_lesson.data['difficulty_tier'] == 'L3'
-    assert [visual['type'] for visual in l3_lesson.data['visuals']] == ['storyboard', 'comparison_table']
+    assert seen[atom2.code]['prerequisite_atoms'] == [atom1.name]
+    _, derivation, trap = l3_lesson.data['stages']
+    assert [step['label'] for step in derivation['steps'] if step.get('is_gap')] == ['计算收益率']
+    assert [option['label'] for option in derivation['gap_options'] if option['is_correct']] == ['以期初投入为分母']
+    bugs = [segment for segment in trap['trap_passage']['segments'] if segment['is_bug']]
+    bug, = bugs
+    assert bug['fix_note'] == '划好份额后，由各合伙人按自己的身份缴所得税。'
 
     # 7. Delete alignment & source
     del_align = client.delete(f'/{build.pk}/sources/{source_id}/alignments/{first_align_id}/')
@@ -403,110 +700,221 @@ def test_sources_create_align_verify_delete_and_micro_lesson_flow(client, sample
     assert build.primary_source_id is None
     assert not build.sources.filter(pk=source.pk).exists()
     assert not build.source_alignments.filter(project_source=source).exists()
+    project = ConversationProject.objects.create(user=build.created_by, name='基金学习')
+    ProjectLearningEvent.objects.create(
+        project=project, kind='stage_lesson', content={'build_id': str(build.pk), 'atom_id': atom1.pk},
+    )
+    after_source_delete = client.get(f'/{build.pk}/atoms/{atom1.pk}/micro-lesson/').data
+    assert after_source_delete['exists'] is False
+    assert after_source_delete['citations'] == []
+
+    monkeypatch.setattr(micro_lesson_service.config, 'model_provider_configured', lambda operation: False)
+    failed_url = f'/{build.pk}/atoms/{atom1.pk}/micro-lesson/'
+    old_lesson = models.AtomMicroLesson.objects.filter(atom=atom1, style='balanced')
+    previous = old_lesson.values().get()
+    failed = client.post(failed_url, {'regenerate': True}, format='json').data
+    polled = client.get(failed_url, {'poll_generation': 'true'}).data
+    for result in (failed, polled):
+        assert result['status'] == 'failed' and result['exists'] is False
+        assert result['citations'] == []
+        assert 'stages' not in result
+    assert old_lesson.values().get() == previous
 
 
-@pytest.mark.parametrize('has_valid_stage', [True, False])
+@pytest.mark.parametrize('failure', [
+    None, 'incomplete', 'truncated_length', 'wrong_kind', 'legacy_answer_flag', 'placeholder', 'missing_field',
+])
 @override_settings(ROOT_URLCONF='knowledge_builder.urls', UNIMIND_DSH_GENERATION_ENABLED=False)
-def test_micro_lesson_structured_stage_isolation_and_versioned_cache(
-    client, sample_tree, monkeypatch, has_valid_stage,
+def test_micro_lesson_narrow_schema_and_single_repair_through_structured_provider(
+    client, sample_tree, monkeypatch, failure,
 ):
-    build, _, atom, _ = sample_tree
-    stage = {
-        'kind': 'asset_sort',
-        'prompt': '将两项财产按能否随时提取归类。',
-        'buckets': [
-            {'id': 'demand', 'title': '活期', 'sub': '可随时支取'},
-            {'id': 'term', 'title': '定期', 'sub': '存期内提前取款影响利息'},
-        ],
-        'items': [
-            {'id': 'cash_account', 'label': '活期存款', 'target_bucket_id': 'demand',
-             'wrong_hint': '柜台可以随时支取。'},
-            {'id': 'term_account', 'label': "三年期'定存'", 'target_bucket_id': 'term',
-             'wrong_hint': '提前支取会影响定期利率。'},
-        ],
-    }
-    invalid_stage = {**stage, 'items': [{**stage['items'][0], 'target_bucket_id': 'missing'}, stage['items'][1]]}
-    raw_lesson = {
-        'schema_version': 'v2',
-        'stages': [invalid_stage, stage] if has_valid_stage else [invalid_stage],
-        'hook_summary': '存款按支取安排分类。',
-        'pitfalls': ['提前支取会影响定期利率。'],
-        'narration_script': '先看存期内能否随时支取，再比较实际拿到的利息。',
-        'key_terms': [{'term': '存期', 'explanation': '在存入时约定的期限。'}],
-        'scenario_decision': {
-            'prompt': '下月要交房租，这笔钱应存在哪种账户？',
-            'options': [
-                {'label': '活期账户', 'feedback': '活期允许按期支取房租。', 'is_optimal': True},
-                {'label': '三年定存', 'feedback': '提前支取会影响利息。', 'is_optimal': False},
-            ],
-        },
-        'visuals': [
-            {'type': 'concept_diagram', 'payload': {'nodes': [{'label': '活期'}, {'label': '定期'}]}},
-            {'type': 'comparison_table', 'payload': {
-                'headers': ['维度', '活期', '定期'],
-                'rows': [['支取安排', '随时可以支取', '提前影响利息']],
-            }},
-        ],
-        'quick_check': {
-            'question': '哪类存款可以随时支取？',
-            'options': [
-                {'key': 'A', 'label': '活期', 'feedback': '活期没有固定存期。'},
-                {'key': 'B', 'label': '定期', 'feedback': '提前支取会影响定期利率。'},
-            ],
-            'answer': 'A',
-            'explanation': '活期没有固定存期。',
-        },
-    }
+    build, block, atom, _ = sample_tree
     calls = []
 
     def fake_provider(messages, **kwargs):
-        calls.append(kwargs)
+        system, user = messages
+        context = json.loads(user['content'].split('\n', 1)[1])
+        calls.append((system['content'], context))
         assert kwargs['operation'] == 'knowledge_builder_micro_lesson'
-        assert '互动剧本字段' in messages[0]['content']
-        assert kwargs['strict_schema'] is True
+        assert kwargs['strict_schema'] is True and kwargs['max_retries'] == 0
+        assert kwargs.get('model_override') is None
+        assert len(kwargs['tools']) == 1
         config, strict_body = _strict_tool_request(
             {'base_url': 'https://api.deepseek.com/chat/completions'}, {'tools': kwargs['tools']},
         )
         assert config['base_url'].endswith('/beta/chat/completions')
         function = strict_body['tools'][0]['function']
+        params = function['parameters']
         assert function['strict'] is True
-        assert {'schema_version', 'stages'} <= set(function['parameters']['required'])
+        assert params['properties']['stage']['properties']['kind']['enum'] == [context['stage_kind']]
+        assert all(field not in json.dumps(params) for field in (
+            'anyOf', 'quick_check', 'scenario_decision', 'comparison_table', 'custom_sandbox',
+            'visuals', 'narration_script', 'target_bucket_id', 'is_optimal', 'is_correct', '"id"',
+        ))
+        assert not models.AtomMicroLesson.objects.filter(atom=atom).exists()
+        result = _micro_lesson_response('atom_micro_lesson', context)
+        if context['stage_index'] == 0:
+            result['hook_summary'] = f"<script>danger()</script><b>{result['hook_summary']}</b>"
+            result['pitfalls'].extend(['机会成本要用同一口径。'] * 5)
+            result['stage']['inline_terms'] = [
+                {'term': '活期存款', 'definition': '可以随时支取的存款。'},
+                {'term': '隔夜利率', 'definition': 'TBD'},
+            ]
+        else:
+            result['stage']['prompt'] += '计算前请读完这个具体情景。' * 7
+            result['stage']['reveal']['inline_terms'] = [{'term': '隔夜利率', 'definition': '待补充'}]
+        if context['stage_index'] == 1 and 'repair_feedback' not in context:
+            if failure == 'incomplete':
+                return {'choices': []}
+            if failure == 'truncated_length':
+                return {'choices': [{'finish_reason': 'length'}]}
+            if failure == 'wrong_kind':
+                result['stage'] = {'kind': 'custom_sandbox'}
+            if failure == 'legacy_answer_flag':
+                result['stage']['distractor_options'][0]['is_optimal'] = True
+            if failure == 'placeholder':
+                result['stage']['reveal']['summary'] = '—'
+            if failure == 'missing_field':
+                del result['stage']['reason_gate']
         return {'choices': [{
             'finish_reason': 'tool_calls',
             'message': {'tool_calls': [{
-                'id': 'fixture_call_1',
+                'id': 'fixture_call',
                 'type': 'function',
-                'function': {
-                    'name': function['name'],
-                    'arguments': json.dumps(raw_lesson).replace("'", r"'"),
-                },
+                'function': {'name': function['name'], 'arguments': json.dumps(result)},
             }]},
         }]}
 
-    monkeypatch.setattr('ai_engine.config.model_provider_configured', lambda operation: True)
+    monkeypatch.setattr(micro_lesson_service.config, 'model_provider_configured', lambda operation: True)
     monkeypatch.setattr(AIEngine, 'call_provider', fake_provider)
     url = f'/{build.pk}/atoms/{atom.pk}/micro-lesson/'
     response = client.post(url, {}, format='json')
     assert response.status_code == 200
-    assert response.data['hook_summary'] == raw_lesson['hook_summary']
-    assert response.data['visuals'][0]['payload']['nodes'][0]['label'] == '活期'
-    assert response.data['visuals'][1]['payload']['columns'] == ['维度', '活期', '定期']
-    assert response.data['visuals'][1]['payload']['rows'][0]['cells'] == ['随时可以支取', '提前影响利息']
-    assert response.data['key_terms'] == raw_lesson['key_terms']
-    assert response.data['scenario_decision'] == raw_lesson['scenario_decision']
-    cache = models.AtomMicroLesson.objects.get(atom=atom)
-    if has_valid_stage:
-        assert cache.stage_script == {'schema_version': 'v2', 'stages': [stage]}
-        assert response.data['schema_version'] == 'v2'
-        assert response.data['stages'] == [stage]
-    else:
-        assert cache.stage_script == {}
-        assert 'schema_version' not in response.data
-        assert 'stages' not in response.data
+    assert response.data['status'] == 'ready', response.data
+    prefix, _ = calls[0]
+    _, shared_prefix = prefix.split('\n\nBlock 共享上下文：\n', 1)
+    block_json, atom_json = shared_prefix.split('\n\nAtom 上下文：\n', 1)
+    shared_block, shared_atom = json.loads(block_json), json.loads(atom_json)
+    assert shared_block['block_title'] == block.short_title and shared_block['block_source_excerpts'] == []
+    assert shared_atom['atom']['name'] == atom.name and shared_atom['prerequisite_atoms'] == []
+    assert shared_atom['source_excerpts'] == [] and shared_atom['grounding_mode'] == 'canonical_curriculum'
+    assert 'stage_plan' not in shared_atom and calls[0][1]['stage_plan'] == calls[1][1]['stage_plan']
+    assert all(system == prefix for system, _ in calls)
+    assert [context['stage_index'] for _, context in calls] == ([0, 1, 1] if failure else [0, 1])
+    if failure:
+        repair = calls[2][1]['repair_feedback']
+        assert repair['error_code'] and repair['instruction']
+        assert calls[2][1] == {**calls[1][1], 'repair_feedback': repair}
+    assert 'repair_feedback' not in calls[0][1] and 'repair_feedback' not in calls[1][1]
 
+    cache = models.AtomMicroLesson.objects.get(atom=atom)
+    assert len(cache.pitfalls) == 4
+    assert cache.hook_summary == '合伙企业所得分配至各合伙人后，由各合伙人按其主体身份纳税。'
+    first, second = cache.stage_script['stages']
+    legacy = _teaching_stage()
+    assert set(first) == {*legacy, 'inline_terms'}
+    assert (first['kind'], first['prompt']) == (legacy['kind'], legacy['prompt'])
+    assert first['inline_terms'] == [{'term': '活期存款', 'definition': '可以随时支取的存款。'}]
+    buckets = {bucket['id']: bucket['title'] for bucket in first['buckets']}
+    assert len(buckets) == 2 and len({item['id'] for item in first['items']}) == 2
+    for bucket in first['buckets']:
+        assert set(bucket) == {'id', 'title', 'sub'}
+    assert {bucket['title']: bucket['sub'] for bucket in first['buckets']} == {
+        bucket['title']: bucket['sub'] for bucket in legacy['buckets']
+    }
+    for item in first['items']:
+        assert set(item) == {'id', 'label', 'target_bucket_id', 'wrong_hint'}
+    legacy_buckets = {bucket['id']: bucket['title'] for bucket in legacy['buckets']}
+    assert {item['label']: (buckets[item['target_bucket_id']], item['wrong_hint']) for item in first['items']} == {
+        item['label']: (legacy_buckets[item['target_bucket_id']], item['wrong_hint']) for item in legacy['items']
+    }
+    assert [option['title'] for option in second['options'] if option['is_optimal']] == ['各合伙人']
+    assert [option['label'] for option in second['reason_gate']['options'] if option['is_correct']] == [
+        '各合伙人的主体身份',
+    ]
+    assert second['reveal']['inline_terms'] == [] and len(second['prompt']) > 60
+    assert response.data['stages'] == cache.stage_script['stages']
     assert client.get(url).data == response.data
     assert client.post(url, {}, format='json').data == response.data
-    assert len(calls) == 1
+    assert len(calls) == (3 if failure else 2)
+
+
+@override_settings(ROOT_URLCONF='knowledge_builder.urls')
+def test_micro_lesson_does_not_gate_on_legacy_interaction_fields(client, sample_tree, monkeypatch):
+    build, _, atom, _ = sample_tree
+    monkeypatch.setattr(micro_lesson_service.config, 'model_provider_configured', lambda operation: True)
+
+    def ask(name, context, **kwargs):
+        assert 'repair_feedback' not in context
+        return {
+            **_micro_lesson_response(name, context),
+            'comparison_table': {'rows': ['—']},
+            'visuals': [{'type': 'comparison_table', 'payload': {'rows': ['—']}}],
+            'scenario_decision': {'prompt': '向' * 100},
+            'quick_check': {'options': [None], 'answer': 'missing'},
+        }
+
+    monkeypatch.setattr(micro_lesson_service.prompts, 'ask', ask)
+    lesson = client.post(f'/{build.pk}/atoms/{atom.pk}/micro-lesson/', {}, format='json').data
+    assert lesson['status'] == 'ready'
+    assert lesson['visuals'] == []
+    assert lesson['scenario_decision'] is None and not lesson['quick_check']
+
+
+@override_settings(ROOT_URLCONF='knowledge_builder.urls')
+def test_micro_lesson_learner_level_selects_independent_cache_versions(client, sample_tree, monkeypatch):
+    build, _, atom, _ = sample_tree
+    build.requirements = {'learner_level': 'review'}
+    build.save(update_fields=['requirements'])
+    url = f'/{build.pk}/atoms/{atom.pk}/micro-lesson/'
+    seen = []
+
+    def ask(name, context, **kwargs):
+        seen.append(context['learner_level'])
+        return _micro_lesson_response(name, context)
+
+    monkeypatch.setattr(micro_lesson_service.config, 'model_provider_configured', lambda operation: True)
+    monkeypatch.setattr(micro_lesson_service.prompts, 'ask', ask)
+
+    assert client.get(url).data['learner_level'] == 'review'
+    review = client.post(url, {}, format='json').data
+    assert (review['learner_level'], review['status'], review['version']) == ('review', 'ready', 1)
+    assert client.get(url, {'learner_level': 'novice'}).data['exists'] is False
+
+    novice = client.post(url, {'learner_level': 'novice'}, format='json').data
+    assert (novice['learner_level'], novice['status'], novice['version']) == ('novice', 'ready', 2)
+    assert client.get(url, {'learner_level': 'novice'}).data == novice
+    assert client.post(url, {}, format='json').data == review
+    assert client.get(url, {'learner_level': 'unknown'}).status_code == 400
+    assert client.post(url, {'learner_level': 'unknown'}, format='json').status_code == 400
+
+    refreshed = client.post(url, {'regenerate': True}, format='json').data
+    assert (refreshed['learner_level'], refreshed['version']) == ('review', 3)
+    assert client.post(url, {'learner_level': 'novice'}, format='json').data == novice
+    assert seen == ['review', 'novice', 'novice', 'review']
+
+
+@override_settings(ROOT_URLCONF='knowledge_builder.urls')
+def test_micro_lesson_review_does_not_read_existing_novice_slot(client, sample_tree, monkeypatch):
+    build, _, atom, _ = sample_tree
+    original = models.AtomMicroLesson.objects.create(
+        build=build, atom=atom, hook_summary='已备好的基础微课。',
+        stage_script={'schema_version': 'v2', 'protocol_version': CURRENT_STAGE_PROTOCOL, 'stages': [_teaching_stage()]},
+    )
+    url = f'/{build.pk}/atoms/{atom.pk}/micro-lesson/'
+
+    def unexpected_generation(operation):
+        pytest.fail(f'Cache lookup called generation operation {operation}.')
+
+    monkeypatch.setattr(micro_lesson_service.config, 'model_provider_configured', unexpected_generation)
+
+    novice = client.get(url).data
+    assert novice['learner_level'] == 'novice'
+    assert novice['id'] == original.pk
+    review = client.get(url, {'learner_level': 'review'}).data
+    assert review['learner_level'] == 'review'
+    assert review['exists'] is False
+    assert client.get(url, {'style': 'unknown'}).status_code == 400
 
 
 @override_settings(ROOT_URLCONF='knowledge_builder.urls')
@@ -579,7 +987,7 @@ def test_sources_import_web_url_into_toc_and_chunks(client, sample_tree, monkeyp
 
 @override_settings(ROOT_URLCONF='knowledge_builder.urls')
 def test_attach_existing_project_source_and_unlink_only_from_current_build(client, sample_tree, user, monkeypatch):
-    monkeypatch.setattr('ai_engine.config._get_api_key', lambda: '')
+    monkeypatch.setattr(source_alignment.config, 'model_provider_configured', lambda operation: False)
     build, _, _, _ = sample_tree
     project = ConversationProject.objects.create(user=user, name='私募基金资料')
     build.project = project
@@ -642,6 +1050,36 @@ def _ready_project_source(project, title, *, status=ProjectSource.Status.READY):
     return source
 
 
+def test_new_source_chunks_mark_only_the_aligned_atoms_across_slots(sample_tree, user, monkeypatch):
+    build, _, atom, other_atom = sample_tree
+    project = ConversationProject.objects.create(user=user, name='基金学习')
+    source = _ready_project_source(project, '基金讲义')
+    build.sources.add(source)
+    lessons = models.AtomMicroLesson.objects
+    novice = lessons.create(build=build, atom=atom)
+    review = lessons.create(build=build, atom=atom, learner_level='review', style='exam', version=2)
+    unmatched = lessons.create(build=build, atom=other_atom)
+    monkeypatch.setattr(source_alignment.config, 'model_provider_configured', lambda operation: False)
+    monkeypatch.setattr(source_alignment, '_heuristic_align_batch', lambda batch, nodes, sections, role: [{
+        'atom_code': atom.code, 'source_node_id': source.chunks.first().section_node_id, 'confidence': 0.9,
+    }])
+
+    first = source_alignment.align_project_source(build, source)
+    assert first['created_count'] == 1
+    assert [row.atom_id for row in first['alignments']] == [atom.pk]
+    assert set(lessons.filter(needs_refresh=True, stale_reason='new_source_aligned').values_list('pk', flat=True)) == {
+        novice.pk, review.pk,
+    }
+    unmatched.refresh_from_db()
+    assert (unmatched.needs_refresh, unmatched.stale_reason) == (False, '')
+
+    lessons.filter(atom=atom).update(needs_refresh=False, stale_reason='')
+    refreshed = source_alignment.align_project_source(build, source)
+    assert refreshed['created_count'] == 0
+    assert refreshed['alignments'][0].pk == first['alignments'][0].pk
+    assert not lessons.filter(needs_refresh=True).exists()
+
+
 def test_block_activity_context_limits_excerpts_to_the_focused_atom_and_selected_project_source(sample_tree, user):
     build, block, atom, other_atom = sample_tree
     project = ConversationProject.objects.create(user=user, name='当前项目')
@@ -668,7 +1106,7 @@ def test_block_activity_context_limits_excerpts_to_the_focused_atom_and_selected
 
 
 def test_project_sync_allows_only_owned_cross_project_links(sample_tree, user, django_user_model, monkeypatch):
-    monkeypatch.setattr('ai_engine.config._get_api_key', lambda: '')
+    monkeypatch.setattr(source_alignment.config, 'model_provider_configured', lambda operation: False)
     build, _, atom, _ = sample_tree
     other_project = ConversationProject.objects.create(user=user, name='原图谱项目')
     build.project = other_project
@@ -698,7 +1136,7 @@ def test_project_sync_allows_only_owned_cross_project_links(sample_tree, user, d
 
 
 def test_project_sync_continues_after_one_failure_and_refreshes_stale_alignment(sample_tree, user, monkeypatch, caplog):
-    monkeypatch.setattr('ai_engine.config._get_api_key', lambda: '')
+    monkeypatch.setattr(source_alignment.config, 'model_provider_configured', lambda operation: False)
     build, _, atom, _ = sample_tree
     project = ConversationProject.objects.create(user=user, name='图谱项目')
     build.project = project
@@ -723,16 +1161,16 @@ def test_project_sync_continues_after_one_failure_and_refreshes_stale_alignment(
     assert current_ids
     source_alignment.sync_project_sources_to_build(project)
     assert set(rows.values_list('pk', flat=True)) == current_ids
-    rows.update(created_at=current.updated_at - timedelta(seconds=1))
+    rows.update(updated_at=current.updated_at - timedelta(seconds=1))
     source_alignment.sync_project_sources_to_build(project)
-    refreshed_ids = set(rows.values_list('pk', flat=True))
-    assert refreshed_ids and refreshed_ids.isdisjoint(current_ids)
+    assert set(rows.values_list('pk', flat=True)) == current_ids
+    assert not rows.filter(updated_at__lt=current.updated_at).exists()
     assert align(build, current, skip_if_current=True)['created_count'] == 0
-    assert set(rows.values_list('pk', flat=True)) == refreshed_ids
+    assert set(rows.values_list('pk', flat=True)) == current_ids
 
 
 def test_streaming_source_alignment_preserves_previous_rows_and_skips_skeletons(sample_tree, user, monkeypatch):
-    monkeypatch.setattr('ai_engine.config._get_api_key', lambda: '')
+    monkeypatch.setattr(source_alignment.config, 'model_provider_configured', lambda operation: False)
     build, entry, _, later_atom = sample_tree
     project = ConversationProject.objects.create(user=user, name='边学边长')
     build.project = project

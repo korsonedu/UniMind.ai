@@ -1,38 +1,13 @@
-import { Fragment, useState } from 'react';
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { useState } from 'react';
+import { InlineTerms } from './InlineTerms';
+import { NodeEdgeCanvas } from './canvases/NodeEdgeCanvas';
 import type { ScenarioDuelScript, StageProps } from './types';
 import './ScenarioDuelStage.css';
 
 type Reveal = ScenarioDuelScript['reveal'];
 
-function InlineTerms({ summary, inline_terms: terms }: Pick<Reveal, 'summary' | 'inline_terms'>) {
-  const matches = terms
-    .map(term => ({ ...term, start: summary.indexOf(term.term) }))
-    .filter(term => term.start >= 0)
-    .sort((a, b) => a.start - b.start || b.term.length - a.term.length);
-  const content = [];
-  let end = 0;
-  for (const term of matches) {
-    if (term.start < end) continue;
-    content.push(
-      <Fragment key={term.term}>
-        {summary.slice(end, term.start)}
-        <Popover>
-          <PopoverTrigger asChild><button type="button" className="stage-duel-term">{term.term}</button></PopoverTrigger>
-          <PopoverContent className="stage-duel-term-popover" align="start" sideOffset={8} collisionPadding={16}>
-            <strong>{term.term}</strong>
-            <p>{term.definition}</p>
-          </PopoverContent>
-        </Popover>
-      </Fragment>,
-    );
-    end = term.start + term.term.length;
-  }
-  return <>{content}{summary.slice(end)}</>;
-}
-
-export function ProgressiveCompare({ compare_rows: rows, left_title: left, right_title: right }: Reveal) {
-  const [revealed, setRevealed] = useState(() => new Set<number>([0]));
+export function ProgressiveCompare({ compare_rows: rows, left_title: left, right_title: right, revealFirst = true }: Reveal & { revealFirst?: boolean }) {
+  const [revealed, setRevealed] = useState(() => new Set<number>(revealFirst ? [0] : []));
   return (
     <div className="stage-duel-compare" aria-label="机制对比">
       <div className="stage-duel-compare-head">
@@ -59,6 +34,7 @@ export function ScenarioDuelStage({
   const [expanded, setExpanded] = useState(false);
   const prediction = stage.options.find(option => option.id === predictionId);
   const reason = stage.reason_gate.options.find(option => option.id === reasonId);
+  const canvas = stage.canvas_data;
 
   function pickReason(option: ScenarioDuelScript['reason_gate']['options'][number]) {
     if (!prediction || reasonId) return;
@@ -71,13 +47,12 @@ export function ScenarioDuelStage({
     }
   }
 
-  return (
-    <section className="stage-scene">
-      <p className="stage-kicker"><span className="stage-kicker-pill">第 {stageNumber} 幕 · 先押注再揭晓</span>别翻书，3 秒凭直觉选</p>
-      <h2 className="stage-headline stage-duel-headline">{stage.prompt}</h2>
-      {stage.subtitle && <p className="stage-lead">{stage.subtitle}</p>}
-      <div className="stage-duel-options">
-        {stage.options.map(option => {
+  const interaction = <>
+      <div className={canvas ? 'stage-duel-layout' : undefined}>
+        {canvas && <NodeEdgeCanvas {...canvas} ariaLabel={stage.prompt}
+          warningIds={prediction ? stage.reveal_highlight_ids : undefined} />}
+        <div className="stage-duel-options">
+        {stage.options.map((option, index) => {
           const feedback = !prediction ? '' : option.is_optimal ? 'right' : prediction.id === option.id ? 'wrong' : 'dimmed';
           return (
             <button key={option.id} type="button" className="stage-duel-option" data-feedback={feedback}
@@ -85,12 +60,17 @@ export function ScenarioDuelStage({
                 setPrediction(option.id);
                 onDuelDraftChange?.({ predictionId: option.id });
               }}>
-              <span className="stage-duel-icon" aria-hidden="true">{option.icon}</span>
-              <strong>{option.title}</strong>
-              <span className="stage-duel-description">{option.desc}</span>
+              <span className={canvas ? 'stage-duel-key' : 'stage-duel-icon'} aria-hidden="true">
+                {canvas ? String.fromCharCode(65 + index) : option.icon}
+              </span>
+              <span className="stage-duel-option-copy">
+                <strong>{option.title}</strong>
+                <span className="stage-duel-description">{option.desc}</span>
+              </span>
             </button>
           );
         })}
+        </div>
       </div>
       {prediction && (
         <section className="stage-reason stage-duel-gate" aria-label="防蒙对追问">
@@ -112,9 +92,9 @@ export function ScenarioDuelStage({
             <p className="stage-insight-tag">{prediction.is_optimal && reason.is_correct
               ? '✅ 两连精准命中 · 本质机制已解锁'
               : reason.is_correct ? '💡 第一选择踩了坑，追问抓住了原因' : '🎯 找到一个易错点 · 看看它是怎么发生的'}</p>
-            <p className="stage-insight-text"><InlineTerms {...stage.reveal} /></p>
+            <p className="stage-insight-text"><InlineTerms text={stage.reveal.summary} terms={stage.reveal.inline_terms} /></p>
           </div>
-          <ProgressiveCompare {...stage.reveal} />
+          <ProgressiveCompare {...stage.reveal} revealFirst={!canvas} />
           {stage.reveal.folded_narration && (
             <>
               <button type="button" className="stage-duel-fold" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
@@ -123,18 +103,30 @@ export function ScenarioDuelStage({
               {expanded && <p className="stage-duel-narration">{stage.reveal.folded_narration}</p>}
             </>
           )}
-          <div className="stage-action-dock">
-            <button type="button" className="stage-primary accent" onClick={() => onStageComplete({
+        </div>
+      )}
+    </>;
+
+  return (
+    <section className="stage-scene">
+      <p className="stage-kicker"><span className="stage-kicker-pill">第 {stageNumber} 幕 · 先押注再揭晓</span>别翻书，3 秒凭直觉选</p>
+      <h2 className="stage-headline stage-duel-headline">{stage.prompt}</h2>
+      {(stage.subtitle || stage.inline_terms?.length) && <p className="stage-lead">
+        <InlineTerms text={stage.subtitle} terms={stage.inline_terms} showUnmatched />
+      </p>}
+      {canvas ? <div className="stage-duel-panel">{interaction}</div> : interaction}
+      {prediction && reason && (
+          <div className={canvas ? 'stage-action-dock stage-duel-actions' : 'stage-action-dock'}>
+            <button type="button" className={canvas ? 'stage-primary' : 'stage-primary accent'} onClick={() => onStageComplete({
               kind: 'scenario_duel',
               predictionId: prediction.id, predictionLabel: prediction.title, predictionOptimal: prediction.is_optimal,
               reasonId: reason.id, reasonLabel: reason.label, reasonCorrect: reason.is_correct,
             })}>
-              {nextStageKind === 'balance_sim' ? `进入第 ${stageNumber + 1} 幕 · 亲手拨动比价天平 →` : '继续下一幕 →'}
+              {nextStageKind === 'balance_sim' && !canvas ? `进入第 ${stageNumber + 1} 幕 · 亲手拨动比价天平 →` : '继续下一幕 →'}
             </button>
             {onAsk && <button type="button" className="stage-ghost"
               onClick={() => onAsk('用现代生活里的例子把这幕的机制再讲一遍。')}>有点晕，换个现代例子</button>}
           </div>
-        </div>
       )}
     </section>
   );

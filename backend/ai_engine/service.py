@@ -27,7 +27,7 @@ from .external_provider import (
     CodexExecutionError, local_codex_attempt_headers, post_external_completion, run_codex_execution,
 )
 from .observability import (
-    MODEL_TIMEOUT_CATEGORIES, log_ai_operation, model_token_counts, record_ai_operation,
+    MODEL_TIMEOUT_CATEGORIES, capturing_provider_attempts, log_ai_operation, model_token_counts, record_ai_operation,
     resolve_request_id, runtime_observation,
 )
 from .transport import (
@@ -518,6 +518,7 @@ class AIEngine:
         last_slot = None
         trace = attempt.trace if attempt is not None else trace
         started_at = attempt.started_at if attempt is not None else started_at
+        measure_tool_ttft = trace is not None and started_at is not None and capturing_provider_attempts()
 
         def check():
             if attempt is not None:
@@ -637,6 +638,8 @@ class AIEngine:
                 last_slot = slot
                 if (function.get('arguments') or '').strip():
                     mark_delta('first_tool_delta_at')
+                    if measure_tool_ttft and 'first_tool_delta_ms' not in trace:
+                        trace['first_tool_delta_ms'] = int((time.monotonic() - started_at) * 1000)
                 for field in ('name', 'arguments'):
                     call['function'][field] += function.get(field) or ''
         check()
@@ -932,6 +935,8 @@ class AIEngine:
             choices = payload.get('choices') if isinstance(payload, dict) else None
             first_choice = choices[0] if isinstance(choices, list) and choices and isinstance(choices[0], dict) else {}
             finish_reason = first_choice.get('finish_reason')
+            if capturing_provider_attempts(operation):
+                metadata['empty'] = cls._empty_provider_reply(payload, first_choice)
             if on_provider_response is not None:
                 def complete(accepted, scope=breaker_scope, lease=probe):
                     if accepted and finish_reason != 'length':
@@ -1058,6 +1063,23 @@ class AIEngine:
         except (ValueError, TypeError, KeyError, RecursionError):
             return False
         return True
+
+    @classmethod
+    def _empty_provider_reply(cls, payload, choice):
+        message = choice.get('message')
+        content = message.get('content') if isinstance(message, dict) else None
+        if isinstance(content, str) and (cls._has_open_dsml(content) or cls._strip_dsml(content).strip()):
+            return False
+        calls = cls._extract_tool_calls(payload)
+        if not isinstance(calls, list):
+            return False
+        return not any(
+            isinstance(call, dict)
+            and isinstance(function := call.get('function'), dict)
+            and isinstance(arguments := function.get('arguments'), str)
+            and arguments.strip()
+            for call in calls
+        )
 
     @classmethod
     def _extract_content(cls, response):

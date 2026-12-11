@@ -369,7 +369,11 @@ class SourceAlignment(models.Model):
 
 
 class AtomMicroLesson(models.Model):
-    """Lazily generated, source-grounded multimodal micro-lesson cached per TreeAtomPoint."""
+    """A source-grounded micro-lesson cached per build, atom, learner level, and style."""
+
+    class LearnerLevel(models.TextChoices):
+        NOVICE = 'novice', 'novice'
+        REVIEW = 'review', 'review'
 
     class DifficultyTier(models.TextChoices):
         L1 = 'L1', 'L1'
@@ -382,8 +386,9 @@ class AtomMicroLesson(models.Model):
         FAILED = 'failed', 'failed'
 
     build = models.ForeignKey(KnowledgeTreeBuild, on_delete=models.CASCADE, related_name='micro_lessons')
-    atom = models.OneToOneField(TreeAtomPoint, on_delete=models.CASCADE, related_name='micro_lesson')
+    atom = models.ForeignKey(TreeAtomPoint, on_delete=models.CASCADE, related_name='micro_lessons')
     version = models.PositiveIntegerField(default=1)
+    learner_level = models.CharField(max_length=8, choices=LearnerLevel.choices, default=LearnerLevel.NOVICE)
     difficulty_tier = models.CharField(max_length=8, choices=DifficultyTier.choices, default=DifficultyTier.L1)
     style = models.CharField(max_length=24, default='balanced')
     is_source_grounded = models.BooleanField(default=False)
@@ -394,13 +399,27 @@ class AtomMicroLesson(models.Model):
     key_terms = models.JSONField(blank=True, default=list)
     scenario_decision = models.JSONField(blank=True, null=True)
     visuals = models.JSONField(default=list)
-    quick_check = models.JSONField(default=dict)
+    quick_check = models.JSONField(default=dict, blank=True, null=True)
     stage_script = models.JSONField(default=dict, blank=True)
+    previous_stage_script = models.JSONField(default=dict, blank=True)
     citations = models.JSONField(default=list)
     status = models.CharField(max_length=16, choices=Status.choices, default=Status.READY)
+    needs_refresh = models.BooleanField(default=False)
+    stale_reason = models.CharField(max_length=64, blank=True, default='')
+    failure_reason = models.CharField(max_length=128, blank=True, default='')
     error_message = models.TextField(blank=True, default='')
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
         ordering = ('-updated_at', '-id')
+        constraints = [
+            models.UniqueConstraint(fields=('build', 'atom', 'learner_level', 'style'), name='kb_lesson_cache_slot'),
+            models.UniqueConstraint(fields=('atom', 'version'), name='kb_lesson_atom_version'),
+        ]
+
+    @classmethod
+    def next_version(cls, atom_id):
+        """Allocate under the atom row's lock so stage signals identify one script across tracks."""
+        latest = cls.objects.filter(atom_id=atom_id).aggregate(latest=models.Max('version'))['latest']
+        return (latest or 0) + 1

@@ -24,12 +24,12 @@ from users.permissions import IsMember
 
 from .micro_lesson_service import cached_citations_visible, collect_atom_alignments
 from .models import AtomMicroLesson, BlockStepAtom
-from .stage_registry import validate_and_normalize_stages
+from .stage_progress import LESSON_EVENT, REVIEW_EVENT
+from .stage_registry import normalize_cached_stages
 
 
-LESSON_EVENT = 'stage_lesson'
 PITFALL_EVENT = 'stage_pitfall'
-REVIEW_EVENT = 'stage_review'
+PRACTICE_OPTIONS = {'faded_derivation': 'gap_options', 'decision_probe': 'options'}
 
 
 class StageContextInput(serializers.Serializer):
@@ -45,20 +45,23 @@ class StageChoicesInput(serializers.Serializer):
     trap_segment_id = serializers.CharField(required=False, max_length=120)
     preset_index = serializers.IntegerField(required=False, min_value=0)
     placements = serializers.DictField(child=serializers.CharField(max_length=120), required=False)
+    answer_id = serializers.CharField(required=False, max_length=120)
+    block_ids = serializers.ListField(child=serializers.CharField(max_length=120), max_length=8, required=False)
 
 
 class StageSignalInput(StageContextInput):
-    action = serializers.ChoiceField(choices=('complete', 'pitfall', 'answer_review'))
+    action = serializers.ChoiceField(choices=('start', 'complete', 'pitfall', 'answer_review'))
     stage_index = serializers.IntegerField(required=False, min_value=0)
+    stage_id = serializers.CharField(required=False, max_length=120)
     choices = StageChoicesInput(required=False)
-    source = serializers.ChoiceField(choices=('reason', 'trap'), required=False)
+    source = serializers.ChoiceField(choices=('reason', 'trap', 'answer', 'decoy'), required=False)
     item_id = serializers.CharField(required=False, max_length=120)
     option_id = serializers.CharField(required=False, max_length=120)
     placements = serializers.DictField(child=serializers.CharField(max_length=120), required=False)
 
     def validate(self, data):
-        required = {'complete': {'stage_index', 'choices'}, 'pitfall': {'stage_index', 'source', 'item_id'}}
-        if not required.get(data['action'], set()).issubset(data):
+        required = {'complete': {'choices'}, 'pitfall': {'source', 'item_id'}}.get(data['action'])
+        if required is not None and (not required.issubset(data) or not {'stage_index', 'stage_id'}.intersection(data)):
             raise ValidationError('互动操作缺少必要的作答记录。')
         if data['action'] == 'answer_review' and ('option_id' in data) == ('placements' in data):
             raise ValidationError('请先提交本次闭卷复习的答案。')
@@ -99,6 +102,17 @@ def _verify_completion(stage, choices):
         if index is None or index >= len(stage['presets']):
             raise ValidationError('请选择有效的仿真预设。')
         return {'preset_index': index, 'verified': False}
+    if kind in PRACTICE_OPTIONS:
+        answer = _item(stage[PRACTICE_OPTIONS[kind]], choices.get('answer_id'))
+        if not answer['is_correct']:
+            raise ValidationError('请先选出正确答案。')
+        return {'answer_id': answer['id'], 'verified': True}
+    if kind == 'feynman_skeleton':
+        chosen = choices.get('block_ids', [])
+        required = {block['id'] for block in stage['blocks'] if block['is_required']}
+        if len(chosen) != len(required) or set(chosen) != required:
+            raise ValidationError('请先拼出完整的答题骨架。')
+        return {'block_ids': chosen, 'verified': True}
     raise ValidationError('当前舞台没有可记录的检验。')
 
 
@@ -197,6 +211,17 @@ def _pitfall_content(block, stage, source, item_id):
                 f'{block.code} · {option.get("misconception_tag") or block.short_title}',
                 f'我当时选了：{option["label"]}\n\n正确原因：{correct["label"]}\n\n{stage["reveal"]["summary"]}',
             )
+    if source == 'answer' and stage['kind'] in PRACTICE_OPTIONS:
+        option = _item(stage[PRACTICE_OPTIONS[stage['kind']]], item_id)
+        if not option['is_correct']:
+            return (
+                f'{block.code} · {option.get("misconception_tag") or option["label"]}',
+                option['feedback'],
+            )
+    if source == 'decoy' and stage['kind'] == 'feynman_skeleton':
+        decoy = _item(stage['blocks'], item_id)
+        if not decoy['is_required']:
+            return f'{block.code} · {decoy["text"]}', decoy.get('decoy_reason') or stage['model_answer_note']
     raise ValidationError('该选项没有对应的防坑记录。')
 
 
@@ -275,31 +300,47 @@ class AtomStageSignalView(APIView):
             user=request.user, knowledge_block_id=block.pk,
         ).exists():
             raise NotFound()
-        lessons = AtomMicroLesson.objects.filter(build_id=build_id, atom_id=atom_id, status=AtomMicroLesson.Status.READY)
+        lessons = AtomMicroLesson.objects.filter(build_id=build_id, atom_id=atom_id)
         if request.method == 'POST':
             lessons = lessons.select_for_update()
-        lesson = get_object_or_404(lessons)
-        alignments = collect_atom_alignments(block.build, assignment.atom)
-        if not cached_citations_visible(lesson.citations, alignments):
-            raise NotFound()
-        if lesson.version != data['lesson_version']:
-            raise ValidationError('微课版本已变化，请重新打开当前舞台。')
-        script = validate_and_normalize_stages(lesson.stage_script)
-        if not script:
-            raise NotFound()
-        stages = script['stages']
+        version = data['lesson_version']
+        lesson = lessons.filter(version=version, status=AtomMicroLesson.Status.READY).first()
         now = timezone.now()
         action = data.get('action')
         review_key = _request_key(REVIEW_EVENT, project.pk, block.pk, atom_id)
         review = project.learning_events.filter(request_key=review_key).first()
+        alignments = collect_atom_alignments(block.build, assignment.atom)
         if review is not None and not review.content.get('mastered_at') and not cached_citations_visible(review.content['citations'], alignments):
             review = None
+        if lesson is None:
+            if lessons.filter(version__gt=version).exists():
+                # Late activity from a replaced script cannot grade the current stages.
+                return Response(_snapshot(project, review, now))
+            if not lessons.filter(status=AtomMicroLesson.Status.READY).exists():
+                raise NotFound()
+            raise ValidationError('微课版本已变化，请重新打开当前舞台。')
+        if not cached_citations_visible(lesson.citations, alignments):
+            raise NotFound()
         context = {'build_id': str(build_id), 'block_id': block.pk, 'atom_id': atom_id}
+        key = _request_key(LESSON_EVENT, project.pk, block.pk, atom_id, version)
+        lesson_event = {'kind': LESSON_EVENT, 'content': {**context, 'lesson_version': version, 'stages': {}}}
+        if action == 'start':
+            project.learning_events.get_or_create(request_key=key, defaults=lesson_event)
+            return Response(_snapshot(project, review, now))
+        script = normalize_cached_stages(lesson.stage_script)
+        if not script:
+            raise NotFound()
+        stages = script['stages']
         outcome = None
         if action in ('complete', 'pitfall'):
-            index = data['stage_index']
-            if index >= len(stages):
-                raise ValidationError('舞台不在当前剧本中。')
+            if requested_stage_id := data.get('stage_id'):
+                index = next((idx for idx, stage in enumerate(stages) if stage.get('stage_id') == requested_stage_id), None)
+                if index is None:
+                    return Response(_snapshot(project, review, now))
+            else:
+                index = data['stage_index']
+                if index >= len(stages):
+                    raise ValidationError('舞台不在当前剧本中。')
             stage = stages[index]
             if action == 'pitfall':
                 _archive_pitfall(project, block, stage, data['source'], data['item_id'])
@@ -309,10 +350,7 @@ class AtomStageSignalView(APIView):
                     _archive_pitfall(project, block, stage, 'trap', evidence['trap_segment_id'])
                 elif stage['kind'] == 'scenario_duel' and not evidence['verified']:
                     _archive_pitfall(project, block, stage, 'reason', evidence['reason_id'])
-                key = _request_key(LESSON_EVENT, project.pk, block.pk, atom_id, lesson.version)
-                event, _ = project.learning_events.get_or_create(request_key=key, defaults={
-                    'kind': LESSON_EVENT, 'content': {**context, 'lesson_version': lesson.version, 'stages': {}},
-                })
+                event, _ = project.learning_events.get_or_create(request_key=key, defaults=lesson_event)
                 previous = event.content['stages'].get(str(index))
                 if previous is None or not previous['verified'] and evidence['verified']:
                     event.content['stages'][str(index)] = evidence

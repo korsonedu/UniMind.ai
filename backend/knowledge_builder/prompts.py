@@ -17,7 +17,7 @@ PROMPT_DIR = Path(__file__).resolve().parent.parent / 'prompts' / 'knowledge_bui
 logger = logging.getLogger(__name__)
 draft_request_observation = ContextVar('knowledge_builder_draft_request_observation', default=None)
 
-# Only build-wide fields belong to the shared cache prefix of per-block calls.
+# Keep only shared context in the system message so variable task details follow the cache prefix.
 BUILD_PREFIX_KEYS = ('subject', 'requirements', 'profile', 'track')
 SYSTEM_PREFIX_KEYS = {
     'plan_blocks': (*BUILD_PREFIX_KEYS, 'scale_budget'),
@@ -32,22 +32,47 @@ SYSTEM_PREFIX_KEYS = {
     'block_evidence_window': BUILD_PREFIX_KEYS,
     'source_tree_align': ('subject', 'source_title', 'source_kind', 'source_nodes'),
 }
+_MICRO_LESSON_BLOCK_KEYS = (
+    'subject', 'archetype', 'block_title', 'block_topic', 'block_outline', 'block_source_excerpts',
+)
+_MICRO_LESSON_ATOM_KEYS = (
+    'atom', 'learner_level', 'difficulty_tier', 'difficulty_label',
+    'style', 'prerequisite_atoms', 'grounding_mode', 'source_excerpts',
+)
 GROUNDED_PROMPT_BASE = {
     'plan_source_blocks': 'plan_blocks',
     'grounded_block_internals': 'block_internals',
 }
 
 
-def _compact_json(value):
-    return json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(',', ':'))
+def _compact_json(value, *, sort_keys=False):
+    return json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(',', ':'), sort_keys=sort_keys)
 
 
-def render_messages(name, context):
-    names = (GROUNDED_PROMPT_BASE[name], name) if name in GROUNDED_PROMPT_BASE else (name,)
-    instructions = '\n\n'.join(
-        (PROMPT_DIR / f'{template}.txt').read_text(encoding='utf-8').replace('{context}', '').strip()
-        for template in names
+def _read_prompt(name):
+    return (PROMPT_DIR / f'{name}.txt').read_text(encoding='utf-8').replace('{context}', '').strip()
+
+
+def micro_lesson_prompt_prefix(context):
+    """Build the three stable prompt sections once before generating an atom's stages."""
+    block = {key: context[key] for key in _MICRO_LESSON_BLOCK_KEYS if key in context}
+    atom = {key: context[key] for key in _MICRO_LESSON_ATOM_KEYS if key in context}
+    return (
+        _read_prompt('atom_micro_lesson')
+        + '\n\nBlock 共享上下文：\n' + _compact_json(block, sort_keys=True)
+        + '\n\nAtom 上下文：\n' + _compact_json(atom, sort_keys=True)
     )
+
+
+def render_messages(name, context, *, prompt_prefix=None):
+    if name == 'atom_micro_lesson':
+        stable_keys = (*_MICRO_LESSON_BLOCK_KEYS, *_MICRO_LESSON_ATOM_KEYS, 'draft_grounded')
+        stage = {key: value for key, value in context.items() if key not in stable_keys}
+        prefix = micro_lesson_prompt_prefix(context) if prompt_prefix is None else prompt_prefix
+        return prefix, '输入数据如下：\n' + _compact_json(stage)
+
+    names = (GROUNDED_PROMPT_BASE[name], name) if name in GROUNDED_PROMPT_BASE else (name,)
+    instructions = '\n\n'.join(_read_prompt(template) for template in names)
     prefix_keys = SYSTEM_PREFIX_KEYS.get(name, ())
     sys_context = {key: context[key] for key in prefix_keys if key in context}
     user_context = {key: value for key, value in context.items() if key not in sys_context and key != 'draft_grounded'}
@@ -91,7 +116,8 @@ def fit_request_text(name, context, operation, collection, field, *, minimum=0):
 
 
 def ask(name, context, operation='knowledge_tree_decompose', *, max_attempts=2, model_override=None,
-        deadline=None, check_active=None, request_id=None, max_tokens=None, temperature=None, normalize_result=None):
+        deadline=None, check_active=None, request_id=None, max_tokens=None, temperature=None, normalize_result=None,
+        prompt_prefix=None):
     if type(max_attempts) is not int or max_attempts < 1:
         raise ValueError('max_attempts must be a positive integer')
     schema = schema_for(name, context)
@@ -124,7 +150,9 @@ def ask(name, context, operation='knowledge_tree_decompose', *, max_attempts=2, 
                 on_projection=lambda count: record_projected_fields(operation, count, request_id=request_id),
             )
 
-        system_prompt, user_prompt = render_messages(name, payload)
+        system_prompt, user_prompt = render_messages(
+            name, payload, **({'prompt_prefix': prompt_prefix} if prompt_prefix is not None else {}),
+        )
         try:
             result = AIService.structured_output(
                 system_prompt=system_prompt, user_prompt=user_prompt,

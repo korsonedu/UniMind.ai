@@ -17,8 +17,7 @@ type Props = {
 export function BeforeAfterMirrorStage({
   results, blockCode, reviewDueAt, reviewStatus, continuesToNextStep, isSaving, onFinish, onOpenAssessment,
 }: Props) {
-  const first = results[0];
-  const prediction = first?.kind === 'scenario_duel' ? first : undefined;
+  const prediction = results.find(result => result.kind === 'scenario_duel');
   const verified = results.filter(result => result.kind === 'spot_the_trap' || result.kind === 'asset_sort');
   const reviewScheduled = Boolean(reviewDueAt);
   const mastered = reviewStatus === 'mastered';
@@ -38,7 +37,7 @@ export function BeforeAfterMirrorStage({
           <h3>学习前 · 你的第一直觉</h3>
           {prediction ? (
             <div className="stage-mirror-text">
-              <p>你第 1 幕先选了「{prediction.predictionLabel}」。</p>
+              <p>你先选了「{prediction.predictionLabel}」。</p>
               <p>在追问时，你选了「{prediction.reasonLabel}」（{prediction.reasonCorrect ? '答对' : '答错'}）。</p>
             </div>
           ) : <p className="stage-mirror-text">本次没有可回显的首幕预测。</p>}
