@@ -690,8 +690,8 @@ describe('项目工作台', () => {
     expect(stream.getByText('久期示意图')).toBeTruthy();
     expect(stream.getByText(durationQuickCheck.question)).toBeTruthy();
     expect(screen.queryByRole('dialog')).toBeNull();
-    expect(api.get).toHaveBeenCalledWith(microLessonPath(2000), expect.objectContaining({ params: { learner_level: 'novice' } }));
-    expect(queryClient.getQueryData(['knowledge-atom-micro-lesson', user.id, buildId, 2000, 'novice'])).toMatchObject({
+    expect(api.get).toHaveBeenCalledWith(microLessonPath(2000), expect.objectContaining({ params: { learner_level: 'novice', style: 'intuition' } }));
+    expect(queryClient.getQueryData(['knowledge-atom-micro-lesson', user.id, buildId, 2000, 'novice', 'intuition'])).toMatchObject({
       hook_summary: microLessonSummary, quick_check: durationQuickCheck,
     });
     fireEvent.click(stream.getByRole('button', { name: /价格上涨/ }));
@@ -713,7 +713,7 @@ describe('项目工作台', () => {
     const chat = await openBlockLearning();
     const stream = within(await chat.findByRole('region', { name: '本块学习流' }));
     await waitFor(() => expect(post).toHaveBeenCalledWith(microLessonPath(2000),
-      { regenerate: true, style: 'intuition', learner_level: 'novice' }, undefined));
+      { regenerate: true, style: 'intuition', learner_level: 'novice' }, { timeout: 75_000 }));
     expect(stream.getByText('小宇正在为本幕准备微课与快检…')).toBeTruthy();
     expect(stream.queryByRole('table')).toBeNull();
     expect(stream.queryByText(/核心在于把握|需结合.+场景验证|忽略前提条件直接套用结论/)).toBeNull();
@@ -740,6 +740,9 @@ describe('项目工作台', () => {
     expect(stream.queryByText(microLessonSummary)).toBeNull();
     expect(await stream.findByText(microLessonSummary, {}, { timeout: 4000 })).toBeTruthy();
     expect(lesson).toHaveBeenCalledTimes(2);
+    expect(api.get).toHaveBeenCalledWith(microLessonPath(2000), expect.objectContaining({
+      params: { learner_level: 'novice', style: 'intuition', poll_generation: true },
+    }));
     expect(post.mock.calls.some(([path]) => path === microLessonPath(2000))).toBe(false);
   });
 
@@ -858,7 +861,7 @@ describe('项目工作台', () => {
       version: 2,
       schema_version: 'v2',
       stages: [{
-        kind: 'asset_sort', prompt,
+        kind: 'asset_sort', stage_id: 'duration-sort', prompt,
         buckets: [
           { id: 'lower', title: '较低敏感度', sub: '价格对利率的变化幅度较小' },
           { id: 'higher', title: '较高敏感度', sub: '价格对利率的变化幅度较大' },
@@ -883,7 +886,7 @@ describe('项目工作台', () => {
     fireEvent.click(stream.getByRole('button', { name: /较高敏感度/ }));
     fireEvent.click(stream.getByRole('button', { name: /完成归类/ }));
     await waitFor(() => expect(post).toHaveBeenCalledWith(stageSignalPath, {
-      action: 'complete', project_id: projectId, block_id: durationBlock.id, lesson_version: 2, stage_index: 0,
+      action: 'complete', project_id: projectId, block_id: durationBlock.id, lesson_version: 2, stage_index: 0, stage_id: 'duration-sort',
       choices: { placements: { 'one-year': 'lower', 'ten-years': 'higher' } },
     }));
 
@@ -895,6 +898,63 @@ describe('项目工作台', () => {
     expect((await chat.findByText(assessmentStem)).closest('.um-agent-scroll')).toBe(pane);
     expect(chat.getByRole('textbox', { name: '和小宇对话' })).toBe(composer);
     expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('保留旧微课，主动更新失败后可以重试并打开新阶段', async () => {
+    const stage = {
+      kind: 'decision_probe' as const, stage_id: 'old-probe', title: '旧情境', lead: '判断价格方向',
+      clues: [
+        { title: '利率', body: '市场利率上升' },
+        { title: '现金流', body: '未来现金流固定' },
+      ],
+      options: [
+        { id: 'drop', label: '下跌', is_correct: true, feedback: '现金流折现值下降' },
+        { id: 'rise', label: '上涨', is_correct: false, feedback: '更高的折现率会压低价格' },
+      ],
+    };
+    const previous: AtomMicroLessonResponse = {
+      ...lessonFor(2000), id: 41, version: 2, schema_version: 'v2',
+      upgrade_available: true, stale_reason: 'new_source_aligned', stages: [stage],
+    };
+    const refreshed: AtomMicroLessonResponse = {
+      ...previous, version: 3, upgrade_available: false, stale_reason: '',
+      stages: [{ ...stage, stage_id: 'new-probe', title: '更新后的情境' }],
+    };
+    const first = Promise.withResolvers<AtomMicroLessonResponse>();
+    const generateLesson = vi.fn<() => AtomMicroLessonResponse | Promise<AtomMicroLessonResponse>>()
+      .mockReturnValueOnce(first.promise).mockReturnValueOnce(refreshed);
+    const lesson = vi.fn((atomId: number) => atomId === 2000 ? previous : lessonFor(atomId));
+    const post = renderWorkbench({ lesson, generateLesson });
+    const chat = await openBlockLearning();
+
+    expect(await chat.findByRole('heading', { name: '旧情境' })).toBeTruthy();
+    expect(chat.getByText('新讲义已对齐')).toBeTruthy();
+    expect(generateLesson).not.toHaveBeenCalled();
+    await waitFor(() => expect(post).toHaveBeenCalledWith(stageSignalPath, {
+      action: 'start', project_id: projectId, block_id: durationBlock.id, lesson_version: 2,
+    }));
+
+    fireEvent.click(chat.getByRole('button', { name: '更新微课' }));
+    expect(await chat.findByRole('button', { name: '正在更新…' })).toHaveProperty('disabled', true);
+    expect(chat.getByRole('heading', { name: '旧情境' })).toBeTruthy();
+    const refreshError = '生成内容未通过教学检查，请重试。';
+    lesson.mockReturnValueOnce({ ...previous, status: 'ready', failure_reason: 'novice_first_stage', error_message: refreshError });
+    first.resolve({ ...previous, exists: false, status: 'generating' });
+    await waitFor(() => expect(queryClient.getQueryData([
+      'knowledge-atom-micro-lesson', user.id, buildId, 2000, 'novice', 'intuition',
+    ])).toMatchObject({ status: 'generating' }));
+    expect(chat.getByRole('heading', { name: '旧情境' })).toBeTruthy();
+    expect(chat.getByRole('button', { name: '正在更新…' })).toHaveProperty('disabled', true);
+    expect(await chat.findByText(refreshError, {}, { timeout: 4000 })).toBeTruthy();
+    expect(chat.getByRole('heading', { name: '旧情境' })).toBeTruthy();
+    expect(generateLesson).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(chat.getByRole('button', { name: '更新微课' }));
+    expect(await chat.findByRole('heading', { name: '更新后的情境' })).toBeTruthy();
+    expect(chat.queryByRole('button', { name: '更新微课' })).toBeNull();
+    expect(post).toHaveBeenCalledWith(microLessonPath(2000), {
+      regenerate: true, style: 'intuition', learner_level: 'novice',
+    }, { timeout: 75_000 });
   });
 
   it('请求大白话讲解时在当前幕下方追加对话并保留原微课', async () => {
@@ -914,7 +974,7 @@ describe('项目工作台', () => {
     const reply = await chat.findByText('我们来计算债券久期。');
     expect(activeScene.nextElementSibling?.contains(reply)).toBe(true);
     expect(stream.getByText(microLessonSummary)).toBe(lesson);
-    expect(post).not.toHaveBeenCalledWith(microLessonPath(2000), expect.anything(), undefined);
+    expect(post.mock.calls.some(([path]) => path === microLessonPath(2000))).toBe(false);
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 

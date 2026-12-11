@@ -167,10 +167,11 @@ export type FeynmanSkeletonScript = StageTerms & {
   model_answer_note: string;
 };
 
-export type StageItem =
+export type StageItem = { stage_id?: string } & (
   | ScenarioDuelScript | BalanceSimScript | SpotTheTrapScript | AssetSortScript | CustomSandboxScript
   | DiagramAnatomyScript | SlotBuilderScript | StepTraceScript
-  | FadedDerivationScript | DecisionProbeScript | FeynmanSkeletonScript;
+  | FadedDerivationScript | DecisionProbeScript | FeynmanSkeletonScript
+);
 export type StageKind = StageItem['kind'];
 
 export type ScenarioDuelResult = {

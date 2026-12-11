@@ -541,6 +541,8 @@ class SourceAlignmentUpdateSerializer(serializers.Serializer):
 class AtomMicroLessonSerializer(serializers.ModelSerializer):
     exists = serializers.SerializerMethodField()
     difficulty_label = serializers.SerializerMethodField()
+    upgrade_available = serializers.SerializerMethodField()
+    stale_reason = serializers.SerializerMethodField()
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
@@ -551,6 +553,12 @@ class AtomMicroLessonSerializer(serializers.ModelSerializer):
     def get_exists(self, instance):
         return True
 
+    def get_upgrade_available(self, instance):
+        return bool(getattr(instance, 'upgrade_reason', ''))
+
+    def get_stale_reason(self, instance):
+        return getattr(instance, 'upgrade_reason', '')
+
     def get_difficulty_label(self, instance):
         return {'L1': '基础速通', 'L2': '机制辨析', 'L3': '硬核攻坚'}.get(instance.difficulty_tier, '基础速通')
 
@@ -560,14 +568,15 @@ class AtomMicroLessonSerializer(serializers.ModelSerializer):
             'exists', 'id', 'build', 'atom', 'version', 'difficulty_tier', 'difficulty_label',
             'style', 'learner_level', 'is_source_grounded', 'grounded_source_ids', 'hook_summary', 'pitfalls',
             'narration_script', 'key_terms', 'scenario_decision', 'visuals', 'quick_check', 'citations', 'status',
-            'error_message', 'created_at', 'updated_at',
+            'error_message', 'failure_reason', 'upgrade_available', 'stale_reason', 'created_at', 'updated_at',
         )
 
 
 class AtomMicroLessonRequestSerializer(serializers.Serializer):
     regenerate = serializers.BooleanField(default=False)
+    poll_generation = serializers.BooleanField(default=False)
     style = serializers.ChoiceField(choices=('balanced', 'intuition', 'exam', 'visual'), default='balanced')
     learner_level = serializers.ChoiceField(choices=models.AtomMicroLesson.LearnerLevel.values, required=False)
 
     class Meta:
-        fields = ('regenerate', 'style', 'learner_level')
+        fields = ('regenerate', 'poll_generation', 'style', 'learner_level')

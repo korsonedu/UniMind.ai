@@ -1,8 +1,10 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { t, useLocale } from '@/i18n';
+import { useStartAtomMicroLesson } from '@/hooks/useAtomMicroLesson';
 import { hasAtomMicroLessonScaffold } from '@/lib/knowledgeBuilderApi';
 import type { StageSignalPayload } from '@/lib/stageSignals';
 import type { LearningBlock, TreeAtomPoint } from '@/types/knowledgeBuilder';
+import { MicroLessonUpgrade } from '../MicroLessonUpgrade';
 import { StageRegistry } from './StageRegistry';
 import { BeforeAfterMirrorStage } from './BeforeAfterMirrorStage';
 import { InlineTermScope } from './InlineTerms';
@@ -12,32 +14,33 @@ import type { StageFlow } from './useProjectBlockStages';
 import './stages.css';
 import './StageFocus.css';
 
-function completionSignal(stageIndex: number, result: StageResult): StageSignalPayload | undefined {
+function completionSignal(stageIndex: number, stageId: string | undefined, result: StageResult): StageSignalPayload | undefined {
+  const stage = { action: 'complete' as const, stage_index: stageIndex, ...(stageId && { stage_id: stageId }) };
   switch (result.kind) {
     case 'scenario_duel':
       return {
-        action: 'complete', stage_index: stageIndex,
+        ...stage,
         choices: { prediction_id: result.predictionId, reason_id: result.reasonId },
       };
     case 'balance_sim':
-      return { action: 'complete', stage_index: stageIndex, choices: { preset_index: result.presetIndex } };
+      return { ...stage, choices: { preset_index: result.presetIndex } };
     case 'spot_the_trap':
       return {
-        action: 'complete', stage_index: stageIndex,
+        ...stage,
         choices: { transfer_option_id: result.transferAnswerId, trap_segment_id: result.caughtSegmentId },
       };
     case 'asset_sort':
-      return { action: 'complete', stage_index: stageIndex, choices: { placements: result.placements } };
+      return { ...stage, choices: { placements: result.placements } };
     case 'faded_derivation':
     case 'decision_probe':
-      return { action: 'complete', stage_index: stageIndex, choices: { answer_id: result.answerId } };
+      return { ...stage, choices: { answer_id: result.answerId } };
     case 'feynman_skeleton':
-      return { action: 'complete', stage_index: stageIndex, choices: { block_ids: result.blockIds } };
+      return { ...stage, choices: { block_ids: result.blockIds } };
   }
 }
 
 export function ProjectBlockStageFlow({
-  flow, block, atom, onAsk, onFinish, onBack, onContinuePractice, onReviewStart, onOpenAssessment, entries, onSelectAtom, onNeedScaffold,
+  flow, block, atom, onAsk, onFinish, onBack, onContinuePractice, onReviewStart, onOpenAssessment, entries, onSelectAtom, onNeedScaffold, upgrade,
 }: {
   flow: StageFlow;
   block: LearningBlock;
@@ -51,6 +54,7 @@ export function ProjectBlockStageFlow({
   entries: ReadonlyArray<{ atom: TreeAtomPoint }>;
   onSelectAtom: (atomId: number) => void;
   onNeedScaffold?: (reason: 'terms' | 'confused') => void;
+  upgrade?: { pending: boolean; failed: boolean; refresh: () => void };
 }) {
   useLocale();
   const shell = useRef<HTMLElement>(null);
@@ -62,6 +66,7 @@ export function ProjectBlockStageFlow({
   const showingMirror = flow.showMirror && active === flow.stages.length;
   const reviewQuestion = flow.reviewQuestion;
   const stageEvidence = Object.values(flow.run.results);
+  useStartAtomMicroLesson(flow.signalContext ?? {}, !flow.closedBook);
 
   useLayoutEffect(() => {
     mounted.current = true;
@@ -107,14 +112,16 @@ export function ProjectBlockStageFlow({
       : stage.kind === 'spot_the_trap' ? 'trap'
       : stage.kind === 'faded_derivation' || stage.kind === 'decision_probe' ? 'answer'
       : stage.kind === 'feynman_skeleton' ? 'decoy' : undefined;
-    if (source) void send({ action: 'pitfall', stage_index: index, source, item_id: pitfall.id });
+    if (source) void send({
+      action: 'pitfall', stage_index: index, stage_id: stage.stage_id, source, item_id: pitfall.id,
+    });
   }
 
   async function finishStage(index: number, result: StageResult) {
     const terminal = !flow.showMirror && index === flow.stages.length - 1;
     const previous = flow.run.results[index];
     const recorded = previous?.kind === result.kind ? previous : result;
-    const signal = completionSignal(index, recorded);
+    const signal = completionSignal(index, flow.stages[index]?.stage_id, recorded);
     flow.stepCompleted(index, recorded);
     const state = signal ? await send(signal) : undefined;
     if (terminal && onContinuePractice && mounted.current &&
@@ -134,6 +141,9 @@ export function ProjectBlockStageFlow({
 
   return <section className="lesson-stages" aria-label={t('本块学习流')} tabIndex={-1} ref={shell}>
     <div className="stage-wrap">
+      {upgrade && (flow.lesson.upgrade_available || upgrade.pending || upgrade.failed || flow.lesson.error_message)
+        && <MicroLessonUpgrade reason={flow.lesson.stale_reason} pending={upgrade.pending}
+          failed={upgrade.failed || !!flow.lesson.error_message} errorMessage={flow.lesson.error_message} onUpgrade={upgrade.refresh} />}
       {reviewQuestion ? <StageReview question={reviewQuestion} onBack={onBack}
         onAnswer={answer => {
           onReviewStart?.();

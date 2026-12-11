@@ -4,10 +4,12 @@ import pytest
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
-from ai_assistant.models import ConversationProject
+from ai_assistant.models import ConversationProject, ProjectLearningTask
 from knowledge_builder.models import AtomMicroLesson, BlockStep, BlockStepAtom, KnowledgeTreeBuild, LearningBlock, TreeAtomPoint, TreeModule
+from knowledge_builder.stage_progress import has_started_atom
 from knowledge_builder.stage_signals import LESSON_EVENT, PITFALL_EVENT, REVIEW_EVENT
 from notes.models import Note
+from quizzes.models import QuizExam
 
 pytestmark = pytest.mark.django_db
 
@@ -147,12 +149,28 @@ def test_review_uses_72h_then_verifies_a_closed_book_answer(auth_client, stage_c
     assert 'review_question' not in passed.data
     assert graph_progress() == {'status': 'mastered'}
 
-    # A refreshed teaching script does not discard completed delayed recall.
+    # A replaced script may still be open in a tab when it reports progress.
     lesson.version += 1
-    lesson.save(update_fields=['version'])
-    assert auth_client.get(url, context).status_code == 400
+    lesson.stage_script['stages'][0]['stage_id'] = 'new-transfer'
+    lesson.save(update_fields=['version', 'stage_script'])
+    old_tab = auth_client.get(url, context)
+    assert old_tab.status_code == 200
+    assert old_tab.data['review_status'] == 'mastered'
+    late_signal = {**context, **complete, 'stage_id': 'old-transfer'}
+    assert auth_client.post(url, late_signal, format='json').data == old_tab.data
+    assert auth_client.post(url, {**late_signal, 'lesson_version': lesson.version}, format='json').data == old_tab.data
+    assert project.learning_events.filter(kind=LESSON_EVENT).count() == 1
     preserved = auth_client.get(url, {**context, 'lesson_version': lesson.version})
     assert preserved.data['review_status'] == 'mastered'
+    current_signal = {
+        **context, 'action': 'complete', 'choices': complete['choices'],
+        'lesson_version': lesson.version, 'stage_id': 'new-transfer',
+    }
+    assert auth_client.post(url, current_signal, format='json').data == old_tab.data
+    assert project.learning_events.filter(kind=LESSON_EVENT).count() == 2
+    assert graph_progress() == {'status': 'mastered'}
+    lesson.delete()
+    assert graph_progress() == {'status': 'mastered'}
 
 
 def test_stage_context_requires_owned_project_and_block_assignment(auth_client, user, stage_context, django_user_model):
@@ -163,7 +181,46 @@ def test_stage_context_requires_owned_project_and_block_assignment(auth_client, 
     for project in (other_project, unrelated_own_project):
         assert auth_client.get(url, {**context, 'project_id': project.pk}).status_code == 404
     assert auth_client.get(url, {**context, 'block_id': context['block_id'] + 1}).status_code == 404
-    assert auth_client.get(url, {**context, 'lesson_version': 1}).status_code == 400
+    assert auth_client.get(url, {**context, 'lesson_version': 999}).status_code == 400
+
+
+def test_open_lesson_records_start_once_for_the_current_user(auth_client, stage_context, django_user_model):
+    project, lesson, url, context = stage_context
+    another = django_user_model.objects.create_user(username='other-learner')
+    assert not has_started_atom(project.user, lesson.build, lesson.atom)
+    assert auth_client.get(url, context).status_code == 200
+    assert not has_started_atom(project.user, lesson.build, lesson.atom)
+
+    for _ in range(2):
+        response = auth_client.post(url, {**context, 'action': 'start'}, format='json')
+        assert response.status_code == 200
+    event = project.learning_events.get(kind=LESSON_EVENT)
+    assert event.content['stages'] == {}
+    assert has_started_atom(project.user, lesson.build, lesson.atom)
+    assert not has_started_atom(another, lesson.build, lesson.atom)
+
+
+def test_atom_start_includes_quick_check_and_submitted_block_assessment(stage_context, django_user_model):
+    project, lesson, _, context = stage_context
+    user = project.user
+    another = django_user_model.objects.create_user(username='other-learner')
+    build, atom = lesson.build, lesson.atom
+    task = ProjectLearningTask.objects.create(
+        project=project, stage_id='stage-1', title=atom.name, mode='apply', question_ids=[], question_snapshot={},
+    )
+    project.learning_events.create(kind='block_assessment', content={
+        'build_id': str(build.pk), 'block_id': context['block_id'],
+        'items': [{'atom_id': atom.pk, 'task_id': str(task.pk)}],
+    })
+    assert not has_started_atom(user, build, atom)
+    build.learner_signal = {'quick_check_first_try_misses': [f'B001b:1:{atom.code}@{lesson.version}']}
+    assert has_started_atom(user, build, atom)
+    assert not has_started_atom(another, build, atom)
+    build.learner_signal = {}
+    task.exam = QuizExam.objects.create(user=user)
+    task.save(update_fields=['exam'])
+    assert has_started_atom(user, build, atom)
+    assert not has_started_atom(another, build, atom)
 
 
 def test_stale_lesson_or_frozen_review_source_cannot_be_read(auth_client, stage_context, monkeypatch):
@@ -190,6 +247,8 @@ def test_stale_lesson_or_frozen_review_source_cannot_be_read(auth_client, stage_
     state = auth_client.get(url, context)
     assert state.data['review_status'] == 'unscheduled'
     assert 'review_question' not in state.data
+    progress = auth_client.get(f'/api/ai/projects/{project.pk}/learning/').data['stage_progress']
+    assert progress[context['block_id']] == {'status': 'initial'}
     answer = {**context, 'action': 'answer_review', 'option_id': 'dollar'}
     assert auth_client.post(url, answer, format='json').status_code == 400
     fresh = auth_client.post(url, complete, format='json')

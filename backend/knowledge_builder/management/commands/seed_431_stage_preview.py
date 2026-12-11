@@ -11,7 +11,7 @@ from knowledge_builder.pipeline import _persist, create_build
 from knowledge_builder.preview_431_stages import (
     PREVIEW_431_BLOCKS, PREVIEW_431_EDGES, PREVIEW_431_STAGES, PREVIEW_KEY, PREVIEW_PROJECT,
 )
-from knowledge_builder.stage_registry import validate_and_normalize_stages
+from knowledge_builder.stage_registry import CURRENT_STAGE_PROTOCOL, validate_and_normalize_stages
 
 
 def _preview_graph():
@@ -57,7 +57,7 @@ class Command(BaseCommand):
         builds = KnowledgeTreeBuild.objects.filter(
             project__name=PREVIEW_PROJECT, project__user=owner, created_by=owner,
             requirements__stage_preview=PREVIEW_KEY,
-        ).select_related('project')
+        ).select_related('project').select_for_update(of=('self',))
         try:
             build = builds.get()
         except KnowledgeTreeBuild.DoesNotExist:
@@ -85,9 +85,11 @@ class Command(BaseCommand):
             atom = atoms.get(code)
             if atom is None or atom.block_assignment.step.block.code != code:
                 raise CommandError(f'The preview {code} no longer has its authored atom.')
+            slot = {
+                'build': build, 'atom': atom,
+                'learner_level': AtomMicroLesson.LearnerLevel.NOVICE, 'style': 'intuition',
+            }
             fields = {
-                'build': build,
-                'style': 'intuition',
                 'difficulty_tier': AtomMicroLesson.DifficultyTier.L2,
                 'status': AtomMicroLesson.Status.READY,
                 'hook_summary': PREVIEW_431_BLOCKS[code]['takeaway'],
@@ -95,11 +97,13 @@ class Command(BaseCommand):
                 'grounded_source_ids': [],
                 'citations': [],
                 'error_message': '',
-                'stage_script': script,
+                'stage_script': {**script, 'protocol_version': CURRENT_STAGE_PROTOCOL},
+                'needs_refresh': False,
+                'stale_reason': '',
             }
-            lesson = AtomMicroLesson.objects.filter(atom=atom, learner_level='novice').first()
+            lesson = AtomMicroLesson.objects.filter(**slot).first()
             if lesson is None:
-                AtomMicroLesson.objects.create(atom=atom, version=AtomMicroLesson.next_version(atom.pk), **fields)
+                AtomMicroLesson.objects.create(version=AtomMicroLesson.next_version(atom.pk), **slot, **fields)
             elif any(getattr(lesson, field) != value for field, value in fields.items()):
                 for field, value in fields.items():
                     setattr(lesson, field, value)

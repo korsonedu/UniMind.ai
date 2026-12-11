@@ -187,11 +187,14 @@ SCHEMAS = {
 def schema_for(name, context):
     schema = SCHEMAS[name]
     if name == 'atom_micro_lesson':
-        from .stage_registry import stage_script_json_schema
+        from .stage_registry import stage_json_schema
 
-        script = stage_script_json_schema()
-        schema = obj({**schema['properties'], **script['properties']})
-        schema['$defs'] = script['$defs']
+        stage = stage_json_schema(context['stage_kind'])
+        definitions = stage.pop('$defs', None)
+        metadata = schema['properties'] if context['stage_index'] == 0 else {}
+        schema = obj({'stage': stage, **metadata})
+        if definitions:
+            schema['$defs'] = definitions
     if name == 'block_atoms_and_edges' and (context.get('draft_grounded') or context.get('chunks') or context.get('source_notes')):
         return obj(GROUNDED_SEMANTIC_ATOMS)
     if name in {'block_internals', 'grounded_block_internals', 'block_plan_and_interfaces'} and context.get('predecessors'):
@@ -223,69 +226,23 @@ SCHEMAS['source_tree_align'] = obj(dict(
     alignments=array(SOURCE_ALIGNMENT_ITEM, 0),
 ))
 
-MICRO_LESSON_OPTION = obj(dict(key=enum('A', 'B', 'C', 'D'), label=TEXT, feedback=TEXT))
 MICRO_LESSON_KEY_TERMS = {
     **array(obj(dict(term={**TEXT, 'maxLength': 40}, explanation={**TEXT, 'maxLength': 180}))),
     'maxItems': 3,
 }
-MICRO_LESSON_QUICK_CHECK = obj(dict(
-    question=TEXT,
-    options={**array(MICRO_LESSON_OPTION, 2), 'maxItems': 4},
-    answer=TEXT,
-    explanation=TEXT,
-))
 MICRO_LESSON_DECISION = obj(dict(
-    prompt={**TEXT, 'maxLength': 35},
+    prompt={**TEXT, 'maxLength': 60},
     options={**array(obj(dict(
-        label={**TEXT, 'maxLength': 20},
-        feedback={**TEXT, 'maxLength': 60},
+        label={**TEXT, 'maxLength': 30},
+        feedback={**TEXT, 'maxLength': 90},
         is_optimal=BOOL,
     )), 2), 'maxItems': 3},
 ))
 
 
-def _micro_lesson_record(fields, *required):
-    return {**obj(fields), 'required': list(required)}
-
-
-def _micro_lesson_visual(kind, fields, *, required):
-    return obj({'type': enum(kind), 'payload': _micro_lesson_record(fields, *required)})
-
-
-MICRO_LESSON_VISUAL = {'anyOf': [
-    _micro_lesson_visual('concept_diagram', dict(
-        title=STRING,
-        subtitle=STRING,
-        layout=enum('flow', 'hierarchy', 'cycle', 'compare'),
-        nodes=array(_micro_lesson_record(dict(id=STRING, label=TEXT, detail=STRING, badge=STRING, highlight=BOOL), 'label'), 2),
-        edges=array(_micro_lesson_record({'from': TEXT, 'to': TEXT, 'label': STRING}, 'from', 'to')),
-    ), required=('nodes',)),
-    _micro_lesson_visual('comparison_table', dict(
-        title=STRING,
-        subtitle=STRING,
-        columns=array(TEXT, 2),
-        rows=array(_micro_lesson_record(dict(dimension=TEXT, cells=array(TEXT, 2), pitfall=STRING), 'dimension', 'cells'), 1),
-    ), required=('columns', 'rows')),
-    _micro_lesson_visual('storyboard', dict(
-        title=STRING,
-        subtitle=STRING,
-        frames=array(_micro_lesson_record(dict(step=INTEGER, heading=TEXT, board=TEXT, formula=STRING, takeaway=STRING, pitfall=STRING), 'heading', 'board'), 2),
-    ), required=('frames',)),
-    _micro_lesson_visual('latex_derivation', dict(
-        title=STRING, steps=array(_micro_lesson_record(dict(latex=TEXT, note=STRING), 'latex'), 1),
-    ), required=('steps',)),
-    _micro_lesson_visual('step_solution', dict(
-        title=STRING, steps=array(_micro_lesson_record(dict(text=TEXT, latex=STRING), 'text'), 1),
-    ), required=('steps',)),
-]}
 SCHEMAS['atom_micro_lesson'] = obj(dict(
-    hook_summary={**TEXT, 'maxLength': 50},
-    pitfalls={**array(TEXT, 1), 'maxItems': 4},
-    narration_script=TEXT,
-    key_terms=MICRO_LESSON_KEY_TERMS,
-    scenario_decision=MICRO_LESSON_DECISION,
-    visuals={**array(MICRO_LESSON_VISUAL, 1), 'maxItems': 2},
-    quick_check=MICRO_LESSON_QUICK_CHECK,
+    hook_summary=TEXT,
+    pitfalls=array(TEXT, 1),
 ))
 
 STREAMING_BLOCK_CODE = {**TEXT, 'pattern': r'^B(?:0[1-9]|1[0-6])$'}

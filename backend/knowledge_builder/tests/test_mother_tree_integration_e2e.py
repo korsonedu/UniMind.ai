@@ -23,6 +23,7 @@ from knowledge_builder.build_state import CONTINUATION_KEY
 from knowledge_builder.exceptions import AIResponseError, StaleBuildAttempt, WorkerTimeWindowExceeded
 from knowledge_builder.models import AtomMicroLesson, BlockResource, KnowledgeTreeBuild, SourceAlignment
 from knowledge_builder.source_alignment import MOTHER_TREE_EVIDENCE_REASON
+from knowledge_builder.stage_registry import CURRENT_STAGE_PROTOCOL
 from knowledge_builder.tasks import build_knowledge_tree
 from knowledge_builder.tests.test_canonical_ir import curated_payload  # noqa: F401
 from knowledge_builder.tests.test_pipeline_e2e import SemanticFixture
@@ -803,6 +804,21 @@ def test_workbench_reparse_invalidates_published_and_cached_citations(auth_clien
         build_id=build_id,
         atom_id=row.atom_id,
         hook_summary='货币让交易双方能用同一个单位报价，并让买入和卖出分开进行。',
+        stage_script={
+            'schema_version': 'v2',
+            'protocol_version': CURRENT_STAGE_PROTOCOL,
+            'stages': [{
+                'kind': 'asset_sort', 'prompt': '按支付功能归类。',
+                'buckets': [
+                    {'id': 'payment', 'title': '支付手段', 'sub': '交易中用来付款'},
+                    {'id': 'goods', 'title': '普通商品', 'sub': '交易中被购买'},
+                ],
+                'items': [
+                    {'id': 'cash', 'label': '流通中的现金', 'target_bucket_id': 'payment', 'wrong_hint': '现金可以直接支付。'},
+                    {'id': 'book', 'label': '一本书', 'target_bucket_id': 'goods', 'wrong_hint': '书是购买的商品。'},
+                ],
+            }],
+        },
         citations=lesson['citations'],
     )
     assert auth_client.get(lesson_url).data['exists']

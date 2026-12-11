@@ -248,14 +248,16 @@ export async function deleteSourceAlignment(buildId: string, sourceId: string, a
   await api.delete(`${treeSourcePath(buildId, sourceId)}alignments/${alignmentId}/`);
 }
 
-export function atomMicroLessonMutationKey(userId: number | undefined, buildId: string, atomId: number | undefined, level?: LearnerLevel) {
-  const key = ['generate-knowledge-atom-micro-lesson', userId, buildId, atomId] as const;
-  return level ? [...key, level] as const : key;
+export function zenMicroLessonStyle(tree: KnowledgeTreeBuildDetail | undefined): MicroLessonStyle {
+  return tree?.requirements.streaming_cold_start === true ? 'balanced' : 'intuition';
 }
 
-export function atomMicroLessonQueryKey(userId: number | undefined, buildId: string | undefined, atomId: number | undefined, level?: LearnerLevel) {
-  const key = ['knowledge-atom-micro-lesson', userId, buildId, atomId] as const;
-  return level ? [...key, level] as const : key;
+export function atomMicroLessonMutationKey(userId: number | undefined, buildId: string | undefined, atomId: number | undefined, level?: LearnerLevel, style: MicroLessonStyle = 'balanced') {
+  return ['generate-knowledge-atom-micro-lesson', userId, buildId, atomId, level, style] as const;
+}
+
+export function atomMicroLessonQueryKey(userId: number | undefined, buildId: string | undefined, atomId: number | undefined, level?: LearnerLevel, style: MicroLessonStyle = 'balanced') {
+  return ['knowledge-atom-micro-lesson', userId, buildId, atomId, level, style] as const;
 }
 
 export function readyAtomMicroLesson(lesson: AtomMicroLessonResponse | undefined) {
@@ -272,7 +274,9 @@ export function atomMicroLessonStages(lesson: AtomMicroLessonResponse | undefine
 
 export function hasAtomMicroLessonScaffold(lesson: AtomMicroLessonResponse | undefined) {
   const firstStage = atomMicroLessonStages(lesson)?.[0];
-  return firstStage?.kind === 'diagram_anatomy' || firstStage?.kind === 'slot_builder';
+  return !!firstStage && [
+    'diagram_anatomy', 'step_trace', 'slot_builder', 'balance_sim', 'asset_sort', 'faded_derivation', 'feynman_skeleton',
+  ].includes(firstStage.kind);
 }
 
 export function atomMicroLessonQuickCheck(lesson: AtomMicroLessonResponse | undefined) {
@@ -286,10 +290,12 @@ export async function getAtomMicroLesson(
   atomId: number,
   signal?: AbortSignal,
   learnerLevel?: LearnerLevel,
+  style: MicroLessonStyle = 'balanced',
+  pollGeneration = false,
 ): Promise<AtomMicroLessonResponse> {
   const { data } = await api.get<AtomMicroLessonResponse>(
     `/knowledge-builder/${encodeURIComponent(buildId)}/atoms/${atomId}/micro-lesson/`,
-    { signal, params: learnerLevel ? { learner_level: learnerLevel } : undefined }
+    { signal, params: { learner_level: learnerLevel, style, ...(pollGeneration && { poll_generation: true }) } }
   );
   return data;
 }
@@ -305,7 +311,7 @@ export async function generateAtomMicroLesson(
       style: payload?.style ?? 'balanced',
       learner_level: payload?.learner_level,
     },
-    localStructuredRequestConfig(),
+    localStructuredRequestConfig() ?? { timeout: 75_000 },
   );
   return data;
 }

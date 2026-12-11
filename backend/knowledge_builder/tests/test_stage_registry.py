@@ -2,10 +2,19 @@
 
 import json
 import logging
+from types import SimpleNamespace
 
 import pytest
 
-from knowledge_builder.stage_registry import validate_and_normalize_stages
+from knowledge_builder.stage_registry import (
+    CURRENT_STAGE_PROTOCOL,
+    STAGE_POOL_A,
+    STAGE_POOL_B,
+    auto_normalize_stage,
+    plan_atom_stages,
+    validate_generated_stage,
+    validate_and_normalize_stages,
+)
 
 
 def script(*stages):
@@ -114,7 +123,7 @@ def test_normalizes_valid_v2_script(duel, trap, asset_sort):
 
 
 def test_repairs_fenced_json_escapes_and_clips_long_copy(duel):
-    duel["prompt"] = "官价一金兑十五银，市价一金兑十六银。买东西时先花哪种？" * 2
+    duel["prompt"] = "官价一金兑十五银，市价一金兑十六银。买东西时先花哪种？" * 3
     duel["reveal"]["summary"] *= 3
     duel["reveal"]["folded_narration"] = "Gresham's law: 实际价值 &lt; 官价。"
     payload = json.dumps(script(duel), ensure_ascii=False).replace("Gresham's", r"Gresham\'s")
@@ -122,8 +131,8 @@ def test_repairs_fenced_json_escapes_and_clips_long_copy(duel):
 
     stage, = validate_and_normalize_stages(wrapped)["stages"]
 
-    assert len(stage["prompt"]) == 45
-    assert len(stage["reveal"]["summary"]) == 60
+    assert len(stage["prompt"]) == 60
+    assert len(stage["reveal"]["summary"]) == 80
     assert stage["reveal"]["folded_narration"] == "Gresham's law: 实际价值 < 官价。"
     assert len(duel["prompt"]) > len(stage["prompt"])
 
@@ -222,12 +231,33 @@ def test_l4_requires_both_definitions_for_abbreviated_binary_tree_labels(binary_
     assert validate_and_normalize_stages(script(binary_tree_duel), learner_level="novice") is None
 
 
-def test_generation_routes_a_quarantined_question_to_the_v2_point_card(binary_tree_duel):
-    from knowledge_builder.micro_lesson_service import _normalize_lesson_result
+def test_b07_reveal_preserves_the_full_conclusion_and_filters_unused_terms(binary_tree_duel):
+    binary_tree_duel["prompt"] = "一棵三层树，前两层排满，第三层从左往右只有 3 个结点、最右边空着，这棵树是什么？"
+    binary_tree_duel["options"][0].update(title="完全二叉树", desc="最后一层靠左连续排列。", is_optimal=True)
+    binary_tree_duel["options"][1].update(title="满二叉树", desc="只看前两层是否排满。", is_optimal=False)
+    gate = binary_tree_duel["reason_gate"]
+    gate["question"] = "最后一层的结点需要满足什么？"
+    gate["options"][0].update(label="必须每个位置都排满", misconception_tag="混同两种树")
+    gate["options"][1]["label"] = "从左边开始连续排列"
+    reveal = binary_tree_duel["reveal"]
+    summary = (
+        "完全二叉树只要求最后一层从左往右连续、右边可缺位；满二叉树要求每层都排满。"
+        "这棵树第三层缺了右边位置，所以是完全二叉树而不是满二叉树。"
+    )
+    reveal["summary"] = summary
+    reveal["inline_terms"] = [
+        {"term": "完全二叉树", "definition": "前面各层都排满，最后一层从左起连续排列。"},
+        {"term": "满二叉树", "definition": "每一层都排满的二叉树。"},
+    ]
+    reveal["inline_terms"].append({"term": "叶子结点", "definition": "没有孩子的结点。"})
+    reasons = []
+    normalized = validate_generated_stage(
+        auto_normalize_stage(binary_tree_duel, repair_reasons=reasons), "scenario_duel",
+    )
 
-    normalized = _normalize_lesson_result(script(binary_tree_duel), learner_level="novice")
-
-    assert normalized["stages"] == [{"kind": "custom_sandbox"}]
+    assert normalized["reveal"]["summary"] == summary
+    assert [term["term"] for term in normalized["reveal"]["inline_terms"]] == ["完全二叉树", "满二叉树"]
+    assert reasons == ["stage.reveal.inline_terms:unreferenced_term_removed"]
 
 
 def test_l4_promotes_glossary_or_reveal_definition_with_examples_before_the_question(binary_tree_duel):
@@ -531,13 +561,88 @@ def test_feynman_requires_at_least_one_decoy(golden_stages):
     assert validate_and_normalize_stages(script(skeleton)) is None
 
 
-def test_primitive_schema_can_use_strict_tool_transport():
-    from ai_engine.tool_run import provider_tool_schema_can_close
-    from knowledge_builder.stage_registry import stage_script_json_schema
+def test_generated_skeleton_keeps_required_blocks_within_signal_limit(golden_stages):
+    stage = golden_stages["feynman_skeleton"]
+    stage["blocks"].extend(
+        {"id": f"extra_{index}", "text": f"准备第 {index + 1} 件物品。", "is_required": True}
+        for index in range(7)
+    )
 
-    schema = stage_script_json_schema()
+    reasons = []
+    normalized = validate_generated_stage(auto_normalize_stage(stage), stage["kind"], repair_reasons=reasons)
+
+    assert normalized["blocks"] == stage["blocks"][:-1]
+    assert reasons == ["stage.blocks:required_items_truncated"]
+
+
+@pytest.mark.parametrize("kind", [*STAGE_POOL_A, *STAGE_POOL_B])
+@pytest.mark.parametrize("index", [0, 1])
+def test_micro_lesson_schema_only_advertises_the_planned_primitive(kind, index):
+    from ai_engine.tool_run import compile_provider_tool_schema, provider_tool_schema_can_close
+    from jsonschema import Draft202012Validator
+    from knowledge_builder.schemas import schema_for
+
+    schema = schema_for("atom_micro_lesson", {"stage_index": index, "stage_kind": kind})
+    assert set(schema["required"]) == ({"stage", "hook_summary", "pitfalls"} if index == 0 else {"stage"})
+    assert schema["properties"]["stage"]["properties"]["kind"]["enum"] == [kind]
+    Draft202012Validator.check_schema(schema)
     assert provider_tool_schema_can_close(schema)
-    assert all(model["additionalProperties"] is False for model in schema["$defs"].values())
+    serialized = json.dumps(compile_provider_tool_schema(schema, strict=True))
+    for absent in (
+        "anyOf", "maxLength", "maxItems", "custom_sandbox", "comparison_table", "scenario_decision",
+        "quick_check", "visuals", "narration_script",
+    ):
+        assert json.dumps(absent) not in serialized
+
+
+@pytest.mark.parametrize(("tier", "learner_level", "style", "rich_atom", "pools"), [
+    ("L1", "novice", "balanced", False, "A"),
+    ("L1", "novice", "exam", False, "AB"),
+    ("L1", "review", "visual", True, "B"),
+    ("L2", "novice", "balanced", False, "AB"),
+    ("L2", "review", "balanced", False, "B"),
+    ("L2", "review", "visual", True, "AB"),
+    ("L3", "novice", "balanced", False, "AB"),
+    ("L3", "novice", "balanced", True, "AAB"),
+    ("L3", "review", "balanced", False, "B"),
+    ("L3", "review", "balanced", True, "AB"),
+])
+def test_elastic_stage_plan_by_difficulty_and_learner_level(tier, learner_level, style, rich_atom, pools):
+    from knowledge_builder.public_asset_service import compute_atom_difficulty
+
+    goal_type, cognitive_level = {
+        "L1": ("概念辨析", "理解"),
+        "L2": ("操作方法", "应用"),
+        "L3": ("实操计算", "应用") if rich_atom else ("", "创造"),
+    }[tier]
+    build = SimpleNamespace(archetype="formula_derivation_chain" if rich_atom else "auto")
+    atom = SimpleNamespace(
+        name="货币乘数", goal_statement="解释准备金率为何会改变货币乘数",
+        goal_type=goal_type, cognitive_level=cognitive_level, granularity_minutes=4, key_elements=[],
+        common_misconceptions=[],
+    )
+    assert compute_atom_difficulty(atom)[0] == tier
+
+    plan = plan_atom_stages(build, atom, learner_level, style)
+
+    assert len(plan) == len(pools)
+    assert plan == plan_atom_stages(build, atom, learner_level, style)
+    assert len({item.kind for item in plan}) == len(plan)
+    assert all(atom.name in item.goal for item in plan)
+    for item, pool in zip(plan, pools):
+        assert item.kind in (STAGE_POOL_A if pool == "A" else STAGE_POOL_B)
+    if tier == "L3":
+        assert plan[-1].kind == "spot_the_trap"
+
+
+def test_408_taskflow_routes_novice_from_trace_to_transfer():
+    build = SimpleNamespace(archetype="taskflow_diagnostic_tree")
+    atom = SimpleNamespace(
+        name="快速排序", goal_type="操作方法", goal_statement="用双指针算法演示一轮划分的步骤",
+        key_elements=["指针状态", "数组结构"],
+    )
+
+    assert [item.kind for item in plan_atom_stages(build, atom, "novice", "exam")] == ["step_trace", "scenario_duel"]
 
 
 def test_preview_stages_match_reference_and_pass_all_validation():
@@ -593,7 +698,7 @@ def test_cached_script_quarantines_leaked_stage_without_moving_later_signal_indi
     block = LearningBlock.objects.create(build=build, code="B01", short_title=atom.name)
     step = BlockStep.objects.create(block=block, step_index=1, step_title=atom.name)
     BlockStepAtom.objects.create(step=step, atom=atom, membership_type="core")
-    original = script(binary_tree_duel, trap)
+    original = {**script(binary_tree_duel, trap), 'protocol_version': CURRENT_STAGE_PROTOCOL}
     lesson = AtomMicroLesson.objects.create(build=build, atom=atom, version=5, stage_script=original)
 
     path = f"/api/knowledge-builder/{build.pk}/atoms/{atom.pk}/micro-lesson/"
@@ -651,9 +756,11 @@ def test_preview_seed_is_repeatable_and_micro_lesson_api_uses_the_cached_script(
         atom_id = BlockStepAtom.objects.get(step__block__build=build, step__block__code=code, membership_type="core").atom_id
         lesson = AtomMicroLesson.objects.get(build=build, atom_id=atom_id)
         assert lesson.version == 1
-        assert lesson.stage_script == validate_and_normalize_stages(raw_script)
+        assert lesson.stage_script == {
+            **validate_and_normalize_stages(raw_script), 'protocol_version': CURRENT_STAGE_PROTOCOL,
+        }
         path = f"/{build.pk}/atoms/{atom_id}/micro-lesson/"
-        response = auth_client.get(path)
+        response = auth_client.get(path, {'style': 'intuition'})
         assert response.status_code == 200, response.data
         assert response.data["exists"] is True
         assert response.data["schema_version"] == "v2"

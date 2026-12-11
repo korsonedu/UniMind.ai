@@ -282,6 +282,28 @@ it('reopens only the weak atom on its first stage while retaining saved review a
   expect(result.current?.run.duelDrafts[0]?.predictionId).toBe('silver');
 });
 
+it('drops results for replaced stage IDs and keeps the atom mastery returned by the progress API', async () => {
+  const pitfalls = [{ id: 9, title: '混淆官价与市场价', body: '比较两种比价。' }];
+  vi.mocked(getStageSignals).mockResolvedValue({ ...unscheduled, review_status: 'mastered', pitfalls });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const { result, rerender } = renderHook(({ content }) => useProjectBlockStages({
+    userId: 7, treeId: lesson.build, blockId: block.id, projectId: 17, atomId: atom.id, lesson: content,
+  }), {
+    initialProps: { content: { ...lesson, stages: [{ ...duel, stage_id: 'previous-duel' }, trap] } },
+    wrapper: ({ children }: PropsWithChildren) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+  });
+
+  await waitFor(() => expect(result.current?.reviewStatus).toBe('mastered'));
+  act(() => result.current?.stepCompleted(0, { kind: 'degraded' }));
+  expect(result.current?.progress.index).toBe(1);
+
+  rerender({ content: { ...lesson, version: 2, stages: [{ ...duel, stage_id: 'updated-duel' }, trap] } });
+  expect(result.current?.progress.index).toBe(0);
+  expect(result.current?.run.results).toEqual({});
+  await waitFor(() => expect(result.current?.reviewStatus).toBe('mastered'));
+  expect(result.current?.pitfalls).toEqual(pitfalls);
+});
+
 function renderStageFlow() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 

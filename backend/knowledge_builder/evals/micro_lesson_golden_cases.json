@@ -1,0 +1,1275 @@
+{
+  "cases": [
+    {
+      "id": "diagram_anatomy-408-core",
+      "atom_id": 1000001,
+      "tier": "smoke",
+      "track": "408",
+      "context": {
+        "subject": "408考研",
+        "archetype": "institution_mechanism_theory",
+        "atom": {
+          "code": "GOLD-408-01",
+          "name": "单链表的组成",
+          "goal_statement": "根据结点里的两部分，沿指针找到下一个结点。",
+          "goal_type": "概念辨析",
+          "key_elements": ["数据域", "指针域", "空指针"],
+          "common_misconceptions": ["把当前结点的数据当成下一个结点的地址。"]
+        },
+        "learner_level": "novice",
+        "difficulty_tier": "L1",
+        "difficulty_label": "基础速通",
+        "style": "intuition",
+        "block_title": "链表",
+        "prerequisite_atoms": [],
+        "stage_plan": [
+          {
+            "kind": "diagram_anatomy",
+            "goal": "画出三个结点及其指向关系，解释末结点的空指针。"
+          }
+        ],
+        "grounding_mode": "canonical_curriculum",
+        "source_excerpts": []
+      }
+    },
+    {
+      "id": "step_trace-408-core",
+      "atom_id": 1000002,
+      "tier": "smoke",
+      "track": "408",
+      "context": {
+        "subject": "408考研",
+        "archetype": "taskflow_diagnostic_tree",
+        "atom": {
+          "code": "GOLD-408-02",
+          "name": "入栈与出栈",
+          "goal_statement": "跟踪两次入栈和一次出栈，确定下一次出栈是谁。",
+          "goal_type": "概念辨析",
+          "key_elements": ["栈顶", "入栈", "出栈"],
+          "common_misconceptions": ["先把最早入栈的元素取出。"]
+        },
+        "learner_level": "review",
+        "difficulty_tier": "L1",
+        "difficulty_label": "基础速通",
+        "style": "exam",
+        "block_title": "栈与表达式",
+        "prerequisite_atoms": [],
+        "stage_plan": [
+          {
+            "kind": "step_trace",
+            "goal": "用三次连续操作展示每次栈顶和当前栈的变化。"
+          }
+        ],
+        "grounding_mode": "canonical_curriculum",
+        "source_excerpts": []
+      }
+    },
+    {
+      "id": "slot_builder-408-core",
+      "atom_id": 1000003,
+      "tier": "smoke",
+      "track": "408",
+      "context": {
+        "subject": "408考研",
+        "archetype": "institution_mechanism_theory",
+        "atom": {
+          "code": "GOLD-408-03",
+          "name": "以太网数据帧的首部",
+          "goal_statement": "根据目的地址和源地址的作用把字段放进示意首部。",
+          "goal_type": "概念辨析",
+          "key_elements": ["目的MAC地址", "源MAC地址", "类型字段"],
+          "common_misconceptions": ["把目的地址和源地址放反。"]
+        },
+        "learner_level": "novice",
+        "difficulty_tier": "L1",
+        "difficulty_label": "基础速通",
+        "style": "intuition",
+        "block_title": "局域网",
+        "prerequisite_atoms": [],
+        "stage_plan": [
+          {
+            "kind": "slot_builder",
+            "goal": "用具体一次发送的地址作为线索，让学习者组装帧首部的三个关键字段。"
+          }
+        ],
+        "grounding_mode": "canonical_curriculum",
+        "source_excerpts": []
+      }
+    },
+    {
+      "id": "balance_sim-431-core",
+      "atom_id": 1000004,
+      "tier": "smoke",
+      "track": "431",
+      "context": {
+        "subject": "431金融学综合",
+        "archetype": "formula_derivation_chain",
+        "atom": {
+          "code": "GOLD-431-04",
+          "name": "法定准备率与简单货币乘数",
+          "goal_statement": "在无现金漏损、无超额准备的简化模型内，比较准备率变化如何影响存款扩张。",
+          "goal_type": "实操计算",
+          "key_elements": ["法定准备率", "简单乘数", "存款扩张"],
+          "common_misconceptions": ["把准备率提高误读成乘数变大。"]
+        },
+        "learner_level": "review",
+        "difficulty_tier": "L3",
+        "difficulty_label": "硬核攻坚",
+        "style": "exam",
+        "block_title": "存款货币创造",
+        "prerequisite_atoms": [],
+        "stage_plan": [
+          {
+            "kind": "balance_sim",
+            "goal": "用离散预设比较三档准备率。固定初始准备，三个指标统一为准备率、存款乘数、存款规模。"
+          }
+        ],
+        "grounding_mode": "source_excerpts",
+        "source_excerpts": [
+          {
+            "source_title": "431回归体检自编切片",
+            "locator": "GOLD-431-04",
+            "section_title": "法定准备率与简单货币乘数",
+            "excerpt": "在公众不提取现金、银行不保留超额准备金的简化模型中，存款乘数等于法定准备率的倒数。例如基础准备为100，法定准备率分别为10%、20%、25%时，全部存款规模分别为1000、500、400。"
+          }
+        ]
+      }
+    },
+    {
+      "id": "asset_sort-431-core",
+      "atom_id": 1000005,
+      "tier": "smoke",
+      "track": "431",
+      "context": {
+        "subject": "431金融学综合",
+        "archetype": "institution_mechanism_theory",
+        "atom": {
+          "code": "GOLD-431-05",
+          "name": "商业银行的资产和负债分类",
+          "goal_statement": "根据钱是谁欠谁的，区分银行贷款、存款和准备金。",
+          "goal_type": "概念辨析",
+          "key_elements": ["客户存款", "银行贷款", "存放央行准备金"],
+          "common_misconceptions": ["把客户账户里的存款当成银行资产。"]
+        },
+        "learner_level": "novice",
+        "difficulty_tier": "L1",
+        "difficulty_label": "基础速通",
+        "style": "intuition",
+        "block_title": "商业银行资产负债表",
+        "prerequisite_atoms": [],
+        "stage_plan": [
+          {
+            "kind": "asset_sort",
+            "goal": "把若干真实的银行项目按资产和负债两类整理。"
+          },
+          {
+            "kind": "scenario_duel",
+            "goal": "换成向银行借款和向企业放款，检查能否从银行视角区分资产与负债。"
+          }
+        ],
+        "grounding_mode": "source_excerpts",
+        "source_excerpts": [
+          {
+            "source_title": "431回归体检自编切片",
+            "locator": "GOLD-431-05",
+            "section_title": "商业银行的资产和负债分类",
+            "excerpt": "商业银行视角下，发放贷款形成对借款人的债权，存放中央银行的准备金也是资产。客户存款反映商业银行对客户的付款义务，向其他银行借入资金也形成商业银行的负债。"
+          }
+        ]
+      }
+    },
+    {
+      "id": "faded_derivation-431-core",
+      "atom_id": 1000006,
+      "tier": "smoke",
+      "track": "431",
+      "context": {
+        "subject": "431金融学综合",
+        "archetype": "formula_derivation_chain",
+        "atom": {
+          "code": "GOLD-431-06",
+          "name": "零息债券的现值",
+          "goal_statement": "从终值关系独立推回零息债券的年复利现值。",
+          "goal_type": "公式推导",
+          "key_elements": ["到期金额", "年折现率", "复利期数"],
+          "common_misconceptions": ["误把到期金额乘以复利增长因子。"]
+        },
+        "learner_level": "review",
+        "difficulty_tier": "L3",
+        "difficulty_label": "硬核攻坚",
+        "style": "exam",
+        "block_title": "债券定价",
+        "prerequisite_atoms": [],
+        "stage_plan": [
+          {
+            "kind": "faded_derivation",
+            "goal": "给出一笔两年的零息现金流，留空从终值写到现值时最关键的一步。"
+          }
+        ],
+        "grounding_mode": "source_excerpts",
+        "source_excerpts": [
+          {
+            "source_title": "431回归体检自编切片",
+            "locator": "GOLD-431-06",
+            "section_title": "零息债券的现值",
+            "excerpt": "零息债券持有人仅在到期时收到面值。若第t年末收到面值F，年有效折现率为r，现值P满足 P(1+r)^t=F，因此 P=F/(1+r)^t。"
+          }
+        ]
+      }
+    },
+    {
+      "id": "feynman_skeleton-431-core",
+      "atom_id": 1000007,
+      "tier": "smoke",
+      "track": "431",
+      "context": {
+        "subject": "431金融学综合",
+        "archetype": "case_synthesis_deduction",
+        "atom": {
+          "code": "GOLD-431-07",
+          "name": "利率与旧债价格的反向关系",
+          "goal_statement": "把原合同现金流固定与市场折现率上升串成完整解释。",
+          "goal_type": "机制分析",
+          "key_elements": ["固定票息", "折现率", "债券价格"],
+          "common_misconceptions": ["说市场利率上升会改变已承诺的固定票息。"]
+        },
+        "learner_level": "novice",
+        "difficulty_tier": "L3",
+        "difficulty_label": "硬核攻坚",
+        "style": "intuition",
+        "block_title": "债券价格与利率",
+        "prerequisite_atoms": [],
+        "stage_plan": [
+          {
+            "kind": "feynman_skeleton",
+            "goal": "设计可拼装的口头答案骨架，先说什么不变，再解释折现结果。"
+          }
+        ],
+        "grounding_mode": "source_excerpts",
+        "source_excerpts": [
+          {
+            "source_title": "431回归体检自编切片",
+            "locator": "GOLD-431-07",
+            "section_title": "利率与旧债价格的反向关系",
+            "excerpt": "固定息债券原约定的票息和本金偿付不因市场收益率变动而改变。按更高的市场收益率折现相同现金流，每笔现值及债券价格随之下降。"
+          }
+        ]
+      }
+    },
+    {
+      "id": "scenario_duel-408-core",
+      "atom_id": 1000008,
+      "tier": "smoke",
+      "track": "408",
+      "context": {
+        "subject": "408考研",
+        "archetype": "case_synthesis_deduction",
+        "atom": {
+          "code": "GOLD-408-08",
+          "name": "就绪与阻塞",
+          "goal_statement": "在没有空闲CPU与等待I/O这两种情况下区分进程状态。",
+          "goal_type": "概念辨析",
+          "key_elements": ["就绪", "阻塞", "I/O完成"],
+          "common_misconceptions": ["把等设备的进程和只等CPU的进程归为同一状态。"]
+        },
+        "learner_level": "review",
+        "difficulty_tier": "L1",
+        "difficulty_label": "基础速通",
+        "style": "exam",
+        "block_title": "进程调度",
+        "prerequisite_atoms": [],
+        "stage_plan": [
+          {
+            "kind": "scenario_duel",
+            "goal": "比较两个不能立即运行的进程，要求根据等待的对象选择状态，再说明原因。"
+          }
+        ],
+        "grounding_mode": "canonical_curriculum",
+        "source_excerpts": []
+      }
+    },
+    {
+      "id": "spot_the_trap-408-core",
+      "atom_id": 1000009,
+      "tier": "smoke",
+      "track": "408",
+      "context": {
+        "subject": "408考研",
+        "archetype": "case_synthesis_deduction",
+        "atom": {
+          "code": "GOLD-408-09",
+          "name": "先序遍历的访问顺序",
+          "goal_statement": "用三结点小树判定一段遍历笔记中的错误。",
+          "goal_type": "概念辨析",
+          "key_elements": ["根结点", "左子树", "右子树"],
+          "common_misconceptions": ["把左子树放在根之前。"]
+        },
+        "learner_level": "novice",
+        "difficulty_tier": "L1",
+        "difficulty_label": "基础速通",
+        "style": "intuition",
+        "block_title": "二叉树遍历",
+        "prerequisite_atoms": [],
+        "stage_plan": [
+          {
+            "kind": "spot_the_trap",
+            "goal": "写一条顺序错误的先序遍历笔记，配两条正确陈述和一题新树迁移。"
+          }
+        ],
+        "grounding_mode": "canonical_curriculum",
+        "source_excerpts": []
+      }
+    },
+    {
+      "id": "decision_probe-431-core",
+      "atom_id": 1000010,
+      "tier": "smoke",
+      "track": "431",
+      "context": {
+        "subject": "431金融学综合",
+        "archetype": "case_synthesis_deduction",
+        "atom": {
+          "code": "GOLD-431-10",
+          "name": "在两个操作中识别流动性投放",
+          "goal_statement": "比较同日逆回购到期和新开展的逆回购金额，判断当日净投放。",
+          "goal_type": "机制分析",
+          "key_elements": ["到期回笼", "新操作投放", "净额"],
+          "common_misconceptions": ["把到期金额和新操作金额都计作投放。"]
+        },
+        "learner_level": "review",
+        "difficulty_tier": "L3",
+        "difficulty_label": "硬核攻坚",
+        "style": "exam",
+        "block_title": "货币政策工具",
+        "prerequisite_atoms": [],
+        "stage_plan": [
+          {
+            "kind": "decision_probe",
+            "goal": "围绕新做120亿元、当日到期80亿元，设计线索并选择净投放或回笼方向与金额。"
+          }
+        ],
+        "grounding_mode": "source_excerpts",
+        "source_excerpts": [
+          {
+            "source_title": "431回归体检自编切片",
+            "locator": "GOLD-431-10",
+            "section_title": "在两个操作中识别流动性投放",
+            "excerpt": "逆回购新做时央行向系统提供资金，到期时相应资金回笼。若只考虑这两项操作，当日净投放等于新做金额减到期金额。"
+          }
+        ]
+      }
+    },
+    {
+      "id": "B07-A1-599",
+      "tier": "smoke",
+      "track": "408",
+      "atom_id": 599,
+      "context": {
+        "subject": "408考研",
+        "archetype": "formula_derivation_chain",
+        "atom": {
+          "code": "B07-A1",
+          "name": "二叉树的基本形态与五个性质的前提",
+          "goal_statement": "能说清二叉树“每个结点至多两棵子树且左右有序”的定义，并写出非空二叉树中 n0、n1、n2 与总结点数 n、边数 n-1 的关系式",
+          "goal_type": "概念辨析",
+          "key_elements": ["二叉树有序性（左右子树不可互换）", "n = n0 + n1 + n2", "n = 边数 + 1", "满二叉树与完全二叉树的区别"],
+          "common_misconceptions": ["把度为 1 的结点也算进 n0 或 n2", "认为左右子树可交换，把二叉树混同度为 2 的树", "把完全二叉树当成满二叉树"]
+        },
+        "learner_level": "novice",
+        "difficulty_tier": "L1",
+        "difficulty_label": "基础速通",
+        "style": "intuition",
+        "block_title": "二叉树性质与存储",
+        "prerequisite_atoms": [],
+        "stage_plan": [
+          {
+            "kind": "slot_builder",
+            "goal": "用具体例子讲清“二叉树的基本形态与五个性质的前提”的结构、规则或关键条件。"
+          },
+          {
+            "kind": "scenario_duel",
+            "goal": "换一个具体情境，检查学习者能否正确应用“二叉树的基本形态与五个性质的前提”。"
+          }
+        ],
+        "grounding_mode": "canonical_curriculum",
+        "source_excerpts": []
+      },
+      "regression": {
+        "type": "historical_context",
+        "failure": "首幕误判条目偏多、情景幕文案过长；曾附加找错幕且错误句数量异常"
+      }
+    },
+    {
+      "id": "B07-A2-621",
+      "tier": "smoke",
+      "track": "408",
+      "atom_id": 621,
+      "context": {
+        "subject": "408考研",
+        "archetype": "formula_derivation_chain",
+        "atom": {
+          "code": "B07-A2",
+          "name": "由边数与度数列方程推出 n0 = n2 + 1",
+          "goal_statement": "能从“结点总数 = 各度结点数之和”与“边数 = 各度贡献之和 = n-1”两式联立，独立推导出 n0 = n2 + 1",
+          "goal_type": "公式推导",
+          "key_elements": ["两个计数视角：按结点计数、按边计数", "n0 + n1 + n2 = n1 + 2n2 + 1", "化简得 n0 = n2 + 1"],
+          "common_misconceptions": ["把边数当成 n 而不是 n-1", "用度之和直接等于 n", "只背结论不会联立方程"]
+        },
+        "learner_level": "novice",
+        "difficulty_tier": "L2",
+        "difficulty_label": "机制辨析",
+        "style": "intuition",
+        "block_title": "二叉树性质与存储",
+        "prerequisite_atoms": ["二叉树的基本形态与五个性质的前提"],
+        "stage_plan": [
+          {
+            "kind": "balance_sim",
+            "goal": "用具体例子讲清“由边数与度数列方程推出 n0 = n2 + 1”的结构、规则或关键条件。"
+          },
+          {
+            "kind": "scenario_duel",
+            "goal": "换一个具体情境，检查学习者能否正确应用“由边数与度数列方程推出 n0 = n2 + 1”。"
+          }
+        ],
+        "grounding_mode": "canonical_curriculum",
+        "source_excerpts": []
+      },
+      "regression": {
+        "type": "historical_context",
+        "failure": "整课流式输出中断 incomplete"
+      }
+    },
+    {
+      "id": "diagram_anatomy-431-cross",
+      "atom_id": 1000011,
+      "tier": "full",
+      "track": "431",
+      "context": {
+        "subject": "431金融学综合",
+        "archetype": "institution_mechanism_theory",
+        "atom": {
+          "code": "GOLD-431-11",
+          "name": "逆回购资金流与央行资产负债表",
+          "goal_statement": "从央行向银行提供资金的交易出发，区分逆回购余额与银行准备金。",
+          "goal_type": "综合应用",
+          "key_elements": ["对金融机构债权", "银行准备金", "逆回购到期"],
+          "common_misconceptions": ["把银行准备金记到央行资产一侧。"]
+        },
+        "learner_level": "review",
+        "difficulty_tier": "L3",
+        "difficulty_label": "硬核攻坚",
+        "style": "exam",
+        "block_title": "中央银行资产负债表",
+        "prerequisite_atoms": [],
+        "stage_plan": [
+          {
+            "kind": "diagram_anatomy",
+            "goal": "用节点和连线解释一笔逆回购投放在央行资产和负债两侧的变化。"
+          }
+        ],
+        "grounding_mode": "source_excerpts",
+        "source_excerpts": [
+          {
+            "source_title": "431回归体检自编切片",
+            "locator": "GOLD-431-11",
+            "section_title": "逆回购资金流与央行资产负债表",
+            "excerpt": "央行向商业银行开展逆回购时，当期向银行支付资金，央行资产侧对金融机构的债权增加，负债侧的银行准备金增加。到期且不续作时，相应余额方向相反。"
+          }
+        ]
+      }
+    },
+    {
+      "id": "diagram_anatomy-408-extra",
+      "atom_id": 1000021,
+      "tier": "full",
+      "track": "408",
+      "context": {
+        "subject": "408考研",
+        "archetype": "institution_mechanism_theory",
+        "atom": {
+          "code": "GOLD-408-21",
+          "name": "页号与页内偏移",
+          "goal_statement": "看懂虚拟地址中的页号和偏移如何分别用于转换。",
+          "goal_type": "概念辨析",
+          "key_elements": ["虚拟页号", "页框号", "页内偏移"],
+          "common_misconceptions": ["把页内偏移也拿去查页表。"]
+        },
+        "learner_level": "novice",
+        "difficulty_tier": "L3",
+        "difficulty_label": "硬核攻坚",
+        "style": "intuition",
+        "block_title": "虚拟内存",
+        "prerequisite_atoms": [],
+        "stage_plan": [
+          {
+            "kind": "diagram_anatomy",
+            "goal": "画出虚拟地址、页表和物理地址的关系，突出偏移原样保留。"
+          }
+        ],
+        "grounding_mode": "source_excerpts",
+        "source_excerpts": [
+          {
+            "source_title": "408回归体检自编切片",
+            "locator": "GOLD-408-21",
+            "section_title": "页号与页内偏移",
+            "excerpt": "虚拟地址由虚拟页号和页内偏移组成。页表把虚拟页号映射到物理页框号，随后用相同的页内偏移确定页框中的具体位置。"
+          }
+        ]
+      }
+    },
+    {
+      "id": "step_trace-431-cross",
+      "atom_id": 1000012,
+      "tier": "full",
+      "track": "431",
+      "context": {
+        "subject": "431金融学综合",
+        "archetype": "taskflow_diagnostic_tree",
+        "atom": {
+          "code": "GOLD-431-12",
+          "name": "公开市场卖出证券",
+          "goal_statement": "跟踪银行向央行支付准备金购买证券后，央行资产与负债如何同时缩减。",
+          "goal_type": "综合应用",
+          "key_elements": ["公开市场卖出", "证券持有", "银行准备金"],
+          "common_misconceptions": ["把银行取得的证券当作央行新增资产。"]
+        },
+        "learner_level": "novice",
+        "difficulty_tier": "L3",
+        "difficulty_label": "硬核攻坚",
+        "style": "intuition",
+        "block_title": "中央银行业务",
+        "prerequisite_atoms": [],
+        "stage_plan": [
+          {
+            "kind": "step_trace",
+            "goal": "逐帧演示交易前、银行付款与交易后，说明准备金变化。"
+          }
+        ],
+        "grounding_mode": "source_excerpts",
+        "source_excerpts": [
+          {
+            "source_title": "431回归体检自编切片",
+            "locator": "GOLD-431-12",
+            "section_title": "公开市场卖出证券",
+            "excerpt": "在简化情境下，央行向商业银行卖出其持有的证券，商业银行以准备金付款。央行持有证券减少，央行负债侧的商业银行准备金也减少。"
+          }
+        ]
+      }
+    },
+    {
+      "id": "step_trace-431-extra",
+      "atom_id": 1000022,
+      "tier": "full",
+      "track": "431",
+      "context": {
+        "subject": "431金融学综合",
+        "archetype": "taskflow_diagnostic_tree",
+        "atom": {
+          "code": "GOLD-431-22",
+          "name": "存款的逐轮扩张",
+          "goal_statement": "给定初始存款与准备率，跟踪贷款全额转存后的两轮存款扩张。",
+          "goal_type": "实操计算",
+          "key_elements": ["法定准备金", "新增贷款", "再次存入"],
+          "common_misconceptions": ["误把两轮新增存款都当作初始金额。"]
+        },
+        "learner_level": "review",
+        "difficulty_tier": "L1",
+        "difficulty_label": "基础速通",
+        "style": "exam",
+        "block_title": "存款货币创造",
+        "prerequisite_atoms": [],
+        "stage_plan": [
+          {
+            "kind": "step_trace",
+            "goal": "跟踪初始存入100、准备率20%的前两轮留存和贷款，清楚区分本轮与累计金额。"
+          }
+        ],
+        "grounding_mode": "canonical_curriculum",
+        "source_excerpts": []
+      }
+    },
+    {
+      "id": "slot_builder-431-cross",
+      "atom_id": 1000013,
+      "tier": "full",
+      "track": "431",
+      "context": {
+        "subject": "431金融学综合",
+        "archetype": "institution_mechanism_theory",
+        "atom": {
+          "code": "GOLD-431-13",
+          "name": "基础货币组成",
+          "goal_statement": "将公众持有现金和银行准备金组合成基础货币。",
+          "goal_type": "概念辨析",
+          "key_elements": ["公众持有现金", "银行准备金", "活期存款"],
+          "common_misconceptions": ["把公众在商业银行的活期存款当成基础货币的一部分。"]
+        },
+        "learner_level": "review",
+        "difficulty_tier": "L3",
+        "difficulty_label": "硬核攻坚",
+        "style": "exam",
+        "block_title": "货币供给",
+        "prerequisite_atoms": [],
+        "stage_plan": [
+          {
+            "kind": "slot_builder",
+            "goal": "用可观察的现金和银行准备金余额组装基础货币。"
+          }
+        ],
+        "grounding_mode": "source_excerpts",
+        "source_excerpts": [
+          {
+            "source_title": "431回归体检自编切片",
+            "locator": "GOLD-431-13",
+            "section_title": "基础货币组成",
+            "excerpt": "按本例口径，基础货币等于公众持有的流通中现金加商业银行准备金。银行准备金包括库存现金和其在中央银行的存款。公众在商业银行的活期存款不计入该口径的基础货币。"
+          }
+        ]
+      }
+    },
+    {
+      "id": "slot_builder-408-extra",
+      "atom_id": 1000023,
+      "tier": "full",
+      "track": "408",
+      "context": {
+        "subject": "408考研",
+        "archetype": "institution_mechanism_theory",
+        "atom": {
+          "code": "GOLD-408-23",
+          "name": "虚实地址转换条件",
+          "goal_statement": "把地址转换所需的页框号和偏移装配成物理地址，同时判断页表项何时无效。",
+          "goal_type": "综合应用",
+          "key_elements": ["页表有效位", "页框号", "页内偏移"],
+          "common_misconceptions": ["对无效页表项直接拼出物理地址。"]
+        },
+        "learner_level": "novice",
+        "difficulty_tier": "L3",
+        "difficulty_label": "硬核攻坚",
+        "style": "intuition",
+        "block_title": "分页存储管理",
+        "prerequisite_atoms": [],
+        "stage_plan": [
+          {
+            "kind": "slot_builder",
+            "goal": "让学习者先确认有效条件，再填入组成物理地址的两个部分。"
+          }
+        ],
+        "grounding_mode": "source_excerpts",
+        "source_excerpts": [
+          {
+            "source_title": "408回归体检自编切片",
+            "locator": "GOLD-408-23",
+            "section_title": "虚实地址转换条件",
+            "excerpt": "若页表项标为有效且页面允许访问，页表给出页框号，页内偏移从原虚拟地址直接保留。如果页面当前不在主存，需要先处理缺页。"
+          }
+        ]
+      }
+    },
+    {
+      "id": "balance_sim-408-cross",
+      "atom_id": 1000014,
+      "tier": "full",
+      "track": "408",
+      "context": {
+        "subject": "408考研",
+        "archetype": "formula_derivation_chain",
+        "atom": {
+          "code": "GOLD-408-14",
+          "name": "快表命中率与访问时间",
+          "goal_statement": "在串行查快表的简化模型下，比较命中率改变对平均访存时间的影响。",
+          "goal_type": "实操计算",
+          "key_elements": ["命中路径", "未命中路径", "加权平均"],
+          "common_misconceptions": ["把未命中路径的一次页表访存漏掉。"]
+        },
+        "learner_level": "novice",
+        "difficulty_tier": "L1",
+        "difficulty_label": "基础速通",
+        "style": "intuition",
+        "block_title": "虚拟内存",
+        "prerequisite_atoms": [],
+        "stage_plan": [
+          {
+            "kind": "balance_sim",
+            "goal": "只改变命中率，用一致的三项指标比较平均时间。快表10ns、访存100ns；命中110ns，未命中210ns。"
+          }
+        ],
+        "grounding_mode": "canonical_curriculum",
+        "source_excerpts": []
+      }
+    },
+    {
+      "id": "balance_sim-408-extra",
+      "atom_id": 1000024,
+      "tier": "full",
+      "track": "408",
+      "context": {
+        "subject": "408考研",
+        "archetype": "formula_derivation_chain",
+        "atom": {
+          "code": "GOLD-408-24",
+          "name": "时间片长短",
+          "goal_statement": "在同一任务队列下比较时间片对轮转与调度开销的影响。",
+          "goal_type": "概念辨析",
+          "key_elements": ["时间片", "轮转", "切换开销"],
+          "common_misconceptions": ["认为时间片越短，所有任务就一定更早完成。"]
+        },
+        "learner_level": "review",
+        "difficulty_tier": "L1",
+        "difficulty_label": "基础速通",
+        "style": "exam",
+        "block_title": "操作系统调度",
+        "prerequisite_atoms": [],
+        "stage_plan": [
+          {
+            "kind": "balance_sim",
+            "goal": "用三档时间片比较一次任务路径的切换次数和总耗时，明确计算前提。"
+          }
+        ],
+        "grounding_mode": "source_excerpts",
+        "source_excerpts": [
+          {
+            "source_title": "408回归体检自编切片",
+            "locator": "GOLD-408-24",
+            "section_title": "时间片长短",
+            "excerpt": "本例只有一个CPU、三个依次到达且同时就绪的任务，每个任务需要6ms。按固定顺序轮转，任务之间每次切换花1ms，第一次分配处理器不额外计时。时间片变短会增加切换次数。"
+          }
+        ]
+      }
+    },
+    {
+      "id": "asset_sort-408-cross",
+      "atom_id": 1000015,
+      "tier": "full",
+      "track": "408",
+      "context": {
+        "subject": "408考研",
+        "archetype": "institution_mechanism_theory",
+        "atom": {
+          "code": "GOLD-408-15",
+          "name": "断电后数据能否保留",
+          "goal_statement": "用断电后的状态区分易失与非易失存储。",
+          "goal_type": "概念辨析",
+          "key_elements": ["SRAM", "DRAM", "闪存"],
+          "common_misconceptions": ["把所有高速存储都归为非易失。"]
+        },
+        "learner_level": "review",
+        "difficulty_tier": "L3",
+        "difficulty_label": "硬核攻坚",
+        "style": "exam",
+        "block_title": "存储系统",
+        "prerequisite_atoms": [],
+        "stage_plan": [
+          {
+            "kind": "asset_sort",
+            "goal": "把缓存、主存和闪存等项目放入易失与非易失两个桶。"
+          }
+        ],
+        "grounding_mode": "canonical_curriculum",
+        "source_excerpts": []
+      }
+    },
+    {
+      "id": "asset_sort-431-extra",
+      "atom_id": 1000025,
+      "tier": "full",
+      "track": "431",
+      "context": {
+        "subject": "431金融学综合",
+        "archetype": "institution_mechanism_theory",
+        "atom": {
+          "code": "GOLD-431-25",
+          "name": "货币投放业务的会计归类",
+          "goal_statement": "从央行视角区分公开市场买入中持有证券与新增准备金各属于哪一侧。",
+          "goal_type": "综合应用",
+          "key_elements": ["央行持有证券", "银行准备金", "流通中现金"],
+          "common_misconceptions": ["从商业银行视角给央行的准备金负债分类。"]
+        },
+        "learner_level": "novice",
+        "difficulty_tier": "L3",
+        "difficulty_label": "硬核攻坚",
+        "style": "intuition",
+        "block_title": "中央银行资产负债表",
+        "prerequisite_atoms": [],
+        "stage_plan": [
+          {
+            "kind": "asset_sort",
+            "goal": "按央行资产与负债整理相关余额，辨认交易对手并说明为何分类。"
+          }
+        ],
+        "grounding_mode": "canonical_curriculum",
+        "source_excerpts": []
+      }
+    },
+    {
+      "id": "faded_derivation-408-cross",
+      "atom_id": 1000016,
+      "tier": "full",
+      "track": "408",
+      "context": {
+        "subject": "408考研",
+        "archetype": "formula_derivation_chain",
+        "atom": {
+          "code": "GOLD-408-16",
+          "name": "满二叉树的结点总数",
+          "goal_statement": "由每层结点数写出等比数列并化简总结点数。",
+          "goal_type": "公式推导",
+          "key_elements": ["层数h", "第i层的结点数", "等比求和"],
+          "common_misconceptions": ["从1开始计层时把第i层写成2的i次方。"]
+        },
+        "learner_level": "novice",
+        "difficulty_tier": "L1",
+        "difficulty_label": "基础速通",
+        "style": "intuition",
+        "block_title": "二叉树性质",
+        "prerequisite_atoms": [],
+        "stage_plan": [
+          {
+            "kind": "faded_derivation",
+            "goal": "从三层树的1、2、4出发，完成高度为h时总结点数的简短推导。"
+          }
+        ],
+        "grounding_mode": "canonical_curriculum",
+        "source_excerpts": []
+      }
+    },
+    {
+      "id": "faded_derivation-408-extra",
+      "atom_id": 1000026,
+      "tier": "full",
+      "track": "408",
+      "context": {
+        "subject": "408考研",
+        "archetype": "formula_derivation_chain",
+        "atom": {
+          "code": "GOLD-408-26",
+          "name": "动态存储器的刷新间隔",
+          "goal_statement": "从每个周期需刷新的行数推导分散刷新间隔。",
+          "goal_type": "实操计算",
+          "key_elements": ["刷新周期", "行数", "分散刷新间隔"],
+          "common_misconceptions": ["用行数乘刷新周期当作每行时间。"]
+        },
+        "learner_level": "review",
+        "difficulty_tier": "L1",
+        "difficulty_label": "基础速通",
+        "style": "exam",
+        "block_title": "计算机组成",
+        "prerequisite_atoms": [],
+        "stage_plan": [
+          {
+            "kind": "faded_derivation",
+            "goal": "给定总周期8ms与4096行，留空由总周期和行数确定每行时间的步骤。"
+          }
+        ],
+        "grounding_mode": "source_excerpts",
+        "source_excerpts": [
+          {
+            "source_title": "408回归体检自编切片",
+            "locator": "GOLD-408-26",
+            "section_title": "动态存储器的刷新间隔",
+            "excerpt": "某DRAM要求在任意8ms内完成4096行的刷新。若采用均匀分散刷新，每次刷新一行，相邻两次刷新操作的时间间隔为总周期除以行数。"
+          }
+        ]
+      }
+    },
+    {
+      "id": "feynman_skeleton-408-cross",
+      "atom_id": 1000017,
+      "tier": "full",
+      "track": "408",
+      "context": {
+        "subject": "408考研",
+        "archetype": "case_synthesis_deduction",
+        "atom": {
+          "code": "GOLD-408-17",
+          "name": "进程与程序",
+          "goal_statement": "用同一程序可运行两次的例子解释程序与进程的关系。",
+          "goal_type": "概念辨析",
+          "key_elements": ["指令文件", "运行实例", "独立状态"],
+          "common_misconceptions": ["认为同时打开两个实例就必须有两份不同程序。"]
+        },
+        "learner_level": "review",
+        "difficulty_tier": "L1",
+        "difficulty_label": "基础速通",
+        "style": "exam",
+        "block_title": "操作系统进程",
+        "prerequisite_atoms": [],
+        "stage_plan": [
+          {
+            "kind": "feynman_skeleton",
+            "goal": "用答案区块把程序、实例、运行状态三部分连成一段解释。"
+          }
+        ],
+        "grounding_mode": "canonical_curriculum",
+        "source_excerpts": []
+      }
+    },
+    {
+      "id": "feynman_skeleton-431-extra",
+      "atom_id": 1000027,
+      "tier": "full",
+      "track": "431",
+      "context": {
+        "subject": "431金融学综合",
+        "archetype": "case_synthesis_deduction",
+        "atom": {
+          "code": "GOLD-431-27",
+          "name": "政策利率变动如何传到总需求",
+          "goal_statement": "沿借贷成本和消费投资的变化说明政策利率对总需求的传导及条件。",
+          "goal_type": "综合应用",
+          "key_elements": ["融资成本", "消费投资", "总需求"],
+          "common_misconceptions": ["把政策利率变化直接等同于总需求等幅变动。"]
+        },
+        "learner_level": "novice",
+        "difficulty_tier": "L3",
+        "difficulty_label": "硬核攻坚",
+        "style": "intuition",
+        "block_title": "货币政策传导",
+        "prerequisite_atoms": [],
+        "stage_plan": [
+          {
+            "kind": "feynman_skeleton",
+            "goal": "从降息出发，组成包含融资成本、消费投资和传导条件的简明答案。"
+          }
+        ],
+        "grounding_mode": "canonical_curriculum",
+        "source_excerpts": []
+      }
+    },
+    {
+      "id": "scenario_duel-431-cross",
+      "atom_id": 1000018,
+      "tier": "full",
+      "track": "431",
+      "context": {
+        "subject": "431金融学综合",
+        "archetype": "case_synthesis_deduction",
+        "atom": {
+          "code": "GOLD-431-18",
+          "name": "流动性风险识别",
+          "goal_statement": "比较存款集中到期与贷款发生永久损失，找出银行面临的主要风险。",
+          "goal_type": "综合应用",
+          "key_elements": ["到期支付能力", "可变现资产", "资产信用质量"],
+          "common_misconceptions": ["见资金紧张就断言资产已出现永久损失。"]
+        },
+        "learner_level": "novice",
+        "difficulty_tier": "L3",
+        "difficulty_label": "硬核攻坚",
+        "style": "intuition",
+        "block_title": "商业银行经营",
+        "prerequisite_atoms": [],
+        "stage_plan": [
+          {
+            "kind": "scenario_duel",
+            "goal": "比较一笔集中兑付与借款人违约，给出主要风险的唯一判断。"
+          }
+        ],
+        "grounding_mode": "source_excerpts",
+        "source_excerpts": [
+          {
+            "source_title": "431回归体检自编切片",
+            "locator": "GOLD-431-18",
+            "section_title": "流动性风险识别",
+            "excerpt": "流动性风险指到期不能及时支付或只能以过高成本筹资。信用风险指借款方不能按约履行偿付义务。账面资产价值可能充足，但一时难以变现以覆盖到期支付。"
+          }
+        ]
+      }
+    },
+    {
+      "id": "scenario_duel-431-extra",
+      "atom_id": 1000028,
+      "tier": "full",
+      "track": "431",
+      "context": {
+        "subject": "431金融学综合",
+        "archetype": "case_synthesis_deduction",
+        "atom": {
+          "code": "GOLD-431-28",
+          "name": "银行准备金与银行贷款",
+          "goal_statement": "区分银行间清算和向家庭发放贷款涉及的账户变化。",
+          "goal_type": "概念辨析",
+          "key_elements": ["准备金", "存款", "银行间清算"],
+          "common_misconceptions": ["把贷款额度直接记到家庭在央行的准备金账户。"]
+        },
+        "learner_level": "review",
+        "difficulty_tier": "L1",
+        "difficulty_label": "基础速通",
+        "style": "exam",
+        "block_title": "中央银行业务",
+        "prerequisite_atoms": [],
+        "stage_plan": [
+          {
+            "kind": "scenario_duel",
+            "goal": "在一个付款和一个放贷的情境间，选出直接动用准备金进行清算的情境。"
+          }
+        ],
+        "grounding_mode": "canonical_curriculum",
+        "source_excerpts": []
+      }
+    },
+    {
+      "id": "spot_the_trap-431-cross",
+      "atom_id": 1000019,
+      "tier": "full",
+      "track": "431",
+      "context": {
+        "subject": "431金融学综合",
+        "archetype": "case_synthesis_deduction",
+        "atom": {
+          "code": "GOLD-431-19",
+          "name": "收益率与债券久期",
+          "goal_statement": "在其余条件不变时，比较久期不同的债券对同一小幅收益率变动的价格敏感度。",
+          "goal_type": "综合应用",
+          "key_elements": ["修正久期", "价格变化比例", "小幅收益率变动"],
+          "common_misconceptions": ["误以为修正久期较长的债券价格更不敏感。"]
+        },
+        "learner_level": "review",
+        "difficulty_tier": "L3",
+        "difficulty_label": "硬核攻坚",
+        "style": "exam",
+        "block_title": "债券定价",
+        "prerequisite_atoms": [],
+        "stage_plan": [
+          {
+            "kind": "spot_the_trap",
+            "goal": "围绕同幅的小幅收益率上升，安排一条方向或敏感度错误及一道可验证的迁移题。"
+          }
+        ],
+        "grounding_mode": "source_excerpts",
+        "source_excerpts": [
+          {
+            "source_title": "431回归体检自编切片",
+            "locator": "GOLD-431-19",
+            "section_title": "收益率与债券久期",
+            "excerpt": "修正久期在本例用来近似衡量价格对小幅到期收益率变化的敏感度，价格变动比例约等于负的修正久期乘以收益率变化。在其他条件相同的对照中，修正久期较大的债券相对价格变动幅度更大。"
+          }
+        ]
+      }
+    },
+    {
+      "id": "spot_the_trap-408-extra",
+      "atom_id": 1000029,
+      "tier": "full",
+      "track": "408",
+      "context": {
+        "subject": "408考研",
+        "archetype": "case_synthesis_deduction",
+        "atom": {
+          "code": "GOLD-408-29",
+          "name": "缺页与快表未命中",
+          "goal_statement": "在具体访问记录里找到把快表未命中等同于缺页的错误。",
+          "goal_type": "综合应用",
+          "key_elements": ["快表未命中", "页表", "缺页"],
+          "common_misconceptions": ["误认所有快表未命中都要读磁盘。"]
+        },
+        "learner_level": "novice",
+        "difficulty_tier": "L3",
+        "difficulty_label": "硬核攻坚",
+        "style": "intuition",
+        "block_title": "存储管理",
+        "prerequisite_atoms": [],
+        "stage_plan": [
+          {
+            "kind": "spot_the_trap",
+            "goal": "用前后规则一致的笔记设置一个错误陈述，再给出一个快表未命中但不缺页的情境。"
+          }
+        ],
+        "grounding_mode": "source_excerpts",
+        "source_excerpts": [
+          {
+            "source_title": "408回归体检自编切片",
+            "locator": "GOLD-408-29",
+            "section_title": "缺页与快表未命中",
+            "excerpt": "快表没有对应条目时，处理器按相应系统设计查询页表。若页表项有效且页面驻留主存，当前虚拟页仍可完成地址转换。页面不在主存时，才需要处理缺页。"
+          }
+        ]
+      }
+    },
+    {
+      "id": "decision_probe-408-cross",
+      "atom_id": 1000020,
+      "tier": "full",
+      "track": "408",
+      "context": {
+        "subject": "408考研",
+        "archetype": "case_synthesis_deduction",
+        "atom": {
+          "code": "GOLD-408-20",
+          "name": "互斥与同步的判别",
+          "goal_statement": "识别多个进程进入同一临界区时，应主要保证互斥进入。",
+          "goal_type": "概念辨析",
+          "key_elements": ["共享变量", "临界区", "互斥"],
+          "common_misconceptions": ["误以为保证启动顺序就能防止并发写坏共享变量。"]
+        },
+        "learner_level": "novice",
+        "difficulty_tier": "L1",
+        "difficulty_label": "基础速通",
+        "style": "intuition",
+        "block_title": "操作系统同步",
+        "prerequisite_atoms": [],
+        "stage_plan": [
+          {
+            "kind": "decision_probe",
+            "goal": "用共享写入、竞争发生条件和先后次序的线索，选出直接满足需求的约束。"
+          }
+        ],
+        "grounding_mode": "canonical_curriculum",
+        "source_excerpts": []
+      }
+    },
+    {
+      "id": "decision_probe-431-extra",
+      "atom_id": 1000030,
+      "tier": "full",
+      "track": "431",
+      "context": {
+        "subject": "431金融学综合",
+        "archetype": "case_synthesis_deduction",
+        "atom": {
+          "code": "GOLD-431-30",
+          "name": "冲突项目的评价指标",
+          "goal_statement": "同等预算且二选一时，判断规模不同的项目应依据哪个指标比较。",
+          "goal_type": "综合应用",
+          "key_elements": ["净现值", "内部收益率", "互斥项目"],
+          "common_misconceptions": ["看到较高的内部收益率就忽略较低的净现值。"]
+        },
+        "learner_level": "review",
+        "difficulty_tier": "L1",
+        "difficulty_label": "基础速通",
+        "style": "exam",
+        "block_title": "公司金融资本预算",
+        "prerequisite_atoms": [],
+        "stage_plan": [
+          {
+            "kind": "decision_probe",
+            "goal": "给出两个满足风险和资金约束的互斥项目，引导选择使价值增加最多的方案。"
+          }
+        ],
+        "grounding_mode": "canonical_curriculum",
+        "source_excerpts": []
+      }
+    },
+    {
+      "id": "B07-A1-599-trap-stress",
+      "tier": "full",
+      "track": "408",
+      "atom_id": 599,
+      "context": {
+        "subject": "408考研",
+        "archetype": "formula_derivation_chain",
+        "atom": {
+          "code": "B07-A1",
+          "name": "二叉树的基本形态与五个性质的前提",
+          "goal_statement": "能说清二叉树“每个结点至多两棵子树且左右有序”的定义，并写出非空二叉树中 n0、n1、n2 与总结点数 n、边数 n-1 的关系式",
+          "goal_type": "概念辨析",
+          "key_elements": ["二叉树有序性（左右子树不可互换）", "n = n0 + n1 + n2", "n = 边数 + 1", "满二叉树与完全二叉树的区别"],
+          "common_misconceptions": ["把度为 1 的结点也算进 n0 或 n2", "认为左右子树可交换，把二叉树混同度为 2 的树", "把完全二叉树当成满二叉树"]
+        },
+        "learner_level": "novice",
+        "difficulty_tier": "L1",
+        "difficulty_label": "基础速通",
+        "style": "intuition",
+        "block_title": "二叉树性质与存储",
+        "prerequisite_atoms": [],
+        "stage_plan": [
+          {
+            "kind": "slot_builder",
+            "goal": "用具体例子讲清“二叉树的基本形态与五个性质的前提”的结构、规则或关键条件。"
+          },
+          {
+            "kind": "scenario_duel",
+            "goal": "换一个具体情境，检查学习者能否正确应用“二叉树的基本形态与五个性质的前提”。"
+          },
+          {
+            "kind": "spot_the_trap",
+            "goal": "找出把度为一的结点计入叶子数的错误，检查对非空二叉树中结点数与边数关系的理解。"
+          }
+        ],
+        "grounding_mode": "canonical_curriculum",
+        "source_excerpts": []
+      },
+      "regression": {
+        "type": "historical_context_with_trap",
+        "failure": "额外找错幕输出多句错误或未明确错误句"
+      }
+    },
+    {
+      "id": "faded_derivation-431-real-yield",
+      "atom_id": 1000031,
+      "tier": "full",
+      "track": "431",
+      "context": {
+        "subject": "431金融学综合",
+        "archetype": "formula_derivation_chain",
+        "atom": {
+          "code": "GOLD-431-31",
+          "name": "实际利率的精确换算",
+          "goal_statement": "用名义利率和预期通胀率计算精确实际利率。",
+          "goal_type": "公式推导",
+          "key_elements": ["名义利率", "通胀率", "购买力增长"],
+          "common_misconceptions": ["误将名义利率减去通胀率当作精确结果。"]
+        },
+        "learner_level": "review",
+        "difficulty_tier": "L3",
+        "difficulty_label": "硬核攻坚",
+        "style": "exam",
+        "block_title": "利率与通胀",
+        "prerequisite_atoms": [],
+        "stage_plan": [
+          {
+            "kind": "faded_derivation",
+            "goal": "对名义利率8%、预期通胀率5%做三步购买力推导，留空最关键的一步。"
+          }
+        ],
+        "grounding_mode": "source_excerpts",
+        "source_excerpts": [
+          {
+            "source_title": "431回归体检自编切片",
+            "locator": "GOLD-431-31",
+            "section_title": "实际利率的精确换算",
+            "excerpt": "若名义利率为i，预期通胀率为π，实际利率为r，则 1+r=(1+i)/(1+π)。i−π只是低利率和低通胀时的一阶近似。"
+          }
+        ]
+      }
+    },
+    {
+      "id": "step_trace-408-cpu-scheduling",
+      "atom_id": 1000032,
+      "tier": "full",
+      "track": "408",
+      "context": {
+        "subject": "408考研",
+        "archetype": "taskflow_diagnostic_tree",
+        "atom": {
+          "code": "GOLD-408-32",
+          "name": "带到达时间的非抢占先来先服务",
+          "goal_statement": "在有空闲间隔的任务序列中计算开始时间、等待时间和完成时间。",
+          "goal_type": "实操计算",
+          "key_elements": ["到达时间", "等待时间", "非抢占"],
+          "common_misconceptions": ["将尚未到达的任务提前推进就绪队列。"]
+        },
+        "learner_level": "review",
+        "difficulty_tier": "L3",
+        "difficulty_label": "硬核攻坚",
+        "style": "exam",
+        "block_title": "操作系统调度",
+        "prerequisite_atoms": [],
+        "stage_plan": [
+          {
+            "kind": "step_trace",
+            "goal": "给出三个任务，其中前两个任务之间有空闲间隔，按时间顺序追踪每次就绪和开始执行。"
+          }
+        ],
+        "grounding_mode": "source_excerpts",
+        "source_excerpts": [
+          {
+            "source_title": "408回归体检自编切片",
+            "locator": "GOLD-408-32",
+            "section_title": "带到达时间的非抢占先来先服务",
+            "excerpt": "任务A在0ms到达，需要2ms；任务B在4ms到达，需要3ms；任务C在5ms到达，需要1ms。非抢占先来先服务按到达顺序执行，若无已到达的任务则处理器空闲。"
+          }
+        ]
+      }
+    }
+  ]
+}

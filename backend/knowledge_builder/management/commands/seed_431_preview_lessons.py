@@ -5,6 +5,7 @@ from uuid import UUID
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
+from knowledge_builder.comparison_stage import comparison_anatomy_script
 from knowledge_builder.models import AtomMicroLesson, KnowledgeTreeBuild, TreeAtomPoint
 from knowledge_builder.preview_431_lessons import PREVIEW_431_LESSONS
 from knowledge_builder.preview_431_money_system_and_supply import PREVIEW_431_SYSTEM_AND_SUPPLY_LESSONS
@@ -50,17 +51,22 @@ class Command(BaseCommand):
             content_by_atom.update({atoms[code]: content for code, content in lessons.items()})
 
         list(TreeAtomPoint.objects.select_for_update().filter(pk__in=content_by_atom).order_by('pk').values_list('pk', flat=True))
+        slot = {'build_id': build.pk, 'learner_level': AtomMicroLesson.LearnerLevel.NOVICE, 'style': 'intuition'}
         existing = {
             lesson.atom_id: lesson
-            for lesson in AtomMicroLesson.objects.filter(atom_id__in=content_by_atom, learner_level='novice')
+            for lesson in AtomMicroLesson.objects.filter(atom_id__in=content_by_atom, **slot)
         }
         changed = 0
         for atom_id, content in content_by_atom.items():
+            stage_script = comparison_anatomy_script(content['visuals'][0]['payload'], content['hook_summary'])
+            if stage_script is None:
+                raise CommandError(f'The authored comparison stage for atom {atom_id} failed validation.')
             fields = {
                 **content,
-                'build_id': build.pk,
                 'difficulty_tier': AtomMicroLesson.DifficultyTier.L2,
-                'style': 'intuition',
+                'stage_script': stage_script,
+                'needs_refresh': False,
+                'stale_reason': '',
                 'is_source_grounded': False,
                 'grounded_source_ids': [],
                 'citations': [],
@@ -69,7 +75,9 @@ class Command(BaseCommand):
             }
             lesson = existing.get(atom_id)
             if lesson is None:
-                AtomMicroLesson.objects.create(atom_id=atom_id, version=AtomMicroLesson.next_version(atom_id), **fields)
+                AtomMicroLesson.objects.create(
+                    atom_id=atom_id, version=AtomMicroLesson.next_version(atom_id), **slot, **fields,
+                )
             elif any(getattr(lesson, key) != value for key, value in fields.items()):
                 for key, value in fields.items():
                     setattr(lesson, key, value)

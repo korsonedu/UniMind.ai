@@ -1,16 +1,13 @@
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { getBlockStudySourceScope } from '@/lib/blockStudyResources';
 import { getBlockStudySteps, preferredStudyEntry } from '@/lib/blockStudySteps';
 import {
-  atomMicroLessonMutationKey,
   atomMicroLessonQuickCheck,
   ensureBlockProject,
-  generateAtomMicroLesson,
-  getAtomMicroLesson,
   getBlockResources,
   inferAtomDifficultyTier,
   KNOWLEDGE_MICRO_LESSONS_ENABLED,
@@ -30,6 +27,8 @@ import type {
 import type { SourceAnchor } from '@/types/workbench';
 import { learningKey, learningUrl, useProjectLearning, type LearningActivityReference, type ProjectLearning } from '@/lib/projectLearning';
 import { MarkdownContent } from '@/components/MarkdownContent';
+import { useAtomMicroLessonGeneration, useAtomMicroLessonQuery, useStartAtomMicroLesson } from '@/hooks/useAtomMicroLesson';
+import { MicroLessonUpgrade } from './MicroLessonUpgrade';
 import { InlineVisualCard } from '@/components/InlineVisualCard';
 import { DshToolCard, type DshCard } from '@/components/DshToolCard';
 import { BlockResourceDrawer, BlockSourcePeekButton } from '@/components/BlockResourceDrawer';
@@ -161,51 +160,24 @@ export function BlockStudyDialog({
 
   // Native multimodal micro-lesson lazy fetch + auto-generate
   const loadMicroLesson = enableMicroLessons && Boolean(activeAtomId);
-  const microLessonKey = ['knowledge-atom-micro-lesson', userId, tree.id, activeAtomId];
-  const generationKey = atomMicroLessonMutationKey(userId, tree.id, activeAtomId);
-  const generatingLesson = useIsMutating({ mutationKey: generationKey, exact: true }) > 0;
-  const microLessonQuery = useQuery({
-    queryKey: microLessonKey,
-    enabled: loadMicroLesson,
-    queryFn: ({ signal }) => getAtomMicroLesson(tree.id, activeAtomId!, signal),
-    staleTime: 60_000,
-    refetchInterval: query => query.state.data?.status === 'generating' && !query.state.error ? 2000 : false,
-  });
-  const lessonResponse = enableMicroLessons ? microLessonQuery.data : undefined;
+  const [lessonStyle, setLessonStyle] = useState<MicroLessonStyle>('balanced');
+  const { generate: generateLesson, generating: generatingLesson, generationIdle, generationFailed } =
+    useAtomMicroLessonGeneration(userId, tree.id, activeAtomId, undefined, lessonStyle);
+  const microLessonQuery = useAtomMicroLessonQuery(userId, tree.id, activeAtomId, undefined, lessonStyle, loadMicroLesson);
+  const lessonResponse = enableMicroLessons ? microLessonQuery.lesson : undefined;
   const microLesson = readyAtomMicroLesson(lessonResponse);
   const lessonNeedsGeneration = !!lessonResponse && !microLesson && !microLessonQuery.isError
-    && lessonResponse.status !== 'generating' && lessonResponse.status !== 'failed';
+    && lessonResponse.status !== 'generating' && lessonResponse.status !== 'failed' && !lessonResponse.error_message;
 
-  const [lessonStyle, setLessonStyle] = useState<MicroLessonStyle>('balanced');
   const [sourcesExpanded, setSourcesExpanded] = useState(!enableMicroLessons);
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const autoGenAttempted = useRef<Set<number>>(new Set());
-
-  const lessonMutation = useMutation({
-    mutationKey: generationKey,
-    mutationFn: ({ atomId, regenerate, style }: { atomId: number; regenerate?: boolean; style?: MicroLessonStyle }) =>
-      generateAtomMicroLesson(tree.id, atomId, { regenerate, style }),
-    onSuccess: async (data, vars) => {
-      const queryKey = ['knowledge-atom-micro-lesson', userId, tree.id, vars.atomId];
-      await queryClient.cancelQueries({ queryKey, exact: true });
-      queryClient.setQueryData(queryKey, data);
-    },
-  });
-  const { mutate: mutateLesson } = lessonMutation;
-
-  const generateLesson = useCallback((atomId: number, regenerate: boolean, style: MicroLessonStyle) => {
-    if (queryClient.isMutating({ mutationKey: atomMicroLessonMutationKey(userId, tree.id, atomId), exact: true })) return false;
-    mutateLesson({ atomId, regenerate, style });
-    return true;
-  }, [mutateLesson, queryClient, tree.id, userId]);
 
   useEffect(() => {
-    if (!loadMicroLesson || !activeAtomId || generatingLesson || !lessonNeedsGeneration ||
-      autoGenAttempted.current.has(activeAtomId)) return;
-    if (generateLesson(activeAtomId, lessonResponse?.exists === true, 'balanced')) {
-      autoGenAttempted.current.add(activeAtomId);
+    if (loadMicroLesson && !generatingLesson && lessonNeedsGeneration
+      && (lessonResponse.exists ? generationIdle : !generationFailed)) {
+      generateLesson(lessonResponse?.exists === true);
     }
-  }, [activeAtomId, generateLesson, generatingLesson, lessonNeedsGeneration, lessonResponse?.exists, loadMicroLesson]);
+  }, [generateLesson, generatingLesson, generationFailed, generationIdle, lessonNeedsGeneration, lessonResponse?.exists, loadMicroLesson]);
 
   const [error, setError] = useState('');
 
@@ -218,6 +190,9 @@ export function BlockStudyDialog({
   const projectConversation = boundProject?.conversation_id ?? currentProject?.conversation_id;
   const hasActiveBlockProject = projectId !== null && (boundProject ? boundProject.status === 'active' : existingProjectId !== null)
     && (!learningActivity || learningActivity.version_id === currentProject?.knowledge?.version_id);
+  useStartAtomMicroLesson({
+    buildId: tree.id, atomId: activeAtomId, projectId: projectId ?? undefined, blockId: block.id, lessonVersion: microLesson?.version,
+  }, !!microLesson && (inProjectWorkspace || hasActiveBlockProject));
   const chatReady = !!userId && initialized && !!bot;
   const connected = chatReady && (inProjectWorkspace || hasActiveBlockProject) && chatProjectId === projectId
     && (!connectBlockChat || chat.learningActivity?.block_id === block.id)
@@ -413,27 +388,27 @@ export function BlockStudyDialog({
   };
 
   const handleStyleChange = (nextStyle: MicroLessonStyle) => {
-    if (activeAtomId && generateLesson(activeAtomId, true, nextStyle)) {
-      setLessonStyle(nextStyle);
-      if (nextStyle === 'intuition' && tree.requirements.streaming_cold_start === true && activeAtom && activeStep) {
-        void reportLearnerSignal(tree.id, {
-          block_code: block.code,
-          event: 'need_intuition',
-          detail: { atom_code: activeAtom.code, step_index: activeStep.step_index },
-        }).catch(() => {});
-      }
+    speech.stop();
+    setLessonStyle(nextStyle);
+    if (nextStyle === 'intuition' && tree.requirements.streaming_cold_start === true && activeAtom && activeStep) {
+      void reportLearnerSignal(tree.id, {
+        block_code: block.code,
+        event: 'need_intuition',
+        detail: { atom_code: activeAtom.code, step_index: activeStep.step_index },
+      }).catch(() => {});
     }
   };
 
   const activePitfalls = microLesson?.pitfalls ?? [];
   const quickCheck = atomMicroLessonQuickCheck(microLesson);
-  const isLessonGenerating = microLessonQuery.isLoading || generatingLesson
-    || (lessonResponse?.status === 'generating' && !microLessonQuery.isError);
-  const lessonError = lessonMutation.variables?.atomId === activeAtomId && lessonMutation.isError
-    ? errorMessage(lessonMutation.error)
+  const isLessonGenerating = microLessonQuery.isLoading || generatingLesson || microLessonQuery.polling;
+  const refreshFailed = generationFailed || !!microLesson?.error_message;
+  const lessonError = generationFailed
+    ? t('暂时无法生成微课件。')
     : microLessonQuery.isError
       ? t('暂时无法读取微课件。')
-      : lessonResponse?.status === 'failed' ? t('暂时无法生成微课件。') : undefined;
+      : lessonResponse?.error_message ? t(lessonResponse.error_message)
+        : lessonResponse?.status === 'failed' ? t('暂时无法生成微课件。') : undefined;
 
   return (
     <>
@@ -522,7 +497,7 @@ export function BlockStudyDialog({
                           <select
                             aria-label={t('微课件讲解风格')}
                             className="kb-study-select h-8 rounded-full text-xs"
-                            value={microLesson?.style ?? lessonStyle}
+                            value={lessonStyle}
                             disabled={isLessonGenerating}
                             onChange={e => handleStyleChange(e.target.value as MicroLessonStyle)}
                           >
@@ -535,9 +510,9 @@ export function BlockStudyDialog({
                             variant="outline"
                             className="h-8 rounded-full text-xs"
                             disabled={isLessonGenerating}
-                            onClick={() => generateLesson(activeAtom.id, true, lessonStyle)}
+                            onClick={() => generateLesson(true)}
                           >
-                            {generatingLesson ? t('生成中…') : `↻ ${t('换种讲法')}`}
+                            {isLessonGenerating ? t('生成中…') : `↻ ${t('换种讲法')}`}
                           </Button>
                         </div>}
                       </div>
@@ -557,13 +532,15 @@ export function BlockStudyDialog({
                       </div>
                     </header>
 
+                    {microLesson && (microLesson.upgrade_available || refreshFailed) && <MicroLessonUpgrade reason={microLesson.stale_reason}
+                      pending={isLessonGenerating} failed={refreshFailed} errorMessage={microLesson.error_message} onUpgrade={() => generateLesson(true)} />}
                     {/* Core intuition / skeleton during lazy generation */}
                     {!enableMicroLessons ? (
                       <p className="text-sm leading-relaxed">{activeAtom.goal_statement}</p>
                     ) : isLessonGenerating && !microLesson?.exists ? (
                       <div className="space-y-3">
                         <div className="rounded-xl border bg-muted/30 p-3.5 space-y-2">
-                          <p className="text-xs font-medium text-primary animate-pulse">✨ {t('正在按 {tier} 难度编排多模态微课件…', { tier: activeDiff.tier })}</p>
+                          <p className="text-xs font-medium text-primary animate-pulse" role="status">✨ {t('正在按 {tier} 难度编排多模态微课件…', { tier: activeDiff.tier })}</p>
                           <p className="text-sm leading-relaxed">{activeAtom.goal_statement}</p>
                           {!!activeAtom.key_elements?.length && (
                             <ul className="flex flex-wrap gap-1.5 pt-1">
@@ -579,7 +556,7 @@ export function BlockStudyDialog({
                       <div className="rounded-xl border border-red-200 bg-red-50/50 p-4 space-y-2 text-sm">
                         <p className="text-red-700" role="alert">{lessonError}</p>
                         <p className="text-muted-foreground">{activeAtom.goal_statement}</p>
-                        <Button size="sm" variant="outline" onClick={() => generateLesson(activeAtom.id, true, lessonStyle)}>
+                        <Button size="sm" variant="outline" onClick={() => generateLesson(true)}>
                           {t('重新生成微课件')}
                         </Button>
                       </div>
@@ -602,7 +579,7 @@ export function BlockStudyDialog({
 
                         {/* 30-second Inline Quick Check */}
                         {quickCheck && (
-                          <MicroLessonQuickCheck key={`${activeAtom.id}:${activeStep?.id}:${microLesson?.version}`} check={quickCheck}
+                          <MicroLessonQuickCheck key={`${activeStep.id}:${microLesson.id}:${microLesson.version}`} check={quickCheck}
                             calibration={tree.requirements.streaming_cold_start === true && activeStep ? {
                               buildId: tree.id, blockCode: block.code, atomCode: activeAtom.code,
                               stepIndex: activeStep.step_index, lessonVersion: microLesson?.version,
@@ -622,7 +599,7 @@ export function BlockStudyDialog({
                     ) : (
                       <div className="space-y-3">
                         <p className="text-sm leading-relaxed">{activeAtom.goal_statement}</p>
-                        <Button size="sm" onClick={() => generateLesson(activeAtom.id, false, lessonStyle)}>
+                        <Button size="sm" onClick={() => generateLesson(false)}>
                           ✨ {t('生成多模态微课件')}
                         </Button>
                       </div>

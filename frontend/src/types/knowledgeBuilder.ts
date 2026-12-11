@@ -635,12 +635,16 @@ export interface AtomMicroLessonResponse {
   key_terms?: MicroLessonKeyTerm[];
   scenario_decision?: MicroLessonScenarioDecision | null;
   visuals?: VisualData[];
-  quick_check?: MicroLessonQuickCheck;
+  quick_check?: MicroLessonQuickCheck | null;
   schema_version?: 'v2' | 2;
   stages?: StageItem[];
+  prefer_micro_lesson_view?: boolean;
+  upgrade_available?: boolean;
+  stale_reason?: string;
   citations: MicroLessonCitation[];
   status?: 'ready' | 'generating' | 'failed';
   error_message?: string;
+  failure_reason?: string;
   created_at?: string;
   updated_at?: string;
 }

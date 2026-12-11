@@ -13,7 +13,7 @@ from knowledge_builder.models import (
     TreeAtomPoint,
     TreeModule,
 )
-from knowledge_builder.stage_registry import StageScript, validate_and_normalize_stages
+from knowledge_builder.stage_registry import CURRENT_STAGE_PROTOCOL, StageScript, validate_and_normalize_stages
 
 
 @pytest.fixture
@@ -68,13 +68,15 @@ def test_b07_cached_lesson_is_available_on_first_request_without_generation(b07_
     BlockStepAtom.objects.create(step=step, atom=atom, membership_type='core')
 
     AtomMicroLesson.objects.create(
-        build=build, atom=atom, learner_level='novice', status=AtomMicroLesson.Status.READY, stage_script=b07_script,
+        build=build, atom=atom, learner_level='novice', status=AtomMicroLesson.Status.READY,
+        stage_script={**b07_script, 'protocol_version': CURRENT_STAGE_PROTOCOL},
     )
     response = auth_client.get(f'/api/knowledge-builder/{build.pk}/atoms/{atom.pk}/micro-lesson/', {'learner_level': 'novice'})
     assert response.status_code == 200, response.data
     assert response.data['exists'] is True
     assert response.data['learner_level'] == 'novice'
     assert response.data['schema_version'] == 'v2'
+    assert response.data['protocol_version'] == CURRENT_STAGE_PROTOCOL
     assert response.data['stages'] == b07_script['stages']
 
     signals_path = f'/api/knowledge-builder/{build.pk}/atoms/{atom.pk}/micro-lesson/stage-signal/'

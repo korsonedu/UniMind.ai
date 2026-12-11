@@ -33,7 +33,7 @@ from .models import (
     BlockEdge, BlockStep, BlockStepAtom, CrossBlockInterface, KnowledgeTreeBuild,
     LearningBlock, SourceAlignment, TreeAtomEdge, TreeAtomPoint, TreeModule,
 )
-from .source_alignment import MOTHER_TREE_EVIDENCE_REASON, _default_role_for_source
+from .source_alignment import MOTHER_TREE_EVIDENCE_REASON, _default_role_for_source, mark_lessons_for_new_evidence
 
 
 STAGE_NAMES = {name: name for name in mother_tree_engine.STAGE_NAMES}
@@ -273,6 +273,11 @@ def _write_evidence(build, result, atoms, memberships, sources, corpus, *, updat
                 rows.append(evidence)
     SourceAlignment.objects.bulk_create(rows)
     SourceAlignment.objects.bulk_update(promoted, ('match_reason', 'confidence', 'updated_at'))
+    if updating:
+        prior_chunks = {(row.atom_id, row.source_chunk_id) for row in existing.values()}
+        mark_lessons_for_new_evidence(build, {
+            row.atom_id for row in rows if (row.atom_id, row.source_chunk_id) not in prior_chunks
+        })
 
 
 @transaction.atomic

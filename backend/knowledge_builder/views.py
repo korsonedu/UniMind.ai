@@ -892,30 +892,43 @@ class SourceAlignmentDetailView(TreeSourceView):
 
 
 class AtomMicroLessonView(BuildStatusView):
+    def _lesson_response(self, build, atom, lesson, citations, learner_level, style):
+        if lesson is not None and lesson.pk is not None:
+            return Response(AtomMicroLessonSerializer(lesson).data, status=status.HTTP_200_OK)
+
+        tier, label = public_asset_service.compute_atom_difficulty(atom)
+        data = {
+            'exists': False,
+            'atom': atom.pk,
+            'build': str(build.pk),
+            'difficulty_tier': tier,
+            'difficulty_label': label,
+            'learner_level': learner_level,
+            'style': style,
+            'is_source_grounded': bool(citations),
+            'citations': citations,
+        }
+        if lesson is not None:
+            data['status'] = lesson.status
+            if lesson.failure_reason:
+                data.update(failure_reason=lesson.failure_reason, error_message=lesson.error_message)
+        return Response(data, status=status.HTTP_200_OK)
+
     def get(self, request, build_id, atom_id):
         build = get_object_or_404(_visible_builds(request.user), pk=build_id)
         atom = get_object_or_404(TreeAtomPoint, build=build, pk=atom_id)
-        requested = request.query_params.get('learner_level')
-        serializer = AtomMicroLessonRequestSerializer(data={'learner_level': requested} if requested is not None else {})
+        serializer = AtomMicroLessonRequestSerializer(data={
+            key: request.query_params[key]
+            for key in ('learner_level', 'style', 'poll_generation') if key in request.query_params
+        })
         serializer.is_valid(raise_exception=True)
-        learner_level = micro_lesson_service.resolve_learner_level(build, serializer.validated_data.get('learner_level'))
-        lesson, citations = micro_lesson_service.get_or_generate_micro_lesson(build, atom, learner_level=learner_level)
-        if lesson is None:
-            tier, label = public_asset_service.compute_atom_difficulty(atom)
-            return Response({
-                'exists': False,
-                'atom': atom.pk,
-                'build': str(build.pk),
-                'difficulty_tier': tier,
-                'difficulty_label': label,
-                'learner_level': learner_level,
-                'is_source_grounded': bool(citations),
-                'citations': citations,
-            }, status=status.HTTP_200_OK)
-        data = AtomMicroLessonSerializer(lesson).data
-        if citations and not data.get('citations'):
-            data['citations'] = citations
-        return Response(data, status=status.HTTP_200_OK)
+        payload = serializer.validated_data
+        learner_level = micro_lesson_service.resolve_learner_level(build, payload.get('learner_level'))
+        lesson, citations = micro_lesson_service.get_or_generate_micro_lesson(
+            build, atom, learner_level=learner_level, style=payload['style'], user=request.user,
+            poll_generation=payload['poll_generation'],
+        )
+        return self._lesson_response(build, atom, lesson, citations, learner_level, payload['style'])
 
     def post(self, request, build_id, atom_id):
         build = get_object_or_404(_visible_builds(request.user), pk=build_id)
@@ -923,15 +936,14 @@ class AtomMicroLessonView(BuildStatusView):
         serializer = AtomMicroLessonRequestSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         payload = serializer.validated_data
+        learner_level = micro_lesson_service.resolve_learner_level(build, payload.get('learner_level'))
         lesson, citations = micro_lesson_service.get_or_generate_micro_lesson(
             build,
             atom,
             generate=True,
             regenerate=payload['regenerate'],
             style=payload['style'],
-            learner_level=payload.get('learner_level'),
+            learner_level=learner_level,
+            user=request.user,
         )
-        data = AtomMicroLessonSerializer(lesson).data
-        if citations and not data.get('citations'):
-            data['citations'] = citations
-        return Response(data, status=status.HTTP_200_OK)
+        return self._lesson_response(build, atom, lesson, citations, learner_level, payload['style'])

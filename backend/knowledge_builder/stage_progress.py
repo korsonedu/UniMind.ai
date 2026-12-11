@@ -4,50 +4,75 @@ from collections import defaultdict
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
+from ai_assistant.models import ProjectLearningEvent, ProjectLearningTask
+
 from .block_retention import ASSESSMENT_REVIEW_EVENT
-from .micro_lesson_service import cached_citations_visible, collect_atom_alignments
-from .models import AtomMicroLesson, BlockStepAtom, KnowledgeTreeBuild, LearningBlock
+from .models import BlockStepAtom, KnowledgeTreeBuild, LearningBlock
+
+
+LESSON_EVENT = 'stage_lesson'
+REVIEW_EVENT = 'stage_review'
+
+
+def has_started_atom(user, build, atom):
+    """Find persisted learning by this user across the atom's lesson versions."""
+    events = ProjectLearningEvent.objects.filter(project__user=user, content__build_id=str(build.pk))
+    if events.filter(kind__in=(LESSON_EVENT, REVIEW_EVENT), content__atom_id=atom.pk).exists():
+        return True
+
+    if build.created_by_id == user.pk:
+        for key in ('quick_check_first_try_passes', 'quick_check_first_try_misses', 'fast_forward_observations'):
+            for attempt in build.learner_signal.get(key, []):
+                observation = attempt.rsplit('@', 1)[0] if key.startswith('quick_check') else attempt
+                if observation.split(':', 2)[2:] == [atom.code]:
+                    return True
+
+    task_ids = [
+        item['task_id']
+        for items in events.filter(kind='block_assessment').values_list('content__items', flat=True)
+        for item in items
+        if item['atom_id'] == atom.pk
+    ]
+    return bool(task_ids) and ProjectLearningTask.objects.filter(
+        pk__in=task_ids, project__user=user, exam__user=user,
+    ).exists()
 
 
 def project_stage_progress(project):
-    reviews = list(project.learning_events.filter(kind='stage_review').values_list('content', flat=True))
+    reviews = list(project.learning_events.filter(kind=REVIEW_EVENT).values_list('content', flat=True))
     assessment_reviews = list(project.learning_events.filter(kind=ASSESSMENT_REVIEW_EVENT).values_list('content', flat=True))
     if not (reviews or assessment_reviews):
         return {}
 
+    from .micro_lesson_service import cached_citations_visible, collect_atom_alignments
     from .views import _visible_builds
 
-    visible_builds = _visible_builds(project.user).filter(status=KnowledgeTreeBuild.Status.COMPLETED)
+    visible_builds = _visible_builds(project.user).filter(
+        status__in=(KnowledgeTreeBuild.Status.COMPLETED, KnowledgeTreeBuild.Status.STREAMING),
+    )
     block_ids = {review['block_id'] for review in reviews}
-    assignments = BlockStepAtom.objects.filter(step__block_id__in=block_ids, step__block__build__in=visible_builds)
+    assignments = BlockStepAtom.objects.filter(
+        step__block_id__in=block_ids, step__block__build__in=visible_builds,
+    ).select_related('step__block__build', 'atom').defer('step__block__build__checkpoint')
     core_atoms = defaultdict(set)
     assignment_by_atom = {}
-    for block_id, atom_id, membership in assignments.values_list('step__block_id', 'atom_id', 'membership_type'):
-        assignment_by_atom[atom_id] = block_id
-        if membership == 'core':
-            core_atoms[block_id].add(atom_id)
-
-    lessons = AtomMicroLesson.objects.filter(
-        atom_id__in={review['atom_id'] for review in reviews if review['atom_id'] in assignment_by_atom},
-        status=AtomMicroLesson.Status.READY, stage_script__schema_version='v2',
-    ).select_related('atom', 'build').defer('build__checkpoint', 'stage_script', 'visuals', 'quick_check')
-    lessons_by_atom = defaultdict(list)
-    for lesson in lessons:
-        lessons_by_atom[lesson.atom_id].append(lesson)
+    for assignment in assignments:
+        assignment_by_atom[assignment.atom_id] = assignment
+        if assignment.membership_type == 'core':
+            core_atoms[assignment.step.block_id].add(assignment.atom_id)
     reviewed = defaultdict(dict)
     now = timezone.now()
     for review in reviews:
         block_id, atom_id = review['block_id'], review['atom_id']
-        candidates = lessons_by_atom[atom_id]
-        if assignment_by_atom.get(atom_id) != block_id or not candidates or str(candidates[0].build_id) != review['build_id']:
+        assignment = assignment_by_atom.get(atom_id)
+        if assignment is None or assignment.step.block_id != block_id or str(assignment.atom.build_id) != review['build_id']:
             continue
         mastered = bool(review.get('mastered_at'))
-        frozen_citations = [] if mastered else review.get('citations', [])
-        if frozen_citations or all(lesson.citations for lesson in candidates):
-            alignments = collect_atom_alignments(candidates[0].build, candidates[0].atom)
-            if not any(cached_citations_visible(lesson.citations + frozen_citations, alignments) for lesson in candidates):
-                continue
         due_at = parse_datetime(review['due_at'])
+        if not mastered and (frozen_citations := review.get('citations')):
+            alignments = collect_atom_alignments(assignment.step.block.build, assignment.atom)
+            if not cached_citations_visible(frozen_citations, alignments):
+                due_at = None
         reviewed[block_id][atom_id] = (mastered, due_at)
 
     progress = {}
@@ -57,7 +82,7 @@ def project_stage_progress(project):
         mastered = complete and all(atom_reviews[atom_id][0] for atom_id in required)
         pending = (
             (due_at, atom_id) for atom_id, (passed, due_at) in atom_reviews.items()
-            if not passed and (not complete or atom_id in required)
+            if not passed and due_at is not None and (not complete or atom_id in required)
         )
         next_review = min(pending, default=None)
         due = next_review is not None and next_review[0] <= now
@@ -70,10 +95,7 @@ def project_stage_progress(project):
                 result['review_atom_id'] = next_review[1]
         progress[block_id] = result
     if assessment_reviews:
-        visible_assessments = _visible_builds(project.user).filter(
-            status__in=(KnowledgeTreeBuild.Status.COMPLETED, KnowledgeTreeBuild.Status.STREAMING),
-        )
-        visible_ids = set(LearningBlock.objects.filter(build__in=visible_assessments,
+        visible_ids = set(LearningBlock.objects.filter(build__in=visible_builds,
             pk__in=[review['block_id'] for review in assessment_reviews]).values_list('pk', flat=True))
         for review in assessment_reviews:
             block_id = review['block_id']

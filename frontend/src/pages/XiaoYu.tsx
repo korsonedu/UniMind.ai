@@ -36,10 +36,11 @@ import { ProjectBlockLesson } from '@/components/ProjectBlockLesson';
 import { ZenBlockAssessment } from '@/components/ZenBlockAssessment';
 import { useProjectBlockStages } from '@/components/stages/useProjectBlockStages';
 import { useLearnerLevel } from '@/components/stages/useLearnerLevel';
+import { useAtomMicroLessonGeneration, useAtomMicroLessonQuery } from '@/hooks/useAtomMicroLesson';
 import { useZenBlockAssessment } from '@/hooks/useZenBlockAssessment';
 import { getBlockStudySteps, preferredStudyEntry } from '@/lib/blockStudySteps';
-import { atomMicroLessonQueryKey, atomMicroLessonStages, getAtomMicroLesson, hasAtomMicroLessonScaffold } from '@/lib/knowledgeBuilderApi';
-import type { AtomMicroLessonResponse, LearnerLevel } from '@/types/knowledgeBuilder';
+import { atomMicroLessonQueryKey, getAtomMicroLesson, hasAtomMicroLessonScaffold, zenMicroLessonStyle } from '@/lib/knowledgeBuilderApi';
+import type { LearnerLevel } from '@/types/knowledgeBuilder';
 import { ProjectKnowledgeIntake } from '@/components/ProjectKnowledgeIntake';
 import { isBuildingMotherTree, useWorkbenchMotherTrees } from '@/lib/workbenchMotherTree';
 import { adaptKnowledgeTree, deriveBlockStates, type AdaptedBlock } from '@/lib/knowledgeBuilderLayout';
@@ -377,28 +378,31 @@ function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGrap
     setScaffoldScope(next === 'novice' ? lessonScope : undefined);
     learnerLevel.selectLevel(next, reason);
   }
-  const stageLesson = useQuery<AtomMicroLessonResponse>({
-    queryKey: atomMicroLessonQueryKey(userId, lessonBuildId, atomId, learnerLevel.level),
-    queryFn: ({ signal }) => getAtomMicroLesson(tree!.id, atomId!, signal, learnerLevel.level),
-    enabled: !!tree && atomId !== undefined,
-    staleTime: 60_000,
-    placeholderData: () => {
-      if (learnerLevel.level !== 'review') return undefined;
-      const noviceLesson = client.getQueryData<AtomMicroLessonResponse>(atomMicroLessonQueryKey(userId, lessonBuildId, atomId, 'novice'));
-      return atomMicroLessonStages(noviceLesson) ? noviceLesson : undefined;
-    },
-  });
+  const lessonStyle = zenMicroLessonStyle(tree);
+  const stageLesson = useAtomMicroLessonQuery(userId, lessonBuildId, atomId, learnerLevel.level, lessonStyle, !!tree);
+  const { generate: generateStageLesson, generating, generationFailed } =
+    useAtomMicroLessonGeneration(userId, lessonBuildId, atomId, learnerLevel.level, lessonStyle);
+  const stageLessonGenerating = generating || stageLesson.polling;
+  const stageLessonResponse = stageLesson.lesson;
+  const reviewLessonMissing = !!reviewGroup && stageLessonResponse?.exists === false
+    && stageLessonResponse.status !== 'generating' && stageLessonResponse.status !== 'failed' && !stageLesson.isError;
+  useEffect(() => {
+    if (mode === 'learning' && reviewLessonMissing && !generationFailed && !stageLessonGenerating) generateStageLesson(false);
+  }, [generateStageLesson, generationFailed, mode, reviewLessonMissing, stageLessonGenerating]);
+
   useEffect(() => {
     if (!lessonBuildId || atomId === undefined || learnerLevel.level !== 'review' || stageLesson.data?.learner_level !== 'review') return;
     void client.prefetchQuery({
-      queryKey: atomMicroLessonQueryKey(userId, lessonBuildId, atomId, 'novice'),
-      queryFn: ({ signal }) => getAtomMicroLesson(lessonBuildId, atomId, signal, 'novice'),
+      queryKey: atomMicroLessonQueryKey(userId, lessonBuildId, atomId, 'novice', lessonStyle),
+      queryFn: ({ signal }) => getAtomMicroLesson(lessonBuildId, atomId, signal, 'novice', lessonStyle),
       staleTime: 60_000,
     });
-  }, [atomId, client, learnerLevel.level, lessonBuildId, stageLesson.data?.learner_level, userId]);
+  }, [atomId, client, learnerLevel.level, lessonBuildId, lessonStyle, stageLesson.data?.learner_level, userId]);
   const interactive = useProjectBlockStages({
     userId, treeId: tree?.id, blockId: activeBlockId, projectId, atomId,
-    lesson: requireScaffold && !hasAtomMicroLessonScaffold(stageLesson.data) ? undefined : stageLesson.data,
+    lesson: stageLessonResponse?.prefer_micro_lesson_view
+      || (requireScaffold && !stageLessonResponse?.upgrade_available && !hasAtomMicroLessonScaffold(stageLessonResponse))
+      ? undefined : stageLessonResponse,
     learnerLevel: learnerLevel.level,
     waitForReview: !!reviewGroup,
     restartToken: remediation && remediation.key === streamKey && remediation.atomId === atomId ? remediation.token : undefined,
@@ -406,7 +410,9 @@ function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGrap
   const archivedPitfalls = [...new Map(
     [...(interactive?.pitfalls ?? []), ...assessment.pitfalls].map(pitfall => [pitfall.id, pitfall]),
   ).values()];
-  const loadingReviewLesson = !!reviewGroup && stageLesson.isPending;
+  const loadingReviewLesson = !!reviewGroup && !interactive && (stageLesson.isPending || stageLessonGenerating
+    || (reviewLessonMissing && !generationFailed));
+  const reviewLessonFailed = !!reviewGroup && (stageLesson.isError || generationFailed || stageLessonResponse?.status === 'failed');
   const closedBook = mode === 'learning' && (loadingReviewLesson || !!interactive?.closedBook);
   const onStepChange = (index: number, { complete, skip, finish = false }: {
     complete?: number; skip?: number; finish?: boolean;
@@ -738,9 +744,16 @@ function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGrap
           {conversation}
         </> : loadingReviewLesson
           ? <section className="lesson-stages"><div className="stage-wrap"><p role="status">{t('正在读取复习安排…')}</p></div></section>
+          : reviewLessonFailed && !interactive
+          ? <section className="lesson-stages"><div className="stage-wrap">
+            <p role="alert">{t(stageLesson.isError ? '暂时无法读取微课件。' : stageLessonResponse?.error_message || '暂时无法生成微课件。')}</p>
+            <button type="button" className="stage-ghost"
+              onClick={() => stageLesson.isError ? void stageLesson.refetch() : generateStageLesson(true)}>{t('重试')}</button>
+          </div></section>
           : interactive && stageEntry && studyGroup
           ? <ProjectBlockLesson key={interactive.key} flow={interactive} block={learningBlock} atom={stageEntry.atom}
             conversation={conversation}
+            upgrade={{ pending: stageLessonGenerating, failed: generationFailed, refresh: () => generateStageLesson(true) }}
             onNeedScaffold={reason => selectLearnerLevel('novice', reason)}
             onAsk={canSend ? onSend : undefined} onFinish={finishInteractiveLesson} onBack={showGraph}
             onContinuePractice={nextStudyStep === -1 ? undefined : () => onStepChange(nextStudyStep)}
@@ -750,7 +763,7 @@ function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGrap
             onOpenAssessment={openAssessment}
             entries={studyGroup.entries} onSelectAtom={atomId => selectAtom(studyGroup.step.id, atomId)} />
           : <ProjectBlockOnboarding key={streamKey}
-          tree={tree} block={learningBlock} onOpenAssessment={openAssessment}
+          tree={tree} block={learningBlock} projectId={projectId} onOpenAssessment={openAssessment}
           learnerLevel={learnerLevel.level} requireScaffold={requireScaffold} onNeedScaffold={() => selectLearnerLevel('novice', 'confused')}
           canSend={canSend} onSend={onSend} conversation={conversation} onBack={showGraph}
           nextBlock={nextBlock} onOpenNextBlock={onOpenNextBlock}

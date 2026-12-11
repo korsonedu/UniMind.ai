@@ -14,7 +14,7 @@ from ai_assistant.services.facts.workbench_parsers import clean_resource_excerpt
 from ai_engine import config
 from users.workspaces.identity import learner_identity
 from . import prompts, source_corpus
-from .models import BlockStepAtom, KnowledgeTreeBuild, LearningBlock, SourceAlignment
+from .models import AtomMicroLesson, BlockStepAtom, KnowledgeTreeBuild, LearningBlock, SourceAlignment
 
 logger = logging.getLogger(__name__)
 
@@ -22,6 +22,13 @@ ALIGN_BATCH_SIZE = 28
 DEFAULT_CONFIDENCE_THRESHOLD = 0.55
 MAX_ALIGNMENTS_PER_ATOM = 2
 MOTHER_TREE_EVIDENCE_REASON = '知识母树引用'
+
+
+def mark_lessons_for_new_evidence(build: KnowledgeTreeBuild, atom_ids: set[int]) -> None:
+    if atom_ids:
+        AtomMicroLesson.objects.filter(build=build, atom_id__in=atom_ids).update(
+            needs_refresh=True, stale_reason='new_source_aligned',
+        )
 
 
 def api_source_kind(source: ProjectSource) -> str:
@@ -109,7 +116,7 @@ def sync_project_sources_to_build(project, build=None, *, block_id=None):
                 continue
         aligned = build_alignments(target).filter(project_source_id__in=[source.pk for source in sources]).order_by()
         fields = ['project_source_id'] if block_ids is None else ['project_source_id', 'block_id']
-        aligned_at = {tuple(row[:-1]): row[-1] for row in aligned.values(*fields).annotate(latest=Max('created_at'))
+        aligned_at = {tuple(row[:-1]): row[-1] for row in aligned.values(*fields).annotate(latest=Max('updated_at'))
                       .values_list(*fields, 'latest')}
         for source in sources:
             scope = None
@@ -396,7 +403,7 @@ def align_project_source(
             'confidence': round(conf, 3),
         })
 
-    created_rows: list[SourceAlignment] = []
+    created_count = 0
     with transaction.atomic():
         build = KnowledgeTreeBuild.objects.select_for_update().defer('checkpoint').get(pk=build.pk)
         current_source = linked_sources(build).select_for_update(of=('self',)).filter(pk=source.pk).first()
@@ -409,11 +416,11 @@ def align_project_source(
         scoped_blocks = block_ids
         if scoped_blocks is not None:
             if skip_if_current:
-                scoped_blocks = scoped_blocks.difference(current.filter(created_at__gte=source.updated_at)
+                scoped_blocks = scoped_blocks.difference(current.filter(updated_at__gte=source.updated_at)
                     .values_list('block_id', flat=True))
             assignments = assignments.filter(step__block_id__in=scoped_blocks)
             source_rows = source_rows.filter(block_id__in=scoped_blocks)
-        elif skip_if_current and current.filter(created_at__gte=source.updated_at).exists():
+        elif skip_if_current and current.filter(updated_at__gte=source.updated_at).exists():
             return {
                 'source_id': str(source.pk), 'used_ai': used_ai, 'created_count': 0,
                 'coverage': build_source_coverage_summary(build, source), 'alignments': list(current),
@@ -425,7 +432,9 @@ def align_project_source(
         preserved_keys = set(
             source_rows.exclude(pk__in=suggestions.values('pk')).values_list('block_id', 'atom_id', 'source_node_id')
         )
-        suggestions.delete()
+        prior_suggestions = {(row.block_id, row.atom_id, row.source_node_id): row for row in suggestions}
+        prior_chunks = set(source_rows.values_list('atom_id', 'source_chunk_id'))
+        affected_atoms = set()
 
         for code, candidates in per_atom_best.items():
             block, atom = atom_meta_by_code[code]
@@ -437,7 +446,8 @@ def align_project_source(
                 dedup.setdefault(cand['source_node_id'], cand)
             for cand in list(dedup.values())[:MAX_ALIGNMENTS_PER_ATOM]:
                 nid = cand['source_node_id']
-                if (block.pk, atom.pk, nid) in preserved_keys:
+                key = (block.pk, atom.pk, nid)
+                if key in preserved_keys:
                     continue
                 node = node_by_id[nid]
                 chunk = max(
@@ -451,13 +461,8 @@ def align_project_source(
                 excerpt = clean_resource_excerpt(section_text, max_len=300)
                 cited_node = node_by_id[chunk.section_node_id] if chunk else node
                 source_url = cited_node.get('url') or source.source_url
-                row = SourceAlignment.objects.create(
-                    build=build,
-                    project_source=source,
+                fields = dict(
                     source_chunk=chunk,
-                    block=block,
-                    atom=atom,
-                    source_node_id=nid,
                     section_title=node['title'][:240],
                     locator=((chunk.locator_label if chunk else '') or node.get('locator') or node['title'])[:160],
                     source_url=source_url[:1000],
@@ -465,15 +470,27 @@ def align_project_source(
                     alignment_role=cand['alignment_role'],
                     match_reason=cand['match_reason'],
                     confidence=cand['confidence'],
-                    is_verified=False,
                 )
-                created_rows.append(row)
+                if previous := prior_suggestions.pop(key, None):
+                    for field, value in fields.items():
+                        setattr(previous, field, value)
+                    previous.save(update_fields=(*fields, 'updated_at'))
+                else:
+                    SourceAlignment.objects.create(
+                        build=build, project_source=source, block=block, atom=atom, source_node_id=nid, **fields,
+                    )
+                    created_count += 1
+                if chunk is not None and (atom.pk, chunk.pk) not in prior_chunks:
+                    affected_atoms.add(atom.pk)
+
+        suggestions.filter(pk__in=[row.pk for row in prior_suggestions.values()]).delete()
+        mark_lessons_for_new_evidence(build, affected_atoms)
 
     all_rows = list(build_alignments(build).filter(project_source=source))
     return {
         'source_id': str(source.pk),
         'used_ai': used_ai,
-        'created_count': len(created_rows),
+        'created_count': created_count,
         'coverage': build_source_coverage_summary(build, source),
         'alignments': all_rows,
     }

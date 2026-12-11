@@ -30,9 +30,11 @@ export type StageSignalsResponse = {
 };
 
 export type StageSignalPayload =
+  | { action: 'start' }
   | {
       action: 'complete';
       stage_index: number;
+      stage_id?: string;
       choices: {
         prediction_id?: string;
         reason_id?: string;
@@ -44,7 +46,7 @@ export type StageSignalPayload =
         block_ids?: string[];
       };
     }
-  | { action: 'pitfall'; stage_index: number; source: 'reason' | 'trap' | 'answer' | 'decoy'; item_id: string }
+  | { action: 'pitfall'; stage_index: number; stage_id?: string; source: 'reason' | 'trap' | 'answer' | 'decoy'; item_id: string }
   | ({ action: 'answer_review' } & StageReviewAnswer);
 
 function stageSignalRequest(context: StageSignalContext) {

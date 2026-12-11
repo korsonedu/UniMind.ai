@@ -1,5 +1,12 @@
 // English messages keyed by their Chinese source text.
 const en: Record<string, string> = {
+  "暂时无法更新微课，请重试。": "Couldn't update the micro-lesson. Please try again.",
+  "新讲义已对齐": "New course material is available",
+  "有新版微课": "A new version of this micro-lesson is available",
+  "正在更新…": "Updating…",
+  "更新期间可以继续学习当前微课。": "You can continue studying this micro-lesson while it updates.",
+  "等待微课件生成超时，请重试。": "The micro-lesson took too long to generate. Please try again.",
+  "更新微课": "Update micro-lesson",
   "第 {0} 行": "Line {0}",
   "打开原网页": "Open original webpage",
   "原文已更新，引用行号可能已变化。": "The source has changed, and the cited line may have moved.",

@@ -194,7 +194,9 @@ describe('本地 Codex 算力', () => {
 
     vi.stubEnv('VITE_API_URL', `${appOrigin}/api`);
     await inquireKnowledgeRequirements({ subject: '电子信息考研', mode: 'card' });
+    await generateAtomMicroLesson('tree', 1);
     expect(timeouts.get('/knowledge-builder/intake/')).toBe(30_000);
+    expect(timeouts.get('/knowledge-builder/tree/atoms/1/micro-lesson/')).toBe(75_000);
   });
 
   it('为远程后端上的本地 Codex 问答给出明确提示，阻止发送请求', async () => {

@@ -47,7 +47,9 @@ export function useProjectBlockStages({
   const version = lesson?.version;
   const context: StageSignalContext | undefined = treeId && blockId !== undefined && atomId !== undefined && version !== undefined
     ? { buildId: treeId, atomId, projectId, blockId, lessonVersion: version } : undefined;
-  const scriptKey = `${projectId}:${treeId}:${blockId}:${atomId}:${lesson?.id}:${version}`;
+  const scriptKey = JSON.stringify([projectId, treeId, blockId, atomId, lesson?.id, version,
+    stages?.map(stage => stage.stage_id ?? stage.kind),
+  ]);
   const signalKey = ['micro-lesson-stage-signals', userId, scriptKey];
   const [runs, setRuns] = useState<Record<string, Run>>({});
   const firstCoreIndex = stages?.findIndex(stage => stage.kind !== 'diagram_anatomy' && stage.kind !== 'slot_builder') ?? -1;
@@ -111,6 +113,7 @@ export function useProjectBlockStages({
   return {
     key: `${scriptKey}:${run.restartToken ?? ''}`,
     stages,
+    signalContext: context,
     lesson,
     showMirror,
     learnerLevel,

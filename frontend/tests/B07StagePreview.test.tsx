@@ -234,3 +234,56 @@ it('requests a novice scaffold when the cached v2 version only has legacy stages
   }));
   expect(screen.getByRole('status').textContent).toContain('正在准备零基础图解');
 });
+
+it('offers the update for an in-use lesson when the novice scaffold is missing', async () => {
+  vi.mocked(getAtomMicroLesson).mockResolvedValue({
+    ...lesson, stages: lesson.stages?.slice(2), upgrade_available: true, stale_reason: 'stale_protocol',
+  });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}>
+    <ProjectBlockLesson tree={tree} block={block} step={block.steps[0]} atom={atom} active canSend
+      learnerLevel="novice" requireScaffold onSend={noop} onCheckAttempt={noop} renderActions={() => null} />
+  </QueryClientProvider>);
+
+  expect(await screen.findByRole('button', { name: '更新微课' })).toBeTruthy();
+  expect(screen.getByText('有新版微课')).toBeTruthy();
+  expect(generateAtomMicroLesson).not.toHaveBeenCalled();
+});
+
+it('keeps polling after a status-less GET and stops a hanging GET at the deadline', async () => {
+  vi.useFakeTimers();
+  try {
+    let pollSignal: AbortSignal | undefined;
+    vi.mocked(getAtomMicroLesson)
+      .mockResolvedValueOnce({ ...lesson, exists: false, status: 'generating' })
+      .mockResolvedValueOnce({ ...lesson, exists: false, status: undefined })
+      .mockImplementation((_build, _atom, signal) => {
+        pollSignal = signal;
+        return new Promise(() => {});
+      });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={client}>
+      <ProjectBlockLesson tree={tree} block={block} step={block.steps[0]} atom={atom} active canSend
+        learnerLevel="novice" onSend={noop} onCheckAttempt={noop} renderActions={() => null} />
+    </QueryClientProvider>);
+
+    await act(() => vi.advanceTimersByTimeAsync(10));
+    expect(screen.getByRole('status').textContent).toContain('正在为本幕准备微课与快检');
+    await act(() => vi.advanceTimersByTimeAsync(1_489));
+    expect(getAtomMicroLesson).toHaveBeenCalledTimes(1);
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(getAtomMicroLesson).toHaveBeenLastCalledWith(lesson.build, atom.id, expect.any(AbortSignal), 'novice', 'intuition', true);
+    expect(screen.getByRole('status').textContent).toContain('正在为本幕准备微课与快检');
+    await act(() => vi.advanceTimersByTimeAsync(1_500));
+    expect(pollSignal?.aborted).toBe(false);
+
+    await act(() => vi.advanceTimersByTimeAsync(72_010));
+    expect(pollSignal?.aborted).toBe(true);
+    expect(screen.getByRole('alert').textContent).toBe('等待微课件生成超时，请重试。');
+    expect(screen.getByRole('button', { name: '重新生成本幕微课' })).toBeTruthy();
+    expect(generateAtomMicroLesson).not.toHaveBeenCalled();
+  } finally {
+    cleanup();
+    vi.useRealTimers();
+  }
+});
