@@ -15,6 +15,18 @@ export async function importWorkbenchSource(projectId: number, input: SourceImpo
   return (await api.post<ProjectSourceSummary>(`${sourcesUrl(projectId)}import/`, input)).data;
 }
 
+export async function uploadWorkbenchSources(projectId: number, files: File[], onProgress: (percent: number) => void) {
+  const form = new FormData();
+  files.forEach(file => form.append('files', file));
+  const { data } = await api.post<{ sources: ProjectSourceSummary[] }>(`${sourcesUrl(projectId)}upload/`, form, {
+    timeout: 30 * 60_000,
+    onUploadProgress: ({ progress }) => {
+      if (progress !== undefined) onProgress(Math.round(progress * 100));
+    },
+  });
+  return data.sources;
+}
+
 type SourcePatch = { title: string } | { is_selected: boolean } | { action: 'retry' };
 export type SourceChange =
   | { type: 'upload'; files: File[]; onProgress: (percent: number) => void }
@@ -65,17 +77,8 @@ export function useWorkbenchSourceActions(projectId: number) {
     mutationFn: async (change: SourceChange): Promise<ProjectSourceSummary[]> => {
       const url = sourcesUrl(projectId);
       switch (change.type) {
-        case 'upload': {
-          const form = new FormData();
-          change.files.forEach(file => form.append('files', file));
-          const { data } = await api.post<{ sources: ProjectSourceSummary[] }>(`${url}upload/`, form, {
-            timeout: 30 * 60_000,
-            onUploadProgress: ({ progress }) => {
-              if (progress !== undefined) change.onProgress(Math.round(progress * 100));
-            },
-          });
-          return data.sources;
-        }
+        case 'upload':
+          return uploadWorkbenchSources(projectId, change.files, change.onProgress);
         case 'import':
           return [await importWorkbenchSource(projectId, change.input)];
         case 'patch':

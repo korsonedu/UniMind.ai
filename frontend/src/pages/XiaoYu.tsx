@@ -314,6 +314,7 @@ function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGrap
   const matches = useMemo(() => matchBlockSessions(blocks ?? [], projectSessions, graphState.stageByBlock), [blocks, projectSessions, graphState]);
   const hasGeneralConversation = projectSessions.some(session => session.learningActivity?.block_id === undefined && !matches.bySession.has(session.id));
   const projectViewMode = preferredView !== 'chat' && (buildId || configuring || preferredView === 'graph') ? 'graph' : 'chat';
+  const showInitialIntake = preferredView !== 'chat' && !buildId && !!project;
   const boundBlockId = chat.learningActivity?.block_id;
   const legacyBlockId = !boundBlockId && projectViewMode === 'chat' ? matches.bySession.get(chat.activeSessionId ?? -1) : undefined;
   const legacySession = legacyBlockId === undefined ? undefined : matches.byBlock.get(legacyBlockId);
@@ -708,7 +709,7 @@ function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGrap
       }}
       workbench={{
         canSend: !!query.data && legacyBlockId === undefined,
-        centerEmpty: !buildId && !!project,
+        centerEmpty: showInitialIntake,
         canvas: projectCanvas,
         interactiveStage: focusActive,
         closedBook,
@@ -726,7 +727,7 @@ function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGrap
             stageProgress={interactiveLesson?.progress} stagePitfalls={interactive || archivedPitfalls.length ? archivedPitfalls : undefined}
             closedBook={closedBook} learnerLevel={{ level: learnerLevel.level, selectLevel: selectLearnerLevel }} />
           : buildId ? <div className="shrink-0 px-3 pt-2"><Button variant="ghost" size="sm" onClick={showGraph}><ArrowLeft size={16} />{t('返回知识图谱')}</Button></div>
-          : chat.messages.length > 0 && <div className="shrink-0 px-3 pt-2">
+          : (!showInitialIntake || chat.messages.length > 0) && <div className="shrink-0 px-3 pt-2">
             <Button variant="ghost" size="sm" onClick={() => openIntake()}>{t('构建知识图谱')}</Button>
           </div>,
         studyDraft: explanation.studyDraft,
@@ -770,7 +771,7 @@ function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGrap
           activeStepIndex={activeStepIndex} completedStepIndices={completedStepIndices} skippedStepIndices={skippedStepIndices}
           onStepChange={onStepChange} mastery={mastery} selectedAtoms={selectedAtoms} onSelectAtom={selectAtom} /> : undefined,
         renderEmpty: (onSend, canSend) => {
-          if (!buildId && project) return renderIntake();
+          if (showInitialIntake) return renderIntake();
           return !activeBlock && !hasGeneralConversation && query.data && <WorkbenchOverviewBanner
             projectId={projectId} totalCount={query.data.total_count} selected={selected} canSend={canSend} onSend={onSend} />;
         },

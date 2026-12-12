@@ -470,7 +470,7 @@ export default function KnowledgeBuilder() {
               {planning ? t('正在准备学习路径…') : t('带回小宇确认学习路径')}
             </Button>
             {!projectQuery.data?.planning_enabled && (
-              <Link to="/xiaoyu?new=project" className="text-xs underline">
+              <Link to="/xiaoyu?new=project&planning=1" className="text-xs underline">
                 {t('需先新建规划项目')}
               </Link>
             )}

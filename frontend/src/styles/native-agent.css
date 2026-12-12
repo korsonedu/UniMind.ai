@@ -55,12 +55,6 @@
 .um-agent-project-dialog :is(input:not([type=radio]),textarea) { width: 100%; padding: 10px 12px; background: var(--um-color-context); border: 1px solid var(--um-color-border); border-radius: 8px; font-weight: var(--um-weight-regular); }
 .um-agent-project-dialog textarea { resize: vertical; min-height: 128px; line-height: 1.6; }
 .um-agent-project-dialog :is(input,textarea)::placeholder { color: var(--um-color-text-muted); }
-.um-project-mode { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; min-inline-size: 0; margin-bottom: 18px; }
-.um-project-mode legend { margin-bottom: 8px; font-weight: var(--um-weight-medium); }
-.um-agent-project-dialog .um-project-mode label { display: flex; align-items: center; min-height: 44px; margin: 0; padding: 8px 12px; border: 1px solid var(--um-color-border); border-radius: var(--um-radius-control); }
-.um-project-mode:not(:disabled) label { cursor: pointer; }
-.um-project-mode label:has(input:checked) { border-color: var(--um-color-accent); background: var(--um-color-selected); }
-.um-project-mode input { flex-shrink: 0; width: 16px; height: 16px; accent-color: var(--um-color-accent); }
 .um-agent-project-dialog footer { display: flex; justify-content: flex-end; gap: 8px; }
 .um-agent-project-editor > form { margin-top: 20px; }
 .um-agent-project-hint, .um-agent-project-retry { margin: 4px 8px 8px; font-size: 12px; color: var(--um-color-text-muted); }
@@ -900,15 +894,6 @@
   .um-agent-project-editor > form { display: flex; flex-direction: column; min-height: 0; margin-top: 0; }
   .um-agent-project-fields { min-height: 0; overflow-y: auto; overscroll-behavior-y: contain; padding: 3px; margin-inline: -3px; }
   .um-agent-project-fields > label { gap: 5px; margin-bottom: 12px; }
-  .um-agent-project-editor .um-project-mode {
-    margin-bottom: 0;
-    padding: 3px;
-    gap: 4px;
-    background: var(--m-surface-inset);
-    border-radius: var(--m-radius-inset);
-  }
-  .um-agent-project-editor .um-project-mode label { border-color: transparent; }
-  .um-agent-project-editor .um-project-mode label:has(input:checked) { background: var(--m-surface); color: var(--m-accent); }
   .um-agent-project-editor :is(input:not([type=radio]), textarea) {
     min-height: 44px;
     background: var(--m-surface-inset);

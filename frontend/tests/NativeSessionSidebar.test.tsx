@@ -1,12 +1,15 @@
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import NativeSessionSidebar, { type ProjectSidebarNavigation } from '@/components/NativeSessionSidebar';
 import type { ConversationSession } from '@/hooks/useAgentConversation';
+import { toast } from 'sonner';
+import { useConversationProjects } from '@/hooks/useConversationProjects';
+import api from '@/lib/api';
 import { setLocale } from '@/i18n';
 
 setLocale('zh-CN');
-afterEach(cleanup);
+afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 const project = { id: 91, name: '金融数学', instructions: '' };
 const secondProject = { id: 92, name: '计量经济学', instructions: '' };
@@ -17,9 +20,9 @@ const generalSession: ConversationSession = {
   id: 12, conversationId: 'general-12', projectId: 91, label: '项目通用对话', lastTime: '', messages: [],
 };
 
-function renderSidebar(options: Partial<Parameters<typeof NativeSessionSidebar>[0]> = {}) {
+function renderSidebar(options: Partial<Parameters<typeof NativeSessionSidebar>[0]> = {}, entry = '/xiaoyu') {
   const controls = {
-    projects: [project, secondProject], projectId: project.id, pending: false, error: false,
+    projects: [project, secondProject], projectId: project.id, pending: false, uploadProgress: null, error: false,
     open: vi.fn(), reload: vi.fn(), create: vi.fn(), update: vi.fn(), remove: vi.fn(),
   };
   const props = {
@@ -27,11 +30,59 @@ function renderSidebar(options: Partial<Parameters<typeof NativeSessionSidebar>[
     onSelect: vi.fn(), onNew: vi.fn(), claimMenuRequest: vi.fn(), projectControls: controls,
     onUpdate: vi.fn(), onNewInProject: vi.fn(), onOpenProjectGraph: vi.fn(), ...options,
   };
-  render(<MemoryRouter><NativeSessionSidebar {...props} /></MemoryRouter>);
+  render(<MemoryRouter initialEntries={[entry]}><NativeSessionSidebar {...props} /></MemoryRouter>);
   return props;
 }
 
 describe('NativeSessionSidebar', () => {
+  it('新建项目只需名称，规划入口自动保留规划设置', async () => {
+    const { projectControls } = renderSidebar({ claimMenuRequest: () => true }, '/xiaoyu?new=project&planning=1');
+    const dialog = within(await screen.findByRole('dialog', { name: '新建项目' }));
+    expect(dialog.queryByRole('radio')).toBeNull();
+    const create = dialog.getByRole<HTMLButtonElement>('button', { name: '创建项目' });
+    expect(create.disabled).toBe(true);
+    fireEvent.change(dialog.getByLabelText('项目名称'), { target: { value: '公司金融' } });
+    fireEvent.click(create);
+    expect(projectControls.create).toHaveBeenCalledExactlyOnceWith('公司金融', '', true, []);
+  });
+
+  it('选取和拖入的多份资料可移除，提交时只上传到新项目', async () => {
+    const open = vi.fn();
+    const post = vi.spyOn(api, 'post').mockResolvedValueOnce({ data: secondProject }).mockResolvedValueOnce({ data: { sources: [] } });
+    const { result } = renderHook(() => useConversationProjects(false, project.id, vi.fn(), vi.fn(), open));
+    renderSidebar({ projectControls: result.current });
+    fireEvent.click(screen.getByRole('button', { name: '创建项目' }));
+    const form = screen.getByRole('dialog', { name: '新建项目' });
+    const dialog = within(form);
+    const pdf = new File(['pdf'], '讲义.pdf');
+    const note = new File(['note'], '笔记.md');
+    fireEvent.change(form.querySelector('input[type=file]')!, { target: { files: [pdf, new File(['old'], '旧版.pdf')] } });
+    fireEvent.drop(dialog.getByRole('button', { name: /选择文件或拖到这里/ }), { dataTransfer: { files: [note] } });
+    fireEvent.click(dialog.getByRole('button', { name: '移除 旧版.pdf' }));
+    expect(post).not.toHaveBeenCalled();
+    fireEvent.change(dialog.getByLabelText('项目名称'), { target: { value: secondProject.name } });
+    fireEvent.change(dialog.getByLabelText('项目背景与要求'), { target: { value: ' 结合例题 ' } });
+    await act(async () => { fireEvent.click(dialog.getByRole('button', { name: '创建项目' })); });
+    expect(post).toHaveBeenNthCalledWith(1, '/ai/projects/', { name: secondProject.name, instructions: '结合例题', planning_enabled: false });
+    expect(post).toHaveBeenNthCalledWith(2, `/ai/projects/${secondProject.id}/sources/upload/`, expect.any(FormData), expect.any(Object));
+    expect((post.mock.calls[1][1] as FormData).getAll('files')).toEqual([pdf, note]);
+    expect(open).toHaveBeenCalledWith(secondProject.id, undefined, '结合例题');
+  });
+
+  it('资料上传失败时保留已创建的项目，提示在资料源中重新上传', async () => {
+    const open = vi.fn();
+    const error = vi.spyOn(toast, 'error').mockReturnValue(1);
+    const post = vi.spyOn(api, 'post').mockResolvedValueOnce({ data: secondProject }).mockRejectedValueOnce(new Error('文件过大'));
+    const { result } = renderHook(() => useConversationProjects(false, project.id, vi.fn(), vi.fn(), open));
+    await act(async () => {
+      expect(await result.current.create(secondProject.name, '', false, [new File(['abc'], '讲义.pdf')])).toBe(true);
+    });
+    expect(post).toHaveBeenCalledTimes(2);
+    expect(result.current.projects).toEqual([secondProject]);
+    expect(open).toHaveBeenCalledWith(secondProject.id, undefined, '');
+    expect(error).toHaveBeenCalledWith(expect.stringContaining('项目已创建'), { description: '文件过大' });
+  });
+
   it('保留图谱和普通对话入口，隐藏已被图谱匹配的旧对话', () => {
     const navigation: ProjectSidebarNavigation = {
       projectId: project.id, graphActive: true, onOpenGraph: vi.fn(),
