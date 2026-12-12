@@ -574,9 +574,10 @@ class AtomMicroLessonSerializer(serializers.ModelSerializer):
 
 class AtomMicroLessonRequestSerializer(serializers.Serializer):
     regenerate = serializers.BooleanField(default=False)
+    restart = serializers.BooleanField(default=False)
     poll_generation = serializers.BooleanField(default=False)
     style = serializers.ChoiceField(choices=('balanced', 'intuition', 'exam', 'visual'), default='balanced')
     learner_level = serializers.ChoiceField(choices=models.AtomMicroLesson.LearnerLevel.values, required=False)
 
     class Meta:
-        fields = ('regenerate', 'poll_generation', 'style', 'learner_level')
+        fields = ('regenerate', 'restart', 'poll_generation', 'style', 'learner_level')

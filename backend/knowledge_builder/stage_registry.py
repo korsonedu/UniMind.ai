@@ -762,13 +762,22 @@ def _semantic_error(item, *, stage_local=False, path=()):
     return None
 
 
-def validate_generated_copy(value) -> None:
+class StageContentError(ValueError):
+    """Separate the failed rule and field from potentially private lesson text."""
+
+    def __init__(self, message, path, rule):
+        super().__init__(message)
+        self.field = '$' + ''.join(f'[{key}]' if isinstance(key, int) else f'.{key}' for key in path)
+        self.rule = rule
+
+
+def validate_generated_copy(value, *, prefix=()) -> None:
     if issue := _semantic_error(value, stage_local=True):
         code, path = issue
         field = '.'.join(map(str, path)) or '本幕文本'
         if code == 'invalid_unicode':
-            raise ValueError(f'请移除 {field} 中的非法字符。')
-        raise ValueError(f'请在 {field} 中用具体教学内容替换占位符或套话。')
+            raise StageContentError(f'请移除 {field} 中的非法字符。', (*prefix, *path), code)
+        raise StageContentError(f'请在 {field} 中用具体教学内容替换占位符或套话。', (*prefix, *path), code)
 
 
 def _assessment_copy(item: StageModel) -> tuple[list[str], list[str]]:
@@ -937,9 +946,9 @@ def validate_generated_stage(stage, expected_kind: str, *, repair_reasons: list[
     except ValidationError as exc:
         issue = exc.errors(include_url=False, include_input=False)[0]
         path = '.'.join(map(str, issue['loc'])) or expected_kind
-        raise ValueError(f'{path}: {issue["msg"]}') from exc
+        raise StageContentError(f'{path}: {issue["msg"]}', ('stage', *issue['loc']), issue['type']) from exc
     payload = item.model_dump(mode='json', exclude_defaults=True)
-    validate_generated_copy(payload)
+    validate_generated_copy(payload, prefix=('stage',))
     if isinstance(item, ScenarioDuelStage) and len(item.options) > 4:
         optimal_index = next(index for index, option in enumerate(item.options) if option.is_optimal)
         options = payload['options']

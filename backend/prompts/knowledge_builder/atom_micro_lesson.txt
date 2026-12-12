@@ -17,5 +17,5 @@
 - asset_sort 每个分类的 items 写至少一项该类物品，wrong_hint 说明分类条件。
 - decision_probe 至少两条 clues，每条给出一个可用于排除干扰的条件。正确答案和干扰项分填，每项给出反馈。
 - scenario_duel 给出具体情景，分填最优选项和干扰项。reason_gate 考查判断的依据。可用 canvas_flow 按顺序展示相关变化。reveal.summary 用一句话写清规则和结果，揭晓术语须原样出现在这句话。对比表同一行写两种情况的实际差别。
-- spot_the_trap 的迁移题分填正确答案和干扰项。lead_segments 写独立可读的正确陈述，bug_segment 写一条独立的事实错误及改正说明。
+- spot_the_trap 先在 transfer_check.prompt 用新情境提问，必填一个正确选项 correct_option 和一个不同的干扰项 distractor_option，每项都写 label 和解释判断依据的 feedback。再在 trap_passage.lead_segment 写一句独立可读的正确陈述，在 bug_segment.text 写一句含一个事实错误的陈述，fix_note 说明错因并给出改正后的说法。以上文字均不能为空。额外的干扰项放 more_distractors，额外的正确陈述放 more_lead_segments，没有额外内容时这两个数组填 []。
 - feynman_skeleton 分别填写至少两块必要内容和至少两块干扰内容，model_answer_note 给出完整回答示例。

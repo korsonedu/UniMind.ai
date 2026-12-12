@@ -3,6 +3,7 @@ from copy import deepcopy
 import pytest
 from jsonschema import Draft202012Validator
 
+from ai_engine.tool_run import compile_provider_tool_schema
 from knowledge_builder.stage_dto_adapter import adapt_stage_dto
 from knowledge_builder.stage_registry import (
     STAGE_POOL_A, STAGE_POOL_B, normalize_cached_stages, stage_json_schema, validate_generated_stage,
@@ -26,8 +27,9 @@ CASES = {
         'canvas_flow': [{'label': '读取'}, {'label': '查验', 'highlight_on_reveal': True}],
     },
     'spot_the_trap': {
-        'transfer_check': {'prompt': '如何独立判断？', **CHOOSE},
-        'trap_passage': {'lead_segments': ['只有栈顶可以出栈。', '新项进入栈顶。'],
+        'transfer_check': {'prompt': '如何独立判断？', 'correct_option': ANSWER, 'distractor_option': DECOY,
+                           'more_distractors': [{'label': '查入栈时间', 'feedback': '时间无法描述出栈规则。'}]},
+        'trap_passage': {'lead_segment': '只有栈顶可以出栈。', 'more_lead_segments': ['新项进入栈顶。'],
                          'bug_segment': {'text': '栈底先出栈。', 'fix_note': '刚进入栈顶的项最先出栈。'}},
     },
     'asset_sort': {'prompt': '按所有权归类。', 'buckets': [
@@ -176,8 +178,36 @@ def test_answer_arrays_have_one_answer_and_stable_sequential_ids(kind, group, ar
     assert [option['id'] for option in chosen] == [f'opt_{i}' for i in range(1, len(chosen) + 1)]
 
 
+def test_trap_minimum_survives_strict_provider_schema_projection():
+    schema = stage_json_schema('spot_the_trap')
+    provider = Draft202012Validator(compile_provider_tool_schema(schema, strict=True))
+    local = Draft202012Validator(schema)
+    trap = {'kind': 'spot_the_trap', 'title': '出栈规则', 'inline_terms': [], **deepcopy(CASES['spot_the_trap'])}
+    trap['transfer_check']['more_distractors'] = []
+    trap['trap_passage']['more_lead_segments'] = []
+    for validator in (local, provider):
+        validator.validate(trap)
+        for parent, name in (('trap_passage', 'lead_segment'), ('transfer_check', 'distractor_option')):
+            missing = deepcopy(trap)
+            del missing[parent][name]
+            assert not validator.is_valid(missing)
+        for empty in ('', '  '):
+            invalid = deepcopy(trap)
+            invalid['trap_passage']['bug_segment']['fix_note'] = empty
+            assert not validator.is_valid(invalid)
+            invalid = deepcopy(trap)
+            invalid['transfer_check']['distractor_option']['feedback'] = empty
+            assert not validator.is_valid(invalid)
+    rendered = validate_generated_stage(adapt_stage_dto(trap, atom_id=759), 'spot_the_trap')
+    assert len(rendered['transfer_check']['options']) == len(rendered['trap_passage']['segments']) == 2
+
+
 def test_trap_and_derivation_have_one_actionable_gap():
-    segments = _render('spot_the_trap')['trap_passage']['segments']
+    trap = _render('spot_the_trap')
+    assert {option['label'] for option in trap['transfer_check']['options']} == {
+        ANSWER['label'], DECOY['label'], '查入栈时间',
+    }
+    segments = trap['trap_passage']['segments']
     assert [row['id'] for row in segments] == ['seg_1', 'seg_2', 'seg_3']
     bug, = [row for row in segments if row['is_bug']]
     assert bug['fix_note'] == CASES['spot_the_trap']['trap_passage']['bug_segment']['fix_note']

@@ -1,7 +1,9 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { MemoryRouter } from 'react-router-dom';
 import { toast } from 'sonner';
+import { BlockStudyDialog } from '@/components/BlockStudyDialog';
 import { ProjectBlockChatHeader } from '@/components/ProjectBlockChatHeader';
 import { ProjectBlockLesson } from '@/components/ProjectBlockLesson';
 import { ProjectBlockStageFlow } from '@/components/stages/ProjectBlockStageFlow';
@@ -17,8 +19,12 @@ import b07Script from '../../backend/knowledge_builder/tests/fixtures/408_b07_bi
 
 vi.mock('@/lib/stageSignals', () => ({ getStageSignals: vi.fn(), postStageSignal: vi.fn() }));
 vi.mock('sonner', () => ({ toast: vi.fn() }));
+vi.mock('@/pages/xiaoyu/xiaoYuChatContext', () => ({
+  useXiaoYuChat: () => ({ chat: { messages: [] }, activate: vi.fn() }),
+}));
 vi.mock('@/lib/knowledgeBuilderApi', async importOriginal => ({
   ...await importOriginal<typeof import('@/lib/knowledgeBuilderApi')>(),
+  getBlockResources: async () => ({ resources: [] }),
   generateAtomMicroLesson: vi.fn(),
   getAtomMicroLesson: vi.fn(),
 }));
@@ -218,6 +224,25 @@ it('keeps the second term card open when the novice track has a different saved 
 
   expect(screen.getByRole('heading', { name: /倒过来长的文件夹/ })).toBeTruthy();
   expect(toast).toHaveBeenCalledTimes(1);
+});
+
+it('resumes a failed lesson on retry and requests a fresh plan only for 换种讲法', async () => {
+  const failed = { ...lesson, status: 'failed' as const, stages: undefined, error_message: '生成失败' };
+  vi.mocked(getAtomMicroLesson).mockResolvedValue(failed);
+  vi.mocked(generateAtomMicroLesson).mockResolvedValue(failed);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<MemoryRouter><QueryClientProvider client={client}>
+    <BlockStudyDialog tree={{ ...tree, atoms: [atom] }} block={block}
+      enableMicroLessons onClose={noop} onChanged={noop} />
+  </QueryClientProvider></MemoryRouter>);
+  fireEvent.click(await screen.findByRole('button', { name: '重新生成微课件' }));
+  await waitFor(() => expect(generateAtomMicroLesson).toHaveBeenCalledExactlyOnceWith(lesson.build, atom.id, {
+    regenerate: true, style: 'balanced',
+  }));
+  click(/换种讲法/);
+  await waitFor(() => expect(generateAtomMicroLesson).toHaveBeenNthCalledWith(2, lesson.build, atom.id, {
+    regenerate: true, restart: true, style: 'balanced',
+  }));
 });
 
 it('requests a novice scaffold when the cached v2 version only has legacy stages', async () => {

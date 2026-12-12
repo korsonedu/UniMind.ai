@@ -305,12 +305,13 @@ export async function getAtomMicroLesson(
 export async function generateAtomMicroLesson(
   buildId: string,
   atomId: number,
-  payload?: { regenerate?: boolean; style?: MicroLessonStyle; learner_level?: LearnerLevel }
+  payload?: { regenerate?: boolean; restart?: boolean; style?: MicroLessonStyle; learner_level?: LearnerLevel }
 ): Promise<AtomMicroLessonResponse> {
   const { data } = await api.post<AtomMicroLessonResponse>(
     `/knowledge-builder/${encodeURIComponent(buildId)}/atoms/${atomId}/micro-lesson/`,
     {
       regenerate: payload?.regenerate ?? false,
+      ...(payload?.restart && { restart: true }),
       style: payload?.style ?? 'balanced',
       learner_level: payload?.learner_level,
     },

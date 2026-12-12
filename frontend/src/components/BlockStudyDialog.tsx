@@ -511,7 +511,7 @@ export function BlockStudyDialog({
                             variant="outline"
                             className="h-8 rounded-full text-xs"
                             disabled={isLessonGenerating}
-                            onClick={() => generateLesson(true)}
+                            onClick={() => generateLesson('restart')}
                           >
                             {isLessonGenerating ? t('生成中…') : `↻ ${t('换种讲法')}`}
                           </Button>

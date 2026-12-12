@@ -27,9 +27,13 @@ class FeedbackOptionDTO(ReasonOptionDTO):
     feedback: BodyText
 
 
+# Strict tool schemas retain patterns but omit minLength and minItems.
+TrapText = Annotated[str, Field(min_length=1, pattern=r'.*\S.*')]
+
+
 class TransferOptionDTO(StageModel):
-    label: ShortText
-    feedback: BodyText
+    label: TrapText = Field(description='必填，写出一个具体选项。')
+    feedback: TrapText = Field(description='必填，说明该选项符合或违反哪条判断依据。')
 
 
 class ReasonGateDTO(StageModel):
@@ -39,9 +43,10 @@ class ReasonGateDTO(StageModel):
 
 
 class TransferCheckDTO(StageModel):
-    prompt: BodyText
+    prompt: TrapText = Field(description='必填，用一个新情境提问。')
     correct_option: TransferOptionDTO
-    distractor_options: Annotated[list[TransferOptionDTO], Field(min_length=1)]
+    distractor_option: TransferOptionDTO
+    more_distractors: list[TransferOptionDTO] = Field(default_factory=list)
 
 
 class RevealDTO(StageModel):
@@ -69,12 +74,13 @@ class ScenarioDuelDTO(TeachingStageDTO):
 
 
 class BugSegmentDTO(StageModel):
-    text: BodyText
-    fix_note: BodyText
+    text: TrapText = Field(description='必填，一句包含事实错误的陈述。')
+    fix_note: TrapText = Field(description='必填，指出错误依据并写出改正后的说法，不能留空。')
 
 
 class TrapPassageDTO(StageModel):
-    lead_segments: Annotated[list[BodyText], Field(min_length=1)]
+    lead_segment: TrapText = Field(description='必填，一句独立可读的正确陈述。')
+    more_lead_segments: list[TrapText] = Field(default_factory=list)
     bug_segment: BugSegmentDTO
 
 
@@ -387,11 +393,12 @@ def _scenario_duel(stage, atom_id):
 
 def _spot_the_trap(stage, atom_id):
     transfer = stage['transfer_check']
+    transfer['distractor_options'] = [transfer.pop('distractor_option'), *transfer.pop('more_distractors', [])]
     transfer['options'] = _answer_options(transfer, atom_id=atom_id, salt='trap-transfer')
     passage = stage['trap_passage']
     segments = [
         {'text': text, 'is_bug': False, 'clickable': True}
-        for text in passage.pop('lead_segments')
+        for text in [passage.pop('lead_segment'), *passage.pop('more_lead_segments', [])]
     ]
     segments.append({**passage.pop('bug_segment'), 'is_bug': True, 'clickable': True})
     passage['segments'] = _seeded_ids(segments, atom_id=atom_id, salt='trap-segments', prefix='seg_')

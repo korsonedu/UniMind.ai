@@ -140,12 +140,12 @@ def _trap_dto():
         'transfer_check': {
             'prompt': '划好每一位合伙人的收益份额后，下一步该怎么做？',
             'correct_option': {'label': '由每个人对自己的份额缴税', 'feedback': '合伙人按各自身份对分得的所得缴税。'},
-            'distractor_options': [
-                {'label': '由基金统一缴税', 'feedback': '基金先划分所得份额，各合伙人分别缴税。'},
-            ],
+            'distractor_option': {'label': '由基金统一缴税', 'feedback': '基金先划分所得份额，各合伙人分别缴税。'},
+            'more_distractors': [],
         },
         'trap_passage': {
-            'lead_segments': ['先划分每一位合伙人的所得份额。'],
+            'lead_segment': '先划分每一位合伙人的所得份额。',
+            'more_lead_segments': [],
             'bug_segment': {
                 'text': '划好份额后，由基金统一缴所得税。',
                 'fix_note': '划好份额后，由各合伙人按自己的身份缴所得税。',
@@ -298,6 +298,176 @@ def test_micro_lesson_failed_generation_exposes_retry_without_template_content(c
     assert client.get(url).data == retried
 
 
+@override_settings(ROOT_URLCONF='knowledge_builder.urls')
+def test_retry_after_reload_only_requests_the_failed_trap(client, sample_tree, monkeypatch, caplog):
+    build, _, atom, _ = sample_tree
+    url = f'/{build.pk}/atoms/{atom.pk}/micro-lesson/'
+    plan = _teaching_plan('asset_sort', 'spot_the_trap')
+    calls, traps = [], []
+
+    def provider(messages, *, tools, **kwargs):
+        name = tools[0]['function']['name']
+        context = json.loads(messages[1]['content'].split('\n', 1)[1])
+        calls.append(context.get('stage_kind', name))
+        result = plan if name == 'atom_micro_lesson_plan' else _micro_lesson_response(name, context)
+        if context.get('stage_kind') == 'spot_the_trap':
+            traps.append(context)
+            bug = result['stage']['trap_passage']['bug_segment']
+            if len(traps) == 1:
+                del bug['fix_note']
+            elif len(traps) == 2:
+                bug['fix_note'] = {'private': '不要将这段材料写入日志'}
+        return {'choices': [{'finish_reason': 'tool_calls', 'message': {'tool_calls': [{
+            'id': 'call', 'type': 'function', 'function': {'name': name, 'arguments': json.dumps(result)},
+        }]}}]}
+
+    monkeypatch.setattr(micro_lesson_service.config, 'model_provider_configured', lambda operation: True)
+    monkeypatch.setattr(AIEngine, 'call_provider', provider)
+    caplog.set_level('INFO', logger=micro_lesson_service.__name__)
+    failed = client.post(url, {}, format='json').data
+    assert failed['status'] == 'failed' and failed['failure_reason'] == 'invalid_stage_structure'
+    assert client.get(url).data == failed
+    assert 'stages' not in failed and 'teaching_plan' not in failed
+    assert not models.AtomMicroLesson.objects.get(atom=atom).stage_script
+    assert calls == ['atom_micro_lesson_plan', 'asset_sort', 'spot_the_trap', 'spot_the_trap']
+    path = '$.stage.trap_passage.bug_segment.fix_note'
+    warnings = [r.getMessage() for r in caplog.records if 'micro-lesson validation failed' in r.getMessage()]
+    assert len(warnings) == 2
+    assert f'field={path} rule=required' in warnings[0] and 'attempt=1' in warnings[0]
+    assert f'field={path} rule=type' in warnings[1] and 'attempt=2' in warnings[1]
+    assert warnings[0].split('trace_id=')[1] == warnings[1].split('trace_id=')[1]
+    assert '不要将这段材料写入日志' not in caplog.text
+    assert path in traps[1]['repair_feedback']['instruction']
+
+    calls.clear()
+    ready = client.post(url, {'regenerate': True}, format='json').data
+    assert calls == ['spot_the_trap']
+    assert ready['status'] == 'ready' and ready['version'] == failed['version'] + 1
+    assert ready['teaching_plan'] == plan
+    assert [stage['kind'] for stage in ready['stages']] == ['asset_sort', 'spot_the_trap']
+    assert ready['stages'][0]['prompt'] == _sort_dto()['prompt']
+    assert traps[2] == traps[0] and traps[2]['lesson_hook'] == ready['hook_summary']
+    assert traps[2]['previous_stage_summary'] == _sort_dto()['prompt']
+    assert 'reused_stages=1 next_stage=2' in caplog.text
+    assert client.get(url).data == ready
+    calls.clear()
+    client.post(url, {'regenerate': True}, format='json')
+    assert calls == ['atom_micro_lesson_plan', 'asset_sort', 'spot_the_trap']
+
+
+@override_settings(ROOT_URLCONF='knowledge_builder.urls')
+def test_repeated_failures_advance_the_resume_point(client, sample_tree, monkeypatch):
+    build, _, atom, _ = sample_tree
+    url = f'/{build.pk}/atoms/{atom.pk}/micro-lesson/'
+    calls = []
+    plan = _teaching_plan('asset_sort', 'faded_derivation', 'spot_the_trap')
+
+    def ask(name, context, **kwargs):
+        calls.append(context.get('stage_kind', name))
+        if name == 'atom_micro_lesson_plan':
+            return plan
+        if context['stage_index'] == failing:
+            raise AIResponseError('invalid response')
+        return _micro_lesson_response(name, context)
+
+    monkeypatch.setattr(micro_lesson_service.config, 'model_provider_configured', lambda operation: True)
+    monkeypatch.setattr(micro_lesson_service.prompts, 'ask', ask)
+    for failing in range(3):
+        assert client.post(url, {}, format='json').data['status'] == 'failed'
+    failing = None
+    lesson = client.post(url, {}, format='json').data
+    assert lesson['status'] == 'ready' and lesson['teaching_plan'] == plan
+    assert calls == ['atom_micro_lesson_plan', *[s['kind'] for s in plan['stage_plan'] for _ in range(3)]]
+    assert len(lesson['stages']) == 3
+
+
+@override_settings(ROOT_URLCONF='knowledge_builder.urls')
+@pytest.mark.parametrize('change', [
+    'restart', 'goal', 'level', 'style', 'version', 'source', 'revoke', 'during_retry', 'expired', 'model',
+])
+def test_retry_checks_current_inputs_and_evidence(client, sample_tree, monkeypatch, change):
+    build, block, atom, _ = sample_tree
+    url = f'/{build.pk}/atoms/{atom.pk}/micro-lesson/'
+    project = ConversationProject.objects.create(user=build.created_by, name='基金学习')
+    source = _ready_project_source(project, '基金讲义')
+    build.sources.add(source)
+    chunk = source.chunks.first()
+    models.SourceAlignment.objects.create(
+        build=build, block=block, atom=atom, project_source=source, source_chunk=chunk,
+        source_node_id=chunk.section_node_id, section_title='基金税务',
+    )
+    calls = []
+    fail = True
+
+    def ask(name, context, **kwargs):
+        calls.append(context.get('stage_kind', name))
+        if context.get('stage_index') == 1:
+            if fail:
+                raise AIResponseError('invalid response')
+            if change == 'during_retry':
+                ProjectSourceChunk.objects.filter(pk=chunk.pk).update(content='教学依据已更正。')
+        return _micro_lesson_response(name, context)
+
+    monkeypatch.setattr(micro_lesson_service.config, 'model_provider_configured', lambda operation: True)
+    monkeypatch.setattr(micro_lesson_service.prompts, 'ask', ask)
+    if change == 'expired':
+        monkeypatch.setattr(micro_lesson_service, '_DRAFT_TTL', 0)
+    failed = client.post(url, {}, format='json').data
+    assert failed['status'] == 'failed' and failed['citations']
+    calls.clear()
+    fail = False
+    args = {'regenerate': True}
+    if change == 'restart':
+        args['restart'] = True
+    elif change == 'model':
+        monkeypatch.setenv('AI_MODEL_CHAT', 'test-new-model')
+    elif change == 'goal':
+        models.TreeAtomPoint.objects.filter(pk=atom.pk).update(goal_statement='只考查个人合伙人。')
+    elif change == 'level':
+        args['learner_level'] = 'review'
+    elif change == 'style':
+        args['style'] = 'exam'
+    elif change == 'version':
+        models.AtomMicroLesson.objects.filter(atom=atom).update(version=5)
+    elif change == 'source':
+        ProjectSourceChunk.objects.filter(pk=chunk.pk).update(content='同一切片已有新版。')
+    elif change == 'revoke':
+        build.sources.remove(source)
+    result = client.post(url, args, format='json').data
+    if change == 'during_retry':
+        assert result['failure_reason'] == 'source_changed' and 'stages' not in result
+        assert calls == ['scenario_duel']
+        calls.clear()
+        result = client.post(url, args, format='json').data
+    assert result['status'] == 'ready'
+    assert calls == ['atom_micro_lesson_plan', 'asset_sort', 'scenario_duel']
+    if change == 'revoke':
+        assert not result['citations']
+
+
+@override_settings(ROOT_URLCONF='knowledge_builder.urls')
+def test_two_learners_on_one_public_tree_never_share_a_draft(client, sample_tree, admin_user, monkeypatch):
+    build, _, atom, _ = sample_tree
+    build.created_by = None
+    build.save(update_fields=['created_by'])
+    url = f'/{build.pk}/atoms/{atom.pk}/micro-lesson/'
+    calls = []
+
+    def ask(name, context, **kwargs):
+        calls.append(context.get('stage_kind', name))
+        if context.get('stage_index') == 1:
+            raise AIResponseError('invalid response')
+        return _micro_lesson_response(name, context)
+
+    monkeypatch.setattr(micro_lesson_service.config, 'model_provider_configured', lambda operation: True)
+    monkeypatch.setattr(micro_lesson_service.prompts, 'ask', ask)
+    assert client.post(url, {}, format='json').data['status'] == 'failed'
+    client.force_authenticate(user=admin_user)
+    calls.clear()
+    assert client.post(url, {}, format='json').data['status'] == 'failed'
+    assert calls == ['atom_micro_lesson_plan', 'asset_sort', 'scenario_duel', 'scenario_duel']
+
+
 @pytest.mark.django_db(transaction=True)
 @override_settings(ROOT_URLCONF='knowledge_builder.urls')
 def test_micro_lesson_singleflight_prevents_duplicate_model_calls(client, sample_tree, monkeypatch):
@@ -397,7 +567,11 @@ def test_micro_lesson_failed_refresh_preserves_ready_row_and_success_saves_snaps
     if old_protocol == CURRENT_STAGE_PROTOCOL:
         assert client.get(url).data['failure_reason'] == ''
 
-    monkeypatch.setattr(micro_lesson_service.prompts, 'ask', _micro_lesson_response)
+    def retry(name, context, **kwargs):
+        assert name == 'atom_micro_lesson' and context['stage_index'] == 1
+        return _micro_lesson_response(name, context)
+
+    monkeypatch.setattr(micro_lesson_service.prompts, 'ask', retry)
     refreshed = client.post(url, {'regenerate': True}, format='json').data
     assert refreshed['status'] == 'ready' and refreshed['id'] == lesson.pk
     assert refreshed['version'] == lesson.version + 1

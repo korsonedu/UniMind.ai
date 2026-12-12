@@ -936,6 +936,7 @@ class AtomMicroLessonView(BuildStatusView):
             atom,
             generate=True,
             regenerate=payload['regenerate'],
+            restart=payload['restart'],
             style=payload['style'],
             learner_level=learner_level,
             user=request.user,
