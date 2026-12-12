@@ -39,6 +39,24 @@ import { ContactAdminModal } from '@/components/ContactAdminModal';
 import { learningReset, type AIUsage, type LearningAccess } from '@/types/learning';
 import { projectCourseLinks } from './course/projectCourseLinks';
 
+// Keep the original turn intact for tool routing and history. Only the student’s
+// explanation or chosen activity belongs in the visible bubble.
+function lessonMessageForDisplay(msg: Message) {
+  if (msg.role !== 'user') return msg;
+  const { content } = msg;
+  if (content.startsWith('【讲给小宇听】\n知识块：') || content.startsWith('【Explain it to XiaoYu】\nBlock: ')) {
+    const marker = content.startsWith('【讲给小宇听】') ? '\n\n【我的解释】\n' : '\n\n【My explanation】\n';
+    const index = content.indexOf(marker);
+    if (index >= 0) return { ...msg, content: content.slice(index + marker.length) };
+  }
+  if (content.startsWith('我想动手试试，请为这幕微课制作交互实验。\n\n【本幕资料】\n')
+    || content.startsWith('I’d like to try this myself. Please create an interactive experiment for this part of the lesson.\n\n[Lesson data]\n')) {
+    const activity = content.match(/\n(?:动手任务「|Activity “)(.+)[」”]$/s);
+    if (activity) return { ...msg, content: content.slice(0, content.indexOf('\n')) + '\n' + activity[1] };
+  }
+  return msg;
+}
+
 // ── Types ──
 
 export interface Skill {
@@ -123,6 +141,12 @@ export interface AgentChatLayoutProps {
     renderEmpty: (onSend: (text: string) => void, canSend: boolean) => React.ReactNode;
     centerEmpty?: boolean;
     renderStudy?: (onSend: (text: string) => void, canSend: boolean, conversation: React.ReactNode) => React.ReactNode;
+    studyDraft?: {
+      input: string;
+      setInput: (value: string) => void;
+      placeholder: string;
+      message: (value: string) => string;
+    };
     studySceneKey?: string;
     interactiveStage?: boolean;
     closedBook?: boolean;
@@ -244,10 +268,10 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
   const studyMessagesRef = useRef<HTMLDivElement>(null);
 
   const {
-    bot, messages, input, loading, waitingForReply, thinkingStage, generatingIds, isComposing, initialized, skillOpen,
+    bot, messages, loading, waitingForReply, thinkingStage, generatingIds, isComposing, initialized, skillOpen,
     sessions, activeSessionId, sessionOpen, chatWidth, dragging, hasConversation, conversationId, taskList,
     scrollRef, bindScrollPane, getLatestScrollTop, scrollToStart, followNextReply, scrollToLatest, projectId, setProjectId,
-    setInput, setSkillOpen, setSessionOpen, setIsComposition, setSessions,
+    setSkillOpen, setSessionOpen, setIsComposition, setSessions,
     handleDragStart, handleLoadSession, handleRefreshSessions, handleDeleteSession, handleUpdateSession, handleReset,
     handleSkillSelect, groupIntoSessions, doSend, recoverMissingConversation,
   } = chat;
@@ -263,6 +287,12 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
   const showWorkbenchCanvas = !!workbench?.canvas;
   const showWorkbenchEmpty = !!workbench && messages.length === 0;
   const showWorkbenchStudy = !!workbench?.renderStudy && !showWorkbenchCanvas;
+  const studyDraft = showWorkbenchStudy ? workbench.studyDraft : undefined;
+  const { input, setInput } = studyDraft ?? chat;
+  const usingStudyDraft = !!studyDraft;
+  useLayoutEffect(() => {
+    if (usingStudyDraft) nativeInputRef.current?.focus({ preventScroll: true });
+  }, [usingStudyDraft]);
   const showWorkbenchIntake = showWorkbenchEmpty && !showWorkbenchStudy && workbench?.centerEmpty;
   const studySceneKey = workbench?.studySceneKey;
   const bindStudyScrollPane = useCallback((pane: HTMLDivElement | null) =>
@@ -365,8 +395,9 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
 
   // Action card reply → send as chat message
   const onActionReply = useCallback((value: string) => {
-    doSend(value, true);
-  }, [doSend]);
+    if (showWorkbenchStudy) followNextReply();
+    void doSend(value, true, { preserveDraft: showWorkbenchStudy });
+  }, [doSend, followNextReply, showWorkbenchStudy]);
 
   // 从 messages 或当前 session 中提取标题（与侧栏保持同一来源）
   const conversationTitle = React.useMemo(() => {
@@ -505,6 +536,10 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
   const canSend = !loading && !!bot && (workbench?.canSend ?? true) && !workbench?.closedBook;
   const sendDraft = () => {
     if (showWorkbenchStudy) followNextReply();
+    if (studyDraft) {
+      void doSend(studyDraft.message(input.trim()), false, { onExternalDraftDelivered: () => studyDraft.setInput('') });
+      return;
+    }
     void doSend(input, false, {
       onDraftSent: isMobile && compactComposer ? () => {
         const frame = composerFrameRef.current;
@@ -810,9 +845,15 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
           // metadata visual 仅用于填充 visual state（split 模式右面板），不在 inline 流中二次展示。
           // 历史消息已在 init 时将 metadata visual 转换为 toolStep，所以历史也能正常渲染。
           if (msg.role === 'assistant' && Array.isArray(msg.metadata?.dsh_cards)) {
+            const cards = msg.metadata.dsh_cards as DshCard[];
             return <React.Fragment key={msg._id || i}>
-              {(msg.metadata.dsh_cards as DshCard[]).map((card, index) => <DshToolCard key={index} card={card} />)}
+              {cards.map((card, index) => <DshToolCard key={index} card={card} />)}
               {msg.content && <ChatBubble generatedImages native={appearance === 'native'} msg={msg} isUser={false} index={i} streaming={msg.streaming} markdownComponents={markdownComponents} />}
+              {showWorkbenchStudy && !studyDraft && workbench?.interactiveStage && cards.some(card => card.type === 'learning_experiment') && (
+                <button type="button" className="um-agent-button inline-flex items-center gap-1 text-sm" onClick={scrollToStart}>
+                  <ArrowUp size={14} aria-hidden="true" />{t('回到本幕')}
+                </button>
+              )}
             </React.Fragment>;
           }
           if (msg.toolStep) {
@@ -840,7 +881,8 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
             );
           }
           // 普通消息 → ChatBubble
-          return <ChatBubble generatedImages native={appearance === 'native'} key={msg._id || i} msg={msg} isUser={msg.role === 'user'} index={i} streaming={msg.streaming} markdownComponents={markdownComponents} />;
+          return <ChatBubble generatedImages native={appearance === 'native'} key={msg._id || i} msg={showWorkbenchStudy ? lessonMessageForDisplay(msg) : msg}
+            isUser={msg.role === 'user'} index={i} streaming={msg.streaming} markdownComponents={markdownComponents} />;
         })}
         {appearance === 'native' && waitingForReply && !taskList?.items.some(task => task.status === 'running' || task.status === 'queued') && (
           <ThinkingStatus key={conversationId} thinkingStage={thinkingStage} />
@@ -935,7 +977,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
                   onCompositionStart={() => setIsComposition(true)}
                   onCompositionEnd={() => setIsComposition(false)}
                   onKeyDown={e => { if (noteMentions.onKeyDown(e, isComposing)) return; if (shouldSend(e) && !isComposing && !e.nativeEvent.isComposing && canSend && input.trim()) { e.preventDefault(); sendDraft(); } }}
-                  placeholder={workbench?.interactiveStage ? t('有疑问？随时问小宇…') : chatPlaceholder}
+                  placeholder={studyDraft?.placeholder ?? (workbench?.interactiveStage ? t('有疑问？随时问小宇…') : chatPlaceholder)}
                   aria-label={t('和{0}对话', { 0: botDisplayName })}
                   autoComplete="off"
                   className={cn('w-full bg-transparent border-none resize-none text-sm px-4 py-2 placeholder:text-muted-foreground/55 focus:outline-none min-h-[36px]', compactComposer && 'scrollbar-none')}

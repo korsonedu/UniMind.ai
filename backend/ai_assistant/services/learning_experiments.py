@@ -18,6 +18,10 @@ from ai_engine.observability import log_ai_operation
 
 
 EXPERIMENT_BUILDERS = frozenset({'compose_learning_component', 'build_learning_experiment'})
+LESSON_EXPERIMENT_PREFIXES = (
+    '我想动手试试，请为这幕微课制作交互实验。\n\n【本幕资料】\n',
+    'I’d like to try this myself. Please create an interactive experiment for this part of the lesson.\n\n[Lesson data]\n',
+)
 VISUAL_DEMO_REQUEST = re.compile(r'可视化|演示|互动|可交互|可操作|交互(?:实验|组件)|图解|示意图|画(?:一个|一张|一|个)?图|用图片|动态(?:展示|图)'
                                  r'|交互卡片.{0,24}(?:排序|重排)|(?:排序|重排).{0,24}交互卡片')
 EXERCISE_REQUEST = re.compile(r'出题|出(?:一|几|两|\d+)道|来(?:一|几|两|\d+)道|做(?:一|几|两|\d+)道|刷题|练一练|练练|'
@@ -226,6 +230,11 @@ def execute(user, name, arguments, chat_context, *, artifacts=None, designs=None
     request = interaction_request(current) if name in EXPERIMENT_BUILDERS else ''
     if name in EXPERIMENT_BUILDERS and not request:
         raise PermissionDenied('本轮要求用文字回答，不能生成交互卡片。')
+    # The lesson's generated activity text is not consent to edit an experiment or save a template.
+    lesson = (request.startswith(LESSON_EXPERIMENT_PREFIXES)
+              and (current.metadata.get('learning_activity') or {}).get('block_id'))
+    if lesson and {'experiment_id', 'base_revision', 'template_id'} & arguments.keys():
+        raise ValidationError('请为本幕新建独立的实验。')
     if artifacts is not None:
         designs = artifacts.experiment_designs
     if name == 'build_learning_experiment' and 'design_html' in arguments:
@@ -316,7 +325,7 @@ def execute(user, name, arguments, chat_context, *, artifacts=None, designs=None
         'state': latest['state'] if latest else {}, 'state_version': latest['state_version'] if latest else 0,
         'checks': checks, 'preview': report}
     if name == 'compose_learning_component':
-        save_template = not DECLINE_TEMPLATE_SAVE.search(request) and (
+        save_template = not lesson and not DECLINE_TEMPLATE_SAVE.search(request) and (
             arguments.get('save_template', False) or bool(SAVE_AS_TEMPLATE.search(request)))
         experiment.update(component=component, save_template=save_template)
     if 'template_id' in arguments:

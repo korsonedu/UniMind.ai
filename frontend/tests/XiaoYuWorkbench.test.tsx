@@ -223,6 +223,32 @@ const duelLesson = (atomId: number): AtomMicroLessonResponse => ({
       compare_rows: [{ dim: '敏感度', left: '低', right: '高' }] },
   }],
 });
+const experimentLesson = (atomId: number) => ({
+  ...duelLesson(atomId), experiments_available: true,
+  teaching_plan: {
+    knowledge_logic: { type: '并列', elements: ['短久期', '长久期'], relation: '对比' },
+    stage_plan: [
+      { kind: 'diagram_anatomy', action: '区分', goal: '区分两种久期', experiment: '' },
+      { kind: 'scenario_duel', action: '预测', goal: '比较两种久期的利率风险', experiment: '拖动收益率，观察两只债券的价格变化。' },
+    ],
+  },
+} satisfies AtomMicroLessonResponse);
+
+function mockExperiment() {
+  const { conversation_id } = savedSession;
+  const experiment_id = '381f6bc1-e94f-40f6-a43b-63812e6681a9';
+  const get = vi.mocked(api.get).getMockImplementation()!;
+  vi.mocked(api.get).mockImplementation(async (url, options) => url === `/ai/learning-experiments/${conversation_id}/${experiment_id}/`
+    ? { data: { revision: 1, state_version: 1, state: { rate: 5 }, document: '<p>5%</p>' } }
+    : get(url, options));
+  readChatStream.mockImplementationOnce(async function* () {
+    yield { done: true, full_content: '调整利率', message_id: 301, metadata: { dsh_cards: [{
+      type: 'learning_experiment', payload: { conversation_id, experiment_id, revision: 1, title: '利率变化' },
+    }] } };
+  });
+  return { conversation_id, experiment_id };
+}
+
 const entryCheck = {
   question: '如何比较不同时点的现金流？',
   options: [{ key: 'A', label: '换算到同一时点' }, { key: 'B', label: '直接相加' }],
@@ -908,6 +934,98 @@ describe('项目工作台', () => {
     expect(stream.getByRole('button', { name: '进入下一幕 →' }).classList.contains('um-zen-primary')).toBe(true);
   });
 
+  it('兴趣小结可选择讲给小宇听，按需查看骨架，退出时保留同一输入框的两份草稿', async () => {
+    const post = renderWorkbench({
+      currentTree: { ...tree, requirements: { intent_mode: 'quick_concept' } },
+      currentProject: { ...project, stage_progress: {
+        [durationBlock.id]: { status: 'explored', completed_step_ids: [200, 201] },
+      } },
+    });
+    const chat = await openBlockLearning();
+    const open = await chat.findByRole('button', { name: '讲给小宇听' });
+    const input = chat.getByRole<HTMLTextAreaElement>('textbox', { name: '和小宇对话' });
+    fireEvent.change(input, { target: { value: '待会儿问凸性' } });
+    fireEvent.click(open);
+    const explain = within(chat.getByRole('region', { name: '讲给小宇听' }));
+    expect(explain.getByRole('heading', { name: durationBlock.core_question })).toBeTruthy();
+    expect(chat.getByRole('textbox', { name: '和小宇对话' })).toBe(input);
+    expect(input.value).toBe('');
+    expect(explain.getByText('给我一点提示').closest('details')?.open).toBe(false);
+    fireEvent.click(explain.getByText('给我一点提示'));
+    expect(explain.getByText('一句话说清「债券久期」是什么。')).toBeTruthy();
+    expect(explain.getByText('串起本块的要点：债券久期原理 · 用久期估算价格变动')).toBeTruthy();
+    fireEvent.change(input, { target: { value: '利率上升时' } });
+    fireEvent.click(explain.getByRole('button', { name: '返回本块学习' }));
+    expect(input.value).toBe('待会儿问凸性');
+    fireEvent.click(chat.getByRole('button', { name: '讲给小宇听' }));
+    expect(input.value).toBe('利率上升时');
+    expect(readChatStream).not.toHaveBeenCalled();
+    fireEvent.click(chat.getByRole('button', { name: '发送消息' }));
+    await chat.findByText('我们来计算债券久期。');
+    expect(readChatStream.mock.calls[0][0].body).toMatchObject({
+      conversation_id: savedSession.conversation_id, learning_activity: expect.objectContaining(activity),
+      message: '【讲给小宇听】\n知识块：B02 · 债券久期\n核心问题：债券价格对利率有多敏感？\n\n【我的解释】\n利率上升时',
+    });
+    expect(input.value).toBe('');
+    fireEvent.click(chat.getByRole('button', { name: '返回本块学习' }));
+    expect(input.value).toBe('待会儿问凸性');
+    expect(chat.getByRole('heading', { name: '本块小结' })).toBeTruthy();
+    expect(chat.queryByText(/通关检测/)).toBeNull();
+    expect(post.mock.calls.some(([path]) => path.endsWith('/quiz/') || path.endsWith('/stage-signal/'))).toBe(false);
+  });
+
+  it('讲述失败保留原文，返回后不向普通提问框写入上下文，仍能参加检测', async () => {
+    readChatStream.mockImplementationOnce(async function* () {
+      yield { done: true, is_error: true, full_content: '未能发送' };
+    });
+    renderWorkbench({ currentProject: { ...project, stage_progress: {
+      [durationBlock.id]: { status: 'partial', completed_step_ids: [200, 201] },
+    } } });
+    const chat = await openBlockLearning();
+    fireEvent.click(await chat.findByRole('button', { name: '讲给小宇听' }));
+    const input = chat.getByRole<HTMLTextAreaElement>('textbox', { name: '和小宇对话' });
+    fireEvent.change(input, { target: { value: '我想讲一个例子' } });
+    fireEvent.click(chat.getByRole('button', { name: '发送消息' }));
+    await waitFor(() => expect(readChatStream).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(input.disabled).toBe(false));
+    expect(input.value).toBe('我想讲一个例子');
+    fireEvent.click(chat.getByRole('button', { name: '返回本块学习' }));
+    expect(input.value).toBe('');
+    fireEvent.click(chat.getByRole('button', { name: /开始本块通关检测/ }));
+    expect(await chat.findByText(assessmentStem)).toBeTruthy();
+    expect(chat.queryByRole('button', { name: '讲给小宇听' })).toBeNull();
+  });
+
+  it('互动末幕可以带上当前知识块的实验继续讲述，回到原幕时不重复提交', async () => {
+    const post = renderWorkbench({
+      currentProject: { ...project, stage_progress: {
+        [durationBlock.id]: { status: 'partial', completed_step_ids: [200] },
+      } },
+      lesson: id => ({ ...duelLesson(id), experiments_available: true }),
+    });
+    const { experiment_id } = mockExperiment();
+    const chat = await openBlockLearning();
+    await answerDurationDuel(chat, 2001, '看现金流时间');
+    expect(chat.queryByRole('button', { name: '讲给小宇听' })).toBeNull();
+    fireEvent.click(chat.getByRole('button', { name: /完成本幕/ }));
+    await chat.findByRole('button', { name: '讲给小宇听' });
+    const input = chat.getByRole<HTMLTextAreaElement>('textbox', { name: '和小宇对话' });
+    fireEvent.change(input, { target: { value: '想试试调整利率' } });
+    fireEvent.click(chat.getByRole('button', { name: '发送消息' }));
+    const frame = await chat.findByTitle('利率变化', { selector: 'iframe' });
+    fireEvent.click(chat.getByRole('button', { name: '讲给小宇听' }));
+    expect(chat.getByTitle('利率变化', { selector: 'iframe' })).toBe(frame);
+    fireEvent.change(input, { target: { value: '久期越长，价格通常越敏感。' } });
+    fireEvent.click(chat.getByRole('button', { name: '发送消息' }));
+    await chat.findByText('我们来计算债券久期。');
+    expect(readChatStream.mock.calls[1][0].body.message).toContain(`实验 ID：${experiment_id}\n\n【我的解释】`);
+    expect(chat.getByText('久期越长，价格通常越敏感。')).toBeTruthy();
+    expect(chat.queryByText(/【讲给小宇听】|实验 ID：|【我的解释】/)).toBeNull();
+    fireEvent.click(chat.getByRole('button', { name: '返回本块学习' }));
+    expect(chat.getByRole('button', { name: '开始本块通关检测' })).toBeTruthy();
+    expect(post.mock.calls.filter(([path, body]) => path === atomStageSignalPath(2001) && body.action === 'complete')).toHaveLength(1);
+  });
+
   it('兴趣了解保留两幕互动与防坑记录，末步直接展示小结，不创建检测', async () => {
     const post = renderWorkbench({
       currentTree: { ...tree, requirements: { intent_mode: 'quick_concept' } }, lesson: duelLesson,
@@ -1283,6 +1401,87 @@ describe('项目工作台', () => {
     expect(post).toHaveBeenCalledWith(microLessonPath(2000), {
       regenerate: true, style: 'intuition', learner_level: 'novice',
     }, { timeout: 75_000 });
+  });
+
+  it('动手试试只发送当前幕的任务，继续讲解、返回时保留原会话、作答和草稿', async () => {
+    const post = renderWorkbench({ lesson: experimentLesson });
+    const { goal, experiment } = experimentLesson(2000).teaching_plan.stage_plan[1];
+    const chat = await openBlockLearning();
+    const next = await chat.findByRole('button', { name: /继续下一幕/ });
+    const stream = within(chat.getByRole('region', { name: '本块学习流' }));
+    expect(stream.queryByRole('button', { name: '动手试试' })).toBeNull();
+    fireEvent.click(next);
+    fireEvent.click(await stream.findByRole('button', { name: /短久期/ }));
+    const input = chat.getByRole('textbox', { name: '和小宇对话' }) as HTMLTextAreaElement;
+    fireEvent.change(input, { target: { value: '稍后再问这个问题' } });
+    const { conversation_id, experiment_id } = mockExperiment();
+    expect(stream.getByText(experiment)).toBeTruthy();
+    expect(readChatStream).not.toHaveBeenCalled();
+    fireEvent.click(stream.getByRole('button', { name: '动手试试' }));
+    const explain = await chat.findByRole('button', { name: '继续讲解' });
+    expect(chat.getByTitle('利率变化', { selector: 'iframe' })).toBeTruthy();
+    expect(chat.queryByText(/【本幕资料】/)).toBeNull();
+    expect(chat.getByText(/我想动手试试/).textContent).toContain(experiment);
+    expect(readChatStream).toHaveBeenCalledTimes(1);
+    expect(readChatStream.mock.calls[0][0].body).toMatchObject({
+      conversation_id, project_id: projectId, learning_activity: expect.objectContaining(activity),
+      message: '我想动手试试，请为这幕微课制作交互实验。\n\n【本幕资料】\n知识点「债券久期计算」\n本幕目标「' + goal + '」\n动手任务「' + experiment + '」',
+    });
+    expect(input.value).toBe('稍后再问这个问题');
+    fireEvent.click(explain);
+    await chat.findByText('我们来计算债券久期。');
+    expect(readChatStream.mock.calls[1][0].body).toMatchObject({ conversation_id, message: expect.stringContaining(experiment_id) });
+    expect(readChatStream.mock.calls[1][0].body.message).toContain('"rate":5');
+    const pane = input.closest('.um-agent-chat-body')!.querySelector<HTMLElement>('.um-agent-scroll')!;
+    pane.scrollTop = 800;
+    fireEvent.click(chat.getByRole('button', { name: '回到本幕' }));
+    expect(pane.scrollTop).toBe(0);
+    expect(chat.getByRole('textbox', { name: '和小宇对话' })).toBe(input);
+    expect(input.value).toBe('稍后再问这个问题');
+    expect(stream.getByRole('button', { name: /短久期/ }).getAttribute('aria-pressed')).toBe('true');
+    expect(post.mock.calls.some(([path, body]) => path === stageSignalPath && body.action !== 'start')).toBe(false);
+  });
+
+  it('动手试试发送失败时，实验指令不填入空白提问框', async () => {
+    renderWorkbench({ lesson: experimentLesson });
+    readChatStream.mockImplementationOnce(async function* () {
+      yield { done: true, is_error: true, full_content: '未能发送' };
+    });
+    const chat = await openBlockLearning();
+    fireEvent.click(await chat.findByRole('button', { name: /继续下一幕/ }));
+    const button = await chat.findByRole<HTMLButtonElement>('button', { name: '动手试试' });
+    fireEvent.click(button);
+    await waitFor(() => expect(readChatStream).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(button.disabled).toBe(false));
+    expect(chat.getByRole<HTMLTextAreaElement>('textbox', { name: '和小宇对话' }).value).toBe('');
+    expect(chat.getByRole('heading', { name: duelPrompts[2000] })).toBeTruthy();
+  });
+
+  it.each([
+    { available: false, closedBook: false },
+    { available: true, closedBook: true },
+  ])('账号未开放实验或正在闭卷复习时不展示实验任务（闭卷：$closedBook）', async ({ available, closedBook }) => {
+    renderWorkbench({ lesson: atomId => ({
+      ...duelLesson(atomId), experiments_available: available,
+      teaching_plan: {
+        knowledge_logic: { type: '并列', elements: ['短久期', '长久期'], relation: '对比' },
+        stage_plan: [
+          { kind: 'diagram_anatomy', action: '区分', goal: '分辨两只债券', experiment: '拖动利率' },
+          { kind: 'scenario_duel', action: '预测', goal: '预测价格变化', experiment: '' },
+        ],
+      },
+    }) });
+    if (closedBook) {
+      const get = vi.mocked(api.get).getMockImplementation()!;
+      vi.mocked(api.get).mockImplementation(async (url, options) => url === stageSignalPath
+        ? { data: { ...unscheduledStage, review_status: 'due',
+          review_question: { kind: 'choice', prompt: '闭卷判断利率风险', options: [{ id: 'a', label: '债券甲' }] } } }
+        : get(url, options));
+    }
+    const chat = await openBlockLearning();
+    await chat.findByRole('heading', { name: closedBook ? '闭卷判断利率风险' : '认识久期' });
+    expect(chat.queryByRole('button', { name: '动手试试' })).toBeNull();
+    expect(chat.queryByText('拖动利率')).toBeNull();
   });
 
   it('请求大白话讲解时在当前幕下方追加对话并保留原微课', async () => {

@@ -1,4 +1,5 @@
-import { useLayoutEffect, useRef } from 'react';
+import { useId, useLayoutEffect, useRef, type ReactNode } from 'react';
+import { Flask } from '@phosphor-icons/react';
 import { t, useLocale } from '@/i18n';
 import { useStartAtomMicroLesson } from '@/hooks/useAtomMicroLesson';
 import { hasAtomMicroLessonScaffold } from '@/lib/knowledgeBuilderApi';
@@ -50,11 +51,14 @@ function completionSignal(
 
 export function ProjectBlockStageFlow({
   flow, block, atom, onAsk, onFinish, onBack, hasNextStep, onReviewStart, onOpenAssessment, entries, onSelectAtom, onNeedScaffold, upgrade,
+  expression, expressionPanel,
 }: {
   flow: StageFlow;
   block: LearningBlock;
   atom: TreeAtomPoint;
   onAsk?: (question: string) => void;
+  expression?: ReactNode;
+  expressionPanel?: ReactNode;
   onFinish: () => void;
   onBack: () => void;
   hasNextStep?: boolean;
@@ -68,6 +72,8 @@ export function ProjectBlockStageFlow({
   useLocale();
   const shell = useRef<HTMLElement>(null);
   const active = flow.progress.index;
+  const experimentDescription = useId();
+  const plan = flow.lesson.teaching_plan?.stage_plan[active];
   const termOpens = useRef<{ index: number; terms: Set<string> }>(null);
   const showingMirror = flow.showMirror && active === flow.stages.length;
   const reviewQuestion = flow.reviewQuestion;
@@ -134,7 +140,8 @@ export function ProjectBlockStageFlow({
   }
 
   return <section className="lesson-stages" aria-label={t('本块学习流')} tabIndex={-1} ref={shell}>
-    <div className="stage-wrap">
+    {!flow.closedBook && expressionPanel}
+    <div className="stage-wrap" hidden={!flow.closedBook && !!expressionPanel}>
       {upgrade && (flow.lesson.upgrade_available || upgrade.pending || upgrade.failed || flow.lesson.error_message)
         && <MicroLessonUpgrade reason={flow.lesson.stale_reason} pending={upgrade.pending}
           failed={upgrade.failed || !!flow.lesson.error_message} errorMessage={flow.lesson.error_message} onUpgrade={upgrade.refresh} />}
@@ -173,6 +180,20 @@ export function ProjectBlockStageFlow({
                 </StageSubmitScope>
               </div>
             ))}
+            {flow.lesson.experiments_available && plan?.experiment.trim() && plan.kind === flow.stages[active]?.kind && (
+              <div className="stage-action-dock">
+                <button type="button" className="stage-ghost inline-flex items-center gap-2" aria-describedby={experimentDescription}
+                  disabled={!onAsk || upgrade?.pending}
+                  onClick={() => onAsk?.(t('我想动手试试，请为这幕微课制作交互实验。\n\n【本幕资料】\n知识点「{atom}」\n本幕目标「{goal}」\n动手任务「{experiment}」', {
+                    atom: atom.name, goal: plan.goal, experiment: plan.experiment,
+                  }))}>
+                  <Flask size={16} aria-hidden="true" />{t('动手试试')}
+                </button>
+                <span id={experimentDescription} className="min-w-0 flex-[1_1_14rem] text-sm text-muted-foreground [overflow-wrap:anywhere]">
+                  {plan.experiment}
+                </span>
+              </div>
+            )}
             {flow.learnerLevel === 'review' && !showingMirror && !terminal && onNeedScaffold && <div className="stage-action-dock">
               <button type="button" className="stage-ghost" onClick={() => onNeedScaffold('confused')}>{t('有点晕')}</button>
             </div>}
@@ -182,6 +203,7 @@ export function ProjectBlockStageFlow({
               </button>
             </div>}
             {showingMirror && <BeforeAfterMirrorStage
+              expression={!autoAdvance && !saveBlocked && expression}
               interest={flow.interest} results={stageEvidence} reviewDueAt={flow.reviewDueAt} isSaving={flow.isSaving} saveFailed={flow.saveFailed}
               reviewStatus={flow.reviewStatus} continuesToNextStep={hasNextStep}
               blockCode={block.code} onFinish={onFinish} onBack={onBack}
@@ -190,6 +212,7 @@ export function ProjectBlockStageFlow({
             {terminal && !autoAdvance && <div className="stage-action-dock">
               <button type="button" className="stage-primary emerald" disabled={saveBlocked}
                 onClick={() => onOpenAssessment(false)}>{t('开始本块通关检测')}</button>
+              {!saveBlocked && expression}
               <button type="button" className="stage-ghost" onClick={onBack}>{t('返回知识图谱')}</button>
             </div>}
             {terminal && autoAdvance && !saveBlocked && <div className="stage-action-dock">

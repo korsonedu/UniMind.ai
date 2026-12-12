@@ -94,6 +94,8 @@ def test_each_generation_dto_round_trips_through_existing_renderer(kind):
     render = adapt_stage_dto(raw, atom_id=599)
     assert raw == original
     assert adapt_stage_dto(raw, atom_id=599) == render
+    logic_type = '状态变化' if kind == 'diagram_anatomy' else '并列比较'
+    assert adapt_stage_dto(raw, atom_id=599, knowledge_logic={'type': logic_type}) == render
     normalized = validate_generated_stage(render, kind)
     cached = normalize_cached_stages({'schema_version': 'v2', 'stage_validation': 'local', 'stages': [normalized]})
     assert cached['stages'] == [normalized]
@@ -103,6 +105,63 @@ def test_each_generation_dto_round_trips_through_existing_renderer(kind):
 
 def _render(kind):
     return adapt_stage_dto({'kind': kind, **CASES[kind]}, atom_id=621)
+
+
+@pytest.mark.parametrize('logic_type', ['并列比较', '多条件综合判断'])
+def test_anatomy_parallel_dimensions_share_one_question_regardless_of_order(logic_type):
+    question = '两周内能否转产增供？'
+    parts = [
+        {'label': '设备', 'analogy': '能否沿用？', 'related_nodes': ['代价', '模具', ' 模具 ']},
+        {'label': '代价', 'analogy': '能否负担？', 'related_nodes': ['模具', question]},
+        {'label': '增供', 'analogy': '能否按期交货？', 'related_nodes': ['设备', '增供']},
+    ]
+    logic = {'type': logic_type, 'elements': ['设备', '代价', '增供'], 'relation': '三项共同支持判断'}
+    for order in (parts, parts[::-1]):
+        raw = {'kind': 'diagram_anatomy', 'title': question, 'lead': '对照三项条件。',
+               'parts': order, 'connect_in_order': True}
+        original = deepcopy(raw)
+        render = adapt_stage_dto(raw, atom_id=599, knowledge_logic=logic)
+        assert raw == original
+        stage = validate_generated_stage(render, 'diagram_anatomy')
+        cached = normalize_cached_stages({'schema_version': 'v2', 'stage_validation': 'local', 'stages': [stage]})
+        assert cached['stages'] == [stage]
+        assert [part['label'] for part in stage['parts']] == [part['label'] for part in order]
+        nodes = {node['id']: node['label'] for node in stage['canvas_data']['nodes']}
+        assert sorted(nodes.values()) == sorted([question, '设备', '代价', '增供', '模具'])
+        edges = {edge['id']: (nodes[edge['source_id']], nodes[edge['target_id']])
+                 for edge in stage['canvas_data']['edges']}
+        assert len(edges) == 5
+        highlights = nodes | edges
+        for part in stage['parts']:
+            label = part['label']
+            expected = {label, (question, label)}
+            if label in ('设备', '代价'):
+                expected.update({'模具', (label, '模具')})
+            assert {highlights[key] for key in part['highlight_ids']} == expected
+
+
+def test_parallel_anatomy_rejects_two_explanations_for_the_same_dimension():
+    raw = {'kind': 'diagram_anatomy', **DRAW, 'parts': [
+        {'label': '代价', 'analogy': '改线要花多少钱？'},
+        {'label': ' 代价 ', 'analogy': '改线需要多长时间？'},
+    ]}
+    with pytest.raises(ValueError, match='并列维度'):
+        adapt_stage_dto(raw, atom_id=599, knowledge_logic={'type': '并列比较'})
+
+
+def test_parallel_anatomy_reuses_explicit_root_part_and_its_explanation():
+    raw = {'kind': 'diagram_anatomy', **DRAW, 'parts': [
+        {'label': DRAW['title'], 'analogy': '同时看两项。', 'related_nodes': ['设备', '代价']},
+        {'label': '设备', 'analogy': '设备是否合用？'},
+        {'label': '代价', 'analogy': '是否划算？'},
+    ]}
+    render = adapt_stage_dto(raw, atom_id=599, knowledge_logic={'type': '多条件综合判断'})
+    stage = validate_generated_stage(render, 'diagram_anatomy')
+    root, *children = stage['canvas_data']['nodes']
+    assert len(children) == 2
+    assert stage['parts'][0]['highlight_ids'] == [root['id']]
+    assert stage['parts'][0]['analogy'] == '同时看两项。'
+    assert [e['source_id'] for e in stage['canvas_data']['edges']] == [root['id'], root['id']]
 
 
 @pytest.mark.parametrize(('kind', 'group', 'array', 'flag'), [

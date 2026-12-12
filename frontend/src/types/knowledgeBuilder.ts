@@ -638,6 +638,16 @@ export interface AtomMicroLessonResponse {
   quick_check?: MicroLessonQuickCheck | null;
   schema_version?: 'v2' | 2;
   stages?: StageItem[];
+  teaching_plan?: {
+    knowledge_logic: { type: string; elements: string[]; relation: string };
+    stage_plan: {
+      kind: Exclude<StageItem['kind'], 'custom_sandbox'>;
+      action: string;
+      goal: string;
+      experiment: string;
+    }[];
+  };
+  experiments_available?: boolean;
   prefer_micro_lesson_view?: boolean;
   upgrade_available?: boolean;
   stale_reason?: string;

@@ -14,6 +14,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from ai_assistant.models import ConversationProject, ProjectSource
+from ai_assistant.services.learning_experiments import available_to as experiments_available_to
 from ai_assistant.services.facts.workbench_ingest import backfill_source_toc, process_project_source
 from ai_engine.service import AICallError
 from core.authentication import CookieTokenAuthentication
@@ -883,7 +884,11 @@ class SourceAlignmentDetailView(TreeSourceView):
 class AtomMicroLessonView(BuildStatusView):
     def _lesson_response(self, build, atom, lesson, citations, learner_level, style):
         if lesson is not None and lesson.pk is not None:
-            return Response(AtomMicroLessonSerializer(lesson).data, status=status.HTTP_200_OK)
+            data = AtomMicroLessonSerializer(lesson).data
+            # The final step can refer back to an experiment from an earlier step in this block.
+            # Permission belongs to the current learner, never to the cached lesson.
+            data['experiments_available'] = experiments_available_to(self.request.user)
+            return Response(data, status=status.HTTP_200_OK)
 
         tier, label = public_asset_service.compute_atom_difficulty(atom)
         data = {

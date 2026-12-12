@@ -9,6 +9,7 @@ import { StageSubmitScope } from '@/components/stages/StageSubmitButton';
 import { ProjectBlockStageFlow } from '@/components/stages/ProjectBlockStageFlow';
 import { useProjectBlockStages } from '@/components/stages/useProjectBlockStages';
 import type { StageItem } from '@/components/stages/types';
+import { hasAtomMicroLessonScaffold } from '@/lib/knowledgeBuilderApi';
 import { getStageSignals, postStageSignal, type StageSignalsResponse } from '@/lib/stageSignals';
 import type { AtomMicroLessonResponse, LearningBlock, TreeAtomPoint } from '@/types/knowledgeBuilder';
 
@@ -301,6 +302,42 @@ const lesson: AtomMicroLessonResponse = {
 
 const unscheduled: StageSignalsResponse = { review_status: 'unscheduled', review_due_at: null, pitfalls: [] };
 const signalContext = { buildId: lesson.build, atomId: atom.id, projectId: 17, blockId: block.id, lessonVersion: 1 };
+
+it('keeps a planned review opening while retaining the legacy skip for unplanned scaffolding', () => {
+  const planned: AtomMicroLessonResponse = {
+    ...lesson, stages: [slotBuilder, duel], learner_level: 'review',
+    teaching_plan: {
+      knowledge_logic: { type: '整体与部分', elements: ['比价', '流通'], relation: '组合各个部分再看结论' },
+      stage_plan: [
+        { kind: 'slot_builder', action: '组合', goal: '选出构件', experiment: '' },
+        { kind: 'scenario_duel', action: '应用', goal: '比较两种支付方案', experiment: '' },
+      ],
+    },
+  };
+  vi.mocked(getStageSignals).mockResolvedValue(unscheduled);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const { result, rerender } = renderHook((content: AtomMicroLessonResponse) => useProjectBlockStages({
+    userId: 7, treeId: lesson.build, blockId: block.id, projectId: 17, atomId: atom.id,
+    lesson: content, learnerLevel: 'review',
+  }), {
+    initialProps: planned,
+    wrapper: ({ children }: PropsWithChildren) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+  });
+  expect(result.current?.progress.index).toBe(0);
+  expect(result.current?.progress.skipped?.size).toBe(0);
+  rerender({ ...planned, version: 2, teaching_plan: undefined });
+  expect(result.current?.progress.index).toBe(1);
+  expect(result.current?.progress.skipped?.has(0)).toBe(true);
+});
+
+it('accepts a novice-specific plan starting with a scenario without forcing regeneration', () => {
+  const novice: AtomMicroLessonResponse = { ...lesson, learner_level: 'novice', stages: [duel] };
+  expect(hasAtomMicroLessonScaffold(novice)).toBe(false);
+  expect(hasAtomMicroLessonScaffold({ ...novice, teaching_plan: {
+    knowledge_logic: { type: '并列比较', elements: ['官价', '市价'], relation: '同一金币的两种换算方式' },
+    stage_plan: [{ kind: 'scenario_duel', action: '比较', goal: '从日常支付情境认识比价', experiment: '' }],
+  } })).toBe(true);
+});
 
 it('reopens only the weak atom on its first stage while retaining saved review and pitfall data', async () => {
   const reviewQuestion = { kind: 'choice', prompt: '哪种货币退出流通？', options: [] } as const;

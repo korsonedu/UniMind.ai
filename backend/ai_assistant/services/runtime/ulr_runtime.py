@@ -198,6 +198,7 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
         return ('Okay.' if english else '好。'), [], None, None, None, {}
     prototype_prompts = {}
     initial_group = ''
+    lesson_action = False
     route_message = f"{continuation['goal']}。{continuation['next_step']}" if resolution else message
     project_id = conversation_project_id(user, current.conversation_id)
     workbench_executor = None
@@ -238,7 +239,8 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
                                 exact_history_reference=bool(referenced_source), quick_tools=quick_tools)
         prompt = context['system_prompt']
         turn_context, include_memory = context['turn_context'], context['include_memory']
-        if teaching_instructions := teaching_turn_instructions(message).strip():
+        lesson_action = context.get('micro_lesson', False)
+        if not lesson_action and (teaching_instructions := teaching_turn_instructions(message).strip()):
             turn_context['instructions'].append(teaching_instructions)
         prototype_prompts = context['prototype_prompts']
         initial_group = context['routing']['initial_group']
@@ -290,7 +292,9 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
     scoped_sources = source_context['notes'] or course_context
     pace = None
     direct_interaction = []
-    if not (quick_qa or task or scoped_sources or course_visual or workbench
+    if lesson_action:
+        direct_interaction = tools
+    elif not (quick_qa or task or scoped_sources or course_visual or workbench
             or re.search(r'题库|讲稿|课件|笔记|站内|transcript|question bank|(?:用|按|基于).{0,10}(?:我[的给发贴]|原文|附件|指定材料)', message, re.I)):
         if VISUAL_DEMO_REQUEST.search(message):
             if (INTERACTION_REQUEST_START.match(message)
@@ -531,6 +535,13 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
             if name != 'present_learning_visual' or not isinstance(exc.detail, dict) or 'arguments' not in exc.detail:
                 raise
             return json.dumps({'error': str(exc.detail['arguments'])}, ensure_ascii=False)
+        if initial_group == 'teach_back' and name == 'read_learning_experiment' and 'error' not in result:
+            component = result.get('component', {})
+            labels = {key: {item['id']: item['label'] for item in component[key]}
+                      for key in ('sliders', 'choices', 'zones', 'items') if key in component}
+            result = {key: result[key] for key in ('title', 'state', 'revision', 'state_version')}
+            if labels:
+                result['labels'] = labels
         if materials := result.pop('_ulr_probe_material', None):
             check_active()
             if assessment_requests or index + 2 >= policy['max_requests']:
@@ -854,7 +865,7 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
             forced_tools = []
         elif forced_tools and not card_reply:
             offered = forced_tools
-        elif not (quick_qa or task or project_change or program_phase or card_reply) and len(offered) < 8:
+        elif not (lesson_action or quick_qa or task or project_change or program_phase or card_reply) and len(offered) < 8:
             offered = [*offered, CONTINUATION_TOOL]
         if standalone_artifact and not local_round and not program_phase:
             offered, advertised_programs = [], []
@@ -1103,6 +1114,9 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
             context_sources = {'courses': sorted(course_ids), 'notes': source_context['note_versions'],
                                'selection': bool(current.metadata.get('note_selection')),
                                'question_answers': sorted(question_answers), 'transcripts': sorted(transcript_sources)}
+            if lesson_action:
+                context_sources['micro_lesson'] = {'version': 1, 'action': initial_group,
+                                                   'block_id': current.metadata['learning_activity']['block_id']}
             if task and not task.exam_id:
                 context_sources['resume_task_id'] = str(task.pk)
             if citations := asset_citations(content, citation_rows):

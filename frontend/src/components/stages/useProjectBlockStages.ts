@@ -61,7 +61,8 @@ export function useProjectBlockStages({
   const saving = useRef(new Set<string>());
   const firstCoreIndex = stages?.findIndex(stage => stage.kind !== 'diagram_anatomy' && stage.kind !== 'slot_builder') ?? -1;
   const scaffoldLength = Math.max(0, firstCoreIndex);
-  const reviewStart = learnerLevel === 'review' ? scaffoldLength : 0;
+  // A model plan already accounts for the learner's level and may start with a required comparison.
+  const reviewStart = learnerLevel === 'review' && !lesson?.teaching_plan ? scaffoldLength : 0;
   const saved = runs[scriptKey];
   let run = saved ?? emptyRun;
   if (stages && (!saved || (restartToken !== undefined && run.restartToken !== restartToken))) {

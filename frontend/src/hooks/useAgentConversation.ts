@@ -718,9 +718,11 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
 
   // ── SSE streaming ──
 
-  const doSend = useCallback(async (text: string, silent = false, { preserveDraft = false, onDraftSent, learningActivity }: {
+  const doSend = useCallback(async (text: string, silent = false, { preserveDraft = false, onDraftSent, onExternalDraftDelivered, learningActivity }: {
     preserveDraft?: boolean;
     onDraftSent?: () => void;
+    // A study activity can own its own draft while sharing the conversation and composer.
+    onExternalDraftDelivered?: () => void;
     learningActivity?: LearningActivityReference;
   } = {}) => {
     if (!bot) return;
@@ -799,7 +801,7 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
       updateConversationMessages(requestConversationId, previous => previous.some(row => row._id === userMessageId || (pending.serverMessageId && row.id === pending.serverMessageId)) ? previous : [...previous, userMsg]);
       syncSession(requestConversationId, messageBuffersRef.current.get(requestConversationId) ?? [], requestProjectId);
     }
-    if (!preserveDraft && isVisible() && inputRevisionRef.current === sentInputRevision) {
+    if (!preserveDraft && !onExternalDraftDelivered && isVisible() && inputRevisionRef.current === sentInputRevision) {
       onDraftSent?.();
       setInput('');
     }
@@ -1046,12 +1048,13 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
             if (isVisible()) setActiveSessionId(null);
           }
           const saved = readRecovery(requestScope).conversations[requestConversationId];
-          const restoreDraft = saved?.draftRevision === draftRevision && !saved?.draft;
+          const restoreDraft = !preserveDraft && !onExternalDraftDelivered && saved?.draftRevision === draftRevision && !saved?.draft;
           saveRecovery(requestScope, requestConversationId, { pending: undefined, ...(restoreDraft ? { draft: text } : {}) });
           if (isVisible() && restoreDraft && !inputValueRef.current) setInput(text);
           if (isVisible() && streamError) toast.error(streamError);
           settle('error');
         } else {
+          onExternalDraftDelivered?.();
           updateConversationMessages(requestConversationId, previous => previous.map(message =>
             message.visible === false || message.streaming ? { ...message, visible: true, streaming: false } : message
           ));

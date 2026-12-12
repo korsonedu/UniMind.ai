@@ -2,7 +2,6 @@
 import logging
 import re
 from contextlib import nullcontext
-from dataclasses import asdict
 from threading import Lock
 from time import monotonic
 from typing import Literal, NamedTuple
@@ -17,7 +16,7 @@ from jsonschema import Draft202012Validator
 
 from ai_assistant.services.facts.workbench_parsers import clean_resource_excerpt
 from ai_engine import config
-from ai_engine.observability import collect_provider_attempts
+from ai_engine.observability import collect_provider_attempts, observe_runtime, resolve_trace_id
 from ai_engine.service import AICallError
 from core.redis import get_redis_connection
 from . import prompts
@@ -30,12 +29,12 @@ from .stage_dto_adapter import adapt_stage_dto
 from .stage_progress import has_started_atom
 from .stage_registry import (
     CURRENT_STAGE_PROTOCOL,
+    PLANNING_VERSION,
     auto_normalize_stage,
     has_teaching_stage,
     migrate_stage_script,
     normalize_cached_stages,
     parse_stage_protocol,
-    plan_atom_stages,
     validate_generated_copy,
     validate_generated_stage,
 )
@@ -427,6 +426,10 @@ def _generation_context(build, atom, *, learner_level, style, tier, tier_label, 
             'name': atom.name,
             'goal_statement': atom.goal_statement,
             'goal_type': atom.goal_type,
+            'cognitive_level': atom.cognitive_level,
+            'overview_role': atom.overview_role,
+            'step_role': assignment.step.step_role if assignment else '',
+            'branch_condition': atom.branch_condition or (assignment.step.branch_condition if assignment else ''),
             'key_elements': atom.key_elements,
             'common_misconceptions': atom.common_misconceptions,
         },
@@ -439,18 +442,62 @@ def _generation_context(build, atom, *, learner_level, style, tier, tier_label, 
         'block_outline': list(block.steps.order_by('step_index', 'pk').values_list('step_title', flat=True)) if block else [],
         'block_source_excerpts': block_excerpts,
         'prerequisite_atoms': list(dict.fromkeys(prerequisite_names))[:3],
-        'stage_plan': [asdict(stage) for stage in plan_atom_stages(build, atom, learner_level, style)],
+        'intent_mode': build.requirements.get('intent_mode'),
         'grounding_mode': 'source_excerpts' if block_excerpts or excerpts else 'canonical_curriculum',
         'source_excerpts': excerpts,
     }
 
 
+def _previous_stage_summary(stage):
+    """Carry the actual case and concepts forward without resending options or scoring data."""
+    parts = [stage.get(key) for key in ('title', 'prompt', 'lead', 'subtitle')]
+    if stage['kind'] == 'diagram_anatomy':
+        parts.extend(part['label'] for part in stage['parts'])
+    elif stage['kind'] == 'balance_sim':
+        for preset in stage['presets']:
+            readings = (f"{item['label']}={item['value']}" for item in preset['params']['metrics'])
+            parts.append(f"{preset['label']}（{'，'.join(readings)}）")
+    elif stage['kind'] == 'decision_probe':
+        parts.extend(clue['body'] for clue in stage['clues'])
+    elif stage['kind'] == 'spot_the_trap':
+        parts.append(stage['transfer_check']['prompt'])
+    elif stage['kind'] == 'step_trace':
+        parts.append(stage['frames'][-1]['caption'])
+    return ' · '.join(part for part in parts if part)[:400]
+
+
 def _generate_v2_lesson(context, atom, deadline, *, telemetry=None):
-    """Generate a validated lesson in memory and optionally observe each stage attempt."""
+    """Plan a new lesson once. The frozen stage evaluator supplies its own prescribed plan."""
     if not config.model_provider_configured(_OPERATION):
         logger.warning('Atom micro-lesson generation failed: atom=%s error_code=provider_unavailable', atom.pk)
         return None, 'provider_unavailable'
+    if 'stage_plan' in context:
+        return _generate_stages(context, atom, deadline, telemetry=telemetry)
+    if monotonic() >= deadline:
+        return None, 'generation_timeout'
 
+    trace_id = resolve_trace_id()
+    with observe_runtime('micro_lesson', str(uuid4()), trace_id=trace_id, policy=PLANNING_VERSION):
+        started_at = monotonic()
+        try:
+            plan = prompts.plan_micro_lesson(context, operation=_OPERATION, deadline=deadline)
+        except (AIResponseError, AICallError, ValueError) as exc:
+            reason = getattr(exc, 'error_category', 'invalid_teaching_plan')
+            logger.warning('Micro-lesson planning failed: trace_id=%s atom=%s error_code=%s', trace_id, atom.pk, reason)
+            return None, reason
+        logger.info(
+            'Micro-lesson plan: trace_id=%s policy=%s atom=%s tier=%s level=%s logic=%s kinds=%s elapsed_ms=%d',
+            trace_id, PLANNING_VERSION, atom.pk, context['difficulty_tier'], context['learner_level'],
+            plan['knowledge_logic']['type'], [item['kind'] for item in plan['stage_plan']],
+            round((monotonic() - started_at) * 1000),
+        )
+        lesson, reason = _generate_stages({**context, **plan}, atom, deadline, telemetry=telemetry)
+        if lesson is not None:
+            lesson['teaching_plan'] = plan
+        return lesson, reason
+
+
+def _generate_stages(context, atom, deadline, *, telemetry):
     prompt_prefix = prompts.micro_lesson_prompt_prefix(context)
     stages = []
     lesson_metadata = {}
@@ -458,8 +505,10 @@ def _generate_v2_lesson(context, atom, deadline, *, telemetry=None):
         kind = item['kind']
         stage_context = {
             **context, 'stage_index': index, 'stage_kind': kind, 'stage_goal': item['goal'],
-            **({'lesson_hook': lesson_metadata['hook_summary']} if index else {}),
         }
+        if index:
+            stage_context.update(lesson_hook=lesson_metadata['hook_summary'],
+                                 previous_stage_summary=_previous_stage_summary(stages[-1]))
         validator = Draft202012Validator(schema_for('atom_micro_lesson', stage_context))
 
         for attempt in range(2):
@@ -483,7 +532,7 @@ def _generate_v2_lesson(context, atom, deadline, *, telemetry=None):
                 dto = _strip_legacy_lesson_fields(raw, repair_reasons)
                 _validate_stage_dto(dto, validator)
                 try:
-                    adapted = adapt_stage_dto(dto['stage'], atom_id=atom.pk)
+                    adapted = adapt_stage_dto(dto['stage'], atom_id=atom.pk, knowledge_logic=context.get('knowledge_logic'))
                     render_input = {**dto, 'stage': adapted}
                     payload = auto_normalize_lesson(render_input, repair_reasons=repair_reasons)
                     stage = payload.pop('stage')
@@ -739,6 +788,7 @@ def get_or_generate_micro_lesson(
                     stage_script={
                         'schema_version': 'v2', 'protocol_version': CURRENT_STAGE_PROTOCOL,
                         'stage_validation': 'local', 'stages': generated['stages'],
+                        'planning_version': PLANNING_VERSION, 'teaching_plan': generated['teaching_plan'],
                     },
                 )
                 if decision.is_usable or decision.miss_reason == 'stale_protocol':

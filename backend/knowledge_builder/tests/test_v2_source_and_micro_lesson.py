@@ -21,6 +21,7 @@ from knowledge_builder import block_study, micro_lesson_service, models, source_
 from knowledge_builder.exceptions import AIResponseError
 from knowledge_builder.stage_registry import CURRENT_STAGE_PROTOCOL
 from knowledge_builder.tasks import sync_project_source_alignments
+from users.models import UserAccessProfile
 
 pytestmark = pytest.mark.django_db
 
@@ -192,7 +193,30 @@ def _derivation_dto():
     }
 
 
+def _teaching_plan(*kinds):
+    tasks = {
+        'asset_sort': ('分类', '根据可支取条件归类存款。', '调整存款分组，观察可随时支取的金额。'),
+        'scenario_duel': ('应用', '根据合伙人的身份判断应当如何计税。', ''),
+        'faded_derivation': ('推断', '根据本金和现金流补全收益率计算。', ''),
+        'spot_the_trap': ('检查', '纠正对纳税主体的误解。', ''),
+    }
+    stages = []
+    for kind in kinds:
+        action, goal, experiment = tasks[kind]
+        stages.append({'kind': kind, 'action': action, 'goal': goal, 'experiment': experiment})
+    return {
+        'knowledge_logic': {
+            'type': '并列比较', 'elements': ['基金所得', '合伙人所得'],
+            'relation': '比较各主体在所得分配与计税时的角色。',
+        },
+        'stage_plan': stages,
+    }
+
+
 def _micro_lesson_response(name, context, **kwargs):
+    if name == 'atom_micro_lesson_plan':
+        assert 'stage_plan' not in context
+        return _teaching_plan('asset_sort', 'scenario_duel')
     assert name == 'atom_micro_lesson'
     stage = {
         'asset_sort': _sort_dto,
@@ -211,19 +235,28 @@ def _micro_lesson_response(name, context, **kwargs):
 
 @override_settings(ROOT_URLCONF='knowledge_builder.urls')
 @pytest.mark.parametrize('failure', [
-    'unconfigured', 'provider_error', 'malformed_result', 'sandbox_only', 'placeholder',
+    'unconfigured', 'planning_error', 'invalid_plan', 'provider_error', 'malformed_result', 'sandbox_only', 'placeholder',
 ])
 def test_micro_lesson_failed_generation_exposes_retry_without_template_content(client, sample_tree, monkeypatch, failure):
     build, _, atom, _ = sample_tree
     url = f'/{build.pk}/atoms/{atom.pk}/micro-lesson/'
     monkeypatch.setattr(micro_lesson_service.config, 'model_provider_configured', lambda operation: failure != 'unconfigured')
 
-    def ask(*args, **kwargs):
+    calls = []
+
+    def ask(name, context, **kwargs):
+        calls.append(name)
+        if name == 'atom_micro_lesson_plan':
+            if failure == 'planning_error':
+                raise AIResponseError('invalid teaching plan')
+            if failure == 'invalid_plan':
+                return _teaching_plan()
+            return _micro_lesson_response(name, context)
         if failure == 'provider_error':
             raise AIResponseError('no valid tool result')
         if failure == 'malformed_result':
             return []
-        result = _micro_lesson_response(*args, **kwargs)
+        result = _micro_lesson_response(name, context)
         if failure == 'sandbox_only':
             result['stage'] = {'kind': 'custom_sandbox'}
         elif failure == 'placeholder':
@@ -234,7 +267,14 @@ def test_micro_lesson_failed_generation_exposes_retry_without_template_content(c
 
     response = client.post(url, {}, format='json')
     assert response.status_code == 200
+    if failure == 'unconfigured':
+        assert not calls
+    elif failure in ('planning_error', 'invalid_plan'):
+        assert calls == ['atom_micro_lesson_plan']
+    else:
+        assert calls == ['atom_micro_lesson_plan', 'atom_micro_lesson', 'atom_micro_lesson']
     assert response.data['status'] == 'failed'
+    assert not response.data.get('teaching_plan')
     assert response.data['error_message']
     assert response.data['failure_reason']
     assert response.data['hook_summary'] == ''
@@ -268,7 +308,7 @@ def test_micro_lesson_singleflight_prevents_duplicate_model_calls(client, sample
     calls = []
 
     def ask(name, context, **kwargs):
-        calls.append(context['style'])
+        calls.append((name, context['style']))
         assert not connection.in_atomic_block
         model_entered.set()
         assert release_model.wait(timeout=10)
@@ -294,7 +334,7 @@ def test_micro_lesson_singleflight_prevents_duplicate_model_calls(client, sample
             assert duplicate.data['atom'] == atom.pk
             assert client.get(url, {'poll_generation': 'true'}).data['status'] == 'generating'
             assert not models.AtomMicroLesson.objects.filter(atom=atom).exists()
-            assert calls == ['balanced']
+            assert calls == [('atom_micro_lesson_plan', 'balanced')]
         finally:
             release_model.set()
         response = first_response.result(timeout=10)
@@ -303,7 +343,11 @@ def test_micro_lesson_singleflight_prevents_duplicate_model_calls(client, sample
     assert response.data['status'] == 'ready', response.data
     assert client.get(url, {'poll_generation': 'true'}).data == response.data
     assert models.AtomMicroLesson.objects.filter(atom=atom).count() == 1
-    assert calls == ['balanced', 'balanced']
+    assert calls == [
+        ('atom_micro_lesson_plan', 'balanced'),
+        ('atom_micro_lesson', 'balanced'),
+        ('atom_micro_lesson', 'balanced'),
+    ]
 
 
 @override_settings(ROOT_URLCONF='knowledge_builder.urls')
@@ -330,6 +374,8 @@ def test_micro_lesson_failed_refresh_preserves_ready_row_and_success_saves_snaps
     calls = []
 
     def invalid_response(name, context, **kwargs):
+        if name == 'atom_micro_lesson_plan':
+            return _micro_lesson_response(name, context)
         calls.append((context['stage_index'], context.get('repair_feedback')))
         result = _micro_lesson_response(name, context, **kwargs)
         if context['stage_index'] == 1:
@@ -344,6 +390,7 @@ def test_micro_lesson_failed_refresh_preserves_ready_row_and_success_saves_snaps
     assert failed['status'] == 'ready' and failed['id'] == lesson.pk
     assert failed['failure_reason'] and failed['error_message']
     assert failed['hook_summary'] == lesson.hook_summary and failed['stages'] == old_script['stages']
+    assert not failed.get('teaching_plan')
     assert row.values().get() == original_values
     assert client.get(url, {'poll_generation': 'true'}).data['failure_reason'] == failed['failure_reason']
     assert row.values().get() == original_values
@@ -429,13 +476,16 @@ def test_micro_lesson_cache_gates_without_sources(
     assert original.stage_script['protocol_version'] == stored_protocol
     if expected:
         assert cached['version'] == original.version
+        assert not cached.get('teaching_plan')
         assert client.post(url, {}, format='json').data == cached
         assert calls == []
     else:
         new_lesson = client.post(url, {}, format='json').data
         assert new_lesson['version'] == original.version + 1
         assert new_lesson['protocol_version'] == CURRENT_STAGE_PROTOCOL
-        assert calls == ['atom_micro_lesson', 'atom_micro_lesson']
+        assert new_lesson['teaching_plan'] == _teaching_plan('asset_sort', 'scenario_duel')
+        assert client.post(url, {}, format='json').data == new_lesson
+        assert calls == ['atom_micro_lesson_plan', 'atom_micro_lesson', 'atom_micro_lesson']
 
 
 @override_settings(ROOT_URLCONF='knowledge_builder.urls')
@@ -631,9 +681,14 @@ def test_sources_create_align_verify_delete_and_micro_lesson_flow(client, sample
     # 6. Micro-lesson POST lazy generation -> caches in DB & injects source citations
     monkeypatch.setattr(micro_lesson_service.config, 'model_provider_configured', lambda operation: True)
     seen = {}
+    plan_inputs = {}
 
     def ask(name, context, **kwargs):
         seen[context['atom']['code']] = context
+        if name == 'atom_micro_lesson_plan':
+            plan_inputs[context['atom']['code']] = context
+            if context['atom']['code'] == atom2.code:
+                return _teaching_plan('asset_sort', 'faded_derivation', 'spot_the_trap')
         return _micro_lesson_response(name, context, **kwargs)
 
     monkeypatch.setattr(micro_lesson_service.prompts, 'ask', ask)
@@ -655,6 +710,8 @@ def test_sources_create_align_verify_delete_and_micro_lesson_flow(client, sample
     assert context['grounding_mode'] == 'source_excerpts'
     assert 1 <= len(context['source_excerpts']) <= 3
     assert any('先分后税' in excerpt['excerpt'] for excerpt in context['source_excerpts'])
+    assert plan_inputs[atom1.code]['source_excerpts'] == context['source_excerpts']
+    assert plan_inputs[atom1.code]['atom']['step_role'] == 'foundation'
 
     # Subsequent GET hits cache directly
     cached_lesson = client.get(f'/{build.pk}/atoms/{atom1.pk}/micro-lesson/')
@@ -663,6 +720,7 @@ def test_sources_create_align_verify_delete_and_micro_lesson_flow(client, sample
     assert cached_lesson.data['version'] == 1
     assert cached_lesson.data['protocol_version'] == CURRENT_STAGE_PROTOCOL
     assert [stage['kind'] for stage in cached_lesson.data['stages']] == ['asset_sort', 'scenario_duel']
+    assert cached_lesson.data['teaching_plan'] == gen_lesson.data['teaching_plan']
 
     # Regenerate increments version
     regen_lesson = client.post(
@@ -684,6 +742,7 @@ def test_sources_create_align_verify_delete_and_micro_lesson_flow(client, sample
     assert l3_lesson.data['status'] == 'ready'
     assert l3_lesson.data['difficulty_tier'] == 'L3'
     assert seen[atom2.code]['prerequisite_atoms'] == [atom1.name]
+    assert plan_inputs[atom2.code]['prerequisite_atoms'] == [atom1.name]
     _, derivation, trap = l3_lesson.data['stages']
     assert [step['label'] for step in derivation['steps'] if step.get('is_gap')] == ['计算收益率']
     assert [option['label'] for option in derivation['gap_options'] if option['is_correct']] == ['以期初投入为分母']
@@ -706,6 +765,7 @@ def test_sources_create_align_verify_delete_and_micro_lesson_flow(client, sample
     )
     after_source_delete = client.get(f'/{build.pk}/atoms/{atom1.pk}/micro-lesson/').data
     assert after_source_delete['exists'] is False
+    assert not after_source_delete.get('teaching_plan')
     assert after_source_delete['citations'] == []
 
     monkeypatch.setattr(micro_lesson_service.config, 'model_provider_configured', lambda operation: False)
@@ -718,6 +778,7 @@ def test_sources_create_align_verify_delete_and_micro_lesson_flow(client, sample
         assert result['status'] == 'failed' and result['exists'] is False
         assert result['citations'] == []
         assert 'stages' not in result
+        assert not result.get('teaching_plan')
     assert old_lesson.values().get() == previous
 
 
@@ -730,11 +791,22 @@ def test_micro_lesson_narrow_schema_and_single_repair_through_structured_provide
 ):
     build, block, atom, _ = sample_tree
     calls = []
+    planning_calls = []
+    plan = _teaching_plan('asset_sort', 'scenario_duel')
+
+    def tool_result(name, result):
+        return {'choices': [{
+            'finish_reason': 'tool_calls',
+            'message': {'tool_calls': [{
+                'id': 'fixture_call',
+                'type': 'function',
+                'function': {'name': name, 'arguments': json.dumps(result)},
+            }]},
+        }]}
 
     def fake_provider(messages, **kwargs):
         system, user = messages
         context = json.loads(user['content'].split('\n', 1)[1])
-        calls.append((system['content'], context))
         assert kwargs['operation'] == 'knowledge_builder_micro_lesson'
         assert kwargs['strict_schema'] is True and kwargs['max_retries'] == 0
         assert kwargs.get('model_override') is None
@@ -746,12 +818,24 @@ def test_micro_lesson_narrow_schema_and_single_repair_through_structured_provide
         function = strict_body['tools'][0]['function']
         params = function['parameters']
         assert function['strict'] is True
+        assert not models.AtomMicroLesson.objects.filter(atom=atom).exists()
+        if function['name'] == 'atom_micro_lesson_plan':
+            assert not calls
+            assert set(params['properties']) == {'knowledge_logic', 'stage_plan'}
+            assert 'stage_kind' not in context and 'stage_plan' not in context
+            assert context['atom']['name'] == atom.name
+            planning_calls.append(context)
+            return tool_result(function['name'], plan)
+        assert len(planning_calls) == 1
+        assert function['name'] == 'atom_micro_lesson'
+        calls.append((system['content'], context))
+        assert context['knowledge_logic'] == plan['knowledge_logic']
+        assert context['stage_plan'] == plan['stage_plan']
         assert params['properties']['stage']['properties']['kind']['enum'] == [context['stage_kind']]
         assert all(field not in json.dumps(params) for field in (
             'anyOf', 'quick_check', 'scenario_decision', 'comparison_table', 'custom_sandbox',
             'visuals', 'narration_script', 'target_bucket_id', 'is_optimal', 'is_correct', '"id"',
         ))
-        assert not models.AtomMicroLesson.objects.filter(atom=atom).exists()
         result = _micro_lesson_response('atom_micro_lesson', context)
         if context['stage_index'] == 0:
             result['hook_summary'] = f"<script>danger()</script><b>{result['hook_summary']}</b>"
@@ -776,14 +860,7 @@ def test_micro_lesson_narrow_schema_and_single_repair_through_structured_provide
                 result['stage']['reveal']['summary'] = '—'
             if failure == 'missing_field':
                 del result['stage']['reason_gate']
-        return {'choices': [{
-            'finish_reason': 'tool_calls',
-            'message': {'tool_calls': [{
-                'id': 'fixture_call',
-                'type': 'function',
-                'function': {'name': function['name'], 'arguments': json.dumps(result)},
-            }]},
-        }]}
+        return tool_result(function['name'], result)
 
     monkeypatch.setattr(micro_lesson_service.config, 'model_provider_configured', lambda operation: True)
     monkeypatch.setattr(AIEngine, 'call_provider', fake_provider)
@@ -834,9 +911,37 @@ def test_micro_lesson_narrow_schema_and_single_repair_through_structured_provide
     ]
     assert second['reveal']['inline_terms'] == [] and len(second['prompt']) > 60
     assert response.data['stages'] == cache.stage_script['stages']
+    assert response.data['teaching_plan'] == plan
     assert client.get(url).data == response.data
     assert client.post(url, {}, format='json').data == response.data
+    assert len(planning_calls) == 1
     assert len(calls) == (3 if failure else 2)
+
+
+@override_settings(ROOT_URLCONF='knowledge_builder.urls', UNIMIND_LEARNING_EXPERIMENTS_ENABLED=False,
+                   UNIMIND_LEARNING_EXPERIMENTS_PROTOTYPE=False)
+def test_experiment_access_rechecked_on_each_cached_lesson_read(client, user, sample_tree, monkeypatch):
+    build, _, atom, _ = sample_tree
+    url = f'/{build.pk}/atoms/{atom.pk}/micro-lesson/'
+    monkeypatch.setattr(micro_lesson_service.config, 'model_provider_configured', lambda operation: True)
+    monkeypatch.setattr(micro_lesson_service.prompts, 'ask', _micro_lesson_response)
+
+    lesson = client.post(url, {}, format='json').data
+    assert lesson['teaching_plan']['stage_plan'][0]['experiment']
+    assert lesson['experiments_available'] is False
+
+    def unexpected_generation(operation):
+        pytest.fail(f'Checking experiment access must not regenerate the lesson: {operation}')
+
+    monkeypatch.setattr(micro_lesson_service.config, 'model_provider_configured', unexpected_generation)
+    with override_settings(UNIMIND_LEARNING_EXPERIMENTS_ENABLED=True):
+        assert client.get(url).data == {**lesson, 'experiments_available': True}
+        profile = UserAccessProfile.objects.create(user=user, blocked_permissions=['ai.assistant'])
+        assert client.post(url, {}, format='json').data == lesson
+        profile.blocked_permissions = []
+        profile.save(update_fields=['blocked_permissions'])
+        assert client.get(url).data == {**lesson, 'experiments_available': True}
+    assert client.get(url).data == lesson
 
 
 @override_settings(ROOT_URLCONF='knowledge_builder.urls')
@@ -846,6 +951,8 @@ def test_micro_lesson_does_not_gate_on_legacy_interaction_fields(client, sample_
 
     def ask(name, context, **kwargs):
         assert 'repair_feedback' not in context
+        if name == 'atom_micro_lesson_plan':
+            return _micro_lesson_response(name, context)
         return {
             **_micro_lesson_response(name, context),
             'comparison_table': {'rows': ['—']},
@@ -870,7 +977,9 @@ def test_micro_lesson_learner_level_selects_independent_cache_versions(client, s
     seen = []
 
     def ask(name, context, **kwargs):
-        seen.append(context['learner_level'])
+        seen.append((name, context['learner_level']))
+        if name == 'atom_micro_lesson_plan' and context['learner_level'] == 'review':
+            return _teaching_plan('scenario_duel')
         return _micro_lesson_response(name, context)
 
     monkeypatch.setattr(micro_lesson_service.config, 'model_provider_configured', lambda operation: True)
@@ -891,7 +1000,11 @@ def test_micro_lesson_learner_level_selects_independent_cache_versions(client, s
     refreshed = client.post(url, {'regenerate': True}, format='json').data
     assert (refreshed['learner_level'], refreshed['version']) == ('review', 3)
     assert client.post(url, {'learner_level': 'novice'}, format='json').data == novice
-    assert seen == ['review', 'novice', 'novice', 'review']
+    assert seen == [
+        ('atom_micro_lesson_plan', 'review'), ('atom_micro_lesson', 'review'),
+        ('atom_micro_lesson_plan', 'novice'), ('atom_micro_lesson', 'novice'), ('atom_micro_lesson', 'novice'),
+        ('atom_micro_lesson_plan', 'review'), ('atom_micro_lesson', 'review'),
+    ]
 
 
 @override_settings(ROOT_URLCONF='knowledge_builder.urls')

@@ -208,6 +208,32 @@ def _diagram_anatomy(stage, atom_id):
     return {**render, 'layout': 'node_edge', 'canvas_data': {'nodes': nodes, 'edges': edges}, 'parts': parts}
 
 
+def _parallel_anatomy(stage):
+    """Part order controls presentation only. Each dimension answers the same question."""
+    labels = {part['label'].strip() for part in stage['parts']}
+    if len(labels) != len(stage['parts']):
+        raise ValueError('并列维度的 label 必须互不相同。')
+    root = stage['title'].strip()
+    node_ids = {root: 'node_1'}
+    edges = []
+    for index, part in enumerate(stage['parts'], 1):
+        label = part['label'].strip()
+        node_id = node_ids.setdefault(label, f'node_{len(node_ids) + 1}')
+        highlights = [node_id]
+        if label != root:
+            highlights.append(_graph_edge(edges, node_ids[root], node_id))
+        # A repeated dimension is already attached to the root, never a child of a peer.
+        for child in dict.fromkeys(value.strip() for value in part.pop('related_nodes', ())):
+            if child == root or child in labels:
+                continue
+            child_id = node_ids.setdefault(child, f'node_{len(node_ids) + 1}')
+            highlights.extend([child_id, _graph_edge(edges, node_id, child_id)])
+        part.update(id=f'part_{index}', highlight_ids=highlights)
+    nodes = [{'id': node_id, 'label': label} for label, node_id in node_ids.items()]
+    stage.pop('connect_in_order', None)
+    return {**stage, 'layout': 'node_edge', 'canvas_data': {'nodes': nodes, 'edges': edges}}
+
+
 def _balance_sim(stage, atom_id):
     presets = []
     for preset in stage['presets']:
@@ -432,11 +458,16 @@ _STAGE_ADAPTERS = {
 }
 
 
-def adapt_stage_dto(stage: dict, *, atom_id: int) -> dict:
+def adapt_stage_dto(stage: dict, *, atom_id: int, knowledge_logic: dict | None = None) -> dict:
     """Generate render IDs, references and answer flags from a validated DTO."""
     kind = stage.get('kind')
     if kind not in STAGE_GENERATION_MODELS:
         raise ValueError('Expected a registered teaching primitive')
     # Keep original prose so the existing render-side repair and checks can observe it.
     STAGE_GENERATION_MODELS[kind].model_validate(stage, context={'stage_local': True})
-    return _STAGE_ADAPTERS[kind](deepcopy(stage), atom_id)
+    stage = deepcopy(stage)
+    if kind == 'diagram_anatomy' and knowledge_logic is not None and knowledge_logic['type'] in (
+        '并列比较', '多条件综合判断',
+    ):
+        return _parallel_anatomy(stage)
+    return _STAGE_ADAPTERS[kind](stage, atom_id)
