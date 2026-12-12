@@ -352,22 +352,23 @@ def test_ask_retries_once_on_schema_error_and_then_raises(monkeypatch):
     from ai_engine.ai_service import AIService
     from knowledge_builder.exceptions import AIResponseError
     from knowledge_builder.prompts import ask
+    from knowledge_builder.tests.streaming_fixtures import seed_reply
 
     prompts = []
+    valid = seed_reply()
+    invalid = {**valid, "blocks": "不是学习块列表"}
 
     def flaky(**kwargs):
         prompts.append(kwargs["user_prompt"])
-        if len(prompts) == 1:
-            return {"archetype": "wrong_enum"}
-        return {"archetype": "institution_mechanism_theory"}
+        return invalid if len(prompts) == 1 else valid
 
     monkeypatch.setattr(AIService, "structured_output", flaky)
-    assert ask("archetype_classify", {"subject": "PE"}, "knowledge_tree_dispatch") == {"archetype": "institution_mechanism_theory"}
+    assert ask("streaming_seed", {"subject": "PE"}, "knowledge_tree_dispatch") == valid
     assert len(prompts) == 2 and "schema_error" in prompts[1]
 
-    monkeypatch.setattr(AIService, "structured_output", lambda **kwargs: {"archetype": "still_wrong"})
+    monkeypatch.setattr(AIService, "structured_output", lambda **kwargs: invalid)
     with pytest.raises(AIResponseError, match="invalid structured response"):
-        ask("archetype_classify", {"subject": "PE"}, "knowledge_tree_dispatch")
+        ask("streaming_seed", {"subject": "PE"}, "knowledge_tree_dispatch")
 
 
 def test_render_messages_keeps_block_context_out_of_the_system_prefix():

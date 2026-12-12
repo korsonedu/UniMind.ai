@@ -19,7 +19,9 @@ from ai_engine.service import AICallError
 from core.authentication import CookieTokenAuthentication
 from users.permissions import is_platform_admin
 from users.workspaces.identity import learner_identity
-from .build_state import CANCELLABLE_STATUSES, can_resume_build, lock_build_for_resume, reset_for_queue
+from .build_state import (
+    CANCELLABLE_STATUSES, can_resume_build, lock_build_for_resume, reset_for_queue, streaming_inputs,
+)
 from .exceptions import AIResponseError
 from .models import (
     BlockResourceFeedback,
@@ -63,7 +65,7 @@ logger = logging.getLogger(__name__)
 
 
 def _visible_builds(user):
-    """Builds created by the user or shared system/CLI builds with no owner."""
+    """Builds created by the user or shared trees with no owner."""
     return KnowledgeTreeBuild.objects.filter(
         Q(created_by=user) & (Q(project__isnull=True) | Q(project__user=user))
         | Q(created_by__isnull=True, project__isnull=True)
@@ -71,7 +73,7 @@ def _visible_builds(user):
 
 
 def _listable_builds(user):
-    """Show all own builds plus completed unowned (CLI/curated) builds."""
+    """Show all own builds plus completed shared trees."""
     return _visible_builds(user).filter(
         Q(created_by=user) | Q(status=KnowledgeTreeBuild.Status.COMPLETED),
     ).order_by(F('completed_at').desc(nulls_last=True), '-created_at')
@@ -129,10 +131,9 @@ class BuildCreateView(APIView):
         data = serializer.validated_data
         project_id = data.get('project_id')
         project = _owned_project(request.user, project_id) if project_id is not None else None
-        streaming = any(key in data for key in ('intent_mode', 'baseline_level', 'custom_note'))
         sources = _ready_build_sources(
             request.user, data['source_ids'], project_id,
-            require_readable_text=not streaming, allow_inflight=streaming,
+            require_readable_text=False, allow_inflight=True,
         )
         subject = data.get('subject')
         if subject is None:
@@ -140,17 +141,7 @@ class BuildCreateView(APIView):
             if not subject:
                 raise ValidationError({'subject': '请输入母树主题。'})
             subject = subject[:200]
-        requirements = dict(data['requirements'])
-        requirements.pop('streaming_cold_start', None)
-        learner_signal = {}
-        if streaming:
-            anchors = {
-                'intent_mode': data.get('intent_mode', 'quick_concept'),
-                'baseline_level': data.get('baseline_level', 'beginner'),
-                'custom_note': data.get('custom_note', ''),
-            }
-            requirements.update(anchors, streaming_cold_start=True)
-            learner_signal = {**anchors, 'effective_depth': anchors['baseline_level']}
+        requirements, learner_signal = streaming_inputs(data['requirements'], data)
         build = create_build(
             subject,
             archetype_override=data['archetype'],
@@ -183,9 +174,7 @@ class BuildIntakeView(APIView):
 def enqueue_build(build):
     """Record broker submission failure and preserve the original exception."""
     try:
-        if build.requirements.get('streaming_cold_start') is True:
-            return build_knowledge_tree.apply_async(args=(str(build.pk),), queue='high_priority')
-        return build_knowledge_tree.delay(str(build.pk))
+        return build_knowledge_tree.apply_async(args=(str(build.pk),), queue='high_priority')
     except Exception as exc:
         KnowledgeTreeBuild.objects.filter(
             pk=build.pk, status=KnowledgeTreeBuild.Status.PENDING, updated_at=build.updated_at,

@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from ai_engine.service import AICallError
-from knowledge_builder import mother_tree_engine
+from knowledge_builder import llm_runtime
 from knowledge_builder.canonical_ir import load_and_validate_canonical_ir
 from knowledge_builder.exceptions import InvariantViolationError, PipelineRepairExhaustedError
 from knowledge_builder.incremental_graft import plan_and_apply_incremental_graft
@@ -338,7 +338,7 @@ def test_registered_source_without_grounded_evidence_can_be_grafted(tree_ir):
 def test_graft_block_uses_the_shared_transport_retry(tree_ir, monkeypatch):
     corpus = build_corpus_from_project_sources([_source('handout', NEW_NAMES[0])])
     waits = []
-    monkeypatch.setattr(mother_tree_engine, '_wait_for_retry', waits.append)
+    monkeypatch.setattr(llm_runtime, '_wait_for_retry', waits.append)
     attempts = []
     new_code = 'B2-A1'
 

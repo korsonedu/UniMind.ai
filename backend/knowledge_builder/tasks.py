@@ -1,7 +1,6 @@
 import logging
 from functools import partial
 from hashlib import blake2b
-from math import ceil
 from time import monotonic
 from uuid import uuid4
 
@@ -17,7 +16,6 @@ from kombu.exceptions import OperationalError
 
 from ai_assistant.services.ulr_config import standalone_ulr
 from ai_engine.observability import MODEL_TIMEOUT_CATEGORIES, observe_background
-from .build_state import CONTINUATION_KEY, pending_continuation
 from .models import KnowledgeTreeBuild
 from .pipeline import run_build
 
@@ -27,6 +25,7 @@ logger = logging.getLogger(__name__)
 
 @shared_task(bind=True, max_retries=0)
 def build_knowledge_tree(self, build_id, continuation=None):
+    # Keep accepting legacy message arguments during rolling worker upgrades.
     hard, soft = self.request.timelimit or (None, None)
     hard = hard or self.time_limit or self.app.conf.task_time_limit
     soft = soft or self.soft_time_limit or self.app.conf.task_soft_time_limit
@@ -34,11 +33,11 @@ def build_knowledge_tree(self, build_id, continuation=None):
     deadline = None
     if windows:
         limit = min(windows)
-        # Leave time for the checkpoint and PAUSED state before the worker signal.
+        # Leave time to save worker state before the timeout signal.
         deadline = monotonic() + limit - min(30, limit / 10)
     build = run_build(
         build_id, redelivered=bool((self.request.delivery_info or {}).get('redelivered')),
-        deadline=deadline, continuation=continuation,
+        deadline=deadline,
     )
     if build.status == KnowledgeTreeBuild.Status.STREAMING:
         if build.project_id:
@@ -48,31 +47,6 @@ def build_knowledge_tree(self, build_id, continuation=None):
             )
         _dispatch_from_worker(build.pk)
     return str(build.pk)
-
-
-def dispatch_build_continuation(build_id, token, *, using):
-    def dispatch():
-        builds = KnowledgeTreeBuild.objects.using(using).filter(pk=build_id)
-        build = builds.filter(status=KnowledgeTreeBuild.Status.PAUSED).first()
-        state = pending_continuation(build) if build is not None else None
-        if not state or state['token'] != token:
-            return
-        options = {}
-        if 'not_before' in state:
-            remaining = ceil(state['not_before'] - timezone.now().timestamp())
-            if remaining > 0:
-                options['countdown'] = remaining
-        try:
-            build_knowledge_tree.apply_async(args=(str(build_id), token), retry=False, **options)
-        except Exception:
-            logger.exception('Could not queue continuation build_id=%s paused_run_id=%s', build_id, token)
-            return
-        # A broker message may have been consumed before this acknowledgement.
-        # Preserve any newer checkpoint, and let token fencing handle duplicate deliveries.
-        checkpoint = {**build.checkpoint, CONTINUATION_KEY: {**state, 'dispatched': True}}
-        builds.filter(status=build.status, updated_at=build.updated_at, checkpoint=build.checkpoint).update(checkpoint=checkpoint)
-
-    transaction.on_commit(dispatch, using=using, robust=True)
 
 
 @shared_task(ignore_result=True)

@@ -1,5 +1,6 @@
 import json
 from math import inf, nan
+from unittest.mock import Mock, call
 from uuid import uuid4
 
 import pytest
@@ -12,8 +13,16 @@ from rest_framework.test import APIClient
 from ai_assistant.models import ConversationProject, ProjectSource
 from knowledge_builder import models, serializers
 from knowledge_builder.build_state import BUILD_RECOVERY_DELAY
+from knowledge_builder.pipeline import create_build, run_build
+from knowledge_builder.tests.streaming_fixtures import (
+    calculus_streaming_model,  # noqa: F401
+    finish_streaming_build,
+)
 
 pytestmark = pytest.mark.django_db
+
+DEFAULT_ANCHORS = {'intent_mode': 'quick_concept', 'baseline_level': 'beginner', 'custom_note': ''}
+DEFAULT_STREAMING_REQUIREMENTS = {**DEFAULT_ANCHORS, 'streaming_cold_start': True}
 
 
 @pytest.fixture
@@ -44,17 +53,18 @@ def test_serializers_explicit_fields():
         assert set(serializer().fields) == set(serializer.Meta.fields)
 
 
-@override_settings(ROOT_URLCONF='knowledge_builder.urls')
-def test_create_and_status(client, user, monkeypatch):
-    submissions = []
-    monkeypatch.setattr('knowledge_builder.views.build_knowledge_tree.delay', submissions.append)
-    response = client.post('/', {'subject': ' 微积分极限与连续性 '}, format='json')
+def test_create_without_anchors_initializes_streaming_build(client, user, monkeypatch):
+    submissions = Mock()
+    monkeypatch.setattr('knowledge_builder.views.build_knowledge_tree.apply_async', submissions)
+    response = client.post('/api/knowledge-builder/', {'subject': ' 微积分极限与连续性 '}, format='json')
     assert response.status_code == 202
     build = models.KnowledgeTreeBuild.objects.get(pk=response.data['id'])
     assert build.created_by == user
     assert build.subject == '微积分极限与连续性'
-    assert submissions == [str(build.pk)]
-    status = client.get(f'/{build.pk}/status/')
+    assert build.requirements == DEFAULT_STREAMING_REQUIREMENTS
+    assert build.learner_signal == {**DEFAULT_ANCHORS, 'effective_depth': 'beginner'}
+    submissions.assert_called_once_with(args=(str(build.pk),), queue='high_priority')
+    status = client.get(f'/api/knowledge-builder/{build.pk}/status/')
     assert status.status_code == 200
     assert status.data['status'] == 'PENDING'
     assert status.data['stats'] == {}
@@ -111,39 +121,37 @@ def test_existing_source_attachment_enforces_owner_and_project(client, user):
 
 @override_settings(ROOT_URLCONF='knowledge_builder.urls', UNIMIND_ULR_PROTOTYPE=False)
 @pytest.mark.parametrize('runtime', ['legacy', 'ulr'])
-@pytest.mark.parametrize('state, pinned, current_stage, block_first_checkpoint', [
-    ('PENDING', True, '', False),
-    ('RUNNING', True, 'block_internals', True),
-    ('PENDING', False, '', False),
-    ('RUNNING', False, 'block_internals', True),
-    ('RUNNING', False, 'publication', True),
-    ('RUNNING', False, 'publication', False),
-    ('RUNNING', False, 'intrablock_steps_and_interfaces', False),
+@pytest.mark.parametrize('state, pinned, has_owner, streaming', [
+    ('PENDING', True, False, False),
+    ('PENDING', False, False, False),
+    ('RUNNING', True, False, False),
+    ('RUNNING', False, True, False),
+    ('RUNNING', False, False, True),
+    ('RUNNING', False, False, False),
 ])
 def test_only_expired_build_safe_for_configured_runtime_can_be_requeued(
-    client, user, monkeypatch, settings, runtime, state, pinned, current_stage, block_first_checkpoint,
+    client, user, monkeypatch, settings, runtime, state, pinned, has_owner, streaming,
 ):
     settings.UNIMIND_LEARNING_RUNTIME = runtime
-    checkpoint = {'mother_tree_v1': {'stages': {'block_internals': {}}}} if block_first_checkpoint else {}
     build = models.KnowledgeTreeBuild.objects.create(
-        subject='主题', status=state, current_stage=current_stage, checkpoint=checkpoint,
-        requires_ulr=pinned, created_by=user,
+        subject='主题', status=state, run_id=uuid4() if has_owner else None,
+        requires_ulr=pinned, created_by=user, requirements={'streaming_cold_start': streaming},
     )
     status_url, resume_url = f'/{build.pk}/status/', f'/{build.pk}/resume/'
-    submissions = []
-    monkeypatch.setattr('knowledge_builder.views.build_knowledge_tree.delay', submissions.append)
+    submissions = Mock()
+    monkeypatch.setattr('knowledge_builder.views.build_knowledge_tree.apply_async', submissions)
     assert not client.get(status_url).data['can_resume']
     assert client.post(resume_url).status_code == 409
 
     models.KnowledgeTreeBuild.objects.filter(pk=build.pk).update(updated_at=timezone.now() - BUILD_RECOVERY_DELAY)
     supported = (
         connection.vendor == 'postgresql' and (runtime == 'ulr' or not pinned)
-        and (state == 'PENDING' or block_first_checkpoint)
+        and (state == 'PENDING' or pinned or has_owner or streaming)
     )
     assert client.get(status_url).data['can_resume'] is supported
     resumed = client.post(resume_url)
     assert resumed.status_code == (202 if supported else 409)
-    assert submissions == ([str(build.pk)] if supported else [])
+    assert submissions.call_args_list == ([call(args=(str(build.pk),), queue='high_priority')] if supported else [])
     if supported:
         assert resumed.data['id'] == str(build.pk) and resumed.data['status'] == 'PENDING'
         assert not resumed.data['can_resume'] and client.post(resume_url).status_code == 409
@@ -163,12 +171,12 @@ def test_failed_build_resume_preserves_checkpoint_and_worker_requirement(
         requirements={'learning_goal': '沿用原要求'}, created_by=user,
     )
     status_url, resume_url = f'/{build.pk}/status/', f'/{build.pk}/resume/'
-    submissions = []
-    monkeypatch.setattr('knowledge_builder.views.build_knowledge_tree.delay', submissions.append)
+    submissions = Mock()
+    monkeypatch.setattr('knowledge_builder.views.build_knowledge_tree.apply_async', submissions)
     supported = runtime == 'ulr' or not pinned
     assert client.get(status_url).data['can_resume'] is supported
     assert client.post(resume_url).status_code == (202 if supported else 409)
-    assert submissions == ([str(build.pk)] if supported else [])
+    assert submissions.call_args_list == ([call(args=(str(build.pk),), queue='high_priority')] if supported else [])
     build.refresh_from_db()
     assert build.status == ('PENDING' if supported else 'FAILED')
     assert build.requires_ulr is (pinned or runtime == 'ulr')
@@ -207,17 +215,47 @@ def test_paused_build_can_resume_without_erasing_progress(client, user, monkeypa
         subject='主题', status='PAUSED', stop_reason='worker_time_window', planned_blocks=2, completed_blocks=1,
         last_progress_at=saved_at, created_by=user,
     )
-    submitted = []
-    monkeypatch.setattr('knowledge_builder.views.build_knowledge_tree.delay', submitted.append)
+    submitted = Mock()
+    monkeypatch.setattr('knowledge_builder.views.build_knowledge_tree.apply_async', submitted)
     status = client.get(f'/{build.pk}/status/').data
     assert status['can_resume'] and status['stop_reason'] == 'worker_time_window'
     resumed = client.post(f'/{build.pk}/resume/')
     assert resumed.status_code == 202
     assert resumed.data['status'] == 'PENDING' and resumed.data['stop_reason'] == ''
     assert resumed.data['completed_blocks'] == 1
-    assert submitted == [str(build.pk)]
+    submitted.assert_called_once_with(args=(str(build.pk),), queue='high_priority')
     build.refresh_from_db()
     assert build.last_progress_at == saved_at
+
+
+@override_settings(ROOT_URLCONF='knowledge_builder.urls')
+@pytest.mark.parametrize('state', ['PAUSED', 'FAILED'])
+def test_historical_build_resumes_with_streaming_defaults(
+    client, user, monkeypatch, calculus_streaming_model, state,
+):
+    checkpoint = {'mother_tree_v1': {'stages': {'block_internals': {'B1': {}}}}}
+    build = models.KnowledgeTreeBuild.objects.create(
+        subject='微积分', status=state, created_by=user, checkpoint=checkpoint,
+        current_stage='block_internals', completed_blocks=1, planned_blocks=10,
+        requirements={'learning_goal': '掌握极限'},
+    )
+    submitted = Mock()
+    monkeypatch.setattr('knowledge_builder.views.build_knowledge_tree.apply_async', submitted)
+    resumed = client.post(f'/{build.pk}/resume/')
+    assert resumed.status_code == 202, resumed.data
+    submitted.assert_called_once_with(args=(str(build.pk),), queue='high_priority')
+
+    build.refresh_from_db()
+    assert build.checkpoint == checkpoint
+    assert build.completed_blocks == 1
+
+    build = run_build(build.pk)
+    assert not build.checkpoint
+    assert build.status == 'STREAMING'
+    assert (build.completed_blocks, build.planned_blocks) == (1, 5)
+    assert build.requirements == {**DEFAULT_STREAMING_REQUIREMENTS, 'learning_goal': '掌握极限'}
+    assert build.learner_signal == {**DEFAULT_ANCHORS, 'effective_depth': 'beginner'}
+    assert [name for name, _ in calculus_streaming_model] == ['streaming_seed', 'streaming_entry']
 
 
 @override_settings(ROOT_URLCONF='knowledge_builder.urls')
@@ -299,9 +337,8 @@ def test_full_tree_json(client, user):
 
 @override_settings(ROOT_URLCONF='knowledge_builder.urls')
 def test_broker_failure_marks_failed(client, monkeypatch):
-    def fail(build_id):
-        raise ConnectionError('broker unavailable')
-    monkeypatch.setattr('knowledge_builder.views.build_knowledge_tree.delay', fail)
+    fail = Mock(side_effect=ConnectionError('broker unavailable'))
+    monkeypatch.setattr('knowledge_builder.views.build_knowledge_tree.apply_async', fail)
     with pytest.raises(ConnectionError, match='broker unavailable'):
         client.post('/', {'subject': '主题'}, format='json')
     build = models.KnowledgeTreeBuild.objects.get()
@@ -623,14 +660,15 @@ def test_intake_workspace_content_and_revoked_access(client, user, intake_catalo
 
 @override_settings(ROOT_URLCONF='knowledge_builder.urls')
 def test_create_requirements_persist_and_return(client, monkeypatch):
-    monkeypatch.setattr('knowledge_builder.views.build_knowledge_tree.delay', lambda *_: None)
+    monkeypatch.setattr('knowledge_builder.views.build_knowledge_tree.apply_async', Mock())
     requirements = dict(learning_goal='431应试', scope_inclusions=['公司理财'], baseline_summary={'accuracy': .75}, suggested_entry_topics=['CAPM'])
     response = client.post('/', {'subject': '金融431', 'requirements': requirements}, format='json')
     assert response.status_code == 202
     build = models.KnowledgeTreeBuild.objects.get(pk=response.data['id'])
-    assert build.requirements == requirements
+    expected = {**requirements, **DEFAULT_STREAMING_REQUIREMENTS}
+    assert build.requirements == expected
     for path in (f'/{build.pk}/status/', f'/{build.pk}/'):
-        assert client.get(path).data['requirements'] == requirements
+        assert client.get(path).data['requirements'] == expected
     for value in ([], 'invalid', {'accuracy': nan}, {'accuracy': inf}):
         serializer = serializers.CreateBuildSerializer(data={'subject': '主题', 'requirements': value})
         assert not serializer.is_valid()
@@ -638,35 +676,22 @@ def test_create_requirements_persist_and_return(client, monkeypatch):
 
 @override_settings(ROOT_URLCONF='knowledge_builder.urls')
 @pytest.mark.parametrize('with_requirements', [True, False])
-def test_block_first_build_publishes_requirements_and_step_anchored_interfaces(client, monkeypatch, with_requirements):
-    from ai_engine.ai_service import AIService
-    from knowledge_builder.pipeline import run_build
-    from knowledge_builder.tests.test_pipeline_e2e import SemanticFixture
-
-    fixture = SemanticFixture()
+def test_streaming_build_publishes_requirements_and_step_anchored_interfaces(
+    client, monkeypatch, with_requirements, calculus_streaming_model, django_capture_on_commit_callbacks,
+):
     requirements = dict(
         learning_goal='期末复习', scope_inclusions=['极限'], scope_exclusions=['级数'],
         depth_preference='逐步推导', learner_background='基础薄弱', baseline_summary={'accuracy': .5},
         suggested_entry_topics=['极限'], seed_modules=[],
         seed_edges=[{'source': '极限', 'target': '连续性', 'edge_type': 'prerequisite'}],
     ) if with_requirements else {}
-    seen = set()
-
-    def ai(**kwargs):
-        system, prompt = kwargs['system_prompt'], kwargs['user_prompt']
-        shared = json.loads(system[system.index('\n{') + 1:]) if '\n{' in system else {}
-        payload = {**shared, **json.loads(prompt[prompt.index('\n{') + 1:])}
-        assert payload['requirements'] == requirements
-        seen.add(kwargs['tool_name'])
-        return fixture.ai(**kwargs)
-
-    submissions = []
-    monkeypatch.setattr('knowledge_builder.views.build_knowledge_tree.delay', submissions.append)
-    monkeypatch.setattr(AIService, 'structured_output', ai)
+    expected = {**requirements, **DEFAULT_STREAMING_REQUIREMENTS}
+    submissions = Mock()
+    monkeypatch.setattr('knowledge_builder.views.build_knowledge_tree.apply_async', submissions)
     submission = client.post('/', {'subject': '微积分极限与连续性', 'requirements': requirements}, format='json')
     assert submission.status_code == 202
     build_id = submission.data['id']
-    assert submissions == [build_id]
+    submissions.assert_called_once_with(args=(build_id,), queue='high_priority')
     stages = []
 
     def assert_stage(stage):
@@ -676,16 +701,21 @@ def test_block_first_build_publishes_requirements_and_step_anchored_interfaces(c
         assert status.data['status'] == 'RUNNING'
         assert status.data['current_stage'] == stage
 
-    result = run_build(build_id, progress=assert_stage)
-    assert result.status == 'COMPLETED'
-    assert stages == ['dispatch', 'blocks_and_graph', 'block_internals', 'publication']
-    assert seen == {'archetype_classify', 'plan_blocks', 'interblock_review', 'block_internals'}
+    build = run_build(build_id, progress=assert_stage)
+    assert build.status == 'STREAMING'
+    assert stages == ['streaming_seed', 'streaming_entry']
+    finish_streaming_build(build, django_capture_on_commit_callbacks)
+    assert build.status == 'COMPLETED'
+    for name, payload in calculus_streaming_model[:2]:
+        assert payload.get('requirements', {}) == requirements, name
+    assert [name for name, _ in calculus_streaming_model[2:]] == ['block_internals'] * 4
+    assert all(payload['requirements'] == expected for _, payload in calculus_streaming_model[2:])
 
     response = client.get(f'/{build_id}/')
     assert response.status_code == 200
     data = response.data
     assert data['current_stage'] == 'completed'
-    assert data['requirements'] == requirements
+    assert data['requirements'] == expected
     blocks = {block['id']: block for block in data['blocks']}
     atom_block = {
         member['atom']: block_id
@@ -886,21 +916,20 @@ def test_block_resource_visibility(client, study_block, user, monkeypatch):
 
 
 @override_settings(UNIMIND_CONTENT_INSTITUTION_ID='global')
-def test_run_build_mounts_resources_after_publication(user, monkeypatch):
-    monkeypatch.setattr('knowledge_builder.public_asset_resolvers.load_seed_public_assets', lambda *args, **kwargs: [])
-    from django.utils import timezone
+def test_completed_streaming_build_mounts_resources(
+    user, monkeypatch, calculus_streaming_model, django_capture_on_commit_callbacks,
+):
     from courses.models import Course, CourseModule
     from ai_assistant.models import LearningResource
-    from ai_engine.ai_service import AIService
-    from knowledge_builder.tests.test_pipeline_e2e import SemanticFixture
-    from knowledge_builder.pipeline import create_build, run_build
-    fixture = SemanticFixture()
-    monkeypatch.setattr(AIService, 'structured_output', fixture.ai)
+
+    monkeypatch.setattr('knowledge_builder.public_asset_resolvers.load_seed_public_assets', lambda *args, **kwargs: [])
     public = CourseModule.objects.create(name='公开极限课', is_public=True)
     Course.objects.create(title='极限能力1课程', is_published=True, module=public)
     LearningResource.objects.create(user=user, title='连续性能力1资料', url='https://example.org/continuity',
         url_hash='continuity', excerpt='连续性能力1的讲解', read_at=timezone.now())
     build = run_build(create_build('微积分', created_by=user).pk)
+    assert build.status == 'STREAMING' and not build.block_resources.exists()
+    finish_streaming_build(build, django_capture_on_commit_callbacks)
     assert build.status == 'COMPLETED'
     assert set(build.block_resources.values_list('source_kind', flat=True)) == {'course', 'library'}
     def failed_mount(build):
@@ -908,6 +937,8 @@ def test_run_build_mounts_resources_after_publication(user, monkeypatch):
         raise RuntimeError('matching unavailable')
     monkeypatch.setattr('knowledge_builder.block_study.auto_mount_internal_resources', failed_mount)
     build = run_build(create_build('微积分', created_by=user).pk)
+    assert build.status == 'STREAMING' and not build.block_resources.exists()
+    finish_streaming_build(build, django_capture_on_commit_callbacks)
     assert build.status == 'COMPLETED' and build.blocks.exists()
     assert not build.block_resources.exists()
 

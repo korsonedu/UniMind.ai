@@ -12,6 +12,7 @@ from knowledge_builder.models import AtomMicroLesson, KnowledgeTreeBuild, Learni
 from knowledge_builder.pipeline import run_build
 from knowledge_builder.stage_registry import CURRENT_STAGE_PROTOCOL
 from knowledge_builder.tasks import materialize_single_block
+from knowledge_builder.tests.streaming_fixtures import entry_lesson, seed_plan  # noqa: F401
 
 
 pytestmark = pytest.mark.django_db
@@ -20,73 +21,6 @@ pytestmark = pytest.mark.django_db
 @pytest.fixture(autouse=True)
 def knowledge_builder_urls(settings):
     settings.ROOT_URLCONF = 'knowledge_builder.urls'
-
-
-@pytest.fixture
-def seed_plan():
-    topics = [
-        ('B01', '现值与复利', '如何把未来的钱换算成现在的钱？'),
-        ('B02', '折现率', '如何选用与现金流风险对应的折现率？'),
-        ('B03', '现金流估算', '哪些现金流属于项目增量？'),
-        ('B04', '净现值', '如何将增量现金流折算为净现值？'),
-        ('B05', '敏感性分析', '折现率变化会怎样影响投资判断？'),
-    ]
-    return {
-        'blocks': [
-            dict(code=code, short_title=title, core_question=question)
-            for code, title, question in topics
-        ],
-        'edges': [
-            {'from_block': source, 'to_block': target}
-            for source, target in [('B01', 'B02'), ('B01', 'B03'), ('B02', 'B04'), ('B03', 'B04'), ('B02', 'B05')]
-        ],
-    }
-
-
-@pytest.fixture
-def entry_lesson():
-    return {
-        'steps': [
-            {
-                'step_title': '先看终值',
-                'atom_name': '复利的终值',
-                'explanation': '本金 100 元按 10% 计息一年，年末变成 110 元。',
-                'key_elements': ['本金', '复利'],
-            },
-            {
-                'step_title': '再看现值',
-                'atom_name': '折现的现值',
-                'explanation': '将一年后的 110 元除以 1.1，换算回今天的 100 元。',
-                'key_elements': ['折现率', '现值'],
-            },
-        ],
-        'hook_summary': '复利把每期利息计入本金，再一起计息。',
-        'scenario_decision': {
-            'prompt': '100 元按年利率 10% 复利两年，能拿回多少？',
-            'options': [
-                {'label': '120 元', 'feedback': '120 元只算了每年本金的利息，漏掉了第一年的利息再次计息。', 'is_optimal': False},
-                {'label': '121 元', 'feedback': '第二年按 110 元计息，会再赚 11 元。', 'is_optimal': True},
-            ],
-        },
-        'comparison_table': {
-            'title': '复利与单利',
-            'columns': ['复利', '单利'],
-            'rows': [
-                {'dimension': '第二年计息基数', 'cells': ['110 元', '100 元']},
-                {'dimension': '两年到期金额', 'cells': ['121 元', '120 元']},
-            ],
-        },
-        'key_terms': [{'term': '本金', 'explanation': '本金是最初拿去计息的钱。这里用起初的 100 元计算第一年的利息。'}],
-        'quick_check': {
-            'question': '年利率为 10% 时，一年后的 110 元值今天多少钱？',
-            'options': [
-                {'key': 'A', 'label': '100 元', 'feedback': '以 10% 折现一年，110 元除以 1.1 得到 100 元。'},
-                {'key': 'B', 'label': '110 元', 'feedback': '110 元是到期收到的金额，还需要按利率折回今天。'},
-            ],
-            'answer': 'A',
-            'explanation': '110 除以 1.1 等于 100。',
-        },
-    }
 
 
 @pytest.fixture
@@ -219,14 +153,14 @@ def test_cold_start_retries_transient_provider_errors_without_validation_feedbac
     new_build, seed_plan, entry_lesson, monkeypatch, failed_index, status, category,
 ):
     from ai_engine.service import AICallError
-    from knowledge_builder import mother_tree_engine
+    from knowledge_builder import llm_runtime
 
     build = new_build()
     replies = [seed_plan, entry_lesson]
     replies.insert(failed_index, AICallError('transient failure', upstream_status=status, error_category=category))
     ask = Mock(side_effect=replies)
     monkeypatch.setattr('knowledge_builder.streaming_seed.prompts.ask', ask)
-    monkeypatch.setattr(mother_tree_engine, 'sleep', Mock())
+    monkeypatch.setattr(llm_runtime, 'sleep', Mock())
 
     run_build(build.pk)
 
@@ -621,8 +555,8 @@ def test_streaming_block_retries_transient_provider_failures_before_publishing(
     streaming_tree, monkeypatch, status, category,
 ):
     from ai_engine.service import AICallError
-    from knowledge_builder import mother_tree_engine
-    from knowledge_builder.tests.test_mother_tree_engine import BlockFirstModel
+    from knowledge_builder import llm_runtime
+    from knowledge_builder.tests.build_fixtures import BlockFirstModel
 
     build = streaming_tree()
     block = build.blocks.get(code='B02')
@@ -635,8 +569,8 @@ def test_streaming_block_retries_transient_provider_failures_before_publishing(
             raise AICallError('transient failure', upstream_status=status, error_category=category)
         return drafts(name, payload, operation)
 
-    monkeypatch.setattr(mother_tree_engine, '_default_ask', ask)
-    monkeypatch.setattr(mother_tree_engine, 'sleep', Mock())
+    monkeypatch.setattr(llm_runtime, '_default_ask', ask)
+    monkeypatch.setattr(llm_runtime, 'sleep', Mock())
     materialize_single_block.run(str(build.pk), block.pk)
 
     first, retry = attempts
@@ -652,8 +586,8 @@ def test_streaming_block_retries_transient_provider_failures_before_publishing(
 def test_streaming_block_escalates_when_primary_validation_repair_fails(
     streaming_tree, monkeypatch, settings, caplog,
 ):
-    from knowledge_builder import mother_tree_engine
-    from knowledge_builder.tests.test_mother_tree_engine import BlockFirstModel
+    from knowledge_builder import llm_runtime
+    from knowledge_builder.tests.build_fixtures import BlockFirstModel
 
     monkeypatch.setenv('AI_MODEL_GENERATE_KNOWLEDGE_TREE', 'deepseek-v4-flash')
     settings.AI_MODEL_KNOWLEDGE_TREE_FALLBACK = 'deepseek-v4-pro'
@@ -669,7 +603,7 @@ def test_streaming_block_escalates_when_primary_validation_repair_fails(
             draft['atoms'][0]['order'] = 2_147_483_648
         return draft
 
-    monkeypatch.setattr(mother_tree_engine, '_default_ask', ask)
+    monkeypatch.setattr(llm_runtime, '_default_ask', ask)
     with caplog.at_level('INFO', logger='ai_engine.observability'):
         materialize_single_block.run(str(build.pk), block.pk)
 

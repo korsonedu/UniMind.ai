@@ -2,15 +2,19 @@
 
 from collections import defaultdict
 from functools import partial
-from time import monotonic
+import logging
 
+from django.conf import settings
 from django.db import transaction
 from django.db.models import Case, IntegerField, Value, When
 from django.utils import timezone
 
 from ai_assistant.models import ConversationProject
+from ai_engine.config import knowledge_tree_fallback_model
+
+from . import llm_runtime
 from .archetypes import get_profile
-from .block_internals import _error_detail, generate_block_internals
+from .block_internals import generate_block_internals
 from .canonical_ir import validate_checkpoint_block
 from .exceptions import StaleBuildAttempt
 from .models import (
@@ -22,6 +26,8 @@ from .models import (
     TreeAtomEdge,
     TreeAtomPoint,
 )
+
+logger = logging.getLogger(__name__)
 
 MATERIALIZATION = LearningBlock.MaterializationStatus
 ACTIVE_TASKS = 'streaming_block_tasks'
@@ -143,9 +149,6 @@ def fail_block(build_id, block_id, owner, attempt, error):
 
 
 def generate_streaming_block(build, block):
-    from ai_engine.config import get_model_for_task, knowledge_tree_fallback_model
-    from ai_engine.observability import log_ai_operation
-    from .mother_tree_engine import PROMPT_OPERATIONS, _call_with_transport_retry, _check_scope, _default_ask
     from .source_corpus import streaming_source_preview
 
     module = build.modules.get(code=block.code)
@@ -188,35 +191,13 @@ def generate_streaming_block(build, block):
         predecessors=predecessors, chunks=(), profile=profile,
     )
 
-    fallback_model = knowledge_tree_fallback_model()
-
     def call(name, payload):
-        return _call_with_transport_retry(_default_ask, name, payload)
-
-    def escalate(name, payload, error):
-        operation = PROMPT_OPERATIONS[name]
-        reason = _error_detail(error, 'error_category', 'validation_failed')
-        started = monotonic()
-        _check_scope()
-        succeeded = False
-        try:
-            result = _default_ask(name, payload, operation, model_override=fallback_model)
-            _check_scope()
-            succeeded = True
-            return result
-        finally:
-            log_ai_operation(
-                'knowledge_tree.model_escalation', succeeded, (monotonic() - started) * 1000, reason,
-                metadata={
-                    'escalated': True, 'tool': name, 'block_code': block.code,
-                    'from_model': get_model_for_task(operation)['model'], 'to_model': fallback_model,
-                    'reason': reason, 'request_id': _error_detail(error, 'request_id'),
-                },
-            )
+        return llm_runtime._call_with_transport_retry(llm_runtime._default_ask, name, payload)
 
     generated = generate_block_internals(
         call, context, block_data, module.path, predecessors, (), profile,
-        validate_checkpoint=validate, fallback_call=escalate if fallback_model else None,
+        validate_checkpoint=validate,
+        fallback_call=llm_runtime.make_fallback_caller(knowledge_tree_fallback_model()),
     )
     return module, generated
 
@@ -337,7 +318,24 @@ def _finalize_locked(build):
         'stats', 'planned_blocks', 'completed_blocks', 'status', 'current_stage', 'completed_at',
         'last_progress_at', 'error_message', 'stop_reason', 'priority_block_codes', 'checkpoint', 'updated_at',
     ])
+    transaction.on_commit(partial(_mount_resources, build))
     return True
+
+
+def _mount_resources(build):
+    try:
+        from .block_study import auto_mount_internal_resources
+        from .public_asset_service import auto_mount_public_assets
+
+        with transaction.atomic():
+            auto_mount_internal_resources(build)
+            auto_mount_public_assets(build)
+        if getattr(settings, 'UNIMIND_KB_ONLINE_AUTO_MOUNT', False):
+            from .public_asset_discovery import auto_discover_and_mount_public_assets
+
+            auto_discover_and_mount_public_assets(build)
+    except Exception:
+        logger.exception('Initial resource matching failed for build %s', build.pk)
 
 
 def _sync_path(build):

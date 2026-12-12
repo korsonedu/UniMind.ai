@@ -8,7 +8,7 @@ from knowledge_builder.archetypes import get_profile
 from knowledge_builder.canonical_ir import normalize_modules, validate_checkpoint_block, validate_graph_storage
 from knowledge_builder.exceptions import InvariantViolationError
 from knowledge_builder.intake import _normalize_question
-from knowledge_builder.source_corpus import build_corpus_from_project_sources
+from knowledge_builder.source_corpus import build_corpus_from_project_sources, select_build_track
 
 
 @pytest.fixture
@@ -111,3 +111,36 @@ def test_diagnostic_answer_prioritizes_exact_option_key_over_another_options_lab
     question = _normalize_question({'stem': '哪一项正确？', 'options': {'A': 'B', 'B': '正确选项'}, 'correct_answer': 'B'})
 
     assert question['correct_answer'] == 'B'
+
+
+def test_project_source_duck_typing_and_track_cutoffs():
+    def source(pk, chunks, **kwargs):
+        return SimpleNamespace(pk=pk, source_type="text", title=f"资料{pk}", chunks=chunks, **kwargs)
+
+    def chunk(index=0, content="资料原文", **kwargs):
+        return SimpleNamespace(chunk_index=index, content=content, **kwargs)
+
+    manager = SimpleNamespace(all=lambda: [
+        chunk(2, heading_path=["章", "节"], section_node_id="n2", page_number=3),
+        chunk(0, heading="旧标题", locator_label="第 1 页", start_seconds=0, end_seconds=12),
+        chunk(1, content=" "),
+    ])
+    corpus = build_corpus_from_project_sources([
+        source(4, manager, toc_tree=[{"node_id": "n2", "title": "节"}]),
+    ])
+    first, second = corpus.chunks
+    assert (first.cite_key, first.section_node_id, first.heading_path) == ("S1#C0", "0", ("旧标题",))
+    assert (second.cite_key, second.section_node_id, second.heading_path) == ("S1#C2", "n2", ("章", "节"))
+    assert first.start_seconds == 0 and second.page_number == 3
+    assert list(corpus.chunk_index_map) == ["S1#C0", "S1#C2"]
+    assert select_build_track(corpus) == "fast"
+    assert select_build_track(corpus, "full") == "full"
+    assert select_build_track(build_corpus_from_project_sources([]), "full") == "ungrounded"
+    for sources in (
+        [source(1, [chunk(i) for i in range(31)])],
+        [source(i, [chunk()]) for i in range(3)],
+        [source(1, [chunk(content="a" * 25_001)])],
+    ):
+        assert select_build_track(build_corpus_from_project_sources(sources)) == "full"
+    with pytest.raises(InvariantViolationError, match="unsupported requested track"):
+        select_build_track(corpus, "invalid")
