@@ -88,6 +88,7 @@ Bot 注册表连接执行器、工具集和提示词；意图路由缩小工具�
 - [用户手册](docs/market/04-user-manual.md)：当前学习端使用方式。
 - [管理扩展接入与操作](admin-extension/README.md)：两人映射、内容边界、教学任务与文件上传。
 - [单平台权限与历史依赖](docs/tech/architecture/SINGLE_PLATFORM_TRANSITION.md)：现行权限规则及结构保留原因。
+- [大模型上下文架构与缓存设计规范](docs/tech/architecture/LLM_CONTEXT_ARCHITECTURE.md)
 - [开发指引](CLAUDE.md)：代码位置、变更约束与常用命令。
 - [平台分析](docs/tech/features/PLATFORM_ANALYTICS.md)：当前事件、统计与导出。
 

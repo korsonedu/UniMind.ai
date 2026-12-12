@@ -209,6 +209,8 @@ sudo journalctl -u unimind.service -f
 
 小宇对话、学习规划、实验、出题审核和评阅等任务按 `_TASK_THINKING` 开启思考，标题与格式修复按原有方式直接生成。`AI_THINKING_ENABLED=0` 可关闭统一模型路由的思考。DeepSeek 思考模式使用 `tool_choice=auto`，后续工具轮次须回传 `reasoning_content`。
 
+涉及 LLM、Prompt、Agent、工具调用、上下文管理、知识生成或缓存设计的开发任务，设计和编码前须阅读[《UniMind 大模型上下文架构与缓存设计规范》](docs/tech/architecture/LLM_CONTEXT_ARCHITECTURE.md)，并默认遵循其中的工程约束。
+
 ## 深入文档
 
 ### 常用（顶层）
