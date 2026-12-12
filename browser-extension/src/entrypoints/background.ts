@@ -19,14 +19,16 @@ import {
   UNIMIND_TOGGLE_TAB_AUDIO,
   type BridgeMessage,
 } from '../shared/bridge';
-import type {
-  CaptureContextResult, PageCollectSnapshot, TranscriptSegmentItem, TranscriptSource, WorkbenchCaptureResult,
+import {
+  SELECTION_ASK_PREFIX, type BrowserSelection,
+  type CaptureContextResult, type PageCollectSnapshot, type TranscriptSegmentItem, type TranscriptSource, type WorkbenchCaptureResult,
 } from '../shared/types';
 import { collectTabAudio, installOffscreenAudioBridge, setTabAudioEnabled, stopTabAudio } from './offscreen/client';
 
 // The side panel stops waiting for the entire snapshot after four seconds.
 const ASK_CAPTURE_BUDGET_MS = 3700;
 const emptyTranscript = { source: 'none' as const, segments: [] };
+const SELECTION_MENU = 'unimind-ask-selection';
 
 interface TranscriptResult {
   source: TranscriptSource;
@@ -228,7 +230,41 @@ export default defineBackground(() => {
   chrome.action.onClicked.addListener(tab => {
     void chrome.sidePanel.open({ windowId: tab.windowId }).catch(error => console.warn('无法打开侧栏', error));
   });
-  chrome.runtime.onInstalled.addListener(configurePanel);
+  chrome.runtime.onInstalled.addListener(() => {
+    configurePanel();
+    chrome.contextMenus.removeAll(() => {
+      chrome.contextMenus.create({
+        id: SELECTION_MENU, contexts: ['selection'],
+        title: chrome.i18n.getUILanguage().toLowerCase().startsWith('zh')
+          ? '问小宇有关“%s”的信息' : 'Ask XiaoYu about "%s"',
+      }, () => {
+        if (chrome.runtime.lastError) console.warn('无法注册划词菜单', chrome.runtime.lastError.message);
+      });
+    });
+  });
+  chrome.contextMenus.onClicked.addListener((info, tab) => {
+    if (info.menuItemId !== SELECTION_MENU || tab?.windowId === undefined) return;
+    const selectedText = Array.from(info.selectionText?.trim() ?? '').slice(0, 4000).join('');
+    if (!selectedText) return;
+    // Open during the click gesture. Session storage bridges cold SidePanel startup and login.
+    const opened = chrome.sidePanel.open({ windowId: tab.windowId });
+    void opened.then(() => {
+      const candidate = info.pageUrl || tab.url;
+      let pageUrl: string | undefined;
+      try {
+        if (candidate && candidate.length <= 2048 && /^https?:\/\//i.test(candidate) && !/[\s\\]/.test(candidate)) {
+          const url = new URL(candidate);
+          if (!url.username && !url.password) pageUrl = candidate;
+        }
+      } catch { /* The selection is usable without a page URL. */ }
+      const key = `${SELECTION_ASK_PREFIX}${tab.windowId}:${Date.now()}:${crypto.randomUUID()}`;
+      const selection: BrowserSelection = {
+        source: 'browser_selection', selectedText, pageUrl,
+        pageTitle: tab.title ? Array.from(tab.title).slice(0, 240).join('') : undefined,
+      };
+      return chrome.storage.session.set({ [key]: selection });
+    }).catch(error => console.warn('无法将划词问题交给侧栏', error));
+  });
   chrome.runtime.onStartup.addListener(configurePanel);
   configurePanel();
 

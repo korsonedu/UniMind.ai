@@ -32,6 +32,13 @@ export interface ChatPayload {
   message: string;
   project_id?: number | string | null;
   external_video_context?: ExternalVideoContextPayload;
+  interaction_mode?: 'quick_qa';
+  quick_context?: {
+    source: 'browser_selection';
+    page_title?: string;
+    page_url?: string;
+    selected_text: string;
+  };
   request_id?: string;
   [field: string]: unknown;
 }

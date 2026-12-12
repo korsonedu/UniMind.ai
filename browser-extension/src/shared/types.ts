@@ -1,3 +1,12 @@
+export const SELECTION_ASK_PREFIX = 'unimind:selection:';
+
+export interface BrowserSelection {
+  selectedText: string;
+  pageTitle?: string;
+  pageUrl?: string;
+  source: 'browser_selection';
+}
+
 export type VideoPlatform = 'bilibili' | 'youtube' | 'generic';
 
 export type TranscriptSource =

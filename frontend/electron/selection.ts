@@ -2,14 +2,9 @@ export function selectionEnabled(preferences: { floatingAssistant?: boolean; flo
   return preferences.floatingAssistant === true && preferences.floatingSelectionBar === true;
 }
 
-export function nativeSelectionEnabled(platform: string, enabled: boolean, accessibility: boolean) {
-  return platform === 'darwin' && enabled && accessibility;
-}
-
 export function selectionText(value: unknown) {
   if (typeof value !== 'string') return '';
-  const text = value.trim().slice(0, 4000);
-  return [...text].length >= 2 ? text : '';
+  return value.trim().slice(0, 4000).replace(/[\uD800-\uDBFF]$/, '');
 }
 
 type Point = { x: number; y: number };

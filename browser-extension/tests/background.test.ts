@@ -56,6 +56,11 @@ describe('Background 页面采集与录音路由', () => {
   const onClicked = vi.fn();
   const onRemoved = vi.fn();
   const onUpdated = vi.fn();
+  const onInstalled = vi.fn();
+  const onMenuClick = vi.fn();
+  const menuCreate = vi.fn();
+  const storeSelection = vi.fn();
+  const uiLanguage = vi.fn();
   let listener: MessageListener;
 
   beforeEach(() => {
@@ -63,6 +68,8 @@ describe('Background 页面采集与录音路由', () => {
     query.mockResolvedValue([{ id: 4 }]);
     open.mockResolvedValue(undefined);
     setPanelBehavior.mockResolvedValue(undefined);
+    storeSelection.mockResolvedValue(undefined);
+    uiLanguage.mockReturnValue('zh-CN');
     vi.mocked(syncCookieToken).mockResolvedValue('fixture-token');
     vi.mocked(readSession).mockResolvedValue(session);
     vi.mocked(installMediaHeaders).mockResolvedValue(undefined);
@@ -71,10 +78,16 @@ describe('Background 页面采集与录音路由', () => {
       action: { onClicked: { addListener: onClicked } },
       cookies: { onChanged: { addListener: vi.fn() } },
       sidePanel: { open, setPanelBehavior },
+      contextMenus: {
+        create: menuCreate, removeAll: (callback: () => void) => callback(),
+        onClicked: { addListener: onMenuClick },
+      },
+      i18n: { getUILanguage: uiLanguage },
+      storage: { session: { set: storeSelection } },
       scripting: { executeScript },
       tabs: { query, sendMessage, onRemoved: { addListener: onRemoved }, onUpdated: { addListener: onUpdated } },
       runtime: {
-        onInstalled: { addListener: vi.fn() },
+        onInstalled: { addListener: onInstalled },
         onStartup: { addListener: vi.fn() },
         onMessage: { addListener: (handler: MessageListener) => { listener = handler; } },
         getURL: (path: string) => `chrome-extension://fixture${path}`,
@@ -84,6 +97,30 @@ describe('Background 页面采集与录音路由', () => {
   });
 
   afterEach(() => vi.unstubAllGlobals());
+
+  it('注册中英文一级划词菜单，并在右键点击的用户手势中打开侧栏', async () => {
+    const install = onInstalled.mock.calls[0]![0];
+    install();
+    expect(menuCreate).toHaveBeenLastCalledWith({
+      id: 'unimind-ask-selection', contexts: ['selection'], title: '问小宇有关“%s”的信息',
+    }, expect.any(Function));
+    uiLanguage.mockReturnValue('en-US');
+    install();
+    expect(menuCreate).toHaveBeenLastCalledWith(expect.objectContaining({ title: 'Ask XiaoYu about "%s"' }), expect.any(Function));
+
+    const click = onMenuClick.mock.calls[0]![0];
+    const tab = { id: 4, windowId: 2, title: '公式速览', url: 'https://example.org/notes' };
+    click({ menuItemId: 'other', selectionText: '忽略' }, tab);
+    click({ menuItemId: 'unimind-ask-selection', selectionText: '  ' }, tab);
+    expect(open).not.toHaveBeenCalled();
+    click({ menuItemId: 'unimind-ask-selection', selectionText: '  x²  ', pageUrl: tab.url }, tab);
+    expect(open).toHaveBeenCalledOnce();
+    expect(open).toHaveBeenCalledWith({ windowId: 2 });
+    await vi.waitFor(() => expect(storeSelection).toHaveBeenCalledOnce());
+    const persisted = storeSelection.mock.calls[0]![0];
+    expect(Object.keys(persisted)[0]).toMatch(/^unimind:selection:2:/);
+    expect(Object.values(persisted)).toEqual([{ selectedText: 'x²', pageTitle: tab.title, pageUrl: tab.url, source: 'browser_selection' }]);
+  });
 
   it('打开原生侧栏，并用请求指定的 Tab 采集字幕和双帧', async () => {
     expect(setPanelBehavior).toHaveBeenCalledWith({ openPanelOnActionClick: false });

@@ -20,7 +20,7 @@ export default defineConfig({
     name: 'UniMind 随堂学',
     description: '在视频旁提问、做随堂练习，并把小宇的回答存为笔记。',
     minimum_chrome_version: '116',
-    permissions: ['sidePanel', 'storage', 'cookies', 'activeTab', 'tabs', 'scripting', 'declarativeNetRequest', 'tabCapture', 'offscreen'],
+    permissions: ['sidePanel', 'contextMenus', 'storage', 'cookies', 'activeTab', 'tabs', 'scripting', 'declarativeNetRequest', 'tabCapture', 'offscreen'],
     host_permissions: [
       'https://unimind-ai.com/*',
       'https://*.unimind-ai.com/*',

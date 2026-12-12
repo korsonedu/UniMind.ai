@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { App } from '../src/entrypoints/sidepanel/App';
+import { UNIMIND_CAPTURE_CONTEXT_FOR_ASK } from '../src/shared/bridge';
 import type { ActiveVideoDescriptor, CaptureContextResult } from '../src/shared/types';
 
 const video: ActiveVideoDescriptor = {
@@ -11,6 +12,8 @@ const video: ActiveVideoDescriptor = {
 const restoredId = '00000000-0000-4000-8000-000000000033';
 const origin = 'http://localhost:8000';
 const event = { addListener: vi.fn(), removeListener: vi.fn() };
+const windows = { getCurrent: async () => ({ id: 1 }) };
+const emptyInbox = { get: async () => ({}) };
 
 afterEach(() => {
   cleanup();
@@ -22,8 +25,10 @@ afterEach(() => {
 function stubLoggedOutBrowser() {
   const values: Record<string, unknown> = {};
   vi.stubGlobal('chrome', {
+    windows,
     runtime: { sendMessage: vi.fn().mockResolvedValue({ token: null }) },
     storage: {
+      session: emptyInbox,
       onChanged: { addListener: vi.fn(), removeListener: vi.fn() },
       local: {
         get: async (key: string) => ({ [key]: values[key] }),
@@ -87,6 +92,62 @@ it('通过键盘切换到密码登录，并用用户名提交主站登录接口'
   expect(JSON.parse(String(fetch.mock.calls[0]?.[1]?.body))).toEqual({ username: 'learner', password: 'secret-password' });
 });
 
+it('保留右键问题直到登录，然后只发送一次伴读释疑和选区上下文', async () => {
+  const key = 'unimind:selection:1:123:fixture';
+  const context = { selectedText: '三阶导数', pageTitle: '微积分', pageUrl: 'https://example.org/math', source: 'browser_selection' };
+  const keys = { [key]: context, 'unimind:selection:2:122:other-window': { ...context, selectedText: '另一窗口' } };
+  const values: Record<string, unknown> = {};
+  const listeners = new Set<(changes: Record<string, chrome.storage.StorageChange>, area: string) => void>();
+  const onChanged = { addListener: listeners.add.bind(listeners), removeListener: listeners.delete.bind(listeners) };
+  const removed = vi.fn(async (key: keyof typeof keys) => {
+    delete keys[key];
+    listeners.forEach(listener => listener({ [key]: {} }, 'session'));
+  });
+  const sendMessage = vi.fn().mockResolvedValue({ token: null });
+  vi.stubGlobal('chrome', {
+    windows,
+    tabs: { query: async () => [{ id: 2, windowId: 1 }], sendMessage: async () => null, onActivated: event, onUpdated: event },
+    runtime: { onMessage: event, sendMessage },
+    storage: { onChanged, session: { get: async () => ({ ...keys }), remove: removed }, local: {
+      get: async (key: string) => ({ [key]: values[key] }),
+      set: async (patch: Record<string, unknown>) => {
+        Object.assign(values, patch);
+        listeners.forEach(listener => listener(Object.fromEntries(Object.entries(patch).map(([key, value]) => [key, { newValue: value }])), 'local'));
+      },
+    } },
+  });
+  const sent: unknown[] = [];
+  vi.stubGlobal('fetch', vi.fn(async (input: string, request: RequestInit) => {
+    switch (new URL(input).pathname) {
+      case '/api/users/login-by-code/':
+        return Response.json({ token: 'selection-token', user: { id: 42 } });
+      case '/api/ai/bots/':
+        return Response.json([{ id: 7, is_xiaoyu: true }]);
+      case '/api/ai/chat/stream/':
+        sent.push(JSON.parse(String(request.body)));
+        return new Response('data: {"done":true,"full_content":"三阶导数是对函数求三次导。"}\n\n');
+      default:
+        return Response.json([]);
+    }
+  }));
+  render(<App />);
+  await screen.findByText('登录后，小宇会回答刚才选中的内容。');
+  expect(sent).toEqual([]);
+  expect(removed).not.toHaveBeenCalled();
+  fireEvent.change(screen.getByRole('textbox', { name: '邮箱' }), { target: { value: 'learner@example.org' } });
+  fireEvent.change(screen.getByRole('textbox', { name: '验证码' }), { target: { value: '123456' } });
+  fireEvent.click(screen.getByRole('button', { name: '登录' }));
+  await screen.findByText('三阶导数是对函数求三次导。');
+  expect(screen.getByText(context.selectedText)).toBeTruthy();
+  expect(sent).toEqual([{
+    bot_id: 7, conversation_id: expect.any(String), message: '请解释这段选中的内容。', project_id: null,
+    interaction_mode: 'quick_qa', quick_context: { source: 'browser_selection',
+      page_title: context.pageTitle, page_url: context.pageUrl, selected_text: context.selectedText },
+  }]);
+  expect(sendMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: UNIMIND_CAPTURE_CONTEXT_FOR_ASK }));
+  expect(removed).toHaveBeenCalledExactlyOnceWith(key);
+});
+
 it('按视频恢复最近会话和练习，改绑项目，并让新会话首轮带上项目和视频上下文', async () => {
   const capture: CaptureContextResult = {
     ok: true, descriptor: video, warnings: [],
@@ -102,6 +163,7 @@ it('按视频恢复最近会话和练习，改绑项目，并让新会话首轮�
     [`unimind:auth:${origin}`]: { token: 'fixture-token', tokenSource: 'inline', user: { id: 42 } },
   };
   vi.stubGlobal('chrome', {
+    windows,
     tabs: { query: async () => [{ id: 21, windowId: 1 }], sendMessage: async () => video, onActivated: event, onUpdated: event },
     runtime: {
       onMessage: event,
@@ -115,6 +177,7 @@ it('按视频恢复最近会话和练习，改绑项目，并让新会话首轮�
       },
     },
     storage: {
+      session: emptyInbox,
       onChanged: event,
       local: { get: async (key: string) => ({ [key]: localValues[key] }), set: async (data: object) => { Object.assign(localValues, data); } },
     },
@@ -183,9 +246,10 @@ it('从网页侧栏新建项目、剪藏正文并更新同一来源，导入失�
     [`unimind:auth:${origin}`]: { token: 'fixture-token', tokenSource: 'inline', user: { id: 42 } },
   };
   vi.stubGlobal('chrome', {
+    windows,
     tabs: { query: async () => [{ id: 21, windowId: 1 }], sendMessage: async () => null, onActivated: event, onUpdated: event },
     runtime: { onMessage: event, sendMessage },
-    storage: { onChanged: event, local: {
+    storage: { onChanged: event, session: emptyInbox, local: {
       get: async (key: string) => ({ [key]: browserValues[key] }),
       set: async (data: object) => { Object.assign(browserValues, data); },
     } },

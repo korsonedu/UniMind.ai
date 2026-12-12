@@ -81,7 +81,8 @@ def ulr_tool_sort_key(tool):
 
 
 def grouped_tools(allowed, message, recent_messages=None, project=False, *, ulr=False,
-                  memory_available=False, history_window_evicted=False, exact_history_reference=False):
+                  memory_available=False, history_window_evicted=False, exact_history_reference=False,
+                  reading_only=False):
     if (recent_messages and len(recent_messages) >= 2
             and recent_messages[-2]['role'] == 'user' and recent_messages[-1]['role'] == 'assistant'
             and short_reply(message) in SHORT_ACCEPTANCES):
@@ -92,6 +93,8 @@ def grouped_tools(allowed, message, recent_messages=None, project=False, *, ulr=
                    'tools': [definitions[name] for name in names if name in definitions]}
               for key, (title, description, names) in GROUPS.items()}
     groups = {key: group for key, group in groups.items() if group['tools']}
+    if reading_only:
+        groups = {key: group for key, group in groups.items() if key in ('workbench', 'recall', 'resources')}
     can_build = EXPERIMENT_BUILDERS & definitions.keys()
     if not can_build:
         groups.pop('interactive', None)

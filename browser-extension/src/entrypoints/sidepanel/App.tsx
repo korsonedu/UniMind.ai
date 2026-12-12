@@ -14,7 +14,12 @@ import {
   sendRuntimeMessage, sendTabMessage, UNIMIND_CAPTURE_CONTEXT_FOR_ASK,
   UNIMIND_CAPTURE_SOURCE_FOR_WORKBENCH, UNIMIND_GET_ACTIVE_VIDEO, UNIMIND_VIDEO_STATE_CHANGED, type BridgeMessage,
 } from '../../shared/bridge';
-import type { ActiveVideoDescriptor, CaptureContextResult, ExternalVideoContextPayload } from '../../shared/types';
+import {
+  SELECTION_ASK_PREFIX, type BrowserSelection, type ActiveVideoDescriptor,
+  type CaptureContextResult, type ExternalVideoContextPayload,
+} from '../../shared/types';
+
+type PendingSelection = { key: string; context: BrowserSelection };
 
 interface Bot { id: number; is_xiaoyu?: boolean; bot_type?: string }
 interface ConversationSummary { conversation_id: string; title?: string; project_id?: number | null; updated_at?: string }
@@ -24,6 +29,7 @@ interface ChatMessage {
   content: string;
   visuals: VisualData[];
   metadata?: Record<string, unknown>;
+  selectedText?: string;
   videoSeconds?: number;
 }
 interface Conversation {
@@ -79,7 +85,7 @@ function matchingContext(result: CaptureContextResult | null, video: ActiveVideo
   return context.platform === video.platform && context.external_id === video.external_id && context.part === video.part ? context : null;
 }
 
-function LoginPanel({ session }: { session: ExtensionSession }) {
+function LoginPanel({ session, hasSelection }: { session: ExtensionSession; hasSelection: boolean }) {
   const [tab, setTab] = useState<'code' | 'password'>('code');
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
@@ -148,6 +154,7 @@ function LoginPanel({ session }: { session: ExtensionSession }) {
     <section className="um-auth-panel" aria-labelledby="auth-title">
       <div className="um-auth-mark"><img src="/unimind_logo_small.png" width="48" height="48" alt="" /></div>
       <h1 id="auth-title">欢迎回来</h1>
+      {hasSelection && <p role="status">登录后，小宇会回答刚才选中的内容。</p>}
       <div className="um-auth-fields">
         <div className="um-auth-tabs" role="tablist" aria-label="登录方式">
           {(['code', 'password'] as const).map(value => <button key={value} type="button" role="tab" id={`login-tab-${value}`}
@@ -192,12 +199,15 @@ function LoginPanel({ session }: { session: ExtensionSession }) {
   </main>;
 }
 
-function LearningPanel({ session, onSettings }: { session: ExtensionSession; onSettings: () => void }) {
+function LearningPanel({ session, onSettings, selection }: {
+  session: ExtensionSession; onSettings: () => void; selection?: PendingSelection;
+}) {
   const api = useMemo(() => createApiClient(session), [session.serverOrigin, session.token]);
   const [botId, setBotId] = useState<number | null>(session.botId ?? null);
   const [botLoading, setBotLoading] = useState(true);
   const [botRevision, setBotRevision] = useState(0);
   const [videoTab, setVideoTab] = useState<VideoTab | null>(null);
+  const [tabReady, setTabReady] = useState(false);
   const [rescueSuspended, setRescueSuspended] = useState(false);
   const [conversation, setConversation] = useState<Conversation | null>(null);
   const [restoring, setRestoring] = useState(false);
@@ -213,6 +223,7 @@ function LearningPanel({ session, onSettings }: { session: ExtensionSession; onS
   const conversationRef = useRef(conversation);
   const streaming = useRef<AbortController | null>(null);
   const sendingRef = useRef(false);
+  const attemptedSelection = useRef<string | undefined>(undefined);
   const pendingProject = useRef<{ conversationId: string; projectId: number | null } | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const keepAtBottom = useRef(true);
@@ -286,6 +297,7 @@ function LearningPanel({ session, onSettings }: { session: ExtensionSession; onS
         if (mounted && version === tabVersion.current && loadingTab === undefined) {
           setVideoTab(tabId !== undefined && descriptor ? { id: tabId, descriptor } : null);
           setRescueSuspended(false);
+          setTabReady(true);
         }
       } finally { clearTimeout(timer); }
     }
@@ -310,6 +322,7 @@ function LearningPanel({ session, onSettings }: { session: ExtensionSession; onS
       ++tabVersion.current;
       setVideoTab(message.payload ? { id: tabId, descriptor: message.payload } : null);
       setRescueSuspended(false);
+      setTabReady(true);
     }
     void refreshTab();
     chrome.tabs.onActivated.addListener(onActivated);
@@ -352,10 +365,12 @@ function LearningPanel({ session, onSettings }: { session: ExtensionSession; onS
             id: latest.conversation_id, title: latest.title || '', projectId: latest.project_id ?? null, persisted: true,
             messages: history.filter(message => message.role === 'user' || message.role === 'assistant').map((message, index) => {
               const context = message.metadata?.external_video_context as { video_seconds?: number } | undefined;
+              const quickContext = message.metadata?.quick_context as { source?: string; selected_text?: string } | undefined;
               return {
                 id: String(message.id ?? `history-${index}`), role: message.role as 'user' | 'assistant',
                 content: message.content ?? '', visuals: extractPracticeVisuals(message), metadata: message.metadata,
                 videoSeconds: context?.video_seconds,
+                selectedText: quickContext?.source === 'browser_selection' ? quickContext.selected_text : undefined,
               };
             }),
           };
@@ -421,7 +436,7 @@ function LearningPanel({ session, onSettings }: { session: ExtensionSession; onS
     textarea.current?.focus();
   }
 
-  async function ask(message: string) {
+  async function ask(message: string, pending?: PendingSelection) {
     const text = message.trim();
     const current = conversationRef.current;
     if (!text || !current || !botId || sendingRef.current || restoring) return;
@@ -431,22 +446,23 @@ function LearningPanel({ session, onSettings }: { session: ExtensionSession; onS
     streaming.current = controller;
     sendingRef.current = true;
     setSending(true);
-    setCapturing(true);
+    setCapturing(!pending);
     setError('');
-    setInput('');
+    if (!pending) setInput('');
     keepAtBottom.current = true;
     const assistantId = crypto.randomUUID();
     let serverReady = current.persisted;
     updateConversation(previous => ({ ...previous, messages: [
       ...previous.messages,
-      { id: crypto.randomUUID(), role: 'user', content: text, visuals: [] },
+      { id: crypto.randomUUID(), role: 'user', content: text, selectedText: pending?.context.selectedText, visuals: [] },
       { id: assistantId, role: 'assistant', content: '', visuals: [] },
     ] }));
     function stillCurrent() {
       return currentRoute.current === key && conversationRef.current?.id === current?.id && streaming.current === controller;
     }
+    let keepSelection = false;
     try {
-      const capture = await captureForAsk(activeTab.current);
+      const capture = pending ? null : await captureForAsk(activeTab.current);
       if (controller.signal.aborted || !stillCurrent()) return;
       setCapturing(false);
       const context = matchingContext(capture, videoAtSend);
@@ -455,6 +471,11 @@ function LearningPanel({ session, onSettings }: { session: ExtensionSession; onS
       await streamChat(api, {
         bot_id: botId, conversation_id: current.id, message: text, project_id: projectIdAtRequest,
         ...(context ? { external_video_context: context } : {}),
+        ...(pending ? {
+          interaction_mode: 'quick_qa',
+          quick_context: { source: pending.context.source, page_title: pending.context.pageTitle,
+            page_url: pending.context.pageUrl, selected_text: pending.context.selectedText },
+        } : {}),
       }, {
         signal: controller.signal,
         onUpdate(state) {
@@ -471,11 +492,15 @@ function LearningPanel({ session, onSettings }: { session: ExtensionSession; onS
       });
       serverReady = true;
     } catch (failure) {
+      keepSelection = failure instanceof ApiError && failure.status === 401;
       if (stillCurrent() && !controller.signal.aborted) {
         expireAuth(failure);
         setError(errorMessage(failure, '小宇暂时没有连接成功，请重试。'));
       }
     } finally {
+      if (pending && !keepSelection && !controller.signal.aborted) {
+        await chrome.storage.session.remove(pending.key).catch(() => undefined);
+      }
       if (stillCurrent()) {
         // The first turn creates the server conversation. Apply any assignment made while it streamed.
         while (pendingProject.current?.conversationId === current.id) {
@@ -506,6 +531,11 @@ function LearningPanel({ session, onSettings }: { session: ExtensionSession; onS
 
   const latestAnswer = conversation?.messages.findLast(message => message.role === 'assistant' && message.content.trim());
   const ready = !!botId && !!conversation && !restoring && !botLoading;
+  useEffect(() => {
+    if (!selection || !ready || !tabReady || sendingRef.current || attemptedSelection.current === selection.key) return;
+    attemptedSelection.current = selection.key;
+    void ask('请解释这段选中的内容。', selection);
+  }, [ask, ready, selection, tabReady]);
   const storageScope = `${session.serverOrigin}:${session.user?.id ?? `unverified-${unknownIdentityScope.current}`}`;
   return <div className="learning-panel">
     <header className="app-header workspace-header">
@@ -546,6 +576,7 @@ function LearningPanel({ session, onSettings }: { session: ExtensionSession; onS
       </section>}
       {conversation?.messages.map(message => <article key={message.id} className={`message ${message.role}`} data-native-message={message.role}>
         <div className="message-byline">{message.role === 'assistant' ? <><span className="xiaoyu-dot" />小宇</> : '你'}</div>
+        {message.selectedText && <blockquote className="whitespace-pre-wrap break-words">{message.selectedText}</blockquote>}
         {message.content ? <MarkdownMessage content={message.content} /> : message.role === 'assistant' && sending && <p className="thinking" role="status"><span /><span /><span />{capturing ? '正在看看你学到哪里' : '小宇正在思考'}</p>}
         {message.visuals.filter(visual => visual.type === 'practice_quiz').map((visual, index) =>
           Array.isArray(visual.payload.questions) && visual.payload.practice_id
@@ -579,7 +610,32 @@ export function App() {
   const [session, setSession] = useState<ExtensionSession | null>(null);
   const [settings, setSettings] = useState(false);
   const [initialError, setInitialError] = useState('');
+  const [selection, setSelection] = useState<PendingSelection>();
   const closeSettings = useCallback(() => setSettings(false), []);
+  useEffect(() => {
+    let mounted = true;
+    let prefix: string | undefined;
+    let revision = 0;
+    async function refresh() {
+      const version = ++revision;
+      const values = await chrome.storage.session.get(null);
+      if (!mounted || revision !== version) return;
+      const key = Object.keys(values).sort().find(key => prefix && key.startsWith(prefix));
+      setSelection(key ? { key, context: values[key] as BrowserSelection } : undefined);
+    }
+    function changed(changes: Record<string, chrome.storage.StorageChange>, area: string) {
+      if (area === 'session' && Object.keys(changes).some(key => prefix && key.startsWith(prefix))) {
+        void refresh().catch(() => undefined);
+      }
+    }
+    chrome.storage.onChanged.addListener(changed);
+    void chrome.windows.getCurrent().then(window => {
+      if (!mounted || window.id === undefined) return;
+      prefix = `${SELECTION_ASK_PREFIX}${window.id}:`;
+      return refresh();
+    }).catch(() => undefined);
+    return () => { mounted = false; chrome.storage.onChanged.removeListener(changed); };
+  }, []);
   useEffect(() => {
     let mounted = true;
     let revision = 0;
@@ -629,7 +685,8 @@ export function App() {
     {!session?.token && <header className="app-header um-auth-topbar"><div className="um-auth-wordmark">UniMind<span>.ai</span></div>
       <button type="button" className="icon-button" title="伴学设置" aria-label="伴学设置" disabled={!session} onClick={() => setSettings(true)}><GearSix size={18} /></button></header>}
     {!session ? <div className="loading-state" role="status">{initialError || <><Spinner size={18} className="spin" />正在打开伴学空间…</>}</div>
-      : session.token ? <LearningPanel key={`${session.serverOrigin}:${session.token}`} session={session} onSettings={() => setSettings(true)} /> : <LoginPanel key={session.serverOrigin} session={session} />}
+      : session.token ? <LearningPanel key={`${session.serverOrigin}:${session.token}`} session={session} onSettings={() => setSettings(true)} selection={selection} />
+        : <LoginPanel key={session.serverOrigin} session={session} hasSelection={!!selection} />}
     {settings && session && <SettingsDrawer session={session} onClose={closeSettings} />}
   </div>;
 }
