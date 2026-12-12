@@ -131,7 +131,7 @@ export function LearningKnowledgeView({ project, selected, tasks, tasksLoading, 
         </button>}
         {onOpenIntake && <button type="button" className="um-agent-button" onClick={onOpenIntake}>{t('生成知识结构')}</button>}
       </div>
-      {!project.planning_enabled && <p>{t('当前是自由对话项目。采用学习范围需要')}<Link to="/xiaoyu?new=project">{t('新建规划项目')}</Link>{t('，创建时选择规划模式。')}</p>}
+      {!project.planning_enabled && <p>{t('当前是自由对话项目。采用学习范围需要')}<Link to="/xiaoyu?new=project&planning=1">{t('新建规划项目')}</Link>{t('。')}</p>}
       {error && <p role="alert">{error}</p>}
     </div> : node ? <>
       <div className="um-work-knowledge-actions">

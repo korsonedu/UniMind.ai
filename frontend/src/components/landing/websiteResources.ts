@@ -101,7 +101,7 @@ export const resources: Resource[] = [
         body: ['如果你想继续学债券定价，就把目标和后续对话放进同一个项目。', 'If you want to keep studying bond pricing, use a project to keep your goal and follow-up conversations together.'],
         steps: [
           ['在小宇侧栏的「项目」旁点加号。把项目命名为「债券定价」，在「项目背景与要求」里写下一个能检验的学习目标。', 'Select the plus next to Projects in Xiaoyu’s sidebar. Name it “Bond pricing” and write a goal you can check in the project instructions.'],
-          ['选「规划模式」后点「创建项目」。再次学习时，从侧栏展开这个项目，回到原来的学习进度与会话。', 'Choose Planning mode and create the project. When you return, expand it in the sidebar to pick up with the same study progress and conversations.'],
+          ['有讲义的话，可以先上传，再点「创建项目」。再次学习时，从侧栏展开这个项目，回到原来的学习进度与会话。', 'Upload your handouts if you have any, then choose Create project. When you return, expand it in the sidebar to pick up with the same study progress and conversations.'],
         ],
         prompt: ['项目名称：债券定价。学习目标：能用现值计算一只债券的价格，并解释利率变化的影响。', 'Project name: Bond pricing. Goal: Calculate a bond’s price using present value and explain the effect of a rate change.'],
       },
@@ -134,7 +134,7 @@ export const resources: Resource[] = [
         id: 'xiaoyu', title: ['小宇与学习项目', 'Xiaoyu and projects'],
         body: ['一个具体问题可以在「自由对话」里直接问。要连续学习同一个主题，可以用项目整理对话和学习资料。', 'Use a free conversation for a specific question. Create a project to keep conversations and materials together as you study a topic over time.'],
         steps: [
-          ['在小宇侧栏「项目」旁点加号，填写名称。选「自由对话」组织同主题会话，或选「规划模式」使用学习主题、资料与知识图谱。', 'Select the plus next to Projects and enter a name. Choose Free conversation to group chats by topic, or Planning mode to work with a learning topic, sources, and a knowledge map.'],
+          ['在小宇侧栏「项目」旁点加号，填写名称。在个人空间还可以上传附件和资料，按需填写项目背景与要求。', 'Select the plus next to Projects and enter a name. In your personal space, you can also upload files and add optional instructions.'],
           ['打开已有项目，在侧栏找回对应会话。使用知识图谱时，可以从一个知识块进入相关对话。', 'Open an existing project to find its conversations in the sidebar. In a knowledge map, open a topic to find its related conversations.'],
           ['同一主题需要换个角度时，在项目内开始一段新对话。要调整目标或背景，在项目菜单打开「项目设置」。', 'Start a new conversation inside the same project when you want to approach the topic from a different angle. To update the goal or background, open Project settings from the project menu.'],
         ],
@@ -144,7 +144,7 @@ export const resources: Resource[] = [
         id: 'notes', title: ['资料与笔记', 'Materials and notes'],
         body: ['项目资料用来限定学习范围。笔记可以用来保留你自己的解释、例题和待解决的问题。', 'Project sources define what you are studying. Use notes to keep your own explanations, worked examples, and open questions.'],
         steps: [
-          ['在规划模式的项目里打开「添加资料」。可以上传文档、图片或音视频，导入公开 HTTPS 网页，也可添加有权限的站内课程。', 'In a planning project, choose Add materials to upload documents, images, audio, or video, import a public HTTPS page, or add a course you have access to.'],
+          ['在个人空间的项目里打开「添加资料」。可以上传文档、图片或音视频，导入公开 HTTPS 网页，也可添加有权限的站内课程。', 'In a personal project, choose Add materials to upload documents, images, audio, or video, import a public HTTPS page, or add a course you have access to.'],
           ['本地课件可从 PDF、DOCX、PPTX、MD 或 TXT 开始。导入网页时，使用无需登录即可打开的公开 HTTPS 链接。', 'For local course materials, start with PDF, DOCX, PPTX, MD, or TXT. For web imports, use a public HTTPS link that opens without signing in.'],
           ['资料处理完成后，选中要用于构建的资料，核对主题和已选份数，再点击「构建知识图谱」。若失败后出现「断点续建」，可以从保存的进度继续。', 'Once the sources are processed, select them, check the topic and source count, then choose Build knowledge map. If a failed build offers Resume, continue from its saved progress.'],
           ['到「笔记」新建笔记本或笔记，用标签整理。向小宇提问时，可以选入相关笔记作为本次参考。', 'In Notes, create a notebook or a note, and organize it with tags. When asking Xiaoyu a question, select a relevant note as a reference.'],

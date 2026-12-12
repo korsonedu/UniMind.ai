@@ -33,14 +33,35 @@ export function AddSourceDialog({ projectId, open, setOpen, pending, uploading, 
         <Dialog.Description>{t('选择课件、音视频、网页或站内课程。')}</Dialog.Description>
         <SourcePicker key={initialTab} initialTab={initialTab} projectId={projectId} pending={pending} courseIds={courseIds}
           onUpload={onUpload} onUrl={onUrl} onCourse={onCourse} />
-        {uploading !== null && <div className="um-wb-progress" role="status">
-          <progress value={uploading} max={100} aria-label={t('上传进度')} />
-          <span>{uploading === 100 ? t('已上传，等待服务器处理…') : t('正在上传 {0}%', { 0: uploading })}</span>
-        </div>}
+        {uploading !== null && <SourceUploadProgress percent={uploading} />}
         {error && <p className="um-wb-error" role="alert">{error}</p>}
       </Dialog.Content>
     </Dialog.Portal>
   </Dialog.Root>;
+}
+
+export function SourceUploadProgress({ percent }: { percent: number }) {
+  return <div className="um-wb-progress" role="status">
+    <progress value={percent} max={100} aria-label={t('上传进度')} />
+    <span>{percent === 100 ? t('已上传，等待服务器处理…') : t('正在上传 {0}%', { 0: percent })}</span>
+  </div>;
+}
+
+export function SourceFilePicker({ pending, onUpload }: { pending: boolean; onUpload: (files: File[]) => void }) {
+  const input = useRef<HTMLInputElement>(null);
+  return <>
+    <button type="button" className="um-wb-dropzone" disabled={pending} onClick={() => input.current?.click()}
+      onDragOver={event => event.preventDefault()}
+      onDrop={event => { event.preventDefault(); if (!pending && event.dataTransfer.files.length) onUpload(Array.from(event.dataTransfer.files)); }}>
+      <UploadSimple size={23} />
+      <strong>{t('选择文件或拖到这里')}</strong>
+      <span>{t('PDF、DOCX、PPTX、MD、TXT、图片（PNG/JPG/WEBP）、音视频')}</span>
+    </button>
+    <input ref={input} type="file" disabled={pending} hidden multiple accept={acceptedSourceFiles} onChange={event => {
+      if (event.target.files?.length) onUpload(Array.from(event.target.files));
+      event.target.value = '';
+    }} />
+  </>;
 }
 
 function SourcePicker({ projectId, pending, courseIds, initialTab, onUpload, onUrl, onCourse }: {
@@ -56,7 +77,6 @@ function SourcePicker({ projectId, pending, courseIds, initialTab, onUpload, onU
   const [url, setUrl] = useState('');
   const [search, setSearch] = useState('');
   const [inputError, setInputError] = useState('');
-  const input = useRef<HTMLInputElement>(null);
   const courses = useWorkbenchCourses(projectId, search.trim(), tab === 'course');
   const rows = courses.data?.pages.flatMap(page => page.items) ?? [];
 
@@ -67,17 +87,7 @@ function SourcePicker({ projectId, pending, courseIds, initialTab, onUpload, onU
       <Tabs.Trigger value="course" disabled={pending}><BookOpen size={16} />{t('站内课程')}</Tabs.Trigger>
     </Tabs.List>
     <Tabs.Content value="file" className="um-wb-picker">
-      <button type="button" className="um-wb-dropzone" disabled={pending} onClick={() => input.current?.click()}
-        onDragOver={event => event.preventDefault()}
-        onDrop={event => { event.preventDefault(); if (!pending && event.dataTransfer.files.length) onUpload(Array.from(event.dataTransfer.files)); }}>
-        <UploadSimple size={23} />
-        <strong>{t('选择文件或拖到这里')}</strong>
-        <span>{t('PDF、DOCX、PPTX、MD、TXT、图片（PNG/JPG/WEBP）、音视频')}</span>
-      </button>
-      <input ref={input} type="file" hidden multiple accept={acceptedSourceFiles} onChange={event => {
-        if (event.target.files?.length) onUpload(Array.from(event.target.files));
-        event.target.value = '';
-      }} />
+      <SourceFilePicker pending={pending} onUpload={onUpload} />
     </Tabs.Content>
     <Tabs.Content value="url" className="um-wb-picker">
       <form onSubmit={event => {

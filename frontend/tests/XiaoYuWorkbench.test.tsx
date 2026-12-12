@@ -545,6 +545,36 @@ afterEach(() => {
 });
 
 describe('项目工作台', () => {
+  it('未建图谱时在项目内新建对话，显示空白输入框并向原项目发送消息', async () => {
+    const post = renderWorkbench({ built: false });
+    const intake = await findIntake();
+    fireEvent.change(intake.getByRole('textbox', { name: '学习主题' }), { target: { value: '原来的主题' } });
+    fireEvent.click(screen.getByRole('button', { name: `在项目「${project.name}」中新建对话` }));
+    expect(screen.queryByRole('region', { name: intakeTitle })).toBeNull();
+    const chat = within(screen.getByRole('region', { name: '项目对话' }));
+    const input = chat.getByRole<HTMLTextAreaElement>('textbox', { name: '和小宇对话' });
+    expect(input.value).toBe('');
+    fireEvent.change(input, { target: { value: '什么是折现？' } });
+    fireEvent.click(chat.getByRole('button', { name: '发送消息' }));
+    await waitFor(() => expect(readChatStream).toHaveBeenCalledWith(expect.objectContaining({
+      body: expect.objectContaining({ project_id: projectId, message: '什么是折现？' }),
+    })));
+    expect(post.mock.calls.some(([path]) => path === '/knowledge-builder/')).toBe(false);
+    fireEvent.click(chat.getByRole('button', { name: '构建知识图谱' }));
+    await findIntake();
+  });
+
+  it('项目菜单可以从已建图谱进入新对话并返回图谱', async () => {
+    renderWorkbench();
+    await findGraph();
+    fireEvent.keyDown(screen.getByRole('button', { name: `项目菜单：${project.name}` }), { key: 'Enter' });
+    fireEvent.click(await screen.findByRole('menuitem', { name: '在项目中新建对话' }));
+    const chat = within(await screen.findByRole('region', { name: '项目对话' }));
+    expect(chat.getByRole<HTMLTextAreaElement>('textbox', { name: '和小宇对话' }).value).toBe('');
+    fireEvent.click(chat.getByRole('button', { name: '返回知识图谱' }));
+    await findGraph();
+  });
+
   it('微课可以滚动时，没有聊天消息也不会显示回到底部按钮', async () => {
     renderWorkbench();
     const chat = await openBlockLearning();
