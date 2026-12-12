@@ -602,6 +602,7 @@ export function deriveBlockStates(
   activeEdges: readonly AdaptedEdge[],
   blockProgress?: Readonly<Record<number, string>>,
   stageProgress?: Readonly<Record<number, ProjectBlockStageProgress>>,
+  interest = false,
 ): Map<number, BlockLearningState> {
   const blocksById = new Map(blocks.map(block => [block.id, block]));
   const incoming = new Map<number, AdaptedEdge[]>();
@@ -625,13 +626,17 @@ export function deriveBlockStates(
     const edges = incoming.get(block.id) ?? [];
     edges.sort((a, b) => b.directnessScore - a.directnessScore || a.id - b.id);
     const prerequisiteIds = [...new Set(edges.map(edge => edge.from))];
-    const blockingPrerequisiteIds = prerequisiteIds.filter(id => blockProgress?.[id] !== 'supported' && !completedThroughStages(id));
+    const blockingPrerequisiteIds = interest ? [] : prerequisiteIds.filter(id => blockProgress?.[id] !== 'supported' && !completedThroughStages(id));
     const progress = blockProgress?.[block.id];
     const totalSteps = block.steps.length;
     let status: BlockLearningState['status'] = 'locked';
     let completedSteps = 0;
 
-    if (progress === 'supported' || completedThroughStages(block.id)) {
+    if (interest) {
+      const visited = new Set(stageProgress?.[block.id]?.completed_step_ids);
+      completedSteps = block.steps.filter(step => visited.has(step.id)).length;
+      status = totalSteps > 0 && completedSteps === totalSteps ? 'completed' : 'ready';
+    } else if (progress === 'supported' || completedThroughStages(block.id)) {
       status = 'completed';
       completedSteps = totalSteps;
     } else if (!blockingPrerequisiteIds.length || progress === 'review' || progress === 'recheck' || stageProgress?.[block.id]?.review_atom_id) {

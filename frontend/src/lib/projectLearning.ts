@@ -119,7 +119,7 @@ export interface TeachingGuidance {
   feedback: string; next_action: string; task_id: string | null; stage_id: string; reason: string; stalled: boolean;
 }
 export interface ProjectBlockStageProgress {
-  status: 'partial' | 'initial' | 'due' | 'mastered';
+  status: 'partial' | 'initial' | 'due' | 'mastered' | 'exploring' | 'explored';
   completed_step_ids?: number[];
   review_due_at?: string;
   review_atom_id?: number;

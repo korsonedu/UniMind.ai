@@ -1,5 +1,8 @@
+import { isInterestLearning } from '@/lib/learningPolicy';
 import { Fragment, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { learningKey } from '@/lib/projectLearning';
+import { postStageSignal, type StageSignalContext } from '@/lib/stageSignals';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { t, useLocale } from '@/i18n';
 import { getBlockStudySourceScope } from '@/lib/blockStudyResources';
 import { compactStepTitle, getBlockStudySteps, nextIncompleteStudyStep, preferredStudyEntry } from '@/lib/blockStudySteps';
@@ -33,6 +36,33 @@ type Props = {
   onNeedScaffold?: () => void;
 };
 
+function ExploreStep({ context, last, onContinue, buttonRef }: {
+  context: StageSignalContext;
+  last: boolean;
+  onContinue: () => void;
+  buttonRef: React.RefObject<HTMLButtonElement | null>;
+}) {
+  const userId = useAuthStore(state => state.user?.id);
+  const client = useQueryClient();
+  const saving = useRef(false);
+  const save = useMutation({
+    mutationFn: () => postStageSignal(context, { action: 'explore' }),
+    onSuccess: () => { void client.invalidateQueries({ queryKey: learningKey(userId, context.projectId) }); },
+    onSettled: () => { saving.current = false; },
+  });
+  return <>
+    {save.isError && <span role="alert">{t('探索进度未保存，请重试。')}</span>}
+    <button ref={buttonRef} type="button" className="um-agent-button um-agent-button-primary um-zen-primary"
+      aria-keyshortcuts="Space Enter" disabled={save.isPending} onClick={() => {
+        if (saving.current) return;
+        saving.current = true;
+        save.mutate(undefined, { onSuccess: onContinue });
+      }}>
+      {t(save.isPending ? '正在保存学习记录…' : save.isError ? '重试' : last ? '查看本块小结 →' : '继续探索 →')}
+    </button>
+  </>;
+}
+
 export function ProjectBlockOnboarding({
   tree, block, projectId, canSend, onSend, conversation, onOpenAssessment,
   activeStepIndex, completedStepIndices, skippedStepIndices, mastery, onStepChange,
@@ -42,6 +72,7 @@ export function ProjectBlockOnboarding({
   const id = useId();
   const userId = useAuthStore(state => state.user?.id);
   const queryClient = useQueryClient();
+  const interest = isInterestLearning(tree);
   const style = zenMicroLessonStyle(tree);
   const groups = useMemo(() => getBlockStudySteps(block, tree.atoms), [block, tree.atoms]);
   const [visitedSteps, setVisitedSteps] = useState(() => new Set([activeStepIndex]));
@@ -141,7 +172,7 @@ export function ProjectBlockOnboarding({
               canSend={canSend} onSend={onSend} active={active} learnerLevel={learnerLevel} requireScaffold={active && requireScaffold}
               checkAttempt={checkAttempts[attemptKey]}
               onCheckAttempt={attempt => setCheckAttempts(current => ({ ...current, [attemptKey]: attempt }))}
-              renderActions={({ hasQuickCheck, quickCheckCorrect, firstTryCorrect, ready }) => active && <>
+              renderActions={({ lessonVersion, hasQuickCheck, quickCheckCorrect, firstTryCorrect, ready }) => active && <>
                 {canSkipNext && firstTryCorrect && <div className="um-zen-fast-forward">
                   <p>{t('一次答对，可以先跳过下一幕。')}</p>
                   <div className="um-zen-fast-forward-actions">
@@ -161,7 +192,11 @@ export function ProjectBlockOnboarding({
                   </div>
                 </div>}
                 <div className="um-zen-action-dock">
-                  {advanceAction(ready && (!hasQuickCheck || quickCheckCorrect), quickCheckCorrect)}
+                  {interest && ready && lessonVersion !== undefined ?
+                    <ExploreStep key={lessonVersion} buttonRef={advanceButton} last={canFinish}
+                      context={{ projectId, blockId: block.id, buildId: tree.id, atomId: atom.id, lessonVersion }}
+                      onContinue={() => advance(index)} />
+                    : !interest && advanceAction(ready && (!hasQuickCheck || quickCheckCorrect), quickCheckCorrect)}
                   <button type="button" className="um-agent-button um-zen-secondary"
                     disabled={!canSend && !(learnerLevel === 'review' && onNeedScaffold)} onClick={() => {
                     if (learnerLevel === 'review' && onNeedScaffold) {
@@ -179,9 +214,9 @@ export function ProjectBlockOnboarding({
                   }}>
                     {t('有点晕，换种大白话讲')}
                   </button>
-                  <button type="button" className="um-agent-button um-zen-shortcut" onClick={() => onOpenAssessment(true)}>
+                  {!interest && <button type="button" className="um-agent-button um-zen-shortcut" onClick={() => onOpenAssessment(true)}>
                     {t('我有基础，直接做本块检测')}
-                  </button>
+                  </button>}
                 </div>
               </>} />
               : <>
@@ -198,10 +233,10 @@ export function ProjectBlockOnboarding({
   const currentScene = mastery
     ? <article key="mastery" className="um-zen-scene um-zen-mastery" data-active
       aria-labelledby={`${id}-mastery`}>
-      <h2 id={`${id}-mastery`} className="um-zen-scene-title">{t('本块认知卡片')}</h2>
+      <h2 id={`${id}-mastery`} className="um-zen-scene-title">{t(interest ? '本块小结' : '本块认知卡片')}</h2>
       <ul className="um-zen-mastery-points">
         {groups.map(({ step, entries }) => {
-          const atom = preferredStudyEntry(entries)?.atom;
+          const atom = (entries.find(item => item.atom.id === selectedAtoms[step.id]) ?? preferredStudyEntry(entries))?.atom;
           if (!atom) return null;
           const lesson = queryClient.getQueryData<AtomMicroLessonResponse>(atomMicroLessonQueryKey(userId, tree.id, atom.id, learnerLevel, style));
           const takeaway = lesson?.hook_summary?.trim() || atom.goal_statement?.trim() || atom.key_elements?.[0];
@@ -212,16 +247,21 @@ export function ProjectBlockOnboarding({
         })}
       </ul>
       <div className="um-zen-action-dock">
-        <button type="button" className="um-agent-button um-agent-button-primary um-zen-primary"
-          onClick={() => onOpenAssessment(false)}>{t('⚡ 开始本块通关检测')}</button>
-        <button type="button" className="um-agent-button um-zen-secondary" onClick={onBack}>{t('✨ 返回图谱看进度')}</button>
-        {nextBlock && onOpenNextBlock && <button type="button" className="um-agent-button um-zen-secondary" onClick={onOpenNextBlock}>
+        {interest && nextBlock && onOpenNextBlock && <button type="button"
+          className="um-agent-button um-agent-button-primary um-zen-primary" onClick={onOpenNextBlock}>
+          {t('继续探索：{code} · {title} →', { code: nextBlock.code, title: t(nextBlock.shortTitle) })}
+        </button>}
+        {!interest && <button type="button" className="um-agent-button um-agent-button-primary um-zen-primary"
+          onClick={() => onOpenAssessment(false)}>{t('⚡ 开始本块通关检测')}</button>}
+        <button type="button" className={interest && !nextBlock ? 'um-agent-button um-agent-button-primary um-zen-primary'
+          : 'um-agent-button um-zen-secondary'} onClick={onBack}>{t(interest ? '返回图谱继续探索' : '✨ 返回图谱看进度')}</button>
+        {!interest && nextBlock && onOpenNextBlock && <button type="button" className="um-agent-button um-zen-secondary" onClick={onOpenNextBlock}>
           {t('下一块：{code} · {title} →', { code: nextBlock.code, title: t(nextBlock.shortTitle) })}
         </button>}
       </div>
     </article>
     : scenes[activeStepIndex];
-  const pastScenes = mastery ? scenes : scenes.filter((_, index) => index !== activeStepIndex);
+  const pastScenes = interest && mastery ? [] : mastery ? scenes : scenes.filter((_, index) => index !== activeStepIndex);
   return <section className="um-zen-stream" aria-label={t('本块学习流')}>
     {[currentScene, <Fragment key="conversation">{conversation}</Fragment>, ...pastScenes]}
   </section>;

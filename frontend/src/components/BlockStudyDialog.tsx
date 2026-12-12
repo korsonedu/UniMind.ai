@@ -1,3 +1,4 @@
+import { isInterestLearning } from '@/lib/learningPolicy';
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -192,7 +193,7 @@ export function BlockStudyDialog({
     && (!learningActivity || learningActivity.version_id === currentProject?.knowledge?.version_id);
   useStartAtomMicroLesson({
     buildId: tree.id, atomId: activeAtomId, projectId: projectId ?? undefined, blockId: block.id, lessonVersion: microLesson?.version,
-  }, !!microLesson && (inProjectWorkspace || hasActiveBlockProject));
+  }, !!microLesson && (inProjectWorkspace || hasActiveBlockProject), isInterestLearning(tree));
   const chatReady = !!userId && initialized && !!bot;
   const connected = chatReady && (inProjectWorkspace || hasActiveBlockProject) && chatProjectId === projectId
     && (!connectBlockChat || chat.learningActivity?.block_id === block.id)
@@ -400,7 +401,7 @@ export function BlockStudyDialog({
   };
 
   const activePitfalls = microLesson?.pitfalls ?? [];
-  const quickCheck = atomMicroLessonQuickCheck(microLesson);
+  const quickCheck = isInterestLearning(tree) ? undefined : atomMicroLessonQuickCheck(microLesson);
   const isLessonGenerating = microLessonQuery.isLoading || generatingLesson || microLessonQuery.polling;
   const refreshFailed = generationFailed || !!microLesson?.error_message;
   const lessonError = generationFailed

@@ -3,5 +3,6 @@
 按照目标和已有基础选择解释粒度，遵守 custom_note 和 requirements 中的学习要求。资料预览仅供参考。只在资料中有依据时引用正文或页码。
 为第一步写一句 hook_summary 点透核心直觉（最多 50 字），再写一个 scenario_decision。prompt 用一句话交代情景并提问（最多 35 字）。给 2–3 个行动或判断选项，label 最多 20 字，feedback 用一句话解释选择背后的机制（最多 60 字），仅最佳选项的 is_optimal 为 true。
 给出一张 comparison_table 解释上述情景的关键差异。提供 title、columns（两个比较对象的名称）与 rows（两项，每项含 dimension 和对应对象的两个 cells），每个数据单元格用 4–10 字短语。
-为第一步设计一道检查理解的 quick_check，question 以问号结尾，提供 2–3 个不同选项和唯一正确答案。answer 必须是 options 中的一个 key，explanation 解释判断方法。每个选项的 feedback 用一句话解释该选项为什么成立或错在哪里，错项先不公布答案。
+当 intent_mode 为 quick_concept 时，保留情景互动和对比讲解，不输出 quick_check。用生活中的例子引发好奇心，帮助学习者说清核心直觉。
+仅当 intent_mode 为 hands_on 或 deep_exam 时，为第一步设计一道检查理解的 quick_check，question 以问号结尾，提供 2–3 个不同选项和唯一正确答案。answer 必须是 options 中的一个 key，explanation 解释判断方法。每个选项的 feedback 用一句话解释该选项为什么成立或错在哪里，错项先不公布答案。
 key_terms 从第一步 explanation 中原样选最多 3 个理解门槛较高的术语，去掉与标题重复或互相包含的词，每个术语用 2 句短白话解释。没有合适术语就填空数组。使用用户输入的语言。

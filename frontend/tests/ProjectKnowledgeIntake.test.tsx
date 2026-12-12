@@ -49,8 +49,8 @@ function renderIntake(selected: ProjectSourceSummary[] = []) {
 }
 
 it.each([
-  ['zh-CN', ['速通搞懂概念', '实战上手项目', '系统啃透·备考', '零基础', '懂点概念', '有实战经验', '3 秒开局 →']],
-  ['en', ['Get the gist', 'Learn by doing', 'Study in depth', 'Novice', 'Know the basics', 'Have hands-on experience', 'Start in 3 seconds →']],
+  ['zh-CN', ['兴趣了解', '实战上手项目', '系统啃透·备考', '零基础', '懂点概念', '有实战经验', '3 秒开局 →']],
+  ['en', ['Explore for fun', 'Learn by doing', 'Study in depth', 'Novice', 'Know the basics', 'Have hands-on experience', 'Start in 3 seconds →']],
 ] as const)('%s 的学习目标、已有基础和启动按钮不带表情', (locale, labels) => {
   setLocale(locale);
   renderIntake();
@@ -63,7 +63,7 @@ it('主题表单可直接提交，使用预选目标和基础，并将新建图�
   const launcher = within(screen.getByRole('region', { name: '今天想搞懂什么？' }));
   const subject = launcher.getByRole<HTMLInputElement>('textbox', { name: '学习主题' });
   expect(subject.value).toBe('公司法实务');
-  expect(launcher.getByRole('button', { name: /速通搞懂概念/, pressed: true })).toBeTruthy();
+  expect(launcher.getByRole('button', { name: /兴趣了解/, pressed: true })).toBeTruthy();
   expect(launcher.getByRole('button', { name: /零基础/, pressed: true })).toBeTruthy();
 
   fireEvent.change(subject, { target: { value: ' 公司治理 ' } });

@@ -94,8 +94,8 @@ def schedule_assessment_review(project, group):
     graded_at = max(row['graded_at'] for row in grades.values())
     candidates = (grades[scores[item['task_id']]['result_id']]['question_snapshot'] for item in manifest
                   if item['membership_type'] == 'core' and item['q_type'] == 'objective')
-    block = LearningBlock.objects.filter(pk=block_id, build_id=build_id).first()
-    if block is None:
+    block = LearningBlock.objects.select_related('build').filter(pk=block_id, build_id=build_id).first()
+    if block is None or block.build.is_interest_learning:
         return
     questions = []
     for snapshot in candidates:
@@ -191,6 +191,8 @@ def _recharge_events(user, build):
 
 
 def _block_memories(user, build, *, lock=False):
+    if build.is_interest_learning:
+        return {}
     memories, task_blocks = _observed_blocks(user, build, lock=lock)
     _seed_from_quiz_memory(user, memories, task_blocks)
     reviews = _latest_block_reviews(_assessment_reviews(user, build))

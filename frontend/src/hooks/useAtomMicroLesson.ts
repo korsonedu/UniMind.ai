@@ -1,3 +1,5 @@
+import { learningKey } from '@/lib/projectLearning';
+import { useAuthStore } from '@/store/useAuthStore';
 import { useCallback, useEffect, useRef } from 'react';
 import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -112,7 +114,9 @@ export function useAtomMicroLessonGeneration(
   return { generating, generationIdle: isIdle, generationFailed: isError, generate };
 }
 
-export function useStartAtomMicroLesson(context: Partial<StageSignalContext>, visible: boolean) {
+export function useStartAtomMicroLesson(context: Partial<StageSignalContext>, visible: boolean, interest = false) {
+  const client = useQueryClient();
+  const userId = useAuthStore(state => state.user?.id);
   const { buildId, atomId, projectId, blockId, lessonVersion } = context;
   const started = useRef<string>(undefined);
 
@@ -121,8 +125,10 @@ export function useStartAtomMicroLesson(context: Partial<StageSignalContext>, vi
     const key = JSON.stringify([buildId, atomId, projectId, blockId, lessonVersion]);
     if (started.current === key) return;
     started.current = key;
-    void postStageSignal({ buildId, atomId, projectId, blockId, lessonVersion }, { action: 'start' }).catch(() => {
+    void postStageSignal({ buildId, atomId, projectId, blockId, lessonVersion }, { action: 'start' }).then(() => {
+      if (interest) void client.invalidateQueries({ queryKey: learningKey(userId, projectId) });
+    }).catch(() => {
       // Stage interactions also persist the atom's progress.
     });
-  }, [atomId, blockId, buildId, lessonVersion, projectId, visible]);
+  }, [atomId, blockId, buildId, client, interest, lessonVersion, projectId, userId, visible]);
 }

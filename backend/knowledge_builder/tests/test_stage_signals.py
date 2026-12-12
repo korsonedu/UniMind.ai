@@ -437,3 +437,56 @@ def test_skeleton_signal_verifies_all_required_blocks_and_archives_a_decoy(auth_
     assert project.learning_events.get(kind=LESSON_EVENT).content['stages'] == {
         '0': {'block_ids': blocks, 'verified': True},
     }
+
+
+def test_interest_reading_and_interactions_count_as_exploration_without_review(auth_client, stage_context):
+    project, lesson, url, context = stage_context
+    build, block = lesson.build, lesson.atom.block_assignment.step.block
+    learning = f'/api/ai/projects/{project.pk}/learning/'
+    read = {**context, 'action': 'explore'}
+    assert auth_client.post(url, read, format='json').status_code == 400
+    build.requirements = {'intent_mode': 'quick_concept'}
+    build.save(update_fields=['requirements'])
+    second = BlockStep.objects.create(block=block, step_index=2, step_title='延伸阅读')
+    other = TreeAtomPoint.objects.create(
+        build=build, module=lesson.atom.module, code='A2', name='市场比价', granularity_minutes=3,
+    )
+    BlockStepAtom.objects.create(step=second, atom=other, membership_type='core')
+    reading = AtomMicroLesson.objects.create(build=build, atom=other, version=1,
+        stage_script={'schema_version': 'v2', 'stages': [_diagram_stage()], 'prefer_micro_lesson_view': True})
+    assert auth_client.post(url, read, format='json').status_code == 400
+    assert auth_client.post(url, {**context, 'action': 'start'}, format='json').status_code == 200
+    assert auth_client.get(learning).data['stage_progress'][block.pk] == {'status': 'exploring'}
+    complete = {**context, 'action': 'complete', 'stage_index': 0,
+                'choices': {'transfer_option_id': 'dollar', 'trap_segment_id': 'purity'}}
+    result = auth_client.post(url, complete, format='json')
+    assert result.data['review_status'] == 'unscheduled'
+    assert result.data['review_due_at'] is None
+    assert len(result.data['pitfalls']) == 1
+    first_id = lesson.atom.block_assignment.step_id
+    assert auth_client.get(learning).data['stage_progress'][block.pk] == {
+        'status': 'exploring', 'completed_step_ids': [first_id],
+    }
+    second_url = f'/api/knowledge-builder/{build.pk}/atoms/{other.pk}/micro-lesson/stage-signal/'
+    for _ in range(2):
+        response = auth_client.post(second_url, {**read, 'lesson_version': reading.version}, format='json')
+        assert response.status_code == 200, response.data
+    assert auth_client.get(learning).data['stage_progress'][block.pk] == {
+        'status': 'explored', 'completed_step_ids': [first_id, second.pk],
+    }
+    assert not project.learning_events.filter(kind=REVIEW_EVENT).exists()
+    assert project.learning_events.filter(kind=LESSON_EVENT).count() == 2
+    assert not ProjectLearningTask.objects.filter(project=project).exists()
+
+
+def test_interest_suppresses_preexisting_review_without_deleting_it(auth_client, stage_context):
+    project, lesson, url, context = stage_context
+    complete = {**context, 'action': 'complete', 'stage_index': 0,
+                'choices': {'transfer_option_id': 'dollar', 'trap_segment_id': 'purity'}}
+    assert auth_client.post(url, complete, format='json').data['review_status'] == 'scheduled'
+    lesson.build.requirements = {'intent_mode': 'quick_concept'}
+    lesson.build.save(update_fields=['requirements'])
+    assert auth_client.get(url, context).data['review_status'] == 'unscheduled'
+    assert project.learning_events.filter(kind=REVIEW_EVENT).exists()
+    state = auth_client.get(f'/api/ai/projects/{project.pk}/learning/').data['stage_progress'][context['block_id']]
+    assert state == {'status': 'explored', 'completed_step_ids': [lesson.atom.block_assignment.step_id]}

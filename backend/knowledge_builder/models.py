@@ -66,6 +66,10 @@ class KnowledgeTreeBuild(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
     completed_at = models.DateTimeField(null=True, blank=True)
 
+    @property
+    def is_interest_learning(self):
+        return self.requirements.get('intent_mode') == 'quick_concept'
+
 
 class TreeModule(models.Model):
     build = models.ForeignKey(KnowledgeTreeBuild, on_delete=models.CASCADE, related_name='modules')

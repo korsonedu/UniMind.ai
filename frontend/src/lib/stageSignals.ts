@@ -31,6 +31,7 @@ export type StageSignalsResponse = {
 
 export type StageSignalPayload =
   | { action: 'start' }
+  | { action: 'explore' }
   | {
       action: 'complete';
       stage_index: number;

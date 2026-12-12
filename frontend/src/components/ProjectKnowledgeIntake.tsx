@@ -21,7 +21,7 @@ interface ProjectKnowledgeIntakeProps {
 }
 
 const goals = {
-  quick_concept: '速通搞懂概念',
+  quick_concept: '兴趣了解',
   hands_on: '实战上手项目',
   deep_exam: '系统啃透·备考',
 } satisfies Record<IntentMode, string>;

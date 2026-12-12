@@ -109,6 +109,8 @@ def calculus_streaming_model(monkeypatch, settings):
         requests.append((name, context))
         if name == 'block_internals':
             return fixture.block_internals(context)
+        if name == 'streaming_entry' and context.get('intent_mode') == 'quick_concept':
+            return {key: value for key, value in entry.items() if key != 'quick_check'}
         return replies[name]
 
     monkeypatch.setattr(AIService, 'structured_output', answer)

@@ -65,6 +65,20 @@ def streaming_tree(new_build, seed_plan, entry_lesson, monkeypatch):
     return start
 
 
+def test_only_interest_entry_omits_the_separate_quick_check(entry_lesson):
+    import jsonschema
+    from knowledge_builder.schemas import schema_for
+
+    schema = schema_for('streaming_entry', {'intent_mode': 'quick_concept'})
+    assert 'quick_check' not in schema['properties']
+    assert 'scenario_decision' in schema['required']
+    jsonschema.validate({k: v for k, v in entry_lesson.items() if k != 'quick_check'}, schema)
+    for intent in ('hands_on', 'deep_exam'):
+        standard = schema_for('streaming_entry', {'intent_mode': intent})
+        assert 'quick_check' in standard['required']
+        jsonschema.validate(entry_lesson, standard)
+
+
 def test_seed_publishes_skeleton_then_only_b01_can_be_studied(
     auth_client, user, streaming_tree, seed_plan, entry_lesson,
 ):
@@ -111,8 +125,8 @@ def test_seed_publishes_skeleton_then_only_b01_can_be_studied(
     assert comparison['type'] == 'comparison_table'
     assert comparison['payload']['columns'] == ['复利', '单利']
     assert [row['cells'] for row in comparison['payload']['rows']] == [['110 元', '100 元'], ['121 元', '120 元']]
-    assert lesson.quick_check['question'] == entry_lesson['quick_check']['question']
-    assert lesson.quick_check['option_feedback']['B'] == entry_lesson['quick_check']['options'][1]['feedback']
+    assert lesson.quick_check is None
+    assert lesson.atom.point_question == entry.core_question
     assert lesson.key_terms == entry_lesson['key_terms']
     assert not build.cross_block_interfaces.exists()
     state = ProjectLearning.objects.get(project=project)
@@ -184,7 +198,9 @@ def test_cold_start_retries_transient_provider_errors_without_validation_feedbac
 def test_streaming_entry_repairs_invalid_quick_check(
     new_build, seed_plan, entry_lesson, monkeypatch, option_changes, answer, error_message,
 ):
-    build = new_build()
+    build = new_build(intent_mode='hands_on')
+    seed_plan['blocks'].append(dict(code='B06', short_title='应用', core_question='如何选择方案？'))
+    seed_plan['edges'].append({'from_block': 'B05', 'to_block': 'B06'})
     quick_check = entry_lesson['quick_check']
     first, second = quick_check['options']
     invalid_lesson = {
@@ -203,6 +219,7 @@ def test_streaming_entry_repairs_invalid_quick_check(
     lesson = AtomMicroLesson.objects.get(build=build)
     assert lesson.status == AtomMicroLesson.Status.READY
     assert lesson.quick_check['answer'] == quick_check['answer']
+    assert lesson.quick_check['option_feedback']['B'] == quick_check['options'][1]['feedback']
     assert [(option['key'], option['label']) for option in lesson.quick_check['options']] == [
         (option['key'], option['label']) for option in quick_check['options']
     ]

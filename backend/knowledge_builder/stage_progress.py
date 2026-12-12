@@ -84,7 +84,7 @@ def has_started_atom(user, build, atom):
 def project_stage_progress(project):
     reviews = list(project.learning_events.filter(kind=REVIEW_EVENT).values_list('content', flat=True))
     assessment_reviews = list(project.learning_events.filter(kind=ASSESSMENT_REVIEW_EVENT).values_list('content', flat=True))
-    lessons = list(project.learning_events.filter(kind=LESSON_EVENT).exclude(content__stages={})
+    lessons = list(project.learning_events.filter(kind=LESSON_EVENT)
                    .values_list('content', flat=True))
     if not (reviews or assessment_reviews or lessons):
         return {}
@@ -101,7 +101,10 @@ def project_stage_progress(project):
     ).select_related('step__block__build', 'atom').defer('step__block__build__checkpoint')
     core_atoms = defaultdict(set)
     assignment_by_atom = {}
+    exploration_steps = defaultdict(set)
     for assignment in assignments:
+        if assignment.step.block.build.is_interest_learning:
+            exploration_steps[assignment.step.block_id].add(assignment.step_id)
         assignment_by_atom[assignment.atom_id] = assignment
         if assignment.membership_type == 'core':
             core_atoms[assignment.step.block_id].add(assignment.atom_id)
@@ -111,6 +114,8 @@ def project_stage_progress(project):
         block_id, atom_id = review['block_id'], review['atom_id']
         assignment = assignment_by_atom.get(atom_id)
         if assignment is None or assignment.step.block_id != block_id or str(assignment.atom.build_id) != review['build_id']:
+            continue
+        if block_id in exploration_steps:
             continue
         mastered = bool(review.get('mastered_at'))
         due_at = parse_datetime(review['due_at'])
@@ -140,8 +145,10 @@ def project_stage_progress(project):
                 result['review_atom_id'] = next_review[1]
         progress[block_id] = result
     if assessment_reviews:
-        visible_ids = set(LearningBlock.objects.filter(build__in=visible_builds,
-            pk__in=[review['block_id'] for review in assessment_reviews]).values_list('pk', flat=True))
+        candidates = LearningBlock.objects.filter(
+            build__in=visible_builds, pk__in=[review['block_id'] for review in assessment_reviews],
+        ).select_related('build').only('pk', 'build__requirements')
+        visible_ids = {block.pk for block in candidates if not block.build.is_interest_learning}
         for review in assessment_reviews:
             block_id = review['block_id']
             current = progress.get(block_id, {})
@@ -158,4 +165,15 @@ def project_stage_progress(project):
             progress[block_id] = result
     for block_id, step_ids in _completed_steps(lessons, assignment_by_atom).items():
         progress.setdefault(block_id, {'status': 'partial'})['completed_step_ids'] = sorted(step_ids)
+    # Keep old review records intact, but do not surface them as interest-course mastery.
+    for lesson in lessons:
+        block_id = lesson.get('block_id')
+        if block_id not in exploration_steps:
+            continue
+        assignment = assignment_by_atom.get(lesson.get('atom_id'))
+        if not assignment or assignment.step.block_id != block_id or str(assignment.atom.build_id) != lesson.get('build_id'):
+            continue
+        state = progress.setdefault(block_id, {})
+        done = exploration_steps[block_id].issubset(state.get('completed_step_ids', []))
+        state['status'] = 'explored' if done else 'exploring'
     return progress

@@ -1,3 +1,4 @@
+import { isInterestLearning } from '@/lib/learningPolicy';
 import { useId, useMemo, useRef, useState } from 'react';
 import { useMutation, useMutationState, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChatCircleText, Scissors } from '@phosphor-icons/react';
@@ -38,6 +39,7 @@ export function ProjectKnowledgeGraph({
   const detailKey = queryKeys.knowledgeBuilder.detail(buildId);
   const detail = useProjectKnowledgeBuild(buildId, mode !== 'workbench');
   const tree = detail.data;
+  const interest = isInterestLearning(tree);
   const priorityKey = ['knowledge-builder-priority', buildId];
   const priority = useMutation({
     mutationKey: priorityKey,
@@ -52,7 +54,7 @@ export function ProjectKnowledgeGraph({
   const retention = useQuery({
     queryKey: retentionKey,
     queryFn: ({ signal }) => getBuildRetention(buildId, signal),
-    enabled: !!tree,
+    enabled: !!tree && !interest,
     staleTime: 0,
   });
   const knowledge = project.knowledge?.builder?.build_id === buildId ? project.knowledge : undefined;
@@ -156,10 +158,10 @@ export function ProjectKnowledgeGraph({
   return <div className="um-work-project-graph" data-mode={mode}>
     {!workbench && pathKey}
     <KnowledgeBuilderGraph tree={tree} blockProgress={blockProgress} stageProgress={project.stage_progress} pathBlockIds={pathBlockIds}
-      blockRetention={retention.data?.blocks} rechargedBlockIds={rechargedBlockIds}
+      blockRetention={interest ? undefined : retention.data?.blocks} rechargedBlockIds={rechargedBlockIds}
       assessmentDueBlockIds={new Set(retention.data?.assessment_due_block_ids)}
       onRechargeBlock={blockId => openRecharge([blockId])}
-      canvasTopSlot={<GraphRechargeCapsule key={buildId} buildId={buildId} dueBlockIds={retention.data?.due_block_ids ?? []}
+      canvasTopSlot={!interest && <GraphRechargeCapsule key={buildId} buildId={buildId} dueBlockIds={retention.data?.due_block_ids ?? []}
         closedBookBlockIds={retention.data?.assessment_due_block_ids}
         request={rechargeRequest} onOpen={openRecharge} onClose={() => setRechargeRequest(undefined)} onComplete={applyRecharge} />}
       headerLeftSlot={workbench ? <h1 className="um-project-graph-title" title={graphTitle}>{graphTitle}</h1> : undefined}
