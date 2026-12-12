@@ -1,4 +1,4 @@
-"""Project graph projection of persisted stage review evidence."""
+"""Project graph projection of persisted learning and review evidence."""
 from collections import defaultdict
 
 from django.utils import timezone
@@ -7,11 +7,54 @@ from django.utils.dateparse import parse_datetime
 from ai_assistant.models import ProjectLearningEvent, ProjectLearningTask
 
 from .block_retention import ASSESSMENT_REVIEW_EVENT
-from .models import BlockStepAtom, KnowledgeTreeBuild, LearningBlock
+from .models import AtomMicroLesson, BlockStepAtom, KnowledgeTreeBuild, LearningBlock
+from .stage_registry import normalize_cached_stages
 
 
 LESSON_EVENT = 'stage_lesson'
 REVIEW_EVENT = 'stage_review'
+PASSIVE_STAGE_KINDS = {'diagram_anatomy', 'slot_builder', 'step_trace'}
+PRACTICE_OPTIONS = {'faded_derivation': 'gap_options', 'decision_probe': 'options'}
+ANSWER_STAGE_KINDS = {'scenario_duel', 'balance_sim', 'spot_the_trap', 'asset_sort', 'feynman_skeleton', *PRACTICE_OPTIONS}
+
+
+def has_complete_lesson_evidence(stages, evidence):
+    if not stages or stages[-1]['kind'] not in ANSWER_STAGE_KINDS | PASSIVE_STAGE_KINDS:
+        return False
+    # Passive intermediate scenes have no answer to record. The final scene must
+    # have been submitted, and every answer-bearing scene must have an attempt.
+    last = len(stages) - 1
+    return all(str(index) in evidence for index, stage in enumerate(stages)
+               if index == last or stage['kind'] in ANSWER_STAGE_KINDS)
+
+
+def _completed_steps(lessons, assignment_by_atom):
+    steps = defaultdict(set)
+    legacy_attempts = {}
+    for lesson in lessons:
+        atom_id = lesson.get('atom_id')
+        assignment = assignment_by_atom.get(atom_id)
+        if (assignment is None or assignment.step.block_id != lesson.get('block_id')
+                or str(assignment.atom.build_id) != lesson.get('build_id')):
+            continue
+        if lesson.get('completed_at'):
+            steps[assignment.step.block_id].add(assignment.step_id)
+        elif lesson.get('stages') and 'lesson_version' in lesson:
+            legacy_attempts[(atom_id, lesson['lesson_version'])] = (assignment, lesson['stages'])
+
+    if legacy_attempts:
+        scripts = AtomMicroLesson.objects.filter(
+            atom_id__in={atom_id for atom_id, _ in legacy_attempts}, status=AtomMicroLesson.Status.READY,
+        ).values_list('atom_id', 'version', 'stage_script')
+        for atom_id, version, raw_script in scripts:
+            attempt = legacy_attempts.get((atom_id, version))
+            if attempt is None:
+                continue
+            assignment, evidence = attempt
+            script = normalize_cached_stages(raw_script)
+            if script and has_complete_lesson_evidence(script['stages'], evidence):
+                steps[assignment.step.block_id].add(assignment.step_id)
+    return steps
 
 
 def has_started_atom(user, build, atom):
@@ -41,7 +84,9 @@ def has_started_atom(user, build, atom):
 def project_stage_progress(project):
     reviews = list(project.learning_events.filter(kind=REVIEW_EVENT).values_list('content', flat=True))
     assessment_reviews = list(project.learning_events.filter(kind=ASSESSMENT_REVIEW_EVENT).values_list('content', flat=True))
-    if not (reviews or assessment_reviews):
+    lessons = list(project.learning_events.filter(kind=LESSON_EVENT).exclude(content__stages={})
+                   .values_list('content', flat=True))
+    if not (reviews or assessment_reviews or lessons):
         return {}
 
     from .micro_lesson_service import cached_citations_visible, collect_atom_alignments
@@ -50,7 +95,7 @@ def project_stage_progress(project):
     visible_builds = _visible_builds(project.user).filter(
         status__in=(KnowledgeTreeBuild.Status.COMPLETED, KnowledgeTreeBuild.Status.STREAMING),
     )
-    block_ids = {review['block_id'] for review in reviews}
+    block_ids = {review['block_id'] for review in reviews} | {lesson.get('block_id') for lesson in lessons}
     assignments = BlockStepAtom.objects.filter(
         step__block_id__in=block_ids, step__block__build__in=visible_builds,
     ).select_related('step__block__build', 'atom').defer('step__block__build__checkpoint')
@@ -111,4 +156,6 @@ def project_stage_progress(project):
             if 'review_atom_id' in current:
                 result['review_atom_id'] = current['review_atom_id']
             progress[block_id] = result
+    for block_id, step_ids in _completed_steps(lessons, assignment_by_atom).items():
+        progress.setdefault(block_id, {'status': 'partial'})['completed_step_ids'] = sorted(step_ids)
     return progress

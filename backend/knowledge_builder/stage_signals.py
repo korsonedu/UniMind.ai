@@ -24,12 +24,11 @@ from users.permissions import IsMember
 
 from .micro_lesson_service import cached_citations_visible, collect_atom_alignments
 from .models import AtomMicroLesson, BlockStepAtom
-from .stage_progress import LESSON_EVENT, REVIEW_EVENT
+from .stage_progress import LESSON_EVENT, PASSIVE_STAGE_KINDS, PRACTICE_OPTIONS, REVIEW_EVENT, has_complete_lesson_evidence
 from .stage_registry import normalize_cached_stages
 
 
 PITFALL_EVENT = 'stage_pitfall'
-PRACTICE_OPTIONS = {'faded_derivation': 'gap_options', 'decision_probe': 'options'}
 
 
 class StageContextInput(serializers.Serializer):
@@ -113,6 +112,8 @@ def _verify_completion(stage, choices):
         if len(chosen) != len(required) or set(chosen) != required:
             raise ValidationError('请先拼出完整的答题骨架。')
         return {'block_ids': chosen, 'verified': True}
+    if kind in PASSIVE_STAGE_KINDS and not choices:
+        return {'verified': False}
     raise ValidationError('当前舞台没有可记录的检验。')
 
 
@@ -351,12 +352,19 @@ class AtomStageSignalView(APIView):
                 elif stage['kind'] == 'scenario_duel' and not evidence['verified']:
                     _archive_pitfall(project, block, stage, 'reason', evidence['reason_id'])
                 event, _ = project.learning_events.get_or_create(request_key=key, defaults=lesson_event)
-                previous = event.content['stages'].get(str(index))
+                stored_stages = event.content['stages']
+                previous = stored_stages.get(str(index))
+                changed = False
                 if previous is None or not previous['verified'] and evidence['verified']:
-                    event.content['stages'][str(index)] = evidence
+                    stored_stages[str(index)] = evidence
+                    changed = True
+                if 'completed_at' not in event.content and has_complete_lesson_evidence(stages, stored_stages):
+                    event.content['completed_at'] = now.isoformat()
+                    changed = True
+                if changed:
                     event.save(update_fields=['content'])
                 if review is None:
-                    review = _schedule_review(project, review_key, stages, event.content['stages'], now, context, lesson.citations)
+                    review = _schedule_review(project, review_key, stages, stored_stages, now, context, lesson.citations)
         if action == 'answer_review':
             outcome = _answer_review(project, review, data, now)
         return Response(_snapshot(project, review, now, outcome))

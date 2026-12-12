@@ -1,10 +1,11 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef } from 'react';
 import { t, useLocale } from '@/i18n';
 import { useStartAtomMicroLesson } from '@/hooks/useAtomMicroLesson';
 import { hasAtomMicroLessonScaffold } from '@/lib/knowledgeBuilderApi';
 import type { StageSignalPayload } from '@/lib/stageSignals';
 import type { LearningBlock, TreeAtomPoint } from '@/types/knowledgeBuilder';
 import { MicroLessonUpgrade } from '../MicroLessonUpgrade';
+import { StageSubmitScope } from './StageSubmitButton';
 import { StageRegistry } from './StageRegistry';
 import { BeforeAfterMirrorStage } from './BeforeAfterMirrorStage';
 import { InlineTermScope } from './InlineTerms';
@@ -14,7 +15,11 @@ import type { StageFlow } from './useProjectBlockStages';
 import './stages.css';
 import './StageFocus.css';
 
-function completionSignal(stageIndex: number, stageId: string | undefined, result: StageResult): StageSignalPayload | undefined {
+type CompletionSignal = Extract<StageSignalPayload, { action: 'complete' }>;
+
+function completionSignal(
+  stageIndex: number, stageId: string | undefined, result: StageResult, lastScene: boolean,
+): CompletionSignal | undefined {
   const stage = { action: 'complete' as const, stage_index: stageIndex, ...(stageId && { stage_id: stageId }) };
   switch (result.kind) {
     case 'scenario_duel':
@@ -36,11 +41,15 @@ function completionSignal(stageIndex: number, stageId: string | undefined, resul
       return { ...stage, choices: { answer_id: result.answerId } };
     case 'feynman_skeleton':
       return { ...stage, choices: { block_ids: result.blockIds } };
+    case 'diagram_anatomy':
+    case 'slot_builder':
+    case 'step_trace':
+      return lastScene ? { ...stage, choices: {} } : undefined;
   }
 }
 
 export function ProjectBlockStageFlow({
-  flow, block, atom, onAsk, onFinish, onBack, onContinuePractice, onReviewStart, onOpenAssessment, entries, onSelectAtom, onNeedScaffold, upgrade,
+  flow, block, atom, onAsk, onFinish, onBack, hasNextStep, onReviewStart, onOpenAssessment, entries, onSelectAtom, onNeedScaffold, upgrade,
 }: {
   flow: StageFlow;
   block: LearningBlock;
@@ -48,7 +57,7 @@ export function ProjectBlockStageFlow({
   onAsk?: (question: string) => void;
   onFinish: () => void;
   onBack: () => void;
-  onContinuePractice?: () => void;
+  hasNextStep?: boolean;
   onReviewStart?: () => void;
   onOpenAssessment: (skippedLearning: boolean) => void;
   entries: ReadonlyArray<{ atom: TreeAtomPoint }>;
@@ -58,20 +67,12 @@ export function ProjectBlockStageFlow({
 }) {
   useLocale();
   const shell = useRef<HTMLElement>(null);
-  const mounted = useRef(true);
-  const [pending, setPending] = useState(0);
-  const [failed, setFailed] = useState<StageSignalPayload[]>([]);
   const active = flow.progress.index;
   const termOpens = useRef<{ index: number; terms: Set<string> }>(null);
   const showingMirror = flow.showMirror && active === flow.stages.length;
   const reviewQuestion = flow.reviewQuestion;
   const stageEvidence = Object.values(flow.run.results);
   useStartAtomMicroLesson(flow.signalContext ?? {}, !flow.closedBook);
-
-  useLayoutEffect(() => {
-    mounted.current = true;
-    return () => { mounted.current = false; };
-  }, []);
 
   useLayoutEffect(() => {
     termOpens.current = null;
@@ -95,49 +96,41 @@ export function ProjectBlockStageFlow({
     onNeedScaffold?.('terms');
   }
 
-  async function send(signal: StageSignalPayload) {
-    setPending(count => count + 1);
-    try {
-      return await flow.submit(signal);
-    } catch {
-      if (mounted.current) setFailed(events => [...events, signal]);
-      return undefined;
-    } finally {
-      if (mounted.current) setPending(count => count - 1);
-    }
-  }
-
   function recordPitfall(index: number, stage: StageItem, pitfall: StagePitfall) {
     const source = stage.kind === 'scenario_duel' ? 'reason'
       : stage.kind === 'spot_the_trap' ? 'trap'
       : stage.kind === 'faded_derivation' || stage.kind === 'decision_probe' ? 'answer'
       : stage.kind === 'feynman_skeleton' ? 'decoy' : undefined;
-    if (source) void send({
+    if (source) void flow.saveSignal({
       action: 'pitfall', stage_index: index, stage_id: stage.stage_id, source, item_id: pitfall.id,
     });
   }
 
-  async function finishStage(index: number, result: StageResult) {
-    const terminal = !flow.showMirror && index === flow.stages.length - 1;
-    const previous = flow.run.results[index];
-    const recorded = previous?.kind === result.kind ? previous : result;
-    const signal = completionSignal(index, flow.stages[index]?.stage_id, recorded);
-    flow.stepCompleted(index, recorded);
-    const state = signal ? await send(signal) : undefined;
-    if (terminal && onContinuePractice && mounted.current &&
-      (state?.review_due_at || state?.review_status === 'mastered')) onFinish();
-  }
-
-  async function retrySave() {
-    const events = failed;
-    setFailed([]);
-    for (const event of events) await send(event);
-  }
-
+  // A saved attempt advances this run even when it did not earn a scheduled review.
+  const advanceAfterSave = useRef(false);
   const terminal = !flow.showMirror && active === flow.stages.length - 1 && active in flow.run.results;
-  const reviewSaved = !!flow.reviewDueAt || flow.reviewStatus === 'mastered';
-  const finishButton = reviewSaved ? onFinish : onBack;
-  const lastLearningStep = !onContinuePractice;
+  const saveBlocked = flow.isSaving || flow.saveFailed;
+  useLayoutEffect(() => {
+    if (!terminal || !hasNextStep || flow.closedBook) advanceAfterSave.current = false;
+    if (!advanceAfterSave.current || saveBlocked) return;
+    advanceAfterSave.current = false;
+    onFinish();
+  }, [terminal, hasNextStep, flow.closedBook, saveBlocked, onFinish]);
+
+  function finishStage(index: number, result: StageResult) {
+    if (index !== active) return;
+    const lastScene = index === flow.stages.length - 1;
+    if (terminal || advanceAfterSave.current) return;
+    advanceAfterSave.current = lastScene && !flow.showMirror && !!hasNextStep;
+    const previous = flow.run.results[index];
+    if (previous?.kind === result.kind) {
+      flow.stepCompleted(index, previous);
+      return;
+    }
+    const signal = completionSignal(index, flow.stages[index]?.stage_id, result, lastScene);
+    if (signal) void flow.saveSignal(signal);
+    flow.stepCompleted(index, result);
+  }
 
   return <section className="lesson-stages" aria-label={t('本块学习流')} tabIndex={-1} ref={shell}>
     <div className="stage-wrap">
@@ -157,51 +150,53 @@ export function ProjectBlockStageFlow({
             </select>}
             {flow.stages.slice(0, flow.run.visitedThrough + 1).map((stage, index) => (
               <div key={index} hidden={index !== active}>
-                <InlineTermScope onOpen={term => openTerm(index, term)}>
-                  <StageRegistry stage={stage} stageNumber={index + 1} nextStageKind={flow.stages[index + 1]?.kind}
-                    initialResult={flow.run.results[index]} hasClosingMirror={flow.showMirror && index === flow.stages.length - 1}
-                    duelDraft={flow.run.duelDrafts[index]}
-                    onDuelDraftChange={draft => flow.saveDuelDraft(index, draft)}
-                    fallbackSummary={flow.lesson.hook_summary || atom.goal_statement}
-                    fallbackPoints={atom.key_elements}
-                    onBack={index > 0 && !flow.progress.skipped?.has(index - 1) ? () => flow.progress.onChange(index - 1) : undefined}
-                    onAsk={flow.learnerLevel !== 'review' && onAsk ? (question => onAsk(t('【学习上下文】\n知识块：{block}\n知识点：{atom}\n互动舞台：第 {act} 幕\n\n【我的问题】\n{question}', {
-                      block: `${block.code} · ${block.short_title}`, atom: atom.name, act: index + 1, question,
-                    }))) : undefined}
-                    onStageComplete={result => void finishStage(index, result)}
-                    onMisconceptionHit={pitfall => recordPitfall(index, stage, pitfall)} />
-                </InlineTermScope>
+                <StageSubmitScope action={!flow.showMirror && index === flow.stages.length - 1 ? {
+                  label: hasNextStep ? t('继续学习下一步 →') : stage.kind === 'asset_sort' ? t('完成归类 →') : t('完成本幕 →'),
+                  submitted: index in flow.run.results,
+                } : undefined}>
+                  <InlineTermScope onOpen={term => openTerm(index, term)}>
+                    <StageRegistry stage={stage} stageNumber={index + 1} nextStageKind={flow.stages[index + 1]?.kind}
+                      initialResult={flow.run.results[index]} hasClosingMirror={flow.showMirror && index === flow.stages.length - 1}
+                      duelDraft={flow.run.duelDrafts[index]}
+                      onDuelDraftChange={draft => flow.saveDuelDraft(index, draft)}
+                      fallbackSummary={flow.lesson.hook_summary || atom.goal_statement}
+                      fallbackPoints={atom.key_elements}
+                      onBack={index > 0 && !flow.progress.skipped?.has(index - 1) ? () => flow.progress.onChange(index - 1) : undefined}
+                      onAsk={flow.learnerLevel !== 'review' && onAsk ? (question => onAsk(t('【学习上下文】\n知识块：{block}\n知识点：{atom}\n互动舞台：第 {act} 幕\n\n【我的问题】\n{question}', {
+                        block: `${block.code} · ${block.short_title}`, atom: atom.name, act: index + 1, question,
+                      }))) : undefined}
+                      onStageComplete={result => finishStage(index, result)}
+                      onMisconceptionHit={pitfall => recordPitfall(index, stage, pitfall)} />
+                  </InlineTermScope>
+                </StageSubmitScope>
               </div>
             ))}
             {flow.learnerLevel === 'review' && !showingMirror && !terminal && onNeedScaffold && <div className="stage-action-dock">
               <button type="button" className="stage-ghost" onClick={() => onNeedScaffold('confused')}>{t('有点晕')}</button>
             </div>}
             {active === 0 && !terminal && <div className="stage-action-dock">
-              <button type="button" className="stage-ghost" onClick={() => onOpenAssessment(true)}>
+              <button type="button" className="stage-ghost" disabled={saveBlocked} onClick={() => onOpenAssessment(true)}>
                 {t('我有基础，直接做本块检测')}
               </button>
             </div>}
             {showingMirror && <BeforeAfterMirrorStage
-              results={stageEvidence} reviewDueAt={flow.reviewDueAt} isSaving={pending > 0}
-              reviewStatus={flow.reviewStatus} continuesToNextStep={reviewSaved && !!onContinuePractice}
-              blockCode={block.code} onFinish={finishButton}
-              onOpenAssessment={lastLearningStep ? () => onOpenAssessment(false) : undefined} />}
-            {terminal && lastLearningStep && <div className="stage-action-dock">
-              <button type="button" className="stage-primary emerald" disabled={pending > 0}
+              results={stageEvidence} reviewDueAt={flow.reviewDueAt} isSaving={flow.isSaving} saveFailed={flow.saveFailed}
+              reviewStatus={flow.reviewStatus} continuesToNextStep={hasNextStep}
+              blockCode={block.code} onFinish={onFinish} onBack={onBack}
+              onOpenAssessment={!hasNextStep ? () => onOpenAssessment(false) : undefined} />}
+            {terminal && flow.isSaving && <p className="stage-flow-status" role="status">{t('正在保存学习记录…')}</p>}
+            {terminal && !hasNextStep && <div className="stage-action-dock">
+              <button type="button" className="stage-primary emerald" disabled={saveBlocked}
                 onClick={() => onOpenAssessment(false)}>{t('开始本块通关检测')}</button>
-              <button type="button" className="stage-ghost" onClick={finishButton}>{t('返回知识图谱')}</button>
+              <button type="button" className="stage-ghost" onClick={onBack}>{t('返回知识图谱')}</button>
             </div>}
-            {(showingMirror || terminal) && onContinuePractice && !reviewSaved && pending === 0 && !failed.length &&
-              <div className="stage-action-dock">
-                <button type="button" className="stage-ghost" onClick={onContinuePractice}>{t('继续学习下一步 →')}</button>
-              </div>}
-            {terminal && onContinuePractice && reviewSaved && !pending && <div className="stage-action-dock">
-              <button type="button" className="stage-primary emerald" onClick={onFinish}>{t('保存并继续 →')}</button>
+            {terminal && hasNextStep && !saveBlocked && <div className="stage-action-dock">
+              <button type="button" className="stage-primary emerald" onClick={onFinish}>{t('继续学习下一步 →')}</button>
             </div>}
-            {failed.length > 0 && <p role="alert" className="stage-flow-status">
+            {flow.saveFailed && <p role="alert" className="stage-flow-status">
               {t('学习记录暂时无法保存。')}{' '}
-              <button type="button" className="stage-ghost" disabled={pending > 0}
-                onClick={() => void retrySave()}>{t('重试')}</button>
+              <button type="button" className="stage-ghost" disabled={flow.isSaving}
+                onClick={flow.retrySave}>{t('重试')}</button>
             </p>}
           </>}
     </div>

@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { InlineTerms } from './InlineTerms';
+import { StageSubmitButton } from './StageSubmitButton';
 import { NodeEdgeCanvas } from './canvases/NodeEdgeCanvas';
 import type { ScenarioDuelScript, StageProps } from './types';
 import './ScenarioDuelStage.css';
@@ -117,13 +118,13 @@ export function ScenarioDuelStage({
       {canvas ? <div className="stage-duel-panel">{interaction}</div> : interaction}
       {prediction && reason && (
           <div className={canvas ? 'stage-action-dock stage-duel-actions' : 'stage-action-dock'}>
-            <button type="button" className={canvas ? 'stage-primary' : 'stage-primary accent'} onClick={() => onStageComplete({
+            <StageSubmitButton className={canvas ? 'stage-primary' : 'stage-primary accent'} onClick={() => onStageComplete({
               kind: 'scenario_duel',
               predictionId: prediction.id, predictionLabel: prediction.title, predictionOptimal: prediction.is_optimal,
               reasonId: reason.id, reasonLabel: reason.label, reasonCorrect: reason.is_correct,
             })}>
               {nextStageKind === 'balance_sim' && !canvas ? `进入第 ${stageNumber + 1} 幕 · 亲手拨动比价天平 →` : '继续下一幕 →'}
-            </button>
+            </StageSubmitButton>
             {onAsk && <button type="button" className="stage-ghost"
               onClick={() => onAsk('用现代生活里的例子把这幕的机制再讲一遍。')}>有点晕，换个现代例子</button>}
           </div>

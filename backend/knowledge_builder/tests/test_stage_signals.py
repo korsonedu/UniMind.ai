@@ -89,6 +89,7 @@ def test_pitfall_is_verified_persisted_and_repeat_safe(auth_client, user, stage_
 
 def test_review_uses_72h_then_verifies_a_closed_book_answer(auth_client, stage_context, monkeypatch):
     project, lesson, url, context = stage_context
+    completed_step_ids = [lesson.atom.block_assignment.step_id]
     now = timezone.now()
     monkeypatch.setattr('knowledge_builder.stage_signals.timezone.now', lambda: now)
 
@@ -114,7 +115,7 @@ def test_review_uses_72h_then_verifies_a_closed_book_answer(auth_client, stage_c
     assert auth_client.post(url, {**context, **complete}, format='json').data == completed.data
     assert project.learning_events.filter(kind=LESSON_EVENT).count() == 1
     assert project.learning_events.filter(kind=REVIEW_EVENT).count() == 1
-    assert graph_progress() == {'status': 'initial', 'review_due_at': due_at.isoformat()}
+    assert graph_progress() == {'status': 'initial', 'review_due_at': due_at.isoformat(), 'completed_step_ids': completed_step_ids}
 
     extra = TreeAtomPoint.objects.create(
         build=lesson.build, module=lesson.atom.module, code='A2', name='未学知识点', granularity_minutes=4,
@@ -128,7 +129,8 @@ def test_review_uses_72h_then_verifies_a_closed_book_answer(auth_client, stage_c
     answer = {**context, 'action': 'answer_review', 'option_id': 'dollar'}
     assert auth_client.post(url, answer, format='json').status_code == 400
     now = due_at
-    assert graph_progress() == {'status': 'due', 'review_due_at': now.isoformat(), 'review_atom_id': lesson.atom_id}
+    assert graph_progress() == {'status': 'due', 'review_due_at': now.isoformat(), 'review_atom_id': lesson.atom_id,
+                                'completed_step_ids': completed_step_ids}
     due = auth_client.get(url, context).data
     assert due['review_status'] == 'due'
     assert due['review_question']['options'] == [
@@ -147,7 +149,7 @@ def test_review_uses_72h_then_verifies_a_closed_book_answer(auth_client, stage_c
     assert passed.data['review_outcome'] == 'correct'
     assert auth_client.post(url, answer, format='json').data == passed.data
     assert 'review_question' not in passed.data
-    assert graph_progress() == {'status': 'mastered'}
+    assert graph_progress() == {'status': 'mastered', 'completed_step_ids': completed_step_ids}
 
     # A replaced script may still be open in a tab when it reports progress.
     lesson.version += 1
@@ -168,9 +170,9 @@ def test_review_uses_72h_then_verifies_a_closed_book_answer(auth_client, stage_c
     }
     assert auth_client.post(url, current_signal, format='json').data == old_tab.data
     assert project.learning_events.filter(kind=LESSON_EVENT).count() == 2
-    assert graph_progress() == {'status': 'mastered'}
+    assert graph_progress() == {'status': 'mastered', 'completed_step_ids': completed_step_ids}
     lesson.delete()
-    assert graph_progress() == {'status': 'mastered'}
+    assert graph_progress() == {'status': 'mastered', 'completed_step_ids': completed_step_ids}
 
 
 def test_stage_context_requires_owned_project_and_block_assignment(auth_client, user, stage_context, django_user_model):
@@ -198,6 +200,86 @@ def test_open_lesson_records_start_once_for_the_current_user(auth_client, stage_
     assert event.content['stages'] == {}
     assert has_started_atom(project.user, lesson.build, lesson.atom)
     assert not has_started_atom(another, lesson.build, lesson.atom)
+
+
+def _diagram_stage():
+    return {
+        'kind': 'diagram_anatomy', 'title': '认识久期', 'lead': '对比两只债券', 'layout': 'slots',
+        'canvas_data': {'slots': [{'id': 'a', 'label': '短'}, {'id': 'b', 'label': '长'}]},
+        'parts': [
+            {'id': 'a', 'label': '债券甲', 'highlight_ids': ['a'], 'analogy': '较早收回'},
+            {'id': 'b', 'label': '债券乙', 'highlight_ids': ['b'], 'analogy': '较晚收回'},
+        ],
+    }
+
+
+def _duel_stage():
+    return {
+        'kind': 'scenario_duel', 'prompt': '如何判断利率风险？',
+        'options': [
+            {'id': 'short', 'icon': 'A', 'title': '短久期', 'desc': '较不敏感', 'is_optimal': True},
+            {'id': 'long', 'icon': 'B', 'title': '长久期', 'desc': '更敏感', 'is_optimal': False},
+        ],
+        'reason_gate': {'question': '判断依据是什么？', 'options': [
+            {'id': 'wrong', 'label': '只看面值', 'is_correct': False},
+            {'id': 'right', 'label': '看现金流时间', 'is_correct': True},
+        ]},
+        'reveal': {'summary': '比较现金流时间', 'inline_terms': [], 'left_title': '短', 'right_title': '长',
+                   'compare_rows': [{'dim': '敏感度', 'left': '低', 'right': '高'}]},
+    }
+
+
+def test_wrong_final_answer_restores_the_actual_completed_step_without_review(auth_client, stage_context):
+    project, lesson, url, context = stage_context
+    assignment = lesson.atom.block_assignment
+    later_step = BlockStep.objects.create(block=assignment.step.block, step_index=2, step_title='利率风险')
+    assignment.step = later_step
+    assignment.save(update_fields=['step'])
+    lesson.stage_script['stages'] = [_diagram_stage(), _duel_stage()]
+    lesson.save(update_fields=['stage_script'])
+    learning_url = f'/api/ai/projects/{project.pk}/learning/'
+
+    started = auth_client.post(url, {**context, 'action': 'start'}, format='json')
+    assert started.status_code == 200, started.data
+    assert 'stage_progress' not in auth_client.get(learning_url).data
+    response = auth_client.post(url, {**context, 'action': 'complete', 'stage_index': 1,
+        'choices': {'prediction_id': 'short', 'reason_id': 'wrong'}}, format='json')
+    assert response.status_code == 200, response.data
+    assert response.data['review_status'] == 'unscheduled'
+    assert response.data['review_due_at'] is None
+    assert len(response.data['pitfalls']) == 1
+    event = project.learning_events.get(kind=LESSON_EVENT)
+    assert event.content['stages']['1']['verified'] is False
+    assert event.content['completed_at']
+    assert not project.learning_events.filter(kind=REVIEW_EVENT).exists()
+    expected = {'status': 'partial', 'completed_step_ids': [later_step.pk]}
+    assert auth_client.get(learning_url).data['stage_progress'][context['block_id']] == expected
+
+    # Older clients saved the final answer without recording a separate completion marker.
+    event.content.pop('completed_at')
+    event.save(update_fields=['content'])
+    assert auth_client.get(learning_url).data['stage_progress'][context['block_id']] == expected
+
+
+def test_final_passive_scene_saves_completion_without_a_review(auth_client, stage_context):
+    project, lesson, url, context = stage_context
+    lesson.stage_script['stages'] = [_duel_stage(), _diagram_stage()]
+    lesson.save(update_fields=['stage_script'])
+    learning_url = f'/api/ai/projects/{project.pk}/learning/'
+    first = {**context, 'action': 'complete', 'stage_index': 0,
+             'choices': {'prediction_id': 'short', 'reason_id': 'wrong'}}
+    assert auth_client.post(url, first, format='json').status_code == 200
+    assert 'stage_progress' not in auth_client.get(learning_url).data
+    final = {**context, 'action': 'complete', 'stage_index': 1, 'choices': {}}
+    completed = auth_client.post(url, final, format='json')
+    assert completed.status_code == 200, completed.data
+    assert completed.data['review_status'] == 'unscheduled'
+    assert auth_client.post(url, final, format='json').data == completed.data
+    saved = project.learning_events.get(kind=LESSON_EVENT)
+    assert saved.content['stages']['1'] == {'verified': False}
+    assert auth_client.get(learning_url).data['stage_progress'][context['block_id']] == {
+        'status': 'partial', 'completed_step_ids': [lesson.atom.block_assignment.step_id],
+    }
 
 
 def test_atom_start_includes_quick_check_and_submitted_block_assessment(stage_context, django_user_model):
@@ -248,7 +330,7 @@ def test_stale_lesson_or_frozen_review_source_cannot_be_read(auth_client, stage_
     assert state.data['review_status'] == 'unscheduled'
     assert 'review_question' not in state.data
     progress = auth_client.get(f'/api/ai/projects/{project.pk}/learning/').data['stage_progress']
-    assert progress[context['block_id']] == {'status': 'initial'}
+    assert progress[context['block_id']] == {'status': 'initial', 'completed_step_ids': [lesson.atom.block_assignment.step_id]}
     answer = {**context, 'action': 'answer_review', 'option_id': 'dollar'}
     assert auth_client.post(url, answer, format='json').status_code == 400
     fresh = auth_client.post(url, complete, format='json')

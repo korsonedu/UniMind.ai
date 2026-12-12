@@ -1,4 +1,5 @@
 import { Component, type ComponentType, type ReactNode } from 'react';
+import { t } from '@/i18n';
 import { AssetSortStage } from './AssetSortStage';
 import { BalanceSimStage } from './BalanceSimStage';
 import { DecisionProbeStage } from './DecisionProbeStage';
@@ -9,6 +10,7 @@ import { ScenarioDuelStage } from './ScenarioDuelStage';
 import { SlotBuilderStage } from './SlotBuilderStage';
 import { StepTraceStage } from './StepTraceStage';
 import { SpotTheTrapStage } from './SpotTheTrapStage';
+import { StageSubmitButton, StageSubmitScope } from './StageSubmitButton';
 import type { StageChoice, StageItem, StageKind, StageProps } from './types';
 import './stages.css';
 
@@ -22,14 +24,13 @@ function StageFallback({ fallbackSummary, fallbackPoints, onStageComplete }: Sta
     <section className="stage-scene">
       <div className="stage-fallback">
         <h2 className="stage-headline">本幕要点</h2>
-        {cleanPoint(fallbackSummary) ? <p className="stage-lead">{fallbackSummary}</p>
-          : !points.length && <p className="stage-lead">你可以继续学习下一幕。</p>}
+        {cleanPoint(fallbackSummary) && <p className="stage-lead">{fallbackSummary}</p>}
         {points.length > 0 && <ul>{points.map((point, index) => <li key={index}>{point}</li>)}</ul>}
       </div>
       <div className="stage-action-dock">
-        <button type="button" className="stage-primary accent" onClick={() => onStageComplete({ kind: 'degraded' })}>
+        <StageSubmitButton className="stage-primary accent" onClick={() => onStageComplete({ kind: 'degraded' })}>
           继续学习 →
-        </button>
+        </StageSubmitButton>
       </div>
     </section>
   );
@@ -130,11 +131,17 @@ function canRender(stage: StageItem) {
 }
 
 export function StageRegistry(props: StageProps) {
-  const { stage, stageNumber } = props;
+  const { stage, stageNumber, hasClosingMirror } = props;
   const Renderer = stage && Object.hasOwn(STAGE_REGISTRY, stage.kind) && canRender(stage) ? STAGE_REGISTRY[stage.kind] : StageFallback;
-  return (
+  const scene = (
     <StageErrorBoundary key={`${stageNumber}:${stage?.kind}`} fallback={<StageFallback {...props} />}>
       <Renderer {...props} />
     </StageErrorBoundary>
   );
+  if (!hasClosingMirror) return scene;
+
+  const kind = Renderer === StageFallback ? undefined : stage.kind;
+  const label = kind === 'spot_the_trap' ? '完成检验，查看我的认知对比 →'
+    : kind === 'asset_sort' ? '完成归类，查看我的认知对比 →' : '查看我的认知对比 →';
+  return <StageSubmitScope action={{ label: t(label), submitted: false }}>{scene}</StageSubmitScope>;
 }

@@ -5,6 +5,7 @@ import { t } from '@/i18n';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { BeforeAfterMirrorStage } from '@/components/stages/BeforeAfterMirrorStage';
 import { StageRegistry, STAGE_REGISTRY } from '@/components/stages/StageRegistry';
+import { StageSubmitScope } from '@/components/stages/StageSubmitButton';
 import { ProjectBlockStageFlow } from '@/components/stages/ProjectBlockStageFlow';
 import { useProjectBlockStages } from '@/components/stages/useProjectBlockStages';
 import type { StageItem } from '@/components/stages/types';
@@ -77,6 +78,14 @@ const sort = {
   ],
 } satisfies StageItem;
 
+const slotBuilder = {
+  kind: 'slot_builder', layout: 'slots', prompt: '只占 2 号座',
+  slots: [{ id: 'one', label: '1 号座' }, { id: 'two', label: '2 号座' }],
+  locked_ids: [], target_ids: ['two'], reveal_term: '第二个位置', reveal_note: '换一个位置试试。',
+  wrong_hint: '试试 2 号座。',
+  warmup: { prompt: '先坐 1 号座', target_ids: ['one'], reveal_term: '第一个位置', reveal_note: '先练习点亮位置。' },
+} satisfies StageItem;
+
 function clickButton(name: string | RegExp) {
   fireEvent.click(screen.getByRole('button', { name }));
 }
@@ -135,6 +144,52 @@ describe('StageRegistry', () => {
 
     rerender(<StageRegistry stage={sort} stageNumber={2} {...events} />);
     expect(screen.getByRole('heading', { name: sort.prompt })).toBeTruthy();
+  });
+
+  it('directs a final scenario duel to the closing mirror', () => {
+    const events = callbacks();
+    render(<StageRegistry stage={duel} stageNumber={2} hasClosingMirror {...events} />);
+    clickButton(/先花金币/);
+    clickButton(/银币成色更差/);
+
+    expect(screen.queryByRole('button', { name: /继续下一幕/ })).toBeNull();
+    clickButton(t('查看我的认知对比 →'));
+    expect(events.onStageComplete).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      kind: 'scenario_duel', reasonId: 'purity', reasonCorrect: false,
+    }));
+  });
+
+  it('keeps a terminal slot-builder warmup within the scene and exposes just the terminal action', () => {
+    const events = callbacks();
+    const terminalLabel = t('继续学习下一步 →');
+    const scene = (submitted: boolean) => <StageSubmitScope action={{ label: terminalLabel, submitted }}>
+      <StageRegistry stage={slotBuilder} stageNumber={1} {...events} />
+    </StageSubmitScope>;
+    const { rerender } = render(scene(false));
+
+    clickButton(/1 号座/);
+    expect(screen.queryByRole('button', { name: terminalLabel })).toBeNull();
+    clickButton(/继续拼下一种/);
+    expect(events.onStageComplete).not.toHaveBeenCalled();
+    clickButton(/2 号座/);
+    clickButton(terminalLabel);
+    expect(events.onStageComplete).toHaveBeenCalledExactlyOnceWith({ kind: 'slot_builder', occupiedIds: ['two'] });
+
+    rerender(scene(true));
+    expect(screen.queryByRole('button', { name: terminalLabel })).toBeNull();
+    expect(screen.queryByRole('button', { name: /继续下一幕|继续拼下一种/ })).toBeNull();
+  });
+
+  it('uses the same terminal action for a fallback scene', () => {
+    const events = callbacks();
+    const terminalLabel = t('完成本幕 →');
+    render(<StageSubmitScope action={{ label: terminalLabel, submitted: false }}>
+      <StageRegistry stage={{ kind: 'custom_sandbox' }} stageNumber={1} {...events} />
+    </StageSubmitScope>);
+
+    expect(screen.queryByRole('button', { name: /继续学习/ })).toBeNull();
+    clickButton(terminalLabel);
+    expect(events.onStageComplete).toHaveBeenCalledExactlyOnceWith({ kind: 'degraded' });
   });
 
   it('uses the point card for a stage that cannot be completed', () => {
@@ -304,18 +359,18 @@ it('drops results for replaced stage IDs and keeps the atom mastery returned by 
   expect(result.current?.pitfalls).toEqual(pitfalls);
 });
 
-function renderStageFlow() {
+function renderStageFlow(content = lesson, nextStep?: () => void) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 
   function Flow() {
     const flow = useProjectBlockStages({
-      userId: 7, treeId: lesson.build, blockId: block.id, projectId: 17, atomId: atom.id, lesson,
+      userId: 7, treeId: lesson.build, blockId: block.id, projectId: 17, atomId: atom.id, lesson: content,
     });
     if (!flow) throw new Error('The test lesson must enter the v2 stage flow.');
     return <>
       <p>{flow.progress.index + 1} / {flow.progress.total}</p>
       <ProjectBlockStageFlow flow={flow} block={block} atom={atom} entries={[{ atom }]}
-        onFinish={() => undefined} onBack={() => undefined} onOpenAssessment={() => undefined}
+        hasNextStep={!!nextStep} onFinish={nextStep ?? (() => undefined)} onBack={() => undefined} onOpenAssessment={() => undefined}
         onSelectAtom={() => undefined} />
     </>;
   }
@@ -324,6 +379,46 @@ function renderStageFlow() {
     <div className="um-agent-scroll"><Flow /></div>
   </QueryClientProvider>);
 }
+
+it('advances again when revisiting a saved middle scene without resubmitting it', async () => {
+  vi.mocked(getStageSignals).mockResolvedValue(unscheduled);
+  vi.mocked(postStageSignal).mockResolvedValue(unscheduled);
+  renderStageFlow({ ...lesson, stages: [duel, slotBuilder] });
+
+  clickButton(/先花金币/);
+  clickButton(/银币的法定价值高于实际价值/);
+  clickButton(/继续下一幕/);
+  expect(await screen.findByRole('heading', { name: slotBuilder.warmup.prompt })).toBeTruthy();
+  await waitFor(() => expect(vi.mocked(postStageSignal).mock.calls
+    .filter(([, event]) => event.action === 'complete')).toHaveLength(1));
+
+  clickButton(/上一幕/);
+  expect(screen.getByRole('heading', { name: duel.prompt })).toBeTruthy();
+  await act(async () => clickButton(/继续下一幕/));
+  expect(screen.getByRole('heading', { name: slotBuilder.warmup.prompt })).toBeTruthy();
+  expect(vi.mocked(postStageSignal).mock.calls.filter(([, event]) => event.action === 'complete')).toHaveLength(1);
+});
+
+it('waits for a successful retry before advancing an unscheduled terminal duel once', async () => {
+  const next = vi.fn();
+  vi.mocked(getStageSignals).mockResolvedValue(unscheduled);
+  let attempts = 0;
+  vi.mocked(postStageSignal).mockImplementation(async (_context, event) => {
+    if (event.action === 'complete' && ++attempts === 1) throw new Error('offline');
+    return unscheduled;
+  });
+  renderStageFlow({ ...lesson, stages: [duel] }, next);
+  clickButton(/先花金币/);
+  clickButton(/银币成色更差/);
+  clickButton(t('继续学习下一步 →'));
+  expect(await screen.findByRole('alert')).toBeTruthy();
+  expect(next).not.toHaveBeenCalled();
+  expect(screen.queryByRole('button', { name: t('继续学习下一步 →') })).toBeNull();
+  clickButton(t('重试'));
+  await waitFor(() => expect(next).toHaveBeenCalledTimes(1));
+  expect(attempts).toBe(2);
+  expect(screen.queryByRole('alert')).toBeNull();
+});
 
 describe('BeforeAfterMirrorStage in the Focus flow', () => {
   it('does not invent a first answer, verified ability or scheduled review for a skipped stage', () => {
@@ -363,7 +458,7 @@ describe('BeforeAfterMirrorStage in the Focus flow', () => {
 
     clickButton(/藏起美元，花本币/);
     clickButton('劣币是指磨损严重的低成色铸币。');
-    clickButton(/完成检验/);
+    clickButton(t('完成检验，查看我的认知对比 →'));
 
     expect(screen.getByText('3 / 3')).toBeTruthy();
     const before = screen.getByText(/你的第一直觉/).parentElement as HTMLElement;

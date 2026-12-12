@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { InlineTerms } from './InlineTerms';
+import { StageSubmitButton } from './StageSubmitButton';
 import type { AssetSortResult, AssetSortScript, StageProps } from './types';
 import './AssetSortStage.css';
 
@@ -67,10 +68,10 @@ export function AssetSortStage({ stage, initialResult, nextStageKind, onStageCom
         {message.correct ? '✅ ' : '❌ '}{message.text}
       </p>}
       <div className="stage-action-dock">
-        <button type="button" className="stage-primary emerald" disabled={!allPlaced}
+        <StageSubmitButton className="stage-primary emerald" disabled={!allPlaced}
           onClick={() => onStageComplete({ kind: 'asset_sort', placements, firstPlacement })}>
-          {nextStageKind ? '完成归类，继续下一幕 →' : '完成归类，返回知识图谱 →'}
-        </button>
+          {nextStageKind ? '完成归类，继续下一幕 →' : '完成归类 →'}
+        </StageSubmitButton>
       </div>
     </section>
   );

@@ -120,6 +120,7 @@ export interface TeachingGuidance {
 }
 export interface ProjectBlockStageProgress {
   status: 'partial' | 'initial' | 'due' | 'mastered';
+  completed_step_ids?: number[];
   review_due_at?: string;
   review_atom_id?: number;
 }

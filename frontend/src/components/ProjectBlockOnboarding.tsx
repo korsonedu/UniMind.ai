@@ -2,7 +2,7 @@ import { Fragment, useEffect, useId, useMemo, useRef, useState, type ReactNode }
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { t, useLocale } from '@/i18n';
 import { getBlockStudySourceScope } from '@/lib/blockStudyResources';
-import { compactStepTitle, getBlockStudySteps, preferredStudyEntry } from '@/lib/blockStudySteps';
+import { compactStepTitle, getBlockStudySteps, nextIncompleteStudyStep, preferredStudyEntry } from '@/lib/blockStudySteps';
 import { atomMicroLessonQueryKey, getBlockResources, reportLearnerSignal, zenMicroLessonStyle } from '@/lib/knowledgeBuilderApi';
 import type { AdaptedBlock } from '@/lib/knowledgeBuilderLayout';
 import { useAuthStore } from '@/store/useAuthStore';
@@ -74,9 +74,7 @@ export function ProjectBlockOnboarding({
 
   const isOutstanding = (index: number) => !completedStepIndices.has(index) && !skippedStepIndices.has(index);
   const advance = (index: number) => {
-    const later = groups.findIndex((_, candidate) => candidate > index && !skippedStepIndices.has(candidate));
-    const earlier = groups.findIndex((_, candidate) => candidate !== index && isOutstanding(candidate));
-    const next = later === -1 ? earlier : later;
+    const next = nextIncompleteStudyStep(groups.length, index, completedStepIndices, skippedStepIndices);
     onStepChange(next === -1 ? index : next, { complete: index, finish: next === -1 });
   };
   if (!groups.length) return <section className="um-zen-stream" aria-label={t('本块学习流')}>
@@ -99,8 +97,8 @@ export function ProjectBlockOnboarding({
       const alignedCount = active
         ? getBlockStudySourceScope(resources.data?.source_alignments ?? [], atom?.id, true).alignments.length
         : 0;
-      const canSkipNext = index + 2 < groups.length && isOutstanding(index + 1) && !skippedStepIndices.has(index + 2);
-      const canFinish = index === groups.length - 1 && !groups.some((_, candidate) => candidate !== index && isOutstanding(candidate));
+      const canSkipNext = index + 2 < groups.length && isOutstanding(index + 1) && isOutstanding(index + 2);
+      const canFinish = !groups.some((_, candidate) => candidate !== index && isOutstanding(candidate));
       const advanceAction = (primary: boolean, quickCheckCorrect = false) => <button ref={advanceButton} type="button"
         className={`um-agent-button ${primary ? 'um-agent-button-primary um-zen-primary' : 'um-zen-secondary'}`}
         aria-keyshortcuts="Space Enter" onClick={() => advance(index)}>
