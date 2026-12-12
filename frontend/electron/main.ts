@@ -1,5 +1,5 @@
 import { nt, setNativeLanguage, getNativeLanguage } from './language';
-import { app, BrowserWindow, Menu, clipboard, dialog, session, ipcMain, Notification, nativeImage, protocol, powerMonitor, globalShortcut, screen, shell, Tray, type MenuItemConstructorOptions } from 'electron';
+import { app, BrowserWindow, Menu, clipboard, dialog, session, ipcMain, Notification, nativeImage, protocol, powerMonitor, globalShortcut, screen, Tray, type MenuItemConstructorOptions } from 'electron';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
