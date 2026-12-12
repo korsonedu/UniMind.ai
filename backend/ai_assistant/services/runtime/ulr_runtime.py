@@ -16,6 +16,7 @@ from ai_engine.service import AICallError, AIEngine
 from ai_engine.tool_run import ToolReferenceError, ToolRunCoordinator
 from users.feature_access import has_learning_feature
 from ai_assistant.prompt_sync import load_xiaoyu_image_prompt
+from ai_assistant.services.decision.quick_qa import quick_qa_tools
 from ai_assistant.services.decision.teaching_reply import teaching_turn_instructions
 from ai_assistant.services.facts import teaching_sidecar
 from ai_assistant.services.facts.asset_citations import asset_citations, tool_citation_rows
@@ -145,11 +146,13 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
     deadline = started_at + 120
     local_codex = instance_codex_config() is not None
     local_visual_review = local_codex and getattr(settings, 'UNIMIND_LEARNING_VISUAL_REVIEW_ENABLED', False)
-    image_revision = settings.UNIMIND_XIAOYU_HTML_ARTIFACTS_ENABLED and bool(CODE_IMAGE_REVISION.search(message))
-    image_request = settings.UNIMIND_XIAOYU_HTML_ARTIFACTS_ENABLED and (
+    current = task_message(user, chat_context, message)
+    quick_qa = current.metadata.get('interaction_mode') == 'quick_qa'
+    quick_tools = quick_qa_tools(message) if quick_qa else None
+    image_revision = not quick_qa and settings.UNIMIND_XIAOYU_HTML_ARTIFACTS_ENABLED and bool(CODE_IMAGE_REVISION.search(message))
+    image_request = not quick_qa and settings.UNIMIND_XIAOYU_HTML_ARTIFACTS_ENABLED and (
         image_revision or bool(CODE_IMAGE_REQUEST.search(message)))
     image_review = image_request and settings.UNIMIND_XIAOYU_ARTIFACT_REVIEW_ENABLED
-    current = task_message(user, chat_context, message)
     task = selected_task(user, chat_context, current)
     if (current.metadata.get('learning_activity') or {}).get('kind') == 'task' and task is None:
         raise ULRTurnUnavailable('原任务的评阅或权限已变化，请重新打开任务。')
@@ -182,7 +185,7 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
         emit({'type': 'thinking_stage', 'stage': 'tools'})
     source_context = task_context_data(user, chat_context, message, history_limit=0)
     history, history_window_evicted, referenced_source = scoped_history_window(
-        user, current, set(source_context['note_versions']), include_continuation=not task,
+        user, current, set(source_context['note_versions']), include_continuation=not task and not quick_qa,
         include_workbench=workbench is not None, recall_message=message,
     )
     citation_rows = list(source_context.get('note_citations', ()))
@@ -191,7 +194,7 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
     resolution = resolve_reply(continuation, message) if continuation else None
     acknowledge = (short_reply(message) in ACKNOWLEDGEMENTS and not any(current.metadata.get(key)
         for key in ('note_attachments', 'note_selection', 'chat_images', 'external_video_context', 'learning_activity', 'course_context')))
-    if continuation == {} and acknowledge and workbench is None:
+    if not quick_qa and continuation == {} and acknowledge and workbench is None:
         return ('Okay.' if english else '好。'), [], None, None, None, {}
     prototype_prompts = {}
     initial_group = ''
@@ -216,6 +219,8 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
         include_memory = uses_learning_memory(route_message) and has_learning_feature(user, 'full.report')
         memory = context_memory(user, chat_context)
         tools = course_tools(user)
+        if quick_qa:
+            tools = [tool for tool in tools if tool['function']['name'] in quick_tools]
         available_tools = tools
         groups, registry = {}, {}
         policy = {'operation': 'assistant.chat.planner.learning', 'max_requests': 4,
@@ -230,7 +235,7 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
             workbench_tools = include_workbench_tools([], workbench_executor, 'planner')
         context = build_context(user, route_message, recent_messages=recent, chat_context=chat_context, ulr=True,
                                 workbench_tools=workbench_tools, history_window_evicted=history_window_evicted,
-                                exact_history_reference=bool(referenced_source))
+                                exact_history_reference=bool(referenced_source), quick_tools=quick_tools)
         prompt = context['system_prompt']
         turn_context, include_memory = context['turn_context'], context['include_memory']
         if teaching_instructions := teaching_turn_instructions(message).strip():
@@ -258,6 +263,10 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
                     'search_workbench_sources 或 read_workbench_source_chunks。')
             elif selected_sources := workbench.context(message):
                 turn_context['workbench'] = selected_sources
+    if quick_qa:
+        prompt += (Path(settings.BASE_DIR) / 'prompts/ai_assistant/bots/xiaoyu/quick_qa.txt').read_text()
+        if quick_context := current.metadata.get('quick_context'):
+            turn_context['quick_context'] = quick_context
     turn_context['interface_language'] = 'English' if english else 'Simplified Chinese'
     if review:
         turn_context['review'] = review
@@ -281,7 +290,7 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
     scoped_sources = source_context['notes'] or course_context
     pace = None
     direct_interaction = []
-    if not (task or scoped_sources or course_visual or workbench
+    if not (quick_qa or task or scoped_sources or course_visual or workbench
             or re.search(r'题库|讲稿|课件|笔记|站内|transcript|question bank|(?:用|按|基于).{0,10}(?:我[的给发贴]|原文|附件|指定材料)', message, re.I)):
         if VISUAL_DEMO_REQUEST.search(message):
             if (INTERACTION_REQUEST_START.match(message)
@@ -303,7 +312,7 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
         deadline = started_at + 90
     buffer_reply = bool(review or scoped_sources or memory_items or continuation or workbench is not None or image_request)
     permission_snapshot = permitted_tools(user, chat_context), planning_for_chat(user, chat_context)
-    if not exercise_only and permission_snapshot[1]:
+    if not exercise_only and permission_snapshot[1] and not quick_qa:
         turn_context['instructions'].append('本轮需要调整项目安排时，读完必要资料后单独调用 plan_learning_project 准备计划，或单独用 '
                    'set_learning_followup 安排跟进、暂停、恢复或结束项目。工具返回准备回执后，简短说明并结束本轮。'
                    '从已选图谱准备学习路径时，单独提交 manage_learning_knowledge 的 from_build。'
@@ -326,7 +335,8 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
     tool_transcript = []
     local_practice = compile_practice_request(message) if not task and not source_context['notes'] else None
     practice_request = not task and (
-        local_practice is not None or practice_card_request(message) is not None or (
+        (quick_qa and 'get_practice_questions' in quick_tools)
+        or local_practice is not None or practice_card_request(message) is not None or (
             not re.search(r'诊断|diagnos', message, re.I) and (
                 ('知识点' in message and (EXERCISE_REQUEST.search(message)
                     or re.search(r'给(?:我)?(?:一|几|两|\d+)道[^。！？\n]*练习题', message)))
@@ -468,6 +478,9 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
         check_active()
         if monotonic() >= deadline:
             raise ULRTurnUnavailable()
+        if quick_qa and (name not in quick_tools and name not in available_programs and name != 'find_learning_tools'
+                         or name == KNOWLEDGE_TOOL and arguments.get('action') == 'probe'):
+            return json.dumps({'error': '本轮未授权该学习操作。'}, ensure_ascii=False)
         if name in stopped_verifications:
             return json.dumps({'error': '本轮已结束此工具的校验。'}, ensure_ascii=False)
         if focused_repair and name == 'build_learning_experiment':
@@ -841,7 +854,7 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
             forced_tools = []
         elif forced_tools and not card_reply:
             offered = forced_tools
-        elif not (task or project_change or program_phase or card_reply) and len(offered) < 8:
+        elif not (quick_qa or task or project_change or program_phase or card_reply) and len(offered) < 8:
             offered = [*offered, CONTINUATION_TOOL]
         if standalone_artifact and not local_round and not program_phase:
             offered, advertised_programs = [], []

@@ -3,6 +3,7 @@ import { ArrowUp, ArrowUpRight, Plus, X } from '@phosphor-icons/react';
 import ChatBubble from '@/components/ChatBubble';
 import { Button } from '@/components/ui/button';
 import { t, useLocale } from '@/i18n';
+import type { FloatingContext } from '@/lib/desktop';
 import { useSystemStore } from '@/store/useSystemStore';
 import { useXiaoYuChat } from './xiaoYuChatContext';
 
@@ -13,7 +14,9 @@ export function XiaoYuFloating() {
   const { bot, input, setInput, loading, waitingForReply, messages, bindScrollPane, doSend, handleReset } = chat;
   const sendShortcut = useSystemStore(state => state.sendShortcut);
   const [image, setImage] = useState<string>();
+  const [quickContext, setQuickContext] = useState<FloatingContext['quickContext']>();
   const sentImage = useRef<string | undefined>(undefined);
+  const sentContext = useRef<FloatingContext['quickContext']>(undefined);
   const composer = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => desktop?.onFloatingContext?.(context => {
@@ -26,15 +29,22 @@ export function XiaoYuFloating() {
       });
     }
     if (context.image) setImage(context.image);
+    if (context.quickContext) setQuickContext(context.quickContext);
     composer.current?.focus();
   }), [desktop, setInput]);
 
   useLayoutEffect(() => {
     setPageHooks({
-      getExtraPayload: () => sentImage.current ? { images: [sentImage.current] } : {},
+      getExtraPayload: () => ({
+        interaction_mode: 'quick_qa',
+        ...(sentImage.current ? { images: [sentImage.current] } : {}),
+        ...(sentContext.current ? { quick_context: sentContext.current } : {}),
+      }),
       onDone: () => {
         const attached = sentImage.current;
+        const source = sentContext.current;
         setImage(current => current === attached ? undefined : current);
+        setQuickContext(current => current === source ? undefined : current);
       },
     });
     return () => setPageHooks(null);
@@ -44,6 +54,7 @@ export function XiaoYuFloating() {
   const send = () => {
     if (!canSend) return;
     sentImage.current = image;
+    sentContext.current = quickContext;
     void doSend(input.trim() || t('请帮我分析这张图片。'));
   };
 
@@ -51,7 +62,7 @@ export function XiaoYuFloating() {
     <header className="flex shrink-0 items-center gap-2 border-b px-3 py-2">
       <h1 className="mr-auto text-sm font-semibold">{t('小宇')}</h1>
       <Button size="icon" variant="ghost" aria-label={t('新对话')} title={t('新对话')} disabled={!bot || loading}
-        onClick={() => { handleReset(false); setImage(undefined); composer.current?.focus(); }}>
+        onClick={() => { handleReset(false); setImage(undefined); setQuickContext(undefined); composer.current?.focus(); }}>
         <Plus size={17} />
       </Button>
       <Button size="sm" variant="ghost" disabled={loading}

@@ -181,7 +181,7 @@ def _planned_project_data(learning):
 
 
 def build_context(user, message, recent_messages=None, chat_context=None, *, ulr=False, workbench_tools=(),
-                  history_window_evicted=False, exact_history_reference=False):
+                  history_window_evicted=False, exact_history_reference=False, quick_tools=None):
     from users.learning import cohort_info
     from ai_assistant.services.learning_experiments import VISUAL_DEMO_REQUEST
     cohort = cohort_info(user)
@@ -192,12 +192,13 @@ def build_context(user, message, recent_messages=None, chat_context=None, *, ulr
     allowed = [t for t in catalog if t['function']['name'] in names]
     if allowed:
         allowed.append(presentation_tool(user, chat_context))
-    executor = prototype_executor(user, chat_context, ulr=ulr)
+    executor = prototype_executor(user, chat_context, ulr=ulr) if quick_tools is None else None
     if executor:
         allowed.extend(executor._permitted_tool_definitions.values())
     # Runtime additions change the registry, not the underlying account authorization.
     from ai_assistant.services.decision.project_learning import turn_project_context, current_project, model_project_context
-    learning = turn_project_context(user, chat_context, private_probe_review=ulr)
+    learning = (turn_project_context(user, chat_context, private_probe_review=ulr)
+                if quick_tools is None or 'read_learning_project' in quick_tools else '')
     can_recall = bool(chat_context and allowed and settings.UNIMIND_LEARNING_MEMORY_CONNECTORS)
     if can_recall:
         allowed.extend({'type': 'function', 'function': {
@@ -206,20 +207,25 @@ def build_context(user, message, recent_messages=None, chat_context=None, *, ulr
                 ' 学习偏好和习惯可在有权限时通过 memory_items 读取。' if ulr and tool is RECALL_TOOL else ''),
             'parameters': tool['inputSchema'],
         }} for tool in (RECALL_TOOL, SOURCE_TOOL))
-    external_mcp_tools = external_mcp_tools_for_user(user) if (chat_context and allowed and mcp_client_enabled()) else []
+    external_mcp_tools = (external_mcp_tools_for_user(user)
+                          if quick_tools is None and chat_context and allowed and mcp_client_enabled() else [])
     if external_mcp_tools:
         allowed.extend(external_mcp_tools)
     allowed.extend(workbench_tools)
     authorization = [t for t in allowed if not t['function']['name'].startswith('session_')]
-    planning = planning_for_chat(user, chat_context)
+    planning = ((quick_tools is None or 'read_learning_project' in quick_tools)
+                and planning_for_chat(user, chat_context))
     if not planning:
         allowed = [tool for tool in allowed if tool['function']['name'] not in PROJECT_LEARNING_NAMES]
+    if quick_tools is not None:
+        allowed = [tool for tool in allowed if tool['function']['name'] in quick_tools]
     visual_request = executor.interaction_request if executor else ''
     routing_message = visual_request if VISUAL_DEMO_REQUEST.search(visual_request) else message
     memory = context_memory(user, chat_context)
     selected, groups, initial = grouped_tools(
         allowed, routing_message, recent_messages, project=planning, ulr=ulr, memory_available=bool(memory['items']),
         history_window_evicted=history_window_evicted, exact_history_reference=exact_history_reference,
+        reading_only=quick_tools is not None and 'read_learning_project' not in quick_tools,
     )
     prompt_dir = Path(settings.BASE_DIR) / 'prompts/ai_assistant/bots/xiaoyu'
     context = {
@@ -305,7 +311,7 @@ def build_context(user, message, recent_messages=None, chat_context=None, *, ulr
         if chat_context:
             _, current_message = current_project(user, chat_context)
             context['learning_activity'] = current_message.metadata.get('learning_activity')
-    if planning:
+    if planning and (quick_tools is None or 'plan_learning_project' in quick_tools):
         context['model_policy'].update(
             operation='assistant.chat.planner.learning',
             model=get_model_for_task('assistant.chat.planner.learning')['model'],

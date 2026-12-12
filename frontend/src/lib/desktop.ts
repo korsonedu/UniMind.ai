@@ -6,11 +6,22 @@ export interface DesktopLoginState {
   expiresAt?: number;
 }
 
+export interface FloatingContext {
+  text?: string;
+  image?: string;
+  quote?: string;
+  quickContext?: {
+    source: 'desktop_selection' | 'desktop_deep_link';
+    selected_text?: string;
+    page_title?: string;
+    page_url?: string;
+  };
+}
+
 export interface DesktopState {
   version: string;
   platform: string;
   preferences: { language?: '' | 'zh-CN' | 'en'; notifications: boolean; launchAtLogin?: boolean; quickEntry?: boolean; startupPage?: '/xiaoyu' | '/courses' | '/notes'; notifyChat?: boolean; notifyLearning?: boolean; floatingAssistant?: boolean; floatingCaptureScreen?: boolean; floatingPasteClipboard?: boolean; floatingSelectionBar?: boolean };
-  permissions?: { accessibility: boolean };
   downloads: { courseId: number; title: string; status: 'downloading' | 'paused' | 'ready' | 'failed'; receivedBytes: number; totalBytes: number; expiresAt?: number; error?: string }[];
   storage?: { usedBytes: number };
   learningSync?: { pending: number; rejected: number; error?: string };
@@ -21,7 +32,6 @@ export interface DesktopState {
 interface DesktopBridge {
   isFloatingWindow?: boolean;
   getState(): Promise<DesktopState>;
-  requestAccessibilityPermission?(): Promise<DesktopState>;
   getCodexStatus?(): Promise<{ available: boolean; loggedIn: boolean; version?: string; localProxyUrl?: string; error?: string }>;
   setCodexBridgeEnabled?(enabled: boolean): Promise<{ enabled: boolean; localProxyUrl?: string; token?: string }>;
   runCodexChatCompletion?(payload: unknown): Promise<unknown>;
@@ -43,7 +53,7 @@ interface DesktopBridge {
   checkForUpdates(): Promise<DesktopState>;
   installUpdate(): Promise<void>;
   openFloatingInMain?(conversationId?: string): Promise<void>;
-  onFloatingContext?(callback: (value: { text?: string; image?: string; quote?: string }) => void): () => void;
+  onFloatingContext?(callback: (value: FloatingContext) => void): () => void;
   onNavigate(callback: (route: string, noteText?: string) => void): () => void;
   onStateChanged(callback: (state: DesktopState) => void): () => void;
   onResume?(callback: (event: { reason: 'resume' | 'renderer-recovered' }) => void): () => void;

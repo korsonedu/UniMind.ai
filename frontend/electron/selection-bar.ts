@@ -1,18 +1,12 @@
-import { app, BrowserWindow, screen, type Point } from 'electron';
-import { execFile, spawn, type ChildProcess } from 'node:child_process';
-import path from 'node:path';
-import { createInterface } from 'node:readline';
+import { BrowserWindow, screen, type Point } from 'electron';
 import { getNativeLanguage, nt } from './language';
-import { nativeSelectionEnabled, selectionBarPosition, selectionGesture, selectionText } from './selection';
+import { selectionBarPosition, selectionText } from './selection';
 
 type Action = 'ask' | 'note';
 
 export class SelectionBar {
   private window?: BrowserWindow;
   private enabled = false;
-  private nativeEnabled = false;
-  private helper?: ChildProcess;
-  private nativeRead = Promise.resolve();
   private text = '';
   private generation = 0;
   private hideTimer?: NodeJS.Timeout;
@@ -20,75 +14,9 @@ export class SelectionBar {
   constructor(private readonly webPreferences: Electron.WebPreferences,
     private readonly onAction: (action: Action, text: string) => void) {}
 
-  get ownsWindow() { return !!this.window; }
-
-  configure(enabled: boolean, accessibility: boolean) {
+  configure(enabled: boolean) {
     if (this.enabled && !enabled) this.dismiss();
     this.enabled = enabled;
-    const nativeEnabled = nativeSelectionEnabled(process.platform, enabled, accessibility);
-    if (this.nativeEnabled === nativeEnabled) return;
-    this.nativeEnabled = nativeEnabled;
-    if (nativeEnabled) this.startHelper();
-    else {
-      this.dismiss();
-      this.helper?.kill();
-      this.helper = undefined;
-    }
-  }
-
-  private helperPath() {
-    return path.join(app.isPackaged ? path.dirname(process.execPath) : __dirname, 'selection-helper');
-  }
-
-  private startHelper() {
-    const helper = spawn(this.helperPath(), [], { stdio: ['pipe', 'pipe', 'ignore'] });
-    this.helper = helper;
-    helper.stdin.on('error', () => {});
-    const output = createInterface({ input: helper.stdout });
-    let start: Point | undefined;
-    const stopped = () => {
-      output.close();
-      if (this.helper === helper) this.helper = undefined;
-    };
-    helper.once('error', stopped);
-    helper.once('close', stopped);
-    output.on('line', line => {
-      if (this.helper !== helper) return;
-      if (line === 'key') { this.dismissForKey(); start = undefined; return; }
-      const [kind, x, y, clicks] = line.split(' ');
-      const point = { x: Number(x), y: Number(y) };
-      if (kind === 'down' || kind === 'dismiss') {
-        const overBar = this.contains(point);
-        if (!overBar) this.dismiss();
-        start = kind === 'down' && !overBar ? point : undefined;
-      } else if (kind === 'up') {
-        if (start && selectionGesture(start, point, Number(clicks)) && !BrowserWindow.getFocusedWindow()) {
-          const request = this.generation;
-          setTimeout(async () => {
-            if (request !== this.generation) return;
-            const text = await this.readNative();
-            if (request === this.generation && !BrowserWindow.getFocusedWindow()) void this.show(text, point);
-          }, 80);
-        }
-        start = undefined;
-      }
-    });
-  }
-
-  async readNative(): Promise<string> {
-    if (!this.nativeEnabled) return '';
-    const request = this.generation;
-    // A shortcut and a mouse gesture can request reads together. Restore the clipboard before the next read.
-    const read = this.nativeRead.then(() => {
-      if (!this.nativeEnabled || request !== this.generation) return '';
-      return new Promise<string>(resolve => {
-        execFile(this.helperPath(), ['--read'], { timeout: 800, maxBuffer: 64 * 1024 }, (error, stdout) => {
-          resolve(error ? '' : selectionText(stdout));
-        });
-      });
-    });
-    this.nativeRead = read.then(() => {});
-    return read;
   }
 
   private contains(point: Point) {

@@ -1,5 +1,65 @@
+import re
+from urllib.parse import urlsplit
+
 from rest_framework import serializers
 from .models import AIChatMessage, AgentMemory, Bot, Conversation
+
+
+class QuickContextInput(serializers.Serializer):
+    source = serializers.ChoiceField(choices=('browser_selection', 'desktop_selection', 'desktop_deep_link'))
+    page_title = serializers.CharField(required=False, allow_blank=True)
+    page_url = serializers.CharField(required=False, max_length=2048)
+    selected_text = serializers.CharField(required=False, allow_blank=True)
+
+    def to_internal_value(self, data):
+        if isinstance(data, dict):
+            for name in ('page_title', 'page_url', 'selected_text'):
+                if name in data and not isinstance(data[name], str):
+                    raise serializers.ValidationError({name: '请提供文本。'})
+        return super().to_internal_value(data)
+
+    def validate_page_title(self, value):
+        return self._text(value, 240)
+
+    def validate_selected_text(self, value):
+        return self._text(value, 4000)
+
+    def validate_page_url(self, value):
+        try:
+            url = urlsplit(value)
+            if (url.scheme in ('http', 'https') and url.hostname and url.username is None
+                    and url.password is None and not re.search(r'[\s\\\x00-\x1f\x7f]', value)):
+                # Accessing the port also validates its numeric range.
+                _ = url.port
+                return value
+        except ValueError:
+            pass
+        raise serializers.ValidationError('请提供有效的 HTTP 或 HTTPS 页面链接。')
+
+    @staticmethod
+    def _text(value, limit):
+        value = value[:limit]
+        if re.search(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\ud800-\udfff]', value):
+            raise serializers.ValidationError('文本含有无效字符。')
+        return value
+
+
+class ChatInteractionInput(serializers.Serializer):
+    interaction_mode = serializers.ChoiceField(choices=('quick_qa',), required=False)
+    quick_context = QuickContextInput(required=False)
+
+    def validate(self, attrs):
+        if 'quick_context' in attrs and attrs.get('interaction_mode') != 'quick_qa':
+            raise serializers.ValidationError({'quick_context': '来源上下文仅用于伴读轻量释疑。'})
+        return attrs
+
+
+def chat_interaction(data):
+    if 'interaction_mode' not in data and 'quick_context' not in data:
+        return {}
+    serializer = ChatInteractionInput(data=data)
+    serializer.is_valid(raise_exception=True)
+    return serializer.validated_data
 
 
 class BotSerializer(serializers.ModelSerializer):

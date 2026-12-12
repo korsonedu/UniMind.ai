@@ -1,5 +1,5 @@
 import { nt, setNativeLanguage, getNativeLanguage } from './language';
-import { app, BrowserWindow, Menu, clipboard, dialog, session, ipcMain, Notification, nativeImage, protocol, powerMonitor, globalShortcut, screen, shell, systemPreferences, type MenuItemConstructorOptions } from 'electron';
+import { app, BrowserWindow, Menu, clipboard, dialog, session, ipcMain, Notification, nativeImage, protocol, powerMonitor, globalShortcut, screen, shell, Tray, type MenuItemConstructorOptions } from 'electron';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -7,9 +7,10 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { OfflineLibrary, courseId } from './offline';
 import { DesktopUpdater } from './updater';
 import { DesktopAuth } from './auth';
-import { isLoopbackSource, sameOrigin, validResource, validSource } from './security';
+import { isLoopbackSource, parseAskLink, sameOrigin, validResource, validSource } from './security';
 import { SelectionBar } from './selection-bar';
-import { selectionEnabled } from './selection';
+import { selectionEnabled, selectionText as readSelectionText } from './selection';
+import type { FloatingContext } from '../src/lib/desktop';
 import {
   disableCodexBridge, getCodexStatus, runCodexChatCompletion, runCodexTask, setCodexBridgeEnabled,
 } from './codex-bridge';
@@ -34,39 +35,28 @@ let sourceUrl = '';
 let offline: OfflineLibrary;
 let updater: DesktopUpdater;
 let auth: DesktopAuth;
+let tray: Tray | undefined;
 let offlineWindow: BrowserWindow | null = null;
 const FLOATING_ROUTE = '/xiaoyu?compact=1';
-type FloatingContext = { text?: string; image?: string; quote?: string };
 let floatingWindow: BrowserWindow | null = null;
 let pendingFloatingContext: FloatingContext | undefined;
 let capturingScreen = false;
 let floatingRequest = 0;
 let quitting = false;
-let preferences = { language: '', notifications: false, launchAtLogin: false, quickEntry: true, startupPage: '/xiaoyu', notifyChat: true, notifyLearning: true, floatingAssistant: true, floatingCaptureScreen: false, floatingPasteClipboard: false, floatingSelectionBar: false };
+let preferences = { language: '', notifications: false, launchAtLogin: false, quickEntry: true, startupPage: '/xiaoyu', notifyChat: true, notifyLearning: true, floatingAssistant: true, floatingCaptureScreen: false, floatingPasteClipboard: false, floatingSelectionBar: true };
 const selectionBar = new SelectionBar(SECURE_WEB_PREFERENCES, (action, text) => {
-  if (action === 'ask') showFloating({ quote: text });
+  if (action === 'ask') askSelection(text);
   else navigate('/notes?new=1', text);
 });
-let lastAccessibility: boolean | undefined;
 const noticeTimes = new Map<string, number>();
 protocol.registerSchemesAsPrivileged([{ scheme: 'unimind-offline', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }]);
 
-function accessibilityPermission() {
-  return process.platform === 'darwin' ? systemPreferences.isTrustedAccessibilityClient(false) : undefined;
-}
-
 function syncSelectionBar() {
-  const accessibility = accessibilityPermission();
-  selectionBar.configure(!quitting && selectionEnabled(preferences), accessibility === true);
-  if (lastAccessibility !== accessibility) {
-    lastAccessibility = accessibility;
-    changed();
-  }
+  selectionBar.configure(!quitting && selectionEnabled(preferences));
 }
 
 function state() {
-  const accessibility = accessibilityPermission();
-  return { version: app.getVersion(), platform: process.platform, preferences: { ...preferences }, permissions: accessibility === undefined ? undefined : { accessibility }, downloads: offline?.list() || [], storage: offline?.storage() || { usedBytes: 0 }, learningSync: offline?.learningSync() || { pending: 0, rejected: 0 }, offlineSession: offline?.offlineSession() || null, update: updater?.state || { status: 'unconfigured' }, auth: auth?.state || { status: 'idle' } };
+  return { version: app.getVersion(), platform: process.platform, preferences: { ...preferences }, downloads: offline?.list() || [], storage: offline?.storage() || { usedBytes: 0 }, learningSync: offline?.learningSync() || { pending: 0, rejected: 0 }, offlineSession: offline?.offlineSession() || null, update: updater?.state || { status: 'unconfigured' }, auth: auth?.state || { status: 'idle' } };
 }
 function changed() {
   const next = state();
@@ -82,6 +72,15 @@ function applyLaunchAtLogin() {
   if (!app.isPackaged || !['darwin', 'win32'].includes(process.platform)) return;
   app.setLoginItemSettings({ openAtLogin: preferences.launchAtLogin });
 }
+function updateTray() {
+  tray?.setContextMenu(Menu.buildFromTemplate([
+    { label: nt('问小宇'), enabled: preferences.floatingAssistant, click: () => showFloating() },
+    { label: 'UniMind', click: showMain },
+    { type: 'separator' },
+    { role: 'quit', label: nt('退出 {0}', { 0: 'UniMind' }) },
+  ]));
+}
+
 function registerGlobalShortcuts() {
   globalShortcut.unregisterAll();
   if (preferences.quickEntry) {
@@ -99,11 +98,6 @@ function registerGlobalShortcuts() {
     && !globalShortcut.register('CommandOrControl+Shift+S', () => void captureForFloating())) console.warn('无法注册全局快捷键 CommandOrControl+Shift+S');
 }
 
-function maybeQuitAfterFloating() {
-  if (!quitting && process.platform !== 'darwin' && !mainWindows.size && !offlineWindow &&
-      (floatingWindow || selectionBar.ownsWindow) && !floatingWindow?.isVisible() && !capturingScreen) app.quit();
-}
-
 function floatingPage(url: string): boolean {
   if (!sameOrigin(sourceUrl, url)) return false;
   const { pathname, searchParams } = new URL(url);
@@ -115,6 +109,10 @@ function flushFloatingContext() {
   if (!pendingFloatingContext || !contents || contents.isLoadingMainFrame() || !floatingPage(contents.getURL())) return;
   contents.send('desktop:floating-context', pendingFloatingContext);
   pendingFloatingContext = undefined;
+}
+
+function askSelection(text: string) {
+  showFloating({ quote: text, quickContext: { source: 'desktop_selection', selected_text: text } });
 }
 
 function showFloating(context?: FloatingContext) {
@@ -148,7 +146,7 @@ function showFloating(context?: FloatingContext) {
       if (input.type === 'keyDown' && input.key === 'Escape') { event.preventDefault(); window.hide(); }
     });
     window.on('close', event => { if (!quitting) { event.preventDefault(); window.hide(); } });
-    window.on('hide', () => { pendingFloatingContext = undefined; maybeQuitAfterFloating(); });
+    window.on('hide', () => { pendingFloatingContext = undefined; });
     window.on('closed', () => { floatingWindow = null; pendingFloatingContext = undefined; });
     window.webContents.on('render-process-gone', () => { if (!window.isDestroyed()) window.destroy(); });
     void window.loadURL(target).catch(() => {});
@@ -185,14 +183,7 @@ function floatingImage(bytes: Buffer): string | undefined {
 async function toggleFloating() {
   if (!preferences.floatingAssistant || capturingScreen) return;
   const activeSelection = selectionBar.take();
-  if (activeSelection) { showFloating({ quote: activeSelection }); return; }
-  if (selectionEnabled(preferences)) {
-    syncSelectionBar();
-    const request = ++floatingRequest;
-    const text = await selectionBar.readNative();
-    if (request !== floatingRequest || quitting) return;
-    if (text && selectionEnabled(preferences)) { showFloating({ quote: text }); return; }
-  }
+  if (activeSelection) { askSelection(activeSelection); return; }
   if (floatingWindow?.isVisible()) { floatingWindow.hide(); return; }
   showFloating();
   if (!preferences.floatingPasteClipboard) return;
@@ -226,7 +217,7 @@ async function captureForFloating() {
   }
   if (request === floatingRequest && (image || wasVisible) && preferences.floatingCaptureScreen) {
     showFloating(image ? { image } : undefined);
-  } else maybeQuitAfterFloating();
+  }
 }
 
 function showMain() {
@@ -253,6 +244,11 @@ function navigate(route: string, noteText?: string) {
 }
 function deepLink(value: string) {
   if (auth?.receive(value)) { showMain(); return; }
+  if (value.startsWith('unimind://ask')) {
+    const context = parseAskLink(value);
+    if (context) showFloating(context);
+    return;
+  }
   try {
     const url = new URL(value);
     if (url.protocol !== 'unimind:' || url.username || url.password || url.port) return;
@@ -270,7 +266,7 @@ function openOffline(id?: number) {
     const guard = (event: Electron.Event, url: string) => { if (!url.startsWith('unimind-offline://library/')) event.preventDefault(); };
     offlineWindow.webContents.on('will-navigate', guard);
     offlineWindow.webContents.on('will-redirect', event => guard(event, event.url));
-    offlineWindow.on('closed', () => { offlineWindow = null; maybeQuitAfterFloating(); });
+    offlineWindow.on('closed', () => { offlineWindow = null; });
   }
   void offlineWindow.loadURL(target); offlineWindow.show();
 }
@@ -300,13 +296,6 @@ function installIPC() {
   const localCodexActions = new Set(['setCodexBridgeEnabled', 'runCodexChatCompletion', 'runCodexTask']);
   const handlers: Record<string, (value: unknown) => unknown> = {
     getState: () => state(),
-    requestAccessibilityPermission: async () => {
-      if (process.platform === 'darwin' && selectionEnabled(preferences) && !systemPreferences.isTrustedAccessibilityClient(true)) {
-        await shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility');
-      }
-      syncSelectionBar();
-      return state();
-    },
     getCodexStatus: async () => {
       const { localProxyUrl, ...status } = await getCodexStatus();
       return isLoopbackSource(sourceUrl) && localProxyUrl ? { ...status, localProxyUrl } : status;
@@ -352,6 +341,7 @@ function installIPC() {
       }
       applyLaunchAtLogin();
       registerGlobalShortcuts();
+      updateTray();
       changed(); return state();
     },
     notify,
@@ -542,7 +532,6 @@ function createMainWindow(): void {
     mainWindows.delete(window);
     if (!mainWindows.size) disableCodexBridge();
     if (mainWindow === window) mainWindow = [...mainWindows.keys()].pop() ?? null;
-    maybeQuitAfterFloating();
   });
   void window.loadURL(source).catch(() => {});
   if (!app.isPackaged) window.webContents.openDevTools({ mode: 'detach' });
@@ -568,7 +557,7 @@ function installContextMenu(window: BrowserWindow): void {
     if (preferences.floatingAssistant && mainWindows.has(window) && sameOrigin(sourceUrl, frameURL) &&
         formControlType !== 'input-password' && selectionText.trim()) {
       if (items.length) items.push({ type: 'separator' });
-      items.push({ label: nt('问小宇'), click: () => showFloating({ text: selectionText.trim().slice(0, 4000) }) });
+      items.push({ label: nt('问小宇'), click: () => askSelection(readSelectionText(selectionText)) });
     }
     if (linkURL && validResource(sourceUrl, linkURL, allowsDevelopment(sourceUrl))) {
       if (items.length) items.push({ type: 'separator' });
@@ -650,7 +639,7 @@ if (!gotLock) {
   let pendingDeepLink = process.argv.find(arg => arg.startsWith('unimind://')) || '';
   app.on('before-quit', () => {
     quitting = true;
-    selectionBar.configure(false, false);
+    selectionBar.configure(false);
     disableCodexBridge();
   });
   app.on('will-quit', () => globalShortcut.unregisterAll());
@@ -658,11 +647,11 @@ if (!gotLock) {
   app.on('second-instance', (_event, argv) => {
     const link = argv.find(arg => arg.startsWith('unimind://'));
     if (!desktopReady) { if (link) pendingDeepLink = link; return; }
-    showMain(); if (link) deepLink(link);
+    if (link) deepLink(link);
+    else showMain();
   });
-  app.on('window-all-closed', () => {
-    if (process.platform !== 'darwin') app.quit();
-  });
+  // Keep the tray and shortcuts available when the last window is closed.
+  app.on('window-all-closed', () => {});
   app.whenReady().then(async () => {
     sourceUrl = entryUrl();
     if (!validSource(sourceUrl, allowsDevelopment(sourceUrl))) throw new Error('桌面客户端只允许 HTTPS 站点或本机开发地址');
@@ -671,7 +660,7 @@ if (!gotLock) {
       if (saved && typeof saved === 'object' && !Array.isArray(saved)) {
         preferences = { ...preferences, ...Object.fromEntries(Object.entries(saved).filter(([key, value]) => validPreference(key, value))) };
       }
-    } catch { /* Defaults require explicit opt-in. */ }
+    } catch { /* Keep defaults if no saved preferences are available. */ }
     setNativeLanguage(preferences.language || app.getLocale());
     sourceUrl = entryUrl();
     offline = new OfflineLibrary(sourceUrl, changed, () => { offlineWindow?.close(); });
@@ -710,20 +699,21 @@ if (!gotLock) {
     });
     installMenu();
     installSecurity();
+    const trayIcon = nativeImage.createFromPath(path.join(__dirname, '../icons/128x128.png')).resize({ width: 18, height: 18 });
+    tray = new Tray(trayIcon);
+    tray.setToolTip('UniMind');
+    tray.on('click', () => void toggleFloating());
+    updateTray();
     app.setAboutPanelOptions({ applicationName: 'UniMind', applicationVersion: app.getVersion() });
-    createMainWindow();
     desktopReady = true;
     applyLaunchAtLogin();
     registerGlobalShortcuts();
     syncSelectionBar();
-    if (process.platform === 'darwin') {
-      app.on('browser-window-focus', syncSelectionBar);
-      setInterval(() => { if (selectionEnabled(preferences) && !quitting) syncSelectionBar(); }, 1500).unref();
-    }
     if (app.isPackaged && !previewMode()) {
       setTimeout(() => { void updater.check(); }, 8000).unref();
     }
     if (pendingDeepLink) { deepLink(pendingDeepLink); pendingDeepLink = ''; }
+    if (!mainWindow && !floatingWindow) createMainWindow();
     app.on('activate', () => {
       showMain();
     });

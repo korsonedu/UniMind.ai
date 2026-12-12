@@ -17,6 +17,7 @@ from rest_framework.response import Response
 from ai_assistant.models import (
     AIChatMessage, Conversation, TeachingDecisionLog, chat_receipt_deleted, mark_runtime_requests_deleted,
 )
+from ai_assistant.serializers import chat_interaction
 from ai_assistant.services.language import request_language
 from ai_assistant.services.title_generator import schedule_conversation_title, sync_generate_title
 from ai_assistant.services.memory_service import extract_memories_async
@@ -172,6 +173,7 @@ def complete_turn(request, bot, conversation_id, message, emit, *, course_contex
         _workbench_source_ids, _workbench_user,
     )
     user = request.user
+    interaction = chat_interaction(request.data)
     if ulr and standalone_ulr() and connection.vendor == 'sqlite' and request.data.get('request_id'):
         try:
             request_id = UUID(str(request.data['request_id']))
@@ -233,7 +235,8 @@ def complete_turn(request, bot, conversation_id, message, emit, *, course_contex
                 notes, sources = prepare_note_context(user, bot, conversation_id, message,
                     request.data.get('note_ids'), request.data.get('note_selection', ''))
                 metadata = {**note_message_metadata(notes, sources, request.data.get('note_selection', '')),
-                            **learning_activity_metadata(request, conversation_id), 'ui_language': request_language(request),
+                            **learning_activity_metadata(request, conversation_id), **interaction,
+                            'ui_language': request_language(request),
                             'runtime_request_id': str(reservation.request_id), 'trace_id': trace_id}
                 if course_context:
                     metadata['course_context'] = course_context

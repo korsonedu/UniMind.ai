@@ -1,3 +1,34 @@
+import type { FloatingContext } from '../src/lib/desktop';
+import { selectionText } from './selection';
+
+export function parseAskLink(value: string): FloatingContext | undefined {
+  if (!value.startsWith('unimind://ask?') || value.length > 65536 || /[\s#\\]/.test(value)) return;
+  try {
+    // URLSearchParams replaces malformed UTF-8 instead of rejecting it.
+    decodeURIComponent(value);
+    const { searchParams } = new URL(value);
+    for (const key of searchParams.keys()) {
+      if (!['text', 'title', 'url'].includes(key) || searchParams.getAll(key).length !== 1) return;
+    }
+    const text = selectionText(searchParams.get('text'));
+    const title = Array.from(searchParams.get('title')?.trim() ?? '').slice(0, 240).join('');
+    const page = searchParams.get('url');
+    if (!text || /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(text + title)) return;
+    if (page) {
+      const target = new URL(page);
+      if (page.length > 2048 || /[\s\\]/.test(page) || !/^https?:\/\//i.test(page)
+        || !target.hostname || target.username || target.password) return;
+    }
+    return {
+      text,
+      quickContext: { source: 'desktop_deep_link', selected_text: text,
+        ...(title ? { page_title: title } : {}), ...(page ? { page_url: page } : {}) },
+    };
+  } catch {
+    return;
+  }
+}
+
 function isLocalHost(hostname: string): boolean {
   return ['localhost', '127.0.0.1', '[::1]'].includes(hostname);
 }

@@ -27,7 +27,7 @@ from .services.runtime.workbench_grounding import (
     WorkbenchGrounding, active_sources, include_workbench_tools, is_personal_space,
     parse_source_ids, workbench_citation_metadata,
 )
-from .serializers import AIChatMessageSerializer, AgentMemorySerializer, BotSerializer, ConversationSerializer
+from .serializers import AIChatMessageSerializer, AgentMemorySerializer, BotSerializer, ConversationSerializer, chat_interaction
 from .utils import get_student_academic_context
 from .views_projects import ProjectAssignmentSerializer, add_project_context, save_new_conversation_project, learning_activity_metadata
 from notes.context import prepare_note_context, conversation_uses_notes
@@ -125,6 +125,7 @@ def _chat_request_fingerprint(user, data, bot):
         'conversation_id': str(data.get('conversation_id') or ''),
         'note_ids': data.get('note_ids'), 'note_selection': data.get('note_selection', ''),
     }
+    request_content.update(chat_interaction(data))
     if 'course_context' in data:
         request_content['course_context'] = data['course_context']
     if external_context := data.get('external_video_context'):
@@ -389,11 +390,12 @@ class AIChatView(APIView):
         bot = Bot.objects.filter(pk=bot_id, is_xiaoyu=True, is_active=True).first()
         if not bot:
             return Response({'error': 'Bot not found'}, status=404)
+        interaction = chat_interaction(request.data)
         source_ids = _workbench_source_ids(request, bot)
         from .services.course_context import prepare_course_context
         from .services.dsh_xiaoyu import dsh_handoff_enabled, polling_response
         external_video_context = prepare_external_video_context(request, bot, conversation_id)
-        ulr = ulr_enabled()
+        ulr = ulr_enabled() or interaction.get('interaction_mode') == 'quick_qa'
         user_llm_config = active_user_llm_config()
         if ulr or (not user_llm_config and dsh_handoff_enabled(request.user, bot, conversation_id)
                    and not _requires_workbench_runtime(request, bot, conversation_id, source_ids)):
@@ -599,13 +601,14 @@ class AIChatStreamView(APIView):
         bot = Bot.objects.filter(pk=bot_id, is_xiaoyu=True, is_active=True).first()
         if not bot:
             return Response({'error': 'Bot not found'}, status=404)
+        interaction = chat_interaction(request.data)
         source_ids = _workbench_source_ids(request, bot)
         from .services.course_context import prepare_course_context, course_context_text, course_visual_messages
         external_video_context = prepare_external_video_context(request, bot, conversation_id)
         course_context = (prepare_course_context(request, bot, conversation_id)
                           if external_video_context is None else None)
 
-        ulr = ulr_enabled()
+        ulr = ulr_enabled() or interaction.get('interaction_mode') == 'quick_qa'
         # Legacy DSH does not carry the per-turn workbench source registry.
         user_llm_config = active_user_llm_config()
         if ulr or (not user_llm_config and settings.UNIMIND_DSH_XIAOYU_ENABLED

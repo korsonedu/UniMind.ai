@@ -8,9 +8,9 @@ directories:
 files:
   - dist/main.cjs
   - dist/preload.cjs
+  - icons/128x128.png
   - package.json
 asar: true
-afterPack: ./scripts/build-selection-helper.cjs
 mac:
   category: public.app-category.education
   target:

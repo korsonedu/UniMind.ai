@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
+import type { FloatingContext } from '../src/lib/desktop';
 import { selectionEnabled, selectionGesture, selectionText } from './selection';
 
 const invoke = (method: string, ...args: unknown[]) => ipcRenderer.invoke(`desktop:${method}`, ...args);
@@ -21,7 +22,6 @@ ipcRenderer.on('desktop:resume', (_event, value: { reason: 'resume' | 'renderer-
   else for (const callback of resumeListeners) callback(value);
 });
 const isFloatingWindow = process.argv.includes('--unimind-floating-window');
-type FloatingContext = { text?: string; image?: string; quote?: string };
 let pendingFloatingContext: FloatingContext | undefined;
 const floatingListeners = new Set<(value: FloatingContext) => void>();
 if (isFloatingWindow) ipcRenderer.on('desktop:floating-context', (_event, value: FloatingContext) => {
@@ -62,7 +62,6 @@ window.addEventListener('mouseup', event => {
 contextBridge.exposeInMainWorld('unimindDesktop', {
   isFloatingWindow,
   getState: () => invoke('getState'),
-  requestAccessibilityPermission: () => invoke('requestAccessibilityPermission'),
   getCodexStatus: () => invoke('getCodexStatus'),
   setCodexBridgeEnabled: (enabled: boolean) => invoke('setCodexBridgeEnabled', enabled),
   runCodexChatCompletion: (payload: unknown) => invoke('runCodexChatCompletion', payload),
