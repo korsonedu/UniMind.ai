@@ -3,7 +3,9 @@ import re
 
 from ai_engine.tool_router import classify_intent_keywords
 
-from ai_assistant.services.learning_experiments import EXPERIMENT_BUILDERS, EXERCISE_REQUEST, VISUAL_DEMO_REQUEST
+from ai_assistant.services.learning_experiments import (
+    EXPERIMENT_BUILDERS, EXERCISE_REQUEST, LESSON_EXPERIMENT_PREFIXES, VISUAL_DEMO_REQUEST,
+)
 from .ulr_continuation import CONTINUATION_NAME, SHORT_ACCEPTANCES, short_reply
 
 
@@ -78,6 +80,32 @@ def ulr_tool_sort_key(tool):
     name = tool['function']['name']
     control_tool = name in {'find_learning_tools', CONTINUATION_NAME}
     return control_tool, ULR_READ_TOOL_PRIORITY.get(name, len(ULR_READ_TOOL_PRIORITY)), name
+
+
+def micro_lesson_tools(allowed, message):
+    """Narrow an authorized block turn to the action explicitly selected in the lesson."""
+    if message.startswith(LESSON_EXPERIMENT_PREFIXES):
+        return [t for t in allowed if t['function']['name'] in EXPERIMENT_BUILDERS], 'authoring'
+
+    if message.startswith('【讲给小宇听】\n知识块：'):
+        header, separator, _ = message.partition('\n\n【我的解释】\n')
+    elif message.startswith('【Explain it to XiaoYu】\nBlock: '):
+        header, separator, _ = message.partition('\n\n【My explanation】\n')
+    else:
+        return None
+    if not separator:
+        return None
+
+    # A student's own example may mention exercises, tools or IDs. Only the card reference
+    # above the explanation belongs to the handoff. The executor checks ownership again.
+    reference = re.fullmatch(r'(?:实验 ID：|Experiment ID: )([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})',
+                             header.splitlines()[-1])
+    reader = next((t for t in allowed if t['function']['name'] == 'read_learning_experiment'), None)
+    if not reference or not reader:
+        return [], 'teach_back'
+    parameters = {'type': 'object', 'additionalProperties': False, 'required': ['experiment_id'],
+                  'properties': {'experiment_id': {'type': 'string', 'enum': [reference[1]]}}}
+    return [{**reader, 'function': {**reader['function'], 'parameters': parameters}}], 'teach_back'
 
 
 def grouped_tools(allowed, message, recent_messages=None, project=False, *, ulr=False,

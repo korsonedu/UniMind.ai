@@ -17,12 +17,17 @@ export function DiagramAnatomyStage({
     setSeen(previous => new Set([...previous, id]));
   }
 
-  function selectCanvasItem(id: string) {
-    const part = stage.parts.slice().reverse().find(part => part.highlight_ids.includes(id));
-    if (part) selectPart(part.id);
-  }
+  const partByItem = new Map(stage.parts.flatMap(part => part.highlight_ids.map(id => [id, part.id] as const)));
+  // A shared example keeps the current explanation when several parts highlight it.
+  for (const id of active.highlight_ids) partByItem.set(id, active.id);
 
-  const canvasProps = { ariaLabel: stage.title, highlights: active.highlight_ids, onToggle: selectCanvasItem };
+  const items = stage.layout === 'node_edge' ? stage.canvas_data.nodes : stage.canvas_data.slots;
+  const canvasProps = {
+    ariaLabel: stage.title,
+    highlights: active.highlight_ids,
+    lockedIds: items.filter(item => !partByItem.has(item.id)).map(item => item.id),
+    onToggle: (id: string) => selectPart(partByItem.get(id)!),
+  };
 
   return (
     <GoldenStage stageNumber={stageNumber} label="零件拆解台" title={stage.title} lead={stage.lead} terms={stage.inline_terms}>

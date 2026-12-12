@@ -94,7 +94,8 @@ def test_seed_publishes_skeleton_then_only_b01_can_be_studied(
         assert all(row['materialization_status'] == 'skeleton' and not row['steps'] for row in response.data['blocks'])
         observed_ids.update((row['code'], row['id']) for row in response.data['blocks'])
 
-    build = streaming_tree(project=project, before_entry=before_entry)
+    requests = []
+    build = streaming_tree(project=project, before_entry=before_entry, model_requests=requests)
     assert build.status == 'STREAMING'
     assert build.current_stage == 'streaming_blocks'
     assert (build.completed_blocks, build.planned_blocks) == (1, 5)
@@ -114,11 +115,15 @@ def test_seed_publishes_skeleton_then_only_b01_can_be_studied(
     assert lesson.hook_summary == entry_lesson['hook_summary']
     assert lesson.stage_script['protocol_version'] == CURRENT_STAGE_PROTOCOL
     assert lesson.stage_script['stages'][0]['kind'] == 'diagram_anatomy'
-    warmed = auth_client.get(f'/{build.pk}/atoms/{first_atom.pk}/micro-lesson/').data
+    lesson_url = f'/{build.pk}/atoms/{first_atom.pk}/micro-lesson/'
+    warmed = auth_client.get(lesson_url).data
     assert warmed['id'] == lesson.pk
     assert warmed['style'] == 'balanced'
     assert warmed['prefer_micro_lesson_view'] is True
     assert warmed['stages'] == lesson.stage_script['stages']
+    assert not warmed.get('teaching_plan')
+    assert auth_client.post(lesson_url, {}, format='json').data == warmed
+    assert [name for name, _, _ in requests] == ['streaming_seed', 'streaming_entry']
     assert lesson.scenario_decision == entry_lesson['scenario_decision']
     diagram, comparison = lesson.visuals
     assert diagram['type'] == 'concept_diagram'

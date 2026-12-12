@@ -143,6 +143,22 @@ SCHEMAS = {
 
 
 def schema_for(name, context):
+    if name == 'atom_micro_lesson_plan':
+        from .stage_dto_adapter import STAGE_GENERATION_MODELS
+
+        return obj(dict(
+            knowledge_logic=obj(dict(
+                type=enum('整体与部分', '并列比较', '多条件综合判断', '状态变化', '因果传导', '推导', '分类', '分支决策', '概念释义'),
+                elements={**array({**TEXT, 'maxLength': 60}, 1), 'maxItems': 8, 'uniqueItems': True},
+                relation={**TEXT, 'maxLength': 160},
+            )),
+            stage_plan={**array(obj(dict(
+                kind=enum(*STAGE_GENERATION_MODELS),
+                action={**TEXT, 'maxLength': 24},
+                goal={**TEXT, 'maxLength': 160},
+                experiment={**STRING, 'maxLength': 240},
+            )), 1), 'maxItems': 3},
+        ))
     schema = SCHEMAS[name]
     if name == 'streaming_entry' and context.get('intent_mode') == 'quick_concept':
         return obj({key: value for key, value in schema['properties'].items() if key != 'quick_check'})

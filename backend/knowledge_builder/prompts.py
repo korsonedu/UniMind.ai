@@ -3,6 +3,7 @@ from contextvars import ContextVar
 import json
 import logging
 from pathlib import Path
+import re
 from uuid import uuid4
 
 import jsonschema
@@ -33,8 +34,12 @@ _MICRO_LESSON_BLOCK_KEYS = (
     'subject', 'archetype', 'block_title', 'block_topic', 'block_outline', 'block_source_excerpts',
 )
 _MICRO_LESSON_ATOM_KEYS = (
-    'atom', 'learner_level', 'difficulty_tier', 'difficulty_label',
+    'atom', 'intent_mode', 'learner_level', 'difficulty_tier', 'difficulty_label',
     'style', 'prerequisite_atoms', 'grounding_mode', 'source_excerpts',
+)
+_EXPERIMENT_MARKUP_OR_TOOL = re.compile(
+    r'```|</?[a-z][^>]*>|https?://|www\.|compose_learning_component|(?:build|read)_learning_experiment',
+    re.I,
 )
 GROUNDED_PROMPT_BASE = {
     'grounded_block_internals': 'block_internals',
@@ -49,18 +54,25 @@ def _read_prompt(name):
     return (PROMPT_DIR / f'{name}.txt').read_text(encoding='utf-8').replace('{context}', '').strip()
 
 
+def _micro_lesson_block_prefix(name, context):
+    block = {key: context[key] for key in _MICRO_LESSON_BLOCK_KEYS if key in context}
+    return _read_prompt(name) + '\n\nBlock 共享上下文：\n' + _compact_json(block, sort_keys=True)
+
+
 def micro_lesson_prompt_prefix(context):
     """Build the three stable prompt sections once before generating an atom's stages."""
-    block = {key: context[key] for key in _MICRO_LESSON_BLOCK_KEYS if key in context}
     atom = {key: context[key] for key in _MICRO_LESSON_ATOM_KEYS if key in context}
     return (
-        _read_prompt('atom_micro_lesson')
-        + '\n\nBlock 共享上下文：\n' + _compact_json(block, sort_keys=True)
+        _micro_lesson_block_prefix('atom_micro_lesson', context)
         + '\n\nAtom 上下文：\n' + _compact_json(atom, sort_keys=True)
     )
 
 
 def render_messages(name, context, *, prompt_prefix=None):
+    if name == 'atom_micro_lesson_plan':
+        atom = {key: value for key, value in context.items() if key not in _MICRO_LESSON_BLOCK_KEYS}
+        return _micro_lesson_block_prefix(name, context), '输入数据如下：\n' + _compact_json(atom, sort_keys=True)
+
     if name == 'atom_micro_lesson':
         stable_keys = (*_MICRO_LESSON_BLOCK_KEYS, *_MICRO_LESSON_ATOM_KEYS, 'draft_grounded')
         stage = {key: value for key, value in context.items() if key not in stable_keys}
@@ -77,6 +89,30 @@ def render_messages(name, context, *, prompt_prefix=None):
         system_prompt += '\n共享前置上下文：\n' + _compact_json(sys_context)
     user_prompt = '输入数据如下：\n' + _compact_json(user_context)
     return system_prompt, user_prompt
+
+
+def validate_micro_lesson_plan(plan):
+    """Apply the same plan contract to fresh responses and saved lessons."""
+    from .stage_registry import validate_generated_copy
+
+    try:
+        jsonschema.Draft202012Validator(schema_for('atom_micro_lesson_plan', {})).validate(plan)
+        validate_generated_copy(plan['knowledge_logic'])
+        for stage in plan['stage_plan']:
+            validate_generated_copy([stage['action'], stage['goal']])
+            if experiment := stage['experiment']:
+                validate_generated_copy(experiment)
+                if _EXPERIMENT_MARKUP_OR_TOOL.search(experiment):
+                    raise ValueError('实验只写给学生的操作任务。')
+    except (jsonschema.ValidationError, ValueError) as exc:
+        raise AIResponseError('微课教学计划未通过校验。') from exc
+
+
+def plan_micro_lesson(context, *, operation, deadline):
+    plan = ask('atom_micro_lesson_plan', context, operation=operation, deadline=deadline,
+               max_attempts=1, max_tokens=1024)
+    validate_micro_lesson_plan(plan)
+    return plan
 
 
 def request_fits(name, context, operation):

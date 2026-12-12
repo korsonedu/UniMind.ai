@@ -274,6 +274,9 @@ export function atomMicroLessonStages(lesson: AtomMicroLessonResponse | undefine
 
 export function hasAtomMicroLessonScaffold(lesson: AtomMicroLessonResponse | undefined) {
   const firstStage = atomMicroLessonStages(lesson)?.[0];
+  if (lesson?.teaching_plan && lesson.learner_level === 'novice') {
+    return !!firstStage && firstStage.kind !== 'custom_sandbox';
+  }
   return !!firstStage && [
     'diagram_anatomy', 'step_trace', 'slot_builder', 'balance_sim', 'asset_sort', 'faded_derivation', 'feynman_skeleton',
   ].includes(firstStage.kind);
@@ -302,12 +305,13 @@ export async function getAtomMicroLesson(
 export async function generateAtomMicroLesson(
   buildId: string,
   atomId: number,
-  payload?: { regenerate?: boolean; style?: MicroLessonStyle; learner_level?: LearnerLevel }
+  payload?: { regenerate?: boolean; restart?: boolean; style?: MicroLessonStyle; learner_level?: LearnerLevel }
 ): Promise<AtomMicroLessonResponse> {
   const { data } = await api.post<AtomMicroLessonResponse>(
     `/knowledge-builder/${encodeURIComponent(buildId)}/atoms/${atomId}/micro-lesson/`,
     {
       regenerate: payload?.regenerate ?? false,
+      ...(payload?.restart && { restart: true }),
       style: payload?.style ?? 'balanced',
       learner_level: payload?.learner_level,
     },

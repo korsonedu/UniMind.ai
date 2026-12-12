@@ -96,8 +96,11 @@ export function useAtomMicroLessonGeneration(
   const generating = useIsMutating(mutationFilter) > 0;
   const { mutate, isIdle, isError } = useMutation({
     mutationKey,
-    mutationFn: ({ buildId, atomId, regenerate }: { buildId: string; atomId: number; regenerate: boolean }) =>
-      generateAtomMicroLesson(buildId, atomId, { regenerate, style, ...(level && { learner_level: level }) }),
+    mutationFn: ({ buildId, atomId, regenerate }: { buildId: string; atomId: number; regenerate: boolean | 'restart' }) =>
+      generateAtomMicroLesson(buildId, atomId, {
+        regenerate: regenerate !== false, ...(regenerate === 'restart' && { restart: true }),
+        style, ...(level && { learner_level: level }),
+      }),
     onSuccess: async (data, variables) => {
       const queryKey = atomMicroLessonQueryKey(userId, variables.buildId, variables.atomId, level, style);
       await client.cancelQueries({ queryKey, exact: true });
@@ -105,7 +108,7 @@ export function useAtomMicroLessonGeneration(
     },
   });
 
-  const generate = useCallback((regenerate: boolean) => {
+  const generate = useCallback((regenerate: boolean | 'restart') => {
     if (buildId === undefined || atomId === undefined) return;
     if (client.isMutating({ mutationKey: atomMicroLessonMutationKey(userId, buildId, atomId, level, style), exact: true })) return;
     mutate({ buildId, atomId, regenerate });

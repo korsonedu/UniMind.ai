@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { t } from '@/i18n';
 import type { StageResult } from './types';
 import type { StageSignalsResponse } from '@/lib/stageSignals';
@@ -15,10 +16,11 @@ type Props = {
   onFinish: () => void;
   onBack?: () => void;
   onOpenAssessment?: () => void;
+  expression?: ReactNode;
 };
 
 export function BeforeAfterMirrorStage({
-  results, blockCode, interest, reviewDueAt, reviewStatus, continuesToNextStep, isSaving, saveFailed, onFinish, onBack, onOpenAssessment,
+  results, blockCode, interest, reviewDueAt, reviewStatus, continuesToNextStep, isSaving, saveFailed, onFinish, onBack, onOpenAssessment, expression,
 }: Props) {
   const prediction = results.find(result => result.kind === 'scenario_duel');
   const verified = results.filter(result => result.kind === 'spot_the_trap' || result.kind === 'asset_sort');
@@ -70,6 +72,7 @@ export function BeforeAfterMirrorStage({
           {t(isSaving ? '正在保存学习记录…' : interest ? continuesToNextStep ? '继续探索 →' : '查看本块小结 →'
             : onOpenAssessment ? '开始本块通关检测' : continuesToNextStep ? '继续学习下一步 →' : '返回知识图谱 →')}
         </button>
+        {expression}
         {onOpenAssessment && onBack && <button type="button" className="stage-ghost" disabled={isSaving} onClick={onBack}>
           {t('返回知识图谱 →')}
         </button>}

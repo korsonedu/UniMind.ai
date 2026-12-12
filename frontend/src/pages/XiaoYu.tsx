@@ -34,6 +34,7 @@ import { ProjectKnowledgeGraph } from '@/components/ProjectKnowledgeGraph';
 import { getProjectGraphState, useProjectKnowledgeBuild } from '@/lib/projectKnowledgeGraph';
 import { ProjectBlockChatHeader, ProjectBlockGrowthStatus } from '@/components/ProjectBlockChatHeader';
 import { ProjectBlockOnboarding } from '@/components/ProjectBlockOnboarding';
+import { useBlockExplanation } from '@/components/useBlockExplanation';
 import { ProjectBlockLesson } from '@/components/ProjectBlockLesson';
 import { ZenBlockAssessment } from '@/components/ZenBlockAssessment';
 import { useProjectBlockStages } from '@/components/stages/useProjectBlockStages';
@@ -434,10 +435,15 @@ function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGrap
   const reviewLessonFailed = !!reviewGroup && (stageLesson.isError || generationFailed || stageLessonResponse?.status === 'failed');
   const closedBook = mode === 'learning' && (loadingReviewLesson || !!interactive?.closedBook);
   const interactiveLesson = mastery && (interest || completedInteractiveBlock) && !closedBook ? undefined : interactive;
+  const explanation = useBlockExplanation(
+    mode === 'learning' && !closedBook ? learningBlock : undefined, chat.conversationId, chat.messages,
+    stageLessonResponse?.experiments_available === true,
+  );
   const onStepChange = (index: number, { complete, skip, finish = false }: {
     complete?: number; skip?: number; finish?: boolean;
   } = {}) => {
     if (!streamKey || index < 0 || index >= totalSteps) return;
+    explanation.close();
     setStreamProgress(previous => {
       const current = previous[streamKey];
       const completed = new Set(current?.completedStepIndices);
@@ -723,7 +729,8 @@ function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGrap
           : chat.messages.length > 0 && <div className="shrink-0 px-3 pt-2">
             <Button variant="ghost" size="sm" onClick={() => openIntake()}>{t('构建知识图谱')}</Button>
           </div>,
-        studySceneKey: `${streamKey}:${mode === 'assessment' ? `assessment:${assessment.index}` : mastery ? 'mastery' : activeStepIndex}`,
+        studyDraft: explanation.studyDraft,
+        studySceneKey: `${streamKey}:${mode === 'assessment' ? `assessment:${assessment.index}` : explanation.panel ? 'explanation' : mastery ? 'mastery' : activeStepIndex}`,
         renderStudy: learningBlock && tree && project ? (onSend, canSend, conversation) => mode === 'assessment' ? <>
           <ZenBlockAssessment {...assessment.view} onReturnToGraph={() => void returnFromAssessment()}
             onReviewWeakness={reviewAssessmentWeakness} />
@@ -738,6 +745,7 @@ function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGrap
           </div></section>
           : interactiveLesson && stageEntry && studyGroup
           ? <ProjectBlockLesson key={interactiveLesson.key} flow={interactiveLesson} block={learningBlock} atom={stageEntry.atom}
+            expression={explanation.entry} expressionPanel={explanation.panel}
             conversation={conversation}
             upgrade={{ pending: stageLessonGenerating, failed: generationFailed, refresh: () => generateStageLesson(true) }}
             onNeedScaffold={reason => selectLearnerLevel('novice', reason)}
@@ -754,6 +762,7 @@ function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGrap
             }}
             entries={studyGroup.entries} onSelectAtom={atomId => selectAtom(studyGroup.step.id, atomId)} />
           : <ProjectBlockOnboarding key={streamKey}
+          expression={explanation.entry} expressionPanel={explanation.panel}
           tree={tree} block={learningBlock} projectId={projectId} onOpenAssessment={openAssessment}
           learnerLevel={learnerLevel.level} requireScaffold={requireScaffold} onNeedScaffold={() => selectLearnerLevel('novice', 'confused')}
           canSend={canSend} onSend={onSend} conversation={conversation} onBack={showGraph}

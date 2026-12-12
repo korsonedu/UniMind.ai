@@ -27,9 +27,13 @@ class FeedbackOptionDTO(ReasonOptionDTO):
     feedback: BodyText
 
 
+# Strict tool schemas retain patterns but omit minLength and minItems.
+TrapText = Annotated[str, Field(min_length=1, pattern=r'.*\S.*')]
+
+
 class TransferOptionDTO(StageModel):
-    label: ShortText
-    feedback: BodyText
+    label: TrapText = Field(description='必填，写出一个具体选项。')
+    feedback: TrapText = Field(description='必填，说明该选项符合或违反哪条判断依据。')
 
 
 class ReasonGateDTO(StageModel):
@@ -39,9 +43,10 @@ class ReasonGateDTO(StageModel):
 
 
 class TransferCheckDTO(StageModel):
-    prompt: BodyText
+    prompt: TrapText = Field(description='必填，用一个新情境提问。')
     correct_option: TransferOptionDTO
-    distractor_options: Annotated[list[TransferOptionDTO], Field(min_length=1)]
+    distractor_option: TransferOptionDTO
+    more_distractors: list[TransferOptionDTO] = Field(default_factory=list)
 
 
 class RevealDTO(StageModel):
@@ -69,12 +74,13 @@ class ScenarioDuelDTO(TeachingStageDTO):
 
 
 class BugSegmentDTO(StageModel):
-    text: BodyText
-    fix_note: BodyText
+    text: TrapText = Field(description='必填，一句包含事实错误的陈述。')
+    fix_note: TrapText = Field(description='必填，指出错误依据并写出改正后的说法，不能留空。')
 
 
 class TrapPassageDTO(StageModel):
-    lead_segments: Annotated[list[BodyText], Field(min_length=1)]
+    lead_segment: TrapText = Field(description='必填，一句独立可读的正确陈述。')
+    more_lead_segments: list[TrapText] = Field(default_factory=list)
     bug_segment: BugSegmentDTO
 
 
@@ -206,6 +212,32 @@ def _diagram_anatomy(stage, atom_id):
         previous_id = node_id
     render = {key: val for key, val in stage.items() if key not in ('parts', 'connect_in_order')}
     return {**render, 'layout': 'node_edge', 'canvas_data': {'nodes': nodes, 'edges': edges}, 'parts': parts}
+
+
+def _parallel_anatomy(stage):
+    """Part order controls presentation only. Each dimension answers the same question."""
+    labels = {part['label'].strip() for part in stage['parts']}
+    if len(labels) != len(stage['parts']):
+        raise ValueError('并列维度的 label 必须互不相同。')
+    root = stage['title'].strip()
+    node_ids = {root: 'node_1'}
+    edges = []
+    for index, part in enumerate(stage['parts'], 1):
+        label = part['label'].strip()
+        node_id = node_ids.setdefault(label, f'node_{len(node_ids) + 1}')
+        highlights = [node_id]
+        if label != root:
+            highlights.append(_graph_edge(edges, node_ids[root], node_id))
+        # A repeated dimension is already attached to the root, never a child of a peer.
+        for child in dict.fromkeys(value.strip() for value in part.pop('related_nodes', ())):
+            if child == root or child in labels:
+                continue
+            child_id = node_ids.setdefault(child, f'node_{len(node_ids) + 1}')
+            highlights.extend([child_id, _graph_edge(edges, node_id, child_id)])
+        part.update(id=f'part_{index}', highlight_ids=highlights)
+    nodes = [{'id': node_id, 'label': label} for label, node_id in node_ids.items()]
+    stage.pop('connect_in_order', None)
+    return {**stage, 'layout': 'node_edge', 'canvas_data': {'nodes': nodes, 'edges': edges}}
 
 
 def _balance_sim(stage, atom_id):
@@ -361,11 +393,12 @@ def _scenario_duel(stage, atom_id):
 
 def _spot_the_trap(stage, atom_id):
     transfer = stage['transfer_check']
+    transfer['distractor_options'] = [transfer.pop('distractor_option'), *transfer.pop('more_distractors', [])]
     transfer['options'] = _answer_options(transfer, atom_id=atom_id, salt='trap-transfer')
     passage = stage['trap_passage']
     segments = [
         {'text': text, 'is_bug': False, 'clickable': True}
-        for text in passage.pop('lead_segments')
+        for text in [passage.pop('lead_segment'), *passage.pop('more_lead_segments', [])]
     ]
     segments.append({**passage.pop('bug_segment'), 'is_bug': True, 'clickable': True})
     passage['segments'] = _seeded_ids(segments, atom_id=atom_id, salt='trap-segments', prefix='seg_')
@@ -432,11 +465,16 @@ _STAGE_ADAPTERS = {
 }
 
 
-def adapt_stage_dto(stage: dict, *, atom_id: int) -> dict:
+def adapt_stage_dto(stage: dict, *, atom_id: int, knowledge_logic: dict | None = None) -> dict:
     """Generate render IDs, references and answer flags from a validated DTO."""
     kind = stage.get('kind')
     if kind not in STAGE_GENERATION_MODELS:
         raise ValueError('Expected a registered teaching primitive')
     # Keep original prose so the existing render-side repair and checks can observe it.
     STAGE_GENERATION_MODELS[kind].model_validate(stage, context={'stage_local': True})
-    return _STAGE_ADAPTERS[kind](deepcopy(stage), atom_id)
+    stage = deepcopy(stage)
+    if kind == 'diagram_anatomy' and knowledge_logic is not None and knowledge_logic['type'] in (
+        '并列比较', '多条件综合判断',
+    ):
+        return _parallel_anatomy(stage)
+    return _STAGE_ADAPTERS[kind](stage, atom_id)

@@ -12,6 +12,7 @@ from knowledge_builder.schemas import schema_for
 
 
 _PROMPT = 'atom_micro_lesson'
+_PLAN_PROMPT = 'atom_micro_lesson_plan'
 _BLOCK_MARKER = '\n\nBlock 共享上下文：\n'
 _ATOM_MARKER = '\n\nAtom 上下文：\n'
 _INPUT_MARKER = '输入数据如下：\n'
@@ -48,10 +49,19 @@ def _context():
         'prerequisite_atoms': ['报文', '通信端点'],
         'grounding_mode': 'source_excerpts',
         'source_excerpts': [],
+    }
+
+
+def _plan():
+    return {
+        'knowledge_logic': {
+            'type': '状态变化', 'elements': ['请求发出', '接收确认'],
+            'relation': '各端按收到的报文更新自己的连接状态。',
+        },
         'stage_plan': [
-            {'kind': 'decision_probe', 'goal': '识别确认发生的时机。'},
-            {'kind': 'scenario_duel', 'goal': '用具体情境判断哪一端已确认。'},
-            {'kind': 'decision_probe', 'goal': '指出能够核对状态的线索。'},
+            {'kind': 'decision_probe', 'action': '识别', 'goal': '识别确认发生的时机。', 'experiment': ''},
+            {'kind': 'scenario_duel', 'action': '应用', 'goal': '用具体情境判断哪一端已确认。', 'experiment': ''},
+            {'kind': 'decision_probe', 'action': '推断', 'goal': '指出能够核对状态的线索。', 'experiment': ''},
         ],
     }
 
@@ -145,9 +155,30 @@ def _scenario_duel():
     }
 
 
+def test_previous_stage_supplies_case_values_and_clues_without_the_answer_key():
+    summary = micro_lesson_service._previous_stage_summary({
+        'kind': 'balance_sim', 'title': '两周内能交货吗？', 'subtitle': '改线期间停产。',
+        'presets': [
+            {'label': f'改线{days}天', 'params': {'metrics': [
+                {'label': '生产天数', 'value': 14 - days}, {'label': '日产量', 'value': 200},
+                {'label': '交货量', 'value': 200 * (14 - days)},
+            ]}, 'feedback': '按期交付' if days <= 8 else '来不及'}
+            for days in (3, 7, 10)
+        ],
+    })
+    assert '改线10天（生产天数=4，日产量=200，交货量=800）' in summary
+    assert '来不及' not in summary
+    probe = _decision_probe()
+    summary = micro_lesson_service._previous_stage_summary(probe)
+    assert all(clue['body'] in summary for clue in probe['clues'])
+    assert probe['correct_option']['feedback'] not in summary
+
+
 def test_stages_and_stage_retry_reuse_one_byte_identical_provider_prefix(monkeypatch):
     context = _context()
+    plan = _plan()
     hook = '各端根据自己收到的确认更新状态。'
+    requests = []
     calls = []
     prefixes = []
     build_prefix = prompts.micro_lesson_prompt_prefix
@@ -157,11 +188,25 @@ def test_stages_and_stage_retry_reuse_one_byte_identical_provider_prefix(monkeyp
         prefixes.append(prefix)
         return prefix
 
+    def reply(name, result):
+        return {'choices': [{'finish_reason': 'tool_calls', 'message': {'tool_calls': [{
+            'id': 'call', 'type': 'function', 'function': {
+                'name': name, 'arguments': json.dumps(result, ensure_ascii=False),
+            },
+        }]}}]}
+
     def mock_provider(messages, *, tools, **kwargs):
         assert [row['role'] for row in messages] == ['system', 'user']
         system, user = (row['content'] for row in messages)
         _, tail_json = user.split(_INPUT_MARKER, 1)
         tail = json.loads(tail_json)
+        tool, = tools
+        name = tool['function']['name']
+        requests.append(name)
+        if name == _PLAN_PROMPT:
+            assert 'stage_plan' not in tail
+            assert tail['atom'] == context['atom']
+            return reply(name, plan)
         dto = _scenario_duel() if tail['stage_kind'] == 'scenario_duel' else _decision_probe()
         result = {'stage': dto}
         if tail['stage_index'] == 0:
@@ -170,11 +215,7 @@ def test_stages_and_stage_retry_reuse_one_byte_identical_provider_prefix(monkeyp
             del dto['prompt']
 
         calls.append((system, tail, tools))
-        return {'choices': [{'finish_reason': 'tool_calls', 'message': {'tool_calls': [{
-            'id': 'call', 'type': 'function', 'function': {
-                'name': _PROMPT, 'arguments': json.dumps(result, ensure_ascii=False),
-            },
-        }]}}]}
+        return reply(name, result)
 
     monkeypatch.setattr(prompts, 'micro_lesson_prompt_prefix', record_prefix)
     monkeypatch.setattr(micro_lesson_service.config, 'model_provider_configured', lambda operation: True)
@@ -184,7 +225,8 @@ def test_stages_and_stage_retry_reuse_one_byte_identical_provider_prefix(monkeyp
     )
 
     assert not failure_reason
-    assert [row['kind'] for row in lesson['stages']] == [row['kind'] for row in context['stage_plan']]
+    assert requests == [_PLAN_PROMPT, _PROMPT, _PROMPT, _PROMPT, _PROMPT]
+    assert [row['kind'] for row in lesson['stages']] == [row['kind'] for row in plan['stage_plan']]
     prefix, = prefixes
     assert len(calls) == 4
     assert all(system.encode('utf-8') == prefix.encode('utf-8') for system, _, _ in calls)
@@ -192,17 +234,25 @@ def test_stages_and_stage_retry_reuse_one_byte_identical_provider_prefix(monkeyp
     assert 'invalid_stage_structure' not in prefix
     shared, atom = prefix.split(_ATOM_MARKER, 1)
     _, block = shared.split(_BLOCK_MARKER, 1)
-    assert {'stage_plan', 'stage_index', 'stage_kind', 'stage_goal', 'lesson_hook', 'repair_feedback'}.isdisjoint(
-        json.loads(block).keys() | json.loads(atom).keys()
-    )
+    assert {
+        'knowledge_logic', 'stage_plan', 'stage_index', 'stage_kind', 'stage_goal',
+        'lesson_hook', 'previous_stage_summary', 'repair_feedback',
+    }.isdisjoint(json.loads(block).keys() | json.loads(atom).keys())
     assert [tail['stage_index'] for _, tail, _ in calls] == [0, 1, 1, 2]
     for _, tail, tools in calls:
         index = tail['stage_index']
-        assert tail['stage_kind'] == context['stage_plan'][index]['kind']
-        assert tail['stage_goal'] == context['stage_plan'][index]['goal']
-        assert tail['stage_plan'] == context['stage_plan']
+        assert tail['stage_kind'] == plan['stage_plan'][index]['kind']
+        assert tail['stage_goal'] == plan['stage_plan'][index]['goal']
+        assert tail['stage_plan'] == plan['stage_plan']
+        assert tail['knowledge_logic'] == plan['knowledge_logic']
         assert tail.get('lesson_hook') == (hook if index else None)
+        if index:
+            assert tail['previous_stage_summary'].strip()
+        else:
+            assert 'previous_stage_summary' not in tail
         tool, = tools
         assert tool['function']['name'] == _PROMPT
         assert tool['function']['parameters'] == schema_for(_PROMPT, tail)
     assert ['repair_feedback' in tail for _, tail, _ in calls] == [False, False, True, False]
+    assert calls[1][1]['previous_stage_summary'] == calls[2][1]['previous_stage_summary']
+    assert calls[1][1]['previous_stage_summary'] != calls[3][1]['previous_stage_summary']

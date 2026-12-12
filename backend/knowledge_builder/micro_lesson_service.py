@@ -1,8 +1,10 @@
 """Source-Grounded native multimodal AtomMicroLesson lazy generation & caching."""
+import json
 import logging
 import re
 from contextlib import nullcontext
-from dataclasses import asdict
+from dataclasses import dataclass, field
+from hashlib import sha256
 from threading import Lock
 from time import monotonic
 from typing import Literal, NamedTuple
@@ -17,25 +19,25 @@ from jsonschema import Draft202012Validator
 
 from ai_assistant.services.facts.workbench_parsers import clean_resource_excerpt
 from ai_engine import config
-from ai_engine.observability import collect_provider_attempts
+from ai_engine.observability import collect_provider_attempts, observe_runtime, resolve_trace_id
 from ai_engine.service import AICallError
 from core.redis import get_redis_connection
 from . import prompts
 from .exceptions import AIResponseError
 from .models import AtomMicroLesson, BlockStepAtom, KnowledgeTreeBuild, SourceAlignment, TreeAtomEdge, TreeAtomPoint
 from .public_asset_service import compute_atom_difficulty
-from .schemas import schema_for
+from .schemas import SCHEMAS, schema_for
 from .source_alignment import alignment_chunk, api_source_kind, build_alignments
 from .stage_dto_adapter import adapt_stage_dto
 from .stage_progress import has_started_atom
 from .stage_registry import (
     CURRENT_STAGE_PROTOCOL,
+    PLANNING_VERSION,
     auto_normalize_stage,
     has_teaching_stage,
     migrate_stage_script,
     normalize_cached_stages,
     parse_stage_protocol,
-    plan_atom_stages,
     validate_generated_copy,
     validate_generated_stage,
 )
@@ -48,6 +50,7 @@ _OPERATION = 'knowledge_builder_micro_lesson'
 _STAGE_MAX_TOKENS = 2048
 _RETRYABLE_OUTPUT_ERRORS = frozenset({'incomplete', 'invalid_json', 'truncated_length'})
 _LOCK_TIMEOUT = 60
+_DRAFT_TTL = 30 * 60
 _LOCAL_GENERATION_LOCK = Lock()
 _RELEASE_REDIS_LOCK = """
 if redis.call('GET', KEYS[1]) == ARGV[1] then
@@ -264,8 +267,12 @@ def _preferred_alignments(alignments: list[SourceAlignment]) -> list[SourceAlign
     return [row for row in alignments if row.atom_id is not None] or alignments[:3]
 
 
-def _alignment_keys(alignments: list[SourceAlignment]) -> set[tuple]:
-    return {(row.pk, row.project_source_id, row.source_chunk_id) for row in alignments}
+def _evidence_versions(alignments):
+    return [
+        (row.pk, str(row.project_source_id), row.source_chunk_id,
+         row.updated_at.isoformat(), row.project_source.updated_at.isoformat())
+        for row in alignments
+    ]
 
 
 def _citations_and_excerpts(alignments: list[SourceAlignment]) -> tuple[list[dict], list[dict]]:
@@ -330,9 +337,11 @@ def resolve_learner_level(build: KnowledgeTreeBuild, requested: LearnerLevel | N
 
 
 class MicroLessonValidationError(AIResponseError):
-    def __init__(self, error_code: str, instruction: str):
+    def __init__(self, error_code: str, instruction: str, *, field='$', rule='type'):
         super().__init__(instruction)
         self.error_code = error_code
+        self.field = field
+        self.rule = rule
 
 
 def _strip_legacy_lesson_fields(raw, repair_reasons):
@@ -358,8 +367,15 @@ def auto_normalize_lesson(raw, *, repair_reasons: list[str] | None = None) -> di
 
 def _validate_stage_dto(payload, validator):
     if (issue := next(validator.iter_errors(payload), None)) is not None:
+        field = issue.json_path
+        if issue.validator == 'required':
+            # jsonschema points at the parent. Get the missing name from the trusted schema.
+            field += '.' + next(key for key in issue.validator_value if key not in issue.instance)
+        rule = issue.validator
+        if type(issue.validator_value) is int:
+            rule += f'({issue.validator_value})'
         raise MicroLessonValidationError(
-            'invalid_stage_structure', f'请修正 {issue.json_path}，{issue.message[:240]}。',
+            'invalid_stage_structure', f'请修正 {field}，{issue.message[:240]}。', field=field, rule=rule,
         )
 
 
@@ -411,7 +427,9 @@ def _apply_refresh_policy(lesson, decision, user, build, atom, *, persist_stale=
     return CacheDecision(False, reason)
 
 
-def _generation_context(build, atom, *, learner_level, style, tier, tier_label, block_excerpts, excerpts):
+def _generation_context(build, atom, *, learner_level, style, alignments):
+    citations, block_excerpts, excerpts = _generation_evidence(alignments)
+    tier, tier_label = compute_atom_difficulty(atom)
     assignment = BlockStepAtom.objects.filter(
         atom=atom, step__block__build=build,
     ).select_related('step__block').first()
@@ -427,6 +445,10 @@ def _generation_context(build, atom, *, learner_level, style, tier, tier_label, 
             'name': atom.name,
             'goal_statement': atom.goal_statement,
             'goal_type': atom.goal_type,
+            'cognitive_level': atom.cognitive_level,
+            'overview_role': atom.overview_role,
+            'step_role': assignment.step.step_role if assignment else '',
+            'branch_condition': atom.branch_condition or (assignment.step.branch_condition if assignment else ''),
             'key_elements': atom.key_elements,
             'common_misconceptions': atom.common_misconceptions,
         },
@@ -439,27 +461,127 @@ def _generation_context(build, atom, *, learner_level, style, tier, tier_label, 
         'block_outline': list(block.steps.order_by('step_index', 'pk').values_list('step_title', flat=True)) if block else [],
         'block_source_excerpts': block_excerpts,
         'prerequisite_atoms': list(dict.fromkeys(prerequisite_names))[:3],
-        'stage_plan': [asdict(stage) for stage in plan_atom_stages(build, atom, learner_level, style)],
+        'intent_mode': build.requirements.get('intent_mode'),
         'grounding_mode': 'source_excerpts' if block_excerpts or excerpts else 'canonical_curriculum',
         'source_excerpts': excerpts,
-    }
+    }, citations
 
 
-def _generate_v2_lesson(context, atom, deadline, *, telemetry=None):
-    """Generate a validated lesson in memory and optionally observe each stage attempt."""
+def _previous_stage_summary(stage):
+    """Carry the actual case and concepts forward without resending options or scoring data."""
+    parts = [stage.get(key) for key in ('title', 'prompt', 'lead', 'subtitle')]
+    if stage['kind'] == 'diagram_anatomy':
+        parts.extend(part['label'] for part in stage['parts'])
+    elif stage['kind'] == 'balance_sim':
+        for preset in stage['presets']:
+            readings = (f"{item['label']}={item['value']}" for item in preset['params']['metrics'])
+            parts.append(f"{preset['label']}（{'，'.join(readings)}）")
+    elif stage['kind'] == 'decision_probe':
+        parts.extend(clue['body'] for clue in stage['clues'])
+    elif stage['kind'] == 'spot_the_trap':
+        parts.append(stage['transfer_check']['prompt'])
+    elif stage['kind'] == 'step_trace':
+        parts.append(stage['frames'][-1]['caption'])
+    return ' · '.join(part for part in parts if part)[:400]
+
+
+@dataclass
+class _LessonDraft:
+    """Only validated, consecutive stages. Never serialize a draft as a playable lesson."""
+
+    plan: dict | None = None
+    plan_trace_id: str = ''
+    stages: list[dict] = field(default_factory=list)
+    metadata: dict = field(default_factory=dict)
+
+
+def _draft_fingerprint(context, alignments, plan):
+    """Hash only the model route and generation inputs, never the API credentials."""
+    model = config.get_model_for_task(_OPERATION)
+    inputs = (
+        CURRENT_STAGE_PROTOCOL, PLANNING_VERSION, _STAGE_MAX_TOKENS,
+        model['model'], model.get('thinking'), model.get('credential_source', 'platform'), model['base_url'],
+        _evidence_versions(alignments), prompts.render_messages('atom_micro_lesson_plan', context),
+        prompts.micro_lesson_prompt_prefix(context), schema_for('atom_micro_lesson_plan', {}),
+        [schema_for('atom_micro_lesson', {'stage_index': i, 'stage_kind': step['kind']})
+         for i, step in enumerate(plan['stage_plan'])],
+    )
+    return sha256(json.dumps(inputs, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+
+def _load_draft(key, version, context, alignments):
+    saved = cache.get(key)
+    if saved is None or saved['version'] != version:
+        return _LessonDraft()
+    draft = saved['draft']
+    try:
+        prompts.validate_micro_lesson_plan(draft.plan)
+        if saved['fingerprint'] != _draft_fingerprint(context, alignments, draft.plan):
+            return _LessonDraft()
+        steps = draft.plan['stage_plan']
+        if len(draft.stages) >= len(steps):
+            return _LessonDraft()
+        if draft.stages:
+            _validate_stage_dto(draft.metadata, Draft202012Validator(SCHEMAS['atom_micro_lesson']))
+            validate_generated_copy(draft.metadata)
+            for index, stage in enumerate(draft.stages):
+                validate_generated_stage(stage, steps[index]['kind'])
+    except (AIResponseError, ValueError):
+        return _LessonDraft()
+    return draft
+
+
+def _generate_v2_lesson(context, atom, deadline, *, telemetry=None, draft=None):
+    """Plan a new lesson once. The frozen stage evaluator supplies its own prescribed plan."""
     if not config.model_provider_configured(_OPERATION):
         logger.warning('Atom micro-lesson generation failed: atom=%s error_code=provider_unavailable', atom.pk)
         return None, 'provider_unavailable'
+    if draft is None:
+        draft = _LessonDraft()
+    if 'stage_plan' in context:
+        return _generate_stages(context, atom, deadline, telemetry=telemetry, draft=draft)
+    if monotonic() >= deadline:
+        return None, 'generation_timeout'
 
+    trace_id = resolve_trace_id()
+    with observe_runtime('micro_lesson', str(uuid4()), trace_id=trace_id, policy=PLANNING_VERSION):
+        if draft.plan is None:
+            started_at = monotonic()
+            try:
+                draft.plan = prompts.plan_micro_lesson(context, operation=_OPERATION, deadline=deadline)
+            except (AIResponseError, AICallError, ValueError) as exc:
+                reason = getattr(exc, 'error_category', 'invalid_teaching_plan')
+                logger.warning('Micro-lesson planning failed: trace_id=%s atom=%s error_code=%s', trace_id, atom.pk, reason)
+                return None, reason
+            draft.plan_trace_id = trace_id
+            logger.info(
+                'Micro-lesson plan: trace_id=%s policy=%s atom=%s tier=%s level=%s logic=%s kinds=%s elapsed_ms=%d',
+                trace_id, PLANNING_VERSION, atom.pk, context['difficulty_tier'], context['learner_level'],
+                draft.plan['knowledge_logic']['type'], [item['kind'] for item in draft.plan['stage_plan']],
+                round((monotonic() - started_at) * 1000),
+            )
+        else:
+            logger.info('Micro-lesson resumed: trace_id=%s plan_trace_id=%s atom=%s reused_stages=%d next_stage=%d',
+                        trace_id, draft.plan_trace_id, atom.pk, len(draft.stages), len(draft.stages) + 1)
+        plan = draft.plan
+        lesson, reason = _generate_stages({**context, **plan}, atom, deadline, telemetry=telemetry, draft=draft)
+        if lesson is not None:
+            lesson['teaching_plan'] = plan
+        return lesson, reason
+
+
+def _generate_stages(context, atom, deadline, *, telemetry, draft):
     prompt_prefix = prompts.micro_lesson_prompt_prefix(context)
-    stages = []
-    lesson_metadata = {}
-    for index, item in enumerate(context['stage_plan']):
+    stages = draft.stages
+    for index in range(len(stages), len(context['stage_plan'])):
+        item = context['stage_plan'][index]
         kind = item['kind']
         stage_context = {
             **context, 'stage_index': index, 'stage_kind': kind, 'stage_goal': item['goal'],
-            **({'lesson_hook': lesson_metadata['hook_summary']} if index else {}),
         }
+        if index:
+            stage_context.update(lesson_hook=draft.metadata['hook_summary'],
+                                 previous_stage_summary=_previous_stage_summary(stages[-1]))
         validator = Draft202012Validator(schema_for('atom_micro_lesson', stage_context))
 
         for attempt in range(2):
@@ -470,6 +592,7 @@ def _generate_v2_lesson(context, atom, deadline, *, telemetry=None):
             repair_reasons = [] if telemetry is not None else None
             error_code = ''
             error_detail = ''
+            field = rule = '-'
 
             def normalize(raw):
                 nonlocal normalized_dto, rendered, empty
@@ -483,14 +606,17 @@ def _generate_v2_lesson(context, atom, deadline, *, telemetry=None):
                 dto = _strip_legacy_lesson_fields(raw, repair_reasons)
                 _validate_stage_dto(dto, validator)
                 try:
-                    adapted = adapt_stage_dto(dto['stage'], atom_id=atom.pk)
+                    adapted = adapt_stage_dto(dto['stage'], atom_id=atom.pk, knowledge_logic=context.get('knowledge_logic'))
                     render_input = {**dto, 'stage': adapted}
                     payload = auto_normalize_lesson(render_input, repair_reasons=repair_reasons)
                     stage = payload.pop('stage')
                     render_stage = validate_generated_stage(stage, kind, repair_reasons=repair_reasons)
                     validate_generated_copy(payload)
                 except ValueError as exc:
-                    raise MicroLessonValidationError('invalid_stage_content', str(exc)) from exc
+                    raise MicroLessonValidationError(
+                        'invalid_stage_content', str(exc),
+                        field=getattr(exc, 'field', '$.stage'), rule=getattr(exc, 'rule', 'content'),
+                    ) from exc
                 normalized_dto = dto
                 rendered = {**payload, 'stage': render_stage}
                 # The provider and prompts both validate the result against the LLM DTO schema.
@@ -510,6 +636,8 @@ def _generate_v2_lesson(context, atom, deadline, *, telemetry=None):
                     result = rendered
                 except AIResponseError as exc:
                     error_code = getattr(exc, 'error_code', getattr(exc, 'error_category', 'invalid_structured_response'))
+                    if isinstance(exc, MicroLessonValidationError):
+                        field, rule = exc.field, exc.rule
                     instruction = str(exc)
                     error_detail = instruction[:500]
                     if error_code in _RETRYABLE_OUTPUT_ERRORS:
@@ -519,8 +647,9 @@ def _generate_v2_lesson(context, atom, deadline, *, telemetry=None):
                     instruction = '当前幕的 JSON 未完整返回。请缩短文案，重新提交完整结构。'
                     if error_code not in _RETRYABLE_OUTPUT_ERRORS:
                         logger.warning(
-                            'Atom micro-lesson generation failed: atom=%s stage=%d kind=%s error_code=%s',
-                            atom.pk, index + 1, kind, error_code,
+                            'Atom micro-lesson generation failed: atom=%s stage=%d kind=%s attempt=%d '
+                            'error_code=%s trace_id=%s',
+                            atom.pk, index + 1, kind, attempt + 1, error_code, resolve_trace_id(),
                         )
                         return None, error_code
                 finally:
@@ -534,19 +663,20 @@ def _generate_v2_lesson(context, atom, deadline, *, telemetry=None):
             if result is not None:
                 stages.append(result['stage'])
                 if index == 0:
-                    lesson_metadata = {key: result[key] for key in ('hook_summary', 'pitfalls')}
+                    draft.metadata = {key: result[key] for key in ('hook_summary', 'pitfalls')}
                 break
 
             logger.warning(
-                'Atom micro-lesson validation failed: atom=%s stage=%d kind=%s attempt=%d error_code=%s',
-                atom.pk, index + 1, kind, attempt + 1, error_code,
+                'Atom micro-lesson validation failed: atom=%s stage=%d kind=%s attempt=%d error_code=%s '
+                'field=%s rule=%s trace_id=%s',
+                atom.pk, index + 1, kind, attempt + 1, error_code, field, rule, resolve_trace_id(),
             )
             if attempt == 1 or monotonic() >= deadline:
                 return None, error_code
             stage_context = {
                 **stage_context, 'repair_feedback': {'error_code': error_code, 'instruction': instruction[:500]},
             }
-    return {**lesson_metadata, 'stages': stages}, ''
+    return {**draft.metadata, 'stages': stages}, ''
 
 
 def _claim_generation_lock(lock_key, owner_token):
@@ -590,6 +720,7 @@ def get_or_generate_micro_lesson(
     *,
     generate: bool = False,
     regenerate: bool = False,
+    restart: bool = False,
     style: str = 'balanced',
     learner_level: LearnerLevel | None = None,
     user=None,
@@ -598,7 +729,7 @@ def get_or_generate_micro_lesson(
     """Read a cache slot or generate a validated lesson under a short cache lease."""
     style = style if style in VALID_STYLES else 'balanced'
     learner_level = resolve_learner_level(build, learner_level)
-    tier, tier_label = compute_atom_difficulty(atom)
+    tier, _ = compute_atom_difficulty(atom)
     alignments = collect_atom_alignments(build, atom)
     citations, _ = _citations_and_excerpts(_preferred_alignments(alignments))
     track = AtomMicroLesson.objects.filter(build=build, atom=atom, learner_level=learner_level, style=style)
@@ -625,7 +756,7 @@ def get_or_generate_micro_lesson(
         if failure and failure['version'] == existing.version:
             lesson = _failed_refresh_response(existing, decision, reuse, failure['reason'], failure['message'])
             return lesson, citations
-    if reuse.is_usable and not regenerate:
+    if reuse.is_usable and not (regenerate or restart):
         if generate:
             # A plain POST cache hit keeps the same migration behavior as a GET.
             decision = _has_usable_cached_content(
@@ -663,19 +794,24 @@ def get_or_generate_micro_lesson(
             if _apply_refresh_policy(current, decision, user, build, atom, persist_stale=False).is_usable:
                 return current, citations
         starting_version = current.version if current is not None else None
-        generation_citations, block_excerpts, excerpts = _generation_evidence(alignments)
-        context = _generation_context(
-            build, atom, learner_level=learner_level, style=style, tier=tier, tier_label=tier_label,
-            block_excerpts=block_excerpts, excerpts=excerpts,
+        context, generation_citations = _generation_context(
+            build, atom, learner_level=learner_level, style=style, alignments=alignments,
         )
-        generated, failure_reason = _generate_v2_lesson(context, atom, deadline)
+        draft_key = f'micro_lesson:draft:{build.pk}:{build.project_id}:{atom.pk}:{learner_level}:{style}:{user.pk if user else None}'
+        if restart:
+            cache.delete(draft_key)
+            draft = _LessonDraft()
+        else:
+            draft = _load_draft(draft_key, starting_version, context, alignments)
+        generated, failure_reason = _generate_v2_lesson(context, atom, deadline, draft=draft)
         error_message = '本幕微课生成失败，请重试。' if failure_reason else ''
+        fingerprint = _draft_fingerprint(context, alignments, draft.plan) if not generated and draft.plan else None
 
         with transaction.atomic():
             # Keep source evidence stable while allocating a version and writing the slot.
             locked_build = KnowledgeTreeBuild.objects.select_for_update().defer('checkpoint').get(pk=build.pk)
-            TreeAtomPoint.objects.select_for_update().get(pk=atom.pk)
-            live_alignments = collect_atom_alignments(locked_build, atom)
+            locked_atom = TreeAtomPoint.objects.select_for_update().get(pk=atom.pk, build=locked_build)
+            live_alignments = collect_atom_alignments(locked_build, locked_atom)
             current = track.first()
             decision = _has_usable_cached_content(
                 current, learner_level=learner_level, style=style, alignments=live_alignments, persist_migration=False,
@@ -696,14 +832,26 @@ def get_or_generate_micro_lesson(
                     AtomMicroLesson.Status.FAILED, 'generation_timeout', message,
                 ), citations
 
-            if _alignment_keys(live_alignments) != _alignment_keys(alignments):
+            live_context, _ = _generation_context(
+                locked_build, locked_atom, learner_level=learner_level, style=style, alignments=live_alignments,
+            )
+            if (live_context != context or _evidence_versions(live_alignments) != _evidence_versions(alignments)
+                    or locked_build.project_id != build.project_id or locked_build.created_by_id != build.created_by_id):
                 citations, _ = _citations_and_excerpts(_preferred_alignments(live_alignments))
-                if generated:
-                    # A lesson generated against older evidence cannot clear a later source refresh.
-                    generated = None
-                    failure_reason = 'source_changed'
-                    error_message = '生成期间参考资料发生变化，请重试。'
-                    logger.warning('Atom micro-lesson generation failed: atom=%s error_code=%s', atom.pk, failure_reason)
+                generated = None
+                failure_reason = 'source_changed'
+                error_message = '生成期间教学内容或参考资料发生变化，请重试。'
+                logger.warning('Atom micro-lesson generation failed: atom=%s error_code=%s', atom.pk, failure_reason)
+
+            # A refresh failure leaves the last playable version unchanged. A first failure
+            # gets its own non-playable row. Bind the draft to the version the retry will see.
+            version = starting_version if not generated and has_previous_lesson else AtomMicroLesson.next_version(atom.pk)
+            if fingerprint and failure_reason != 'source_changed':
+                cache.set(draft_key, {
+                    'version': version, 'draft': draft, 'fingerprint': fingerprint,
+                }, timeout=_DRAFT_TTL)
+            else:
+                cache.delete(draft_key)
 
             if not generated and has_previous_lesson:
                 error_message = '微课件刷新失败，已保留上一版。' if failure_reason != 'source_changed' else error_message
@@ -716,7 +864,7 @@ def get_or_generate_micro_lesson(
                 # Only excerpts actually supplied to the model ground the new lesson.
                 citations = generation_citations
             updates = {
-                'version': AtomMicroLesson.next_version(atom.pk),
+                'version': version,
                 'difficulty_tier': tier,
                 'needs_refresh': False,
                 'stale_reason': '',
@@ -739,6 +887,7 @@ def get_or_generate_micro_lesson(
                     stage_script={
                         'schema_version': 'v2', 'protocol_version': CURRENT_STAGE_PROTOCOL,
                         'stage_validation': 'local', 'stages': generated['stages'],
+                        'planning_version': PLANNING_VERSION, 'teaching_plan': generated['teaching_plan'],
                     },
                 )
                 if decision.is_usable or decision.miss_reason == 'stale_protocol':

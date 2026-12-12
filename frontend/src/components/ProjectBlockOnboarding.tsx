@@ -20,6 +20,8 @@ type Props = {
   canSend: boolean;
   onSend: (text: string) => void;
   conversation: ReactNode;
+  expression?: ReactNode;
+  expressionPanel?: ReactNode;
   onOpenAssessment: (skippedLearning: boolean) => void;
   activeStepIndex: number;
   completedStepIndices: ReadonlySet<number>;
@@ -64,7 +66,7 @@ function ExploreStep({ context, last, onContinue, buttonRef }: {
 }
 
 export function ProjectBlockOnboarding({
-  tree, block, projectId, canSend, onSend, conversation, onOpenAssessment,
+  tree, block, projectId, canSend, onSend, conversation, expression, expressionPanel, onOpenAssessment,
   activeStepIndex, completedStepIndices, skippedStepIndices, mastery, onStepChange,
   onBack, nextBlock, onOpenNextBlock, selectedAtoms, onSelectAtom, learnerLevel, requireScaffold, onNeedScaffold,
 }: Props) {
@@ -253,6 +255,7 @@ export function ProjectBlockOnboarding({
         </button>}
         {!interest && <button type="button" className="um-agent-button um-agent-button-primary um-zen-primary"
           onClick={() => onOpenAssessment(false)}>{t('⚡ 开始本块通关检测')}</button>}
+        {expression}
         <button type="button" className={interest && !nextBlock ? 'um-agent-button um-agent-button-primary um-zen-primary'
           : 'um-agent-button um-zen-secondary'} onClick={onBack}>{t(interest ? '返回图谱继续探索' : '✨ 返回图谱看进度')}</button>
         {!interest && nextBlock && onOpenNextBlock && <button type="button" className="um-agent-button um-zen-secondary" onClick={onOpenNextBlock}>
@@ -263,6 +266,7 @@ export function ProjectBlockOnboarding({
     : scenes[activeStepIndex];
   const pastScenes = interest && mastery ? [] : mastery ? scenes : scenes.filter((_, index) => index !== activeStepIndex);
   return <section className="um-zen-stream" aria-label={t('本块学习流')}>
-    {[currentScene, <Fragment key="conversation">{conversation}</Fragment>, ...pastScenes]}
+    {[expressionPanel ? <Fragment key="explanation">{expressionPanel}</Fragment> : currentScene,
+      <Fragment key="conversation">{conversation}</Fragment>, ...(expressionPanel ? [] : pastScenes)]}
   </section>;
 }

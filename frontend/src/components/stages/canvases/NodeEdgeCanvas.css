@@ -1,8 +1,27 @@
-.stage-node-edge {
-  display: block;
-  width: 100%;
+.stage-graph-scroll {
+  min-width: 0;
+  overflow-x: auto;
   border-radius: 14px;
   background: #faf9f6;
+}
+
+.stage-node-edge {
+  display: block;
+  margin-inline: auto;
+  max-width: none;
+}
+
+/* Let wide trees take their own row instead of shrinking the labels. */
+.golden-split:has(.stage-graph-scroll) {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+.golden-split > .stage-graph-scroll { flex: 1 1 auto; }
+.golden-split > .stage-graph-scroll + div { flex: 1 1 240px; min-width: 0; }
+
+@media (max-width: 420px) {
+  .golden-split:has(.stage-graph-scroll) { padding: 12px 8px; }
 }
 
 .stage-node-edge-line { stroke: #cbd5e1; stroke-width: 2; }
@@ -52,7 +71,13 @@
 .stage-graph-node[data-occupied='false'] circle { stroke-dasharray: 3 3; }
 .stage-graph-node[role='button']:not([aria-disabled]):is(:hover, :focus-visible) circle { stroke: #4f46e5; stroke-width: 3; }
 .stage-graph-node text { fill: var(--node-ink); font-weight: 700; pointer-events: none; }
-.stage-graph-node .stage-graph-pointer { fill: #4f46e5; font-size: 11px; }
+.stage-graph-node .stage-graph-pointer {
+  fill: #4f46e5;
+  font-size: 13px;
+  paint-order: stroke;
+  stroke: #faf9f6;
+  stroke-width: 4;
+}
 
 @media (prefers-reduced-motion: no-preference) {
   html:not([data-reduce-motion='true']) .stage-graph-node circle {

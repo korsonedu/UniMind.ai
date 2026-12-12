@@ -4,7 +4,6 @@ import html
 import logging
 import math
 import re
-from dataclasses import dataclass
 from typing import Annotated, Literal
 
 from pydantic import (
@@ -18,6 +17,7 @@ from ai_engine.tool_run import decode_tool_arguments
 logger = logging.getLogger(__name__)
 
 CURRENT_STAGE_PROTOCOL = '2.1.0'
+PLANNING_VERSION = 'atom-plan-v1'
 MAX_STAGES = 8
 MAX_INLINE_TERMS = 8
 # The completion endpoint accepts at most eight selected block IDs.
@@ -695,75 +695,6 @@ STAGE_POOL_A = (
     'faded_derivation', 'feynman_skeleton',
 )
 STAGE_POOL_B = ('scenario_duel', 'spot_the_trap', 'decision_probe')
-_ARCHETYPE_STAGE_WEIGHTS = {
-    'taskflow_diagnostic_tree': {'step_trace': 9, 'diagram_anatomy': 7},
-    'formula_derivation_chain': {'balance_sim': 9, 'step_trace': 7, 'slot_builder': 5},
-    'institution_mechanism_theory': {'asset_sort': 9, 'diagram_anatomy': 7, 'slot_builder': 5},
-    'case_synthesis_deduction': {'asset_sort': 9, 'diagram_anatomy': 7, 'slot_builder': 5},
-}
-_GOAL_STAGE_WEIGHTS = {
-    '概念辨析': {'diagram_anatomy': 6, 'slot_builder': 4, 'asset_sort': 2},
-    '公式推导': {'balance_sim': 6, 'faded_derivation': 4, 'step_trace': 2},
-    '实操计算': {'balance_sim': 6, 'step_trace': 4, 'faded_derivation': 2},
-    '机制分析': {'diagram_anatomy': 6, 'balance_sim': 4, 'slot_builder': 2},
-    '对比区分': {'asset_sort': 6, 'diagram_anatomy': 4, 'slot_builder': 2},
-    '综合应用': {'feynman_skeleton': 6, 'slot_builder': 4, 'asset_sort': 2},
-    '操作方法': {'step_trace': 6, 'slot_builder': 4, 'diagram_anatomy': 2},
-    '排错诊断': {'step_trace': 6, 'diagram_anatomy': 4},
-}
-_KEYWORD_STAGE_WEIGHTS = {
-    'step_trace': ('步骤', '状态', '过程', '算法'),
-    'diagram_anatomy': ('结构', '层次', '组成', '内存'),
-    'balance_sim': ('公式', '比例', '乘数', '权衡', '曲线'),
-    'asset_sort': ('分类', '区别', '对比', '边界'),
-}
-
-
-def _construction_scores(build, atom) -> dict[str, int]:
-    archetype_weights = _ARCHETYPE_STAGE_WEIGHTS.get(build.archetype, {})
-    goal_weights = _GOAL_STAGE_WEIGHTS.get(atom.goal_type, {})
-    elements = [part for part in (atom.key_elements or []) if isinstance(part, str)]
-    atom_text = ' '.join([atom.name, atom.goal_statement, *elements])
-    return {
-        kind: archetype_weights.get(kind, 0) + goal_weights.get(kind, 0)
-        + sum(keyword in atom_text for keyword in _KEYWORD_STAGE_WEIGHTS.get(kind, ()))
-        for kind in STAGE_POOL_A
-    }
-
-
-@dataclass(frozen=True)
-class StagePlanItem:
-    kind: str
-    goal: str
-
-
-def plan_atom_stages(build, atom, learner_level, style) -> list[StagePlanItem]:
-    """Assign each planned stage one teaching primitive and one objective."""
-    from .public_asset_service import compute_atom_difficulty
-
-    tier, _ = compute_atom_difficulty(atom)
-    scores = _construction_scores(build, atom)
-    primary, secondary = sorted(STAGE_POOL_A, key=scores.__getitem__, reverse=True)[:2]
-    construction = StagePlanItem(primary, f'用具体例子讲清“{atom.name}”的结构、规则或关键条件。')
-    assessment = StagePlanItem('scenario_duel', f'换一个具体情境，检查学习者能否正确应用“{atom.name}”。')
-    trap = StagePlanItem('spot_the_trap', f'找出运用“{atom.name}”时最容易踩的一处错误并解释如何纠正。')
-    needs_derivation = atom.goal_type in ('公式推导', '实操计算', '综合应用')
-
-    if learner_level != 'novice':
-        check = trap if tier == 'L3' else assessment
-        if tier != 'L1' and (style == 'visual' or (tier == 'L3' and scores[secondary] > 0)):
-            return [construction, check]
-        return [check]
-    if tier == 'L1':
-        return [construction, assessment] if getattr(atom, 'common_misconceptions', ()) or style == 'exam' else [construction]
-    if tier == 'L2':
-        return [construction, assessment]
-    if needs_derivation or scores[secondary] > 0:
-        if atom.goal_type in ('公式推导', '实操计算') and primary != 'faded_derivation':
-            secondary = 'faded_derivation'
-        application = StagePlanItem(secondary, f'引导学习者用“{atom.name}”做一次推演，说明条件变化如何影响结果。')
-        return [construction, application, trap]
-    return [construction, trap]
 
 
 def _provider_schema(schema):
@@ -831,13 +762,22 @@ def _semantic_error(item, *, stage_local=False, path=()):
     return None
 
 
-def validate_generated_copy(value) -> None:
+class StageContentError(ValueError):
+    """Separate the failed rule and field from potentially private lesson text."""
+
+    def __init__(self, message, path, rule):
+        super().__init__(message)
+        self.field = '$' + ''.join(f'[{key}]' if isinstance(key, int) else f'.{key}' for key in path)
+        self.rule = rule
+
+
+def validate_generated_copy(value, *, prefix=()) -> None:
     if issue := _semantic_error(value, stage_local=True):
         code, path = issue
         field = '.'.join(map(str, path)) or '本幕文本'
         if code == 'invalid_unicode':
-            raise ValueError(f'请移除 {field} 中的非法字符。')
-        raise ValueError(f'请在 {field} 中用具体教学内容替换占位符或套话。')
+            raise StageContentError(f'请移除 {field} 中的非法字符。', (*prefix, *path), code)
+        raise StageContentError(f'请在 {field} 中用具体教学内容替换占位符或套话。', (*prefix, *path), code)
 
 
 def _assessment_copy(item: StageModel) -> tuple[list[str], list[str]]:
@@ -1006,9 +946,9 @@ def validate_generated_stage(stage, expected_kind: str, *, repair_reasons: list[
     except ValidationError as exc:
         issue = exc.errors(include_url=False, include_input=False)[0]
         path = '.'.join(map(str, issue['loc'])) or expected_kind
-        raise ValueError(f'{path}: {issue["msg"]}') from exc
+        raise StageContentError(f'{path}: {issue["msg"]}', ('stage', *issue['loc']), issue['type']) from exc
     payload = item.model_dump(mode='json', exclude_defaults=True)
-    validate_generated_copy(payload)
+    validate_generated_copy(payload, prefix=('stage',))
     if isinstance(item, ScenarioDuelStage) and len(item.options) > 4:
         optimal_index = next(index for index, option in enumerate(item.options) if option.is_optimal)
         options = payload['options']
@@ -1240,6 +1180,24 @@ def normalize_cached_stages(raw) -> dict | None:
         stages = raw.get('stages')
         if not isinstance(stages, list) or not stages:
             return None
+        metadata = _cached_stage_metadata(raw)
+        if 'teaching_plan' in raw or 'planning_version' in raw:
+            from .exceptions import AIResponseError
+            from .prompts import validate_micro_lesson_plan
+
+            if raw.get('planning_version') != PLANNING_VERSION:
+                return None
+            plan = raw.get('teaching_plan')
+            try:
+                validate_micro_lesson_plan(plan)
+            except AIResponseError:
+                return None
+            # Experiments must stay paired with the exact stage they were planned for.
+            if [item['kind'] for item in plan['stage_plan']] != [
+                stage.get('kind') if isinstance(stage, dict) else None for stage in stages
+            ]:
+                return None
+            metadata.update(teaching_plan=plan, planning_version=PLANNING_VERSION)
         normalized = []
         for stage in stages[:MAX_STAGES]:
             candidate = auto_normalize_stage(stage)
@@ -1252,7 +1210,7 @@ def normalize_cached_stages(raw) -> dict | None:
             if payload['kind'] != 'custom_sandbox' and isinstance(stage_id, str) and 1 <= len(stage_id.strip()) <= 120:
                 payload['stage_id'] = stage_id.strip()
             normalized.append(payload)
-        return {'schema_version': 'v2', 'stages': normalized, **_cached_stage_metadata(raw)}
+        return {'schema_version': 'v2', 'stages': normalized, **metadata}
     return validate_and_normalize_stages(raw, preserve_indices=True)
 
 

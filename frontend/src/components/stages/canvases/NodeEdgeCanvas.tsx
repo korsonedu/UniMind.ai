@@ -1,10 +1,26 @@
-import { useMemo } from 'react';
+import { useLayoutEffect, useMemo, useRef } from 'react';
 import type { CanvasEdge, CanvasItem, CanvasPointer } from '../types';
 import './NodeEdgeCanvas.css';
 
-type Point = { x: number; y: number };
+const fontSize = 14;
+const lineHeight = 18;
+const gap = 8;
+const segmenter = new Intl.Segmenter('zh', { granularity: 'grapheme' });
 
-function layoutGraph(nodes: readonly CanvasItem[], edges: readonly CanvasEdge[]) {
+function nodeLabel(label: string) {
+  const letters = Array.from(segmenter.segment(label), item => item.segment);
+  // Balance the text rectangle, then fit its diagonal inside the circle.
+  const rows = letters.length <= 3 ? 1 : Math.round(Math.sqrt(letters.length * fontSize / lineHeight));
+  const lines = Array.from({ length: rows }, (_, i) => letters.slice(
+    Math.ceil(i * letters.length / rows), Math.ceil((i + 1) * letters.length / rows),
+  ).join(''));
+  // A composite glyph can occupy several cells on devices without a matching ligature.
+  const columns = Math.max(...lines.map(line => Array.from(line).length));
+  const diameter = Math.hypot(columns * fontSize, rows * lineHeight);
+  return { lines, radius: Math.max(23, Math.ceil(diameter / 2) + 4) };
+}
+
+function layoutGraph(nodes: readonly CanvasItem[], edges: readonly CanvasEdge[], pointers: readonly CanvasPointer[] = []) {
   const children = new Map(nodes.map(node => [node.id, [] as string[]]));
   const incoming = new Set<string>();
   for (const edge of edges) {
@@ -37,21 +53,38 @@ function layoutGraph(nodes: readonly CanvasItem[], edges: readonly CanvasEdge[])
     }
   }
 
-  const spans = new Map<string, number>();
-  for (const id of [...layoutChildren.keys()].reverse()) {
-    const span = layoutChildren.get(id)!.reduce((total, child) => total + spans.get(child)!, 0);
-    spans.set(id, Math.max(1, span));
+  const labels = new Map(nodes.map(node => [node.id, nodeLabel(node.label)]));
+  const captions = new Map<string, string>();
+  for (const { item_id, label } of pointers) {
+    const previous = captions.get(item_id);
+    captions.set(item_id, previous ? `${previous} · ${label}` : `↓ ${label}`);
   }
-  const leafCount = roots.reduce((total, id) => total + spans.get(id)!, 0);
-  const width = Math.max(280, leafCount * 74 + 32);
-  const height = Math.max(126, 82 + Math.max(0, ...depths.values()) * 62);
-  const points = new Map<string, Point>();
+  const rows: { radius: number; caption: number; y: number }[] = [];
+  const spans = new Map<string, number>();
+  const totalWidth = (ids: string[]) => ids.reduce((total, id) => total + spans.get(id)!, 0);
+  for (const id of [...layoutChildren.keys()].reverse()) {
+    const { radius } = labels.get(id)!;
+    const caption = captions.get(id);
+    const row = rows[depths.get(id)!] ??= { radius: 0, caption: 0, y: 0 };
+    row.radius = Math.max(row.radius, radius);
+    if (caption) row.caption = lineHeight + 4;
+    const ownWidth = Math.max(2 * radius, (caption?.length ?? 0) * fontSize);
+    spans.set(id, Math.max(ownWidth + gap, totalWidth(layoutChildren.get(id)!)));
+  }
+  const width = totalWidth(roots);
+  let height = 0;
+  for (const row of rows) {
+    row.y = height + row.caption + row.radius + 12;
+    height = row.y + row.radius + 12;
+  }
+  const points = new Map<string, { x: number; y: number }>();
 
   function place(id: string, left: number) {
-    const span = spans.get(id)!;
-    points.set(id, { x: 16 + (left + span / 2) * (width - 32) / leafCount, y: 40 + depths.get(id)! * 62 });
-    let offset = left;
-    for (const child of layoutChildren.get(id)!) {
+    const x = left + spans.get(id)! / 2;
+    points.set(id, { x, y: rows[depths.get(id)!].y });
+    const children = layoutChildren.get(id)!;
+    let offset = x - totalWidth(children) / 2;
+    for (const child of children) {
       place(child, offset);
       offset += spans.get(child)!;
     }
@@ -62,11 +95,11 @@ function layoutGraph(nodes: readonly CanvasItem[], edges: readonly CanvasEdge[])
     place(root, offset);
     offset += spans.get(root)!;
   }
-  return { points, width, height };
+  return { points, width, height, labels, captions };
 }
 
 export function NodeEdgeCanvas({
-  nodes, edges = [], highlights = [], warningIds = [], activeIds, lockedIds = [], onToggle, pointers = [], ariaLabel = '连线图',
+  nodes, edges = [], highlights = [], warningIds = [], activeIds, lockedIds = [], onToggle, pointers, ariaLabel = '连线图',
 }: {
   nodes: readonly CanvasItem[];
   edges?: readonly CanvasEdge[];
@@ -78,10 +111,23 @@ export function NodeEdgeCanvas({
   pointers?: readonly CanvasPointer[];
   ariaLabel?: string;
 }) {
-  const { points, width, height } = useMemo(() => layoutGraph(nodes, edges), [nodes, edges]);
+  const { points, width, height, labels, captions } = useMemo(
+    () => layoutGraph(nodes, edges, pointers), [nodes, edges, pointers],
+  );
+  const viewport = useRef<HTMLDivElement>(null);
+  const selectedId = highlights.find(id => points.has(id));
+  useLayoutEffect(() => {
+    const box = viewport.current;
+    if (!box || !selectedId || box.clientWidth >= width) return;
+    const { x } = points.get(selectedId)!;
+    const { radius } = labels.get(selectedId)!;
+    if (x - radius < box.scrollLeft || x + radius > box.scrollLeft + box.clientWidth) {
+      box.scrollLeft = x - box.clientWidth / 2;
+    }
+  }, [selectedId, points, labels, width]);
   const occupied = new Map(nodes.map(node => [node.id, activeIds ? activeIds.includes(node.id) : node.occupied !== false]));
-  return <svg className="stage-node-edge" viewBox={`0 0 ${width} ${height}`}
-    style={{ maxHeight: Math.max(220, height) }} role={onToggle ? 'group' : 'img'} aria-label={ariaLabel}>
+  const graph = <svg className="stage-node-edge" width={width} height={height}
+    role={onToggle ? 'group' : 'img'} aria-label={ariaLabel}>
     {edges.map(edge => {
       const source = points.get(edge.source_id);
       const target = points.get(edge.target_id);
@@ -98,8 +144,8 @@ export function NodeEdgeCanvas({
       const selected = highlights.includes(node.id) || (activeIds !== undefined && on);
       const state = warningIds.includes(node.id) ? 'warning' : node.tone ?? (selected ? 'focus' : undefined);
       const locked = lockedIds.includes(node.id);
-      const pointerLabel = pointers.filter(pointer => pointer.item_id === node.id).map(pointer => pointer.label).join(' · ');
-      const visibleLabel = node.label.length > 7 ? `${node.label.slice(0, 6)}…` : node.label;
+      const pointerLabel = captions.get(node.id);
+      const { lines, radius } = labels.get(node.id)!;
       return <g key={node.id} className="stage-graph-node" transform={`translate(${point.x} ${point.y})`}
         data-state={state} data-occupied={on} data-selected={selected}
         role={onToggle ? 'button' : undefined} tabIndex={onToggle && !locked ? 0 : undefined}
@@ -112,10 +158,13 @@ export function NodeEdgeCanvas({
           if (!event.repeat) onToggle(node.id);
         } : undefined}>
         <title>{node.label}</title>
-        <circle r="19" />
-        <text textAnchor="middle" dy="0.34em" fontSize={visibleLabel.length > 4 ? 9 : 12}>{visibleLabel}</text>
-        {pointerLabel && <text className="stage-graph-pointer" textAnchor="middle" y="-26">↓ {pointerLabel}</text>}
+        <circle r={radius} />
+        <text textAnchor="middle" dominantBaseline="central" fontSize={fontSize}>
+          {lines.map((line, i) => <tspan key={i} x={0} y={(i - (lines.length - 1) / 2) * lineHeight}>{line}</tspan>)}
+        </text>
+        {pointerLabel && <text className="stage-graph-pointer" textAnchor="middle" y={-radius - 8}>{pointerLabel}</text>}
       </g>;
     })}
   </svg>;
+  return <div className="stage-graph-scroll" ref={viewport}>{graph}</div>;
 }

@@ -8,10 +8,12 @@ import pytest
 
 from knowledge_builder.stage_registry import (
     CURRENT_STAGE_PROTOCOL,
+    PLANNING_VERSION,
     STAGE_POOL_A,
     STAGE_POOL_B,
     auto_normalize_stage,
-    plan_atom_stages,
+    migrate_stage_script,
+    normalize_cached_stages,
     validate_generated_stage,
     validate_and_normalize_stages,
 )
@@ -595,54 +597,40 @@ def test_micro_lesson_schema_only_advertises_the_planned_primitive(kind, index):
         assert json.dumps(absent) not in serialized
 
 
-@pytest.mark.parametrize(("tier", "learner_level", "style", "rich_atom", "pools"), [
-    ("L1", "novice", "balanced", False, "A"),
-    ("L1", "novice", "exam", False, "AB"),
-    ("L1", "review", "visual", True, "B"),
-    ("L2", "novice", "balanced", False, "AB"),
-    ("L2", "review", "balanced", False, "B"),
-    ("L2", "review", "visual", True, "AB"),
-    ("L3", "novice", "balanced", False, "AB"),
-    ("L3", "novice", "balanced", True, "AAB"),
-    ("L3", "review", "balanced", False, "B"),
-    ("L3", "review", "balanced", True, "AB"),
+@pytest.mark.parametrize(("goal_type", "cognitive_level", "tier"), [
+    ("概念辨析", "理解", "L1"),
+    ("操作方法", "应用", "L2"),
+    ("实操计算", "应用", "L3"),
+    ("", "创造", "L3"),
 ])
-def test_elastic_stage_plan_by_difficulty_and_learner_level(tier, learner_level, style, rich_atom, pools):
+def test_difficulty_remains_a_planning_input(goal_type, cognitive_level, tier):
     from knowledge_builder.public_asset_service import compute_atom_difficulty
 
-    goal_type, cognitive_level = {
-        "L1": ("概念辨析", "理解"),
-        "L2": ("操作方法", "应用"),
-        "L3": ("实操计算", "应用") if rich_atom else ("", "创造"),
-    }[tier]
-    build = SimpleNamespace(archetype="formula_derivation_chain" if rich_atom else "auto")
-    atom = SimpleNamespace(
-        name="货币乘数", goal_statement="解释准备金率为何会改变货币乘数",
-        goal_type=goal_type, cognitive_level=cognitive_level, granularity_minutes=4, key_elements=[],
-        common_misconceptions=[],
-    )
+    atom = SimpleNamespace(goal_type=goal_type, cognitive_level=cognitive_level, granularity_minutes=4)
     assert compute_atom_difficulty(atom)[0] == tier
 
-    plan = plan_atom_stages(build, atom, learner_level, style)
 
-    assert len(plan) == len(pools)
-    assert plan == plan_atom_stages(build, atom, learner_level, style)
-    assert len({item.kind for item in plan}) == len(plan)
-    assert all(atom.name in item.goal for item in plan)
-    for item, pool in zip(plan, pools):
-        assert item.kind in (STAGE_POOL_A if pool == "A" else STAGE_POOL_B)
-    if tier == "L3":
-        assert plan[-1].kind == "spot_the_trap"
+def test_model_plan_and_stage_order_survive_cache_and_migration(golden_stages):
+    plan = {
+        "knowledge_logic": {"type": "状态变化", "elements": ["起点", "终点"], "relation": "对比前后状态。"},
+        "stage_plan": [
+            {"kind": "decision_probe", "action": "推断", "goal": "根据现有线索选择。", "experiment": ""},
+            {"kind": "step_trace", "action": "追踪", "goal": "重放并对照变化。", "experiment": "改变起始位置再试一次。"},
+        ],
+    }
+    raw = {
+        **script(golden_stages["decision_probe"], golden_stages["step_trace"]),
+        "stage_validation": "local", "protocol_version": "2.0.0",
+        "planning_version": PLANNING_VERSION, "teaching_plan": plan,
+    }
+    migrated = migrate_stage_script(raw, "2.0.0", CURRENT_STAGE_PROTOCOL)
+    assert migrated["teaching_plan"] == plan
+    assert migrated["planning_version"] == PLANNING_VERSION
+    assert [stage["kind"] for stage in migrated["stages"]] == ["decision_probe", "step_trace"]
 
-
-def test_408_taskflow_routes_novice_from_trace_to_transfer():
-    build = SimpleNamespace(archetype="taskflow_diagnostic_tree")
-    atom = SimpleNamespace(
-        name="快速排序", goal_type="操作方法", goal_statement="用双指针算法演示一轮划分的步骤",
-        key_elements=["指针状态", "数组结构"],
-    )
-
-    assert [item.kind for item in plan_atom_stages(build, atom, "novice", "exam")] == ["step_trace", "scenario_duel"]
+    assert normalize_cached_stages({**raw, "stages": raw["stages"][::-1]}) is None
+    assert normalize_cached_stages({**raw, "planning_version": "unknown"}) is None
+    assert normalize_cached_stages({**raw, "teaching_plan": {**plan, "stage_plan": []}}) is None
 
 
 def test_preview_stages_match_reference_and_pass_all_validation():
