@@ -36,6 +36,30 @@ get_changed_files() {
   } | sort -u | sed '/^$/d'
 }
 
+select_backend_tests() {
+  local path file name app module dir test
+  while IFS= read -r path; do
+    [[ "$path" == backend/*.py ]] || continue
+    file=${path#backend/}
+    name=${file##*/}
+    case "$name" in
+      tests.py|tests_*.py|test_*.py|*_tests.py)
+        if [ -f "$file" ]; then printf '%s\n' "$file"; fi
+        ;;
+      __init__.py|conftest.py) continue ;;
+      *)
+        app=${file%%/*}
+        module=${name%.py}
+        for dir in "$app" "$app/tests"; do
+          for test in "$dir/test_$module.py" "$dir/test_${module}_"*.py "$dir/tests_$module.py" "$dir/${module}_tests.py"; do
+            if [ -f "$test" ]; then printf '%s\n' "$test"; fi
+          done
+        done
+        ;;
+    esac
+  done <<< "$CHANGED_FILES" | sort -u
+}
+
 CHANGED_FILES="$(get_changed_files)"
 RUN_BACKEND=0
 RUN_FRONTEND=0
@@ -78,53 +102,51 @@ if [ "$RUN_BACKEND" -eq 1 ]; then
     python3 manage.py check
     python3 manage.py makemigrations --check --dry-run
 
-    # 检测是否安装 pytest-xdist，自动启用多核并行 + 复用测试库
-    PYTEST_ARGS=("--reuse-db" "-q")
-    if python3 -c "import xdist" >/dev/null 2>&1; then
-      PYTEST_ARGS=("-n" "auto" "--dist" "loadscope" "--reuse-db" "-q")
+    # 默认只跑改过的测试和同名模块测试，跨模块回归由 CI 覆盖。
+    TEST_TARGETS=()
+    if [ "$FULL_MODE" -eq 0 ]; then
+      targets=$(select_backend_tests)
+      if [ -z "$targets" ]; then
+        echo ">>> [Backend] 没有直接匹配的测试，完整回归由 CI 执行"
+        exit 0
+      fi
+      while IFS= read -r target; do TEST_TARGETS+=("$target"); done <<< "$targets"
     fi
 
-    if [ "$FULL_MODE" -eq 1 ]; then
-      echo ">>> [Backend] 全量 pytest (${PYTEST_ARGS[*]})"
-      python3 -m pytest "${PYTEST_ARGS[@]}"
-    else
-      # 仅对本次改动涉及的 Django app 跑对应测试
-      APPS=$(echo "$CHANGED_FILES" | grep '^backend/' | cut -d/ -f2 | sort -u)
-      TEST_TARGETS=()
-      for app in $APPS; do
-        if [ -d "$app" ] && find "$app" -maxdepth 3 -name "*test*.py" | grep -q .; then
-          TEST_TARGETS+=("$app")
-        fi
-      done
-      if [ "${#TEST_TARGETS[@]}" -gt 0 ]; then
-        echo ">>> [Backend] 增量 pytest: ${TEST_TARGETS[*]} (${PYTEST_ARGS[*]})"
-        python3 -m pytest "${PYTEST_ARGS[@]}" "${TEST_TARGETS[@]}"
-      else
-        echo ">>> [Backend] 无对应 app 测试目录，跳过 pytest"
+    PYTEST_ARGS=("--reuse-db" "-q")
+    # 单个文件按 loadscope 分配时通常只用一个进程，避免启动空闲 worker。
+    if [[ "$FULL_MODE" -eq 1 || "${#TEST_TARGETS[@]}" -gt 1 ]] && python3 -c "import xdist" >/dev/null 2>&1; then
+      workers=4
+      if [[ "$FULL_MODE" -eq 0 && "${#TEST_TARGETS[@]}" -lt 4 ]]; then
+        workers=${#TEST_TARGETS[@]}
       fi
+      PYTEST_ARGS+=("-n" "auto" "--maxprocesses" "$workers" "--dist" "loadscope")
     fi
+    if [ "$FULL_MODE" -eq 0 ]; then
+      PYTEST_ARGS+=("${TEST_TARGETS[@]}")
+    fi
+    echo ">>> [Backend] pytest ${PYTEST_ARGS[*]}"
+    python3 -m pytest "${PYTEST_ARGS[@]}"
   )
 fi
 
 # ── 2. Frontend 检查 ─────────────────────────────────────
 if [ "$RUN_FRONTEND" -eq 1 ]; then
   echo ""
-  echo ">>> [Frontend] TypeScript 类型检查 + Lint + 构建"
+  echo ">>> [Frontend] TypeScript 类型检查 + Lint（全量模式包含构建）"
   (
     cd "$ROOT_DIR/frontend"
-    npx tsc -b
-
     if [ "$FULL_MODE" -eq 1 ]; then
       npm run lint
+      npm run build
     else
+      npx tsc -b
       CHANGED_FE_LINT=$(echo "$CHANGED_FILES" | grep -E '^frontend/src/.*\.(ts|tsx|js|jsx)$' | sed 's|^frontend/||' || true)
       if [ -n "$CHANGED_FE_LINT" ]; then
         # shellcheck disable=SC2086
         npx eslint $CHANGED_FE_LINT
       fi
     fi
-
-    npm run build
   )
 fi
 
