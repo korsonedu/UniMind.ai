@@ -124,7 +124,7 @@ describe('项目知识关系', () => {
     expect(screen.getByRole('heading', { name: '折现原理' })).toBeTruthy();
   });
 
-  it('在工作台图谱中按知识点搜索、定位其所在块，并提供项目全局对话入口', async () => {
+  it('在工作台图谱中展开搜索，按知识点定位并进入学习', async () => {
     const atom = {
       id: 1, module: 0, code: 'A01', name: '久期缺口', goal_statement: '', parent_path: '', goal_type: '',
       granularity_minutes: 3, cognitive_level: '', key_elements: [], prerequisites_hint: [],
@@ -138,24 +138,24 @@ describe('项目知识关系', () => {
         step_atoms: [{ atom: atom.id, membership_type: 'core', position: 1 }],
       }] }],
     });
-    const onOpenGeneralChat = vi.fn();
     const onOpenBlockChat = vi.fn();
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(<QueryClientProvider client={client}>
       <ProjectKnowledgeGraph project={project} buildId={buildId} mode="workbench" onProposal={vi.fn()}
-        onOpenBlockChat={onOpenBlockChat} onOpenGeneralChat={onOpenGeneralChat} />
+        onOpenBlockChat={onOpenBlockChat} />
     </QueryClientProvider>);
     expect(screen.getByRole('heading', { name: project.name })).toBeTruthy();
     const graph = await screen.findByRole('region', { name: '知识结构画布' });
     graph.scrollTo = vi.fn();
+    expect(screen.queryByRole('textbox', { name: '查找知识块或知识点' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '查找知识块或知识点' }));
     fireEvent.change(screen.getByRole('textbox', { name: '查找知识块或知识点' }), { target: { value: atom.name } });
     fireEvent.click(screen.getByRole('button', { name: /债券久期.*通用模块/ }));
+    expect(screen.queryByRole('textbox', { name: '查找知识块或知识点' })).toBeNull();
     expect(screen.queryByRole('dialog', { name: '债券久期' })).toBeNull();
     expect(graph.scrollTo).toHaveBeenCalledOnce();
     fireEvent.click(within(graph).getByRole('button', { name: /债券久期.*进入学习/ }));
     expect(onOpenBlockChat).toHaveBeenCalledWith(tree.blocks[1].id, expect.objectContaining({ shortTitle: '债券久期' }));
-    fireEvent.click(screen.getByRole('button', { name: '项目全局小宇对话' }));
-    expect(onOpenGeneralChat).toHaveBeenCalledOnce();
   });
 
   it('用服务端舞台状态解锁后续节点，并区分初通、到期和长期掌握', async () => {

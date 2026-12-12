@@ -9,6 +9,7 @@ type Props = {
   reviewDueAt?: string | null;
   reviewStatus?: StageSignalsResponse['review_status'];
   continuesToNextStep?: boolean;
+  interest?: boolean;
   isSaving?: boolean;
   saveFailed?: boolean;
   onFinish: () => void;
@@ -17,7 +18,7 @@ type Props = {
 };
 
 export function BeforeAfterMirrorStage({
-  results, blockCode, reviewDueAt, reviewStatus, continuesToNextStep, isSaving, saveFailed, onFinish, onBack, onOpenAssessment,
+  results, blockCode, interest, reviewDueAt, reviewStatus, continuesToNextStep, isSaving, saveFailed, onFinish, onBack, onOpenAssessment,
 }: Props) {
   const prediction = results.find(result => result.kind === 'scenario_duel');
   const verified = results.filter(result => result.kind === 'spot_the_trap' || result.kind === 'asset_sort');
@@ -33,7 +34,7 @@ export function BeforeAfterMirrorStage({
         </span>
         学习前 vs 现在
       </p>
-      <h2 className="stage-headline">从第一直觉，到亲手完成检验</h2>
+      <h2 className="stage-headline">{interest ? t('看完这一幕，你的想法变了吗？') : '从第一直觉，到亲手完成检验'}</h2>
       <div className="stage-mirror-grid">
         <div className="stage-mirror-column">
           <h3>学习前 · 你的第一直觉</h3>
@@ -45,13 +46,13 @@ export function BeforeAfterMirrorStage({
           ) : <p className="stage-mirror-text">本次没有可回显的首幕预测。</p>}
         </div>
         <div className="stage-mirror-column after">
-          <h3>现在 · 已验证的真实能力</h3>
+          <h3>{interest ? t('现在 · 你发现了什么') : '现在 · 已验证的真实能力'}</h3>
           {verified.length ? <ul className="stage-mirror-text">
             {verified.flatMap((result, index) => result.kind === 'spot_the_trap' ? [
               <li key={`transfer-${index}`}>✅ 成功完成换壳迁移，选出「{result.transferAnswerLabel}」。</li>,
               <li key={`trap-${index}`}>✅ 亲手揪出错误说法「{result.caughtSegmentText}」。</li>,
             ] : [<li key={`sort-${index}`}>✅ 正确归类了 {Object.keys(result.placements).length} 项资产。</li>])}
-          </ul> : <p className="stage-mirror-text">可以通过本块检测继续验证掌握情况。</p>}
+          </ul> : <p className="stage-mirror-text">{interest ? t('想想哪个细节最让你意外。') : '可以通过本块检测继续验证掌握情况。'}</p>}
         </div>
       </div>
       {mastered && <div className="stage-insight"><p className="stage-insight-tag">FSRS 闭卷复习已通过</p></div>}
@@ -66,7 +67,8 @@ export function BeforeAfterMirrorStage({
       )}
       <div className="stage-action-dock">
         <button type="button" className="stage-primary emerald" disabled={isSaving || saveFailed} onClick={onOpenAssessment ?? onFinish}>
-          {t(isSaving ? '正在保存学习记录…' : onOpenAssessment ? '开始本块通关检测' : continuesToNextStep ? '继续学习下一步 →' : '返回知识图谱 →')}
+          {t(isSaving ? '正在保存学习记录…' : interest ? continuesToNextStep ? '继续探索 →' : '查看本块小结 →'
+            : onOpenAssessment ? '开始本块通关检测' : continuesToNextStep ? '继续学习下一步 →' : '返回知识图谱 →')}
         </button>
         {onOpenAssessment && onBack && <button type="button" className="stage-ghost" disabled={isSaving} onClick={onBack}>
           {t('返回知识图谱 →')}

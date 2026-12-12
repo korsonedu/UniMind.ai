@@ -1,3 +1,4 @@
+import { isInterestLearning } from '@/lib/learningPolicy';
 import { t, useLocale } from '@/i18n';
 import {
   ArrowsInSimple, ArrowsOutSimple, Bank, BookOpen, CaretDown, ChartLineUp, ChatCircleDots, Check,
@@ -298,10 +299,15 @@ const RETENTION_LABELS = {
 
 const RECHARGE_CANVAS_TOP_INSET = 68;
 
-function CanvasCard({ block, box, state, progress, blocker, className, cardMode, expanded, selected, inProjectPath, retention, assessmentReviewDue, justRecharged, onRecharge, onToggle, onPlan, onFullscreen, onOpenBlockChat, onHover, previewId, showCode, growingFrom, onAdjust, feedbackSelected }: {
+function CanvasCard({
+  block, box, state, interest, progress, blocker, className, cardMode, expanded, selected, inProjectPath,
+  retention, assessmentReviewDue, justRecharged, onRecharge, onToggle, onPlan, onFullscreen, onOpenBlockChat,
+  onHover, previewId, showCode, growingFrom, onAdjust, feedbackSelected,
+}: {
   block: AdaptedBlock;
   box: BoxRect;
   state: BlockLearningState;
+  interest: boolean;
   progress?: string;
   blocker: AdaptedBlock | undefined;
   className: string;
@@ -325,10 +331,12 @@ function CanvasCard({ block, box, state, progress, blocker, className, cardMode,
   feedbackSelected?: boolean;
 }) {
   const stageStatus = state.stageProgress?.status;
-  const stageReviewDue = !!state.stageProgress?.review_atom_id;
+  const stageReviewDue = !interest && !!state.stageProgress?.review_atom_id;
   const readyForRecall = stageReviewDue || assessmentReviewDue;
   const openAssessmentReview = cardMode === 'study' && assessmentReviewDue && !stageReviewDue ? onRecharge : undefined;
-  const stageLabel = readyForRecall ? t('待闭卷回血') : stageStatus === 'mastered' ? t('长期掌握')
+  const stageLabel = interest ? t(state.status === 'completed' ? '已了解'
+    : stageStatus === 'exploring' || state.completedSteps > 0 ? '探索中' : '未探索')
+    : readyForRecall ? t('待闭卷回血') : stageStatus === 'mastered' ? t('长期掌握')
     : stageStatus === 'initial' ? t('初通完成') : undefined;
   const status = stageLabel ?? t({ completed: '已掌握', ready: '可学', locked: '前置锁定' }[state.status]);
   const progressLabel = blocker
@@ -812,6 +820,7 @@ function KnowledgeCanvas({
   const locale = useLocale();
   const uid = useId();
   const adapted = useMemo(() => adaptKnowledgeTree(tree, locale === 'en' ? t : undefined), [tree, locale]);
+  const interest = isInterestLearning(tree);
   const streamingGraph = tree.requirements?.streaming_cold_start === true || tree.status === 'STREAMING';
   const [observed, setObserved] = useState(adapted.blockById);
   const [materializing, setMaterializing] = useState(new Map<number, AdaptedBlock>());
@@ -849,8 +858,8 @@ function KnowledgeCanvas({
   const routes = useMemo(() => computeOuterWireRoutes({
     ...geometry, headerBoxes: geometry.blockBoxes, activeEdges,
   }), [activeEdges, geometry]);
-  const states = useMemo(() => deriveBlockStates(adapted.blocks, activeEdges, blockProgress, stageProgress),
-    [adapted.blocks, activeEdges, blockProgress, stageProgress]);
+  const states = useMemo(() => deriveBlockStates(adapted.blocks, activeEdges, blockProgress, stageProgress, interest),
+    [adapted.blocks, activeEdges, blockProgress, stageProgress, interest]);
   const isStagePreview = tree.requirements?.stage_preview === 'finance_431_stage_preview';
 
   const [hoveredBlockId, setHoveredBlockId] = useState<number | null>(null);
@@ -1174,14 +1183,14 @@ function KnowledgeCanvas({
               if (block.materializationStatus !== 'ready') return <GrowingCanvasCard key={block.id}
                 block={block} box={box} className={className} priorityPending={!!pendingPriorityBlockIds?.has(block.id)}
                 onPrioritize={onPrioritizeBlock && (() => onPrioritizeBlock(block.id))} onHover={setHoveredBlockId} />;
-              return <CanvasCard key={block.id} block={block} box={box} state={state} showCode={streamingGraph}
+              return <CanvasCard key={block.id} interest={interest} block={block} box={box} state={state} showCode={streamingGraph}
                 growingFrom={materializing.get(block.id)}
                 onAdjust={onAdjustBlock && (() => { settleEntry(); onAdjustBlock(block); })} feedbackSelected={feedbackBlockId === block.id}
-                progress={blockProgress?.[block.id]} blocker={state.status === 'locked' ? adapted.blockById.get(state.blockingPrerequisiteIds[0]) : undefined}
+                progress={interest ? undefined : blockProgress?.[block.id]} blocker={state.status === 'locked' ? adapted.blockById.get(state.blockingPrerequisiteIds[0]) : undefined}
                 className={className} cardMode={cardMode} expanded={popoverBlockId === block.id} previewId={previewId} selected={!!selectedBlockIds?.has(block.id)}
                 inProjectPath={!!pathBlockIds?.has(block.id)}
-                retention={blockRetention?.[block.id]} justRecharged={rechargedBlockIds?.has(block.id)}
-                assessmentReviewDue={assessmentDueBlockIds?.has(block.id)}
+                retention={interest ? undefined : blockRetention?.[block.id]} justRecharged={rechargedBlockIds?.has(block.id)}
+                assessmentReviewDue={!interest && assessmentDueBlockIds?.has(block.id)}
                 onRecharge={onRechargeBlock && (() => onRechargeBlock(block.id))}
                 onToggle={() => setPopoverBlockId(current => current === block.id ? null : block.id)}
                 onPlan={onToggleBlockSelection && (() => onToggleBlockSelection(block.id))}

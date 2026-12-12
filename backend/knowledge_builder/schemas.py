@@ -144,6 +144,8 @@ SCHEMAS = {
 
 def schema_for(name, context):
     schema = SCHEMAS[name]
+    if name == 'streaming_entry' and context.get('intent_mode') == 'quick_concept':
+        return obj({key: value for key, value in schema['properties'].items() if key != 'quick_check'})
     if name == 'atom_micro_lesson':
         from .stage_registry import stage_json_schema
 

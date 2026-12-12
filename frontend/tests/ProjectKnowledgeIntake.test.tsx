@@ -48,8 +48,8 @@ function renderIntake(sources: ProjectSourceSummary[] = [], intakeProject = proj
 }
 
 it.each([
-  ['zh-CN', '学习目标', ['速通搞懂概念', '实战上手项目', '系统啃透·备考'], '已有基础', ['零基础', '懂点概念', '有实战经验'], '3 秒开局 →'],
-  ['en', 'Learning goal', ['Get the gist', 'Learn by doing', 'Study in depth'], 'Prior knowledge', ['Novice', 'Know the basics', 'Have hands-on experience'], 'Start in 3 seconds →'],
+  ['zh-CN', '学习目标', ['兴趣了解', '实战上手项目', '系统啃透·备考'], '已有基础', ['零基础', '懂点概念', '有实战经验'], '3 秒开局 →'],
+  ['en', 'Learning goal', ['Explore for fun', 'Learn by doing', 'Study in depth'], 'Prior knowledge', ['Novice', 'Know the basics', 'Have hands-on experience'], 'Start in 3 seconds →'],
 ] as const)('%s 的学习目标、已有基础和启动按钮不带表情', (locale, goal, goals, baseline, levels, submit) => {
   setLocale(locale);
   renderIntake();

@@ -421,6 +421,16 @@ it('waits for a successful retry before advancing an unscheduled terminal duel o
 });
 
 describe('BeforeAfterMirrorStage in the Focus flow', () => {
+  it('offers the interest recap without a test, mastery claim or review date', () => {
+    const finish = vi.fn();
+    render(<BeforeAfterMirrorStage results={[{ kind: 'degraded' }]} blockCode={block.code}
+      interest onFinish={finish} />);
+    expect(screen.getByRole('heading', { name: t('现在 · 你发现了什么') })).toBeTruthy();
+    expect(screen.queryByText(/验证掌握|本块检测|初通完成|已验证的真实能力|72\s*小时/)).toBeNull();
+    clickButton(t('查看本块小结 →'));
+    expect(finish).toHaveBeenCalledTimes(1);
+  });
+
   it('does not invent a first answer, verified ability or scheduled review for a skipped stage', () => {
     render(<BeforeAfterMirrorStage results={[{ kind: 'degraded' }]} blockCode={block.code}
       onFinish={() => undefined} />);

@@ -110,17 +110,18 @@ const failedTree: KnowledgeTreeBuildDetail = {
   error_message: '构建阶段超时',
 };
 type StreamingScenario = {
+  intent?: 'quick_concept' | 'hands_on' | 'deep_exam';
   status: 'PENDING' | 'STREAMING' | 'COMPLETED';
   sourceAligned?: boolean;
   prioritized?: boolean;
   durationTitle?: string;
 };
-const streamingBuild = ({ status, sourceAligned, prioritized, durationTitle }: StreamingScenario): KnowledgeTreeBuildDetail => ({
+const streamingBuild = ({ status, sourceAligned, prioritized, durationTitle, intent = 'quick_concept' }: StreamingScenario): KnowledgeTreeBuildDetail => ({
   ...tree,
   status,
   current_stage: status === 'STREAMING' ? 'streaming_blocks' : status === 'COMPLETED' ? 'completed' : '',
-  requirements: { streaming_cold_start: true, intent_mode: 'quick_concept', baseline_level: 'beginner' },
-  learner_signal: { intent_mode: 'quick_concept', baseline_level: 'beginner' },
+  requirements: { streaming_cold_start: true, intent_mode: intent, baseline_level: 'beginner' },
+  learner_signal: { intent_mode: intent, baseline_level: 'beginner' },
   priority_block_codes: prioritized && status === 'STREAMING' ? ['B02'] : [],
   planned_blocks: status === 'PENDING' ? 0 : 2,
   completed_blocks: status === 'PENDING' ? 0 : status === 'STREAMING' ? 1 : 2,
@@ -448,6 +449,13 @@ const intakeTitle = '今天想搞懂什么？';
 const launchLabel = /3 秒开局/;
 const findIntake = () => screen.findByRole('region', { name: intakeTitle }).then(within);
 
+async function selectIntakeOption(intake: ReturnType<typeof within>, menu: string, option: string) {
+  const trigger = intake.getByRole('button', { name: menu, exact: true });
+  fireEvent.keyDown(trigger, { key: 'Enter' });
+  fireEvent.click(await screen.findByRole('menuitemradio', { name: option, exact: true }));
+  await waitFor(() => expect(document.activeElement).toBe(trigger));
+}
+
 async function openBlockLearning(buttonName = durationLearningButton) {
   fireEvent.click(within(await findGraph()).getByRole('button', { name: buttonName }));
   return within(await screen.findByRole('region', { name: '项目对话' }));
@@ -462,7 +470,10 @@ async function answerDurationDuel(chat: ReturnType<typeof within>, atomId: numbe
 
 async function launchStreamingBuild(streaming: StreamingScenario) {
   const post = renderWorkbench({ built: false, streaming });
-  fireEvent.click((await findIntake()).getByRole('button', { name: launchLabel }));
+  const intake = await findIntake();
+  if (streaming.intent === 'hands_on') await selectIntakeOption(intake, '学习目标', '实战上手项目');
+  if (streaming.intent === 'deep_exam') await selectIntakeOption(intake, '学习目标', '系统啃透·备考');
+  fireEvent.click(intake.getByRole('button', { name: launchLabel }));
   return post;
 }
 
@@ -897,8 +908,82 @@ describe('项目工作台', () => {
     expect(stream.getByRole('button', { name: '进入下一幕 →' }).classList.contains('um-zen-primary')).toBe(true);
   });
 
-  it('追问答错且未安排复习时，末幕只推进一次，后续步骤结束后不再绕回错题', async () => {
-    const post = renderWorkbench({ lesson: duelLesson, assessmentResult: 'pass' });
+  it('兴趣了解保留两幕互动与防坑记录，末步直接展示小结，不创建检测', async () => {
+    const post = renderWorkbench({
+      currentTree: { ...tree, requirements: { intent_mode: 'quick_concept' } }, lesson: duelLesson,
+      saveStageSignal: () => unscheduledStage,
+    });
+    const chat = await openBlockLearning();
+    await chat.findByRole('heading', { name: '认识久期' });
+    expect(chat.queryByText(/直接做本块检测|快检题/)).toBeNull();
+    await answerDurationDuel(chat, 2000, '只看面值');
+    fireEvent.click(chat.getByRole('button', { name: /继续探索/ }));
+    await answerDurationDuel(chat, 2001, '看现金流时间');
+    expect(post).toHaveBeenCalledWith(stageSignalPath, expect.objectContaining({ action: 'pitfall' }));
+    fireEvent.click(chat.getByRole('button', { name: /查看本块小结/ }));
+    expect(await chat.findByRole('heading', { name: '本块小结' })).toBeTruthy();
+    expect(chat.queryByText(/通关检测|快检题|已掌握|闭卷回血|已初通/)).toBeNull();
+    expect(post.mock.calls.some(([path]) => path.endsWith('/quiz/'))).toBe(false);
+    fireEvent.click(chat.getByRole('button', { name: /继续探索.*现金流折现/ }));
+    expect(await chat.findByRole('heading', { name: /B01 · 现金流折现/ })).toBeTruthy();
+  });
+
+  it('兴趣了解普通微课隐藏快检，阅读进度保存失败后可重试，最后一块可回图谱', async () => {
+    let reads = 0;
+    const post = renderWorkbench({
+      currentTree: { ...tree, requirements: { intent_mode: 'quick_concept' } },
+      currentProject: { ...project, stage_progress: {
+        10: { status: 'explored', completed_step_ids: [100, 101] },
+        20: { status: 'exploring', completed_step_ids: [201] },
+      } },
+      lesson: atomId => ({ ...lessonFor(atomId), version: 1 }),
+      saveStageSignal: signal => {
+        if (signal.action === 'explore' && ++reads === 1) throw new Error('offline');
+        return unscheduledStage;
+      },
+    });
+    const graph = within(await findGraph());
+    expect(graph.getByRole('button', { name: /现金流折现.*已了解/ })).toBeTruthy();
+    expect(graph.getByRole('button', { name: /债券久期.*探索中/ })).toBeTruthy();
+    const chat = await openBlockLearning();
+    await chat.findByText(microLessonSummary);
+    fireEvent.click(screen.getByRole('button', { name: '打开学习路径' }));
+    const path = within(await screen.findByRole('region', { name: '学习路径画布' }));
+    expect(path.getByRole('heading', { name: '项目全局学习路径 (1/2 块)' })).toBeTruthy();
+    expect(path.getByText('当前学习中 · Step 1/2')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '打开学习路径' }));
+    expect(chat.queryByText(durationQuickCheck.question)).toBeNull();
+    expect(chat.queryByText(/直接做本块检测|快检题/)).toBeNull();
+    fireEvent.click(chat.getByRole('button', { name: /查看本块小结/ }));
+    expect(await chat.findByText(/探索进度未保存/)).toBeTruthy();
+    fireEvent.click(chat.getByRole('button', { name: '重试' }));
+    expect(await chat.findByRole('heading', { name: '本块小结' })).toBeTruthy();
+    expect(post).toHaveBeenCalledWith(stageSignalPath, expect.objectContaining({ action: 'explore', lesson_version: 1 }));
+    expect(chat.queryByText(/开始本块通关检测|继续探索：/)).toBeNull();
+    fireEvent.click(chat.getByRole('button', { name: '返回图谱继续探索' }));
+    expect(await findGraph()).toBeTruthy();
+  });
+
+  it('兴趣了解进入已读完的知识块显示小结，旧复习安排不再拦截', async () => {
+    renderWorkbench({
+      currentTree: { ...tree, requirements: { intent_mode: 'quick_concept' } }, lesson: duelLesson,
+      currentProject: { ...project, stage_progress: {
+        20: { status: 'due', review_atom_id: 2000, completed_step_ids: [200, 201] },
+      } },
+    });
+    const graph = within(await findGraph());
+    expect(graph.getByRole('button', { name: /现金流折现.*未探索/ })).toBeTruthy();
+    expect(graph.getByRole('button', { name: /债券久期.*已了解/ })).toBeTruthy();
+    expect(graph.queryByText(/闭卷回血|待闭卷回血|前置锁定/)).toBeNull();
+    const chat = await openBlockLearning();
+    expect(await chat.findByRole('heading', { name: '本块小结' })).toBeTruthy();
+    expect(chat.queryByText(/通关检测|直接做本块检测/)).toBeNull();
+  });
+
+  it.each(['hands_on', 'deep_exam'] as const)('%s 追问答错且未安排复习时，末幕只推进一次，后续步骤结束后不再绕回错题', async intent => {
+    const post = renderWorkbench({
+      currentTree: { ...tree, requirements: { intent_mode: intent } }, lesson: duelLesson, assessmentResult: 'pass',
+    });
     const chat = await openBlockLearning();
     await answerDurationDuel(chat, 2000, '只看面值');
     expect(chat.getByText('2 / 2')).toBeTruthy();
@@ -1383,18 +1468,15 @@ describe('项目工作台', () => {
     expect(await findGraph()).toBeTruthy();
   });
 
-  it('从双键轻定锚提交，先显示图谱画布，再随轮询显示雾态骨架', async () => {
+  it('提交主题、范围和学习选项后，先显示图谱画布，再随轮询显示雾态骨架', async () => {
     const streaming: StreamingScenario = { status: 'PENDING' };
     const post = renderWorkbench({ built: false, streaming, sourceSelected: true });
     const intake = await findIntake();
     expect(screen.queryByRole('region', { name: '知识结构画布' })).toBeNull();
-    expect(intake.getByRole('button', { name: /速通搞懂概念/, pressed: true })).toBeTruthy();
-    expect(intake.getByRole('button', { name: /零基础/, pressed: true })).toBeTruthy();
     expect(intake.getByText(durationSource.title)).toBeTruthy();
-    fireEvent.change(intake.getByRole('textbox', { name: '学习主题' }), { target: { value: '金融基础' } });
-    fireEvent.click(intake.getByRole('button', { name: /系统啃透·备考/ }));
-    fireEvent.click(intake.getByRole('button', { name: /懂点概念/ }));
-    fireEvent.change(intake.getByRole('textbox', { name: '补充范围' }), { target: { value: '只看第 3–5 章' } });
+    fireEvent.change(intake.getByRole('textbox', { name: '学习主题' }), { target: { value: '金融基础\n只看第 3–5 章' } });
+    await selectIntakeOption(intake, '学习目标', '系统啃透·备考');
+    await selectIntakeOption(intake, '已有基础', '懂点概念');
     fireEvent.click(intake.getByRole('button', { name: launchLabel }));
     await waitFor(() => expect(post).toHaveBeenCalledWith('/knowledge-builder/', expect.objectContaining({
       project_id: projectId, subject: '金融基础', source_ids: [durationSource.id],
@@ -1428,8 +1510,22 @@ describe('项目工作台', () => {
     await findGraph();
   });
 
+  it('兴趣了解首课直接继续探索，兼容旧首课缓存且不发送快检信号', async () => {
+    const post = await launchStreamingBuild({ status: 'STREAMING' });
+    fireEvent.click(await screen.findByRole('button', { name: /立刻进入 B01/ }));
+    const chat = within(await screen.findByRole('region', { name: '项目对话' }));
+    const stream = within(await chat.findByRole('region', { name: '本块学习流' }));
+    const advance = await stream.findByRole('button', { name: /继续探索/ });
+    expect(stream.queryByText(entryCheck.question)).toBeNull();
+    expect(stream.queryByRole('button', { name: /换算到同一时点/ })).toBeNull();
+    fireEvent.click(advance);
+    expect(await stream.findByRole('heading', { name: '再投资收益率' })).toBeTruthy();
+    expect(post).toHaveBeenCalledWith(atomStageSignalPath(1000), expect.objectContaining({ action: 'explore' }));
+    expect(post.mock.calls.some(([path]) => path.endsWith('/learner-signal/'))).toBe(false);
+  });
+
   it('B01 倒计时自动进入，学习时上报校准信号并接收后台生长进度', async () => {
-    const streaming: StreamingScenario = { status: 'STREAMING' };
+    const streaming: StreamingScenario = { status: 'STREAMING', intent: 'hands_on' };
     const post = await launchStreamingBuild(streaming);
     expect((await screen.findByRole('timer')).textContent).toMatch(/B01 已抢跑就绪！3 秒后自动进入学习/);
     expect(screen.getByRole('button', { name: /立刻进入 B01/ })).toBeTruthy();
@@ -1471,7 +1567,7 @@ describe('项目工作台', () => {
   }, 10_000);
 
   it('立即进入 B01 后，快检答错只上报该次误解', async () => {
-    const post = await launchStreamingBuild({ status: 'STREAMING' });
+    const post = await launchStreamingBuild({ status: 'STREAMING', intent: 'deep_exam' });
     fireEvent.click(await screen.findByRole('button', { name: /立刻进入 B01/ }));
     const chat = within(await screen.findByRole('region', { name: '项目对话' }));
     const stream = within(await chat.findByRole('region', { name: '本块学习流' }));
@@ -1538,16 +1634,16 @@ describe('项目工作台', () => {
     const projectUrl = screen.getByTestId('current-url').textContent;
     fireEvent.click(panel.getByRole('button', { name: '新建知识图谱' }));
     const newIntake = within(await screen.findByRole('region', { name: intakeTitle }));
-    expect(newIntake.getByRole<HTMLInputElement>('textbox', { name: '学习主题' }).value).toBe(project.name);
-    expect(newIntake.getByRole('button', { name: /速通搞懂概念/, pressed: true })).toBeTruthy();
+    expect(newIntake.getByRole<HTMLTextAreaElement>('textbox', { name: '学习主题' }).value).toBe('');
+    expect(newIntake.getByRole('button', { name: '学习目标', exact: true })).toBeTruthy();
 
     const reopenedPanel = await openTreePanel();
     fireEvent.click(reopenedPanel.getByRole('button', { name: '补充需求并重建' }));
     const rebuilt = within(await screen.findByRole('region', { name: intakeTitle }));
-    expect(rebuilt.getByRole<HTMLInputElement>('textbox', { name: '学习主题' }).value).toBe(failedTree.subject);
-    const note = rebuilt.getByRole<HTMLInputElement>('textbox', { name: '补充范围' });
-    expect(note.value).toContain('掌握固定收益交易');
-    expect(note.value).toContain('收益率曲线');
+    const [subject, note] = rebuilt.getByRole<HTMLTextAreaElement>('textbox', { name: '学习主题' }).value.split('\n');
+    expect(subject).toBe(failedTree.subject);
+    expect(note).toContain('掌握固定收益交易');
+    expect(note).toContain('收益率曲线');
     expect(screen.getByTestId('current-url').textContent).toBe(projectUrl);
   });
 

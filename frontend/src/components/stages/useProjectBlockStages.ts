@@ -34,7 +34,7 @@ const emptyRun: Run = { index: 0, visitedThrough: 0, results: {}, duelDrafts: {}
 const emptySaves: StageSaves = { pending: 0, failed: [] };
 
 export function useProjectBlockStages({
-  userId, treeId, blockId, projectId, atomId, lesson, restartToken, learnerLevel = 'novice', waitForReview = false,
+  userId, treeId, blockId, projectId, atomId, lesson, restartToken, learnerLevel = 'novice', waitForReview = false, interest = false,
 }: {
   userId?: number;
   treeId?: string;
@@ -45,6 +45,7 @@ export function useProjectBlockStages({
   restartToken?: number;
   learnerLevel?: LearnerLevel;
   waitForReview?: boolean;
+  interest?: boolean;
 }) {
   const client = useQueryClient();
   const stages = atomMicroLessonStages(lesson);
@@ -80,7 +81,7 @@ export function useProjectBlockStages({
   const [reviewAttempt, setReviewAttempt] = useState<{ scriptKey: string; question: StageReviewQuestion }>();
   if (reviewAttempt && reviewAttempt.scriptKey !== scriptKey) setReviewAttempt(undefined);
   const currentQuestion = signalState?.review_status === 'due' ? signalState.review_question : undefined;
-  const reviewQuestion = restartToken === undefined
+  const reviewQuestion = !interest && restartToken === undefined
     ? currentQuestion ?? (reviewAttempt?.scriptKey === scriptKey ? reviewAttempt.question : undefined)
     : undefined;
 
@@ -163,8 +164,9 @@ export function useProjectBlockStages({
     closedBook: restartToken === undefined &&
       (!!reviewQuestion || (waitForReview && signalQuery.isFetching && (!signalState || signalState.review_status === 'scheduled'))),
     pitfalls: signalState?.pitfalls ?? [],
-    reviewDueAt: signalState?.review_due_at,
-    reviewStatus: signalState?.review_status,
+    interest,
+    reviewDueAt: interest ? undefined : signalState?.review_due_at,
+    reviewStatus: interest ? undefined : signalState?.review_status,
     submit,
     saveSignal,
     isSaving: pending > 0,

@@ -90,7 +90,9 @@ def _request_with_repair(name, context, validate, *, deadline, checkpoint, max_t
                 context['previous_reply'] = previous
 
 
-def _validate_entry(result):
+def _validate_entry(result, *, interest=False):
+    if interest:
+        return {key: value for key, value in result.items() if key != 'quick_check'}
     quick_check = result['quick_check']
     options = quick_check['options']
     keys = {option['key'] for option in options}
@@ -189,7 +191,8 @@ def _entry_content(module, entry, result):
             'granularity_minutes': 3, 'cognitive_level': '理解',
             'key_elements': row['key_elements'], 'order': index - 1,
             'kind': '概念', 'overview_role': 'intro' if index == 1 else 'concrete',
-            'point_question': result['quick_check']['question'] if index == 1 else f"如何理解{row['atom_name']}？",
+            'point_question': ((result.get('quick_check') or {}).get('question') or entry.core_question)
+            if index == 1 else f"如何理解{row['atom_name']}？",
             'parent_question': entry.core_question,
         })
         steps.append({
@@ -230,7 +233,7 @@ def _warm_entry_lesson(build, atom, result):
         learner_level=resolve_learner_level(build), style='balanced',
         hook_summary=hook, narration_script=atom.goal_statement, stage_script=stage_script,
         scenario_decision=sanitize_micro_lesson_decision(result['scenario_decision']),
-        quick_check=sanitize_micro_lesson_quick_check(result['quick_check']),
+        quick_check=None if build.is_interest_learning else sanitize_micro_lesson_quick_check(result['quick_check']),
         key_terms=sanitize_micro_lesson_key_terms(result['key_terms']), visuals=[{
             'type': 'concept_diagram',
             'payload': {'title': atom.name, 'layout': 'hierarchy', 'nodes': nodes, 'edges': edges},
@@ -311,6 +314,7 @@ def run_streaming_seed(build, checkpoint, stage):
         stage(ENTRY_STAGE)
     result = _request_with_repair(ENTRY_STAGE, {
         **context, 'block': {'code': entry.code, 'short_title': entry.short_title, 'core_question': entry.core_question},
-    }, _validate_entry, deadline=deadline, checkpoint=checkpoint, max_tokens=1500)
+    }, lambda reply: _validate_entry(reply, interest=build.is_interest_learning),
+        deadline=deadline, checkpoint=checkpoint, max_tokens=1500)
     checkpoint.check_window()
     return _publish_entry(checkpoint, entry.pk, result)

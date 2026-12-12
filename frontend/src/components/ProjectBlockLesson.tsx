@@ -1,3 +1,4 @@
+import { isInterestLearning } from '@/lib/learningPolicy';
 import { useEffect, useId, type ComponentProps, type ReactNode } from 'react';
 import { t, useLocale } from '@/i18n';
 import {
@@ -33,6 +34,7 @@ type Props = {
   checkAttempt?: QuickCheckAttempt;
   onCheckAttempt: (attempt: QuickCheckAttempt) => void;
   renderActions: (state: {
+    lessonVersion?: number;
     hasQuickCheck: boolean;
     quickCheckCorrect: boolean;
     firstTryCorrect: boolean;
@@ -106,11 +108,12 @@ function ProjectBlockLessonContent({ tree, block, step, atom, active, learnerLev
     if (shouldGenerate) generate(storedLesson?.exists === true);
   }, [generate, shouldGenerate, storedLesson?.exists]);
 
+  const interest = isInterestLearning(tree);
   useStartAtomMicroLesson({
     buildId: tree.id, atomId: atom.id, projectId, blockId: block.id, lessonVersion: lesson?.version,
-  }, active && !!lesson);
+  }, active && !!lesson, interest);
 
-  const check = atomMicroLessonQuickCheck(lesson);
+  const check = interest ? undefined : atomMicroLessonQuickCheck(lesson);
   const checkIdentity = check && JSON.stringify([
     lesson?.id, lesson?.version, check.question, check.answer, check.options.map(option => [option.key, option.label]),
   ]);
@@ -179,7 +182,7 @@ function ProjectBlockLessonContent({ tree, block, step, atom, active, learnerLev
           <span className="h-3 w-3/5 rounded bg-muted" />
           <span className="mt-2 h-10 rounded bg-muted" />
         </div>
-        <p className="um-zen-lesson-status" role="status">{t(requireScaffold ? '正在准备零基础图解与动手练习…' : '小宇正在为本幕准备微课与快检…')}</p>
+        <p className="um-zen-lesson-status" role="status">{t(requireScaffold ? '正在准备零基础图解与动手练习…' : interest ? '小宇正在为你准备微课…' : '小宇正在为本幕准备微课与快检…')}</p>
       </> : <div>
         <p className="um-zen-lesson-status" role="alert">{t(
           lessonQuery.isError && !generationFailed ? '暂时无法读取微课件。'
@@ -190,6 +193,6 @@ function ProjectBlockLessonContent({ tree, block, step, atom, active, learnerLev
         </button>
       </div>}
     </div>}
-    {renderActions({ hasQuickCheck: !!check, quickCheckCorrect, firstTryCorrect, ready: !!lesson })}
+    {renderActions({ lessonVersion: lesson?.version, hasQuickCheck: !!check, quickCheckCorrect, firstTryCorrect, ready: !!lesson })}
   </>;
 }

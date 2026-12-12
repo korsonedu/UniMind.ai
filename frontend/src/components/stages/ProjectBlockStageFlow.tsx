@@ -72,7 +72,7 @@ export function ProjectBlockStageFlow({
   const showingMirror = flow.showMirror && active === flow.stages.length;
   const reviewQuestion = flow.reviewQuestion;
   const stageEvidence = Object.values(flow.run.results);
-  useStartAtomMicroLesson(flow.signalContext ?? {}, !flow.closedBook);
+  useStartAtomMicroLesson(flow.signalContext ?? {}, !flow.closedBook, flow.interest);
 
   useLayoutEffect(() => {
     termOpens.current = null;
@@ -109,19 +109,20 @@ export function ProjectBlockStageFlow({
   // A saved attempt advances this run even when it did not earn a scheduled review.
   const advanceAfterSave = useRef(false);
   const terminal = !flow.showMirror && active === flow.stages.length - 1 && active in flow.run.results;
+  const autoAdvance = !!hasNextStep || flow.interest;
   const saveBlocked = flow.isSaving || flow.saveFailed;
   useLayoutEffect(() => {
-    if (!terminal || !hasNextStep || flow.closedBook) advanceAfterSave.current = false;
+    if (!terminal || !autoAdvance || flow.closedBook) advanceAfterSave.current = false;
     if (!advanceAfterSave.current || saveBlocked) return;
     advanceAfterSave.current = false;
     onFinish();
-  }, [terminal, hasNextStep, flow.closedBook, saveBlocked, onFinish]);
+  }, [terminal, autoAdvance, flow.closedBook, saveBlocked, onFinish]);
 
   function finishStage(index: number, result: StageResult) {
     if (index !== active) return;
     const lastScene = index === flow.stages.length - 1;
     if (terminal || advanceAfterSave.current) return;
-    advanceAfterSave.current = lastScene && !flow.showMirror && !!hasNextStep;
+    advanceAfterSave.current = lastScene && !flow.showMirror && autoAdvance;
     const previous = flow.run.results[index];
     if (previous?.kind === result.kind) {
       flow.stepCompleted(index, previous);
@@ -151,7 +152,8 @@ export function ProjectBlockStageFlow({
             {flow.stages.slice(0, flow.run.visitedThrough + 1).map((stage, index) => (
               <div key={index} hidden={index !== active}>
                 <StageSubmitScope action={!flow.showMirror && index === flow.stages.length - 1 ? {
-                  label: hasNextStep ? t('继续学习下一步 →') : stage.kind === 'asset_sort' ? t('完成归类 →') : t('完成本幕 →'),
+                  label: flow.interest ? t(hasNextStep ? '继续探索 →' : '查看本块小结 →')
+                    : hasNextStep ? t('继续学习下一步 →') : stage.kind === 'asset_sort' ? t('完成归类 →') : t('完成本幕 →'),
                   submitted: index in flow.run.results,
                 } : undefined}>
                   <InlineTermScope onOpen={term => openTerm(index, term)}>
@@ -174,24 +176,26 @@ export function ProjectBlockStageFlow({
             {flow.learnerLevel === 'review' && !showingMirror && !terminal && onNeedScaffold && <div className="stage-action-dock">
               <button type="button" className="stage-ghost" onClick={() => onNeedScaffold('confused')}>{t('有点晕')}</button>
             </div>}
-            {active === 0 && !terminal && <div className="stage-action-dock">
+            {!flow.interest && active === 0 && !terminal && <div className="stage-action-dock">
               <button type="button" className="stage-ghost" disabled={saveBlocked} onClick={() => onOpenAssessment(true)}>
                 {t('我有基础，直接做本块检测')}
               </button>
             </div>}
             {showingMirror && <BeforeAfterMirrorStage
-              results={stageEvidence} reviewDueAt={flow.reviewDueAt} isSaving={flow.isSaving} saveFailed={flow.saveFailed}
+              interest={flow.interest} results={stageEvidence} reviewDueAt={flow.reviewDueAt} isSaving={flow.isSaving} saveFailed={flow.saveFailed}
               reviewStatus={flow.reviewStatus} continuesToNextStep={hasNextStep}
               blockCode={block.code} onFinish={onFinish} onBack={onBack}
-              onOpenAssessment={!hasNextStep ? () => onOpenAssessment(false) : undefined} />}
+              onOpenAssessment={!flow.interest && !hasNextStep ? () => onOpenAssessment(false) : undefined} />}
             {terminal && flow.isSaving && <p className="stage-flow-status" role="status">{t('正在保存学习记录…')}</p>}
-            {terminal && !hasNextStep && <div className="stage-action-dock">
+            {terminal && !autoAdvance && <div className="stage-action-dock">
               <button type="button" className="stage-primary emerald" disabled={saveBlocked}
                 onClick={() => onOpenAssessment(false)}>{t('开始本块通关检测')}</button>
               <button type="button" className="stage-ghost" onClick={onBack}>{t('返回知识图谱')}</button>
             </div>}
-            {terminal && hasNextStep && !saveBlocked && <div className="stage-action-dock">
-              <button type="button" className="stage-primary emerald" onClick={onFinish}>{t('继续学习下一步 →')}</button>
+            {terminal && autoAdvance && !saveBlocked && <div className="stage-action-dock">
+              <button type="button" className="stage-primary emerald" onClick={onFinish}>
+                {t(flow.interest ? hasNextStep ? '继续探索 →' : '查看本块小结 →' : '继续学习下一步 →')}
+              </button>
             </div>}
             {flow.saveFailed && <p role="alert" className="stage-flow-status">
               {t('学习记录暂时无法保存。')}{' '}

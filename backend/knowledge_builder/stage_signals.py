@@ -49,7 +49,7 @@ class StageChoicesInput(serializers.Serializer):
 
 
 class StageSignalInput(StageContextInput):
-    action = serializers.ChoiceField(choices=('start', 'complete', 'pitfall', 'answer_review'))
+    action = serializers.ChoiceField(choices=('start', 'explore', 'complete', 'pitfall', 'answer_review'))
     stage_index = serializers.IntegerField(required=False, min_value=0)
     stage_id = serializers.CharField(required=False, max_length=120)
     choices = StageChoicesInput(required=False)
@@ -309,12 +309,17 @@ class AtomStageSignalView(APIView):
         now = timezone.now()
         action = data.get('action')
         review_key = _request_key(REVIEW_EVENT, project.pk, block.pk, atom_id)
-        review = project.learning_events.filter(request_key=review_key).first()
+        interest = block.build.is_interest_learning
+        if action == 'explore' and not interest:
+            raise ValidationError('只有兴趣了解课程可以记录阅读进度。')
+        if action == 'answer_review' and interest:
+            raise ValidationError('兴趣了解课程没有定时复习。')
+        review = None if interest else project.learning_events.filter(request_key=review_key).first()
         alignments = collect_atom_alignments(block.build, assignment.atom)
         if review is not None and not review.content.get('mastered_at') and not cached_citations_visible(review.content['citations'], alignments):
             review = None
         if lesson is None:
-            if lessons.filter(version__gt=version).exists():
+            if action != 'explore' and lessons.filter(version__gt=version).exists():
                 # Late activity from a replaced script cannot grade the current stages.
                 return Response(_snapshot(project, review, now))
             if not lessons.filter(status=AtomMicroLesson.Status.READY).exists():
@@ -329,6 +334,15 @@ class AtomStageSignalView(APIView):
             project.learning_events.get_or_create(request_key=key, defaults=lesson_event)
             return Response(_snapshot(project, review, now))
         script = normalize_cached_stages(lesson.stage_script)
+        if action == 'explore':
+            # Reading a non-interactive lesson counts only toward exploration, never mastery.
+            if script and not script.get('prefer_micro_lesson_view'):
+                raise ValidationError('请先完成本步互动。')
+            event, _ = project.learning_events.get_or_create(request_key=key, defaults=lesson_event)
+            if 'completed_at' not in event.content:
+                event.content['completed_at'] = now.isoformat()
+                event.save(update_fields=['content'])
+            return Response(_snapshot(project, None, now))
         if not script:
             raise NotFound()
         stages = script['stages']
@@ -363,7 +377,7 @@ class AtomStageSignalView(APIView):
                     changed = True
                 if changed:
                     event.save(update_fields=['content'])
-                if review is None:
+                if not interest and review is None:
                     review = _schedule_review(project, review_key, stages, stored_stages, now, context, lesson.citations)
         if action == 'answer_review':
             outcome = _answer_review(project, review, data, now)

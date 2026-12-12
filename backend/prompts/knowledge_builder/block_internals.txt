@@ -1,4 +1,4 @@
-为 block 编写教学草稿。根据 requirements、profile 和 block.core_question 确定内容深度与顺序。返回 atoms、atom_edges、plan，以及 predecessors 非空时的 interface_bindings。
+为 block 编写教学草稿。根据 requirements、profile 和 block.core_question 确定内容深度与顺序。若 requirements.intent_mode 为 quick_concept，用直观例子解释核心问题，保留能引发思考的情景互动，不单列考试、作业或复习步骤。返回 atoms、atom_edges、plan，以及 predecessors 非空时的 interface_bindings。
 
 atoms 的每个细点有独立可检验的学习动作。用块内唯一的 A1、A2 等填写 id。写清 name、goal_statement、goal_type、cognitive_level、kind，并把同义词、变量、公式小变体归入 covered_concepts。granularity_minutes 取 3 至 6 的整数，key_elements 至少一条，prerequisites_hint 和 common_misconceptions 无内容时用空数组。诊断与决策细点在 branch_condition 写明条件，其余用空字符串。point_question 和 parent_question 都是以问号结尾的具体问题。overview_role 对界定范围的导论填 intro，对直接综合至少两个非综合细点的结论填 synthesis，其余填 concrete。综合细点的各个必要前置用 strong 关系表达。
 
