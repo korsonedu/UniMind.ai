@@ -563,16 +563,8 @@ function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGrap
     projectId,
     graphActive: projectViewMode === 'graph' && !configuring,
     activeBlockId: activeBlock?.id,
-    blocks: (blocks ?? []).flatMap(block => {
-      const session = matches.byBlock.get(block.id);
-      if (!session) return [];
-      const status = graphState.blockProgress[block.id];
-      return [{ id: block.id, title: blockTitle(block), session,
-        status: status === 'supported' ? 'completed' : status === 'review' || status === 'recheck' ||
-          activeBlock?.id === block.id || session.messages.some(message => message.role === 'user') ? 'active' : 'unstarted' }];
-    }),
+    blockIdBySession: matches.bySession,
     onOpenGraph: configuring ? () => openGraph(buildId) : showGraph,
-    onOpenBlock: openBlockById,
   } : undefined;
 
   const proposalVersionId = workspace.project?.pending_plan.plan?.knowledge_path?.version_id;

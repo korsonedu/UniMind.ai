@@ -407,7 +407,6 @@ function renderWorkbench({ built = true, saved = false, additionalTrees = [], cu
 }
 
 const findGraph = () => screen.findByRole('region', { name: '知识结构画布' });
-const blockSidebarButton = /^(未开始|进行中) B02 · 债券久期$/;
 const durationLearningButton = /(?=.*债券久期)(?=.*进入学习)/;
 const intakeTitle = '今天想搞懂什么？';
 const launchLabel = /3 秒开局/;
@@ -658,10 +657,10 @@ describe('项目工作台', () => {
     const navigation = chat.getByRole('button', { name: '打开侧栏', expanded: false });
     expect(navigation.id).toBe('um-focus-navigation-toggle');
     fireEvent.click(navigation);
-    expect(await sidebar.findByRole('button', { name: blockSidebarButton })).toBeTruthy();
-    expect(sidebar.queryByRole('button', { name: /B01 · 现金流折现/ })).toBeNull();
+    expect(await sidebar.findByRole('button', { name: '知识结构图谱' })).toBeTruthy();
+    expect(sidebar.queryByText(/B01 · 现金流折现|B02 · 债券久期/)).toBeNull();
     fireEvent.click(chat.getByRole('button', { name: '打开侧栏', expanded: true }));
-    expect(sidebar.queryByRole('button', { name: blockSidebarButton })).toBeNull();
+    expect(sidebar.queryByRole('button', { name: '知识结构图谱' })).toBeNull();
 
     fireEvent.click(chat.getByRole('button', { name: '资料与笔记', expanded: false }));
     expect(await screen.findByRole('heading', { name: '资料源' })).toBeTruthy();
@@ -1360,9 +1359,11 @@ describe('项目工作台', () => {
 
   it('重新打开项目时复用已绑定且尚未发消息的知识块会话', async () => {
     const post = renderWorkbench({ saved: true });
-    await findGraph();
+    const graph = await findGraph();
     const sidebar = within(screen.getByTestId('project-sidebar'));
-    fireEvent.click(await sidebar.findByRole('button', { name: blockSidebarButton }));
+    await sidebar.findByRole('button', { name: '知识结构图谱' });
+    expect(sidebar.queryByText(savedSession.title)).toBeNull();
+    fireEvent.click(within(graph).getByRole('button', { name: durationLearningButton }));
     await screen.findByRole('button', { name: /返回知识图谱/ });
     expect(post.mock.calls.filter(([url]) => url === `/ai/projects/${projectId}/block-conversations/`)).toHaveLength(0);
   });

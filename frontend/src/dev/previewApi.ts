@@ -205,8 +205,15 @@ api.defaults.adapter = async config => {
     default:
       if (/^\/notifications\/read\/\d+\/$/.test(path)) { const notification = notifications.find(item => item.id === Number(path.split('/')[3])); if (notification) notification.is_read = true; }
       else if (path === '/ai/learning-memory/grants/' && config.method === 'get') data = [];
-      else if (config.method === 'get' && (path === '/knowledge-builder/'
-        || (path === '/ai/conversations/' && params.get('block_bound') === '1'))) data = [];
+      else if (config.method === 'get' && path === '/knowledge-builder/') data = [];
+      else if (config.method === 'get' && path === '/ai/conversations/' && params.get('block_bound') === '1') {
+        const mapChat = history.find(message => message.conversation_id === 'demo-map');
+        data = mapChat?.conversation_project === 1 ? [{
+          conversation_id: mapChat.conversation_id, project_id: mapChat.conversation_project,
+          title: mapChat.conversation_title, is_pinned: mapChat.conversation_pinned, updated_at: mapChat.timestamp,
+          learning_activity: { block_id: 2, version_id: previewKnowledge.version_id },
+        }] : [];
+      }
       else if (/^\/quizzes\/exams\/\d+\/(status\/|retry\/)?$/.test(path)) data = exams.find(exam => exam.id === Number(path.split('/')[3])) || exams[0];
       else if (/^\/ai\/conversations\/[^/]+\/$/.test(path)) {
         const id = path.split('/')[3];
