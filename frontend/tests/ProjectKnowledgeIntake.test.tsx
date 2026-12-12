@@ -48,6 +48,15 @@ function renderIntake(selected: ProjectSourceSummary[] = []) {
   return { get, post, openSources, onStartBuild };
 }
 
+it.each([
+  ['zh-CN', ['速通搞懂概念', '实战上手项目', '系统啃透·备考', '零基础', '懂点概念', '有实战经验', '3 秒开局 →']],
+  ['en', ['Get the gist', 'Learn by doing', 'Study in depth', 'Novice', 'Know the basics', 'Have hands-on experience', 'Start in 3 seconds →']],
+] as const)('%s 的学习目标、已有基础和启动按钮不带表情', (locale, labels) => {
+  setLocale(locale);
+  renderIntake();
+  for (const name of labels) expect(screen.getByRole('button', { name })).toBeTruthy();
+});
+
 it('主题表单可直接提交，使用预选目标和基础，并将新建图谱 ID 交给画布', async () => {
   const { get, post, onStartBuild } = renderIntake();
   await waitFor(() => expect(get).toHaveBeenCalledWith('/knowledge-builder/', expect.objectContaining({ params: { project: 8 } })));

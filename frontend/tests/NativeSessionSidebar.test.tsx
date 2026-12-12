@@ -32,28 +32,24 @@ function renderSidebar(options: Partial<Parameters<typeof NativeSessionSidebar>[
 }
 
 describe('NativeSessionSidebar', () => {
-  it('将图谱固定在已有知识块会话上方，并打开对应会话', () => {
+  it('保留图谱和普通对话入口，隐藏已被图谱匹配的旧对话', () => {
     const navigation: ProjectSidebarNavigation = {
-      projectId: project.id, graphActive: true, onOpenGraph: vi.fn(), onOpenBlock: vi.fn(),
-      blocks: [{ id: 11, title: 'B01 · 认识利率', status: 'completed', session: blockSession }],
+      projectId: project.id, graphActive: true, onOpenGraph: vi.fn(),
+      blockIdBySession: new Map([[blockSession.id, 11]]),
     };
     const { onSelect, onOpenProjectGraph, projectControls } = renderSidebar({ projectNavigation: navigation });
     const directory = within(screen.getByRole('region', { name: '项目：金融数学' }));
     const graph = directory.getByRole('button', { name: '知识结构图谱' });
-    const existing = directory.getByRole('button', { name: /B01 · 认识利率/ });
     const general = directory.getByRole('button', { name: '项目通用对话' });
-    expect(directory.getAllByRole('listitem')[0]).toBe(graph.closest('li'));
+    expect(directory.getAllByRole('listitem')).toEqual([graph.closest('li'), general.closest('li')]);
     expect(graph.getAttribute('aria-current')).toBe('page');
     expect(general.hasAttribute('aria-current')).toBe(false);
-    expect(within(existing).getByRole('img', { name: '已掌握' }).getAttribute('data-mastery')).toBe('completed');
     expect(directory.queryByText('已有知识块对话')).toBeNull();
 
     fireEvent.click(graph);
     fireEvent.click(directory.getByRole('button', { name: '进入项目：金融数学' }));
-    fireEvent.click(existing);
     fireEvent.click(general);
     expect(navigation.onOpenGraph).toHaveBeenCalledTimes(2);
-    expect(navigation.onOpenBlock).toHaveBeenCalledExactlyOnceWith(11);
     expect(onSelect).toHaveBeenCalledExactlyOnceWith(generalSession);
 
     const secondDirectory = within(screen.getByRole('region', { name: '项目：计量经济学' }));
@@ -66,7 +62,7 @@ describe('NativeSessionSidebar', () => {
 
   it('图谱已有知识块但没有会话时仅显示图谱入口', () => {
     const navigation: ProjectSidebarNavigation = {
-      projectId: project.id, graphActive: false, activeBlockId: 11, onOpenGraph: vi.fn(), onOpenBlock: vi.fn(), blocks: [],
+      projectId: project.id, graphActive: false, activeBlockId: 11, onOpenGraph: vi.fn(), blockIdBySession: new Map(),
     };
     renderSidebar({ sessions: [], projectNavigation: navigation });
     const directory = within(screen.getByRole('region', { name: '项目：金融数学' }));
@@ -76,39 +72,48 @@ describe('NativeSessionSidebar', () => {
     expect(navigation.onOpenGraph).toHaveBeenCalledTimes(1);
   });
 
-  it('显示当前知识块和未加载图谱的项目已有的知识块对话', () => {
+  it('项目列表、自由对话和搜索都不显示已绑定或已匹配的知识块对话', () => {
     const savedBlock: ConversationSession = {
       id: 21, conversationId: 'block-21', projectId: secondProject.id, label: 'B03 · 最小二乘法', lastTime: '',
-      messages: [{ role: 'user', content: '估计量的方差怎么推导？' }], learningActivity: { block_id: 22 },
+      messages: [{ role: 'user', content: '估计量的方差怎么推导？' }], learningActivity: { block_id: 22 }, isPinned: true,
     };
+    const orphan = { ...savedBlock, id: 22, conversationId: 'block-22', projectId: null, label: '未归类的知识块' };
+    const free = { ...generalSession, id: 23, conversationId: 'free-23', projectId: null, label: '讨论知识结构' };
     const navigation: ProjectSidebarNavigation = {
-      projectId: project.id, graphActive: false, activeBlockId: 11, onOpenGraph: vi.fn(), onOpenBlock: vi.fn(),
-      blocks: [{ id: 11, title: 'B01 · 认识利率', status: 'active', session: blockSession }],
+      projectId: project.id, graphActive: false, activeBlockId: 11, onOpenGraph: vi.fn(),
+      blockIdBySession: new Map([[blockSession.id, 11]]),
     };
-    const { onSelect } = renderSidebar({ sessions: [blockSession, generalSession, savedBlock], projectNavigation: navigation });
-    const current = screen.getByRole('button', { name: /B01 · 认识利率/ });
-    expect(current.getAttribute('aria-current')).toBe('page');
-    expect(within(current).getByRole('img', { name: '进行中' }).getAttribute('data-mastery')).toBe('active');
+    renderSidebar({
+      sessions: [blockSession, generalSession, savedBlock, orphan, free], activeSessionId: blockSession.id,
+      projectNavigation: navigation,
+    });
+    const directory = within(screen.getByRole('navigation', { name: '会话列表' }));
+    expect(directory.queryByText(/已有知识块对话|最小二乘法|未归类的知识块/)).toBeNull();
+    expect(directory.getByText(free.label)).toBeTruthy();
+    expect(directory.getByText(generalSession.label)).toBeTruthy();
 
-    const saved = screen.getByRole('button', { name: '进行中 B03 · 最小二乘法' });
-    expect(within(saved).getByRole('img', { name: '进行中' })).toBeTruthy();
-    fireEvent.click(saved);
-    expect(onSelect).toHaveBeenCalledExactlyOnceWith(savedBlock);
+    fireEvent.click(screen.getByRole('button', { name: '搜索对话' }));
+    const results = within(screen.getByRole('navigation', { name: '搜索结果' }));
+    expect(results.getAllByRole('listitem')).toHaveLength(2);
+    expect(results.getByText(generalSession.label)).toBeTruthy();
+    expect(results.getByText(free.label)).toBeTruthy();
+    fireEvent.change(screen.getByRole('textbox', { name: '搜索标题或对话内容' }), { target: { value: '估计量' } });
+    expect(results.getByText('没有匹配的对话')).toBeTruthy();
   });
 
-  it.each([
-    ['已匹配知识块的会话', blockSession, true, true],
-    ['已有知识块绑定的会话', { ...blockSession, learningActivity: { block_id: 11 } }, false, true],
-    ['普通会话', generalSession, false, false],
-  ] as const)('%s的移动菜单状态正确', (_label, session, matched, disabled) => {
-    const navigation: ProjectSidebarNavigation | undefined = matched ? {
-      projectId: project.id, graphActive: false, onOpenGraph: vi.fn(), onOpenBlock: vi.fn(),
-      blocks: [{ id: 11, title: 'B01 · 认识利率', status: 'active', session }],
-    } : undefined;
-    renderSidebar({ sessions: [session], onDelete: vi.fn(), projectNavigation: navigation });
-    fireEvent.keyDown(screen.getByRole('button', { name: `对话菜单：${session.label}` }), { key: 'Enter' });
+  it('未加载图谱时也隐藏已绑定的对话，原有记录不变', () => {
+    const sessions = [{ ...blockSession, learningActivity: { block_id: 11 } }, generalSession];
+    renderSidebar({ sessions });
+    expect(screen.queryByText(blockSession.label)).toBeNull();
+    expect(screen.getByText(generalSession.label)).toBeTruthy();
+    expect(sessions.map(session => session.id)).toEqual([blockSession.id, generalSession.id]);
+  });
+
+  it('普通对话仍可移动、重命名、置顶或删除', () => {
+    renderSidebar({ sessions: [generalSession], onDelete: vi.fn() });
+    fireEvent.keyDown(screen.getByRole('button', { name: `对话菜单：${generalSession.label}` }), { key: 'Enter' });
     const menu = within(screen.getByRole('menu'));
-    expect(menu.getByRole('menuitem', { name: '移动到项目' }).hasAttribute('data-disabled')).toBe(disabled);
+    expect(menu.getByRole('menuitem', { name: '移动到项目' }).hasAttribute('data-disabled')).toBe(false);
     expect(menu.getByRole('menuitem', { name: '重命名' }).hasAttribute('data-disabled')).toBe(false);
     expect(menu.getByRole('menuitem', { name: '置顶' }).hasAttribute('data-disabled')).toBe(false);
     expect(menu.getByRole('menuitem', { name: '删除对话' }).hasAttribute('data-disabled')).toBe(false);
