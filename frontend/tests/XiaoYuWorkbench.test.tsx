@@ -954,6 +954,31 @@ describe('项目工作台', () => {
     expect(chat.queryByRole('button', { name: /继续下一幕|继续学习下一步|完成本幕/ })).toBeNull();
   });
 
+  it('复习提示已过期时回到真正未完成的学习步骤', async () => {
+    const post = renderWorkbench({
+      currentProject: {
+        ...project,
+        stage_progress: {
+          [durationBlock.id]: {
+            status: 'partial', review_atom_id: 2001, completed_step_ids: [durationBlock.steps[1].id],
+          },
+        },
+      },
+      lesson: duelLesson,
+    });
+    const chat = await openBlockLearning(/债券久期.*闭卷回血/);
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith(atomStageSignalPath(2001), expect.anything()));
+    await answerDurationDuel(chat, 2000, '只看面值');
+    fireEvent.click(chat.getByRole('button', { name: /完成本幕/ }));
+    const assess = await chat.findByRole<HTMLButtonElement>('button', { name: '开始本块通关检测' });
+    await waitFor(() => expect(assess.disabled).toBe(false));
+
+    expect(post).toHaveBeenCalledWith(stageSignalPath, expect.objectContaining({
+      action: 'complete', choices: { prediction_id: 'short', reason_id: 'wrong' },
+    }));
+    expect(post.mock.calls.some(([path, body]) => path === atomStageSignalPath(2001) && body.action === 'complete')).toBe(false);
+  });
+
   it('重新进入已经学完但未安排复习的知识块，可直接开始通关检测', async () => {
     const post = renderWorkbench({
       currentProject: {
