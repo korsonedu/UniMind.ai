@@ -12,6 +12,7 @@ export class SelectionBar {
   private enabled = false;
   private nativeEnabled = false;
   private helper?: ChildProcess;
+  private nativeRead = Promise.resolve();
   private text = '';
   private generation = 0;
   private hideTimer?: NodeJS.Timeout;
@@ -76,11 +77,18 @@ export class SelectionBar {
 
   async readNative(): Promise<string> {
     if (!this.nativeEnabled) return '';
-    return new Promise(resolve => {
-      execFile(this.helperPath(), ['--read'], { timeout: 450, maxBuffer: 64 * 1024 }, (error, stdout) => {
-        resolve(error ? '' : selectionText(stdout));
+    const request = this.generation;
+    // A shortcut and a mouse gesture can request reads together. Restore the clipboard before the next read.
+    const read = this.nativeRead.then(() => {
+      if (!this.nativeEnabled || request !== this.generation) return '';
+      return new Promise<string>(resolve => {
+        execFile(this.helperPath(), ['--read'], { timeout: 800, maxBuffer: 64 * 1024 }, (error, stdout) => {
+          resolve(error ? '' : selectionText(stdout));
+        });
       });
     });
+    this.nativeRead = read.then(() => {});
+    return read;
   }
 
   private contains(point: Point) {
