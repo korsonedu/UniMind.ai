@@ -10,12 +10,14 @@ type Props = {
   reviewStatus?: StageSignalsResponse['review_status'];
   continuesToNextStep?: boolean;
   isSaving?: boolean;
+  saveFailed?: boolean;
   onFinish: () => void;
+  onBack?: () => void;
   onOpenAssessment?: () => void;
 };
 
 export function BeforeAfterMirrorStage({
-  results, blockCode, reviewDueAt, reviewStatus, continuesToNextStep, isSaving, onFinish, onOpenAssessment,
+  results, blockCode, reviewDueAt, reviewStatus, continuesToNextStep, isSaving, saveFailed, onFinish, onBack, onOpenAssessment,
 }: Props) {
   const prediction = results.find(result => result.kind === 'scenario_duel');
   const verified = results.filter(result => result.kind === 'spot_the_trap' || result.kind === 'asset_sort');
@@ -63,10 +65,10 @@ export function BeforeAfterMirrorStage({
         </div>
       )}
       <div className="stage-action-dock">
-        <button type="button" className="stage-primary emerald" disabled={isSaving} onClick={onOpenAssessment ?? onFinish}>
+        <button type="button" className="stage-primary emerald" disabled={isSaving || saveFailed} onClick={onOpenAssessment ?? onFinish}>
           {t(isSaving ? '正在保存学习记录…' : onOpenAssessment ? '开始本块通关检测' : continuesToNextStep ? '继续学习下一步 →' : '返回知识图谱 →')}
         </button>
-        {onOpenAssessment && <button type="button" className="stage-ghost" onClick={onFinish}>
+        {onOpenAssessment && onBack && <button type="button" className="stage-ghost" disabled={isSaving} onClick={onBack}>
           {t('返回知识图谱 →')}
         </button>}
       </div>

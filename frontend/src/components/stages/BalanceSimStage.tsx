@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { NodeEdgeCanvas } from "./canvases/NodeEdgeCanvas";
 import { GoldenActions, GoldenStage } from "./GoldenStage";
+import { StageSubmitButton } from "./StageSubmitButton";
 import type { BalanceSimScript, DiscreteBalanceSimScript, FormulaBalanceSimScript, StageProps } from "./types";
 import "./BalanceSimStage.css";
 
@@ -176,12 +177,12 @@ function FormulaBalanceSimStage({
       </div>
 
       <div className="stage-action-dock">
-        <button type="button" className="stage-primary accent"
+        <StageSubmitButton className="stage-primary accent"
           onClick={() => onStageComplete({ kind: "balance_sim", presetIndex: selected, presetLabel: preset.label })}>
           {nextStageKind === "spot_the_trap"
             ? `懂了，进入第 ${stageNumber + 1} 幕 · 迁移与抓虫排雷 →`
             : "继续学习 →"}
-        </button>
+        </StageSubmitButton>
         {onBack && <button type="button" className="stage-ghost" onClick={onBack}>← 回看第 {stageNumber - 1} 幕</button>}
       </div>
     </section>

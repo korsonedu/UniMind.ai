@@ -1,5 +1,6 @@
 import { useId, useState } from 'react';
 import { InlineTerms } from './InlineTerms';
+import { StageSubmitButton } from './StageSubmitButton';
 import type { StageProps } from './types';
 import './SpotTheTrapStage.css';
 
@@ -8,7 +9,7 @@ type TransferOption = TrapStage['transfer_check']['options'][number];
 type TrapSegment = TrapStage['trap_passage']['segments'][number];
 
 export function SpotTheTrapStage({
-  stage, stageNumber, nextStageKind, hasClosingMirror, initialResult, onStageComplete, onMisconceptionHit,
+  stage, stageNumber, nextStageKind, initialResult, onStageComplete, onMisconceptionHit,
 }: StageProps<TrapStage>) {
   const transferQuestionId = useId();
   const trapQuestionId = useId();
@@ -25,8 +26,7 @@ export function SpotTheTrapStage({
   const trapAnswer = trap.answer;
   const transferPassed = transferAnswer?.is_correct === true;
   const trapPassed = trapAnswer?.is_bug === true;
-  const finishLabel = hasClosingMirror ? '完成检验，查看我的认知对比 →'
-    : nextStageKind ? '完成检验，进入下一幕 →' : '完成检验 →';
+  const finishLabel = nextStageKind ? '完成检验，进入下一幕 →' : '完成检验 →';
 
   function pickTrap(segment: TrapSegment) {
     if (trapPassed) return;
@@ -130,9 +130,9 @@ export function SpotTheTrapStage({
       </section>
 
       <div className="stage-action-dock">
-        <button type="button" className="stage-primary emerald" disabled={!transferPassed || !trapPassed} onClick={complete}>
+        <StageSubmitButton className="stage-primary emerald" disabled={!transferPassed || !trapPassed} onClick={complete}>
           {finishLabel}
-        </button>
+        </StageSubmitButton>
       </div>
     </section>
   );

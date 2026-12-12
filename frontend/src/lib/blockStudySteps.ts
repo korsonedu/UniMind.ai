@@ -33,3 +33,13 @@ export function getBlockStudySteps(block: LearningBlock, atoms: readonly TreeAto
 export function preferredStudyEntry(entries: readonly BlockStudyEntry[]): BlockStudyEntry | undefined {
   return entries.find(entry => entry.core) ?? entries[0];
 }
+
+export function nextIncompleteStudyStep(
+  total: number, current: number, completed: ReadonlySet<number>, skipped: ReadonlySet<number>,
+): number {
+  for (let offset = 1; offset < total; offset++) {
+    const index = (current + offset) % total;
+    if (!completed.has(index) && !skipped.has(index)) return index;
+  }
+  return -1;
+}

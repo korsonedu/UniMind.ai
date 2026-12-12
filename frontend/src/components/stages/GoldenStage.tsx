@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { InlineTerms } from './InlineTerms';
+import { StageSubmitButton } from './StageSubmitButton';
 import type { InlineTerm, StageChoice } from './types';
 import './GoldenStages.css';
 
@@ -25,10 +26,10 @@ export function GoldenStage({ stageNumber, label, title, lead, terms, children }
   );
 }
 
-export function GoldenActions({ onBack, status, nextLabel = '继续下一幕 →', disabled, onNext }: {
+export function GoldenActions({ onBack, status, localNextLabel, disabled, onNext }: {
   onBack?: () => void;
   status?: string;
-  nextLabel?: string;
+  localNextLabel?: string;
   disabled?: boolean;
   onNext: () => void;
 }) {
@@ -36,7 +37,8 @@ export function GoldenActions({ onBack, status, nextLabel = '继续下一幕 →
     <div className="golden-actions">
       {onBack && <button type="button" className="golden-ghost" onClick={onBack}>← 上一幕</button>}
       {status && <span className="golden-caption" aria-live="polite">{status}</span>}
-      <button type="button" className="golden-primary" disabled={disabled} onClick={onNext}>{nextLabel}</button>
+      {localNextLabel ? <button type="button" className="golden-primary" disabled={disabled} onClick={onNext}>{localNextLabel}</button>
+        : <StageSubmitButton className="golden-primary" disabled={disabled} onClick={onNext}>继续下一幕 →</StageSubmitButton>}
     </div>
   );
 }

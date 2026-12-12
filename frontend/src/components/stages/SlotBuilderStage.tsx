@@ -70,7 +70,7 @@ export function SlotBuilderStage({
           </div>
         ) : wrong ? <p className="golden-feedback" data-tone="warn" role="status">{stage.wrong_hint}</p> : null}
       </div>
-      <GoldenActions onBack={onBack} disabled={!complete} nextLabel={warmup ? '继续拼下一种 →' : undefined} onNext={advance} />
+      <GoldenActions onBack={onBack} disabled={!complete} localNextLabel={warmup ? '继续拼下一种 →' : undefined} onNext={advance} />
     </GoldenStage>
   );
 }

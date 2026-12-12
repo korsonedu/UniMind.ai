@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { atomMicroLessonStages } from '@/lib/knowledgeBuilderApi';
 import {
@@ -27,7 +27,11 @@ type Run = {
   level?: LearnerLevel;
 };
 
+type LearningSignal = Extract<StageSignalPayload, { action: 'complete' | 'pitfall' }>;
+type StageSaves = { pending: number; failed: LearningSignal[] };
+
 const emptyRun: Run = { index: 0, visitedThrough: 0, results: {}, duelDrafts: {} };
+const emptySaves: StageSaves = { pending: 0, failed: [] };
 
 export function useProjectBlockStages({
   userId, treeId, blockId, projectId, atomId, lesson, restartToken, learnerLevel = 'novice', waitForReview = false,
@@ -52,6 +56,8 @@ export function useProjectBlockStages({
   ]);
   const signalKey = ['micro-lesson-stage-signals', userId, scriptKey];
   const [runs, setRuns] = useState<Record<string, Run>>({});
+  const [saves, setSaves] = useState<Record<string, StageSaves>>({});
+  const saving = useRef(new Set<string>());
   const firstCoreIndex = stages?.findIndex(stage => stage.kind !== 'diagram_anatomy' && stage.kind !== 'slot_builder') ?? -1;
   const scaffoldLength = Math.max(0, firstCoreIndex);
   const reviewStart = learnerLevel === 'review' ? scaffoldLength : 0;
@@ -85,13 +91,47 @@ export function useProjectBlockStages({
     onSuccess: async (state, submission) => {
       await client.cancelQueries({ queryKey: submission.key, exact: true });
       client.setQueryData(submission.key, state);
-      if (state.review_due_at || state.review_status === 'mastered') {
+      if (submission.signal.action === 'complete' || state.review_due_at || state.review_status === 'mastered') {
         void client.invalidateQueries({ queryKey: learningKey(userId, submission.context.projectId) });
       }
     },
   });
 
   if (!stages || !lesson) return undefined;
+  const runKey = `${scriptKey}:${run.restartToken ?? ''}`;
+  const { pending, failed } = saves[runKey] ?? emptySaves;
+
+  async function submit(signal: StageSignalPayload) {
+    if (!context) throw new Error('Stage lesson version is unavailable.');
+    if (signal.action === 'answer_review' && reviewQuestion) {
+      setReviewAttempt({ scriptKey, question: reviewQuestion });
+    }
+    return mutateAsync({ signal, context, key: signalKey });
+  }
+
+  function updateSaves(update: (current: StageSaves) => StageSaves) {
+    setSaves(previous => ({ ...previous, [runKey]: update(previous[runKey] ?? emptySaves) }));
+  }
+
+  async function saveSignal(signal: LearningSignal) {
+    const payload = JSON.stringify(signal);
+    const key = `${runKey}:${payload}`;
+    if (saving.current.has(key)) return;
+    saving.current.add(key);
+    updateSaves(current => ({
+      pending: current.pending + 1,
+      failed: current.failed.filter(event => JSON.stringify(event) !== payload),
+    }));
+    try {
+      await submit(signal);
+    } catch {
+      updateSaves(current => ({ ...current, failed: [...current.failed, signal] }));
+    } finally {
+      saving.current.delete(key);
+      updateSaves(current => ({ ...current, pending: current.pending - 1 }));
+    }
+  }
+
   const showMirror = stages.some(stage => stage.kind === 'scenario_duel') &&
     stages.some(stage => stage?.kind === 'spot_the_trap' || stage?.kind === 'asset_sort');
   const skipped = new Set(Array.from({ length: reviewStart }, (_, index) => index));
@@ -111,7 +151,7 @@ export function useProjectBlockStages({
     },
   };
   return {
-    key: `${scriptKey}:${run.restartToken ?? ''}`,
+    key: runKey,
     stages,
     signalContext: context,
     lesson,
@@ -125,12 +165,12 @@ export function useProjectBlockStages({
     pitfalls: signalState?.pitfalls ?? [],
     reviewDueAt: signalState?.review_due_at,
     reviewStatus: signalState?.review_status,
-    async submit(signal: StageSignalPayload) {
-      if (!context) throw new Error('Stage lesson version is unavailable.');
-      if (signal.action === 'answer_review' && reviewQuestion) {
-        setReviewAttempt({ scriptKey, question: reviewQuestion });
-      }
-      return mutateAsync({ signal, context, key: signalKey });
+    submit,
+    saveSignal,
+    isSaving: pending > 0,
+    saveFailed: failed.length > 0,
+    retrySave() {
+      for (const signal of failed) void saveSignal(signal);
     },
     saveDuelDraft(index: number, draft: DuelDraft) {
       setRuns(previous => {

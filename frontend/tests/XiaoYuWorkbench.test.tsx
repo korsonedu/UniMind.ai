@@ -1,6 +1,6 @@
 import { useCallback, useState } from 'react';
 import { QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LearningPathSidebarContext, WorkbenchSidebarContext, WorkspaceFocusContext, WorkspaceSidebarHostContext, type WorkbenchSidebarView } from '@/components/WorkspaceContext';
@@ -8,6 +8,7 @@ import { setLocale } from '@/i18n';
 import api from '@/lib/api';
 import { queryClient } from '@/lib/queryClient';
 import type { LearningKnowledgeNode, LearningStage, ProjectLearning } from '@/lib/projectLearning';
+import type { StageSignalPayload, StageSignalsResponse } from '@/lib/stageSignals';
 import { XiaoYu } from '@/pages/XiaoYu';
 import { XiaoYuChatProvider } from '@/pages/xiaoyu/XiaoYuChatProvider';
 import { useAuthStore } from '@/store/useAuthStore';
@@ -180,7 +181,9 @@ const durationQuickCheck = {
   answer: 'A', explanation: '收益率上升后，同一笔未来现金流的折现值会降低。',
 };
 const microLessonPath = (atomId: number) => `/knowledge-builder/${buildId}/atoms/${atomId}/micro-lesson/`;
-const stageSignalPath = `${microLessonPath(2000)}stage-signal/`;
+const atomStageSignalPath = (atomId: number) => `${microLessonPath(atomId)}stage-signal/`;
+const stageSignalPath = atomStageSignalPath(2000);
+const unscheduledStage: StageSignalsResponse = { review_status: 'unscheduled', review_due_at: null, pitfalls: [] };
 const lessonFor = (atomId: number): AtomMicroLessonResponse => ({
   exists: true, build: buildId, atom: atomId, difficulty_tier: 'L1', difficulty_label: '',
   is_source_grounded: atomId === 2000,
@@ -190,6 +193,34 @@ const lessonFor = (atomId: number): AtomMicroLessonResponse => ({
     quick_check: durationQuickCheck,
   } : {}),
   citations: [], status: 'ready',
+});
+const duelPrompts: Record<number, string> = {
+  2000: '如何判断利率风险？',
+  2001: '如何估算价格变动？',
+  2003: '何时可以使用久期近似？',
+};
+const duelLesson = (atomId: number): AtomMicroLessonResponse => ({
+  ...lessonFor(atomId), version: 2, schema_version: 'v2',
+  stages: [{
+    kind: 'diagram_anatomy', stage_id: 'intro', title: '认识久期', lead: '对比两只债券', layout: 'slots',
+    canvas_data: { slots: [{ id: 'a', label: '短' }, { id: 'b', label: '长' }] },
+    parts: [
+      { id: 'a', label: '债券甲', highlight_ids: ['a'], analogy: '较早收回' },
+      { id: 'b', label: '债券乙', highlight_ids: ['b'], analogy: '较晚收回' },
+    ],
+  }, {
+    kind: 'scenario_duel', stage_id: 'duel', prompt: duelPrompts[atomId],
+    options: [
+      { id: 'short', icon: 'A', title: '短久期', desc: '较不敏感', is_optimal: true },
+      { id: 'long', icon: 'B', title: '长久期', desc: '更敏感', is_optimal: false },
+    ],
+    reason_gate: { question: '判断依据是什么？', options: [
+      { id: 'wrong', label: '只看面值', is_correct: false },
+      { id: 'right', label: '看现金流时间', is_correct: true },
+    ] },
+    reveal: { summary: '比较现金流时间', inline_terms: [], left_title: '短', right_title: '长',
+      compare_rows: [{ dim: '敏感度', left: '低', right: '高' }] },
+  }],
 });
 const entryCheck = {
   question: '如何比较不同时点的现金流？',
@@ -266,14 +297,15 @@ function WorkbenchShell() {
 }
 
 function renderWorkbench({ built = true, saved = false, additionalTrees = [], currentTree = tree,
-  lesson, generateLesson, streaming, sourceSelected = false, assessmentResult, pendingPathBinding }:
+  currentProject = project, lesson, generateLesson, saveStageSignal, streaming, sourceSelected = false, assessmentResult, pendingPathBinding }:
   { built?: boolean; saved?: boolean; additionalTrees?: KnowledgeTreeBuildDetail[];
-    currentTree?: KnowledgeTreeBuildDetail;
+    currentTree?: KnowledgeTreeBuildDetail; currentProject?: ProjectLearning;
+    saveStageSignal?: (signal: StageSignalPayload) => StageSignalsResponse | Promise<StageSignalsResponse>;
     lesson?: (atomId: number) => AtomMicroLessonResponse | Promise<AtomMicroLessonResponse>;
     generateLesson?: (atomId: number, regenerate: boolean) => AtomMicroLessonResponse | Promise<AtomMicroLessonResponse>;
     streaming?: StreamingScenario; sourceSelected?: boolean;
     assessmentResult?: 'pass' | 'fail'; pendingPathBinding?: Promise<void> } = {}) {
-  let current: ProjectLearning = built ? project : { ...project, status: 'preparing', plan: {}, current_stage: '', knowledge: undefined };
+  let current: ProjectLearning = built ? currentProject : { ...project, status: 'preparing', plan: {}, current_stage: '', knowledge: undefined };
   if (pendingPathBinding) current = {
     ...project, status: 'preparing', plan: {}, current_stage: '',
     knowledge: { ...project.knowledge!, path: null },
@@ -303,7 +335,9 @@ function renderWorkbench({ built = true, saved = false, additionalTrees = [], cu
     if (path === `/knowledge-builder/${alternativeTree.id}/`) return { data: alternativeTree };
     if (path === `/knowledge-builder/${buildId}/blocks/20/resources/`) return { data: { source_alignments: [durationAlignment] } };
     if (path === `/knowledge-builder/${buildId}/blocks/10/resources/`) return { data: { source_alignments: [] } };
-    if (path === stageSignalPath) return { data: { review_status: 'unscheduled', review_due_at: null, pitfalls: [] } };
+    if (path.startsWith(`/knowledge-builder/${buildId}/atoms/`) && path.endsWith('/micro-lesson/stage-signal/')) {
+      return { data: unscheduledStage };
+    }
     const lessonAtomId = Number(path.match(/\/atoms\/(\d+)\/micro-lesson\/$/)?.[1]);
     if (lessonAtomId) {
       if (lesson) return { data: await lesson(lessonAtomId) };
@@ -333,7 +367,9 @@ function renderWorkbench({ built = true, saved = false, additionalTrees = [], cu
     throw new Error(`Unexpected GET ${path}`);
   });
   const post = vi.spyOn(api, 'post').mockImplementation(async (path, body) => {
-    if (path === stageSignalPath) {
+    if (path.startsWith(`/knowledge-builder/${buildId}/atoms/`) && path.endsWith('/micro-lesson/stage-signal/')) {
+      if (saveStageSignal) return { data: await saveStageSignal(body) };
+      if (body.action !== 'complete' || body.choices?.reason_id === 'wrong') return { data: unscheduledStage };
       return { data: { review_status: 'scheduled', review_due_at: '2026-12-13T09:00:00Z', pitfalls: [] } };
     }
     if (path === `/ai/projects/${projectId}/sources/import/`) {
@@ -415,6 +451,13 @@ const findIntake = () => screen.findByRole('region', { name: intakeTitle }).then
 async function openBlockLearning(buttonName = durationLearningButton) {
   fireEvent.click(within(await findGraph()).getByRole('button', { name: buttonName }));
   return within(await screen.findByRole('region', { name: '项目对话' }));
+}
+
+async function answerDurationDuel(chat: ReturnType<typeof within>, atomId: number, reason: '只看面值' | '看现金流时间') {
+  fireEvent.click(await chat.findByRole('button', { name: /继续下一幕/ }));
+  await chat.findByRole('heading', { name: duelPrompts[atomId] });
+  fireEvent.click(chat.getByRole('button', { name: /短久期/ }));
+  fireEvent.click(chat.getByRole('button', { name: new RegExp(reason) }));
 }
 
 async function launchStreamingBuild(streaming: StreamingScenario) {
@@ -850,6 +893,180 @@ describe('项目工作台', () => {
     expect(check.getByRole('status').textContent).toContain('答对了');
     expect(stream.getByText(durationQuickCheck.explanation)).toBeTruthy();
     expect(stream.getByRole('button', { name: '进入下一幕 →' }).classList.contains('um-zen-primary')).toBe(true);
+  });
+
+  it('追问答错且未安排复习时，末幕只推进一次，后续步骤结束后不再绕回错题', async () => {
+    const post = renderWorkbench({ lesson: duelLesson, assessmentResult: 'pass' });
+    const chat = await openBlockLearning();
+    await answerDurationDuel(chat, 2000, '只看面值');
+    expect(chat.getByText('2 / 2')).toBeTruthy();
+    expect(chat.queryByRole('button', { name: /继续下一幕/ })).toBeNull();
+    fireEvent.click(chat.getByRole('button', { name: /继续学习下一步/ }));
+
+    await answerDurationDuel(chat, 2001, '看现金流时间');
+    const attempts = (atomId: number) => post.mock.calls.filter(([path, body]) =>
+      path === atomStageSignalPath(atomId) && body.action === 'complete');
+    expect(attempts(2000)).toHaveLength(1);
+    expect(attempts(2000)[0][1].choices.reason_id).toBe('wrong');
+    fireEvent.click(chat.getByRole('button', { name: /完成本幕/ }));
+
+    const assess = await chat.findByRole<HTMLButtonElement>('button', { name: '开始本块通关检测' });
+    await waitFor(() => expect(assess.disabled).toBe(false));
+    expect(attempts(2001)).toHaveLength(1);
+    expect(attempts(2001)[0][1].choices.reason_id).toBe('right');
+    expect(chat.queryByRole('button', { name: /继续下一幕|继续学习下一步|完成本幕/ })).toBeNull();
+    fireEvent.click(assess);
+
+    const assessment = within(await chat.findByRole('region', { name: '本块通关检测' }));
+    expect(await assessment.findByText(assessmentStem)).toBeTruthy();
+    fireEvent.click(assessment.getByRole('button', { name: /价格下跌/ }));
+    fireEvent.click(await assessment.findByRole('button', { name: /查看结算/ }));
+    expect(await assessment.findByRole('heading', { name: '本块已初通' })).toBeTruthy();
+    expect(assessment.queryByText('跳级通关')).toBeNull();
+    fireEvent.click(assessment.getByRole('button', { name: /返回图谱，点亮本块并解锁下一块/ }));
+    expect(await within(await findGraph()).findByRole('button', { name: /债券久期.*初通完成/ })).toBeTruthy();
+  });
+
+  it('从服务器恢复乱序学习进度，跳过中间已完成的步骤', async () => {
+    const extraAtom: TreeAtomPoint = { ...makeAtom(durationBlock), id: 2003, code: 'B02A4', name: '久期适用条件' };
+    const finishedStep = durationBlock.steps[1];
+    const extended = { ...durationBlock, steps: [...durationBlock.steps, {
+      ...finishedStep, id: 202, step_index: 3, step_title: extraAtom.name, intra_lines: [],
+      step_atoms: [{ atom: extraAtom.id, membership_type: 'core', position: 0 }],
+    }] };
+    const post = renderWorkbench({
+      currentTree: { ...tree, blocks: [discountBlock, extended], atoms: [...tree.atoms, extraAtom] },
+      currentProject: {
+        ...project,
+        stage_progress: { [durationBlock.id]: { status: 'partial', completed_step_ids: [finishedStep.id] } },
+      },
+      lesson: duelLesson,
+    });
+    const chat = await openBlockLearning();
+    await answerDurationDuel(chat, 2000, '看现金流时间');
+    fireEvent.click(chat.getByRole('button', { name: /继续学习下一步/ }));
+    await answerDurationDuel(chat, 2003, '只看面值');
+    expect(api.get).not.toHaveBeenCalledWith(microLessonPath(2001), expect.anything());
+    expect(post.mock.calls.some(([path]) => path === atomStageSignalPath(2001))).toBe(false);
+    fireEvent.click(chat.getByRole('button', { name: /完成本幕/ }));
+    const assess = await chat.findByRole<HTMLButtonElement>('button', { name: '开始本块通关检测' });
+    await waitFor(() => expect(assess.disabled).toBe(false));
+    expect(chat.queryByRole('button', { name: /继续下一幕|继续学习下一步|完成本幕/ })).toBeNull();
+  });
+
+  it('重新进入已经学完但未安排复习的知识块，可直接开始通关检测', async () => {
+    const post = renderWorkbench({
+      currentProject: {
+        ...project,
+        stage_progress: {
+          [durationBlock.id]: { status: 'partial', completed_step_ids: durationBlock.steps.map(step => step.id) },
+        },
+      },
+      lesson: duelLesson,
+    });
+    const chat = await openBlockLearning();
+    const stream = within(await chat.findByRole('region', { name: '本块学习流' }));
+    const assess = await stream.findByRole('button', { name: /开始本块通关检测/ });
+    expect(stream.queryByRole('button', { name: /继续下一幕|继续学习下一步|完成本幕/ })).toBeNull();
+    fireEvent.click(assess);
+    expect(await chat.findByText(assessmentStem)).toBeTruthy();
+    expect(post.mock.calls.some(([path, body]) => path.endsWith('/stage-signal/') && body.action === 'complete')).toBe(false);
+  });
+
+  it('双击保存只提交一次，错题和完成记录均保存成功后才从重试推进', async () => {
+    const pitfallFailure = Promise.withResolvers<StageSignalsResponse>();
+    const completeFailure = Promise.withResolvers<StageSignalsResponse>();
+    const pitfallRetry = Promise.withResolvers<StageSignalsResponse>();
+    const completeRetry = Promise.withResolvers<StageSignalsResponse>();
+    const pitfallResponses = [pitfallFailure.promise, pitfallRetry.promise];
+    const completeResponses = [completeFailure.promise, completeRetry.promise];
+    const savedPitfall = { ...unscheduledStage, pitfalls: [{ id: 3, title: '只看面值', body: '核对现金流时间。' }] };
+    const post = renderWorkbench({
+      lesson: duelLesson,
+      saveStageSignal: signal => {
+        if (signal.action === 'pitfall') return pitfallResponses.shift()!;
+        if (signal.action === 'complete') return completeResponses.shift()!;
+        return unscheduledStage;
+      },
+    });
+    const chat = await openBlockLearning();
+    await answerDurationDuel(chat, 2000, '只看面值');
+
+    const submissions = () => post.mock.calls
+      .filter(([path, body]) => path === stageSignalPath && ['pitfall', 'complete'].includes(body.action))
+      .map(([, body]) => body.action);
+    const proceed = chat.getByRole('button', { name: /继续学习下一步/ });
+    act(() => {
+      fireEvent.click(proceed);
+      fireEvent.click(proceed);
+    });
+    expect(chat.getByRole('heading', { name: duelPrompts[2000] })).toBeTruthy();
+    expect(chat.queryByRole('button', { name: /开始本块通关检测/ })).toBeNull();
+
+    await waitFor(() => expect(submissions()).toEqual(['pitfall']));
+    await act(async () => pitfallFailure.reject(new Error('temporary pitfall save failure')));
+    await waitFor(() => expect(submissions()).toEqual(['pitfall', 'complete']));
+    await act(async () => completeFailure.reject(new Error('temporary completion save failure')));
+
+    const alert = await chat.findByRole('alert');
+    expect(alert.textContent).toContain('学习记录暂时无法保存');
+    const retry = within(alert).getByRole<HTMLButtonElement>('button', { name: '重试' });
+    await waitFor(() => expect(retry.disabled).toBe(false));
+    act(() => {
+      fireEvent.click(retry);
+      fireEvent.click(retry);
+    });
+    await waitFor(() => expect(submissions()).toEqual(['pitfall', 'complete', 'pitfall']));
+    expect(chat.getByRole('heading', { name: duelPrompts[2000] })).toBeTruthy();
+    await act(async () => pitfallRetry.resolve(savedPitfall));
+    await waitFor(() => expect(submissions()).toEqual(['pitfall', 'complete', 'pitfall', 'complete']));
+    expect(chat.getByRole('heading', { name: duelPrompts[2000] })).toBeTruthy();
+    expect(await chat.findByRole('button', { name: /防坑档案 1/ })).toBeTruthy();
+    expect(post).toHaveBeenCalledWith(stageSignalPath, expect.objectContaining({
+      action: 'pitfall', source: 'reason', item_id: 'wrong',
+    }));
+    await act(async () => completeRetry.resolve(savedPitfall));
+    await answerDurationDuel(chat, 2001, '看现金流时间');
+    expect(submissions()).toEqual(['pitfall', 'complete', 'pitfall', 'complete']);
+    expect(chat.queryByRole('alert')).toBeNull();
+  });
+
+  it('末幕没有答题选项时仍保存步骤，离开后返回可重试并进入检测', async () => {
+    const firstSave = Promise.withResolvers<StageSignalsResponse>();
+    const saves = [firstSave.promise, unscheduledStage];
+    const currentTree = { ...tree, blocks: [discountBlock, { ...durationBlock, steps: [durationBlock.steps[0]] }] };
+    const post = renderWorkbench({
+      currentTree,
+      lesson: atomId => {
+        const lesson = duelLesson(atomId);
+        return { ...lesson, stages: lesson.stages!.slice(0, 1) };
+      },
+      saveStageSignal: signal => signal.action === 'complete' ? saves.shift()! : unscheduledStage,
+    });
+    const submissions = () => post.mock.calls.filter(([path, body]) => path === stageSignalPath && body.action === 'complete');
+    const chat = await openBlockLearning();
+    const returnToGraph = chat.getByRole('button', { name: '返回知识图谱' });
+    fireEvent.click(await chat.findByRole('button', { name: /完成本幕/ }));
+    const blockedAssessment = await chat.findByRole<HTMLButtonElement>('button', { name: '开始本块通关检测' });
+    expect(blockedAssessment.disabled).toBe(true);
+    await waitFor(() => expect(submissions()).toHaveLength(1));
+    expect(submissions()[0][1]).toMatchObject({ stage_index: 0, stage_id: 'intro', choices: {} });
+
+    fireEvent.click(returnToGraph);
+    await findGraph();
+    await act(async () => firstSave.reject(new Error('temporary save failure')));
+    const reopened = await openBlockLearning();
+    const alert = await reopened.findByRole('alert');
+    expect(alert.textContent).toContain('学习记录暂时无法保存');
+    const assessment = reopened.getByRole<HTMLButtonElement>('button', { name: '开始本块通关检测' });
+    expect(assessment.disabled).toBe(true);
+    fireEvent.click(within(alert).getByRole('button', { name: '重试' }));
+
+    await waitFor(() => expect(assessment.disabled).toBe(false));
+    expect(submissions()).toHaveLength(2);
+    expect(submissions()[1][1]).toEqual(submissions()[0][1]);
+    fireEvent.click(assessment);
+    expect(await reopened.findByText(assessmentStem)).toBeTruthy();
   });
 
   it('v2 互动舞台提交归类结果后，最后一幕可原地进入本块检测', async () => {
