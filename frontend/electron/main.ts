@@ -10,7 +10,7 @@ import { DesktopAuth } from './auth';
 import { isLoopbackSource, parseAskLink, sameOrigin, validResource, validSource } from './security';
 import { SelectionBar } from './selection-bar';
 import { selectionEnabled, selectionText as readSelectionText } from './selection';
-import type { FloatingContext } from '../src/lib/desktop';
+import type { FloatingContext } from './types';
 import {
   disableCodexBridge, getCodexStatus, runCodexChatCompletion, runCodexTask, setCodexBridgeEnabled,
 } from './codex-bridge';

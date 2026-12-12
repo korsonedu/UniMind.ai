@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import type { FloatingContext } from '../src/lib/desktop';
+import type { FloatingContext } from './types';
 import { selectionEnabled, selectionGesture, selectionText } from './selection';
 
 const invoke = (method: string, ...args: unknown[]) => ipcRenderer.invoke(`desktop:${method}`, ...args);
