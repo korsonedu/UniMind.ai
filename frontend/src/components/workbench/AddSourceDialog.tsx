@@ -7,8 +7,9 @@ import { useWorkbenchCourses } from '@/lib/workbenchApi';
 
 const extensions = ['.pdf', '.pptx', '.docx', '.md', '.txt', '.png', '.jpg', '.jpeg', '.webp', '.mp4', '.mov', '.webm', '.mp3', '.m4a', '.wav'];
 const acceptedSourceFiles = extensions.join(',');
+export type SourcePickerTab = 'file' | 'url' | 'course';
 
-export function AddSourceDialog({ projectId, open, setOpen, pending, uploading, error, courseIds, onUpload, onUrl, onCourse }: {
+export function AddSourceDialog({ projectId, open, setOpen, pending, uploading, error, courseIds, initialTab = 'file', onUpload, onUrl, onCourse }: {
   projectId: number;
   open: boolean;
   setOpen: (open: boolean) => void;
@@ -16,6 +17,7 @@ export function AddSourceDialog({ projectId, open, setOpen, pending, uploading, 
   uploading: number | null;
   error: string;
   courseIds: Set<number | null>;
+  initialTab?: SourcePickerTab;
   onUpload: (files: File[]) => void;
   onUrl: (url: string) => void;
   onCourse: (id: number) => void;
@@ -29,7 +31,8 @@ export function AddSourceDialog({ projectId, open, setOpen, pending, uploading, 
           <Dialog.Close asChild><button className="um-agent-icon-button" aria-label={t('关闭')} disabled={pending}><X size={17} /></button></Dialog.Close>
         </div>
         <Dialog.Description>{t('选择课件、音视频、网页或站内课程。')}</Dialog.Description>
-        <SourcePicker projectId={projectId} pending={pending} courseIds={courseIds} onUpload={onUpload} onUrl={onUrl} onCourse={onCourse} />
+        <SourcePicker key={initialTab} initialTab={initialTab} projectId={projectId} pending={pending} courseIds={courseIds}
+          onUpload={onUpload} onUrl={onUrl} onCourse={onCourse} />
         {uploading !== null && <div className="um-wb-progress" role="status">
           <progress value={uploading} max={100} aria-label={t('上传进度')} />
           <span>{uploading === 100 ? t('已上传，等待服务器处理…') : t('正在上传 {0}%', { 0: uploading })}</span>
@@ -40,15 +43,16 @@ export function AddSourceDialog({ projectId, open, setOpen, pending, uploading, 
   </Dialog.Root>;
 }
 
-function SourcePicker({ projectId, pending, courseIds, onUpload, onUrl, onCourse }: {
+function SourcePicker({ projectId, pending, courseIds, initialTab, onUpload, onUrl, onCourse }: {
   projectId: number;
   pending: boolean;
   courseIds: Set<number | null>;
+  initialTab: SourcePickerTab;
   onUpload: (files: File[]) => void;
   onUrl: (url: string) => void;
   onCourse: (id: number) => void;
 }) {
-  const [tab, setTab] = useState('file');
+  const [tab, setTab] = useState<string>(initialTab);
   const [url, setUrl] = useState('');
   const [search, setSearch] = useState('');
   const [inputError, setInputError] = useState('');

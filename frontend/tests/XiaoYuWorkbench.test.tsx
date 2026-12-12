@@ -449,6 +449,13 @@ const intakeTitle = '今天想搞懂什么？';
 const launchLabel = /3 秒开局/;
 const findIntake = () => screen.findByRole('region', { name: intakeTitle }).then(within);
 
+async function selectIntakeOption(intake: ReturnType<typeof within>, menu: string, option: string) {
+  const trigger = intake.getByRole('button', { name: menu, exact: true });
+  fireEvent.keyDown(trigger, { key: 'Enter' });
+  fireEvent.click(await screen.findByRole('menuitemradio', { name: option, exact: true }));
+  await waitFor(() => expect(document.activeElement).toBe(trigger));
+}
+
 async function openBlockLearning(buttonName = durationLearningButton) {
   fireEvent.click(within(await findGraph()).getByRole('button', { name: buttonName }));
   return within(await screen.findByRole('region', { name: '项目对话' }));
@@ -464,8 +471,8 @@ async function answerDurationDuel(chat: ReturnType<typeof within>, atomId: numbe
 async function launchStreamingBuild(streaming: StreamingScenario) {
   const post = renderWorkbench({ built: false, streaming });
   const intake = await findIntake();
-  if (streaming.intent === 'hands_on') fireEvent.click(intake.getByRole('button', { name: '实战上手项目' }));
-  if (streaming.intent === 'deep_exam') fireEvent.click(intake.getByRole('button', { name: '系统啃透·备考' }));
+  if (streaming.intent === 'hands_on') await selectIntakeOption(intake, '学习目标', '实战上手项目');
+  if (streaming.intent === 'deep_exam') await selectIntakeOption(intake, '学习目标', '系统啃透·备考');
   fireEvent.click(intake.getByRole('button', { name: launchLabel }));
   return post;
 }
@@ -656,8 +663,10 @@ describe('项目工作台', () => {
     const sidebar = within(screen.getByTestId('project-sidebar'));
     await sidebar.findByRole('button', { name: '知识结构图谱' });
     expect(sidebar.queryByRole('button', { name: /B01 · 现金流折现|B02 · 债券久期/ })).toBeNull();
+    expect(screen.queryByPlaceholderText('查找知识块或知识点')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '查找知识块或知识点' }));
     expect(screen.getByPlaceholderText('查找知识块或知识点')).toBeTruthy();
-    expect(screen.getByRole('button', { name: /项目全局小宇对话/ })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /项目全局小宇对话/ })).toBeNull();
     expect(screen.queryByRole('region', { name: '学习路径画布' })).toBeNull();
 
     const enterLearning = within(graph).getByRole('button', { name: durationLearningButton });
@@ -1459,18 +1468,15 @@ describe('项目工作台', () => {
     expect(await findGraph()).toBeTruthy();
   });
 
-  it('从双键轻定锚提交，先显示图谱画布，再随轮询显示雾态骨架', async () => {
+  it('提交主题、范围和学习选项后，先显示图谱画布，再随轮询显示雾态骨架', async () => {
     const streaming: StreamingScenario = { status: 'PENDING' };
     const post = renderWorkbench({ built: false, streaming, sourceSelected: true });
     const intake = await findIntake();
     expect(screen.queryByRole('region', { name: '知识结构画布' })).toBeNull();
-    expect(intake.getByRole('button', { name: /兴趣了解/, pressed: true })).toBeTruthy();
-    expect(intake.getByRole('button', { name: /零基础/, pressed: true })).toBeTruthy();
     expect(intake.getByText(durationSource.title)).toBeTruthy();
-    fireEvent.change(intake.getByRole('textbox', { name: '学习主题' }), { target: { value: '金融基础' } });
-    fireEvent.click(intake.getByRole('button', { name: /系统啃透·备考/ }));
-    fireEvent.click(intake.getByRole('button', { name: /懂点概念/ }));
-    fireEvent.change(intake.getByRole('textbox', { name: '补充范围' }), { target: { value: '只看第 3–5 章' } });
+    fireEvent.change(intake.getByRole('textbox', { name: '学习主题' }), { target: { value: '金融基础\n只看第 3–5 章' } });
+    await selectIntakeOption(intake, '学习目标', '系统啃透·备考');
+    await selectIntakeOption(intake, '已有基础', '懂点概念');
     fireEvent.click(intake.getByRole('button', { name: launchLabel }));
     await waitFor(() => expect(post).toHaveBeenCalledWith('/knowledge-builder/', expect.objectContaining({
       project_id: projectId, subject: '金融基础', source_ids: [durationSource.id],
@@ -1628,16 +1634,16 @@ describe('项目工作台', () => {
     const projectUrl = screen.getByTestId('current-url').textContent;
     fireEvent.click(panel.getByRole('button', { name: '新建知识图谱' }));
     const newIntake = within(await screen.findByRole('region', { name: intakeTitle }));
-    expect(newIntake.getByRole<HTMLInputElement>('textbox', { name: '学习主题' }).value).toBe(project.name);
-    expect(newIntake.getByRole('button', { name: /兴趣了解/, pressed: true })).toBeTruthy();
+    expect(newIntake.getByRole<HTMLTextAreaElement>('textbox', { name: '学习主题' }).value).toBe('');
+    expect(newIntake.getByRole('button', { name: '学习目标', exact: true })).toBeTruthy();
 
     const reopenedPanel = await openTreePanel();
     fireEvent.click(reopenedPanel.getByRole('button', { name: '补充需求并重建' }));
     const rebuilt = within(await screen.findByRole('region', { name: intakeTitle }));
-    expect(rebuilt.getByRole<HTMLInputElement>('textbox', { name: '学习主题' }).value).toBe(failedTree.subject);
-    const note = rebuilt.getByRole<HTMLInputElement>('textbox', { name: '补充范围' });
-    expect(note.value).toContain('掌握固定收益交易');
-    expect(note.value).toContain('收益率曲线');
+    const [subject, note] = rebuilt.getByRole<HTMLTextAreaElement>('textbox', { name: '学习主题' }).value.split('\n');
+    expect(subject).toBe(failedTree.subject);
+    expect(note).toContain('掌握固定收益交易');
+    expect(note).toContain('收益率曲线');
     expect(screen.getByTestId('current-url').textContent).toBe(projectUrl);
   });
 
