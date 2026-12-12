@@ -1,4 +1,4 @@
-import type { FloatingContext } from '../src/lib/desktop';
+import type { FloatingContext } from './types';
 import { selectionText } from './selection';
 
 export function parseAskLink(value: string): FloatingContext | undefined {
