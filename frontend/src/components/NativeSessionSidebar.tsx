@@ -58,7 +58,7 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
       setSearchParams(previous => { const next = new URLSearchParams(previous); next.delete('new'); next.delete('planning'); return next; }, { replace: true });
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [newAction, location.key, onNew, setSearchParams, claimMenuRequest, planNewProject]);
+  }, [newAction, location.key, onNew, setSearchParams, claimMenuRequest, planNewProject, initialInstructions]);
   const projectsId = useId();
   // Keep block chats available through the graph, including older sessions matched after loading it.
   const ordered = sessions
