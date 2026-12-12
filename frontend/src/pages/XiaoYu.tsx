@@ -129,7 +129,7 @@ function ProjectLearningKnowledgeCanvas({ project, view, onBack, onProposal, onL
         onEntryAutoEnterHandled={() => setActive(current =>
           current?.id === active.id ? { id: current.id } : current)} />
       : <ProjectKnowledgeIntake key={rebuild?.id} initialBuild={rebuild} project={project} motherTrees={motherTrees}
-        selected={[]} onStartBuild={(id, newBuild) => setActive({ id, autoEnterEntryBlock: newBuild })} onRebuild={rebuildTree} />}
+        onStartBuild={(id, newBuild) => setActive({ id, autoEnterEntryBlock: newBuild })} onRebuild={rebuildTree} />}
   </section>;
 }
 
@@ -551,19 +551,6 @@ function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGrap
     ]);
     if (request === pendingBlockEntry.current) showGraph();
   };
-  const openGeneralChat = () => {
-    if (!boundBlockId && !matches.bySession.has(chat.activeSessionId ?? -1) && (chat.messages.length || chat.input.trim())) {
-      showChat();
-      return;
-    }
-    const existing = [...projectSessions].reverse().find(session => !session.learningActivity?.block_id && !matches.bySession.has(session.id));
-    if (existing) chat.handleLoadSession(existing);
-    else {
-      chat.handleReset(false);
-      chat.setProjectId(projectId);
-    }
-    showChat();
-  };
   const projectNavigation: ProjectSidebarNavigation | undefined = buildId ? {
     projectId,
     graphActive: projectViewMode === 'graph' && !configuring,
@@ -597,7 +584,6 @@ function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGrap
   }, [alignedSources, buildId, client, projectId, userId]);
   const selected = selectedReadySources(query.data?.sources ?? []);
   const [anchor, setAnchor] = useState<SourceAnchor | null>(null);
-  const [addSourceRequest, setAddSourceRequest] = useState(0);
   const openSources = () => {
     setAnchor(null);
     openSidebar('project-sources');
@@ -641,19 +627,16 @@ function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGrap
       : <p role="status">{t('正在读取项目资料…')}</p>;
     return <ProjectKnowledgeIntake key={knowledgeCanvas.kind === 'intake' ? knowledgeCanvas.request : 0}
       initialBuild={knowledgeCanvas.kind === 'intake' ? knowledgeCanvas.initialBuild : undefined}
-      project={project} motherTrees={motherTrees}
-      selected={query.data.sources.filter(source => source.is_selected && source.status !== 'failed')}
-      onStartBuild={startBuild} onRebuild={openIntake} onOpenSources={() => {
-        openSources();
-        setAddSourceRequest(request => request + 1);
-      }} />;
+      project={project} motherTrees={motherTrees} sources={query.data.sources}
+      conversationDraft={!buildId && !configuring ? { value: chat.input, setValue: chat.setInput } : undefined}
+      onStartBuild={startBuild} onRebuild={openIntake} />;
   };
   const buildCanvas = projectViewMode === 'graph' && project && buildId && !configuring
     ? <div className="um-zen-view-enter-graph flex min-h-0 min-w-0 flex-1 flex-col">
       <ProjectKnowledgeGraph key={buildId} buildId={buildId} project={project} mode="workbench"
         onProposal={() => { workspace.show('proposal'); workspace.openLearning(); }}
         autoEnterEntryBlock={knowledgeCanvas.autoEnterEntryBlock} onEntryAutoEnterHandled={settleEntryAutoEnter}
-        onOpenGeneralChat={openGeneralChat} onOpenBlockChat={(_id, block) => void enterBlockChat(block)} onRebuild={openIntake} />
+        onOpenBlockChat={(_id, block) => void enterBlockChat(block)} onRebuild={openIntake} />
     </div>
     : undefined;
   const intakeCanvas = projectViewMode === 'graph' && project && (configuring || (!buildId && !graphLookupPending))
@@ -689,7 +672,7 @@ function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGrap
       <section id="sidebar-panel-project-sources" aria-labelledby="sidebar-tab-project-sources" role="tabpanel" className="um-right-panel-content um-wb-sidebar" hidden={sidebar.view !== 'project-sources'}>
         <WorkbenchSourcesPane projectId={projectId} query={query} activeAnchor={anchor}
           onSelect={onSelect} onBack={() => setAnchor(null)}
-          conversationId={chat.conversationId} addRequest={addSourceRequest} />
+          conversationId={chat.conversationId} />
       </section>
       <section id="sidebar-panel-studio" aria-labelledby="sidebar-toolbox-trigger" role="region" className="um-right-panel-content um-wb-sidebar" hidden={!toolboxVisible}>
         <WorkbenchStudioPane key={projectId} projectId={projectId} sources={query.data?.sources ?? []} selected={selected} motherTrees={motherTrees}
@@ -713,9 +696,9 @@ function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGrap
         }
         return !!block;
       }}
-      toolbarAction={{ icon: BookOpen, label: t('学习路径'), tooltip: t('在右侧查看学习路径'), onClick: workspace.openLearning }}
       workbench={{
         canSend: !!query.data && legacyBlockId === undefined,
+        centerEmpty: !buildId && !!project,
         canvas: projectCanvas,
         interactiveStage: focusActive,
         closedBook,

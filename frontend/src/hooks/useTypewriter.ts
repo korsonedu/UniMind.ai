@@ -1,10 +1,11 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect } from 'react';
 
 interface UseTypewriterOptions {
   words: string[];
   typingSpeed?: number;
   deletingSpeed?: number;
   pauseDuration?: number;
+  enabled?: boolean;
 }
 
 export function useTypewriter({
@@ -12,56 +13,37 @@ export function useTypewriter({
   typingSpeed = 80,
   deletingSpeed = 40,
   pauseDuration = 2000,
+  enabled = true,
 }: UseTypewriterOptions) {
   const [text, setText] = useState('');
-  const wordIndexRef = useRef(0);
-  const isDeletingRef = useRef(false);
-  const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
-    if (words.length === 0) return;
+    if (!enabled || words.length === 0) return;
+    const phrases = words.map(word => Array.from(word));
+    let index = 0;
+    let length = 0;
+    let deleting = false;
 
     const tick = () => {
-      const currentWord = words[wordIndexRef.current];
+      const phrase = phrases[index];
+      length += deleting ? -1 : 1;
+      setText(phrase.slice(0, length).join(''));
 
-      if (!isDeletingRef.current) {
-        // Typing: add one character
-        const nextLen = text.length + 1;
-        setText(currentWord.slice(0, nextLen));
-
-        if (nextLen >= currentWord.length) {
-          // Pause, then start deleting
-          timeoutRef.current = setTimeout(() => {
-            isDeletingRef.current = true;
-            tick();
-          }, pauseDuration);
-          return;
-        }
-        timeoutRef.current = setTimeout(tick, typingSpeed);
-      } else {
-        // Deleting: remove one character
-        const nextLen = text.length - 1;
-        setText(currentWord.slice(0, Math.max(0, nextLen)));
-
-        if (nextLen <= 0) {
-          // Move to next word
-          isDeletingRef.current = false;
-          wordIndexRef.current = (wordIndexRef.current + 1) % words.length;
-          timeoutRef.current = setTimeout(tick, typingSpeed);
-          return;
-        }
-        timeoutRef.current = setTimeout(tick, deletingSpeed);
+      if (!deleting && length >= phrase.length) {
+        deleting = true;
+        timeout = setTimeout(tick, pauseDuration);
+        return;
       }
+      if (deleting && length === 0) {
+        deleting = false;
+        index = (index + 1) % phrases.length;
+      }
+      timeout = setTimeout(tick, deleting ? deletingSpeed : typingSpeed);
     };
 
-    timeoutRef.current = setTimeout(tick, pauseDuration);
+    let timeout = setTimeout(tick, typingSpeed);
+    return () => clearTimeout(timeout);
+  }, [enabled, words, typingSpeed, deletingSpeed, pauseDuration]);
 
-    return () => {
-      if (timeoutRef.current) clearTimeout(timeoutRef.current);
-    };
-  // Re-run when text changes to advance character by character
-
-  }, [text, words, typingSpeed, deletingSpeed, pauseDuration]);
-
-  return text;
+  return enabled ? text : '';
 }

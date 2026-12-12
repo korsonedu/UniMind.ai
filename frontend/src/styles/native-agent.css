@@ -177,6 +177,7 @@
 .um-agent-chat-input .um-agent-send:disabled { background: var(--um-color-disabled); color: var(--um-color-text-muted); }
 .um-agent-chat-input > div > div > div { padding: 4px 12px 10px; }
 .um-agent-composer.um-agent-compact-composer { --um-composer-control-size: 36px; display: flex; align-items: flex-end; gap: 4px; padding: 4px; border-radius: 26px; }
+.um-agent-roomy-composer { min-height: 128px; }
 .um-agent-composer.um-agent-compact-composer textarea {
   flex: 1; min-width: 0; min-height: var(--um-composer-control-size);
   padding-block: max(2px, calc((var(--um-composer-control-size) - 1lh) / 2));
@@ -374,6 +375,10 @@
     border-radius: 16px; padding: 8px 10px 8px 16px; min-height: 52px; align-items: center;
   }
   .um-native-agent .um-agent-composer.um-agent-compact-composer textarea { padding-inline: 2px 8px; padding-block: 6px; font-size: var(--um-font-chat); line-height: 1.6; }
+  .um-native-agent .um-agent-composer.um-agent-roomy-composer {
+    display: grid; grid-template-rows: 1fr auto; align-items: start; min-height: 128px;
+  }
+  .um-agent-roomy-composer > footer { justify-content: flex-end; }
   .um-native-agent .um-agent-compact-composer > .um-agent-composer-actions { align-self: flex-end; }
   .um-native-agent .um-agent-composer:focus-within { background: var(--um-color-surface); border-color: color-mix(in srgb, var(--um-color-text-muted) 45%, var(--um-color-border)); box-shadow: var(--um-composer-shadow-focus); }
   .dark .um-native-agent .um-agent-composer { background: var(--um-surface-3); border-color: var(--um-color-border); }

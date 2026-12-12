@@ -551,20 +551,38 @@ const SIDE_PADDING = 32;
 const FIRST_CARD_Y = 64;
 const BOTTOM_PADDING = 64;
 
-export function computeCanvasGeometry({ columns }: ColumnLayoutResult, topInset = 0) {
+export function computeCanvasGeometry({ columns }: ColumnLayoutResult, topInset = 0, viewport?: { w: number; h: number }) {
   const blockBoxes = new Map<number, BoxRect>();
   const columnIndexByBlockId = new Map<number, number>();
   const layerHeaderBoxes: BoxRect[] = [];
   const maxRows = Math.max(0, ...columns.map(column => column.blocks.length));
-  const rowPitch = CARD_HEIGHT + ROW_GAP;
-  const firstCardY = FIRST_CARD_Y + topInset;
+  const gutters = Math.max(0, columns.length - 1);
+  const sidePadding = viewport ? 24 : SIDE_PADDING;
+  const rowGap = viewport ? 56 : ROW_GAP;
+  const rowPitch = CARD_HEIGHT + rowGap;
+  // Keep room for wire bends when fitting multiple layers into a smaller window.
+  const minGap = 52;
+  const innerWidth = (viewport?.w ?? 0) - 2 * sidePadding;
+  const cardWidth = viewport?.w && columns.length
+    ? Math.max(200, Math.min(CARD_WIDTH, Math.floor((innerWidth - gutters * minGap) / columns.length)))
+    : CARD_WIDTH;
+  const columnGap = viewport?.w && gutters
+    ? Math.max(minGap, Math.min(COLUMN_GAP, Math.floor((innerWidth - columns.length * cardWidth) / gutters)))
+    : COLUMN_GAP;
+  const baseWidth = 2 * sidePadding + columns.length * cardWidth + gutters * columnGap;
+  const baseHeight = FIRST_CARD_Y + topInset + maxRows * CARD_HEIGHT + Math.max(0, maxRows - 1) * rowGap + BOTTOM_PADDING;
+  const width = Math.max(baseWidth, viewport?.w ?? 0);
+  const height = Math.max(baseHeight, viewport?.h ?? 0);
+  const firstCardX = sidePadding + (width - baseWidth) / 2;
+  const firstCardY = FIRST_CARD_Y + topInset + (height - baseHeight) / 2;
 
   columns.forEach((column, index) => {
-    const x = SIDE_PADDING + index * (CARD_WIDTH + COLUMN_GAP);
-    const pad = Math.min(column.colPadPx, (maxRows - column.blocks.length) * rowPitch / 2);
-    layerHeaderBoxes.push({ x, y: firstCardY - 28 - 14, w: CARD_WIDTH, h: 14 });
+    const x = firstCardX + index * (cardWidth + columnGap);
+    const centeredPad = (maxRows - column.blocks.length) * rowPitch / 2;
+    const pad = viewport ? centeredPad : Math.min(column.colPadPx, centeredPad);
+    layerHeaderBoxes.push({ x, y: firstCardY - 28 - 14, w: cardWidth, h: 14 });
     column.blocks.forEach((block, row) => {
-      blockBoxes.set(block.id, { x, y: firstCardY + pad + row * rowPitch, w: CARD_WIDTH, h: CARD_HEIGHT });
+      blockBoxes.set(block.id, { x, y: firstCardY + pad + row * rowPitch, w: cardWidth, h: CARD_HEIGHT });
       columnIndexByBlockId.set(block.id, index);
     });
   });
@@ -573,8 +591,8 @@ export function computeCanvasGeometry({ columns }: ColumnLayoutResult, topInset 
     blockBoxes,
     columnIndexByBlockId,
     layerHeaderBoxes,
-    width: 2 * SIDE_PADDING + columns.length * CARD_WIDTH + Math.max(0, columns.length - 1) * COLUMN_GAP,
-    height: firstCardY + maxRows * CARD_HEIGHT + Math.max(0, maxRows - 1) * ROW_GAP + BOTTOM_PADDING,
+    width,
+    height,
   };
 }
 

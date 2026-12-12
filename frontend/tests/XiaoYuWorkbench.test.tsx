@@ -652,8 +652,10 @@ describe('项目工作台', () => {
     const sidebar = within(screen.getByTestId('project-sidebar'));
     await sidebar.findByRole('button', { name: '知识结构图谱' });
     expect(sidebar.queryByRole('button', { name: /B01 · 现金流折现|B02 · 债券久期/ })).toBeNull();
+    expect(screen.queryByPlaceholderText('查找知识块或知识点')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '查找知识块或知识点' }));
     expect(screen.getByPlaceholderText('查找知识块或知识点')).toBeTruthy();
-    expect(screen.getByRole('button', { name: /项目全局小宇对话/ })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /项目全局小宇对话/ })).toBeNull();
     expect(screen.queryByRole('region', { name: '学习路径画布' })).toBeNull();
 
     const enterLearning = within(graph).getByRole('button', { name: durationLearningButton });
