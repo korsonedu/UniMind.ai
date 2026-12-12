@@ -21,11 +21,47 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  backend-checks:
+  backend-scope:
     runs-on: ubuntu-24.04
+    outputs:
+      run: ${{ steps.scope.outputs.run }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Detect backend scope
+        id: scope
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if git rev-parse --verify HEAD^1 >/dev/null 2>&1; then
+            changed=$(git diff --name-only HEAD^1 HEAD)
+            if grep -Eq '^(backend/|scripts/|deploy/|requirements\.txt|\.github/workflows/backend-guardrails\.yml)' <<< "$changed"; then
+              echo "run=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "No backend-relevant changes in PR; skipping heavy backend checks."
+              echo "run=false" >> "$GITHUB_OUTPUT"
+            fi
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  backend-suite:
+    needs: backend-scope
+    if: needs.backend-scope.outputs.run == 'true'
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [regression, ulr, qa]
     services:
       postgres:
-        image: postgres:16-alpine
+        image: ${{ matrix.suite == 'ulr' && 'postgres:16-alpine' || '' }}
         env:
           POSTGRES_USER: ulr_smoke
           POSTGRES_PASSWORD: ulr_smoke
@@ -43,32 +79,9 @@ jobs:
       CELERY_RESULT_BACKEND: "cache+memory://"
 
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 2
-
-      - name: Detect backend scope
-        id: scope
-        shell: bash
-        run: |
-          if [ "${{ github.event_name }}" != "pull_request" ]; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          if git rev-parse --verify HEAD^1 >/dev/null 2>&1; then
-            if git diff --name-only HEAD^1 HEAD | grep -Eq '^(backend/|scripts/|deploy/|requirements\.txt|\.github/workflows/backend-guardrails\.yml)'; then
-              echo "run=true" >> "$GITHUB_OUTPUT"
-            else
-              echo "No backend-relevant changes in PR; skipping heavy backend checks."
-              echo "run=false" >> "$GITHUB_OUTPUT"
-            fi
-          else
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          fi
+      - uses: actions/checkout@v4
 
       - name: Setup Python
-        if: steps.scope.outputs.run == 'true'
         uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -76,44 +89,42 @@ jobs:
           cache-dependency-path: backend/requirements.txt
 
       - name: Install dependencies
-        if: steps.scope.outputs.run == 'true'
         run: |
           python -m pip install --upgrade pip
           pip install -r backend/requirements.txt
-          pip install pip-audit
 
       - name: Dependency vulnerability scan
-        if: steps.scope.outputs.run == 'true'
-        run: pip-audit --strict
+        if: matrix.suite == 'regression'
+        run: pip install pip-audit && pip-audit --strict
 
       - name: Install pytest-xdist for parallel test execution
-        if: steps.scope.outputs.run == 'true'
+        if: matrix.suite == 'regression'
         run: pip install pytest-xdist
 
       - name: Django system check
-        if: steps.scope.outputs.run == 'true'
+        if: matrix.suite == 'regression'
         working-directory: backend
         run: python manage.py check
 
       - name: Migration drift check
-        if: steps.scope.outputs.run == 'true'
+        if: matrix.suite == 'regression'
         working-directory: backend
         run: python manage.py makemigrations --check --dry-run
 
       - name: Install Chinese fonts, Redis and PostgreSQL clients for smoke checks
-        if: steps.scope.outputs.run == 'true'
+        if: matrix.suite != 'qa'
         run: |
           printf '%s\n' 'https://archive.ubuntu.com/ubuntu' 'https://security.ubuntu.com/ubuntu' | sudo tee /etc/apt/apt-mirrors.txt > /dev/null
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends fontconfig fonts-noto-cjk redis-server postgresql-client-16
 
       - name: Resolve Playwright version for cache key
-        if: steps.scope.outputs.run == 'true'
+        if: matrix.suite != 'qa'
         id: pw_ver
         run: echo "version=$(python -c 'import importlib.metadata; print(importlib.metadata.version("playwright"))')" >> "$GITHUB_OUTPUT"
 
       - name: Cache Playwright browser
-        if: steps.scope.outputs.run == 'true'
+        if: matrix.suite != 'qa'
         id: pw_cache
         uses: actions/cache@v4
         with:
@@ -121,11 +132,11 @@ jobs:
           key: ${{ runner.os }}-playwright-chromium-shell-${{ steps.pw_ver.outputs.version }}
 
       - name: Install browser for learning tool smoke checks
-        if: steps.scope.outputs.run == 'true' && steps.pw_cache.outputs.cache-hit != 'true'
+        if: matrix.suite != 'qa' && steps.pw_cache.outputs.cache-hit != 'true'
         run: python -m playwright install --only-shell chromium
 
       - name: Enable sandboxed Chromium in the CI runner
-        if: steps.scope.outputs.run == 'true'
+        if: matrix.suite != 'qa'
         run: |
           python - <<'PYTHON'
           from pathlib import Path
@@ -142,12 +153,12 @@ jobs:
           PYTHON
 
       - name: Backend regression tests
-        if: steps.scope.outputs.run == 'true'
+        if: matrix.suite == 'regression'
         working-directory: backend
         run: python -m pytest -n auto --dist loadscope
 
       - name: Standalone ULR release smoke
-        if: steps.scope.outputs.run == 'true'
+        if: matrix.suite == 'ulr'
         working-directory: backend
         env:
           DB_ENGINE: django.db.backends.postgresql
@@ -155,7 +166,7 @@ jobs:
           DB_USER: ulr_smoke
           DB_PASSWORD: ulr_smoke
           DB_HOST: 127.0.0.1
-          DB_PORT: ${{ job.services.postgres.ports[5432] }}
+          DB_PORT: ${{ job.services.postgres.ports['5432'] }}
           ULR_QUEUE_SMOKE: "1"
           PYTEST_DISABLE_PLUGIN_AUTOLOAD: "1"
         run: |
@@ -172,13 +183,27 @@ jobs:
           quizzes/tests_exam_async.py::test_ulr_exam_waits_for_the_question_edit_before_settlement
 
       - name: QA smoke check
-        if: steps.scope.outputs.run == 'true'
+        if: matrix.suite == 'qa'
         working-directory: backend
         env:
           UNIMIND_CONTENT_INSTITUTION_ID: "global"
         run: |
           python manage.py migrate
           bash ../scripts/smoke_qa.sh
+
+  # Keep the required status name stable. Only an explicit scope exclusion may skip tests.
+  backend-checks:
+    needs: [backend-scope, backend-suite]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Verify backend results
+        env:
+          SCOPE: ${{ needs.backend-scope.outputs.run }}
+          RESULT: ${{ needs.backend-suite.result }}
+        run: |
+          test "${{ needs.backend-scope.result }}" = success
+          [[ "$SCOPE:$RESULT" == true:success || "$SCOPE:$RESULT" == false:skipped ]]
 
   container-release-smoke:
     runs-on: ubuntu-24.04
