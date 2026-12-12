@@ -8,6 +8,7 @@ import api from '@/lib/api';
 import { uniqueBlockSourceAlignments } from '@/lib/blockStudyResources';
 import { getBlockResources, getKnowledgeBuildDetail, KNOWLEDGE_MICRO_LESSONS_ENABLED } from '@/lib/knowledgeBuilderApi';
 import { adaptKnowledgeTree, deriveBlockStates } from '@/lib/knowledgeBuilderLayout';
+import { isInterestLearning } from '@/lib/learningPolicy';
 import { getProjectGraphState } from '@/lib/projectKnowledgeGraph';
 import { queryKeys } from '@/lib/queryKeys';
 import { failedLearningTask, findRemedialTask, passedLearningTask, playableLearningTask, stageAtoms, type LearningBuilderAtom, type LearningKnowledgeNode, type LearningKnowledgeVersion, type LearningResource, type LearningStage, type LearningTask, type ProjectLearning } from '@/lib/projectLearning';
@@ -149,14 +150,15 @@ function BlockLearningPath({ buildId, blockId, project, visible, onOpenKnowledge
     enabled: visible,
   });
   const tree = treeQuery.data;
+  const interest = isInterestLearning(tree);
   const adapted = useMemo(() => tree && adaptKnowledgeTree(tree), [tree]);
   const knowledge = project.knowledge?.builder?.build_id === buildId ? project.knowledge : undefined;
   const stages = project.plan.stages;
   const progress = useMemo(() => {
     if (!adapted) return undefined;
     const { blockProgress } = getProjectGraphState(knowledge, stages);
-    return deriveBlockStates(adapted.blocks, adapted.edges, blockProgress, project.stage_progress);
-  }, [adapted, knowledge, stages, project.stage_progress]);
+    return deriveBlockStates(adapted.blocks, adapted.edges, blockProgress, project.stage_progress, interest);
+  }, [adapted, knowledge, stages, project.stage_progress, interest]);
   if (!adapted || !progress) return treeQuery.isError ? <p role="alert">{t('知识块暂时无法读取。')}{' '}
     <button type="button" className="um-agent-button" onClick={() => void treeQuery.refetch()}>{t('重试')}</button>
   </p> : <p role="status">{t('正在读取知识块…')}</p>;

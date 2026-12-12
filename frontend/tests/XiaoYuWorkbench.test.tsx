@@ -938,6 +938,11 @@ describe('项目工作台', () => {
     expect(graph.getByRole('button', { name: /债券久期.*探索中/ })).toBeTruthy();
     const chat = await openBlockLearning();
     await chat.findByText(microLessonSummary);
+    fireEvent.click(screen.getByRole('button', { name: '打开学习路径' }));
+    const path = within(await screen.findByRole('region', { name: '学习路径画布' }));
+    expect(path.getByRole('heading', { name: '项目全局学习路径 (1/2 块)' })).toBeTruthy();
+    expect(path.getByText('当前学习中 · Step 1/2')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '打开学习路径' }));
     expect(chat.queryByText(durationQuickCheck.question)).toBeNull();
     expect(chat.queryByText(/直接做本块检测|快检题/)).toBeNull();
     fireEvent.click(chat.getByRole('button', { name: /查看本块小结/ }));
