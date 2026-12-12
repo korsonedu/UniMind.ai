@@ -341,7 +341,7 @@ export default function KnowledgeBuilder() {
           )}
 
           <Button type="submit" disabled={createMutation.isPending || !newSubject.trim()}>
-            {t('⚡ 3 秒开局 →')}
+            {t('3 秒开局 →')}
           </Button>
         </form>
       </DialogContent>
