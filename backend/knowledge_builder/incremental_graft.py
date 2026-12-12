@@ -23,7 +23,7 @@ from .canonical_ir import load_and_validate_canonical_ir
 from .exceptions import InvariantViolationError
 from .graph_math import layers_for, normalize_embeddings
 from .models import BlockEdge, KnowledgeTreeBuild, LearningBlock, TreeAtomPoint, TreeModule
-from .mother_tree_engine import _call_with_transport_retry, _default_ask
+from .llm_runtime import _call_with_transport_retry, _default_ask
 from .scale import MAX_BLOCKS_HARD_CAP
 from .source_corpus import SourceCorpus
 from .validators import validate_edges

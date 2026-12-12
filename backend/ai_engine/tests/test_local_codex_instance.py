@@ -88,28 +88,28 @@ def test_knowledge_draft_custom_compute_uses_native_projection_and_keeps_diagnos
     from knowledge_builder.prompts import ask
 
     codex_instance.UNIMIND_DSH_GENERATION_ENABLED = True
-    draft = {
-        'modules': [{'code': 'M1', 'title': '路由', 'parent_code': '', 'path': '路由', 'depth': 1, 'order': 0}],
-        'blocks': [{'code': 'B1', 'module_code': 'M1', 'short_title': '路由', 'core_question': '如何路由？',
-                    'is_entry_block': True, 'source_node_refs': []}],
-    }
+    draft = {'remove': [], 'upsert': [{
+        'from_atom': 'B01-A1', 'to_atom': 'B01-A2', 'edge_strength': 'strong',
+        'relation_label': '前置', 'rationale': '先识别 IP 前缀，再选择路由。',
+        'confidence': 0.9, 'similarity': 0,
+    }]}
     arguments = json.dumps(draft)
 
     def provider(config, *, json, attempt, **_):
         assert config['model'] == 'codex' and config['credential_source'] == 'local_codex'
         assert attempt.trace['request_id'] == 'codex-draft-test'
         tool, = json['tools']
-        assert tool['function']['name'] == 'plan_blocks'
-        assert 'path' not in tool['function']['parameters']['properties']['modules']['items']['properties']
+        assert tool['function']['name'] == 'repair_block_edges'
+        assert 'similarity' not in tool['function']['parameters']['properties']['upsert']['items']['properties']
         return {'choices': [{'finish_reason': 'tool_calls', 'message': {'tool_calls': [{
-            'id': 'fixture-call', 'function': {'name': 'plan_blocks', 'arguments': arguments},
+            'id': 'fixture-call', 'function': {'name': 'repair_block_edges', 'arguments': arguments},
         }]}}]}
 
     monkeypatch.setattr('ai_engine.service.run_codex_execution', provider)
-    options = dict(max_attempts=1, request_id='codex-draft-test')
-    assert ask('plan_blocks', {'subject': '网络'}, **options) == draft
-    arguments = '{"modules":'
+    options = dict(operation='knowledge_tree_block', max_attempts=1, request_id='codex-draft-test')
+    assert ask('repair_block_edges', {'subject': '网络'}, **options) == draft
+    arguments = '{"upsert":'
     with pytest.raises(AIResponseError) as error:
-        ask('plan_blocks', {'subject': '网络'}, **options)
+        ask('repair_block_edges', {'subject': '网络'}, **options)
     assert error.value.error_category == 'json_syntax_error'
     assert error.value.request_id == 'codex-draft-test'

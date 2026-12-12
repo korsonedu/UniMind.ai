@@ -1,7 +1,6 @@
 """Publish a small graph first, then publish its learnable entry block."""
 
 import logging
-from random import uniform
 from time import monotonic
 
 from django.db import transaction
@@ -16,6 +15,7 @@ from .canonical_ir import validate_checkpoint_block
 from .comparison_stage import comparison_anatomy_script
 from .exceptions import AIResponseError, InvariantViolationError
 from .graph_math import _block_neighbors, _cycle, _reachable_blocks, layers_for
+from .llm_runtime import _call_with_transport_retry
 from .micro_lesson_service import (
     resolve_learner_level,
     sanitize_micro_lesson_comparison,
@@ -24,7 +24,6 @@ from .micro_lesson_service import (
     sanitize_micro_lesson_quick_check,
 )
 from .models import AtomMicroLesson, BlockEdge, KnowledgeTreeBuild, LearningBlock, TreeModule
-from .mother_tree_engine import TRANSPORT_ATTEMPTS, _check_scope, _transient_error, _wait_for_retry
 from .public_asset_service import compute_atom_difficulty
 from .source_corpus import streaming_source_preview
 
@@ -43,29 +42,14 @@ logger = logging.getLogger(__name__)
 
 
 def _ask(name, context, *, deadline, checkpoint, max_tokens):
-    operation = 'knowledge_tree_dispatch'
+    def ask(tool, payload, operation):
+        return prompts.ask(
+            tool, payload, operation, max_attempts=1, max_tokens=max_tokens,
+            temperature=0.2, deadline=deadline, check_active=checkpoint.check_owner,
+        )
+
     with provider_scope(deadline=deadline, check_active=checkpoint.check_owner):
-        for attempt in range(TRANSPORT_ATTEMPTS):
-            _check_scope()
-            try:
-                reply = prompts.ask(
-                    name, context, operation, max_attempts=1, max_tokens=max_tokens,
-                    temperature=0.2, deadline=deadline, check_active=checkpoint.check_owner,
-                )
-            except Exception as error:
-                failure = _transient_error(error)
-                if attempt + 1 == TRANSPORT_ATTEMPTS or failure is None:
-                    raise
-                delay = max(getattr(failure, 'retry_after', None) or 0, .25 * 2 ** attempt * uniform(.5, 1.5))
-                logger.info(
-                    'Retrying knowledge builder request operation=%s tool=%s request_id=%s delay=%.3f reason=%s',
-                    operation, name, getattr(failure, 'request_id', None), delay,
-                    getattr(failure, 'error_category', ''),
-                )
-                _wait_for_retry(delay)
-            else:
-                _check_scope()
-                return reply
+        return _call_with_transport_retry(ask, name, context)
 
 
 def _graph_summary(reply):
@@ -310,7 +294,12 @@ def run_streaming_seed(build, checkpoint, stage):
     anchors = {key: build.requirements[key] for key in ('intent_mode', 'baseline_level', 'custom_note')
                if key in build.requirements}
     block_count = BLOCK_COUNTS[anchors['intent_mode']]
-    context = {'subject': build.subject, **anchors, 'source_preview': streaming_source_preview(build)}
+    requirements = {key: value for key, value in build.requirements.items()
+                    if key not in anchors and key != 'streaming_cold_start'}
+    context = {
+        'subject': build.subject, **anchors, 'requirements': requirements,
+        'source_preview': streaming_source_preview(build),
+    }
     if entry is None:
         result = _request_with_repair(
             SEED_STAGE, {**context, 'block_count': list(block_count)},

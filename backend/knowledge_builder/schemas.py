@@ -1,8 +1,5 @@
 """Strict structured-output contracts for knowledge building and its consumers."""
 
-from .scale import MAX_BLOCKS_HARD_CAP
-
-
 def obj(properties):
     return {'type': 'object', 'properties': properties, 'required': list(properties), 'additionalProperties': False}
 
@@ -25,36 +22,15 @@ CITE_KEY = {'type': 'string', 'pattern': r'^S[1-9][0-9]*#C(0|[1-9][0-9]*)$'}
 BLOCK_CODE = {**TEXT, 'maxLength': 30}
 ATOM_CODE = {**TEXT, 'maxLength': 40}
 MODULE_CODE = {**TEXT, 'maxLength': 40}
-MODULE = obj(dict(
-    code=MODULE_CODE,
-    parent_code={**STRING, 'maxLength': 40},
-    title={**TEXT, 'maxLength': 200},
-    path={**TEXT, 'maxLength': 500},
-    depth={'type': 'integer', 'minimum': 1, 'maximum': 3},
-    order=INTEGER,
-))
 BLOCK_FIELDS = dict(
     code=BLOCK_CODE,
     module_code=MODULE_CODE,
     short_title={**TEXT, 'maxLength': 120},
     core_question=TEXT,
 )
-BLOCK_PLAN = obj({
-    **BLOCK_FIELDS,
-    'is_entry_block': BOOL,
-    'source_node_refs': {**array(TEXT), 'uniqueItems': True},
-})
-BLOCK_PLANNING = obj(dict(
-    modules=array(MODULE, 1),
-    blocks={**array(BLOCK_PLAN, 1), 'maxItems': MAX_BLOCKS_HARD_CAP},
-))
 BLOCK_RELATION_FIELDS = dict(
     from_block=TEXT, to_block=TEXT, directness_score=DIRECTNESS_SCORE, rationale=TEXT,
 )
-BLOCK_RELATION = obj({
-    **BLOCK_RELATION_FIELDS,
-    'edge_kind': enum('unidirectional', 'bidirectional'),
-})
 
 EVIDENCE_ROLE = obj(dict(cite_key=CITE_KEY, role=enum('primary', 'derivation', 'example', 'extension')))
 ATOM_FIELDS = dict(
@@ -115,17 +91,6 @@ INTERFACE_BINDING = obj(dict(
 ))
 
 
-SEMANTIC_MODULE = obj({key: MODULE["properties"][key] for key in ("code", "parent_code", "title")})
-SEMANTIC_BLOCK_PLANNING = obj(dict(
-    modules=array(SEMANTIC_MODULE, 1),
-    blocks={**array(obj(BLOCK_FIELDS), 1), 'maxItems': MAX_BLOCKS_HARD_CAP},
-))
-SOURCE_BLOCK_PLANNING = obj(dict(
-    modules=array(SEMANTIC_MODULE, 1),
-    blocks={**array(obj({**BLOCK_FIELDS, 'source_node_refs': {**array(TEXT, 1), 'uniqueItems': True}}), 1),
-            'maxItems': MAX_BLOCKS_HARD_CAP},
-))
-
 SEMANTIC_ATOM_FIELDS = {
     'id': {**ATOM_CODE, 'pattern': r'^(?:.+-)?A[1-9][0-9]*$'},
     **{key: value for key, value in ATOM_FIELDS.items()
@@ -147,13 +112,6 @@ SEMANTIC_INTERFACES = array(SEMANTIC_INTERFACE)
 
 
 SCHEMAS = {
-    'archetype_classify': obj(dict(archetype=enum(
-        'institution_mechanism_theory', 'formula_derivation_chain',
-        'taskflow_diagnostic_tree', 'case_synthesis_deduction',
-    ))),
-    'plan_blocks': SEMANTIC_BLOCK_PLANNING,
-    'plan_source_blocks': SOURCE_BLOCK_PLANNING,
-    'interblock_review': obj(dict(edges=array(BLOCK_RELATION), entry_blocks=array(BLOCK_CODE, 1))),
     'block_internals': obj({**SEMANTIC_ATOMS, 'plan': SEMANTIC_PLAN}),
     'grounded_block_internals': obj({**GROUNDED_SEMANTIC_ATOMS, 'plan': SEMANTIC_PLAN}),
     'block_atoms_and_edges': obj(SEMANTIC_ATOMS),

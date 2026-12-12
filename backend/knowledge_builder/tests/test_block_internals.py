@@ -5,6 +5,7 @@ from knowledge_builder.archetypes import get_profile
 from knowledge_builder.block_internals import SOURCE_WINDOW_BYTES, generate_block_internals
 from knowledge_builder.exceptions import AIResponseError
 from knowledge_builder.source_corpus import SourceChunkItem
+from knowledge_builder.tests.build_fixtures import BlockFirstModel, point
 
 
 def _chunk(index, content):
@@ -74,7 +75,6 @@ def test_grounded_block_coverage_repair_keeps_draft_and_fits_request_budget():
     from ai_engine.service import AIEngine
     from knowledge_builder.prompts import render_messages
     from knowledge_builder.schemas import schema_for
-    from knowledge_builder.tests.test_mother_tree_engine import point
 
     raw = "比较实际利率、名义利率和风险调整折现率。" * 60
     note = ("实际利率、名义利率和风险调整折现率共同决定不同估值环境下的收益预期。" * 10)[:200]
@@ -131,8 +131,6 @@ def test_grounded_block_coverage_repair_keeps_draft_and_fits_request_budget():
 
 
 def test_invalid_structured_response_retries_without_a_previous_reply():
-    from knowledge_builder.tests.test_mother_tree_engine import BlockFirstModel
-
     block = {"code": "B1", "module_code": "M1", "short_title": "利率", "core_question": "利率如何比较？"}
     profile = get_profile("institution_mechanism_theory")
     model = BlockFirstModel()

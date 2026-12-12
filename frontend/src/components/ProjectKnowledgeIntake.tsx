@@ -21,15 +21,15 @@ interface ProjectKnowledgeIntakeProps {
 }
 
 const goals = {
-  quick_concept: '🔥 速通搞懂概念',
-  hands_on: '🛠️ 实战上手项目',
-  deep_exam: '🎓 系统啃透·备考',
+  quick_concept: '速通搞懂概念',
+  hands_on: '实战上手项目',
+  deep_exam: '系统啃透·备考',
 } satisfies Record<IntentMode, string>;
 
 const experience = {
-  beginner: '🌱 零基础',
-  intermediate: '🧭 懂点概念',
-  advanced: '⚡ 有实战经验',
+  beginner: '零基础',
+  intermediate: '懂点概念',
+  advanced: '有实战经验',
 } satisfies Record<BaselineLevel, string>;
 
 function AnchorChoices<Value extends string>({ label, options, value, onChange, disabled }: {
@@ -202,7 +202,7 @@ export function ProjectKnowledgeIntake({
           }} />
         <button type="submit" className="um-agent-button um-agent-button-primary whitespace-nowrap px-4"
           disabled={busy || (!trimmedSubject && !selected.length)}>
-          {t(create.isPending ? '正在创建…' : '⚡ 3 秒开局 →')}
+          {t(create.isPending ? '正在创建…' : '3 秒开局 →')}
         </button>
       </div>
       {(onOpenSources || selected.length > 0) && <div className="flex min-w-0 items-center justify-center gap-2 text-xs">

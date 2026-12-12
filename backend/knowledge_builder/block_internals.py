@@ -16,6 +16,7 @@ from .draft_compiler import (
     compile_atom_edges, compile_atoms, compile_interfaces, compile_plan_draft, normalize_draft, resolve_atom_id,
 )
 from .exceptions import AIResponseError, InvariantViolationError, PipelineRepairExhaustedError
+from .llm_runtime import _error_detail
 from .prompts import draft_request_observation
 from .schemas import schema_for
 from .validators import validate_atoms, validate_edges, validate_grounded_citations, validate_steps
@@ -36,14 +37,6 @@ def summarize_block(block, plan, atoms):
             for step in plan["steps"] for code in step["core_atoms"]
         ],
     }
-
-
-def _error_detail(error, field, default=None):
-    while error is not None:
-        if (value := getattr(error, field, None)) is not None:
-            return value
-        error = error.__cause__
-    return default
 
 
 def _describe(errors):

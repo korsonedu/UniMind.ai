@@ -67,8 +67,6 @@ if IS_PROD and not ALLOWED_HOSTS:
     raise ImproperlyConfigured("ALLOWED_HOSTS must be configured in production.")
 
 LEARNING_FREE_AI_CALLS_PER_MONTH = _get_int('LEARNING_FREE_AI_CALLS_PER_MONTH', 100)
-KNOWLEDGE_TREE_BLOCK_CONCURRENCY = _get_int('KNOWLEDGE_TREE_BLOCK_CONCURRENCY', 2)
-KNOWLEDGE_TREE_MAX_CONTINUATIONS = _get_int('KNOWLEDGE_TREE_MAX_CONTINUATIONS', 10)
 
 INSTALLED_APPS = [
     "daphne",
@@ -573,23 +571,23 @@ CELERY_BROKER_TRANSPORT_OPTIONS = {
 #   celery -A school_system worker -Q high_priority,default,low_priority -c 4
 #   celery -A school_system worker -Q high_priority -c 8  (专用高优 worker)
 CELERY_TASK_QUEUES = (
-    # high_priority: 短任务 (< 30s) — record_trajectory_async / generate_conversation_title / precompute_user_profile
+    # high_priority: 短任务 (< 30s) — 知识树冷启动 / 对话轨迹和标题 / 用户画像
     Queue("high_priority", routing_key="high_priority"),
     # default: 中等任务 (30s-10min) — ARC 管线 / AI 批改 / PDF 生成 / 批量操作
     Queue("default", routing_key="default"),
-    # low_priority: 长任务 (10min+) — 知识树构建 / MUTAR 周度分析 / IRT 估计
+    # low_priority: 后台任务 — 知识树逐块生成 / MUTAR 周度分析 / IRT 估计
     Queue("low_priority", routing_key="low_priority"),
 )
 
 CELERY_TASK_ROUTES = {
-    "knowledge_builder.tasks.build_knowledge_tree": {"queue": "low_priority"},
-    "knowledge_builder.tasks.materialize_single_block": {"queue": "low_priority"},
     # ── high_priority ──
+    "knowledge_builder.tasks.build_knowledge_tree": {"queue": "high_priority"},
     "ai_assistant.tasks.record_trajectory_async": {"queue": "high_priority"},
     "ai_assistant.tasks.generate_conversation_title": {"queue": "high_priority"},
     "ai_assistant.tasks.extract_memory_turn": {"queue": "high_priority"},
     "ai_assistant.tasks.precompute_user_profile": {"queue": "high_priority"},
     # ── low_priority ──
+    "knowledge_builder.tasks.materialize_single_block": {"queue": "low_priority"},
     "ai_assistant.tasks.analyze_trajectory_task": {"queue": "low_priority"},
     "quizzes.tasks.estimate_irt_params_task": {"queue": "low_priority"},
     "quizzes.tasks.train_memorix_snapshots_task": {"queue": "low_priority"},
