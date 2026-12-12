@@ -37,9 +37,10 @@ func copySelection(from pid: pid_t) -> String {
     for original in pasteboard.pasteboardItems ?? [] {
         let item = NSPasteboardItem()
         for type in original.types {
-            guard let data = original.data(forType: type), item.setData(data, forType: type) else { return "" }
+            guard let data = original.data(forType: type) else { continue }
+            item.setData(data, forType: type)
         }
-        snapshot.append(item)
+        if !item.types.isEmpty { snapshot.append(item) }
     }
     guard pasteboard.changeCount == beforeCount,
         NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return "" }
