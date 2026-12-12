@@ -1,7 +1,7 @@
 import { t, useLocale } from '@/i18n';
 import {
   ArrowsInSimple, ArrowsOutSimple, Bank, BookOpen, CaretDown, ChartLineUp, ChatCircleDots, Check,
-  Compass, Database, Graph, LockSimple, MagnifyingGlass, MapTrifold, Plus, Stack, X,
+  Compass, Database, Graph, LockSimple, MagnifyingGlass, MapTrifold, Minus, Plus, Stack, X,
 } from '@phosphor-icons/react';
 import { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, ReactNode, RefObject } from 'react';
@@ -18,6 +18,8 @@ interface KnowledgeBuilderGraphProps {
   blockProgress?: Record<number, string>;
   stageProgress?: Readonly<Record<number, ProjectBlockStageProgress>>;
   tree: KnowledgeTreeBuildDetail;
+  centerInViewport?: boolean;
+  canvasControls?: boolean;
   cardMode?: 'study' | 'scope';
   headerLeftSlot?: ReactNode;
   headerRightSlot?: ReactNode;
@@ -27,6 +29,7 @@ interface KnowledgeBuilderGraphProps {
   onPrioritizeBlock?: (id: number) => void;
   pendingPriorityBlockIds?: ReadonlySet<number>;
   canvasTopSlot?: ReactNode;
+  renderFeedback?: (viewport: { w: number; h: number }, anchor?: BoxRect) => ReactNode;
   blockRetention?: BlockRetentionMap;
   assessmentDueBlockIds?: ReadonlySet<number>;
   rechargedBlockIds?: ReadonlySet<number>;
@@ -36,6 +39,8 @@ interface KnowledgeBuilderGraphProps {
   onToggleBlockSelection?: (id: number) => void;
   onStudyBlock?: (blockId: number, atomId?: number | null) => void;
   onOpenBlockChat?: (blockId: number, block: AdaptedBlock) => void;
+  onAdjustBlock?: (block: AdaptedBlock) => void;
+  feedbackBlockId?: number;
   onLocateBlock?: (blockId: number) => void;
   studyLabel?: string;
 }
@@ -293,7 +298,7 @@ const RETENTION_LABELS = {
 
 const RECHARGE_CANVAS_TOP_INSET = 68;
 
-function CanvasCard({ block, box, state, progress, blocker, className, cardMode, expanded, selected, inProjectPath, retention, assessmentReviewDue, justRecharged, onRecharge, onToggle, onPlan, onFullscreen, onOpenBlockChat, onHover, previewId, showCode }: {
+function CanvasCard({ block, box, state, progress, blocker, className, cardMode, expanded, selected, inProjectPath, retention, assessmentReviewDue, justRecharged, onRecharge, onToggle, onPlan, onFullscreen, onOpenBlockChat, onHover, previewId, showCode, growingFrom, onAdjust, feedbackSelected }: {
   block: AdaptedBlock;
   box: BoxRect;
   state: BlockLearningState;
@@ -315,6 +320,9 @@ function CanvasCard({ block, box, state, progress, blocker, className, cardMode,
   onHover: (id: number | null) => void;
   previewId: string;
   showCode: boolean;
+  growingFrom?: AdaptedBlock;
+  onAdjust?: () => void;
+  feedbackSelected?: boolean;
 }) {
   const stageStatus = state.stageProgress?.status;
   const stageReviewDue = !!state.stageProgress?.review_atom_id;
@@ -330,11 +338,11 @@ function CanvasCard({ block, box, state, progress, blocker, className, cardMode,
     });
   const actionLabel = cardMode === 'study' && (openAssessmentReview || onOpenBlockChat) ? t(readyForRecall ? '闭卷回血' : '进入学习')
     : cardMode === 'scope' ? t('选择') : undefined;
-  const onActivate = cardMode === 'study' ? openAssessmentReview ?? (onOpenBlockChat && (() => onOpenBlockChat(block.id, block)))
-    : cardMode === 'scope' ? onPlan : onToggle;
+  const onStudy = openAssessmentReview ?? (onOpenBlockChat && (() => onOpenBlockChat(block.id, block)));
+  const onActivate = onAdjust ?? (cardMode === 'study' ? onStudy : cardMode === 'scope' ? onPlan : onToggle);
   const ScopeIcon = selected ? Check : Plus;
   const accessibilityLabel = [showCode ? block.code : '', block.shortTitle, status, progressLabel,
-    block.hasSourceAlignment ? t('原文已对齐') : '', inProjectPath ? t('当前项目路径中的知识块') : '', actionLabel]
+    block.hasSourceAlignment ? t('原文已对齐') : '', inProjectPath ? t('当前项目路径中的知识块') : '', onAdjust ? t('提出修改意见') : actionLabel]
     .filter(Boolean).join(' · ');
   const memoryLabel = retention && t(RETENTION_LABELS[retention.state], { 0: retention.retention });
   const canRecharge = retention && retention.state !== 'fresh' && onRecharge;
@@ -342,11 +350,14 @@ function CanvasCard({ block, box, state, progress, blocker, className, cardMode,
     <article className={`kb-card ${className}${justRecharged && retention?.state === 'fresh' ? ' kb-retention-bloom' : ''}`}
       data-block-id={block.id} data-state={state.status} data-depth={state.lockDepth} data-retention-state={retention?.state}
       data-in-project-path={inProjectPath || undefined} data-card-mode={cardMode} data-materialization-status="ready"
+      data-materializing={!!growingFrom || undefined}
+      data-feedback-selected={feedbackSelected || undefined} data-separate-study={!!(onAdjust && onStudy) || undefined}
       data-stage-progress={stageStatus} data-stage-recall={readyForRecall || undefined}
       style={{ left: box.x, top: box.y, width: box.w, height: box.h, '--kb-color': block.color,
         '--kb-retention-level': retention && `${retention.retention}%` } as CSSProperties}
       onMouseEnter={() => onHover(block.id)} onMouseLeave={() => onHover(null)}>
-      <button type="button" className="kb-toggle" aria-expanded={cardMode ? undefined : expanded} aria-haspopup={!cardMode || openAssessmentReview ? 'dialog' : undefined}
+      <button type="button" className="kb-toggle" aria-expanded={onAdjust ? !!feedbackSelected : cardMode ? undefined : expanded}
+        aria-haspopup={onAdjust || !cardMode || openAssessmentReview ? 'dialog' : undefined}
         aria-controls={!cardMode && expanded ? previewId : undefined} aria-pressed={cardMode === 'scope' ? selected : undefined}
         title={`${block.domainTitle} · ${block.shortTitle}`}
         aria-label={accessibilityLabel}
@@ -362,12 +373,17 @@ function CanvasCard({ block, box, state, progress, blocker, className, cardMode,
             <LockSimple size={12} /><span>{blocker.shortTitle}</span>
           </span> : stageLabel ? <span className="kb-stage-progress">{stageLabel}</span>
             : <ProgressTally state={state} label={progressLabel} />}
-          {actionLabel && <span className="kb-card-action" aria-hidden="true">
+          {actionLabel && !onAdjust && <span className="kb-card-action" aria-hidden="true">
             {cardMode === 'scope' && <ScopeIcon size={13} />}
             {cardMode === 'scope' && selected ? t('已选择') : actionLabel}
           </span>}
         </span>
       </button>
+      {onAdjust && onStudy && actionLabel && <button type="button" className="kb-card-action kb-card-learn"
+        aria-label={`${actionLabel} · ${block.shortTitle}`} onClick={onStudy}>{actionLabel}</button>}
+      {growingFrom && <span className="kb-card-placeholder" aria-hidden="true">
+        <span className="kb-toggle"><GrowingCardContent block={growingFrom} label={t('生长中…')} /></span>
+      </span>}
       {memoryLabel && (canRecharge ? <button type="button" className="kb-retention-badge" title={t('10 秒回血')}
         aria-label={t('10 秒回血：{0} · {1}', { 0: block.shortTitle, 1: memoryLabel })}
         aria-haspopup="dialog" onClick={onRecharge}>{memoryLabel}</button>
@@ -381,6 +397,16 @@ function CanvasCard({ block, box, state, progress, blocker, className, cardMode,
       </div>}
     </article>
   );
+}
+
+function GrowingCardContent({ block, label, failed }: { block: AdaptedBlock; label: string; failed?: boolean }) {
+  return <>
+    <span className="kb-card-heading"><span className="kb-streaming-code">{block.code}</span><strong>{block.shortTitle}</strong></span>
+    <span className="kb-growing-card-footer">
+      {!failed && <span className="kb-growing-shimmer" aria-hidden="true" />}
+      <span className="kb-growing-label">{label}</span>
+    </span>
+  </>;
 }
 
 function GrowingCanvasCard({ block, box, className, priorityPending, onPrioritize, onHover }: {
@@ -401,11 +427,7 @@ function GrowingCanvasCard({ block, box, className, priorityPending, onPrioritiz
     onMouseEnter={() => onHover(block.id)} onMouseLeave={() => onHover(null)}>
     <button type="button" className="kb-toggle" disabled={!onPrioritize || prioritized} onClick={onPrioritize}
       aria-label={`${block.code} · ${block.shortTitle} · ${label}`} title={failed ? block.materializationError : undefined}>
-      <span className="kb-card-heading"><span className="kb-streaming-code">{block.code}</span><strong>{block.shortTitle}</strong></span>
-      <span className="kb-growing-card-footer">
-        {!failed && <span className="kb-growing-shimmer" aria-hidden="true" />}
-        <span className="kb-growing-label">{prioritized ? '⚡ ' : failed ? '↻ ' : ''}{label}</span>
-      </span>
+      <GrowingCardContent block={block} failed={failed} label={`${prioritized ? '⚡ ' : failed ? '↻ ' : ''}${label}`} />
     </button>
   </article>;
 }
@@ -781,19 +803,49 @@ export function KnowledgeBuilderGraph(props: KnowledgeBuilderGraphProps) {
 }
 
 function KnowledgeCanvas({
-  tree, blockProgress, stageProgress, headerLeftSlot, headerRightSlot, canvasTopSlot, selectedBlockIds, onToggleBlockSelection, onStudyBlock,
+  tree, centerInViewport, canvasControls, blockProgress, stageProgress, headerLeftSlot, headerRightSlot, canvasTopSlot, renderFeedback, selectedBlockIds, onToggleBlockSelection, onStudyBlock,
   pathBlockIds, onLocateBlock, studyLabel, onOpenBlockChat, cardMode, canvasStatus,
   autoEnterEntryBlock, onEntryAutoEnterHandled, onPrioritizeBlock, pendingPriorityBlockIds,
   blockRetention, assessmentDueBlockIds, rechargedBlockIds, onRechargeBlock,
+  onAdjustBlock, feedbackBlockId,
 }: KnowledgeBuilderGraphProps) {
   const locale = useLocale();
   const uid = useId();
   const adapted = useMemo(() => adaptKnowledgeTree(tree, locale === 'en' ? t : undefined), [tree, locale]);
   const streamingGraph = tree.requirements?.streaming_cold_start === true || tree.status === 'STREAMING';
+  const [observed, setObserved] = useState(adapted.blockById);
+  const [materializing, setMaterializing] = useState(new Map<number, AdaptedBlock>());
+  if (observed !== adapted.blockById) {
+    setObserved(adapted.blockById);
+    const changes = adapted.blocks.flatMap(block => {
+      const previous = observed.get(block.id);
+      return previous && previous.materializationStatus !== 'ready' && block.materializationStatus === 'ready'
+        ? [[block.id, previous] as const] : [];
+    });
+    if (changes.length) setMaterializing(new Map([...materializing, ...changes]));
+  }
+  useEffect(() => {
+    if (!materializing.size) return;
+    const timer = window.setTimeout(() => setMaterializing(new Map()), 1250);
+    return () => window.clearTimeout(timer);
+  }, [materializing]);
   const activeEdges = useMemo(() => adapted.edges.filter(edge => edge.isRetained), [adapted.edges]);
   const layout = useMemo(() => computeColumnLayout(adapted.blocks, activeEdges), [adapted.blocks, activeEdges]);
+  const [view, setView] = useState<CanvasView>({ left: 0, top: 0, w: 0, h: 0 });
+  const { w, h } = view;
   const rechargeInset = canvasTopSlot && blockRetention && Object.keys(blockRetention).length ? RECHARGE_CANVAS_TOP_INSET : 0;
-  const geometry = useMemo(() => computeCanvasGeometry(layout, rechargeInset), [layout, rechargeInset]);
+  const geometry = useMemo(() => computeCanvasGeometry(layout, rechargeInset, centerInViewport ? { w, h } : undefined),
+    [centerInViewport, layout, w, h, rechargeInset]);
+  const [zoom, setZoom] = useState(1);
+  const zoomScroll = useRef<{ left: number; top: number } | null>(null);
+  const mapX = canvasControls ? Math.max(0, (w - geometry.width * zoom) / 2) : 0;
+  const mapY = canvasControls ? Math.max(0, (h - geometry.height * zoom) / 2) : 0;
+  const displayGeometry = useMemo(() => ({ ...geometry,
+    width: Math.max(w, geometry.width * zoom), height: Math.max(h, geometry.height * zoom),
+    blockBoxes: new Map([...geometry.blockBoxes].map(([id, box]) => [id,
+      { x: box.x * zoom + mapX, y: box.y * zoom + mapY, w: box.w * zoom, h: box.h * zoom }])),
+  }), [geometry, w, h, zoom, mapX, mapY]);
+  const feedbackBox = feedbackBlockId === undefined ? undefined : displayGeometry.blockBoxes.get(feedbackBlockId);
   const routes = useMemo(() => computeOuterWireRoutes({
     ...geometry, headerBoxes: geometry.blockBoxes, activeEdges,
   }), [activeEdges, geometry]);
@@ -808,8 +860,9 @@ function KnowledgeCanvas({
   const [flashBlockId, setFlashBlockId] = useState<number | null>(null);
   const flashTimer = useRef<number | undefined>(undefined);
   const viewportRef = useRef<HTMLDivElement>(null);
-  const [view, setView] = useState<CanvasView>({ left: 0, top: 0, w: 0, h: 0 });
   const [search, setSearch] = useState('');
+  const [searchOpen, setSearchOpen] = useState(false);
+  const searchTrigger = useRef<HTMLButtonElement>(null);
   const [entrySettled, setEntrySettled] = useState(false);
   const entrySettledRef = useRef(false);
   const { showTooltip, hideTooltip, tooltipElement } = useWireTooltip();
@@ -826,6 +879,11 @@ function KnowledgeCanvas({
   const searchResults = useMemo(() => searchTerm ? adapted.blocks.filter(block =>
     [block.shortTitle, block.code, block.narrativeSummary, ...block.steps.flatMap(step => step.atoms.map(item => item.atom.name))]
       .some(value => normalizeTopicName(value).includes(searchTerm))) : [], [adapted.blocks, searchTerm]);
+
+  function closeSearch() {
+    setSearch('');
+    setSearchOpen(false);
+  }
 
   const focusId = hoveredBlockId ?? (cardMode ? flashBlockId : popoverBlockId);
   const focus = useMemo(() => {
@@ -859,6 +917,39 @@ function KnowledgeCanvas({
     observer.observe(viewportRef.current!);
     return () => { observer.disconnect(); window.clearTimeout(flashTimer.current); };
   }, [syncView]);
+  useLayoutEffect(() => {
+    if (!zoomScroll.current) return;
+    viewportRef.current?.scrollTo(zoomScroll.current);
+    zoomScroll.current = null;
+    syncView();
+  }, [zoom, syncView]);
+
+  function zoomTo(requested: number, point?: { x: number; y: number }) {
+    const viewport = viewportRef.current;
+    const next = Math.max(.4, Math.min(1.6, Math.round(requested * 100) / 100));
+    if (!viewport || next === zoom) return;
+    const { x, y } = point ?? { x: w / 2, y: h / 2 };
+    const ratio = next / zoom;
+    zoomScroll.current = {
+      left: (viewport.scrollLeft + x - mapX) * ratio + Math.max(0, (w - geometry.width * next) / 2) - x,
+      top: (viewport.scrollTop + y - mapY) * ratio + Math.max(0, (h - geometry.height * next) / 2) - y,
+    };
+    setZoom(next);
+  }
+  const wheelZoom = useEffectEvent((event: WheelEvent) => {
+    if (!event.ctrlKey && !event.metaKey) return;
+    event.preventDefault();
+    const rect = viewportRef.current!.getBoundingClientRect();
+    const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? h : 1);
+    zoomTo(zoom * Math.exp(-delta * .006), { x: event.clientX - rect.left, y: event.clientY - rect.top });
+  });
+  useEffect(() => {
+    const viewport = viewportRef.current;
+    if (!canvasControls || !viewport) return;
+    const handleWheel = (event: WheelEvent) => wheelZoom(event);
+    viewport.addEventListener('wheel', handleWheel, { passive: false });
+    return () => viewport.removeEventListener('wheel', handleWheel);
+  }, [canvasControls]);
 
   function focusCard(id: number) {
     viewportRef.current?.querySelector<HTMLButtonElement>(`[data-block-id="${id}"] .kb-toggle`)?.focus({ preventScroll: true });
@@ -916,7 +1007,7 @@ function KnowledgeCanvas({
     }
   }
   function jumpToBlock(id: number) {
-    const box = geometry.blockBoxes.get(id)!;
+    const box = displayGeometry.blockBoxes.get(id)!;
     const viewport = viewportRef.current!;
     viewport.scrollTo({
       left: box.x - (viewport.clientWidth - box.w) / 2,
@@ -924,6 +1015,7 @@ function KnowledgeCanvas({
       behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
     });
     setSearch('');
+    setSearchOpen(false);
     setHoveredBlockId(null);
     setHoveredEdge(null);
     if (cardMode || adapted.blockById.get(id)?.materializationStatus !== 'ready') focusCard(id);
@@ -955,17 +1047,24 @@ function KnowledgeCanvas({
     <div className="kb-workspace" data-streaming-graph={streamingGraph || undefined}>
       <header className="kb-header">
         {headerLeftSlot && <div className="kb-brand">{headerLeftSlot}</div>}
-        <div className="kb-find-bar" onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setSearch(''); }}>
-          <form className="kb-find-field" onSubmit={event => {
+        <div className="kb-find-bar" data-compact={canvasControls || undefined} data-expanded={searchOpen || undefined}
+          onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) closeSearch(); }}>
+          {canvasControls && <button ref={searchTrigger} type="button" className="kb-icon-btn"
+            aria-label={t('查找知识块或知识点')} title={t('查找知识块或知识点')} aria-expanded={searchOpen}
+            aria-controls={searchOpen ? `${uid}-search` : undefined} onClick={() => {
+              if (searchOpen) closeSearch();
+              else setSearchOpen(true);
+            }}><MagnifyingGlass size={17} /></button>}
+          {(!canvasControls || searchOpen) && <form id={`${uid}-search`} className="kb-find-field" onSubmit={event => {
             event.preventDefault();
             if (searchResults.length) jumpToBlock(searchResults[0].id);
           }}>
-            <MagnifyingGlass size={16} aria-hidden="true" />
-            <input aria-label={t('查找知识块或知识点')} placeholder={t('查找知识块或知识点')} value={search}
+            {!canvasControls && <MagnifyingGlass size={16} aria-hidden="true" />}
+            <input autoFocus={canvasControls} aria-label={t('查找知识块或知识点')} placeholder={t('查找知识块或知识点')} value={search}
               onChange={event => setSearch(event.target.value)}
-              onKeyDown={event => { if (event.key === 'Escape') { setSearch(''); event.stopPropagation(); } }} />
+              onKeyDown={event => { if (event.key === 'Escape') { closeSearch(); searchTrigger.current?.focus(); event.stopPropagation(); } }} />
             {search && <button type="button" aria-label={t('清除搜索')} onClick={() => setSearch('')}><X size={14} /></button>}
-          </form>
+          </form>}
           {searchTerm && <div className="kb-find-results" aria-label={t('搜索结果')}>
             <p role="status">{searchResults.length ? t('找到 {0} 个知识块', { 0: searchResults.length }) : t('没有找到匹配的知识块')}</p>
             {searchResults.map(block => <button type="button" key={block.id} onClick={() => jumpToBlock(block.id)}>
@@ -1012,10 +1111,12 @@ function KnowledgeCanvas({
           onClick={event => {
             if (!(event.target as Element).closest('.kb-card, .edge-group')) setPopoverBlockId(null);
           }}>
-          <div className="kb-map" style={{ width: geometry.width, height: geometry.height }}>
+          <div className="kb-pan-surface" style={{ width: displayGeometry.width, height: displayGeometry.height }}>
+          <div className="kb-map" style={{ width: geometry.width, height: geometry.height, left: mapX, top: mapY,
+            transform: zoom === 1 ? undefined : `scale(${zoom})` }}>
             <svg className="kb-wires" width={geometry.width} height={geometry.height} aria-hidden="true">
               <defs>
-                {Object.entries({ default: '--kb-wire', active: '--kb-accent', fresh: '--kb-wire-fresh', fading: '--kb-wire-fading' }).map(([name, color]) => <marker key={name} id={`${uid}-${name}`} viewBox="0 0 10 10"
+                {Object.entries({ default: '--kb-wire', ready: '--kb-wire-ready', active: '--kb-accent', fresh: '--kb-wire-fresh', fading: '--kb-wire-fading' }).map(([name, color]) => <marker key={name} id={`${uid}-${name}`} viewBox="0 0 10 10"
                   refX="9" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto-start-reverse">
                   <path d="M1 1 9 5 1 9Z" fill={`var(${color})`} />
                 </marker>)}
@@ -1031,16 +1132,25 @@ function KnowledgeCanvas({
                 const bi = edge.kind === 'bidirectional';
                 const fog = adapted.blockById.get(edge.from)?.materializationStatus !== 'ready' ||
                   adapted.blockById.get(edge.to)?.materializationStatus !== 'ready';
-                const marker = `url(#${uid}-${(fog ? undefined : memoryState) ?? (active ? 'active' : 'default')})`;
+                const readyWire = streamingGraph && !fog;
+                const reveal = !fog && (materializing.has(edge.from) || materializing.has(edge.to));
+                const maskId = `${uid}-wire-${edge.id}`;
+                const marker = `url(#${uid}-${(fog ? undefined : memoryState) ?? (active ? 'active' : readyWire ? 'ready' : 'default')})`;
+                const fogMarker = `url(#${uid}-${active ? 'active' : 'default'})`;
                 const title = `${edge.fromCode} ${bi ? '↔' : '→'} ${edge.toCode}`;
                 const body = edge.rationale || t('跨块先修推理连线');
                 return <g className="edge-group" key={edge.id}
                   onMouseEnter={event => { setHoveredEdge(edge); showTooltip(event, title, body); }}
                   onMouseMove={event => showTooltip(event, title, body)}
                   onMouseLeave={() => { setHoveredEdge(null); hideTooltip(); }}>
-                  {(streamingGraph || fog) && <path className={`wire-main materialization-fog ${cls}`}
-                    data-hidden={!fog || undefined} d={d} markerEnd={marker} markerStart={bi ? marker : undefined} />}
-                  <path className={`wire-main ${cls}`} data-hidden={fog || undefined} data-retention-state={memoryState} d={d}
+                  {reveal && <mask id={maskId} maskUnits="userSpaceOnUse" x={0} y={0} width={geometry.width} height={geometry.height}>
+                    <path className="kb-wire-materialize-mask" d={d} pathLength={1} />
+                  </mask>}
+                  {(streamingGraph || fog || reveal) && <path className={`wire-main materialization-fog ${cls}`}
+                    data-retiring={reveal || undefined} data-hidden={!fog && !reveal || undefined} d={d}
+                    markerEnd={fogMarker} markerStart={bi ? fogMarker : undefined} />}
+                  <path className={`wire-main ${cls}`} data-hidden={fog || undefined} data-materialized={readyWire || undefined}
+                    data-retention-state={memoryState} d={d} mask={reveal ? `url(#${maskId})` : undefined}
                     markerEnd={marker} markerStart={bi ? marker : undefined} />
                   <path className="wire-hit" d={d} />
                 </g>;
@@ -1065,6 +1175,8 @@ function KnowledgeCanvas({
                 block={block} box={box} className={className} priorityPending={!!pendingPriorityBlockIds?.has(block.id)}
                 onPrioritize={onPrioritizeBlock && (() => onPrioritizeBlock(block.id))} onHover={setHoveredBlockId} />;
               return <CanvasCard key={block.id} block={block} box={box} state={state} showCode={streamingGraph}
+                growingFrom={materializing.get(block.id)}
+                onAdjust={onAdjustBlock && (() => { settleEntry(); onAdjustBlock(block); })} feedbackSelected={feedbackBlockId === block.id}
                 progress={blockProgress?.[block.id]} blocker={state.status === 'locked' ? adapted.blockById.get(state.blockingPrerequisiteIds[0]) : undefined}
                 className={className} cardMode={cardMode} expanded={popoverBlockId === block.id} previewId={previewId} selected={!!selectedBlockIds?.has(block.id)}
                 inProjectPath={!!pathBlockIds?.has(block.id)}
@@ -1078,8 +1190,19 @@ function KnowledgeCanvas({
                 onHover={setHoveredBlockId} />;
             }))}
           </div>
+          </div>
         </div>
-        {!!adapted.blocks.length && <CanvasMinimap geometry={geometry} states={states} view={view} highlighted={focus.blocks}
+        {canvasControls && <div className="kb-zoom-controls" role="group" aria-label={t('画布缩放')}>
+          <button type="button" className="kb-icon-btn" aria-label={t('缩小画布')} title={t('缩小画布')} disabled={zoom <= .4}
+            onClick={() => zoomTo(zoom - .15)}><Minus size={16} /></button>
+          <button type="button" className="kb-zoom-value" title={t('恢复原始缩放')} aria-label={`${t('恢复原始缩放')} · ${Math.round(zoom * 100)}%`}
+            onClick={() => zoomTo(1)}>{Math.round(zoom * 100)}%</button>
+          <button type="button" className="kb-icon-btn" aria-label={t('放大画布')} title={t('放大画布')} disabled={zoom >= 1.6}
+            onClick={() => zoomTo(zoom + .15)}><Plus size={16} /></button>
+          <button type="button" className="kb-icon-btn" aria-label={t('适应画布')} title={t('适应画布')}
+            onClick={() => zoomTo(Math.min(1, w / geometry.width, h / geometry.height))}><ArrowsInSimple size={17} /></button>
+        </div>}
+        {!!adapted.blocks.length && <CanvasMinimap geometry={displayGeometry} states={states} view={view} highlighted={focus.blocks}
           focused={hoveredEdge ? null : focusId} viewportRef={viewportRef} />}
         {canvasStatus}
         {fastEntry && <EntryAutoStart key={fastEntry.id} onStay={settleEntry} onEnter={() => {
@@ -1087,7 +1210,7 @@ function KnowledgeCanvas({
           if (openBlockChat) openBlockChat(fastEntry.id, fastEntry);
           else study(fastEntry.id);
         }} />}
-        {preview && <BlockPreview key={preview.id} id={previewId} block={preview} box={geometry.blockBoxes.get(preview.id)!} view={view}
+        {preview && <BlockPreview key={preview.id} id={previewId} block={preview} box={displayGeometry.blockBoxes.get(preview.id)!} view={view}
           blockers={states.get(preview.id)!.status === 'locked' ? states.get(preview.id)!.blockingPrerequisiteIds.map(id => adapted.blockById.get(id)!) : []}
           selected={!!selectedBlockIds?.has(preview.id)} onClose={closePreview} onJump={jumpToBlock}
           onStudy={(!onOpenBlockChat || onStudyBlock) ? () => study(preview.id) : undefined}
@@ -1095,6 +1218,7 @@ function KnowledgeCanvas({
           onFullscreen={() => openFullscreen(preview.id)} onOpenBlockChat={openBlockChat} studyLabel={studyLabel}
           onLocate={onLocateBlock && pathBlockIds?.has(preview.id) ? () => onLocateBlock(preview.id) : undefined} />}
         {canvasTopSlot}
+        {renderFeedback?.({ w, h }, feedbackBox && { ...feedbackBox, x: feedbackBox.x - view.left, y: feedbackBox.y - view.top })}
       </div>
       {tooltipElement}
       {fullscreen && <FullscreenBlock block={fullscreen} tree={tree} onClose={closeFullscreen}

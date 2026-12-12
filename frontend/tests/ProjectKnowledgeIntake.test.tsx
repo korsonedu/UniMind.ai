@@ -21,8 +21,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function renderIntake(selected: ProjectSourceSummary[] = []) {
-  const openSources = vi.fn();
+function renderIntake(sources: ProjectSourceSummary[] = [], intakeProject = project) {
   const onStartBuild = vi.fn();
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const get = vi.spyOn(api, 'get').mockImplementation(async url => {
@@ -39,53 +38,60 @@ function renderIntake(selected: ProjectSourceSummary[] = []) {
   });
 
   function Intake() {
-    const motherTrees = useWorkbenchMotherTrees(project.project_id);
-    return <ProjectKnowledgeIntake project={project} motherTrees={motherTrees} selected={selected}
-      onOpenSources={openSources} onStartBuild={onStartBuild} />;
+    const motherTrees = useWorkbenchMotherTrees(intakeProject.project_id);
+    return <ProjectKnowledgeIntake project={intakeProject} motherTrees={motherTrees} sources={sources}
+      onStartBuild={onStartBuild} />;
   }
 
   render(<QueryClientProvider client={client}><Intake /></QueryClientProvider>);
-  return { get, post, openSources, onStartBuild };
+  return { get, post, onStartBuild };
 }
 
 it.each([
-  ['zh-CN', ['速通搞懂概念', '实战上手项目', '系统啃透·备考', '零基础', '懂点概念', '有实战经验', '3 秒开局 →']],
-  ['en', ['Get the gist', 'Learn by doing', 'Study in depth', 'Novice', 'Know the basics', 'Have hands-on experience', 'Start in 3 seconds →']],
-] as const)('%s 的学习目标、已有基础和启动按钮不带表情', (locale, labels) => {
+  ['zh-CN', '学习目标', ['速通搞懂概念', '实战上手项目', '系统啃透·备考'], '已有基础', ['零基础', '懂点概念', '有实战经验'], '3 秒开局 →'],
+  ['en', 'Learning goal', ['Get the gist', 'Learn by doing', 'Study in depth'], 'Prior knowledge', ['Novice', 'Know the basics', 'Have hands-on experience'], 'Start in 3 seconds →'],
+] as const)('%s 的学习目标、已有基础和启动按钮不带表情', (locale, goal, goals, baseline, levels, submit) => {
   setLocale(locale);
   renderIntake();
-  for (const name of labels) expect(screen.getByRole('button', { name })).toBeTruthy();
+  const goalButton = screen.getByRole('button', { name: goal, exact: true });
+  fireEvent.keyDown(goalButton, { key: 'Enter' });
+  for (const name of goals) expect(screen.getByRole('menuitemradio', { name, exact: true })).toBeTruthy();
+  fireEvent.keyDown(screen.getByRole('menu', { name: goal }), { key: 'Escape' });
+  fireEvent.keyDown(screen.getByRole('button', { name: baseline, exact: true }), { key: 'Enter' });
+  for (const name of levels) expect(screen.getByRole('menuitemradio', { name, exact: true })).toBeTruthy();
+  expect(screen.getByRole('button', { name: submit, exact: true })).toBeTruthy();
 });
 
-it('主题表单可直接提交，使用预选目标和基础，并将新建图谱 ID 交给画布', async () => {
+it('用一个输入框提交主题和补充范围，并将新建图谱 ID 交给画布', async () => {
   const { get, post, onStartBuild } = renderIntake();
   await waitFor(() => expect(get).toHaveBeenCalledWith('/knowledge-builder/', expect.objectContaining({ params: { project: 8 } })));
   const launcher = within(screen.getByRole('region', { name: '今天想搞懂什么？' }));
-  const subject = launcher.getByRole<HTMLInputElement>('textbox', { name: '学习主题' });
-  expect(subject.value).toBe('公司法实务');
-  expect(launcher.getByRole('button', { name: /速通搞懂概念/, pressed: true })).toBeTruthy();
-  expect(launcher.getByRole('button', { name: /零基础/, pressed: true })).toBeTruthy();
+  const subject = launcher.getByRole<HTMLTextAreaElement>('textbox', { name: '学习主题' });
+  expect(subject.value).toBe('');
+  expect(launcher.getAllByRole('textbox')).toHaveLength(1);
 
-  fireEvent.change(subject, { target: { value: ' 公司治理 ' } });
+  fireEvent.change(subject, { target: { value: ' 公司治理\n只看第 3 章 ' } });
   expect(submitButton().type).toBe('submit');
   fireEvent.submit(subject.form!);
   await waitFor(() => expect(post).toHaveBeenCalledExactlyOnceWith('/knowledge-builder/', {
     project_id: 8, subject: '公司治理', source_ids: [], intent_mode: 'quick_concept', baseline_level: 'beginner',
+    custom_note: '只看第 3 章',
   }, expect.anything()));
   await waitFor(() => expect(onStartBuild).toHaveBeenCalledExactlyOnceWith('build', true));
   expect(submitButton().disabled).toBe(true);
 });
 
-it('可打开资料面板，构建时同时提交已选的 PDF 和仍在解析的视频', async () => {
-  const { onStartBuild, openSources, post } = renderIntake([
+it('可打开资料菜单，构建时同时提交已选的 PDF 和仍在解析的视频', async () => {
+  const { onStartBuild, post } = renderIntake([
     source('source-1', '公司法讲义'),
     source('video-1', '股东会案例', { source_type: 'external_video', status: 'processing', build_chunk_count: 0 }),
   ]);
-  const selectedSources = within(screen.getByRole('list', { name: '已选资料' }));
-  expect(selectedSources.getByText('公司法讲义')).toBeTruthy();
-  expect(selectedSources.getByText(/股东会案例.*解析中/)).toBeTruthy();
-  fireEvent.click(screen.getByRole('button', { name: /添加 PDF/ }));
-  expect(openSources).toHaveBeenCalledTimes(1);
+  expect(screen.getByText('公司法讲义')).toBeTruthy();
+  expect(screen.getByText(/股东会案例.*解析中/)).toBeTruthy();
+  fireEvent.keyDown(screen.getByRole('button', { name: '添加资料' }), { key: 'Enter' });
+  const sourceMenu = screen.getByRole('menu', { name: '添加资料' });
+  expect(within(sourceMenu).getByRole('menuitem', { name: '网页或视频链接' })).toBeTruthy();
+  fireEvent.keyDown(sourceMenu, { key: 'Escape' });
   fireEvent.click(submitButton());
 
   await waitFor(() => expect(post).toHaveBeenCalledWith('/knowledge-builder/', expect.objectContaining({
@@ -94,8 +100,8 @@ it('可打开资料面板，构建时同时提交已选的 PDF 和仍在解析�
   await waitFor(() => expect(onStartBuild).toHaveBeenCalledWith('build', true));
 });
 
-it('主题为空时禁用提交', () => {
-  const { post } = renderIntake();
+it('没有主题、项目名和资料时禁用提交', () => {
+  const { post } = renderIntake([], { ...project, name: '' });
   fireEvent.change(screen.getByRole('textbox', { name: '学习主题' }), { target: { value: '   ' } });
   expect(submitButton().disabled).toBe(true);
   expect(post).not.toHaveBeenCalled();

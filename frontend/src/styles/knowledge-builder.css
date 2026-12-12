@@ -190,13 +190,16 @@
 
 .kb-viewport.dragging :is(button, .wire-hit) { cursor: grabbing; }
 
-.kb-map {
+.kb-pan-surface {
   position: relative;
   min-width: 100%;
   min-height: 100%;
+  overflow: clip;
   background-image: radial-gradient(circle, var(--kb-grid-dot) 1px, transparent 1px);
   background-size: 20px 20px;
 }
+
+.kb-map { position: absolute; transform-origin: top left; }
 
 .kb-level {
   position: absolute;
@@ -1771,7 +1774,8 @@
   transition: background-color .3s, border-color .24s, opacity .24s, box-shadow .3s;
 }
 
-.kb-card.kb-growing-card {
+.kb-card.kb-growing-card,
+.kb-card-placeholder {
   --kb-heading-action-space: 0px;
   border: 1.5px dashed var(--kb-wire);
   background: color-mix(in srgb, var(--kb-surface) 64%, var(--kb-canvas));
@@ -1779,7 +1783,7 @@
   color: var(--kb-muted);
 }
 
-.kb-growing-card .kb-streaming-code {
+:is(.kb-growing-card, .kb-card-placeholder) .kb-streaming-code {
   background: color-mix(in srgb, var(--kb-muted) 12%, transparent);
   color: var(--kb-muted);
 }
@@ -1810,9 +1814,50 @@
 
 @keyframes kb-growing-shimmer { to { background-position: -200% 0; } }
 
+.kb-card-placeholder {
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  pointer-events: none;
+  visibility: hidden;
+}
+
+.kb-workspace { --kb-wire-ready: color-mix(in srgb, var(--kb-accent) 52%, var(--kb-wire)); }
+.kb-wires path.wire-main[data-materialized]:not(.active, [data-retention-state]) {
+  stroke: var(--kb-wire-ready);
+  stroke-width: 1.55;
+}
+.kb-wires path.wire-main[data-materialized].quiet:not([data-retention-state]) { opacity: .68; }
 .kb-wires path.wire-main[data-hidden] { opacity: 0; }
 .kb-wires path.wire-main.materialization-fog { stroke-dasharray: 5 6; }
 .kb-wires path.wire-main.materialization-fog:not(.active, .dimmed, [data-hidden]) { opacity: .7; }
+.kb-wires path.wire-main.materialization-fog[data-retiring] { opacity: 0; }
+.kb-wire-materialize-mask { fill: none; stroke: white; stroke-width: 18; stroke-linecap: round; stroke-linejoin: round; }
+
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-reduce-motion='true']) .kb-card-placeholder {
+    animation: kb-card-placeholder-out .86s ease-in-out both;
+  }
+  html:not([data-reduce-motion='true']) .kb-card[data-materializing] > .kb-toggle > span {
+    animation: kb-card-content-in .75s .12s ease-out both;
+  }
+  html:not([data-reduce-motion='true']) .kb-wires path.wire-main[data-retiring] {
+    animation: kb-wire-fog-out .72s .2s ease-out both;
+  }
+  html:not([data-reduce-motion='true']) .kb-wire-materialize-mask {
+    stroke-dasharray: 1 1;
+    animation: kb-wire-materialize .9s .15s ease-in-out both;
+  }
+}
+
+@keyframes kb-card-placeholder-out {
+  from { visibility: visible; opacity: 1; }
+  99% { visibility: visible; }
+  to { visibility: hidden; opacity: 0; }
+}
+@keyframes kb-card-content-in { from { opacity: .08; } to { opacity: 1; } }
+@keyframes kb-wire-fog-out { from { opacity: .65; } to { opacity: 0; } }
+@keyframes kb-wire-materialize { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
 
 .kb-source-aligned {
   flex-shrink: 0;
