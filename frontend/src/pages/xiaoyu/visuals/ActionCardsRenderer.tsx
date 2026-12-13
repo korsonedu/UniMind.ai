@@ -1,7 +1,7 @@
 import { t, useLocale } from '@/i18n';
 import React, { useEffect, useState, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { PlayCircle, Pen, ArrowCounterClockwise, BookOpen, TrendUp, Calendar, FileText, ArrowRight, CheckCircle } from '@phosphor-icons/react';
+import { PlayCircle, Pen, BookOpen, TrendUp, Calendar, FileText, ArrowRight, CheckCircle } from '@phosphor-icons/react';
 import { cn } from '@/lib/utils';
 import api from '@/lib/api';
 
@@ -32,7 +32,6 @@ interface ActionCardsPayload {
 const ICON_MAP: Record<string, React.ComponentType<{ className?: string }>> = {
   video: PlayCircle,
   quiz: Pen,
-  review: ArrowCounterClockwise,
   course: BookOpen,
   chart: TrendUp,
   plan: Calendar,
@@ -275,7 +274,7 @@ export const ActionCardsRenderer: React.FC<{ payload: ActionCardsPayload }> = ({
       {(replyMode === 'single' || replyMode === 'multi' || replyMode === 'acknowledge') && (
         <div className="space-y-1">
           {cards.map((card, i) => {
-            const Icon = ICON_MAP[card.icon] || TrendUp;
+            const Icon = card.icon === 'review' ? null : ICON_MAP[card.icon] || TrendUp;
             const isCompleted = completedMap[card.action.url] || false;
             const isReply = card.action.type === 'reply';
             const isChosen = chosenUrl === card.action.url;
@@ -354,7 +353,7 @@ export const ActionCardsRenderer: React.FC<{ payload: ActionCardsPayload }> = ({
                   disabled={isLocked}
                     aria-pressed={isChosen}
                   className={cn(
-                    'um-visual-choice w-full flex items-start gap-2 px-3 py-1 rounded-lg text-left',
+                    'um-visual-choice w-full flex items-start gap-2 px-3 py-2 rounded-lg text-left',
                     'border transition-colors duration-150',
                     isChosen && 'border-foreground/20 bg-muted/50',
                     isLocked && !isChosen && 'opacity-40 pointer-events-none border-border/30',
@@ -383,20 +382,22 @@ export const ActionCardsRenderer: React.FC<{ payload: ActionCardsPayload }> = ({
                 key={i}
                 onClick={() => handleClick(card)}
                 className={cn(
-                  'um-visual-choice group w-full flex items-start gap-2.5 py-1.5 text-left',
+                  'um-visual-choice group w-full flex items-start gap-2.5 px-3 py-2.5 text-left',
                   'border-b border-border/40 last:border-0',
                   isCompleted && 'opacity-70',
                 )}
               >
-                <div className="relative shrink-0 mt-0.5">
-                  <Icon className={cn(
-                    'h-4 w-4',
-                    isCompleted ? 'text-emerald-500/70' : 'text-foreground/30',
-                  )} />
-                  {isCompleted && (
-                    <CheckCircle className="h-3 w-3 text-emerald-500 absolute -top-1 -right-1.5 fill-emerald-500/20" />
-                  )}
-                </div>
+                {Icon && (
+                  <div className="relative shrink-0 mt-0.5">
+                    <Icon className={cn(
+                      'h-4 w-4',
+                      isCompleted ? 'text-emerald-500/70' : 'text-foreground/30',
+                    )} />
+                    {isCompleted && (
+                      <CheckCircle className="h-3 w-3 text-emerald-500 absolute -top-1 -right-1.5 fill-emerald-500/20" />
+                    )}
+                  </div>
+                )}
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-1.5">
                     <span className={cn(
@@ -420,7 +421,7 @@ export const ActionCardsRenderer: React.FC<{ payload: ActionCardsPayload }> = ({
                       : 'text-foreground/30 group-hover:text-foreground/50',
                   )}>
                     {isCompleted ? t('再次练习') : card.action.label}
-                    <ArrowRight className="h-2.5 w-2.5 transition-transform group-hover:translate-x-0.5" />
+                    {Icon && <ArrowRight className="h-2.5 w-2.5 transition-transform group-hover:translate-x-0.5" />}
                   </div>
                 </div>
               </button>

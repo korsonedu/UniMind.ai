@@ -52,11 +52,13 @@
 }
 
 .um-native-agent :is(.um-agent-search input, .um-agent-composer textarea, .um-agent-chat-input textarea):focus-visible,
+.um-app-shell .um-project-intake-input:focus-visible,
 .notes-workspace :is(input, textarea, .notes-prose):focus,
 .notes-workspace .notes-search:focus-within {
   outline: none;
   box-shadow: none;
 }
+body .um-native-menu.um-project-intake-menu [role^='menuitem'] { font-size: 12px; }
 .um-agent-search { border-color: transparent; }
 .um-agent-composer:has(textarea:focus-visible),
 .um-agent-search:has(input:focus-visible) { outline: none; }
