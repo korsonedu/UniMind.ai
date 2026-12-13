@@ -1,7 +1,8 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { ArrowLeft, ArrowUpRight, BookOpen, Compass, Lifebuoy, Stack } from '@phosphor-icons/react';
 import { Link, useLocation } from 'react-router-dom';
 import { CONTACT_EMAIL } from '@/components/ContactAdminModal';
+import { SharedAccordion } from '@/components/ui/accordion';
 import { useLocale } from '@/i18n';
 import { CinematicSiteFooter, CinematicSiteHeader } from '@/components/landing/CinematicSiteChrome';
 import { architectureLayers, blogPosts, enterpriseSteps, institutionChecklist, institutionSettings, resources, type SiteText } from '@/components/landing/websiteResources';
@@ -21,6 +22,9 @@ export default function CinematicWebsitePage() {
   const english = locale === 'en';
   const copy = ([zh, en]: SiteText) => english ? en : zh;
   const { pathname, hash } = useLocation();
+  const [faqOverride, setFaqOverride] = useState<{ hash: string; id: string | null } | null>(null);
+  const openFaqId = faqOverride?.hash === hash ? faqOverride.id : (hash ? hash.slice(1) : null);
+  const setOpenFaqId = (id: string | null) => setFaqOverride({ hash, id });
   const path = pathname.replace(/\/$/, '');
   const enterprise = path === '/enterprise';
   const blog = path === '/blog';
@@ -198,13 +202,22 @@ export default function CinematicWebsitePage() {
           <div className="website-entries website-faq">
             {helpTopics.map(([id, label, questions]) => <section key={id} id={id}>
               <h2>{copy(label)}</h2>
-              {resource.entries.filter(entry => questions.includes(entry.id)).map(entry => <details key={entry.id} id={entry.id} open={hash === `#${entry.id}` || undefined}>
-                <summary>{copy(entry.title)}</summary>
-                <div className="website-entry-answer">
-                  <p>{copy(entry.body)}</p>
-                  {entry.link && textLink(...entry.link)}
-                </div>
-              </details>)}
+              <SharedAccordion
+                className="[&_.um-shared-accordion-bg]:border-[var(--rule)] [&_.um-shared-accordion-bg]:bg-[#171614]"
+                itemClassName="border-b border-[var(--rule)] data-[open=true]:border-transparent"
+                triggerClassName="px-3.5 py-3.5 text-[var(--text-primary)] [&_svg]:text-[var(--accent-amber)]"
+                contentClassName="px-3.5 pb-4 text-[var(--text-secondary)]"
+                openId={questions.includes(openFaqId ?? '') ? openFaqId : null}
+                onOpenChange={nextId => setOpenFaqId(nextId)}
+                items={resource.entries.filter(entry => questions.includes(entry.id)).map(entry => ({
+                  id: entry.id,
+                  trigger: <span id={entry.id} className="scroll-mt-6">{copy(entry.title)}</span>,
+                  content: <div className="website-entry-answer">
+                    <p>{copy(entry.body)}</p>
+                    {entry.link && textLink(...entry.link)}
+                  </div>,
+                }))}
+              />
             </section>)}
           </div>
           <aside className="website-support">

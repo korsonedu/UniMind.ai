@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, ArrowsOutSimple, Paperclip, SidebarSimple } from '@phosphor-icons/react';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { SegmentedControl } from '@/components/ui/segmented-control';
 import { t, useLocale } from '@/i18n';
 import { compactStepTitle } from '@/lib/blockStudySteps';
 import { prioritizeBlock } from '@/lib/knowledgeBuilderApi';
@@ -84,7 +85,7 @@ export function ProjectBlockChatHeader({
     </div>
     <div className="um-zen-header-center">
       <h1 className="um-zen-header-title" title={assessment ? assessmentTitle : title}>{assessment ? assessmentTitle : title}</h1>
-      {assessment ? assessment.total > 0 && <div className="um-zen-ribbon" role="progressbar"
+      {assessment ? assessment.total > 0 && <div className="um-zen-ribbon" data-zen-progress-target="true" role="progressbar"
         aria-label={t('检测题目进度')} aria-valuemin={1} aria-valuemax={assessment.total}
         aria-valuenow={Math.min(assessment.index + 1, assessment.total)}>
         <ol className="um-zen-ribbon-steps" aria-hidden="true">
@@ -94,7 +95,7 @@ export function ProjectBlockChatHeader({
           </li>)}
         </ol>
         <span className="um-zen-ribbon-count">{Math.min(assessment.index + 1, assessment.total)} / {assessment.total}</span>
-      </div> : !closedBook && (stageProgress ? <div className="um-zen-ribbon">
+      </div> : !closedBook && (stageProgress ? <div className="um-zen-ribbon" data-zen-progress-target="true">
         <ol className="um-zen-ribbon-steps" role="list" aria-label={t('互动舞台进度')}>
           {Array.from({ length: stageProgress.total }, (_, index) => {
             const active = index === stageProgress.index;
@@ -108,7 +109,7 @@ export function ProjectBlockChatHeader({
           })}
         </ol>
         <span className="um-zen-ribbon-count">{stageProgress.index + 1} / {stageProgress.total}</span>
-      </div> : stepCount > 0 && <div className="um-zen-ribbon">
+      </div> : stepCount > 0 && <div className="um-zen-ribbon" data-zen-progress-target="true">
         <ol className="um-zen-ribbon-steps" role="list" aria-label={t('本块学习步骤')}>
           {block.steps.map((step, index) => {
             const active = !mastery && index === activeStepIndex;
@@ -132,10 +133,18 @@ export function ProjectBlockChatHeader({
       </div>)}
     </div>
     {(assessment || !closedBook) && <div className="um-zen-header-right">
-      {!assessment && learnerLevel && <div className="um-zen-level-switch" role="group" aria-label={t('学习基础')}>
-        <button type="button" aria-pressed={learnerLevel.level === 'novice'} onClick={() => learnerLevel.selectLevel('novice')}>🌱 {t('零基础')}</button>
-        <button type="button" aria-pressed={learnerLevel.level === 'review'} onClick={() => learnerLevel.selectLevel('review')}>⚡ {t('有基础')}</button>
-      </div>}
+      {!assessment && learnerLevel && <SegmentedControl<LearnerLevel>
+        className="um-zen-level-switch"
+        buttonClassName="!bg-transparent !shadow-none px-2.5 py-1 text-xs"
+        roleMode="group"
+        ariaLabel={t('学习基础')}
+        value={learnerLevel.level}
+        onChange={learnerLevel.selectLevel}
+        options={[
+          { value: 'novice', label: `🌱 ${t('零基础')}` },
+          { value: 'review', label: `⚡ ${t('有基础')}` },
+        ]}
+      />}
       {(assessment || stagePitfalls !== undefined) &&
         <StagePitfallArchive pitfalls={assessment?.pitfalls ?? stagePitfalls ?? []} />}
       {!assessment && <button id="um-notes-toggle" type="button" className="um-agent-button um-zen-header-icon"

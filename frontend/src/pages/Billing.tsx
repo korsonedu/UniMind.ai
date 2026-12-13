@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import api from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
+import { OdometerNumber } from '@/components/ui/odometer-number';
 import { Progress } from '@/components/ui/progress';
 import { ContactAdminModal } from '@/components/ContactAdminModal';
 import { ComputeSourceCard } from '@/components/settings/ComputeSourceCard';
@@ -37,6 +38,7 @@ function BillingContent() {
   };
   useEffect(load, []);
   const usagePercent = access?.ai_usage.limit ? Math.min(100, Math.round(access.ai_usage.used / access.ai_usage.limit * 100)) : 0;
+  const [remainingPrefix, remainingSuffix] = t('{0} 次', { 0: '\u0000' }).split('\u0000');
   const referralExpiry = access?.referral_membership_expires_at;
   const instanceCodex = access?.instance_compute_source === 'local_codex';
   const status: Record<string, string> = { paid: t('已支付'), pending: t('待支付'), refunded: t('已退款'), expired: t('已过期'), cancelled: t('已取消') };
@@ -63,9 +65,18 @@ function BillingContent() {
         <p className="mt-2 text-sm text-muted-foreground">{t(instanceCodex
           ? '以下为本账号的平台额度记录。'
           : '个人空间与机构 Workspace 的学习内容独立，仅共用以下账号 AI 额度。')}</p>
-        <p className="mt-3 text-2xl tabular-nums">{access.ai_usage.used}<span className="text-sm text-muted-foreground"> / {access.ai_usage.unlimited ? t('不限') : access.ai_usage.configured ? access.ai_usage.limit : t('待配置')} {t('次基础额度')}</span></p>
-        {access.ai_usage.configured && !access.ai_usage.unlimited && <div className="mt-4 space-y-2"><div className="flex justify-between text-sm text-muted-foreground"><span>{t('基础额度已用')}</span><span className="tabular-nums">{usagePercent}%</span></div><Progress value={usagePercent} role="progressbar" aria-label={t('本周基础额度使用进度')} aria-valuemin={0} aria-valuemax={100} aria-valuenow={usagePercent} aria-valuetext={t('已用 {0} / {1} 次基础额度', { 0: access.ai_usage.used, 1: access.ai_usage.limit })} /></div>}
-        <p className="mt-2 text-sm">{t('剩余可用：')}{access.ai_usage.unlimited ? t('不限') : t('{0} 次', { 0: access.ai_usage.remaining })}{access.ai_usage.addon_remaining > 0 && t('，其中已购额度 {0} 次', { 0: access.ai_usage.addon_remaining })}</p>
+        <div className="mt-3 text-2xl font-semibold tabular-nums">
+          <OdometerNumber value={access.ai_usage.used} />
+          <span className="text-sm font-normal text-muted-foreground"> / {access.ai_usage.unlimited ? t('不限') : access.ai_usage.configured ? access.ai_usage.limit : t('待配置')} {t('次基础额度')}</span>
+        </div>
+        {access.ai_usage.configured && !access.ai_usage.unlimited && <div className="mt-4 space-y-2"><div className="flex justify-between text-sm text-muted-foreground"><span>{t('基础额度已用')}</span><OdometerNumber value={`${usagePercent}%`} className="tabular-nums" /></div><Progress value={usagePercent} role="progressbar" aria-label={t('本周基础额度使用进度')} aria-valuemin={0} aria-valuemax={100} aria-valuenow={usagePercent} aria-valuetext={t('已用 {0} / {1} 次基础额度', { 0: access.ai_usage.used, 1: access.ai_usage.limit })} /></div>}
+        <p className="mt-2 text-sm">
+          {t('剩余可用：')}
+          {access.ai_usage.unlimited
+            ? t('不限')
+            : <>{remainingPrefix}<OdometerNumber value={access.ai_usage.remaining ?? 0} />{remainingSuffix}</>}
+          {access.ai_usage.addon_remaining > 0 && t('，其中已购额度 {0} 次', { 0: access.ai_usage.addon_remaining })}
+        </p>
         <p className="mt-2 text-sm text-muted-foreground">{instanceCodex
           ? t('平台基础额度按上海时间自然周恢复，下次恢复时间为 {0}。', { 0: learningReset(access.ai_usage.resets_at) })
           : <>{t('基础额度按上海时间自然周恢复，下次恢复：')}{learningReset(access.ai_usage.resets_at)}{t('。一次完整成功答复计一次，失败或取消不扣次。')}</>}</p>

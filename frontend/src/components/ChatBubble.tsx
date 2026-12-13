@@ -1,22 +1,31 @@
 import { ProtectedImage } from '@/components/ProtectedImage';
 import { t, useLocale } from '@/i18n';
 import { NoteAttachments } from '@/pages/notes/NoteMentions';
-import React, { useState, useCallback, useContext, useMemo } from 'react';
-import { Sparkle, ThumbsUp, ThumbsDown } from '@phosphor-icons/react';
+import React, { useState, useCallback, useContext, useId, useMemo } from 'react';
+import { CaretDown, Sparkle, ThumbsUp, ThumbsDown } from '@phosphor-icons/react';
 import type { Components } from 'react-markdown';
 import { MarkdownContent } from '@/components/MarkdownContent';
-import { GeneratedImageBlock } from '@/components/GeneratedChatImage';
+import { DarkroomImagePending, GeneratedImageBlock } from '@/components/GeneratedChatImage';
 import { generatedImageStream } from '@/components/generatedImageStream';
 import { cn } from '@/lib/utils';
 import api from '@/lib/api';
 import { NoteSources } from '@/pages/notes/NoteSources';
 import { useSystemStore } from '@/store/useSystemStore';
 import type { WorkbenchCitation } from '@/types/workbench';
-import { CitationPill, type AssetCitation } from './workbench/CitationPill';
+import { CitationHighlightProvider, CitationPill, type AssetCitation } from './workbench/CitationPill';
 import { WorkbenchCitationContext, stripStreamingCitations, workbenchCitationMarkdown } from './workbench/workbenchCitations';
 
 const noCitations: WorkbenchCitation[] = [];
 const noAssetCitations: AssetCitation[] = [];
+const MAX_VISIBLE_SOURCE_CHIPS = 6;
+const SOURCE_CHIP_TONES = [
+  'bg-blue-500/15 text-blue-700 dark:text-blue-300 border-blue-500/30',
+  'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30',
+  'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30',
+  'bg-violet-500/15 text-violet-700 dark:text-violet-300 border-violet-500/30',
+  'bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-500/30',
+  'bg-cyan-500/15 text-cyan-700 dark:text-cyan-300 border-cyan-500/30',
+] as const;
 
 function StreamingText({ content }: { content: string }) {
   const reduceMotion = useSystemStore(state => state.reduceMotion);
@@ -80,6 +89,9 @@ const ChatBubble: React.FC<ChatBubbleProps> = React.memo(({
     setFeedback(msg.feedback);
   }
   const [hover, setHover] = useState(false);
+  const [hoveredCitationKey, setHoveredCitationKey] = useState<string | null>(null);
+  const [citationsOpen, setCitationsOpen] = useState(false);
+  const citationsPanelId = useId();
 
   const handleFeedback = useCallback(async (value: boolean) => {
     if (!msg.id) return;
@@ -122,90 +134,153 @@ const ChatBubble: React.FC<ChatBubbleProps> = React.memo(({
           )}
         </div>
       )}
-      <div className={cn("flex flex-col max-w-[85%]", isUser ? "items-end" : "items-start")}>
-        <div data-native-message={native ? (isUser ? 'user' : 'assistant') : undefined} className={cn(
-          "w-fit um-motion-surface animate-in fade-in duration-[180ms] ease-out",
-          compact
-            ? "px-3 py-1.5 text-[13px] leading-[1.65]"
-            : "px-3.5 py-2 text-[14px] leading-[1.7]",
-          isUser
-            ? "bg-foreground text-background font-normal rounded-[18px]"
-            : "bg-muted text-foreground rounded-2xl rounded-tl-sm"
-        )}>
-          {isThinking ? (
-            <div className="flex items-center gap-1 py-0.5">
-              <span className="inline-block w-1 h-1 rounded-full bg-foreground/40 animate-bounce" style={{ animationDelay: '0ms' }} />
-              <span className="inline-block w-1 h-1 rounded-full bg-foreground/40 animate-bounce" style={{ animationDelay: '150ms' }} />
-              <span className="inline-block w-1 h-1 rounded-full bg-foreground/40 animate-bounce" style={{ animationDelay: '300ms' }} />
-            </div>
-          ) : (
-            <div className={cn(
-              "prose prose-sm max-w-full text-left overflow-x-auto",
-              "prose-p:my-2 prose-p:leading-[1.7] prose-li:my-1",
-              isUser ? "prose-p:my-0 prose-p:leading-[1.6] prose-p:text-background prose-strong:text-background prose-li:text-background" : "dark:prose-invert prose-p:text-foreground prose-strong:text-foreground prose-li:text-foreground",
-              "prose-headings:font-semibold prose-headings:tracking-tight prose-strong:font-semibold",
-              "prose-table:text-[13px] prose-table:border-collapse prose-table:my-3 prose-table:min-w-[200px]",
-              "prose-th:px-2.5 prose-th:py-1.5 prose-th:text-left prose-th:font-semibold prose-th:bg-primary/5 prose-th:border prose-th:border-border prose-th:whitespace-nowrap",
-              "prose-td:px-2.5 prose-td:py-1.5 prose-td:border prose-td:border-border",
-              "prose-thead:border-b-2 prose-thead:border-primary/20",
-              "prose-code:before:content-none prose-code:after:content-none prose-code:text-[12.5px] prose-code:font-normal prose-code:bg-muted prose-code:px-1.5 prose-code:py-0.5 prose-code:rounded-[5px]",
-              "prose-pre:bg-muted prose-pre:border prose-pre:border-border prose-pre:rounded-[10px]",
-              // KaTeX display math spacing
-              "prose-[.katex-display]:my-2 prose-[.katex-display]:overflow-x-auto",
-            )}>
-              {streaming ? (
-                <>
-                  <StreamingText content={isUser ? msg.content : stripStreamingCitations(imageStream?.text ?? msg.content)} />
-                  {imageStream?.pending && <p role="status">{t('正在生成图片…')}</p>}
-                </>
-              ) : <MarkdownContent content={msg.content} components={markdownComponents} {...citedMarkdown} />}
+      <CitationHighlightProvider hoveredKey={hoveredCitationKey} onHoverChange={setHoveredCitationKey}>
+        <div className={cn("flex flex-col max-w-[85%]", isUser ? "items-end" : "items-start")}>
+          <div data-native-message={native ? (isUser ? 'user' : 'assistant') : undefined} className={cn(
+            "w-fit um-motion-surface animate-in fade-in duration-[180ms] ease-out",
+            compact
+              ? "px-3 py-1.5 text-[13px] leading-[1.65]"
+              : "px-3.5 py-2 text-[14px] leading-[1.7]",
+            isUser
+              ? "bg-foreground text-background font-normal rounded-[18px]"
+              : "bg-muted text-foreground rounded-2xl rounded-tl-sm"
+          )}>
+            {isThinking ? (
+              <div className="flex items-center gap-1 py-0.5">
+                <span className="inline-block w-1 h-1 rounded-full bg-foreground/40 animate-bounce" style={{ animationDelay: '0ms' }} />
+                <span className="inline-block w-1 h-1 rounded-full bg-foreground/40 animate-bounce" style={{ animationDelay: '150ms' }} />
+                <span className="inline-block w-1 h-1 rounded-full bg-foreground/40 animate-bounce" style={{ animationDelay: '300ms' }} />
+              </div>
+            ) : (
+              <div className={cn(
+                "prose prose-sm max-w-full text-left overflow-x-auto",
+                "prose-p:my-2 prose-p:leading-[1.7] prose-li:my-1",
+                isUser ? "prose-p:my-0 prose-p:leading-[1.6] prose-p:text-background prose-strong:text-background prose-li:text-background" : "dark:prose-invert prose-p:text-foreground prose-strong:text-foreground prose-li:text-foreground",
+                "prose-headings:font-semibold prose-headings:tracking-tight prose-strong:font-semibold",
+                "prose-table:text-[13px] prose-table:border-collapse prose-table:my-3 prose-table:min-w-[200px]",
+                "prose-th:px-2.5 prose-th:py-1.5 prose-th:text-left prose-th:font-semibold prose-th:bg-primary/5 prose-th:border prose-th:border-border prose-th:whitespace-nowrap",
+                "prose-td:px-2.5 prose-td:py-1.5 prose-td:border prose-td:border-border",
+                "prose-thead:border-b-2 prose-thead:border-primary/20",
+                "prose-code:before:content-none prose-code:after:content-none prose-code:text-[12.5px] prose-code:font-normal prose-code:bg-muted prose-code:px-1.5 prose-code:py-0.5 prose-code:rounded-[5px]",
+                "prose-pre:bg-muted prose-pre:border prose-pre:border-border prose-pre:rounded-[10px]",
+                // KaTeX display math spacing
+                "prose-[.katex-display]:my-2 prose-[.katex-display]:overflow-x-auto",
+              )}>
+                {streaming ? (
+                  <>
+                    <StreamingText content={isUser ? msg.content : stripStreamingCitations(imageStream?.text ?? msg.content)} />
+                    {imageStream?.pending && <DarkroomImagePending />}
+                  </>
+                ) : <MarkdownContent content={msg.content} components={markdownComponents} {...citedMarkdown} />}
+              </div>
+            )}
+          </div>
+
+          {isUser && <NoteAttachments attachments={msg.metadata?.note_attachments} />}
+          {!isUser && !isThinking && <NoteSources sources={msg.metadata?.note_sources} content={msg.content} />}
+          {workbench && citations.length > 0 && (
+            <div className="um-wb-citations w-full">
+              <div className="inline-flex max-w-full flex-wrap items-center gap-2 rounded-full border border-border/70 bg-secondary/45 px-2.5 py-1 transition-colors hover:border-border">
+                <div className="flex items-center -space-x-1.5" role="group" aria-label={t('引用来源')}>
+                  {citations.slice(0, MAX_VISIBLE_SOURCE_CHIPS).map((citation, chipIdx) => {
+                    const isHighlighted = hoveredCitationKey === citation.cite_key;
+                    const tone = SOURCE_CHIP_TONES[Math.abs((citation.index ?? chipIdx + 1) - 1) % SOURCE_CHIP_TONES.length];
+                    return (
+                      <button
+                        key={citation.cite_key}
+                        type="button"
+                        className={cn(
+                          'um-source-chip relative inline-flex h-5 w-5 items-center justify-center rounded-full border text-[10px] font-semibold ring-2 ring-background transition-[transform,box-shadow] duration-150',
+                          tone,
+                        )}
+                        data-highlighted={isHighlighted ? 'true' : 'false'}
+                        title={`${citation.source_title}${citation.locator_label ? ` · ${citation.locator_label}` : ''}`}
+                        aria-label={`${citation.index}. ${citation.source_title}`}
+                        onMouseEnter={() => setHoveredCitationKey(citation.cite_key)}
+                        onMouseLeave={() => setHoveredCitationKey(prev => (prev === citation.cite_key ? null : prev))}
+                        onFocus={() => setHoveredCitationKey(citation.cite_key)}
+                        onBlur={() => setHoveredCitationKey(prev => (prev === citation.cite_key ? null : prev))}
+                        onClick={() => setCitationsOpen(open => !open)}
+                      >
+                        {citation.index}
+                      </button>
+                    );
+                  })}
+                  {citations.length > MAX_VISIBLE_SOURCE_CHIPS && (
+                    <span className="relative inline-flex h-5 min-w-5 items-center justify-center rounded-full border border-border bg-muted px-1 text-[10px] font-medium text-muted-foreground ring-2 ring-background">
+                      +{citations.length - MAX_VISIBLE_SOURCE_CHIPS}
+                    </span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
+                  aria-expanded={citationsOpen}
+                  aria-controls={citationsPanelId}
+                  onClick={() => setCitationsOpen(open => !open)}
+                >
+                  <span>{t('引用来源 ({0})', { 0: citations.length })}</span>
+                  <CaretDown
+                    size={12}
+                    weight="bold"
+                    aria-hidden="true"
+                    className={cn('transition-transform duration-200', citationsOpen && 'rotate-180')}
+                  />
+                </button>
+              </div>
+              <section
+                id={citationsPanelId}
+                className="um-grid-collapse w-full"
+                data-open={citationsOpen ? 'true' : 'false'}
+                aria-hidden={!citationsOpen}
+                inert={!citationsOpen || undefined}
+              >
+                <div>
+                  <div className="flex flex-wrap gap-1.5 pt-2">
+                    {citations.map(citation => <CitationPill key={citation.cite_key} citation={citation} {...workbench} />)}
+                  </div>
+                </div>
+              </section>
             </div>
           )}
-        </div>
 
-        {isUser && <NoteAttachments attachments={msg.metadata?.note_attachments} />}
-      {!isUser && !isThinking && <NoteSources sources={msg.metadata?.note_sources} content={msg.content} />}
-        {workbench && citations.length > 0 && <details className="um-wb-citations">
-          <summary>{t('引用来源 ({0})', { 0: citations.length })}</summary>
-          <div>{citations.map(citation => <CitationPill key={citation.cite_key} citation={citation} {...workbench} />)}</div>
-        </details>}
-
-        {/* Feedback row — 始终占位，hover 时显示，避免 layout shift */}
-        <div className={cn(
-          "flex items-center gap-0.5 mt-0.5 h-5 transition-opacity duration-150",
-          showFeedback && hover ? "opacity-100" : "opacity-0 pointer-events-none",
-          native && showFeedback && 'um-agent-feedback',
-        )}>
-          <button
-            onClick={() => handleFeedback(true)}
-            className={cn(
-              "p-0.5 rounded transition-colors",
-              feedback === true
-                ? "text-green-500"
-                : "text-muted-foreground/30 hover:text-green-500/70",
-            )}
-            title={t('有帮助')}
-            aria-label={t('有帮助')}
-            aria-pressed={feedback === true}
-          >
-            <ThumbsUp className="h-3 w-3" weight={feedback === true ? "fill" : "regular"} />
-          </button>
-          <button
-            onClick={() => handleFeedback(false)}
-            className={cn(
-              "p-0.5 rounded transition-colors",
-              feedback === false
-                ? "text-red-400"
-                : "text-muted-foreground/30 hover:text-red-400/70",
-            )}
-            title={t('不满意')}
-            aria-label={t('不满意')}
-            aria-pressed={feedback === false}
-          >
-            <ThumbsDown className="h-3 w-3" weight={feedback === false ? "fill" : "regular"} />
-          </button>
+          {/* Feedback row — 始终占位，hover 时显示，避免 layout shift */}
+          <div className={cn(
+            "flex items-center gap-0.5 mt-0.5 h-5 transition-opacity duration-150",
+            showFeedback && hover ? "opacity-100" : "opacity-0 pointer-events-none",
+            native && showFeedback && 'um-agent-feedback',
+          )}>
+            <button
+              onClick={() => handleFeedback(true)}
+              className={cn(
+                "p-0.5 rounded transition-colors",
+                feedback === true
+                  ? "text-green-500"
+                  : "text-muted-foreground/30 hover:text-green-500/70",
+              )}
+              title={t('有帮助')}
+              aria-label={t('有帮助')}
+              aria-pressed={feedback === true}
+            >
+              <ThumbsUp className="h-3 w-3" weight={feedback === true ? "fill" : "regular"} />
+            </button>
+            <button
+              onClick={() => handleFeedback(false)}
+              className={cn(
+                "p-0.5 rounded transition-colors",
+                feedback === false
+                  ? "text-red-400"
+                  : "text-muted-foreground/30 hover:text-red-400/70",
+              )}
+              title={t('不满意')}
+              aria-label={t('不满意')}
+              aria-pressed={feedback === false}
+            >
+              <ThumbsDown className="h-3 w-3" weight={feedback === false ? "fill" : "regular"} />
+            </button>
+          </div>
         </div>
-      </div>
+      </CitationHighlightProvider>
     </div>
   );
 });

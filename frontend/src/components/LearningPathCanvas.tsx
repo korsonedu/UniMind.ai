@@ -1,4 +1,4 @@
-import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, ArrowRight, BookOpen, CaretDown, Check, Clock, NotePencil, Paperclip, PushPin, TreeStructure } from '@phosphor-icons/react';
 import { Link } from 'react-router-dom';
@@ -9,6 +9,7 @@ import { uniqueBlockSourceAlignments } from '@/lib/blockStudyResources';
 import { getBlockResources, getKnowledgeBuildDetail, KNOWLEDGE_MICRO_LESSONS_ENABLED } from '@/lib/knowledgeBuilderApi';
 import { adaptKnowledgeTree, deriveBlockStates } from '@/lib/knowledgeBuilderLayout';
 import { isInterestLearning } from '@/lib/learningPolicy';
+import { MOTION_SPRING, prefersReducedMotion } from '@/lib/motion';
 import { getProjectGraphState } from '@/lib/projectKnowledgeGraph';
 import { queryKeys } from '@/lib/queryKeys';
 import { failedLearningTask, findRemedialTask, passedLearningTask, playableLearningTask, stageAtoms, type LearningBuilderAtom, type LearningKnowledgeNode, type LearningKnowledgeVersion, type LearningResource, type LearningStage, type LearningTask, type ProjectLearning } from '@/lib/projectLearning';
@@ -234,12 +235,19 @@ export function LearningPathCanvas({ workspace, messages, conversationId, onOpen
   const { project, query, taskQuery, tasks, openingProject, busy, view, show, sidebar,
     completedStages, nextStage, allDone, act, ask, locateStage, openTask, backFromTask, prefill, refresh, setupSample } = workspace;
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const [hoveredStageKey, setHoveredStageKey] = useState<string | null>(null);
+  const [highlightedStageKey, setHighlightedStageKey] = useState<string | null>(null);
   const [appliedStage, setAppliedStage] = useState<{ id: string }>();
   const [selection, setSelection] = useState<{ projectId: number; versionId: number; nodeId: string }>();
   const [studySelection, setStudySelection] = useState<StudySelection>();
   const [fallbackNow] = useState(() => Date.now());
   const scroll = useRef<HTMLDivElement>(null);
   const returnScroll = useRef(0);
+  const stagesWrapRef = useRef<HTMLDivElement>(null);
+  const stageBgRef = useRef<HTMLDivElement>(null);
+  const stageStopRefs = useRef<Map<string, HTMLLIElement>>(new Map());
+  const stageRafRef = useRef<number | null>(null);
+  const stageBgMountedRef = useRef(false);
   const blockLocation = view.kind === 'block' ? view.block : undefined;
   const stageLocation = view.kind === 'path' ? view.stage : undefined;
   const locatedStageId = stageLocation && appliedStage !== stageLocation ? stageLocation.id : undefined;
@@ -288,6 +296,77 @@ export function LearningPathCanvas({ workspace, messages, conversationId, onOpen
   };
   const courses = useMemo(() => project && sidebar.visible ? conversationCourses(messages, project, conversationId, tasks) : [],
     [messages, project, conversationId, tasks, sidebar.visible]);
+
+  const stagesForBackdrop = useMemo(
+    () => (proposal ? pending?.stages ?? [] : project?.plan.stages ?? []),
+    [pending?.stages, project?.plan.stages, proposal],
+  );
+  const activeStageBackdropKey = useMemo(() => {
+    if (!project || !stagesForBackdrop.length) return null;
+    const entries = stagesForBackdrop.map((stage, index) => {
+      const key = stageKey(project.project_id, stage.id, proposal, visibleVersionId);
+      const isCurrent = !proposal && stage.id === nextStage?.id && project.status === 'active';
+      const isOpen = stage.id === locatedStageId || (expanded[key] ?? (proposal ? index === 0 : isCurrent));
+      return { key, isOpen };
+    });
+    if (hoveredStageKey && entries.some(item => item.key === hoveredStageKey)) return hoveredStageKey;
+    if (highlightedStageKey && entries.some(item => item.key === highlightedStageKey && item.isOpen)) return highlightedStageKey;
+    return entries.find(item => item.isOpen)?.key ?? null;
+  }, [expanded, highlightedStageKey, hoveredStageKey, locatedStageId, nextStage?.id, project, proposal, stagesForBackdrop, visibleVersionId]);
+
+  const syncStageBackdrop = useCallback((instant: boolean) => {
+    const wrap = stagesWrapRef.current;
+    const bg = stageBgRef.current;
+    if (!wrap || !bg) return;
+    const activeRow = activeStageBackdropKey ? stageStopRefs.current.get(activeStageBackdropKey) : null;
+    if (!activeRow) {
+      bg.style.opacity = '0';
+      return;
+    }
+    const cr = wrap.getBoundingClientRect();
+    const tr = activeRow.getBoundingClientRect();
+    if (tr.height === 0) return;
+    const noAnim = instant || prefersReducedMotion();
+    bg.style.opacity = '1';
+    bg.style.transition = noAnim
+      ? 'none'
+      : `transform 300ms ${MOTION_SPRING}, height 120ms linear, opacity 180ms ease`;
+    bg.style.height = `${tr.height + 8}px`;
+    bg.style.transform = `translateY(${tr.top - cr.top - wrap.clientTop - 4}px)`;
+  }, [activeStageBackdropKey]);
+
+  useLayoutEffect(() => {
+    if (!stageBgMountedRef.current || prefersReducedMotion()) {
+      syncStageBackdrop(true);
+      stageBgMountedRef.current = true;
+      return;
+    }
+    if (stageRafRef.current !== null) cancelAnimationFrame(stageRafRef.current);
+    const start = performance.now();
+    const track = (now: number) => {
+      syncStageBackdrop(false);
+      if (now - start < 360) {
+        stageRafRef.current = requestAnimationFrame(track);
+      } else {
+        stageRafRef.current = null;
+      }
+    };
+    stageRafRef.current = requestAnimationFrame(track);
+    return () => {
+      if (stageRafRef.current !== null) {
+        cancelAnimationFrame(stageRafRef.current);
+        stageRafRef.current = null;
+      }
+    };
+  }, [activeStageBackdropKey, expanded, syncStageBackdrop]);
+
+  useEffect(() => {
+    const wrap = stagesWrapRef.current;
+    if (!wrap || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => syncStageBackdrop(true));
+    ro.observe(wrap);
+    return () => ro.disconnect();
+  }, [syncStageBackdrop, view.kind]);
 
   if (openingProject || (query.fetchStatus === 'fetching' && !project)) return <p className="um-path-loading" role="status">{t('正在打开学习项目…')}</p>;
   if (query.isError && !project) return <p className="um-path-loading" role="alert">{t('学习安排暂时无法读取。')} <button className="um-agent-button" onClick={() => void query.refetch()}>{t('重试')}</button></p>;
@@ -445,7 +524,9 @@ export function LearningPathCanvas({ workspace, messages, conversationId, onOpen
           {proposalVersion.isEnabled && proposalVersion.isError && <p role="alert">{t('这个版本暂时无法读取。')}{' '}
             <button type="button" className="um-agent-button" onClick={() => void proposalVersion.refetch()}>{t('重试')}</button>
           </p>}
-          {!!visibleStages.length && <ol className="um-path-stages" role="list" aria-label={t('学习阶段')}>{visibleStages.map((stage, index) => {
+          {!!visibleStages.length && <div ref={stagesWrapRef} className="um-shared-accordion" onMouseLeave={() => setHoveredStageKey(null)}>
+            <div ref={stageBgRef} aria-hidden="true" className="um-shared-accordion-bg" style={{ opacity: 0, left: -5, right: -5, borderRadius: '16px' }} />
+            <ol className="um-path-stages relative z-10" role="list" aria-label={t('学习阶段')}>{visibleStages.map((stage, index) => {
             const status = state(stage);
             const stageTasks = activeTasks.filter(task => task.stage_id === stage.id);
             const stagePractice = stageTasks.filter(task => !hasSubmittedAnswer(task));
@@ -464,13 +545,19 @@ export function LearningPathCanvas({ workspace, messages, conversationId, onOpen
               && !(latestFailedTask ? stagePlayableTask : stageTasks.some(playableLearningTask));
             const key = stageKey(project.project_id, stage.id, proposal, visibleVersionId);
             const isOpen = stage.id === locatedStageId || (expanded[key] ?? (proposal ? index === 0 : isCurrent));
-            return <li key={key} className="um-path-stop" data-state={status} data-current={isCurrent} data-stage-id={stage.id}>
+            return <li key={key} ref={el => {
+              if (el) stageStopRefs.current.set(key, el);
+              else stageStopRefs.current.delete(key);
+            }} onMouseEnter={() => setHoveredStageKey(key)} onFocus={() => setHighlightedStageKey(key)} className="um-path-stop" data-state={status} data-current={isCurrent} data-stage-id={stage.id}>
               <span className="um-path-stage-number" aria-hidden="true">
                 {status === 'passed' ? <Check size={14} weight="bold" /> : index + 1}
               </span>
               <details className="um-path-stage" open={isOpen} onToggle={event => {
                 const open = event.currentTarget.open;
-                if (open !== isOpen) setExpanded(previous => ({ ...previous, [key]: open }));
+                if (open !== isOpen) {
+                  setExpanded(previous => ({ ...previous, [key]: open }));
+                  if (open) setHighlightedStageKey(key);
+                }
               }}>
                 <summary aria-current={isCurrent ? 'step' : undefined}>
                   <span className="um-path-stage-heading"><strong>{stage.title}</strong>
@@ -524,7 +611,8 @@ export function LearningPathCanvas({ workspace, messages, conversationId, onOpen
                 </div>
               </details>
             </li>;
-          })}</ol>}
+          })}</ol>
+          </div>}
           {!proposal && !!otherSubmissions.length && <details className="um-path-disclosure">
             <summary>{t('其他作答')}<CaretDown size={14} /></summary>
             <div className="um-path-disclosure-items">{otherSubmissions.map(item => <TaskRow key={item.id} task={item} openTask={openPathTask} />)}</div>

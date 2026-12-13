@@ -13,6 +13,9 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } 
 import { Label } from '@/components/ui/label';
 import { Checkbox } from '@/components/ui/checkbox';
 import { PageWrapper } from '@/components/PageWrapper';
+import { OdometerNumber } from '@/components/ui/odometer-number';
+import { SegmentedControl } from '@/components/ui/segmented-control';
+import { MOTION_SPRING, prefersReducedMotion } from '@/lib/motion';
 import { toast } from "sonner";
 import api from '@/lib/api';
 
@@ -169,6 +172,22 @@ export const TestLadder: React.FC = () => {
     } finally { setIsSubmitting(false); }
   };
 
+  const renderMemorixStat = (value: number | null | undefined) =>
+    loadingStates.goals || typeof value !== 'number' || !Number.isFinite(value)
+      ? '—'
+      : <OdometerNumber value={value} />;
+
+  const ratioByPreference: Record<string, number> = {
+    balanced: 0.5,
+    new_first: 0.25,
+    review_first: 0.75,
+  };
+  const reviewRatio = ratioByPreference[preference] ?? 0.5;
+  const reviewPercent = Math.round(reviewRatio * 100);
+  const newPercent = 100 - reviewPercent;
+  const ratioTrackLen = 196;
+  const reducedMotion = prefersReducedMotion();
+
   return (
     <PageWrapper title={t('习题训练')}>
       <div className="um-practice-home">
@@ -188,7 +207,7 @@ export const TestLadder: React.FC = () => {
               </DialogContent>
             </Dialog>
           </div>
-          <dl className="um-memorix-stats" aria-label={t('复习状态')}><div><dt>{t('今日待复习')}</dt><dd>{loadingStates.goals ? '—' : goals.review_goal}<small> {t('题')}</small></dd></div><div><dt>{t('接近遗忘')}</dt><dd>{loadingStates.goals ? '—' : goals.at_risk_count || 0}<small> {t('题')}</small></dd></div><div><dt>{t('尚未练习')}</dt><dd>{loadingStates.goals ? '—' : goals.new_questions}<small> {t('题')}</small></dd></div></dl>
+          <dl className="um-memorix-stats" aria-label={t('复习状态')}><div><dt>{t('今日待复习')}</dt><dd>{renderMemorixStat(goals.review_goal)}<small> {t('题')}</small></dd></div><div><dt>{t('接近遗忘')}</dt><dd>{renderMemorixStat(goals.at_risk_count)}<small> {t('题')}</small></dd></div><div><dt>{t('尚未练习')}</dt><dd>{renderMemorixStat(goals.new_questions)}<small> {t('题')}</small></dd></div></dl>
         </section>}
         <section className="um-practice-setup" aria-label={t('练习设置')}>
         <header className="um-practice-heading"><div><h2>{t('本轮训练')}</h2><p>{loadingStates.goals ? t('正在读取练习建议…') : t('建议 {0} 题，预计 {1} 分钟，含 {2} 题薄弱强化。', { 0: goals.recommended_questions, 1: goals.estimated_minutes, 2: goals.weak_focus_count })}</p></div><div className="um-practice-heading-actions"><Button variant="ghost" onClick={() => navigate('/tests/history')}>{t('最近练习')}<ArrowRight size={15} /></Button><Button variant="ghost" onClick={() => navigate('/tests/review')}>{t('错题复盘')}<ArrowRight size={15} /></Button></div></header>
@@ -208,7 +227,7 @@ export const TestLadder: React.FC = () => {
 
             <div className="um-practice-subject"><span className="um-practice-label">{t('学科范围')}</span><Popover><PopoverTrigger asChild><Button variant="outline" aria-label={t('选择学科')}>{selectedSubIds.length ? t('已选 {0} 个学科', { 0: selectedSubIds.length }) : t('全部学科')}<CaretDown size={14} /></Button></PopoverTrigger><PopoverContent className="um-practice-popover" align="start"><h2>{t('学科范围')}</h2>{subjectList.map((subject: { id: number; name: string }) => <Label key={subject.id}><Checkbox checked={selectedSubIds.includes(subject.id)} onCheckedChange={checked => setSelectedSubIds(prev => checked ? [...prev, subject.id] : prev.filter(id => id !== subject.id))} />{subject.name}</Label>)}{!subjectList.length && <p>{t('暂无可选学科')}</p>}{selectedSubIds.length > 0 && <Button variant="ghost" onClick={() => setSelectedSubIds([])}>{t('清除筛选')}</Button>}</PopoverContent></Popover></div>
           </div>
-          <div className="um-practice-start"><div><span className="um-practice-label">{t('练习偏好')}</span><div className="um-practice-preference" role="group" aria-label={t('练习偏好')}>{[{ value: 'balanced', label: t('均衡') }, { value: 'new_first', label: t('偏新题') }, { value: 'review_first', label: t('偏复习') }].map(item => <button type="button" key={item.value} aria-pressed={preference === item.value} onClick={() => setExperience({ practicePreference: item.value as typeof preference })}>{item.label}</button>)}</div></div><Button onClick={startTest} disabled={starting || loadingStates.goals} className="um-practice-primary">{starting ? t('正在读取题目…') : t('开始练习')}<ArrowRight size={15} /></Button></div>
+          <div className="um-practice-start"><div><span className="um-practice-label">{t('练习偏好')}</span><SegmentedControl className="um-practice-preference" buttonClassName="!bg-transparent !shadow-none" roleMode="group" ariaLabel={t('练习偏好')} value={preference} onChange={value => setExperience({ practicePreference: value as typeof preference })} options={[{ value: 'balanced', label: t('均衡') }, { value: 'new_first', label: t('偏新题') }, { value: 'review_first', label: t('偏复习') }]} /><div className="mt-1.5 flex flex-col gap-1" aria-label={t('复习与新题配比')}><svg viewBox="0 0 200 10" className="h-2.5 w-full overflow-visible" aria-hidden="true"><line x1="2" y1="5" x2="198" y2="5" stroke="hsl(var(--unimind-blue) / 0.35)" strokeWidth="2.5" strokeDasharray="4 4" strokeLinecap="round" /><line x1="2" y1="5" x2="198" y2="5" stroke="hsl(var(--unimind-blue))" strokeWidth="2.5" strokeLinecap="round" strokeDasharray={ratioTrackLen} strokeDashoffset={ratioTrackLen * (1 - reviewRatio)} style={{ transition: reducedMotion ? 'none' : `stroke-dashoffset 420ms ${MOTION_SPRING}` }} /><circle cx="0" cy="5" r="3" fill="hsl(var(--unimind-blue))" style={{ transform: `translateX(${2 + ratioTrackLen * reviewRatio}px)`, transition: reducedMotion ? 'none' : `transform 420ms ${MOTION_SPRING}` }} /></svg><div className="flex items-center justify-between gap-3 text-[11px] leading-none text-muted-foreground tabular-nums"><span className="inline-flex items-center gap-1.5"><span className="inline-block h-0.5 w-2.5 rounded-full bg-[hsl(var(--unimind-blue))]" aria-hidden="true" />{t('复习')} <OdometerNumber value={reviewPercent} />%</span><span className="inline-flex items-center gap-1.5">{t('新题')} <OdometerNumber value={newPercent} />%<span className="inline-block h-0 w-3 border-t-2 border-dashed border-[hsl(var(--unimind-blue)/0.55)]" aria-hidden="true" /></span></div></div></div><Button onClick={startTest} disabled={starting || loadingStates.goals} className="um-practice-primary">{starting ? t('正在读取题目…') : t('开始练习')}<ArrowRight size={15} /></Button></div>
         </section>
         {/* Modularized Assessment Flow */}
         <AssessmentDialog 

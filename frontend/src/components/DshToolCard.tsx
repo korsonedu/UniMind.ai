@@ -2,6 +2,7 @@ import { t, useLocale } from '@/i18n';
 import { DshActionCard, type ActionPayload } from './DshActionCard';
 import { Link } from 'react-router-dom';
 import { InlineVisualCard } from '@/components/InlineVisualCard';
+import { SharedAccordion } from '@/components/ui/accordion';
 import type { VisualData } from '@/pages/xiaoyu/visuals';
 import { PracticeResultCard, type PracticeResultPayload } from '@/pages/xiaoyu/visuals/PracticeResultCard';
 
@@ -20,7 +21,18 @@ export function DshToolCard({ card }: { card: DshCard }) {
         <p className="text-xs text-muted-foreground">{question.kp_name} {question.id ? `· #${question.id}` : ''}</p>
         <p className="whitespace-pre-wrap">{question.text}</p>
         {question.options && Object.entries(question.options).map(([key, value]) => <p key={key} className="text-foreground/60">{Array.isArray(question.options) ? String.fromCharCode(65 + Number(key)) : key}．{String(value)}</p>)}
-        {question.answer && <details><summary className="cursor-pointer text-xs text-muted-foreground">{t('参考答案')}</summary><p className="whitespace-pre-wrap pt-2">{question.answer}</p></details>}
+        {question.answer && (
+          <SharedAccordion
+            className="pt-1"
+            triggerClassName="px-3 py-2 text-xs font-medium text-muted-foreground hover:text-foreground"
+            contentClassName="px-3 pb-2.5 text-sm text-foreground"
+            items={[{
+              id: `answer-${question.id ?? index}`,
+              trigger: t('参考答案'),
+              content: <p className="whitespace-pre-wrap pt-1">{question.answer}</p>,
+            }]}
+          />
+        )}
       </div>)}
       {!questions.length && <p className="text-sm text-muted-foreground">{t('暂无匹配题目。')}</p>}
       <p className="text-xs text-muted-foreground/80">{t('只读题目预览；作答与批改请进入习题训练。')}</p>
