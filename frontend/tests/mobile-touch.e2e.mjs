@@ -34,6 +34,7 @@ const fixtures = {
   '/api/ai/bots/': [{ id: 1, name: '小宇', bot_type: 'planner', institution: null, is_active: true }],
   '/api/ai/history/': [],
   '/api/ai/projects/': [],
+  '/api/ai/project-sections/': [],
   '/api/notes/items/': [note],
   '/api/notes/notebooks/': [],
   '/api/notes/tags/': [],

@@ -6,34 +6,40 @@ import { formatApiErrorToast } from '@/lib/apiError';
 import { uploadWorkbenchSources } from '@/lib/workbenchApi';
 import type { ConversationSession } from './useAgentConversation';
 
-export interface ConversationProject { id: number; name: string; instructions: string; }
+export interface ProjectSection { id: number; name: string; }
+export interface ConversationProject { id: number; name: string; instructions: string; section_id: number | null; }
 export interface ConversationProjectControls {
   projects: ConversationProject[];
+  sections: ProjectSection[];
   projectId: number | null;
   open: (id: number) => void;
   pending: boolean;
   uploadProgress: number | null;
   error: boolean;
   reload: () => void;
-  create: (name: string, instructions: string, planning: boolean, files: File[]) => Promise<boolean>;
+  create: (name: string, instructions: string, planning: boolean, files: File[], sectionId?: number) => Promise<boolean>;
   update: (id: number, name: string, instructions: string) => Promise<boolean>;
   remove: (id: number) => Promise<boolean>;
+  saveSection: (name: string, id?: number) => Promise<boolean>;
+  removeSection: (id: number) => Promise<boolean>;
+  moveProject: (id: number, sectionId: number | null) => Promise<boolean>;
 }
 
 export function useConversationProjects(enabled: boolean, projectId: number | null, setProjectId: Dispatch<SetStateAction<number | null>>, setSessions: Dispatch<SetStateAction<ConversationSession[]>>, openProject: (id: number, conversationId?: string, draft?: string) => Promise<void>): ConversationProjectControls {
   useLocale();
   const [projects, setProjects] = useState<ConversationProject[]>([]);
+  const [sections, setSections] = useState<ProjectSection[]>([]);
   const [pending, setPending] = useState(false);
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [error, setError] = useState(false);
-  const reload = useCallback(() => {
-
-    return api.get<ConversationProject[]>('/ai/projects/').then((response) => {
-      setProjects(response.data);
-      setError(false);
-    })
-      .catch(() => { setError(true); });
-  }, []);
+  const reload = useCallback(() => Promise.all([
+    api.get<ConversationProject[]>('/ai/projects/'),
+    api.get<ProjectSection[]>('/ai/project-sections/'),
+  ]).then(([projectList, sectionList]) => {
+    setProjects(projectList.data);
+    setSections(sectionList.data);
+    setError(false);
+  }).catch(() => { setError(true); }), []);
   useEffect(() => { if (enabled) void reload(); }, [enabled, reload]);
 
   const uploadFiles = async (id: number, files: File[]) => {
@@ -49,38 +55,56 @@ export function useConversationProjects(enabled: boolean, projectId: number | nu
     }
   };
 
-  const save = async (name: string, instructions: string, id?: number, planning = false, files?: File[]) => {
-    if (pending || !name.trim()) return false;
+  const mutate = async (action: () => Promise<void>, errorMessage: string) => {
+    if (pending) return false;
     setPending(true);
     try {
-      const response = id === undefined
-        ? await api.post<ConversationProject>('/ai/projects/', { name: name.trim(), instructions: instructions.trim(), planning_enabled: planning })
-        : await api.patch<ConversationProject>(`/ai/projects/${id}/`, { name: name.trim(), instructions: instructions.trim() });
-      setProjects(previous => id === undefined ? [...previous, response.data] : previous.map(project => project.id === id ? response.data : project));
-      if (id === undefined) {
-        if (files?.length) await uploadFiles(response.data.id, files);
-        await openProject(response.data.id, undefined, instructions.trim());
-      }
+      await action();
       return true;
-    } catch { toast.error(t('项目保存失败，请重试')); return false; }
+    } catch { toast.error(errorMessage); return false; }
     finally { setPending(false); }
   };
+  const patchProject = (id: number, patch: Partial<Pick<ConversationProject, 'name' | 'instructions' | 'section_id'>>) => mutate(async () => {
+    const { data } = await api.patch<ConversationProject>(`/ai/projects/${id}/`, patch);
+    setProjects(previous => previous.map(project => project.id === id ? data : project));
+  }, t('项目保存失败，请重试'));
+
   return {
-    projects, projectId, pending, uploadProgress, error, reload, open: id => { void openProject(id); },
-    create: (name, instructions, planning, files) => save(name, instructions, undefined, planning, files),
-    update: (id, name, instructions) => save(name, instructions, id),
-    remove: async id => {
-      if (pending) return false;
-      setPending(true);
-      try {
-        await api.delete(`/ai/projects/${id}/`);
-        setProjects(previous => previous.filter(project => project.id !== id));
-        setSessions(previous => previous.filter(session => session.projectId !== id));
-        setProjectId(previous => previous === id ? null : previous);
-        toast.success(t('项目及其中的对话已删除'));
-        return true;
-      } catch { toast.error(t('项目删除失败，请重试')); return false; }
-      finally { setPending(false); }
+    projects, sections, projectId, pending, uploadProgress, error, reload, open: id => { void openProject(id); },
+    create: async (name, instructions, planning, files, sectionId) => {
+      if (!name.trim()) return false;
+      return mutate(async () => {
+        const { data } = await api.post<ConversationProject>('/ai/projects/', {
+          name: name.trim(), instructions: instructions.trim(), planning_enabled: planning, section_id: sectionId,
+        });
+        setProjects(previous => [...previous, data]);
+        if (files.length) await uploadFiles(data.id, files);
+        await openProject(data.id, undefined, instructions.trim());
+      }, t('项目保存失败，请重试'));
     },
+    update: async (id, name, instructions) => {
+      if (!name.trim()) return false;
+      return patchProject(id, { name: name.trim(), instructions: instructions.trim() });
+    },
+    moveProject: (id, sectionId) => patchProject(id, { section_id: sectionId }),
+    remove: id => mutate(async () => {
+      await api.delete(`/ai/projects/${id}/`);
+      setProjects(previous => previous.filter(project => project.id !== id));
+      setSessions(previous => previous.filter(session => session.projectId !== id));
+      setProjectId(previous => previous === id ? null : previous);
+      toast.success(t('项目及其中的对话已删除'));
+    }, t('项目删除失败，请重试')),
+    saveSection: (name, id) => mutate(async () => {
+      const payload = { name: name.trim() };
+      const { data } = id === undefined
+        ? await api.post<ProjectSection>('/ai/project-sections/', payload)
+        : await api.patch<ProjectSection>(`/ai/project-sections/${id}/`, payload);
+      setSections(previous => id === undefined ? [...previous, data] : previous.map(section => section.id === id ? data : section));
+    }, t('分区保存失败，请重试')),
+    removeSection: id => mutate(async () => {
+      await api.delete(`/ai/project-sections/${id}/`);
+      setSections(previous => previous.filter(section => section.id !== id));
+      setProjects(previous => previous.map(project => project.section_id === id ? { ...project, section_id: null } : project));
+    }, t('分区删除失败，请重试')),
   };
 }

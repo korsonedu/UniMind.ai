@@ -5,6 +5,7 @@ import { FEATURES } from '@/store/useInstitutionStore';
 import { AxiosError } from 'axios';
 import type { DashData } from '@/pages/course-center/types';
 import type { Message } from '@/hooks/useAgentConversation';
+import type { ConversationProject, ProjectSection } from '@/hooks/useConversationProjects';
 import type { ProjectLearning } from '@/lib/projectLearning';
 import { agentDemoScenes, buildDemoHistory, demoSceneForMessage } from './agentDemoFixtures';
 
@@ -101,7 +102,19 @@ history.push(...archivedConversations.flatMap((entry, index): Message[] => {
   const base = { conversation_id: `demo-archive-${index}`, conversation_title: entry[0], timestamp: `${date(entry[3])}T08:00:00Z` };
   return [{ ...base, id: 2000 + index * 2, role: 'user', content: entry[1] }, { ...base, id: 2001 + index * 2, role: 'assistant', content: entry[2] }];
 }));
-const projectFixtures: { projects: { id: number; name: string; instructions: string; planning_enabled?: boolean }[]; assignments: Record<string, number | null> } = JSON.parse(sessionStorage.getItem('unimind-preview-demo-projects') || JSON.stringify({ projects: [{ id: 1, name: '金融学系统复习', instructions: '从已有练习记录出发，连接时间价值、固定收益与货币政策。' }, { id: 2, name: '公司金融专题', instructions: '结合课程进度，巩固资本预算、资本成本与企业价值。' }], assignments: { 'demo-plan': 1, 'demo-bond': 1, 'demo-map': 1, 'demo-practice': 1, 'demo-archive-0': 2, 'demo-archive-1': 2 } }));
+const projectFixtures: {
+  projects: (ConversationProject & { planning_enabled?: boolean })[];
+  sections: ProjectSection[];
+  assignments: Record<string, number | null>;
+} = JSON.parse(sessionStorage.getItem('unimind-preview-demo-projects') || JSON.stringify({
+  projects: [
+    { id: 1, name: '金融学系统复习', instructions: '从已有练习记录出发，连接时间价值、固定收益与货币政策。' },
+    { id: 2, name: '公司金融专题', instructions: '结合课程进度，巩固资本预算、资本成本与企业价值。' },
+  ],
+  assignments: { 'demo-plan': 1, 'demo-bond': 1, 'demo-map': 1, 'demo-practice': 1, 'demo-archive-0': 2, 'demo-archive-1': 2 },
+}));
+projectFixtures.sections ??= [];
+for (const project of projectFixtures.projects) project.section_id ??= null;
 const cardInteractions: { id: number; card_action_url: string; completed: boolean }[] = [];
 const saveProjects = () => sessionStorage.setItem('unimind-preview-demo-projects', JSON.stringify(projectFixtures));
 const previewKnowledge = {
@@ -165,7 +178,15 @@ api.defaults.adapter = async config => {
     case '/notes/notebooks/': data = []; break;
     case '/ai/bots/': data = [{ id: 1, name: '小宇', bot_type: 'planner', avatar: null }]; break;
     case '/ai/history/': data = params.has('conversation_id') ? history.filter(message => message.conversation_id === params.get('conversation_id')) : history; break;
-    case '/ai/projects/': if (config.method === 'post') { const project = { id: Date.now(), name: payload.name, instructions: payload.instructions || '', planning_enabled: payload.planning_enabled === true }; projectFixtures.projects.push(project); saveProjects(); data = project; } else data = projectFixtures.projects; break;
+    case '/ai/project-sections/':
+      if (config.method === 'post') {
+        const section = { id: Date.now(), name: payload.name };
+        projectFixtures.sections.push(section);
+        saveProjects();
+        data = section;
+      } else data = projectFixtures.sections;
+      break;
+    case '/ai/projects/': if (config.method === 'post') { const project = { id: Date.now(), name: payload.name, section_id: payload.section_id ?? null, instructions: payload.instructions || '', planning_enabled: payload.planning_enabled === true }; projectFixtures.projects.push(project); saveProjects(); data = project; } else data = projectFixtures.projects; break;
     case '/ai/dashboard/': data = dashboard; break;
     case '/users/me/checkin/': data = { created: !dashboard.stats.today_checked_in }; if (!dashboard.stats.today_checked_in) dashboard.stats.checkin_streak++; dashboard.stats.today_checked_in = true; break;
     case '/ai/delete-conversation/': history = history.filter(message => message.conversation_id !== payload.conversation_id); delete projectFixtures.assignments[payload.conversation_id]; saveProjects(); break;
@@ -226,10 +247,22 @@ api.defaults.adapter = async config => {
         sessionStorage.setItem('unimind-preview-demo-conversations', JSON.stringify(conversationFixtures));
         saveProjects();
       }
+      else if (/^\/ai\/project-sections\/\d+\/$/.test(path)) {
+        const id = Number(path.split('/')[3]);
+        if (config.method === 'delete') {
+          projectFixtures.sections = projectFixtures.sections.filter(section => section.id !== id);
+          for (const project of projectFixtures.projects) if (project.section_id === id) project.section_id = null;
+        } else {
+          const section = projectFixtures.sections.find(section => section.id === id)!;
+          section.name = payload.name;
+          data = section;
+        }
+        saveProjects();
+      }
       else if (/^\/ai\/projects\/\d+\/$/.test(path)) {
         const id = Number(path.split('/')[3]);
         if (config.method === 'delete') { projectFixtures.projects = projectFixtures.projects.filter(project => project.id !== id); history = history.filter(message => message.conversation_project !== id); Object.entries(projectFixtures.assignments).forEach(([key, value]) => { if (value === id) delete projectFixtures.assignments[key]; }); }
-        else { const project = projectFixtures.projects.find(project => project.id === id)!; project.name = payload.name; project.instructions = payload.instructions || ''; data = project; }
+        else { const project = projectFixtures.projects.find(project => project.id === id)!; data = Object.assign(project, payload); }
         saveProjects();
       }
       else if (/^\/courses\/\d+\/outline\/$/.test(path)) data = { status: 'completed', items: ['课程导入', '利率的基本含义', '名义利率与实际利率', '资金的时间价值', '债券价格与收益率', '期限结构', '风险溢价', '政策利率', '金融市场的联系', '案例讨论', '本节回顾', '思考与练习'].map((title, index) => ({ index, title, timestamp: index * 90, description: index === 0 ? '从一笔未来现金流出发，理解债券估值的思路。' : '' })) };

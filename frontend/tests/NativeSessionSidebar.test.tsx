@@ -11,8 +11,8 @@ import { setLocale } from '@/i18n';
 setLocale('zh-CN');
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
-const project = { id: 91, name: '金融数学', instructions: '' };
-const secondProject = { id: 92, name: '计量经济学', instructions: '' };
+const project = { id: 91, name: '金融数学', instructions: '', section_id: null };
+const secondProject = { id: 92, name: '计量经济学', instructions: '', section_id: null };
 const blockSession: ConversationSession = {
   id: 11, conversationId: 'block-11', projectId: 91, label: '已有知识块对话', lastTime: '', messages: [],
 };
@@ -22,7 +22,8 @@ const generalSession: ConversationSession = {
 
 function renderSidebar(options: Partial<Parameters<typeof NativeSessionSidebar>[0]> = {}, entry = '/xiaoyu') {
   const controls = {
-    projects: [project, secondProject], projectId: project.id, pending: false, uploadProgress: null, error: false,
+    projects: [project, secondProject], sections: [], projectId: project.id, pending: false, uploadProgress: null, error: false,
+    saveSection: vi.fn(), removeSection: vi.fn(), moveProject: vi.fn(),
     open: vi.fn(), reload: vi.fn(), create: vi.fn(), update: vi.fn(), remove: vi.fn(),
   };
   const props = {
@@ -35,6 +36,55 @@ function renderSidebar(options: Partial<Parameters<typeof NativeSessionSidebar>[
 }
 
 describe('NativeSessionSidebar', () => {
+  it('同一分区可以收起多个项目和对话，其他项目保持可见', async () => {
+    const section = { id: 7, name: '专业课' };
+    const extra = { ...project, id: 93, name: '英语' };
+    vi.spyOn(api, 'get').mockResolvedValueOnce({ data: [
+      { ...project, section_id: section.id }, { ...secondProject, section_id: section.id }, extra,
+    ] }).mockResolvedValueOnce({ data: [section] });
+    const { result } = renderHook(() => useConversationProjects(false, project.id, vi.fn(), vi.fn(), vi.fn()));
+    await act(async () => result.current.reload());
+    const create = vi.fn();
+    renderSidebar({ projectControls: { ...result.current, create } });
+    const group = within(screen.getByRole('region', { name: '分区：专业课' }));
+    expect(group.getAllByRole('region')).toHaveLength(2);
+    expect(group.getByRole('button', { name: generalSession.label })).toBeTruthy();
+    fireEvent.click(group.getByRole('button', { name: section.name }));
+    expect(group.queryByRole('region')).toBeNull();
+    expect(screen.getByRole('region', { name: '项目：英语' })).toBeTruthy();
+    fireEvent.click(group.getByRole('button', { name: '在分区「专业课」中新建项目' }));
+    const dialog = within(screen.getByRole('dialog', { name: '新建项目' }));
+    fireEvent.change(dialog.getByLabelText('项目名称'), { target: { value: '公司金融' } });
+    fireEvent.click(dialog.getByRole('button', { name: '创建项目' }));
+    expect(create).toHaveBeenCalledWith('公司金融', '', false, [], section.id);
+  });
+
+  it('移动项目只提交分区编号；失败不改变归属，删除分区保留原项目和会话', async () => {
+    const section = { id: 7, name: '复习' };
+    const grouped = { ...project, section_id: section.id };
+    const setSessions = vi.fn();
+    const open = vi.fn();
+    const { result } = renderHook(() => useConversationProjects(false, project.id, vi.fn(), setSessions, open));
+    vi.spyOn(api, 'get').mockResolvedValueOnce({ data: [project] }).mockResolvedValueOnce({ data: [] });
+    vi.spyOn(api, 'post').mockResolvedValueOnce({ data: section });
+    const patch = vi.spyOn(api, 'patch').mockResolvedValueOnce({ data: grouped }).mockRejectedValueOnce(new Error('offline'));
+    const remove = vi.spyOn(api, 'delete').mockResolvedValueOnce({});
+    vi.spyOn(toast, 'error').mockReturnValue(1);
+    await act(async () => result.current.reload());
+    await act(async () => { await result.current.saveSection(section.name); });
+    expect(result.current.sections).toEqual([section]);
+    await act(async () => { await result.current.moveProject(project.id, section.id); });
+    expect(patch).toHaveBeenCalledWith('/ai/projects/91/', { section_id: section.id });
+    await act(async () => { expect(await result.current.moveProject(project.id, null)).toBe(false); });
+    expect(result.current.projects).toEqual([grouped]);
+    await act(async () => { await result.current.removeSection(section.id); });
+    expect(remove).toHaveBeenCalledExactlyOnceWith('/ai/project-sections/7/');
+    expect(result.current.projects).toEqual([project]);
+    expect(result.current.sections).toEqual([]);
+    expect(setSessions).not.toHaveBeenCalled();
+    expect(open).not.toHaveBeenCalled();
+  });
+
   it('新建项目只需名称，规划入口自动保留规划设置', async () => {
     const { projectControls } = renderSidebar({ claimMenuRequest: () => true }, '/xiaoyu?new=project&planning=1');
     const dialog = within(await screen.findByRole('dialog', { name: '新建项目' }));
@@ -43,7 +93,7 @@ describe('NativeSessionSidebar', () => {
     expect(create.disabled).toBe(true);
     fireEvent.change(dialog.getByLabelText('项目名称'), { target: { value: '公司金融' } });
     fireEvent.click(create);
-    expect(projectControls.create).toHaveBeenCalledExactlyOnceWith('公司金融', '', true, []);
+    expect(projectControls.create).toHaveBeenCalledExactlyOnceWith('公司金融', '', true, [], undefined);
   });
 
   it('选取和拖入的多份资料可移除，提交时只上传到新项目', async () => {

@@ -11,7 +11,10 @@ from .views import (
 from .views_recovery import ChatRequestStatusView
 from .views_video_rescue import video_rescue
 from .views_dashboard import XiaoYuDashboardView
-from .views_projects import ConversationDetailView, ProjectBlockConversationView, ProjectListCreateView, ProjectDetailView
+from .views_projects import (
+    ConversationDetailView, ProjectBlockConversationView, ProjectListCreateView, ProjectDetailView,
+    ProjectSectionViewSet,
+)
 from .views_dsh import DshContextView, DshToolView, DshChatView, DshSessionView, DshStatusView, DshChatStreamView, DshSessionListView, DshConfirmView, DshSubmissionView
 from .views_api import (
     practice_start_view, practice_pre_grade_view, practice_submit_view, practice_session_view,
@@ -72,6 +75,10 @@ urlpatterns = [
     path('history/', AIChatListView.as_view(), name='ai-chat-history'),
     path('conversations/', ConversationListView.as_view(), name='conversation-list'),
     path('conversations/<uuid:conversation_id>/', ConversationDetailView.as_view(), name='conversation-detail'),
+    path('project-sections/', ProjectSectionViewSet.as_view({'get': 'list', 'post': 'create'}),
+         name='project-section-list'),
+    path('project-sections/<int:pk>/', ProjectSectionViewSet.as_view({'patch': 'partial_update', 'delete': 'destroy'}),
+         name='project-section-detail'),
     path('projects/', ProjectListCreateView.as_view(), name='conversation-project-list'),
     path('projects/<int:pk>/', ProjectDetailView.as_view(), name='conversation-project-detail'),
     path('projects/<int:pk>/block-conversations/', ProjectBlockConversationView.as_view(), name='project-block-conversation'),
