@@ -35,6 +35,45 @@ class ConversationProjectTests(APITestCase):
         self.assertEqual(self.client.patch(f'/api/ai/projects/{self.foreign_project.id}/', {'name': '不可修改'}).status_code, 404)
         self.assertEqual(self.client.delete(f'/api/ai/projects/{self.foreign_project.id}/').status_code, 404)
 
+    def test_section_groups_projects_and_removal_preserves_their_contents(self):
+        sections = '/api/ai/project-sections/'
+        created = self.client.post(sections, {'name': ' 备考 '})
+        self.assertEqual(created.status_code, 201)
+        section_id = created.data['id']
+        section_url = f'{sections}{section_id}/'
+        self.assertEqual(self.client.get(sections).data, [{'id': section_id, 'name': '备考'}])
+        self.assertEqual(self.client.post(sections, {'name': '备考'}).status_code, 400)
+        self.assertEqual(self.client.patch(section_url, {'name': '  '}).status_code, 400)
+        self.assertEqual(self.client.patch(section_url, {'name': '考研'}).data['name'], '考研')
+        self.conversation.project = self.project
+        self.conversation.save(update_fields=['project'])
+        project_url = f'/api/ai/projects/{self.project.id}/'
+        self.assertEqual(self.client.patch(project_url, {'section_id': section_id}).data['section_id'], section_id)
+        self.client.patch(project_url, {'name': '金融'})
+        second = self.client.post('/api/ai/projects/', {'name': '英语', 'section_id': section_id})
+        self.assertEqual(second.status_code, 201)
+        self.assertEqual([item['section_id'] for item in self.client.get('/api/ai/projects/').data], [section_id, section_id])
+        moved = self.client.patch(project_url, {'section_id': None}, format='json')
+        self.assertIsNone(moved.data['section_id'])
+        self.client.patch(project_url, {'section_id': section_id})
+        self.assertEqual(self.client.delete(section_url).status_code, 204)
+        self.assertEqual([item['section_id'] for item in self.client.get('/api/ai/projects/').data], [None, None])
+        self.conversation.refresh_from_db()
+        self.assertEqual(self.conversation.project_id, self.project.pk)
+        self.message.refresh_from_db()
+
+    def test_section_access_and_assignment_are_scoped_to_owner(self):
+        sections = '/api/ai/project-sections/'
+        section_id = self.client.post(sections, {'name': '复习', 'user': self.other.pk}).data['id']
+        self.client.force_authenticate(self.other)
+        self.assertEqual(self.client.get(sections).data, [])
+        self.assertEqual(self.client.post(sections, {'name': '复习'}).status_code, 201)
+        self.assertEqual(self.client.patch(f'{sections}{section_id}/', {'name': '改名'}).status_code, 404)
+        self.assertEqual(self.client.delete(f'{sections}{section_id}/').status_code, 404)
+        self.assertEqual(self.client.post('/api/ai/projects/', {'name': '英语', 'section_id': section_id}).status_code, 400)
+        project_url = f'/api/ai/projects/{self.foreign_project.id}/'
+        self.assertEqual(self.client.patch(project_url, {'section_id': section_id}).status_code, 400)
+
     def test_project_created_with_chat_is_present_in_history_and_conversation_list(self):
         self.conversation.project = self.project
         self.conversation.save()

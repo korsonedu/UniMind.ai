@@ -29,8 +29,18 @@ class AIChatMessage(models.Model):
         ]
 
 
+class ProjectSection(models.Model):
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    name = models.CharField(max_length=60)
+
+    class Meta:
+        ordering = ['id']
+        constraints = [models.UniqueConstraint(fields=['user', 'name'], name='unique_user_project_section')]
+
+
 class ConversationProject(models.Model):
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    section = models.ForeignKey(ProjectSection, null=True, blank=True, on_delete=models.SET_NULL)
     name = models.CharField(max_length=60)
     instructions = models.TextField(max_length=4000, blank=True, default='')
     workbench_overview = models.JSONField(default=dict, blank=True)

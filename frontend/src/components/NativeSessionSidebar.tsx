@@ -4,6 +4,7 @@ import { useLocation, useSearchParams } from 'react-router-dom';
 import { MagnifyingGlass, Plus, Trash, CaretRight, Folder, DotsThree, MapTrifold, PencilSimple, NotePencil, PushPin, X } from '@phosphor-icons/react';
 import { SourceFilePicker, SourceUploadProgress } from './workbench/AddSourceDialog';
 import { Collapse } from './ui/collapse';
+import ProjectSections from './ProjectSections';
 import * as Dialog from '@radix-ui/react-dialog';
 import * as AlertDialog from '@radix-ui/react-alert-dialog';
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubTrigger, DropdownMenuSubContent } from './ui/dropdown-menu';
@@ -37,7 +38,7 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
   const isMobile = useIsMobile();
   const [query, setQuery] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
-  const [editing, setEditing] = useState<{ id?: number; name: string; instructions: string; files: File[]; planning?: boolean; closed?: boolean } | null>(null);
+  const [editing, setEditing] = useState<{ id?: number; sectionId?: number; name: string; instructions: string; files: File[]; planning?: boolean; closed?: boolean } | null>(null);
   const closeProjectEditor = () => setEditing(current => current && { ...current, files: [], closed: true });
   const [deleting, setDeleting] = useState<{ projectId: number; name: string } | { session: ConversationSession; name: string } | null>(null);
   const [deletingPending, setDeletingPending] = useState(false);
@@ -121,21 +122,21 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
   return <aside className="um-agent-sessions" aria-label={t('历史对话')}>
     <header><h2>{t('对话')}</h2>{directoryActions}</header>
     <nav aria-label={t('会话列表')}>
-      <>
-        <div className="um-agent-section-label"><span>{t('项目')}</span><button className="um-agent-icon-button" aria-label={t('创建项目')} title={t('创建项目')} disabled={controls.error} onClick={() => setEditing({ name: '', instructions: initialInstructions || '', files: [], planning: !personalSpace })}><Plus size={15} /></button></div>
-        {controls.error && <button className="um-agent-project-retry" onClick={controls.reload}>{t('项目未加载，重试')}</button>}
-        {controls.projects.map(project => {
+      <ProjectSections controls={controls} onCreateProject={sectionId => setEditing({ sectionId, name: '', instructions: initialInstructions || '', files: [], planning: !personalSpace })}>
+        {(project, moveMenu, dragHandle) => {
           const closed = closedProjects.includes(project.id);
           const projectSessions = ordered.filter(session => session.projectId === project.id);
           const navigation = projectNavigation?.projectId === project.id ? projectNavigation : undefined;
           const openGraph = navigation?.onOpenGraph ?? (onOpenProjectGraph ? () => onOpenProjectGraph(project.id) : undefined);
           return <section key={project.id} className="um-agent-project" aria-label={t('项目：{0}', { 0: project.name })}>
             <div className="um-agent-project-heading" data-current={controls.projectId === project.id}>
-              <button className="um-learning-project-disclosure" aria-label={t('{0}项目目录：{1}', { 0: closed ? t('展开') : t('收起'), 1: project.name })} aria-expanded={!closed} aria-controls={`${projectsId}-${project.id}`} onClick={() => setClosedProjects(previous => closed ? previous.filter(id => id !== project.id) : [...previous, project.id])}><CaretRight size={12} className="um-disclosure-chevron" /></button><button className="um-learning-project-entry" data-session-open title={project.name} onClick={openGraph ?? (() => controls.open(project.id))} aria-label={t('进入项目：{0}', { 0: project.name })}><Folder size={16} /><span>{project.name}</span></button>
+              <button className="um-learning-project-disclosure" aria-label={t('{0}项目目录：{1}', { 0: closed ? t('展开') : t('收起'), 1: project.name })} aria-expanded={!closed} aria-controls={`${projectsId}-${project.id}`} onClick={() => setClosedProjects(previous => closed ? previous.filter(id => id !== project.id) : [...previous, project.id])}><CaretRight size={12} className="um-disclosure-chevron" /></button>
+              <button className="um-learning-project-entry" {...dragHandle} data-session-open title={project.name} onClick={openGraph ?? (() => controls.open(project.id))} aria-label={t('进入项目：{0}', { 0: project.name })}><Folder size={16} /><span>{project.name}</span></button>
               <button className="um-agent-icon-button" data-session-new aria-label={t('在项目「{0}」中新建对话', { 0: project.name })} title={t('新建对话')} onClick={() => { setClosedProjects(previous => previous.filter(id => id !== project.id)); onNewInProject(project.id); }}><NotePencil size={17} /></button>
               <DropdownMenu><DropdownMenuTrigger asChild><button className="um-agent-icon-button" aria-label={t('项目菜单：{0}', { 0: project.name })}><DotsThree size={18} /></button></DropdownMenuTrigger><DropdownMenuContent className="um-native-menu" align="start" onCloseAutoFocus={event => { if (editing && !editing.closed) event.preventDefault(); }}>
                 <DropdownMenuItem data-session-new onSelect={() => { setClosedProjects(previous => previous.filter(id => id !== project.id)); onNewInProject(project.id); }}><NotePencil size={15} />{t('在项目中新建对话')}</DropdownMenuItem>
                 <DropdownMenuItem onSelect={() => setEditing({ id: project.id, name: project.name, instructions: project.instructions || '', files: [] })}><PencilSimple size={15} />{t('项目设置')}</DropdownMenuItem>
+                {moveMenu}
                 <DropdownMenuSeparator /><DropdownMenuItem className="um-agent-menu-danger" disabled={controls.pending} onSelect={() => setDeleting({ projectId: project.id, name: project.name })}><Trash size={15} />{t('删除项目')}</DropdownMenuItem>
               </DropdownMenuContent></DropdownMenu>
             </div>
@@ -151,9 +152,9 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
               {!openGraph && !projectSessions.length && <li className="um-agent-project-empty"><button data-session-new onClick={() => onNewInProject(project.id)}>{t('开始对话')}</button></li>}
             </ul></Collapse>
           </section>;
-        })}
-        <div className="um-agent-section-label"><span>{t('自由对话')}</span><button type="button" className="um-agent-icon-button" data-session-new aria-label={t('新建自由对话')} title={t('新建自由对话')} onClick={() => onNew()}><Plus size={15} /></button></div>
-      </>
+        }}
+      </ProjectSections>
+      <div className="um-agent-section-label"><span>{t('自由对话')}</span><button type="button" className="um-agent-icon-button" data-session-new aria-label={t('新建自由对话')} title={t('新建自由对话')} onClick={() => onNew()}><Plus size={15} /></button></div>
       <ul>{uncategorized.map(session => renderSession(session))}</ul>
       {!uncategorized.length && <p className="um-agent-project-hint" data-empty-free={controls.projects.length > 0 || undefined}>{t('暂无对话')}</p>}
     </nav>
@@ -174,7 +175,7 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
         </header>
         {editing && <form onSubmit={async event => {
           event.preventDefault();
-          const saved = editing.id === undefined ? await controls.create(editing.name, editing.instructions, !!editing.planning, editing.files) : await controls.update(editing.id, editing.name, editing.instructions);
+          const saved = editing.id === undefined ? await controls.create(editing.name, editing.instructions, !!editing.planning, editing.files, editing.sectionId) : await controls.update(editing.id, editing.name, editing.instructions);
           if (saved) closeProjectEditor();
         }}>
           <div className="um-agent-project-fields">

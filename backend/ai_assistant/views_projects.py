@@ -3,18 +3,47 @@ from uuid import uuid4
 from django.db import transaction
 from django.db.models import Count, Q
 from django.shortcuts import get_object_or_404
-from rest_framework import generics, serializers
+from rest_framework import generics, serializers, viewsets
 from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from users.views import IsMember
-from .models import AIChatMessage, Bot, Conversation, ConversationProject, LearningKnowledgeVersion, ProjectLearning
+from .models import AIChatMessage, Bot, Conversation, ConversationProject, LearningKnowledgeVersion, ProjectLearning, ProjectSection
 from .serializers import ConversationSerializer
 
 
+class ProjectSectionSerializer(serializers.ModelSerializer):
+    user = serializers.HiddenField(default=serializers.CurrentUserDefault())
+
+    class Meta:
+        model = ProjectSection
+        fields = ('id', 'user', 'name')
+
+
+class ProjectSectionViewSet(viewsets.ModelViewSet):
+    serializer_class = ProjectSectionSerializer
+    permission_classes = [IsMember]
+
+    def get_queryset(self):
+        return ProjectSection.objects.filter(user=self.request.user)
+
+
 class ProjectSerializer(serializers.ModelSerializer):
+    section_id = serializers.PrimaryKeyRelatedField(
+        source='section', queryset=ProjectSection.objects.none(), allow_null=True, required=False,
+    )
     learning_summary = serializers.SerializerMethodField()
     source_count = serializers.SerializerMethodField()
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields['section_id'].queryset = ProjectSection.objects.filter(user=self.context['request'].user)
+
+    def update(self, instance, validated_data):
+        for field, value in validated_data.items():
+            setattr(instance, field, value)
+        instance.save(update_fields=validated_data.keys())
+        return instance
 
     def get_learning_summary(self, project):
         from .models import ProjectLearning
@@ -32,7 +61,7 @@ class ProjectSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = ConversationProject
-        fields = ('id', 'name', 'instructions', 'created_at', 'learning_summary', 'source_count')
+        fields = ('id', 'name', 'section_id', 'instructions', 'created_at', 'learning_summary', 'source_count')
         read_only_fields = ('id', 'created_at')
 
 

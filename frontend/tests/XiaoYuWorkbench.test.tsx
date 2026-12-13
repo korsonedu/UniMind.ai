@@ -344,7 +344,8 @@ function renderWorkbench({ built = true, saved = false, additionalTrees = [], cu
     if (path === '/ai/bots/') return { data: [{ id: 1, name: '小宇', avatar: null, bot_type: 'planner' }] };
     if (path === '/ai/history/') return { data: [] };
     if (path === '/ai/conversations/') return { data: saved ? [savedSession] : [] };
-    if (path === '/ai/projects/') return { data: [{ id: projectId, name: project.name, instructions: '' }] };
+    if (path === '/ai/project-sections/') return { data: [] };
+    if (path === '/ai/projects/') return { data: [{ id: projectId, name: project.name, instructions: '', section_id: null }] };
     if (path === `/ai/projects/${projectId}/learning/`) {
       return { data: created && streaming?.status === 'STREAMING' ? entryProject
         : created && streaming?.status === 'COMPLETED' ? project : current };
