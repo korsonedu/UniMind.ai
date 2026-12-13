@@ -65,7 +65,7 @@ function IntakeChoice<Value extends string>({ label, options, value, onChange, d
           {selectedLabel ?? t(label)}<CaretDown size={11} aria-hidden="true" />
         </button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent className="um-native-menu" align="end" sideOffset={8} aria-label={t(label)}>
+      <DropdownMenuContent className="um-native-menu um-project-intake-menu" align="end" sideOffset={8} aria-label={t(label)}>
         <DropdownMenuRadioGroup value={value ?? ''}>
           {(Object.keys(options) as Value[]).map(option => <DropdownMenuRadioItem key={option} value={option} className="pl-2 [&>span]:hidden"
             onSelect={() => onChange(option)}>{t(options[option])}</DropdownMenuRadioItem>)}
@@ -269,7 +269,7 @@ export function ProjectKnowledgeIntake({
         }}>
         <XiaoYuComposerMark />
         <label htmlFor={`${id}-subject`} className="sr-only">{t('学习主题')}</label>
-        <textarea id={`${id}-subject`} rows={2} className="min-w-0 resize-none bg-transparent px-2 py-1.5 text-[var(--um-color-text)] placeholder:text-[var(--um-color-text-muted)] focus-visible:outline-none focus-visible:shadow-none"
+        <textarea id={`${id}-subject`} rows={2} className="um-project-intake-input min-w-0 resize-none bg-transparent px-2 py-1.5 text-[var(--um-color-text)] placeholder:text-[var(--um-color-text-muted)]"
           placeholder={animatePrompt ? placeholder : prompts[0]}
           value={prompt} maxLength={401} disabled={busy}
           onChange={event => setPrompt(event.target.value)}
@@ -301,7 +301,7 @@ export function ProjectKnowledgeIntake({
                 {t('添加资料')}<CaretDown size={11} aria-hidden="true" />
               </button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent className="um-native-menu" align="end" sideOffset={8} aria-label={t('添加资料')}>
+            <DropdownMenuContent className="um-native-menu um-project-intake-menu" align="end" sideOffset={8} aria-label={t('添加资料')}>
               <DropdownMenuItem onSelect={() => { setSourceError(''); setSourceTab('file'); }}>{t('本地上传')}</DropdownMenuItem>
               <DropdownMenuItem onSelect={() => { setSourceError(''); setSourceTab('url'); }}>{t('网页或视频链接')}</DropdownMenuItem>
               <DropdownMenuItem onSelect={() => { setSourceError(''); setSourceTab('course'); }}>{t('站内课程')}</DropdownMenuItem>

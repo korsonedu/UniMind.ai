@@ -139,7 +139,6 @@ export interface AgentChatLayoutProps {
 
   workbench?: {
     renderEmpty: (onSend: (text: string) => void, canSend: boolean) => React.ReactNode;
-    centerEmpty?: boolean;
     renderStudy?: (onSend: (text: string) => void, canSend: boolean, conversation: React.ReactNode) => React.ReactNode;
     studyDraft?: {
       input: string;
@@ -293,7 +292,6 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
   useLayoutEffect(() => {
     if (usingStudyDraft) nativeInputRef.current?.focus({ preventScroll: true });
   }, [usingStudyDraft]);
-  const showWorkbenchIntake = showWorkbenchEmpty && !showWorkbenchStudy && workbench?.centerEmpty;
   const studySceneKey = workbench?.studySceneKey;
   const bindStudyScrollPane = useCallback((pane: HTMLDivElement | null) =>
     bindScrollPane(pane, () => studyMessagesRef.current), [bindScrollPane]);
@@ -836,7 +834,6 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
     const useMobileDock = !!mobileComposer && !workbench;
     const inlineMessages = (
       <div ref={showWorkbenchStudy ? studyMessagesRef : undefined} className={cn('max-w-[740px] mx-auto px-6 py-5', appearance === 'native' ? 'um-agent-message-list' : 'space-y-4',
-        showWorkbenchIntake && 'flex min-h-full flex-col [&>section]:shrink-0',
         showWorkbenchStudy && 'um-zen-message-list empty:hidden')}>
         {!showWorkbenchStudy && !messages.length && workbench?.renderEmpty(text => { void doSend(text, false, { preserveDraft: true }); }, canSend)}
         {messages.filter(m => m.role === 'user' || m.visible !== false).map((msg, i) => {
@@ -965,7 +962,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
           </AgentReplyContext.Provider>
 
           {/* Input */}
-          {!useMobileDock && !workbench?.closedBook && !showWorkbenchIntake && <div className={cn("shrink-0 px-6 pb-4 pt-2", appearance === 'native' && 'um-agent-chat-input',
+          {!useMobileDock && !workbench?.closedBook && <div className={cn("shrink-0 px-6 pb-4 pt-2", appearance === 'native' && 'um-agent-chat-input',
             showWorkbenchStudy && 'um-zen-composer')}>
             <div className="mx-auto max-w-[740px]">
               {compactComposer && noteMentions.panel}

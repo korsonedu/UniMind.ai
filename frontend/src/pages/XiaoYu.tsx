@@ -314,7 +314,7 @@ function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGrap
   const matches = useMemo(() => matchBlockSessions(blocks ?? [], projectSessions, graphState.stageByBlock), [blocks, projectSessions, graphState]);
   const hasGeneralConversation = projectSessions.some(session => session.learningActivity?.block_id === undefined && !matches.bySession.has(session.id));
   const projectViewMode = preferredView !== 'chat' && (buildId || configuring || preferredView === 'graph') ? 'graph' : 'chat';
-  const showInitialIntake = preferredView !== 'chat' && !buildId && !!project;
+  const showInitialIntake = preferredView !== 'chat' && !buildId && !chat.messages.length;
   const boundBlockId = chat.learningActivity?.block_id;
   const legacyBlockId = !boundBlockId && projectViewMode === 'chat' ? matches.bySession.get(chat.activeSessionId ?? -1) : undefined;
   const legacySession = legacyBlockId === undefined ? undefined : matches.byBlock.get(legacyBlockId);
@@ -628,20 +628,6 @@ function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGrap
   }, [getSources, legacyBlockId]);
   const graphLookupPending = workspace.query.isPending || (!buildId && motherTrees.list.isPending);
   const graphLookupError = (!project && workspace.query.isError) || (!buildId && motherTrees.list.isError);
-  const renderIntake = () => {
-    if (!project) return null;
-    if (!query.data) return query.isError
-      ? <div className="grid justify-items-start gap-2" role="alert">
-        <p>{t('项目资料暂时无法读取。')}</p>
-        <Button variant="outline" onClick={() => void query.refetch()}>{t('重试')}</Button>
-      </div>
-      : <p role="status">{t('正在读取项目资料…')}</p>;
-    return <ProjectKnowledgeIntake key={knowledgeCanvas.kind === 'intake' ? knowledgeCanvas.request : 0}
-      initialBuild={knowledgeCanvas.kind === 'intake' ? knowledgeCanvas.initialBuild : undefined}
-      project={project} motherTrees={motherTrees} sources={query.data.sources}
-      conversationDraft={!buildId && !configuring ? { value: chat.input, setValue: chat.setInput } : undefined}
-      onStartBuild={startBuild} onRebuild={openIntake} />;
-  };
   const buildCanvas = projectViewMode === 'graph' && project && buildId && !configuring
     ? <div className="um-zen-view-enter-graph flex min-h-0 min-w-0 flex-1 flex-col">
       <ProjectKnowledgeGraph key={buildId} buildId={buildId} project={project} mode="workbench"
@@ -650,14 +636,23 @@ function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGrap
         onOpenBlockChat={(_id, block) => void enterBlockChat(block)} onRebuild={openIntake} />
     </div>
     : undefined;
-  const intakeCanvas = projectViewMode === 'graph' && project && (configuring || (!buildId && !graphLookupPending))
-    ? <section className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4">
-      <div className="shrink-0">
-        <Button variant="ghost" size="sm" onClick={buildId ? () => openGraph(buildId) : showChat}>
+  const showGraphIntake = projectViewMode === 'graph' && (configuring || (!buildId && !graphLookupPending));
+  const intakeCanvas = project && (showGraphIntake || (showInitialIntake && !graphLookupPending && !graphLookupError))
+    ? <section className="relative flex min-h-0 flex-1 flex-col overflow-y-auto px-4 py-10 [&>section]:shrink-0">
+      {showGraphIntake && (
+        <Button variant="ghost" size="sm" className="absolute left-4 top-4" onClick={buildId ? () => openGraph(buildId) : showChat}>
           <ArrowLeft size={16} />{t(buildId ? '返回知识图谱' : '返回项目对话')}
         </Button>
-      </div>
-      {renderIntake()}
+      )}
+      {query.data ? <ProjectKnowledgeIntake key={knowledgeCanvas.kind === 'intake' ? knowledgeCanvas.request : 0}
+        initialBuild={knowledgeCanvas.kind === 'intake' ? knowledgeCanvas.initialBuild : undefined}
+        project={project} motherTrees={motherTrees} sources={query.data.sources}
+        conversationDraft={!buildId && !configuring ? { value: chat.input, setValue: chat.setInput } : undefined}
+        onStartBuild={startBuild} onRebuild={openIntake} />
+        : query.isError ? <div className="grid justify-items-start gap-2" role="alert">
+          <p>{t('项目资料暂时无法读取。')}</p>
+          <Button variant="outline" onClick={() => void query.refetch()}>{t('重试')}</Button>
+        </div> : <p role="status">{t('正在读取项目资料…')}</p>}
     </section> : undefined;
   const projectCanvas = buildCanvas ?? intakeCanvas ?? (graphLookupError
     ? <div className="flex flex-1 flex-col items-center justify-center gap-3 p-4" role="alert">
@@ -709,7 +704,6 @@ function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGrap
       }}
       workbench={{
         canSend: !!query.data && legacyBlockId === undefined,
-        centerEmpty: showInitialIntake,
         canvas: projectCanvas,
         interactiveStage: focusActive,
         closedBook,
@@ -727,7 +721,7 @@ function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGrap
             stageProgress={interactiveLesson?.progress} stagePitfalls={interactive || archivedPitfalls.length ? archivedPitfalls : undefined}
             closedBook={closedBook} learnerLevel={{ level: learnerLevel.level, selectLevel: selectLearnerLevel }} />
           : buildId ? <div className="shrink-0 px-3 pt-2"><Button variant="ghost" size="sm" onClick={showGraph}><ArrowLeft size={16} />{t('返回知识图谱')}</Button></div>
-          : (!showInitialIntake || chat.messages.length > 0) && <div className="shrink-0 px-3 pt-2">
+          : <div className="shrink-0 px-3 pt-2">
             <Button variant="ghost" size="sm" onClick={() => openIntake()}>{t('构建知识图谱')}</Button>
           </div>,
         studyDraft: explanation.studyDraft,
@@ -770,11 +764,8 @@ function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGrap
           nextBlock={nextBlock} onOpenNextBlock={onOpenNextBlock}
           activeStepIndex={activeStepIndex} completedStepIndices={completedStepIndices} skippedStepIndices={skippedStepIndices}
           onStepChange={onStepChange} mastery={mastery} selectedAtoms={selectedAtoms} onSelectAtom={selectAtom} /> : undefined,
-        renderEmpty: (onSend, canSend) => {
-          if (showInitialIntake) return renderIntake();
-          return !activeBlock && !hasGeneralConversation && query.data && <WorkbenchOverviewBanner
-            projectId={projectId} totalCount={query.data.total_count} selected={selected} canSend={canSend} onSend={onSend} />;
-        },
+        renderEmpty: (onSend, canSend) => !activeBlock && !hasGeneralConversation && query.data && <WorkbenchOverviewBanner
+          projectId={projectId} totalCount={query.data.total_count} selected={selected} canSend={canSend} onSend={onSend} />,
       }} />
   </WorkbenchCitationContext.Provider>;
 }
