@@ -1,8 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { isAxiosError } from 'axios';
+import { ArrowCounterClockwise, CheckCircle, WarningCircle } from '@phosphor-icons/react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { MorphButton, type MorphButtonStatus } from '@/components/ui/morph-button';
 import { Switch } from '@/components/ui/switch';
 import { t } from '@/i18n';
 import api from '@/lib/api';
@@ -59,13 +61,47 @@ export function ComputeSourceCard({ config, onConfigChange, onCodexBridgeStatusC
   const [model, setModel] = useState(config.model);
   const [showKey, setShowKey] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [feedback, setFeedback] = useState<{ message: string; error?: boolean }>();
+  const [testStatus, setTestStatus] = useState<MorphButtonStatus>('idle');
+  const [saveStatus, setSaveStatus] = useState<MorphButtonStatus>('idle');
+  const [feedback, setFeedbackRaw] = useState<{ message: string; error?: boolean }>();
+  const [renderedErrorMessage, setRenderedErrorMessage] = useState('');
+
+  function setFeedback(next?: { message: string; error?: boolean }) {
+    setFeedbackRaw(next);
+    if (next?.error) {
+      setRenderedErrorMessage(next.message);
+    }
+  }
   const [codexStatus, setCodexStatus] = useState<CodexStatus | null>();
   const [codexChecks, setCodexChecks] = useState(0);
+  const statusTimersRef = useRef<number[]>([]);
   const desktop = window.unimindDesktop;
   const codexSupported = !!desktop?.getCodexStatus && !!desktop.setCodexBridgeEnabled;
   const localBackend = isLocalCodexBackend();
   const codexReady = localBackend && codexStatus?.available && codexStatus.loggedIn;
+
+  function scheduleStatusTimer(fn: () => void, delayMs: number) {
+    const id = window.setTimeout(() => {
+      statusTimersRef.current = statusTimersRef.current.filter(item => item !== id);
+      fn();
+    }, delayMs);
+    statusTimersRef.current.push(id);
+  }
+
+  function clearStatusTimers() {
+    for (const id of statusTimersRef.current) {
+      window.clearTimeout(id);
+    }
+    statusTimersRef.current = [];
+  }
+
+  useEffect(() => clearStatusTimers, []);
+
+  useEffect(() => {
+    if (feedback?.error || !renderedErrorMessage) return;
+    const id = window.setTimeout(() => setRenderedErrorMessage(''), 280);
+    return () => window.clearTimeout(id);
+  }, [feedback, renderedErrorMessage]);
 
   useEffect(() => {
     if (mode !== 'local_codex' || !desktop?.getCodexStatus) return;
@@ -89,10 +125,21 @@ export function ComputeSourceCard({ config, onConfigChange, onCodexBridgeStatusC
     return { mode: 'user_api_key', apiKey: apiKey.trim(), model };
   }
 
+  function resetDraftFeedback() {
+    clearStatusTimers();
+    setFeedback(undefined);
+    setTestStatus('idle');
+    setSaveStatus('idle');
+  }
+
   async function activate(next: LLMComputeConfig) {
+    const isByokSave = next.mode === 'user_api_key';
+    clearStatusTimers();
     setBusy(true);
     setFeedback(undefined);
     setShowKey(false);
+    setTestStatus('idle');
+    setSaveStatus(isByokSave ? 'loading' : 'idle');
     let startedBridge = false;
     try {
       if (next.mode === 'local_codex') {
@@ -111,10 +158,19 @@ export function ComputeSourceCard({ config, onConfigChange, onCodexBridgeStatusC
       onConfigChange(next);
       setMode(next.mode);
       onCodexBridgeStatusChange(next.mode === 'local_codex');
+      if (isByokSave) {
+        setSaveStatus('success');
+        scheduleStatusTimer(() => {
+          setSaveStatus(current => (current === 'success' ? 'idle' : current));
+        }, 1800);
+      }
     } catch (error) {
       if (startedBridge) {
         await setLocalCodexBridgeEnabled(false).catch(() => undefined);
         onCodexBridgeStatusChange(false);
+      }
+      if (isByokSave) {
+        setSaveStatus('error');
       }
       setFeedback({ message: diagnostic(error, '算力来源设置失败，请重试。'), error: true });
     } finally {
@@ -127,27 +183,39 @@ export function ComputeSourceCard({ config, onConfigChange, onCodexBridgeStatusC
       void activate({ ...config, mode: 'platform' });
     } else {
       if (next === 'local_codex') setCodexStatus(undefined);
-      setFeedback(undefined);
+      resetDraftFeedback();
       setShowKey(false);
       setMode(next);
     }
   }
 
   async function testConnection() {
+    clearStatusTimers();
     setBusy(true);
     setFeedback(undefined);
+    setSaveStatus('idle');
+    setTestStatus('loading');
     try {
       const { data } = await api.post<ConnectionTest>('/users/learning/llm-test/', {}, {
         headers: getCustomLLMHeaders(byokConfig()),
       });
       if (!data.ok) throw new Error(connectionFailed);
+      setTestStatus('success');
       setFeedback({ message: t('连接成功，模型 {0}，耗时 {1} 毫秒。', { 0: data.model, 1: data.latency_ms }) });
+      scheduleStatusTimer(() => {
+        setTestStatus(current => (current === 'success' ? 'idle' : current));
+      }, 1800);
     } catch (error) {
+      setTestStatus('error');
       setFeedback({ message: diagnostic(error, connectionFailed), error: true });
     } finally {
       setBusy(false);
     }
   }
+
+  const hasError = Boolean(feedback?.error);
+  const errorMessage = hasError ? feedback?.message ?? '' : renderedErrorMessage;
+  const showRecoveryAction = mode !== 'platform' || config.mode !== 'platform';
 
   return <section className="mt-6 rounded-xl border p-4 sm:p-5" aria-labelledby="llm-compute-title">
     <h3 id="llm-compute-title" className="font-medium">{t('算力与配额来源')}</h3>
@@ -169,21 +237,59 @@ export function ComputeSourceCard({ config, onConfigChange, onCodexBridgeStatusC
         <div className="min-w-0 space-y-1">
           <label className="text-sm" htmlFor="llm-api-key">DeepSeek API Key</label>
           <div className="flex gap-2">
-            <Input id="llm-api-key" className="min-w-0" type={showKey ? 'text' : 'password'} spellCheck={false} autoComplete="off" value={apiKey} onChange={event => { setApiKey(event.target.value); setFeedback(undefined); }} />
+            <Input
+              id="llm-api-key"
+              className="min-w-0"
+              type={showKey ? 'text' : 'password'}
+              spellCheck={false}
+              autoComplete="off"
+              value={apiKey}
+              onChange={event => {
+                setApiKey(event.target.value);
+                resetDraftFeedback();
+              }}
+            />
             <Button type="button" variant="outline" onClick={() => setShowKey(visible => !visible)}>{t(showKey ? '隐藏密钥' : '显示密钥')}</Button>
           </div>
         </div>
         <div className="space-y-1">
           <label className="text-sm" htmlFor="llm-model">{t('模型名称')}</label>
-          <select id="llm-model" className="um-focus-field h-10 w-full rounded-lg border border-input bg-background px-3 text-sm" value={model} onChange={event => { setModel(event.target.value as DeepSeekModel); setFeedback(undefined); }}>
+          <select
+            id="llm-model"
+            className="um-focus-field h-10 w-full rounded-lg border border-input bg-background px-3 text-sm"
+            value={model}
+            onChange={event => {
+              setModel(event.target.value as DeepSeekModel);
+              resetDraftFeedback();
+            }}
+          >
             {DEEPSEEK_MODELS.map(name => <option key={name} value={name}>{name}</option>)}
           </select>
         </div>
       </div>
       <p className="text-sm text-muted-foreground">{t('密钥保存在当前设备。启用后，小宇问答及支持的学习操作使用你的 DeepSeek 额度。')}</p>
       <div className="flex flex-wrap gap-2">
-        <Button type="button" variant="outline" disabled={!apiKey.trim()} onClick={() => void testConnection()}>{t('测试连通性')}</Button>
-        <Button type="button" disabled={!apiKey.trim()} onClick={() => void activate(byokConfig())}>{t('保存并在本地启用')}</Button>
+        <MorphButton
+          type="button"
+          variant="outline"
+          status={testStatus}
+          disabled={!apiKey.trim()}
+          idleLabel={t('测试连通性')}
+          loadingLabel={t('测试中…')}
+          successLabel={t('连接成功')}
+          errorLabel={t('重新测试')}
+          onClick={() => void testConnection()}
+        />
+        <MorphButton
+          type="button"
+          status={saveStatus}
+          disabled={!apiKey.trim()}
+          idleLabel={t('保存并在本地启用')}
+          loadingLabel={t('正在启用…')}
+          successLabel={t('已启用')}
+          errorLabel={t('重试启用')}
+          onClick={() => void activate(byokConfig())}
+        />
       </div>
     </fieldset>}
 
@@ -198,7 +304,7 @@ export function ComputeSourceCard({ config, onConfigChange, onCodexBridgeStatusC
           <Button type="button" variant="ghost" size="sm" disabled={busy || codexStatus === undefined} onClick={() => {
             setCodexStatus(undefined);
             setCodexChecks(checks => checks + 1);
-            setFeedback(undefined);
+            resetDraftFeedback();
           }}>{t('重新检测')}</Button>
         </div>
         <p className="text-sm text-muted-foreground">{t(localBackend
@@ -212,6 +318,48 @@ export function ComputeSourceCard({ config, onConfigChange, onCodexBridgeStatusC
       </>}
     </div>}
 
-    {feedback && <p className={feedback.error ? 'mt-3 text-sm text-destructive' : 'mt-3 text-sm text-muted-foreground'} role={feedback.error ? 'alert' : 'status'}>{feedback.message}</p>}
+    {feedback && !feedback.error && (
+      <p className="mt-3 flex items-center gap-1.5 text-sm text-[hsl(var(--unimind-green))]" role="status">
+        <CheckCircle size={15} weight="fill" className="shrink-0" aria-hidden="true" />
+        <span>{feedback.message}</span>
+      </p>
+    )}
+
+    <div
+      className="um-grid-collapse"
+      data-open={hasError ? 'true' : 'false'}
+      aria-hidden={!hasError}
+    >
+      <div>
+        {errorMessage && (
+          <div
+            className="mt-3 rounded-lg border border-[hsl(var(--unimind-red)/0.3)] bg-[var(--um-del-bg)] px-3.5 py-3 text-sm"
+            role={hasError ? 'alert' : undefined}
+          >
+            <div className="flex items-start gap-2">
+              <WarningCircle size={16} weight="bold" className="mt-0.5 shrink-0 text-[var(--um-del-fg)]" aria-hidden="true" />
+              <div className="min-w-0 flex-1 space-y-2">
+                <p className="text-sm text-[var(--um-del-fg)] leading-relaxed">{errorMessage}</p>
+                {showRecoveryAction && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={busy || !hasError}
+                      className="h-7 border-[hsl(var(--unimind-red)/0.35)] bg-[hsl(var(--card))] text-xs text-[hsl(var(--foreground))] hover:bg-[hsl(var(--secondary))]"
+                      onClick={() => void activate({ ...config, mode: 'platform' })}
+                    >
+                      <ArrowCounterClockwise size={13} weight="bold" className="mr-1.5 shrink-0" aria-hidden="true" />
+                      {t('切回平台基础额度')}
+                    </Button>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
   </section>;
 }

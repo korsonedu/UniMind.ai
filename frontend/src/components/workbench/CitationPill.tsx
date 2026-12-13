@@ -1,8 +1,9 @@
-import { useId, useRef, useState } from 'react';
+import { createContext, useContext, useId, useMemo, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
 import * as HoverCard from '@radix-ui/react-hover-card';
 import { Play } from '@phosphor-icons/react';
 import { Link } from 'react-router-dom';
 import { t } from '@/i18n';
+import { cn } from '@/lib/utils';
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import type { SourceAnchor, WorkbenchCitation } from '@/types/workbench';
 import { InlineSourcePeekPopover } from './InlineSourcePeekPopover';
@@ -10,12 +11,56 @@ import { WorkbenchPlaybackLink } from './WorkbenchPlaybackLink';
 import type { WorkbenchCitationContextValue } from './workbenchCitations';
 import { formatTimestamp, playbackHref } from './workbenchSourcePresentation';
 
+interface CitationHighlightContextValue {
+  hoveredKey: string | null;
+  setHoveredKey: Dispatch<SetStateAction<string | null>>;
+}
+
+const CitationHighlightContext = createContext<CitationHighlightContextValue | null>(null);
+
+export function CitationHighlightProvider({
+  hoveredKey,
+  onHoverChange,
+  children,
+}: {
+  hoveredKey: string | null;
+  onHoverChange: Dispatch<SetStateAction<string | null>>;
+  children: ReactNode;
+}) {
+  const value = useMemo(
+    () => ({ hoveredKey, setHoveredKey: onHoverChange }),
+    [hoveredKey, onHoverChange],
+  );
+  return (
+    <CitationHighlightContext.Provider value={value}>
+      {children}
+    </CitationHighlightContext.Provider>
+  );
+}
+
 export function CitationPill({ citation, conversationId, projectId, projectSources, onSelect }:
   WorkbenchCitationContextValue & { citation: WorkbenchCitation }) {
   const [peekOpen, setPeekOpen] = useState(false);
   const [hoverOpen, setHoverOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const id = useId();
+  const highlight = useContext(CitationHighlightContext);
+  const isHighlighted = highlight?.hoveredKey === citation.cite_key;
+  const pillClassName = cn(
+    'um-wb-citation',
+    highlight && 'um-wb-citation-animated transition-[box-shadow,background-color,border-color,transform] duration-150',
+    isHighlighted && 'ring-2 ring-[hsl(var(--unimind-blue))] border-[hsl(var(--unimind-blue))] bg-[hsl(var(--unimind-blue)/0.14)] -translate-y-[1px]',
+  );
+  const highlightProps = highlight
+    ? {
+        'data-highlighted': isHighlighted ? 'true' : 'false',
+        onMouseEnter: () => highlight.setHoveredKey(citation.cite_key),
+        onMouseLeave: () => highlight.setHoveredKey(prev => (prev === citation.cite_key ? null : prev)),
+        onFocus: () => highlight.setHoveredKey(citation.cite_key),
+        onBlur: () => highlight.setHoveredKey(prev => (prev === citation.cite_key ? null : prev)),
+      }
+    : undefined;
+
   const seconds = citation.start_seconds;
   const locator = citation.line
     ? [citation.page_number && `P.${citation.page_number}`, t('第 {0} 行', { 0: citation.line })].filter(Boolean).join(' · ')
@@ -35,8 +80,9 @@ export function CitationPill({ citation, conversationId, projectId, projectSourc
   const sourceProjectId = projectId ?? projectSources?.[0]?.project_id;
   if (sourceProjectId != null && anchor.sourceId) {
     return <>
-      <button type="button" className="um-wb-citation" ref={triggerRef} title={title}
+      <button type="button" className={pillClassName} ref={triggerRef} title={title}
         aria-haspopup="dialog" aria-expanded={peekOpen} aria-controls={peekOpen ? id : undefined}
+        {...highlightProps}
         onClick={() => setPeekOpen(value => !value)}>{label}</button>
       {peekOpen && <InlineSourcePeekPopover id={id} triggerRef={triggerRef} projectId={sourceProjectId} anchor={anchor}
         summary={projectSources?.find(source => source.id === anchor.sourceId)} sourceTitle={citation.source_title}
@@ -48,13 +94,14 @@ export function CitationPill({ citation, conversationId, projectId, projectSourc
   const href = playbackHref(citation.companion_url, seconds, conversationId);
   if (href && seconds !== null && /T\d+$/.test(citation.cite_key)) {
     return href.startsWith('/')
-      ? <Link to={href} className="um-wb-citation" title={title}>{label}</Link>
-      : <a href={href} className="um-wb-citation" title={title} target="_blank" rel="noopener noreferrer">{label}</a>;
+      ? <Link to={href} className={pillClassName} title={title} {...highlightProps}>{label}</Link>
+      : <a href={href} className={pillClassName} title={title} target="_blank" rel="noopener noreferrer" {...highlightProps}>{label}</a>;
   }
 
   return <HoverCard.Root open={hoverOpen} onOpenChange={setHoverOpen} openDelay={160} closeDelay={220}>
     <HoverCard.Trigger asChild>
-      <button type="button" className="um-wb-citation" aria-describedby={hoverOpen ? id : undefined} title={title}
+      <button type="button" className={pillClassName} aria-describedby={hoverOpen ? id : undefined} title={title}
+        {...highlightProps}
         onClick={() => {
           setHoverOpen(false);
           onSelect(anchor);

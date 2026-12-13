@@ -6,6 +6,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { t, useLocale } from '@/i18n';
 import { getBlockStudySourceScope } from '@/lib/blockStudyResources';
 import { compactStepTitle, getBlockStudySteps, nextIncompleteStudyStep, preferredStudyEntry } from '@/lib/blockStudySteps';
+import { launchDotArc } from '@/lib/motion';
 import { atomMicroLessonQueryKey, getBlockResources, reportLearnerSignal, zenMicroLessonStyle } from '@/lib/knowledgeBuilderApi';
 import type { AdaptedBlock } from '@/lib/knowledgeBuilderLayout';
 import { useAuthStore } from '@/store/useAuthStore';
@@ -65,6 +66,21 @@ function ExploreStep({ context, last, onContinue, buttonRef }: {
   </>;
 }
 
+function findPositionedContainer(fromEl: Element | null, toEl: Element | null): HTMLElement | null {
+  if (!fromEl || !toEl || typeof document === 'undefined') return null;
+  let node: HTMLElement | null = fromEl.parentElement;
+  while (node && node !== document.body) {
+    if (node.contains(toEl)) {
+      const pos = typeof window !== 'undefined' && typeof window.getComputedStyle === 'function'
+        ? window.getComputedStyle(node).position
+        : 'static';
+      if (pos !== 'static') return node;
+    }
+    node = node.parentElement;
+  }
+  return document.body;
+}
+
 export function ProjectBlockOnboarding({
   tree, block, projectId, canSend, onSend, conversation, expression, expressionPanel, onOpenAssessment,
   activeStepIndex, completedStepIndices, skippedStepIndices, mastery, onStepChange,
@@ -106,7 +122,16 @@ export function ProjectBlockOnboarding({
   }, []);
 
   const isOutstanding = (index: number) => !completedStepIndices.has(index) && !skippedStepIndices.has(index);
-  const advance = (index: number) => {
+  const advance = (index: number, sourceEl?: HTMLElement | null) => {
+    const fromEl = sourceEl ?? advanceButton.current;
+    if (fromEl && typeof document !== 'undefined') {
+      const scope = fromEl.closest('.um-wb-chat') ?? document;
+      const targetEl = scope.querySelector('[data-zen-progress-target="true"]')
+        ?? document.querySelector('[data-zen-progress-target="true"]');
+      if (targetEl) {
+        launchDotArc(fromEl, targetEl, findPositionedContainer(fromEl, targetEl));
+      }
+    }
     const next = nextIncompleteStudyStep(groups.length, index, completedStepIndices, skippedStepIndices);
     onStepChange(next === -1 ? index : next, { complete: index, finish: next === -1 });
   };
@@ -134,7 +159,7 @@ export function ProjectBlockOnboarding({
       const canFinish = !groups.some((_, candidate) => candidate !== index && isOutstanding(candidate));
       const advanceAction = (primary: boolean, quickCheckCorrect = false) => <button ref={advanceButton} type="button"
         className={`um-agent-button ${primary ? 'um-agent-button-primary um-zen-primary' : 'um-zen-secondary'}`}
-        aria-keyshortcuts="Space Enter" onClick={() => advance(index)}>
+        aria-keyshortcuts="Space Enter" onClick={event => advance(index, event.currentTarget)}>
         {canFinish ? t('完成本块，生成认知卡片 →') : t(quickCheckCorrect ? '进入下一幕 →' : '秒懂，下一幕 →')}
       </button>;
 
@@ -188,7 +213,7 @@ export function ProjectBlockOnboarding({
                       }
                       onStepChange(index + 2, { complete: index, skip: index + 1 });
                     }}>{t('⚡ 直接快进跳过下一步')}</button>
-                    <button type="button" className="um-agent-button um-zen-secondary" onClick={() => advance(index)}>
+                    <button type="button" className="um-agent-button um-zen-secondary" onClick={event => advance(index, event.currentTarget)}>
                       {t('按顺序继续')}
                     </button>
                   </div>

@@ -1,0 +1,507 @@
+/* ============================================================================
+ * UniMind Motion Primitives
+ * Zero-dependency micro-interactions aligned with UniMind brand tokens
+ * and dual-gated reduced-motion rules.
+ * ========================================================================== */
+
+:root {
+  --um-spring: cubic-bezier(0.22, 1, 0.36, 1);
+  --um-spring-bounce: cubic-bezier(0.34, 1.35, 0.64, 1);
+
+  /* Surface-adaptive Delete & Inline Undo tokens (Light mode) */
+  --um-del-bg: rgba(255, 59, 48, 0.10);
+  --um-del-bg-hover: rgba(255, 59, 48, 0.17);
+  --um-del-fg: #D92D20;
+  --um-undo-bg: #1D1D1F;
+  --um-undo-fg: #F5F5F7;
+  --um-undo-border: transparent;
+  --um-undo-btn-bg: #FFFFFF;
+  --um-undo-btn-fg: #1D1D1F;
+  --um-undo-trash-bg: rgba(255, 69, 58, 0.24);
+  --um-undo-trash-fg: #FF6961;
+}
+
+.dark {
+  /* Surface-adaptive Delete & Inline Undo tokens (Dark mode) */
+  --um-del-bg: rgba(255, 69, 58, 0.20);
+  --um-del-bg-hover: rgba(255, 69, 58, 0.30);
+  --um-del-fg: #FF6961;
+  --um-undo-bg: #2C2C2E;
+  --um-undo-fg: #F5F5F7;
+  --um-undo-border: rgba(255, 255, 255, 0.12);
+  --um-undo-btn-bg: #F5F5F7;
+  --um-undo-btn-fg: #1D1D1F;
+  --um-undo-trash-bg: rgba(255, 69, 58, 0.24);
+  --um-undo-trash-fg: #FF6961;
+}
+
+/* ── #01 Morphing button label blur-crossfade ── */
+@keyframes um-morph-in {
+  from {
+    opacity: 0;
+    filter: blur(3px);
+    transform: translateY(5px);
+  }
+  to {
+    opacity: 1;
+    filter: blur(0);
+    transform: translateY(0);
+  }
+}
+
+.um-morph-label {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
+  animation: um-morph-in 220ms var(--um-spring) both;
+}
+
+/* ── #02 Line-by-line selection sweep on Copy ── */
+@keyframes um-line-select-sweep {
+  0%   { background-size: 0% 100%; opacity: 1; }
+  45%  { background-size: 100% 100%; opacity: 1; }
+  80%  { background-size: 100% 100%; opacity: 1; }
+  100% { background-size: 100% 100%; opacity: 0; }
+}
+
+.um-code-block {
+  position: relative;
+  border-radius: 0.75rem;
+  border: 1px solid hsl(var(--border));
+  background: hsl(var(--secondary) / 0.45);
+  overflow: hidden;
+  margin: 0.75rem 0;
+}
+
+.um-code-block-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.375rem 0.75rem;
+  border-bottom: 1px solid hsl(var(--border) / 0.75);
+  background: hsl(var(--secondary) / 0.7);
+  font-size: 0.75rem;
+  color: hsl(var(--muted-foreground));
+}
+
+.um-code-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.2rem 0.55rem;
+  border-radius: 0.5rem;
+  border: 1px solid hsl(var(--border));
+  background: hsl(var(--card));
+  color: hsl(var(--foreground));
+  font-size: 0.75rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: color 150ms ease, border-color 150ms ease, background-color 150ms ease, transform 120ms var(--um-spring);
+}
+
+.um-code-copy-btn:hover {
+  background: hsl(var(--secondary));
+}
+
+.um-code-copy-btn:active {
+  transform: scale(0.96);
+}
+
+.um-code-copy-btn[data-copied="true"] {
+  border-color: hsl(var(--unimind-blue) / 0.45);
+  color: hsl(var(--unimind-blue));
+}
+
+.um-code-line-wrap {
+  position: relative;
+  display: block;
+  width: fit-content;
+  min-width: 1ch;
+  border-radius: 4px;
+  padding: 0 3px;
+  margin: 0 -3px;
+}
+
+.um-code-line-hl {
+  position: absolute;
+  inset: 0;
+  border-radius: 4px;
+  background-image: linear-gradient(
+    90deg,
+    hsl(var(--unimind-blue) / 0.22),
+    hsl(var(--unimind-blue) / 0.16)
+  );
+  background-repeat: no-repeat;
+  background-size: 0% 100%;
+  pointer-events: none;
+}
+
+.um-code-line-hl[data-sweeping="true"] {
+  animation: um-line-select-sweep 680ms var(--um-spring) forwards;
+}
+
+/* KaTeX display formula copy wrapper */
+.um-math-copy-wrap {
+  position: relative;
+  border-radius: 0.625rem;
+  transition: background-color 220ms ease;
+}
+
+.um-math-copy-wrap .um-math-copy-btn {
+  position: absolute;
+  top: 0.25rem;
+  right: 0.25rem;
+  opacity: 0;
+  transition: opacity 150ms ease, color 150ms ease, border-color 150ms ease;
+}
+
+.um-math-copy-wrap:hover .um-math-copy-btn,
+.um-math-copy-wrap:focus-within .um-math-copy-btn,
+.um-math-copy-btn[data-copied="true"] {
+  opacity: 1;
+}
+
+/* ── #03 Inline Delete -> Surface-adaptive Undo Bar ── */
+@keyframes um-undo-in {
+  from {
+    opacity: 0.25;
+    transform: scaleY(1.22);
+    filter: blur(2px);
+  }
+  to {
+    opacity: 1;
+    transform: scaleY(1);
+    filter: blur(0);
+  }
+}
+
+@keyframes um-undo-drain {
+  from { transform: scaleX(1); }
+  to   { transform: scaleX(0); }
+}
+
+.um-del-surface-btn {
+  background-color: var(--um-del-bg);
+  color: var(--um-del-fg);
+  transition: background-color 150ms ease, transform 120ms var(--um-spring);
+}
+
+.um-del-surface-btn:hover {
+  background-color: var(--um-del-bg-hover);
+}
+
+.um-del-surface-btn:active {
+  transform: scale(0.96);
+}
+
+.um-inline-undo {
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.55rem 0.85rem;
+  border-radius: 0.75rem;
+  background-color: var(--um-undo-bg);
+  color: var(--um-undo-fg);
+  border: 1px solid var(--um-undo-border);
+  animation: um-undo-in 320ms var(--um-spring) both;
+}
+
+.um-inline-undo-action {
+  padding: 0.25rem 0.65rem;
+  border-radius: 0.5rem;
+  background-color: var(--um-undo-btn-bg);
+  color: var(--um-undo-btn-fg);
+  font-size: 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: opacity 140ms ease, transform 120ms var(--um-spring);
+}
+
+.um-inline-undo-action:hover {
+  opacity: 0.9;
+}
+
+.um-inline-undo-action:active {
+  transform: scale(0.96);
+}
+
+.um-inline-undo-dismiss {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.3rem;
+  border-radius: 0.5rem;
+  background-color: var(--um-undo-trash-bg);
+  color: var(--um-undo-trash-fg);
+  cursor: pointer;
+  transition: filter 140ms ease, transform 120ms var(--um-spring);
+}
+
+.um-inline-undo-dismiss:hover {
+  filter: brightness(1.1);
+}
+
+.um-inline-undo-progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background-color: hsl(var(--unimind-blue));
+  transform-origin: left center;
+  animation: um-undo-drain var(--um-undo-duration, 4500ms) linear forwards;
+}
+
+/* ── #04 Shared-backdrop Accordion ── */
+.um-shared-accordion {
+  position: relative;
+}
+
+.um-shared-accordion-bg {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  border-radius: 0.75rem;
+  background-color: hsl(var(--secondary) / 0.85);
+  border: 1px solid hsl(var(--border));
+  pointer-events: none;
+  z-index: 0;
+  will-change: transform, height;
+}
+
+.um-grid-collapse {
+  display: grid;
+  grid-template-rows: 1fr;
+  transition: grid-template-rows 300ms var(--um-spring), opacity 220ms ease;
+}
+
+.um-grid-collapse[data-open="false"] {
+  grid-template-rows: 0fr;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.um-grid-collapse > div {
+  overflow: hidden;
+}
+
+/* ── #05 Breadcrumb cascading tree items ── */
+@keyframes um-tree-item-in {
+  from {
+    opacity: 0;
+    transform: translateX(-6px);
+    filter: blur(2px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+    filter: blur(0);
+  }
+}
+
+.um-trail-tree-item {
+  animation: um-tree-item-in 240ms var(--um-spring) both;
+}
+
+/* ── #06 Segmented Control & Odometer Number ── */
+.um-segmented {
+  position: relative;
+  display: inline-grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  padding: 3px;
+  border-radius: 0.75rem;
+  background: hsl(var(--secondary));
+  border: 1px solid hsl(var(--border));
+}
+
+.um-segmented-thumb {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  left: 0;
+  border-radius: 0.55rem;
+  background: hsl(var(--card));
+  border: 1px solid hsl(var(--border) / 0.7);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+  pointer-events: none;
+  will-change: transform, width;
+}
+
+.um-odo {
+  display: inline-flex;
+  align-items: baseline;
+  font-variant-numeric: tabular-nums;
+}
+
+.um-odo-col {
+  display: inline-flex;
+  flex-direction: column;
+  height: 1.18em;
+  overflow: hidden;
+  line-height: 1.18em;
+  vertical-align: bottom;
+}
+
+.um-odo-strip {
+  display: flex;
+  flex-direction: column;
+  transition: transform 420ms var(--um-spring);
+  will-change: transform;
+}
+
+.um-odo-strip > span {
+  height: 1.18em;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* ── #08 Segmented Ring Stroke Draw ── */
+.um-ring-arc {
+  transition: stroke-dashoffset 460ms var(--um-spring), opacity 180ms ease;
+}
+
+/* ── #09 Inline Citation Slot Expand & Source Magnet Highlight ── */
+@keyframes um-cite-pill-open {
+  from {
+    max-width: 0;
+    opacity: 0;
+    transform: scale(0.88);
+    filter: blur(2px);
+  }
+  to {
+    max-width: 240px;
+    opacity: 1;
+    transform: scale(1);
+    filter: blur(0);
+  }
+}
+
+.um-wb-citation-animated {
+  animation: um-cite-pill-open 360ms var(--um-spring) both;
+}
+
+.um-source-chip[data-highlighted="true"] {
+  transform: translateY(-2px) scale(1.14);
+  box-shadow: 0 0 0 2px hsl(var(--unimind-blue));
+  z-index: 10;
+}
+
+/* ── #10 Darkroom Monochrome-to-Color Developing Reveal ── */
+@keyframes um-darkroom-reveal {
+  0% {
+    filter: grayscale(100%) blur(3px) contrast(0.92);
+    opacity: 0.78;
+  }
+  55% {
+    filter: grayscale(35%) blur(0.6px) contrast(1.02);
+    opacity: 0.96;
+  }
+  100% {
+    filter: grayscale(0%) blur(0) contrast(1);
+    opacity: 1;
+  }
+}
+
+@keyframes um-darkroom-bloom {
+  0%   { opacity: 0; }
+  35%  { opacity: 0.28; }
+  100% { opacity: 0; }
+}
+
+.um-darkroom-frame {
+  position: relative;
+  overflow: hidden;
+}
+
+.um-darkroom-frame[data-developing="true"] iframe {
+  animation: um-darkroom-reveal 780ms var(--um-spring) both;
+}
+
+.um-darkroom-bloom {
+  position: absolute;
+  inset: 0;
+  background: #ffffff;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.um-darkroom-frame[data-developing="true"] .um-darkroom-bloom {
+  animation: um-darkroom-bloom 620ms ease-out 260ms both;
+}
+
+.um-darkroom-pending {
+  position: relative;
+  overflow: hidden;
+  border-radius: 0.875rem;
+  border: 1px solid hsl(var(--border));
+  background: hsl(var(--secondary) / 0.65);
+  padding: 1.25rem 1rem;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  min-height: 120px;
+}
+
+/* ── #12 Per-Character Secret Masking ── */
+.um-secret-ch {
+  display: inline-block;
+  max-width: 1ch;
+  overflow: hidden;
+  vertical-align: bottom;
+  transition: transform 240ms var(--um-spring), opacity 180ms ease, max-width 260ms var(--um-spring);
+}
+
+.um-secret-ch[data-vanished="true"] {
+  max-width: 0;
+  opacity: 0;
+  transform: translateY(-4px) scale(0.6);
+}
+
+.um-secret-dots {
+  display: inline-block;
+  overflow: hidden;
+  vertical-align: bottom;
+  max-width: 0;
+  opacity: 0;
+  transition: max-width 280ms var(--um-spring), opacity 220ms ease;
+}
+
+.um-secret-dots[data-visible="true"] {
+  max-width: 4.5ch;
+  opacity: 1;
+}
+
+/* ── Dual-gated Reduced Motion Safeguards ── */
+@media (prefers-reduced-motion: reduce) {
+  .um-morph-label,
+  .um-code-line-hl[data-sweeping="true"],
+  .um-inline-undo,
+  .um-inline-undo-progress,
+  .um-trail-tree-item,
+  .um-wb-citation-animated,
+  .um-darkroom-frame[data-developing="true"] iframe,
+  .um-darkroom-frame[data-developing="true"] .um-darkroom-bloom {
+    animation: none !important;
+  }
+}
+
+html[data-reduce-motion='true'] .um-morph-label,
+html[data-reduce-motion='true'] .um-code-line-hl[data-sweeping="true"],
+html[data-reduce-motion='true'] .um-inline-undo,
+html[data-reduce-motion='true'] .um-inline-undo-progress,
+html[data-reduce-motion='true'] .um-trail-tree-item,
+html[data-reduce-motion='true'] .um-wb-citation-animated,
+html[data-reduce-motion='true'] .um-darkroom-frame[data-developing="true"] iframe,
+html[data-reduce-motion='true'] .um-darkroom-frame[data-developing="true"] .um-darkroom-bloom {
+  animation: none !important;
+}

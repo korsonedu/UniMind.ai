@@ -1,9 +1,11 @@
-import { useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { InlineUndoBar } from '@/components/ui/inline-undo-bar';
 import { InlineSourcePeekPopover } from '@/components/workbench/InlineSourcePeekPopover';
+import { captureRectsByKey, playFlipFromSnapshot } from '@/lib/motion';
 import {
   attachBlockResource,
   attachBlockResourceToProject,
@@ -136,13 +138,128 @@ export function BlockResourceDrawer({
   const [searched, setSearched] = useState(false);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
+  const [pendingDeletes, setPendingDeletes] = useState<Record<number, BlockResourceItem>>({});
+  const [flushingIds, setFlushingIds] = useState<Set<number>>(new Set());
+  const resourcesListRef = useRef<HTMLDivElement>(null);
+  const flipSnapshotRef = useRef<Map<string, DOMRect> | null>(null);
+  const pendingTimersRef = useRef<Map<number, { timerId: number; treeId: string; blockId: number }>>(new Map());
+  const mountedRef = useRef(true);
+  const onChangedRef = useRef(onChanged);
+  useLayoutEffect(() => { onChangedRef.current = onChanged; });
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
 
-  const onError = (err: unknown) => setError(errorMessage(err));
+  const onError = useCallback((err: unknown) => setError(errorMessage(err)), []);
   const refresh = () => {
     void queryClient.invalidateQueries({ queryKey: drawerKey });
     void queryClient.invalidateQueries({ queryKey: fastKey });
     onChanged();
   };
+
+  const commitDelete = useCallback((id: number, captureFlip = true) => {
+    const meta = pendingTimersRef.current.get(id);
+    if (!meta) return;
+    pendingTimersRef.current.delete(id);
+    window.clearTimeout(meta.timerId);
+
+    if (mountedRef.current) {
+      if (captureFlip) {
+        flipSnapshotRef.current = captureRectsByKey(resourcesListRef.current, '[data-resource-row-id]', 'data-resource-row-id');
+      }
+      setPendingDeletes(prev => {
+        if (!(id in prev)) return prev;
+        const next = { ...prev };
+        delete next[id];
+        return next;
+      });
+      setFlushingIds(prev => {
+        const next = new Set(prev);
+        next.add(id);
+        return next;
+      });
+    }
+
+    const fullKey = ['knowledge-block-resources-full', userId, meta.treeId, meta.blockId];
+    const quickKey = ['knowledge-block-resources', userId, meta.treeId, meta.blockId];
+
+    void deleteBlockResource(meta.treeId, meta.blockId, id)
+      .then(() => {
+        queryClient.setQueryData<BlockResourcesResponse | undefined>(fullKey, old => (
+          old ? { ...old, resources: old.resources.filter(r => r.id !== id) } : old
+        ));
+        void queryClient.invalidateQueries({ queryKey: fullKey });
+        void queryClient.invalidateQueries({ queryKey: quickKey });
+        onChangedRef.current();
+        if (mountedRef.current) {
+          setFlushingIds(prev => {
+            if (!prev.has(id)) return prev;
+            const next = new Set(prev);
+            next.delete(id);
+            return next;
+          });
+        }
+      })
+      .catch(err => {
+        if (mountedRef.current) {
+          setFlushingIds(prev => {
+            if (!prev.has(id)) return prev;
+            const next = new Set(prev);
+            next.delete(id);
+            return next;
+          });
+          onError(err);
+        } else {
+          void queryClient.invalidateQueries({ queryKey: fullKey });
+        }
+      });
+  }, [onError, queryClient, userId]);
+
+  const flushAllPendingDeletes = useCallback(() => {
+    const ids = Array.from(pendingTimersRef.current.keys());
+    for (const id of ids) {
+      commitDelete(id, false);
+    }
+  }, [commitDelete]);
+
+  const scheduleDelete = useCallback((resource: BlockResourceItem) => {
+    if (pendingTimersRef.current.has(resource.id)) return;
+    setError('');
+    flipSnapshotRef.current = captureRectsByKey(resourcesListRef.current, '[data-resource-row-id]', 'data-resource-row-id');
+    const timerId = window.setTimeout(() => {
+      commitDelete(resource.id, true);
+    }, 4500);
+    pendingTimersRef.current.set(resource.id, { timerId, treeId: tree.id, blockId: block.id });
+    setPendingDeletes(prev => ({ ...prev, [resource.id]: resource }));
+  }, [block.id, commitDelete, tree.id]);
+
+  const undoDelete = useCallback((id: number) => {
+    const meta = pendingTimersRef.current.get(id);
+    if (meta) {
+      window.clearTimeout(meta.timerId);
+      pendingTimersRef.current.delete(id);
+    }
+    flipSnapshotRef.current = captureRectsByKey(resourcesListRef.current, '[data-resource-row-id]', 'data-resource-row-id');
+    setPendingDeletes(prev => {
+      if (!(id in prev)) return prev;
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!open) {
+      flushAllPendingDeletes();
+    }
+  }, [open, flushAllPendingDeletes]);
+
+  useEffect(() => {
+    return () => {
+      flushAllPendingDeletes();
+    };
+  }, [tree.id, block.id, flushAllPendingDeletes]);
 
   const attach = useMutation({
     mutationFn: (payload: BlockResourcePayload) => attachBlockResource(tree.id, block.id, payload),
@@ -151,11 +268,6 @@ export function BlockResourceDrawer({
   });
   const update = useMutation({
     mutationFn: (payload: BlockResourceUpdatePayload) => updateBlockResource(tree.id, block.id, payload),
-    onSuccess: refresh,
-    onError,
-  });
-  const remove = useMutation({
-    mutationFn: (id: number) => deleteBlockResource(tree.id, block.id, id),
     onSuccess: refresh,
     onError,
   });
@@ -184,11 +296,22 @@ export function BlockResourceDrawer({
     onError,
   });
 
-  const busy = attach.isPending || update.isPending || remove.isPending || search.isPending || blockDiscover.isPending || useResource.isPending || voteMutation.isPending;
+  const busy = attach.isPending || update.isPending || flushingIds.size > 0 || search.isPending || blockDiscover.isPending || useResource.isPending || voteMutation.isPending;
   const candidateData = searchResults ?? resourcesQuery.data;
   const isIntl = (candidateData?.region_pref ?? tree.region_pref ?? 'cn') === 'intl';
-  const resources = resourcesQuery.data?.resources ?? block.resources ?? [];
+  const resources = useMemo(
+    () => resourcesQuery.data?.resources ?? block.resources ?? [],
+    [resourcesQuery.data?.resources, block.resources],
+  );
+  const visibleResourcesCount = resources.filter(r => !(r.id in pendingDeletes) && !flushingIds.has(r.id)).length;
   const alignments = resourcesQuery.data?.source_alignments ?? [];
+
+  useLayoutEffect(() => {
+    const snapshot = flipSnapshotRef.current;
+    if (!snapshot) return;
+    flipSnapshotRef.current = null;
+    playFlipFromSnapshot(resourcesListRef.current, '[data-resource-row-id]', 'data-resource-row-id', snapshot);
+  }, [pendingDeletes, flushingIds, resources]);
 
   const sourceLabels: Record<AssetSourceKind, string> = {
     course: '站内课程',
@@ -218,12 +341,13 @@ export function BlockResourceDrawer({
   };
 
   const openSource = onOpenSource && ((anchor: SourceAnchor) => {
+    flushAllPendingDeletes();
     onClose();
     onOpenSource(anchor);
   });
 
   return (
-    <Dialog open={open} onOpenChange={nextOpen => { if (!nextOpen) onClose(); }}>
+    <Dialog open={open} onOpenChange={nextOpen => { if (!nextOpen) { flushAllPendingDeletes(); onClose(); } }}>
       <DialogContent className="sm:max-w-[820px] max-h-[88dvh] overflow-y-auto space-y-4">
         <DialogHeader>
           <DialogTitle>📚 权威出处与延伸资源管理 · {block.short_title}</DialogTitle>
@@ -270,23 +394,36 @@ export function BlockResourceDrawer({
 
         <section className="space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="font-semibold text-sm">🔗 延伸参考资源（{resources.length}）</h3>
+            <h3 className="font-semibold text-sm">🔗 延伸参考资源（{visibleResourcesCount}）</h3>
             <Button size="sm" variant="outline" disabled={busy} onClick={() => { setError(''); setNotice(''); blockDiscover.mutate(); }}>
               {blockDiscover.isPending ? '正在单块兜底搜索…' : '🌐 单块按需补充外部资源'}
             </Button>
           </div>
           {resourcesQuery.isLoading && <p className="text-sm text-muted-foreground">正在读取资源…</p>}
-          {resources.length === 0 && !resourcesQuery.isLoading && (
+          {visibleResourcesCount === 0 && Object.keys(pendingDeletes).length === 0 && !resourcesQuery.isLoading && (
             <p className="text-sm text-muted-foreground">当前知识块暂未挂载延伸参考。</p>
           )}
-          <div className="space-y-2">
+          <div ref={resourcesListRef} className="space-y-2">
             {resources.map(resource => {
+              if (flushingIds.has(resource.id)) return null;
+              if (pendingDeletes[resource.id]) {
+                return (
+                  <div key={resource.id} data-resource-row-id={String(resource.id)}>
+                    <InlineUndoBar
+                      message={`已移除「${resource.title}」`}
+                      durationMs={4500}
+                      onUndo={() => undoDelete(resource.id)}
+                      onDismiss={() => commitDelete(resource.id, true)}
+                    />
+                  </div>
+                );
+              }
               const track = resourceTrack(resource);
               const href = resource.source_kind === 'course' && resource.course_id
                 ? `/course/${resource.course_id}`
                 : resolvePublicAssetLink(resource.url, resource.locator);
               return (
-                <article key={resource.id} className="kb-study-resource space-y-2">
+                <article key={resource.id} data-resource-row-id={String(resource.id)} className="kb-study-resource space-y-2">
                   <div className="flex flex-wrap items-center gap-2">
                     <a href={href} target="_blank" rel="noopener noreferrer" className="font-semibold underline">{resource.title}</a>
                     <span className="kb-badge">{sourceLabels[resource.source_kind]}</span>
@@ -315,7 +452,15 @@ export function BlockResourceDrawer({
                       <option value="">整个知识块</option>
                       {atoms.map(atom => <option key={atom.id} value={atom.id}>{atom.name}</option>)}
                     </select>
-                    <Button size="sm" variant="ghost" disabled={busy} onClick={() => remove.mutate(resource.id)}>移除</Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="um-del-surface-btn hover:bg-[var(--um-del-bg-hover)] hover:text-[var(--um-del-fg)]"
+                      disabled={busy}
+                      onClick={() => scheduleDelete(resource)}
+                    >
+                      移除
+                    </Button>
                   </div>
                 </article>
               );

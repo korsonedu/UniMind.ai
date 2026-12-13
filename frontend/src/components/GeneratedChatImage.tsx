@@ -1,7 +1,10 @@
 import DOMPurify from 'dompurify';
 import { useEffect, useRef, useState, type SyntheticEvent } from 'react';
+import { ImageSquare } from '@phosphor-icons/react';
 import type { Components } from 'react-markdown';
 import { t } from '@/i18n';
+import { prefersReducedMotion } from '@/lib/motion';
+import { MarkdownCodeBlock } from './MarkdownContent';
 import figureStyles from './GeneratedChatImage.css?inline';
 import { renderChatImagePlot } from './chatImagePlot';
 
@@ -46,10 +49,27 @@ function readImage(source: string, legacy: boolean) {
 
 function ImageFrame({ title, document }: { title: string; document: string }) {
   const [height, setHeight] = useState(180);
+  const [developing, setDeveloping] = useState(false);
   const resizeObserver = useRef<ResizeObserver | null>(null);
-  useEffect(() => () => resizeObserver.current?.disconnect(), []);
+  const hasRevealed = useRef(false);
+  const developTimer = useRef<number | null>(null);
+
+  useEffect(() => () => {
+    resizeObserver.current?.disconnect();
+    if (developTimer.current != null) window.clearTimeout(developTimer.current);
+  }, []);
 
   const measure = ({ currentTarget }: SyntheticEvent<HTMLIFrameElement>) => {
+    if (!hasRevealed.current && !prefersReducedMotion()) {
+      hasRevealed.current = true;
+      setDeveloping(true);
+      if (developTimer.current != null) window.clearTimeout(developTimer.current);
+      developTimer.current = window.setTimeout(() => {
+        setDeveloping(false);
+        developTimer.current = null;
+      }, 900);
+    }
+
     resizeObserver.current?.disconnect();
     const body = currentTarget.contentDocument?.body;
     if (!body) return;
@@ -60,8 +80,42 @@ function ImageFrame({ title, document }: { title: string; document: string }) {
   };
 
   // Same-origin access is for measurement. Scripts remain disabled in the frame.
-  return <iframe title={title} srcDoc={document} sandbox="allow-same-origin" referrerPolicy="no-referrer"
-    width={640} height={height} className="not-prose my-2 block max-w-full rounded-xl border-0" onLoad={measure} />;
+  return (
+    <div
+      className="um-darkroom-frame not-prose my-2 max-w-full rounded-xl"
+      data-developing={developing ? 'true' : 'false'}
+    >
+      <iframe
+        title={title}
+        srcDoc={document}
+        sandbox="allow-same-origin"
+        referrerPolicy="no-referrer"
+        width={640}
+        height={height}
+        className="block max-w-full rounded-xl border-0"
+        onLoad={measure}
+      />
+      <div className="um-darkroom-bloom" aria-hidden="true" />
+    </div>
+  );
+}
+
+export function DarkroomImagePending() {
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className="um-darkroom-pending not-prose my-2 w-full max-w-[360px]"
+    >
+      <div className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
+        <ImageSquare size={15} className="text-primary/80" aria-hidden="true" />
+        <span>{t('正在生成图片…')}</span>
+      </div>
+      <div className="h-1 w-32 overflow-hidden rounded-full bg-border/80" aria-hidden="true">
+        <div className="h-full w-2/5 rounded-full bg-primary/55 motion-safe:animate-pulse" />
+      </div>
+    </div>
+  );
 }
 
 function ImageArtifact({ title, document }: { title: string; document: string }) {
@@ -76,10 +130,14 @@ function ImageArtifact({ title, document }: { title: string; document: string })
 
 export const GeneratedImageBlock: NonNullable<Components['pre']> = ({ node, ...props }) => {
   const code = node?.children[0];
-  if (code?.type !== 'element' || code.tagName !== 'code') return <pre {...props} />;
+  if (code?.type !== 'element' || code.tagName !== 'code') {
+    return <MarkdownCodeBlock node={node} {...props} />;
+  }
   const classes = code.properties.className;
   const language = languages.find(value => Array.isArray(classes) && classes.includes(`language-${value}`));
-  if (!language) return <pre {...props} />;
+  if (!language) {
+    return <MarkdownCodeBlock node={node} {...props} />;
+  }
   const source = code.children[0];
   const image = source?.type === 'text' ? readImage(source.value.trim(), language === 'xiaoyu-image') : null;
   if (!image) return <p>{t('这张图片未能生成，可以请小宇重画。')}</p>;

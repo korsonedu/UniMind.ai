@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { LockSimple } from '@phosphor-icons/react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { SelectField, SelectOption } from '@/components/ui/select';
@@ -217,7 +218,19 @@ export function ExternalMcpServers() {
         {servers.map(server => (
           <div className="um-settings-row um-mcp-server-row" key={server.id}>
             <div>
-              <strong>{server.name}</strong>
+              <div className="flex flex-wrap items-center gap-2">
+                <strong className="text-sm font-medium text-[hsl(var(--foreground))]">{server.name}</strong>
+                {server.has_secret && (
+                  <span
+                    className="inline-flex items-center gap-1 rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--secondary))] px-1.5 py-0.5 text-[11px] font-medium leading-none text-[hsl(var(--muted-foreground))]"
+                    title={t('已加密保存访问令牌')}
+                  >
+                    <LockSimple size={11} weight="bold" aria-hidden="true" className="shrink-0 text-[hsl(var(--unimind-blue))]" />
+                    <span>{t('密钥')}</span>
+                    <span className="font-mono tracking-wider" aria-hidden="true">••••</span>
+                  </span>
+                )}
+              </div>
               <p className="um-mcp-server-url">{server.url}</p>
               <p>
                 {server.enabled ? t('已启用') : t('已停用')}
