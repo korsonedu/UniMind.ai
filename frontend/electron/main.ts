@@ -9,6 +9,7 @@ import { DesktopUpdater } from './updater';
 import { DesktopAuth } from './auth';
 import { isLoopbackSource, parseAskLink, sameOrigin, validResource, validSource } from './security';
 import { SelectionBar } from './selection-bar';
+import { projectFiles } from './project-files';
 import { selectionEnabled, selectionText as readSelectionText } from './selection';
 import type { FloatingContext } from './types';
 import {
@@ -369,6 +370,19 @@ function installIPC() {
     }
     try { return await handler(args[0]); }
     catch (error) { if (error instanceof Error) error.message = nt(error.message); throw error; }
+  });
+  ipcMain.handle('desktop:projectFiles', async (event, input: unknown) => {
+    const window = BrowserWindow.fromWebContents(event.sender);
+    if (!window || !mainWindows.has(window) || event.senderFrame !== window.webContents.mainFrame
+        || !sameOrigin(sourceUrl, event.senderFrame.url) || new URL(event.senderFrame.url).pathname !== '/xiaoyu') {
+      throw new Error(nt('不受信任的桌面请求'));
+    }
+    try {
+      return await projectFiles(window, new URL(sourceUrl).origin, (route, body) => offline.json(route, body), input);
+    } catch (error) {
+      // Filesystem errors can contain absolute paths, which stay in the desktop process.
+      throw new Error(nt(error instanceof Error && !('code' in error) ? error.message : '无法访问本地项目文件'));
+    }
   });
   ipcMain.on('desktop:selection', (event, value: unknown) => {
     if (!selectionEnabled(preferences)) return;

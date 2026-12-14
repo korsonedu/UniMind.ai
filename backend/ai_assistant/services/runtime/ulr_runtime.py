@@ -63,6 +63,7 @@ from ai_assistant.services.decision.ulr_teaching import (
     PROJECT_WORK, continues_exercise, objective_teaching_task, selected_task, supports_objective_evidence,
 )
 from .workbench_grounding import WORKBENCH_TOOL_NAMES, include_workbench_tools, workbench_prompt
+from .project_file_tools import PROJECT_FILE_TOOL, execute_project_file
 
 
 PROGRESS_TOOL = 'record_learning_progress'
@@ -139,7 +140,7 @@ class ULRTurnUnavailable(APIException):
     default_detail = '小宇本轮未完成，请稍后恢复同一请求。'
 
 
-def run_turn(user, message, chat_context, emit, *, source, check_active, workbench=None):
+def run_turn(user, message, chat_context, emit, *, source, check_active, workbench=None, project_folder_id=None):
     from ai_assistant.services.dsh_xiaoyu import format_task_context, task_context_data, task_course_visual, task_message
 
     started_at = monotonic()
@@ -514,6 +515,9 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
             return json.dumps({'error': '请使用本轮用户提供的文章链接。'}, ensure_ascii=False)
         if name in WORKBENCH_TOOL_NAMES and workbench_executor is not None:
             return workbench_executor(name, arguments)
+        if name == 'project_file' and project_folder_id:
+            result = execute_project_file(user, project_id, project_folder_id, arguments, emit, check_active, deadline, source)
+            return json.dumps(result, ensure_ascii=False)
         if name == 'search_asr' and current_course_id is not None and not arguments.get('course_id'):
             require_course_transcript(course_context)
             arguments = {**arguments, 'course_id': current_course_id}
@@ -869,6 +873,9 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
             offered = [*offered, CONTINUATION_TOOL]
         if standalone_artifact and not local_round and not program_phase:
             offered, advertised_programs = [], []
+        if project_folder_id and not (reply_only or local_round or forced_tools or task or quick_qa
+                                      or program_phase or project_change or lesson_action or standalone_artifact):
+            offered = [PROJECT_FILE_TOOL, *offered][:8]
         compact_experiment = False
         focused_repair = False
         stage_draft = artifacts.experiment_designs.get(current.pk)

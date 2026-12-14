@@ -44,6 +44,7 @@ class ConversationProject(models.Model):
     name = models.CharField(max_length=60)
     instructions = models.TextField(max_length=4000, blank=True, default='')
     workbench_overview = models.JSONField(default=dict, blank=True)
+    local_folder_id = models.UUIDField(null=True, blank=True, editable=False)
     workbench_notebook = models.OneToOneField(
         'notes.Notebook', null=True, blank=True, on_delete=models.SET_NULL, related_name='workbench_project',
     )

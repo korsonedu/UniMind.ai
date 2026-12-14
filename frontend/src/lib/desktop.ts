@@ -50,6 +50,7 @@ interface DesktopBridge {
   readOfflineData?(): Promise<unknown | null>;
   writeOfflineData?(value: unknown): Promise<DesktopState>;
   clearOfflineData?(): Promise<DesktopState>;
+  projectFiles?: ProjectFilesBridge;
   checkForUpdates(): Promise<DesktopState>;
   installUpdate(): Promise<void>;
   openFloatingInMain?(conversationId?: string): Promise<void>;
@@ -57,6 +58,24 @@ interface DesktopBridge {
   onNavigate(callback: (route: string, noteText?: string) => void): () => void;
   onStateChanged(callback: (state: DesktopState) => void): () => void;
   onResume?(callback: (event: { reason: 'resume' | 'renderer-recovered' }) => void): () => void;
+}
+export interface ProjectFolderEntry {
+  path: string;
+  kind: 'file' | 'directory';
+  key?: string;
+  revision?: string;
+}
+export interface ProjectFolderSnapshot {
+  id: string;
+  name: string;
+  entries: ProjectFolderEntry[];
+  unavailable?: boolean;
+}
+interface ProjectFilesBridge {
+  (input: { projectId: number; action: 'list' | 'choose' }): Promise<ProjectFolderSnapshot | null>;
+  (input: { projectId: number; action: 'unlink' | 'reveal' | 'open'; folderId: string; path?: string }): Promise<null>;
+  (input: { projectId: number; action: 'execute'; folderId: string; operationId: string }): Promise<{ path: string } | null>;
+  (input: { projectId: number; action: 'readForSync'; folderId: string; path: string; revision: string }): Promise<Uint8Array>;
 }
 declare global { interface Window { unimindDesktop?: DesktopBridge } }
 export const useDesktopStore = create<{ state: DesktopState | null; error: string | null }>(() => ({ state: null, error: null }));

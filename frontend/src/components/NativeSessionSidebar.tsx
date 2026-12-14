@@ -3,6 +3,7 @@ import { useEffect, useId, useState } from 'react';
 import { useLocation, useSearchParams } from 'react-router-dom';
 import { MagnifyingGlass, Plus, Trash, CaretRight, Folder, DotsThree, MapTrifold, PencilSimple, NotePencil, PushPin, X } from '@phosphor-icons/react';
 import { SourceFilePicker, SourceUploadProgress } from './workbench/AddSourceDialog';
+import { ProjectFolderSettings } from './workbench/ProjectFolderSettings';
 import { Collapse } from './ui/collapse';
 import ProjectSections from './ProjectSections';
 import * as Dialog from '@radix-ui/react-dialog';
@@ -179,6 +180,8 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
           if (saved) closeProjectEditor();
         }}>
           <div className="um-agent-project-fields">
+            {editing.id !== undefined && personalSpace && window.unimindDesktop?.projectFiles &&
+              <ProjectFolderSettings key={editing.id} projectId={editing.id} disabled={controls.pending} />}
             <label>{t('项目名称')}<input autoFocus={!isMobile} required aria-label={t('项目名称')} placeholder={t('例如：金融学考研复习')} maxLength={60} value={editing.name} disabled={controls.pending} onChange={event => setEditing({ ...editing, name: event.target.value })} /></label>
             {editing.id === undefined && personalSpace && <fieldset className="mb-4 min-w-0">
               <legend className="mb-2 font-medium">{t('附件与资料（选填）')}</legend>
