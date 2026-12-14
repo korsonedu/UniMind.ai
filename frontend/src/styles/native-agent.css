@@ -151,7 +151,8 @@
 .um-agent-send-failure button { color: inherit; }
 .um-agent-button-danger { color: var(--um-color-on-accent); background: var(--um-color-danger); border-color: var(--um-color-danger); }
 .um-agent-button-danger:hover:not(:disabled) { background: var(--um-color-danger); filter: brightness(.92); }
-.um-agent-composer { width: 100%; max-width: 720px; background: var(--um-color-surface); border: 1px solid var(--um-color-border); border-radius: var(--um-radius-composer); transition: border-color var(--um-motion-fast), background-color var(--um-motion-fast), box-shadow var(--um-motion-fast); animation: um-agent-enter 180ms ease-out; }
+[data-composer-focus] { cursor: text; }
+.um-agent-composer { width: 100%; max-width: 720px; background: var(--um-color-surface); border: 1px solid var(--um-color-border); border-radius: var(--um-radius-composer); transition: border-color var(--um-motion-fast), background-color var(--um-motion-fast), box-shadow var(--um-motion-fast); }
 .um-agent-composer textarea { display: block; width: 100%; resize: none; min-height: 56px; max-height: 176px; padding: 14px 16px 6px; font-size: var(--um-font-chat); font-weight: var(--um-weight-regular); line-height: 1.6; background: transparent; border: 0; border-radius: var(--um-radius-composer) var(--um-radius-composer) 0 0; outline: 0; }
 .um-native-agent .um-agent-composer textarea { font-size: var(--um-font-chat); }
 .um-native-agent .um-agent-composer textarea:focus-visible { outline: 0; }

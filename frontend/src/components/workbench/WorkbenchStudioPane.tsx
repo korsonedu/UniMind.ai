@@ -137,7 +137,8 @@ export function WorkbenchStudioPane({ projectId, sources, selected, motherTrees,
       onError: cause => error(cause, '生成失败，请重试。'),
     });
   };
-  const deletion = useDeferredDelete(projectId);
+  const deleteListRef = useRef<HTMLUListElement>(null);
+  const deletion = useDeferredDelete(projectId, deleteListRef, studio.list.data?.map(row => row.id));
   const busy = studio.remove.isPending || studio.rate.isPending || studio.submitQuiz.isPending || studio.saveNote.isPending;
   const artifactTitle = artifact && (artifact.kind === 'quiz' && artifact.title === '靶向自测' ? t('出题自测') : artifact.title);
   const noteButtonStatus = studio.saveNote.variables === artifact?.id && studio.saveNote.isPending ? 'loading'
@@ -252,7 +253,7 @@ export function WorkbenchStudioPane({ projectId, sources, selected, motherTrees,
           {studio.list.isPending ? <p role="status" className="um-wb-muted">{t('正在读取生成记录…')}</p>
             : studio.list.isError ? <button type="button" className="um-agent-button" onClick={() => void studio.list.refetch()}>{t('生成记录读取失败，重试')}</button>
             : !studio.list.data.length ? <p className="um-wb-muted">{t('暂无生成记录')}</p>
-            : <ul className="um-wb-studio-list">{studio.list.data.map(row => <li key={row.id}>{deletion.pending?.id === row.id
+            : <ul ref={deleteListRef} className="um-wb-studio-list">{studio.list.data.map(row => <li key={row.id} data-reflow-row={row.id}>{deletion.pending?.id === row.id
               ? <DeferredDelete state={deletion.pending} onUndo={deletion.undo} />
               : <button id={`${id}-artifact-${row.id}`} type="button"
               ref={createdArtifactId === row.id ? createdRow : undefined} data-motion-highlight={createdArtifactId === row.id || undefined}

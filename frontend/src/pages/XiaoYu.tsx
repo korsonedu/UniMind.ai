@@ -1,6 +1,6 @@
 import { isInterestLearning } from '@/lib/learningPolicy';
 import { t, useLocale } from '@/i18n';
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -8,6 +8,7 @@ import { toast } from 'sonner';
 import api from '@/lib/api';
 import { activeWorkspace } from '@/lib/activeWorkspace';
 import { learningKey, learningUrl, type ProjectLearning } from '@/lib/projectLearning';
+import type { ListReflowCarry } from '@/hooks/useListReflow';
 import { useIsMobile } from '@/lib/useIsMobile';
 import { useInstitutionStore } from '@/store/useInstitutionStore';
 import type { CourseProgress } from './course-center/types';
@@ -48,7 +49,7 @@ import { getBlockStudySteps, nextIncompleteStudyStep, preferredStudyEntry } from
 import { atomMicroLessonQueryKey, getAtomMicroLesson, hasAtomMicroLessonScaffold, zenMicroLessonStyle } from '@/lib/knowledgeBuilderApi';
 import type { LearnerLevel } from '@/types/knowledgeBuilder';
 import { ProjectKnowledgeIntake } from '@/components/ProjectKnowledgeIntake';
-import { isBuildingMotherTree, useWorkbenchMotherTrees } from '@/lib/workbenchMotherTree';
+import { workbenchGraphBuildId, useWorkbenchMotherTrees } from '@/lib/workbenchMotherTree';
 import { adaptKnowledgeTree, deriveBlockStates, type AdaptedBlock } from '@/lib/knowledgeBuilderLayout';
 import type { ConversationSession } from '@/hooks/useAgentConversation';
 
@@ -75,20 +76,21 @@ export const XiaoYu = () => {
   const userId = useAuthStore(state => state.user?.id);
   const projectId = personalWorkbenchProjectId(chat.projectId);
   const key = `${userId}:${chat.projectId}`;
-  const [view, setView] = useState<{ projectId: number; mode: 'graph' | 'chat' }>();
+  const deleteReflow = useRef<ListReflowCarry>(undefined);
+  const [views, setViews] = useState<Record<number, 'graph' | 'chat'>>({});
   const [params] = useSearchParams();
-  const selectView: SelectWorkbenchView = useCallback((projectId, mode) => setView({ projectId, mode }), []);
+  const selectView: SelectWorkbenchView = useCallback((projectId, mode) => setViews(previous => ({ ...previous, [projectId]: mode })), []);
   const linkedConversation = params.get('conversation');
   const linkedProjectId = Number(params.get('project'));
   const linkKey = linkedConversation && linkedProjectId > 0 ? `${linkedProjectId}:${linkedConversation}` : null;
   const [handledLink, setHandledLink] = useState<string | null>(null);
   if (linkKey !== handledLink) {
     setHandledLink(linkKey);
-    if (linkKey) setView({ projectId: linkedProjectId, mode: 'chat' });
+    if (linkKey) selectView(linkedProjectId, 'chat');
   }
   const openProjectGraph = useCallback((id: number) => {
     selectView(id, 'graph');
-    if (id !== projectId) void openProject(id);
+    if (id !== projectId) void openProject(id, undefined, undefined, { prepareGraph: true });
   }, [openProject, projectId, selectView]);
   if (initError) return <div className="flex h-full flex-col items-center justify-center gap-3 p-4">
     <p role="status" className="text-sm text-muted-foreground">{t('小宇加载失败')}</p>
@@ -96,13 +98,14 @@ export const XiaoYu = () => {
   </div>;
   if (window.unimindDesktop?.isFloatingWindow) return <XiaoYuFloating key={userId} />;
   return projectId === null
-    ? <XiaoYuProject key={key} selectView={selectView} openProjectGraph={openProjectGraph} />
-    : <XiaoYuWorkbench key={key} projectId={projectId} preferredView={view?.projectId === projectId ? view.mode : undefined}
-      selectView={selectView} openProjectGraph={openProjectGraph} />;
+    ? <XiaoYuProject key={key} selectView={selectView} openProjectGraph={openProjectGraph} deleteReflow={deleteReflow} />
+    : <XiaoYuWorkbench key={userId} projectId={projectId} preferredView={views[projectId]}
+      selectView={selectView} openProjectGraph={openProjectGraph} deleteReflow={deleteReflow} />;
 };
 
 type ProjectNavigationActions = {
   selectView: SelectWorkbenchView;
+  deleteReflow: RefObject<ListReflowCarry | undefined>;
   openProjectGraph: (projectId: number) => void;
 };
 
@@ -138,7 +141,7 @@ function ProjectLearningKnowledgeCanvas({ project, view, onBack, onProposal, onL
   </section>;
 }
 
-function XiaoYuProject({ selectView, openProjectGraph }: ProjectNavigationActions) {
+function XiaoYuProject({ selectView, openProjectGraph, deleteReflow }: ProjectNavigationActions) {
   useLocale();
   const { chat } = useXiaoYuChat();
   const workspace = useLearningWorkspace();
@@ -170,7 +173,7 @@ function XiaoYuProject({ selectView, openProjectGraph }: ProjectNavigationAction
       onOpenKnowledgeGraph={buildId => openKnowledge({ kind: 'graph', buildId })}
       onOpenKnowledgeIntake={() => openKnowledge({ kind: 'intake' })} />, workspace.sidebar.host)}
     <XiaoYuConversation
-      selectView={selectView} openProjectGraph={openProjectGraph}
+      selectView={selectView} openProjectGraph={openProjectGraph} deleteReflow={deleteReflow}
       getExtraPayload={workspace.getExtraPayload}
       workbench={knowledgeCanvas ? { canvas: knowledgeCanvas, canSend: true, renderEmpty: () => null } : undefined}
       onSelectProjectSession={() => { setKnowledgeView(undefined); return false; }}
@@ -258,7 +261,7 @@ type BlockStreamProgress = {
   mastery: boolean;
 };
 
-function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGraph }: ProjectNavigationActions & {
+function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGraph, deleteReflow }: ProjectNavigationActions & {
   projectId: number;
   preferredView?: 'graph' | 'chat';
 }) {
@@ -280,10 +283,7 @@ function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGrap
   const [knowledgeCanvas, setKnowledgeCanvas] = useState<KnowledgeCanvas>({ kind: 'graph' });
   const intakeRequest = useRef(0);
   const projectBuildId = project?.knowledge?.builder?.build_id;
-  const activeStreamingBuildId = motherTrees.list.data?.find(tree =>
-    tree.status === 'STREAMING' || (tree.requirements.streaming_cold_start === true && isBuildingMotherTree(tree)))?.id;
-  const defaultBuildId = preferredView === 'chat' && projectBuildId ? projectBuildId
-    : activeStreamingBuildId ?? projectBuildId ?? motherTrees.list.data?.find(tree => tree.status === 'COMPLETED')?.id;
+  const defaultBuildId = workbenchGraphBuildId(project, motherTrees.list.data, preferredView === 'chat');
   const configuring = knowledgeCanvas.kind === 'intake';
   const buildId = configuring ? defaultBuildId : knowledgeCanvas.buildId ?? defaultBuildId;
   const graph = useProjectKnowledgeBuild(buildId);
@@ -611,6 +611,19 @@ function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGrap
   }, [alignedSources, buildId, client, projectId, userId]);
   const selected = selectedReadySources(query.data?.sources ?? []);
   const [anchor, setAnchor] = useState<SourceAnchor | null>(null);
+  const [projectScope, setProjectScope] = useState(projectId);
+  if (projectScope !== projectId) {
+    setProjectScope(projectId);
+    setKnowledgeCanvas({ kind: 'graph' });
+    setGraphReturn(undefined);
+    setAnchor(null);
+    setLocatedFile(undefined);
+    setReviewFocus(undefined);
+  }
+  useLayoutEffect(() => () => {
+    ++pendingBlockEntry.current;
+    unsyncedWrite.current = false;
+  }, [projectId]);
   const openSources = () => {
     setAnchor(null);
     openSidebar('project-sources');
@@ -686,7 +699,7 @@ function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGrap
           <ArrowLeft size={16} />{t(buildId ? '返回知识图谱' : '返回项目对话')}
         </Button>
       )}
-      {query.data ? <ProjectKnowledgeIntake key={knowledgeCanvas.kind === 'intake' ? knowledgeCanvas.request : 0}
+      {query.data ? <ProjectKnowledgeIntake key={`${projectId}:${knowledgeCanvas.kind === 'intake' ? knowledgeCanvas.request : 0}`}
         initialBuild={knowledgeCanvas.kind === 'intake' ? knowledgeCanvas.initialBuild : undefined}
         project={project} motherTrees={motherTrees} sources={query.data.sources}
         conversationDraft={!buildId && !configuring ? { value: chat.input, setValue: chat.setInput } : undefined}
@@ -700,7 +713,7 @@ function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGrap
     ? <div className="flex flex-1 flex-col items-center justify-center gap-3 p-4" role="alert">
       <p>{t('项目暂时无法打开，请重试。')}</p>
       <Button variant="outline" onClick={() => { void workspace.query.refetch(); void motherTrees.list.refetch(); }}>{t('重试')}</Button>
-    </div> : graphLookupPending ?
+    </div> : graphLookupPending && (preferredView !== 'chat' || boundBlockId !== undefined) ?
       <p className="p-4" role="status">{t('正在读取项目信息…')}</p> : undefined);
   const pathWorkspace = projectViewMode === 'graph' ? { ...workspace, ask: (...args: Parameters<typeof workspace.ask>) => {
     showChat();
@@ -733,7 +746,7 @@ function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGrap
       </section>
     </>, sidebar.host)}
     <XiaoYuConversation getExtraPayload={getExtraPayload} beforeSend={beforeSend}
-      selectView={selectView} openProjectGraph={openProjectGraph} projectNavigation={projectNavigation}
+      selectView={selectView} openProjectGraph={openProjectGraph} projectNavigation={projectNavigation} deleteReflow={deleteReflow}
       onSelectProjectSession={session => {
         const id = session.projectId === projectId ? matches.bySession.get(session.id) : undefined;
         const block = id === undefined ? undefined : adapted?.blockById.get(id);
@@ -812,7 +825,7 @@ function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGrap
   </WorkbenchCitationContext.Provider>;
 }
 
-function XiaoYuConversation({ selectView, openProjectGraph, onSelectProjectSession, projectNavigation, ...props }: ProjectNavigationActions &
+function XiaoYuConversation({ selectView, openProjectGraph, deleteReflow, onSelectProjectSession, projectNavigation, ...props }: ProjectNavigationActions &
   Pick<AgentChatLayoutProps, 'getExtraPayload' | 'toolbarAction' | 'beforeSend' | 'workbench' | 'landingShortcuts'> & {
     projectNavigation?: ProjectSidebarNavigation;
     onSelectProjectSession?: (session: ConversationSession) => boolean;
@@ -823,7 +836,7 @@ function XiaoYuConversation({ selectView, openProjectGraph, onSelectProjectSessi
   return <AgentChatLayout
     {...props} composerId={learningComposerId}
     appearance="native" layout="inline" enableNoteMentions inputTourClass="xiaoyu-input"
-    sidebar={props => <NativeSessionSidebar initialInstructions={chat.input} claimMenuRequest={props.claimMenuRequest}
+    sidebar={props => <NativeSessionSidebar initialInstructions={chat.input} deleteReflow={deleteReflow} claimMenuRequest={props.claimMenuRequest}
       sessions={props.sessions} activeSessionId={props.activeSessionId} thinkingIds={props.thinkingIds} unreadIds={props.unreadIds}
       onSelect={props.onLoadSession} onUpdate={props.onUpdateSession} onDelete={props.onDeleteSession}
       onNew={props.onNewConversation} botDisplayName={props.botDisplayName} projectControls={props.projectControls}

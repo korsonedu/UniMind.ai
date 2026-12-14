@@ -1,6 +1,6 @@
 import { DeferredDelete } from '@/components/ui/deferred-delete';
 import { useDeferredDelete } from '@/components/ui/use-deferred-delete';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { ArrowUpRight, Exam, PencilSimple, Trash } from '@phosphor-icons/react';
 import { toast } from 'sonner';
 import { t } from '@/i18n';
@@ -51,7 +51,8 @@ export function QuestionBankSection({ projectId, banks, onOpen }: {
   const [rename, setRename] = useState<ProjectQuestionBankSummary>();
   const [renameError, setRenameError] = useState<string>();
   const busy = banks.patch.isPending || banks.remove.isPending;
-  const deletion = useDeferredDelete(projectId);
+  const deleteListRef = useRef<HTMLUListElement>(null);
+  const deletion = useDeferredDelete(projectId, deleteListRef, banks.list.data?.map(bank => bank.id));
   const reportError = (cause: unknown, message: string) => toast.error(normalizeApiError(cause, t(message)).message);
 
   return <section className="um-wb-studio-section">
@@ -59,10 +60,10 @@ export function QuestionBankSection({ projectId, banks, onOpen }: {
     {banks.list.isPending && <p role="status" className="um-wb-muted">{t('正在读取电子题库…')}</p>}
     {banks.list.isError && <button type="button" className="um-agent-button" onClick={() => void banks.list.refetch()}>{t('题库列表读取失败，重试')}</button>}
     {banks.list.data?.length === 0 && <p className="um-wb-muted">{t('暂无电子题库')}</p>}
-    {banks.list.data && banks.list.data.length > 0 && <ul className="qbank-list">
+    {banks.list.data && banks.list.data.length > 0 && <ul ref={deleteListRef} className="qbank-list">
       {banks.list.data.map(bank => deletion.pending?.id === bank.id
         ? <li key={bank.id} className="qbank-undo-row"><DeferredDelete state={deletion.pending} onUndo={deletion.undo} /></li>
-        : <li key={bank.id}>
+        : <li key={bank.id} data-reflow-row={bank.id}>
         <button className="qbank-list-title" type="button" onClick={event => onOpen(bank, event.currentTarget)}>
           <Exam size={17} /><span>{bank.title}</span><ArrowUpRight size={14} />
         </button>

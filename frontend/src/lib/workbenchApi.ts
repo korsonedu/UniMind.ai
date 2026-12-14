@@ -45,10 +45,16 @@ export function selectedReadySources(sources: ProjectSourceSummary[]) {
 
 type SourceAlignmentWatch = { sourceIds: readonly string[]; completedAt: string };
 
+export function workbenchSourcesQuery(projectId: number) {
+  return {
+    queryKey: queryKeys.workbench.sources(projectId),
+    queryFn: async ({ signal }: { signal: AbortSignal }) => (await api.get<ProjectSourceList>(sourcesUrl(projectId), { signal })).data,
+  };
+}
+
 export function useWorkbenchSources(projectId: number, showAlignments = false, alignmentWatch?: SourceAlignmentWatch) {
   return useQuery({
-    queryKey: queryKeys.workbench.sources(projectId),
-    queryFn: async ({ signal }) => (await api.get<ProjectSourceList>(sourcesUrl(projectId), { signal })).data,
+    ...workbenchSourcesQuery(projectId),
     refetchInterval: query => {
       const sources = query.state.data?.sources;
       if (sources?.some(sourceIsProcessing)) return 2500;

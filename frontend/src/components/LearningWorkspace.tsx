@@ -75,7 +75,13 @@ export function useLearningWorkspace({ autoOpen = true }: { autoOpen?: boolean }
     : null;
   const eventReady = !!event && !openingProject && !explicitProject;
   const [handledEvent, setHandledEvent] = useState<string | null>(null);
-  if (eventReady && event !== handledEvent) {
+  const [projectScope, setProjectScope] = useState(chat.projectId);
+  if (projectScope !== chat.projectId) {
+    setProjectScope(chat.projectId);
+    setView({ kind: 'path' });
+    setHandledEvent(null);
+  }
+  if (projectScope === chat.projectId && eventReady && event !== handledEvent) {
     setHandledEvent(event);
     if (!inBlockPath(view) && !deepTask && !overview && proposalRevision !== null) setView({ kind: 'proposal' });
     else if (!inBlockPath(view) && !deepTask && !overview && project?.status === 'completed') setView({ kind: 'report' });
@@ -90,7 +96,7 @@ export function useLearningWorkspace({ autoOpen = true }: { autoOpen?: boolean }
   const deepReady = !explicitProject && !openingProject && !!chat.projectId && (!!deepTask || !!overview);
   const deepKey = deepReady ? `${chat.projectId}:${deepTask || ''}:${deepView || ''}` : null;
   const [handledDeep, setHandledDeep] = useState<string | null>(null);
-  if (deepKey !== handledDeep) {
+  if (projectScope === chat.projectId && deepKey !== handledDeep) {
     setHandledDeep(deepKey);
     if (deepKey) {
       if (deepTask) {
