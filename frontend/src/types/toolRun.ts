@@ -18,6 +18,8 @@ export interface AgentStep {
   status: ToolTaskStatus;
   duration_ms?: number;
   args_summary?: string;
+  batch_index?: number;
+  batch_size?: number;
   result_summary?: string;
   retry_of?: string | null;
   error?: ToolTaskError | null;
@@ -25,6 +27,11 @@ export interface AgentStep {
   visual?: { type: string; payload: unknown };
   visuals?: Array<{ type: string; payload: unknown }>;
   questions?: (GeneratedQuestion & { index: number; answer_preview: string })[];
+}
+
+export function toolStepGroupKey(step: AgentStep) {
+  return step.run_id && !step.visual && !step.visuals?.length && !step.actions?.length
+    && !step.questions?.length ? JSON.stringify([step.run_id, step.name]) : '';
 }
 
 export interface TaskItem {

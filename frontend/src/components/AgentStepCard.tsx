@@ -1,6 +1,6 @@
 import { t, useLocale } from '@/i18n';
 import React, { useState, useEffect, useRef } from 'react';
-import { Check, Spinner, Circle, X, ArrowRight } from '@phosphor-icons/react';
+import { Check, Spinner, Circle, X, ArrowRight, CaretDown } from '@phosphor-icons/react';
 import { useNavigate } from 'react-router-dom';
 import { cn } from '@/lib/utils';
 import type { AgentStep } from '@/types/toolRun';
@@ -23,13 +23,13 @@ function useElapsed(status: string) {
   return elapsed;
 }
 
-export const AgentStepCard: React.FC<{ step: AgentStep; compact?: boolean; statusLine?: boolean; live?: boolean }> = React.memo(({ step, compact = false, statusLine = false, live = false }) => {
+export const AgentStepCard: React.FC<{ step: AgentStep; compact?: boolean; statusLine?: boolean; live?: boolean; progress?: string }> = React.memo(({ step, compact = false, statusLine = false, live = false, progress }) => {
   useLocale();
   const elapsed = useElapsed(step.status);
   const navigate = useNavigate();
   const mode = /analy[sz]|weak_points|mastery|diagnos|grade/.test(step.name) ? 'analysis' : 'call';
   const workingLabel = mode === 'analysis' ? '正在深空推演…' : '正在校准星图…';
-  const label = statusLine && live && step.status === 'running' ? workingLabel : step.label;
+  const label = statusLine && live && step.status === 'running' && !progress ? workingLabel : step.label;
   const icon = statusLine ? (
     <span className="um-agent-step-icon" aria-hidden="true">
       {step.status === 'failed' ? <X size={16} /> : step.status === 'succeeded' ? <span className="um-agent-step-dot" /> : <ToolStepSphere mode={mode} step={step} live={live} />}
@@ -61,7 +61,9 @@ export const AgentStepCard: React.FC<{ step: AgentStep; compact?: boolean; statu
         compact ? "px-2.5 py-1.5" : "px-3 py-2",
       )}>
         {icon}
-        <span className={statusLine ? 'um-agent-step-label' : 'flex-1 font-medium text-foreground'}>{t(label)}</span>
+        <span className={statusLine ? 'um-agent-step-label' : 'flex-1 font-medium text-foreground'}>
+          {t(label)}{progress && <span className="ms-1 tabular-nums">({progress})</span>}
+        </span>
         {statusLine && <span className="sr-only">{t(step.status === 'succeeded' ? '已完成' : step.status === 'failed' ? '失败' : step.status === 'running' ? '进行中' : '等待中')}</span>}
         {step.status === 'running' && elapsed >= 3 && (
           <span className="text-[10px] text-muted-foreground/60 font-normal tabular-nums">
@@ -96,6 +98,30 @@ export const AgentStepCard: React.FC<{ step: AgentStep; compact?: boolean; statu
     </div>
   );
 });
+
+export function ToolStepGroup({ steps, live }: { steps: AgentStep[]; live: boolean }) {
+  const latest = steps.find(step => step.status === 'running') ?? steps[steps.length - 1];
+  const progress = latest.batch_size && latest.batch_index
+    ? latest.batch_index + '/' + latest.batch_size
+    : steps.length > 1 ? t('调用 {0} 次', { 0: steps.length }) : undefined;
+  if (steps.length === 1 && !progress && !latest.retry_of) {
+    return <ToolStepMessage step={latest} statusLine live={live} />;
+  }
+  return (
+    <details className="group w-fit max-w-full">
+      <summary className="flex cursor-pointer list-none items-center gap-1 [&::-webkit-details-marker]:hidden">
+        <AgentStepCard step={latest} statusLine live={live} progress={progress ?? t('重试')} />
+        <CaretDown size={12} aria-hidden="true" className="shrink-0 text-muted-foreground group-open:rotate-180" />
+      </summary>
+      <div className="ms-4 border-s border-border ps-2">
+        {steps.map(step => (
+          <AgentStepCard key={step.call_id} step={step} statusLine
+            progress={step.retry_of ? t('重试') : undefined} />
+        ))}
+      </div>
+    </details>
+  );
+}
 
 /** 对话流中的独立工具步骤。 */
 export const ToolStepMessage: React.FC<{

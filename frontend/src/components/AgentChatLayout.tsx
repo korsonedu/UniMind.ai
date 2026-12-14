@@ -18,7 +18,7 @@ import { cn } from '@/lib/utils';
 import { useTypewriter } from '@/hooks/useTypewriter';
 import ChatBubble from '@/components/ChatBubble';
 import { ThinkingSphere } from '@/components/ThinkingSphere';
-import { ToolStepMessage } from '@/components/AgentStepCard';
+import { ToolStepGroup, ToolStepMessage } from '@/components/AgentStepCard';
 import { DshToolCard, type DshCard } from '@/components/DshToolCard';
 import { InlineVisualCard } from '@/components/InlineVisualCard';
 import {
@@ -29,7 +29,7 @@ import {
   type ConversationPatch,
   type ThinkingStage,
 } from '@/hooks/useAgentConversation';
-import type { AgentStep } from '@/types/toolRun';
+import { toolStepGroupKey, type AgentStep } from '@/types/toolRun';
 import type { Icon } from '@phosphor-icons/react';
 import type { VisualData } from '@/pages/xiaoyu/visuals';
 import { AgentReplyContext } from '@/pages/xiaoyu/visuals/agentReplyContext';
@@ -837,11 +837,23 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
 
   if (layout === 'inline' || (showNativeLanding && !workbench)) {
     const useMobileDock = !!mobileComposer && (!workbench || showWorkbenchLanding);
+    const visibleMessages = messages.filter(message => message.role === 'user' || message.visible !== false);
+    const toolGroups = new Map<string, AgentStep[]>();
+    if (appearance === 'native') {
+      for (const { toolStep: step } of visibleMessages) {
+        if (!step) continue;
+        const key = toolStepGroupKey(step);
+        if (!key) continue;
+        const group = toolGroups.get(key);
+        if (group) group.push(step);
+        else toolGroups.set(key, [step]);
+      }
+    }
     const inlineMessages = (
       <div ref={showWorkbenchStudy ? studyMessagesRef : undefined} className={cn('max-w-[740px] mx-auto px-6 py-5', appearance === 'native' ? 'um-agent-message-list' : 'space-y-4',
         showWorkbenchStudy && 'um-zen-message-list empty:hidden')}>
         {projectOverview}
-        {messages.filter(m => m.role === 'user' || m.visible !== false).map((msg, i) => {
+        {visibleMessages.map((msg, i) => {
           // render_visual → 内联 VisualCard
           // 只用 toolStep.visual 渲染，避免与 done 消息的 metadata visual 重复渲染。
           // metadata visual 仅用于填充 visual state（split 模式右面板），不在 inline 流中二次展示。
@@ -864,6 +876,12 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
             const showVisuals = msg.role !== 'user' && step.status === 'succeeded' && visuals.length > 0;
             if (!showVisuals && step.status === 'succeeded' &&
               (step.name === 'quick_generate' || step.name === 'bulk_generate_questions' || step.name === 'render_visual' && !step.visual)) return null;
+            const group = toolGroups.get(toolStepGroupKey(step));
+            if (group) {
+              return group[0] === step
+                ? <ToolStepGroup key={msg._id || i} steps={group} live={step.run_id === taskList?.run_id} />
+                : null;
+            }
             return (
               <React.Fragment key={msg._id || i}>
                 {(!showVisuals || appearance === 'native' && step.name !== 'render_visual') && (
