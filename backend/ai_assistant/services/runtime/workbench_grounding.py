@@ -401,6 +401,11 @@ class WorkbenchGrounding:
         chunks = self._rank(query, self.chunks, include_unmatched=True)
         return self._render_context(self._excerpt(chunk, query, 1800) for chunk in chunks)
 
+    def document_context(self):
+        if not self.sources or not all(self.chunks_by_source.values()):
+            return ''
+        return self._render_context(self.studio_excerpts(''))
+
     def search_workbench_sources(self, query, source_id=''):
         if not isinstance(query, str) or not query.strip() or len(query) > 500 or not isinstance(source_id, str):
             return {'error': '请提供 1–500 字的查询和有效的来源编号。'}

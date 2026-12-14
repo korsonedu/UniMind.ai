@@ -14,6 +14,7 @@ def generate_step_label(tool_name: str, args: dict) -> str:
         'record_learning_progress': lambda a: '记录这次表现与学习反馈',
         'set_learning_followup': lambda a: '调整后续学习与跟进',
         'find_learning_resources': lambda a: '查找并核对学习资料',
+        'project_file': lambda a: '处理项目文件',
         'search_workbench_sources': lambda a: '检索本轮选中的项目资料',
         'read_workbench_source_chunks': lambda a: '阅读项目资料原文',
         'register_session_tool': lambda a: '编写并注册会话计算工具',
