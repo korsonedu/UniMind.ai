@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron';
+import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { FloatingContext } from './types';
 import { selectionEnabled, selectionGesture, selectionText } from './selection';
 
@@ -81,6 +81,8 @@ contextBridge.exposeInMainWorld('unimindDesktop', {
   writeOfflineData: (value: unknown) => invoke('writeOfflineData', value),
   clearOfflineData: () => invoke('clearOfflineData'),
   projectFiles: (value: unknown) => invoke('projectFiles', value),
+  linkDroppedProjectFolder: (projectId: number, file: File, folderId: string | null) =>
+    invoke('projectFiles', { projectId, action: 'choose', folderId }, webUtils.getPathForFile(file)),
   checkForUpdates: () => invoke('checkForUpdates'),
   installUpdate: () => invoke('installUpdate'),
   openFloatingInMain: (conversationId?: string) => invoke('openFloatingInMain', conversationId),

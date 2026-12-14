@@ -51,6 +51,7 @@ interface DesktopBridge {
   writeOfflineData?(value: unknown): Promise<DesktopState>;
   clearOfflineData?(): Promise<DesktopState>;
   projectFiles?: ProjectFilesBridge;
+  linkDroppedProjectFolder?(projectId: number, file: File, folderId: string | null): Promise<ProjectFolderSnapshot>;
   checkForUpdates(): Promise<DesktopState>;
   installUpdate(): Promise<void>;
   openFloatingInMain?(conversationId?: string): Promise<void>;

@@ -12,6 +12,7 @@ export function useProjectFolder(projectId: number, enabled = true) {
   const client = useQueryClient();
   const userId = useAuthStore(state => state.user?.id);
   const bridge = enabled ? window.unimindDesktop?.projectFiles : undefined;
+  const linkDroppedFolder = bridge && window.unimindDesktop?.linkDroppedProjectFolder;
   const key = ['project-local-folder', userId, projectId];
   const { data: snapshot, error, refetch } = useQuery({
     queryKey: key, queryFn: () => bridge!({ projectId, action: 'list' }),
@@ -70,9 +71,15 @@ export function useProjectFolder(projectId: number, enabled = true) {
 
   return {
     enabled: Boolean(bridge && userId), snapshot, error, syncing, sync, refresh: refetch,
-    choose: async () => {
-      const next = await bridge?.({ projectId, action: 'choose' });
-      if (next) client.setQueryData(key, next);
+    canDrop: Boolean(linkDroppedFolder && userId),
+    choose: async (dropped?: { file: File; folderId: string | null }) => {
+      const next = dropped
+        ? await linkDroppedFolder?.(projectId, dropped.file, dropped.folderId)
+        : await bridge?.({ projectId, action: 'choose' });
+      if (next) {
+        await flights.get(`${userId}:${projectId}`)?.catch(() => {});
+        client.setQueryData(key, next);
+      }
       return next;
     },
     unlink: async () => {

@@ -259,8 +259,6 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
           if (saved) closeProjectEditor();
         }}>
           <div className="um-agent-project-fields">
-            {editing.id !== undefined && personalSpace && window.unimindDesktop?.projectFiles &&
-              <ProjectFolderSettings key={editing.id} projectId={editing.id} disabled={controls.pending} />}
             <label>{t('项目名称')}<input autoFocus={!isMobile} required aria-label={t('项目名称')} placeholder={t('例如：金融学考研复习')} maxLength={60} value={editing.name} disabled={controls.pending} onChange={event => setEditing({ ...editing, name: event.target.value })} /></label>
             {editing.id === undefined && personalSpace && <fieldset className="mb-4 min-w-0">
               <legend className="mb-2 font-medium">{t('附件与资料（选填）')}</legend>
@@ -275,6 +273,8 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
               {controls.uploadProgress !== null && <SourceUploadProgress percent={controls.uploadProgress} />}
             </fieldset>}
             <label>{t('项目背景与要求（选填）')}<textarea aria-label={t('项目背景与要求')} maxLength={4000} rows={isMobile ? 2 : 3} value={editing.instructions} disabled={controls.pending} onChange={event => setEditing({ ...editing, instructions: event.target.value })} /></label>
+            {editing.id !== undefined && personalSpace && window.unimindDesktop?.projectFiles &&
+              <ProjectFolderSettings key={editing.id} projectId={editing.id} disabled={controls.pending} />}
           </div>
           <footer><button className="um-agent-button" type="button" onClick={closeProjectEditor} disabled={controls.pending}>{t('取消')}</button><MorphButton type="submit" status={controls.pending ? 'loading' : 'idle'} disabled={!editing.name.trim()}
             idleLabel={t(editing.id === undefined ? '创建项目' : '保存')} loadingLabel={t('保存中…')} /></footer>
