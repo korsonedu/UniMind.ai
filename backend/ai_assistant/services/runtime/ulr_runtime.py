@@ -1215,7 +1215,7 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
         if len(calls) > 1 and any(call.get('function', {}).get('name') in ('plan_learning_project', 'set_learning_followup') for call in calls):
             raise ULRTurnUnavailable('请单独提交本次阶段计划或跟进安排。')
         call_names = [call.get('function', {}).get('name') for call in calls]
-        if ('find_learning_tools' in call_names and len(call_names) > 1
+        if (call_names.count('find_learning_tools') == 1 and len(call_names) > 1
                 and set(call_names) <= WORKBENCH_TOOL_NAMES | {'find_learning_tools', 'project_file'}):
             # Discover first. Any skipped operation must be proposed again under the new tool set.
             calls = [calls[call_names.index('find_learning_tools')]]
