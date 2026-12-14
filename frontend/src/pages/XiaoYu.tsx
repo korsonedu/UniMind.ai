@@ -478,7 +478,7 @@ function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGrap
   }, [adapted, blockVersionId, graphState.stageByBlock, legacyBlockId, legacySession, openBlockSession, projectId]);
 
   const pendingBlockEntry = useRef(0);
-  const graphViewports = useRef(new Map<string, KnowledgeGraphViewport>());
+  const [graphViewports] = useState(() => new Map<string, KnowledgeGraphViewport>());
   const [graphReturn, setGraphReturn] = useState<(KnowledgeGraphReturn & { buildId: string })>();
   const showGraph = () => {
     ++pendingBlockEntry.current;
@@ -636,7 +636,7 @@ function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGrap
   const buildCanvas = projectViewMode === 'graph' && project && buildId && !configuring
     ? <div className="um-zen-view-enter-graph flex min-h-0 min-w-0 flex-1 flex-col">
       <ProjectKnowledgeGraph key={buildId} buildId={buildId} project={project} mode="workbench"
-        viewportMemory={graphViewports.current} returnFocus={graphReturn?.buildId === buildId ? graphReturn : undefined}
+        viewportMemory={graphViewports} returnFocus={graphReturn?.buildId === buildId ? graphReturn : undefined}
         onProposal={() => { workspace.show('proposal'); workspace.openLearning(); }}
         autoEnterEntryBlock={knowledgeCanvas.autoEnterEntryBlock} onEntryAutoEnterHandled={settleEntryAutoEnter}
         onOpenBlockChat={(_id, block) => void enterBlockChat(block)} onRebuild={openIntake} />

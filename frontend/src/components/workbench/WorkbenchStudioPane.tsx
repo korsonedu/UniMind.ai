@@ -1,4 +1,5 @@
-import { DeferredDelete, useDeferredDelete } from '@/components/ui/deferred-delete';
+import { DeferredDelete } from '@/components/ui/deferred-delete';
+import { useDeferredDelete } from '@/components/ui/use-deferred-delete';
 import { CopyButton } from '@/components/ui/copy-button';
 import { useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';

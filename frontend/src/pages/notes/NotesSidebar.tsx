@@ -1,5 +1,6 @@
 import { NoteSaveStatus } from './NoteSaveStatus';
-import { SearchClear, clearSearchOnEscape } from '@/components/ui/search-clear';
+import { SearchClear } from '@/components/ui/search-clear';
+import { clearSearchOnEscape } from '@/components/ui/search-clear-keyboard';
 import { getLocale, t, useLocale } from '@/i18n';
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react';
 import { ArrowLeft, ArrowSquareOut, CaretDown, Check, FileText, MagnifyingGlass, Plus, ShieldCheck, Star, X } from '@phosphor-icons/react';

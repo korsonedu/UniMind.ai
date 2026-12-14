@@ -1,4 +1,5 @@
-import { DeferredDelete, useDeferredDelete } from '@/components/ui/deferred-delete';
+import { DeferredDelete } from '@/components/ui/deferred-delete';
+import { useDeferredDelete } from '@/components/ui/use-deferred-delete';
 import { OdometerNumber } from '@/components/ui/odometer-number';
 import { useState } from 'react';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';

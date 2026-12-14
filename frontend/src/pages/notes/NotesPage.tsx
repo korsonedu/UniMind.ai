@@ -1,5 +1,6 @@
 import { NoteSaveStatus } from './NoteSaveStatus';
-import { SearchClear, clearSearchOnEscape } from '@/components/ui/search-clear';
+import { SearchClear } from '@/components/ui/search-clear';
+import { clearSearchOnEscape } from '@/components/ui/search-clear-keyboard';
 import { isNativeOffline, subscribeOffline } from '@/lib/offlineSession';
 import { getLocale, t, useLocale } from '@/i18n';
 import { SelectField, SelectOption } from '@/components/ui/select';
