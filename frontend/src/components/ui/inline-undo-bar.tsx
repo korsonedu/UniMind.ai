@@ -8,6 +8,7 @@ export interface InlineUndoBarProps {
   dismissLabel?: string;
   durationMs?: number;
   onUndo: () => void;
+  pending?: boolean;
   onDismiss?: () => void;
   className?: string;
 }
@@ -18,6 +19,7 @@ export const InlineUndoBar: React.FC<InlineUndoBarProps> = ({
   dismissLabel = '立即清除',
   durationMs = 4500,
   onUndo,
+  pending = false,
   onDismiss,
   className,
 }) => {
@@ -29,7 +31,7 @@ export const InlineUndoBar: React.FC<InlineUndoBarProps> = ({
     >
       <div className="um-inline-undo-progress" aria-hidden="true" />
       <span id={messageId} className="sr-only" role="status">{message}</span>
-      <button type="button" aria-describedby={messageId} onClick={onUndo} className="um-inline-undo-action">
+      <button type="button" aria-describedby={messageId} disabled={pending} onClick={onUndo} className="um-inline-undo-action">
         <ArrowCounterClockwise size={14} aria-hidden="true" />
         {undoLabel}
       </button>

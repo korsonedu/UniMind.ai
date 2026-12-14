@@ -1,5 +1,5 @@
 import { getLocale, t, useLocale } from '@/i18n';
-import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { useLocation, useSearchParams } from 'react-router-dom';
 import { MagnifyingGlass, Plus, Trash, CaretRight, Folder, DotsThree, MapTrifold, PencilSimple, NotePencil, PushPin, X } from '@phosphor-icons/react';
 import { SourceFilePicker, SourceUploadProgress } from './workbench/AddSourceDialog';
@@ -19,6 +19,7 @@ import type { SessionSidebarProps } from './SessionSidebar';
 import type { ConversationPatch, ConversationSession } from '@/hooks/useAgentConversation';
 import { isPersonalWorkspace } from '@/lib/workbenchMode';
 import { useIsMobile } from '@/lib/useIsMobile';
+import { useListReflow, type ListReflowCarry } from '@/hooks/useListReflow';
 import { captureRectsByKey, playFlipFromSnapshot } from '@/lib/motion';
 import type { ConversationProjectControls } from '@/hooks/useConversationProjects';
 
@@ -35,6 +36,7 @@ export interface ProjectSidebarNavigation {
 
 interface Props extends SessionSidebarProps {
   initialInstructions?: string;
+  deleteReflow?: RefObject<ListReflowCarry | undefined>;
   claimMenuRequest: (key: string) => boolean;
   projectControls: ConversationProjectControls;
   projectNavigation?: ProjectSidebarNavigation;
@@ -43,7 +45,7 @@ interface Props extends SessionSidebarProps {
   onUpdate: (session: ConversationSession, patch: ConversationPatch) => Promise<boolean>;
 }
 
-export default function NativeSessionSidebar({ sessions, activeSessionId, thinkingIds, unreadIds, onSelect, onDelete, onNew, projectControls: controls, projectNavigation, onOpenProjectGraph, onNewInProject, onUpdate, claimMenuRequest, initialInstructions }: Props) {
+export default function NativeSessionSidebar({ sessions, activeSessionId, thinkingIds, unreadIds, onSelect, onDelete, onNew, projectControls: controls, projectNavigation, onOpenProjectGraph, onNewInProject, onUpdate, claimMenuRequest, initialInstructions, deleteReflow }: Props) {
   useLocale();
   const isMobile = useIsMobile();
   const [query, setQuery] = useState('');
@@ -60,6 +62,10 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
   const [updating, setUpdating] = useState(false);
   const [pinnedFeedback, setPinnedFeedback] = useState<number>();
   const listRef = useRef<HTMLElement>(null);
+  const captureDeleteLayout = useListReflow(listRef, JSON.stringify([
+    controls.projects.map(project => project.id), sessions.map(session => session.id),
+    queuedDelete && ('session' in queuedDelete ? queuedDelete.session.id : queuedDelete.projectId),
+  ]), deleteReflow);
   const pinMove = useRef<{ id: number; pinned: boolean; before: Map<string, DOMRect> }>(undefined);
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -67,6 +73,8 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
   const newAction = searchParams.get('new');
   const planNewProject = searchParams.get('planning') === '1' || !personalSpace;
   const commitDelete = useEffectEvent(async (target: DeleteTarget) => {
+    // Deleting the active project can remount the sidebar in free chat.
+    captureDeleteLayout('projectId' in target && controls.projectId === target.projectId ? `project:${target.projectId}` : undefined);
     setDeletingPending(true);
     try {
       if ('projectId' in target) await controls.remove(target.projectId);
@@ -82,13 +90,13 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
     return () => window.clearTimeout(deleteTimer.current);
   }, [queuedDelete]);
   const cancelDelete = () => {
+    captureDeleteLayout();
     window.clearTimeout(deleteTimer.current);
     setQueuedDelete(null);
   };
   const deleteFeedback = queuedDelete && <div ref={deleteSlot} className="w-full min-w-0">
-    {deletingPending ? <p className="sr-only" role="status">{t('删除中…')}</p>
-      : <InlineUndoBar message={t('可撤销删除「{0}」', { 0: queuedDelete.name })} undoLabel={t('撤销')}
-        durationMs={DELETE_UNDO_MS} onUndo={cancelDelete} />}
+    <InlineUndoBar message={deletingPending ? t('删除中…') : t('可撤销删除「{0}」', { 0: queuedDelete.name })}
+      undoLabel={t('撤销')} durationMs={DELETE_UNDO_MS} onUndo={cancelDelete} pending={deletingPending} />
   </div>;
   useEffect(() => {
     if (!['chat', 'project'].includes(newAction || '')) return;
@@ -120,7 +128,7 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
     pinMove.current = undefined;
     playFlipFromSnapshot(listRef.current, '[data-session-row-id]', 'data-session-row-id', move.before);
     setPinnedFeedback(move.id);
-  }, [sessions]);
+  }, [sessions, listRef]);
   useEffect(() => {
     if (pinnedFeedback === undefined) return;
     const timer = window.setTimeout(() => setPinnedFeedback(undefined), 1600);
@@ -158,7 +166,7 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
     const thinking = session.conversationId ? thinkingIds?.includes(session.conversationId) : false;
     const unread = session.conversationId ? unreadIds?.has(session.conversationId) : false;
     const title = session.title || session.label;
-    return <ContextMenu key={session.id}><ContextMenuTrigger asChild><li data-active={active} data-session-row-id={search ? undefined : session.id}
+    return <ContextMenu key={session.id}><ContextMenuTrigger asChild><li data-active={active} data-session-row-id={search ? undefined : session.id} data-reflow-row={search ? undefined : `session:${session.id}`}
       data-motion-highlight={!search && pinnedFeedback === session.id || undefined}>
     <button data-session-select aria-current={active ? 'page' : undefined} onClick={() => select(session)} title={t('{0} · {1} 条', { 0: title, 1: session.messages.length })}>
       <span className="um-agent-session-title">{session.isPinned && <PushPin size={12} className="inline-block mr-1" aria-label={t('已置顶')} />}<span className="um-agent-session-name">{title}</span>{thinking ? <span className="um-agent-session-thinking" role="status" aria-label={t('正在思考')} title={t('正在思考')} /> : unread ? <span className="um-agent-unread-dot" role="status" aria-label={t('有新回复')} title={t('有新回复')} /> : null}</span>{search && <span className="um-agent-session-meta">{controls.projects.find(project => project.id === session.projectId)?.name || t('自由对话')} · {session.lastTime ? new Date(session.lastTime).toLocaleDateString(getLocale()) : ''}</span>}
@@ -193,7 +201,7 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
           const navigation = projectNavigation?.projectId === project.id ? projectNavigation : undefined;
           const openGraph = navigation?.onOpenGraph ?? (onOpenProjectGraph ? () => onOpenProjectGraph(project.id) : undefined);
           return <section key={project.id} className="um-agent-project" aria-label={t('项目：{0}', { 0: project.name })}>
-            <div className="um-agent-project-heading" data-current={controls.projectId === project.id}>
+            <div className="um-agent-project-heading" data-reflow-row={`project:${project.id}`} data-current={controls.projectId === project.id}>
               <button className="um-learning-project-disclosure" aria-label={t('{0}项目目录：{1}', { 0: closed ? t('展开') : t('收起'), 1: project.name })} aria-expanded={!closed} aria-controls={`${projectsId}-${project.id}`} onClick={() => setClosedProjects(previous => closed ? previous.filter(id => id !== project.id) : [...previous, project.id])}><CaretRight size={12} className="um-disclosure-chevron" /></button>
               <button className="um-learning-project-entry" {...dragHandle} data-session-open title={project.name} onClick={openGraph ?? (() => controls.open(project.id))} aria-label={t('进入项目：{0}', { 0: project.name })}><Folder size={16} /><span>{project.name}</span></button>
               <button className="um-agent-icon-button" data-session-new aria-label={t('在项目「{0}」中新建对话', { 0: project.name })} title={t('新建对话')} onClick={() => { setClosedProjects(previous => previous.filter(id => id !== project.id)); onNewInProject(project.id); }}><NotePencil size={17} /></button>
@@ -205,7 +213,7 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
               </DropdownMenuContent></DropdownMenu>
             </div>
             <Collapse open={!closed} id={`${projectsId}-${project.id}`}><ul className="um-agent-project-sessions">
-              {openGraph && <li className="um-agent-project-graph-entry" data-active={navigation?.graphActive}>
+              {openGraph && <li className="um-agent-project-graph-entry" data-reflow-row={`graph:${project.id}`} data-active={navigation?.graphActive}>
                 <button type="button" data-session-open onClick={openGraph} aria-current={navigation?.graphActive ? 'page' : undefined}>
                   <span className="um-agent-session-title"><MapTrifold size={15} aria-hidden /><span className="um-agent-session-name">{t('知识结构图谱')}</span></span>
                 </button>
@@ -284,6 +292,7 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
           <AlertDialogAction variant="destructive" onClick={() => {
             if (!deleting || queuedDelete) return;
             setSearchOpen(false);
+            captureDeleteLayout();
             setQueuedDelete(deleting);
           }}>{t('删除')}</AlertDialogAction>
         </AlertDialogFooter>

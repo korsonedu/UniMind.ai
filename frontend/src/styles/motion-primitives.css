@@ -344,7 +344,8 @@
   gap: 5px;
   color: var(--um-color-accent);
 }
-.um-inline-undo .um-inline-undo-action:hover { background: color-mix(in srgb, var(--um-color-accent) 16%, var(--um-color-surface)); }
+.um-inline-undo .um-inline-undo-action:disabled { opacity: .4; cursor: default; }
+.um-inline-undo .um-inline-undo-action:hover:not(:disabled) { background: color-mix(in srgb, var(--um-color-accent) 16%, var(--um-color-surface)); }
 
 .um-inline-undo .um-inline-undo-dismiss {
   position: absolute;

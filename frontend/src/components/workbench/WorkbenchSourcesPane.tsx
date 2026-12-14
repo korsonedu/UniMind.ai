@@ -44,7 +44,8 @@ export function WorkbenchSourcesPane({ projectId, query, activeAnchor, onSelect,
   const [uploading, setUploading] = useState<number | null>(null);
   const [addedIds, setAddedIds] = useState<string[]>([]);
   const actions = useWorkbenchSourceActions(projectId);
-  const deletion = useDeferredDelete(projectId);
+  const deleteListRef = useRef<HTMLUListElement>(null);
+  const deletion = useDeferredDelete(projectId, deleteListRef, sources.map(source => source.id));
   const pending = actions.isPending;
   const focused = useRef<HTMLLIElement>(null);
   const fileEntries = folder?.snapshot?.entries;
@@ -132,7 +133,7 @@ export function WorkbenchSourcesPane({ projectId, query, activeAnchor, onSelect,
     </>;
     return <ContextMenu key={source.id}>
       <ContextMenuTrigger asChild>
-        <li className="um-wb-source" data-selected={source.is_selected}
+        <li className="um-wb-source" data-reflow-row={source.id} data-selected={source.is_selected}
           data-located={!!locate && local?.path === locate}
           data-motion-highlight={!addOpen && addedIds.includes(source.id) || undefined}
           ref={locate && local?.path === locate ? focused : undefined}>
@@ -206,7 +207,7 @@ export function WorkbenchSourcesPane({ projectId, query, activeAnchor, onSelect,
           <span>{t('全选')}</span><small>{selectedPrefix}<OdometerNumber value={selectedCount} />{selectedSuffix}</small>
         </label>}
         {error && !addOpen && !editing && !deleting && <p className="um-wb-error" role="alert">{error}</p>}
-        <ul className="um-wb-sources">
+        <ul ref={deleteListRef} className="um-wb-sources">
           {folder?.snapshot && <ProjectFileTree key={folder.snapshot.id} name={folder.snapshot.name} entries={folder.snapshot.entries} locate={locate}
             renderFile={(entry, title) => {
               const source = byKey.get(`local:${folder.snapshot!.id}:${entry.key}`);

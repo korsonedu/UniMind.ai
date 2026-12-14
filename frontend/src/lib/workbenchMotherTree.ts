@@ -5,12 +5,27 @@ import { t } from '@/i18n';
 import { normalizeApiError } from '@/lib/apiError';
 import { cancelKnowledgeBuild } from '@/lib/knowledgeBuilderApi';
 import { createMotherTree, getMotherTreeStatus, graftMotherTree, listMotherTrees, resumeMotherTree } from '@/lib/motherTreeApi';
-import { learningKey } from '@/lib/projectLearning';
+import { learningKey, type ProjectLearning } from '@/lib/projectLearning';
 import { queryKeys } from '@/lib/queryKeys';
 import { useAuthStore } from '@/store/useAuthStore';
 import type { CreateMotherTreePayload, GraftMotherTreeResponse, ProjectMotherTreeSummary } from '@/types/motherTree';
 
 const POLL_DELAY = 2500;
+
+export function workbenchMotherTreesQuery(projectId: number) {
+  return {
+    queryKey: ['workbench', projectId, 'mother-trees'] as const,
+    queryFn: ({ signal }: { signal: AbortSignal }) => listMotherTrees(projectId, signal),
+  };
+}
+
+export function workbenchGraphBuildId(project?: ProjectLearning, trees?: ProjectMotherTreeSummary[], preferConversation = false) {
+  const projectBuild = project?.knowledge?.builder?.build_id;
+  if (preferConversation && projectBuild) return projectBuild;
+  return trees?.find(tree => tree.status === 'STREAMING'
+    || (tree.requirements.streaming_cold_start === true && isBuildingMotherTree(tree)))?.id
+    ?? projectBuild ?? trees?.find(tree => tree.status === 'COMPLETED')?.id;
+}
 
 export const isBuildingMotherTree = ({ status }: ProjectMotherTreeSummary) =>
   status === 'PENDING' || status === 'RUNNING' || status === 'STREAMING';
@@ -29,8 +44,9 @@ function graftFeedback(result: GraftMotherTreeResponse) {
 export function useWorkbenchMotherTrees(projectId: number) {
   const client = useQueryClient();
   const userId = useAuthStore(state => state.user?.id);
-  const key = useMemo(() => ['workbench', projectId, 'mother-trees'] as const, [projectId]);
-  const list = useQuery({ queryKey: key, queryFn: ({ signal }) => listMotherTrees(projectId, signal) });
+  const query = useMemo(() => workbenchMotherTreesQuery(projectId), [projectId]);
+  const key = query.queryKey;
+  const list = useQuery(query);
   const hasActiveBuilds = list.data?.some(isBuildingMotherTree) ?? false;
   const [pollError, setPollError] = useState(false);
   const pollTimer = useRef<ReturnType<typeof setTimeout> | null>(null);

@@ -14,7 +14,7 @@ export interface PageChatHooks {
 export interface XiaoYuChatContextValue {
   chat: ReturnType<typeof useAgentConversation>;
   unreadIds: ReadonlySet<string>;
-  openProject: (id: number, conversationId?: string, draft?: string) => Promise<void>;
+  openProject: (id: number, conversationId?: string, draft?: string, options?: { prepareGraph?: boolean }) => Promise<void>;
   openingProject: boolean;
   activate: () => void;
   initError: boolean;
