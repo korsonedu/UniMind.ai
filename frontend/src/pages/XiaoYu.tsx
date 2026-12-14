@@ -75,7 +75,6 @@ export const XiaoYu = () => {
   const { chat, initError, openProject, retryInitialization } = useXiaoYuChat();
   const userId = useAuthStore(state => state.user?.id);
   const projectId = personalWorkbenchProjectId(chat.projectId);
-  const key = `${userId}:${chat.projectId}`;
   const deleteReflow = useRef<ListReflowCarry>(undefined);
   const [views, setViews] = useState<Record<number, 'graph' | 'chat'>>({});
   const [params] = useSearchParams();
@@ -97,10 +96,9 @@ export const XiaoYu = () => {
     <Button variant="outline" onClick={retryInitialization}>{t('重试')}</Button>
   </div>;
   if (window.unimindDesktop?.isFloatingWindow) return <XiaoYuFloating key={userId} />;
-  return projectId === null
-    ? <XiaoYuProject key={key} selectView={selectView} openProjectGraph={openProjectGraph} deleteReflow={deleteReflow} />
-    : <XiaoYuWorkbench key={userId} projectId={projectId} preferredView={views[projectId]}
-      selectView={selectView} openProjectGraph={openProjectGraph} deleteReflow={deleteReflow} />;
+  return <XiaoYuWorkspace key={userId} workbenchProjectId={projectId}
+    preferredView={projectId === null ? undefined : views[projectId]}
+    selectView={selectView} openProjectGraph={openProjectGraph} deleteReflow={deleteReflow} />;
 };
 
 type ProjectNavigationActions = {
@@ -141,17 +139,20 @@ function ProjectLearningKnowledgeCanvas({ project, view, onBack, onProposal, onL
   </section>;
 }
 
-function XiaoYuProject({ selectView, openProjectGraph, deleteReflow }: ProjectNavigationActions) {
-  useLocale();
+function useXiaoYuLanding(workspace: ReturnType<typeof useLearningWorkspace>, enabled: boolean) {
   const { chat } = useXiaoYuChat();
-  const workspace = useLearningWorkspace();
   const [knowledgeView, setKnowledgeView] = useState<ProjectKnowledgeView>();
+  const [scope, setScope] = useState(chat.projectId);
+  if (scope !== chat.projectId) {
+    setScope(chat.projectId);
+    setKnowledgeView(undefined);
+  }
   const isMobile = useIsMobile();
   const openKnowledge = (view: ProjectKnowledgeView) => {
     if (isMobile) workspace.sidebar.close();
     setKnowledgeView(view);
   };
-  const knowledgeCanvas = workspace.project && knowledgeView
+  const knowledgeCanvas = enabled && workspace.project && knowledgeView
     ? <ProjectLearningKnowledgeCanvas key={knowledgeView.kind === 'graph' ? knowledgeView.buildId : 'intake'}
       project={workspace.project} view={knowledgeView}
       onBack={() => setKnowledgeView(undefined)}
@@ -161,50 +162,45 @@ function XiaoYuProject({ selectView, openProjectGraph, deleteReflow }: ProjectNa
   const { hasFeature, hasCourseCatalog } = useInstitutionStore();
   const { data: progress } = useQuery({
     queryKey: ['mobile-course-progress', courseSpace],
-    enabled: isMobile && !chat.hasConversation && courseSpace !== 'personal' && hasCourseCatalog && hasFeature('course.video'),
+    enabled: enabled && isMobile && !chat.hasConversation && courseSpace !== 'personal' && hasCourseCatalog && hasFeature('course.video'),
     queryFn: async ({ signal }) => (await api.get<CourseProgress[]>('/courses/learning-progress/', { signal })).data,
     staleTime: 0,
     retry: false,
   });
   const resumeCourse = progress?.find(course => !course.is_finished && course.last_position > 0);
-  useNotesSidebarAvailability(chat.hasConversation);
-  return <>
-    {workspace.sidebar.host && createPortal(<LearningPathCanvas workspace={workspace} messages={chat.messages} conversationId={chat.conversationId}
-      onOpenKnowledgeGraph={buildId => openKnowledge({ kind: 'graph', buildId })}
-      onOpenKnowledgeIntake={() => openKnowledge({ kind: 'intake' })} />, workspace.sidebar.host)}
-    <XiaoYuConversation
-      selectView={selectView} openProjectGraph={openProjectGraph} deleteReflow={deleteReflow}
-      getExtraPayload={workspace.getExtraPayload}
-      workbench={knowledgeCanvas ? { canvas: knowledgeCanvas, canSend: true, renderEmpty: () => null } : undefined}
-      onSelectProjectSession={() => { setKnowledgeView(undefined); return false; }}
-      toolbarAction={(!isMobile || chat.projectId) ? { icon: BookOpen, label: t('学习路径'), tooltip: t('在右侧查看学习路径'), onClick: workspace.openLearning } : undefined}
-      landingShortcuts={isMobile ? ({ fillPrompt }) => (
-        <div className="um-m-landing-prompts" aria-label={t('学习快捷入口')}>
-          <div className="um-m-prompt-pills">
-            <button type="button" className="um-m-prompt-pill" onClick={() => fillPrompt(t(SKILLS[0].prompt))}>
-              <Target size={14} /><span>{t('制定学习路径')}</span>
-            </button>
-            <button type="button" className="um-m-prompt-pill" onClick={() => fillPrompt(t(SKILLS[6].prompt))}>
-              <Lightbulb size={14} /><span>{t('解释一个概念')}</span>
-            </button>
-            <button type="button" className="um-m-prompt-pill" onClick={() => fillPrompt(t(SKILLS[11].prompt))}>
-              <PlayCircle size={14} /><span>{t('开始刷题')}</span>
-            </button>
-            <Link className="um-m-prompt-pill" to="/notes?new=1">
-              <NotePencil size={14} /><span>{t('新建笔记')}</span>
-            </Link>
-          </div>
-          {resumeCourse && (
-            <Link className="um-m-resume-strip um-m-card" to={learningUrl(`/course/${resumeCourse.course}?view=video`, chat.projectId)}>
-              <PlayCircle size={17} weight="fill" className="um-m-resume-play" />
-              <span>{t('继续观看')}</span>
-              <CaretRight size={14} className="um-m-resume-arrow" />
-            </Link>
-          )}
+  const props: Pick<AgentChatLayoutProps, 'workbench' | 'toolbarAction' | 'landingShortcuts'> = {
+    workbench: knowledgeCanvas ? { canvas: knowledgeCanvas, canSend: true, renderEmpty: () => null } : undefined,
+    toolbarAction: (!isMobile || chat.projectId) ? { icon: BookOpen, label: t('学习路径'), tooltip: t('在右侧查看学习路径'), onClick: workspace.openLearning } : undefined,
+    landingShortcuts: enabled && isMobile ? ({ fillPrompt }) => (
+      <div className="um-m-landing-prompts" aria-label={t('学习快捷入口')}>
+        <div className="um-m-prompt-pills">
+          <button type="button" className="um-m-prompt-pill" onClick={() => fillPrompt(t(SKILLS[0].prompt))}>
+            <Target size={14} /><span>{t('制定学习路径')}</span>
+          </button>
+          <button type="button" className="um-m-prompt-pill" onClick={() => fillPrompt(t(SKILLS[6].prompt))}>
+            <Lightbulb size={14} /><span>{t('解释一个概念')}</span>
+          </button>
+          <button type="button" className="um-m-prompt-pill" onClick={() => fillPrompt(t(SKILLS[11].prompt))}>
+            <PlayCircle size={14} /><span>{t('开始刷题')}</span>
+          </button>
+          <Link className="um-m-prompt-pill" to="/notes?new=1">
+            <NotePencil size={14} /><span>{t('新建笔记')}</span>
+          </Link>
         </div>
-      ) : undefined}
-    />
-  </>;
+        {resumeCourse && (
+          <Link className="um-m-resume-strip um-m-card" to={learningUrl(`/course/${resumeCourse.course}?view=video`, chat.projectId)}>
+            <PlayCircle size={17} weight="fill" className="um-m-resume-play" />
+            <span>{t('继续观看')}</span>
+            <CaretRight size={14} className="um-m-resume-arrow" />
+          </Link>
+        )}
+      </div>
+    ) : undefined,
+  };
+  return { props, clearKnowledge: () => setKnowledgeView(undefined),
+    onOpenKnowledgeGraph: (buildId: string) => openKnowledge({ kind: 'graph', buildId }),
+    onOpenKnowledgeIntake: () => openKnowledge({ kind: 'intake' }),
+  };
 }
 
 function blockTitle(block: AdaptedBlock) {
@@ -261,8 +257,8 @@ type BlockStreamProgress = {
   mastery: boolean;
 };
 
-function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGraph, deleteReflow }: ProjectNavigationActions & {
-  projectId: number;
+function XiaoYuWorkspace({ workbenchProjectId, preferredView, selectView, openProjectGraph, deleteReflow }: ProjectNavigationActions & {
+  workbenchProjectId: number | null;
   preferredView?: 'graph' | 'chat';
 }) {
   const locale = useLocale();
@@ -272,9 +268,13 @@ function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGrap
   const { setActive: setFocusActive, navigationOpen, setNavigationOpen } = useContext(WorkspaceFocusContext);
   const isMobile = useIsMobile();
   const { open: openSidebar, close: closeSidebar } = sidebar;
-  const workspace = useLearningWorkspace({ autoOpen: false });
+  const inWorkbench = workbenchProjectId !== null;
+  const projectId = workbenchProjectId ?? 0;
+  const workspace = useLearningWorkspace({ autoOpen: !inWorkbench });
+  const landing = useXiaoYuLanding(workspace, !inWorkbench);
+  useNotesSidebarAvailability(!inWorkbench && chat.hasConversation);
   const getLearningPayload = workspace.getExtraPayload;
-  const project = workspace.project;
+  const project = inWorkbench ? workspace.project : undefined;
   const userId = useAuthStore(state => state.user?.id);
   const sourcesVisible = sidebar.view === 'project-sources';
   const toolboxVisible = sidebar.view === 'studio' || sidebar.view === 'home';
@@ -295,7 +295,7 @@ function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGrap
   const alignmentWatch = streamingProjectStatus === 'COMPLETED' && tree?.completed_at && tree.source_ids.length
     ? { sourceIds: tree.source_ids, completedAt: tree.completed_at } : undefined;
   const query = useWorkbenchSources(projectId, sourcesVisible || workspace.sidebar.visible, alignmentWatch);
-  const projectFolder = useProjectFolder(projectId);
+  const projectFolder = useProjectFolder(projectId, inWorkbench);
   const folderId = projectFolder.snapshot?.id;
   const syncFolder = projectFolder.sync;
   const refreshFolder = projectFolder.refresh;
@@ -476,9 +476,10 @@ function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGrap
   const blockVersionId = knowledge?.version_id;
   const { locateStage, clearStageFocus } = workspace;
   useEffect(() => {
+    if (!inWorkbench) return;
     if (buildId && activeBlockId !== undefined) locateStage(stageId, { buildId, blockId: activeBlockId }, { openSidebar: false });
     else clearStageFocus();
-  }, [activeBlockId, buildId, stageId, locateStage, clearStageFocus]);
+  }, [activeBlockId, buildId, stageId, inWorkbench, locateStage, clearStageFocus]);
   const openBlockSession = chat.handleOpenBlockSession;
   useEffect(() => {
     const block = legacyBlockId === undefined ? undefined : adapted?.blockById.get(legacyBlockId);
@@ -578,7 +579,7 @@ function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGrap
     ]);
     if (request === pendingBlockEntry.current) showGraph();
   };
-  const projectNavigation: ProjectSidebarNavigation | undefined = buildId ? {
+  const projectNavigation: ProjectSidebarNavigation | undefined = inWorkbench ? {
     projectId,
     graphActive: projectViewMode === 'graph' && !configuring,
     activeBlockId: activeBlock?.id,
@@ -588,8 +589,8 @@ function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGrap
 
   const proposalVersionId = workspace.project?.pending_plan.plan?.knowledge_path?.version_id;
   useEffect(() => {
-    if (sourcesVisible) void client.invalidateQueries({ queryKey: queryKeys.workbench.sources(projectId) }, { cancelRefetch: false });
-  }, [client, projectId, sourcesVisible, versionId, proposalVersionId]);
+    if (inWorkbench && sourcesVisible) void client.invalidateQueries({ queryKey: queryKeys.workbench.sources(projectId) }, { cancelRefetch: false });
+  }, [client, inWorkbench, projectId, sourcesVisible, versionId, proposalVersionId]);
 
   // Alignment can finish after the source has become readable. Only refresh dependent
   // panels when the project has gained, lost or updated an aligned source.
@@ -722,14 +723,15 @@ function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGrap
     showChat();
     workspace.prefill(text);
   } } : workspace;
-  return <WorkbenchCitationContext.Provider value={citationContext}>
+  return <WorkbenchCitationContext.Provider value={inWorkbench ? citationContext : null}>
     {workspace.sidebar.host && createPortal(
       <LearningPathCanvas workspace={pathWorkspace} messages={chat.messages} conversationId={chat.conversationId}
         growthStatus={focusActive && tree && <ProjectBlockGrowthStatus tree={tree} />}
-        onOpenKnowledgeGraph={openGraph} onOpenKnowledgeIntake={() => openIntake()}
-        onOpenBlock={openBlockById} onOpenSources={openSources} />, workspace.sidebar.host,
+        onOpenKnowledgeGraph={inWorkbench ? openGraph : landing.onOpenKnowledgeGraph}
+        onOpenKnowledgeIntake={inWorkbench ? () => openIntake() : landing.onOpenKnowledgeIntake}
+        onOpenBlock={inWorkbench ? openBlockById : undefined} onOpenSources={inWorkbench ? openSources : undefined} />, workspace.sidebar.host,
     )}
-    {sidebar.host && createPortal(<>
+    {inWorkbench && sidebar.host && createPortal(<>
       <section id="sidebar-panel-project-sources" aria-labelledby="sidebar-tab-project-sources" role="tabpanel" className="um-right-panel-content um-wb-sidebar" hidden={sidebar.view !== 'project-sources'}>
         <WorkbenchSourcesPane key={projectId} projectId={projectId} query={query} activeAnchor={anchor} folder={projectFolder} locate={locatedFile}
           onSelect={onSelect} onBack={() => setAnchor(null)}
@@ -745,9 +747,16 @@ function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGrap
           }} />
       </section>
     </>, sidebar.host)}
-    <XiaoYuConversation getExtraPayload={getExtraPayload} beforeSend={beforeSend}
+    <XiaoYuConversation getExtraPayload={inWorkbench ? getExtraPayload : getLearningPayload}
+      beforeSend={inWorkbench ? beforeSend : undefined}
+      toolbarAction={inWorkbench ? undefined : landing.props.toolbarAction}
+      landingShortcuts={landing.props.landingShortcuts}
       selectView={selectView} openProjectGraph={openProjectGraph} projectNavigation={projectNavigation} deleteReflow={deleteReflow}
       onSelectProjectSession={session => {
+        if (!inWorkbench) {
+          landing.clearKnowledge();
+          return false;
+        }
         const id = session.projectId === projectId ? matches.bySession.get(session.id) : undefined;
         const block = id === undefined ? undefined : adapted?.blockById.get(id);
         if (block) void enterBlockChat(block);
@@ -757,7 +766,7 @@ function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGrap
         }
         return !!block;
       }}
-      workbench={{
+      workbench={inWorkbench ? {
         canSend: !!query.data && legacyBlockId === undefined,
         canvas: projectCanvas,
         interactiveStage: focusActive,
@@ -821,7 +830,7 @@ function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGrap
           onStepChange={onStepChange} mastery={mastery} selectedAtoms={selectedAtoms} onSelectAtom={selectAtom} /> : undefined,
         renderEmpty: (onSend, canSend) => !activeBlock && !hasGeneralConversation && query.data && <WorkbenchOverviewBanner
           projectId={projectId} totalCount={query.data.total_count} selected={selected} canSend={canSend} onSend={onSend} />,
-      }} />
+      } : landing.props.workbench} />
   </WorkbenchCitationContext.Provider>;
 }
 

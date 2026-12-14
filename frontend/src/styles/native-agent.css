@@ -77,11 +77,13 @@
 .um-agent-search input { width: 100%; min-width: 0; background: transparent; border: 0; outline: 0; color: var(--um-color-text); }
 .um-agent-search:has(input:focus-visible) { outline: 2px solid var(--um-color-focus); outline-offset: 2px; }
 .um-native-agent .um-agent-search input:focus-visible { outline: none; }
-.um-agent-sessions nav { flex: 1; min-height: 0; overflow-y: auto; padding: 0 8px 16px; }
+.um-agent-sessions nav { flex: 1; min-height: 0; overflow-y: auto; padding: 0 8px 16px; position: relative; isolation: isolate; }
+.um-agent-selection-thumb { position: absolute; inset: 0 auto auto 0; z-index: -1; pointer-events: none; border-radius: var(--um-radius-control); background: var(--um-color-selected); }
 .um-agent-sessions ul { padding: 0; margin: 0; list-style: none; }
 .um-agent-sessions li { display: flex; margin-bottom: 2px; border-radius: var(--um-radius-control); align-items: center; min-height: 32px; transition: background-color var(--um-motion-fast); }
 .um-agent-sessions li:hover { background: var(--um-color-hover); }
-.um-agent-sessions li[data-active='true'] { background: var(--um-color-selected); color: var(--um-color-accent); }
+.um-agent-sessions li[data-active='true'] { color: var(--um-color-accent); }
+.um-agent-sessions > nav li[data-active='true'] { background: transparent; }
 .um-agent-sessions li[data-active='true'] > button:first-child > span:first-child { font-weight: var(--um-weight-medium); }
 .um-agent-sessions li > button:first-child { display: flex; flex: 1; flex-direction: column; min-width: 0; text-align: left; padding: 6px 8px; gap: 2px; border-radius: 6px; font-size: 13px; line-height: 1.4; }
 .um-agent-sessions li > button span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -340,7 +342,7 @@
   .um-desktop-sidebar-context .um-agent-sessions > header h2 { font-size: 11.5px; font-weight: 600; color: var(--um-color-text-muted); letter-spacing: 0.02em; }
   .um-desktop-sidebar-context .um-agent-sessions :is(li, .um-agent-project-heading) { min-height: 32px; border-radius: 7px; }
   .um-desktop-sidebar-context .um-agent-sessions li[data-active='true'] {
-    background: var(--um-color-selected); color: var(--um-color-accent); font-weight: 500;
+    color: var(--um-color-accent); font-weight: 500;
   }
   .um-desktop-sidebar-context .um-agent-sessions .um-agent-project-heading[data-current='true'] {
     background: transparent; color: var(--um-color-accent); font-weight: 600;
@@ -1027,10 +1029,8 @@
     padding: 0 6px 0 10px;
   }
   .um-agent-drawer[data-mobile-menu='true'] .um-agent-sessions li { margin-bottom: 1px; }
-  .um-agent-drawer[data-mobile-menu='true'] .um-agent-sessions li[data-active='true'] {
-    background: var(--m-accent-wash);
-    color: var(--m-accent);
-  }
+  .um-agent-drawer[data-mobile-menu='true'] .um-agent-selection-thumb { background: var(--m-accent-wash); }
+  .um-agent-drawer[data-mobile-menu='true'] .um-agent-sessions li[data-active='true'] { color: var(--m-accent); }
   .um-agent-drawer[data-mobile-menu='true'] .um-agent-sessions li[data-active='true'] .um-agent-session-name {
     color: var(--m-accent);
     font-weight: 550;
@@ -1091,9 +1091,6 @@
 }
 
 @media (max-width: 767px) and (prefers-reduced-motion: no-preference) {
-  .um-app-shell[data-mobile-xiaoyu] .um-m-hero {
-    animation: um-m-view-enter 260ms var(--m-ease-spring) both;
-  }
   .um-app-shell[data-mobile-xiaoyu] .um-m-prompt-pill {
     animation: um-m-view-enter 260ms var(--m-ease-spring) both;
   }

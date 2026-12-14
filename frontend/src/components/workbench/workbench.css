@@ -101,6 +101,7 @@ button.um-wb-dropzone:hover:not(:disabled):not([aria-disabled='true']) { color: 
 .um-wb-select-all small { margin-inline-start: auto; }
 .um-wb-source-body input[type='checkbox'] { accent-color: var(--um-color-accent); width: 16px; height: 16px; cursor: pointer; }
 
+.um-wb-source-body { overflow-anchor: none; }
 .um-wb-sources { display: grid; gap: 4px; }
 .um-wb-file-tree:not([hidden]) { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .um-wb-file-folder > details > summary {
