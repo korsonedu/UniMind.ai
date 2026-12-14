@@ -142,6 +142,60 @@ def test_seed_publishes_skeleton_then_only_b01_can_be_studied(
     assert node['builder_block_ids'] == [entry.pk]
 
 
+def test_adjustment_rebuilds_the_whole_project_graph_from_new_material(
+    auth_client, user, streaming_tree, seed_plan, entry_lesson, monkeypatch,
+):
+    project = ConversationProject.objects.create(user=user, name='折现学习')
+    original = streaming_tree(project=project)
+    original_entry = original.blocks.get(code='B01')
+    old_version = ProjectLearning.objects.get(project=project).plan['knowledge_path']['version_id']
+    old_source, new_source = [
+        ProjectSource.objects.create(
+            user=user, project=project, source_type='text', title=title, status='ready',
+        ) for title in ('原讲义', '新讲义')
+    ]
+    original.sources.add(old_source)
+    ProjectSourceChunk.objects.create(
+        source=new_source, chunk_index=0, anchor_type='section', locator_label='正文', content='先从年金现金流开始。',
+    )
+    new_source.is_selected = False
+    new_source.save(update_fields=['is_selected'])
+    instruction = '按新讲义重做整个知识图谱。\n只要三块，先从年金讲起。'
+
+    def ask(name, context, operation, **options):
+        if name == 'adjust_streaming_graph':
+            assert context['instruction'] == instruction
+            assert context['blocks'][0]['locked']
+            source = next(row for row in context['sources'] if row['title'] == new_source.title)
+            if 'validation_error' not in context:
+                return {'action': 'edit', 'source_refs': [source['ref']], 'remove_codes': [],
+                        'new_blocks': [], 'rename_blocks': [], 'links': []}
+            return {'action': 'rebuild', 'subject': '', 'source_refs': [source['ref']], 'question': '',
+                    'block_count': 3, 'remove_codes': [], 'new_blocks': [], 'rename_blocks': [], 'links': []}
+        assert context['requirements']['graph_revision'] == instruction
+        assert context['source_preview'][0]['excerpt'] == '先从年金现金流开始。'
+        assert [row['title'] for row in context['source_preview']] == ['新讲义']
+        if name == 'streaming_seed':
+            assert context['block_count'] == [3, 3]
+            return {'blocks': seed_plan['blocks'][:3], 'edges': seed_plan['edges'][:2]}
+        return entry_lesson
+
+    monkeypatch.setattr('knowledge_builder.prompts.ask', ask)
+    response = auth_client.post(f'/{original.pk}/adjust/', {'instruction': instruction}, format='json')
+    assert response.status_code == 202, response.data
+    rebuilt = KnowledgeTreeBuild.objects.get(pk=response.data['id'], parent_build=original)
+    assert rebuilt.project == project
+    assert response.data['source_ids'] == [str(new_source.pk)]
+    assert ProjectLearning.objects.get(project=project).plan['knowledge_path']['version_id'] == old_version
+
+    run_build(rebuilt.pk)
+    assert rebuilt.blocks.count() == 3
+    new_version = ProjectLearning.objects.get(project=project).plan['knowledge_path']['version_id']
+    assert new_version != old_version
+    assert LearningKnowledgeVersion.objects.get(pk=new_version).snapshot['builder']['build_id'] == str(rebuilt.pk)
+    assert original.blocks.get(code='B01').pk == original_entry.pk
+
+
 def test_seed_persists_duplicate_edges_once_in_first_seen_order(streaming_tree, seed_plan):
     expected_edges = [(edge['from_block'], edge['to_block']) for edge in seed_plan['edges']]
     seed_plan['edges'].insert(2, seed_plan['edges'][0].copy())
