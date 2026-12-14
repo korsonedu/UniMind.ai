@@ -80,6 +80,7 @@ contextBridge.exposeInMainWorld('unimindDesktop', {
   readOfflineData: () => invoke('readOfflineData'),
   writeOfflineData: (value: unknown) => invoke('writeOfflineData', value),
   clearOfflineData: () => invoke('clearOfflineData'),
+  projectFiles: (value: unknown) => invoke('projectFiles', value),
   checkForUpdates: () => invoke('checkForUpdates'),
   installUpdate: () => invoke('installUpdate'),
   openFloatingInMain: (conversationId?: string) => invoke('openFloatingInMain', conversationId),

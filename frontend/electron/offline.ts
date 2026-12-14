@@ -149,6 +149,7 @@ export class OfflineLibrary {
     });
     if (response.status === 401 || (response.status === 403 && route === '/api/users/me/')) { await this.lock(); throw new Error('请重新登录后同步离线记录'); }
     if (!response.ok) throw Object.assign(new Error(`课程授权复核失败（${response.status}）`), { status: response.status });
+    if (response.status === 204) return null;
     return response.json();
   }
   sync(): Promise<void> {

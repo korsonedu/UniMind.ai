@@ -270,6 +270,7 @@ def complete_turn(request, bot, conversation_id, message, emit, *, course_contex
             handoff = False
             context_sources = None
             if ulr:
+                from ai_assistant.services.runtime.project_file_tools import valid_folder_id
                 from ai_assistant.services.runtime.ulr_capabilities import (
                     require_visible_course_sources, require_visible_practice_review_sources, require_visible_practice_sources,
                 )
@@ -285,9 +286,13 @@ def complete_turn(request, bot, conversation_id, message, emit, *, course_contex
                         raise AIExecutionCancelled(DshUnavailable('本轮运行已失效，请恢复当前请求。'))
 
                 try:
+                    folder_id = None
+                    if request.data.get('project_folder_id') and _workbench_user(user, bot) and conversation:
+                        folder_id = valid_folder_id(user, conversation.project_id, request.data['project_folder_id'])
+                    folder_options = {'project_folder_id': folder_id} if folder_id else {}
                     content, cards, task_id, project_change, artifacts, context_sources = run_turn(
                         user, message, chat_context, emit, source=reservation.pk, check_active=check_active,
-                        workbench=workbench)
+                        workbench=workbench, **folder_options)
                 except AIExecutionCancelled as exc:
                     raise exc.error from None
                 metadata = {'engine': 'ulr', 'ulr_task_id': context_sources.pop('resume_task_id', None)}
@@ -569,7 +574,7 @@ async def turn_events(request, bot, conversation_id, message, *, course_context=
                 event = {'type': 'text_reset'}
             elif event['type'] == 'error':
                 event = {'done': True, 'is_error': True, 'full_content': ui_text(event['error'], request_language(request))}
-            elif event['type'] not in ('user_message', 'thinking_stage', 'text_reset'):
+            elif event['type'] not in ('user_message', 'thinking_stage', 'text_reset', 'project_file_request'):
                 continue
             if event.get('type') == 'step':
                 event['label'] = ui_text(event.get('label', ''), request_language(request))

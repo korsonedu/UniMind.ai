@@ -29,6 +29,7 @@ from .views_workbench import (
     ProjectSourceImportView, ProjectSourceListView, ProjectSourceUploadView, ProjectStudioDetailView,
     ProjectStudioListView, ProjectStudioSaveNoteView, ProjectStudioSubmitQuizView, ProjectWorkbenchOverviewView,
 )
+from .views_project_files import ProjectFileOperationView, ProjectLocalFolderView
 
 from .views_workbench_qbank import (
     ProjectQuestionBankDetailView, ProjectQuestionBankExamView, ProjectQuestionBankExportView,
@@ -95,6 +96,8 @@ urlpatterns = [
     path('projects/<int:pk>/question-banks/<uuid:bank_id>/exam-submit/', ProjectQuestionBankExamView.as_view(), name='project-question-bank-exam-submit'),
     path('projects/<int:pk>/question-banks/<uuid:bank_id>/export/', ProjectQuestionBankExportView.as_view(), name='project-question-bank-export'),
     path('projects/<int:pk>/notes/', ProjectNoteListView.as_view(), name='project-note-list'),
+    path('projects/<int:pk>/local-folder/', ProjectLocalFolderView.as_view(), name='project-local-folder'),
+    path('projects/<int:pk>/local-folder/operations/<uuid:operation_id>/', ProjectFileOperationView.as_view(), name='project-file-operation'),
     path('projects/<int:pk>/sources/', ProjectSourceListView.as_view(), name='project-source-list'),
     path('projects/<int:pk>/sources/upload/', ProjectSourceUploadView.as_view(), name='project-source-upload'),
     path('projects/<int:pk>/sources/import/', ProjectSourceImportView.as_view(), name='project-source-import'),

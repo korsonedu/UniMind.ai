@@ -860,7 +860,26 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
       })) {
         if (!isRequestActive()) return;
         try {
-          if (payload.type === 'user_message') {
+          if (payload.type === 'project_file_request') {
+            const bridge = window.unimindDesktop?.projectFiles;
+            const folderId = body.project_folder_id;
+            if (bridge && requestProjectId && typeof folderId === 'string' && payload.folder_id === folderId
+                && typeof payload.operation_id === 'string') {
+              const projectId = requestProjectId;
+              void bridge({ projectId, action: 'execute', folderId, operationId: payload.operation_id }).then(result => {
+                if (!result) return;
+                window.dispatchEvent(new CustomEvent('unimind:project-file-written', { detail: { projectId, path: result.path } }));
+                if (isRequestActive()) toast.success(t('已保存 {0}', { 0: result.path }), {
+                  action: { label: t('打开文件'), onClick: () => {
+                    void bridge({ projectId, action: 'open', folderId, path: result.path }).catch(() => toast.error(t('无法打开本地文件。')));
+                  } },
+                  cancel: { label: t('在资料树中定位'), onClick: () => {
+                    window.dispatchEvent(new CustomEvent('unimind:locate-project-file', { detail: { projectId, path: result.path } }));
+                  } },
+                });
+              }).catch(() => { if (isRequestActive()) toast.error(t('本地文件操作未完成。')); });
+            }
+          } else if (payload.type === 'user_message') {
             pending.serverMessageId = payload.message_id;
             saveRecovery(requestScope, requestConversationId, { pending });
             updateConversationMessages(requestConversationId, previous => previous.map(message => message._id === userMessageId ? { ...message, id: payload.message_id, metadata: payload.metadata } : message));

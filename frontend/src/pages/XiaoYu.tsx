@@ -4,6 +4,7 @@ import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, u
 import { createPortal } from 'react-dom';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { toast } from 'sonner';
 import api from '@/lib/api';
 import { activeWorkspace } from '@/lib/activeWorkspace';
 import { learningKey, learningUrl, type ProjectLearning } from '@/lib/projectLearning';
@@ -27,6 +28,7 @@ import { WorkbenchStudioPane } from '@/components/workbench/WorkbenchStudioPane'
 import { WorkbenchCitationContext } from '@/components/workbench/workbenchCitations';
 import { queryKeys } from '@/lib/queryKeys';
 import { selectedReadySources, useWorkbenchSources } from '@/lib/workbenchApi';
+import { useProjectFolder } from '@/lib/useProjectFolder';
 import { isPersonalWorkspace, personalWorkbenchProjectId } from '@/lib/workbenchMode';
 import type { ProjectSourceList, SourceAnchor } from '@/types/workbench';
 import type { ProjectMotherTreeSummary } from '@/types/motherTree';
@@ -293,6 +295,15 @@ function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGrap
   const alignmentWatch = streamingProjectStatus === 'COMPLETED' && tree?.completed_at && tree.source_ids.length
     ? { sourceIds: tree.source_ids, completedAt: tree.completed_at } : undefined;
   const query = useWorkbenchSources(projectId, sourcesVisible || workspace.sidebar.visible, alignmentWatch);
+  const projectFolder = useProjectFolder(projectId);
+  const folderId = projectFolder.snapshot?.id;
+  const syncFolder = projectFolder.sync;
+  const refreshFolder = projectFolder.refresh;
+  const [locatedFile, setLocatedFile] = useState<string>();
+  const unsyncedWrite = useRef(false);
+  useEffect(() => {
+    if (folderId) void syncFolder().catch(() => toast.error(t('文件夹同步失败，请在资料源中重试。')));
+  }, [folderId, syncFolder]);
   const readyStreamingBlocks = streamingProjectStatus
     ? tree?.blocks.filter(block => block.materialization_status === 'ready').map(block => block.id).join(',')
     : undefined;
@@ -619,18 +630,43 @@ function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGrap
     setAnchor(target);
     openSidebar('project-sources');
   }, [openSidebar]);
+  useEffect(() => {
+    function onFileEvent(event: Event) {
+      const detail = (event as CustomEvent<{ projectId: number; path: string }>).detail;
+      if (detail.projectId !== projectId || !folderId) return;
+      void refreshFolder();
+      if (event.type === 'unimind:locate-project-file') {
+        setLocatedFile(detail.path);
+        setAnchor(null);
+        openSidebar('project-sources');
+      } else unsyncedWrite.current = true;
+    }
+    window.addEventListener('unimind:project-file-written', onFileEvent);
+    window.addEventListener('unimind:locate-project-file', onFileEvent);
+    return () => {
+      window.removeEventListener('unimind:project-file-written', onFileEvent);
+      window.removeEventListener('unimind:locate-project-file', onFileEvent);
+    };
+  }, [projectId, folderId, refreshFolder, openSidebar]);
   const citationContext = useMemo(() => ({
     onSelect, projectId, conversationId: chat.conversationId, projectSources: query.data?.sources,
   }), [onSelect, projectId, chat.conversationId, query.data?.sources]);
   const getSources = useCallback(() => client.getQueryData<ProjectSourceList>(queryKeys.workbench.sources(projectId)), [client, projectId]);
   const getExtraPayload = useCallback(() => ({
     workbench_source_ids: selectedReadySources(getSources()?.sources ?? []).map(source => source.id),
+    ...(folderId && { project_folder_id: folderId }),
     ...getLearningPayload(),
-  }), [getSources, getLearningPayload]);
+  }), [getSources, getLearningPayload, folderId]);
   const beforeSend = useCallback(async () => {
     if (legacyBlockId !== undefined) throw new Error(t('正在打开知识块对话…'));
     if (!getSources()) throw new Error(t('请先加载项目资料，再发送消息。'));
-  }, [getSources, legacyBlockId]);
+    if (folderId && unsyncedWrite.current) {
+      try {
+        await syncFolder();
+        unsyncedWrite.current = false;
+      } catch { toast.error(t('文件夹同步失败，请在资料源中重试。')); }
+    }
+  }, [getSources, legacyBlockId, folderId, syncFolder]);
   const graphLookupPending = workspace.query.isPending || (!buildId && motherTrees.list.isPending);
   const graphLookupError = (!project && workspace.query.isError) || (!buildId && motherTrees.list.isError);
   const buildCanvas = projectViewMode === 'graph' && project && buildId && !configuring
@@ -682,7 +718,7 @@ function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGrap
     )}
     {sidebar.host && createPortal(<>
       <section id="sidebar-panel-project-sources" aria-labelledby="sidebar-tab-project-sources" role="tabpanel" className="um-right-panel-content um-wb-sidebar" hidden={sidebar.view !== 'project-sources'}>
-        <WorkbenchSourcesPane projectId={projectId} query={query} activeAnchor={anchor}
+        <WorkbenchSourcesPane key={projectId} projectId={projectId} query={query} activeAnchor={anchor} folder={projectFolder} locate={locatedFile}
           onSelect={onSelect} onBack={() => setAnchor(null)}
           conversationId={chat.conversationId} />
       </section>
