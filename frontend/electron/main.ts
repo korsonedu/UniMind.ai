@@ -371,14 +371,14 @@ function installIPC() {
     try { return await handler(args[0]); }
     catch (error) { if (error instanceof Error) error.message = nt(error.message); throw error; }
   });
-  ipcMain.handle('desktop:projectFiles', async (event, input: unknown) => {
+  ipcMain.handle('desktop:projectFiles', async (event, input: unknown, droppedFolder?: string) => {
     const window = BrowserWindow.fromWebContents(event.sender);
     if (!window || !mainWindows.has(window) || event.senderFrame !== window.webContents.mainFrame
         || !sameOrigin(sourceUrl, event.senderFrame.url) || new URL(event.senderFrame.url).pathname !== '/xiaoyu') {
       throw new Error(nt('不受信任的桌面请求'));
     }
     try {
-      return await projectFiles(window, new URL(sourceUrl).origin, (route, body) => offline.json(route, body), input);
+      return await projectFiles(window, new URL(sourceUrl).origin, (route, body) => offline.json(route, body), input, droppedFolder);
     } catch (error) {
       // Filesystem errors can contain absolute paths, which stay in the desktop process.
       throw new Error(nt(error instanceof Error && !('code' in error) ? error.message : '无法访问本地项目文件'));

@@ -7,7 +7,7 @@ import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, Di
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { MorphButton } from '@/components/ui/morph-button';
-import { DotsThree, PencilSimple, Plus, Spinner, Trash, UploadSimple } from '@phosphor-icons/react';
+import { ArrowsClockwise, DotsThree, Folder, PencilSimple, Plus, Spinner, Trash, UploadSimple } from '@phosphor-icons/react';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem } from '@/components/ui/context-menu';
 import { t } from '@/i18n';
@@ -38,6 +38,8 @@ export function WorkbenchSourcesPane({ projectId, query, activeAnchor, onSelect,
   const [addOpen, setAddOpen] = useState(false);
   const [editing, setEditing] = useState<{ source: ProjectSourceSummary; title: string } | null>(null);
   const [deleting, setDeleting] = useState<ProjectSourceSummary | null>(null);
+  const [replacement, setReplacement] = useState<{ file: File; folderId: string; uploads: File[] } | null>(null);
+  const [linking, setLinking] = useState(false);
   const [error, setError] = useState('');
   const [uploading, setUploading] = useState<number | null>(null);
   const [addedIds, setAddedIds] = useState<string[]>([]);
@@ -80,7 +82,34 @@ export function WorkbenchSourcesPane({ projectId, query, activeAnchor, onSelect,
       setUploading(null);
     }
   }
-  const drop = useFileDrop(files => void upload(files), pending);
+  async function linkFolder(dropped?: { file: File; folderId: string | null }, uploads: File[] = []) {
+    if (!folder || linking) return;
+    setLinking(true);
+    setError('');
+    try {
+      if (!await folder.choose(dropped)) return;
+      await folder.sync();
+      if (uploads.length) await upload(uploads);
+    } catch (cause) {
+      setError(formatApiErrorToast(cause, '本地文件夹操作失败，请重试。'));
+    } finally { setLinking(false); }
+  }
+  const drop = useFileDrop((files, items) => {
+    const folders = files.filter((_, index) => items[index]?.webkitGetAsEntry?.()?.isDirectory);
+    if (!folders.length) {
+      void upload(files);
+      return;
+    }
+    if (!folder?.canDrop || folders.length > 1) {
+      setError(t(!folder?.canDrop
+        ? (folder?.enabled ? '请通过「关联文件夹」选择文件夹。' : '请在桌面客户端关联本地文件夹。')
+        : '一次可关联一个文件夹。'));
+      return;
+    }
+    const uploads = files.filter(file => !folders.includes(file));
+    if (folder.snapshot) setReplacement({ file: folders[0], folderId: folder.snapshot.id, uploads });
+    else void linkFolder({ file: folders[0], folderId: null }, uploads);
+  }, pending || linking || !!replacement);
   const openRename = (source: ProjectSourceSummary) => { setError(''); setEditing({ source, title: source.title }); };
   const openDelete = (source: ProjectSourceSummary) => { setError(''); setDeleting(source); };
 
@@ -141,22 +170,32 @@ export function WorkbenchSourcesPane({ projectId, query, activeAnchor, onSelect,
     }
     <div className="um-wb-file-tree" hidden={!!activeAnchor}>
       <header className="um-wb-pane-header">
-        <h2>{t('资料源')}</h2>
-        {folder?.snapshot && <button className="um-agent-button" type="button" disabled={folder.syncing}
-          onClick={() => { setError(''); void folder.sync().catch(cause => setError(formatApiErrorToast(cause, '文件夹同步失败，请重试。'))); }}>
-          {folder.syncing ? t('正在同步文件夹…') : t('立即同步')}
-        </button>}
-        <button className="um-agent-button um-wb-add" type="button" onClick={() => setAdd(true)} disabled={pending}>
-          <Plus size={15} />{t('添加')}
-        </button>
+        <h2 className="mr-auto whitespace-nowrap">{t('资料源')}</h2>
+        <div className="flex shrink-0 items-center gap-1">
+          {folder?.enabled && <button className="um-agent-button um-wb-add" type="button" disabled={pending || linking || folder.syncing}
+            onClick={() => void linkFolder()}>
+            <Folder size={15} aria-hidden />{t(folder.snapshot ? '更换文件夹' : '关联文件夹')}
+          </button>}
+          {folder?.snapshot && <button className="um-agent-icon-button" type="button" disabled={linking || folder.syncing}
+            title={t('立即同步')} aria-label={t('立即同步')}
+            onClick={() => { setError(''); void folder.sync().catch(cause => setError(formatApiErrorToast(cause, '文件夹同步失败，请重试。'))); }}>
+            <ArrowsClockwise size={17} aria-hidden />
+          </button>}
+          <button className="um-agent-button um-wb-add" type="button" onClick={() => setAdd(true)} disabled={pending || linking}>
+            <Plus size={15} />{t('添加')}
+          </button>
+        </div>
       </header>
       <div className="um-wb-source-body" {...drop}>
         {!addOpen && uploading !== null ? <div className="um-wb-dropzone um-wb-dropzone-small"><SourceUploadProgress percent={uploading} /></div>
           : <button type="button" className="um-wb-dropzone um-wb-dropzone-small um-file-drop-target"
-              data-file-drag-active={drop['data-file-drag-active']} onClick={() => setAdd(true)} disabled={pending}>
+              data-file-drag-active={drop['data-file-drag-active']} onClick={() => setAdd(true)} disabled={pending || linking}>
             <UploadSimple className="um-file-drop-icon" size={18} />
-            <span>{t(drop['data-file-drag-active'] ? '松开以上传' : '拖放文件到这里上传')}</span>
+            <span>{t(folder?.canDrop
+              ? (drop['data-file-drag-active'] ? '松开以添加' : '拖放文件或文件夹到这里')
+              : (drop['data-file-drag-active'] ? '松开以上传' : '拖放文件到这里上传'))}</span>
           </button>}
+        {folder?.syncing && <p className="um-wb-muted" role="status">{t('正在同步文件夹…')}</p>}
         {query.isPending && <p className="um-wb-muted" role="status">{t('正在加载资料…')}</p>}
         {folder?.snapshot?.unavailable && <p className="um-wb-error" role="alert">{t('无法读取关联文件夹。')}</p>}
         {query.isError && <button className="um-agent-button" onClick={() => void query.refetch()}>{t('资料列表加载失败，重试')}</button>}
@@ -188,6 +227,20 @@ export function WorkbenchSourcesPane({ projectId, query, activeAnchor, onSelect,
       courseIds={new Set(sources.map(source => source.course_id))}
       onUpload={files => void upload(files)} onUrl={url => void add({ type: 'import', input: { kind: 'web_url', url } })}
       onCourse={course_id => void add({ type: 'import', input: { kind: 'course', course_id } })} />
+    <AlertDialog open={!!replacement} onOpenChange={open => { if (!open) setReplacement(null); }}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>{t('更换关联文件夹？')}</AlertDialogTitle>
+          <AlertDialogDescription>{t('更换后，原文件夹已同步的资料会从项目中移除。')}</AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>{t('取消')}</AlertDialogCancel>
+          <AlertDialogAction onClick={() => {
+            if (replacement) void linkFolder(replacement, replacement.uploads);
+          }}>{t('更换文件夹')}</AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
     <Dialog open={!!editing} onOpenChange={open => { if (!open && !pending) setEditing(null); }}>
       <DialogContent compact showClose={!pending}>
         <DialogHeader>

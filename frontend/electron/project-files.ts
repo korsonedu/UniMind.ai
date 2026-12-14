@@ -171,8 +171,8 @@ async function executeFileCommand(binding: Binding, command: FileCommand, expire
   } finally { await rm(temporary, { force: true }); }
 }
 
-export async function projectFiles(window: BrowserWindow, origin: string, request: JsonRequest, payload: unknown) {
-  const input = payload as { action?: unknown; projectId?: number; path?: unknown; folderId?: string; revision?: string; operationId?: string };
+export async function projectFiles(window: BrowserWindow, origin: string, request: JsonRequest, payload: unknown, droppedFolder?: string) {
+  const input = payload as { action?: unknown; projectId?: number; path?: unknown; folderId?: string | null; revision?: string; operationId?: string };
   if (!input || !Number.isSafeInteger(input.projectId) || input.projectId! <= 0) throw new Error('无效的项目');
   const user = await request('/api/users/me/') as { id?: number };
   if (!Number.isSafeInteger(user.id) || user.id! <= 0) throw new Error('请先登录');
@@ -185,12 +185,26 @@ export async function projectFiles(window: BrowserWindow, origin: string, reques
   });
 
   if (input.action === 'choose') {
-    const picked = await dialog.showOpenDialog(window, { properties: ['openDirectory'] });
-    if (picked.canceled) return null;
+    let selected: string;
+    if (droppedFolder !== undefined) {
+      if (typeof droppedFolder !== 'string' || !path.isAbsolute(droppedFolder)
+        || !(await lstat(droppedFolder)).isDirectory()) throw new Error('请选择本地文件夹');
+      if (input.folderId !== (binding?.id ?? null)) throw new Error('关联文件夹已变更，请重试');
+      selected = droppedFolder;
+    } else {
+      const picked = await dialog.showOpenDialog(window, { properties: ['openDirectory'] });
+      if (picked.canceled) return null;
+      selected = picked.filePaths[0];
+    }
     const current = await request('/api/users/me/') as { id?: number };
     if (current.id !== user.id) throw new Error('账号已变更，请重试');
-    const next = { id: randomUUID(), root: await realpath(picked.filePaths[0]) };
+    const root = await realpath(selected);
+    const next = binding?.root === root ? binding : { id: randomUUID(), root };
     const snapshot = await contents(next);
+    if (next === binding) {
+      await request(route, { action: 'link', folder_id: next.id });
+      return snapshot;
+    }
     await mkdir(directory, { recursive: true, mode: 0o700 });
     const temporary = record + '.' + next.id;
     await writeFile(temporary, JSON.stringify(next), { mode: 0o600 });

@@ -1,6 +1,6 @@
 import { useRef, useState, type DragEvent } from 'react';
 
-export function useFileDrop(onFiles: (files: File[]) => void, disabled: boolean) {
+export function useFileDrop(onFiles: (files: File[], items: DataTransferItem[]) => void, disabled: boolean) {
   const depth = useRef(0);
   const [dragging, setDragging] = useState(false);
 
@@ -26,7 +26,7 @@ export function useFileDrop(onFiles: (files: File[]) => void, disabled: boolean)
       setDragging(false);
       if (!event.dataTransfer.files.length) return;
       event.preventDefault();
-      if (!disabled) onFiles(Array.from(event.dataTransfer.files));
+      if (!disabled) onFiles(Array.from(event.dataTransfer.files), Array.from(event.dataTransfer.items).filter(item => item.kind === 'file'));
     },
   };
 }
