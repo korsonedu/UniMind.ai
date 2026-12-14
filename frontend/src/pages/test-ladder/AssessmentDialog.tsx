@@ -4,6 +4,7 @@ import '@/styles/practice.css';
 import React from 'react';
 import { useIsMobile } from '@/lib/useIsMobile';
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
+import { MorphButton } from '@/components/ui/morph-button';
 import { Button } from '@/components/ui/button';
 import { CaretLeft, CaretRight, CheckCircle, Star, Spinner, X } from '@phosphor-icons/react';
 import { processMathContent } from '@/lib/utils';
@@ -22,6 +23,7 @@ interface AssessmentProps {
   toggleFavorite: (id: number) => void;
   handleSubmit: () => void;
   isSubmitting: boolean;
+  submitFailed: boolean;
   gradingMessage: string;
 }
 
@@ -37,6 +39,7 @@ export const AssessmentDialog: React.FC<AssessmentProps> = ({
   toggleFavorite,
   handleSubmit,
   isSubmitting,
+  submitFailed,
   gradingMessage
 }) => {
   useLocale();
@@ -74,7 +77,9 @@ export const AssessmentDialog: React.FC<AssessmentProps> = ({
         <div className="um-practice-question-body"><div className="um-practice-question-scroll"><article className="um-practice-question"><h2>{t('第')} {currentIdx + 1} {t('题')}<span> / {totalCount}</span></h2>{currentQ.is_mastered && <p className="um-practice-mastered">{t('已标记掌握，本轮无需作答。')}</p>}<div className="um-practice-question-text"><MarkdownContent content={processMathContent(currentQ.text)} /></div>
           {currentQ.q_type === 'objective' ? <div className="um-practice-options" role="group" aria-label={t('选择答案')}>{currentQ.options?.map((opt: string, index: number) => <button type="button" key={index} disabled={currentQ.is_mastered || isSubmitting} aria-pressed={answers[currentQ.id] === opt} onClick={() => handleSelect(currentQ.id, opt)}><span className="um-practice-option-letter">{String.fromCharCode(65 + index)}</span><div><MarkdownContent content={processMathContent(opt)} /></div></button>)}</div> : <textarea className="um-practice-answer" aria-label={t('作答内容')} value={answers[currentQ.id] || ''} disabled={currentQ.is_mastered || isSubmitting} onChange={event => handleSelect(currentQ.id, event.target.value)} placeholder={currentQ.is_mastered ? t('该题已标记掌握，无需填写答案。') : t('输入你的分析或计算过程…')} />}
         </article></div>{!isMobile && <aside className="um-practice-question-nav" aria-label={t('题目导航')}><p>{t('已答')} {answeredCount} / {totalNeedAnswer}</p><progress value={progress} max={100} aria-label={t('本轮答题进度')} /><nav aria-label={t('跳转题目')}>{questions.map((q, index) => <button type="button" key={q.id} aria-label={t('第 {0} 题{1}', { 0: index + 1, 1: q.is_mastered ? t('，已掌握') : answers[q.id]?.trim() ? t('，已答') : t('，未答') })} aria-current={index === currentIdx ? 'step' : undefined} data-complete={!!q.is_mastered || !!answers[q.id]?.trim()} disabled={isSubmitting} onClick={() => setCurrentIdx(index)}>{index + 1}</button>)}</nav></aside>}</div>
-        <footer className="um-practice-question-footer"><Button variant="ghost" disabled={isFirst || isSubmitting} onClick={() => setCurrentIdx(prev => prev - 1)}><CaretLeft size={16} />{t('上一题')}</Button><span role="status">{gradingMessage ? <><Spinner size={14} className="animate-spin" />{gradingMessage}</> : t('已答 {0} / {1}', { 0: answeredCount, 1: totalNeedAnswer })}</span>{isLast ? <Button className="um-practice-primary" onClick={handleSubmit} disabled={isSubmitting}>{isSubmitting ? t('提交中…') : t('提交评分')}</Button> : <Button className="um-practice-primary" disabled={isSubmitting} onClick={() => setCurrentIdx(prev => prev + 1)}>{t('下一题')}<CaretRight size={16} /></Button>}</footer>
+        <footer className="um-practice-question-footer"><Button variant="ghost" disabled={isFirst || isSubmitting} onClick={() => setCurrentIdx(prev => prev - 1)}><CaretLeft size={16} />{t('上一题')}</Button><span role="status">{gradingMessage ? <><Spinner size={14} className="animate-spin" />{gradingMessage}</> : t('已答 {0} / {1}', { 0: answeredCount, 1: totalNeedAnswer })}</span>{isLast ? <MorphButton className="um-practice-primary" onClick={handleSubmit}
+          status={isSubmitting ? 'loading' : submitFailed ? 'error' : 'idle'}
+          idleLabel={t('提交评分')} loadingLabel={t('提交中…')} errorLabel={t('重试提交')} /> : <Button className="um-practice-primary" disabled={isSubmitting} onClick={() => setCurrentIdx(prev => prev + 1)}>{t('下一题')}<CaretRight size={16} /></Button>}</footer>
       </DialogContent>
     </Dialog>
   );

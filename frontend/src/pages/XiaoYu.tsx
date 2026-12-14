@@ -31,6 +31,7 @@ import { isPersonalWorkspace, personalWorkbenchProjectId } from '@/lib/workbench
 import type { ProjectSourceList, SourceAnchor } from '@/types/workbench';
 import type { ProjectMotherTreeSummary } from '@/types/motherTree';
 import { ProjectKnowledgeGraph } from '@/components/ProjectKnowledgeGraph';
+import type { KnowledgeGraphReturn, KnowledgeGraphViewport } from '@/components/KnowledgeBuilderGraph';
 import { getProjectGraphState, useProjectKnowledgeBuild } from '@/lib/projectKnowledgeGraph';
 import { ProjectBlockChatHeader, ProjectBlockGrowthStatus } from '@/components/ProjectBlockChatHeader';
 import { ProjectBlockOnboarding } from '@/components/ProjectBlockOnboarding';
@@ -477,8 +478,12 @@ function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGrap
   }, [adapted, blockVersionId, graphState.stageByBlock, legacyBlockId, legacySession, openBlockSession, projectId]);
 
   const pendingBlockEntry = useRef(0);
+  const [graphViewports] = useState(() => new Map<string, KnowledgeGraphViewport>());
+  const [graphReturn, setGraphReturn] = useState<(KnowledgeGraphReturn & { buildId: string })>();
   const showGraph = () => {
     ++pendingBlockEntry.current;
+    setGraphReturn(buildId && activeBlockId !== undefined
+      ? { buildId, blockId: activeBlockId, nextBlockId: nextBlock?.id } : undefined);
     selectView(projectId, 'graph');
   };
   const nextStudyStep = nextIncompleteStudyStep(studyGroups.length, activeStepIndex, completedStepIndices, skippedStepIndices);
@@ -631,6 +636,7 @@ function XiaoYuWorkbench({ projectId, preferredView, selectView, openProjectGrap
   const buildCanvas = projectViewMode === 'graph' && project && buildId && !configuring
     ? <div className="um-zen-view-enter-graph flex min-h-0 min-w-0 flex-1 flex-col">
       <ProjectKnowledgeGraph key={buildId} buildId={buildId} project={project} mode="workbench"
+        viewportMemory={graphViewports} returnFocus={graphReturn?.buildId === buildId ? graphReturn : undefined}
         onProposal={() => { workspace.show('proposal'); workspace.openLearning(); }}
         autoEnterEntryBlock={knowledgeCanvas.autoEnterEntryBlock} onEntryAutoEnterHandled={settleEntryAutoEnter}
         onOpenBlockChat={(_id, block) => void enterBlockChat(block)} onRebuild={openIntake} />

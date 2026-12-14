@@ -321,7 +321,8 @@
   cursor: pointer;
 }
 
-.um-zen-lesson-details > ul {
+.um-zen-lesson-details > ul,
+.um-zen-lesson-details .um-collapse-content > div > ul {
   margin-block-start: 6px;
 }
 
@@ -329,7 +330,8 @@
   display: none;
 }
 
-.um-zen-lesson-details > .um-zen-quick-check {
+.um-zen-lesson-details > .um-zen-quick-check,
+.um-zen-lesson-details .um-zen-quick-check {
   margin-block-start: 6px;
   color: var(--um-color-text);
 }

@@ -8,6 +8,8 @@ import { cn } from "@/lib/utils"
 import { buttonVariants } from "@/components/ui/button-variants"
 import { usePhoneUi } from "@/lib/phoneUi"
 import { useScrollBoundaryShift } from "@/lib/useScrollBoundaryShift"
+import { DialogFooter as AlertDialogFooter, DialogHeader as AlertDialogHeader } from "./dialog"
+import { compactDialogStyle, dialogOverlayStyle, dialogSurfaceStyle } from "./dialog-styles"
 
 const AlertDialog = AlertDialogPrimitive.Root
 
@@ -21,7 +23,8 @@ const AlertDialogOverlay = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <AlertDialogPrimitive.Overlay
     className={cn(
-      "um-mobile-sheet-overlay fixed inset-0 z-50 bg-[#0b0d10]/55 dark:bg-[#0b0d10]/75 backdrop-blur-sm um-motion-surface duration-[180ms] ease-out data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0",
+      dialogOverlayStyle,
+      "z-[154]",
       className
     )}
     {...props}
@@ -50,7 +53,9 @@ const AlertDialogContent = React.forwardRef<
       <AlertDialogPrimitive.Content
         ref={mergeRef}
         className={cn(
-          "um-mobile-sheet fixed left-[50%] top-[50%] z-50 grid w-full max-w-lg translate-x-[-50%] translate-y-[-50%] gap-4 border border-border bg-background p-8 shadow-dialog um-motion-surface um-motion-dialog sm:rounded-[2.5rem] overscroll-contain max-sm:max-w-[calc(100vw-2rem)]",
+          dialogSurfaceStyle,
+          compactDialogStyle,
+          "z-[155]",
           className
         )}
         {...props}
@@ -60,41 +65,13 @@ const AlertDialogContent = React.forwardRef<
 })
 AlertDialogContent.displayName = AlertDialogPrimitive.Content.displayName
 
-const AlertDialogHeader = ({
-  className,
-  ...props
-}: React.HTMLAttributes<HTMLDivElement>) => (
-  <div
-    className={cn(
-      "flex flex-col space-y-2 text-center sm:text-left",
-      className
-    )}
-    {...props}
-  />
-)
-AlertDialogHeader.displayName = "AlertDialogHeader"
-
-const AlertDialogFooter = ({
-  className,
-  ...props
-}: React.HTMLAttributes<HTMLDivElement>) => (
-  <div
-    className={cn(
-      "um-sheet-footer flex flex-col-reverse sm:flex-row sm:justify-end sm:space-x-2",
-      className
-    )}
-    {...props}
-  />
-)
-AlertDialogFooter.displayName = "AlertDialogFooter"
-
 const AlertDialogTitle = React.forwardRef<
   React.ElementRef<typeof AlertDialogPrimitive.Title>,
   React.ComponentPropsWithoutRef<typeof AlertDialogPrimitive.Title>
 >(({ className, ...props }, ref) => (
   <AlertDialogPrimitive.Title
     ref={ref}
-    className={cn("text-xl font-bold text-foreground", className)}
+    className={cn("text-lg font-bold tracking-tight text-foreground", className)}
     {...props}
   />
 ))
@@ -115,12 +92,14 @@ AlertDialogDescription.displayName =
 
 const AlertDialogAction = React.forwardRef<
   React.ElementRef<typeof AlertDialogPrimitive.Action>,
-  React.ComponentPropsWithoutRef<typeof AlertDialogPrimitive.Action>
->(({ className, ...props }, ref) => (
+  React.ComponentPropsWithoutRef<typeof AlertDialogPrimitive.Action> & { variant?: "default" | "destructive"; pending?: boolean }
+>(({ className, variant, pending, disabled, ...props }, ref) => (
   <AlertDialogPrimitive.Action
     ref={ref}
-    className={cn(buttonVariants({ variant: "default" }), "rounded-xl font-bold h-11 px-6", className)}
+    className={cn(buttonVariants({ variant }), className)}
     {...props}
+    aria-busy={pending || props["aria-busy"]}
+    disabled={pending || disabled}
   />
 ))
 AlertDialogAction.displayName = AlertDialogPrimitive.Action.displayName
@@ -131,11 +110,7 @@ const AlertDialogCancel = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <AlertDialogPrimitive.Cancel
     ref={ref}
-    className={cn(
-      buttonVariants({ variant: "ghost" }),
-      "um-sheet-cancel mt-2 sm:mt-0 rounded-xl font-bold h-11 px-6 hover:bg-slate-50 dark:hover:bg-slate-800",
-      className
-    )}
+    className={cn(buttonVariants({ variant: "outline" }), className)}
     {...props}
   />
 ))

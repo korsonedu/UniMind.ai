@@ -1,5 +1,6 @@
 import { isInterestLearning } from '@/lib/learningPolicy';
 import { useEffect, useId, type ComponentProps, type ReactNode } from 'react';
+import { Disclosure } from '@/components/ui/collapse';
 import { t, useLocale } from '@/i18n';
 import {
   atomMicroLessonQuickCheck,
@@ -72,10 +73,9 @@ function QuickCheck({ check, choice, refreshing, collapsible, onChoose }: {
     </p>}
   </section>;
 
-  return collapsible ? <details className="um-zen-lesson-details">
-    <summary id={titleId}>{title}</summary>
+  return collapsible ? <Disclosure className="um-zen-lesson-details" label={title} labelId={titleId}>
     {content}
-  </details> : content;
+  </Disclosure> : content;
 }
 
 export function ProjectBlockLesson(props: Props | (ComponentProps<typeof ProjectBlockStageFlow> & { conversation: ReactNode })) {
@@ -157,12 +157,10 @@ function ProjectBlockLessonContent({ tree, block, step, atom, active, learnerLev
         {check && <QuickCheck
           check={check} choice={attempt?.choice} refreshing={refreshing} collapsible={!!lesson.scenario_decision}
           onChoose={chooseOption} />}
-        {!!lesson.pitfalls?.length && <details className="um-zen-lesson-details">
-          <summary>{t('易混误区与防坑点拨')}</summary>
+        {!!lesson.pitfalls?.length && <Disclosure className="um-zen-lesson-details" label={t('易混误区与防坑点拨')}>
           <ul className="list-disc space-y-1 ps-5">{lesson.pitfalls.map((pitfall, index) => <li key={index}>{t(pitfall)}</li>)}</ul>
-        </details>}
-        {!!lesson.citations?.length && <details className="um-zen-lesson-details">
-          <summary>{t('参考资料')}</summary>
+        </Disclosure>}
+        {!!lesson.citations?.length && <Disclosure className="um-zen-lesson-details" label={t('参考资料')}>
           <ul className="space-y-2">
             {lesson.citations.map(citation => {
               const href = citation.url && resolvePublicAssetLink(citation.url, citation.locator);
@@ -173,7 +171,7 @@ function ProjectBlockLessonContent({ tree, block, step, atom, active, learnerLev
               </li>;
             })}
           </ul>
-        </details>}
+        </Disclosure>}
       </ProjectBlockLessonBody>
     </div> : active && <div className="um-zen-lesson">
       {preparing ? <>

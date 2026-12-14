@@ -3,7 +3,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { Buildings, ArrowRight, CheckCircle, Key, SpinnerGap } from '@phosphor-icons/react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogCancel } from '@/components/ui/alert-dialog';
 import api from '@/lib/api';
 import { formatApiErrorToast } from '@/lib/apiError';
@@ -94,7 +94,33 @@ export function InstitutionServices() {
       {!data.available ? <p className="iw-feedback" role="status">机构学习服务尚未开放，开放后可在这里输入邀请码加入。</p> : <form className="iw-join-form" onSubmit={e => { e.preventDefault(); void submit(false); }}><label htmlFor="institution-invite">机构邀请码</label><div><Input id="institution-invite" value={code} onChange={e => { setCode(e.target.value); setInvite(null); setError(''); }} placeholder="输入机构提供的邀请码" autoComplete="off" maxLength={80} disabled={busy} /><Button disabled={busy || !code.trim()} type="submit"><Key size={16} />{busy ? '正在验证…' : '验证邀请码'}</Button></div><p>加入前，你可以确认机构、课程和服务期限。</p>{data.demo && <small>预览邀请码：LEARN2027</small>}</form>}
       {invite && <section className="iw-invite-confirm" aria-label="确认加入机构"><span className="iw-eyebrow">请确认学习服务</span><h3>{invite.name}</h3><p>{invite.service}</p><ul>{invite.courses.map(title => <li key={title}><CheckCircle size={16} />{title}</li>)}</ul><p>服务至 {serviceDate(invite.service_ends_at)}</p><div><Button variant="outline" disabled={busy} onClick={() => setInvite(null)}>取消</Button><Button disabled={busy} onClick={() => void submit(true)}>{busy ? '正在加入…' : '确认加入'}</Button></div></section>}
       {error && <p className="iw-error" role="alert">{error}</p>}
-      <Dialog open={creating} onOpenChange={open => { if (!busy) setCreating(open); }}><DialogContent><DialogHeader><DialogTitle>创建机构</DialogTitle><DialogDescription>创建后你将成为机构管理员，可以设置空间名称、上传课程并邀请学生加入。</DialogDescription></DialogHeader><form onSubmit={e => void createInstitution(e)}><label htmlFor="new-institution-name">机构名称</label><Input id="new-institution-name" value={institutionName} onChange={e => setInstitutionName(e.target.value)} maxLength={100} required disabled={busy} /><div className="iw-dialog-actions"><Button type="button" variant="outline" disabled={busy} onClick={() => setCreating(false)}>取消</Button><Button type="submit" disabled={busy || !institutionName.trim()}>{busy ? '正在创建…' : '确认创建'}</Button></div>{error && <p className="iw-error" role="alert">{error}</p>}</form></DialogContent></Dialog>
-      <AlertDialog open={!!leaving} onOpenChange={open => { if (!open && !busy) setLeaving(null); }}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>退出{leaving?.name}？</AlertDialogTitle><AlertDialogDescription>退出后将失去这家机构的课程和学习服务，个人笔记与聊天记录会保留。重新加入需要有效邀请码，并重新领取课程授权。</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel disabled={busy}>取消</AlertDialogCancel><Button disabled={busy} onClick={() => leaving && void changeWorkspace('leave', leaving.id)}>{busy ? '正在退出…' : '确认退出'}</Button></AlertDialogFooter></AlertDialogContent></AlertDialog>
+      <Dialog open={creating} onOpenChange={open => { if (!busy) setCreating(open); }}>
+        <DialogContent compact showClose={!busy}>
+          <DialogHeader>
+            <DialogTitle className="text-lg">创建机构</DialogTitle>
+            <DialogDescription>创建后你将成为机构管理员，可以设置空间名称、上传课程并邀请学生加入。</DialogDescription>
+          </DialogHeader>
+          <form onSubmit={e => void createInstitution(e)}>
+            <Input aria-label="机构名称" placeholder="机构名称" className="mb-5" value={institutionName} onChange={e => setInstitutionName(e.target.value)} maxLength={100} required disabled={busy} />
+            {error && <p className="mb-3 text-sm text-destructive" role="alert">{error}</p>}
+            <DialogFooter>
+              <Button type="button" variant="outline" disabled={busy} onClick={() => setCreating(false)}>取消</Button>
+              <Button type="submit" disabled={busy || !institutionName.trim()}>{busy ? '正在创建…' : '确认创建'}</Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+      <AlertDialog open={!!leaving} onOpenChange={open => { if (!open && !busy) setLeaving(null); }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>退出{leaving?.name}？</AlertDialogTitle>
+            <AlertDialogDescription>退出后将失去这家机构的课程和学习服务，个人笔记与聊天记录会保留。重新加入需要有效邀请码，并重新领取课程授权。</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={busy}>取消</AlertDialogCancel>
+            <Button variant="destructive" disabled={busy} onClick={() => leaving && void changeWorkspace('leave', leaving.id)}>{busy ? '正在退出…' : '确认退出'}</Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
   </div>;
 }

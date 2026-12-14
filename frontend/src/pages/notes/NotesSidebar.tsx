@@ -1,3 +1,6 @@
+import { NoteSaveStatus } from './NoteSaveStatus';
+import { SearchClear } from '@/components/ui/search-clear';
+import { clearSearchOnEscape } from '@/components/ui/search-clear-keyboard';
 import { getLocale, t, useLocale } from '@/i18n';
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react';
 import { ArrowLeft, ArrowSquareOut, CaretDown, Check, FileText, MagnifyingGlass, Plus, ShieldCheck, Star, X } from '@phosphor-icons/react';
@@ -24,6 +27,7 @@ export default function NotesSidebar({ userId, initialNoteId, openRequest, visib
   const [pickerView, setPickerView] = useState<'all' | 'favorite' | 'archive'>('all');
   const [archiveKind, setArchiveKind] = useState<ArchiveKindFilter>('');
   const [loading, setLoading] = useState(true);
+  const [readingNote, setReadingNote] = useState(false);
   const [switching, setSwitching] = useState(false);
   const [creating, setCreating] = useState(false);
   const [message, setMessage] = useState('');
@@ -39,6 +43,7 @@ export default function NotesSidebar({ userId, initialNoteId, openRequest, visib
   const active = useRef(true);
   const content = useRef<HTMLDivElement>(null);
   const backButton = useRef<HTMLButtonElement>(null);
+  const searchInput = useRef<HTMLInputElement>(null);
   const onSaved = useCallback((value: Note) => {
     setMessage('');
     setItems(current => [value, ...current.filter(item => item.id !== value.id)]);
@@ -150,10 +155,15 @@ export default function NotesSidebar({ userId, initialNoteId, openRequest, visib
   };
   const open = (id: number) => run(async () => {
     if (id !== currentId.current) {
-      const next = await readNote(id);
-      if (!ownsSession()) return;
-      load(next); currentId.current = next.id; onSelect(next.id, next.title); setEditorKey(value => value + 1);
-      if (content.current) content.current.scrollTop = 0;
+      setReadingNote(true);
+      try {
+        const next = await readNote(id);
+        if (!ownsSession()) return;
+        load(next); currentId.current = next.id; onSelect(next.id, next.title); setEditorKey(value => value + 1);
+        if (content.current) content.current.scrollTop = 0;
+      } finally {
+        if (ownsSession()) setReadingNote(false);
+      }
     }
     setPickerOpen(false);
   });
@@ -212,11 +222,17 @@ export default function NotesSidebar({ userId, initialNoteId, openRequest, visib
       <span>{pickerOpen ? t('切换笔记') : note ? t('继续记录') : t('输入后自动保存')}</span>
     </div></>}
     {(message || error) && <div role="alert" className="notes-save-error">{error || message}<button type="button" disabled={disabled} onClick={() => void run(() => {})}>{t('重试保存')}</button></div>}
-    <div ref={content} className="um-notes-sidebar-content" hidden={pickerOpen} inert={switching || loading || blocker.state !== 'unblocked'} aria-busy={switching || loading}>
-      {loading ? <div className="um-notes-skeleton" role="status" aria-label={t('正在加载笔记')}><i /><i /><i /></div> : <NoteEditor compact autoFocus={visible && !fullScreen} key={editorKey} note={displayed} notebooks={[]} onChange={edit} onOpen={id => void open(id)} />}
+    <div ref={content} className="um-notes-sidebar-content" hidden={pickerOpen && !readingNote}
+      inert={((switching && !readingNote) || blocker.state !== 'unblocked')} aria-busy={switching || loading}>
+      {(loading || readingNote) && <div className="um-notes-skeleton" role="status" aria-label={t('正在加载笔记')}><i /><i /><i /></div>}
+      {!loading && <div hidden={readingNote} key={editorKey} className="um-notes-editor-reveal" data-motion-reveal="fade">
+        <NoteEditor compact autoFocus={visible && !fullScreen} note={displayed} notebooks={[]} onChange={edit} onOpen={id => void open(id)} />
+      </div>}
     </div>
-    {pickerOpen && <section id="um-notes-picker" className="um-notes-picker" aria-label={t('选择笔记')}>
-      <label className="um-notes-search"><MagnifyingGlass size={16} /><input autoFocus={!fullScreen} aria-label={t('搜索笔记')} placeholder={t('搜索标题或正文')} value={query} onChange={event => setQuery(event.target.value)} />{query && <button type="button" aria-label={t('清空搜索')} onClick={() => setQuery('')}><X size={14} /></button>}</label>
+    {pickerOpen && <section id="um-notes-picker" className="um-notes-picker" hidden={readingNote} aria-label={t('选择笔记')}>
+      <label className="um-notes-search"><MagnifyingGlass size={16} /><input ref={searchInput} autoFocus={!fullScreen} aria-label={t('搜索笔记')} placeholder={t('搜索标题或正文')} value={query}
+        onChange={event => setQuery(event.target.value)} onKeyDown={event => { clearSearchOnEscape(event, query, () => setQuery('')); }} />
+        <SearchClear value={query} onClear={() => setQuery('')} input={searchInput} /></label>
       <div className="um-notes-picker-views" role="group" aria-label={t('笔记视图')}>
         <button type="button" aria-pressed={pickerView === 'all'} onClick={() => setPickerView('all')}>{t('全部笔记')}</button>
         <button type="button" aria-pressed={pickerView === 'favorite'} onClick={() => setPickerView('favorite')}><Star size={14} weight={pickerView === 'favorite' ? 'fill' : 'regular'} aria-hidden="true" />{t('收藏')}</button>
@@ -233,7 +249,8 @@ export default function NotesSidebar({ userId, initialNoteId, openRequest, visib
       </button>)}{!matches.length && <div className="um-notes-picker-empty"><FileText size={28} /><p>{search ? t('没有找到相关笔记') : pickerView === 'favorite' ? t('还没有收藏的笔记') : t('还没有笔记')}</p><span>{search ? t('换个关键词，或新建一篇记录。') : t('点击右上角的 +，开始记录。')}</span></div>}</>}</div>
     </section>}
     {!pickerOpen && listError && <p className="um-notes-list-error">{listError}<button type="button" onClick={() => setRefresh(value => value + 1)}>{t('刷新')}</button></p>}
-    <footer className="um-notes-sidebar-footer"><span role="status" data-error={!!(message || error)}><i />{loading ? t('正在加载…') : creating ? t('正在创建…') : message || error ? t('内容已保留，尚未保存') : note ? t(status) : t('尚未创建笔记')}</span>{fullScreen && !pickerOpen
+    <footer className="um-notes-sidebar-footer"><NoteSaveStatus failed={!!(message || error)}
+      label={loading ? t('正在加载…') : creating ? t('正在创建…') : message || error ? t('内容已保留，尚未保存') : note ? t(status) : t('尚未创建笔记')} />{fullScreen && !pickerOpen
       ? <button type="button" className="notes-phone-done" disabled={disabled || !!note?.deleted_at} onMouseDown={event => event.preventDefault()} onClick={() => {
         if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
         void run(() => {});

@@ -26,7 +26,7 @@ export default function NoteAISettings({ onboarding = false }: { onboarding?: bo
   };
   if (onboarding && !hasAI) return null;
   if (onboarding) return <Dialog open={!!settings && !settings.acknowledged && !dismissed} onOpenChange={open => { if (!open) { setDismissed(true); void save(false); } }}>
-    <DialogContent className="max-w-md"><DialogHeader><DialogTitle>{t('让小宇了解你的笔记')}</DialogTitle><DialogDescription>{t('开启后，小宇会在后台阅读你保存的笔记，在对话时了解你正在学什么。笔记仅用于你和小宇的交流，小宇不会修改笔记。你可以随时在个人设置中关闭。')}</DialogDescription></DialogHeader>
+    <DialogContent compact><DialogHeader><DialogTitle className="text-lg">{t('让小宇了解你的笔记')}</DialogTitle><DialogDescription>{t('开启后，小宇会在后台阅读你保存的笔记，在对话时了解你正在学什么。笔记仅用于你和小宇的交流，小宇不会修改笔记。你可以随时在个人设置中关闭。')}</DialogDescription></DialogHeader>
       <DialogFooter><Button variant="outline" disabled={busy} onClick={() => { setDismissed(true); void save(false); }}>{t('直接书写')}</Button><Button disabled={busy} onClick={() => void save(true)}>{t('启用')}</Button></DialogFooter>
     </DialogContent>
   </Dialog>;

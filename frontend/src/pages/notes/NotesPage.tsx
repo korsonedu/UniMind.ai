@@ -1,3 +1,6 @@
+import { NoteSaveStatus } from './NoteSaveStatus';
+import { SearchClear } from '@/components/ui/search-clear';
+import { clearSearchOnEscape } from '@/components/ui/search-clear-keyboard';
 import { isNativeOffline, subscribeOffline } from '@/lib/offlineSession';
 import { getLocale, t, useLocale } from '@/i18n';
 import { SelectField, SelectOption } from '@/components/ui/select';
@@ -114,6 +117,7 @@ export default function NotesPage() {
   const [collapsed, setCollapsed] = useState<Set<number>>(new Set());
   const mounted = useRef(true);
   const notesListRef = useRef<HTMLDivElement>(null);
+  const [highlightedNote, setHighlightedNote] = useState<number>();
   const listFlipSnapshotRef = useRef<Map<string, DOMRect> | null>(null);
   const [undoNote, setUndoNote] = useState<{ note: Note; index: number; wasActive: boolean } | null>(null);
   const undoTimerRef = useRef<number | null>(null);
@@ -321,7 +325,12 @@ export default function NotesPage() {
   const updateNote = (target: Note, patch: Partial<Note>) => void run(async () => {
     const current = await notesApi.get(target.id);
     const updated = await notesApi.save({ ...current, ...patch });
+    captureListFlipSnapshot();
     onSaved(updated);
+    if (patch.notebook !== undefined && updated.notebook !== current.notebook) {
+      if (folder) setFolder(updated.notebook === null ? 'unfiled' : String(updated.notebook));
+      setHighlightedNote(updated.id);
+    }
     if (note?.id === updated.id) load(updated);
     if (userId) void cacheNote(userId, updated);
     reload();
@@ -342,6 +351,21 @@ export default function NotesPage() {
     listFlipSnapshotRef.current = null;
     playFlipFromSnapshot(notesListRef.current, '[data-note-row-id]', 'data-note-row-id', snapshot);
   }, [items, undoNote]);
+  useEffect(() => {
+    if (highlightedNote === undefined || listLoading) return;
+    const row = notesListRef.current?.querySelector<HTMLElement>(`[data-note-row-id="${highlightedNote}"]`);
+    row?.scrollIntoView?.({ block: 'nearest' });
+    const timer = window.setTimeout(() => setHighlightedNote(undefined), 850);
+    return () => window.clearTimeout(timer);
+  }, [highlightedNote, listLoading]);
+  const restoreNote = (target: Note) => void run(async () => {
+    const restored = await notesApi.restore(target.id);
+    captureListFlipSnapshot();
+    if (note?.id === target.id) load(restored);
+    setView('all');
+    setHighlightedNote(restored.id);
+    reload();
+  });
   const handleDismissUndoNote = () => {
     clearUndoTimer();
     captureListFlipSnapshot();
@@ -436,7 +460,7 @@ export default function NotesPage() {
   const handleNoteAction = (kind: NoteActionKind) => {
     if (!note) return;
     if (kind === 'export') void run(() => notesApi.export('items', note.id));
-    else if (kind === 'restore') void run(async () => { load(await notesApi.restore(note.id)); setView('all'); reload(); });
+    else if (kind === 'restore') restoreNote(note);
     else removeNote();
   };
   const noteActions: { kind: NoteActionKind; label: string; icon: typeof Export; danger: boolean }[] = note && !pageError ? [
@@ -461,7 +485,7 @@ export default function NotesPage() {
         )}
       </>}
       <DropdownMenuItem disabled={busy || offlineMode} onSelect={() => void run(() => notesApi.export('items', item.id))}><Export size={15} />{t('导出笔记')}</DropdownMenuItem>
-      {item.deleted_at && <DropdownMenuItem disabled={busy || offlineMode} onSelect={() => void run(async () => { const restored = await notesApi.restore(item.id); if (note?.id === item.id) load(restored); setView('all'); reload(); })}><ArrowCounterClockwise size={15} />{t('恢复笔记')}</DropdownMenuItem>}
+      {item.deleted_at && <DropdownMenuItem disabled={busy || offlineMode} onSelect={() => restoreNote(item)}><ArrowCounterClockwise size={15} />{t('恢复笔记')}</DropdownMenuItem>}
       <DropdownMenuSeparator />
       <DropdownMenuItem disabled={busy || offlineMode} className="notes-danger" onSelect={() => removeNote(item)}><Trash size={15} />{item.deleted_at ? t('永久删除') : t('移入回收站')}</DropdownMenuItem>
     </>
@@ -496,11 +520,11 @@ export default function NotesPage() {
       durationMs={5000}
       onUndo={handleUndoNote}
       onDismiss={handleDismissUndoNote}
-      className="my-1.5 [&>span]:!text-[var(--um-undo-fg)] [&>span]:!block"
+      className="my-1.5"
     />
   ) : null;
   const renderNoteRow = (item: Note) => (isPhone ? (
-    <article key={item.id} data-note-row-id={String(item.id)} className={`notes-phone-card um-m-card${item.id === note?.id ? ' is-active' : ''}`}>
+    <article key={item.id} data-note-row-id={String(item.id)} data-motion-highlight={highlightedNote === item.id && !listLoading || undefined} className={`notes-phone-card um-m-card${item.id === note?.id ? ' is-active' : ''}`}>
       <div className="notes-phone-card-head">
         <time className="notes-phone-card-time" dateTime={item.updated_at}>
           {formatNoteTimestamp(item.updated_at)}
@@ -526,7 +550,7 @@ export default function NotesPage() {
     </article>
   ) : (
     <ContextMenu key={item.id}>
-      <ContextMenuTrigger asChild><button data-note-row-id={String(item.id)} className={item.id === note?.id ? 'is-active' : ''} onClick={() => open(item.id)}><strong>{item.is_favorite && '☆ '}{item.title || t('未命名笔记')}</strong><span>{item.content.replace(/[#*`>[\]]/g, '').slice(0, 60) || t('还没有正文')}</span><small>{new Date(item.updated_at).toLocaleDateString(getLocale())} · {notebookPath(item.notebook, notebooks)}</small></button></ContextMenuTrigger>
+      <ContextMenuTrigger asChild><button data-note-row-id={String(item.id)} data-motion-highlight={highlightedNote === item.id && !listLoading || undefined} className={item.id === note?.id ? 'is-active' : ''} onClick={() => open(item.id)}><strong>{item.is_favorite && '☆ '}{item.title || t('未命名笔记')}</strong><span>{item.content.replace(/[#*`>[\]]/g, '').slice(0, 60) || t('还没有正文')}</span><small>{new Date(item.updated_at).toLocaleDateString(getLocale())} · {notebookPath(item.notebook, notebooks)}</small></button></ContextMenuTrigger>
       <ContextMenuContent>
         <ContextMenuItem disabled={busy} onSelect={() => open(item.id)}><NotePencil size={16} />{t('打开笔记')}</ContextMenuItem>
         {!item.deleted_at && <>
@@ -538,7 +562,7 @@ export default function NotesPage() {
           </ContextMenuSubContent></ContextMenuSub>
         </>}
         <ContextMenuItem disabled={busy || offlineMode} onSelect={() => void run(() => notesApi.export('items', item.id))}><Export size={16} />{t('导出笔记')}</ContextMenuItem>
-        {item.deleted_at && <ContextMenuItem disabled={busy || offlineMode} onSelect={() => void run(async () => { const restored = await notesApi.restore(item.id); if (note?.id === item.id) load(restored); setView('all'); reload(); })}><ArrowCounterClockwise size={16} />{t('恢复笔记')}</ContextMenuItem>}
+        {item.deleted_at && <ContextMenuItem disabled={busy || offlineMode} onSelect={() => restoreNote(item)}><ArrowCounterClockwise size={16} />{t('恢复笔记')}</ContextMenuItem>}
         <ContextMenuSeparator />
         <ContextMenuItem disabled={busy || offlineMode} className="text-destructive focus:text-destructive" onSelect={() => removeNote(item)}><Trash size={16} />{item.deleted_at ? t('永久删除') : t('移入回收站')}</ContextMenuItem>
       </ContextMenuContent>
@@ -557,7 +581,10 @@ export default function NotesPage() {
     <aside className="notes-directory" aria-label={t('笔记目录')} inert={(!useUnifiedSidebar && directoryHidden) || undefined}>
       <header className="notes-directory-header"><h1>{t('我的笔记')}</h1><div><button aria-label={t('新建笔记本')} title={t('新建笔记本')} disabled={busy} onClick={createNotebook}><FolderPlus size={20} /></button><button aria-label={t('新建笔记')} title={t('新建笔记')} disabled={busy} onClick={createNote}><FilePlus size={20} /></button></div></header>
       <div className="notes-directory-search-row" data-phone-open={phoneSearchOpen || !!query || undefined}>
-        <label className="notes-search"><MagnifyingGlass size={16} /><input ref={phoneSearchInputRef} aria-label={t('搜索全部笔记标题和正文')} placeholder={t('搜索标题、正文')} value={query} onChange={e => setQuery(e.target.value)} />{isPhone && (phoneSearchOpen || query) && <button type="button" className="notes-phone-search-clear" aria-label={t('关闭搜索')} onClick={() => { setQuery(''); setPhoneSearchOpen(false); }}><X size={15} /></button>}</label>
+        <label className="notes-search"><MagnifyingGlass size={16} /><input ref={phoneSearchInputRef} aria-label={t('搜索全部笔记标题和正文')} placeholder={t('搜索标题、正文')} value={query} onChange={e => setQuery(e.target.value)}
+          onKeyDown={event => { clearSearchOnEscape(event, query, () => setQuery('')); }} />
+          {!isPhone && <SearchClear value={query} onClear={() => setQuery('')} input={phoneSearchInputRef} />}
+          {isPhone && (phoneSearchOpen || query) && <button type="button" className="notes-phone-search-clear" aria-label={t('关闭搜索')} onClick={() => { setQuery(''); setPhoneSearchOpen(false); }}><X size={15} /></button>}</label>
       </div>
       <div id={filtersId} className="notes-directory-filters" hidden={isPhone}>
       <div className="notes-quickviews">
@@ -657,9 +684,8 @@ export default function NotesPage() {
             }}><MagnifyingGlass size={18} /></button>
           </div>
         </> : isPhone ? <>
-          <span aria-live="polite" className="notes-phone-editor-status">
-            {note ? `${t(status)}${dirty && status === '已保存' ? t(' · 未保存') : ''}` : ''}
-          </span>
+          <NoteSaveStatus className="notes-phone-editor-status" failed={status === '保存失败'}
+            label={note ? t(dirty && status === '已保存' ? '未保存' : status) : ''} />
           <div className="notes-phone-toolbar-actions">
             {emergencyKitButton(true)}
             {note && !pageError && !note.deleted_at && !citedLine && <button type="button" className="notes-phone-done"
@@ -691,7 +717,8 @@ export default function NotesPage() {
           }}><SidebarSimple size={18} /></button>}
           <WorkspaceTrail title={note?.title || (note ? t('未命名笔记') : t(view === 'archive' ? '自动防坑档案' : '全部笔记'))} crumbs={trailCrumbs} />
           <div>
-            <span aria-live="polite" className="notes-save-status">{note ? `${t(status)}${dirty && status === '已保存' ? t(' · 未保存') : ''}` : ''}</span>
+            <NoteSaveStatus className="notes-save-status" failed={status === '保存失败'}
+              label={note ? t(dirty && status === '已保存' ? '未保存' : status) : ''} />
             {emergencyKitButton()}
             {noteActions.map(action => <button key={action.label} type="button" aria-label={action.label} title={action.label} disabled={busy} className={action.danger ? 'notes-danger' : undefined} onClick={() => handleNoteAction(action.kind)}><action.icon size={19} /></button>)}
           </div>

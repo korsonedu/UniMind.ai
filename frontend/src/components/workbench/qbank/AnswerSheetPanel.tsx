@@ -1,3 +1,4 @@
+import { OdometerNumber } from '@/components/ui/odometer-number';
 import { Star, X } from '@phosphor-icons/react';
 import { t } from '@/i18n';
 import type { ProjectQuestionItemDetail } from '@/types/workbench';
@@ -22,7 +23,7 @@ export function AnswerSheetPanel({ items, currentId, drafts, busy, onPick, onClo
     </header>
     <dl className="qbank-stats">
       <div><dt>{t('总题数')}</dt><dd>{stats.total}</dd></div>
-      <div><dt>{t('已作答')}</dt><dd>{answered}</dd></div>
+      <div><dt>{t('已作答')}</dt><dd><OdometerNumber value={answered} /></dd></div>
       {!drafts && <>
         <div><dt>{t('正确率')}</dt><dd>{stats.accuracy}%</dd></div>
         <div><dt>{t('错题')}</dt><dd>{stats.wrong}</dd></div>
@@ -49,7 +50,7 @@ export function AnswerSheetPanel({ items, currentId, drafts, busy, onPick, onClo
         <span data-tone="correct">{t('正确')}</span><span data-tone="wrong">{t('错误')}</span><span>{t('未判定')}</span>
         <span className="qbank-favorite-label"><Star weight="fill" size={12} />{t('收藏')}</span>
       </p>
-      <QuestionBankConfirm title={t('清空题库进度？')}
+      <QuestionBankConfirm destructive title={t('清空题库进度？')}
         description={t('练习记录、收藏、个人备注和模考记录都会被清空。')}
         action={t('清空并重刷')} onConfirm={onReset}>
         <button type="button" className="um-agent-button" disabled={busy}>{t('清空进度重刷')}</button>

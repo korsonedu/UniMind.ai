@@ -1,19 +1,28 @@
 import { getLocale, t, useLocale } from '@/i18n';
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState } from 'react';
 import { useLocation, useSearchParams } from 'react-router-dom';
 import { MagnifyingGlass, Plus, Trash, CaretRight, Folder, DotsThree, MapTrifold, PencilSimple, NotePencil, PushPin, X } from '@phosphor-icons/react';
 import { SourceFilePicker, SourceUploadProgress } from './workbench/AddSourceDialog';
 import { Collapse } from './ui/collapse';
 import ProjectSections from './ProjectSections';
 import * as Dialog from '@radix-ui/react-dialog';
-import * as AlertDialog from '@radix-ui/react-alert-dialog';
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from './ui/alert-dialog';
+import { Dialog as FormDialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from './ui/dialog';
+import { Button } from './ui/button';
+import { Input } from './ui/input';
+import { MorphButton } from './ui/morph-button';
+import { InlineUndoBar } from './ui/inline-undo-bar';
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubTrigger, DropdownMenuSubContent } from './ui/dropdown-menu';
 import { ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuSub, ContextMenuSubTrigger, ContextMenuSubContent } from './ui/context-menu';
 import type { SessionSidebarProps } from './SessionSidebar';
 import type { ConversationPatch, ConversationSession } from '@/hooks/useAgentConversation';
 import { isPersonalWorkspace } from '@/lib/workbenchMode';
 import { useIsMobile } from '@/lib/useIsMobile';
+import { captureRectsByKey, playFlipFromSnapshot } from '@/lib/motion';
 import type { ConversationProjectControls } from '@/hooks/useConversationProjects';
+
+const DELETE_UNDO_MS = 5000;
+type DeleteTarget = { projectId: number; name: string } | { session: ConversationSession; name: string };
 
 export interface ProjectSidebarNavigation {
   projectId: number;
@@ -40,16 +49,46 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
   const [searchOpen, setSearchOpen] = useState(false);
   const [editing, setEditing] = useState<{ id?: number; sectionId?: number; name: string; instructions: string; files: File[]; planning?: boolean; closed?: boolean } | null>(null);
   const closeProjectEditor = () => setEditing(current => current && { ...current, files: [], closed: true });
-  const [deleting, setDeleting] = useState<{ projectId: number; name: string } | { session: ConversationSession; name: string } | null>(null);
+  const [deleting, setDeleting] = useState<DeleteTarget | null>(null);
+  const [queuedDelete, setQueuedDelete] = useState<DeleteTarget | null>(null);
   const [deletingPending, setDeletingPending] = useState(false);
+  const deleteTimer = useRef<number | undefined>(undefined);
+  const deleteSlot = useRef<HTMLDivElement>(null);
   const [closedProjects, setClosedProjects] = useState<number[]>([]);
   const [renaming, setRenaming] = useState<{ session: ConversationSession; name: string } | null>(null);
   const [updating, setUpdating] = useState(false);
+  const [pinnedFeedback, setPinnedFeedback] = useState<number>();
+  const listRef = useRef<HTMLElement>(null);
+  const pinMove = useRef<{ id: number; pinned: boolean; before: Map<string, DOMRect> }>(undefined);
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
   const personalSpace = isPersonalWorkspace();
   const newAction = searchParams.get('new');
   const planNewProject = searchParams.get('planning') === '1' || !personalSpace;
+  const commitDelete = useEffectEvent(async (target: DeleteTarget) => {
+    setDeletingPending(true);
+    try {
+      if ('projectId' in target) await controls.remove(target.projectId);
+      else await onDelete?.(target.session);
+    } finally {
+      setQueuedDelete(null);
+      setDeletingPending(false);
+    }
+  });
+  useEffect(() => {
+    if (!queuedDelete) return;
+    deleteTimer.current = window.setTimeout(() => void commitDelete(queuedDelete), DELETE_UNDO_MS);
+    return () => window.clearTimeout(deleteTimer.current);
+  }, [queuedDelete]);
+  const cancelDelete = () => {
+    window.clearTimeout(deleteTimer.current);
+    setQueuedDelete(null);
+  };
+  const deleteFeedback = queuedDelete && <div ref={deleteSlot} className="w-full min-w-0">
+    {deletingPending ? <p className="sr-only" role="status">{t('删除中…')}</p>
+      : <InlineUndoBar message={t('可撤销删除「{0}」', { 0: queuedDelete.name })} undoLabel={t('撤销')}
+        durationMs={DELETE_UNDO_MS} onUndo={cancelDelete} />}
+  </div>;
   useEffect(() => {
     if (!['chat', 'project'].includes(newAction || '')) return;
     const timer = window.setTimeout(() => {
@@ -74,6 +113,25 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
     try { return await onUpdate(session, patch); }
     finally { setUpdating(false); }
   };
+  useLayoutEffect(() => {
+    const move = pinMove.current;
+    if (!move || !sessions.some(session => session.id === move.id && !!session.isPinned === move.pinned)) return;
+    pinMove.current = undefined;
+    playFlipFromSnapshot(listRef.current, '[data-session-row-id]', 'data-session-row-id', move.before);
+    setPinnedFeedback(move.id);
+  }, [sessions]);
+  useEffect(() => {
+    if (pinnedFeedback === undefined) return;
+    const timer = window.setTimeout(() => setPinnedFeedback(undefined), 1600);
+    return () => window.clearTimeout(timer);
+  }, [pinnedFeedback]);
+  const updatePin = async (session: ConversationSession) => {
+    if (updating) return;
+    const move = { id: session.id, pinned: !session.isPinned,
+      before: captureRectsByKey(listRef.current, '[data-session-row-id]', 'data-session-row-id') };
+    pinMove.current = move;
+    if (!await update(session, { is_pinned: move.pinned }) && pinMove.current === move) pinMove.current = undefined;
+  };
   const sessionActions = (session: ConversationSession, context = false) => {
     const Item = context ? ContextMenuItem : DropdownMenuItem;
     const Separator = context ? ContextMenuSeparator : DropdownMenuSeparator;
@@ -82,22 +140,25 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
     const SubContent = context ? ContextMenuSubContent : DropdownMenuSubContent;
     return <>
         <Item disabled={updating || !session.conversationId} onSelect={() => { setSearchOpen(false); setRenaming({ session, name: session.title || session.label }); }}><PencilSimple size={15} />{t('重命名')}</Item>
-        <Item disabled={updating || !session.conversationId} onSelect={() => void update(session, { is_pinned: !session.isPinned })}><PushPin size={15} />{session.isPinned ? t('取消置顶') : t('置顶')}</Item>
+        <Item disabled={updating || !session.conversationId} onSelect={() => void updatePin(session)}><PushPin size={15} />{session.isPinned ? t('取消置顶') : t('置顶')}</Item>
         <Sub><SubTrigger disabled={updating || controls.error || !session.conversationId}><Folder size={15} className="mr-2" />{t('移动到项目')}</SubTrigger><SubContent className="um-native-menu">
           <Item disabled={!session.projectId} onSelect={() => void update(session, { project_id: null })}>{t('自由对话')}</Item>
           {controls.projects.map(project => <Item key={project.id} disabled={session.projectId === project.id} onSelect={() => { setClosedProjects(previous => previous.filter(id => id !== project.id)); void update(session, { project_id: project.id }); }}>{project.name}</Item>)}
         </SubContent></Sub>
-        {onDelete && <><Separator /><Item className="um-agent-menu-danger" onSelect={() => setDeleting({ session, name: session.title || session.label })}><Trash size={15} />{t('删除对话')}</Item></>}
+        {onDelete && <><Separator /><Item className="um-agent-menu-danger" disabled={!!queuedDelete} onSelect={() => setDeleting({ session, name: session.title || session.label })}><Trash size={15} />{t('删除对话')}</Item></>}
     </>;
   };
   const renderSession = (session: ConversationSession, { search = false, active = session.id === activeSessionId }: {
     search?: boolean;
     active?: boolean;
   } = {}) => {
+    if (!search && queuedDelete && 'session' in queuedDelete && queuedDelete.session.id === session.id)
+      return <li key={session.id}>{deleteFeedback}</li>;
     const thinking = session.conversationId ? thinkingIds?.includes(session.conversationId) : false;
     const unread = session.conversationId ? unreadIds?.has(session.conversationId) : false;
     const title = session.title || session.label;
-    return <ContextMenu key={session.id}><ContextMenuTrigger asChild><li data-active={active}>
+    return <ContextMenu key={session.id}><ContextMenuTrigger asChild><li data-active={active} data-session-row-id={search ? undefined : session.id}
+      data-motion-highlight={!search && pinnedFeedback === session.id || undefined}>
     <button data-session-select aria-current={active ? 'page' : undefined} onClick={() => select(session)} title={t('{0} · {1} 条', { 0: title, 1: session.messages.length })}>
       <span className="um-agent-session-title">{session.isPinned && <PushPin size={12} className="inline-block mr-1" aria-label={t('已置顶')} />}<span className="um-agent-session-name">{title}</span>{thinking ? <span className="um-agent-session-thinking" role="status" aria-label={t('正在思考')} title={t('正在思考')} /> : unread ? <span className="um-agent-unread-dot" role="status" aria-label={t('有新回复')} title={t('有新回复')} /> : null}</span>{search && <span className="um-agent-session-meta">{controls.projects.find(project => project.id === session.projectId)?.name || t('自由对话')} · {session.lastTime ? new Date(session.lastTime).toLocaleDateString(getLocale()) : ''}</span>}
     </button>
@@ -121,9 +182,11 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
     </div>;
   return <aside className="um-agent-sessions" aria-label={t('历史对话')}>
     <header><h2>{t('对话')}</h2>{directoryActions}</header>
-    <nav aria-label={t('会话列表')}>
+    <nav ref={listRef} aria-label={t('会话列表')}>
       <ProjectSections controls={controls} onCreateProject={sectionId => setEditing({ sectionId, name: '', instructions: initialInstructions || '', files: [], planning: !personalSpace })}>
         {(project, moveMenu, dragHandle) => {
+          if (queuedDelete && 'projectId' in queuedDelete && queuedDelete.projectId === project.id)
+            return <section key={project.id} className="um-agent-project">{deleteFeedback}</section>;
           const closed = closedProjects.includes(project.id);
           const projectSessions = ordered.filter(session => session.projectId === project.id);
           const navigation = projectNavigation?.projectId === project.id ? projectNavigation : undefined;
@@ -137,7 +200,7 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
                 <DropdownMenuItem data-session-new onSelect={() => { setClosedProjects(previous => previous.filter(id => id !== project.id)); onNewInProject(project.id); }}><NotePencil size={15} />{t('在项目中新建对话')}</DropdownMenuItem>
                 <DropdownMenuItem onSelect={() => setEditing({ id: project.id, name: project.name, instructions: project.instructions || '', files: [] })}><PencilSimple size={15} />{t('项目设置')}</DropdownMenuItem>
                 {moveMenu}
-                <DropdownMenuSeparator /><DropdownMenuItem className="um-agent-menu-danger" disabled={controls.pending} onSelect={() => setDeleting({ projectId: project.id, name: project.name })}><Trash size={15} />{t('删除项目')}</DropdownMenuItem>
+                <DropdownMenuSeparator /><DropdownMenuItem className="um-agent-menu-danger" disabled={controls.pending || !!queuedDelete} onSelect={() => setDeleting({ projectId: project.id, name: project.name })}><Trash size={15} />{t('删除项目')}</DropdownMenuItem>
               </DropdownMenuContent></DropdownMenu>
             </div>
             <Collapse open={!closed} id={`${projectsId}-${project.id}`}><ul className="um-agent-project-sessions">
@@ -158,15 +221,23 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
       <ul>{uncategorized.map(session => renderSession(session))}</ul>
       {!uncategorized.length && <p className="um-agent-project-hint" data-empty-free={controls.projects.length > 0 || undefined}>{t('暂无对话')}</p>}
     </nav>
-    <Dialog.Root open={renaming !== null} onOpenChange={open => { if (!open && !updating) setRenaming(null); }}>
-      <Dialog.Portal><Dialog.Overlay className="um-agent-project-overlay" /><Dialog.Content className="um-native-agent um-agent-project-dialog">
-        <Dialog.Title>{t('重命名对话')}</Dialog.Title><Dialog.Description className="sr-only">{t('为此对话设置一个便于查找的名称。')}</Dialog.Description>
+    <FormDialog open={renaming !== null} onOpenChange={open => { if (!open && !updating) setRenaming(null); }}>
+      <DialogContent compact showClose={!updating}>
+        <DialogHeader>
+          <DialogTitle className="text-lg">{t('重命名对话')}</DialogTitle>
+          <DialogDescription className="sr-only">{t('为此对话设置一个便于查找的名称。')}</DialogDescription>
+        </DialogHeader>
         {renaming && <form onSubmit={async event => { event.preventDefault(); if (await update(renaming.session, { title: renaming.name.trim() })) setRenaming(null); }}>
-          <label>{t('对话名称')}<input autoFocus required maxLength={120} value={renaming.name} disabled={updating} onChange={event => setRenaming({ ...renaming, name: event.target.value })} /></label>
-          <footer><button className="um-agent-button" type="button" disabled={updating} onClick={() => setRenaming(null)}>{t('取消')}</button><button className="um-agent-button um-agent-button-primary" disabled={updating || !renaming.name.trim()} type="submit">{updating ? t('保存中…') : t('保存')}</button></footer>
+          <Input autoFocus aria-label={t('对话名称')} required maxLength={120} value={renaming.name} disabled={updating}
+            className="mb-5" onChange={event => setRenaming({ ...renaming, name: event.target.value })} />
+          <DialogFooter>
+            <Button type="button" variant="outline" disabled={updating} onClick={() => setRenaming(null)}>{t('取消')}</Button>
+            <MorphButton type="submit" status={updating ? 'loading' : 'idle'} disabled={!renaming.name.trim()}
+              idleLabel={t('保存')} loadingLabel={t('保存中…')} />
+          </DialogFooter>
         </form>}
-      </Dialog.Content></Dialog.Portal>
-    </Dialog.Root>
+      </DialogContent>
+    </FormDialog>
     <Dialog.Root open={!!editing && !editing.closed} onOpenChange={open => { if (!open && !controls.pending) closeProjectEditor(); }}>
       <Dialog.Portal><Dialog.Overlay className="um-agent-project-overlay um-agent-project-sheet-overlay" /><Dialog.Content className="um-native-agent um-agent-project-dialog um-agent-project-sheet um-agent-project-editor" aria-describedby={undefined}>
         <header className="um-agent-project-sheet-header">
@@ -194,24 +265,26 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
             </fieldset>}
             <label>{t('项目背景与要求（选填）')}<textarea aria-label={t('项目背景与要求')} maxLength={4000} rows={isMobile ? 2 : 3} value={editing.instructions} disabled={controls.pending} onChange={event => setEditing({ ...editing, instructions: event.target.value })} /></label>
           </div>
-          <footer><button className="um-agent-button" type="button" onClick={closeProjectEditor} disabled={controls.pending}>{t('取消')}</button><button className="um-agent-button um-agent-button-primary" type="submit" disabled={controls.pending || !editing.name.trim()}>{controls.pending ? t('保存中…') : editing.id === undefined ? t('创建项目') : t('保存')}</button></footer>
+          <footer><button className="um-agent-button" type="button" onClick={closeProjectEditor} disabled={controls.pending}>{t('取消')}</button><MorphButton type="submit" status={controls.pending ? 'loading' : 'idle'} disabled={!editing.name.trim()}
+            idleLabel={t(editing.id === undefined ? '创建项目' : '保存')} loadingLabel={t('保存中…')} /></footer>
         </form>}
       </Dialog.Content></Dialog.Portal>
     </Dialog.Root>
-    <AlertDialog.Root open={deleting !== null} onOpenChange={open => { if (!open && !deletingPending) setDeleting(null); }}>
-      <AlertDialog.Portal><AlertDialog.Overlay className="um-agent-project-overlay" /><AlertDialog.Content className="um-native-agent um-agent-project-dialog">
-        <AlertDialog.Title>{deleting && 'projectId' in deleting ? t('删除项目？') : t('删除对话？')}</AlertDialog.Title>
-        <AlertDialog.Description>{deleting && 'projectId' in deleting ? t('「{0}」及其中的全部会话和消息将一起删除，无法恢复。', { 0: deleting.name }) : t('「{0}」的全部消息将删除，无法恢复。', { 0: deleting?.name })}</AlertDialog.Description>
-        <footer><AlertDialog.Cancel asChild><button className="um-agent-button" disabled={deletingPending}>{t('取消')}</button></AlertDialog.Cancel><AlertDialog.Action asChild><button className="um-agent-button um-agent-button-danger" disabled={deletingPending} onClick={async event => {
-          event.preventDefault();
-          if (!deleting || deletingPending) return;
-          setDeletingPending(true);
-          try {
-            if ('projectId' in deleting) { if (await controls.remove(deleting.projectId)) setDeleting(null); }
-            else { await onDelete?.(deleting.session); setDeleting(null); }
-          } finally { setDeletingPending(false); }
-        }}>{deletingPending ? t('删除中…') : t('删除')}</button></AlertDialog.Action></footer>
-      </AlertDialog.Content></AlertDialog.Portal>
-    </AlertDialog.Root>
+    <AlertDialog open={deleting !== null} onOpenChange={open => { if (!open) setDeleting(null); }}>
+      <AlertDialogContent onCloseAutoFocus={() => deleteSlot.current?.querySelector('button')?.focus()}>
+        <AlertDialogHeader>
+          <AlertDialogTitle>{deleting && 'projectId' in deleting ? t('删除项目？') : t('删除对话？')}</AlertDialogTitle>
+          <AlertDialogDescription>{deleting && 'projectId' in deleting ? t('「{0}」及其中的全部会话和消息将一起删除，无法恢复。', { 0: deleting.name }) : t('「{0}」的全部消息将删除，无法恢复。', { 0: deleting?.name })} {t('确认后可在 5 秒内撤销。')}</AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>{t('取消')}</AlertDialogCancel>
+          <AlertDialogAction variant="destructive" onClick={() => {
+            if (!deleting || queuedDelete) return;
+            setSearchOpen(false);
+            setQueuedDelete(deleting);
+          }}>{t('删除')}</AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   </aside>;
 }

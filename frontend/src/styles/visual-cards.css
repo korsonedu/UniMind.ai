@@ -54,10 +54,8 @@
 .um-visual-result-metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; margin: 20px 0; }
 .um-visual-result-metrics dt { color: var(--um-color-text-muted); font-size: 12px; }
 .um-visual-result-metrics dd { margin: 4px 0 0; font-size: 28px; font-weight: var(--um-weight-semibold); font-variant-numeric: tabular-nums; line-height: 1.4; overflow-wrap: anywhere; }
-.um-visual-result-progress { display: block; width: 100%; height: 4px; overflow: hidden; appearance: none; border: 0; border-radius: 2px; background: var(--um-color-disabled); color: var(--um-color-accent); }
-.um-visual-result-progress::-webkit-progress-bar { background: var(--um-color-disabled); }
-.um-visual-result-progress::-webkit-progress-value { background: var(--um-color-accent); }
-.um-visual-result-progress::-moz-progress-bar { background: var(--um-color-accent); }
+.um-visual-result-progress { height: 4px; background: var(--um-color-disabled); }
+.um-visual-result-progress .um-progress-indicator { background: var(--um-color-accent); }
 .um-visual-weak-points { margin-top: 16px; font-size: 12px; }
 .um-visual-weak-points > p { color: var(--um-color-text-muted); margin-bottom: 8px; }
 .um-visual-weak-points ul { display: flex; flex-wrap: wrap; gap: 6px; padding: 0; list-style: none; }

@@ -16,14 +16,15 @@ import { useSystemStore } from '@/store/useSystemStore';
 import type { BuildRetention, GraphRechargeCompleteResult, KnowledgeTreeBuildDetail } from '@/types/knowledgeBuilder';
 import { BlockStudyDialog } from './BlockStudyDialog';
 import { GraphRechargeCapsule } from './GraphRechargeCapsule';
-import { KnowledgeBuilderGraph } from './KnowledgeBuilderGraph';
+import { KnowledgeBuilderGraph, type KnowledgeGraphReturn, type KnowledgeGraphViewport } from './KnowledgeBuilderGraph';
+import { MorphButton } from '@/components/ui/morph-button';
 import { XiaoYuComposerMark } from './XiaoYuComposerMark';
 import '@/styles/knowledge-builder.css';
 import '@/styles/project-knowledge-graph.css';
 
 export function ProjectKnowledgeGraph({
   buildId, project, mode = 'panel', onProposal, onLocateStage, onOpenBlockChat,
-  autoEnterEntryBlock, onEntryAutoEnterHandled, onRebuild,
+  autoEnterEntryBlock, onEntryAutoEnterHandled, onRebuild, viewportMemory, returnFocus,
 }: {
   buildId: string;
   project: ProjectLearning;
@@ -34,6 +35,8 @@ export function ProjectKnowledgeGraph({
   autoEnterEntryBlock?: boolean;
   onEntryAutoEnterHandled?: () => void;
   onRebuild?: (build: KnowledgeTreeBuildDetail) => void;
+  viewportMemory?: Map<string, KnowledgeGraphViewport>;
+  returnFocus?: KnowledgeGraphReturn;
 }) {
   const locale = useLocale();
   const userId = useAuthStore(state => state.user?.id);
@@ -162,17 +165,17 @@ export function ProjectKnowledgeGraph({
     })}
   </span>;
   const pathKey = !!pathBlockIds.size && <p className="um-work-project-graph-key">{t('当前项目路径中的知识块')}</p>;
-  const submitScope = showScopeControls && <button type="button" className="um-agent-button um-agent-button-primary"
-    disabled={!scopeChanged || !selectedBlocks.size || scope.isPending}
+  const submitScope = showScopeControls && <MorphButton type="button" className="um-agent-button um-agent-button-primary"
+    disabled={!scopeChanged || !selectedBlocks.size}
+    status={scope.isPending ? 'loading' : scope.isError ? 'error' : 'idle'}
+    idleLabel={t('查看并确认学习路径')} loadingLabel={t('正在准备学习路径…')} errorLabel={t('重试')}
     onClick={() => scope.mutate([...selectedBlocks], { onSuccess: () => {
       setEditingScope(false);
       onProposal();
-    } })}>
-    {scope.isPending ? t('正在准备学习路径…') : t('查看并确认学习路径')}
-  </button>;
+    } })} />;
   return <div className="um-work-project-graph" data-mode={mode}>
     {!workbench && pathKey}
-    <KnowledgeBuilderGraph tree={tree} centerInViewport={workbench} canvasControls={workbench}
+    <KnowledgeBuilderGraph tree={tree} centerInViewport={workbench} canvasControls={workbench} viewportMemory={viewportMemory} returnFocus={returnFocus}
       blockProgress={blockProgress} stageProgress={project.stage_progress} pathBlockIds={pathBlockIds}
       blockRetention={interest ? undefined : retention.data?.blocks} rechargedBlockIds={rechargedBlockIds}
       assessmentDueBlockIds={new Set(retention.data?.assessment_due_block_ids)}
@@ -321,8 +324,12 @@ function GraphFeedbackComposer({ tree, block, viewport, anchor, inputRef, expand
     <div className="kb-feedback-footer">
       {adjust.isError && <p role="alert">{normalizeApiError(adjust.error, t('图谱暂时无法调整，请重试。')).message}</p>}
       {adjust.isPending && <span role="status">{t('正在调整…')}</span>}
-      <button type="submit" className="um-agent-button um-agent-button-primary" aria-label={t('应用调整')} title={t('应用调整')}
-        disabled={!instruction.trim() || adjust.isPending}><ArrowUp size={18} weight="bold" /></button>
+      <MorphButton type="submit" className="um-agent-button um-agent-button-primary" animateWidth={false}
+        aria-label={t(adjust.isPending ? '正在调整…' : adjust.isError ? '重试调整' : '应用调整')}
+        status={adjust.isPending ? 'loading' : adjust.isError ? 'error' : 'idle'} disabled={!instruction.trim()}
+        idleLabel={<ArrowUp size={18} weight="bold" aria-hidden="true" />}
+        loadingLabel={<span className="sr-only">{t('正在调整…')}</span>}
+        errorLabel={<span className="sr-only">{t('重试调整')}</span>} />
     </div>
   </form>;
 }
@@ -361,9 +368,9 @@ export function KnowledgeGraphAdjust({ tree, onBegin }: { tree: KnowledgeTreeBui
       <input aria-label={t('描述要调整的图谱方向')} placeholder={t('描述要调整的图谱方向')}
         value={instruction} maxLength={500} disabled={adjust.isPending}
         onChange={event => setInstruction(event.target.value)} autoFocus />
-      <button type="submit" className="um-agent-button um-agent-button-primary" disabled={!instruction.trim() || adjust.isPending}>
-        {t(adjust.isPending ? '正在调整…' : '应用调整')}
-      </button>
+      <MorphButton type="submit" className="um-agent-button um-agent-button-primary" disabled={!instruction.trim()}
+        status={adjust.isPending ? 'loading' : adjust.isError ? 'error' : 'idle'}
+        idleLabel={t('应用调整')} loadingLabel={t('正在调整…')} errorLabel={t('重试调整')} />
       {adjust.isError && <p role="alert">{normalizeApiError(adjust.error, t('图谱暂时无法调整，请重试。')).message}</p>}
     </form>}
   </>;
