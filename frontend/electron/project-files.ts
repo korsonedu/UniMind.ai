@@ -27,10 +27,16 @@ function fingerprint(value: string | Buffer) {
   return createHash('sha256').update(value).digest('hex');
 }
 
+function validPathSegment(segment: string) {
+  return Boolean(segment) && segment !== '.' && segment !== '..'
+    && !/[\\:]/.test(segment)
+    && !Array.from(segment).some(character => character.charCodeAt(0) < 32);
+}
+
 function relativeParts(value: unknown) {
   if (typeof value !== 'string' || value.length > 2048) throw new Error('无效的项目文件路径');
   const parts = value.split('/');
-  if (parts.some(part => !part || part === '.' || part === '..' || /[\\:\x00-\x1f]/.test(part))) {
+  if (!parts.every(validPathSegment)) {
     throw new Error('无效的项目文件路径');
   }
   return parts;
@@ -74,7 +80,7 @@ async function contents(binding: Binding) {
   async function scan(prefix: string, directory: string) {
     if (await realpath(directory) !== directory) throw new Error('关联文件夹位置已变更');
     for (const item of await readdir(directory, { withFileTypes: true })) {
-      if (item.name.startsWith('.') || /[\\:\x00-\x1f]/.test(item.name)) continue;
+      if (item.name.startsWith('.') || !validPathSegment(item.name)) continue;
       const relative = prefix + item.name;
       const absolute = path.join(directory, item.name);
       if (entries.length >= maxEntries) throw new Error('关联文件夹条目过多，请选择范围更小的文件夹');
