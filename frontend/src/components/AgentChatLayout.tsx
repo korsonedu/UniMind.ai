@@ -262,6 +262,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
   const [aiUsage, setAIUsage] = useState<AIUsage | null>(null);
   const [quotaError, setQuotaError] = useState(false);
   const [quotaOpen, setQuotaOpen] = useState(false);
+  const [failedDraft, setFailedDraft] = useState<{ conversationId: string; text: string }>();
   const [contactOpen, setContactOpen] = useState(false);
   const [awayFromLatestConversation, setAwayFromLatestConversation] = useState<string | null>(null);
   const studyMessagesRef = useRef<HTMLDivElement>(null);
@@ -470,7 +471,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
 
   const wrappedDeleteSession = useCallback((session: ConversationSession) => {
     if (session.conversationId) removeUnread(session.conversationId);
-    handleDeleteSession(session);
+    return handleDeleteSession(session);
   }, [handleDeleteSession, removeUnread]);
 
   const wrappedReset = useCallback((notify = true, nextProjectId: number | null = null) => {
@@ -533,12 +534,16 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
   const compactComposer = appearance === 'native';
   const canSend = !loading && !!bot && (workbench?.canSend ?? true) && !workbench?.closedBook;
   const sendDraft = () => {
+    if (!canSend || !input.trim()) return;
+    setFailedDraft(undefined);
+    const onSendFailed = () => setFailedDraft({ conversationId, text: input });
     if (showWorkbenchStudy) followNextReply();
     if (studyDraft) {
-      void doSend(studyDraft.message(input.trim()), false, { onExternalDraftDelivered: () => studyDraft.setInput('') });
+      void doSend(studyDraft.message(input.trim()), false, { onExternalDraftDelivered: () => studyDraft.setInput(''), onSendFailed });
       return;
     }
     void doSend(input, false, {
+      onSendFailed,
       onDraftSent: isMobile && compactComposer ? () => {
         const frame = composerFrameRef.current;
         const textarea = nativeInputRef.current;
@@ -629,7 +634,14 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
     ? landingShortcuts({ fillPrompt: fillPromptFromCard })
     : landingShortcuts;
 
+  const sendFailure = failedDraft?.conversationId === conversationId && failedDraft.text === input && !loading && (
+    <div className="um-agent-send-failure" data-motion-reveal="fade">
+      <span role="status">{t('消息发送失败')}</span>
+      <Button type="button" size="sm" variant="ghost" disabled={!canSend} onClick={sendDraft}>{t('重试发送')}</Button>
+    </div>
+  );
   const nativeComposer = <>
+    {sendFailure}
     {noteMentions.panel}
     <div ref={composerFrameRef} data-tour={inputTourClass} className={cn('um-agent-composer um-agent-compact-composer', showLandingXiaoyu && 'um-agent-roomy-composer relative')}>
       {showLandingXiaoyu && <XiaoYuComposerMark />}
@@ -965,6 +977,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
           {!useMobileDock && !workbench?.closedBook && <div className={cn("shrink-0 px-6 pb-4 pt-2", appearance === 'native' && 'um-agent-chat-input',
             showWorkbenchStudy && 'um-zen-composer')}>
             <div className="mx-auto max-w-[740px]">
+              {sendFailure}
               {compactComposer && noteMentions.panel}
               <div ref={compactComposer ? composerFrameRef : undefined} data-tour={inputTourClass} className={compactComposer ? 'um-agent-composer um-agent-compact-composer' : 'rounded-2xl border border-border bg-white shadow-[0_2px_12px_rgba(0,0,0,0.06),0_0_0_1px_rgba(0,0,0,0.02)] overflow-hidden focus-within:border-primary/40 focus-within:ring-1 focus-within:ring-primary/20 transition-all'}>
                 {!compactComposer && noteMentions.panel}
@@ -1017,7 +1030,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
                   )}
                   <div className="flex-1" />
                   {quotaIndicator}
-                  {compactComposer ? compactSendButton : <Button aria-label={t('发送消息')} onClick={() => doSend(input)} disabled={!canSend || !input.trim()} size="icon"
+                  {compactComposer ? compactSendButton : <Button aria-label={t('发送消息')} onClick={sendDraft} disabled={!canSend || !input.trim()} size="icon"
                     className="um-agent-send rounded-full h-9 w-9 bg-primary text-primary-foreground shadow-none um-motion-control active:scale-[0.98] transition-[color,background-color,border-color,opacity,transform,scale] duration-150 shrink-0 hover:opacity-90">
                     {loading ? <Spinner className="h-4 w-4 animate-spin" /> : <ArrowUp className="h-4 w-4" />}
                   </Button>}

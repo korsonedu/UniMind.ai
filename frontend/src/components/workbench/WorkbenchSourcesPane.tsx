@@ -1,6 +1,12 @@
+import { DeferredDelete } from '@/components/ui/deferred-delete';
+import { useDeferredDelete } from '@/components/ui/use-deferred-delete';
+import { OdometerNumber } from '@/components/ui/odometer-number';
 import { useEffect, useRef, useState } from 'react';
-import * as AlertDialog from '@radix-ui/react-alert-dialog';
-import * as Dialog from '@radix-ui/react-dialog';
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { MorphButton } from '@/components/ui/morph-button';
 import { DotsThree, PencilSimple, Plus, Spinner, Trash, UploadSimple } from '@phosphor-icons/react';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem } from '@/components/ui/context-menu';
@@ -8,7 +14,8 @@ import { t } from '@/i18n';
 import { formatApiErrorToast } from '@/lib/apiError';
 import { sourceIsProcessing, useWorkbenchSourceActions, type SourceChange, type useWorkbenchSources } from '@/lib/workbenchApi';
 import type { ProjectSourceSummary, SourceAnchor } from '@/types/workbench';
-import { AddSourceDialog } from './AddSourceDialog';
+import { AddSourceDialog, SourceUploadProgress } from './AddSourceDialog';
+import { useFileDrop } from './useFileDrop';
 import type { useProjectFolder } from '@/lib/useProjectFolder';
 import { ProjectFileTree, ProjectTreeFileLabel, ProjectTreeFolder } from './ProjectFileTree';
 import { SourceInspectorDrawer } from './SourceInspectorDrawer';
@@ -26,13 +33,16 @@ export function WorkbenchSourcesPane({ projectId, query, activeAnchor, onSelect,
 }) {
   const sources = query.data?.sources ?? [];
   const selectedCount = sources.filter(source => source.is_selected).length;
+  const [selectedPrefix, selectedSuffix] = t('已选 {0}/{1}', { 1: sources.length }).split('{0}');
   const allSelected = sources.length > 0 && selectedCount === sources.length;
   const [addOpen, setAddOpen] = useState(false);
   const [editing, setEditing] = useState<{ source: ProjectSourceSummary; title: string } | null>(null);
   const [deleting, setDeleting] = useState<ProjectSourceSummary | null>(null);
   const [error, setError] = useState('');
   const [uploading, setUploading] = useState<number | null>(null);
+  const [addedIds, setAddedIds] = useState<string[]>([]);
   const actions = useWorkbenchSourceActions(projectId);
+  const deletion = useDeferredDelete(projectId);
   const pending = actions.isPending;
   const focused = useRef<HTMLLIElement>(null);
   const fileEntries = folder?.snapshot?.entries;
@@ -46,8 +56,7 @@ export function WorkbenchSourcesPane({ projectId, query, activeAnchor, onSelect,
   async function change(action: SourceChange) {
     setError('');
     try {
-      await actions.mutateAsync(action);
-      return true;
+      return await actions.mutateAsync(action);
     } catch (exception) {
       setError(formatApiErrorToast(exception, '资料操作失败，请重试。'));
       return false;
@@ -57,11 +66,13 @@ export function WorkbenchSourcesPane({ projectId, query, activeAnchor, onSelect,
   const setAdd = (open: boolean) => { setError(''); setAddOpen(open); };
   async function add(action: SourceChange) {
     if (pending) return;
-    if (await change(action)) setAdd(false);
+    const added = await change(action);
+    if (!added) return;
+    setAddedIds(added.filter(source => !sources.some(row => row.id === source.id)).map(source => source.id));
+    setAdd(false);
   }
   async function upload(files: File[]) {
     if (pending) return;
-    setAdd(true);
     setUploading(0);
     try {
       await add({ type: 'upload', files, onProgress: setUploading });
@@ -69,6 +80,7 @@ export function WorkbenchSourcesPane({ projectId, query, activeAnchor, onSelect,
       setUploading(null);
     }
   }
+  const drop = useFileDrop(files => void upload(files), pending);
   const openRename = (source: ProjectSourceSummary) => { setError(''); setEditing({ source, title: source.title }); };
   const openDelete = (source: ProjectSourceSummary) => { setError(''); setDeleting(source); };
 
@@ -81,15 +93,19 @@ export function WorkbenchSourcesPane({ projectId, query, activeAnchor, onSelect,
   const linkedElsewhere = sources.filter(source => source.external_key.startsWith('local:') && !localKeys.has(source.external_key));
   const other = sources.filter(source => !source.external_key.startsWith('local:') && !source.file_preview_url);
   function renderSource(source: ProjectSourceSummary, local?: { path: string; title: string }) {
+    if (deletion.pending?.id === source.id) return <li key={source.id}>
+      <DeferredDelete state={deletion.pending} onUndo={deletion.undo} />
+    </li>;
     const actionItems = (MenuItem: typeof DropdownMenuItem | typeof ContextMenuItem) => <>
       {local ? <MenuItem onSelect={() => revealLocal(local.path)}>{t('在文件夹中显示')}</MenuItem>
         : <MenuItem disabled={pending} onSelect={() => openRename(source)}><PencilSimple size={15} />{t('重命名')}</MenuItem>}
-      {!local && <MenuItem className="um-agent-menu-danger" disabled={pending} onSelect={() => openDelete(source)}><Trash size={15} />{t('删除资料')}</MenuItem>}
+      {!local && <MenuItem className="um-agent-menu-danger" disabled={pending || !!deletion.pending} onSelect={() => openDelete(source)}><Trash size={15} />{t('删除资料')}</MenuItem>}
     </>;
     return <ContextMenu key={source.id}>
       <ContextMenuTrigger asChild>
         <li className="um-wb-source" data-selected={source.is_selected}
           data-located={!!locate && local?.path === locate}
+          data-motion-highlight={!addOpen && addedIds.includes(source.id) || undefined}
           ref={locate && local?.path === locate ? focused : undefined}>
           <input type="checkbox" checked={source.is_selected} disabled={pending}
             aria-label={t('选择资料：{0}', { 0: source.title })}
@@ -134,21 +150,13 @@ export function WorkbenchSourcesPane({ projectId, query, activeAnchor, onSelect,
           <Plus size={15} />{t('添加')}
         </button>
       </header>
-      <div className="um-wb-source-body"
-        onDragOver={event => {
-          if (!event.dataTransfer.types.includes('Files')) return;
-          event.preventDefault();
-          event.dataTransfer.dropEffect = pending ? 'none' : 'copy';
-        }}
-        onDrop={event => {
-          if (!event.dataTransfer.files.length) return;
-          event.preventDefault();
-          void upload(Array.from(event.dataTransfer.files));
-        }}>
-        <button type="button" className="um-wb-dropzone um-wb-dropzone-small" onClick={() => setAdd(true)} disabled={pending}>
-          <UploadSimple size={18} />
-          <span>{t('拖放文件到这里上传')}</span>
-        </button>
+      <div className="um-wb-source-body" {...drop}>
+        {!addOpen && uploading !== null ? <div className="um-wb-dropzone um-wb-dropzone-small"><SourceUploadProgress percent={uploading} /></div>
+          : <button type="button" className="um-wb-dropzone um-wb-dropzone-small um-file-drop-target"
+              data-file-drag-active={drop['data-file-drag-active']} onClick={() => setAdd(true)} disabled={pending}>
+            <UploadSimple className="um-file-drop-icon" size={18} />
+            <span>{t(drop['data-file-drag-active'] ? '松开以上传' : '拖放文件到这里上传')}</span>
+          </button>}
         {query.isPending && <p className="um-wb-muted" role="status">{t('正在加载资料…')}</p>}
         {folder?.snapshot?.unavailable && <p className="um-wb-error" role="alert">{t('无法读取关联文件夹。')}</p>}
         {query.isError && <button className="um-agent-button" onClick={() => void query.refetch()}>{t('资料列表加载失败，重试')}</button>}
@@ -156,7 +164,7 @@ export function WorkbenchSourcesPane({ projectId, query, activeAnchor, onSelect,
           <input type="checkbox" checked={allSelected} disabled={pending}
             ref={input => { if (input) input.indeterminate = selectedCount > 0 && !allSelected; }}
             onChange={() => void change({ type: 'selectAll', selected: !allSelected })} />
-          <span>{t('全选')}</span><small>{t('已选 {0}/{1}', { 0: selectedCount, 1: sources.length })}</small>
+          <span>{t('全选')}</span><small>{selectedPrefix}<OdometerNumber value={selectedCount} />{selectedSuffix}</small>
         </label>}
         {error && !addOpen && !editing && !deleting && <p className="um-wb-error" role="alert">{error}</p>}
         <ul className="um-wb-sources">
@@ -180,42 +188,40 @@ export function WorkbenchSourcesPane({ projectId, query, activeAnchor, onSelect,
       courseIds={new Set(sources.map(source => source.course_id))}
       onUpload={files => void upload(files)} onUrl={url => void add({ type: 'import', input: { kind: 'web_url', url } })}
       onCourse={course_id => void add({ type: 'import', input: { kind: 'course', course_id } })} />
-    <Dialog.Root open={!!editing} onOpenChange={open => { if (!open && !pending) setEditing(null); }}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="um-agent-project-overlay" />
-        <Dialog.Content className="um-native-agent um-agent-project-dialog">
-          <Dialog.Title>{t('重命名资料')}</Dialog.Title>
-          <Dialog.Description className="sr-only">{t('修改这份资料在项目中的显示名称。')}</Dialog.Description>
-          {editing && <form onSubmit={async event => {
-            event.preventDefault();
-            if (await change({ type: 'patch', sourceId: editing.source.id, patch: { title: editing.title.trim() } })) setEditing(null);
-          }}>
-            <label>{t('资料名称')}<input autoFocus required maxLength={240} value={editing.title} disabled={pending}
-              onChange={event => setEditing({ ...editing, title: event.target.value })} /></label>
-            {error && <p className="um-wb-error" role="alert">{error}</p>}
-            <footer>
-              <Dialog.Close asChild><button type="button" className="um-agent-button" disabled={pending}>{t('取消')}</button></Dialog.Close>
-              <button className="um-agent-button um-agent-button-primary" disabled={pending || !editing.title.trim()}>{t('保存')}</button>
-            </footer>
-          </form>}
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
-    <AlertDialog.Root open={!!deleting} onOpenChange={open => { if (!open && !pending) setDeleting(null); }}>
-      <AlertDialog.Portal>
-        <AlertDialog.Overlay className="um-agent-project-overlay" />
-        <AlertDialog.Content className="um-native-agent um-agent-project-dialog">
-          <AlertDialog.Title>{t('删除资料')}</AlertDialog.Title>
-          <AlertDialog.Description>{t('确定从项目中删除「{0}」？', { 0: deleting?.title ?? '' })}</AlertDialog.Description>
-          {error && <p className="um-wb-error" role="alert">{error}</p>}
-          <footer>
-            <AlertDialog.Cancel className="um-agent-button" disabled={pending}>{t('取消')}</AlertDialog.Cancel>
-            <button type="button" className="um-agent-button um-agent-button-danger" disabled={pending} onClick={async () => {
-              if (deleting && await change({ type: 'delete', sourceId: deleting.id })) setDeleting(null);
-            }}>{t('删除')}</button>
-          </footer>
-        </AlertDialog.Content>
-      </AlertDialog.Portal>
-    </AlertDialog.Root>
+    <Dialog open={!!editing} onOpenChange={open => { if (!open && !pending) setEditing(null); }}>
+      <DialogContent compact showClose={!pending}>
+        <DialogHeader>
+          <DialogTitle className="text-lg">{t('重命名资料')}</DialogTitle>
+          <DialogDescription className="sr-only">{t('修改这份资料在项目中的显示名称。')}</DialogDescription>
+        </DialogHeader>
+        {editing && <form onSubmit={async event => {
+          event.preventDefault();
+          if (await change({ type: 'patch', sourceId: editing.source.id, patch: { title: editing.title.trim() } })) setEditing(null);
+        }}>
+          <Input autoFocus aria-label={t('资料名称')} required maxLength={240} value={editing.title} disabled={pending}
+            className="mb-5" onChange={event => setEditing({ ...editing, title: event.target.value })} />
+          {error && <p className="mb-3 text-sm text-destructive" role="alert">{error}</p>}
+          <DialogFooter>
+            <DialogClose asChild><Button type="button" variant="outline" disabled={pending}>{t('取消')}</Button></DialogClose>
+            <MorphButton type="submit" status={pending ? 'loading' : error ? 'error' : 'idle'} disabled={!editing.title.trim()}
+              idleLabel={t('保存')} loadingLabel={t('保存中…')} errorLabel={t('重试保存')} />
+          </DialogFooter>
+        </form>}
+      </DialogContent>
+    </Dialog>
+    <AlertDialog open={!!deleting} onOpenChange={open => { if (!open && !pending) setDeleting(null); }}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>{t('删除资料')}</AlertDialogTitle>
+          <AlertDialogDescription>{t('确定从项目中删除「{0}」？', { 0: deleting?.title ?? '' })} {t('确认后可在 5 秒内撤销。')}</AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>{t('取消')}</AlertDialogCancel>
+          <AlertDialogAction variant="destructive" disabled={pending || !!deletion.pending} onClick={() => {
+            if (deleting) deletion.schedule(deleting.id, deleting.title, () => change({ type: 'delete', sourceId: deleting.id }));
+          }}>{t('删除')}</AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   </>;
 }

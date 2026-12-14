@@ -9,7 +9,7 @@
 .um-native-agent :is(button,input,textarea) { font: inherit; }
 .um-native-agent :is(button,a,input,textarea,[role='separator']):focus-visible { outline: 2px solid var(--um-color-focus); outline-offset: 3px; }
 .um-native-agent button:focus-visible { box-shadow: none; }
-.um-native-agent button:disabled { opacity: 1; color: var(--um-color-text-muted); background: var(--um-color-disabled); border-color: transparent; cursor: default; }
+.um-native-agent button:disabled:not([data-morph-status='success']) { opacity: 1; color: var(--um-color-text-muted); background: var(--um-color-disabled); border-color: transparent; cursor: default; }
 .um-agent-workspace { height: 100%; min-height: 0; display: flex; overflow: hidden; }
 .um-agent-directory { position: relative; display: flex; flex-shrink: 0; min-height: 0; }
 .um-agent-directory-content { width: 100%; height: 100%; }
@@ -24,17 +24,16 @@
 .um-agent-toolbar > div { display: flex; align-items: center; min-width: 0; gap: 8px; }
 .um-agent-toolbar > div:first-child { flex: 1; }
 .um-agent-toolbar-actions { flex-shrink: 0; }
-.um-agent-button { display: inline-flex; gap: 6px; align-items: center; justify-content: center; border: 1px solid var(--um-color-border); background: var(--um-color-surface); border-radius: 8px; min-height: 34px; padding: 6px 12px; cursor: pointer; transition: background-color var(--um-motion-fast), border-color var(--um-motion-fast), color var(--um-motion-fast), transform var(--um-motion-fast); }
+.um-agent-button { display: inline-flex; gap: 6px; align-items: center; justify-content: center; border: 1px solid var(--um-color-border); background: var(--um-color-surface); border-radius: 8px; min-height: 34px; padding: 6px 12px; cursor: pointer; transition: background-color var(--um-motion-fast), border-color var(--um-motion-fast), color var(--um-motion-fast), scale var(--um-motion-fast) var(--um-spring); }
 .um-agent-button:hover:not(:disabled) { background: var(--um-color-hover); }
-.um-agent-button:active:not(:disabled) { transform: scale(.98); }
 .um-agent-button-primary { color: var(--um-color-on-accent); background: var(--um-color-accent); border-color: var(--um-color-accent); }
 .um-agent-button-primary:hover:not(:disabled) { background: var(--um-color-accent-hover); }
 .um-agent-history-button { display: none; }
 .um-agent-sessions { position: relative; display: flex; flex-direction: column; flex-shrink: 0; min-height: 0; height: 100%; background: var(--um-color-context); border-right: 1px solid var(--um-color-border); }
 .um-agent-sessions > header { display: flex; align-items: center; justify-content: space-between; padding: 6px 16px; min-height: var(--um-height-header); }
 .um-agent-sessions h2 { font-size: 14px; font-weight: var(--um-weight-semibold); margin: 0; }
-.um-agent-icon-button { display: inline-flex; flex-shrink: 0; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: var(--um-radius-control); color: var(--um-color-text-muted); cursor: pointer; transition: background-color var(--um-motion-fast), color var(--um-motion-fast); }
-.um-agent-icon-button:hover { color: var(--um-color-text); background: var(--um-color-hover); }
+.um-agent-icon-button { display: inline-flex; flex-shrink: 0; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: var(--um-radius-control); color: var(--um-color-text-muted); cursor: pointer; transition: background-color var(--um-motion-fast), color var(--um-motion-fast), scale var(--um-motion-fast) var(--um-spring); }
+.um-agent-icon-button:hover:not(:disabled) { color: var(--um-color-text); background: var(--um-color-hover); }
 .um-agent-session-actions { display: flex; gap: 4px; padding: 0 12px 8px; }
 .um-agent-sessions > header .um-agent-session-actions { flex-shrink: 0; padding: 0; }
 .um-agent-section-label { display: flex; align-items: center; justify-content: space-between; min-height: 30px; margin-top: 8px; padding-left: 8px; color: var(--um-color-text-muted); font-size: 11.5px; font-weight: var(--um-weight-medium); letter-spacing: .01em; }
@@ -72,7 +71,7 @@
 .um-agent-project-retry { text-decoration: underline; }
 .um-agent-project-empty button { color: var(--um-color-text-muted); font-size: 12px; }
 .um-native-menu .um-agent-menu-danger { color: var(--um-color-danger); }
-.um-agent-session-menu { opacity: 0; transition: opacity var(--um-motion-fast), background-color var(--um-motion-fast), color var(--um-motion-fast); }
+.um-agent-session-menu { opacity: 0; transition: opacity var(--um-motion-fast), background-color var(--um-motion-fast), color var(--um-motion-fast), scale var(--um-motion-fast) var(--um-spring); }
 .um-agent-sessions li:hover .um-agent-session-menu, .um-agent-sessions li:focus-within .um-agent-session-menu, .um-agent-session-menu[data-state='open'] { opacity: 1; }
 .um-agent-search { display: flex; align-items: center; gap: 8px; padding: 8px; margin: 0 12px 12px; border: 1px solid var(--um-color-border); background: var(--um-color-surface); border-radius: 8px; color: var(--um-color-text-muted); }
 .um-agent-search input { width: 100%; min-width: 0; background: transparent; border: 0; outline: 0; color: var(--um-color-text); }
@@ -148,6 +147,8 @@
 .um-agent-project-picker button:hover { background: var(--um-color-hover); }
 .um-agent-project-picker-none { margin-top: 6px; border-top: 1px solid var(--um-color-border); color: var(--um-color-text-muted); }
 .um-agent-project-picker-empty { padding: 12px 8px; color: var(--um-color-text-muted); }
+.um-agent-send-failure { display: flex; align-items: center; justify-content: flex-end; gap: 4px; color: var(--um-del-fg); font-size: 12px; }
+.um-agent-send-failure button { color: inherit; }
 .um-agent-button-danger { color: var(--um-color-on-accent); background: var(--um-color-danger); border-color: var(--um-color-danger); }
 .um-agent-button-danger:hover:not(:disabled) { background: var(--um-color-danger); filter: brightness(.92); }
 .um-agent-composer { width: 100%; max-width: 720px; background: var(--um-color-surface); border: 1px solid var(--um-color-border); border-radius: var(--um-radius-composer); transition: border-color var(--um-motion-fast), background-color var(--um-motion-fast), box-shadow var(--um-motion-fast); animation: um-agent-enter 180ms ease-out; }
@@ -346,7 +347,7 @@
   .um-desktop-sidebar-context .um-agent-sessions .um-agent-project-heading[data-current='true']:hover { background: var(--um-color-hover); }
   .um-desktop-sidebar-context .um-agent-project-heading > .um-agent-icon-button {
     width: 26px; height: 26px; opacity: 0;
-    transition: opacity 140ms ease, background-color var(--um-motion-fast), color var(--um-motion-fast);
+    transition: opacity 140ms ease, background-color var(--um-motion-fast), color var(--um-motion-fast), scale var(--um-motion-fast) var(--um-spring);
   }
   .um-desktop-sidebar-context .um-agent-project-heading:is(:hover, :focus-within) > .um-agent-icon-button,
   .um-desktop-sidebar-context .um-agent-project-heading > .um-agent-icon-button[data-state='open'] { opacity: 1; }

@@ -1,6 +1,6 @@
 import { skipToken, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import api from './api';
-import { notesApi } from './notes';
+import { notesApi, type NoteSummary } from './notes';
 import { queryKeys } from './queryKeys';
 import type { FlashcardMastery, ProjectNote, StudioArtifact, StudioKind, StudioQuizAnswer, StudioQuizAttempt } from '@/types/workbench';
 
@@ -48,8 +48,10 @@ export function useWorkbenchStudio(projectId: number) {
   const saveNote = useMutation({
     mutationFn: async (id: string) => (await api.post<ProjectNote>(`${url}${id}/save-note/`)).data,
     onSuccess: async (note, id) => {
+      const noteKey = queryKeys.workbench.linkedNote(projectId, note.id);
+      client.setQueryData<NoteSummary>(noteKey, { id: note.id, title: note.title, notebook: note.notebook_id, version: note.version });
       await update(previous => previous.map(row => row.id === id ? { ...row, linked_note: note.id } : row));
-      void client.invalidateQueries({ queryKey: queryKeys.workbench.linkedNote(projectId, note.id) });
+      void client.invalidateQueries({ queryKey: noteKey });
     },
   });
   const remove = useMutation({

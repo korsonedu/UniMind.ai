@@ -4,12 +4,13 @@ import { t, useLocale } from '@/i18n';
 import { formatApiErrorToast } from '@/lib/apiError';
 import React, { useState, useEffect } from 'react';
 import { useLocation, useNavigate, useSearchParams, Link } from 'react-router-dom';
+import { MorphButton } from '@/components/ui/morph-button';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { usePhoneUi } from '@/lib/phoneUi';
 import { AuthLayout } from '@/components/AuthLayout';
 import { useAuthStore, flushNativeToken } from '@/store/useAuthStore';
-import { Warning, Spinner } from '@phosphor-icons/react';
+import { Warning } from '@phosphor-icons/react';
 
 import api, { usesDesktopBrowserAuth } from '@/lib/api';
 import { getServerOrigin, isNativePlatform } from '@/lib/serverConfig';
@@ -31,6 +32,7 @@ const WebLogin: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [sendingCode, setSendingCode] = useState(false);
+  const [sendCodeFailed, setSendCodeFailed] = useState(false);
   const setAuth = useAuthStore(s => s.setAuth);
   const { fetchFeatures } = useInstitutionStore();
   const navigate = useNavigate();
@@ -98,6 +100,7 @@ const WebLogin: React.FC = () => {
       return;
     }
     setSendingCode(true);
+    setSendCodeFailed(false);
     setError('');
     try {
       await api.post('/users/send-verification-code/', { email: address, purpose: 'login_by_code' });
@@ -106,6 +109,7 @@ const WebLogin: React.FC = () => {
       params.set('purpose', 'login_by_code');
       navigate(`/verify-code?${params}`);
     } catch (err: unknown) {
+      setSendCodeFailed(true);
       setError(formatApiErrorToast(err, t('发送失败，请稍后重试')));
       setSendingCode(false);
     }
@@ -160,14 +164,10 @@ const WebLogin: React.FC = () => {
           </div>
         )}
 
-        <Button
-          type="submit"
-          className="um-auth-submit"
-          disabled={byCode ? sendingCode || !email.trim() : loading}
-        >
-          {!byCode ? (loading ? t('登录中...') : t('登录'))
-            : sendingCode ? <><Spinner className="h-4 w-4 animate-spin" aria-hidden="true" />{t('正在发送…')}</> : t('发送验证码')}
-        </Button>
+        {byCode ? <MorphButton type="submit" className="um-auth-submit" disabled={!email.trim()} animateWidth={false}
+          status={sendingCode ? 'loading' : sendCodeFailed ? 'error' : 'idle'}
+          idleLabel={t('发送验证码')} loadingLabel={t('正在发送…')} errorLabel={t('重试发送')} />
+          : <Button type="submit" className="um-auth-submit" disabled={loading}>{loading ? t('登录中...') : t('登录')}</Button>}
       </form>
     </>
   );

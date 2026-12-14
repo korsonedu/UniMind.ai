@@ -2,6 +2,7 @@ import { useState } from 'react';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { DownloadSimple } from '@phosphor-icons/react';
 import { toast } from 'sonner';
+import { Progress } from '@/components/ui/progress';
 import { t } from '@/i18n';
 import { normalizeApiError } from '@/lib/apiError';
 import { downloadQuestionBank, isQuestionBankProcessing } from '@/lib/workbenchQuestionBankApi';
@@ -18,7 +19,7 @@ export function QuestionBankProgress({ bank }: { bank: ProjectQuestionBankSummar
 
   return <div className="qbank-progress" role="status">
     <span className="qbank-badge" data-tone={bank.status === 'failed' ? 'wrong' : partial ? 'warning' : undefined}>{status}</span>
-    {(parsing || partial) && <progress className="um-wb-studio-progress" aria-label={t('题库解析进度')} max={Math.max(1, bank.total_units)}
+    {(parsing || partial) && <Progress className="qbank-progress-track" aria-label={t('题库解析进度')} max={bank.total_units || 1}
       value={bank.total_units > 0 ? bank.processed_units : undefined} />}
   </div>;
 }
