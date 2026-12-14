@@ -287,6 +287,7 @@
     background: var(--m-chat-canvas);
   }
   .um-lesson-phone-tabs {
+    position: relative;
     display: flex;
     align-items: center;
     gap: 6px;
@@ -316,15 +317,16 @@
     color: var(--m-ink);
     font-weight: 500;
   }
-  .um-lesson-phone-tabs button[aria-selected='true']::after {
-    content: '';
-    position: absolute;
-    left: 10px;
-    right: 10px;
+  .um-lesson-phone-tabs > .um-segmented-thumb {
+    top: auto;
     bottom: 0;
     height: 2px;
+    border: 0;
+    border-inline: 10px solid transparent;
     border-radius: 2px;
     background: var(--m-accent);
+    background-clip: padding-box;
+    box-shadow: none;
   }
   .um-lesson-phone-body {
     padding: 16px 18px 28px;

@@ -1,5 +1,5 @@
 import { t, useLocale } from '@/i18n';
-import React, { useEffect, useCallback, useRef } from 'react';
+import React, { useEffect, useCallback, useRef, useState } from 'react';
 import { Spinner } from '@phosphor-icons/react';
 import { activeTranscriptSegment, useCourseAIStore } from '@/store/useCourseAIStore';
 import { formatDuration } from '@/lib/utils';
@@ -38,6 +38,12 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = ({ courseId, videoRef, 
   const activeSegment = currentTime === undefined ? undefined : activeTranscriptSegment(segments, currentTime)?.index;
   const activeChapter = enabled && outlineStatus === 'available' && currentTime !== undefined
     ? [...outlineItems].reverse().find(item => item.timestamp <= currentTime)?.index : undefined;
+  const [jumpedCaption, setJumpedCaption] = useState<number>();
+  useEffect(() => {
+    if (jumpedCaption === undefined) return;
+    const timer = window.setTimeout(() => setJumpedCaption(undefined), 850);
+    return () => window.clearTimeout(timer);
+  }, [jumpedCaption, courseId]);
   const activeCaptionRef = useRef<HTMLButtonElement>(null);
   const activeChapterRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -75,7 +81,9 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = ({ courseId, videoRef, 
       <h3 className="um-lesson-outline-count">{t('字幕')}</h3>
       <ol className="um-lesson-outline-items um-lesson-transcript">
         {segments.map(segment => <li key={segment.index}><button ref={segment.index === activeSegment ? activeCaptionRef : undefined}
-          aria-current={segment.index === activeSegment ? 'true' : undefined} onClick={() => handleSeek(segment.start)}>
+          aria-current={segment.index === activeSegment ? 'true' : undefined}
+          data-motion-highlight={segment.index === jumpedCaption || undefined}
+          onClick={() => { setJumpedCaption(segment.index); handleSeek(segment.start); }}>
           <time>{formatDuration(segment.start)}</time><span>{segment.text}</span>
         </button></li>)}
       </ol>

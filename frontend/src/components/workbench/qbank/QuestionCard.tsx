@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { Disclosure } from '@/components/ui/collapse';
 import * as Dialog from '@radix-ui/react-dialog';
 import { MagnifyingGlassPlus, X } from '@phosphor-icons/react';
 import { MarkdownContent } from '@/components/MarkdownContent';
@@ -31,19 +31,19 @@ function QuestionFigure({ path, caption }: { path: string; caption: string }) {
   </figure>;
 }
 
-export function QuestionCard({ item, children }: { item: ProjectQuestionItemDetail; children: React.ReactNode }) {
-  const [materialOpen, setMaterialOpen] = useState(true);
-  return <article className="qbank-question">
+export function QuestionCard({ item, highlighted, children }: {
+  item: ProjectQuestionItemDetail; highlighted: boolean; children: React.ReactNode;
+}) {
+  return <article className="qbank-question" data-motion-highlight={highlighted ? 'focus' : undefined}>
     <header className="qbank-question-heading">
       <h2>{[item.section_title, questionNumber(item)].filter(Boolean).join(' · ')}</h2>
       <span className="qbank-badge">{t(questionTypes[item.question_type])}</span>
       {item.is_edited ? <span className="qbank-badge">{t('已校订')}</span>
         : item.confidence < 0.75 && <span className="qbank-badge" data-tone="warning">{t('建议核对原卷')}</span>}
     </header>
-    {item.material_stem && <details className="qbank-material" open={materialOpen} onToggle={event => setMaterialOpen(event.currentTarget.open)}>
-      <summary>{t('题目材料')}</summary>
+    {item.material_stem && <Disclosure className="qbank-material" label={t('题目材料')} defaultOpen>
       <MarkdownContent className="qbank-markdown" content={item.material_stem} />
-    </details>}
+    </Disclosure>}
     <MarkdownContent className="qbank-markdown qbank-stem" content={item.prompt} />
     {item.figure_url && <QuestionFigure path={item.figure_url} caption={item.figure_caption} />}
     {children}

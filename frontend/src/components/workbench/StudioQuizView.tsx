@@ -1,5 +1,6 @@
 import { useId, useState } from 'react';
 import { ArrowClockwise } from '@phosphor-icons/react';
+import { MorphButton } from '@/components/ui/morph-button';
 import { t } from '@/i18n';
 import type { StudioQuizAnswer, StudioQuizAttempt, StudioQuizQuestion, StudioQuizResult } from '@/types/workbench';
 import { CitationPill } from './CitationPill';
@@ -11,10 +12,11 @@ function answerLabel(question: StudioQuizQuestion, value: StudioQuizResult['answ
   return question.type === 'single_choice' && typeof value === 'number' ? question.options[value] : value;
 }
 
-export function StudioQuizView({ questions, attempt, submitting, generating, generateHint, onSubmit, onGenerate, ...citationContext }: WorkbenchCitationContextValue & {
+export function StudioQuizView({ questions, attempt, submitting, submissionFailed, generating, generateHint, onSubmit, onGenerate, ...citationContext }: WorkbenchCitationContextValue & {
   questions: StudioQuizQuestion[];
   attempt?: StudioQuizAttempt;
   submitting: boolean;
+  submissionFailed: boolean;
   generating: boolean;
   generateHint?: string;
   onSubmit: (answers: StudioQuizAnswer[]) => Promise<boolean>;
@@ -65,9 +67,9 @@ export function StudioQuizView({ questions, attempt, submitting, generating, gen
         <span title={generateHint}><button type="button" className="um-agent-button" disabled={generating || !!generateHint}
           onClick={onGenerate}>{generating ? t('正在生成…') : t('生成新自测')}</button></span>
       </> : <>
-        <button type="submit" className="um-agent-button um-agent-button-primary" disabled={submitting || !answers.length}>
-          {submitting ? t('正在批改…') : t('提交批改')}
-        </button>
+        <MorphButton type="submit" className="um-agent-button um-agent-button-primary" disabled={!answers.length}
+          status={submitting ? 'loading' : submissionFailed ? 'error' : 'idle'}
+          idleLabel={t('提交批改')} loadingLabel={t('正在批改…')} errorLabel={t('重试提交')} />
         <span className="um-wb-muted">{t('已作答 {0} / {1}', { 0: answers.length, 1: questions.length })}</span>
       </>}
     </div>

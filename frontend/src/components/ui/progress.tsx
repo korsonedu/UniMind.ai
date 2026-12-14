@@ -3,17 +3,25 @@ import { cn } from '@/lib/utils';
 
 interface ProgressProps extends React.HTMLAttributes<HTMLDivElement> {
   value?: number;
+  max?: number;
 }
 
-export function Progress({ value = 0, className, ...props }: ProgressProps) {
+export function Progress({ value, max = 100, className, ...props }: ProgressProps) {
+  const total = max > 0 ? max : 100;
+  const current = value === undefined ? undefined : Math.min(total, Math.max(0, value));
   return (
     <div
-      className={cn('relative h-2 w-full overflow-hidden rounded-full bg-primary/20', className)}
+      className={cn('um-progress relative h-2 w-full overflow-hidden rounded-full bg-primary/20', className)}
+      role="progressbar"
+      aria-valuemin={0}
+      aria-valuemax={total}
+      aria-valuenow={current}
+      data-indeterminate={current === undefined || undefined}
       {...props}
     >
       <div
-        className="h-full w-full flex-1 bg-primary transition-all"
-        style={{ transform: `translateX(-${100 - Math.min(100, Math.max(0, value))}%)` }}
+        className="um-progress-indicator h-full w-full bg-primary"
+        style={current === undefined ? undefined : { transform: `translateX(${(current / total - 1) * 100}%)` }}
       />
     </div>
   );

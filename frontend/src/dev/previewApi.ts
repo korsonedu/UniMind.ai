@@ -7,6 +7,7 @@ import type { DashData } from '@/pages/course-center/types';
 import type { Message } from '@/hooks/useAgentConversation';
 import type { ProjectLearning } from '@/lib/projectLearning';
 import { agentDemoScenes, buildDemoHistory, demoSceneForMessage } from './agentDemoFixtures';
+import { motionProject, workbenchMotionPreview } from './workbenchMotionPreview';
 
 if (!import.meta.env.DEV) throw new Error('Development fixtures only.');
 
@@ -32,6 +33,7 @@ if (workspaceRole) sessionStorage.setItem('unimind-preview-role', role);
 if (new URLSearchParams(location.search).has('personal')) sessionStorage.setItem('unimind-preview-personal', new URLSearchParams(location.search).get('personal') === '1' ? '1' : '0');
 const personalPreview = sessionStorage.getItem('unimind-preview-personal') === '1';
 const blockedFeatures = new URLSearchParams(location.search).getAll('blocked');
+const showMotionDemo = new URLSearchParams(location.search).has('motion');
 const user = { ...useAuthStore.getState().user!, email: 'learner_demo@example.com', id: 1,
   role: (role === 'admin' ? 'admin' : 'student') as 'student' | 'admin',
   is_admin: role === 'admin' };
@@ -113,7 +115,24 @@ const previewKnowledge = {
   ].map(node => ({ ...node, citation: { resource_id: 1, revision: 1, quote: node.outcome, url: '', title: '金融学复习资料', read_at: '' } })),
 };
 const conversationFixtures: Record<string, { title: string; is_pinned: boolean }> = JSON.parse(sessionStorage.getItem('unimind-preview-demo-conversations') || '{}');
-history = history.map(message => ({ ...message, conversation_project: projectFixtures.assignments[message.conversation_id!] ?? null, conversation_title: conversationFixtures[message.conversation_id!]?.title || message.conversation_title, conversation_pinned: conversationFixtures[message.conversation_id!]?.is_pinned || false }));
+const deletedConversationsKey = 'unimind-preview-deleted-conversations';
+const deletedConversations = new Set<string>(JSON.parse(sessionStorage.getItem(deletedConversationsKey) || '[]'));
+const previewGrants: { id: number; name: string; can_write: boolean; share_notes: boolean; expires_at: string | null; last_used_at: null }[] = [];
+const previewMcpServers = [{
+  id: 1, name: '本地演示工具', slug: 'preview', url: 'https://example.invalid/mcp', auth_type: 'none',
+  auth_header_name: '', has_secret: false, enabled: true, allow_write_tools: false, tool_count: 0,
+  tools: [] as { name: string; namespaced_name: string; description: string; read_only: boolean }[], last_synced_at: null as string | null, last_error: '',
+}];
+history = history.filter(message => !deletedConversations.has(message.conversation_id!)).map(message => ({ ...message, conversation_project: projectFixtures.assignments[message.conversation_id!] ?? null, conversation_title: conversationFixtures[message.conversation_id!]?.title || message.conversation_title, conversation_pinned: conversationFixtures[message.conversation_id!]?.is_pinned || false }));
+function removePreviewConversations(ids: string[]) {
+  for (const id of ids) {
+    deletedConversations.add(id);
+    delete projectFixtures.assignments[id];
+  }
+  history = history.filter(message => !deletedConversations.has(message.conversation_id!));
+  sessionStorage.setItem(deletedConversationsKey, JSON.stringify([...deletedConversations]));
+  saveProjects();
+}
 api.defaults.adapter = async config => {
   let data: unknown = {};
   const payload = typeof config.data === 'string' ? JSON.parse(config.data || '{}') : config.data;
@@ -123,6 +142,12 @@ api.defaults.adapter = async config => {
     return { data: [], status: 200, statusText: 'OK', headers: {}, config };
   }
   if (path.startsWith('/users/workspace/')) {
+    if (path === '/users/workspace/courses/' && config.method === 'post' && config.onUploadProgress) {
+      for (const progress of [0.25, 0.7, 1]) {
+        await new Promise(resolve => setTimeout(resolve, 220));
+        config.onUploadProgress({ progress, loaded: progress * 100, total: 100, bytes: 0, lengthComputable: true, upload: true });
+      }
+    }
     try {
       const result = workspacePreview(path, config.method, payload);
       return { data: result, status: 200, statusText: 'OK', headers: {}, config };
@@ -132,6 +157,10 @@ api.defaults.adapter = async config => {
   }
   const params = new URLSearchParams(url.search);
   Object.entries(config.params || {}).forEach(([key, value]) => params.set(key, String(value)));
+  if (showMotionDemo) {
+    const demo = await workbenchMotionPreview(path, config.method, params, payload, config.onUploadProgress);
+    if (demo !== undefined) return { data: structuredClone(demo), status: 200, statusText: 'OK', headers: {}, config };
+  }
   const projectRead = config.method === 'get' && path.match(/^\/ai\/projects\/(\d+)\/(learning(?:\/tasks|\/knowledge)?|sources|studio|notes)\/$/);
   if (projectRead) {
     const project = projectFixtures.projects.find(item => item.id === Number(projectRead[1]));
@@ -158,6 +187,11 @@ api.defaults.adapter = async config => {
   switch (path) {
     case '/users/logout/': guest = true; sessionStorage.setItem('unimind-preview-signed-out', '1'); data = { status: 'ok' }; break;
     case '/users/me/': if (guest) throw new AxiosError('Guest preview', 'PREVIEW_GUEST', config, undefined, { data: {}, status: 401, statusText: 'Unauthorized', headers: {}, config }); data = user; break;
+    case '/users/me/update/':
+      await new Promise(resolve => setTimeout(resolve, 600));
+      Object.assign(user, { nickname: payload.nickname, bio: payload.bio, avatar_style: payload.avatar_style, avatar_seed: payload.avatar_seed });
+      data = { ...user };
+      break;
     case '/users/learning/access/': data = { is_course_student: !personalPreview, ai_usage: { used: 12, limit: 100, remaining: 88, base_remaining: 88, addon_remaining: 0, configured: true, unlimited: false, resets_at: `${date(7)}T00:00:00+08:00` }, addons: [] }; break;
     case '/ai/card-interactions/': if (config.method === 'post') cardInteractions.push({ id: Date.now(), ...payload }); data = { interactions: cardInteractions }; break;
     case '/users/me/learning-sessions/': data = { id: payload?.session_id || 'preview-session', ...payload }; break;
@@ -165,16 +199,20 @@ api.defaults.adapter = async config => {
     case '/notes/notebooks/': data = []; break;
     case '/ai/bots/': data = [{ id: 1, name: '小宇', bot_type: 'planner', avatar: null }]; break;
     case '/ai/history/': data = params.has('conversation_id') ? history.filter(message => message.conversation_id === params.get('conversation_id')) : history; break;
-    case '/ai/projects/': if (config.method === 'post') { const project = { id: Date.now(), name: payload.name, instructions: payload.instructions || '', planning_enabled: payload.planning_enabled === true }; projectFixtures.projects.push(project); saveProjects(); data = project; } else data = projectFixtures.projects; break;
+    case '/ai/projects/': if (config.method === 'post') { const project = { id: Date.now(), name: payload.name, instructions: payload.instructions || '', planning_enabled: payload.planning_enabled === true }; projectFixtures.projects.push(project); saveProjects(); data = project; } else data = showMotionDemo ? [...projectFixtures.projects, motionProject] : projectFixtures.projects; break;
     case '/ai/dashboard/': data = dashboard; break;
     case '/users/me/checkin/': data = { created: !dashboard.stats.today_checked_in }; if (!dashboard.stats.today_checked_in) dashboard.stats.checkin_streak++; dashboard.stats.today_checked_in = true; break;
-    case '/ai/delete-conversation/': history = history.filter(message => message.conversation_id !== payload.conversation_id); delete projectFixtures.assignments[payload.conversation_id]; saveProjects(); break;
+    case '/ai/delete-conversation/': removePreviewConversations([payload.conversation_id]); break;
     case '/ai/feedback/': history = history.map(message => message.id === payload.message_id ? { ...message, feedback: payload.feedback } : message); break;
     case '/csrf/': data = { csrf_token: 'local-preview' }; break;
     case '/users/institution/me/features/': data = { features: [...Object.values(FEATURES), 'learning.memory.connectors'].filter(feature => !blockedFeatures.includes(feature)), is_platform_admin: false, has_course_catalog: !personalPreview }; break;
     case '/notifications/unread-count/': data = { unread_count: notifications.filter(item => !item.is_read).length }; break;
     case '/notifications/': data = notifications; break;
-    case '/notifications/read/': notifications.forEach(item => { item.is_read = true; }); break;
+    case '/notifications/read/': {
+      if (showMotionDemo) await new Promise(resolve => setTimeout(resolve, 550));
+      notifications.forEach(item => { item.is_read = true; });
+      break;
+    }
     case '/notifications/clear/': notifications.splice(0); break;
     case '/courses/tags/': data = [...new Set(courses.flatMap(course => course.tags))].map(name => ({ name, count: courses.filter(course => course.tags.includes(name)).length })); break;
     case '/courses/learning-progress/': data = courses.filter(c => c.progress).map(c => ({ course: c.id, ...c.progress, duration: c.duration })); break;
@@ -196,7 +234,9 @@ api.defaults.adapter = async config => {
     }
     case '/quizzes/favorite/toggle/': { const question = practiceQuestions.find(question => question.id === payload.question_id)!; question.is_favorite = !question.is_favorite; data = { is_favorite: question.is_favorite }; break; }
     case '/quizzes/mastered/toggle/': { const question = practiceQuestions.find(question => question.id === payload.question_id)!; question.is_mastered = !question.is_mastered; data = { is_mastered: question.is_mastered }; break; }
-    case '/quizzes/submit-exam/': { const exam = createExam(Date.now(), payload.answers || []); exams.unshift(exam); data = { exam_id: exam.id, status: exam.status, href: exam.href }; break; }
+    case '/quizzes/submit-exam/': {
+      if (showMotionDemo) await new Promise(resolve => setTimeout(resolve, 750));
+      const exam = createExam(Date.now(), payload.answers || []); exams.unshift(exam); data = { exam_id: exam.id, status: exam.status, href: exam.href }; break; }
     case '/quizzes/exams/': data = { items: exams }; break;
     case '/quizzes/wrong-questions/insights/': data = { overview: { wrong_questions: 2, wrong_attempts: 5 }, recommended_drills: [{ drill_type: 'cause', drill_key: 'concept', drill_label: '概念理解', question_count: 2, question_ids: [103, 101], recommended_questions: 2 }, { drill_type: 'knowledge_point', drill_key: '2', drill_label: '货币政策', question_count: 2, question_ids: [103, 101], recommended_questions: 2 }], cause_breakdown: [{ cause_key: 'concept', cause_label: '概念理解', question_count: 2, wrong_attempts: 5, ratio: 1 }], knowledge_point_breakdown: [{ knowledge_point_id: 2, knowledge_point_name: '货币政策', question_count: 2, avg_wrong_count: 2.5 }] }; break;
     case '/payments/orders/': data = []; break;
@@ -204,7 +244,40 @@ api.defaults.adapter = async config => {
     case '/payments/referral/validate/': data = { valid: params.get('code') === 'PREVIEW' }; break;
     default:
       if (/^\/notifications\/read\/\d+\/$/.test(path)) { const notification = notifications.find(item => item.id === Number(path.split('/')[3])); if (notification) notification.is_read = true; }
-      else if (path === '/ai/learning-memory/grants/' && config.method === 'get') data = [];
+      else if (path === '/ai/learning-memory/grants/' && config.method === 'get') data = [...previewGrants];
+      else if (path === '/ai/learning-memory/grants/' && config.method === 'post') {
+        await new Promise(resolve => setTimeout(resolve, 600));
+        const id = Date.now();
+        previewGrants.push({ id, name: payload.name, can_write: payload.can_write, share_notes: payload.share_notes,
+          expires_at: payload.expires_in_days == null ? null : date(payload.expires_in_days), last_used_at: null });
+        data = { token: 'demo_unimind_local_preview_only_not_a_credential' };
+      }
+      else if (/^\/ai\/learning-memory\/grants\/\d+\/$/.test(path) && config.method === 'delete') {
+        const index = previewGrants.findIndex(grant => grant.id === Number(path.split('/')[4]));
+        if (index !== -1) previewGrants.splice(index, 1);
+      }
+      else if (path === '/ai/mcp-servers/' && config.method === 'get') data = { servers: previewMcpServers.map(server => ({ ...server })), presets: [] };
+      else if (path === '/ai/mcp-servers/' && config.method === 'post') {
+        await new Promise(resolve => setTimeout(resolve, 550));
+        const id = Date.now();
+        const server = { id, name: payload.name, slug: `preview-${id}`, url: payload.url, auth_type: payload.auth_type,
+          auth_header_name: payload.auth_header_name, has_secret: !!payload.auth_secret, enabled: true,
+          allow_write_tools: !!payload.allow_write_tools, tool_count: 0, tools: [], last_synced_at: null, last_error: '' };
+        previewMcpServers.push(server);
+        data = server;
+      }
+      else if (/^\/ai\/mcp-servers\/\d+\/sync\/$/.test(path) && config.method === 'post') {
+        await new Promise(resolve => setTimeout(resolve, 650));
+        Object.assign(previewMcpServers.find(server => server.id === Number(path.split('/')[3])) ?? {}, {
+          tool_count: 1, last_synced_at: new Date().toISOString(),
+          tools: [{ name: 'lookup', namespaced_name: 'preview_lookup', description: '本地示例', read_only: true }],
+        });
+      }
+      else if (/^\/ai\/mcp-servers\/\d+\/$/.test(path)) {
+        const index = previewMcpServers.findIndex(server => server.id === Number(path.split('/')[3]));
+        if (index >= 0 && config.method === 'patch') Object.assign(previewMcpServers[index], payload);
+        if (index >= 0 && config.method === 'delete') previewMcpServers.splice(index, 1);
+      }
       else if (config.method === 'get' && path === '/knowledge-builder/') data = [];
       else if (config.method === 'get' && path === '/ai/conversations/' && params.get('block_bound') === '1') {
         const mapChat = history.find(message => message.conversation_id === 'demo-map');
@@ -228,9 +301,16 @@ api.defaults.adapter = async config => {
       }
       else if (/^\/ai\/projects\/\d+\/$/.test(path)) {
         const id = Number(path.split('/')[3]);
-        if (config.method === 'delete') { projectFixtures.projects = projectFixtures.projects.filter(project => project.id !== id); history = history.filter(message => message.conversation_project !== id); Object.entries(projectFixtures.assignments).forEach(([key, value]) => { if (value === id) delete projectFixtures.assignments[key]; }); }
-        else { const project = projectFixtures.projects.find(project => project.id === id)!; project.name = payload.name; project.instructions = payload.instructions || ''; data = project; }
-        saveProjects();
+        if (config.method === 'delete') {
+          projectFixtures.projects = projectFixtures.projects.filter(project => project.id !== id);
+          removePreviewConversations(Object.keys(projectFixtures.assignments).filter(key => projectFixtures.assignments[key] === id));
+        } else {
+          const project = projectFixtures.projects.find(project => project.id === id)!;
+          project.name = payload.name;
+          project.instructions = payload.instructions || '';
+          data = project;
+          saveProjects();
+        }
       }
       else if (/^\/courses\/\d+\/outline\/$/.test(path)) data = { status: 'completed', items: ['课程导入', '利率的基本含义', '名义利率与实际利率', '资金的时间价值', '债券价格与收益率', '期限结构', '风险溢价', '政策利率', '金融市场的联系', '案例讨论', '本节回顾', '思考与练习'].map((title, index) => ({ index, title, timestamp: index * 90, description: index === 0 ? '从一笔未来现金流出发，理解债券估值的思路。' : '' })) };
       else if (/^\/courses\/\d+\/transcript\/$/.test(path)) data = { status: 'completed', segments: [{ start: 0, end: 90, text: '债券的价格取决于未来现金流及其折现率。市场收益率上升时，现金流的现值会下降。' }], full_text: '债券的价格取决于未来现金流及其折现率。市场收益率上升时，现金流的现值会下降。' };
@@ -243,10 +323,15 @@ api.defaults.adapter = async config => {
   }
   return { data: structuredClone(data), status: 200, statusText: 'OK', headers: {}, config };
 };
+let failPreviewSend = showMotionDemo && new URLSearchParams(location.search).has('motionSendFail');
 const realFetch = window.fetch.bind(window);
 window.fetch = async (input, init) => {
   const url = new URL(input instanceof Request ? input.url : String(input), location.href);
   if (url.pathname === '/api/ai/chat/stream/') {
+    if (failPreviewSend) {
+      failPreviewSend = false;
+      return Response.json({ detail: '演示：本次发送失败。' }, { status: 503 });
+    }
     const payload = JSON.parse(String(init?.body || '{}'));
     if (!(payload.conversation_id in projectFixtures.assignments)) projectFixtures.assignments[payload.conversation_id] = payload.project_id ?? null;
     saveProjects();

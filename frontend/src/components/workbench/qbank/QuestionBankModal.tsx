@@ -1,7 +1,12 @@
-import { useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react';
+import { DeferredDelete, useDeferredDelete } from '@/components/ui/deferred-delete';
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { ArrowLeft, ArrowRight, ChatCircleText, Exam, FileText, NotePencil, Star } from '@phosphor-icons/react';
 import { toast } from 'sonner';
+import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from '@/components/ui/alert-dialog';
+import { MorphButton, type MorphButtonStatus } from '@/components/ui/morph-button';
+import { SegmentedControl } from '@/components/ui/segmented-control';
+import { Disclosure } from '@/components/ui/collapse';
 import { t } from '@/i18n';
 import { normalizeApiError } from '@/lib/apiError';
 import { isQuestionBankProcessing, useWorkbenchQuestionBank } from '@/lib/workbenchQuestionBankApi';
@@ -47,20 +52,30 @@ function ExamTimer({ clock }: { clock: ExamClock }) {
   return <time aria-label={t('模考用时')}>{formatExamDuration(Math.floor(elapsedMilliseconds(clock, now) / 1000))}</time>;
 }
 
-function QuestionNote({ note, busy, onSave }: { note: string; busy: boolean; onSave: (note: string) => void }) {
+function QuestionNote({ note, busy, onSave }: { note: string; busy: boolean; onSave: (note: string) => Promise<boolean> }) {
   const [draft, setDraft] = useState<string>();
+  const [status, setStatus] = useState<MorphButtonStatus>('idle');
   const value = draft ?? note;
-  return <details className="qbank-material qbank-note">
-    <summary>{t('个人备注')}</summary>
-    <form className="qbank-form" onSubmit={event => {
+  useEffect(() => {
+    if (status !== 'success') return;
+    const timer = window.setTimeout(() => setStatus('idle'), 1300);
+    return () => window.clearTimeout(timer);
+  }, [status]);
+  return <Disclosure className="qbank-material qbank-note" label={t('个人备注')}>
+    <form className="qbank-form" onSubmit={async event => {
       event.preventDefault();
-      if (!busy && value !== note) onSave(value);
+      if (busy || value === note) return;
+      setStatus('loading');
+      const saved = await onSave(value);
+      if (saved) setDraft(undefined);
+      setStatus(saved ? 'success' : 'error');
     }}>
       <textarea className="um-wb-studio-input" rows={3} aria-label={t('个人备注')} value={value}
-        disabled={busy} onChange={event => setDraft(event.target.value)} />
-      <button className="um-agent-button" type="submit" disabled={busy || value === note}>{t('保存备注')}</button>
+        disabled={busy} onChange={event => { setDraft(event.target.value); setStatus('idle'); }} />
+      <MorphButton type="submit" variant="outline" status={status} disabled={busy || value === note}
+        idleLabel={t('保存备注')} loadingLabel={t('保存中…')} successLabel={t('已保存')} errorLabel={t('重试保存')} />
     </form>
-  </details>;
+  </Disclosure>;
 }
 
 export function QuestionBankModal({ projectId, bankId, title, onClose, onSelectSource, onAskXiaoYu }: {
@@ -72,12 +87,15 @@ export function QuestionBankModal({ projectId, bankId, title, onClose, onSelectS
   onAskXiaoYu: (prompt: string) => void;
 }) {
   const bankQuery = useWorkbenchQuestionBank(projectId, bankId);
+  const deletion = useDeferredDelete(`${projectId}:${bankId}`);
   const { data: bank } = bankQuery.detail;
   const items = bank?.items ?? [];
   const [mode, setMode] = useState<QuestionMode>('practice');
   const [filter, setFilter] = useState<QuestionFilter>('all');
   const [type, setType] = useState<ProjectQuestionType | ''>('');
   const [currentId, setCurrentId] = useState<string>();
+  const [jump, setJump] = useState<{ id: string }>();
+  const [favoriteFeedback, setFavoriteFeedback] = useState<{ id: string; active: boolean }>();
   const [practiceDraft, setPracticeDraft] = useState<{ id: string; answer: QuestionAnswerValue }>();
   const [redoId, setRedoId] = useState<string>();
   const [redoWrong, setRedoWrong] = useState(false);
@@ -90,6 +108,7 @@ export function QuestionBankModal({ projectId, bankId, title, onClose, onSelectS
   const [clock, setClock] = useState<ExamClock>();
   const [examDrafts, setExamDrafts] = useState<QuestionDrafts>({});
   const [exam, setExam] = useState<ProjectQuestionExamDetail>();
+  const [confirmExam, setConfirmExam] = useState(false);
   const [review, setReview] = useState(false);
   const [leaveExam, setLeaveExam] = useState<QuestionMode | 'close'>();
   const scroll = useRef<HTMLDivElement>(null);
@@ -112,7 +131,7 @@ export function QuestionBankModal({ projectId, bankId, title, onClose, onSelectS
   const types = [...new Set(items.map(row => row.question_type))];
   const processing = bank && isQuestionBankProcessing(bank);
   const busy = bankQuery.answer.isPending || bankQuery.edit.isPending || bankQuery.remove.isPending ||
-    bankQuery.submitExam.isPending || bankQuery.reset.isPending;
+    bankQuery.submitExam.isPending || bankQuery.reset.isPending || !!deletion.pending;
   const willGrade = item && (item.has_official_answer || item.rubric.length > 0);
   const saved = item && item.progress.attempt_count > 0 && redoId !== item.id;
   const answered = mode === 'practice' && saved;
@@ -124,13 +143,24 @@ export function QuestionBankModal({ projectId, bankId, title, onClose, onSelectS
   const readOnly = mode === 'memorize' || examReview || !!answered;
 
   useEffect(() => () => window.clearTimeout(autoAdvance.current), []);
-  useEffect(() => { if (scroll.current) scroll.current.scrollTop = 0; }, [item?.id, mode, examSummary]);
+  useLayoutEffect(() => { if (scroll.current) scroll.current.scrollTop = 0; }, [item?.id, mode, examSummary, jump]);
 
   function selectQuestion(id?: string, retryWrong = redoWrong) {
     window.clearTimeout(autoAdvance.current);
     setCurrentId(id);
     setPracticeDraft(undefined);
     setRedoId(retryWrong && items.some(row => row.id === id && row.progress.is_correct === false) ? id : undefined);
+  }
+
+  useEffect(() => {
+    if (!jump) return;
+    const timer = window.setTimeout(() => setJump(undefined), 1400);
+    return () => window.clearTimeout(timer);
+  }, [jump]);
+
+  function jumpToQuestion(id: string) {
+    selectQuestion(id);
+    setJump({ id });
   }
 
   function changeFilter(nextFilter: QuestionFilter, nextType = type) {
@@ -188,10 +218,17 @@ export function QuestionBankModal({ projectId, bankId, title, onClose, onSelectS
     else setPracticeDraft({ id: item.id, answer });
   }
 
+  useEffect(() => {
+    if (!favoriteFeedback) return;
+    const timer = window.setTimeout(() => setFavoriteFeedback(undefined), 300);
+    return () => window.clearTimeout(timer);
+  }, [favoriteFeedback]);
+
   function toggleFavorite() {
     if (!item || busy) return;
     setCurrentId(item.id);
     bankQuery.edit.mutate({ id: item.id, body: { is_favorite: !item.progress.is_favorite } }, {
+      onSuccess: savedItem => setFavoriteFeedback({ id: savedItem.id, active: savedItem.progress.is_favorite }),
       onError: cause => reportError(cause, '收藏状态未保存，请重试。'),
     });
   }
@@ -228,6 +265,7 @@ export function QuestionBankModal({ projectId, bankId, title, onClose, onSelectS
   }
 
   function startExam(startedAt: number) {
+    bankQuery.submitExam.reset();
     selectQuestion();
     setExamDrafts({});
     setReview(false);
@@ -240,13 +278,13 @@ export function QuestionBankModal({ projectId, bankId, title, onClose, onSelectS
     setClock({ elapsed, startedAt: null });
     bankQuery.submitExam.mutate({ duration_seconds: Math.floor(elapsed / 1000), answers: examAnswers(items, examDrafts) }, {
       onSuccess: attempt => {
+        setConfirmExam(false);
         setClock(undefined);
         setExam(attempt);
         setExamDrafts({});
         setReview(false);
         if (mobile) setSheetOpen(false);
       },
-      onError: cause => reportError(cause, '交卷失败，作答已保留，请重试。'),
     });
   }
 
@@ -277,13 +315,14 @@ export function QuestionBankModal({ projectId, bankId, title, onClose, onSelectS
         setFilter('all');
         setType('');
       }
-      selectQuestion(id);
+      jumpToQuestion(id);
       if (mobile) setSheetOpen(false);
     }} />;
   const favoriteLabel = t(item?.progress.is_favorite ? '取消收藏' : '收藏');
   const favorite = <button type="button" className="um-agent-button qbank-favorite-label" disabled={!item || busy}
     aria-label={favoriteLabel} aria-pressed={item?.progress.is_favorite ?? false} onClick={toggleFavorite}>
-    <Star size={17} weight={item?.progress.is_favorite ? 'fill' : 'regular'} />{t('收藏')}
+    <Star size={17} weight={item?.progress.is_favorite ? 'fill' : 'regular'} aria-hidden="true"
+      data-favorite-feedback={favoriteFeedback && favoriteFeedback.id === item?.id ? (favoriteFeedback.active ? 'added' : 'removed') : undefined} />{t('收藏')}
   </button>;
 
   return <Dialog.Root open onOpenChange={open => { if (!open) requestClose(); }}>
@@ -300,10 +339,9 @@ export function QuestionBankModal({ projectId, bankId, title, onClose, onSelectS
               <Dialog.Title>{bank?.title ?? title}</Dialog.Title>
               {bank && <small>{t('{0} 道题', { 0: items.length })}</small>}
             </div>
-            {bank && <div className="qbank-mode-switch" role="group" aria-label={t('答题模式')}>
-              {(Object.keys(modes) as QuestionMode[]).map(key => <button type="button" key={key} aria-pressed={mode === key}
-                disabled={busy} onClick={() => requestMode(key)}>{t(modes[key])}</button>)}
-            </div>}
+            {bank && <SegmentedControl className="qbank-mode-switch" ariaLabel={t('答题模式')}
+              value={mode} onChange={requestMode}
+              options={(Object.keys(modes) as QuestionMode[]).map(value => ({ value, label: t(modes[value]), disabled: busy }))} />}
             {bank && !examActive && <QuestionBankExport projectId={projectId} bank={bank} />}
           </div>
         </header>
@@ -317,11 +355,27 @@ export function QuestionBankModal({ projectId, bankId, title, onClose, onSelectS
             const now = performance.now();
             setClock({ elapsed: elapsedMilliseconds(clock, now), startedAt: clock.startedAt === null ? now : null });
           }}>{t(clock.startedAt === null ? '继续计时' : '暂停计时')}</button>
-          <QuestionBankConfirm title={t('现在交卷？')}
-            description={t('已作答 {0}/{1} 题，交卷后可查看成绩和解析。', { 0: examAnswers(items, examDrafts).length, 1: items.length })}
-            action={t('确认交卷')} onConfirm={submitExam}>
-            <button type="button" className="um-agent-button um-agent-button-primary" disabled={busy}>{t(bankQuery.submitExam.isPending ? '正在批改…' : '交卷')}</button>
-          </QuestionBankConfirm>
+          <AlertDialog open={confirmExam} onOpenChange={open => {
+            if (!bankQuery.submitExam.isPending) setConfirmExam(open);
+          }}>
+            <AlertDialogTrigger asChild>
+              <button type="button" className="um-agent-button um-agent-button-primary" disabled={busy}>{t('交卷')}</button>
+            </AlertDialogTrigger>
+            <AlertDialogContent onEscapeKeyDown={event => { if (bankQuery.submitExam.isPending) event.preventDefault(); }}>
+              <AlertDialogHeader>
+                <AlertDialogTitle>{t('现在交卷？')}</AlertDialogTitle>
+                <AlertDialogDescription>{t('已作答 {0}/{1} 题，交卷后可查看成绩和解析。', { 0: examAnswers(items, examDrafts).length, 1: items.length })}</AlertDialogDescription>
+              </AlertDialogHeader>
+              {bankQuery.submitExam.isError && <p role="alert" className="text-sm text-destructive">
+                {t('交卷失败，作答已保留，请重试。')}
+              </p>}
+              <AlertDialogFooter>
+                <AlertDialogCancel disabled={bankQuery.submitExam.isPending}>{t('取消')}</AlertDialogCancel>
+                <MorphButton type="button" status={bankQuery.submitExam.isPending ? 'loading' : bankQuery.submitExam.isError ? 'error' : 'idle'}
+                  disabled={busy} idleLabel={t('确认交卷')} loadingLabel={t('正在批改…')} errorLabel={t('重试交卷')} onClick={submitExam} />
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
         </div>}
         <div className="qbank-layout" data-sheet-open={!examSummary && !mobile && sheetOpen && items.length > 0}>
           <div className="qbank-reading" ref={scroll}>
@@ -332,7 +386,7 @@ export function QuestionBankModal({ projectId, bankId, title, onClose, onSelectS
                 <button className="um-agent-button" type="button" onClick={() => void bankQuery.detail.refetch()}>{t('重试')}</button>
               </div>}
               {bank && (examSummary ? <ExamSummaryView exam={exam} recentExams={bank.recent_exams} items={items}
-                onReview={id => { selectQuestion(id); setReview(true); }} onSelect={setExam} onRestart={startExam}
+                onReview={id => { jumpToQuestion(id); setReview(true); }} onSelect={setExam} onRestart={startExam}
                 canStart={items.length > 0 && !processing} busy={busy} />
                 : <>
                   {mode !== 'exam' && items.length > 0 && <div className="qbank-filters">
@@ -358,7 +412,9 @@ export function QuestionBankModal({ projectId, bankId, title, onClose, onSelectS
                     }}>{t('重刷错题')}</button>}
                   </div>}
                   {examReview && <button type="button" className="um-agent-button" onClick={() => setReview(false)}><ArrowLeft size={16} />{t('返回成绩单')}</button>}
-                  {item ? <>
+                  {item && deletion.pending?.id === item.id
+                    ? <DeferredDelete state={deletion.pending} onUndo={deletion.undo} />
+                    : item ? <>
                     <div className="qbank-position">
                       {index >= 0 && <span>{t('第 {0} / {1} 题', { 0: index + 1, 1: viewItems.length })}</span>}
                       {mode === 'practice' && <label><input type="checkbox" checked={autoNext} onChange={event => {
@@ -366,7 +422,7 @@ export function QuestionBankModal({ projectId, bankId, title, onClose, onSelectS
                         if (!event.target.checked) window.clearTimeout(autoAdvance.current);
                       }} />{t('答对自动跳下一题')}</label>}
                     </div>
-                    <QuestionCard key={item.id} item={item}>
+                    <QuestionCard key={item.id} item={item} highlighted={jump?.id === item.id}>
                       {!examActive && !item.has_official_answer && !readOnly && <p className="qbank-badge" data-tone="warning">{t('原卷未附标准答案')}</p>}
                       <QuestionAnswerInput item={item} value={value} official={official} showResult={readOnly} readOnly={readOnly}
                         disabled={busy || (examActive && clock.startedAt === null)} exam={examActive} onChange={changeAnswer} onSubmit={grade} />
@@ -405,9 +461,15 @@ export function QuestionBankModal({ projectId, bankId, title, onClose, onSelectS
                             setEditorId(item.id);
                           }}><NotePencil size={16} />{t('纠错编辑')}</button>
                         </div>
-                        <QuestionNote note={item.progress.user_note} busy={busy} onSave={user_note => bankQuery.edit.mutate({ id: item.id, body: { user_note } }, {
-                          onError: cause => reportError(cause, '备注未保存，请重试。'),
-                        })} />
+                        <QuestionNote note={item.progress.user_note} busy={busy} onSave={async user_note => {
+                          try {
+                            await bankQuery.edit.mutateAsync({ id: item.id, body: { user_note } });
+                            return true;
+                          } catch (cause) {
+                            reportError(cause, '备注未保存，请重试。');
+                            return false;
+                          }
+                        }} />
                       </>}
                     </QuestionCard>
                   </> : <p className="qbank-empty">{t(items.length ? '没有符合筛选条件的题目' : processing ? '正在等待首批题目' : '题库暂无题目')}</p>}
@@ -453,15 +515,19 @@ export function QuestionBankModal({ projectId, bankId, title, onClose, onSelectS
           }}
           onDelete={() => {
             setEditorError(undefined);
-            bankQuery.remove.mutate(editorItem.id, {
-              onSuccess: () => {
-                setEditorId(undefined);
+            setEditorId(undefined);
+            window.clearTimeout(autoAdvance.current);
+            setCurrentId(editorItem.id);
+            deletion.schedule(editorItem.id, t('第 {0} 题', { 0: editorItem.number_label || editorItem.order_index + 1 }), async () => {
+              try {
+                await bankQuery.remove.mutateAsync(editorItem.id);
                 selectQuestion((next ?? prior)?.id);
-              },
-              onError: cause => setEditorError(normalizeApiError(cause, t('删除失败，请重试。')).message),
+              } catch (cause) {
+                reportError(cause, '删除失败，请重试。');
+              }
             });
           }} />}
-        {leaveExam && <QuestionBankConfirm title={t('退出本场模考？')} description={t('本场尚未交卷的作答将被清除。')}
+        {leaveExam && <QuestionBankConfirm destructive title={t('退出本场模考？')} description={t('本场尚未交卷的作答将被清除。')}
           action={t('退出模考')} onCancel={() => setLeaveExam(undefined)} onConfirm={() => {
             setClock(undefined);
             setExamDrafts({});

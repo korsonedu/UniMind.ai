@@ -1,12 +1,17 @@
+import { DeferredDelete, useDeferredDelete } from '@/components/ui/deferred-delete';
 import { useState } from 'react';
 import { ArrowUpRight, Exam, PencilSimple, Trash } from '@phosphor-icons/react';
 import { toast } from 'sonner';
 import { t } from '@/i18n';
+import { Button } from '@/components/ui/button';
+import { MorphButton } from '@/components/ui/morph-button';
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
 import { normalizeApiError } from '@/lib/apiError';
 import { useWorkbenchQuestionBanks } from '@/lib/workbenchQuestionBankApi';
 import type { ProjectQuestionBankSummary } from '@/types/workbench';
 import { QuestionBankExport, QuestionBankProgress } from './QuestionBankControls';
-import { QuestionBankConfirm, QuestionBankDialog } from './QuestionBankDialog';
+import { QuestionBankConfirm } from './QuestionBankDialog';
 
 function RenameDialog({ bank, busy, error, onSave, onClose }: {
   bank: ProjectQuestionBankSummary;
@@ -16,22 +21,25 @@ function RenameDialog({ bank, busy, error, onSave, onClose }: {
   onClose: () => void;
 }) {
   const [title, setTitle] = useState(bank.title);
-  return <QuestionBankDialog title={t('重命名题库')} busy={busy} onClose={onClose}>
-    <form className="qbank-form" onSubmit={event => {
-      event.preventDefault();
-      if (!busy && title.trim()) onSave(title.trim());
-    }}>
-      <label className="qbank-field">{t('题库名称')}<input className="um-wb-studio-input" value={title} maxLength={240} required
-        disabled={busy} onChange={event => setTitle(event.target.value)} /></label>
-      {error && <p className="um-wb-error" role="alert">{error}</p>}
-      <footer className="qbank-dialog-actions">
-        <button type="button" className="um-agent-button" disabled={busy} onClick={onClose}>{t('取消')}</button>
-        <button type="submit" className="um-agent-button um-agent-button-primary" disabled={busy || !title.trim() || title.trim() === bank.title}>
-          {t('保存修改')}
-        </button>
-      </footer>
-    </form>
-  </QuestionBankDialog>;
+  return <Dialog open onOpenChange={open => { if (!open && !busy) onClose(); }}>
+    <DialogContent compact showClose={!busy} aria-describedby={undefined}>
+      <DialogHeader><DialogTitle className="text-lg">{t('重命名题库')}</DialogTitle></DialogHeader>
+      <form onSubmit={event => {
+        event.preventDefault();
+        if (!busy && title.trim()) onSave(title.trim());
+      }}>
+        <Input autoFocus aria-label={t('题库名称')} value={title} maxLength={240} required
+          className="mb-5" disabled={busy} onChange={event => setTitle(event.target.value)} />
+        {error && <p className="mb-3 text-sm text-destructive" role="alert">{error}</p>}
+        <DialogFooter>
+          <Button type="button" variant="outline" disabled={busy} onClick={onClose}>{t('取消')}</Button>
+          <MorphButton type="submit" status={busy ? 'loading' : error ? 'error' : 'idle'}
+            disabled={!title.trim() || title.trim() === bank.title} idleLabel={t('保存修改')}
+            loadingLabel={t('保存中…')} errorLabel={t('重试保存')} />
+        </DialogFooter>
+      </form>
+    </DialogContent>
+  </Dialog>;
 }
 
 export function QuestionBankSection({ projectId, banks, onOpen }: {
@@ -42,6 +50,7 @@ export function QuestionBankSection({ projectId, banks, onOpen }: {
   const [rename, setRename] = useState<ProjectQuestionBankSummary>();
   const [renameError, setRenameError] = useState<string>();
   const busy = banks.patch.isPending || banks.remove.isPending;
+  const deletion = useDeferredDelete(projectId);
   const reportError = (cause: unknown, message: string) => toast.error(normalizeApiError(cause, t(message)).message);
 
   return <section className="um-wb-studio-section">
@@ -50,7 +59,9 @@ export function QuestionBankSection({ projectId, banks, onOpen }: {
     {banks.list.isError && <button type="button" className="um-agent-button" onClick={() => void banks.list.refetch()}>{t('题库列表读取失败，重试')}</button>}
     {banks.list.data?.length === 0 && <p className="um-wb-muted">{t('暂无电子题库')}</p>}
     {banks.list.data && banks.list.data.length > 0 && <ul className="qbank-list">
-      {banks.list.data.map(bank => <li key={bank.id}>
+      {banks.list.data.map(bank => deletion.pending?.id === bank.id
+        ? <li key={bank.id} className="qbank-undo-row"><DeferredDelete state={deletion.pending} onUndo={deletion.undo} /></li>
+        : <li key={bank.id}>
         <button className="qbank-list-title" type="button" onClick={event => onOpen(bank, event.currentTarget)}>
           <Exam size={17} /><span>{bank.title}</span><ArrowUpRight size={14} />
         </button>
@@ -68,9 +79,10 @@ export function QuestionBankSection({ projectId, banks, onOpen }: {
             setRenameError(undefined);
           }}><PencilSimple size={17} /></button>
           <QuestionBankExport projectId={projectId} bank={bank} />
-          <QuestionBankConfirm title={t('删除这份电子题库？')} description={bank.title} action={t('删除')}
-            onConfirm={() => banks.remove.mutate(bank.id, { onError: cause => reportError(cause, '删除失败，请重试。') })}>
-            <button className="um-agent-icon-button" type="button" disabled={busy} aria-label={t('删除')} title={t('删除')}><Trash size={17} /></button>
+          <QuestionBankConfirm destructive title={t('删除这份电子题库？')} description={`${bank.title} ${t('确认后可在 5 秒内撤销。')}`} action={t('删除')}
+            onConfirm={() => deletion.schedule(bank.id, bank.title, () =>
+              banks.remove.mutateAsync(bank.id).catch(cause => reportError(cause, '删除失败，请重试。')))}>
+            <button className="um-agent-icon-button" type="button" disabled={busy || !!deletion.pending} aria-label={t('删除')} title={t('删除')}><Trash size={17} /></button>
           </QuestionBankConfirm>
         </div>
       </li>)}

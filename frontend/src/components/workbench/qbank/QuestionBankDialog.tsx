@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import * as AlertDialog from '@radix-ui/react-alert-dialog';
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from '@/components/ui/alert-dialog';
 import * as Dialog from '@radix-ui/react-dialog';
 import { X } from '@phosphor-icons/react';
 import { t } from '@/i18n';
@@ -26,26 +26,26 @@ export function QuestionBankDialog({ title, description, busy, onClose, children
   </Dialog.Root>;
 }
 
-export function QuestionBankConfirm({ title, description, action, onConfirm, children, onCancel }: {
+export function QuestionBankConfirm({ title, description, action, onConfirm, children, onCancel, destructive }: {
   title: string;
   description: string;
   action: string;
   onConfirm: () => void;
   children?: ReactNode;
   onCancel?: () => void;
+  destructive?: boolean;
 }) {
-  return <AlertDialog.Root open={children ? undefined : true} onOpenChange={open => { if (!open) onCancel?.(); }}>
-    {children && <AlertDialog.Trigger asChild>{children}</AlertDialog.Trigger>}
-    <AlertDialog.Portal>
-      <AlertDialog.Overlay className="qbank-overlay qbank-confirm-overlay" />
-      <AlertDialog.Content className="um-native-agent qbank-dialog qbank-confirm">
-        <AlertDialog.Title>{title}</AlertDialog.Title>
-        <AlertDialog.Description className="um-wb-muted">{description}</AlertDialog.Description>
-        <footer className="qbank-dialog-actions">
-          <AlertDialog.Cancel className="um-agent-button">{t('取消')}</AlertDialog.Cancel>
-          <AlertDialog.Action className="um-agent-button um-agent-button-primary" onClick={onConfirm}>{action}</AlertDialog.Action>
-        </footer>
-      </AlertDialog.Content>
-    </AlertDialog.Portal>
-  </AlertDialog.Root>;
+  return <AlertDialog open={children ? undefined : true} onOpenChange={open => { if (!open) onCancel?.(); }}>
+    {children && <AlertDialogTrigger asChild>{children}</AlertDialogTrigger>}
+    <AlertDialogContent>
+      <AlertDialogHeader>
+        <AlertDialogTitle>{title}</AlertDialogTitle>
+        <AlertDialogDescription>{description}</AlertDialogDescription>
+      </AlertDialogHeader>
+      <AlertDialogFooter>
+        <AlertDialogCancel>{t('取消')}</AlertDialogCancel>
+        <AlertDialogAction variant={destructive ? 'destructive' : 'default'} onClick={onConfirm}>{action}</AlertDialogAction>
+      </AlertDialogFooter>
+    </AlertDialogContent>
+  </AlertDialog>;
 }

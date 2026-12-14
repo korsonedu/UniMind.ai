@@ -1,5 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { MarkdownContent } from '@/components/MarkdownContent';
+import { MorphButton } from '@/components/ui/morph-button';
+import { CircleNotch } from '@phosphor-icons/react';
 import type { ZenAssessmentResult } from '@/hooks/useZenBlockAssessment';
 import { t, useLocale } from '@/i18n';
 import type { LearningTask } from '@/lib/projectLearning';
@@ -84,7 +86,7 @@ function QuestionView({
     heading.current?.focus({ preventScroll: true });
   }, []);
 
-  return <div className="stage-scene">
+  return <div className="stage-scene zen-assessment-question" data-motion-reveal="fade">
     <div className="zen-assessment-original">
       {question.knowledgePoint && <p className="stage-kicker">{question.knowledgePoint}</p>}
       <h2 className="zen-assessment-sr-heading" ref={heading} tabIndex={-1}>{t('本题题干')}</h2>
@@ -98,7 +100,7 @@ function QuestionView({
 
           return <button
             key={key} type="button" className="zen-assessment-option"
-            aria-pressed={selected} data-result={result} disabled={locked}
+            aria-pressed={selected} aria-busy={selected && pending && !feedback || undefined} data-result={result} disabled={locked}
             onClick={() => {
               setAnswer(option);
               onAnswer(option);
@@ -106,6 +108,9 @@ function QuestionView({
           >
             <span className="zen-assessment-option-key shrink-0 whitespace-nowrap">{key}.</span>
             <MarkdownContent className="zen-assessment-option-text" content={processMathContent(option)} />
+            {selected && pending && !feedback && <span className="zen-assessment-option-pending">
+              <CircleNotch size={15} className="motion-safe:animate-spin" aria-hidden="true" />{t('正在判分…')}
+            </span>}
           </button>;
         })}
       </div> : <form className="zen-assessment-answer" onSubmit={event => {
@@ -118,13 +123,13 @@ function QuestionView({
           value={feedback?.userAnswer ?? answer} disabled={locked}
           onChange={event => setAnswer(event.target.value)}
         />
-        {!feedback && <button type="submit" className="stage-primary accent" disabled={locked || !answer.trim()}>
-          {t('提交答案')}
-        </button>}
+        {!feedback && <MorphButton type="submit" className="stage-primary accent"
+          status={pending ? 'loading' : error ? 'error' : 'idle'} disabled={!answer.trim()}
+          idleLabel={t('提交答案')} loadingLabel={t('正在判分…')} errorLabel={t('重试提交')} />}
       </form>}
     </div>
 
-    {pending && <p role="status" className="zen-assessment-status">{t('正在判分…')}</p>}
+    <span role="status" className="sr-only">{pending && !feedback ? t('正在判分…') : ''}</span>
     {error && <p role="alert" className="zen-assessment-error">{error}</p>}
 
     {feedback && <>
@@ -211,7 +216,7 @@ export function ZenBlockAssessment(props: ZenBlockAssessmentProps) {
     <div className="stage-wrap">
       {props.status === 'loading' && <div role="status" className="zen-assessment-loading">
         <p>{t('正在为你准备本块检测题…')}</p>
-        <div className="zen-assessment-skeleton" aria-hidden="true"><span /><span /><span /></div>
+        <div className="zen-assessment-skeleton" aria-hidden="true"><span /><span /><span /><span /></div>
       </div>}
       {props.status === 'error' && <div className="stage-scene">
         <p role="alert" className="zen-assessment-error">{props.error}</p>

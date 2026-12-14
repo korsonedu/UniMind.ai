@@ -6,6 +6,7 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, ArrowRight, Check, Spinner, CaretLeft, Target, Clock } from '@phosphor-icons/react';
 import api from '@/lib/api';
 import { MarkdownContent } from '@/components/MarkdownContent';
+import { MorphButton } from '@/components/ui/morph-button';
 import { WorkspaceToolbar } from '@/components/WorkspaceToolbar';
 import { useLearningSession } from '@/hooks/useLearningSession';
 import { cachePractice, getCachedPractice, offlineCacheSupported } from '@/lib/offlineData';
@@ -262,7 +263,7 @@ const PracticeSessionContent: React.FC<{ sessionId?: string }> = ({ sessionId })
   }, [submissionPending, phase, checkSubmission]);
 
   const handleSubmit = async () => {
-    if (offline || submissionPending || !sessionId) return;
+    if (phase !== 'answering' || offline || submissionPending || !sessionId) return;
     localStorage.setItem(pendingKey, '1');
     setSubmissionPending(true);
     setError('');
@@ -402,19 +403,7 @@ const PracticeSessionContent: React.FC<{ sessionId?: string }> = ({ sessionId })
     );
   }
 
-  // ── Submitting Phase ─────────────────────────────────
-  if (phase === 'submitting') {
-    return (
-      <div className="um-xy-practice-shell h-full min-h-0 bg-white flex items-center justify-center">
-        <div className="text-center">
-          <Spinner className="w-10 h-10 animate-spin text-stone-400 mx-auto mb-4" />
-          <p className="text-stone-500">{t('正在批改...')}</p>
-        </div>
-      </div>
-    );
-  }
-
-  // ── Answering Phase ──────────────────────────────────
+  const submitting = phase === 'submitting';
   const current = questions[currentIdx];
   const isLast = currentIdx === questions.length - 1;
 
@@ -437,6 +426,7 @@ const PracticeSessionContent: React.FC<{ sessionId?: string }> = ({ sessionId })
         <div className="flex items-center justify-between px-4 py-3 border-b border-stone-100 shrink-0">
           <button
             onClick={() => navigate('/xiaoyu')}
+            disabled={submitting}
             className="flex items-center gap-1 text-stone-400 hover:text-stone-600 text-sm"
           >
             <CaretLeft className="w-4 h-4" />
@@ -457,7 +447,7 @@ const PracticeSessionContent: React.FC<{ sessionId?: string }> = ({ sessionId })
       </div>
 
       {offline && <div className="mx-4 mt-3 rounded-xl bg-amber-50 px-4 py-2 text-xs leading-5 text-amber-700" role="status">{t('离线只读：可查看已缓存的题目和结果，暂不能作答或提交。')}</div>}
-      {(error || submissionPending) && <div className="mx-4 mt-3 text-sm text-muted-foreground" role="status">
+      {!submitting && (error || submissionPending) && <div className="mx-4 mt-3 text-sm text-muted-foreground" role="status">
         {error || t('上次提交结果待确认。')}
         {submissionPending && <button type="button" className="ml-2 min-h-11 underline" onClick={() => void checkSubmission()}>{t('检查提交结果')}</button>}
       </div>}
@@ -492,7 +482,7 @@ const PracticeSessionContent: React.FC<{ sessionId?: string }> = ({ sessionId })
                   <button
                     key={i}
                     type="button"
-                    disabled={offline}
+                    disabled={offline || submitting}
                     aria-pressed={isSelected}
                     onClick={() => selectOption(current.id, opt)}
                     className={`um-xy-practice-option w-full text-left px-4 py-3 rounded-xl border transition-all disabled:cursor-not-allowed disabled:opacity-70 ${
@@ -512,7 +502,7 @@ const PracticeSessionContent: React.FC<{ sessionId?: string }> = ({ sessionId })
           ) : (
             <textarea
               value={answers[current.id] || ''}
-              disabled={offline}
+              disabled={offline || submitting}
               onChange={(e) => setTextAnswer(current.id, e.target.value)}
               placeholder={offline ? t('离线只读') : t('输入你的答案...')}
               rows={5}
@@ -528,7 +518,7 @@ const PracticeSessionContent: React.FC<{ sessionId?: string }> = ({ sessionId })
           <button
             type="button"
             onClick={() => setCurrentIdx(currentIdx - 1)}
-            disabled={currentIdx === 0}
+            disabled={currentIdx === 0 || submitting}
             className="um-xy-practice-nav-btn flex items-center gap-1.5 px-3 py-2 text-sm text-stone-500 disabled:text-stone-300 disabled:cursor-not-allowed hover:text-stone-700"
           >
             <ArrowLeft className="w-4 h-4" />
@@ -542,6 +532,7 @@ const PracticeSessionContent: React.FC<{ sessionId?: string }> = ({ sessionId })
                 type="button"
                 aria-label={t('第 {0} 题', { 0: i + 1 })}
                 onClick={() => setCurrentIdx(i)}
+                disabled={submitting}
                 data-current={i === currentIdx ? 'true' : undefined}
                 data-answered={answers[questions[i].id]?.trim() ? 'true' : undefined}
                 className={`um-xy-practice-dot w-2 h-2 rounded-full transition-all ${
@@ -556,14 +547,11 @@ const PracticeSessionContent: React.FC<{ sessionId?: string }> = ({ sessionId })
           </div>
 
           {isLast ? (
-            <button
-              type="button"
-              onClick={handleSubmit}
-              disabled={offline || submissionPending || !allAnswered}
-              className="um-xy-practice-submit flex items-center gap-1.5 px-4 py-2 text-sm font-medium bg-stone-900 text-white rounded-lg disabled:bg-stone-300 disabled:cursor-not-allowed hover:bg-stone-800 transition-colors"
-            >
-              <Check className="w-4 h-4" />
-              {t('提交')}</button>
+            <MorphButton type="button" onClick={handleSubmit} disabled={offline || submissionPending || !allAnswered}
+              className="um-xy-practice-submit gap-1.5 px-4 py-2 text-sm font-medium rounded-lg"
+              status={submitting ? 'loading' : error && !submissionPending ? 'error' : 'idle'}
+              idleLabel={<><Check className="w-4 h-4" aria-hidden="true" />{t('提交')}</>}
+              loadingLabel={t('正在批改…')} errorLabel={t('重试提交')} />
           ) : (
             <button
               type="button"

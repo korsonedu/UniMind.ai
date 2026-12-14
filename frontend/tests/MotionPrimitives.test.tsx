@@ -1,6 +1,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { LearningMemoryConnections } from '@/components/LearningMemoryConnections';
+import { setLocale } from '@/i18n';
+import api from '@/lib/api';
 import { prefersReducedMotion } from '@/lib/motion';
 import { OdometerNumber } from '@/components/ui/odometer-number';
 import { SegmentedControl } from '@/components/ui/segmented-control';
@@ -182,4 +186,39 @@ describe('Motion Primitives', () => {
     fireEvent.click(midBtn);
     expect(onSelectMid).toHaveBeenCalledTimes(1);
   });
+});
+
+it('复制本地演示 MCP 凭证后可确认收起并移除凭证内容', async () => {
+  setLocale('zh-CN');
+  const sample = 'demo_motion_only_fictional_credential';
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  const clipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+  const scrollIntoView = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView');
+  Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: vi.fn() });
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+  const get = vi.spyOn(api, 'get').mockResolvedValue({ data: [] });
+  const post = vi.spyOn(api, 'post').mockResolvedValue({ data: { token: sample } });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const view = render(<QueryClientProvider client={client}><LearningMemoryConnections /></QueryClientProvider>);
+  try {
+    fireEvent.change(screen.getByLabelText('连接名称'), { target: { value: '本地动效验证' } });
+    fireEvent.click(screen.getByRole('button', { name: '创建连接凭证', exact: true }));
+    const issued = await screen.findByRole('region', { name: '一次性连接凭证' });
+    fireEvent.click(within(issued).getByRole('button', { name: '复制 Bearer 凭证' }));
+    expect(await within(issued).findByRole('button', { name: '已复制 Bearer 凭证' })).toBeTruthy();
+    expect(writeText).toHaveBeenCalledWith(sample);
+    fireEvent.click(within(issued).getByRole('button', { name: '我已保存，完成' }));
+    expect(issued.querySelector('[data-vanished="true"]')).toBeTruthy();
+    await waitFor(() => expect(screen.queryByRole('region', { name: '一次性连接凭证' })).toBeNull(), { timeout: 1800 });
+  } finally {
+    view.unmount();
+    get.mockRestore();
+    post.mockRestore();
+    vi.unstubAllGlobals();
+    if (scrollIntoView) Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', scrollIntoView);
+    else Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
+    if (clipboard) Object.defineProperty(navigator, 'clipboard', clipboard);
+    else Reflect.deleteProperty(navigator, 'clipboard');
+  }
 });

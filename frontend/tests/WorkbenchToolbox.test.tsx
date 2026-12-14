@@ -205,7 +205,8 @@ it('工具卡之后保留题库和生成记录，导读可保存并打开个人�
   fireEvent.click(record);
   expect(toolbox.getByText(guide.content_markdown)).toBeTruthy();
   fireEvent.click(toolbox.getByRole('button', { name: '保存为个人笔记' }));
-  expect((await toolbox.findByRole('link', { name: '打开个人笔记' })).getAttribute('href')).toBe('/notes/41');
+  expect((await toolbox.findByRole<HTMLButtonElement>('button', { name: '已保存' })).disabled).toBe(true);
+  expect((await toolbox.findByRole('link', { name: '打开个人笔记' }, { timeout: 2500 })).getAttribute('href')).toBe('/notes/41');
   expect(get).toHaveBeenCalledWith('/notes/lookup/', expect.objectContaining({ params: { ids: '41' } }));
   expect(get.mock.calls.map(([url]) => url)).not.toContain('/ai/projects/8/notes/');
   fireEvent.click(toolbox.getByRole('button', { name: '返回工具箱' }));

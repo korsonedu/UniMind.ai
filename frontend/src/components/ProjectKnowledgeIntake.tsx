@@ -2,7 +2,10 @@ import { useId, useMemo, useRef, useState, type Dispatch, type SetStateAction } 
 import { CaretDown, X } from '@phosphor-icons/react';
 import { KnowledgeBuildProgress } from '@/components/KnowledgeBuildProgress';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
-import { AddSourceDialog, type SourcePickerTab } from '@/components/workbench/AddSourceDialog';
+import { AddSourceDialog, SourceUploadProgress, type SourcePickerTab } from '@/components/workbench/AddSourceDialog';
+import { MorphButton } from '@/components/ui/morph-button';
+import { useChipExit } from '@/components/ui/use-chip-exit';
+import { useFileDrop } from '@/components/workbench/useFileDrop';
 import { XiaoYuComposerMark } from '@/components/XiaoYuComposerMark';
 import { useTypewriter } from '@/hooks/useTypewriter';
 import { t, useLocale } from '@/i18n';
@@ -62,7 +65,7 @@ function IntakeChoice<Value extends string>({ label, options, value, onChange, d
       <DropdownMenuTrigger asChild>
         <button ref={trigger} type="button" className={toolButton} disabled={disabled}
           aria-label={selectedLabel ? `${t(label)} · ${selectedLabel}` : t(label)}>
-          {selectedLabel ?? t(label)}<CaretDown size={11} aria-hidden="true" />
+          <span key={value ?? ''} data-motion-reveal={value ? 'fade' : undefined}>{selectedLabel ?? t(label)}</span><CaretDown size={11} aria-hidden="true" />
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent className="um-native-menu um-project-intake-menu" align="end" sideOffset={8} aria-label={t(label)}>
@@ -72,8 +75,10 @@ function IntakeChoice<Value extends string>({ label, options, value, onChange, d
         </DropdownMenuRadioGroup>
       </DropdownMenuContent>
     </DropdownMenu>
-    {selectedLabel && <button type="button" className={removeButton} disabled={disabled}
-      aria-label={t('移除 {0}', { 0: t(label) })} onClick={() => { onChange(undefined); trigger.current?.focus(); }}><X size={12} aria-hidden="true" /></button>}
+    <span className="um-intake-choice-clear" data-visible={!!selectedLabel} inert={!selectedLabel}>
+      <span><button type="button" className={removeButton} disabled={disabled || !selectedLabel}
+        aria-label={t('移除 {0}', { 0: t(label) })} onClick={() => { onChange(undefined); trigger.current?.focus(); }}><X size={12} aria-hidden="true" /></button></span>
+    </span>
   </div>;
 }
 
@@ -156,6 +161,8 @@ export function ProjectKnowledgeIntake({
   const [sourceError, setSourceError] = useState('');
   const [sourceTab, setSourceTab] = useState<SourcePickerTab>();
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
+  const [addedIds, setAddedIds] = useState<string[]>([]);
+  const sourceChips = useChipExit(selected, project.project_id);
   const sourceActions = useWorkbenchSourceActions(project.project_id);
   const { list, hasActiveBuilds, pollError, create, resume, cancel } = motherTrees;
   const preparing = list.data?.find(tree => tree.status === 'PENDING' || tree.status === 'RUNNING');
@@ -204,6 +211,7 @@ export function ProjectKnowledgeIntake({
           await sourceActions.mutateAsync({ type: 'patch', sourceId: source.id, patch: { is_selected: true } });
         }
       }
+      setAddedIds(added.filter(source => !selected.some(row => row.id === source.id)).map(source => source.id));
       return added;
     } catch (error) {
       setSourceError(formatApiErrorToast(error, t('资料操作失败，请重试。')));
@@ -237,12 +245,28 @@ export function ProjectKnowledgeIntake({
     }
   };
 
+  const drop = useFileDrop(async files => {
+    const pdfs = files.filter(file => file.name.toLowerCase().endsWith('.pdf'));
+    if (!pdfs.length) {
+      setSourceError(t('这个区域支持拖入 PDF。其他文件可通过「添加资料」上传。'));
+      return;
+    }
+    setUploadProgress(0);
+    try {
+      await attachToTopic({ type: 'upload', files: pdfs, onProgress: setUploadProgress });
+    } finally {
+      setUploadProgress(null);
+    }
+  }, !sources || busy);
+
   const unselectSource = async (sourceId: string) => {
     setSourceError('');
     try {
       await sourceActions.mutateAsync({ type: 'patch', sourceId, patch: { is_selected: false } });
+      return true;
     } catch (error) {
       setSourceError(formatApiErrorToast(error, t('资料操作失败，请重试。')));
+      return false;
     }
   };
 
@@ -256,18 +280,10 @@ export function ProjectKnowledgeIntake({
       if (link) void addVideo(link, true);
       else build(subject, selected);
     }}>
-      <div className="um-agent-roomy-composer relative flex flex-col justify-between gap-2 rounded-2xl border border-[var(--um-color-border)] bg-[var(--um-color-field)] p-2.5 shadow-sm transition-colors focus-within:border-[var(--um-color-text-muted)]"
-        onDragOver={event => {
-          if (!sources || !event.dataTransfer.types.includes('Files')) return;
-          event.preventDefault();
-          event.dataTransfer.dropEffect = busy ? 'none' : 'copy';
-        }} onDrop={event => {
-          if (!sources || !event.dataTransfer.files.length) return;
-          event.preventDefault();
-          const files = Array.from(event.dataTransfer.files).filter(file => file.name.toLowerCase().endsWith('.pdf'));
-          if (files.length) void attachToTopic({ type: 'upload', files, onProgress: () => undefined });
-        }}>
+      <div className="um-agent-roomy-composer um-file-drop-target relative flex flex-col justify-between gap-2 rounded-2xl border border-[var(--um-color-border)] bg-[var(--um-color-field)] p-2.5 shadow-sm transition-colors focus-within:border-[var(--um-color-text-muted)]"
+        {...(sources ? drop : {})}>
         <XiaoYuComposerMark />
+        {drop['data-file-drag-active'] && <span className="um-file-drop-intake-hint">{t('松开以上传 PDF')}</span>}
         <label htmlFor={`${id}-subject`} className="sr-only">{t('学习主题')}</label>
         <textarea id={`${id}-subject`} rows={2} className="um-project-intake-input min-w-0 resize-none bg-transparent px-2 py-1.5 text-[var(--um-color-text)] placeholder:text-[var(--um-color-text-muted)]"
           placeholder={animatePrompt ? placeholder : prompts[0]}
@@ -288,12 +304,15 @@ export function ProjectKnowledgeIntake({
         <div className="flex min-w-0 flex-wrap items-center justify-end gap-1.5 text-xs text-[var(--um-color-text-muted)]">
           <IntakeChoice label="学习目标" options={goals} value={intent} onChange={setIntent} disabled={busy} />
           <IntakeChoice label="已有基础" options={experience} value={baseline} onChange={setBaseline} disabled={busy} />
-          {selected.map(source => <div key={source.id} className="inline-flex min-w-0 items-center rounded-md bg-[var(--um-color-context)]">
+          {sourceChips.rows.map(({ item: source, leaving, style }) => <div key={source.id} data-motion-chip=""
+            className="inline-flex min-w-0 items-center rounded-md bg-[var(--um-color-context)]" style={style}
+            data-chip-exiting={leaving || undefined} inert={leaving}
+            data-motion-highlight={!leaving && !sourceTab && addedIds.includes(source.id) || undefined}>
             <span title={source.title} className="max-w-36 truncate pl-2">
               {source.title}{sourceIsProcessing(source) && ` · ${t('解析中…')}`}
             </span>
             <button type="button" className={removeButton} aria-label={t('移除 {0}', { 0: source.title })}
-              disabled={busy} onClick={() => void unselectSource(source.id)}><X size={12} aria-hidden="true" /></button>
+              disabled={busy || leaving} onClick={event => sourceChips.remove(source, event.currentTarget, () => unselectSource(source.id))}><X size={12} aria-hidden="true" /></button>
           </div>)}
           {sources && <DropdownMenu modal={false}>
             <DropdownMenuTrigger asChild>
@@ -307,13 +326,14 @@ export function ProjectKnowledgeIntake({
               <DropdownMenuItem onSelect={() => { setSourceError(''); setSourceTab('course'); }}>{t('站内课程')}</DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>}
-          <button type="submit" className="um-agent-button um-agent-button-primary ml-1 whitespace-nowrap px-3"
-            disabled={busy || (!subject && !selected.length)}>
-            {t(create.isPending ? '正在创建…' : '3 秒开局 →')}
-          </button>
+          <MorphButton type="submit" className="um-agent-button um-agent-button-primary ml-1 px-3"
+            disabled={busy || (!subject && !selected.length)}
+            status={create.isPending ? 'loading' : create.isError ? 'error' : 'idle'}
+            idleLabel={t('3 秒开局 →')} loadingLabel={t('正在创建…')} errorLabel={t('重试创建')} />
         </div>
       </div>
-      {!sourceTab && sourceActions.isPending && sourceActions.variables?.type !== 'patch' && <p role="status" className="um-wb-muted text-center">{t('正在添加资料…')}</p>}
+      {!sourceTab && (uploadProgress !== null ? <SourceUploadProgress percent={uploadProgress} />
+        : sourceActions.isPending && sourceActions.variables?.type !== 'patch' && <p role="status" className="um-wb-muted text-center">{t('正在添加资料…')}</p>)}
       {!sourceTab && sourceError && <p role="alert" className="um-wb-error text-center">{sourceError}</p>}
     </form>
     {sources && <AddSourceDialog projectId={project.project_id} open={!!sourceTab} initialTab={sourceTab}
@@ -323,11 +343,10 @@ export function ProjectKnowledgeIntake({
       onUrl={url => void addSource({ type: 'import', input: { kind: 'web_url', url } })}
       onCourse={course_id => void addSource({ type: 'import', input: { kind: 'course', course_id } })} />}
     {active && <div className="grid gap-2">
-      {onStartBuild
-        ? <button type="button" className="um-agent-button justify-self-start" onClick={() => onStartBuild(active.id, false)}>
-          {t('打开图谱')}
-        </button>
-        : <KnowledgeBuildProgress build={active} />}
+      <KnowledgeBuildProgress build={active} />
+      {onStartBuild && <button type="button" className="um-agent-button justify-self-start" onClick={() => onStartBuild(active.id, false)}>
+        {t('打开图谱')}
+      </button>}
     </div>}
     {cancellable && <button type="button" className="um-agent-button justify-self-start"
       disabled={cancel.isPending || resume.isPending} onClick={() => cancel.mutate(cancellable.id)}>
@@ -343,10 +362,10 @@ export function ProjectKnowledgeIntake({
           ?? (stopped.status === 'PAUSED' ? '构建已暂停' : '构建已取消'))}</p>}
       <KnowledgeBuildProgress build={stopped} />
       <div className="um-wb-studio-tools">
-        {stopped.can_resume && <button type="button" className="um-agent-button" disabled={busy}
-          onClick={() => resume.mutate(stopped.id, { onSuccess: tree => onStartBuild?.(tree.id, false) })}>
-          {t(resume.isPending ? '正在续建…' : '断点续建')}
-        </button>}
+        {stopped.can_resume && <MorphButton type="button" className="um-agent-button" disabled={busy}
+          status={resume.variables !== stopped.id ? 'idle' : resume.isPending ? 'loading' : resume.isError ? 'error' : 'idle'}
+          idleLabel={t('断点续建')} loadingLabel={t('正在续建…')} errorLabel={t('重试续建')}
+          onClick={() => resume.mutate(stopped.id, { onSuccess: tree => onStartBuild?.(tree.id, false) })} />}
         {onRebuild && stopped.id !== initialBuild?.id && <button type="button" className="um-agent-button" disabled={busy}
           onClick={() => onRebuild(stopped)}>{t('补充需求并重建')}</button>}
       </div>

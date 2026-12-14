@@ -1,6 +1,6 @@
 import { useCallback, useId, useState, type SyntheticEvent } from 'react';
 import { ClipboardText } from '@phosphor-icons/react';
-import { toast } from 'sonner';
+import { CopyButton } from '@/components/ui/copy-button';
 import { t } from '@/i18n';
 import { useWorkbenchSourceDetail } from '@/lib/workbenchApi';
 import type { ProjectSourceChunk, ProjectSourceSummary, SourceAnchor } from '@/types/workbench';
@@ -156,16 +156,8 @@ export function InlineSourcePeekContent({
   const text = savedCitation || !liveText ? savedText : liveText;
   const cited = liveCitation ?? savedCitation;
 
-  const copy = async () => {
-    const attribution = [`《${title}》`, locator].filter(Boolean).join(' · ');
-    const quoted = (cited?.text ?? text).trim().split(/\r?\n/).map(line => `> ${line}`).join('\n');
-    try {
-      await navigator.clipboard.writeText(`${quoted}\n>\n> — ${attribution}`);
-      toast.success(t('已复制'));
-    } catch {
-      toast.error(t('复制失败，请手动选中复制。'));
-    }
-  };
+  const attribution = [`《${title}》`, locator].filter(Boolean).join(' · ');
+  const quoted = (cited?.text ?? text).trim().split(/\r?\n/).map(line => `> ${line}`).join('\n');
 
   return <>
     <header className="um-inline-source-peek-header">
@@ -195,9 +187,9 @@ export function InlineSourcePeekContent({
       </>}
     </div>
     <footer className="um-inline-source-peek-actions">
-      <button type="button" disabled={!text} onClick={() => void copy()}>
-        <ClipboardText size={15} aria-hidden="true" />{t('复制引用片段')}
-      </button>
+      <CopyButton text={text ? `${quoted}\n>\n> — ${attribution}` : ''}
+        label={<><ClipboardText size={15} aria-hidden="true" />{t('复制引用片段')}</>}
+        failureMessage={t('复制失败，请手动选中复制。')} />
       {onExpand && <button type="button" className="um-inline-source-peek-expand" onClick={() => onExpand(chunk ? {
         ...anchor, chunkId: chunk.id, chunkIndex: chunk.chunk_index,
         pageNumber: page, slideNumber: anchor.slideNumber ?? chunk.slide_number, startSeconds: seconds,
