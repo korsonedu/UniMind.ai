@@ -20,6 +20,7 @@ import type { ConversationPatch, ConversationSession } from '@/hooks/useAgentCon
 import { isPersonalWorkspace } from '@/lib/workbenchMode';
 import { useIsMobile } from '@/lib/useIsMobile';
 import { useListReflow, type ListReflowCarry } from '@/hooks/useListReflow';
+import { SegmentedHighlight } from '@/components/ui/segmented-control';
 import { captureRectsByKey, playFlipFromSnapshot } from '@/lib/motion';
 import type { ConversationProjectControls } from '@/hooks/useConversationProjects';
 
@@ -192,6 +193,7 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
   return <aside className="um-agent-sessions" aria-label={t('历史对话')}>
     <header><h2>{t('对话')}</h2>{directoryActions}</header>
     <nav ref={listRef} aria-label={t('会话列表')}>
+      <SegmentedHighlight vertical />
       <ProjectSections controls={controls} onCreateProject={sectionId => setEditing({ sectionId, name: '', instructions: initialInstructions || '', files: [], planning: !personalSpace })}>
         {(project, moveMenu, dragHandle) => {
           if (queuedDelete && 'projectId' in queuedDelete && queuedDelete.projectId === project.id)
@@ -226,7 +228,7 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
           </section>;
         }}
       </ProjectSections>
-      <div className="um-agent-section-label"><span>{t('自由对话')}</span><button type="button" className="um-agent-icon-button" data-session-new aria-label={t('新建自由对话')} title={t('新建自由对话')} onClick={() => onNew()}><Plus size={15} /></button></div>
+      <div className="um-agent-section-label" data-current={controls.projectId === null && activeSessionId == null}><span>{t('自由对话')}</span><button type="button" className="um-agent-icon-button" data-session-new aria-label={t('新建自由对话')} title={t('新建自由对话')} onClick={() => onNew()}><Plus size={15} /></button></div>
       <ul>{uncategorized.map(session => renderSession(session))}</ul>
       {!uncategorized.length && <p className="um-agent-project-hint" data-empty-free={controls.projects.length > 0 || undefined}>{t('暂无对话')}</p>}
     </nav>
