@@ -676,3 +676,81 @@ def test_chat_cites_exact_article_line_and_second_subtitle(auth_client, bot, pro
     article_ref, video_ref = done['metadata']['workbench_citations']
     assert (article_ref['chunk_id'], article_ref['line'], article_ref['chunk_line']) == (article_chunk.pk, 6, 4)
     assert video_ref['start_seconds'] == 138.25
+
+def test_ulr_library_word_summary_recovers_tool_batches_and_keeps_the_saved_document(
+    auth_client, bot, project, settings, tmp_path, monkeypatch,
+):
+    settings.UNIMIND_LEARNING_RUNTIME = 'ulr'
+    settings.UNIMIND_DSH_STATE_DIR = str(tmp_path)
+    settings.UNIMIND_CONTENT_INSTITUTION_ID = 'global'
+    monkeypatch.setattr('ai_assistant.services.dsh_xiaoyu.schedule_conversation_title', Mock())
+    monkeypatch.setattr('ai_assistant.services.dsh_xiaoyu.extract_memories_async', Mock())
+
+    project.local_folder_id = uuid4()
+    project.save(update_fields=['local_folder_id'])
+    material = add_source(project, '测试教材')
+    other = add_source(project, '测试讲义')
+    for source, text in ((material, '准备金原文'), (other, '存款限制说明')):
+        for index in range(12):
+            add_chunk(source, index, f'{text}第{index}节 ' * 160, label=f'第{index}节')
+
+    def call(name, arguments):
+        return {'id': str(uuid4()), 'type': 'function',
+                'function': {'name': name, 'arguments': json.dumps(arguments, ensure_ascii=False)}}
+
+    file_call = call('project_file', {'action': 'create', 'path': '复习摘要.docx',
+                                    'document_blocks': [{'kind': 'paragraph', 'text': '整理正文[S1#C0]'}]})
+    lookup_args = {'source_id': 'S1', 'start_chunk': 0, 'limit': 2}
+
+    def model(messages, tools, **kwargs):
+        context = json.dumps(messages, ensure_ascii=False)
+        assert '测试教材' in context and '测试讲义' in context
+        names = {tool['function']['name'] for tool in tools}
+        reasoning = ''
+        if provider.call_count == 1:
+            assert {'find_learning_tools', 'project_file'} <= names
+            requested = [file_call, call('find_learning_tools', {'group': 'resources'})]
+        elif provider.call_count == 2:
+            assert 'find_learning_tools' not in names
+            assert 'read_workbench_source_chunks' in names
+            requested = [call('read_workbench_source_chunks', lookup_args) for _ in range(2)]
+            reasoning = '处理中' * 36_000
+        else:
+            assert provider.call_count == 3
+            assert 'verified_source_excerpts' in context and '[S1#C0]' in context
+            assert len(context.encode()) < 262_144
+            requested = [file_call]
+        return {'choices': [{'finish_reason': 'tool_calls', 'message': {
+            'tool_calls': requested, 'reasoning_content': reasoning}}]}
+
+    provider = Mock(side_effect=model)
+    read = Mock(side_effect=WorkbenchGrounding.read_workbench_source_chunks)
+    monkeypatch.setattr(WorkbenchGrounding, 'read_workbench_source_chunks',
+                        lambda grounding, *args, **kwargs: read(grounding, *args, **kwargs))
+    monkeypatch.setattr(AIEngine, 'call_provider', provider)
+    def save_document(user, project_id, folder_id, arguments, *rest):
+        import base64
+        from docx import Document
+        from ai_assistant.services.runtime.project_file_tools import _word_document
+
+        path = tmp_path / '复习摘要_2.docx'
+        path.write_bytes(base64.b64decode(_word_document(arguments['document_blocks'])))
+        assert Document(path).paragraphs[0].text == '整理正文[S1#C0]'
+        return {'saved': True, 'path': path.name}
+
+    write = Mock(side_effect=save_document)
+    monkeypatch.setattr('ai_assistant.services.runtime.ulr_runtime.execute_project_file', write)
+    payload = chat_payload(bot, project, message='请把资料库的文件凝练总结成一个 docx 文件。',
+                           project_folder_id=str(project.local_folder_id),
+                           workbench_source_ids=[str(material.pk), str(other.pk)])
+    response = auth_client.post('/api/ai/chat/stream/', payload, format='json')
+    assert response.status_code == 200
+    events = asyncio.run(stream_events(response))
+    assert events[-1].get('is_error') is not True, (events, provider.call_count)
+    receipt = {'project_id': project.pk, 'folder_id': str(project.local_folder_id), 'path': '复习摘要_2.docx'}
+    assert events[-1]['metadata']['project_file_receipt'] == receipt
+    assert AIChatMessage.objects.get(pk=events[-1]['message_id']).metadata['project_file_receipt'] == receipt
+    assert [(event['batch_index'], event['batch_size']) for event in events if event.get('status') == 'running'
+            and event.get('name') == 'read_workbench_source_chunks'] == [(1, 2), (2, 2)]
+    assert provider.call_count == 3
+    assert read.call_count == write.call_count == 1

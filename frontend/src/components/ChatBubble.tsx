@@ -9,6 +9,7 @@ import { DarkroomImagePending, GeneratedImageBlock } from '@/components/Generate
 import { generatedImageStream } from '@/components/generatedImageStream';
 import { cn } from '@/lib/utils';
 import api from '@/lib/api';
+import { toast } from 'sonner';
 import { NoteSources } from '@/pages/notes/NoteSources';
 import { useSystemStore } from '@/store/useSystemStore';
 import type { WorkbenchCitation } from '@/types/workbench';
@@ -117,6 +118,15 @@ const ChatBubble: React.FC<ChatBubbleProps> = React.memo(({
   const imageStream = generatedImages && streaming && !isUser ? generatedImageStream(msg.content) : null;
 
   const showFeedback = !isUser && !isThinking && msg.content && msg.id;
+  const file = msg.metadata?.project_file_receipt as { project_id?: number; folder_id?: string; path?: string } | undefined;
+  const filePath = !isUser && !isThinking && !streaming && typeof file?.path === 'string' ? file.path : '';
+  const bridge = window.unimindDesktop?.projectFiles;
+  const projectId = file?.project_id;
+  const folderId = file?.folder_id;
+  const openFile = bridge && typeof projectId === 'number' && typeof folderId === 'string' && filePath
+    ? () => void bridge({ projectId, folderId, action: 'open', path: filePath })
+        .catch(() => toast.error(t('无法打开本地文件。')))
+    : undefined;
 
   return (
     <div
@@ -176,6 +186,12 @@ const ChatBubble: React.FC<ChatBubbleProps> = React.memo(({
             )}
           </div>
 
+          {filePath && (
+            <div className="mt-1 flex flex-wrap items-center gap-2 break-all text-xs text-muted-foreground">
+              <span>{filePath}</span>
+              {openFile && <button type="button" className="um-agent-button underline" onClick={openFile}>{t('打开文件')}</button>}
+            </div>
+          )}
           {isUser && <NoteAttachments attachments={msg.metadata?.note_attachments} />}
           {!isUser && !isThinking && <NoteSources sources={msg.metadata?.note_sources} content={msg.content} />}
           {workbench && citations.length > 0 && (

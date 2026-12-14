@@ -1017,6 +1017,8 @@ const en: Record<string, string> = {
   "立即同步": "Sync now",
   "已上传": "Uploaded",
   "打开文件": "Open file",
+  "调用 {0} 次": "{0} calls",
+  "处理项目文件": "Work with project files",
   "已保存 {0}": "Saved {0}",
   "文件夹同步失败，请重试。": "Folder sync failed. Try again.",
   "文件夹同步失败，请在资料源中重试。": "Folder sync failed. Try again in Sources.",

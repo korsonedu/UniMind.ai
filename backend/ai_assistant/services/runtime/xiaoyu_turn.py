@@ -301,6 +301,8 @@ def complete_turn(request, bot, conversation_id, message, emit, *, course_contex
                     metadata['workbench_citations'] = extract_workbench_citations(content, workbench.citation_registry)
                 if citations := context_sources.pop('asset_citations', None):
                     metadata['asset_citations'] = citations
+                if file_receipt := context_sources.pop('project_file_receipt', None):
+                    metadata['project_file_receipt'] = file_receipt
                 if strategy_use_ids := context_sources.pop('strategy_use_ids', None):
                     metadata['ulr_strategy_use_ids'] = strategy_use_ids
             elif gated:
@@ -558,6 +560,7 @@ async def turn_events(request, bot, conversation_id, message, *, course_context=
                     'round': round_number, 'name': event['name'],
                     'label': '切换学习工具' if event['name'] == 'find_learning_tools' else '展示学习内容' if event['name'] == 'present_learning_visual' else '运行会话计算工具' if event['name'].startswith('session_') else generate_step_label(event['name'], {}),
                     'status': event['status'], **({'retry_of': event['retry_of']} if event.get('retry_of') else {}),
+                    **({key: event[key] for key in ('batch_index', 'batch_size')} if event.get('batch_size') else {}),
                     **({'steps_executed': event['steps_executed']} if 'steps_executed' in event else {}),
                     **({'error': event['error']} if event.get('error') else {})}
                 if event['status'] == 'running':
