@@ -1,10 +1,14 @@
 import { useEffect, useState } from 'react';
 import { Link, Navigate, useSearchParams } from 'react-router-dom';
+import type { AxiosRequestConfig } from 'axios';
 import { useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, ArrowUpRight, CheckCircle, Copy, FileVideo, FolderSimple, Key, MagnifyingGlass, Plus, UploadSimple, Users, ChartBar, TreeStructure } from '@phosphor-icons/react';
+import { MorphButton } from '@/components/ui/morph-button';
+import { Progress } from '@/components/ui/progress';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
 import { WorkspacePreviewNotice } from '@/components/settings/InstitutionServices';
 import api from '@/lib/api';
 import { useSystemStore } from '@/store/useSystemStore';
@@ -34,6 +38,7 @@ export default function InstitutionManagement() {
   const [selected, setSelected] = useState<WorkspaceCourse | null>(null);
   const [busy, setBusy] = useState(false);
   const [files, setFiles] = useState<File[]>([]);
+  const [uploadProgress, setUploadProgress] = useState<number>();
   const [moduleName, setModuleName] = useState('');
   const [inviteName, setInviteName] = useState('');
   const [courseIds, setCourseIds] = useState<number[]>([]);
@@ -44,19 +49,28 @@ export default function InstitutionManagement() {
   const [renaming, setRenaming] = useState(false);
   const [workspaceName, setWorkspaceName] = useState('');
   const [memberAction, setMemberAction] = useState<{ id: number; name: string; active: boolean } | null>(null);
-  async function mutate(path: string, body: unknown, method: 'post' | 'patch' = 'post') {
+  async function mutate(path: string, body: unknown, method: 'post' | 'patch' = 'post', config?: AxiosRequestConfig) {
     if (busy) return false;
     setBusy(true); setError('');
-    try { await api[method](`${workspacePath}${path}`, body); await client.invalidateQueries({ queryKey: ['workspace'] }); return true; }
+    try { await api[method](`${workspacePath}${path}`, body, config); await client.invalidateQueries({ queryKey: ['workspace'] }); return true; }
     catch (err) { const message = formatApiErrorToast(err, '操作失败，请重试。'); setError(message); toast.error(message); return false; }
     finally { setBusy(false); }
   }
   async function upload(event: React.FormEvent) {
     event.preventDefault();
+    if (busy) return;
     if (files.reduce((sum, file) => sum + file.size, 0) > 200 * 1024 ** 2) { setError('每批视频总大小不能超过 200 MB，请分批上传。'); return; }
     const form = new FormData();
     form.append('module', moduleName.trim()); files.forEach(file => form.append('videos', file));
-    if (await mutate('courses/', form)) { setDialog(null); setFiles([]); setModuleName(''); toast.success('已添加课程，等待内容处理'); }
+    setUploadProgress(undefined);
+    if (await mutate('courses/', form, 'post', { onUploadProgress: ({ progress }) => {
+      if (progress !== undefined) setUploadProgress(Math.min(100, Math.round(progress * 100)));
+    } })) {
+      setDialog(null);
+      setFiles([]);
+      setModuleName('');
+      toast.success('已添加课程，等待内容处理');
+    }
   }
   async function createInvite(event: React.FormEvent) {
     event.preventDefault();
@@ -95,11 +109,43 @@ export default function InstitutionManagement() {
         {tab.id === 'usage' && <div className="iw-usage-list">{data.usage.map(item => <article key={item.label}><div><h3>{item.label}</h3><span><strong>{item.used.toLocaleString()}</strong> {item.limit !== null ? ` / ${item.limit.toLocaleString()}` : ''} {item.unit}</span></div>{item.limit !== null ? <><progress value={item.used} max={item.limit} aria-label={item.label} /><p>剩余 {Math.max(0, item.limit - item.used).toLocaleString()} {item.unit}</p></> : <p>累计用量</p>}</article>)}<p className="iw-note">课程处理与学生使用分别统计。同一课程可供获授权的学生共同学习。</p></div>}
       </section>
     </div>
-    <Dialog open={renaming} onOpenChange={open => { if (!busy) setRenaming(open); }}><DialogContent><DialogHeader><DialogTitle>Workspace 名称</DialogTitle><DialogDescription>设置学生看到的空间名称，保存后会同步更新空间菜单和机构列表。</DialogDescription></DialogHeader><form onSubmit={async e => { e.preventDefault(); if (await mutate('', { workspace_id: data.workspace!.id, name: workspaceName.trim() }, 'patch')) { setRenaming(false); toast.success('Workspace 名称已更新'); } }}><label htmlFor="workspace-name">Workspace 名称</label><Input id="workspace-name" value={workspaceName} onChange={e => setWorkspaceName(e.target.value)} maxLength={100} required disabled={busy} /><div className="iw-dialog-actions"><Button type="button" variant="outline" disabled={busy} onClick={() => setRenaming(false)}>取消</Button><Button type="submit" disabled={busy || !workspaceName.trim()}>{busy ? '正在保存…' : '保存名称'}</Button></div>{error && <p className="iw-error" role="alert">{error}</p>}</form></DialogContent></Dialog>
+    <Dialog open={renaming} onOpenChange={open => { if (!busy) setRenaming(open); }}>
+      <DialogContent compact showClose={!busy}>
+        <DialogHeader>
+          <DialogTitle className="text-lg">Workspace 名称</DialogTitle>
+          <DialogDescription>设置学生看到的空间名称，保存后会同步更新空间菜单和机构列表。</DialogDescription>
+        </DialogHeader>
+        <form onSubmit={async e => { e.preventDefault(); if (await mutate('', { workspace_id: data.workspace!.id, name: workspaceName.trim() }, 'patch')) { setRenaming(false); toast.success('Workspace 名称已更新'); } }}>
+          <Input aria-label="Workspace 名称" className="mb-5" value={workspaceName} onChange={e => setWorkspaceName(e.target.value)} maxLength={100} required disabled={busy} />
+          {error && <p className="mb-3 text-sm text-destructive" role="alert">{error}</p>}
+          <DialogFooter>
+            <Button type="button" variant="outline" disabled={busy} onClick={() => setRenaming(false)}>取消</Button>
+            <Button type="submit" disabled={busy || !workspaceName.trim()}>{busy ? '正在保存…' : '保存名称'}</Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
     <Dialog open={dialog !== null} onOpenChange={open => { if (!busy && !open) { setDialog(null); setError(''); } }}><DialogContent className="iw-dialog"><DialogHeader><DialogTitle>{dialog === 'upload' ? '上传课程' : '创建邀请码'}</DialogTitle><DialogDescription>{dialog === 'upload' ? '上传视频后，平台将进行 ASR 和知识结构构建。检查处理结果后再发布。' : '学生自行注册后，输入同一个邀请码领取课程服务。'}</DialogDescription></DialogHeader>
-      {dialog === 'upload' ? <form onSubmit={e => void upload(e)}><label>所属模块<Input value={moduleName} onChange={e => setModuleName(e.target.value)} placeholder="例如：货币金融学" required maxLength={100} /></label><label className="iw-upload-zone"><UploadSimple size={30} /><strong>选择课程视频</strong><span>支持 MP4，可多选，每批总计不超过 200 MB</span><input type="file" aria-label="选择课程视频" accept="video/mp4,.mp4" multiple required onChange={e => setFiles(Array.from(e.target.files || []))} /></label>{files.map(file => <p className="iw-file-selection" key={`${file.name}-${file.size}`}>{file.name}<span>{(file.size / 1024 / 1024).toFixed(1)} MB</span></p>)}{data.demo && <p className="iw-note">本次为上传交互预览，不会上传文件或触发真实 ASR。</p>}<footer><Button variant="outline" type="button" disabled={busy} onClick={() => setDialog(null)}>取消</Button><Button disabled={busy || !files.length || !moduleName.trim()} type="submit">{busy ? '正在提交…' : '添加课程'}</Button></footer></form> : <form onSubmit={e => void createInvite(e)}><label>学习服务名称<Input value={inviteName} onChange={e => setInviteName(e.target.value)} required placeholder="例如：2027 金融基础班" maxLength={100} /></label><fieldset><legend>开通课程</legend>{published.length ? published.map(course => <label className="iw-course-check" key={course.id}><input type="checkbox" checked={courseIds.includes(course.id)} onChange={e => setCourseIds(ids => e.target.checked ? [...ids, course.id] : ids.filter(id => id !== course.id))} />{course.title}</label>) : <p>请先发布课程。</p>}</fieldset><div className="iw-form-grid"><label>最多领取人数<Input type="number" value={maxUses} min={1} max={10000} onChange={e => setMaxUses(Number(e.target.value))} required /></label><label>领取截止日期<Input type="date" value={expiry} onChange={e => setExpiry(e.target.value)} required /></label></div><label>学习服务结束日期<Input type="date" value={serviceEnd} min={expiry} onChange={e => setServiceEnd(e.target.value)} required /></label><footer><Button variant="outline" type="button" disabled={busy} onClick={() => setDialog(null)}>取消</Button><Button disabled={busy || !courseIds.length} type="submit">{busy ? '正在创建…' : '创建邀请码'}</Button></footer></form>}{error && <p className="iw-error" role="alert">{error}</p>}
+      {dialog === 'upload' ? <form onSubmit={e => void upload(e)}><label>所属模块<Input value={moduleName} onChange={e => setModuleName(e.target.value)} placeholder="例如：货币金融学" required maxLength={100} /></label><label className="iw-upload-zone"><UploadSimple size={30} /><strong>选择课程视频</strong><span>支持 MP4，可多选，每批总计不超过 200 MB</span><input type="file" aria-label="选择课程视频" accept="video/mp4,.mp4" multiple required onChange={e => setFiles(Array.from(e.target.files || []))} /></label>{files.map(file => <p className="iw-file-selection" key={`${file.name}-${file.size}`}>{file.name}<span>{(file.size / 1024 / 1024).toFixed(1)} MB</span></p>)}{data.demo && <p className="iw-note">本次为上传交互预览，不会上传文件或触发真实 ASR。</p>}
+      {busy && <Progress value={uploadProgress} aria-label="课程视频上传进度" />}
+      <footer><Button variant="outline" type="button" disabled={busy} onClick={() => setDialog(null)}>取消</Button><MorphButton type="submit" disabled={!files.length || !moduleName.trim()}
+        status={busy ? 'loading' : error ? 'error' : 'idle'}
+        idleLabel="添加课程" loadingLabel={uploadProgress === 100 ? '正在提交…' : '正在上传…'} errorLabel="重试添加" /></footer></form> : <form onSubmit={e => void createInvite(e)}><label>学习服务名称<Input value={inviteName} onChange={e => setInviteName(e.target.value)} required placeholder="例如：2027 金融基础班" maxLength={100} /></label><fieldset><legend>开通课程</legend>{published.length ? published.map(course => <label className="iw-course-check" key={course.id}><input type="checkbox" checked={courseIds.includes(course.id)} onChange={e => setCourseIds(ids => e.target.checked ? [...ids, course.id] : ids.filter(id => id !== course.id))} />{course.title}</label>) : <p>请先发布课程。</p>}</fieldset><div className="iw-form-grid"><label>最多领取人数<Input type="number" value={maxUses} min={1} max={10000} onChange={e => setMaxUses(Number(e.target.value))} required /></label><label>领取截止日期<Input type="date" value={expiry} onChange={e => setExpiry(e.target.value)} required /></label></div><label>学习服务结束日期<Input type="date" value={serviceEnd} min={expiry} onChange={e => setServiceEnd(e.target.value)} required /></label><footer><Button variant="outline" type="button" disabled={busy} onClick={() => setDialog(null)}>取消</Button><MorphButton type="submit" disabled={!courseIds.length}
+        status={busy ? 'loading' : error ? 'error' : 'idle'}
+        idleLabel="创建邀请码" loadingLabel="正在创建…" errorLabel="重试创建" /></footer></form>}{error && <p className="iw-error" role="alert">{error}</p>}
     </DialogContent></Dialog>
     <Dialog open={!!selected} onOpenChange={open => { if (!open) setSelected(null); }}><DialogContent className="iw-dialog iw-course-detail"><DialogHeader><DialogTitle>{selected?.title}</DialogTitle><DialogDescription>{selected?.module} · {selected ? statusNames[selected.status] : ''}</DialogDescription></DialogHeader>{selected?.status === 'processing' || selected?.status === 'failed' ? <p>{selected.status === 'failed' ? selected.error_message || '内容处理失败，请重试。' : '课程已添加，等待 ASR 与知识结构构建完成。'}</p> : <><h3>课程讲稿</h3><p className="iw-transcript">{selected?.transcript}</p><h3>知识结构</h3>{selected?.knowledge.map(node => <div key={node.name}><strong>{node.name}</strong><p className="iw-note">{node.children.join(' · ')}</p></div>)}</>}{data.demo && <p className="iw-note">讲稿与结构为预览样例，未执行真实转写。</p>}</DialogContent></Dialog>
-    <Dialog open={!!memberAction} onOpenChange={open => { if (!busy && !open) setMemberAction(null); }}><DialogContent><DialogHeader><DialogTitle>{memberAction?.active ? '暂停' : '恢复'}学生服务？</DialogTitle><DialogDescription>{memberAction?.name}{memberAction?.active ? '将暂停访问机构课程，账号与已有学习记录保留。' : '将恢复原有课程权限，服务期限保持不变。'}</DialogDescription></DialogHeader><div className="iw-dialog-actions"><Button variant="outline" disabled={busy} onClick={() => setMemberAction(null)}>取消</Button><Button disabled={busy} onClick={async () => { if (memberAction && await mutate(`members/${memberAction.id}/`, { active: !memberAction.active }, 'patch')) setMemberAction(null); }}>确认{memberAction?.active ? '暂停' : '恢复'}</Button></div></DialogContent></Dialog>
+    <AlertDialog open={!!memberAction} onOpenChange={open => { if (!busy && !open) setMemberAction(null); }}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>{memberAction?.active ? '暂停' : '恢复'}学生服务？</AlertDialogTitle>
+          <AlertDialogDescription>{memberAction?.name}{memberAction?.active ? '将暂停访问机构课程，账号与已有学习记录保留。' : '将恢复原有课程权限，服务期限保持不变。'}</AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel disabled={busy}>取消</AlertDialogCancel>
+          <Button disabled={busy} onClick={async () => { if (memberAction && await mutate(`members/${memberAction.id}/`, { active: !memberAction.active }, 'patch')) setMemberAction(null); }}>确认{memberAction?.active ? '暂停' : '恢复'}</Button>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   </div>;
 }

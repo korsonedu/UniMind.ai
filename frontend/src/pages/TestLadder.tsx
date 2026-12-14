@@ -28,6 +28,7 @@ import { queryKeys } from '@/lib/queryKeys';
 import { useExamActivityStore } from '@/store/useExamActivityStore';
 
 // Modularized Components
+import { MorphButton } from '@/components/ui/morph-button';
 import { AssessmentDialog } from './test-ladder/AssessmentDialog';
 
 export const TestLadder: React.FC = () => {
@@ -58,6 +59,7 @@ export const TestLadder: React.FC = () => {
   const [answers, setAnswers] = useState<Record<number, string>>({});
   const [starting, setStarting] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [submitFailed, setSubmitFailed] = useState(false);
   const [gradingMessage] = useState("");
 
 
@@ -138,12 +140,14 @@ export const TestLadder: React.FC = () => {
       setQuestions(res.data.map((q: QuizQuestion) => ({ ...q, options: normalizeOptions(q.options) })));
       setIsTestOpen(true);
       setAnswers({});
+      setSubmitFailed(false);
       setCurrentIdx(0);
     } catch (e) { toast.error(formatApiErrorToast(e, t('题目加载失败'))); }
     finally { setStarting(false); }
   };
 
   const handleSubmit = async () => {
+    if (isSubmitting) return;
     const unmasteredQuestions = questions.filter(q => !q.is_mastered);
     const answeredCount = unmasteredQuestions.filter(q => typeof answers[q.id] === 'string' && answers[q.id].trim()).length;
     if (unmasteredQuestions.length > 0 && answeredCount < unmasteredQuestions.length) {
@@ -153,6 +157,7 @@ export const TestLadder: React.FC = () => {
       setIsTestOpen(false);
       return toast.info(t('练习已结束'));
     }
+    setSubmitFailed(false);
     setIsSubmitting(true);
     try {
       const payload = unmasteredQuestions.map(q => ({ question_id: q.id, answer: answers[q.id] }));
@@ -168,6 +173,7 @@ export const TestLadder: React.FC = () => {
       setIsTestOpen(false);
       fetchGoals();
     } catch (e: unknown) {
+      setSubmitFailed(true);
       toast.error(formatApiErrorToast(e, t('提交失败')));
     } finally { setIsSubmitting(false); }
   };
@@ -242,6 +248,7 @@ export const TestLadder: React.FC = () => {
           toggleFavorite={toggleFavorite} 
           handleSubmit={handleSubmit} 
           isSubmitting={isSubmitting}
+          submitFailed={submitFailed}
           gradingMessage={gradingMessage}
         />
       </div>

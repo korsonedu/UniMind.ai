@@ -10,7 +10,7 @@ export interface SessionSidebarProps {
   thinkingIds?: string[];
   unreadIds?: ReadonlySet<string>;
   onSelect: (session: ConversationSession) => void;
-  onDelete?: (session: ConversationSession) => void;
+  onDelete?: (session: ConversationSession) => void | Promise<void>;
   onNew: () => void;
   botDisplayName: string;
   defaultExpanded?: boolean;

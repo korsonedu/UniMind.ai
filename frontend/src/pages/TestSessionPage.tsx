@@ -12,6 +12,7 @@ import { cn, processMathContent, normalizeOptions } from '@/lib/utils';
 import api from '@/lib/api';
 import { MarkdownContent } from '@/components/MarkdownContent';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { MorphButton } from '@/components/ui/morph-button';
 import { AssessmentDialog } from './test-ladder/AssessmentDialog';
 import { useLearningSession } from '@/hooks/useLearningSession';
 import { useExamActivityStore } from '@/store/useExamActivityStore';
@@ -32,6 +33,7 @@ export const TestSessionPage: React.FC = () => {
   const [currentIdx, setCurrentIdx] = useState(0);
   const [answers, setAnswers] = useState<Record<number, string>>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [submitFailed, setSubmitFailed] = useState(false);
   const [isMobile, setIsMobile] = useState(false);
   const [navOpen, setNavOpen] = useState(false);
   const [empty, setEmpty] = useState(false);
@@ -76,6 +78,7 @@ export const TestSessionPage: React.FC = () => {
         setEmpty(!response.data?.length);
         setQuestions((response.data || []).map((q: QuizQuestion) => ({ ...q, options: normalizeOptions(q.options) })));
         setAnswers({});
+        setSubmitFailed(false);
         setCurrentIdx(0);
       } catch {
         if (!controller.signal.aborted) { toast.error(t('题目加载失败')); navigate(returnPath, { replace: true }); }
@@ -127,6 +130,7 @@ export const TestSessionPage: React.FC = () => {
   };
 
   const handleSubmit = async () => {
+    if (isSubmitting) return;
     const unmasteredQuestions = questions.filter((q) => !q.is_mastered);
     const validAnswers = unmasteredQuestions.filter((q) => hasAnswer(answers[q.id]));
 
@@ -141,6 +145,7 @@ export const TestSessionPage: React.FC = () => {
       return;
     }
 
+    setSubmitFailed(false);
     setIsSubmitting(true);
     try {
       const payload = unmasteredQuestions.map((q) => ({ question_id: q.id, answer: answers[q.id] }));
@@ -155,6 +160,7 @@ export const TestSessionPage: React.FC = () => {
       toast.success(t('已提交 AI 批改'));
       navigate('/tests', { replace: true });
     } catch (e: unknown) {
+      setSubmitFailed(true);
       toast.error(formatApiErrorToast(e, t('提交失败')));
     } finally {
       setIsSubmitting(false);
@@ -199,6 +205,7 @@ export const TestSessionPage: React.FC = () => {
         toggleFavorite={toggleFavorite}
         handleSubmit={handleSubmit}
         isSubmitting={isSubmitting}
+        submitFailed={submitFailed}
         gradingMessage={isSubmitting ? t('正在提交…') : ''}
       />
     );
@@ -350,14 +357,9 @@ export const TestSessionPage: React.FC = () => {
             <span>{t('上一题')}</span>
           </button>
           {currentIdx === questions.length - 1 ? (
-            <button
-              type="button"
-              onClick={handleSubmit}
-              disabled={isSubmitting}
-              className="um-practice-session-next"
-            >
-              <span>{isSubmitting ? t('提交中...') : t('提交评分')}</span>
-            </button>
+            <MorphButton type="button" className="um-practice-session-next" onClick={handleSubmit} animateWidth={false}
+              status={isSubmitting ? 'loading' : submitFailed ? 'error' : 'idle'}
+              idleLabel={t('提交评分')} loadingLabel={t('提交中…')} errorLabel={t('重试提交')} />
           ) : (
             <button
               type="button"

@@ -64,7 +64,7 @@ export const MorphButton = React.forwardRef<HTMLButtonElement, MorphButtonProps>
 
     const statusStyle =
       status === 'success'
-        ? 'bg-[hsl(var(--unimind-green))] text-white hover:bg-[hsl(var(--unimind-green))] border-transparent'
+        ? 'border-transparent bg-[hsl(var(--unimind-green)/0.14)] text-foreground hover:bg-[hsl(var(--unimind-green)/0.18)] disabled:opacity-100 [&_svg]:text-[hsl(var(--unimind-green))]'
         : status === 'error'
           ? 'bg-[var(--um-del-bg)] text-[var(--um-del-fg)] border border-[hsl(var(--unimind-red)/0.35)] hover:bg-[var(--um-del-bg-hover)]'
           : undefined;
@@ -94,6 +94,7 @@ export const MorphButton = React.forwardRef<HTMLButtonElement, MorphButtonProps>
         ref={setRef}
         variant={variant}
         disabled={disabled || status === 'loading'}
+        aria-busy={status === 'loading' || undefined}
         data-morph-status={status}
         className={cn('overflow-hidden whitespace-nowrap', statusStyle, className)}
         {...props}

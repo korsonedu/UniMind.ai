@@ -11,6 +11,8 @@ import {
   DropdownMenuLabel,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { MorphButton, type MorphButtonStatus } from '@/components/ui/morph-button';
+import { OdometerNumber } from '@/components/ui/odometer-number';
 import { Button } from '@/components/ui/button';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { cn } from '@/lib/utils';
@@ -36,6 +38,13 @@ export const NotificationBell = () => {
   const navigate = useNavigate();
   const [isOpen, setIsOpen] = useState(false);
   const [showClearAlert, setShowClearAlert] = useState(false);
+  const [readStatus, setReadStatus] = useState<MorphButtonStatus>('idle');
+  const [countPrefix, countSuffix] = t('通知中心 ({0})').split('{0}');
+  useEffect(() => {
+    if (readStatus !== 'success') return;
+    const timer = window.setTimeout(() => setReadStatus('idle'), 900);
+    return () => window.clearTimeout(timer);
+  }, [readStatus]);
   const userId = useAuthStore(state => state.user?.id);
   const desktopNotifications = useDesktopStore(state => Boolean(window.unimindDesktop && state.state?.preferences.notifications));
   const previousUnread = useRef<number | null>(null);
@@ -83,6 +92,11 @@ export const NotificationBell = () => {
     if (open) fetchNotifications();
   };
 
+  const markAllRead = async () => {
+    if (readStatus === 'loading' || !unreadCount) return;
+    setReadStatus('loading');
+    setReadStatus(await markAsRead() ? 'success' : 'error');
+  };
   const handleItemClick = async (notif: ReturnType<typeof useNotificationStore.getState>['notifications'][number]) => {
     if (!notif.is_read) await markAsRead(notif.id);
     if (notif.link) {
@@ -112,28 +126,24 @@ export const NotificationBell = () => {
       <DropdownMenuTrigger asChild>
         <Button variant="ghost" size="icon" className="um-app-notification-button h-9 w-9 text-muted-foreground hover:bg-muted hover:text-foreground relative" aria-label={unreadCount ? t('通知，{0} 条未读', { 0: unreadCount }) : t('通知')}>
           <Bell className="h-4 w-4" />
-          {unreadCount > 0 && (
-            <span className="absolute top-2.5 right-2.5 h-2 w-2 rounded-full bg-red-500 border-2 border-background" />
-          )}
+          <span aria-hidden="true" data-unread={unreadCount > 0}
+            className="um-notification-dot absolute top-2.5 right-2.5 h-2 w-2 rounded-full bg-red-500 border-2 border-background" />
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="um-app-notifications w-80 p-2 z-[var(--z-dropdown)]">
         <DropdownMenuLabel className="flex items-center justify-between px-3 py-2">
-          <span className="text-[13px] font-semibold text-muted-foreground">{t('通知中心 ({0})', { 0: unreadCount })}</span>
+          <span className="text-[13px] font-semibold text-muted-foreground">{countPrefix}<OdometerNumber value={unreadCount} />{countSuffix}</span>
           <div className="flex gap-1">
-            {unreadCount > 0 && (
-                <Button
-                variant="ghost"
-                size="sm"
-                onClick={(e) => { e.stopPropagation(); markAsRead(); }}
-                className="h-6 px-2 text-xs font-medium text-primary gap-1 hover:bg-accent rounded-lg"
-                >
-                {t('已读')}</Button>
+            {(unreadCount > 0 || readStatus === 'loading' || readStatus === 'success') && (
+              <MorphButton variant="ghost" size="sm" status={readStatus} disabled={readStatus === 'success'}
+                idleLabel={t('全部已读')} loadingLabel={t('正在标记…')} successLabel={t('已全部标为已读')} errorLabel={t('重试')}
+                onClick={event => { event.stopPropagation(); void markAllRead(); }}
+                className="h-6 px-2 text-xs font-medium rounded-lg" />
             )}
             <Button
               variant="ghost"
               size="sm"
-              onClick={(e) => { e.stopPropagation(); setShowClearAlert(true); }}
+              disabled={readStatus === 'loading'} onClick={(e) => { e.stopPropagation(); setShowClearAlert(true); }}
               className="h-6 px-2 text-[11px] font-bold text-red-600 gap-1 hover:bg-red-50 rounded-lg"
             >
               {t('清除')}</Button>
@@ -174,17 +184,17 @@ export const NotificationBell = () => {
       </DropdownMenuContent>
 
       <AlertDialog open={showClearAlert} onOpenChange={setShowClearAlert}>
-        <AlertDialogContent className="rounded-[2rem] border-none shadow-2xl bg-card">
+        <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle className="text-lg font-bold">{t('确认清除所有通知？')}</AlertDialogTitle>
-            <AlertDialogDescription className="text-xs font-medium text-muted-foreground">
+            <AlertDialogTitle>{t('确认清除所有通知？')}</AlertDialogTitle>
+            <AlertDialogDescription>
               {t('此操作将永久删除通知中心里的消息，不可恢复。')}</AlertDialogDescription>
           </AlertDialogHeader>
-          <AlertDialogFooter className="gap-2">
-            <AlertDialogCancel className="rounded-xl font-bold h-10 text-xs">{t('取消')}</AlertDialogCancel>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t('取消')}</AlertDialogCancel>
             <AlertDialogAction
+              variant="destructive"
               onClick={() => { clearAll(); setIsOpen(false); }}
-              className="rounded-xl bg-red-600 hover:bg-red-700 text-white font-bold h-10 text-xs"
             >
               {t('确认清除')}</AlertDialogAction>
           </AlertDialogFooter>

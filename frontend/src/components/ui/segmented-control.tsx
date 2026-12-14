@@ -28,57 +28,13 @@ export function SegmentedControl<T extends string>({
   className,
   buttonClassName,
 }: SegmentedControlProps<T>) {
-  const containerRef = React.useRef<HTMLDivElement | null>(null);
-  const thumbRef = React.useRef<HTMLDivElement | null>(null);
-  const btnRefs = React.useRef<Map<string, HTMLButtonElement>>(new Map());
-  const mountedRef = React.useRef(false);
-
-  const syncThumb = React.useCallback((instant: boolean) => {
-    const container = containerRef.current;
-    const thumb = thumbRef.current;
-    const activeBtn = btnRefs.current.get(value);
-    if (!container || !thumb || !activeBtn) return;
-
-    const cr = container.getBoundingClientRect();
-    const tr = activeBtn.getBoundingClientRect();
-    if (tr.width === 0) return;
-
-    const left = tr.left - cr.left - container.clientLeft;
-    const noAnim = instant || prefersReducedMotion();
-    thumb.style.transition = noAnim
-      ? 'none'
-      : `transform 340ms ${MOTION_SPRING}, width 340ms ${MOTION_SPRING}`;
-    thumb.style.width = `${tr.width}px`;
-    thumb.style.transform = `translateX(${left}px)`;
-    thumb.style.opacity = '1';
-  }, [value]);
-
-  React.useLayoutEffect(() => {
-    syncThumb(!mountedRef.current);
-    mountedRef.current = true;
-  }, [syncThumb, options.length]);
-
-  React.useEffect(() => {
-    const container = containerRef.current;
-    if (!container || typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(() => syncThumb(true));
-    ro.observe(container);
-    return () => ro.disconnect();
-  }, [syncThumb]);
-
   return (
     <div
-      ref={containerRef}
       role={roleMode}
       aria-label={ariaLabel}
       className={cn('um-segmented', className)}
     >
-      <div
-        ref={thumbRef}
-        aria-hidden="true"
-        className="um-segmented-thumb"
-        style={{ opacity: 0 }}
-      />
+      <SegmentedHighlight />
       {options.map((opt) => {
         const active = opt.value === value;
         const a11yProps =
@@ -88,13 +44,10 @@ export function SegmentedControl<T extends string>({
         return (
           <button
             key={opt.value}
-            ref={(el) => {
-              if (el) btnRefs.current.set(opt.value, el);
-              else btnRefs.current.delete(opt.value);
-            }}
             type="button"
             disabled={opt.disabled}
             data-active={active ? 'true' : 'false'}
+            data-segment-selected={active || undefined}
             onClick={() => onChange(opt.value)}
             className={cn(
               'relative z-10 px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors duration-150 cursor-pointer disabled:opacity-50',
@@ -111,4 +64,39 @@ export function SegmentedControl<T extends string>({
       })}
     </div>
   );
+}
+
+// Reuse the same indicator inside a Radix tab list without changing its keyboard navigation.
+export function SegmentedHighlight() {
+  const ref = React.useRef<HTMLSpanElement>(null);
+  const ready = React.useRef(false);
+  React.useLayoutEffect(() => {
+    const thumb = ref.current;
+    const rail = thumb?.parentElement;
+    if (!thumb || !rail) return;
+    const sync = (animate: boolean) => {
+      const active = rail.querySelector<HTMLElement>(':scope > [data-segment-selected="true"]');
+      if (!active) { thumb.style.opacity = '0'; return; }
+      const bounds = rail.getBoundingClientRect();
+      const item = active.getBoundingClientRect();
+      if (!item.width) return;
+      const width = `${item.width}px`;
+      const transform = `translateX(${item.left - bounds.left - rail.clientLeft + rail.scrollLeft}px)`;
+      if (thumb.style.width === width && thumb.style.transform === transform && thumb.style.opacity === '1') return;
+      thumb.style.transition = animate && ready.current && !prefersReducedMotion()
+        ? `transform 340ms ${MOTION_SPRING}, width 340ms ${MOTION_SPRING}` : 'none';
+      thumb.style.width = width;
+      thumb.style.transform = transform;
+      thumb.style.opacity = '1';
+      ready.current = true;
+    };
+    sync(false);
+    const selection = new MutationObserver(() => sync(true));
+    selection.observe(rail, { subtree: true, attributes: true, attributeFilter: ['data-segment-selected'] });
+    const size = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(() => sync(false));
+    size?.observe(rail);
+    Array.from(rail.children).filter(child => child !== thumb).forEach(child => size?.observe(child));
+    return () => { selection.disconnect(); size?.disconnect(); };
+  }, []);
+  return <span ref={ref} className="um-segmented-thumb" aria-hidden="true" style={{ opacity: 0 }} />;
 }

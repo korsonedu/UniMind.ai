@@ -1,7 +1,9 @@
 import { getLocale, t, useLocale } from '@/i18n';
 import { SelectField, SelectOption } from '@/components/ui/select';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
+import { MorphButton, type MorphButtonStatus } from '@/components/ui/morph-button';
+import { Progress } from '@/components/ui/progress';
 import { Switch } from '@/components/ui/switch';
 import { useDesktopStore, type DesktopState } from '@/lib/desktop';
 import { getApiBaseUrl } from '@/lib/serverConfig';
@@ -14,14 +16,29 @@ export function DesktopSettings({ section = 'all' }: { section?: 'all' | 'genera
   const [busy, setBusy] = useState<string | null>(null);
   const [actionError, setActionError] = useState('');
   const [websiteResult, setWebsiteResult] = useState<WebsiteUpdate | 'current' | null>(null);
+  const [syncResult, setSyncResult] = useState<MorphButtonStatus>('idle');
+  useEffect(() => {
+    if (syncResult !== 'success') return;
+    const timer = window.setTimeout(() => setSyncResult('idle'), 1800);
+    return () => window.clearTimeout(timer);
+  }, [syncResult]);
   const desktop = window.unimindDesktop;
   if (!desktop) return null;
   const run = async (key: string, action: () => Promise<DesktopState | void>) => {
     if (busy) return;
     setBusy(key); setActionError('');
-    try { const next = await action(); if (next) useDesktopStore.setState({ state: next, error: null }); }
+    try {
+      const next = await action();
+      if (next) useDesktopStore.setState({ state: next, error: null });
+      return next;
+    }
     catch (failure) { setActionError(String(failure instanceof Error ? failure.message : failure)); }
     finally { setBusy(null); }
+  };
+  const syncLearning = async () => {
+    setSyncResult('idle');
+    const next = await run('sync-learning', desktop.syncIdentity);
+    setSyncResult(next?.learningSync && !next.learningSync.error && next.learningSync.pending === 0 ? 'success' : 'error');
   };
   if (!state) return <div className="um-settings-empty"><p role="status">{error ? t(error) : t('正在读取桌面设置…')}</p>{error && <Button variant="outline" disabled={!!busy} onClick={() => void run('sync', desktop.syncIdentity)}>{t('重试')}</Button>}</div>;
   const updateLabels = { unconfigured: t('发布源未配置'), idle: t('可以检查更新'), checking: t('正在检查更新…'), available: t('发现新版本'), downloading: t('正在下载更新…'), downloaded: t('更新已准备好'), error: t('更新检查失败') };
@@ -101,10 +118,15 @@ export function DesktopSettings({ section = 'all' }: { section?: 'all' | 'genera
     <section className="um-settings-group">
       <div className="um-settings-row"><div><span>{t('已下载的课程')}</span></div><Button variant="outline" disabled={!!busy} onClick={() => void run('library', desktop.openOfflineLibrary)}>{t('打开离线课程库')}</Button></div>
       {state.storage && <div className="um-settings-row"><div><span>{t('本机课程缓存')}</span><p>{t('已占用')} {storageLabel}</p></div></div>}
-      {state.learningSync && <div className="um-settings-row"><div><span>{t('学习记录同步')}</span><p role="status">{state.learningSync.pending ? t('{0} 条记录等待同步，联网后会继续。', { 0: state.learningSync.pending }) : t('暂无待同步记录。')}{state.learningSync.rejected > 0 && t(' {0} 条记录因课程权限或授权变化未计入账户。', { 0: state.learningSync.rejected })}</p>{state.learningSync.error && <p>{state.learningSync.error}</p>}</div><Button variant="outline" disabled={!!busy} onClick={() => void run('sync-learning', desktop.syncIdentity)}>{t('重新同步')}</Button></div>}
+      {state.learningSync && <div className="um-settings-row"><div><span>{t('学习记录同步')}</span><p role="status">{state.learningSync.pending ? t('{0} 条记录等待同步，联网后会继续。', { 0: state.learningSync.pending }) : t('暂无待同步记录。')}{state.learningSync.rejected > 0 && t(' {0} 条记录因课程权限或授权变化未计入账户。', { 0: state.learningSync.rejected })}</p>{state.learningSync.error && <p>{state.learningSync.error}</p>}</div>
+        <MorphButton variant="outline" status={busy === 'sync-learning' ? 'loading' : syncResult}
+          disabled={!!busy || syncResult === 'success'} idleLabel={t('重新同步')} loadingLabel={t('同步中…')}
+          successLabel={t('已同步')} errorLabel={t('重试同步')} onClick={() => void syncLearning()} />
+      </div>}
       {!state.downloads.length && <div className="um-settings-row"><p>{t('暂无下载。')}</p></div>}
       {state.downloads.map(course => <div className="um-settings-row um-desktop-download" key={course.courseId}>
-        <div><strong>{course.title}</strong><p>{course.status === 'downloading' || course.status === 'paused' ? `${course.status === 'paused' ? t('已暂停，可继续下载') : t('正在下载')} · ${Math.min(100, Math.floor(course.receivedBytes / Math.max(1, course.totalBytes) * 100))}%` : course.status === 'failed' ? t(course.error || '下载失败，请重试') : t('可离线观看{0}', { 0: course.expiresAt ? t(' · 有效至 {0}', { 0: new Date(course.expiresAt).toLocaleString(getLocale()) }) : '' })}</p>{course.status === 'downloading' && <progress aria-label={t('{0}下载进度', { 0: course.title })} max={course.totalBytes || 1} value={course.receivedBytes} />}</div>
+        <div><strong>{course.title}</strong><p>{course.status === 'downloading' || course.status === 'paused' ? `${course.status === 'paused' ? t('已暂停，可继续下载') : t('正在下载')} · ${Math.min(100, Math.floor(course.receivedBytes / Math.max(1, course.totalBytes) * 100))}%` : course.status === 'failed' ? t(course.error || '下载失败，请重试') : t('可离线观看{0}', { 0: course.expiresAt ? t(' · 有效至 {0}', { 0: new Date(course.expiresAt).toLocaleString(getLocale()) }) : '' })}</p>{course.status === 'downloading' && <Progress aria-label={t('{0}下载进度', { 0: course.title })} max={course.totalBytes || 1}
+          value={course.totalBytes > 0 ? course.receivedBytes : undefined} />}</div>
         <div className="um-desktop-actions">
           {course.status === 'ready' && <Button variant="outline" disabled={!!busy} onClick={() => void run(`play-${course.courseId}`, () => desktop.openOfflineCourse(course.courseId))}>{t('播放')}</Button>}
           {course.status === 'downloading' && desktop.pauseDownload && <Button variant="outline" disabled={!!busy} onClick={() => void run(`pause-${course.courseId}`, () => desktop.pauseDownload!(course.courseId))}>{t('暂停')}</Button>}
@@ -133,7 +155,9 @@ export function DesktopSettings({ section = 'all' }: { section?: 'all' | 'genera
           {websiteUpdate?.url && <Button asChild><a href={websiteUpdate.url} download>{t('下载新版')}</a></Button>}
           {state.update.status === 'downloaded'
             ? <Button disabled={!!busy} onClick={() => void run('install', desktop.installUpdate)}>{t('重启并更新')}</Button>
-            : <Button variant="outline" disabled={!!busy || ['checking', 'available', 'downloading'].includes(state.update.status)} onClick={() => void run('update', checkForUpdates)}>{t('检查更新')}</Button>}
+            : <MorphButton variant="outline" status={busy === 'update' || state.update.status === 'checking' ? 'loading'
+              : state.update.status === 'error' ? 'error' : 'idle'} disabled={!!busy || ['available', 'downloading'].includes(state.update.status)}
+              idleLabel={t('检查更新')} loadingLabel={t('正在检查更新…')} errorLabel={t('重新检查')} onClick={() => void run('update', checkForUpdates)} />}
         </div>
       </div>
     </section>

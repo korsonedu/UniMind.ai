@@ -4,7 +4,7 @@ import { t, useLocale } from '@/i18n';
 import { formatApiErrorToast } from '@/lib/apiError';
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
-import { Button } from '@/components/ui/button';
+import { MorphButton } from '@/components/ui/morph-button';
 import { InputOTP } from '@/components/ui/input-otp';
 import { AuthLayout } from '@/components/AuthLayout';
 import { usePhoneUi } from '@/lib/phoneUi';
@@ -42,6 +42,7 @@ export const VerifyCode: React.FC = () => {
   const [error, setError] = useState('');
   const [countdown, setCountdown] = useState(60);
   const [resending, setResending] = useState(false);
+  const [resendFailed, setResendFailed] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const verification = useRef<AbortController | null>(null);
   const editable = phase === 'entry' || phase === 'retry';
@@ -127,6 +128,7 @@ export const VerifyCode: React.FC = () => {
   const handleResend = async () => {
     if (!editable || resending || countdown > 0) return;
     setResending(true);
+    setResendFailed(false);
     setError('');
     try {
       await api.post('/users/send-verification-code/', { email, purpose: 'login_by_code' });
@@ -134,6 +136,7 @@ export const VerifyCode: React.FC = () => {
       setPhase('entry');
       setCountdown(60);
     } catch (err: unknown) {
+      setResendFailed(true);
       setError(formatApiErrorToast(err, t('重发失败')));
     } finally {
       setResending(false);
@@ -210,11 +213,10 @@ export const VerifyCode: React.FC = () => {
       </div>
 
       <div className="um-code-resend">
-        <Button variant="link" size="sm" disabled={!editable || countdown > 0 || resending} onClick={handleResend}>
-          {resending ? t('正在发送…') : countdown > 0
-            ? <span className="um-code-countdown">{t('{0} 秒后可重发', { 0: countdown })}</span>
-            : t('重新发送验证码')}
-        </Button>
+        <MorphButton variant="link" size="sm" disabled={!editable || countdown > 0} onClick={handleResend}
+          status={resending ? 'loading' : resendFailed ? 'error' : 'idle'}
+          idleLabel={countdown > 0 ? <span className="um-code-countdown">{t('{0} 秒后可重发', { 0: countdown })}</span> : t('重新发送验证码')}
+          loadingLabel={t('正在发送…')} errorLabel={t('重试发送')} />
       </div>
     </AuthLayout>
   );

@@ -14,6 +14,7 @@ import { PageWrapper } from '@/components/PageWrapper';
 import { MarkdownContent } from '@/components/MarkdownContent';
 import { EmptyState } from '@/components/EmptyState';
 import { Badge } from '@/components/ui/badge';
+import { MorphButton } from '@/components/ui/morph-button';
 import { Button } from '@/components/ui/button';
 import { useExamActivityStore } from '@/store/useExamActivityStore';
 import '@/styles/exam-result.css';
@@ -88,6 +89,7 @@ export const ExamResultPage = () => {
   const [expanded, setExpanded] = useState<Record<number, boolean>>({});
   const [mastered, setMastered] = useState<Set<number>>(new Set());
   const [retrying, setRetrying] = useState(false);
+  const [retryFailed, setRetryFailed] = useState(false);
 
   const detail = useQuery({
     queryKey: queryKeys.exams.detail(examId),
@@ -156,6 +158,8 @@ export const ExamResultPage = () => {
   const canRetry = data.status === 'partial' || data.status === 'failed';
 
   const retry = async () => {
+    if (retrying) return;
+    setRetryFailed(false);
     setRetrying(true);
     try {
       const response = await api.post(`/quizzes/exams/${examId}/retry/`);
@@ -173,6 +177,7 @@ export const ExamResultPage = () => {
       await queryClient.invalidateQueries({ queryKey: queryKeys.exams.detail(examId) });
       toast.success(t('已提交重试'));
     } catch (error) {
+      setRetryFailed(true);
       toast.error(formatApiErrorToast(error, t('提交重试失败')));
     } finally {
       setRetrying(false);
@@ -225,9 +230,10 @@ export const ExamResultPage = () => {
               <span>{canResume ? t('重试后只批改未完成的题，已完成的结果不会重复计算。') : t('可以先看已经完成的部分，其余题目会自动补上。')}</span>
             </div>
             {canResume && (
-              <Button size="sm" variant="outline" onClick={retry} disabled={retrying}>
-                <ArrowsClockwise size={14} /> {retrying ? t('提交中…') : t('继续批改')}
-              </Button>
+              <MorphButton size="sm" variant="outline" onClick={retry}
+                status={retrying ? 'loading' : retryFailed ? 'error' : 'idle'}
+                idleLabel={<><ArrowsClockwise size={14} aria-hidden="true" />{t('继续批改')}</>}
+                loadingLabel={t('提交中…')} errorLabel={t('重试提交')} />
             )}
           </section>
         )}
@@ -239,9 +245,10 @@ export const ExamResultPage = () => {
               <span>{t('重试后只批改未完成的题，已完成的结果不会重复计算。')}</span>
             </div>
             {canRetry && (
-              <Button size="sm" variant="outline" onClick={retry} disabled={retrying}>
-                <ArrowsClockwise size={14} /> {retrying ? t('提交中…') : t('重试未完成题')}
-              </Button>
+              <MorphButton size="sm" variant="outline" onClick={retry}
+                status={retrying ? 'loading' : retryFailed ? 'error' : 'idle'}
+                idleLabel={<><ArrowsClockwise size={14} aria-hidden="true" />{t('重试未完成题')}</>}
+                loadingLabel={t('提交中…')} errorLabel={t('重试提交')} />
             )}
           </section>
         )}

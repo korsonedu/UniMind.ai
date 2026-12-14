@@ -1,6 +1,8 @@
 import { useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, ArrowsClockwise } from '@phosphor-icons/react';
+import { OdometerNumber } from '@/components/ui/odometer-number';
 import { t } from '@/i18n';
+import { MOTION_SPRING, prefersReducedMotion } from '@/lib/motion';
 import type { FlashcardMastery, StudioFlashcard, WorkbenchCitation } from '@/types/workbench';
 import { CitationPill } from './CitationPill';
 import { flashcardStep } from './studioPractice';
@@ -17,14 +19,24 @@ export function FlashcardDeckView({ cards, citations, onRate, saving, ...citatio
   const [index, setIndex] = useState(0);
   const [flipped, setFlipped] = useState(false);
   const flipButton = useRef<HTMLButtonElement>(null);
+  const cardSurface = useRef<HTMLDivElement>(null);
+  const slide = useRef<Animation>(undefined);
   const card = cards[index];
   const citation = citations.find(row => row.cite_key === card.cite_key);
   const mastered = cards.filter(row => row.mastery === 'mastered').length;
+  const [masteredPrefix, masteredSuffix] = t('已掌握 {0} 张').split('{0}');
   const move = (key: string) => {
     const next = flashcardStep(index, key, cards.length);
     if (next !== index) {
       setFlipped(false);
       setIndex(next);
+      if (!prefersReducedMotion()) {
+        slide.current?.cancel();
+        slide.current = cardSurface.current?.animate?.([
+          { transform: `translateX(${next > index ? 14 : -14}px)`, opacity: .55 },
+          { transform: 'translateX(0)', opacity: 1 },
+        ], { duration: 240, easing: MOTION_SPRING });
+      }
     }
   };
 
@@ -35,10 +47,11 @@ export function FlashcardDeckView({ cards, citations, onRate, saving, ...citatio
   }}>
     <div className="um-wb-deck-counts" aria-live="polite">
       <span>{t('第 {0} 张，共 {1} 张', { 0: index + 1, 1: cards.length })}</span>
-      <span>{t('已掌握 {0} 张', { 0: mastered })}</span>
+      <span className="sr-only">{t('已掌握 {0} 张', { 0: mastered })}</span>
+      <span aria-hidden="true">{masteredPrefix}<OdometerNumber value={mastered} />{masteredSuffix}</span>
     </div>
     <progress className="um-wb-studio-progress" value={index + 1} max={cards.length} aria-label={t('闪卡进度')} />
-    <div className="um-wb-flashcard" data-flipped={flipped}>
+    <div ref={cardSurface} className="um-wb-flashcard" data-flipped={flipped}>
       <button type="button" className="um-wb-card-face um-wb-card-front" aria-label={`${card.front} · ${t('查看答案')}`}
         aria-hidden={flipped || undefined} inert={flipped} onClick={() => { setFlipped(true); flipButton.current?.focus(); }}>
         <small>{t('正面 · 问题')}</small>

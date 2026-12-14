@@ -9,9 +9,9 @@
 .um-settings-search:focus-within { box-shadow: var(--um-focus-shadow); }
 .um-settings-nav-label { margin: 18px 8px 6px; color: var(--um-color-text-muted); font-size: 12px; }
 .um-settings-sidebar nav { display: grid; gap: 4px; }
-.um-settings-sidebar nav button { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 32px; padding: 5px 10px; border-radius: 8px; color: var(--um-color-text-muted); text-align: left; transition: background-color 150ms, color 150ms; cursor: pointer; }
-.um-settings-sidebar nav button:hover { background: var(--um-color-hover); color: var(--um-color-text); }
-.um-settings-sidebar nav button[aria-current='page'] { background: var(--um-color-hover); color: var(--um-color-text); font-weight: var(--um-weight-medium); }
+.um-settings-sidebar nav button { position: relative; display: flex; align-items: center; gap: 10px; width: 100%; min-height: 32px; padding: 5px 10px; border-radius: 8px; color: var(--um-color-text-muted); text-align: left; transition: background-color 150ms, color 150ms; cursor: pointer; }
+.um-settings-sidebar nav button:not([aria-current]):hover { background: var(--um-color-hover); color: var(--um-color-text); }
+.um-settings-sidebar nav button[aria-current='page'] { background: transparent; color: var(--um-color-accent); font-weight: var(--um-weight-medium); }
 .um-settings-sidebar svg { flex-shrink: 0; }
 .um-settings-content { flex: 1; min-width: 0; min-height: 0; overflow-y: auto; overscroll-behavior-y: contain; padding: 56px 48px 48px; }
 .um-settings-reading { max-width: 780px; margin-inline: auto; }
@@ -71,7 +71,7 @@
   .um-desktop-sidebar-context .um-settings-search { min-height: 32px; height: 32px; padding: 0 10px; border-radius: 8px; background: var(--um-surface-1); border: 1px solid var(--um-color-border); }
   .um-desktop-sidebar-context .um-settings-nav-label { margin: 10px 6px 4px; font-size: 11px; font-weight: 600; color: var(--um-color-text-faint); }
   .um-desktop-sidebar-context .um-settings-sidebar nav button { min-height: 32px; padding: 5px 10px; border-radius: 7px; font-size: 13px; }
-  .um-desktop-sidebar-context .um-settings-sidebar nav button[aria-current='page'] { background: var(--um-color-selected); color: var(--um-color-accent); font-weight: 500; }
+  .um-desktop-sidebar-context .um-settings-sidebar nav button[aria-current='page'] { font-weight: 500; }
   .um-desktop-sidebar-context .um-settings-sidebar nav button:focus-visible { outline: none; box-shadow: var(--um-focus-shadow); }
 
   .um-settings-workspace, .um-settings-content { background: var(--um-surface-2); }
@@ -99,7 +99,16 @@
     background: var(--um-color-hover); color: var(--um-color-text); border-color: var(--um-color-border-strong);
   }
 }
-.um-settings-nav-groups { display: contents; }
+.um-settings-nav-groups { position: relative; display: flow-root; }
+.um-settings-nav-highlight {
+  position: absolute;
+  top: 0;
+  left: 0;
+  border-radius: 8px;
+  background: var(--um-color-selected);
+  pointer-events: none;
+  transition: translate 280ms var(--um-spring), width 280ms var(--um-spring), height 280ms var(--um-spring);
+}
 @media (max-width: 767px) {
   /* ── Settings Mobile Craftsman v3 (Apple × Linear grouped surface) ── */
   .um-app-shell[data-mobile-canvas]:has(.um-settings-workspace) .um-app-page-content {
@@ -184,13 +193,11 @@
     white-space: nowrap;
     transition: background-color 140ms ease, color 140ms ease;
   }
-  .um-settings-sidebar nav button:hover { background: var(--m-surface-inset); }
   .um-settings-sidebar nav button[aria-current='page'] {
-    background: var(--m-surface);
     color: var(--m-accent);
     font-weight: 550;
-    box-shadow: var(--m-shadow-pill);
   }
+  .um-settings-nav-highlight { border-radius: 10px; background: var(--m-surface); box-shadow: var(--m-shadow-pill); }
   .um-settings-sidebar nav svg { display: none; }
 
   .um-settings-content {
@@ -631,7 +638,8 @@
 }
 
 .um-desktop-actions { display: flex; flex-wrap: wrap; gap: 6px; flex-shrink: 0; }
-.um-desktop-download progress { width: 100%; height: 4px; margin-top: 10px; accent-color: var(--um-color-accent); }
+.um-desktop-download .um-progress { height: 4px; margin-top: 10px; background: var(--um-color-field); }
+.um-desktop-download .um-progress-indicator { background: var(--um-color-accent); }
 .um-desktop-error { color: var(--um-color-danger); font-size: 13px; overflow-wrap: anywhere; }
 
 .um-settings-account-value { display: flex; flex: 0 1 auto !important; align-items: center; justify-content: flex-end; gap: 16px; min-width: 0; }
@@ -658,6 +666,8 @@
 .um-mcp-presets button { height: 32px; padding-inline: 12px; }
 .um-settings-row .um-mcp-select { width: min(42%, 300px); flex-shrink: 0; }
 .um-mcp-submit-row { justify-content: flex-end; }
+.um-mcp-field { display: grid; gap: 0; }
+.um-mcp-field input { width: 100%; }
 .um-mcp-error { margin-top: 10px; }
 .um-mcp-server-row { flex-wrap: wrap; gap: 14px 24px; }
 .um-mcp-server-url { overflow-wrap: anywhere; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }

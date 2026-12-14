@@ -78,8 +78,7 @@
   color: var(--m-ink-secondary, var(--muted-foreground));
 }
 
-.um-phone-ui [role="alertdialog"]:is(.um-mobile-sheet, .um-agent-project-dialog, .qbank-confirm)
-  :is(.um-sheet-footer, .qbank-dialog-actions, footer) {
+.um-phone-ui .um-compact-dialog .um-sheet-footer {
   display: grid;
   grid-auto-flow: column;
   grid-auto-columns: minmax(0, 1fr);
@@ -88,8 +87,7 @@
   margin-top: 4px;
 }
 
-.um-phone-ui [role="alertdialog"]:is(.um-mobile-sheet, .um-agent-project-dialog, .qbank-confirm)
-  :is(.um-sheet-footer, .qbank-dialog-actions, footer) > button {
+.um-phone-ui .um-compact-dialog .um-sheet-footer > button {
   min-height: 46px;
   margin: 0;
   padding-inline: 10px;
@@ -101,38 +99,11 @@
   transition: background-color 140ms ease, transform 110ms ease;
 }
 
-.um-phone-ui [role="alertdialog"]:is(.um-mobile-sheet, .um-agent-project-dialog, .qbank-confirm)
-  :is(.um-sheet-footer, .qbank-dialog-actions, footer) > button:active {
-  transform: scale(0.98);
-}
-
-.um-phone-ui [role="alertdialog"] :is(.um-sheet-cancel, footer > button:first-child:not(.um-agent-button-danger)) {
-  border-color: transparent;
-  background: var(--m-surface-inset, var(--muted));
-  color: var(--m-ink, var(--foreground));
-}
-
 .um-phone-ui :is(.um-mobile-sheet, .um-agent-project-dialog, .qbank-dialog)
-  :is(.um-sheet-danger, .um-agent-button-danger, .bg-destructive, .qbank-danger-action) {
+  :is(.um-agent-button-danger, .bg-destructive, .qbank-danger-action) {
   border-color: transparent;
   background: var(--um-sheet-danger-bg);
   color: var(--um-sheet-danger-ink);
-}
-
-.um-phone-ui body .um-mobile-sheet.um-logout-sheet {
-  padding: 20px 22px 22px;
-  background: var(--m-surface, var(--background));
-}
-
-.um-phone-ui .um-logout-sheet p { line-height: 1.6; }
-
-@media (max-width: 767px) {
-  .um-logout-sheet p { text-wrap: balance; }
-  .um-logout-sheet .um-sheet-danger {
-    border-color: transparent;
-    background: var(--um-sheet-danger-bg, var(--m-danger, #cf3438));
-    color: #ffffff;
-  }
 }
 
 @media (prefers-reduced-motion: no-preference) {

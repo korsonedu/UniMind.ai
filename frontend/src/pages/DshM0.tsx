@@ -1,4 +1,5 @@
 import { SelectField, SelectOption } from '@/components/ui/select';
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from '@/components/ui/alert-dialog';
 import { useEffect, useRef, useState } from 'react';
 import { useAuthStore } from '@/store/useAuthStore';
 import { getCsrfToken } from '@/lib/api';
@@ -226,7 +227,6 @@ export default function DshM0() {
   };
 
   const manageSession = async (action: 'new' | 'delete') => {
-    if (action === 'delete' && !window.confirm('删除验证聊天及模型上下文？长期记忆和已发生的用量记录分别保留。')) return;
     const signal = begin();
     try {
       const result = await request<LocalSession>(`/session/${action}`, { session_id: session?.id }, signal);
@@ -291,7 +291,19 @@ export default function DshM0() {
           <div className="flex flex-wrap gap-4 border-t border-border pt-3 text-xs text-muted-foreground">
             <button disabled={busy || !!retry || !health?.backend_configured} onClick={() => void manageSession('new')}>新会话</button>
             <button disabled={busy || !session} onClick={exportSession}>导出对话文字</button>
-            <button disabled={busy || !!retry || !session} onClick={() => void manageSession('delete')}>{site ? '删除站点会话' : '删除本地会话'}</button>
+            <AlertDialog>
+              <AlertDialogTrigger asChild><button disabled={busy || !!retry || !session}>{site ? '删除站点会话' : '删除本地会话'}</button></AlertDialogTrigger>
+              <AlertDialogContent>
+                <AlertDialogHeader>
+                  <AlertDialogTitle>删除验证会话？</AlertDialogTitle>
+                  <AlertDialogDescription>聊天及模型上下文将被删除，长期记忆和已发生的用量记录分别保留。</AlertDialogDescription>
+                </AlertDialogHeader>
+                <AlertDialogFooter>
+                  <AlertDialogCancel>取消</AlertDialogCancel>
+                  <AlertDialogAction variant="destructive" onClick={() => void manageSession('delete')}>删除</AlertDialogAction>
+                </AlertDialogFooter>
+              </AlertDialogContent>
+            </AlertDialog>
           </div>
           {session && <p className="break-all font-mono text-[10px] text-muted-foreground/80">会话 {session.id} · {session.messages.length} 条消息</p>}
           {session?.notice && <p className="bg-amber-50 p-3 text-xs leading-6">{session.notice}</p>}

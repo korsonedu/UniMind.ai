@@ -1,8 +1,10 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { LockSimple } from '@phosphor-icons/react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { useFieldFeedback } from '@/components/ui/field-feedback';
+import { MorphButton, type MorphButtonStatus } from '@/components/ui/morph-button';
 import { SelectField, SelectOption } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { t } from '@/i18n';
@@ -48,6 +50,8 @@ type ServersResponse = {
 
 export function ExternalMcpServers() {
   const [busy, setBusy] = useState<string | null>(null);
+  const [syncResult, setSyncResult] = useState<{ id: number; status: 'success' | 'error' }>();
+  const [createResult, setCreateResult] = useState<MorphButtonStatus>('idle');
   const [name, setName] = useState('');
   const [url, setUrl] = useState('');
   const [authType, setAuthType] = useState<'none' | 'bearer' | 'header'>('bearer');
@@ -56,6 +60,9 @@ export function ExternalMcpServers() {
   const [allowWrite, setAllowWrite] = useState(false);
   const [selectedPreset, setSelectedPreset] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState('');
+  const feedback = useFieldFeedback();
+  const nameField = feedback.field('name');
+  const urlField = feedback.field('url');
 
   const endpoint = '/ai/mcp-servers/';
   const query = useQuery({
@@ -63,19 +70,35 @@ export function ExternalMcpServers() {
     queryFn: ({ signal }) => api.get<ServersResponse>(endpoint, { signal }).then(res => res.data),
   });
 
+  useEffect(() => {
+    if (syncResult?.status !== 'success') return;
+    const timer = window.setTimeout(() => setSyncResult(undefined), 1800);
+    return () => window.clearTimeout(timer);
+  }, [syncResult]);
+
+  useEffect(() => {
+    if (createResult !== 'success') return;
+    const timer = window.setTimeout(() => setCreateResult('idle'), 1300);
+    return () => window.clearTimeout(timer);
+  }, [createResult]);
+
   function applyPreset(preset: McpPreset) {
+    setCreateResult('idle');
     setSelectedPreset(preset.id);
     setName(preset.id === 'custom' ? '' : preset.name);
     setUrl(preset.url || '');
     setAuthType(preset.auth_type || 'bearer');
     setAuthHeaderName('Authorization');
     setErrorMessage('');
+    feedback.clear();
   }
 
-  async function handleCreate(event: React.FormEvent) {
+  async function handleCreate(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy || !name.trim() || !url.trim()) return;
+    const form = event.currentTarget;
+    if (busy || !feedback.validate(form)) return;
     setBusy('create');
+    setCreateResult('idle');
     setErrorMessage('');
     try {
       await api.post<ExternalMcpServer>(endpoint, {
@@ -91,9 +114,15 @@ export function ExternalMcpServers() {
       setAuthSecret('');
       setAllowWrite(false);
       await query.refetch();
+      setCreateResult('success');
     } catch (err: unknown) {
+      setCreateResult('error');
       const detail = (err as { response?: { data?: { detail?: string; url?: string[] } } })?.response?.data;
-      setErrorMessage(detail?.detail || detail?.url?.[0] || t('外部工具连接保存失败，请检查地址与凭证。'));
+      if (detail?.url?.[0]) {
+        feedback.show(form, { url: detail.url[0] });
+      } else {
+        setErrorMessage(detail?.detail || t('外部工具连接保存失败，请检查地址与凭证。'));
+      }
     } finally {
       setBusy(null);
     }
@@ -101,13 +130,16 @@ export function ExternalMcpServers() {
 
   async function handleSync(id: number) {
     setBusy(`sync-${id}`);
+    setSyncResult(undefined);
     setErrorMessage('');
     try {
       await api.post(`${endpoint}${id}/sync/`);
       await query.refetch();
+      setSyncResult({ id, status: 'success' });
     } catch (err: unknown) {
       const detail = (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail;
       setErrorMessage(detail || t('同步外部 MCP 工具失败，请检查服务是否可达。'));
+      setSyncResult({ id, status: 'error' });
       await query.refetch();
     } finally {
       setBusy(null);
@@ -168,16 +200,17 @@ export function ExternalMcpServers() {
           ))}
         </div>
       </div>}
-      <form onSubmit={event => void handleCreate(event)}>
+      <form className="um-feedback-form" noValidate onInput={() => { if (createResult !== 'idle') setCreateResult('idle'); }}
+        onSubmit={event => void handleCreate(event)}>
         <div className="um-settings-row">
           <div><label htmlFor="ext-mcp-name">{t('工具名称')}</label></div>
-          <Input id="ext-mcp-name" required maxLength={80} placeholder="Notion / Obsidian / GitHub" value={name}
-            onChange={event => { setName(event.target.value); setSelectedPreset(null); }} />
+          <div className="um-settings-control um-mcp-field"><Input {...nameField.props} id="ext-mcp-name" required maxLength={80} placeholder="Notion / Obsidian / GitHub" value={name}
+            onChange={event => { setName(event.target.value); setSelectedPreset(null); }} />{nameField.error}</div>
         </div>
         <div className="um-settings-row">
           <div><label htmlFor="ext-mcp-url">{t('远程 MCP 地址')}</label></div>
-          <Input id="ext-mcp-url" required maxLength={500} placeholder="https://mcp.notion.com/mcp" value={url}
-            onChange={event => setUrl(event.target.value)} />
+          <div className="um-settings-control um-mcp-field"><Input {...urlField.props} id="ext-mcp-url" type="url" required maxLength={500} placeholder="https://mcp.notion.com/mcp" value={url}
+            onChange={event => setUrl(event.target.value)} />{urlField.error}</div>
         </div>
         <div className="um-settings-row">
           <div><label htmlFor="ext-mcp-auth-type">{t('认证方式')}</label></div>
@@ -205,7 +238,9 @@ export function ExternalMcpServers() {
           <Switch id="ext-mcp-write" checked={allowWrite} onCheckedChange={setAllowWrite} />
         </div>
         <div className="um-settings-row um-mcp-submit-row">
-          <Button type="submit" disabled={!!busy || !name.trim() || !url.trim()}>{t('添加外部 MCP 工具')}</Button>
+          <MorphButton type="submit" status={busy === 'create' ? 'loading' : createResult}
+            disabled={!!busy || createResult === 'success'} idleLabel={t('添加外部 MCP 工具')}
+            loadingLabel={t('保存中…')} successLabel={t('已添加')} errorLabel={t('重试保存')} />
         </div>
       </form>
     </section>
@@ -248,9 +283,11 @@ export function ExternalMcpServers() {
                 disabled={!!busy}
                 onCheckedChange={checked => void handleToggle(server, 'enabled', checked)}
               />
-              <Button type="button" variant="outline" size="sm" disabled={!!busy} onClick={() => void handleSync(server.id)}>
-                {busy === `sync-${server.id}` ? t('同步中…') : t('同步工具')}
-              </Button>
+              <MorphButton type="button" variant="outline" size="sm"
+                status={busy === `sync-${server.id}` ? 'loading' : syncResult?.id === server.id ? syncResult.status : 'idle'}
+                disabled={!!busy || (syncResult?.id === server.id && syncResult.status === 'success')}
+                idleLabel={t('同步工具')} loadingLabel={t('同步中…')} successLabel={t('已同步')} errorLabel={t('重试同步')}
+                onClick={() => void handleSync(server.id)} />
               <Button type="button" variant="outline" size="sm" disabled={!!busy} onClick={() => void handleDelete(server.id)}>
                 {t('移除')}
               </Button>

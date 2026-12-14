@@ -81,6 +81,22 @@
   font-weight: 760;
 }
 
+.zen-assessment-option-pending {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  margin-inline-start: auto;
+  color: var(--stage-accent);
+  font-size: 12px;
+}
+
+.zen-block-assessment .stage-primary[data-morph-status='loading'] { opacity: .82; }
+.zen-block-assessment .stage-primary[data-morph-status='error'] {
+  background: var(--stage-rose-soft);
+  color: #9f1239;
+}
+
 .zen-assessment-option-text {
   min-width: 0;
   overflow-wrap: anywhere;
@@ -222,8 +238,13 @@
   list-style: disc;
 }
 
+.zen-assessment-loading, .zen-assessment-question {
+  min-block-size: 264px;
+}
+
 .zen-assessment-loading {
   display: grid;
+  align-content: start;
   gap: 10px;
   color: var(--stage-ink-2);
 }
@@ -231,6 +252,13 @@
 .zen-assessment-skeleton {
   display: grid;
   gap: 10px;
+}
+
+.zen-assessment-loading p { margin: 0; }
+.zen-assessment-skeleton span:first-child {
+  min-height: 15px;
+  width: 68%;
+  margin-block-end: 6px;
 }
 
 .zen-assessment-skeleton span {

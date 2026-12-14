@@ -15,6 +15,7 @@ import { OutlinePanel } from '@/components/course/OutlinePanel';
 import { SubtitlesOverlay } from '@/components/course/SubtitlesOverlay';
 import { CourseChatPanel } from '@/components/course/CourseChatPanel';
 import ProjectCourseChat from '@/components/course/ProjectCourseChat';
+import { SegmentedHighlight } from '@/components/ui/segmented-control';
 import { CourseWorkbenchToolbar } from '@/components/course/CourseWorkbenchToolbar';
 import { companionProjectId, companionSeconds } from '@/lib/companionVideo';
 import { isPersonalWorkspace } from '@/lib/workbenchMode';
@@ -64,6 +65,19 @@ export const VideoLesson: React.FC<VideoLessonProps> = ({
   const [course, setCourse] = useState<Course | null>(null);
   const privateCompanion = workbenchVideo && course?.is_workbench_companion === true;
   const appliedPosition = useRef('');
+  const previousFavorite = useRef({ id, isFavorite });
+  const [favoriteFeedback, setFavoriteFeedback] = useState<'added' | 'removed'>();
+  useEffect(() => {
+    const previous = previousFavorite.current;
+    previousFavorite.current = { id, isFavorite };
+    if (previous.id !== id || previous.isFavorite === isFavorite) {
+      setFavoriteFeedback(undefined);
+      return;
+    }
+    setFavoriteFeedback(isFavorite ? 'added' : 'removed');
+    const timer = window.setTimeout(() => setFavoriteFeedback(undefined), 280);
+    return () => window.clearTimeout(timer);
+  }, [id, isFavorite]);
   const renewedPlayback = useRef<{ time: number; playing: boolean } | null>(null);
   const media = useProtectedMedia(course?.video_file, () => {
     const video = videoRef.current;
@@ -478,12 +492,13 @@ export const VideoLesson: React.FC<VideoLessonProps> = ({
               catch (error) { toast.error(error instanceof Error ? error.message : t('暂停失败，请重试。')); }
               finally { setOfflinePending(false); }
             }}><Pause size={18} />{t('暂停下载')}</button>}
-            <button className="um-lesson-favorite" disabled={favoritePending || !onFavoriteChange} onClick={onFavoriteChange} aria-pressed={isFavorite}><Star size={18} weight={isFavorite ? 'fill' : 'regular'} />{hasCourseCatalog ? (isFavorite ? t('已收藏') : t('收藏')) : (isFavorite ? t('已保存') : t('保存课程'))}</button>
+            <button className="um-lesson-favorite" disabled={favoritePending || !onFavoriteChange} onClick={onFavoriteChange} aria-pressed={isFavorite}><Star size={18} weight={isFavorite ? 'fill' : 'regular'} data-favorite-feedback={favoriteFeedback} />{hasCourseCatalog ? (isFavorite ? t('已收藏') : t('收藏')) : (isFavorite ? t('已保存') : t('保存课程'))}</button>
           </div>}
         </header>
         {isPhone ? (
           <div className="um-lesson-phone-panels">
             <div className="um-lesson-phone-tabs" role="tablist" aria-label={t('课程内容')}>
+              <SegmentedHighlight />
               {([
                 ...(!privateCompanion ? [['intro', t('课程简介')] as const] : []),
                 ['outline', t('课程大纲')] as const,
@@ -495,6 +510,7 @@ export const VideoLesson: React.FC<VideoLessonProps> = ({
                   type="button"
                   role="tab"
                   aria-selected={(privateCompanion && mobileTab === 'intro' ? 'outline' : mobileTab) === key}
+                  data-segment-selected={(privateCompanion && mobileTab === 'intro' ? 'outline' : mobileTab) === key || undefined}
                   onClick={() => setMobileTab(key)}
                 >
                   {label}

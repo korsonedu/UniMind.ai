@@ -1,6 +1,7 @@
 import { t, useLocale } from '@/i18n';
 import { ArrowRight, Clock, CheckCircle, WarningCircle } from '@phosphor-icons/react';
 import { Link } from 'react-router-dom';
+import { Progress } from '@/components/ui/progress';
 
 export interface PracticeResultPayload {
   exam_id: number;
@@ -31,7 +32,8 @@ export function PracticeResultCard({ payload, snapshot = false }: { payload: Pra
       <div><dt>{active ? t('批改进度') : t('正确率')}</dt><dd>{active ? `${payload.graded_count}/${payload.total_questions}` : `${payload.correct_rate}%`}</dd></div>
     </dl>
     {active && <div>
-      <progress className="um-visual-result-progress" aria-label={t('批改进度')} max={payload.total_questions || 1} value={payload.graded_count} />
+      <Progress className="um-visual-result-progress" aria-label={t('批改进度')} max={payload.total_questions || 1}
+        value={payload.total_questions > 0 ? payload.graded_count : undefined} />
       <p className="um-visual-note">{snapshot ? t('这是查询时的批改进度，打开详情查看最新状态。') : t('批改完成后会自动更新，先继续做别的事也可以。')}</p>
     </div>}
     {payload.summary_text && !active && <p className="um-visual-note">{payload.summary_text}</p>}

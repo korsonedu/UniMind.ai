@@ -4,6 +4,7 @@ import { Check, Code, Copy, Key, ShieldCheck } from '@phosphor-icons/react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { MorphButton } from '@/components/ui/morph-button';
 import { SelectField, SelectOption } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { ExternalMcpServers } from '@/components/ExternalMcpServers';
@@ -75,7 +76,7 @@ async function copyText(value: string): Promise<boolean> {
 }
 
 export function LearningMemoryConnections() {
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<'create' | 'revoke' | null>(null);
   const [name, setName] = useState('');
   const [canWrite, setCanWrite] = useState(false);
   const [shareNotes, setShareNotes] = useState(false);
@@ -86,8 +87,10 @@ export function LearningMemoryConnections() {
   const [sweepNonce, setSweepNonce] = useState(0);
   const [dismissPhase, setDismissPhase] = useState<DismissPhase>('idle');
   const [error, setError] = useState(false);
+  const [createFailed, setCreateFailed] = useState(false);
 
   const grantsSectionRef = useRef<HTMLDivElement | null>(null);
+  const issuedCredentialRef = useRef<HTMLDivElement>(null);
   const flipSnapshotRef = useRef<Map<string, DOMRect>>(new Map());
   const timersRef = useRef<number[]>([]);
 
@@ -116,6 +119,11 @@ export function LearningMemoryConnections() {
   }
 
   useEffect(() => clearAllTimers, []);
+  useEffect(() => {
+    if (issuedCredential) issuedCredentialRef.current?.scrollIntoView({
+      block: 'start', behavior: prefersReducedMotion() ? 'instant' : 'smooth',
+    });
+  }, [issuedCredential]);
 
   useLayoutEffect(() => {
     if (flipSnapshotRef.current.size === 0) return;
@@ -209,7 +217,8 @@ export function LearningMemoryConnections() {
   }
 
   async function create() {
-    setBusy(true);
+    setBusy('create');
+    setCreateFailed(false);
     setError(false);
     const createdName = name.trim();
     try {
@@ -229,13 +238,14 @@ export function LearningMemoryConnections() {
       void connections.refetch();
     } catch {
       setError(true);
+      setCreateFailed(true);
     } finally {
-      setBusy(false);
+      setBusy(null);
     }
   }
 
   async function revoke(id: number) {
-    setBusy(true);
+    setBusy('revoke');
     setError(false);
     try {
       await api.delete(`${url}${id}/`);
@@ -243,7 +253,7 @@ export function LearningMemoryConnections() {
     } catch {
       setError(true);
     } finally {
-      setBusy(false);
+      setBusy(null);
     }
   }
 
@@ -269,7 +279,7 @@ export function LearningMemoryConnections() {
         <div className="um-settings-row">
           <div><label htmlFor="learning-memory-connection-name">{t('连接名称')}</label></div>
           <Input id="learning-memory-connection-name" required maxLength={80} placeholder="Codex / Claude / Cursor / WorkBuddy" value={name}
-            onChange={event => setName(event.target.value)} />
+            onChange={event => { setName(event.target.value); setCreateFailed(false); }} />
         </div>
         <div className="um-settings-row">
           <div><label htmlFor="learning-memory-expiry">{t('凭证有效期')}</label></div>
@@ -289,7 +299,10 @@ export function LearningMemoryConnections() {
           <Switch id="learning-memory-write" checked={canWrite} onCheckedChange={setCanWrite} />
         </div>
         <div className="um-settings-row um-mcp-submit-row">
-          <Button type="submit" disabled={busy || !name.trim()}>{t('创建连接凭证')}</Button>
+          <MorphButton type="submit" disabled={!!busy || !name.trim()}
+            status={busy === 'create' ? 'loading' : createFailed ? 'error' : issuedCredential && !name.trim() ? 'success' : 'idle'}
+            idleLabel={t('创建连接凭证')} loadingLabel={t('正在创建…')}
+            successLabel={t('连接凭证已创建')} errorLabel={t('重试创建')} />
         </div>
       </form>
     </section>
@@ -299,7 +312,8 @@ export function LearningMemoryConnections() {
       <section className="um-settings-group">
         {issuedCredential && tokenParts && (
           <div
-            className="py-4 border-b border-[hsl(var(--border))] last:border-b-0"
+            ref={issuedCredentialRef}
+            className="scroll-mt-4 py-4 border-b border-[hsl(var(--border))] last:border-b-0"
             role="region"
             aria-label={t('一次性连接凭证')}
           >
@@ -333,6 +347,7 @@ export function LearningMemoryConnections() {
                     variant="outline"
                     size="sm"
                     disabled={isMasking}
+                    aria-label={t(copiedField === 'token' ? '已复制 Bearer 凭证' : '复制 Bearer 凭证')}
                     data-copied={copiedField === 'token' ? 'true' : 'false'}
                     className="h-7 px-2.5 text-xs bg-[hsl(var(--card))] border-[hsl(var(--border))] data-[copied=true]:border-[hsl(var(--unimind-blue)/0.45)] data-[copied=true]:text-[hsl(var(--unimind-blue))]"
                     onClick={() => void handleCopy('token', issuedCredential.token)}
@@ -456,7 +471,7 @@ export function LearningMemoryConnections() {
                               style={{ animationDelay: `${idx * 26}ms` }}
                               aria-hidden="true"
                             />
-                            <span className="relative z-[1]">{line}</span>
+                            <span className="relative z-[1]">{isMasking ? line.replace(issuedCredential.token, '••••') : line}</span>
                           </span>
                         ))}
                       </code>
@@ -494,7 +509,7 @@ export function LearningMemoryConnections() {
                   : t('尚未使用')}
               </p>
             </div>
-            <Button type="button" variant="outline" disabled={busy} onClick={() => void revoke(connection.id)}>{t('断开连接')}</Button>
+            <Button type="button" variant="outline" disabled={!!busy} onClick={() => void revoke(connection.id)}>{t('断开连接')}</Button>
           </div>
         ))}
       </section>

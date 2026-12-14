@@ -15,6 +15,8 @@
 }
 .um-disclosure-chevron, .um-course-tree-toggle svg { flex-shrink: 0; transition: transform 180ms cubic-bezier(.2,.8,.2,1); }
 [aria-expanded='true'] > .um-disclosure-chevron { transform: rotate(90deg); }
+.um-disclosure-trigger { display: inline-flex; align-items: center; gap: 5px; text-align: start; cursor: pointer; }
+html[data-reduce-motion='true'] :is(.um-collapse, .um-disclosure-chevron) { transition: none; }
 @media (prefers-reduced-motion: reduce) {
   .um-collapse, .um-disclosure-chevron, .um-course-tree-toggle svg { transition: none; }
 }

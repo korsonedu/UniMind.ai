@@ -1,6 +1,7 @@
-import { Check, Clock, DownloadSimple, Lightning, PushPin, X } from '@phosphor-icons/react';
+import { Clock, DownloadSimple, Lightning, PushPin, X } from '@phosphor-icons/react';
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { MarkdownContent } from '@/components/MarkdownContent';
+import { MorphButton } from '@/components/ui/morph-button';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { t, useLocale } from '@/i18n';
@@ -190,10 +191,10 @@ export default function EmergencyKitModal({ notebook, onClose, onSaved, trigger 
         {kit && (
           <footer className="emergency-kit-footer">
             {saveError && <p className="emergency-kit-status" role="alert">{t('保存失败，请重试。')}</p>}
-            <Button type="button" disabled={saving || saved} onClick={() => { void save(); }}>
-              {saved ? <Check size={16} aria-hidden="true" /> : <PushPin size={16} aria-hidden="true" />}
-              {saved ? t('已保存为永久笔记') : saving ? t('正在保存…') : t('存为永久笔记')}
-            </Button>
+            <MorphButton type="button" disabled={saved} onClick={() => { void save(); }}
+              status={saving ? 'loading' : saved ? 'success' : saveError ? 'error' : 'idle'}
+              idleLabel={<><PushPin size={16} aria-hidden="true" />{t('存为永久笔记')}</>}
+              loadingLabel={t('正在保存…')} successLabel={t('已保存为永久笔记')} errorLabel={t('重试保存')} />
             <Button type="button" variant="outline" onClick={() => downloadMarkdown(kit)}>
               <DownloadSimple size={16} aria-hidden="true" />{t('导出 Markdown')}
             </Button>

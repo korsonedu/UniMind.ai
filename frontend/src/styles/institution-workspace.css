@@ -122,7 +122,7 @@
 .iw-dialog { max-height:85dvh; overflow-y:auto; }
 .iw-dialog form { display:grid; gap:18px; }
 .iw-dialog form>label,.iw-form-grid label { display:grid; gap:8px; font-size:13px; }
-.iw-dialog form footer,.iw-dialog-actions { display:flex; justify-content:flex-end; gap:10px; margin-top:8px; }
+.iw-dialog form footer { display:flex; justify-content:flex-end; gap:10px; margin-top:8px; }
 .iw-form-grid { display:grid; grid-template-columns:1fr 1fr; gap:16px; }
 .iw-dialog fieldset { max-height:180px; overflow:auto; padding:12px; border:1px solid var(--um-color-border); border-radius:8px; }
 .iw-dialog legend { padding:0 5px; font-size:13px; }
@@ -163,5 +163,5 @@
   .iw-dialog .iw-course-check { min-height: 44px; }
   .iw-form-grid { grid-template-columns: minmax(0, 1fr); }
   .iw-dialog :is(input, textarea), .iw-settings input { min-width: 0; font-size: 16px; }
-  .iw-dialog form footer, .iw-dialog-actions { flex-wrap: wrap; }
+  .iw-dialog form footer { flex-wrap: wrap; }
 }

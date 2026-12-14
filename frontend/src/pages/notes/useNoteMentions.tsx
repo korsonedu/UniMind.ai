@@ -1,6 +1,7 @@
 import { t, useLocale } from '@/i18n';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type RefObject } from 'react';
 import { Link } from 'react-router-dom';
+import { useChipExit } from '@/components/ui/use-chip-exit';
 import { FileText, X } from '@phosphor-icons/react';
 import { isAxiosError } from 'axios';
 import { notesApi, notebookPath, type Notebook, type NoteSummary } from '@/lib/notes';
@@ -32,6 +33,8 @@ export function useNoteMentions({ enabled, disabled, botId, conversationId, inpu
   const key = enabled && botId ? `${botId}:${conversationId}` : '';
   const store = useMemo(() => createReferenceSession(key), [key]);
   const session = useSyncExternalStore(store.subscribe, store.getSnapshot);
+  const chips = useChipExit(session.notes, key);
+  const [addedChip, setAddedChip] = useState<{ id: number; key: string }>();
   const sessionRef = useRef(store);
   useLayoutEffect(() => { sessionRef.current = store; }, [store]);
   const [books, setBooks] = useState<Notebook[]>([]);
@@ -102,7 +105,10 @@ export function useNoteMentions({ enabled, disabled, botId, conversationId, inpu
     const cursor = query.from;
     setInput(input.slice(0, query.from) + input.slice(query.to));
     setQuery(null);
-    if (!session.notes.some(item => item.id === note.id)) persist([...session.notes, note]);
+    if (!session.notes.some(item => item.id === note.id)) {
+      setAddedChip({ id: note.id, key });
+      persist([...session.notes, note]);
+    }
     requestAnimationFrame(() => { textareaRef.current?.focus(); textareaRef.current?.setSelectionRange(cursor, cursor); });
   };
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>, composing: boolean) => {
@@ -126,7 +132,17 @@ export function useNoteMentions({ enabled, disabled, botId, conversationId, inpu
     store.update({ notes: latest });
   };
   const panel = !key ? null : <div className="note-mentions">
-    {!!session.notes.length && <div className="note-mention-chips">{session.notes.map(note => <span className="note-mention-chip" key={note.id}><FileText size={14} /><Link to={`/notes/${note.id}`} title={notebookPath(note.notebook, books)}>{note.title || t('未命名笔记')}</Link><button type="button" aria-label={t('移除引用 {0}', { 0: note.title })} disabled={disabled || !!session.pending} onClick={() => persist(session.notes.filter(item => item.id !== note.id))}><X size={13} /></button></span>)}</div>}
+    {!!chips.rows.length && <div className="note-mention-chips">{chips.rows.map(({ item: note, leaving, style }) => (
+      <span className="note-mention-chip" key={note.id} data-motion-chip="" style={style} inert={leaving}
+        data-chip-exiting={leaving || undefined}
+        data-motion-highlight={!leaving && addedChip?.key === key && addedChip.id === note.id || undefined}>
+        <FileText size={14} /><Link to={`/notes/${note.id}`} title={notebookPath(note.notebook, books)}>{note.title || t('未命名笔记')}</Link>
+        <button type="button" aria-label={t('移除引用 {0}', { 0: note.title })} disabled={leaving || disabled || !!session.pending} onClick={event => {
+          chips.remove(note, event.currentTarget, () => persist(session.notes.filter(item => item.id !== note.id)));
+          textareaRef.current?.focus();
+        }}><X size={13} /></button>
+      </span>
+    ))}</div>}
     {session.error && <div className="note-mention-error" role="alert">{session.error}<button type="button" onClick={() => session.ready ? persist(session.notes) : setRetry(value => value + 1)}>{t('重试')}</button></div>}
     {query && <div className="note-mention-menu" role="listbox" aria-label={t('选择笔记')}>{searchState !== 'ready' ? <div role="status">{searchState === 'loading' ? t('搜索中…') : t('搜索失败，请重新输入')}</div> : !matches.length ? <div role="status">{t('没有匹配的笔记')}</div> : matches.map((note, index) => <button type="button" key={note.id} role="option" aria-selected={index === active} disabled={disabled || !session.ready || !!session.pending || session.notes.length >= 30 && !session.notes.some(item => item.id === note.id)} onMouseDown={event => event.preventDefault()} onClick={() => choose(note)} onMouseEnter={() => setActive(index)}><FileText size={18} /><span><strong>{note.title || t('未命名笔记')}</strong><small>{notebookPath(note.notebook, books)}</small></span></button>)}</div>}
   </div>;

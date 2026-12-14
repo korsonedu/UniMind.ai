@@ -1,6 +1,7 @@
 import { useId } from 'react';
 import { TreeStructure } from '@phosphor-icons/react';
 import { KnowledgeBuildProgress } from '@/components/KnowledgeBuildProgress';
+import { MorphButton } from '@/components/ui/morph-button';
 import { t } from '@/i18n';
 import { isBuildingMotherTree, isStoppedMotherTree, type useWorkbenchMotherTrees } from '@/lib/workbenchMotherTree';
 import { selectedReadySources } from '@/lib/workbenchApi';
@@ -67,10 +68,10 @@ export function WorkbenchKnowledgeTreePanel({ selected, motherTrees, onOpenGraph
               : <p className="um-wb-muted" role="status">{t(BUILD_STOP_LABELS.get(tree.stop_reason ?? '')
                 ?? (tree.status === 'PAUSED' ? '构建已暂停' : '构建已取消'))}</p>}
             <KnowledgeBuildProgress build={tree} />
-            {tree.can_resume && <button className="um-agent-button" type="button"
-              disabled={resume.isPending || cancel.isPending} onClick={() => resume.mutate(tree.id)}>
-              {t(resuming ? '正在续建…' : '断点续建')}
-            </button>}
+            {tree.can_resume && <MorphButton className="um-agent-button" type="button"
+              disabled={resume.isPending || cancel.isPending} onClick={() => resume.mutate(tree.id)}
+              status={resuming ? 'loading' : resume.isError && resume.variables === tree.id ? 'error' : 'idle'}
+              idleLabel={t('断点续建')} loadingLabel={t('正在续建…')} errorLabel={t('重试续建')} />}
             <button className="um-agent-button" type="button" onClick={() => onOpenIntake(tree)}>
               {t('补充需求并重建')}
             </button>
