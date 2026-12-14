@@ -149,8 +149,6 @@
 .um-agent-project-picker button:hover { background: var(--um-color-hover); }
 .um-agent-project-picker-none { margin-top: 6px; border-top: 1px solid var(--um-color-border); color: var(--um-color-text-muted); }
 .um-agent-project-picker-empty { padding: 12px 8px; color: var(--um-color-text-muted); }
-.um-agent-send-failure { display: flex; align-items: center; justify-content: flex-end; gap: 4px; color: var(--um-del-fg); font-size: 12px; }
-.um-agent-send-failure button { color: inherit; }
 .um-agent-button-danger { color: var(--um-color-on-accent); background: var(--um-color-danger); border-color: var(--um-color-danger); }
 .um-agent-button-danger:hover:not(:disabled) { background: var(--um-color-danger); filter: brightness(.92); }
 [data-composer-focus] { cursor: text; }
