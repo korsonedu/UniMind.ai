@@ -132,6 +132,7 @@ function ProjectLearningKnowledgeCanvas({ project, view, onBack, onProposal, onL
     {active
       ? <ProjectKnowledgeGraph key={active.id} buildId={active.id} project={project} onProposal={onProposal}
         onLocateStage={onLocateStage} onRebuild={rebuildTree} autoEnterEntryBlock={active.autoEnterEntryBlock}
+        onRebuilt={id => setActive({ id })}
         onEntryAutoEnterHandled={() => setActive(current =>
           current?.id === active.id ? { id: current.id } : current)} />
       : <ProjectKnowledgeIntake key={rebuild?.id} initialBuild={rebuild} project={project} motherTrees={motherTrees}
@@ -689,7 +690,7 @@ function XiaoYuWorkspace({ workbenchProjectId, preferredView, selectView, openPr
         viewportMemory={graphViewports} returnFocus={graphReturn?.buildId === buildId ? graphReturn : undefined}
         onProposal={() => { workspace.show('proposal'); workspace.openLearning(); }}
         autoEnterEntryBlock={knowledgeCanvas.autoEnterEntryBlock} onEntryAutoEnterHandled={settleEntryAutoEnter}
-        onOpenBlockChat={(_id, block) => void enterBlockChat(block)} onRebuild={openIntake} />
+        onOpenBlockChat={(_id, block) => void enterBlockChat(block)} onRebuild={openIntake} onRebuilt={openGraph} />
     </div>
     : undefined;
   const showGraphIntake = projectViewMode === 'graph' && (configuring || (!buildId && !graphLookupPending));

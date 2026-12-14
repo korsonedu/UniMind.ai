@@ -52,7 +52,7 @@ def test_adjust_replaces_unstarted_branches_and_preserves_live_path(user, monkey
     def model(name, payload, operation):
         assert name == 'adjust_streaming_graph'
         assert {row['code'] for row in payload['blocks'] if row['locked']} == {'B01', 'B02'}
-        return {'remove_codes': ['B03', 'B04'], 'new_blocks': [
+        return {'action': 'edit', 'rename_blocks': [], 'links': [], 'remove_codes': ['B03', 'B04'], 'new_blocks': [
             {'ref': 'N1', 'short_title': '建立索引', 'core_question': '怎样切分并索引？', 'after': ['B01'], 'before': []},
             {'ref': 'N2', 'short_title': '检索排序', 'core_question': '怎样找出相关文档？', 'after': ['N1'], 'before': []},
             {'ref': 'N3', 'short_title': '生成回答', 'core_question': '怎样引用证据？', 'after': ['N2'], 'before': ['B05']},
@@ -90,7 +90,7 @@ def test_adjust_rechecks_if_targeted_block_started_during_planning(user, monkeyp
             project=project, user=user, bot=Bot.objects.create(name='小宇'), conversation_id=uuid4(),
             knowledge_block_id=blocks['B02'].pk,
         )
-        return {'remove_codes': ['B02'], 'new_blocks': []}
+        return {'action': 'edit', 'rename_blocks': [], 'links': [], 'remove_codes': ['B02'], 'new_blocks': []}
 
     with pytest.raises(ValidationError, match='正在使用'):
         adjust_knowledge_graph(build, '删掉提示设计', user=user, ask_fn=model)
@@ -98,3 +98,32 @@ def test_adjust_rechecks_if_targeted_block_started_during_planning(user, monkeyp
     assert build.version == 1 and calls == []
     assert build.blocks.filter(pk=blocks['B02'].pk).exists()
     assert Conversation.objects.filter(knowledge_block_id=blocks['B02'].pk).exists()
+
+
+@pytest.mark.django_db
+def test_adjust_can_rename_and_reorder_existing_blocks_without_replacing_them(user):
+    build, blocks = _build(user)
+    blocks['B04'].materialization_status = LearningBlock.MaterializationStatus.READY
+    blocks['B04'].save(update_fields=['materialization_status'])
+    instruction = '把入口的名字改得直白一点，先讲提示设计再进入 RAG，其他地方照旧。'
+
+    def model(name, payload, operation):
+        assert payload['instruction'] == instruction
+        return {
+            'action': 'edit', 'remove_codes': [], 'new_blocks': [],
+            'rename_blocks': [{'code': 'B01', 'short_title': '从检索到回答'}],
+            'links': [
+                {'from_block': 'B01', 'to_block': 'B04', 'present': False},
+                {'from_block': 'B02', 'to_block': 'B04', 'present': True},
+            ],
+        }
+
+    adjusted = adjust_knowledge_graph(build, instruction, user=user, ask_fn=model)
+    assert adjusted.pk == build.pk
+    assert dict(build.blocks.values_list('code', 'pk')) == {code: block.pk for code, block in blocks.items()}
+    blocks['B01'].refresh_from_db()
+    assert blocks['B01'].short_title == '从检索到回答'
+    assert blocks['B01'].narrative_summary == '入口直觉'
+    blocks['B04'].refresh_from_db()
+    assert blocks['B04'].materialization_status == LearningBlock.MaterializationStatus.READY
+    assert list(blocks['B04'].incoming_edges.values_list('from_block__code', flat=True)) == ['B02']

@@ -297,6 +297,9 @@ def run_streaming_seed(build, checkpoint, stage):
     anchors = {key: build.requirements[key] for key in ('intent_mode', 'baseline_level', 'custom_note')
                if key in build.requirements}
     block_count = BLOCK_COUNTS[anchors['intent_mode']]
+    revision_count = build.requirements.get('graph_revision_block_count')
+    if build.parent_build_id and type(revision_count) is int and 1 <= revision_count <= 20:
+        block_count = (revision_count, revision_count)
     requirements = {key: value for key, value in build.requirements.items()
                     if key not in anchors and key != 'streaming_cold_start'}
     context = {
@@ -304,8 +307,20 @@ def run_streaming_seed(build, checkpoint, stage):
         'source_preview': streaming_source_preview(build),
     }
     if entry is None:
+        seed_context = {**context, 'block_count': list(block_count)}
+        if build.parent_build_id and requirements.get('graph_revision'):
+            previous = list(LearningBlock.objects.filter(
+                build_id=build.parent_build_id, build__created_by_id=build.created_by_id,
+                build__project_id=build.project_id,
+            ).values('code', 'short_title', 'core_question')[:20])
+            previous_codes = [block['code'] for block in previous]
+            seed_context['previous_outline'] = previous
+            seed_context['previous_edges'] = list(BlockEdge.objects.filter(
+                build_id=build.parent_build_id, is_retained=True,
+                from_block__code__in=previous_codes, to_block__code__in=previous_codes,
+            ).values_list('from_block__code', 'to_block__code'))
         result = _request_with_repair(
-            SEED_STAGE, {**context, 'block_count': list(block_count)},
+            SEED_STAGE, seed_context,
             lambda reply: _normalize_and_validate_graph(reply, block_count),
             deadline=deadline, checkpoint=checkpoint,
             max_tokens=800 if block_count[1] <= 6 else 100 * block_count[1],
