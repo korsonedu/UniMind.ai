@@ -1,6 +1,7 @@
 import { focusComposerInput } from '@/lib/composerFocus';
 import { getLocale, t, useLocale } from '@/i18n';
 import { XiaoYuComposerMark } from '@/components/XiaoYuComposerMark';
+import { UniMindBrandMark } from '@/components/MobileNavPrimitives';
 import { activeWorkspace } from '@/lib/activeWorkspace';
 import { useNoteMentions } from '@/pages/notes/useNoteMentions';
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react';
@@ -277,8 +278,6 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
     handleSkillSelect, groupIntoSessions, doSend, recoverMissingConversation,
   } = chat;
 
-  const showLandingXiaoyu = !isMobile && appearance === 'native' && !hasConversation && !workbench && projectId === null && activeWorkspace() === 'personal';
-
   useEffect(() => { activate(); }, [activate]);
   useEffect(() => {
     if (!initialized || !hasConversation) return;
@@ -288,6 +287,11 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
   const showWorkbenchCanvas = !!workbench?.canvas;
   const showWorkbenchEmpty = !!workbench && messages.length === 0;
   const showWorkbenchStudy = !!workbench?.renderStudy && !showWorkbenchCanvas;
+  const showWorkbenchLanding = appearance === 'native' && showWorkbenchEmpty && !hasConversation && !showWorkbenchCanvas
+    && !showWorkbenchStudy && !workbench?.closedBook;
+  const showNativeLanding = appearance === 'native' && !hasConversation && (!workbench || showWorkbenchLanding);
+  const showLandingXiaoyu = !isMobile && appearance === 'native' && !hasConversation
+    && (showWorkbenchLanding || (!workbench && projectId === null && activeWorkspace() === 'personal'));
   const studyDraft = showWorkbenchStudy ? workbench.studyDraft : undefined;
   const { input, setInput } = studyDraft ?? chat;
   const usingStudyDraft = !!studyDraft;
@@ -650,7 +654,8 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
         onChange={event => { setInput(event.target.value); noteMentions.updateQuery(event.target.value, event.target.selectionStart); }}
         onCompositionStart={() => setIsComposition(true)} onCompositionEnd={() => setIsComposition(false)}
         onKeyDown={event => { if (noteMentions.onKeyDown(event, isComposing)) return; if (shouldSend(event) && !isComposing && !event.nativeEvent.isComposing && canSend && input.trim()) { event.preventDefault(); sendDraft(); } }}
-        placeholder={chatPlaceholder} aria-label={t('和{0}对话', { 0: botDisplayName })} disabled={!bot || (!mobileLayout && loading)} />
+        placeholder={chatPlaceholder} aria-label={t('和{0}对话', { 0: botDisplayName })}
+        disabled={!bot || workbench?.canSend === false || (!mobileLayout && loading)} />
       <footer>{quotaIndicator}{compactSendButton}</footer>
     </div>
     {quotaContact}
@@ -682,14 +687,14 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
     )
   ) : undefined;
 
-  if (!workbench && !hasConversation && appearance === 'native') {
-    return <TooltipProvider delayDuration={300}>
-      <NativeAgentShell mobileHeaderTitle={mobileHeaderTitle} composer={mobileComposer} workspace={workspace} native sidebar={sessionDirectory} onExitProject={exitProject} label={botDisplayName} action={nativeToolbarAction} title={selectedProjectName || conversationTitle || t('新对话')}>
-        {contextPanel?.({ bot, conversationId })}
+  const projectOverview = showWorkbenchEmpty && !showWorkbenchStudy
+    && workbench?.renderEmpty(text => { void doSend(text, false, { preserveDraft: true }); }, canSend);
+  const nativeLanding = showNativeLanding && (
         <div className="um-agent-landing">
           <section className="um-agent-start" data-project={!!selectedProjectName} aria-label={t('开始对话')}>
             {mobileComposer ? (
               <div className="um-m-hero">
+                {showWorkbenchLanding && <UniMindBrandMark size={44} />}
                 {selectedProjectName && (
                   <div className="um-m-project-badge">
                     <Folder size={13} weight="regular" />
@@ -714,7 +719,14 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
               </>
             )}
           </section>
+          {projectOverview && <div className="mx-auto max-w-[740px] px-6 pb-5">{projectOverview}</div>}
         </div>
+  );
+  if (!workbench && showNativeLanding) {
+    return <TooltipProvider delayDuration={300}>
+      <NativeAgentShell mobileHeaderTitle={mobileHeaderTitle} composer={mobileComposer} workspace={workspace} native sidebar={sessionDirectory} onExitProject={exitProject} label={botDisplayName} action={nativeToolbarAction} title={selectedProjectName || conversationTitle || t('新对话')}>
+        {contextPanel?.({ bot, conversationId })}
+        {nativeLanding}
       </NativeAgentShell>
     </TooltipProvider>;
   }
@@ -844,11 +856,11 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
   // ── Chat state ──
 
   if (layout === 'inline') {
-    const useMobileDock = !!mobileComposer && !workbench;
+    const useMobileDock = !!mobileComposer && (!workbench || showWorkbenchLanding);
     const inlineMessages = (
       <div ref={showWorkbenchStudy ? studyMessagesRef : undefined} className={cn('max-w-[740px] mx-auto px-6 py-5', appearance === 'native' ? 'um-agent-message-list' : 'space-y-4',
         showWorkbenchStudy && 'um-zen-message-list empty:hidden')}>
-        {!showWorkbenchStudy && !messages.length && workbench?.renderEmpty(text => { void doSend(text, false, { preserveDraft: true }); }, canSend)}
+        {projectOverview}
         {messages.filter(m => m.role === 'user' || m.visible !== false).map((msg, i) => {
           // render_visual → 内联 VisualCard
           // 只用 toolStep.visual 渲染，避免与 done 消息的 metadata visual 重复渲染。
@@ -1051,7 +1063,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
           title={workbench ? selectedProjectName || conversationTitle || t('项目') : conversationTitle || t('新对话')}>
           {workbench ? workbench.canvas ?? <section className={cn('um-wb-chat', showWorkbenchStudy && 'um-zen-view-enter-study',
             workbench.interactiveStage && 'um-stage-focus')}
-            aria-label={t('项目对话')}>{workbench.chatHeader}{inlineChat}</section> : inlineChat}
+            aria-label={t('项目对话')}>{workbench.chatHeader}{showWorkbenchLanding ? nativeLanding : inlineChat}</section> : inlineChat}
         </NativeAgentShell>
       </TooltipProvider>
     );
