@@ -301,6 +301,7 @@ export interface CrossBlockInterface {
 }
 
 export interface KnowledgeTreeBuildDetail extends BuildSummary {
+  can_adjust?: boolean;
   region_pref?: 'cn' | 'intl';
   modules: TreeModule[];
   atoms: TreeAtomPoint[];

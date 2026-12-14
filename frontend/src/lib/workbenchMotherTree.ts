@@ -22,8 +22,11 @@ export function workbenchMotherTreesQuery(projectId: number) {
 export function workbenchGraphBuildId(project?: ProjectLearning, trees?: ProjectMotherTreeSummary[], preferConversation = false) {
   const projectBuild = project?.knowledge?.builder?.build_id;
   if (preferConversation && projectBuild) return projectBuild;
-  return trees?.find(tree => tree.status === 'STREAMING'
-    || (tree.requirements.streaming_cold_start === true && isBuildingMotherTree(tree)))?.id
+  const current = trees?.find(tree => tree.id === projectBuild);
+  return trees?.find(tree =>
+    (!current || tree.id === current.id || tree.created_at > current.created_at) &&
+    (tree.status === 'STREAMING'
+      || (tree.requirements.streaming_cold_start === true && isBuildingMotherTree(tree))))?.id
     ?? projectBuild ?? trees?.find(tree => tree.status === 'COMPLETED')?.id;
 }
 

@@ -147,10 +147,10 @@ export async function reportLearnerSignal(buildId: string, payload: LearnerSigna
   return data;
 }
 
-export async function adjustKnowledgeGraph(buildId: string, instruction: string): Promise<KnowledgeTreeBuildDetail> {
+export async function adjustKnowledgeGraph(buildId: string, instruction: string, blockCode?: string): Promise<KnowledgeTreeBuildDetail> {
   const { data } = await api.post<KnowledgeTreeBuildDetail>(
     `/knowledge-builder/${encodeURIComponent(buildId)}/adjust/`,
-    { instruction },
+    { instruction, ...(blockCode ? { block_code: blockCode } : {}) },
     { timeout: 180_000 },
   );
   return data;
