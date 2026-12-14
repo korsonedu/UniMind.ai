@@ -677,8 +677,9 @@ def test_chat_cites_exact_article_line_and_second_subtitle(auth_client, bot, pro
     assert (article_ref['chunk_id'], article_ref['line'], article_ref['chunk_line']) == (article_chunk.pk, 6, 4)
     assert video_ref['start_seconds'] == 138.25
 
+@pytest.mark.parametrize('follow_up', [False, True])
 def test_ulr_library_word_summary_recovers_tool_batches_and_keeps_the_saved_document(
-    auth_client, bot, project, settings, tmp_path, monkeypatch,
+    auth_client, bot, project, settings, tmp_path, monkeypatch, follow_up,
 ):
     settings.UNIMIND_LEARNING_RUNTIME = 'ulr'
     settings.UNIMIND_DSH_STATE_DIR = str(tmp_path)
@@ -709,7 +710,8 @@ def test_ulr_library_word_summary_recovers_tool_batches_and_keeps_the_saved_docu
         reasoning = ''
         if provider.call_count == 1:
             assert {'find_learning_tools', 'project_file'} <= names
-            requested = [file_call, call('find_learning_tools', {'group': 'resources'})]
+            group = 'workbench' if follow_up else 'resources'
+            requested = [file_call, call('find_learning_tools', {'group': group})]
         elif provider.call_count == 2:
             assert 'find_learning_tools' not in names
             assert 'read_workbench_source_chunks' in names
@@ -720,6 +722,8 @@ def test_ulr_library_word_summary_recovers_tool_batches_and_keeps_the_saved_docu
             assert 'verified_source_excerpts' in context and '[S1#C0]' in context
             assert len(context.encode()) < 262_144
             requested = [file_call]
+            if follow_up:
+                reasoning = '整理完毕' * 26_000
         return {'choices': [{'finish_reason': 'tool_calls', 'message': {
             'tool_calls': requested, 'reasoning_content': reasoning}}]}
 
@@ -740,7 +744,8 @@ def test_ulr_library_word_summary_recovers_tool_batches_and_keeps_the_saved_docu
 
     write = Mock(side_effect=save_document)
     monkeypatch.setattr('ai_assistant.services.runtime.ulr_runtime.execute_project_file', write)
-    payload = chat_payload(bot, project, message='请把资料库的文件凝练总结成一个 docx 文件。',
+    message = '把刚才的文件接着处理。' if follow_up else '请把资料库的文件凝练总结成一个 docx 文件。'
+    payload = chat_payload(bot, project, message=message,
                            project_folder_id=str(project.local_folder_id),
                            workbench_source_ids=[str(material.pk), str(other.pk)])
     response = auth_client.post('/api/ai/chat/stream/', payload, format='json')

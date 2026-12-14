@@ -153,8 +153,9 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
     local_visual_review = local_codex and getattr(settings, 'UNIMIND_LEARNING_VISUAL_REVIEW_ENABLED', False)
     current = task_message(user, chat_context, message)
     quick_qa = current.metadata.get('interaction_mode') == 'quick_qa'
-    library_document = bool(workbench and project_folder_id and not quick_qa
-                            and WORD_DOCUMENT_REQUEST.search(message) and SOURCE_SUMMARY_REQUEST.search(message))
+    project_document = bool(workbench and project_folder_id and not quick_qa)
+    library_document = bool(project_document and WORD_DOCUMENT_REQUEST.search(message)
+                            and SOURCE_SUMMARY_REQUEST.search(message))
     document_receipt = None
     workbench_reads = {}
     quick_tools = quick_qa_tools(message) if quick_qa else None
@@ -540,7 +541,7 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
                 workbench_reads[key] = result
             return result
         if name == 'project_file' and project_folder_id:
-            creating_document = (library_document and arguments['action'] == 'create'
+            creating_document = (project_document and arguments['action'] == 'create'
                                  and arguments.get('path', '').lower().endswith('.docx'))
             if creating_document:
                 require_workbench_source_versions(user, project_id, workbench.project.pk, workbench.source_versions)
@@ -776,6 +777,8 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
 
     batch_progress = {}
     document_evidence = {}
+    file_saved_reply = ('The Word document was saved to your project folder.' if english
+                        else 'Word 文档已保存到项目文件夹。')
 
     def tool_event(event):
         if event['status'] != 'queued' and event['name'] != CONTINUATION_NAME:
@@ -996,7 +999,10 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
                     request_messages[len(prefix_messages) + len(history_messages) + 1] = question
                     break
                 if not history_messages:
-                    if library_document and transcript:
+                    if document_receipt:
+                        card_reply = file_saved_reply
+                        break
+                    if project_document and transcript and (library_document or document_evidence):
                         # Discard complete protocol groups, keeping distinct, citable excerpts.
                         round_context = readonly_message({**model_context,
                             'verified_source_excerpts': list(document_evidence.values()),
@@ -1254,7 +1260,7 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
                 outcome, = coordinator.execute_batch([call], index + 1)
             outcomes.append(outcome)
             tool_result = accept_tool_result(outcome, call)
-            if library_document and not outcome.failed:
+            if project_document and not outcome.failed:
                 if name in WORKBENCH_TOOL_NAMES:
                     for chunk in json.loads(tool_result).get('chunks', []):
                         marker = chunk['marker']
@@ -1268,16 +1274,16 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
                     receipt = json.loads(tool_result)
                     if receipt.get('saved') is True and isinstance(receipt.get('path'), str) and receipt['path']:
                         document_receipt = {'project_id': project_id, 'folder_id': project_folder_id, 'path': receipt['path']}
-                        card_reply = ('The Word document was saved to your project folder.' if english
-                                      else 'Word 文档已保存到项目文件夹。')
-                        break
+                        if library_document:
+                            card_reply = file_saved_reply
+                            break
             results.append({'role': 'tool', 'tool_call_id': outcome.call.call_id, 'content': tool_result})
             if not outcome.failed and outcome.call.name not in VERIFICATION_TOOLS | {CONTINUATION_NAME, 'find_learning_tools'}:
                 verified_results.append({'tool': outcome.call.name, 'result': tool_result[:1200]})
             if program_phase == 'repair':
                 program_retry_of = outcome.call.call_id
         batch_progress = {}
-        if document_receipt:
+        if document_receipt and library_document:
             continue
         if local_round:
             if not card_reply:
