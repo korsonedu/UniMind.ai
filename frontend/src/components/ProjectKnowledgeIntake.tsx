@@ -1,3 +1,4 @@
+import { focusComposerInput } from '@/lib/composerFocus';
 import { useId, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { CaretDown, X } from '@phosphor-icons/react';
 import { KnowledgeBuildProgress } from '@/components/KnowledgeBuildProgress';
@@ -281,7 +282,7 @@ export function ProjectKnowledgeIntake({
       else build(subject, selected);
     }}>
       <div className="um-agent-roomy-composer um-file-drop-target relative flex flex-col justify-between gap-2 rounded-2xl border border-[var(--um-color-border)] bg-[var(--um-color-field)] p-2.5 shadow-sm transition-colors focus-within:border-[var(--um-color-text-muted)]"
-        {...(sources ? drop : {})}>
+        data-composer-focus onClick={focusComposerInput} {...(sources ? drop : {})}>
         <XiaoYuComposerMark />
         {drop['data-file-drag-active'] && <span className="um-file-drop-intake-hint">{t('松开以上传 PDF')}</span>}
         <label htmlFor={`${id}-subject`} className="sr-only">{t('学习主题')}</label>

@@ -615,7 +615,7 @@
 }
 
 @keyframes um-zen-camera-graph {
-  from { opacity: .35; scale: 1.025; }
+  from { scale: 1.012; }
 }
 
 @keyframes um-zen-camera-study {

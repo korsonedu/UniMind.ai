@@ -1,3 +1,4 @@
+import { focusComposerInput } from '@/lib/composerFocus';
 import { getLocale, t, useLocale } from '@/i18n';
 import { XiaoYuComposerMark } from '@/components/XiaoYuComposerMark';
 import { activeWorkspace } from '@/lib/activeWorkspace';
@@ -643,7 +644,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
   const nativeComposer = <>
     {sendFailure}
     {noteMentions.panel}
-    <div ref={composerFrameRef} data-tour={inputTourClass} className={cn('um-agent-composer um-agent-compact-composer', showLandingXiaoyu && 'um-agent-roomy-composer relative')}>
+    <div ref={composerFrameRef} data-composer-focus onClick={focusComposerInput} data-tour={inputTourClass} className={cn('um-agent-composer um-agent-compact-composer', showLandingXiaoyu && 'um-agent-roomy-composer relative')}>
       {showLandingXiaoyu && <XiaoYuComposerMark />}
       <textarea id={composerId} ref={nativeInputRef} rows={1} value={input} className="scrollbar-none"
         onChange={event => { setInput(event.target.value); noteMentions.updateQuery(event.target.value, event.target.selectionStart); }}
@@ -979,7 +980,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
             <div className="mx-auto max-w-[740px]">
               {sendFailure}
               {compactComposer && noteMentions.panel}
-              <div ref={compactComposer ? composerFrameRef : undefined} data-tour={inputTourClass} className={compactComposer ? 'um-agent-composer um-agent-compact-composer' : 'rounded-2xl border border-border bg-white shadow-[0_2px_12px_rgba(0,0,0,0.06),0_0_0_1px_rgba(0,0,0,0.02)] overflow-hidden focus-within:border-primary/40 focus-within:ring-1 focus-within:ring-primary/20 transition-all'}>
+              <div ref={compactComposer ? composerFrameRef : undefined} data-composer-focus onClick={focusComposerInput} data-tour={inputTourClass} className={compactComposer ? 'um-agent-composer um-agent-compact-composer' : 'rounded-2xl border border-border bg-white shadow-[0_2px_12px_rgba(0,0,0,0.06),0_0_0_1px_rgba(0,0,0,0.02)] overflow-hidden focus-within:border-primary/40 focus-within:ring-1 focus-within:ring-primary/20 transition-all'}>
                 {!compactComposer && noteMentions.panel}
                 <textarea id={composerId} ref={nativeInputRef} rows={1}
                   value={input}

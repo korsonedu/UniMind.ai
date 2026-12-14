@@ -12,6 +12,10 @@ import { readRecovery, recoveryScope } from '@/lib/conversationRecovery';
 import { isNativePlatform } from '@/lib/serverConfig';
 import { queryClient } from '@/lib/queryClient';
 import { learningKey, type ProjectLearning } from '@/lib/projectLearning';
+import { getKnowledgeBuildDetail } from '@/lib/knowledgeBuilderApi';
+import { queryKeys } from '@/lib/queryKeys';
+import { workbenchGraphBuildId, workbenchMotherTreesQuery } from '@/lib/workbenchMotherTree';
+import { workbenchSourcesQuery } from '@/lib/workbenchApi';
 import { activeWorkspace } from '@/lib/activeWorkspace';
 import { companionProjectId } from '@/lib/companionVideo';
 import { XiaoYuChatContext, type PageChatHooks } from './xiaoYuChatContext';
@@ -138,7 +142,8 @@ export function XiaoYuChatProvider({ children }: { children: ReactNode }) {
 
   const chatRef = useRef(chat);
   useLayoutEffect(() => { chatRef.current = chat; }, [chat]);
-  const openProject = useCallback(async (id: number, explicitConversation?: string, draft?: string, recoveryInputRevision?: number) => {
+  const openProject = useCallback(async (id: number, explicitConversation?: string, draft?: string,
+    { prepareGraph, recoveryInputRevision }: { prepareGraph?: boolean; recoveryInputRevision?: number } = {}) => {
     if (!userId || !Number.isSafeInteger(id) || id < 1) return;
     const language = getLocale();
     const sequence = ++openSequence.current;
@@ -153,7 +158,19 @@ export function XiaoYuChatProvider({ children }: { children: ReactNode }) {
         .filter(([, value]) => value.projectId === id && value.draft?.trim())
         .sort((a, b) => (b[1].updatedAt || 0) - (a[1].updatedAt || 0))[0];
       const selectedId = explicitConversation || draftEntry?.[0] || data.conversation_id;
-      const response = await api.get<Message[]>('/ai/history/', { params: { bot_id: current.bot.id, ...(selectedId ? { conversation_id: selectedId } : {}) } });
+      const graphReady = prepareGraph && (async () => {
+        const trees = await queryClient.ensureQueryData(workbenchMotherTreesQuery(id)).catch(() => undefined);
+        const buildId = workbenchGraphBuildId(data, trees);
+        if (buildId) await queryClient.prefetchQuery({
+          queryKey: queryKeys.knowledgeBuilder.detail(buildId),
+          queryFn: ({ signal }) => getKnowledgeBuildDetail(buildId, signal),
+        });
+        else await queryClient.prefetchQuery(workbenchSourcesQuery(id));
+      })();
+      const [response] = await Promise.all([
+        api.get<Message[]>('/ai/history/', { params: { bot_id: current.bot.id, ...(selectedId ? { conversation_id: selectedId } : {}) } }),
+        graphReady,
+      ]);
       if (sequence !== openSequence.current || chatRef.current.getSelectionVersion() !== selectionVersion || useAuthStore.getState().user?.id !== userId) return;
       if (recoveryInputRevision !== undefined && chatRef.current.getInputRevision() !== recoveryInputRevision) return;
       const messages = restoreVisualSteps(response.data.filter(m => m.content !== '[Thinking...]').map(m => ({ ...m, visible: true })));
@@ -194,7 +211,7 @@ export function XiaoYuChatProvider({ children }: { children: ReactNode }) {
     recoveryProject.current = null;
     const params = new URLSearchParams(location.search);
     if (params.has('project') || params.has('new') || chat.projectId || chat.input.trim()) return;
-    void openProject(target.projectId, target.conversationId, undefined, chatRef.current.getInputRevision());
+    void openProject(target.projectId, target.conversationId, undefined, { recoveryInputRevision: chatRef.current.getInputRevision() });
   }, [chat.initialized, chat.projectId, chat.input, userId, location.pathname, location.search, openProject]);
 
   useEffect(() => {
