@@ -82,14 +82,10 @@ class LearnerSignalSerializer(serializers.Serializer):
 
 class AdjustBuildSerializer(serializers.Serializer):
     instruction = serializers.CharField(max_length=500)
-
-    def validate_instruction(self, value):
-        if len(value.splitlines()) > 1:
-            raise serializers.ValidationError('请用一行描述调整方向。')
-        return value
+    block_code = serializers.CharField(max_length=32, required=False)
 
     class Meta:
-        fields = ('instruction',)
+        fields = ('instruction', 'block_code')
 
 
 class GraftBuildSerializer(serializers.Serializer):
@@ -392,6 +388,7 @@ class InterfaceSerializer(serializers.ModelSerializer):
 
 
 class FullKnowledgeTreeSerializer(BuildSummarySerializer):
+    can_adjust = serializers.SerializerMethodField()
     modules = ModuleSerializer(many=True, read_only=True)
     atoms = AtomSerializer(many=True, read_only=True)
     atom_edges = AtomEdgeSerializer(many=True, read_only=True)
@@ -400,13 +397,19 @@ class FullKnowledgeTreeSerializer(BuildSummarySerializer):
     interfaces = InterfaceSerializer(source='cross_block_interfaces', many=True, read_only=True)
     region_pref = serializers.SerializerMethodField()
 
+    def get_can_adjust(self, obj):
+        request = self.context.get('request')
+        return bool(request and obj.created_by_id == request.user.pk
+                    and obj.status in (obj.Status.STREAMING, obj.Status.COMPLETED))
+
     def get_region_pref(self, instance):
         from .public_asset_service import get_region_preference
         request = self.context.get('request')
         return get_region_preference(request.user if request else None, request)
 
     class Meta(BuildSummarySerializer.Meta):
-        fields = (*BuildSummarySerializer.Meta.fields, 'modules', 'atoms', 'atom_edges', 'blocks', 'block_edges', 'interfaces', 'region_pref')
+        fields = (*BuildSummarySerializer.Meta.fields, 'modules', 'atoms', 'atom_edges', 'blocks', 'block_edges',
+                  'interfaces', 'region_pref', 'can_adjust')
 
 
 class SourceAlignmentSerializer(serializers.ModelSerializer):

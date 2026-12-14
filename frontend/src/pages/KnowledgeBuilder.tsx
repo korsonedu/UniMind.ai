@@ -401,7 +401,9 @@ export default function KnowledgeBuilder() {
           tree={detailQuery.data}
           headerLeftSlot={<div className="kb-page-heading">{workspaceTabs}{buildPicker}</div>}
           headerRightSlot={<>
-            <KnowledgeGraphAdjust tree={detailQuery.data} onBegin={() => {
+            <KnowledgeGraphAdjust key={detailQuery.data.id} tree={detailQuery.data} onRebuilt={id => {
+              navigate({ pathname: `/xiaoyu/knowledge-builder/${encodeURIComponent(id)}`, search: searchParams.toString() });
+            }} onBegin={() => {
               setFreshBuildId(undefined);
               setSelection({ buildId: activeBuildId, blocks: new Set() });
             }} />

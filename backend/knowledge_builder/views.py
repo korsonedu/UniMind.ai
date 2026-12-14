@@ -374,12 +374,17 @@ class BuildAdjustView(BuildDetailView):
         serializer.is_valid(raise_exception=True)
         build = get_object_or_404(_visible_builds(request.user).filter(created_by=request.user), pk=build_id)
         try:
-            adjust_knowledge_graph(build, serializer.validated_data['instruction'], user=request.user)
+            adjusted = adjust_knowledge_graph(build, user=request.user, **serializer.validated_data)
         except DjangoValidationError as exc:
             raise ValidationError({'instruction': exc.messages}) from exc
         except (AICallError, AIResponseError):
             logger.exception('Could not plan adjustment for knowledge build %s', build.pk)
             return Response({'detail': '图谱调整生成失败，请稍后重试。'}, status=status.HTTP_502_BAD_GATEWAY)
+        if adjusted.pk != build.pk:
+            enqueue_build(adjusted)
+            response = super().get(request, adjusted.pk)
+            response.status_code = status.HTTP_202_ACCEPTED
+            return response
         return super().get(request, build_id)
 
 

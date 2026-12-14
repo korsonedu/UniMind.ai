@@ -161,12 +161,24 @@ def build_corpus_from_project_sources(sources):
 
 def streaming_source_preview(build):
     """Use bounded text already visible to the build, without invoking an ingester."""
+    from .source_alignment import linked_sources
+
+    sources = linked_sources(build)
+    if build.requirements.get('graph_revision'):
+        from django.db.models import Case, When
+
+        sources = sources.order_by(Case(When(pk=build.primary_source_id, then=0), default=1), '-created_at', 'pk')
+    else:
+        sources = sources.order_by('created_at', 'pk')
+    return source_preview(sources)
+
+
+def source_preview(sources):
     from django.db.models import Q
     from django.db.models.functions import Substr
     from ai_assistant.models import ProjectSourceChunk
-    from .source_alignment import linked_sources
 
-    sources = linked_sources(build).order_by('created_at', 'pk').values(
+    sources = sources.values(
         'pk', 'title', 'source_type', 'toc_tree',
     )[:3]
     remaining = 2000

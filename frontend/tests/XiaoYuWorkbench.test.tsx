@@ -115,6 +115,7 @@ type StreamingScenario = {
   sourceAligned?: boolean;
   prioritized?: boolean;
   durationTitle?: string;
+  rebuilt?: KnowledgeTreeBuildDetail;
 };
 const streamingBuild = ({ status, sourceAligned, prioritized, durationTitle, intent = 'quick_concept' }: StreamingScenario): KnowledgeTreeBuildDetail => ({
   ...tree,
@@ -360,6 +361,7 @@ function renderWorkbench({ built = true, saved = false, additionalTrees = [], cu
     if (path === `/ai/projects/${projectId}/sources/${durationSource.id}/`) return { data: durationSourceDetail };
     if (path === `/knowledge-builder/${buildId}/`) return { data: created && streaming ? streamingBuild(streaming) : currentTree };
     if (path === `/knowledge-builder/${buildId}/status/` && streaming) return { data: streamingBuild(streaming) };
+    if (streaming?.rebuilt && path === `/knowledge-builder/${streaming.rebuilt.id}/`) return { data: streaming.rebuilt };
     if (path === `/knowledge-builder/${alternativeTree.id}/`) return { data: alternativeTree };
     if (path === `/knowledge-builder/${buildId}/blocks/20/resources/`) return { data: { source_alignments: [durationAlignment] } };
     if (path === `/knowledge-builder/${buildId}/blocks/10/resources/`) return { data: { source_alignments: [] } };
@@ -435,6 +437,7 @@ function renderWorkbench({ built = true, saved = false, additionalTrees = [], cu
     }
     if (path === `/knowledge-builder/${buildId}/learner-signal/` && streaming) return { data: { learner_signal: {} } };
     if (path === `/knowledge-builder/${buildId}/adjust/` && streaming) {
+      if (streaming.rebuilt) return { data: streaming.rebuilt };
       streaming.durationTitle = '债券久期与凸性';
       return { data: streamingBuild(streaming) };
     }
@@ -1851,6 +1854,19 @@ describe('项目工作台', () => {
     expect(screen.queryByRole('region', { name: '项目对话' })).toBeNull();
     expect(post.mock.calls.some(([path]) => path.endsWith('/block-conversations/'))).toBe(false);
   }, 10_000);
+
+  it('从调整方向提交整图重建后打开新图谱', async () => {
+    const rebuilt = { ...streamingBuild({ status: 'PENDING' }), id: 'rebuilt-tree', subject: '新讲义图谱' };
+    const post = await launchStreamingBuild({ status: 'STREAMING', rebuilt });
+    await findGraph();
+    fireEvent.click(await screen.findByRole('button', { name: '调整方向' }));
+    const instruction = '根据新材料重做整个知识图谱。\n先从年金讲起。';
+    fireEvent.change(screen.getByRole('textbox', { name: '描述要调整的图谱方向' }), { target: { value: instruction } });
+    fireEvent.click(screen.getByRole('button', { name: '应用调整' }));
+    expect(await screen.findByRole('heading', { name: rebuilt.subject })).toBeTruthy();
+    expect(await screen.findByText('正在勾画图谱…')).toBeTruthy();
+    expect(post).toHaveBeenCalledWith(`/knowledge-builder/${buildId}/adjust/`, { instruction }, { timeout: 180_000 });
+  });
 
   it('在右栏打开另一张已完成的图谱，中央画布切换且仍在当前项目路由', async () => {
     renderWorkbench({ additionalTrees: [alternativeTree] });

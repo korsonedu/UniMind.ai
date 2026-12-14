@@ -24,7 +24,7 @@ import '@/styles/project-knowledge-graph.css';
 
 export function ProjectKnowledgeGraph({
   buildId, project, mode = 'panel', onProposal, onLocateStage, onOpenBlockChat,
-  autoEnterEntryBlock, onEntryAutoEnterHandled, onRebuild, viewportMemory, returnFocus,
+  autoEnterEntryBlock, onEntryAutoEnterHandled, onRebuild, onRebuilt, viewportMemory, returnFocus,
 }: {
   buildId: string;
   project: ProjectLearning;
@@ -35,6 +35,7 @@ export function ProjectKnowledgeGraph({
   autoEnterEntryBlock?: boolean;
   onEntryAutoEnterHandled?: () => void;
   onRebuild?: (build: KnowledgeTreeBuildDetail) => void;
+  onRebuilt: (buildId: string) => void;
   viewportMemory?: Map<string, KnowledgeGraphViewport>;
   returnFocus?: KnowledgeGraphReturn;
 }) {
@@ -188,19 +189,20 @@ export function ProjectKnowledgeGraph({
         className="um-agent-button um-project-graph-adjust" aria-label={t('调整方向')} title={t('调整方向')}
         aria-expanded={feedback === null} onClick={() => openFeedback(null)}>
         <Scissors size={16} aria-hidden="true" /><span>{t('调整方向')}</span>
-      </button> : <KnowledgeGraphAdjust tree={tree} onBegin={autoEnterEntryBlock ? onEntryAutoEnterHandled : undefined} />}</>}
+      </button> : <KnowledgeGraphAdjust tree={tree} onRebuilt={onRebuilt}
+        onBegin={autoEnterEntryBlock ? onEntryAutoEnterHandled : undefined} />}</>}
       canvasStatus={canvasStatus}
       autoEnterEntryBlock={autoEnterEntryBlock && !stopped} onEntryAutoEnterHandled={onEntryAutoEnterHandled}
       onPrioritizeBlock={preparing || streaming ? id => priority.mutate(id) : undefined}
       pendingPriorityBlockIds={pendingPriorityIds}
       cardMode={workbench ? showScopeControls ? 'scope' : 'study' : undefined}
       onOpenBlockChat={onOpenBlockChat}
-      onAdjustBlock={useFeedbackComposer && !showScopeControls ? openFeedback : undefined}
+      onAdjustBlock={useFeedbackComposer && streamingBuild && !showScopeControls ? openFeedback : undefined}
       feedbackBlockId={feedback?.id}
       renderFeedback={useFeedbackComposer && feedback !== undefined ? (viewport, anchor) => <GraphFeedbackComposer
         key={feedback?.id ?? 'graph'} tree={tree} block={feedback} viewport={viewport} anchor={anchor}
         inputRef={feedbackInput} expanded={feedbackExpanded} onExpand={() => setFeedbackExpanded(true)}
-        onClose={() => closeFeedback(feedback)} /> : undefined}
+        onClose={() => closeFeedback(feedback)} onRebuilt={onRebuilt} /> : undefined}
       selectedBlockIds={showScopeControls ? selectedBlocks : undefined}
       onToggleBlockSelection={showScopeControls && !scope.isPending ? id => setSelection(previous => {
         const next = new Set(previous ?? targetBlockIds);
@@ -239,21 +241,37 @@ export function ProjectKnowledgeGraph({
 }
 
 function canAdjustGraph(tree: KnowledgeTreeBuildDetail) {
-  return tree.status === 'STREAMING' || (tree.status === 'COMPLETED' && tree.requirements?.streaming_cold_start === true);
+  return tree.can_adjust ?? (tree.status === 'STREAMING' || (tree.status === 'COMPLETED' && tree.requirements?.streaming_cold_start === true));
 }
 
-function useGraphAdjustment(buildId: string, onApplied: () => void) {
+function useGraphAdjustment(tree: KnowledgeTreeBuildDetail, onApplied: () => void, onRebuilt: (id: string) => void) {
   const client = useQueryClient();
+  const userId = useAuthStore(state => state.user?.id);
   return useMutation({
-    mutationFn: (text: string) => adjustKnowledgeGraph(buildId, text),
-    onSuccess: async () => {
-      await client.invalidateQueries({ queryKey: queryKeys.knowledgeBuilder.detail(buildId) });
+    mutationFn: ({ instruction, blockCode }: { instruction: string; blockCode?: string }) =>
+      adjustKnowledgeGraph(tree.id, instruction, blockCode),
+    onSuccess: async adjusted => {
+      if (adjusted.id !== tree.id) {
+        client.setQueryData(queryKeys.knowledgeBuilder.detail(adjusted.id), adjusted);
+        client.setQueryData(queryKeys.knowledgeBuilder.status(adjusted.id), adjusted);
+        void client.invalidateQueries({ queryKey: queryKeys.knowledgeBuilder.list(userId) });
+        if (adjusted.project_id !== null) {
+          void client.invalidateQueries({ queryKey: ['workbench', adjusted.project_id, 'mother-trees'] });
+        }
+        toast.success(t('正在按要求重建图谱'));
+        onRebuilt(adjusted.id);
+        return;
+      }
+      await client.invalidateQueries({ queryKey: queryKeys.knowledgeBuilder.detail(tree.id) });
+      if (adjusted.project_id !== null) {
+        void client.invalidateQueries({ queryKey: learningKey(userId, adjusted.project_id) });
+      }
       onApplied();
     },
   });
 }
 
-function GraphFeedbackComposer({ tree, block, viewport, anchor, inputRef, expanded, onExpand, onClose }: {
+function GraphFeedbackComposer({ tree, block, viewport, anchor, inputRef, expanded, onExpand, onClose, onRebuilt }: {
   tree: KnowledgeTreeBuildDetail;
   block: AdaptedBlock | null;
   viewport: { w: number; h: number };
@@ -262,6 +280,7 @@ function GraphFeedbackComposer({ tree, block, viewport, anchor, inputRef, expand
   expanded: boolean;
   onExpand: () => void;
   onClose: () => void;
+  onRebuilt: (id: string) => void;
 }) {
   const titleId = useId();
   const [instruction, setInstruction] = useState('');
@@ -269,9 +288,8 @@ function GraphFeedbackComposer({ tree, block, viewport, anchor, inputRef, expand
   const collapsedBounds = useRef<DOMRect | undefined>(undefined);
   const compact = !!block && !expanded;
   const sendShortcut = useSystemStore(state => state.sendShortcut);
-  const adjust = useGraphAdjustment(tree.id, () => { toast.success(t('已提交图谱修改')); onClose(); });
-  const prefix = block ? `${t('调整知识块 {0}（{1}）。', { 0: block.code, 1: block.shortTitle })}\n` : '';
-  const placeholder = t(block ? '告诉小宇你想怎么调整这一块…' : '告诉小宇你想怎么调整这张图谱…');
+  const adjust = useGraphAdjustment(tree, () => { toast.success(t('已提交图谱修改')); onClose(); }, onRebuilt);
+  const placeholder = t(block ? '告诉小宇你想怎么调整这一块…' : '描述你想怎么改，例如按新材料重做整张图谱…');
   const width = Math.min(360, Math.max(0, viewport.w - 24));
   const compactPosition = compact && anchor ? {
     width,
@@ -299,7 +317,7 @@ function GraphFeedbackComposer({ tree, block, viewport, anchor, inputRef, expand
     style={compactPosition} role="dialog" aria-labelledby={titleId} aria-busy={adjust.isPending}
     onSubmit={event => {
       event.preventDefault();
-      if (instruction.trim() && !adjust.isPending) adjust.mutate(`${prefix}${instruction.trim()}`);
+      if (instruction.trim() && !adjust.isPending) adjust.mutate({ instruction: instruction.trim(), blockCode: block?.code });
     }} onKeyDown={event => {
       if (event.key === 'Escape' && !adjust.isPending) { event.stopPropagation(); onClose(); }
     }}>
@@ -313,7 +331,7 @@ function GraphFeedbackComposer({ tree, block, viewport, anchor, inputRef, expand
       <button type="button" className="kb-icon-btn" aria-label={t('关闭')} disabled={adjust.isPending} onClick={onClose}><X size={16} /></button>
     </div>
     <textarea ref={inputRef} autoFocus rows={2} aria-label={t('描述要调整的图谱方向')} placeholder={placeholder}
-      value={instruction} maxLength={500 - prefix.length} disabled={adjust.isPending}
+      value={instruction} maxLength={500} disabled={adjust.isPending}
       onChange={event => setInstruction(event.target.value)} onKeyDown={event => {
         if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing
           && (sendShortcut === 'enter' || event.ctrlKey || event.metaKey)) {
@@ -334,12 +352,16 @@ function GraphFeedbackComposer({ tree, block, viewport, anchor, inputRef, expand
   </form>;
 }
 
-export function KnowledgeGraphAdjust({ tree, onBegin }: { tree: KnowledgeTreeBuildDetail; onBegin?: () => void }) {
+export function KnowledgeGraphAdjust({ tree, onBegin, onRebuilt }: {
+  tree: KnowledgeTreeBuildDetail;
+  onBegin?: () => void;
+  onRebuilt: (id: string) => void;
+}) {
   const adjustmentId = useId();
   const toggleRef = useRef<HTMLButtonElement>(null);
   const [editing, setEditing] = useState(false);
   const [instruction, setInstruction] = useState('');
-  const adjust = useGraphAdjustment(tree.id, () => { setInstruction(''); closeForm(); });
+  const adjust = useGraphAdjustment(tree, () => { setInstruction(''); closeForm(); }, onRebuilt);
   function closeForm() {
     setEditing(false);
     toggleRef.current?.focus();
@@ -361,7 +383,7 @@ export function KnowledgeGraphAdjust({ tree, onBegin }: { tree: KnowledgeTreeBui
     </button>
     {editing && <form id={adjustmentId} className="um-project-graph-adjustment" onSubmit={event => {
       event.preventDefault();
-      if (instruction.trim() && !adjust.isPending) adjust.mutate(instruction.trim());
+      if (instruction.trim() && !adjust.isPending) adjust.mutate({ instruction: instruction.trim() });
     }} onKeyDown={event => {
       if (event.key === 'Escape' && !adjust.isPending) closeForm();
     }}>

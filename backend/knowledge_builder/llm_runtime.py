@@ -31,7 +31,7 @@ logger = logging.getLogger(__name__)
 def _default_ask(name, payload, operation, *, model_override=None):
     from .prompts import ask
 
-    attempts = 2 if name == "incremental_graft" else 1
+    attempts = 2 if name in ("incremental_graft", "adjust_streaming_graph") else 1
     return ask(name, payload, operation, max_attempts=attempts, model_override=model_override)
 
 
