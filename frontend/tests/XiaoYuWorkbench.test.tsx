@@ -561,6 +561,12 @@ describe('项目工作台', () => {
       body: expect.objectContaining({ project_id: projectId, message: '什么是折现？' }),
     })));
     expect(post.mock.calls.some(([path]) => path === '/knowledge-builder/')).toBe(false);
+    await chat.findByText('什么是折现？', { selector: 'p' });
+    fireEvent.click(screen.getByRole('button', { name: `在项目「${project.name}」中新建对话` }));
+    const landing = await screen.findByRole('region', { name: '开始对话' });
+    expect(landing.querySelector('.um-agent-first-xiaoyu')).toBeTruthy();
+    expect(within(landing).getByRole<HTMLTextAreaElement>('textbox', { name: '和小宇对话' }).value).toBe('');
+    expect(chat.queryByText('什么是折现？', { selector: 'p' })).toBeNull();
     fireEvent.click(chat.getByRole('button', { name: '构建知识图谱' }));
     await findIntake();
   });
@@ -571,9 +577,13 @@ describe('项目工作台', () => {
     fireEvent.keyDown(screen.getByRole('button', { name: `项目菜单：${project.name}` }), { key: 'Enter' });
     fireEvent.click(await screen.findByRole('menuitem', { name: '在项目中新建对话' }));
     const chat = within(await screen.findByRole('region', { name: '项目对话' }));
+    const landing = await chat.findByRole('region', { name: '开始对话' });
+    expect(landing.querySelector('.um-agent-first-xiaoyu')).toBeTruthy();
     expect(chat.getByRole<HTMLTextAreaElement>('textbox', { name: '和小宇对话' }).value).toBe('');
     fireEvent.click(chat.getByRole('button', { name: '返回知识图谱' }));
     await findGraph();
+    fireEvent.click(screen.getByRole('button', { name: `在项目「${project.name}」中新建对话` }));
+    expect((await screen.findByRole('region', { name: '开始对话' })).querySelector('.um-agent-first-xiaoyu')).toBeTruthy();
   });
 
   it('微课可以滚动时，没有聊天消息也不会显示回到底部按钮', async () => {

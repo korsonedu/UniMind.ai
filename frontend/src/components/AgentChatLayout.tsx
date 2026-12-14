@@ -1,6 +1,7 @@
 import { focusComposerInput } from '@/lib/composerFocus';
 import { getLocale, t, useLocale } from '@/i18n';
 import { XiaoYuComposerMark } from '@/components/XiaoYuComposerMark';
+import { UniMindBrandMark } from '@/components/MobileNavPrimitives';
 import { activeWorkspace } from '@/lib/activeWorkspace';
 import { useNoteMentions } from '@/pages/notes/useNoteMentions';
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react';
@@ -277,8 +278,6 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
     handleSkillSelect, groupIntoSessions, doSend, recoverMissingConversation,
   } = chat;
 
-  const showLandingXiaoyu = !isMobile && appearance === 'native' && !hasConversation && !workbench && projectId === null && activeWorkspace() === 'personal';
-
   useEffect(() => { activate(); }, [activate]);
   useEffect(() => {
     if (!initialized || !hasConversation) return;
@@ -288,6 +287,11 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
   const showWorkbenchCanvas = !!workbench?.canvas;
   const showWorkbenchEmpty = !!workbench && messages.length === 0;
   const showWorkbenchStudy = !!workbench?.renderStudy && !showWorkbenchCanvas;
+  const showWorkbenchLanding = appearance === 'native' && showWorkbenchEmpty && !hasConversation && !showWorkbenchCanvas
+    && !showWorkbenchStudy && !workbench?.closedBook;
+  const showNativeLanding = appearance === 'native' && !hasConversation && (!workbench || showWorkbenchLanding);
+  const showLandingXiaoyu = !isMobile && appearance === 'native' && !hasConversation
+    && (showWorkbenchLanding || (!workbench && projectId === null && activeWorkspace() === 'personal'));
   const studyDraft = showWorkbenchStudy ? workbench.studyDraft : undefined;
   const { input, setInput } = studyDraft ?? chat;
   const usingStudyDraft = !!studyDraft;
@@ -650,7 +654,8 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
         onChange={event => { setInput(event.target.value); noteMentions.updateQuery(event.target.value, event.target.selectionStart); }}
         onCompositionStart={() => setIsComposition(true)} onCompositionEnd={() => setIsComposition(false)}
         onKeyDown={event => { if (noteMentions.onKeyDown(event, isComposing)) return; if (shouldSend(event) && !isComposing && !event.nativeEvent.isComposing && canSend && input.trim()) { event.preventDefault(); sendDraft(); } }}
-        placeholder={chatPlaceholder} aria-label={t('和{0}对话', { 0: botDisplayName })} disabled={!bot || (!mobileLayout && loading)} />
+        placeholder={chatPlaceholder} aria-label={t('和{0}对话', { 0: botDisplayName })}
+        disabled={!bot || workbench?.canSend === false || (!mobileLayout && loading)} />
       <footer>{quotaIndicator}{compactSendButton}</footer>
     </div>
     {quotaContact}
@@ -682,41 +687,42 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
     )
   ) : undefined;
 
-  const nativeLanding = !workbench && !hasConversation && appearance === 'native';
-  const landing = nativeLanding ? <>
-    {contextPanel?.({ bot, conversationId })}
-    <div className="um-agent-landing">
-      <section className="um-agent-start" data-project={!!selectedProjectName} aria-label={t('开始对话')}>
-        {mobileComposer ? (
-          <div className="um-m-hero">
-            {selectedProjectName && (
-              <div className="um-m-project-badge">
-                <Folder size={13} weight="regular" />
-                <span>{selectedProjectName}</span>
+  const projectOverview = showWorkbenchEmpty && !showWorkbenchStudy
+    && workbench?.renderEmpty(text => { void doSend(text, false, { preserveDraft: true }); }, canSend);
+  const nativeLanding = showNativeLanding && (
+        <div className="um-agent-landing">
+          <section className="um-agent-start" data-project={!!selectedProjectName} aria-label={t('开始对话')}>
+            {mobileComposer ? (
+              <div className="um-m-hero">
+                {showWorkbenchLanding && <UniMindBrandMark size={44} />}
+                {selectedProjectName && (
+                  <div className="um-m-project-badge">
+                    <Folder size={13} weight="regular" />
+                    <span>{selectedProjectName}</span>
+                  </div>
+                )}
+                <h2 className="um-agent-start-title">{contextPanel ? landingTitle : t('今天想学什么？')}</h2>
+                {renderedLandingShortcuts}
               </div>
+            ) : (
+              <>
+                <h2 className="um-agent-start-title">{selectedProjectName ? <>{`${t('我们要在')} `}<Popover open={projectPickerOpen} onOpenChange={open => { setProjectPickerOpen(open); if (!open) setProjectQuery(''); }}>
+                  <PopoverTrigger asChild><button className="um-agent-project-picker-trigger" aria-label={t('切换项目，当前为{0}', { 0: selectedProjectName })}>{selectedProjectName}</button></PopoverTrigger>
+                  <PopoverContent side="top" align="center" sideOffset={12} className="um-native-agent um-native-menu um-agent-project-picker" aria-label={t('切换学习项目')} onCloseAutoFocus={event => { event.preventDefault(); nativeInputRef.current?.focus(); }}>
+                    <label className="um-agent-project-picker-search"><MagnifyingGlass size={16} /><input autoFocus aria-label={t('搜索项目')} placeholder={t('搜索项目')} value={projectQuery} onChange={event => setProjectQuery(event.target.value)} /></label>
+                    <div className="um-agent-project-picker-list" role="group" aria-label={t('切换学习项目')}>{projectControls.projects.filter(project => project.name.toLowerCase().includes(projectQuery.trim().toLowerCase())).map(project => <button key={project.id} aria-pressed={project.id === projectId} onClick={() => selectNewProject(project.id)}><Folder size={16} /><span>{project.name}</span>{project.id === projectId && <Check size={16} />}</button>)}</div>
+                    {!projectControls.projects.some(project => project.name.toLowerCase().includes(projectQuery.trim().toLowerCase())) && <p className="um-agent-project-picker-empty">{t('没有匹配的项目')}</p>}
+                    <button className="um-agent-project-picker-none" onClick={() => selectNewProject(null)}>{t('自由对话')}</button>
+                  </PopoverContent>
+                </Popover>{` ${t('中做些什么？')}`}</> : contextPanel ? landingTitle : t('我们要做些什么？')}</h2>
+                <div className="w-full max-w-[720px]">{nativeComposer}</div>
+              </>
             )}
-            <h2 className="um-agent-start-title">{contextPanel ? landingTitle : t('今天想学什么？')}</h2>
-            {renderedLandingShortcuts}
-          </div>
-        ) : (
-          <>
-            <h2 className="um-agent-start-title">{selectedProjectName ? <>{`${t('我们要在')} `}<Popover open={projectPickerOpen} onOpenChange={open => { setProjectPickerOpen(open); if (!open) setProjectQuery(''); }}>
-              <PopoverTrigger asChild><button className="um-agent-project-picker-trigger" aria-label={t('切换项目，当前为{0}', { 0: selectedProjectName })}>{selectedProjectName}</button></PopoverTrigger>
-              <PopoverContent side="top" align="center" sideOffset={12} className="um-native-agent um-native-menu um-agent-project-picker" aria-label={t('切换学习项目')} onCloseAutoFocus={event => { event.preventDefault(); nativeInputRef.current?.focus(); }}>
-                <label className="um-agent-project-picker-search"><MagnifyingGlass size={16} /><input autoFocus aria-label={t('搜索项目')} placeholder={t('搜索项目')} value={projectQuery} onChange={event => setProjectQuery(event.target.value)} /></label>
-                <div className="um-agent-project-picker-list" role="group" aria-label={t('切换学习项目')}>{projectControls.projects.filter(project => project.name.toLowerCase().includes(projectQuery.trim().toLowerCase())).map(project => <button key={project.id} aria-pressed={project.id === projectId} onClick={() => selectNewProject(project.id)}><Folder size={16} /><span>{project.name}</span>{project.id === projectId && <Check size={16} />}</button>)}</div>
-                {!projectControls.projects.some(project => project.name.toLowerCase().includes(projectQuery.trim().toLowerCase())) && <p className="um-agent-project-picker-empty">{t('没有匹配的项目')}</p>}
-                <button className="um-agent-project-picker-none" onClick={() => selectNewProject(null)}>{t('自由对话')}</button>
-              </PopoverContent>
-            </Popover>{` ${t('中做些什么？')}`}</> : contextPanel ? landingTitle : t('我们要做些什么？')}</h2>
-            <div className="w-full max-w-[720px]">{nativeComposer}</div>
-          </>
-        )}
-      </section>
-    </div>
-  </> : null;
-
-  if (!nativeLanding && !workbench && !hasConversation) {
+          </section>
+          {projectOverview && <div className="mx-auto max-w-[740px] px-6 pb-5">{projectOverview}</div>}
+        </div>
+  );
+  if (!showNativeLanding && !workbench && !hasConversation) {
     return (
       <TooltipProvider delayDuration={300}>
         <div className="h-full overflow-y-scroll um-motion-surface animate-in fade-in duration-[180ms] ease-out" style={{ scrollSnapType: 'y mandatory' }}>
@@ -840,12 +846,12 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
 
   // ── Chat state ──
 
-  if (nativeLanding || layout === 'inline') {
-    const useMobileDock = !!mobileComposer && !workbench;
+  if (layout === 'inline' || (showNativeLanding && !workbench)) {
+    const useMobileDock = !!mobileComposer && (!workbench || showWorkbenchLanding);
     const inlineMessages = (
       <div ref={showWorkbenchStudy ? studyMessagesRef : undefined} className={cn('max-w-[740px] mx-auto px-6 py-5', appearance === 'native' ? 'um-agent-message-list' : 'space-y-4',
         showWorkbenchStudy && 'um-zen-message-list empty:hidden')}>
-        {!showWorkbenchStudy && !messages.length && workbench?.renderEmpty(text => { void doSend(text, false, { preserveDraft: true }); }, canSend)}
+        {projectOverview}
         {messages.filter(m => m.role === 'user' || m.visible !== false).map((msg, i) => {
           // render_visual → 内联 VisualCard
           // 只用 toolStep.visual 渲染，避免与 done 消息的 metadata visual 重复渲染。
@@ -1045,10 +1051,11 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
           directoryInitiallyCollapsed={!!workbench}
           onExitProject={exitProject}
           label={botDisplayName} action={nativeToolbarAction}
-          title={workbench || nativeLanding ? selectedProjectName || conversationTitle || t(workbench ? '项目' : '新对话') : conversationTitle || t('新对话')}>
-          {nativeLanding ? landing : workbench ? workbench.canvas ?? <section className={cn('um-wb-chat', showWorkbenchStudy && 'um-zen-view-enter-study',
+          title={(workbench || showNativeLanding ? selectedProjectName : undefined) || conversationTitle || t(workbench ? '项目' : '新对话')}>
+          {workbench ? workbench.canvas ?? <section className={cn('um-wb-chat', showWorkbenchStudy && 'um-zen-view-enter-study',
             workbench.interactiveStage && 'um-stage-focus')}
-            aria-label={t('项目对话')}>{workbench.chatHeader}{inlineChat}</section> : inlineChat}
+            aria-label={t('项目对话')}>{workbench.chatHeader}{showWorkbenchLanding ? nativeLanding : inlineChat}</section>
+            : showNativeLanding ? <>{contextPanel?.({ bot, conversationId })}{nativeLanding}</> : inlineChat}
         </NativeAgentShell>
       </TooltipProvider>
     );
