@@ -66,8 +66,7 @@ export function SegmentedControl<T extends string>({
   );
 }
 
-// Reuse the same indicator inside a Radix tab list without changing its keyboard navigation.
-export function SegmentedHighlight() {
+export function SegmentedHighlight({ vertical = false }: { vertical?: boolean }) {
   const ref = React.useRef<HTMLSpanElement>(null);
   const ready = React.useRef(false);
   React.useLayoutEffect(() => {
@@ -75,28 +74,41 @@ export function SegmentedHighlight() {
     const rail = thumb?.parentElement;
     if (!thumb || !rail) return;
     const sync = (animate: boolean) => {
-      const active = rail.querySelector<HTMLElement>(':scope > [data-segment-selected="true"]');
+      const active = vertical
+        ? rail.querySelector<HTMLElement>('li[data-active="true"]:not([inert] *)')
+          ?? rail.querySelector<HTMLElement>('[data-current="true"]:not([inert] *)')
+        : rail.querySelector<HTMLElement>(':scope > [data-segment-selected="true"]');
       if (!active) { thumb.style.opacity = '0'; return; }
       const bounds = rail.getBoundingClientRect();
       const item = active.getBoundingClientRect();
-      if (!item.width) return;
+      if (!item.width || (vertical && !item.height)) return;
       const width = `${item.width}px`;
-      const transform = `translateX(${item.left - bounds.left - rail.clientLeft + rail.scrollLeft}px)`;
-      if (thumb.style.width === width && thumb.style.transform === transform && thumb.style.opacity === '1') return;
+      const height = vertical ? `${item.height}px` : '';
+      let x = item.left - bounds.left - rail.clientLeft + rail.scrollLeft;
+      let y = item.top - bounds.top - rail.clientTop + rail.scrollTop;
+      if (vertical && active.offsetParent === rail) {
+        // Row FLIP transforms should not move the indicator's destination.
+        x = active.offsetLeft;
+        y = active.offsetTop;
+      }
+      const transform = vertical ? `translate(${x}px, ${y}px)` : `translateX(${x}px)`;
+      if (thumb.style.width === width && thumb.style.height === height && thumb.style.transform === transform && thumb.style.opacity === '1') return;
       thumb.style.transition = animate && ready.current && !prefersReducedMotion()
-        ? `transform 340ms ${MOTION_SPRING}, width 340ms ${MOTION_SPRING}` : 'none';
+        ? `transform 340ms ${MOTION_SPRING}, width 340ms ${MOTION_SPRING}, height 340ms ${MOTION_SPRING}` : 'none';
       thumb.style.width = width;
+      thumb.style.height = height;
       thumb.style.transform = transform;
       thumb.style.opacity = '1';
       ready.current = true;
     };
     sync(false);
     const selection = new MutationObserver(() => sync(true));
-    selection.observe(rail, { subtree: true, attributes: true, attributeFilter: ['data-segment-selected'] });
-    const size = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(() => sync(false));
+    selection.observe(rail, { subtree: true, attributes: true, childList: vertical,
+      attributeFilter: vertical ? ['data-active', 'data-current', 'inert'] : ['data-segment-selected'] });
+    const size = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(() => sync(vertical));
     size?.observe(rail);
     Array.from(rail.children).filter(child => child !== thumb).forEach(child => size?.observe(child));
     return () => { selection.disconnect(); size?.disconnect(); };
-  }, []);
-  return <span ref={ref} className="um-segmented-thumb" aria-hidden="true" style={{ opacity: 0 }} />;
+  }, [vertical]);
+  return <span ref={ref} className={vertical ? 'um-agent-selection-thumb' : 'um-segmented-thumb'} aria-hidden="true" style={{ opacity: 0 }} />;
 }

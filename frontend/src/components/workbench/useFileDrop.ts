@@ -26,7 +26,7 @@ export function useFileDrop(onFiles: (files: File[], items: DataTransferItem[]) 
       setDragging(false);
       if (!event.dataTransfer.files.length) return;
       event.preventDefault();
-      if (!disabled) onFiles(Array.from(event.dataTransfer.files), Array.from(event.dataTransfer.items).filter(item => item.kind === 'file'));
+      if (!disabled) onFiles(Array.from(event.dataTransfer.files), Array.from(event.dataTransfer.items ?? []).filter(item => item.kind === 'file'));
     },
   };
 }
