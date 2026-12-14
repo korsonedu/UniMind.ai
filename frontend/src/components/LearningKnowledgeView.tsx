@@ -25,7 +25,9 @@ export function LearningKnowledgeView({ project, selected, tasks, tasksLoading, 
   const locale = useLocale();
   const userId = useAuthStore(state => state.user?.id);
   const knowledge = project.knowledge;
-  const buildId = knowledge?.builder?.build_id;
+  const activeBuildId = knowledge?.builder?.build_id;
+  const [rebuilt, setRebuilt] = useState<{ id: string; previousId?: string }>();
+  const buildId = rebuilt && rebuilt.previousId === activeBuildId ? rebuilt.id : activeBuildId;
   const [allNodes, setAllNodes] = useState(false);
   const [choosing, setChoosing] = useState(false);
   const [graphView, setGraphView] = useState(false);
@@ -108,7 +110,8 @@ export function LearningKnowledgeView({ project, selected, tasks, tasksLoading, 
     </div>}
     {!choosing && !showGraph && !!knowledge?.recommendations.length && <section className="um-work-node-evidence"><h3>{t('建议下一步')}</h3>{knowledge.recommendations.map(item => <div className="um-work-section-heading" key={item.node_id}><div><strong>{item.title}</strong><p>{t(item.reason)}</p></div><button className="um-agent-button" disabled={busy || tasksLoading || !project.planning_enabled || project.status !== 'active'} onClick={() => { onSelect(item.node_id); startNode(item.node_id, item.mode); }}>{t('继续学习')}</button></div>)}</section>}
     {showGraph ? <ProjectKnowledgeGraph key={`${project.project_id}:${buildId}:${knowledge?.version_id}`} buildId={buildId}
-      project={project} onProposal={onProposal} onLocateStage={onLocateStage} /> : choosing ? <div className="um-work-map-picker">
+      project={project} onProposal={onProposal} onLocateStage={onLocateStage}
+      onRebuilt={id => onOpenGraph ? onOpenGraph(id) : setRebuilt({ id, previousId: activeBuildId })} /> : choosing ? <div className="um-work-map-picker">
       {maps.isPending && <p role="status">{t('正在读取知识地图…')}</p>}
       {maps.isError && <div role="alert" className="um-work-knowledge-actions">
         <p>{t('知识地图暂时无法读取。')}</p><button className="um-agent-button" onClick={() => void maps.refetch()}>{t('重试')}</button>

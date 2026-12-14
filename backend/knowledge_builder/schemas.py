@@ -130,6 +130,13 @@ SCHEMAS = {
         block_edges=array(obj(BLOCK_RELATION_FIELDS)),
     )),
     'adjust_streaming_graph': obj(dict(
+        action=enum('edit', 'rebuild', 'clarify'),
+        subject={**STRING, 'maxLength': 200},
+        source_refs={**array({'type': 'integer', 'minimum': 1}), 'uniqueItems': True},
+        block_count={**INTEGER, 'maximum': 20},
+        question={**STRING, 'maxLength': 250},
+        rename_blocks={**array(obj(dict(code=BLOCK_CODE, short_title={**TEXT, 'maxLength': 120}))), 'maxItems': 20},
+        links={**array(obj(dict(from_block=BLOCK_CODE, to_block=BLOCK_CODE, present=BOOL))), 'maxItems': 40},
         remove_codes={**array(BLOCK_CODE), 'uniqueItems': True, 'maxItems': 20},
         new_blocks={**array(obj(dict(
             ref={'type': 'string', 'pattern': r'^N[1-9][0-9]*$', 'maxLength': 8},
@@ -160,6 +167,12 @@ def schema_for(name, context):
             )), 1), 'maxItems': 3},
         ))
     schema = SCHEMAS[name]
+    if name == 'streaming_seed' and (block_count := context.get('block_count')):
+        minimum, maximum = block_count
+        return obj(dict(
+            blocks={**schema['properties']['blocks'], 'minItems': minimum, 'maxItems': maximum},
+            edges={**schema['properties']['edges'], 'minItems': minimum - 1},
+        ))
     if name == 'streaming_entry' and context.get('intent_mode') == 'quick_concept':
         return obj({key: value for key, value in schema['properties'].items() if key != 'quick_check'})
     if name == 'atom_micro_lesson':
@@ -221,7 +234,7 @@ SCHEMAS['atom_micro_lesson'] = obj(dict(
     pitfalls=array(TEXT, 1),
 ))
 
-STREAMING_BLOCK_CODE = {**TEXT, 'pattern': r'^B(?:0[1-9]|1[0-6])$'}
+STREAMING_BLOCK_CODE = {**TEXT, 'pattern': r'^B(?:0[1-9]|1[0-9]|20)$'}
 STREAMING_QUESTION = {**TEXT, 'pattern': r'[?？]$'}
 SCHEMAS['streaming_seed'] = obj(dict(
     blocks={**array(obj(dict(

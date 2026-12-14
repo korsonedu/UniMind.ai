@@ -97,7 +97,10 @@ def sync_project_sources_to_build(project, build=None, *, block_id=None):
                          or target.requirements.get('streaming_cold_start') is True)
             candidates = ready_sources
             if streaming:
-                candidates = candidates.filter(Q(is_selected=True) | Q(pk__in=target.sources.values('pk')))
+                selected = Q(is_selected=True)
+                if target.parent_build_id and target.requirements.get('graph_revision'):
+                    selected &= Q(created_at__gt=target.created_at)
+                candidates = candidates.filter(selected | Q(pk__in=target.sources.values('pk')))
             sources = list(candidates.select_for_update())
             if not sources:
                 continue
