@@ -495,7 +495,6 @@ const en: Record<string, string> = {
   "登录": "Sign in",
   "发送验证码": "Send code",
   "重试发送": "Retry sending",
-  "消息发送失败": "Message failed to send",
   "未注册邮箱自动创建账号，验证码 10 分钟内有效": "New email addresses get an account automatically. Codes expire in 10 minutes.",
   "使用已有账号继续": "Continue with an existing account",
   "发送失败": "Could not send the code",

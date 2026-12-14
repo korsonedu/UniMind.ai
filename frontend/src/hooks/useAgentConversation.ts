@@ -718,10 +718,9 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
 
   // ── SSE streaming ──
 
-  const doSend = useCallback(async (text: string, silent = false, { preserveDraft = false, onDraftSent, onExternalDraftDelivered, onSendFailed, learningActivity }: {
+  const doSend = useCallback(async (text: string, silent = false, { preserveDraft = false, onDraftSent, onExternalDraftDelivered, learningActivity }: {
     preserveDraft?: boolean;
     onDraftSent?: () => void;
-    onSendFailed?: () => void;
     // A study activity can own its own draft while sharing the conversation and composer.
     onExternalDraftDelivered?: () => void;
     learningActivity?: LearningActivityReference;
@@ -763,7 +762,6 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
       if (isRequestActive()) {
         setConversationThinkingStage(requestConversationId, null);
         markGenerating(requestConversationId, null);
-        if (isVisible()) onSendFailed?.();
         toast.error(error instanceof Error ? error.message : t('笔记尚未保存，问题已保留，请重试。'));
       }
       return;
@@ -1072,10 +1070,7 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
           const restoreDraft = !preserveDraft && !onExternalDraftDelivered && saved?.draftRevision === draftRevision && !saved?.draft;
           saveRecovery(requestScope, requestConversationId, { pending: undefined, ...(restoreDraft ? { draft: text } : {}) });
           if (isVisible() && restoreDraft && !inputValueRef.current) setInput(text);
-          if (isVisible()) {
-            onSendFailed?.();
-            if (streamError) toast.error(streamError);
-          }
+          if (isVisible() && streamError) toast.error(streamError);
           settle('error');
         } else {
           onExternalDraftDelivered?.();
