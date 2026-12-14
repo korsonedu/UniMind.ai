@@ -1,6 +1,6 @@
 import { useId, useState } from 'react';
 import { t } from '@/i18n';
-import { Collapse } from './collapse';
+import { FieldError } from './field-error';
 
 type Errors = Record<string, string>;
 
@@ -47,12 +47,4 @@ export function useFieldFeedback() {
     };
   }
   return { validate, show, field, clear: () => setErrors({}) };
-}
-
-function FieldError({ id, message }: { id: string; message?: string }) {
-  const [last, setLast] = useState(message);
-  if (message && message !== last) setLast(message);
-  return <Collapse open={!!message}>
-    <span id={id} className="um-field-error" role={message ? 'alert' : undefined}>{message || last}</span>
-  </Collapse>;
 }

@@ -1,4 +1,5 @@
-import { DeferredDelete, useDeferredDelete } from '@/components/ui/deferred-delete';
+import { DeferredDelete } from '@/components/ui/deferred-delete';
+import { useDeferredDelete } from '@/components/ui/use-deferred-delete';
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { ArrowLeft, ArrowRight, ChatCircleText, Exam, FileText, NotePencil, Star } from '@phosphor-icons/react';

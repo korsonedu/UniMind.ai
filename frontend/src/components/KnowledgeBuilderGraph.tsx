@@ -1,4 +1,5 @@
-import { SearchClear, clearSearchOnEscape } from '@/components/ui/search-clear';
+import { SearchClear } from '@/components/ui/search-clear';
+import { clearSearchOnEscape } from '@/components/ui/search-clear-keyboard';
 import { isInterestLearning } from '@/lib/learningPolicy';
 import { t, useLocale } from '@/i18n';
 import {

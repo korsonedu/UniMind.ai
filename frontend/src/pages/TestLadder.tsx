@@ -28,7 +28,6 @@ import { queryKeys } from '@/lib/queryKeys';
 import { useExamActivityStore } from '@/store/useExamActivityStore';
 
 // Modularized Components
-import { MorphButton } from '@/components/ui/morph-button';
 import { AssessmentDialog } from './test-ladder/AssessmentDialog';
 
 export const TestLadder: React.FC = () => {

@@ -1,4 +1,5 @@
-import { DeferredDelete, useDeferredDelete } from '@/components/ui/deferred-delete';
+import { DeferredDelete } from '@/components/ui/deferred-delete';
+import { useDeferredDelete } from '@/components/ui/use-deferred-delete';
 import { useState } from 'react';
 import { ArrowUpRight, Exam, PencilSimple, Trash } from '@phosphor-icons/react';
 import { toast } from 'sonner';
