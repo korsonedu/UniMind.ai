@@ -711,16 +711,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
           {projectOverview && <div className="mx-auto max-w-[740px] px-6 pb-5">{projectOverview}</div>}
         </div>
   );
-  if (!workbench && showNativeLanding) {
-    return <TooltipProvider delayDuration={300}>
-      <NativeAgentShell mobileHeaderTitle={mobileHeaderTitle} composer={mobileComposer} workspace={workspace} native sidebar={sessionDirectory} onExitProject={exitProject} label={botDisplayName} action={nativeToolbarAction} title={selectedProjectName || conversationTitle || t('新对话')}>
-        {contextPanel?.({ bot, conversationId })}
-        {nativeLanding}
-      </NativeAgentShell>
-    </TooltipProvider>;
-  }
-
-  if (!workbench && !hasConversation) {
+  if (!showNativeLanding && !workbench && !hasConversation) {
     return (
       <TooltipProvider delayDuration={300}>
         <div className="h-full overflow-y-scroll um-motion-surface animate-in fade-in duration-[180ms] ease-out" style={{ scrollSnapType: 'y mandatory' }}>
@@ -844,7 +835,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
 
   // ── Chat state ──
 
-  if (layout === 'inline') {
+  if (layout === 'inline' || (showNativeLanding && !workbench)) {
     const useMobileDock = !!mobileComposer && (!workbench || showWorkbenchLanding);
     const inlineMessages = (
       <div ref={showWorkbenchStudy ? studyMessagesRef : undefined} className={cn('max-w-[740px] mx-auto px-6 py-5', appearance === 'native' ? 'um-agent-message-list' : 'space-y-4',
@@ -1048,10 +1039,11 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
           directoryInitiallyCollapsed={!!workbench}
           onExitProject={exitProject}
           label={botDisplayName} action={nativeToolbarAction}
-          title={workbench ? selectedProjectName || conversationTitle || t('项目') : conversationTitle || t('新对话')}>
+          title={(workbench || showNativeLanding ? selectedProjectName : undefined) || conversationTitle || t(workbench ? '项目' : '新对话')}>
           {workbench ? workbench.canvas ?? <section className={cn('um-wb-chat', showWorkbenchStudy && 'um-zen-view-enter-study',
             workbench.interactiveStage && 'um-stage-focus')}
-            aria-label={t('项目对话')}>{workbench.chatHeader}{showWorkbenchLanding ? nativeLanding : inlineChat}</section> : inlineChat}
+            aria-label={t('项目对话')}>{workbench.chatHeader}{showWorkbenchLanding ? nativeLanding : inlineChat}</section>
+            : showNativeLanding ? <>{contextPanel?.({ bot, conversationId })}{nativeLanding}</> : inlineChat}
         </NativeAgentShell>
       </TooltipProvider>
     );

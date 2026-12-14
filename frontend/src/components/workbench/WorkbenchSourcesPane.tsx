@@ -45,6 +45,7 @@ export function WorkbenchSourcesPane({ projectId, query, activeAnchor, onSelect,
   const [addedIds, setAddedIds] = useState<string[]>([]);
   const actions = useWorkbenchSourceActions(projectId);
   const deleteListRef = useRef<HTMLUListElement>(null);
+  const undoRow = useRef<HTMLLIElement>(null);
   const deletion = useDeferredDelete(projectId, deleteListRef, sources.map(source => source.id));
   const pending = actions.isPending;
   const focused = useRef<HTMLLIElement>(null);
@@ -123,9 +124,7 @@ export function WorkbenchSourcesPane({ projectId, query, activeAnchor, onSelect,
   const linkedElsewhere = sources.filter(source => source.external_key.startsWith('local:') && !localKeys.has(source.external_key));
   const other = sources.filter(source => !source.external_key.startsWith('local:') && !source.file_preview_url);
   function renderSource(source: ProjectSourceSummary, local?: { path: string; title: string }) {
-    if (deletion.pending?.id === source.id) return <li key={source.id}>
-      <DeferredDelete state={deletion.pending} onUndo={deletion.undo} />
-    </li>;
+    const queued = deletion.pending?.id === source.id ? deletion.pending : undefined;
     const actionItems = (MenuItem: typeof DropdownMenuItem | typeof ContextMenuItem) => <>
       {local ? <MenuItem onSelect={() => revealLocal(local.path)}>{t('在文件夹中显示')}</MenuItem>
         : <MenuItem disabled={pending} onSelect={() => openRename(source)}><PencilSimple size={15} />{t('重命名')}</MenuItem>}
@@ -133,34 +132,36 @@ export function WorkbenchSourcesPane({ projectId, query, activeAnchor, onSelect,
     </>;
     return <ContextMenu key={source.id}>
       <ContextMenuTrigger asChild>
-        <li className="um-wb-source" data-reflow-row={source.id} data-selected={source.is_selected}
+        <li className={queued ? undefined : 'um-wb-source'} data-reflow-row={source.id} data-selected={source.is_selected}
           data-located={!!locate && local?.path === locate}
           data-motion-highlight={!addOpen && addedIds.includes(source.id) || undefined}
-          ref={locate && local?.path === locate ? focused : undefined}>
-          <input type="checkbox" checked={source.is_selected} disabled={pending}
-            aria-label={t('选择资料：{0}', { 0: source.title })}
-            onChange={event => void change({ type: 'patch', sourceId: source.id, patch: { is_selected: event.target.checked } })} />
-          <div className="um-wb-source-info">
-            <button type="button" className="um-wb-source-title" title={source.title} onClick={() => onSelect({ sourceId: source.id })}><ProjectTreeFileLabel title={local?.title ?? source.title} /></button>
-            <div className="um-wb-source-meta">
-              <span className="um-wb-file-type" data-type={source.source_type}>{sourceTypeLabel(source)}</span>
-              {sourceIsProcessing(source) ? <span role="status"><Spinner size={13} className="um-wb-spin" />{t('解析中…')}</span>
-                : source.status === 'failed'
-                  ? <button className="um-wb-retry" title={source.error_message} disabled={pending}
-                    onClick={() => void change({ type: 'patch', sourceId: source.id, patch: { action: 'retry' } })}>{t('失败 · 重试')}</button>
-                  : <span>{sourceUnitLabel(source)}</span>}
-              {source.status === 'ready' && (source.aligned_atom_count ?? 0) > 0 && (
-                <span className="um-wb-alignment-count">{t('已对齐 {0} 个知识点', { 0: source.aligned_atom_count })}</span>
-              )}
+          ref={queued ? undoRow : locate && local?.path === locate ? focused : undefined}>
+          {queued ? <DeferredDelete state={queued} onUndo={deletion.undo} /> : <>
+            <input type="checkbox" checked={source.is_selected} disabled={pending}
+              aria-label={t('选择资料：{0}', { 0: source.title })}
+              onChange={event => void change({ type: 'patch', sourceId: source.id, patch: { is_selected: event.target.checked } })} />
+            <div className="um-wb-source-info">
+              <button type="button" className="um-wb-source-title" title={source.title} onClick={() => onSelect({ sourceId: source.id })}><ProjectTreeFileLabel title={local?.title ?? source.title} /></button>
+              <div className="um-wb-source-meta">
+                <span className="um-wb-file-type" data-type={source.source_type}>{sourceTypeLabel(source)}</span>
+                {sourceIsProcessing(source) ? <span role="status"><Spinner size={13} className="um-wb-spin" />{t('解析中…')}</span>
+                  : source.status === 'failed'
+                    ? <button className="um-wb-retry" title={source.error_message} disabled={pending}
+                      onClick={() => void change({ type: 'patch', sourceId: source.id, patch: { action: 'retry' } })}>{t('失败 · 重试')}</button>
+                    : <span>{sourceUnitLabel(source)}</span>}
+                {source.status === 'ready' && (source.aligned_atom_count ?? 0) > 0 && (
+                  <span className="um-wb-alignment-count">{t('已对齐 {0} 个知识点', { 0: source.aligned_atom_count })}</span>
+                )}
+              </div>
             </div>
-          </div>
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild><button className="um-agent-icon-button" aria-label={t('资料菜单：{0}', { 0: source.title })}><DotsThree size={18} /></button></DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="um-native-menu">{actionItems(DropdownMenuItem)}</DropdownMenuContent>
-          </DropdownMenu>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild><button className="um-agent-icon-button" aria-label={t('资料菜单：{0}', { 0: source.title })}><DotsThree size={18} /></button></DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="um-native-menu">{actionItems(DropdownMenuItem)}</DropdownMenuContent>
+            </DropdownMenu>
+          </>}
         </li>
       </ContextMenuTrigger>
-      <ContextMenuContent className="um-native-menu">{actionItems(ContextMenuItem)}</ContextMenuContent>
+      {!queued && <ContextMenuContent className="um-native-menu">{actionItems(ContextMenuItem)}</ContextMenuContent>}
     </ContextMenu>;
   }
 
@@ -218,9 +219,9 @@ export function WorkbenchSourcesPane({ projectId, query, activeAnchor, onSelect,
                     onClick={() => revealLocal(entry.path)}><ProjectTreeFileLabel title={title} /></button>
                 </li>;
             }} />}
-          {uploaded.length > 0 && <ProjectTreeFolder title={t('已上传')}>{uploaded.map(source => renderSource(source))}</ProjectTreeFolder>}
-          {linkedElsewhere.length > 0 && <ProjectTreeFolder title={t('关联资料')}>{linkedElsewhere.map(source => renderSource(source))}</ProjectTreeFolder>}
-          {other.length > 0 && <ProjectTreeFolder title={t('其他资料')}>{other.map(source => renderSource(source))}</ProjectTreeFolder>}
+          {uploaded.length > 0 && <ProjectTreeFolder title={t('已上传')} reflowKey="uploaded">{uploaded.map(source => renderSource(source))}</ProjectTreeFolder>}
+          {linkedElsewhere.length > 0 && <ProjectTreeFolder title={t('关联资料')} reflowKey="linked">{linkedElsewhere.map(source => renderSource(source))}</ProjectTreeFolder>}
+          {other.length > 0 && <ProjectTreeFolder title={t('其他资料')} reflowKey="other">{other.map(source => renderSource(source))}</ProjectTreeFolder>}
         </ul>
       </div>
     </div>
@@ -264,7 +265,12 @@ export function WorkbenchSourcesPane({ projectId, query, activeAnchor, onSelect,
       </DialogContent>
     </Dialog>
     <AlertDialog open={!!deleting} onOpenChange={open => { if (!open && !pending) setDeleting(null); }}>
-      <AlertDialogContent>
+      <AlertDialogContent onCloseAutoFocus={event => {
+        const undo = undoRow.current?.querySelector('button');
+        if (!undo) return;
+        event.preventDefault();
+        undo.focus({ preventScroll: true });
+      }}>
         <AlertDialogHeader>
           <AlertDialogTitle>{t('删除资料')}</AlertDialogTitle>
           <AlertDialogDescription>{t('确定从项目中删除「{0}」？', { 0: deleting?.title ?? '' })} {t('确认后可在 5 秒内撤销。')}</AlertDialogDescription>

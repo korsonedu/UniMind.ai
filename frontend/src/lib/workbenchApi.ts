@@ -55,6 +55,7 @@ export function workbenchSourcesQuery(projectId: number) {
 export function useWorkbenchSources(projectId: number, showAlignments = false, alignmentWatch?: SourceAlignmentWatch) {
   return useQuery({
     ...workbenchSourcesQuery(projectId),
+    enabled: projectId > 0,
     refetchInterval: query => {
       const sources = query.state.data?.sources;
       if (sources?.some(sourceIsProcessing)) return 2500;

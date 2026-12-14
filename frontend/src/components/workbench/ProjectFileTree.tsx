@@ -2,14 +2,14 @@ import { useEffect, useRef, type ReactNode } from 'react';
 import { CaretRight, File, Folder } from '@phosphor-icons/react';
 import type { ProjectFolderEntry } from '@/lib/desktop';
 
-export function ProjectTreeFolder({ title, children, initiallyOpen = true, locate }: {
-  title: string; children: ReactNode; initiallyOpen?: boolean; locate?: string;
+export function ProjectTreeFolder({ title, children, initiallyOpen = true, locate, reflowKey }: {
+  title: string; children: ReactNode; initiallyOpen?: boolean; locate?: string; reflowKey?: string;
 }) {
   const details = useRef<HTMLDetailsElement>(null);
   useEffect(() => { if (locate && details.current) details.current.open = true; }, [locate]);
   return <li className="um-wb-file-folder">
     <details open={initiallyOpen} ref={details}>
-      <summary><CaretRight size={12} aria-hidden /><Folder size={16} aria-hidden /><span title={title}>{title}</span></summary>
+      <summary data-reflow-row={reflowKey}><CaretRight size={12} aria-hidden /><Folder size={16} aria-hidden /><span title={title}>{title}</span></summary>
       <ul>{children}</ul>
     </details>
   </li>;

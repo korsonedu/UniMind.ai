@@ -46,7 +46,7 @@ export function useWorkbenchMotherTrees(projectId: number) {
   const userId = useAuthStore(state => state.user?.id);
   const query = useMemo(() => workbenchMotherTreesQuery(projectId), [projectId]);
   const key = query.queryKey;
-  const list = useQuery(query);
+  const list = useQuery({ ...query, enabled: projectId > 0 });
   const hasActiveBuilds = list.data?.some(isBuildingMotherTree) ?? false;
   const [pollError, setPollError] = useState(false);
   const pollTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
