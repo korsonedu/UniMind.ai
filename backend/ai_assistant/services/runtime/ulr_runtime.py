@@ -532,6 +532,16 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
             return execute_program(name, arguments)
         if name == 'read_web_article' and arguments['url'] not in message:
             return json.dumps({'error': '请使用本轮用户提供的文章链接。'}, ensure_ascii=False)
+        if name == 'project_file' and project_folder_id and arguments['action'] == 'read':
+            path = arguments.get('path', '')
+            if path and not path.lower().endswith(('.md', '.txt')):
+                source_id = workbench.local_source_id(project_folder_id, path) if workbench_executor else None
+                if not source_id:
+                    return json.dumps({'error': '本轮没有此文件的已解析正文。请在资料源中同步文件夹，并选中已解析的文件。'},
+                                      ensure_ascii=False)
+                require_workbench_source_versions(user, project_id, workbench.project.pk, workbench.source_versions)
+                name = 'read_workbench_source_chunks'
+                arguments = {'source_id': source_id, 'start_chunk': arguments.get('offset', 0)}
         if name in WORKBENCH_TOOL_NAMES and workbench_executor is not None:
             key = name, json.dumps(arguments, ensure_ascii=False, sort_keys=True)
             if key in workbench_reads:

@@ -7,6 +7,7 @@ import re
 import unicodedata
 from collections import Counter, defaultdict
 from functools import cached_property
+from hashlib import sha256
 from pathlib import Path
 from uuid import UUID
 
@@ -71,7 +72,7 @@ def active_sources(project, source_ids=None, *, error_field='workbench_source_id
     # Raw source metadata can include the entire transcript or pasted document.
     sources = list(sources.only(
         'id', 'project_id', 'user_id', 'title', 'source_type', 'source_url', 'summary',
-        'unit_count', 'course_id', 'companion_course_id', 'updated_at',
+        'unit_count', 'course_id', 'companion_course_id', 'updated_at', 'external_key',
     ).annotate(
         video_platform=KeyTextTransform('platform', 'metadata'),
         video_id=KeyTextTransform('external_id', 'metadata'),
@@ -190,6 +191,11 @@ class WorkbenchGrounding:
     @property
     def source_versions(self):
         return {str(pk): source.updated_at.isoformat() for pk, source in self.sources.items()}
+
+    def local_source_id(self, folder_id, path):
+        file_key = sha256(path.encode()).hexdigest()
+        external_key = f'local:{folder_id}:{file_key}'
+        return next((str(source.pk) for source in self.sources.values() if source.external_key == external_key), None)
 
     def _source_chunks(self):
         return ProjectSourceChunk.objects.filter(
