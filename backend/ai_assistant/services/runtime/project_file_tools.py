@@ -36,6 +36,8 @@ PROJECT_FILE_TOOL = {
                 'offset': {'type': 'integer', 'minimum': 0, 'description': 'read 续读时使用上次返回的 next_offset。'},
                 'content': {'type': 'string', 'maxLength': 120000},
                 'part': {'type': 'integer', 'minimum': 1},
+                'covered_items': {'type': 'array', 'maxItems': 20, 'items': {'type': 'string', 'maxLength': 80},
+                                  'description': '本段已写入的核查项名称，与检索 item 对应，包括按要求明确标注缺失的项。'},
                 'remaining_work': {'type': 'string', 'maxLength': 500},
                 'complete': {'type': 'boolean'},
                 'revision': {'type': 'string', 'maxLength': 64},
@@ -80,9 +82,11 @@ class DocumentDraft:
             return {}
         blocks = self.data['blocks']
         return {'path': self.data['path'], 'next_part': len(self.data['parts']) + 1,
+                'covered_items': self.data.get('covered_items', []),
                 'remaining_work': self.data.get('remaining_work', ''),
                 'blocks': len(blocks), 'headings': [b.get('text', '')[:120] for b in blocks
-                    if b['kind'] == 'heading'][-20:], 'tail': blocks[-1].get('text', '')[-180:] if blocks else ''}
+                    if b['kind'] == 'heading'][-20:],
+                'tail': '\n'.join(b.get('text', '') for b in blocks[-4:])[-600:]}
 
     def stage(self, arguments):
         path = arguments.get('path', '')
@@ -117,6 +121,8 @@ class DocumentDraft:
                 return {'error': '草稿已达上限，请先定稿，余下内容另建文档。'}
             self.data['blocks'] = merged
             parts.append(digest)
+            covered = self.data.get('covered_items', []) + arguments.get('covered_items', [])
+            self.data['covered_items'] = list(dict.fromkeys(covered))[-48:]
         elif action == 'append_document':
             return {'error': '请提供新增的 document_blocks。'}
         self.data['remaining_work'] = arguments.get('remaining_work', '')

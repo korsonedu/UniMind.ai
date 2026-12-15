@@ -804,7 +804,8 @@ def test_project_document_retry(auth_client, bot, project, settings, tmp_path, m
         if action == 'append_document':
             if messages[-1]['role'] != 'tool':
                 assert 'document_draft' in str(messages) and '第一章' in str(messages)
-            args.update(part=1, document_blocks=[{'kind': 'heading', 'text': '第一章'}])
+                assert '"covered_items": ["概念"]' in str(messages)
+            args.update(part=1, covered_items=['概念', '概念'], document_blocks=[{'kind': 'heading', 'text': '第一章'}])
         clock[0] += 70
         call = {'id': str(uuid4()), 'type': 'function', 'function': {
             'name': 'project_file', 'arguments': json.dumps(args)}}
@@ -979,8 +980,8 @@ def test_file_read_checkpoint_scope_and_progress(project):
 
     state = progress()
     result = workbench.read_workbench_source_chunks('S1')
-    assert state.observe('search_workbench_sources', {}, result)
-    assert not state.observe('search_workbench_sources', {}, result)
+    assert state.observe('search_workbench_sources', {'query': '存款创造'}, result)
+    assert not state.observe('search_workbench_sources', {'query': '存款创造'}, result)
     assert state.context()['source_progress']['S1']['read'] == 0
     assert state.observe('read_workbench_source_chunks', {}, result)
     state.checkpoint()
@@ -989,3 +990,31 @@ def test_file_read_checkpoint_scope_and_progress(project):
     assert not resumed.observe('read_workbench_source_chunks', {}, result)
     source.updated_at += timedelta(seconds=1)
     assert progress().context() == {}
+
+
+def test_file_search_recovery_keeps_evidence_and_missing_item_separate(project):
+    from ai_assistant.services.state.file_task import FileTaskProgress
+
+    source = add_source(project, '节选')
+    add_chunk(source, 0, '裁缝' + '灯前草木。' * 145 + '裁缝而今每日寻得六七分\n银子')
+    workbench = WorkbenchGrounding(project, [source])
+    key = str(uuid4())
+    state = FileTaskProgress(key, workbench, 1800)
+
+    def search(query, item):
+        result = workbench.search_workbench_sources(query, 'S1')
+        args = {'source_id': 'S1', 'query': query, 'item': item}
+        return state.observe('search_workbench_sources', args, result)
+
+    assert not search('灯草', '缺失情节')
+    assert search('裁缝 六七分银子', '每日收入')
+    assert state.observe('read_workbench_source_chunks', {}, workbench.read_workbench_source_chunks('S1'))
+    state.checkpoint()
+    state = FileTaskProgress(key, workbench, 1800)
+    assert not search('灯草', '缺失情节')
+    assert not search('挑灯芯 草木', '缺失情节')
+    assert not search('裁缝 六七分银子', '每日收入')
+    assert not search('裁缝 六七分银子', '换个名字')
+    restored = state.context()
+    assert any('六七分\n银子' in row['content'] for row in restored['verified_source_excerpts'])
+    assert any(row['item'] == '缺失情节' and row['unresolved'] for row in restored['search_items'])

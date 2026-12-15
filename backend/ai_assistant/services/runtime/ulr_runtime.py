@@ -288,6 +288,8 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
                 '长文件任务按目标自主安排。source_progress 记录工具读取过的完整片段，搜索命中不等于通读。'
                 '沿用已有摘录、草稿和保存回执，只补缺失内容。需要交付长 Word 时尽早创建草稿并分段写入。'
                 '只有桌面确认保存后才能报告交付。资料不足时如实说明，不能为赶进度保存残稿。')
+            if workbench:
+                turn_context['instructions'].append(workbench_prompt('file_research.txt'))
             if draft.data:
                 turn_context['document_draft'] = draft.progress()
             if draft.saved:
@@ -566,6 +568,8 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
             return json.dumps({'error': '请使用本轮用户提供的文章链接。'}, ensure_ascii=False)
         if name == 'project_file' and project_folder_id and arguments['action'] == 'read':
             path = arguments.get('path', '')
+            if draft and draft.data and path == draft.data['path']:
+                return json.dumps({'saved': False, 'document_draft': draft.progress()}, ensure_ascii=False)
             if path and not path.lower().endswith(('.md', '.txt')):
                 source_id = workbench.local_source_id(project_folder_id, path) if workbench_executor else None
                 if not source_id:
@@ -575,6 +579,7 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
                 name = 'read_workbench_source_chunks'
                 arguments = {'source_id': source_id, 'start_chunk': arguments.get('offset', 0)}
         if name in WORKBENCH_TOOL_NAMES and workbench_executor is not None:
+            arguments = {k: v for k, v in arguments.items() if k != 'item'}
             key = name, json.dumps(arguments, ensure_ascii=False, sort_keys=True)
             if key in workbench_reads:
                 require_workbench_source_versions(user, project_id, workbench.project.pk, workbench.source_versions)
@@ -948,7 +953,7 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
                 raise ULRTurnUnavailable('文档尚未定稿，草稿保留 30 分钟，请重试原请求以继续。')
             if pending_write:
                 raise ULRTurnUnavailable('文件尚未保存，请检查项目文件后重试。')
-            if reading and (reading.reads or reading.local_reads):
+            if reading and (reading.reads or reading.searches or reading.local_reads):
                 raise ULRTurnUnavailable('本次处理已达上限，请保持资料不变并重试原请求以继续。')
             break
         remaining = deadline - monotonic()
@@ -957,7 +962,7 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
         attach_strategy = (project_change and project_change.name == PROGRESS_TOOL
                            and len(project_change.strategies) < 2 and not last_request)
         needs_save = pending_write or bool(draft and draft.data)
-        file_in_progress = needs_save or bool(reading and (reading.reads or reading.local_reads))
+        file_in_progress = needs_save or bool(reading and (reading.reads or reading.searches or reading.local_reads))
         reply_only = ((last_request and not file_in_progress) or task_reply_retry or bool(stopped_verifications)
                       or program_phase in ('answer', 'reply') or (project_change is not None and not attach_strategy))
         if reply_only:
@@ -1432,7 +1437,12 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
                 pending_write = True
             if project_document and not outcome.failed:
                 if reading and (name in WORKBENCH_TOOL_NAMES or file_action == 'read'):
-                    progressed |= reading.observe(name, outcome.call.arguments, json.loads(tool_result))
+                    data = json.loads(tool_result)
+                    progressed |= reading.observe(name, outcome.call.arguments, data)
+                    if name == 'search_workbench_sources':
+                        if 'candidate_markers' in data:
+                            data['chunks'] = []
+                        tool_result = json.dumps(data, ensure_ascii=False)
                 elif word_write:
                     receipt = json.loads(tool_result)
                     if receipt.get('saved') is True and isinstance(receipt.get('path'), str) and receipt['path']:
@@ -1450,8 +1460,11 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
                 verified_results.append({'tool': outcome.call.name, 'result': tool_result[:1200]})
             if program_phase == 'repair':
                 program_retry_of = outcome.call.call_id
-        if draft and (progressed or len(draft.data.get('parts', ())) > parts_before):
-            reading.checkpoint()
+        if draft:
+            progressed |= len(draft.data.get('parts', ())) > parts_before
+            if progressed or 'search_workbench_sources' in call_names:
+                reading.checkpoint()
+        if draft and progressed:
             request_limit = min(index + 1 + policy['max_requests'], max_requests)
             deadline = min(hard_deadline, monotonic() + 120)
         batch_progress = {}

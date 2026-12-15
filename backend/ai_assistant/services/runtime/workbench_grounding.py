@@ -33,6 +33,7 @@ HAN = re.compile(r'[\u3400-\u4dbf\u4e00-\u9fff]')
 WORKBENCH_TOOLS = [
     tool('search_workbench_sources', '检索本轮选中的项目资料，返回相关原文和可引用的片段编号。',
          obj({'query': {**text('关键词、原文短语或问题'), 'maxLength': 500},
+              'item': {**text('文件任务中核查的问题或小节名。同一项改查其他关键词时保持不变。'), 'maxLength': 80},
               'source_id': text('可用来源 UUID 或 S1 等编号；省略时检索全部已选来源')}, ('query',))),
     tool('read_workbench_source_chunks', '从本轮选中的一份资料读取连续原文，可按片段编号或页码、幻灯片、时间戳范围定位。',
          obj({'source_id': text('来源 UUID 或 S1 等编号'),
