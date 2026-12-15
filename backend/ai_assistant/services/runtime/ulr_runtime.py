@@ -11,6 +11,7 @@ from uuid import uuid4
 from django.conf import settings
 from rest_framework.exceptions import APIException, PermissionDenied, ValidationError
 
+from ai_engine import AIExecutionCancelled
 from ai_engine.config import XIAOYU_ARTIFACT_GENERATE, instance_codex_config, xiaoyu_artifact_glm_key
 from ai_engine.observability import log_ai_operation
 from ai_engine.service import AICallError, AIEngine
@@ -197,7 +198,7 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
     source_context = task_context_data(user, chat_context, message, history_limit=0)
     history, history_window_evicted, referenced_source = scoped_history_window(
         user, current, set(source_context['note_versions']), include_continuation=not task and not quick_qa,
-        include_workbench=workbench is not None, recall_message=message,
+        include_workbench=True, recall_message=message,
     )
     citation_rows = list(source_context.get('note_citations', ()))
     latest_history = history[-1] if history else None
@@ -212,6 +213,13 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
     lesson_action = False
     route_message = f"{continuation['goal']}。{continuation['next_step']}" if resolution else message
     project_id = conversation_project_id(user, current.conversation_id)
+    source_versions = {pk: version for row, *_ in history
+                       for pk, version in row.get('workbench_sources', {}).items()}
+    if workbench is not None:
+        selected_versions = workbench.source_versions
+        if any(source_versions.get(pk, version) != version for pk, version in selected_versions.items()):
+            raise ValidationError('当前项目资料已变化，请重新选择资料后提问。')
+        source_versions.update(selected_versions)
     workbench_executor = None
     pinned_workbench = None
     if exercise_only:
@@ -334,7 +342,7 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
     generation_operation = XIAOYU_ARTIFACT_GENERATE if standalone_artifact else policy['operation']
     if standalone_artifact:
         deadline = started_at + 90
-    buffer_reply = bool(review or scoped_sources or memory_items or continuation or workbench is not None or image_request)
+    buffer_reply = bool(review or scoped_sources or memory_items or continuation or image_request)
     permission_snapshot = permitted_tools(user, chat_context), planning_for_chat(user, chat_context)
     if not exercise_only and permission_snapshot[1] and not quick_qa:
         turn_context['instructions'].append('本轮需要调整项目安排时，读完必要资料后单独调用 plan_learning_project 准备计划，或单独用 '
@@ -810,8 +818,17 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
 
     reply_parts = []
 
+    def require_reply_sources():
+        if source_versions:
+            try:
+                require_workbench_source_versions(user, conversation_project_id(user, current.conversation_id),
+                                                  project_id, source_versions)
+            except ValidationError as exc:
+                raise AIExecutionCancelled(exc) from exc
+
     def emit_reply_text(text):
         nonlocal sent_chars, responding_emitted
+        require_reply_sources()
         if text and not responding_emitted:
             responding_emitted = True
             emit({'type': 'thinking_stage', 'stage': 'responding'})
@@ -838,6 +855,8 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
 
     def reset_incomplete_reply():
         if sent_chars:
+            if reply_parts:
+                require_reply_sources()
             emit({'type': 'text_reset', 'content': '\n\n'.join(reply_parts)})
 
     model_context = {**source_context, **turn_context}
@@ -1191,6 +1210,8 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
             context_sources = {'courses': sorted(course_ids), 'notes': source_context['note_versions'],
                                'selection': bool(current.metadata.get('note_selection')),
                                'question_answers': sorted(question_answers), 'transcripts': sorted(transcript_sources)}
+            if source_versions:
+                context_sources.update(workbench_project=project_id, workbench_sources=source_versions)
             if document_receipt:
                 context_sources['project_file_receipt'] = document_receipt
             if lesson_action:

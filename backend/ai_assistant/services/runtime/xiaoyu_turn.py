@@ -369,10 +369,12 @@ def complete_turn(request, bot, conversation_id, message, emit, *, course_contex
                 if ulr:
                     require_visible_course_sources(user, set(context_sources.get('courses', ())), project_id=conversation.project_id)
                     if workbench is not None:
+                        context_sources.setdefault('workbench_project', workbench.project.pk)
+                        context_sources.setdefault('workbench_sources', workbench.source_versions)
+                    if 'workbench_sources' in context_sources:
                         from .workbench_grounding import require_workbench_source_versions
-                        versions = workbench.source_versions
-                        require_workbench_source_versions(user, conversation.project_id, workbench.project.pk, versions, lock=True)
-                        context_sources.update(workbench_project=workbench.project.pk, workbench_sources=versions)
+                        require_workbench_source_versions(user, conversation.project_id, context_sources['workbench_project'],
+                                                          context_sources['workbench_sources'], lock=True)
                     require_current_practice_answers(user, set(context_sources.get('question_answers', ())))
                     require_visible_practice_review_sources(user, {tuple(ref) for ref in context_sources.get('practice_reviews', ())})
                     if practice := context_sources.get('practice'):
