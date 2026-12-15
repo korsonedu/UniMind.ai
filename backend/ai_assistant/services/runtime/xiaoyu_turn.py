@@ -558,7 +558,10 @@ async def turn_events(request, bot, conversation_id, message, *, course_context=
                 from ai_assistant.services.views.step_formatting import generate_step_label
                 event = {'type': 'step', 'run_id': run_id, 'call_id': event['call_id'],
                     'round': round_number, 'name': event['name'],
-                    'label': '切换学习工具' if event['name'] == 'find_learning_tools' else '展示学习内容' if event['name'] == 'present_learning_visual' else '运行会话计算工具' if event['name'].startswith('session_') else generate_step_label(event['name'], {}),
+                    'label': event.get('label') or (
+                        '切换学习工具' if event['name'] == 'find_learning_tools' else
+                        '展示学习内容' if event['name'] == 'present_learning_visual' else
+                        '运行会话计算工具' if event['name'].startswith('session_') else generate_step_label(event['name'], {})),
                     'status': event['status'], **({'retry_of': event['retry_of']} if event.get('retry_of') else {}),
                     **({key: event[key] for key in ('batch_index', 'batch_size')} if event.get('batch_size') else {}),
                     **({'steps_executed': event['steps_executed']} if 'steps_executed' in event else {}),

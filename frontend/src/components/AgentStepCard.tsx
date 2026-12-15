@@ -28,8 +28,6 @@ export const AgentStepCard: React.FC<{ step: AgentStep; compact?: boolean; statu
   const elapsed = useElapsed(step.status);
   const navigate = useNavigate();
   const mode = /analy[sz]|weak_points|mastery|diagnos|grade/.test(step.name) ? 'analysis' : 'call';
-  const workingLabel = mode === 'analysis' ? '正在深空推演…' : '正在校准星图…';
-  const label = statusLine && live && step.status === 'running' && !progress ? workingLabel : step.label;
   const icon = statusLine ? (
     <span className="um-agent-step-icon" aria-hidden="true">
       {step.status === 'failed' ? <X size={16} /> : step.status === 'succeeded' ? <span className="um-agent-step-dot" /> : <ToolStepSphere mode={mode} step={step} live={live} />}
@@ -62,7 +60,7 @@ export const AgentStepCard: React.FC<{ step: AgentStep; compact?: boolean; statu
       )}>
         {icon}
         <span className={statusLine ? 'um-agent-step-label' : 'flex-1 font-medium text-foreground'}>
-          {t(label)}{progress && <span className="ms-1 tabular-nums">({progress})</span>}
+          {t(step.label)}{progress && <span className="ms-1 tabular-nums">({progress})</span>}
         </span>
         {statusLine && <span className="sr-only">{t(step.status === 'succeeded' ? '已完成' : step.status === 'failed' ? '失败' : step.status === 'running' ? '进行中' : '等待中')}</span>}
         {step.status === 'running' && elapsed >= 3 && (
