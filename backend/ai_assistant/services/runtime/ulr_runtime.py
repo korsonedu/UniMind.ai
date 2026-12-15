@@ -38,6 +38,7 @@ from ai_assistant.services.learning_knowledge import probe_question_in_reply
 from ai_assistant.services.project_learning_tools import PROGRESS_STRATEGY_TOOL, planning_for_chat
 from ai_assistant.services.views.mechanics_scene import SCENE_PROMPT, is_mechanics_brief, render_mechanics_scene
 from ai_assistant.services.views.cards import learning_path_card
+from ai_assistant.services.views.step_formatting import SOURCE_STEP_TOOLS
 from ai_assistant.services.views.ulr_artifacts import TurnArtifacts
 from ai_assistant.services.runtime.tool_routing import PERSONAL_WRONG_QUESTIONS, ulr_tool_sort_key
 from ai_assistant.services.runtime.ulr_continuation import (
@@ -796,6 +797,7 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
             check_active()
             retry_of = program_retry_of if program_phase == 'repair' else event.get('retry_of')
             emit({'type': 'tool_status', 'name': event['name'], 'status': event['status'],
+                  **({'label': event['label']} if event['name'] in SOURCE_STEP_TOOLS else {}),
                   'call_id': event['call_id'], **batch_progress,
                   **({'retry_of': retry_of} if retry_of else {}),
                   **({'steps_executed': event['steps_executed']} if 'steps_executed' in event else {}),
@@ -867,6 +869,7 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
             '到最后一步时沿用原要求和例子，一句收束即结束。正文严格只包含当前步，任何一步都无需确认、'
             '另提新练习、新例子、其他主题或额外的下一轮请求。')
     context_message = None
+    call_tool.workbench_grounding = workbench
     coordinator = ToolRunCoordinator(call_tool, tools, on_step=tool_event, strict_arguments=True)
     task_reply_retry = False
     previous_provider_tools = None

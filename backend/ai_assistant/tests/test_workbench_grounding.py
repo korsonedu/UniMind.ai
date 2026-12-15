@@ -272,7 +272,13 @@ def test_ulr_grounding_preserves_selection_tools_and_receipt(
     if stream:
         response = auth_client.post('/api/ai/chat/stream/', payload, format='json')
         assert response.status_code == 200
-        done = asyncio.run(stream_events(response))[-1]
+        events = asyncio.run(stream_events(response))
+        steps = [event for event in events if event.get('call_id') == 'read-source']
+        assert [(step['status'], step['label']) for step in steps] == [
+            ('running', '查看「金融教材.pdf」'), ('succeeded', '已查看「金融教材.pdf」的 1 个片段'),
+        ]
+        assert selected.content not in str(steps) and excluded.source.title not in str(steps)
+        done = events[-1]
     else:
         monkeypatch.setattr('ai_assistant.utils._THREAD_POOL.submit', lambda fn: fn())
         response = auth_client.post('/api/ai/chat/', payload, format='json')
@@ -754,6 +760,9 @@ def test_ulr_library_word_summary_recovers_tool_batches_and_keeps_the_saved_docu
     assert events[-1].get('is_error') is not True, (events, provider.call_count)
     receipt = {'project_id': project.pk, 'folder_id': str(project.local_folder_id), 'path': '复习摘要_2.docx'}
     assert events[-1]['metadata']['project_file_receipt'] == receipt
+    assert [event['label'] for event in events if event.get('name') == 'project_file'] == [
+        '新建「复习摘要.docx」', '已新建「复习摘要_2.docx」',
+    ]
     assert AIChatMessage.objects.get(pk=events[-1]['message_id']).metadata['project_file_receipt'] == receipt
     assert [(event['batch_index'], event['batch_size']) for event in events if event.get('status') == 'running'
             and event.get('name') == 'read_workbench_source_chunks'] == [(1, 2), (2, 2)]

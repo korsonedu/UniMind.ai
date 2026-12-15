@@ -868,9 +868,8 @@ class AIChatStreamView(APIView):
                                 f"vtitle={repr(_ev_payload.get('title', '')) if isinstance(_ev_payload, dict) else '?'}"
                             )
                         logging.getLogger("agent_debug").info(
-                            "SSE out step: name=%s status=%s has_visual=%s %s label=%s",
-                            event.get("name"), event.get("status"), bool(_ev_vis),
-                            _ev_diag, event.get("label", ""),
+                            "SSE out step: name=%s status=%s has_visual=%s %s",
+                            event.get("name"), event.get("status"), bool(_ev_vis), _ev_diag,
                         )
                     yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
 
