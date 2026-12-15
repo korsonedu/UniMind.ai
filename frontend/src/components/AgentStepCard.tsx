@@ -59,7 +59,7 @@ export const AgentStepCard: React.FC<{ step: AgentStep; compact?: boolean; statu
         compact ? "px-2.5 py-1.5" : "px-3 py-2",
       )}>
         {icon}
-        <span className={statusLine ? 'um-agent-step-label' : 'flex-1 font-medium text-foreground'}>
+        <span className={statusLine ? 'um-agent-step-label' : 'flex-1 font-medium text-foreground'} title={statusLine ? t(step.label) : undefined}>
           {t(step.label)}{progress && <span className="ms-1 tabular-nums">({progress})</span>}
         </span>
         {statusLine && <span className="sr-only">{t(step.status === 'succeeded' ? '已完成' : step.status === 'failed' ? '失败' : step.status === 'running' ? '进行中' : '等待中')}</span>}
@@ -101,14 +101,14 @@ export function ToolStepGroup({ steps, live }: { steps: AgentStep[]; live: boole
   const latest = steps.find(step => step.status === 'running') ?? steps[steps.length - 1];
   const progress = latest.batch_size && latest.batch_index
     ? latest.batch_index + '/' + latest.batch_size
-    : steps.length > 1 ? t('调用 {0} 次', { 0: steps.length }) : undefined;
-  if (steps.length === 1 && !progress && !latest.retry_of) {
+    : latest.retry_of ? t('重试') : undefined;
+  if (steps.length === 1 && !progress) {
     return <ToolStepMessage step={latest} statusLine live={live} />;
   }
   return (
-    <details className="group w-fit max-w-full">
+    <details className="um-agent-step-group group w-fit max-w-full">
       <summary className="flex cursor-pointer list-none items-center gap-1 [&::-webkit-details-marker]:hidden">
-        <AgentStepCard step={latest} statusLine live={live} progress={progress ?? t('重试')} />
+        <AgentStepCard step={latest} statusLine live={live} progress={progress} />
         <CaretDown size={12} aria-hidden="true" className="shrink-0 text-muted-foreground group-open:rotate-180" />
       </summary>
       <div className="ms-4 border-s border-border ps-2">

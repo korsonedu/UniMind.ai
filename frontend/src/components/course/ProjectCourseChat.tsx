@@ -1,3 +1,4 @@
+import { QueuedMessages } from '@/components/QueuedMessages';
 import { t, useLocale } from '@/i18n';
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { Link } from 'react-router-dom';
@@ -69,8 +70,8 @@ export default function ProjectCourseChat({ projectId, linkedConversation, cours
     chat.setInput(text);
   };
   const send = (text = chat.input) => {
-    if (!ready || chat.loading || !text.trim()) return;
-    void chat.doSend(text.trim()).finally(() => { snapshot.current = null; });
+    if (!ready || !text.trim()) return;
+    void chat.doSend(text.trim(), false, { onDraftSent: () => { snapshot.current = null; } });
   };
   return <div className="um-course-assistant" data-mode={mode} data-expanded={floating && open || undefined} hidden={!visible}>
     {floating && !open && <button className="um-course-assistant-launcher" aria-label={t('打开小宇项目学习助手')} onClick={() => setOpen(true)}><Sparkle size={18} /><span>{t('继续项目学习')}</span></button>}
@@ -82,8 +83,8 @@ export default function ProjectCourseChat({ projectId, linkedConversation, cours
           {(message.metadata?.dsh_cards as DshCard[] | undefined)?.map((card, i) => <DshToolCard key={i} card={card} />)}
           {message.toolStep ? message.toolStep.status === 'succeeded' && visuals.length ? visuals.map((visual, i) => <InlineVisualCard key={i} visual={visual as VisualData} />) : <ToolStepMessage step={message.toolStep} /> : <ProjectCourseBubble message={message} index={index} projectId={projectId} conversationId={chat.conversationId} courseId={courseId} onSeek={onSeek} />}
         </article>;
-      })}<div ref={bottom} /></div></AgentReplyContext.Provider>
-      <form className="um-course-chat-composer" onSubmit={event => { event.preventDefault(); send(); }}><textarea aria-label={t('围绕当前课程继续项目学习')} value={ready ? chat.input : ''} onChange={event => update(event.target.value)} disabled={!ready || chat.loading} placeholder={t('结合当前课程，继续这个学习目标…')} onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && (sendShortcut === 'enter' || event.ctrlKey || event.metaKey)) { event.preventDefault(); send(); } }} /><button className="um-agent-button um-agent-button-primary" disabled={!ready || chat.loading || !chat.input.trim()}>{chat.loading ? t('正在思考…') : t('发送')}</button></form>
+      })}{ready && <QueuedMessages queuedTexts={chat.queuedTexts} />}<div ref={bottom} /></div></AgentReplyContext.Provider>
+      <form className="um-course-chat-composer" onSubmit={event => { event.preventDefault(); send(); }}><textarea aria-label={t('围绕当前课程继续项目学习')} value={ready ? chat.input : ''} onChange={event => update(event.target.value)} disabled={!ready} placeholder={t('结合当前课程，继续这个学习目标…')} onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && (sendShortcut === 'enter' || event.ctrlKey || event.metaKey)) { event.preventDefault(); send(); } }} /><button className="um-agent-button um-agent-button-primary" disabled={!ready || !chat.input.trim()}>{chat.loading && !chat.input.trim() ? t('正在思考…') : t('发送')}</button></form>
     </section>
   </div>;
 }

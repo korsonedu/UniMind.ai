@@ -987,6 +987,16 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
                 offered = [*readers, *(tool for tool in offered if tool['function']['name'] not in WORKBENCH_TOOL_NAMES)]
             offered = sorted(offered, key=lambda tool: tool['function']['name'] != 'find_learning_tools')
             offered = [PROJECT_FILE_TOOL, *offered][:8]
+        if (last_request and not card_reply and draft and draft.data.get('blocks')
+                and not (project_change or stopped_verifications or program_phase or standalone_artifact)):
+            # A confirmed save supplies the final reply. Never force a partial draft to disk.
+            reply_only = False
+            offered = [{'type': 'function', 'function': {
+                'name': 'project_file', 'description': '仅在正文完整时保存当前 Word 草稿。未完成时保留草稿，不调用。',
+                'parameters': {'type': 'object', 'additionalProperties': False, 'required': ['action', 'path'],
+                               'properties': {'action': {'type': 'string', 'enum': ['finalize_document']},
+                                              'path': {'type': 'string', 'enum': [draft.data['path']]}}},
+            }}]
         if defer_discovery:
             offered = [tool for tool in offered if tool['function']['name'] != 'find_learning_tools']
             defer_discovery = False
