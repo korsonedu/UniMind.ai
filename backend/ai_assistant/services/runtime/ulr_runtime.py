@@ -215,9 +215,9 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
     lesson_action = False
     route_message = f"{continuation['goal']}。{continuation['next_step']}" if resolution else message
     project_id = conversation_project_id(user, current.conversation_id)
-    draft = None
     workbench_executor = None
     pinned_workbench = None
+    draft = None
     if exercise_only:
         prompt = ulr_system_prompt()
         turn_context = {'instructions': [
@@ -348,8 +348,7 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
     generation_operation = XIAOYU_ARTIFACT_GENERATE if standalone_artifact else policy['operation']
     if standalone_artifact:
         deadline = started_at + 90
-    buffer_reply = bool(review or scoped_sources or memory_items or continuation or image_request
-                        or (workbench is not None and workbench.sources))
+    buffer_reply = bool(review or scoped_sources or memory_items or continuation or workbench is not None or image_request)
     permission_snapshot = permitted_tools(user, chat_context), planning_for_chat(user, chat_context)
     if not exercise_only and permission_snapshot[1] and not quick_qa:
         turn_context['instructions'].append('本轮需要调整项目安排时，读完必要资料后单独调用 plan_learning_project 准备计划，或单独用 '
