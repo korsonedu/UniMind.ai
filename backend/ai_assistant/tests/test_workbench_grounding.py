@@ -814,6 +814,7 @@ def test_project_document_retry(auth_client, bot, project, settings, tmp_path, m
     url = '/api/ai/chat/stream/'
     first = asyncio.run(stream_events(auth_client.post(url, body, format='json')))
     assert first[-1]['is_error'] and '超时' in first[-1]['full_content']
+    assert any(event.get('label') == '「练习.docx」草稿已暂存，共 1 部分' for event in first)
     saved = []
 
     async def receive(response):
