@@ -9,9 +9,9 @@ from django.db import close_old_connections, connections
 from rest_framework.exceptions import APIException
 
 
-async def action_events(action):
+async def action_events(action, *, closed=None):
     queue = Queue()
-    closed = Event()
+    closed = closed or Event()
 
     def publish(event):
         # Text is expendable; control/status events must survive a slow consumer.

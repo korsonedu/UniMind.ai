@@ -4,6 +4,8 @@ import logging
 from hashlib import sha256
 from concurrent.futures import Future
 from contextlib import ExitStack, aclosing
+from threading import Event
+from time import monotonic
 from types import SimpleNamespace
 from uuid import UUID, uuid4
 
@@ -24,7 +26,7 @@ from ai_assistant.services.memory_service import extract_memories_async
 from ai_assistant.views_projects import save_new_conversation_project, learning_activity_metadata
 from ai_engine import AIExecutionCancelled
 from ai_engine.config import active_user_llm_config, use_user_llm_config
-from ai_engine.observability import normalize_trace_id, resolve_trace_id, runtime_observation
+from ai_engine.observability import log_ai_operation, normalize_trace_id, resolve_trace_id, runtime_observation
 from notes.context import prepare_note_context, conversation_uses_notes
 from notes.awareness import note_message_metadata
 from core.analytics import record_event
@@ -167,7 +169,7 @@ def _request_trace_id(request, *, fallback=None):
     return resolve_trace_id(header_trace or data_trace, fallback=fallback)
 
 
-def complete_turn(request, bot, conversation_id, message, emit, *, course_context=None, external_video_context=None, ulr=False):
+def complete_turn(request, bot, conversation_id, message, emit, *, course_context=None, external_video_context=None, ulr=False, closed=None):
     from ai_assistant.views import (
         _chat_request_fingerprint, _chat_workbench_grounding, _reserve_chat_request,
         _workbench_source_ids, _workbench_user,
@@ -277,7 +279,14 @@ def complete_turn(request, bot, conversation_id, message, emit, *, course_contex
                 from ai_assistant.services.runtime.ulr_history import require_current_practice_answers
                 from ai_assistant.services.runtime.ulr_runtime import commit_project_change, run_turn
 
+                next_heartbeat = monotonic() + 60
+
                 def check_active():
+                    nonlocal next_heartbeat
+                    if monotonic() >= next_heartbeat:
+                        AIUsageReservation.objects.filter(pk=reservation.pk, status='pending',
+                            attempt_id=reservation.attempt_id).update(updated_at=timezone.now())
+                        next_heartbeat = monotonic() + 60
                     state = AIUsageReservation.objects.filter(pk=reservation.pk).values_list(
                         'status', 'attempt_id', 'response__deleted').first()
                     if not state or state[2]:
@@ -289,7 +298,15 @@ def complete_turn(request, bot, conversation_id, message, emit, *, course_contex
                     folder_id = None
                     if request.data.get('project_folder_id') and _workbench_user(user, bot) and conversation:
                         folder_id = valid_folder_id(user, conversation.project_id, request.data['project_folder_id'])
-                    folder_options = {'project_folder_id': folder_id} if folder_id else {}
+
+                    def check_desktop():
+                        if closed is not None and closed.is_set():
+                            log_ai_operation('assistant.chat.tool', False, 0, 'desktop_disconnected',
+                                             metadata={'tool': 'project_file'})
+                            raise AIExecutionCancelled(DshUnavailable('桌面连接已断开，请重新连接后重试原请求。'))
+                        check_active()
+
+                    folder_options = {'project_folder_id': folder_id, 'check_desktop': check_desktop} if folder_id else {}
                     content, cards, task_id, project_change, artifacts, context_sources = run_turn(
                         user, message, chat_context, emit, source=reservation.pk, check_active=check_active,
                         workbench=workbench, **folder_options)
@@ -535,13 +552,14 @@ async def turn_events(request, bot, conversation_id, message, *, course_context=
                       ulr=False, user_llm_config=None):
     run_id, round_number = ('ulr_' if ulr else 'dsh_') + uuid4().hex, 1
     pending = {}
+    closed = Event()
 
     def action(emit):
         with use_user_llm_config(user_llm_config):
             return complete_turn(request, bot, conversation_id, message, emit, course_context=course_context,
-                                 external_video_context=external_video_context, ulr=ulr)
+                                 external_video_context=external_video_context, ulr=ulr, closed=closed)
 
-    async with aclosing(action_events(action)) as events:
+    async with aclosing(action_events(action, closed=closed)) as events:
         async for event in events:
             if event is None:
                 yield None

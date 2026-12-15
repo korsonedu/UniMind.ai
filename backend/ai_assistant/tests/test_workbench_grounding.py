@@ -768,3 +768,69 @@ def test_ulr_library_word_summary_recovers_tool_batches_and_keeps_the_saved_docu
             and event.get('name') == 'read_workbench_source_chunks'] == [(1, 2), (2, 2)]
     assert provider.call_count == 3
     assert read.call_count == write.call_count == 1
+
+
+def test_project_document_retry(auth_client, bot, project, settings, tmp_path, monkeypatch):
+    import base64
+    from io import BytesIO
+    from docx import Document
+    from ai_engine.service import AICallError
+    from ai_assistant.services.runtime import ulr_runtime
+
+    settings.UNIMIND_LEARNING_RUNTIME = 'ulr'
+    settings.UNIMIND_DSH_STATE_DIR = str(tmp_path)
+    settings.UNIMIND_CONTENT_INSTITUTION_ID = 'global'
+    monkeypatch.setattr('ai_assistant.services.dsh_xiaoyu.schedule_conversation_title', Mock())
+    monkeypatch.setattr('ai_assistant.services.dsh_xiaoyu.extract_memories_async', Mock())
+    project.local_folder_id = uuid4()
+    project.save(update_fields=['local_folder_id'])
+    material = add_source(project, '讲义')
+    add_chunk(material, 0, '原始存款')
+    body = chat_payload(bot, project, message='怎么只有这几道题？请分章补全。',
+                        workbench_source_ids=[str(material.pk)], project_folder_id=str(project.local_folder_id))
+    start = ulr_runtime.monotonic()
+    clock = [start]
+    monkeypatch.setattr(ulr_runtime, 'monotonic', lambda: clock[0])
+    actions = iter(['create_document', 'append_document', 'timeout', 'append_document', 'finalize_document'])
+
+    def model(messages, tools, deadline, **kwargs):
+        action = next(actions)
+        assert WORKBENCH_TOOL_NAMES | {'project_file', 'find_learning_tools'} <= {t['function']['name'] for t in tools}
+        if action == 'timeout':
+            assert deadline == start + 600 and kwargs['progress_deadline'] > start + 140
+            assert kwargs['reasoning_effort'] == 'low'
+            raise AICallError('timeout', error_category='attempt_deadline_exceeded')
+        args = {'action': action, 'path': '练习.docx'}
+        if action == 'append_document':
+            if messages[-1]['role'] != 'tool':
+                assert 'document_draft' in str(messages) and '第一章' in str(messages)
+            args.update(part=1, document_blocks=[{'kind': 'heading', 'text': '第一章'}])
+        clock[0] += 70
+        call = {'id': str(uuid4()), 'type': 'function', 'function': {
+            'name': 'project_file', 'arguments': json.dumps(args)}}
+        return {'choices': [{'finish_reason': 'tool_calls', 'message': {'tool_calls': [call]}}]}
+
+    monkeypatch.setattr(AIEngine, 'call_provider', model)
+    url = '/api/ai/chat/stream/'
+    first = asyncio.run(stream_events(auth_client.post(url, body, format='json')))
+    assert first[-1]['is_error'] and '超时' in first[-1]['full_content']
+    assert any(event.get('label') == '「练习.docx」草稿已暂存，共 1 部分' for event in first)
+    saved = []
+
+    async def receive(response):
+        async for frame in response.streaming_content:
+            if not frame.startswith(b'data: '):
+                continue
+            event = json.loads(frame[6:])
+            if event.get('type') == 'project_file_request':
+                path = f"/api/ai/projects/{project.pk}/local-folder/operations/{event['operation_id']}/"
+                claim = await asyncio.to_thread(auth_client.post, path, {'action': 'claim'}, format='json')
+                doc = Document(BytesIO(base64.b64decode(claim.data['command']['docx'])))
+                saved.extend(p.text for p in doc.paragraphs)
+                result = {'action': 'result', 'result': {'saved': True, 'path': '练习.docx'}}
+                assert (await asyncio.to_thread(auth_client.post, path, result, format='json')).status_code == 204
+        return event
+
+    done = asyncio.run(receive(auth_client.post(url, body, format='json')))
+    assert done.get('metadata', {}).get('project_file_receipt', {}).get('path') == '练习.docx', done
+    assert saved == ['第一章']

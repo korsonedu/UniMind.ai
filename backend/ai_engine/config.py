@@ -165,12 +165,16 @@ def timeout_tier(operation: str, *, streaming: bool = False, structured: bool = 
     return 'short_rpc'
 
 
-def get_timeout_policy(operation: str, *, streaming: bool = False, structured: bool = False) -> TimeoutPolicy:
+def get_timeout_policy(operation: str, *, streaming: bool = False, structured: bool = False, rolling=False) -> TimeoutPolicy:
     tier = timeout_tier(operation, streaming=streaming, structured=structured)
+    defaults = _TIMEOUT_POLICIES[tier]
+    if tier == 'streaming_chat' and rolling:
+        # Reasoning alone must still reach an answer/tool delta within the initial window.
+        defaults = TimeoutPolicy(15, 45, 90, 45, 600)
     values = {}
     for field in fields(TimeoutPolicy):
         name = f'AI_TIMEOUT_{tier.upper()}_{field.name.upper()}'
-        default = getattr(_TIMEOUT_POLICIES[tier], field.name)
+        default = getattr(defaults, field.name)
         if field.name == 'attempt_hard_timeout':
             from django.conf import settings
 

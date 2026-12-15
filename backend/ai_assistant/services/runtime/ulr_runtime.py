@@ -3,6 +3,7 @@ import json
 import re
 from collections import Counter
 from dataclasses import dataclass, field
+from hashlib import sha256
 from pathlib import Path
 from threading import Event
 from time import monotonic
@@ -13,7 +14,7 @@ from rest_framework.exceptions import APIException, PermissionDenied, Validation
 
 from ai_engine import AIExecutionCancelled
 from ai_engine.config import XIAOYU_ARTIFACT_GENERATE, instance_codex_config, xiaoyu_artifact_glm_key
-from ai_engine.observability import log_ai_operation
+from ai_engine.observability import MODEL_TIMEOUT_CATEGORIES, log_ai_operation, model_token_counts
 from ai_engine.service import AICallError, AIEngine
 from ai_engine.tool_run import ToolReferenceError, ToolRunCoordinator
 from users.feature_access import has_learning_feature
@@ -67,7 +68,7 @@ from ai_assistant.services.decision.ulr_teaching import (
 )
 from .workbench_grounding import (WORKBENCH_TOOL_NAMES, include_workbench_tools,
                                   require_workbench_source_versions, workbench_prompt)
-from .project_file_tools import PROJECT_FILE_TOOL, execute_project_file
+from .project_file_tools import PROJECT_FILE_TOOL, DocumentDraft, execute_project_file
 
 
 PROGRESS_TOOL = 'record_learning_progress'
@@ -146,17 +147,19 @@ class ULRTurnUnavailable(APIException):
     default_detail = '小宇本轮未完成，请稍后恢复同一请求。'
 
 
-def run_turn(user, message, chat_context, emit, *, source, check_active, workbench=None, project_folder_id=None):
+def run_turn(user, message, chat_context, emit, *, source, check_active, workbench=None,
+             project_folder_id=None, check_desktop=None):
     from ai_assistant.services.dsh_xiaoyu import format_task_context, task_context_data, task_course_visual, task_message
 
     started_at = monotonic()
     deadline = started_at + 120
+    hard_deadline = started_at + 600
     local_codex = instance_codex_config() is not None
     local_visual_review = local_codex and getattr(settings, 'UNIMIND_LEARNING_VISUAL_REVIEW_ENABLED', False)
     current = task_message(user, chat_context, message)
     quick_qa = current.metadata.get('interaction_mode') == 'quick_qa'
-    project_document = bool(workbench and project_folder_id and not quick_qa)
-    library_document = bool(project_document and WORD_DOCUMENT_REQUEST.search(message)
+    project_document = bool(project_folder_id and not quick_qa)
+    library_document = bool(project_document and workbench and WORD_DOCUMENT_REQUEST.search(message)
                             and SOURCE_SUMMARY_REQUEST.search(message))
     document_receipt = None
     workbench_reads = {}
@@ -222,6 +225,7 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
         source_versions.update(selected_versions)
     workbench_executor = None
     pinned_workbench = None
+    draft = None
     if exercise_only:
         prompt = ulr_system_prompt()
         turn_context = {'instructions': [
@@ -269,13 +273,23 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
         available_tools = context['available_tools']
         registry = context.get('session_registry', {})
         policy = context['model_policy']
+        if project_document and not lesson_action and not task:
+            policy.update(max_requests=12, max_request_bytes=max(policy['max_request_bytes'], 262144))
+            versions = [workbench.source_versions if workbench else {}, source_context['note_versions'],
+                        context['permissions_version'], memory['version']]
+            draft = DocumentDraft(user, project_id, project_folder_id, source, versions)
+            if draft.data:
+                turn_context['document_draft'] = draft.progress()
+            if draft.saved:
+                turn_context['saved_project_files'] = draft.saved.copy()
+                document_receipt = {'project_id': project_id, 'folder_id': project_folder_id, 'path': draft.saved[-1]}
         if workbench is not None:
             turn_context['instructions'].append(workbench_prompt('grounded_qa.txt'))
             policy['max_request_bytes'] = max(policy['max_request_bytes'], 262144)
             if library_document:
                 turn_context['instructions'].append(
                     '按资料清单分文件归纳，再合并去重、按要求编排 Word。保留来源和定位。'
-                    '用 project_file 创建 .docx，收到保存回执即完成。')
+                    '用 project_file 创建 .docx，已有保存回执的文件无需重复创建。')
             if pinned_workbench := workbench.static_context():
                 turn_context['instructions'].append(
                     '前置只读 workbench 已提供本轮所选资料的全文。用已有原文和引用标记直接答复；'
@@ -560,11 +574,21 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
                 workbench_reads[key] = result
             return result
         if name == 'project_file' and project_folder_id:
-            creating_document = (project_document and arguments['action'] == 'create'
-                                 and arguments.get('path', '').lower().endswith('.docx'))
-            if creating_document:
-                require_workbench_source_versions(user, project_id, workbench.project.pk, workbench.source_versions)
-            result = execute_project_file(user, project_id, project_folder_id, arguments, emit, check_active, deadline, source)
+            action = arguments['action']
+            if len(json.dumps(arguments, ensure_ascii=False)) > 130000:
+                return json.dumps({'error': '本次内容过长，请分段写入。'}, ensure_ascii=False)
+            if action in ('create_document', 'append_document', 'finalize_document'):
+                if not draft:
+                    return json.dumps({'error': '当前会话无法创建文档草稿。'}, ensure_ascii=False)
+                if (progress := draft.stage(arguments)) is not None:
+                    return json.dumps(progress, ensure_ascii=False)
+                arguments = {'action': 'create', 'path': arguments['path'], 'document_blocks': draft.data['blocks']}
+            elif draft and draft.data and action == 'create' and arguments.get('path') == draft.data['path']:
+                return json.dumps({'error': '请用 finalize_document 保存已有草稿。'}, ensure_ascii=False)
+            result = execute_project_file(user, project_id, project_folder_id, arguments, emit,
+                                          check_desktop or check_active, deadline, source)
+            if result.get('unconfirmed'):
+                return json.dumps({'error': 'desktop_unconfirmed'})
             return json.dumps(result, ensure_ascii=False)
         if name == 'search_asr' and current_course_id is not None and not arguments.get('course_id'):
             require_course_transcript(course_context)
@@ -751,7 +775,7 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
             else:
                 pending_tools = groups[result['group']]['tools']
                 if any(tool['function']['name'] in EXPERIMENT_BUILDERS for tool in pending_tools):
-                    deadline = started_at + 120
+                    deadline = max(deadline, started_at + 120)
                 if instructions := prototype_instructions(result['group']):
                     result['tool_context'] = readonly_message({'instructions': [instructions]})['content']
         if prepares_project_change(name, outcome.call.arguments):
@@ -892,6 +916,10 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
     task_reply_retry = False
     previous_provider_tools = None
     defer_discovery = False
+    attempts = Counter()
+    remaining_tokens = 49152
+    reasoning_effort = None
+    switched_group = False
     max_rounds = policy['max_requests'] + exercise_only
     for index in range(max_rounds + 1):
         if index == max_rounds and not card_reply:
@@ -943,10 +971,11 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
             offered, advertised_programs = [], []
         if project_folder_id and not (reply_only or local_round or forced_tools or task or quick_qa
                                       or program_phase or project_change or lesson_action or standalone_artifact):
-            if library_document:
-                # Switching to another group still leaves the selected source readers available.
+            # Reserve slots for discovery and selected materials even on a quiz-routed question.
+            if workbench and workbench.sources and (not switched_group or library_document):
                 readers = [tool for tool in available_tools if tool['function']['name'] in WORKBENCH_TOOL_NAMES]
                 offered = [*readers, *(tool for tool in offered if tool['function']['name'] not in WORKBENCH_TOOL_NAMES)]
+            offered = sorted(offered, key=lambda tool: tool['function']['name'] != 'find_learning_tools')
             offered = [PROJECT_FILE_TOOL, *offered][:8]
         if defer_discovery:
             offered = [tool for tool in offered if tool['function']['name'] != 'find_learning_tools']
@@ -962,7 +991,9 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
                 compact_experiment = True
                 offered = [experiment_stage_tool(stage_tool, implementation=bool(stage_draft))]
                 advertised_programs = []
-        if (remaining <= 0 and not document_receipt) or len(offered) > 8:
+        if remaining <= 0 and document_receipt and not (draft and draft.data):
+            card_reply = file_saved_reply
+        if (remaining <= 0 and not card_reply) or len(offered) > 8:
             raise ULRTurnUnavailable()
         offered = sorted(offered, key=ulr_tool_sort_key)
         # Keep the previous schema prefix on reply-only requests. The executor still sees an empty offer.
@@ -1031,13 +1062,14 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
                     request_messages[len(prefix_messages) + len(history_messages) + 1] = question
                     break
                 if not history_messages:
-                    if document_receipt:
+                    if document_receipt and not (draft and draft.data):
                         card_reply = file_saved_reply
                         break
-                    if project_document and transcript and (library_document or document_evidence):
+                    if project_document and transcript and (library_document or document_evidence or draft and draft.data):
                         # Discard complete protocol groups, keeping distinct, citable excerpts.
                         round_context = readonly_message({**model_context,
                             'verified_source_excerpts': list(document_evidence.values()),
+                            'document_draft': draft.progress() if draft else {},
                             'instructions': [*model_context['instructions'],
                                 '本轮已读取下列有来源的摘录。继续完成原任务，避免重复读取已覆盖的片段。']})
                         transcript = []
@@ -1070,6 +1102,8 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
         if index and source_context['notes'] and task_context_data(user, chat_context, message, history_limit=0) != source_context:
             raise ULRTurnUnavailable('引用资料已变化，请重新打开资料后提问。')
         check_active()
+        if workbench and workbench.sources:
+            require_workbench_source_versions(user, project_id, workbench.project.pk, workbench.source_versions)
         stream_round = not (buffer_reply or hold_project_reply or course_card_request or PRACTICE_NAME in available_programs
                             or course_ids or transcript_sources or practice_sources or practice_point or question_answers
                             or practice_reviews or project_change or strategy_use_ids or used_revisions or experiments
@@ -1099,12 +1133,26 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
                     max_tokens = min(max_tokens, 5500)
                 elif image_request:
                     max_tokens = max(3072, max_tokens)
+                if draft:
+                    if remaining_tokens < 512:
+                        raise ULRTurnUnavailable('本轮生成量已达上限，请重试原请求以继续。')
+                    max_tokens = min(max_tokens, remaining_tokens)
+                rolling = not standalone_artifact and generation_operation.startswith('assistant.chat.planner')
                 response = AIEngine.call_provider(request_messages, operation=generation_operation,
                     tools=provider_tools, tool_choice=tool_choice,
-                    max_tokens=max_tokens, deadline=deadline, check_active=check_active, max_retries=0,
+                    max_tokens=max_tokens, deadline=hard_deadline if rolling else deadline,
+                    progress_deadline=deadline if rolling else None, check_active=check_active, max_retries=0,
                     raise_on_error=True, on_text=stream_reply, on_reasoning=emit_reasoning,
-                    tool_aliases=advertised_programs)
+                    tool_aliases=advertised_programs, **({'reasoning_effort': reasoning_effort} if reasoning_effort else {}))
+                if rolling and monotonic() >= deadline:
+                    # Only a transport with continuing content/tool deltas can finish past this window.
+                    deadline = min(hard_deadline, monotonic() + 120)
+                if draft:
+                    counts = model_token_counts(response.get('usage'))
+                    remaining_tokens -= counts.get('completion_tokens', max_tokens)
             except AICallError as exc:
+                if exc.error_category in MODEL_TIMEOUT_CATEGORIES:
+                    raise ULRTurnUnavailable('模型响应超时，请重试原请求以继续。') from exc
                 raise ULRTurnUnavailable() from exc
             previous_provider_tools = provider_tools
             choice = (response.get('choices') or [{}])[0]
@@ -1113,11 +1161,11 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
             calls = AIEngine._extract_tool_calls(response)
         if (any(tool['function']['name'] in EXPERIMENT_BUILDERS for tool in offered)
                 and any(call.get('function', {}).get('name') in EXPERIMENT_BUILDERS for call in calls)):
-            deadline = started_at + 120
+            deadline = max(deadline, started_at + 120)
         check_active()
         require_current_transcript_sources(transcript_sources)
         require_visible_practice_review_sources(user, practice_reviews)
-        if monotonic() >= deadline and not document_receipt:
+        if monotonic() >= deadline and not (document_receipt and card_reply):
             raise ULRTurnUnavailable()
         raw_content = assistant.get('content') or ''
         incomplete_text = AIEngine._has_open_dsml(raw_content)
@@ -1152,6 +1200,8 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
         if not complete_round:
             raise ULRTurnUnavailable()
         if not calls:
+            if draft and draft.data:
+                raise ULRTurnUnavailable('文档尚未定稿，草稿保留 30 分钟，请重试原请求以继续。')
             if program_phase in ('selected', 'repair'):
                 raise ULRTurnUnavailable('组合指令未提交，请重试。')
             if not (content or experiments):
@@ -1271,8 +1321,13 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
             for tool in [*offered, *advertised]
         ]
         outcomes, results = [], []
+        offered_names = {tool['function']['name'] for tool in coordinator.tool_definitions}
+        reasoning_effort = None
         batch_sizes, batch_positions = Counter(call_names), Counter()
         for call, name in zip(calls, call_names, strict=True):
+            if name == 'project_file' and workbench:
+                require_workbench_source_versions(user, project_id, workbench.project.pk, workbench.source_versions)
+            tool_started = monotonic()
             batch_positions[name] += 1
             batch_progress = ({'batch_index': batch_positions[name], 'batch_size': batch_sizes[name]}
                               if batch_sizes[name] > 1 else {})
@@ -1292,10 +1347,28 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
                     coordinator.execution = coordinator.tool_timeout_seconds = None
             else:
                 outcome, = coordinator.execute_batch([call], index + 1)
+            file_action = outcome.call.arguments.get('action') if name == 'project_file' and not outcome.call.error else None
+            error = outcome.error or {}
+            unconfirmed = error.get('message') == 'desktop_unconfirmed'
+            log_ai_operation('assistant.chat.tool', not outcome.failed, int((monotonic() - tool_started) * 1000),
+                'desktop_unconfirmed' if unconfirmed else error.get('code', 'none'),
+                metadata={'round': index + 1, 'position': len(outcomes) + 1, 'action': file_action,
+                          'tool': name if name in offered_names else 'unknown', 'result_bytes': len(outcome.result.encode())})
+            if unconfirmed:
+                raise ULRTurnUnavailable('桌面未确认操作，请先检查项目文件夹，再重试原请求。')
             outcomes.append(outcome)
             tool_result = accept_tool_result(outcome, call)
+            if not standalone_artifact and name != 'find_learning_tools':
+                key = sha256(json.dumps([name, outcome.call.arguments], sort_keys=True).encode()).digest()
+                attempts[key] += 1
+                if attempts[key] >= 3 and name == 'project_file':
+                    raise ULRTurnUnavailable('文件操作重复且没有新进展，请检查项目文件后重试。')
+                if not outcome.failed and attempts[key] == 1:
+                    deadline = min(hard_deadline, monotonic() + 120)
+                if draft and not outcome.failed and file_action:
+                    reasoning_effort = 'medium' if file_action in ('list', 'search', 'read') else 'low'
             if project_document and not outcome.failed:
-                if name in WORKBENCH_TOOL_NAMES:
+                if name in WORKBENCH_TOOL_NAMES or name == 'project_file' and file_action == 'read':
                     for chunk in json.loads(tool_result).get('chunks', []):
                         marker = chunk['marker']
                         document_evidence.setdefault(marker, {'marker': marker, 'content': chunk['content'][:480],
@@ -1303,12 +1376,15 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
                     # Keep a bounded, ordered selection when the provider's tool transcript no longer fits.
                     if len(document_evidence) > 48:
                         document_evidence = dict(list(document_evidence.items())[-48:])
-                elif (name == 'project_file' and outcome.call.arguments.get('action') == 'create'
+                elif (name == 'project_file' and file_action in ('create', 'finalize_document')
                       and outcome.call.arguments.get('path', '').lower().endswith('.docx')):
                     receipt = json.loads(tool_result)
                     if receipt.get('saved') is True and isinstance(receipt.get('path'), str) and receipt['path']:
                         document_receipt = {'project_id': project_id, 'folder_id': project_folder_id, 'path': receipt['path']}
-                        if library_document:
+                        finalized = file_action == 'finalize_document'
+                        if draft:
+                            draft.confirm(receipt['path'], finalized=finalized)
+                        if len(calls) == 1 and outcome.call.arguments.get('complete', library_document or finalized):
                             card_reply = file_saved_reply
                             break
             results.append({'role': 'tool', 'tool_call_id': outcome.call.call_id, 'content': tool_result})
@@ -1317,7 +1393,7 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
             if program_phase == 'repair':
                 program_retry_of = outcome.call.call_id
         batch_progress = {}
-        if document_receipt and library_document:
+        if document_receipt and card_reply:
             continue
         if local_round:
             if not card_reply:
@@ -1329,6 +1405,7 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
                          **({'reasoning_content': assistant['reasoning_content']} if assistant.get('reasoning_content') else {})})
         tool_transcript.extend(results)
         if pending_tools is not None:
+            switched_group = True
             tools = pending_tools + ([discovery] if discovery else [])
             pending_tools = None
     raise ULRTurnUnavailable()

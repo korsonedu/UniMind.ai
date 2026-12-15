@@ -723,6 +723,7 @@ class AIEngine:
         _response_format=None, *, timeout_seconds=None, max_retries=None, on_text=None,
         on_reasoning=None, tool_aliases=(), stream=None, deadline=None, check_active=None,
         request_id=None, model_override=None, strict_schema=False, on_provider_response=None,
+        reasoning_effort=None, progress_deadline=None,
     ):
         """Use the configured model transport after the caller has selected an executor."""
         from .circuit_breaker import AICircuitBreaker, CircuitBreakerError
@@ -739,6 +740,8 @@ class AIEngine:
             model_tier = 'pro'
         credential_source = config.get('credential_source', 'platform')
         platform = credential_source == 'platform'
+        if platform and config.get('thinking') and reasoning_effort and config['model'].startswith('deepseek'):
+            config = {**config, 'thinking': reasoning_effort}
 
         if not config['api_key']:
             msg = "LLM_API_KEY 未设置，AI 调用被跳过。"
@@ -769,7 +772,7 @@ class AIEngine:
                 bool(tools) and timeout_tier(operation) == 'structured_heavy'
             )
         tier_options = {'streaming': stream, 'structured': bool(tools) and on_text is None}
-        policy = get_timeout_policy(operation, **tier_options)
+        policy = get_timeout_policy(operation, rolling=progress_deadline is not None, **tier_options)
         route = sha256(repr((credential_source, config['base_url'], config['model'],
                              None if platform else config['api_key'])).encode()).hexdigest()
         breaker_scope = (operation, model_tier, route)
@@ -811,7 +814,7 @@ class AIEngine:
                 if tool_aliases:
                     metadata['tool_aliases'] = ','.join(tool_aliases)
                 metadata['max_output_tokens'] = max_tokens
-            attempt = ProviderAttempt(policy, streaming=stream, deadline=deadline,
+            attempt = ProviderAttempt(policy, streaming=stream, deadline=deadline, progress_deadline=progress_deadline,
                                       timeout_seconds=timeout_seconds, trace=metadata)
             failure = None
             provider_failed = False
