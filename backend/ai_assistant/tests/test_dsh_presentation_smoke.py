@@ -162,7 +162,7 @@ def test_sse_steps_preserve_call_ids_failures_and_final_content(settings):
         {'type': 'text_delta', 'text': '最终正文'},
         {'type': 'done', 'result': {'done': True, 'full_content': '最终正文', 'metadata': {'dsh_cards': [EXAMPLES[0]]}}},
     ]
-    async def fixture(_producer):
+    async def fixture(_producer, *, closed):
         for frame in frames:
             yield frame
     async def read(result):
