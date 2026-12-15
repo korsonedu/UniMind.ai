@@ -834,3 +834,44 @@ def test_project_document_retry(auth_client, bot, project, settings, tmp_path, m
     done = asyncio.run(receive(auth_client.post(url, body, format='json')))
     assert done.get('metadata', {}).get('project_file_receipt', {}).get('path') == '练习.docx', done
     assert saved == ['第一章']
+
+
+def test_project_file_recovery_after_context_compaction(auth_client, bot, project, settings, tmp_path, monkeypatch):
+    settings.UNIMIND_LEARNING_RUNTIME = 'ulr'
+    settings.UNIMIND_DSH_STATE_DIR = str(tmp_path)
+    settings.UNIMIND_CONTENT_INSTITUTION_ID = 'global'
+    monkeypatch.setattr('ai_assistant.services.dsh_xiaoyu.schedule_conversation_title', Mock())
+    monkeypatch.setattr('ai_assistant.services.dsh_xiaoyu.extract_memories_async', Mock())
+    project.local_folder_id = uuid4()
+    project.save(update_fields=['local_folder_id'])
+    material = add_source(project, '讲义')
+    add_chunk(material, 0, '原始存款')
+    body = chat_payload(bot, project, message='把资料总结成 Word 文档',
+                        workbench_source_ids=[str(material.pk)], project_folder_id=str(project.local_folder_id))
+    listing = '{"action":"list"}'
+    calls = iter([listing, '{"action":"create","path":"broken-docx-payload', listing, listing, json.dumps({
+        'action': 'create', 'path': '总结.docx', 'document_blocks': [{'kind': 'paragraph', 'text': '原始存款'}]})])
+    contexts = []
+
+    def model(messages, **kwargs):
+        contexts.append(json.dumps(messages, ensure_ascii=False))
+        kwargs['on_reasoning']()
+        call = {'id': str(uuid4()), 'type': 'function', 'function': {'name': 'project_file', 'arguments': next(calls)}}
+        return {'usage': {'completion_tokens': 100}, 'choices': [{'finish_reason': 'tool_calls', 'message': {
+            'tool_calls': [call], 'reasoning_content': '处理中' * 36000 if len(contexts) == 2 else ''}}]}
+
+    def desktop(user, project_id, folder_id, arguments, *rest):
+        if arguments['action'] == 'list':
+            return {'entries': [{'path': '讲义.pdf', 'kind': 'file'}]}
+        return {'saved': True, 'path': arguments['path']}
+
+    execute = Mock(side_effect=desktop)
+    monkeypatch.setattr(AIEngine, 'call_provider', model)
+    monkeypatch.setattr('ai_assistant.services.runtime.ulr_runtime.execute_project_file', execute)
+    events = asyncio.run(stream_events(auth_client.post('/api/ai/chat/stream/', body, format='json')))
+    assert events[-1].get('metadata', {}).get('project_file_receipt', {}).get('path') == '总结.docx', events[-1]
+    assert [call.args[3]['action'] for call in execute.call_args_list] == ['list', 'create']
+    assert 'invalid_arguments' in contexts[2] and 'broken-docx-payload' not in contexts[2]
+    assert '讲义.pdf' in contexts[3] and '讲义.pdf' in contexts[4]
+    stages = [event['stage'] for event in events if event.get('type') == 'thinking_stage']
+    assert stages.count('reasoning') == 1 and stages.count('tools') <= 1

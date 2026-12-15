@@ -163,6 +163,8 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
                             and SOURCE_SUMMARY_REQUEST.search(message))
     document_receipt = None
     workbench_reads = {}
+    directory_listings = {}
+    file_retry = None
     quick_tools = quick_qa_tools(message) if quick_qa else None
     image_revision = not quick_qa and settings.UNIMIND_XIAOYU_HTML_ARTIFACTS_ENABLED and bool(CODE_IMAGE_REVISION.search(message))
     image_request = not quick_qa and settings.UNIMIND_XIAOYU_HTML_ARTIFACTS_ENABLED and (
@@ -577,6 +579,9 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
             action = arguments['action']
             if len(json.dumps(arguments, ensure_ascii=False)) > 130000:
                 return json.dumps({'error': '本次内容过长，请分段写入。'}, ensure_ascii=False)
+            directory = arguments.get('path', '')
+            if action == 'list' and directory in directory_listings:
+                return json.dumps({**directory_listings[directory], 'reused': True}, ensure_ascii=False)
             if action in ('create_document', 'append_document', 'finalize_document'):
                 if not draft:
                     return json.dumps({'error': '当前会话无法创建文档草稿。'}, ensure_ascii=False)
@@ -587,6 +592,10 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
                 return json.dumps({'error': '请用 finalize_document 保存已有草稿。'}, ensure_ascii=False)
             result = execute_project_file(user, project_id, project_folder_id, arguments, emit,
                                           check_desktop or check_active, deadline, source)
+            if action == 'list' and 'entries' in result and 'error' not in result:
+                directory_listings[directory] = result
+            elif result.get('saved'):
+                directory_listings.clear()
             if result.get('unconfirmed'):
                 return json.dumps({'error': 'desktop_unconfirmed'})
             return json.dumps(result, ensure_ascii=False)
@@ -919,6 +928,7 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
     attempts = Counter()
     remaining_tokens = 49152
     reasoning_effort = None
+    reasoning_emitted = False
     switched_group = False
     max_rounds = policy['max_requests'] + exercise_only
     for index in range(max_rounds + 1):
@@ -1067,12 +1077,15 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
                         break
                     if project_document and transcript and (library_document or document_evidence or draft and draft.data):
                         # Discard complete protocol groups, keeping distinct, citable excerpts.
-                        round_context = readonly_message({**model_context,
+                        context_message = round_context = readonly_message({**model_context,
                             'verified_source_excerpts': list(document_evidence.values()),
+                            'listed_directories': list(directory_listings),
+                            'project_file_error': file_retry,
                             'document_draft': draft.progress() if draft else {},
                             'instructions': [*model_context['instructions'],
-                                '本轮已读取下列有来源的摘录。继续完成原任务，避免重复读取已覆盖的片段。']})
-                        transcript = []
+                                '沿用已读摘录和草稿，避免重复读取或列目录。若文件参数有误，先修正参数再继续原任务。']})
+                        # Start the next round from this compacted context so new tool results survive.
+                        tool_transcript.clear()
                         continue
                     log_ai_operation('assistant.chat.request_budget', False, (monotonic() - started_at) * 1000,
                                      'context_limit', metadata={'request_bytes': request_bytes,
@@ -1116,8 +1129,8 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
             calls = [{'type': 'function', 'function': {
                 'name': local_program, 'arguments': json.dumps(local_instruction, ensure_ascii=False)}}]
         else:
-            emit({'type': 'thinking_stage', 'stage': 'exploring' if index == 0 else 'tools'})
-            reasoning_emitted = False
+            if index == 0:
+                emit({'type': 'thinking_stage', 'stage': 'exploring'})
 
             def emit_reasoning():
                 nonlocal reasoning_emitted
@@ -1358,10 +1371,22 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
                 raise ULRTurnUnavailable('桌面未确认操作，请先检查项目文件夹，再重试原请求。')
             outcomes.append(outcome)
             tool_result = accept_tool_result(outcome, call)
+            if name == 'project_file' and error.get('code') == 'invalid_arguments':
+                file_retry = error
+                if not outcome.call.arguments and not error.get('field'):
+                    outcome.call.tool_call['function']['arguments'] = '{}'
+                    file_retry = {
+                        'code': 'invalid_arguments',
+                        'message': '参数不是完整的 JSON 对象，文件操作未执行。请重新提交较短的参数。长 Word 用 '
+                                   'create_document、append_document 分段生成，最后 finalize_document。无需重新列目录或读取资料。',
+                    }
+                    tool_result = json.dumps({'error': file_retry}, ensure_ascii=False)
+            elif file_action and file_action not in ('list', 'search', 'read') and not outcome.failed:
+                file_retry = None
             if not standalone_artifact and name != 'find_learning_tools':
                 key = sha256(json.dumps([name, outcome.call.arguments], sort_keys=True).encode()).digest()
                 attempts[key] += 1
-                if attempts[key] >= 3 and name == 'project_file':
+                if attempts[key] >= 3 and name == 'project_file' and (outcome.failed or file_action != 'list'):
                     raise ULRTurnUnavailable('文件操作重复且没有新进展，请检查项目文件后重试。')
                 if not outcome.failed and attempts[key] == 1:
                     deadline = min(hard_deadline, monotonic() + 120)

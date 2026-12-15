@@ -203,16 +203,18 @@ function thinkingStageLabel(stage: ThinkingStage): string {
   }
 }
 
-function ThinkingStatus({ thinkingStage }: { thinkingStage: ThinkingStage | null }) {
+function ThinkingStatus({ thinkingStage, quiet }: { thinkingStage: ThinkingStage | null; quiet: boolean }) {
   useLocale();
   const stage = thinkingStage ?? 'exploring';
 
   return (
     <div className="um-agent-thinking-status" role="status" aria-live="polite">
       <ThinkingSphere />
-      <span key={stage} className="animate-in fade-in duration-300">
-        {thinkingStageLabel(stage)}
-      </span>
+      {quiet ? <span className="sr-only">{t('正在思考…')}</span> : (
+        <span key={stage} className="animate-in fade-in duration-300">
+          {thinkingStageLabel(stage)}
+        </span>
+      )}
     </div>
   );
 }
@@ -905,7 +907,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
             isUser={msg.role === 'user'} index={i} streaming={msg.streaming} markdownComponents={markdownComponents} />;
         })}
         {appearance === 'native' && waitingForReply && !taskList?.items.some(task => task.status === 'running' || task.status === 'queued') && (
-          <ThinkingStatus key={conversationId} thinkingStage={thinkingStage} />
+          <ThinkingStatus key={conversationId} thinkingStage={thinkingStage} quiet={!!taskList?.items.length} />
         )}
         {appearance !== 'native' && loading && (
           <ChatBubble msg={{ role: 'assistant', content: '' }} isUser={false} isThinking index={messages.length} />
