@@ -908,3 +908,84 @@ def test_project_document_long_draft(auth_client, bot, project, settings, tmp_pa
     events = asyncio.run(stream_events(auth_client.post('/api/ai/chat/stream/', body, format='json')))
     assert events[-1].get('metadata', {}).get('project_file_receipt', {}).get('path') == path, events[-1]
     assert desktop.call_args.args[3] == {'action': 'create', 'path': path, 'document_blocks': blocks}
+
+
+def test_project_document_resume_reading(auth_client, bot, project, settings, tmp_path, monkeypatch):
+    from ai_engine.service import AICallError
+
+    settings.UNIMIND_LEARNING_RUNTIME = 'ulr'
+    settings.UNIMIND_DSH_STATE_DIR = str(tmp_path)
+    settings.UNIMIND_CONTENT_INSTITUTION_ID = 'global'
+    monkeypatch.setattr('ai_assistant.services.dsh_xiaoyu.schedule_conversation_title', Mock())
+    monkeypatch.setattr('ai_assistant.services.dsh_xiaoyu.extract_memories_async', Mock())
+    project.local_folder_id = uuid4()
+    project.save(update_fields=['local_folder_id'])
+    material = add_source(project, '讲义')
+    for index in range(14):
+        add_chunk(material, index, f'第{index}节' * 500)
+    body = chat_payload(bot, project, message='把资料总结成 Word 文档',
+                        workbench_source_ids=[str(material.pk)], project_folder_id=str(project.local_folder_id))
+    path = '总结.docx'
+
+    def model(messages, tool_choice, **kwargs):
+        n = provider.call_count
+        assert tool_choice != 'none'
+        if n <= 12:
+            name = 'read_workbench_source_chunks'
+            args = {'source_id': 'S1', 'start_chunk': n - 1, 'limit': 1}
+        elif n == 13:
+            raise AICallError('timeout', error_category='attempt_deadline_exceeded')
+        elif n == 14:
+            assert 'verified_source_excerpts' in str(messages) and '[S1#C11]' in str(messages)
+            assert '"next_unread": 12' in str(messages)
+            name = 'project_file'
+            args = {'action': 'create_document', 'path': path, 'remaining_work': '核对小结后定稿',
+                    'document_blocks': [{'kind': 'paragraph', 'text': '小结'}]}
+        elif n == 15:
+            return {'usage': {'completion_tokens': 5},
+                    'choices': [{'finish_reason': 'stop', 'message': {'content': '已保存'}}]}
+        else:
+            assert n == 16 and '核对小结后定稿' in str(messages)
+            name, args = 'project_file', {'action': 'finalize_document', 'path': path}
+        call = {'id': str(uuid4()), 'type': 'function', 'function': {'name': name, 'arguments': json.dumps(args)}}
+        return {'usage': {'completion_tokens': 100},
+                'choices': [{'finish_reason': 'tool_calls', 'message': {'tool_calls': [call]}}]}
+
+    provider = Mock(side_effect=model)
+    desktop = Mock(return_value={'saved': True, 'path': path})
+    monkeypatch.setattr(AIEngine, 'call_provider', provider)
+    monkeypatch.setattr('ai_assistant.services.runtime.ulr_runtime.execute_project_file', desktop)
+    url = '/api/ai/chat/stream/'
+    first = asyncio.run(stream_events(auth_client.post(url, body, format='json')))
+    assert first[-1]['is_error'] and '超时' in first[-1]['full_content'], first[-1]
+    desktop.assert_not_called()
+    done = asyncio.run(stream_events(auth_client.post(url, body, format='json')))[-1]
+    assert done.get('metadata', {}).get('project_file_receipt', {}).get('path') == path, done
+    desktop.assert_called_once()
+
+
+def test_file_read_checkpoint_scope_and_progress(project):
+    from ai_assistant.services.runtime.project_file_tools import DocumentDraft, PROGRESS_TTL
+    from ai_assistant.services.state.file_task import FileTaskProgress
+
+    source = add_source(project, '资料')
+    add_chunk(source, 0, '存款创造')
+    workbench = WorkbenchGrounding(project, [source])
+    folder = str(uuid4())
+
+    def progress():
+        draft = DocumentDraft(project.user, project.pk, folder, 1, [workbench.source_versions])
+        return FileTaskProgress(draft.key, workbench, PROGRESS_TTL)
+
+    state = progress()
+    result = workbench.read_workbench_source_chunks('S1')
+    assert state.observe('search_workbench_sources', {}, result)
+    assert not state.observe('search_workbench_sources', {}, result)
+    assert state.context()['source_progress']['S1']['read'] == 0
+    assert state.observe('read_workbench_source_chunks', {}, result)
+    state.checkpoint()
+    resumed = progress()
+    assert resumed.context()['source_progress']['S1']['read'] == 1
+    assert not resumed.observe('read_workbench_source_chunks', {}, result)
+    source.updated_at += timedelta(seconds=1)
+    assert progress().context() == {}

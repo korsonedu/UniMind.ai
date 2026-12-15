@@ -23,6 +23,7 @@ PROJECT_FILE_TOOL = {
             '短 Word 用 create 和 document_blocks。长 Word 用 create_document 指定 .docx 路径建草稿，'
             '用 append_document 按 next_part 依次传 part 和新增 document_blocks，最后用 finalize_document 保存。'
             '草稿操作都使用同一路径，重试时按已完成部分续写。只有 saved=true 表示文件已落盘。'
+            '创建或续写草稿时用 remaining_work 简记尚未完成的内容，供中断后继续。'
             '创建或定稿时，整项任务已完成用 complete=true，仍有其他文件或工作要处理用 complete=false。'
         ),
         'parameters': {
@@ -35,6 +36,7 @@ PROJECT_FILE_TOOL = {
                 'offset': {'type': 'integer', 'minimum': 0, 'description': 'read 续读时使用上次返回的 next_offset。'},
                 'content': {'type': 'string', 'maxLength': 120000},
                 'part': {'type': 'integer', 'minimum': 1},
+                'remaining_work': {'type': 'string', 'maxLength': 500},
                 'complete': {'type': 'boolean'},
                 'revision': {'type': 'string', 'maxLength': 64},
                 'old_text': {'type': 'string', 'minLength': 1, 'maxLength': 40000},
@@ -78,6 +80,7 @@ class DocumentDraft:
             return {}
         blocks = self.data['blocks']
         return {'path': self.data['path'], 'next_part': len(self.data['parts']) + 1,
+                'remaining_work': self.data.get('remaining_work', ''),
                 'blocks': len(blocks), 'headings': [b.get('text', '')[:120] for b in blocks
                     if b['kind'] == 'heading'][-20:], 'tail': blocks[-1].get('text', '')[-180:] if blocks else ''}
 
@@ -116,6 +119,7 @@ class DocumentDraft:
             parts.append(digest)
         elif action == 'append_document':
             return {'error': '请提供新增的 document_blocks。'}
+        self.data['remaining_work'] = arguments.get('remaining_work', '')
         cache.set(self.key, self.data, timeout=PROGRESS_TTL)
         return self.progress()
 
@@ -175,6 +179,7 @@ def _word_document(blocks):
 def execute_project_file(user, project_id, folder_id, arguments, emit, check_active, deadline, reservation_id):
     command = arguments.copy()
     command.pop('complete', None)
+    command.pop('remaining_work', None)
     path = command.get('path', '')
     write_key = digest = None
     if command['action'] in ('create', 'edit'):
