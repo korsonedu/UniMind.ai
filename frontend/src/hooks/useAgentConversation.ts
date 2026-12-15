@@ -178,8 +178,8 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
   const taskListsRef = useRef(new Map<string, TaskListData | null>());
   const thinkingStagesRef = useRef(new Map<string, ThinkingStage | null>());
   const pendingSendsRef = useRef(new Map<string, PendingSend>());
-  const queueRef = useRef<{ conversationId: string; text: string; start: (run: boolean) => void }[]>([]);
-  const [queued, setQueued] = useState(queueRef.current);
+  const [queued, setQueued] = useState<{ conversationId: string; text: string; start: (run: boolean) => void }[]>([]);
+  const queueRef = useRef(queued);
   const sendCountsRef = useRef(new Map<string, number>());
   const generatingRef = useRef(generatingRuns);
   const conversationIdRef = useRef(conversationId);
