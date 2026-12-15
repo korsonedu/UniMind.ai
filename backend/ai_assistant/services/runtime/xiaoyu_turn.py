@@ -31,7 +31,7 @@ from notes.context import prepare_note_context, conversation_uses_notes
 from notes.awareness import note_message_metadata
 from core.analytics import record_event
 from core.interface_language import ui_text, error_text
-from users.learning import confirm_ai_call, finish_ai_call, release_ai_call
+from users.learning import ChatConversationBusy, confirm_ai_call, finish_ai_call, release_ai_call
 from users.models import AIUsageReservation
 from ai_assistant.services.dsh_runtime import DshUnavailable, run_site_action, site_request_lock, quota_write_lock
 from ai_assistant.services.views.stream import action_events
@@ -556,8 +556,19 @@ async def turn_events(request, bot, conversation_id, message, *, course_context=
 
     def action(emit):
         with use_user_llm_config(user_llm_config):
-            return complete_turn(request, bot, conversation_id, message, emit, course_context=course_context,
-                                 external_video_context=external_video_context, ulr=ulr, closed=closed)
+            try:
+                return complete_turn(request, bot, conversation_id, message, emit, course_context=course_context,
+                                     external_video_context=external_video_context, ulr=ulr, closed=closed)
+            except (ChatConversationBusy, DshUnavailable) as exc:
+                if exc.status_code != 409:
+                    raise
+                pending = AIUsageReservation.objects.filter(
+                    user=request.user, conversation_id=conversation_id, status='pending'
+                ).values_list('request_id', flat=True).first()
+                if not pending:
+                    raise
+                return {'done': True, 'is_error': True, 'pending_request_id': str(pending),
+                        'full_content': ui_text(str(exc.detail), request_language(request))}
 
     async with aclosing(action_events(action, closed=closed)) as events:
         async for event in events:

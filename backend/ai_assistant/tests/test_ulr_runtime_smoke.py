@@ -204,7 +204,9 @@ def test_ulr_polling_and_sse_share_the_renamed_xiaoyu_turn(auth_client, user, se
         try:
             assert await sync_to_async(started.wait, thread_sensitive=False)(5)
             assert (await recover(first))['status'] == 'pending'
+            assert (await read_stream(first))[-1]['pending_request_id'] == first['request_id']
             blocked = await read_stream(second)
+            assert blocked[-1]['pending_request_id'] == first['request_id']
             assert blocked[-1]['is_error'] and (await recover(second))['status'] == 'unknown'
             release.set()
             first_answer = await completed(first)

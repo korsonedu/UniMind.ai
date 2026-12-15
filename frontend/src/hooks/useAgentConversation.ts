@@ -178,6 +178,8 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
   const taskListsRef = useRef(new Map<string, TaskListData | null>());
   const thinkingStagesRef = useRef(new Map<string, ThinkingStage | null>());
   const pendingSendsRef = useRef(new Map<string, PendingSend>());
+  const queueRef = useRef<{ conversationId: string; text: string; start: (run: boolean) => void }[]>([]);
+  const [queued, setQueued] = useState(queueRef.current);
   const sendCountsRef = useRef(new Map<string, number>());
   const generatingRef = useRef(generatingRuns);
   const conversationIdRef = useRef(conversationId);
@@ -244,6 +246,14 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
     if (prefix !== null) runs.set(id, prefix); else runs.delete(id);
     generatingRef.current = runs;
     setGeneratingRuns(runs);
+    if (prefix === null) {
+      const next = queueRef.current.find(item => item.conversationId === id);
+      if (next) {
+        queueRef.current = queueRef.current.filter(item => item !== next);
+        setQueued(queueRef.current);
+        next.start(true);
+      }
+    }
   }, []);
 
   const setConversationThinkingStage = useCallback((id: string, stage: ThinkingStage | null) => {
@@ -397,6 +407,9 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
   }, [conversationId, loading, remoteRequest, updateConversationMessages, userId]);
 
   const abortStream = useCallback((id: string) => {
+    queueRef.current.filter(item => item.conversationId === id).forEach(item => item.start(false));
+    queueRef.current = queueRef.current.filter(item => item.conversationId !== id);
+    setQueued(queueRef.current);
     const entry = streamsRef.current.get(id);
     if (entry) {
       streamsRef.current.delete(id);
@@ -617,6 +630,9 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
     taskListsRef.current.clear();
     thinkingStagesRef.current.clear();
     pendingSendsRef.current.clear();
+    queueRef.current.forEach(item => item.start(false));
+    queueRef.current = [];
+    setQueued(queueRef.current);
     sessionMetadataRef.current.clear();
     sessionIdsRef.current.clear();
     sessionSyncKeyRef.current = '';
@@ -770,8 +786,20 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
     const requestUserId = userId;
     const requestScope = scopeRef.current;
     const sentInputRevision = inputRevisionRef.current;
-    const existingPending = pendingSendsRef.current.get(requestConversationId);
-    if (generatingRef.current.has(requestConversationId)) return;
+    const queuedSend = generatingRef.current.has(requestConversationId);
+    const existingPending = queuedSend ? undefined : pendingSendsRef.current.get(requestConversationId);
+    if (queuedSend) {
+      const turn = new Promise<boolean>(start => {
+        queueRef.current = [...queueRef.current, { conversationId: requestConversationId, text, start }];
+        setQueued(queueRef.current);
+      });
+      if (!preserveDraft && !onExternalDraftDelivered) {
+        onDraftSent?.();
+        setInput('');
+      }
+      if (!await turn || requestEpoch !== recoveryEpochRef.current || requestIdentity !== identityRef.current
+          || useAuthStore.getState().user?.id !== requestUserId) return;
+    }
 
     const controller = new AbortController();
     const currentSend = (sendCountsRef.current.get(requestConversationId) ?? 0) + 1;
@@ -789,12 +817,13 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
     if (isVisible()) setTaskList(null);
 
     try {
-      await beforeSendRef.current?.();
+      if (isVisible()) await beforeSendRef.current?.();
       if (!isRequestActive()) return;
     } catch (error) {
       if (isRequestActive()) {
         setConversationThinkingStage(requestConversationId, null);
         markGenerating(requestConversationId, null);
+        if (queuedSend && !preserveDraft && !onExternalDraftDelivered && !inputValueRef.current && isVisible()) setInput(text);
         toast.error(error instanceof Error ? error.message : t('笔记尚未保存，问题已保留，请重试。'));
       }
       return;
@@ -806,7 +835,7 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
     let streamingContent = '';
     let completed = false;
     let streamError: string | null = null;
-    const previousMessages = isVisible() ? messagesRef.current : messageBuffersRef.current.get(requestConversationId) ?? [];
+    let previousMessages = isVisible() ? messagesRef.current : messageBuffersRef.current.get(requestConversationId) ?? [];
     let settled = false;
     const settle = (outcome: 'completed' | 'error') => {
       if (settled) return;
@@ -817,7 +846,7 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
     const body: Record<string, unknown> = {
       message: text, bot_id: bot.id, conversation_id: requestConversationId,
       ...(options.enableProjects ? { project_id: requestProjectId } : {}),
-      ...(isVisible() ? getExtraPayloadRef.current?.() ?? {} : initialExtras),
+      ...(!queuedSend && isVisible() ? getExtraPayloadRef.current?.() ?? {} : initialExtras),
       ...((activity || blockActivity) && {
         learning_activity: activity && blockActivity ? { ...activity, block_id: blockActivity.block_id } : activity ?? blockActivity,
       }),
@@ -891,7 +920,17 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
       })) {
         if (!isRequestActive()) return;
         try {
-          if (payload.type === 'project_file_request') {
+          if (payload.type === 'previous_reply') {
+            const reply = payload.reply;
+            const last = previousMessages.at(-1);
+            if (last?.role === 'user' && last.id && last.id === reply.user_message?.message_id && reply.message_id) {
+              const answer: Message = { id: reply.message_id, role: 'assistant', content: reply.full_content,
+                conversation_id: requestConversationId, visible: true, metadata: reply.metadata };
+              const insertAt = previousMessages.length;
+              previousMessages = [...previousMessages, answer];
+              updateConversationMessages(requestConversationId, rows => [...previousMessages, ...rows.slice(insertAt)]);
+            }
+          } else if (payload.type === 'project_file_request') {
             const bridge = window.unimindDesktop?.projectFiles;
             const folderId = body.project_folder_id;
             if (bridge && requestProjectId && typeof folderId === 'string' && payload.folder_id === folderId
@@ -1159,6 +1198,8 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
   useEffect(() => {
     return () => {
       ++recoveryEpochRef.current;
+      queueRef.current.forEach(item => item.start(false));
+      queueRef.current = [];
       streamsRef.current.forEach(entry => {
         entry.controller.abort();
         entry.reveal.dispose();
@@ -1179,6 +1220,7 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
     coursePosition, setCoursePosition,
     loading,
     waitingForReply,
+    queuedTexts: queued.filter(item => item.conversationId === conversationId).map(item => item.text),
     thinkingStage,
     generatingIds,
     isComposing,

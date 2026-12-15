@@ -1,3 +1,4 @@
+import { QueuedMessages } from '@/components/QueuedMessages';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowUp, ArrowUpRight, Plus, X } from '@phosphor-icons/react';
 import ChatBubble from '@/components/ChatBubble';
@@ -40,22 +41,18 @@ export function XiaoYuFloating() {
         ...(sentImage.current ? { images: [sentImage.current] } : {}),
         ...(sentContext.current ? { quick_context: sentContext.current } : {}),
       }),
-      onDone: () => {
-        const attached = sentImage.current;
-        const source = sentContext.current;
-        setImage(current => current === attached ? undefined : current);
-        setQuickContext(current => current === source ? undefined : current);
-      },
     });
     return () => setPageHooks(null);
   }, [setPageHooks]);
 
-  const canSend = !!bot && !loading && (!!input.trim() || !!image);
+  const canSend = !!bot && (!!input.trim() || !!image);
   const send = () => {
     if (!canSend) return;
     sentImage.current = image;
     sentContext.current = quickContext;
     void doSend(input.trim() || t('请帮我分析这张图片。'));
+    setImage(undefined);
+    setQuickContext(undefined);
   };
 
   return <section className="flex h-dvh min-h-0 flex-col overflow-hidden bg-background text-foreground" aria-label={t('小宇浮窗')}>
@@ -76,9 +73,10 @@ export function XiaoYuFloating() {
       {waitingForReply && <ChatBubble msg={{ role: 'assistant', content: '' }} isUser={false} index={messages.length} compact isThinking />}
     </div>
     <form className="shrink-0 border-t p-3" onSubmit={event => { event.preventDefault(); send(); }}>
+      <QueuedMessages queuedTexts={chat.queuedTexts} />
       {image && <div className="mb-2 flex items-start gap-1">
         <img src={image} alt={t('剪贴板图片')} className="max-h-24 max-w-40 rounded-md border object-contain" />
-        <Button type="button" variant="ghost" size="icon" disabled={loading} aria-label={t('移除图片')} onClick={() => setImage(undefined)}>
+        <Button type="button" variant="ghost" size="icon" aria-label={t('移除图片')} onClick={() => setImage(undefined)}>
           <X size={15} />
         </Button>
       </div>}

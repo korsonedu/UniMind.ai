@@ -2658,6 +2658,7 @@ const en: Record<string, string> = {
   "围绕当前课程继续项目学习": "Continue project learning with this course",
   "结合当前课程，继续这个学习目标…": "Continue this learning goal with the current course…",
   "正在思考…": "Thinking…",
+  "等待发送": "Queued",
   "发送": "Send",
   "回看讲稿 {0}": "Review transcript at {0}",
   "讲稿": "Transcript",

@@ -791,11 +791,16 @@ def test_project_document_retry(auth_client, bot, project, settings, tmp_path, m
     start = ulr_runtime.monotonic()
     clock = [start]
     monkeypatch.setattr(ulr_runtime, 'monotonic', lambda: clock[0])
-    actions = iter(['create_document', 'append_document', 'timeout', 'append_document', 'finalize_document'])
+    actions = iter(['create_document', 'append_document', 'timeout', *['append_document'] * 11, 'finalize_document'])
+    parts = iter([1, *range(1, 12)])  # Retry replays the first part, then continues the same draft.
 
     def model(messages, tools, deadline, **kwargs):
         action = next(actions)
-        assert WORKBENCH_TOOL_NAMES | {'project_file', 'find_learning_tools'} <= {t['function']['name'] for t in tools}
+        if action == 'finalize_document':
+            assert kwargs['tool_choice'] == 'auto' and len(tools) == 1
+            assert tools[0]['function']['parameters']['properties']['action']['enum'] == ['finalize_document']
+        else:
+            assert WORKBENCH_TOOL_NAMES | {'project_file', 'find_learning_tools'} <= {t['function']['name'] for t in tools}
         if action == 'timeout':
             assert deadline == start + 600 and kwargs['progress_deadline'] > start + 140
             assert kwargs['reasoning_effort'] == 'low'
@@ -803,12 +808,14 @@ def test_project_document_retry(auth_client, bot, project, settings, tmp_path, m
         args = {'action': action, 'path': '练习.docx'}
         if action == 'append_document':
             if messages[-1]['role'] != 'tool':
-                assert 'document_draft' in str(messages) and '第一章' in str(messages)
-            args.update(part=1, document_blocks=[{'kind': 'heading', 'text': '第一章'}])
-        clock[0] += 70
+                assert 'document_draft' in str(messages) and '第1章' in str(messages)
+            part = next(parts)
+            args.update(part=part, document_blocks=[{'kind': 'heading', 'text': f'第{part}章'}])
+        clock[0] += 70 if clock[0] < start + 140 else 1
         call = {'id': str(uuid4()), 'type': 'function', 'function': {
             'name': 'project_file', 'arguments': json.dumps(args)}}
-        return {'choices': [{'finish_reason': 'tool_calls', 'message': {'tool_calls': [call]}}]}
+        return {'usage': {'completion_tokens': 120}, 'choices': [
+            {'finish_reason': 'tool_calls', 'message': {'tool_calls': [call]}}]}
 
     monkeypatch.setattr(AIEngine, 'call_provider', model)
     url = '/api/ai/chat/stream/'
@@ -833,7 +840,7 @@ def test_project_document_retry(auth_client, bot, project, settings, tmp_path, m
 
     done = asyncio.run(receive(auth_client.post(url, body, format='json')))
     assert done.get('metadata', {}).get('project_file_receipt', {}).get('path') == '练习.docx', done
-    assert saved == ['第一章']
+    assert saved == [f'第{i}章' for i in range(1, 12)]
 
 
 def test_project_file_recovery_after_context_compaction(auth_client, bot, project, settings, tmp_path, monkeypatch):
