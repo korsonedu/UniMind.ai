@@ -9,6 +9,9 @@
   border-radius: 0;
 }
 
+/* Keep the measured canvas size stable as zoom crosses the scrollable bounds. */
+.um-work-project-graph[data-mode='workbench'] .kb-viewport { overflow: scroll; }
+
 .um-work-project-graph[data-mode='workbench'] .kb-header,
 .um-project-graph-pending-header {
   min-height: var(--um-height-header);
