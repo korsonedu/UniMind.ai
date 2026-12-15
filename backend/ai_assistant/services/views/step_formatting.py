@@ -1,11 +1,40 @@
 """L4 View Layer — human-readable tool step labels, summaries and action extraction for SSE/UI."""
 import json
+from pathlib import PureWindowsPath
+
+SOURCE_STEP_TOOLS = frozenset({
+    'project_file', 'search_workbench_sources', 'read_workbench_source_chunks',
+    'read_web_article', 'find_learning_resources', 'manage_learning_resources',
+})
 
 
-def generate_step_label(tool_name: str, args: dict) -> str:
+def generate_step_label(tool_name: str, args: dict, *, workbench=None) -> str:
     """根据 tool name 和 args 动态生成中文步骤描述。"""
+    if tool_name == 'project_file':
+        action = args.get('action')
+        if action == 'search':
+            return '搜索项目文件名'
+        path = args.get('path')
+        filename = PureWindowsPath(path).name if isinstance(path, str) else ''
+        if action == 'list':
+            return f'查看文件夹「{filename}」' if filename else '查看项目文件夹'
+        verb = {'read': '查看', 'create': '新建', 'edit': '编辑'}.get(action, '处理')
+        return f'{verb}「{filename}」' if filename else f'{verb}项目文件'
+    if workbench and tool_name in ('search_workbench_sources', 'read_workbench_source_chunks'):
+        source_id = args.get('source_id')
+        if isinstance(source_id, str) and source_id in workbench.source_ids:
+            target = f'「{workbench.sources[workbench.source_ids[source_id]].title}」'
+        elif not source_id and tool_name == 'search_workbench_sources' and workbench.sources:
+            if len(workbench.sources) > 3:
+                return f'检索已选的 {len(workbench.sources)} 份资料'
+            target = '、'.join(f'「{source.title}」' for source in workbench.sources.values())
+        else:
+            target = '项目资料'
+        return ('检索' if tool_name == 'search_workbench_sources' else '查看') + target
     labels = {
-        'manage_learning_resources': lambda a: '整理与复用我的学习资料',
+        'manage_learning_resources': lambda a: {
+            'search': '搜索我的资料库', 'save': '保存到我的资料库', 'attach': '将资料加入当前项目',
+        }.get(a.get('action'), '整理与复用我的学习资料'),
         'manage_learning_strategies': lambda a: '查阅教学方法与后续表现',
         'manage_learning_tasks': lambda a: '安排正式学习任务与查看结果',
         'manage_learning_knowledge': lambda a: '组织知识地图与证据检查',
@@ -13,8 +42,10 @@ def generate_step_label(tool_name: str, args: dict) -> str:
         'plan_learning_project': lambda a: '整理阶段路径与下一步',
         'record_learning_progress': lambda a: '记录这次表现与学习反馈',
         'set_learning_followup': lambda a: '调整后续学习与跟进',
-        'find_learning_resources': lambda a: '查找并核对学习资料',
-        'project_file': lambda a: '处理项目文件',
+        'find_learning_resources': lambda a: '查看网页原文' if a.get('url') else '搜索公开学习资料',
+        'read_web_article': lambda a: '查看网页原文',
+        'read_learning_source': lambda a: '查阅学习记录',
+        'recall_learning': lambda a: '回顾学习内容',
         'search_workbench_sources': lambda a: '检索本轮选中的项目资料',
         'read_workbench_source_chunks': lambda a: '阅读项目资料原文',
         'register_session_tool': lambda a: '编写并注册会话计算工具',
@@ -22,7 +53,7 @@ def generate_step_label(tool_name: str, args: dict) -> str:
         'build_learning_experiment': lambda a: f"编写并检查「{a.get('title', '交互实验')}」",
         'compose_learning_component': lambda a: f"组合并检查「{a.get('title', '交互组件')}」",
         'read_learning_experiment': lambda a: "读取实验代码和当前操作状态",
-        'search_knowledge_tree': lambda a: f"检索「{a.get('query', '')}」相关知识点",
+        'search_knowledge_tree': lambda a: f"检索「{a['query']}」相关知识点" if a.get('query') else '检索相关知识点',
         'get_user_weak_points': lambda a: "分析你的薄弱知识点",
         'get_user_wrong_questions': lambda a: f"查看{a.get('topic', '')}错题" if a.get('topic') else "查看你的错题记录",
         'lookup_question': lambda a: f"查找题目（ID: {a.get('question_id', '')}）",
@@ -31,11 +62,11 @@ def generate_step_label(tool_name: str, args: dict) -> str:
         'get_knowledge_mastery_map': lambda a: f"生成{a.get('subject', '')}知识掌握图谱" if a.get('subject') else "生成知识掌握图谱",
         'get_due_reviews': lambda a: "查询到期待复习的题目",
         'get_exam_history': lambda a: "查询考试历史",
-        'search_courses': lambda a: f"搜索课程「{a.get('query', '')}」",
-        'search_asr': lambda a: f"搜索视频字幕「{a.get('query', '')}」",
+        'search_courses': lambda a: f"搜索课程「{a['query']}」" if a.get('query') else '搜索课程',
+        'search_asr': lambda a: f"搜索视频字幕「{a['query']}」" if a.get('query') else '搜索视频字幕',
         'run_course_tools': lambda a: '查找课程并定位讲稿',
         'locate_current_course_transcript': lambda a: '定位当前课程的讲稿',
-        'search_articles': lambda a: f"搜索文章「{a.get('query', '')}」",
+        'search_articles': lambda a: f"搜索文章「{a['query']}」" if a.get('query') else '搜索文章',
         'search_knowledge': lambda a: f"搜索知识点「{a.get('query', '')}」",
         'get_practice_questions': lambda a: f"抽取{a.get('kp_name', '')}相关练习题" if a.get('kp_name') else "抽取练习题",
         'get_recent_practice_result': lambda a: "读取最近一次练习结果",
@@ -60,6 +91,40 @@ def generate_step_label(tool_name: str, args: dict) -> str:
         except Exception:
             pass
     return f"执行 {tool_name}"
+
+
+def source_result_label(name, result, label, action=None):
+    """只展示实际返回的资料名和片段数，不拼接正文或原始工具回包。"""
+    if name == 'project_file' and 'chunks' not in result:
+        if action in ('list', 'search') and 'entries' in result:
+            return f"{label}，返回 {len(result['entries'])} 项"
+        if path := result.get('path'):
+            filename = PureWindowsPath(path).name
+            if action == 'read' and 'content' in result:
+                return f'已查看「{filename}」'
+            if result.get('saved') is True:
+                return f'已新建「{filename}」' if action == 'create' else f'已编辑「{filename}」'
+        return label
+    if name in ('project_file', 'search_workbench_sources', 'read_workbench_source_chunks'):
+        chunks = result.get('chunks', [])
+        if not chunks:
+            return f'{label}，未找到相关片段' if name == 'search_workbench_sources' else f'{label}，未读取到片段'
+        titles = {row['citation']['source_id']: row['citation']['source_title'] for row in chunks}
+        target = '、'.join(f'「{title}」' for title in titles.values())
+        if name == 'search_workbench_sources':
+            return f'在{target}中找到 {len(chunks)} 个相关片段'
+        return f'已查看{target}的 {len(chunks)} 个片段'
+    item = result.get('web_article') or result.get('resource')
+    if item and (title := item.get('title')) and title != item.get('url'):
+        if name == 'manage_learning_resources':
+            if result.get('created'):
+                return f'已将「{title}」保存到资料库'
+            return f'资料库中已有「{title}」' if 'created' in result else f'当前项目已包含「{title}」'
+        return f'已查看「{title}」'
+    for key in ('candidates', 'resources'):
+        if key in result:
+            return f'找到 {len(result[key])} 份资料'
+    return label
 
 
 def extract_step_actions(result) -> list | None:

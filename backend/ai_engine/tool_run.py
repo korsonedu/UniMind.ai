@@ -280,7 +280,8 @@ class ToolRunCoordinator:
         safe_arguments = arguments if isinstance(arguments, dict) else {}
         try:
             from ai_assistant.services.views.step_formatting import generate_step_label
-            label = generate_step_label(name, safe_arguments)
+            workbench = getattr(self.tool_executor, 'workbench_grounding', None)
+            label = generate_step_label(name, safe_arguments, workbench=workbench)
         except Exception:
             label = f'执行 {name}'
 
@@ -415,6 +416,14 @@ class ToolRunCoordinator:
             executor.shutdown(wait=False, cancel_futures=True)
 
     def _event_extras(self, call: PreparedToolCall, result: str) -> dict:
+        from ai_assistant.services.views.step_formatting import SOURCE_STEP_TOOLS, source_result_label
+
+        if call.name in SOURCE_STEP_TOOLS:
+            try:
+                return {'label': source_result_label(call.name, json.loads(result), call.label, call.arguments.get('action'))}
+            except (ValueError, KeyError, TypeError, AttributeError):
+                return {'label': call.label}
+
         extras = {}
         try:
             from ai_assistant.services.views.step_formatting import extract_step_actions, summarize_tool_result
