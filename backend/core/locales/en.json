@@ -1,4 +1,10 @@
 {
+  "桌面连接已断开，请重新连接后重试原请求。": "The desktop connection closed. Reconnect and retry the original request.",
+  "桌面未确认操作，请先检查项目文件夹，再重试原请求。": "No confirmation from the desktop app. Check the project folder before retrying.",
+  "本轮生成量已达上限，请重试原请求以继续。": "This turn reached its output limit. Retry the original request to continue.",
+  "模型响应超时，请重试原请求以继续。": "The model timed out. Retry the original request to continue.",
+  "文件操作重复且没有新进展，请检查项目文件后重试。": "A file operation repeated without progress. Check the project files and retry.",
+  "文档尚未定稿，草稿保留 30 分钟，请重试原请求以继续。": "The document is unfinished. Retry the original request within 30 minutes to resume the draft.",
   " 分钟后重试": " minutes",
   " 天": " days",
   " 秒后重发": " seconds to resend",

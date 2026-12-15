@@ -364,6 +364,38 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
     return next;
   }, [syncSession]);
 
+  // Another device may still be running the last turn. Read its receipt without submitting it again.
+  const last = messages[messages.length - 1];
+  const remoteRequest = last?.role === 'user' && last.id && last.conversation_id === conversationId
+    ? last.metadata?.runtime_request_id : undefined;
+  useEffect(() => {
+    if (loading || !userId || typeof remoteRequest !== 'string' || !/^[a-f0-9-]{36}$/i.test(remoteRequest)) return;
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    const recover = async () => {
+      const { data } = await api.get(`/ai/chat-requests/${remoteRequest}/`, { signal: controller.signal });
+      if (controller.signal.aborted || userId !== useAuthStore.getState().user?.id
+          || conversationIdRef.current !== conversationId || generatingRef.current.has(conversationId)) return;
+      if (data.status === 'pending') {
+        timer = setTimeout(() => void recover().catch(() => {}), 3000);
+        return;
+      }
+      const reply = data.response;
+      if (data.status !== 'completed' || reply?.conversation_id !== conversationId || !reply.message_id) return;
+      if (pendingSendsRef.current.get(conversationId)?.id === remoteRequest) {
+        pendingSendsRef.current.delete(conversationId);
+        saveRecovery(scopeRef.current, conversationId, { pending: undefined });
+      }
+      updateConversationMessages(conversationId, rows => rows.some(row => row.id === reply.message_id) ? rows : [
+        ...rows, { id: reply.message_id, role: 'assistant', conversation_id: conversationId, visible: true,
+          content: reply.full_content, metadata: reply.metadata, conversation_title: reply.conversation_title,
+          timestamp: new Date().toISOString() },
+      ]);
+    };
+    void recover().catch(() => {});
+    return () => { controller.abort(); clearTimeout(timer); };
+  }, [conversationId, loading, remoteRequest, updateConversationMessages, userId]);
+
   const abortStream = useCallback((id: string) => {
     const entry = streamsRef.current.get(id);
     if (entry) {
@@ -613,9 +645,10 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
     for (const [id, record] of Object.entries(saved.conversations)) {
       if (!record.pending) continue;
       pendingSendsRef.current.set(id, record.pending);
-      // Older clients could leave a request locked after disconnecting.
+      // Keep the original request ID across reloads without resubmitting the draft.
       if (!generatingRef.current.has(id)) {
-        saveRecovery(scope, id, { pending: undefined, draft: record.draft || record.pending.text });
+        saveRecovery(scope, id, { pending: record.pending.resume ? record.pending : undefined,
+          draft: record.draft || record.pending.text });
       }
     }
     // Initialization may have fetched history, but it must not overwrite a newly typed draft.
@@ -790,7 +823,7 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
       }),
     };
     const key = JSON.stringify(body);
-    const pending: PendingSend = existingPending?.key === key ? existingPending : { key, id: crypto.randomUUID(), text };
+    const pending: PendingSend = existingPending?.key === key ? existingPending : { key, id: crypto.randomUUID(), text, resume: !!body.project_folder_id };
     pendingSendsRef.current.set(requestConversationId, pending);
     const userMessageId = pending.userMessageId || nextId();
     pending.userMessageId = userMessageId;
@@ -1068,7 +1101,9 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
           }
           const saved = readRecovery(requestScope).conversations[requestConversationId];
           const restoreDraft = !preserveDraft && !onExternalDraftDelivered && saved?.draftRevision === draftRevision && !saved?.draft;
-          saveRecovery(requestScope, requestConversationId, { pending: undefined, ...(restoreDraft ? { draft: text } : {}) });
+          saveRecovery(requestScope, requestConversationId, {
+            pending: pending.resume ? pending : undefined, ...(restoreDraft ? { draft: text } : {}),
+          });
           if (isVisible() && restoreDraft && !inputValueRef.current) setInput(text);
           if (isVisible() && streamError) toast.error(streamError);
           settle('error');

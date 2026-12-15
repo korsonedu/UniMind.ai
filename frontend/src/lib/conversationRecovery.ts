@@ -5,6 +5,7 @@ export interface PendingChatRequest {
   text: string;
   userMessageId?: string;
   serverMessageId?: number;
+  resume?: boolean;
 }
 export interface SavedConversation {
   projectId?: number | null;

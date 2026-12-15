@@ -80,7 +80,7 @@ def request_timeout_category(error):
 class ProviderAttempt:
     """Run blocking I/O off-thread so the caller can cancel even during headers."""
 
-    def __init__(self, policy, *, streaming, deadline=None, timeout_seconds=None, trace=None):
+    def __init__(self, policy, *, streaming, deadline=None, timeout_seconds=None, trace=None, progress_deadline=None):
         self.policy = policy
         self.streaming = streaming
         self.started_at = time.monotonic()
@@ -90,6 +90,7 @@ class ProviderAttempt:
         if timeout_seconds is not None:
             limits.append(self.started_at + timeout_seconds)
         self.deadline = min(limits)
+        self._progress_deadline = progress_deadline
         self.trace = trace if trace is not None else {}
         self.trace.setdefault('execution_id', str(uuid4()))
         self.trace['request_started_at'] = time.time()
@@ -106,6 +107,8 @@ class ProviderAttempt:
 
     def _next_deadline(self):
         deadlines = [(self.deadline, 'attempt_deadline_exceeded')]
+        if self._progress_deadline is not None:
+            deadlines.append((self._progress_deadline, 'attempt_deadline_exceeded'))
         if self._connect_deadline is not None:
             deadlines.append((self._connect_deadline, 'connect_timeout'))
         if self.streaming:
@@ -150,6 +153,8 @@ class ProviderAttempt:
             self.check_deadline()
             if phase == 'last_valid_delta_at':
                 self._last_delta = time.monotonic()
+                if self._progress_deadline is not None:
+                    self._progress_deadline = self._last_delta + 120
                 self.trace[phase] = time.time()
                 self._condition.notify()
             else:

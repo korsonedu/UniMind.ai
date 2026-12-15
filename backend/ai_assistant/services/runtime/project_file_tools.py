@@ -2,6 +2,7 @@ import base64
 import io
 import json
 import time
+from hashlib import sha256
 from uuid import UUID, uuid4
 
 from django.core.cache import cache
@@ -16,19 +17,25 @@ PROJECT_FILE_TOOL = {
         'name': 'project_file',
         'description': (
             '在当前项目关联的桌面目录中查看、搜索、读取、新建或编辑本地文件。'
-            '使用目录相对路径。create 支持 .md、.txt 和 .docx，read 和 edit 支持 .md 和 .txt。'
-            'PDF、Word 等已解析的项目资料请使用 search_workbench_sources 或 read_workbench_source_chunks 读取正文。'
+            '使用目录相对路径。create 支持 .md、.txt 和 .docx，edit 支持 .md 和 .txt。'
+            'read 可读文本及已选中且已解析的 PDF、Word 等项目资料，后者用 next_chunk 作为续读 offset。'
             '编辑需要先读取并取得 revision，再用 old_text 和 new_text 替换一处原文。'
-            '创建 Word 时提供 document_blocks，写入结果以工具回执为准。'
+            '短 Word 用 create 和 document_blocks。长 Word 用 create_document 指定 .docx 路径建草稿，'
+            '用 append_document 按 next_part 依次传 part 和新增 document_blocks，最后用 finalize_document 保存。'
+            '草稿操作都使用同一路径，重试时按已完成部分续写。只有 saved=true 表示文件已落盘。'
+            '创建或定稿时，整项任务已完成用 complete=true，仍有其他文件或工作要处理用 complete=false。'
         ),
         'parameters': {
             'type': 'object', 'additionalProperties': False, 'required': ['action'],
             'properties': {
-                'action': {'type': 'string', 'enum': ['list', 'search', 'read', 'create', 'edit']},
+                'action': {'type': 'string', 'enum': ['list', 'search', 'read', 'create', 'edit',
+                    'create_document', 'append_document', 'finalize_document']},
                 'path': {'type': 'string', 'maxLength': 2048, 'description': '文件或目录的相对路径。list 可省略以查看根目录。'},
                 'query': {'type': 'string', 'maxLength': 160, 'description': 'search 时查找文件名。'},
                 'offset': {'type': 'integer', 'minimum': 0, 'description': 'read 续读时使用上次返回的 next_offset。'},
                 'content': {'type': 'string', 'maxLength': 120000},
+                'part': {'type': 'integer', 'minimum': 1},
+                'complete': {'type': 'boolean'},
                 'revision': {'type': 'string', 'maxLength': 64},
                 'old_text': {'type': 'string', 'minLength': 1, 'maxLength': 40000},
                 'new_text': {'type': 'string', 'maxLength': 40000},
@@ -54,6 +61,73 @@ PROJECT_FILE_TOOL = {
 }
 
 
+PROGRESS_TTL = 30 * 60
+
+
+class DocumentDraft:
+    """Only the owning request with the same selected versions may resume this draft."""
+
+    def __init__(self, user, project_id, folder_id, reservation_id, versions):
+        scope = [user.pk, project_id, folder_id, reservation_id, versions]
+        self.key = 'project-doc:' + sha256(json.dumps(scope, sort_keys=True, default=str).encode()).hexdigest()
+        self.data = cache.get(self.key) or {}
+        self.saved = cache.get(self.key + ':saved') or []
+
+    def progress(self):
+        if not self.data:
+            return {}
+        blocks = self.data['blocks']
+        return {'path': self.data['path'], 'next_part': len(self.data['parts']) + 1,
+                'blocks': len(blocks), 'headings': [b.get('text', '')[:120] for b in blocks
+                    if b['kind'] == 'heading'][-20:], 'tail': blocks[-1].get('text', '')[-180:] if blocks else ''}
+
+    def stage(self, arguments):
+        path = arguments.get('path', '')
+        action = arguments['action']
+        if not path.lower().endswith('.docx') or any(p in ('', '.', '..') for p in path.split('/')):
+            return {'error': '请指定项目内的 .docx 相对路径。'}
+        if self.data and self.data['path'] != path:
+            return {'error': '请先完成当前草稿。', **self.progress()}
+        blocks = arguments.get('document_blocks', [])
+        if any(b['kind'] == 'table' and not valid_table(b.get('rows')) for b in blocks):
+            return {'error': '表格需要包含列数相同的各行。'}
+        if action == 'create_document':
+            if self.data:
+                return self.progress()
+            self.data = {'path': path, 'parts': [], 'blocks': []}
+        elif not self.data:
+            return {'error': '找不到当前版本的草稿，请先创建草稿。'}
+        if action == 'finalize_document':
+            if not self.data['blocks'] or 'document_blocks' in arguments:
+                return {'error': '请先追加正文，再单独定稿。'}
+            return None
+        if blocks:
+            part = 1 if action == 'create_document' else arguments.get('part')
+            digest = sha256(json.dumps(blocks, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+            parts = self.data['parts']
+            if part and part <= len(parts) and parts[part - 1] == digest:
+                return self.progress()
+            if part != len(parts) + 1 or digest in parts:
+                return {'error': '段落序号不连续或内容重复，请按 next_part 续写。', **self.progress()}
+            merged = self.data['blocks'] + blocks
+            if len(merged) > 1200 or len(json.dumps(merged, ensure_ascii=False)) > 400000:
+                return {'error': '草稿已达上限，请先定稿，余下内容另建文档。'}
+            self.data['blocks'] = merged
+            parts.append(digest)
+        elif action == 'append_document':
+            return {'error': '请提供新增的 document_blocks。'}
+        cache.set(self.key, self.data, timeout=PROGRESS_TTL)
+        return self.progress()
+
+    def confirm(self, path, *, finalized):
+        if path not in self.saved:
+            self.saved.append(path)
+            cache.set(self.key + ':saved', self.saved, timeout=PROGRESS_TTL)
+        if finalized:
+            cache.delete(self.key)
+            self.data = {}
+
+
 def file_request_key(operation_id):
     return f'project-file-operation:{operation_id}'
 
@@ -70,6 +144,10 @@ def valid_folder_id(user, project_id, value):
     return None
 
 
+def valid_table(rows):
+    return bool(rows) and all(len(row) == len(rows[0]) for row in rows)
+
+
 def _word_document(blocks):
     if not blocks:
         raise ValueError('保存 Word 文档需要提供文档内容。')
@@ -81,7 +159,7 @@ def _word_document(blocks):
             document.add_heading(value, level=block.get('level', 1))
         elif kind == 'table':
             rows = block.get('rows')
-            if not rows or any(len(row) != len(rows[0]) for row in rows):
+            if not valid_table(rows):
                 raise ValueError('表格需要包含列数相同的各行。')
             table = document.add_table(rows=0, cols=len(rows[0]), style='Table Grid')
             for row in rows:
@@ -95,10 +173,23 @@ def _word_document(blocks):
 
 
 def execute_project_file(user, project_id, folder_id, arguments, emit, check_active, deadline, reservation_id):
-    if len(json.dumps(arguments, ensure_ascii=False)) > 130000:
-        return {'error': '本次文件操作的内容过长，请分成较小的文件或修改。'}
     command = arguments.copy()
+    command.pop('complete', None)
     path = command.get('path', '')
+    write_key = digest = None
+    if command['action'] in ('create', 'edit'):
+        # A delivery has its own short-lived ID. Retries of the same write share a receipt.
+        identity = [user.pk, project_id, folder_id, reservation_id, command['action'], path,
+                    command.get('revision') if command['action'] == 'edit' else None]
+        write_key = 'project-write:' + sha256(json.dumps(identity).encode()).hexdigest()
+        digest = sha256(json.dumps(command, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+        previous = cache.get(write_key)
+        if previous:
+            if previous.get('unconfirmed'):
+                return previous
+            if previous['digest'] != digest:
+                return {'error': '当前请求已写入同名文件，本次内容不同，未再次写入。'}
+            return {'saved': True, 'path': previous['path'], 'replayed': True}
     if command['action'] == 'create' and path.lower().endswith('.docx'):
         try:
             command['docx'] = _word_document(command.pop('document_blocks', None))
@@ -112,17 +203,17 @@ def execute_project_file(user, project_id, folder_id, arguments, emit, check_act
     key = file_request_key(operation_id)
     cache.set(key, {
         'user': user.pk, 'project': project_id, 'folder': folder_id, 'command': command,
-        'expires_at': time.time() + ttl, 'reservation': reservation_id,
+        'expires_at': time.time() + ttl, 'reservation': reservation_id, 'write_key': write_key, 'digest': digest,
     }, timeout=ttl)
-    emit({'type': 'project_file_request', 'operation_id': operation_id, 'folder_id': folder_id})
     expires = time.monotonic() + ttl
     try:
+        emit({'type': 'project_file_request', 'operation_id': operation_id, 'folder_id': folder_id})
         while time.monotonic() < expires:
             check_active()
             result = cache.get(f'{key}:result')
             if result is not None:
                 return result
             time.sleep(0.1)
-        return {'error': '桌面端未在本轮确认文件操作。'}
+        return {'error': '桌面端未在本轮确认文件操作。', 'unconfirmed': True}
     finally:
         cache.delete(key)

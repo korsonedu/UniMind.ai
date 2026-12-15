@@ -14,7 +14,7 @@ from rest_framework.response import Response
 from .models import WORKBENCH_SOURCE_PREFIX, ProjectSource
 from .serializers_workbench import UPLOAD_FORMATS, ProjectSourceUploadSerializer
 from .services.facts.workbench_ingest import dispatch_project_source_processing
-from .services.runtime.project_file_tools import file_request_key
+from .services.runtime.project_file_tools import PROGRESS_TTL, file_request_key
 from .views_workbench import ProjectSourceView
 from users.models import AIUsageReservation
 
@@ -102,13 +102,30 @@ class ProjectFileOperationView(ProjectSourceView):
                 or not AIUsageReservation.objects.filter(pk=operation['reservation'], user=request.user, status='pending').exists()):
             raise Http404
         action = request.data.get('action')
+        write_key = operation.get('write_key')
         if action == 'claim':
             if not cache.add(f'{key}:claimed', True, timeout=20):
                 return Response({'detail': '文件操作已领取。'}, status=status.HTTP_409_CONFLICT)
+            if write_key and not cache.add(write_key, {
+                'error': '上次写入结果未确认，请先检查项目文件夹。', 'unconfirmed': True,
+            }, timeout=PROGRESS_TTL):
+                cache.delete(f'{key}:claimed')
+                return Response({'detail': '文件写入已领取。'}, status=status.HTTP_409_CONFLICT)
             return Response({'command': operation['command'], 'expires_at': operation['expires_at'], 'folder_id': operation['folder']})
         result = request.data.get('result')
         if (action != 'result' or not isinstance(result, dict) or len(json.dumps(result, ensure_ascii=False)) > 65000
                 or not cache.get(f'{key}:claimed')):
             raise ValidationError({'result': '无效的桌面文件回执。'})
-        cache.add(f'{key}:result', result, timeout=20)
+        if write_key and 'error' not in result:
+            path = result.get('path')
+            if result.get('saved') is not True or not isinstance(path, str) or not 0 < len(path) <= 2048:
+                raise ValidationError({'result': '无效的文件保存回执。'})
+            result = {'saved': True, 'path': path}
+        if cache.add(f'{key}:received', True, timeout=20):
+            if write_key:
+                if 'error' in result:
+                    cache.delete(write_key)
+                else:
+                    cache.set(write_key, {**result, 'digest': operation['digest']}, timeout=PROGRESS_TTL)
+            cache.set(f'{key}:result', result, timeout=20)
         return Response(status=status.HTTP_204_NO_CONTENT)

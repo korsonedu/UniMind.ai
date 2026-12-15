@@ -15,7 +15,7 @@ import { useAuthStore } from '/src/store/useAuthStore.ts';
 import { readRecovery, recoveryScope } from '/src/lib/conversationRecovery.ts';
 import api from '/src/lib/api.ts';
 const findBot = bots => bots[0];
-api.get = async () => ({data: []});
+api.get = async url => ({data: url.startsWith('/ai/chat-requests/') ? window.receipt : []});
 api.post = async () => ({data: {}});
 useAuthStore.setState({user: {id: 1}});
 window.errors = [];
@@ -36,6 +36,7 @@ window.fetch = async (_url, init) => {
 function Harness() {
   window.chat = useAgentConversation({
     findBot,
+    getExtraPayload: () => window.extraPayload,
     onDone: () => ++window.doneCalls,
     onRunSettled: (id, outcome) => window.settled.push({id, outcome}),
   });
@@ -121,6 +122,40 @@ test('SSE error displays once, removes the failed empty session and restores the
   assert.equal(result.saved.pending, undefined);
   assert.deepEqual(result.outcome, ['error']);
   assert.equal(result.doneCalls, 0);
+});
+test('a second device reads the completed turn without resubmitting it', async () => {
+  await page.evaluate(() => {
+    window.receipt = {status: 'completed', response: {conversation_id: 'remote', message_id: 46, full_content: '已完成'}};
+    window.chat.handleLoadSession(window.chat.groupIntoSessions([{
+      role: 'user', id: 45, content: '原问题', conversation_id: 'remote', metadata: {runtime_request_id: crypto.randomUUID()},
+    }])[0]);
+  });
+  await page.waitForFunction(() => window.chat.messages.at(-1)?.id === 46);
+  assert.deepEqual((await state()).messages.map(row => row.content), ['原问题', '已完成']);
+  assert.equal(await page.evaluate(() => window.requests.length), 0);
+});
+test('a failed desktop task keeps its request ID across a reload', async () => {
+  await page.evaluate(() => { window.extraPayload = { project_folder_id: 'folder' }; });
+  await send();
+  await page.waitForFunction(() => window.requests.length === 1);
+  const id = await page.evaluate(() => JSON.parse(window.requests[0].init.body).request_id);
+  await emit({done: true, is_error: true, full_content: '模型响应超时'});
+  await finish();
+  await page.reload();
+  await page.waitForFunction(() => !!window.chat);
+  await page.evaluate(() => {
+    window.extraPayload = { project_folder_id: 'folder' };
+    window.chat.setBot({id: 1, name: '小宇', bot_type: 'planner'});
+    window.chat.setInitialized(true);
+  });
+  await page.waitForFunction(() => window.chat.input === '原问题');
+  assert.equal(await page.evaluate(() => window.requests.length), 0);
+  await send();
+  await page.waitForFunction(() => window.requests.length === 1);
+  assert.equal(await page.evaluate(() => JSON.parse(window.requests[0].init.body).request_id), id);
+  await emit({done: true, full_content: '完成', message_id: 42});
+  await finish();
+  assert.equal((await state()).saved.pending, undefined);
 });
 test('SSE error without text uses the localized fallback', async () => {
   await send();
