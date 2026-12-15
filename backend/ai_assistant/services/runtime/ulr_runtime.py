@@ -930,13 +930,14 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
     reasoning_effort = None
     reasoning_emitted = False
     switched_group = False
-    max_rounds = policy['max_requests'] + exercise_only
-    for index in range(max_rounds + 1):
-        if index == max_rounds and not card_reply:
+    request_limit = policy['max_requests']
+    max_requests = request_limit * 2 if draft else request_limit
+    for index in range(max_requests + exercise_only + 1):
+        if index == request_limit + exercise_only and not card_reply:
             break
         remaining = deadline - monotonic()
         shown_names = {tool['function']['name'] for tool in tools}
-        last_request = index + assessment_requests >= policy['max_requests'] - 1
+        last_request = index + assessment_requests >= request_limit - 1
         attach_strategy = (project_change and project_change.name == PROGRESS_TOOL
                            and len(project_change.strategies) < 2 and not last_request)
         reply_only = (last_request or task_reply_retry or bool(stopped_verifications)
@@ -1337,6 +1338,7 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
         offered_names = {tool['function']['name'] for tool in coordinator.tool_definitions}
         reasoning_effort = None
         batch_sizes, batch_positions = Counter(call_names), Counter()
+        parts_before = len(draft.data.get('parts', ())) if draft else 0
         for call, name in zip(calls, call_names, strict=True):
             if name == 'project_file' and workbench:
                 require_workbench_source_versions(user, project_id, workbench.project.pk, workbench.source_versions)
@@ -1417,6 +1419,9 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
                 verified_results.append({'tool': outcome.call.name, 'result': tool_result[:1200]})
             if program_phase == 'repair':
                 program_retry_of = outcome.call.call_id
+        # Leave room to finalize after each round that actually added draft content.
+        if draft and len(draft.data.get('parts', ())) > parts_before:
+            request_limit = min(request_limit + 1, max_requests)
         batch_progress = {}
         if document_receipt and card_reply:
             continue

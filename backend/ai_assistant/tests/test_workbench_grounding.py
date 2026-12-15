@@ -875,3 +875,36 @@ def test_project_file_recovery_after_context_compaction(auth_client, bot, projec
     assert '讲义.pdf' in contexts[3] and '讲义.pdf' in contexts[4]
     stages = [event['stage'] for event in events if event.get('type') == 'thinking_stage']
     assert stages.count('reasoning') == 1 and stages.count('tools') <= 1
+
+
+def test_project_document_long_draft(auth_client, bot, project, settings, tmp_path, monkeypatch):
+    settings.UNIMIND_LEARNING_RUNTIME = 'ulr'
+    settings.UNIMIND_DSH_STATE_DIR = str(tmp_path)
+    settings.UNIMIND_CONTENT_INSTITUTION_ID = 'global'
+    monkeypatch.setattr('ai_assistant.services.dsh_xiaoyu.schedule_conversation_title', Mock())
+    monkeypatch.setattr('ai_assistant.services.dsh_xiaoyu.extract_memories_async', Mock())
+    project.local_folder_id = uuid4()
+    project.save(update_fields=['local_folder_id'])
+    body = chat_payload(bot, project, message='把资料总结成 Word 文档', project_folder_id=str(project.local_folder_id))
+    path = '总结.docx'
+    blocks = [{'kind': 'paragraph', 'text': f'第{i}部分'} for i in range(1, 7)]
+    actions = iter([*({'action': 'list', 'path': str(i)} for i in range(4)),
+                    {'action': 'create_document', 'path': path}, {'action': 'read', 'path': '资料.pdf'},
+                    *({'action': 'append_document', 'path': path, 'part': i, 'document_blocks': [block]}
+                      for i, block in enumerate(blocks, 1)),
+                    {'action': 'finalize_document', 'path': path}])
+
+    def model(messages, tool_choice, **kwargs):
+        if tool_choice == 'none':
+            return {'choices': [{'finish_reason': 'stop', 'message': {'content': '尚未保存'}}]}
+        call = {'id': str(uuid4()), 'type': 'function', 'function': {
+            'name': 'project_file', 'arguments': json.dumps(next(actions))}}
+        return {'usage': {'completion_tokens': 100},
+                'choices': [{'finish_reason': 'tool_calls', 'message': {'tool_calls': [call]}}]}
+
+    desktop = Mock(side_effect=[*([{'entries': []}] * 4), {'saved': True, 'path': path}])
+    monkeypatch.setattr(AIEngine, 'call_provider', model)
+    monkeypatch.setattr('ai_assistant.services.runtime.ulr_runtime.execute_project_file', desktop)
+    events = asyncio.run(stream_events(auth_client.post('/api/ai/chat/stream/', body, format='json')))
+    assert events[-1].get('metadata', {}).get('project_file_receipt', {}).get('path') == path, events[-1]
+    assert desktop.call_args.args[3] == {'action': 'create', 'path': path, 'document_blocks': blocks}
