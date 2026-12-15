@@ -16,7 +16,8 @@ PROJECT_FILE_TOOL = {
         'name': 'project_file',
         'description': (
             '在当前项目关联的桌面目录中查看、搜索、读取、新建或编辑本地文件。'
-            '使用目录相对路径。create 支持 .md、.txt 和 .docx，edit 支持 .md 和 .txt。'
+            '使用目录相对路径。create 支持 .md、.txt 和 .docx，read 和 edit 支持 .md 和 .txt。'
+            'PDF、Word 等已解析的项目资料请使用 search_workbench_sources 或 read_workbench_source_chunks 读取正文。'
             '编辑需要先读取并取得 revision，再用 old_text 和 new_text 替换一处原文。'
             '创建 Word 时提供 document_blocks，写入结果以工具回执为准。'
         ),
