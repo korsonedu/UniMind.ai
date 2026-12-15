@@ -854,9 +854,9 @@ function KnowledgeCanvas({
   const rechargeInset = canvasTopSlot && blockRetention && Object.keys(blockRetention).length ? RECHARGE_CANVAS_TOP_INSET : 0;
   const geometry = useMemo(() => computeCanvasGeometry(layout, rechargeInset, centerInViewport ? { w, h } : undefined),
     [centerInViewport, layout, w, h, rechargeInset]);
-  const savedViewport = viewportMemory?.get(tree.id);
-  const [zoom, setZoom] = useState(savedViewport?.zoom ?? 1);
-  const zoomScroll = useRef<{ left: number; top: number } | null>(savedViewport ?? null);
+  const [zoomView, setZoomView] = useState(() => viewportMemory?.get(tree.id));
+  const zoom = zoomView?.zoom ?? 1;
+  const pendingZoom = useRef(zoomView);
   const mapX = canvasControls ? Math.max(0, (w - geometry.width * zoom) / 2) : 0;
   const mapY = canvasControls ? Math.max(0, (h - geometry.height * zoom) / 2) : 0;
   const displayGeometry = useMemo(() => ({ ...geometry,
@@ -942,11 +942,11 @@ function KnowledgeCanvas({
     return () => observer.disconnect();
   }, [syncView]);
   useLayoutEffect(() => {
-    if (!zoomScroll.current || !w || !h) return;
-    viewportRef.current?.scrollTo(zoomScroll.current);
-    zoomScroll.current = null;
+    if (!zoomView || pendingZoom.current !== zoomView || !w || !h) return;
+    viewportRef.current?.scrollTo({ left: zoomView.left, top: zoomView.top, behavior: 'instant' });
+    pendingZoom.current = undefined;
     syncView();
-  }, [zoom, syncView, w, h]);
+  }, [zoomView, syncView, w, h]);
   useEffect(() => () => window.clearTimeout(flashTimer.current), []);
   useEffect(() => {
     if (returnedBlockId === undefined || !w || !h) return;
@@ -969,22 +969,31 @@ function KnowledgeCanvas({
 
   function zoomTo(requested: number, point?: { x: number; y: number }) {
     const viewport = viewportRef.current;
-    const next = Math.max(.4, Math.min(1.6, Math.round(requested * 100) / 100));
-    if (!viewport || next === zoom) return;
+    const next = Math.max(.4, Math.min(1.6, requested));
+    const previousZoom = pendingZoom.current?.zoom ?? zoom;
+    if (!viewport || next === previousZoom) return;
     const { x, y } = point ?? { x: w / 2, y: h / 2 };
-    const ratio = next / zoom;
-    zoomScroll.current = {
-      left: (viewport.scrollLeft + x - mapX) * ratio + Math.max(0, (w - geometry.width * next) / 2) - x,
-      top: (viewport.scrollTop + y - mapY) * ratio + Math.max(0, (h - geometry.height * next) / 2) - y,
+    const ratio = next / previousZoom;
+    function anchoredOffset(scroll: number, pointer: number, viewportSize: number, mapSize: number) {
+      const oldInset = Math.max(0, (viewportSize - mapSize * previousZoom) / 2);
+      const newInset = Math.max(0, (viewportSize - mapSize * next) / 2);
+      const offset = (scroll + pointer - oldInset) * ratio + newInset - pointer;
+      return Math.max(0, Math.min(offset, mapSize * next - viewportSize));
+    }
+    pendingZoom.current = {
+      zoom: next,
+      left: anchoredOffset(pendingZoom.current?.left ?? viewport.scrollLeft, x, w, geometry.width),
+      top: anchoredOffset(pendingZoom.current?.top ?? viewport.scrollTop, y, h, geometry.height),
     };
-    setZoom(next);
+    setZoomView(pendingZoom.current);
   }
   const wheelZoom = useEffectEvent((event: WheelEvent) => {
     if (!event.ctrlKey && !event.metaKey) return;
     event.preventDefault();
     const rect = viewportRef.current!.getBoundingClientRect();
     const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? h : 1);
-    zoomTo(zoom * Math.exp(-delta * .006), { x: event.clientX - rect.left, y: event.clientY - rect.top });
+    zoomTo((pendingZoom.current?.zoom ?? zoom) * Math.exp(-delta * .006),
+      { x: event.clientX - rect.left, y: event.clientY - rect.top });
   });
   useEffect(() => {
     const viewport = viewportRef.current;
