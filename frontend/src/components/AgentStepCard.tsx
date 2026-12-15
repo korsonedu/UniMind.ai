@@ -101,14 +101,14 @@ export function ToolStepGroup({ steps, live }: { steps: AgentStep[]; live: boole
   const latest = steps.find(step => step.status === 'running') ?? steps[steps.length - 1];
   const progress = latest.batch_size && latest.batch_index
     ? latest.batch_index + '/' + latest.batch_size
-    : steps.length > 1 ? t('调用 {0} 次', { 0: steps.length }) : undefined;
-  if (steps.length === 1 && !progress && !latest.retry_of) {
+    : latest.retry_of ? t('重试') : undefined;
+  if (steps.length === 1 && !progress) {
     return <ToolStepMessage step={latest} statusLine live={live} />;
   }
   return (
     <details className="um-agent-step-group group w-fit max-w-full">
       <summary className="flex cursor-pointer list-none items-center gap-1 [&::-webkit-details-marker]:hidden">
-        <AgentStepCard step={latest} statusLine live={live} progress={progress ?? t('重试')} />
+        <AgentStepCard step={latest} statusLine live={live} progress={progress} />
         <CaretDown size={12} aria-hidden="true" className="shrink-0 text-muted-foreground group-open:rotate-180" />
       </summary>
       <div className="ms-4 border-s border-border ps-2">
