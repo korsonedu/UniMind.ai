@@ -358,9 +358,9 @@ def scoped_history_window(user, current, note_versions, *, include_continuation=
             all_transcripts.update(transcripts)
             all_excerpts.update(excerpts)
             visible_reply = {'role': 'assistant', 'content': row['content']}
+            if include_workbench and 'workbench_sources' in sources:
+                visible_reply['workbench_sources'] = sources['workbench_sources']
             if row is recent[0] and row['pk'] < current.pk:
-                if include_workbench and 'workbench_sources' in sources:
-                    visible_reply['workbench_sources'] = sources['workbench_sources']
                 if (continuation := row.get('continuation')) is not None:
                     if continuation or not any(isinstance(card, dict) and card.get('type') == 'action_cards'
                                                for card in row['cards'] or ()):
