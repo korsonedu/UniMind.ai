@@ -847,13 +847,27 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
     file_saved_reply = ('The Word document was saved to your project folder.' if english
                         else 'Word 文档已保存到项目文件夹。')
 
+    document_step = None
+
     def tool_event(event):
+        nonlocal document_step
         if event['status'] != 'queued' and event['name'] != CONTINUATION_NAME:
             check_active()
+            action = event.get('file_action')
+            call_id, progress = event['call_id'], batch_progress
+            if action in ('create_document', 'append_document', 'finalize_document'):
+                # One visible step per document. Internal calls retain their own IDs and part numbers.
+                if action != 'finalize_document':
+                    if event['status'] == 'succeeded' or (document_step and event['status'] == 'running'):
+                        return
+                    if event.get('error'):
+                        event = {**event, 'error': {**event['error'], 'message': '本次撰写未完成。'}}
+                call_id, progress = document_step or call_id, {}
+                document_step = call_id if event['status'] == 'running' else None
             retry_of = program_retry_of if program_phase == 'repair' else event.get('retry_of')
             emit({'type': 'tool_status', 'name': event['name'], 'status': event['status'],
                   **({'label': event['label']} if event['name'] in SOURCE_STEP_TOOLS else {}),
-                  'call_id': event['call_id'], **batch_progress,
+                  'call_id': call_id, **progress,
                   **({'retry_of': retry_of} if retry_of else {}),
                   **({'steps_executed': event['steps_executed']} if 'steps_executed' in event else {}),
                   **({'error': event['error']} if event.get('error') else {})})

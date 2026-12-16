@@ -336,6 +336,8 @@ class ToolRunCoordinator:
             'status': status,
             'retry_of': call.retry_of,
         }
+        if call.name == 'project_file':
+            event['file_action'] = call.arguments.get('action')
         event.update(fields)
         self.on_step(event)
 

@@ -18,8 +18,8 @@ def generate_step_label(tool_name: str, args: dict, *, workbench=None) -> str:
         filename = PureWindowsPath(path).name if isinstance(path, str) else ''
         if action == 'list':
             return f'查看文件夹「{filename}」' if filename else '查看项目文件夹'
-        verb = {'read': '查看', 'create': '新建', 'edit': '编辑', 'create_document': '准备草稿',
-                'append_document': '续写草稿', 'finalize_document': '保存文档'}.get(action, '处理')
+        verb = {'read': '查看', 'create': '新建', 'edit': '编辑', 'create_document': '撰写文档',
+                'append_document': '撰写文档', 'finalize_document': '保存文档'}.get(action, '处理')
         return f'{verb}「{filename}」' if filename else f'{verb}项目文件'
     if workbench and tool_name in ('search_workbench_sources', 'read_workbench_source_chunks'):
         source_id = args.get('source_id')
@@ -103,8 +103,6 @@ def source_result_label(name, result, label, action=None):
             filename = PureWindowsPath(path).name
             if action == 'read' and 'content' in result:
                 return f'已查看「{filename}」'
-            if action in ('create_document', 'append_document'):
-                return f"「{filename}」草稿已暂存，共 {result['next_part'] - 1} 部分"
             if result.get('saved') is True:
                 if result.get('replayed'):
                     return f'已确认「{filename}」的保存记录'
