@@ -424,9 +424,10 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
     markGenerating(id, null);
   }, [markGenerating, setConversationThinkingStage, updateConversationMessages]);
 
-  useEffect(() => {
-    messagesRef.current = messages;
-  }, [messages]);
+  // A delayed render can lag behind the stream. Keep all writes on the current conversation buffer.
+  const setCurrentMessages = useCallback<typeof setMessages>(value => {
+    updateConversationMessages(conversationIdRef.current, previous => typeof value === 'function' ? value(previous) : value);
+  }, [updateConversationMessages]);
 
   useEffect(() => {
     onDoneRef.current = options.onDone;
@@ -1244,7 +1245,7 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
     inputRef,
 
     // Setters
-    setMessages,
+    setMessages: setCurrentMessages,
     setInput,
     setBot,
     setInitialized,

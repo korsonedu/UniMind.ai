@@ -1,4 +1,6 @@
 {
+  "本次处理已达上限，请保持资料不变并重试原请求以继续。": "Processing reached its limit. Keep the same sources and retry the original request to continue.",
+  "文件尚未保存，请检查项目文件后重试。": "The file was not saved. Check the project files and retry.",
   "桌面连接已断开，请重新连接后重试原请求。": "The desktop connection closed. Reconnect and retry the original request.",
   "桌面未确认操作，请先检查项目文件夹，再重试原请求。": "No confirmation from the desktop app. Check the project folder before retrying.",
   "本轮生成量已达上限，请重试原请求以继续。": "This turn reached its output limit. Retry the original request to continue.",

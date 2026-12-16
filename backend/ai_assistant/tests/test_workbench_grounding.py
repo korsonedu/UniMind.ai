@@ -792,6 +792,8 @@ def test_project_document_retry(auth_client, bot, project, settings, tmp_path, m
     clock = [start]
     monkeypatch.setattr(ulr_runtime, 'monotonic', lambda: clock[0])
     actions = iter(['create_document', 'append_document', 'timeout', *['append_document'] * 11, 'finalize_document'])
+    # Exercise the final-only tool contract at a shortened hard limit, even with ongoing progress.
+    monkeypatch.setattr(ulr_runtime, 'FILE_REQUEST_LIMIT', 12)
     parts = iter([1, *range(1, 12)])  # Retry replays the first part, then continues the same draft.
 
     def model(messages, tools, deadline, **kwargs):
@@ -809,8 +811,9 @@ def test_project_document_retry(auth_client, bot, project, settings, tmp_path, m
         if action == 'append_document':
             if messages[-1]['role'] != 'tool':
                 assert 'document_draft' in str(messages) and '第1章' in str(messages)
+                assert '"covered_items": ["概念"]' in str(messages)
             part = next(parts)
-            args.update(part=part, document_blocks=[{'kind': 'heading', 'text': f'第{part}章'}])
+            args.update(part=part, covered_items=['概念', '概念'], document_blocks=[{'kind': 'heading', 'text': f'第{part}章'}])
         clock[0] += 70 if clock[0] < start + 140 else 1
         call = {'id': str(uuid4()), 'type': 'function', 'function': {
             'name': 'project_file', 'arguments': json.dumps(args)}}
@@ -882,3 +885,145 @@ def test_project_file_recovery_after_context_compaction(auth_client, bot, projec
     assert '讲义.pdf' in contexts[3] and '讲义.pdf' in contexts[4]
     stages = [event['stage'] for event in events if event.get('type') == 'thinking_stage']
     assert stages.count('reasoning') == 1 and stages.count('tools') <= 1
+
+
+def test_project_document_long_draft(auth_client, bot, project, settings, tmp_path, monkeypatch):
+    settings.UNIMIND_LEARNING_RUNTIME = 'ulr'
+    settings.UNIMIND_DSH_STATE_DIR = str(tmp_path)
+    settings.UNIMIND_CONTENT_INSTITUTION_ID = 'global'
+    monkeypatch.setattr('ai_assistant.services.dsh_xiaoyu.schedule_conversation_title', Mock())
+    monkeypatch.setattr('ai_assistant.services.dsh_xiaoyu.extract_memories_async', Mock())
+    project.local_folder_id = uuid4()
+    project.save(update_fields=['local_folder_id'])
+    body = chat_payload(bot, project, message='把资料总结成 Word 文档', project_folder_id=str(project.local_folder_id))
+    path = '总结.docx'
+    blocks = [{'kind': 'paragraph', 'text': f'第{i}部分'} for i in range(1, 7)]
+    actions = iter([*({'action': 'list', 'path': str(i)} for i in range(4)),
+                    {'action': 'create_document', 'path': path}, {'action': 'read', 'path': '资料.pdf'},
+                    *({'action': 'append_document', 'path': path, 'part': i, 'document_blocks': [block]}
+                      for i, block in enumerate(blocks, 1)),
+                    {'action': 'finalize_document', 'path': path}])
+
+    def model(messages, tool_choice, **kwargs):
+        if tool_choice == 'none':
+            return {'choices': [{'finish_reason': 'stop', 'message': {'content': '尚未保存'}}]}
+        call = {'id': str(uuid4()), 'type': 'function', 'function': {
+            'name': 'project_file', 'arguments': json.dumps(next(actions))}}
+        return {'usage': {'completion_tokens': 100},
+                'choices': [{'finish_reason': 'tool_calls', 'message': {'tool_calls': [call]}}]}
+
+    desktop = Mock(side_effect=[*([{'entries': []}] * 4), {'saved': True, 'path': path}])
+    monkeypatch.setattr(AIEngine, 'call_provider', model)
+    monkeypatch.setattr('ai_assistant.services.runtime.ulr_runtime.execute_project_file', desktop)
+    events = asyncio.run(stream_events(auth_client.post('/api/ai/chat/stream/', body, format='json')))
+    assert events[-1].get('metadata', {}).get('project_file_receipt', {}).get('path') == path, events[-1]
+    assert desktop.call_args.args[3] == {'action': 'create', 'path': path, 'document_blocks': blocks}
+
+
+def test_project_document_resume_reading(auth_client, bot, project, settings, tmp_path, monkeypatch):
+    from ai_engine.service import AICallError
+
+    settings.UNIMIND_LEARNING_RUNTIME = 'ulr'
+    settings.UNIMIND_DSH_STATE_DIR = str(tmp_path)
+    settings.UNIMIND_CONTENT_INSTITUTION_ID = 'global'
+    monkeypatch.setattr('ai_assistant.services.dsh_xiaoyu.schedule_conversation_title', Mock())
+    monkeypatch.setattr('ai_assistant.services.dsh_xiaoyu.extract_memories_async', Mock())
+    project.local_folder_id = uuid4()
+    project.save(update_fields=['local_folder_id'])
+    material = add_source(project, '讲义')
+    for index in range(14):
+        add_chunk(material, index, f'第{index}节' * 500)
+    body = chat_payload(bot, project, message='把资料总结成 Word 文档',
+                        workbench_source_ids=[str(material.pk)], project_folder_id=str(project.local_folder_id))
+    path = '总结.docx'
+
+    def model(messages, tool_choice, **kwargs):
+        n = provider.call_count
+        assert tool_choice != 'none'
+        if n <= 12:
+            name = 'read_workbench_source_chunks'
+            args = {'source_id': 'S1', 'start_chunk': n - 1, 'limit': 1}
+        elif n == 13:
+            raise AICallError('timeout', error_category='attempt_deadline_exceeded')
+        elif n == 14:
+            assert 'verified_source_excerpts' in str(messages) and '[S1#C11]' in str(messages)
+            assert '"next_unread": 12' in str(messages)
+            name = 'project_file'
+            args = {'action': 'create_document', 'path': path, 'remaining_work': '核对小结后定稿',
+                    'document_blocks': [{'kind': 'paragraph', 'text': '小结'}]}
+        elif n == 15:
+            return {'usage': {'completion_tokens': 5},
+                    'choices': [{'finish_reason': 'stop', 'message': {'content': '已保存'}}]}
+        else:
+            assert n == 16 and '核对小结后定稿' in str(messages)
+            name, args = 'project_file', {'action': 'finalize_document', 'path': path}
+        call = {'id': str(uuid4()), 'type': 'function', 'function': {'name': name, 'arguments': json.dumps(args)}}
+        return {'usage': {'completion_tokens': 100},
+                'choices': [{'finish_reason': 'tool_calls', 'message': {'tool_calls': [call]}}]}
+
+    provider = Mock(side_effect=model)
+    desktop = Mock(return_value={'saved': True, 'path': path})
+    monkeypatch.setattr(AIEngine, 'call_provider', provider)
+    monkeypatch.setattr('ai_assistant.services.runtime.ulr_runtime.execute_project_file', desktop)
+    url = '/api/ai/chat/stream/'
+    first = asyncio.run(stream_events(auth_client.post(url, body, format='json')))
+    assert first[-1]['is_error'] and '超时' in first[-1]['full_content'], first[-1]
+    desktop.assert_not_called()
+    done = asyncio.run(stream_events(auth_client.post(url, body, format='json')))[-1]
+    assert done.get('metadata', {}).get('project_file_receipt', {}).get('path') == path, done
+    desktop.assert_called_once()
+
+
+def test_file_read_checkpoint_scope_and_progress(project):
+    from ai_assistant.services.runtime.project_file_tools import DocumentDraft, PROGRESS_TTL
+    from ai_assistant.services.state.file_task import FileTaskProgress
+
+    source = add_source(project, '资料')
+    add_chunk(source, 0, '存款创造')
+    workbench = WorkbenchGrounding(project, [source])
+    folder = str(uuid4())
+
+    def progress():
+        draft = DocumentDraft(project.user, project.pk, folder, 1, [workbench.source_versions])
+        return FileTaskProgress(draft.key, workbench, PROGRESS_TTL)
+
+    state = progress()
+    result = workbench.read_workbench_source_chunks('S1')
+    assert state.observe('search_workbench_sources', {'query': '存款创造'}, result)
+    assert not state.observe('search_workbench_sources', {'query': '存款创造'}, result)
+    assert state.context()['source_progress']['S1']['read'] == 0
+    assert state.observe('read_workbench_source_chunks', {}, result)
+    state.checkpoint()
+    resumed = progress()
+    assert resumed.context()['source_progress']['S1']['read'] == 1
+    assert not resumed.observe('read_workbench_source_chunks', {}, result)
+    source.updated_at += timedelta(seconds=1)
+    assert progress().context() == {}
+
+
+def test_file_search_recovery_keeps_evidence_and_missing_item_separate(project):
+    from ai_assistant.services.state.file_task import FileTaskProgress
+
+    source = add_source(project, '节选')
+    add_chunk(source, 0, '裁缝' + '灯前草木。' * 145 + '裁缝而今每日寻得六七分\n银子')
+    workbench = WorkbenchGrounding(project, [source])
+    key = str(uuid4())
+    state = FileTaskProgress(key, workbench, 1800)
+
+    def search(query, item):
+        result = workbench.search_workbench_sources(query, 'S1')
+        args = {'source_id': 'S1', 'query': query, 'item': item}
+        return state.observe('search_workbench_sources', args, result)
+
+    assert not search('灯草', '缺失情节')
+    assert search('裁缝 六七分银子', '每日收入')
+    assert state.observe('read_workbench_source_chunks', {}, workbench.read_workbench_source_chunks('S1'))
+    state.checkpoint()
+    state = FileTaskProgress(key, workbench, 1800)
+    assert not search('灯草', '缺失情节')
+    assert not search('挑灯芯 草木', '缺失情节')
+    assert not search('裁缝 六七分银子', '每日收入')
+    assert not search('裁缝 六七分银子', '换个名字')
+    restored = state.context()
+    assert any('六七分\n银子' in row['content'] for row in restored['verified_source_excerpts'])
+    assert any(row['item'] == '缺失情节' and row['unresolved'] for row in restored['search_items'])
