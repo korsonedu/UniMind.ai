@@ -824,7 +824,7 @@ def test_project_document_retry(auth_client, bot, project, settings, tmp_path, m
     url = '/api/ai/chat/stream/'
     first = asyncio.run(stream_events(auth_client.post(url, body, format='json')))
     assert first[-1]['is_error'] and '超时' in first[-1]['full_content']
-    assert any(event.get('label') == '「练习.docx」草稿已暂存，共 1 部分' for event in first)
+    assert [e['label'] for e in first if e.get('status') == 'running'] == ['撰写文档「练习.docx」']
     saved = []
 
     async def receive(response):
@@ -918,6 +918,12 @@ def test_project_document_long_draft(auth_client, bot, project, settings, tmp_pa
     events = asyncio.run(stream_events(auth_client.post('/api/ai/chat/stream/', body, format='json')))
     assert events[-1].get('metadata', {}).get('project_file_receipt', {}).get('path') == path, events[-1]
     assert desktop.call_args.args[3] == {'action': 'create', 'path': path, 'document_blocks': blocks}
+    steps = [e for e in events if path in e.get('label', '')]
+    assert [(e['status'], e['label']) for e in steps] == [
+        ('running', '撰写文档「总结.docx」'), ('running', '保存文档「总结.docx」'), ('succeeded', '已保存文档「总结.docx」'),
+    ]
+    assert len({e['call_id'] for e in steps}) == 1
+    assert all('batch_index' not in e for e in steps)
 
 
 def test_project_document_resume_reading(auth_client, bot, project, settings, tmp_path, monkeypatch):

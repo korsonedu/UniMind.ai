@@ -22,7 +22,7 @@ PROJECT_FILE_TOOL = {
             '编辑需要先读取并取得 revision，再用 old_text 和 new_text 替换一处原文。'
             '短 Word 用 create 和 document_blocks。长 Word 用 create_document 指定 .docx 路径建草稿，'
             '用 append_document 按 next_part 依次传 part 和新增 document_blocks，最后用 finalize_document 保存。'
-            '草稿操作都使用同一路径，重试时按已完成部分续写。只有 saved=true 表示文件已落盘。'
+            '草稿操作都使用同一路径，重试时按已完成部分续写。对用户只说明主要阶段和结果，不报告草稿分段序号或数量。只有 saved=true 表示文件已落盘。'
             '创建或续写草稿时用 remaining_work 简记尚未完成的内容，供中断后继续。'
             '创建或定稿时，整项任务已完成用 complete=true，仍有其他文件或工作要处理用 complete=false。'
         ),
