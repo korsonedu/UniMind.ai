@@ -291,14 +291,17 @@
 .um-agent-thinking-status { display: flex; align-items: center; gap: 8px; padding: 6px 0; color: var(--um-color-text-muted); font-size: 13px; }
 .um-agent-thinking-icon { display: block; flex: 0 0 24px; width: 24px; height: 24px; }
 .um-agent-message-list > * + * { margin-block-start: 20px; }
-.um-agent-message-list > .um-agent-step + .um-agent-step, .um-agent-message-list > .um-agent-step + .um-agent-thinking-status { margin-block-start: 3px; }
+.um-agent-message-list > :is(.um-agent-step, .um-agent-step-group) + :is(.um-agent-step, .um-agent-step-group, .um-agent-thinking-status) { margin-block-start: 1px; }
+.um-agent-message-list > :is(.um-agent-step, .um-agent-step-group) + .um-agent-thinking-status { padding: 0; }
+.um-agent-message-list:has(.um-agent-step[data-step-status='running']) > .um-agent-thinking-status { visibility: hidden; }
+.um-agent-step-group summary .um-agent-step { min-width: 0; }
 .um-agent-step { color: var(--um-color-text-muted); font-size: 13px; }
-.um-agent-step-row { display: flex; align-items: center; gap: 6px; min-height: 22px; }
-.um-agent-step-icon { display: grid; flex: 0 0 24px; place-items: center; }
-.um-agent-step[data-step-status='succeeded'] .um-agent-step-row { min-height: 20px; }
-.um-agent-step[data-step-status='succeeded'] .um-agent-step-icon { flex-basis: 8px; }
+.um-agent-step-row { display: flex; align-items: center; gap: 5px; min-height: 21px; }
+.um-agent-step-icon { display: grid; flex: 0 0 18px; place-items: center; }
+.um-agent-step-icon .um-agent-thinking-icon { width: 18px; height: 18px; }
 .um-agent-step-dot { width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
-.um-agent-step-label { flex: 0 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.um-agent-step-label { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.um-agent-step-group[open] > div .um-agent-step-label { white-space: normal; overflow-wrap: anywhere; }
 .um-agent-step-detail { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
 .um-agent-step[data-step-status='queued'] .um-agent-step-icon { opacity: .55; }
 .um-agent-step[data-step-status='failed'] .um-agent-step-icon { color: var(--um-color-danger); }

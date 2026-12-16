@@ -1,3 +1,4 @@
+import { QueuedMessages } from '@/components/QueuedMessages';
 import { focusComposerInput } from '@/lib/composerFocus';
 import { getLocale, t, useLocale } from '@/i18n';
 import { XiaoYuComposerMark } from '@/components/XiaoYuComposerMark';
@@ -271,7 +272,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
   const studyMessagesRef = useRef<HTMLDivElement>(null);
 
   const {
-    bot, messages, loading, waitingForReply, thinkingStage, generatingIds, isComposing, initialized, skillOpen,
+    bot, messages, loading, waitingForReply, thinkingStage, queuedTexts, generatingIds, isComposing, initialized, skillOpen,
     sessions, activeSessionId, sessionOpen, chatWidth, dragging, hasConversation, conversationId, taskList,
     scrollRef, bindScrollPane, getLatestScrollTop, scrollToStart, followNextReply, scrollToLatest, projectId, setProjectId,
     setSkillOpen, setSessionOpen, setIsComposition, setSessions,
@@ -365,7 +366,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
   }, [conversationId, messages]);
 
   const noteMentions = useNoteMentions({
-    enabled: enableNoteMentions, disabled: loading, botId: bot?.id, conversationId,
+    enabled: enableNoteMentions, disabled: usingStudyDraft && loading, botId: bot?.id, conversationId,
     input, setInput, textareaRef: nativeInputRef, onMissingConversation: recoverMissingConversation,
   });
   useLayoutEffect(() => { noteMentionsRef.current = noteMentions; }, [noteMentions]);
@@ -538,7 +539,8 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
   const quotaExhausted = aiUsage && !aiUsage.unlimited && aiUsage.remaining === 0;
   const quotaLow = aiUsage && !aiUsage.unlimited && aiUsage.remaining !== null && aiUsage.remaining > 0 && aiUsage.remaining <= 5;
   const compactComposer = appearance === 'native';
-  const canSend = !loading && !!bot && (workbench?.canSend ?? true) && !workbench?.closedBook;
+  const queue = <QueuedMessages queuedTexts={queuedTexts} />;
+  const canSend = (!loading || !usingStudyDraft) && !!bot && (workbench?.canSend ?? true) && !workbench?.closedBook;
   const sendDraft = () => {
     if (!canSend || !input.trim()) return;
     if (showWorkbenchStudy) followNextReply();
@@ -588,7 +590,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
   };
   const compactSendButton = <button type="button" className="um-agent-compact-send" disabled={!canSend || !input.trim()}
     onClick={sendDraft} aria-label={t('发送消息')}>
-    <span aria-hidden="true">{loading ? <Spinner size={18} className="animate-spin motion-reduce:animate-none" /> : <ArrowUp size={18} weight="bold" />}</span>
+    <span aria-hidden="true">{loading && !input.trim() ? <Spinner size={18} className="animate-spin motion-reduce:animate-none" /> : <ArrowUp size={18} weight="bold" />}</span>
   </button>;
   const quotaText = quotaError ? t('AI 额度暂时无法读取，请稍后查看。') : !aiUsage ? t('正在读取 AI 额度…') : aiUsage.unlimited ? t('AI 问答不限次数') : (
     (aiUsage.configured ? t('本周 AI 剩余 {0} 次', { 0: aiUsage.base_remaining }) : t('基础周额度待配置'))
@@ -638,6 +640,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
     : landingShortcuts;
 
   const nativeComposer = <>
+    {queue}
     {noteMentions.panel}
     <div ref={composerFrameRef} data-composer-focus onClick={focusComposerInput} data-tour={inputTourClass} className={cn('um-agent-composer um-agent-compact-composer', showLandingXiaoyu && 'um-agent-roomy-composer relative')}>
       {showLandingXiaoyu && <XiaoYuComposerMark />}
@@ -646,7 +649,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
         onCompositionStart={() => setIsComposition(true)} onCompositionEnd={() => setIsComposition(false)}
         onKeyDown={event => { if (noteMentions.onKeyDown(event, isComposing)) return; if (shouldSend(event) && !isComposing && !event.nativeEvent.isComposing && canSend && input.trim()) { event.preventDefault(); sendDraft(); } }}
         placeholder={chatPlaceholder} aria-label={t('和{0}对话', { 0: botDisplayName })}
-        disabled={!bot || workbench?.canSend === false || (!mobileLayout && loading)} />
+        disabled={!bot || workbench?.canSend === false} />
       <footer>{quotaIndicator}{compactSendButton}</footer>
     </div>
     {quotaContact}
@@ -737,7 +740,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
                   placeholder={placeholder}
                   autoComplete="off"
                   className="w-full bg-transparent border-none resize-none text-sm px-4 py-3 placeholder:text-muted-foreground/55 focus:outline-none min-h-[64px]"
-                  disabled={loading}
+                  disabled={!bot}
                 />
                 <div className="flex items-center justify-end gap-1.5 px-3 py-2">
                   <Popover open={skillOpen} onOpenChange={setSkillOpen}>
@@ -776,11 +779,11 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
                   )}
                   <Button
                     onClick={() => doSend(input)}
-                    disabled={loading || !input.trim()}
+                    disabled={!bot || !input.trim()}
                     size="icon"
                     className="rounded-lg h-8 w-8 bg-foreground text-background shadow-none um-motion-control active:scale-[0.98] transition-[color,background-color,border-color,opacity,transform,scale] duration-150 shrink-0 hover:opacity-90"
                   >
-                    {loading ? <Spinner className="h-3.5 w-3.5 animate-spin" /> : <PaperPlaneTilt className="h-3.5 w-3.5" />}
+                    {loading && !input.trim() ? <Spinner className="h-3.5 w-3.5 animate-spin" /> : <PaperPlaneTilt className="h-3.5 w-3.5" />}
                   </Button>
                 </div>
               </div>
@@ -906,7 +909,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
           return <ChatBubble generatedImages native={appearance === 'native'} key={msg._id || i} msg={showWorkbenchStudy ? lessonMessageForDisplay(msg) : msg}
             isUser={msg.role === 'user'} index={i} streaming={msg.streaming} markdownComponents={markdownComponents} />;
         })}
-        {appearance === 'native' && waitingForReply && !taskList?.items.some(task => task.status === 'running' || task.status === 'queued') && (
+        {appearance === 'native' && waitingForReply && (
           <ThinkingStatus key={conversationId} thinkingStage={thinkingStage} quiet={!!taskList?.items.length} />
         )}
         {appearance !== 'native' && loading && (
@@ -990,6 +993,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
           {!useMobileDock && !workbench?.closedBook && <div className={cn("shrink-0 px-6 pb-4 pt-2", appearance === 'native' && 'um-agent-chat-input',
             showWorkbenchStudy && 'um-zen-composer')}>
             <div className="mx-auto max-w-[740px]">
+              {queue}
               {compactComposer && noteMentions.panel}
               <div ref={compactComposer ? composerFrameRef : undefined} data-composer-focus onClick={focusComposerInput} data-tour={inputTourClass} className={compactComposer ? 'um-agent-composer um-agent-compact-composer' : 'rounded-2xl border border-border bg-white shadow-[0_2px_12px_rgba(0,0,0,0.06),0_0_0_1px_rgba(0,0,0,0.02)] overflow-hidden focus-within:border-primary/40 focus-within:ring-1 focus-within:ring-primary/20 transition-all'}>
                 {!compactComposer && noteMentions.panel}
@@ -1003,7 +1007,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
                   aria-label={t('和{0}对话', { 0: botDisplayName })}
                   autoComplete="off"
                   className={cn('w-full bg-transparent border-none resize-none text-sm px-4 py-2 placeholder:text-muted-foreground/55 focus:outline-none min-h-[36px]', compactComposer && 'scrollbar-none')}
-                  disabled={loading || workbench?.canSend === false}
+                  disabled={(loading && usingStudyDraft) || workbench?.canSend === false}
                 />
                 <div className="um-agent-composer-actions flex items-center justify-end gap-1.5 px-2.5 py-1.5">
                   {!compactComposer && <Popover open={skillOpen} onOpenChange={setSkillOpen}>
@@ -1044,7 +1048,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
                   {quotaIndicator}
                   {compactComposer ? compactSendButton : <Button aria-label={t('发送消息')} onClick={sendDraft} disabled={!canSend || !input.trim()} size="icon"
                     className="um-agent-send rounded-full h-9 w-9 bg-primary text-primary-foreground shadow-none um-motion-control active:scale-[0.98] transition-[color,background-color,border-color,opacity,transform,scale] duration-150 shrink-0 hover:opacity-90">
-                    {loading ? <Spinner className="h-4 w-4 animate-spin" /> : <ArrowUp className="h-4 w-4" />}
+                    {loading && !input.trim() ? <Spinner className="h-4 w-4 animate-spin" /> : <ArrowUp className="h-4 w-4" />}
                   </Button>}
                 </div>
               </div>
@@ -1161,17 +1165,18 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
           </div>
 
           <div className="shrink-0 px-3 pb-3 pt-2">
+            {queue}
             <div className="rounded-2xl border border-border bg-white shadow-[0_2px_12px_rgba(0,0,0,0.06),0_0_0_1px_rgba(0,0,0,0.02)] overflow-hidden focus-within:border-primary/40 focus-within:ring-1 focus-within:ring-primary/20 transition-all">
               <textarea
                 value={input}
                 onChange={e => setInput(e.target.value)}
                 onCompositionStart={() => setIsComposition(true)}
                 onCompositionEnd={() => setIsComposition(false)}
-                onKeyDown={e => { if (shouldSend(e) && !isComposing && !e.nativeEvent.isComposing) { e.preventDefault(); doSend(input); } }}
+                onKeyDown={e => { if (shouldSend(e) && !isComposing && !e.nativeEvent.isComposing && input.trim()) { e.preventDefault(); doSend(input); } }}
                 placeholder={chatPlaceholder}
                 autoComplete="off"
                 className="w-full bg-transparent border-none resize-none text-sm px-4 py-3 placeholder:text-muted-foreground/45 focus:outline-none min-h-[80px]"
-                disabled={loading}
+                disabled={!bot}
               />
               <div className="flex items-center gap-1.5 px-3 py-2 border-t border-border/30">
                 <Popover open={skillOpen} onOpenChange={setSkillOpen}>
@@ -1209,9 +1214,9 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
                   </Tooltip>
                 )}
                 <div className="flex-1" />
-                <Button onClick={() => doSend(input)} disabled={loading || !input.trim()} size="icon"
+                <Button onClick={() => doSend(input)} disabled={!bot || !input.trim()} size="icon"
                   className="rounded-xl h-9 w-9 bg-foreground text-background shadow-none um-motion-control active:scale-[0.98] transition-[color,background-color,border-color,opacity,transform,scale] duration-150 shrink-0 hover:opacity-90">
-                  {loading ? <Spinner className="h-4 w-4 animate-spin" /> : <PaperPlaneTilt className="h-4 w-4" />}
+                  {loading && !input.trim() ? <Spinner className="h-4 w-4 animate-spin" /> : <PaperPlaneTilt className="h-4 w-4" />}
                 </Button>
               </div>
             </div>

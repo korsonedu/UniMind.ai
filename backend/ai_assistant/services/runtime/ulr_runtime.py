@@ -72,6 +72,7 @@ from .workbench_grounding import (WORKBENCH_TOOL_NAMES, include_workbench_tools,
 from .project_file_tools import PROJECT_FILE_TOOL, PROGRESS_TTL, DocumentDraft, execute_project_file
 
 
+FILE_REQUEST_LIMIT = 48
 PROGRESS_TOOL = 'record_learning_progress'
 STRATEGY_TOOL = 'manage_learning_strategies'
 TASK_TOOL = 'manage_learning_tasks'
@@ -946,7 +947,7 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
     switched_group = False
     request_limit = policy['max_requests']
     # Productive file rounds renew the window. Every provider call still consumes time and tokens.
-    max_requests = 48 if draft else request_limit
+    max_requests = FILE_REQUEST_LIMIT if draft else request_limit
     for index in range(max_requests + exercise_only + 1):
         if index == request_limit + exercise_only and not card_reply:
             if draft and draft.data:
@@ -1011,7 +1012,18 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
                 offered = [*readers, *(tool for tool in offered if tool['function']['name'] not in WORKBENCH_TOOL_NAMES)]
             offered = sorted(offered, key=lambda tool: tool['function']['name'] != 'find_learning_tools')
             offered = [PROJECT_FILE_TOOL, *offered][:8]
-        if last_request and file_in_progress and PROJECT_FILE_TOOL in offered:
+        if (last_request and not card_reply and draft and draft.data.get('blocks')
+                and not (project_change or stopped_verifications or program_phase or standalone_artifact)):
+            # A confirmed save supplies the final reply. Never force a partial draft to disk.
+            reply_only = False
+            offered = [{'type': 'function', 'function': {
+                'name': 'project_file', 'description': '仅在正文完整时保存当前 Word 草稿。未完成时保留草稿，不调用。',
+                'parameters': {'type': 'object', 'additionalProperties': False, 'required': ['action', 'path'],
+                               'properties': {'action': {'type': 'string', 'enum': ['finalize_document']},
+                                              'path': {'type': 'string', 'enum': [draft.data['path']]}}},
+            }}]
+            advertised_programs = []
+        elif last_request and file_in_progress and PROJECT_FILE_TOOL in offered:
             offered = [tool for tool in offered if tool == PROJECT_FILE_TOOL or tool['function']['name'] in WORKBENCH_TOOL_NAMES]
             advertised_programs = []
         if defer_discovery:

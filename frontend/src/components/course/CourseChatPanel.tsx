@@ -1,3 +1,4 @@
+import { QueuedMessages } from '@/components/QueuedMessages';
 import { ProtectedImage } from '@/components/ProtectedImage';
 import { t, useLocale } from '@/i18n';
 import { memo, useContext, useEffect, useRef, useState, type RefObject } from 'react';
@@ -70,7 +71,7 @@ function CourseChatSession({ courseId, videoRef, onSeek, mode, visible, onModeCh
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const floating = mode === 'floating';
   const { setBot, setInitialized, groupIntoSessions, setSessions, handleLoadSession,
-    conversationId, input, setInput, messages, loading, initialized, bindScrollPane, scrollToLatest, doSend,
+    conversationId, input, setInput, messages, loading, queuedTexts, initialized, bindScrollPane, scrollToLatest, doSend,
     handleReset, sessions, handleRefreshSessions,
     coursePosition, setCoursePosition } = useAgentConversation({
     courseId,
@@ -165,7 +166,7 @@ function CourseChatSession({ courseId, videoRef, onSeek, mode, visible, onModeCh
     setInput(text);
   };
   const send = (text: string, fromDraft = false) => {
-    if (!text.trim() || loading || !initialized) return;
+    if (!text.trim() || !initialized) return;
     const snapshot = fromDraft && draftRef.current ? draftRef.current : freeze();
     updateDraft(snapshot);
     if (!snapshot.visual && !snapshot.textOnly) {
@@ -257,25 +258,26 @@ function CourseChatSession({ courseId, videoRef, onSeek, mode, visible, onModeCh
                 </div>}
               </div>;
             })}
+            <QueuedMessages queuedTexts={queuedTexts} />
             {loading && !messages.some(message => message.streaming) && <p className="um-course-chat-status" role="status">{t('小宇正在查看课程内容…')}</p>}
           </div>
         </AgentReplyContext.Provider>
         {draft?.visual && <CourseVisualPreview visual={draft.visual} />}
         {draft?.error && <div className="um-course-visual-error" role="alert"><p>{draft.error}</p>
-          {draft.textOnly ? <p>{t('已选择仅用讲稿提问。')}</p> : <button type="button" disabled={loading} onClick={() => { if (draftRef.current) updateDraft({ ...draftRef.current, textOnly: true }); }}>{t('仅用讲稿提问')}</button>}
+          {draft.textOnly ? <p>{t('已选择仅用讲稿提问。')}</p> : <button type="button" onClick={() => { if (draftRef.current) updateDraft({ ...draftRef.current, textOnly: true }); }}>{t('仅用讲稿提问')}</button>}
         </div>}
         <form className="um-course-chat-composer" onSubmit={event => { event.preventDefault(); send(input, true); }}>
           {input.trim() && <div className="um-course-chat-fragment"><span><Clock size={14} />{selectedPosition !== null
             ? t('已固定 {0}–{1}', { 0: formatDuration(Math.max(0, selectedPosition - 30)), 1: formatDuration(selectedPosition + 30) })
             : t('未选择提问片段')}</span>
             <div>{input.trim() && selectedPosition !== null && <button type="button" disabled={loading} onClick={() => onSeek(Math.max(0, selectedPosition - 30))}>{t('回看')}</button>}
-              <button type="button" disabled={loading || !input.trim()} onClick={() => { updateDraft(freeze()); }}>{t('改问当前片段')}</button></div>
+              <button type="button" disabled={!input.trim()} onClick={() => { updateDraft(freeze()); }}>{t('改问当前片段')}</button></div>
           </div>}
           <div className="um-course-chat-field">
-            <textarea ref={composerRef} value={input} onChange={event => editDraft(event.target.value)} disabled={loading} aria-label={t('向小宇提问')} placeholder={t('问问这段课程…')} rows={2}
+            <textarea ref={composerRef} value={input} onChange={event => editDraft(event.target.value)} aria-label={t('向小宇提问')} placeholder={t('问问这段课程…')} rows={2}
               onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && (sendShortcut === 'enter' || event.ctrlKey || event.metaKey)) { event.preventDefault(); send(input, true); } }} />
             <div className="um-course-chat-send-row">
-              <button type="submit" disabled={loading || !input.trim() || (!draft?.visual && !draft?.textOnly)} aria-label={t('发送课程问题')}><ArrowUp size={18} /></button></div>
+              <button type="submit" disabled={!input.trim() || (!draft?.visual && !draft?.textOnly)} aria-label={t('发送课程问题')}><ArrowUp size={18} /></button></div>
           </div>
         </form>
         {messages.length > 0 && <footer className="um-course-chat-footer">{floating && <button type="button" className="um-course-chat-details" onClick={() => setExpanded(value => !value)}>{expanded ? t('收起本次对话') : t('展开本次对话')}</button>}<button className="um-course-chat-new" type="button" disabled={loading} onClick={() => { updateDraft(null); draftTextRef.current = ''; setInput(''); handleReset(false); }}><ArrowCounterClockwise size={13} />{t('新对话')}</button></footer>}

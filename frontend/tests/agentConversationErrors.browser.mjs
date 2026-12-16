@@ -269,3 +269,73 @@ test('a visual tool round and a retried draft both keep the earlier explanation'
   const replies = (await state()).messages.filter(row => row.role === 'assistant' && !row.toolStep);
   assert.deepEqual(replies.map(row => [row._id, row.id, row.content]), [[assistantId, 42, final]]);
 });
+
+test('queued turns keep their order and context without clearing a newer draft', async () => {
+  await send();
+  await page.waitForFunction(() => window.requests.length === 1);
+  await page.evaluate(() => {
+    for (const text of ['第二条', '第三条']) {
+      window.extraPayload = { workbench_source_ids: [text] };
+      window.chat.setInput(text);
+      void window.chat.doSend(text);
+    }
+    window.extraPayload = {};
+    window.chat.setInput('还在输入');
+  });
+  await page.waitForFunction(() => window.chat.queuedTexts?.length === 2);
+  assert.equal(await page.evaluate(() => window.requests.length), 1);
+  for (let i = 0; i < 3; ++i) {
+    await page.waitForFunction(n => window.requests.length === n, i + 1);
+    await page.evaluate(i => window.requests[i].controller.enqueue(new TextEncoder().encode(
+      'data: ' + JSON.stringify({done: true, full_content: '回复' + i, message_id: 50 + i}) + '\n\n')), i);
+  }
+  await finish();
+  const result = await state();
+  assert.equal(result.draft, '还在输入');
+  assert.deepEqual(result.messages.map(row => row.content), ['原问题', '回复0', '第二条', '回复1', '第三条', '回复2']);
+  const sent = await page.evaluate(() => window.requests.map(r => JSON.parse(r.init.body)));
+  assert.deepEqual(sent.slice(1).map(body => body.workbench_source_ids), [['第二条'], ['第三条']]);
+  assert.equal(new Set(sent.map(body => body.request_id)).size, 3);
+});
+
+test('a pending receipt recovers the same answer without a second POST', async () => {
+  await send();
+  await page.waitForFunction(() => window.requests.length === 1);
+  const id = await page.evaluate(() => {
+    window.receipt = {status: 'completed', response: {done: true, conversation_id: window.chat.conversationId,
+      full_content: '原回复', message_id: 60}};
+    return JSON.parse(window.requests[0].init.body).request_id;
+  });
+  await emit({done: true, is_error: true, pending_request_id: id});
+  await finish();
+  assert.deepEqual((await state()).messages.map(row => row.content), ['原问题', '原回复']);
+  assert.deepEqual((await state()).errors, []);
+  assert.equal(await page.evaluate(() => window.requests.length), 1);
+});
+
+test('a new turn waits for the remote receipt and keeps its own request ID', async () => {
+  const previous = await page.evaluate(() => {
+    const id = crypto.randomUUID();
+    window.receipt = {status: 'pending'};
+    window.chat.handleLoadSession(window.chat.groupIntoSessions([{
+      role: 'user', id: 21, content: '上一个问题', conversation_id: 'remote', metadata: {runtime_request_id: id},
+    }])[0]);
+    return id;
+  });
+  await page.waitForFunction(() => window.chat.conversationId === 'remote');
+  await send();
+  await page.waitForFunction(() => window.requests.length === 1);
+  await emit({done: true, is_error: true, pending_request_id: previous});
+  await page.evaluate(() => {
+    window.receipt = {status: 'completed', response: {done: true, user_message: {message_id: 21},
+      conversation_id: 'remote', full_content: '上一个回复', message_id: 22}};
+  });
+  await page.waitForFunction(() => window.requests.length === 2);
+  const ids = await page.evaluate(() => window.requests.map(r => JSON.parse(r.init.body).request_id));
+  assert.equal(ids[0], ids[1]);
+  assert.notEqual(ids[0], previous);
+  await page.evaluate(() => window.requests[1].controller.enqueue(new TextEncoder().encode(
+    'data: {"done":true,"message_id":24,"full_content":"新回复"}\n\n')));
+  await finish();
+  assert.deepEqual((await state()).messages.map(row => row.content), ['上一个问题', '上一个回复', '原问题', '新回复']);
+});
