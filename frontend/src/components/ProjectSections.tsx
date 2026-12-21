@@ -80,8 +80,14 @@ export default function ProjectSections({ controls, onCreateProject, children }:
   return <>
     <div className="um-agent-section-label">
       <span className="flex-1">{t('项目')}</span>
-      <button className="um-agent-icon-button" aria-label={t('新建分区')} title={t('新建分区')}
-        disabled={controls.error || pending} onClick={() => setEditing({ name: '' })}><Folders size={16} /></button>
+      {mobile ? <button className="um-agent-icon-button" aria-label={t('新建分区')} title={t('新建分区')}
+        disabled={controls.error || pending} onClick={() => setEditing({ name: '' })}><Folders size={16} /></button> :
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild><button className="um-agent-icon-button" aria-label={t('更多项目操作')} title={t('更多项目操作')} disabled={controls.error || pending}><DotsThree size={18} /></button></DropdownMenuTrigger>
+          <DropdownMenuContent className="um-native-menu" align="start">
+            <DropdownMenuItem onSelect={() => setEditing({ name: '' })}><Folders size={15} />{t('新建分区')}</DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>}
       <button className="um-agent-icon-button" aria-label={t('创建项目')} title={t('创建项目')}
         disabled={controls.error || pending} onClick={() => onCreateProject()}><Plus size={15} /></button>
     </div>

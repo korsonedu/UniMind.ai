@@ -424,6 +424,8 @@ class AIChatView(APIView):
                 **learning_activity_metadata(request, conversation_id),
                 'ui_language': request_language(request),
             }
+            if workbench_grounding and workbench_grounding.sources:
+                metadata['workbench_attachments'] = workbench_grounding.message_attachments
             if external_video_context:
                 metadata['external_video_context'] = external_video_context
             user_msg = AIChatMessage.objects.create(
@@ -638,6 +640,8 @@ class AIChatStreamView(APIView):
                 **learning_activity_metadata(request, conversation_id),
                 'ui_language': request_language(request),
             }
+            if workbench_grounding and workbench_grounding.sources:
+                metadata['workbench_attachments'] = workbench_grounding.message_attachments
             if course_context:
                 metadata['course_context'] = course_context
             if external_video_context:

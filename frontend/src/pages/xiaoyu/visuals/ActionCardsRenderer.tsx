@@ -226,6 +226,7 @@ export const ActionCardsRenderer: React.FC<{ payload: ActionCardsPayload }> = ({
   })();
 
   if (!cards.length) return null;
+  const numberedTasks = replyMode === 'single' && cards.every((card, i) => card.title.startsWith(String(i + 1).padStart(2, '0') + ' '));
 
   return (
     <div className="um-visual-actions space-y-3">
@@ -274,7 +275,7 @@ export const ActionCardsRenderer: React.FC<{ payload: ActionCardsPayload }> = ({
       {(replyMode === 'single' || replyMode === 'multi' || replyMode === 'acknowledge') && (
         <div className="space-y-1">
           {cards.map((card, i) => {
-            const Icon = card.icon === 'review' ? null : ICON_MAP[card.icon] || TrendUp;
+            const Icon = numberedTasks || card.icon === 'review' ? null : ICON_MAP[card.icon] || TrendUp;
             const isCompleted = completedMap[card.action.url] || false;
             const isReply = card.action.type === 'reply';
             const isChosen = chosenUrl === card.action.url;
@@ -283,7 +284,7 @@ export const ActionCardsRenderer: React.FC<{ payload: ActionCardsPayload }> = ({
 
 
             // reply 类型：选择题样式（single/multi/acknowledge 共用）
-            if (isReply) {
+            if (isReply && !numberedTasks) {
               const replyIndex = cards.slice(0, i).filter(c => c.action.type === 'reply').length;
               const letter = String.fromCharCode(65 + (replyIndex % 26));
 
@@ -376,14 +377,15 @@ export const ActionCardsRenderer: React.FC<{ payload: ActionCardsPayload }> = ({
               );
             }
 
-            // 导航选项保留标题、说明和动作，缩短分隔线前的留白。
             return (
               <button
                 key={i}
                 onClick={() => handleClick(card)}
+                disabled={isReply && isLocked}
+                aria-pressed={isReply ? isChosen : undefined}
                 className={cn(
                   'um-visual-choice group w-full flex items-start gap-2.5 px-3 py-2.5 text-left',
-                  'border-b border-border/40 last:border-0',
+                  numberedTasks ? 'items-center rounded-lg border border-border/50' : 'border-b border-border/40 last:border-0',
                   isCompleted && 'opacity-70',
                 )}
               >
@@ -398,7 +400,7 @@ export const ActionCardsRenderer: React.FC<{ payload: ActionCardsPayload }> = ({
                     )}
                   </div>
                 )}
-                <div className="flex-1 min-w-0">
+                <div className={cn("flex-1 min-w-0", numberedTasks && "grid grid-cols-[1fr_auto] items-center gap-x-3")}>
                   <div className="flex items-center gap-1.5">
                     <span className={cn(
                       'text-[13px] font-medium',
@@ -411,7 +413,7 @@ export const ActionCardsRenderer: React.FC<{ payload: ActionCardsPayload }> = ({
                         {t('已完成')}</span>
                     )}
                   </div>
-                  <p className="text-[12px] text-foreground/40 leading-normal line-clamp-2">
+                  <p className={cn("text-[12px] leading-normal line-clamp-2", numberedTasks ? "col-start-1 row-start-2 text-muted-foreground" : "text-foreground/40")}>
                     {card.description}
                   </p>
                   <div className={cn(
@@ -419,8 +421,9 @@ export const ActionCardsRenderer: React.FC<{ payload: ActionCardsPayload }> = ({
                     isCompleted
                       ? 'text-emerald-600/50'
                       : 'text-foreground/30 group-hover:text-foreground/50',
+                    numberedTasks && 'col-start-2 row-start-1 row-span-2 text-xs text-[var(--um-color-accent)] group-hover:text-[var(--um-color-accent-hover)]',
                   )}>
-                    {isCompleted ? t('再次练习') : card.action.label}
+                    {isCompleted && !isReply ? t('再次练习') : card.action.label}
                     {Icon && <ArrowRight className="h-2.5 w-2.5 transition-transform group-hover:translate-x-0.5" />}
                   </div>
                 </div>

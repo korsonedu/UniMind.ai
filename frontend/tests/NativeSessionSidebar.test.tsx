@@ -11,8 +11,8 @@ import { setLocale } from '@/i18n';
 setLocale('zh-CN');
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
-const project = { id: 91, name: '金融数学', instructions: '', section_id: null };
-const secondProject = { id: 92, name: '计量经济学', instructions: '', section_id: null };
+const project = { id: 91, name: '金融数学', instructions: '', section_id: null, has_knowledge_graph: true };
+const secondProject = { id: 92, name: '计量经济学', instructions: '', section_id: null, has_knowledge_graph: true };
 const blockSession: ConversationSession = {
   id: 11, conversationId: 'block-11', projectId: 91, label: '已有知识块对话', lastTime: '', messages: [],
 };
@@ -140,7 +140,7 @@ describe('NativeSessionSidebar', () => {
     };
     const { onSelect, onOpenProjectGraph, projectControls } = renderSidebar({ projectNavigation: navigation });
     const directory = within(screen.getByRole('region', { name: '项目：金融数学' }));
-    const graph = directory.getByRole('button', { name: '知识结构图谱' });
+    const graph = directory.getByRole('button', { name: '知识图谱' });
     const general = directory.getByRole('button', { name: '项目通用对话' });
     expect(directory.getAllByRole('listitem')).toEqual([graph.closest('li'), general.closest('li')]);
     expect(graph.getAttribute('aria-current')).toBe('page');
@@ -148,14 +148,19 @@ describe('NativeSessionSidebar', () => {
     expect(directory.queryByText('已有知识块对话')).toBeNull();
 
     fireEvent.click(graph);
-    fireEvent.click(directory.getByRole('button', { name: '进入项目：金融数学' }));
+    const name = directory.getByRole('button', { name: '进入项目：金融数学' });
+    fireEvent.click(name);
+    expect(directory.queryByRole('button', { name: generalSession.label })).toBeNull();
+    fireEvent.click(name);
     fireEvent.click(general);
-    expect(navigation.onOpenGraph).toHaveBeenCalledTimes(2);
+    expect(navigation.onOpenGraph).toHaveBeenCalledTimes(1);
     expect(onSelect).toHaveBeenCalledExactlyOnceWith(generalSession);
 
     const secondDirectory = within(screen.getByRole('region', { name: '项目：计量经济学' }));
-    fireEvent.click(secondDirectory.getByRole('button', { name: '知识结构图谱' }));
+    expect(secondDirectory.queryByRole('button', { name: '知识图谱' })).toBeNull();
     fireEvent.click(secondDirectory.getByRole('button', { name: '进入项目：计量经济学' }));
+    expect(directory.getByRole('button', { name: generalSession.label })).toBeTruthy();
+    fireEvent.click(secondDirectory.getByRole('button', { name: '知识图谱' }));
     expect(onOpenProjectGraph).toHaveBeenNthCalledWith(1, secondProject.id);
     expect(onOpenProjectGraph).toHaveBeenNthCalledWith(2, secondProject.id);
     expect(projectControls.open).not.toHaveBeenCalled();
@@ -167,7 +172,7 @@ describe('NativeSessionSidebar', () => {
     };
     renderSidebar({ sessions: [], projectNavigation: navigation });
     const directory = within(screen.getByRole('region', { name: '项目：金融数学' }));
-    const graph = directory.getByRole('button', { name: '知识结构图谱' });
+    const graph = directory.getByRole('button', { name: '知识图谱' });
     expect(directory.getAllByRole('listitem')).toEqual([graph.closest('li')]);
     fireEvent.click(graph);
     expect(navigation.onOpenGraph).toHaveBeenCalledTimes(1);

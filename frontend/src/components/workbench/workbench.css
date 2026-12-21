@@ -179,6 +179,9 @@ button.um-wb-dropzone:hover:not(:disabled):not([aria-disabled='true']) { color: 
 }
 
 .um-wb-chunk-label { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; color: var(--um-color-accent); font-weight: var(--um-weight-semibold); font-variant-numeric: tabular-nums; }
+.um-wb-chunk-label .um-agent-icon-button { width: 24px; height: 24px; margin-block: -3px; margin-inline-start: auto; color: inherit; }
+.um-wb-reader-heading .um-agent-icon-button { margin-block: -5px; }
+.um-wb-reader-heading .um-agent-icon-button:disabled { opacity: .35; cursor: default; }
 .um-wb-chunk h3 { font-weight: var(--um-weight-semibold); margin-top: 5px; }
 .um-wb-chunk p { margin-top: 6px; white-space: pre-wrap; line-height: 1.65; }
 .um-wb-chunk mark { background: color-mix(in srgb, var(--um-color-warning) 25%, transparent); color: inherit; border-radius: 2px; }

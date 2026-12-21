@@ -1,8 +1,10 @@
 import { ProtectedImage } from '@/components/ProtectedImage';
 import { t, useLocale } from '@/i18n';
 import { NoteAttachments } from '@/pages/notes/NoteMentions';
+import { ProjectSourceChip, type ProjectAttachment } from './workbench/ProjectSourceChip';
 import React, { useState, useCallback, useContext, useId, useMemo } from 'react';
-import { CaretDown, Sparkle, ThumbsUp, ThumbsDown } from '@phosphor-icons/react';
+import { CaretDown, Copy, DotsSixVertical, Sparkle, ThumbsUp, ThumbsDown } from '@phosphor-icons/react';
+import { CopyButton } from '@/components/ui/copy-button';
 import type { Components } from 'react-markdown';
 import { MarkdownContent } from '@/components/MarkdownContent';
 import { DarkroomImagePending, GeneratedImageBlock } from '@/components/GeneratedChatImage';
@@ -50,12 +52,15 @@ export interface ChatBubbleMessage {
   role: 'user' | 'assistant';
   content: string;
   id?: number;
+  _id?: string;
   feedback?: boolean | null;
   metadata?: Record<string, unknown>;
 }
 
 interface ChatBubbleProps {
+  children?: React.ReactNode;
   native?: boolean;
+  graphDrag?: boolean;
   msg: ChatBubbleMessage;
   isUser: boolean;
   isThinking?: boolean;
@@ -70,6 +75,7 @@ interface ChatBubbleProps {
 }
 
 const ChatBubble: React.FC<ChatBubbleProps> = React.memo(({
+  children,
   msg,
   isUser,
   isThinking = false,
@@ -80,6 +86,7 @@ const ChatBubble: React.FC<ChatBubbleProps> = React.memo(({
   streaming = false,
   generatedImages = false,
   native = false,
+  graphDrag = false,
   markdownComponents,
 }) => {
   useLocale();
@@ -117,7 +124,9 @@ const ChatBubble: React.FC<ChatBubbleProps> = React.memo(({
     : undefined, [isUser, isThinking, workbench, citations, assets, streaming, generatedImages, markdownComponents]);
   const imageStream = generatedImages && streaming && !isUser ? generatedImageStream(msg.content) : null;
 
+  const attachments = msg.metadata?.workbench_attachments as ProjectAttachment[] | undefined;
   const showFeedback = !isUser && !isThinking && msg.content && msg.id;
+  const showCopy = native && !isUser && !isThinking && !streaming && !!msg.content.trim();
   const file = msg.metadata?.project_file_receipt as { project_id?: number; folder_id?: string; path?: string } | undefined;
   const filePath = !isUser && !isThinking && !streaming && typeof file?.path === 'string' ? file.path : '';
   const bridge = window.unimindDesktop?.projectFiles;
@@ -130,6 +139,7 @@ const ChatBubble: React.FC<ChatBubbleProps> = React.memo(({
 
   return (
     <div
+      data-reply-cards={children ? '' : undefined}
       className={cn("flex w-full group", native && 'um-native-chat-bubble', compact ? "gap-0" : "gap-2", isUser ? "flex-row-reverse" : "flex-row")}
       style={{ animationDelay: `${Math.min(index * 40, 200)}ms` }}
       onMouseEnter={() => setHover(true)}
@@ -146,7 +156,8 @@ const ChatBubble: React.FC<ChatBubbleProps> = React.memo(({
       )}
       <CitationHighlightProvider hoveredKey={hoveredCitationKey} onHoverChange={setHoveredCitationKey}>
         <div className={cn("flex flex-col max-w-[85%]", isUser ? "items-end" : "items-start")}>
-          <div data-native-message={native ? (isUser ? 'user' : 'assistant') : undefined} className={cn(
+          <div data-message-key={native && !streaming ? msg.id ?? msg._id ?? index : undefined}
+            data-native-message={native ? (isUser ? 'user' : 'assistant') : undefined} className={cn(
             "w-fit um-motion-surface animate-in fade-in duration-[180ms] ease-out",
             compact
               ? "px-3 py-1.5 text-[13px] leading-[1.65]"
@@ -192,6 +203,9 @@ const ChatBubble: React.FC<ChatBubbleProps> = React.memo(({
               {openFile && <button type="button" className="um-agent-button underline" onClick={openFile}>{t('打开文件')}</button>}
             </div>
           )}
+          {isUser && !!attachments?.length && <div className="mt-1.5 flex max-w-full flex-wrap justify-end gap-1.5">
+            {attachments.map(source => <ProjectSourceChip key={source.id} source={source} />)}
+          </div>}
           {isUser && <NoteAttachments attachments={msg.metadata?.note_attachments} />}
           {!isUser && !isThinking && <NoteSources sources={msg.metadata?.note_sources} content={msg.content} />}
           {workbench && citations.length > 0 && (
@@ -260,13 +274,20 @@ const ChatBubble: React.FC<ChatBubbleProps> = React.memo(({
             </div>
           )}
 
+          {children}
+
           {/* Feedback row — 始终占位，hover 时显示，避免 layout shift */}
-          <div className={cn(
+          {!(native && isUser) && <div className={cn(
             "flex items-center gap-0.5 mt-0.5 h-5 transition-opacity duration-150",
             showFeedback && hover ? "opacity-100" : "opacity-0 pointer-events-none",
-            native && showFeedback && 'um-agent-feedback',
+            native && (showFeedback || showCopy) && 'um-agent-feedback',
           )}>
+            {showCopy && graphDrag && <span className="kb-reply-grip" title={t('拖到画布')}><DotsSixVertical size={16} /></span>}
+            {showCopy && <CopyButton text={stripStreamingCitations(msg.content)} iconLabel={t('复制回答')}
+              label={<Copy aria-hidden="true" />} className="size-7 p-0 [&_svg]:size-3.5"
+              failureMessage={t('复制失败，请手动选中复制。')} />}
             <button
+              hidden={!showFeedback}
               onClick={() => handleFeedback(true)}
               className={cn(
                 "p-0.5 rounded transition-colors",
@@ -281,6 +302,7 @@ const ChatBubble: React.FC<ChatBubbleProps> = React.memo(({
               <ThumbsUp className="h-3 w-3" weight={feedback === true ? "fill" : "regular"} />
             </button>
             <button
+              hidden={!showFeedback}
               onClick={() => handleFeedback(false)}
               className={cn(
                 "p-0.5 rounded transition-colors",
@@ -294,7 +316,7 @@ const ChatBubble: React.FC<ChatBubbleProps> = React.memo(({
             >
               <ThumbsDown className="h-3 w-3" weight={feedback === false ? "fill" : "regular"} />
             </button>
-          </div>
+          </div>}
         </div>
       </CitationHighlightProvider>
     </div>

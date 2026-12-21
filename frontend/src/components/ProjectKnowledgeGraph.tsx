@@ -1,6 +1,6 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { useMutation, useMutationState, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowUp, ArrowsOutSimple, Scissors, X } from '@phosphor-icons/react';
+import { ArrowUp, ArrowsOutSimple, FadersHorizontal, X } from '@phosphor-icons/react';
 import { toast } from 'sonner';
 import { t, useLocale } from '@/i18n';
 import api from '@/lib/api';
@@ -14,31 +14,36 @@ import { queryKeys } from '@/lib/queryKeys';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useSystemStore } from '@/store/useSystemStore';
 import type { BuildRetention, GraphRechargeCompleteResult, KnowledgeTreeBuildDetail } from '@/types/knowledgeBuilder';
+import { ProjectBlockGrowthStatus } from './ProjectBlockChatHeader';
+import type { RenderRelated } from './useGraphLinks';
 import { BlockStudyDialog } from './BlockStudyDialog';
 import { GraphRechargeCapsule } from './GraphRechargeCapsule';
-import { KnowledgeBuilderGraph, type KnowledgeGraphReturn, type KnowledgeGraphViewport } from './KnowledgeBuilderGraph';
+import { KnowledgeBuilderGraph, type GraphNavigation, type KnowledgeGraphReturn } from './KnowledgeBuilderGraph';
 import { MorphButton } from '@/components/ui/morph-button';
 import { XiaoYuComposerMark } from './XiaoYuComposerMark';
 import '@/styles/knowledge-builder.css';
 import '@/styles/project-knowledge-graph.css';
 
 export function ProjectKnowledgeGraph({
-  buildId, project, mode = 'panel', onProposal, onLocateStage, onOpenBlockChat,
-  autoEnterEntryBlock, onEntryAutoEnterHandled, onRebuild, onRebuilt, viewportMemory, returnFocus,
+  buildId, project, mode = 'panel', onProposal, onLocateStage, onOpenBlockChat, onAskBlocks,
+  onRebuild, onRebuilt, viewportKey, returnFocus, graphSource, onSelectBlock, relatedChats, openedBlockIds, renderRelated, hasRelated, sidePanelOpen,
 }: {
   buildId: string;
   project: ProjectLearning;
   mode?: 'panel' | 'workbench';
   onProposal: () => void;
   onLocateStage?: (stageId: string) => void;
+  onAskBlocks?: (prompt: string) => void;
   onOpenBlockChat?: (blockId: number, block: AdaptedBlock) => void;
-  autoEnterEntryBlock?: boolean;
-  onEntryAutoEnterHandled?: () => void;
   onRebuild?: (build: KnowledgeTreeBuildDetail) => void;
   onRebuilt: (buildId: string) => void;
-  viewportMemory?: Map<string, KnowledgeGraphViewport>;
+  viewportKey?: string;
   returnFocus?: KnowledgeGraphReturn;
-}) {
+  openedBlockIds?: ReadonlySet<number>;
+  renderRelated?: RenderRelated;
+  hasRelated?: (id: number) => boolean;
+  sidePanelOpen?: boolean;
+} & GraphNavigation) {
   const locale = useLocale();
   const userId = useAuthStore(state => state.user?.id);
   const queryClient = useQueryClient();
@@ -65,7 +70,7 @@ export function ProjectKnowledgeGraph({
   });
   const knowledge = project.knowledge?.builder?.build_id === buildId ? project.knowledge : undefined;
   const stages = knowledge ? project.plan.stages : undefined;
-  const { blockProgress, pathBlockIds, stageByBlock, targetBlockIds } =
+  const { blockProgress, pathBlockIds, stageByBlock, stageTitleByBlock, targetBlockIds } =
     useMemo(() => getProjectGraphState(knowledge, stages), [knowledge, stages]);
   const workbench = mode === 'workbench';
   const canPlan = project.planning_enabled && tree?.status === 'COMPLETED';
@@ -85,7 +90,6 @@ export function ProjectKnowledgeGraph({
     if (document.activeElement instanceof HTMLElement && !document.activeElement.closest('.kb-feedback-composer')) {
       feedbackTrigger.current = document.activeElement;
     }
-    onEntryAutoEnterHandled?.();
     activeFeedback.current = target;
     setFeedback(target);
     setFeedbackExpanded(false);
@@ -159,12 +163,6 @@ export function ProjectKnowledgeGraph({
     </div>}
     {priority.isError && <p role="alert">{normalizeApiError(priority.error, t('知识块暂时无法优先生成，请重试。')).message}</p>}
   </div> : undefined;
-  const growth = streaming && <span className="um-project-graph-growth" role="status">
-    {t('后台生长中 {0}/{1} 块', {
-      0: tree.completed_blocks ?? tree.blocks.filter(item => (item.materialization_status ?? 'ready') === 'ready').length,
-      1: tree.planned_blocks ?? tree.blocks.length,
-    })}
-  </span>;
   const pathKey = !!pathBlockIds.size && <p className="um-work-project-graph-key">{t('当前项目路径中的知识块')}</p>;
   const submitScope = showScopeControls && <MorphButton type="button" className="um-agent-button um-agent-button-primary"
     disabled={!scopeChanged || !selectedBlocks.size}
@@ -176,8 +174,10 @@ export function ProjectKnowledgeGraph({
     } })} />;
   return <div className="um-work-project-graph" data-mode={mode}>
     {!workbench && pathKey}
-    <KnowledgeBuilderGraph tree={tree} centerInViewport={workbench} canvasControls={workbench} viewportMemory={viewportMemory} returnFocus={returnFocus}
+    <KnowledgeBuilderGraph tree={tree} centerInViewport={workbench} canvasControls={workbench} viewportKey={viewportKey} returnFocus={returnFocus}
       blockProgress={blockProgress} stageProgress={project.stage_progress} pathBlockIds={pathBlockIds}
+      relatedChats={relatedChats} graphSource={graphSource} onSelectBlock={onSelectBlock}
+      stageTitleByBlock={stageTitleByBlock} openedBlockIds={openedBlockIds} renderRelated={renderRelated} hasRelated={hasRelated} sidePanelOpen={sidePanelOpen}
       blockRetention={interest ? undefined : retention.data?.blocks} rechargedBlockIds={rechargedBlockIds}
       assessmentDueBlockIds={new Set(retention.data?.assessment_due_block_ids)}
       onRechargeBlock={blockId => openRecharge([blockId])}
@@ -185,19 +185,17 @@ export function ProjectKnowledgeGraph({
         closedBookBlockIds={retention.data?.assessment_due_block_ids}
         request={rechargeRequest} onOpen={openRecharge} onClose={() => setRechargeRequest(undefined)} onComplete={applyRecharge} />}
       headerLeftSlot={workbench ? <h1 className="um-project-graph-title" title={graphTitle}>{graphTitle}</h1> : undefined}
-      headerRightSlot={<>{growth}{workbench ? useFeedbackComposer && <button type="button"
-        className="um-agent-button um-project-graph-adjust" aria-label={t('调整方向')} title={t('调整方向')}
+      headerRightSlot={<><ProjectBlockGrowthStatus tree={tree} />{workbench ? useFeedbackComposer && <button type="button"
+        className="kb-icon-btn um-project-graph-adjust" aria-label={t('调整方向')} title={t('调整方向')}
         aria-expanded={feedback === null} onClick={() => openFeedback(null)}>
-        <Scissors size={16} aria-hidden="true" /><span>{t('调整方向')}</span>
-      </button> : <KnowledgeGraphAdjust tree={tree} onRebuilt={onRebuilt}
-        onBegin={autoEnterEntryBlock ? onEntryAutoEnterHandled : undefined} />}</>}
+        <FadersHorizontal size={18} aria-hidden="true" /><span>{t('调整方向')}</span>
+      </button> : <KnowledgeGraphAdjust tree={tree} onRebuilt={onRebuilt} />}</>}
       canvasStatus={canvasStatus}
-      autoEnterEntryBlock={autoEnterEntryBlock && !stopped} onEntryAutoEnterHandled={onEntryAutoEnterHandled}
       onPrioritizeBlock={preparing || streaming ? id => priority.mutate(id) : undefined}
       pendingPriorityBlockIds={pendingPriorityIds}
       cardMode={workbench ? showScopeControls ? 'scope' : 'study' : undefined}
-      onOpenBlockChat={onOpenBlockChat}
-      onAdjustBlock={useFeedbackComposer && streamingBuild && !showScopeControls ? openFeedback : undefined}
+      onOpenBlockChat={onOpenBlockChat} onAskBlocks={onAskBlocks}
+      onAdjustBlock={feedback !== undefined && !showScopeControls ? openFeedback : undefined}
       feedbackBlockId={feedback?.id}
       renderFeedback={useFeedbackComposer && feedback !== undefined ? (viewport, anchor) => <GraphFeedbackComposer
         key={feedback?.id ?? 'graph'} tree={tree} block={feedback} viewport={viewport} anchor={anchor}
@@ -369,7 +367,7 @@ export function KnowledgeGraphAdjust({ tree, onBegin, onRebuilt }: {
   if (!canAdjustGraph(tree)) return null;
 
   return <>
-    <button type="button" ref={toggleRef} className="um-agent-button um-project-graph-adjust"
+    <button type="button" ref={toggleRef} className="kb-icon-btn um-project-graph-adjust"
       aria-label={t('调整方向')} title={t('调整方向')} aria-expanded={editing} disabled={adjust.isPending}
       aria-controls={editing ? adjustmentId : undefined} onClick={() => {
         if (editing) closeForm();
@@ -379,7 +377,7 @@ export function KnowledgeGraphAdjust({ tree, onBegin, onRebuilt }: {
           setEditing(true);
         }
       }}>
-      <Scissors size={16} aria-hidden="true" /><span>{t('调整方向')}</span>
+      <FadersHorizontal size={18} aria-hidden="true" /><span>{t('调整方向')}</span>
     </button>
     {editing && <form id={adjustmentId} className="um-project-graph-adjustment" onSubmit={event => {
       event.preventDefault();

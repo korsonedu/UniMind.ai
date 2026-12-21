@@ -52,6 +52,11 @@ export const agentDemoScenes: DemoScene[] = [
 ];
 
 export const demoSceneForMessage = (message: string) => {
+  if (/总结|概括|摘要/.test(message)) return {
+    id: 'demo-summary', title: '资料总结', prompt: message,
+    tools: [{ name: 'search_workbench_sources', label: '查找资料要点', summary: '整理示例材料' }],
+    answer: '以债券定价为例，关键在于把未来收到的票息和本金折算到今天。\n\n在现金流不变的情况下，市场利率上升，债券价格就会下降。久期越长，对利率变化越敏感。',
+  };
   if (/练习|出题|做题|测一下|检验|检查理解/.test(message)) return agentDemoScenes[3];
   if (/图谱|知识图|知识.*关系|风险溢价|混在一起|连接/.test(message)) return agentDemoScenes[2];
   if (/债券|曲线|图像|画图|公式|收益率|利率.*价格/.test(message)) return agentDemoScenes[1];
@@ -68,5 +73,5 @@ export const buildDemoHistory = (day: string): Message[] => agentDemoScenes.flat
   }));
   return [{ ...base, id: 1000 + index * 10, role: 'user', content: scene.prompt }, ...steps,
     { ...base, id: 1005 + index * 10, role: 'assistant', content: '', metadata: { all_visuals: [visualTool.visual!] } },
-    { ...base, id: 1006 + index * 10, role: 'assistant', content: scene.id === 'demo-bond' ? '未来现金流不变，折现率越高，现值就越低。期限越长，价格通常越敏感。' : scene.id === 'demo-plan' ? '先巩固，再理解，最后用练习检查。你可以直接点击上面的安排开始。' : scene.id === 'demo-map' ? '先补齐「折现率 → 债券定价」，再理解风险溢价。颜色显示你当前的掌握程度。' : '先判断方向，再代入计算，最后解释原因。直接在这里作答，提交后逐题复盘。' }];
+    { ...base, id: 1006 + index * 10, role: 'assistant', content: scene.id === 'demo-bond' ? '未来现金流不变，折现率越高，现值就越低。期限越长，价格通常越敏感。' : scene.id === 'demo-plan' ? '先复习债券定价，再用图看清价格与收益率的关系，最后做三道题检验一下。' : scene.id === 'demo-map' ? '先补齐「折现率 → 债券定价」，再理解风险溢价。颜色显示你当前的掌握程度。' : '先判断方向，再代入计算，最后解释原因。直接在这里作答，提交后逐题复盘。' }];
 });

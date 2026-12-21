@@ -1,6 +1,8 @@
 import { t } from '@/i18n';
 import type { ProjectSourceChunk, ProjectSourceSummary, SourceAnchor } from '@/types/workbench';
 
+export const acceptedSourceFiles = '.pdf,.pptx,.docx,.md,.txt,.png,.jpg,.jpeg,.webp,.mp4,.mov,.webm,.mp3,.m4a,.wav';
+
 export function sourceTypeLabel(source: ProjectSourceSummary) {
   switch (source.source_type) {
     case 'pdf': return 'PDF';
@@ -37,12 +39,14 @@ export function formatTimestamp(seconds: number) {
 }
 
 export function findAnchoredChunk(chunks: ProjectSourceChunk[], anchor: SourceAnchor) {
+  const { quote } = anchor;
   return chunks.find(chunk => chunk.id === anchor.chunkId)
     ?? chunks.find(chunk => chunk.chunk_index === anchor.chunkIndex)
     ?? chunks.find(chunk => (anchor.pageNumber != null && chunk.page_number === anchor.pageNumber)
       || (anchor.slideNumber != null && chunk.slide_number === anchor.slideNumber)
       || (anchor.startSeconds != null && chunk.start_seconds != null
-        && chunk.start_seconds <= anchor.startSeconds && (chunk.end_seconds ?? chunk.start_seconds) >= anchor.startSeconds));
+        && chunk.start_seconds <= anchor.startSeconds && (chunk.end_seconds ?? chunk.start_seconds) >= anchor.startSeconds))
+    ?? (quote ? chunks.find(chunk => chunk.content.includes(quote)) : undefined);
 }
 
 export function playbackHref(base: string | null, seconds: number | null, conversationId?: string) {

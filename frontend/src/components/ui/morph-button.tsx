@@ -73,17 +73,17 @@ export const MorphButton = React.forwardRef<HTMLButtonElement, MorphButtonProps>
       status === 'loading' ? (
         <>
           <CircleNotch size={14} weight="bold" className="animate-spin shrink-0" aria-hidden="true" />
-          <span>{loadingLabel}</span>
+          {loadingLabel != null && <span>{loadingLabel}</span>}
         </>
       ) : status === 'success' ? (
         <>
           <Check size={14} weight="bold" className="shrink-0" aria-hidden="true" />
-          <span>{successLabel}</span>
+          {successLabel != null && <span>{successLabel}</span>}
         </>
       ) : status === 'error' ? (
         <>
           <WarningCircle size={14} weight="bold" className="shrink-0" aria-hidden="true" />
-          <span>{errorLabel}</span>
+          {errorLabel != null && <span>{errorLabel}</span>}
         </>
       ) : (
         idleLabel

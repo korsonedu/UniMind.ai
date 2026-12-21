@@ -1,8 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, ArrowUpRight, Spinner } from '@phosphor-icons/react';
+import { useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowLeft, ArrowUpRight, CaretLeft, CaretRight, Graph, Spinner } from '@phosphor-icons/react';
 import { t } from '@/i18n';
 import { sourceIsProcessing, useWorkbenchSourceDetail } from '@/lib/workbenchApi';
 import type { ProjectSourceSummary, SourceAnchor } from '@/types/workbench';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { WorkbenchCitationContext, type GraphPassage } from './workbenchCitations';
 import { WorkbenchPlaybackLink } from './WorkbenchPlaybackLink';
 import { useWorkbenchBlob } from './useWorkbenchBlob';
 import { findAnchoredChunk, formatTimestamp, sourcePlaybackHref, sourceTypeLabel } from './workbenchSourcePresentation';
@@ -31,12 +33,13 @@ function excerpt(text: string, quote?: string) {
   return <>{text.slice(0, offset)}<mark>{quote}</mark>{text.slice(offset + quote.length)}</>;
 }
 
-export function SourceInspectorDrawer({ projectId, activeAnchor, summary, conversationId, onBack }: {
+export function SourceInspectorDrawer({ projectId, activeAnchor, summary, conversationId, onBack, onLocateSource }: {
   projectId: number;
   activeAnchor: SourceAnchor;
   summary?: ProjectSourceSummary;
   conversationId: string;
   onBack: () => void;
+  onLocateSource?: (source: ProjectSourceSummary, target?: SourceAnchor) => void;
 }) {
   const detail = useWorkbenchSourceDetail(projectId, activeAnchor.sourceId, summary);
   const source = detail.data;
@@ -46,12 +49,42 @@ export function SourceInspectorDrawer({ projectId, activeAnchor, summary, conver
   const activeChunk = source && (activeAnchor.chunkLine
     ? source.chunks.find(chunk => chunk.id === activeAnchor.chunkId)
     : findAnchoredChunk(source.chunks, activeAnchor));
+  const citations = useContext(WorkbenchCitationContext);
+  const byChunk = useMemo(() => {
+    const result = new Map<number, GraphPassage[]>();
+    if (!source) return result;
+    for (const passage of citations?.passages ?? []) {
+      if (passage.sourceId !== activeAnchor.sourceId) continue;
+      const id = passage.chunkId ?? findAnchoredChunk(source.chunks, passage)?.id;
+      if (id == null) continue;
+      const group = result.get(id) ?? [];
+      group.push(passage);
+      result.set(id, group);
+    }
+    return result;
+  }, [citations?.passages, source, activeAnchor.sourceId]);
+  const references = source?.chunks.flatMap(chunk => byChunk.get(chunk.id)?.filter(p => p.blockId === activeAnchor.blockId) ?? []) ?? [];
+  const current = references.findIndex(p => p.chunkId === activeAnchor.chunkId && p.quote === activeAnchor.quote);
+  function blockLink(passages: GraphPassage[]) {
+    if (!summary || !onLocateSource || !passages.length) return null;
+    const targets = [...new Map(passages.map(p => [p.blockId, p])).values()];
+    const label = t('定位知识块：{0}', { 0: targets.map(p => p.blockTitle).join(' / ') });
+    const trigger = <button type="button" className="um-agent-icon-button" title={label} aria-label={label}
+      onClick={targets.length === 1 ? () => onLocateSource(summary, targets[0]) : undefined}><Graph size={16} /></button>;
+    return targets.length === 1 ? trigger : <DropdownMenu>
+      <DropdownMenuTrigger asChild>{trigger}</DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="um-native-menu">
+        {targets.map(p => <DropdownMenuItem key={p.blockId} onSelect={() => onLocateSource(summary, p)}>{p.blockTitle}</DropdownMenuItem>)}
+      </DropdownMenuContent>
+    </DropdownMenu>;
+  }
   const pdfPath = source?.source_type === 'pdf' ? source.file_preview_url : null;
   const preview = !!pdfPath && (previewChoice?.anchor === activeAnchor ? previewChoice.pdf
     : activeAnchor.pageNumber != null && (activeAnchor.chunkId == null || !activeChunk));
   useEffect(() => { backButton.current?.focus({ preventScroll: true }); }, []);
   useEffect(() => {
-    if (!preview) activeChunkRef.current?.scrollIntoView({
+    const target = activeChunkRef.current;
+    if (!preview && target) (target.querySelector('mark') ?? target).scrollIntoView({
       behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
       block: 'center',
     });
@@ -64,10 +97,21 @@ export function SourceInspectorDrawer({ projectId, activeAnchor, summary, conver
   return <>
     <header className="um-wb-pane-header um-wb-reader-back">
       <button ref={backButton} type="button" className="um-agent-button" onClick={onBack}><ArrowLeft size={16} />{t('返回资料列表')}</button>
+      {onLocateSource && summary?.status === 'ready' && <button type="button" className="um-agent-button"
+        onClick={() => onLocateSource(summary)}><Graph size={16} />{t('查看关联知识块')}</button>}
       {entry && <span className="um-wb-file-type">{sourceTypeLabel(entry)}</span>}
     </header>
     <div className="um-wb-reader-heading">
-      <h2>{source?.title ?? summary?.title ?? t('资料原文')}</h2>
+      <div className="flex items-center justify-between gap-2">
+        <h2>{source?.title ?? summary?.title ?? t('资料原文')}</h2>
+        {!preview && current >= 0 && references.length > 1 && <div className="flex shrink-0 items-center text-xs tabular-nums text-muted-foreground">
+          <button type="button" className="um-agent-icon-button" aria-label={t('上一处原文')} title={t('上一处原文')}
+            disabled={current === 0} onClick={() => citations?.onSelect(references[current - 1])}><CaretLeft size={15} /></button>
+          <span>{current + 1} / {references.length}</span>
+          <button type="button" className="um-agent-icon-button" aria-label={t('下一处原文')} title={t('下一处原文')}
+            disabled={current === references.length - 1} onClick={() => citations?.onSelect(references[current + 1])}><CaretRight size={15} /></button>
+        </div>}
+      </div>
       {pdfPath && <div className="um-wb-segments" role="group" aria-label={t('PDF 阅读方式')}>
         <button type="button" aria-pressed={!preview} onClick={() => setPreviewChoice({ anchor: activeAnchor, pdf: false })}>{t('文本定位视图')}</button>
         <button type="button" aria-pressed={preview} onClick={() => setPreviewChoice({ anchor: activeAnchor, pdf: true })}>{t('原文件预览')}</button>
@@ -98,11 +142,13 @@ export function SourceInspectorDrawer({ projectId, activeAnchor, summary, conver
             const quote = selected ? activeAnchor.quote : undefined;
             const citedLine = selected ? activeAnchor.chunkLine : undefined;
             const lines = citedLine ? content.split('\n') : [];
-            return <article key={chunk.id} className="um-wb-chunk" data-highlight={selected || undefined} ref={selected && !citedLine ? activeChunkRef : undefined}>
+            return <article key={chunk.id} className="um-wb-chunk" data-graph-chunk={chunk.id} data-source-id={activeAnchor.sourceId}
+              data-highlight={selected || undefined} ref={selected && !citedLine ? activeChunkRef : undefined}>
               <div className="um-wb-chunk-label">
                 <span>{citedLine && activeAnchor.line
                   ? [chunk.page_number && `P.${chunk.page_number}`, t('第 {0} 行', { 0: activeAnchor.line })].filter(Boolean).join(' · ')
                   : stamp === null ? chunk.locator_label : `[${formatTimestamp(stamp)}]`}</span>
+                {blockLink(byChunk.get(chunk.id) ?? [])}
                 {segmentPlayback && stamp !== null && <WorkbenchPlaybackLink href={segmentPlayback}>{t('去伴学观看 ({0})', { 0: formatTimestamp(stamp) })}</WorkbenchPlaybackLink>}
               </div>
               {chunk.heading && chunk.heading !== chunk.locator_label && <h3>{chunk.heading}</h3>}

@@ -9,6 +9,7 @@ export const WorkspaceToolbarHostContext = createContext<WorkspaceToolbarHost | 
 
 export interface WorkspaceSidebarHost {
   host: HTMLDivElement | null;
+  searchHost?: HTMLSpanElement | null;
   enabled: boolean;
   collapsed: boolean;
   toggle: () => void;
@@ -24,7 +25,7 @@ export const WorkspaceFocusContext = createContext<{
 }>({ active: false, setActive: () => {}, navigationOpen: false, setNavigationOpen: () => {} });
 export const RightSidebarLayoutContext = createContext<{ fullscreen: boolean; exitFullscreen: () => void }>({ fullscreen: false, exitFullscreen: () => {} });
 export const WorkspaceActiveContext = createContext(true);
-export const NotesSidebarContext = createContext<{ open: boolean; close: () => void; setAvailable: (available: boolean) => void }>({ open: false, close: () => {}, setAvailable: () => {} });
+export const NotesSidebarContext = createContext<{ open: boolean; openNote: (id: number) => void; close: () => void; setAvailable: (available: boolean) => void }>({ open: false, openNote: () => {}, close: () => {}, setAvailable: () => {} });
 
 export type WorkbenchSidebarView = 'project-sources' | 'studio';
 export type SidebarView = 'home' | 'chat' | 'outline' | 'materials' | 'notes' | 'saved-courses' | 'learning-path' | WorkbenchSidebarView;

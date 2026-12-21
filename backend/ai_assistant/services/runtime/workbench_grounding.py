@@ -193,6 +193,11 @@ class WorkbenchGrounding:
     def source_versions(self):
         return {str(pk): source.updated_at.isoformat() for pk, source in self.sources.items()}
 
+    @property
+    def message_attachments(self):
+        return [{'id': str(source.pk), 'title': source.title, 'source_type': source.source_type}
+                for source in self.sources.values()]
+
     def local_source_id(self, folder_id, path):
         file_key = sha256(path.encode()).hexdigest()
         external_key = f'local:{folder_id}:{file_key}'

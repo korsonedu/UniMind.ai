@@ -19,6 +19,7 @@ import {
 } from '@/types/knowledgeBuilder';
 import { KnowledgeBuildProgress } from '@/components/KnowledgeBuildProgress';
 import { KnowledgeColdStartAnchors } from '@/components/ProjectKnowledgeIntake';
+import { ProjectBlockGrowthStatus } from '@/components/ProjectBlockChatHeader';
 import { KnowledgeGraphAdjust } from '@/components/ProjectKnowledgeGraph';
 import { useXiaoYuChat } from '@/pages/xiaoyu/xiaoYuChatContext';
 import api from '@/lib/api';
@@ -88,7 +89,6 @@ export default function KnowledgeBuilder() {
   const [intent, setIntent] = useState<IntentMode>('quick_concept');
   const [baseline, setBaseline] = useState<BaselineLevel>('beginner');
   const [customNote, setCustomNote] = useState('');
-  const [freshBuildId, setFreshBuildId] = useState<string>();
   const [formError, setFormError] = useState<string | null>(null);
 
   const listQuery = useQuery({
@@ -188,7 +188,6 @@ export default function KnowledgeBuilder() {
       setBaseline('beginner');
       setCustomNote('');
       setFormError(null);
-      setFreshBuildId(created.id);
       queryClient.setQueryData(queryKeys.knowledgeBuilder.status(created.id), created);
       void queryClient.invalidateQueries({ queryKey: queryKeys.knowledgeBuilder.list(userId) });
       const params = new URLSearchParams(searchParams); params.delete('create'); params.delete('subject');
@@ -272,7 +271,6 @@ export default function KnowledgeBuilder() {
         ]}
         onValueChange={nextId => {
           if (nextId) {
-            setFreshBuildId(undefined);
             navigate({ pathname: `/xiaoyu/knowledge-builder/${encodeURIComponent(nextId)}`, search: searchParams.toString() });
           }
         }}
@@ -401,16 +399,14 @@ export default function KnowledgeBuilder() {
           tree={detailQuery.data}
           headerLeftSlot={<div className="kb-page-heading">{workspaceTabs}{buildPicker}</div>}
           headerRightSlot={<>
+            <ProjectBlockGrowthStatus tree={detailQuery.data} />
             <KnowledgeGraphAdjust key={detailQuery.data.id} tree={detailQuery.data} onRebuilt={id => {
               navigate({ pathname: `/xiaoyu/knowledge-builder/${encodeURIComponent(id)}`, search: searchParams.toString() });
             }} onBegin={() => {
-              setFreshBuildId(undefined);
               setSelection({ buildId: activeBuildId, blocks: new Set() });
             }} />
             {createButton}
           </>}
-          autoEnterEntryBlock={freshBuildId === detailQuery.data.id}
-          onEntryAutoEnterHandled={() => setFreshBuildId(undefined)}
           onPrioritizeBlock={id => priorityMutation.mutate({ buildId: detailQuery.data.id, blockId: id })}
           pendingPriorityBlockIds={new Set(pendingPriorityIds.filter(item => item.buildId === detailQuery.data.id).map(item => item.blockId))}
           blockProgress={projectQuery.data?.knowledge?.builder?.build_id === detailQuery.data.id

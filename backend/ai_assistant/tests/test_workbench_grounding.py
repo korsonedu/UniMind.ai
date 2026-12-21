@@ -192,6 +192,11 @@ def test_chat_uses_only_this_turns_selection(auth_client, bot, project, material
         return '已按本轮资料回答。'
 
     assert finish_chat(auth_client, payload, monkeypatch, answer)['metadata']['workbench_citations'] == []
+    sent = AIChatMessage.objects.get(conversation_id=conversation.conversation_id, role='user')
+    assert sent.metadata.get('workbench_attachments', []) == [
+        {'id': str(chunk.source_id), 'title': chunk.source.title, 'source_type': chunk.source.source_type}
+        for chunk in expected
+    ]
 
 
 @pytest.mark.parametrize('path', ['/api/ai/chat/', '/api/ai/chat/stream/'])

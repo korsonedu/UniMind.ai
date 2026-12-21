@@ -13,7 +13,7 @@ const source = (id: string, title: string, overrides: Partial<ProjectSourceSumma
   id, title, is_selected: true, status: 'ready', word_count: 500, unit_count: 3, ...overrides,
 } as ProjectSourceSummary);
 const build = { id: 'build', project_id: 8, source_ids: ['source-1'], status: 'PENDING' };
-const submitButton = () => screen.getByRole<HTMLButtonElement>('button', { name: /3 秒开局/ });
+const submitButton = () => screen.getByRole<HTMLButtonElement>('button', { name: '生成知识图谱' });
 
 beforeEach(() => setLocale('zh-CN'));
 afterEach(() => {
@@ -48,8 +48,8 @@ function renderIntake(sources: ProjectSourceSummary[] = [], intakeProject = proj
 }
 
 it.each([
-  ['zh-CN', '学习目标', ['兴趣了解', '实战上手项目', '系统啃透·备考'], '已有基础', ['零基础', '懂点概念', '有实战经验'], '3 秒开局 →'],
-  ['en', 'Learning goal', ['Explore for fun', 'Learn by doing', 'Study in depth'], 'Prior knowledge', ['Novice', 'Know the basics', 'Have hands-on experience'], 'Start in 3 seconds →'],
+  ['zh-CN', '学习目标', ['兴趣了解', '实战上手项目', '系统啃透·备考'], '已有基础', ['零基础', '懂点概念', '有实战经验'], '生成知识图谱'],
+  ['en', 'Learning goal', ['Explore for fun', 'Learn by doing', 'Study in depth'], 'Prior knowledge', ['Novice', 'Know the basics', 'Have hands-on experience'], 'Generate knowledge graph'],
 ] as const)('%s 的学习目标、已有基础和启动按钮不带表情', (locale, goal, goals, baseline, levels, submit) => {
   setLocale(locale);
   renderIntake();
@@ -65,39 +65,37 @@ it.each([
 it('用一个输入框提交主题和补充范围，并将新建图谱 ID 交给画布', async () => {
   const { get, post, onStartBuild } = renderIntake();
   await waitFor(() => expect(get).toHaveBeenCalledWith('/knowledge-builder/', expect.objectContaining({ params: { project: 8 } })));
-  const launcher = within(screen.getByRole('region', { name: '今天想搞懂什么？' }));
+  const launcher = within(screen.getByRole('region', { name: '来在公司法实务中构建知识图谱' }));
   const subject = launcher.getByRole<HTMLTextAreaElement>('textbox', { name: '学习主题' });
   expect(subject.value).toBe('');
   expect(launcher.getAllByRole('textbox')).toHaveLength(1);
 
   fireEvent.change(subject, { target: { value: ' 公司治理\n只看第 3 章 ' } });
   expect(submitButton().type).toBe('submit');
-  fireEvent.submit(subject.form!);
+  expect(fireEvent.keyDown(subject, { key: 'Enter' })).toBe(true);
+  fireEvent.click(submitButton());
   await waitFor(() => expect(post).toHaveBeenCalledExactlyOnceWith('/knowledge-builder/', {
     project_id: 8, subject: '公司治理', source_ids: [], intent_mode: 'quick_concept', baseline_level: 'beginner',
     custom_note: '只看第 3 章',
   }, expect.anything()));
-  await waitFor(() => expect(onStartBuild).toHaveBeenCalledExactlyOnceWith('build', true));
+  await waitFor(() => expect(onStartBuild).toHaveBeenCalledExactlyOnceWith('build'));
   expect(submitButton().disabled).toBe(true);
 });
 
-it('可打开资料菜单，构建时同时提交已选的 PDF 和仍在解析的视频', async () => {
+it('直接引用已选的 PDF 和仍在解析的视频', async () => {
   const { onStartBuild, post } = renderIntake([
     source('source-1', '公司法讲义'),
     source('video-1', '股东会案例', { source_type: 'external_video', status: 'processing', build_chunk_count: 0 }),
   ]);
-  expect(screen.getByText('公司法讲义')).toBeTruthy();
-  expect(screen.getByText(/股东会案例.*解析中/)).toBeTruthy();
-  fireEvent.keyDown(screen.getByRole('button', { name: '添加资料' }), { key: 'Enter' });
-  const sourceMenu = screen.getByRole('menu', { name: '添加资料' });
-  expect(within(sourceMenu).getByRole('menuitem', { name: '网页或视频链接' })).toBeTruthy();
-  fireEvent.keyDown(sourceMenu, { key: 'Escape' });
+  expect(screen.queryByRole('button', { name: '添加资料' })).toBeNull();
+  expect(screen.getByRole('button', { name: '移除引用 公司法讲义' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: '移除引用 股东会案例' })).toBeTruthy();
   fireEvent.click(submitButton());
 
   await waitFor(() => expect(post).toHaveBeenCalledWith('/knowledge-builder/', expect.objectContaining({
     source_ids: ['source-1', 'video-1'],
   }), expect.anything()));
-  await waitFor(() => expect(onStartBuild).toHaveBeenCalledWith('build', true));
+  await waitFor(() => expect(onStartBuild).toHaveBeenCalledWith('build'));
 });
 
 it('没有主题、项目名和资料时禁用提交', () => {

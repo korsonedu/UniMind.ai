@@ -7,7 +7,7 @@ import { uploadWorkbenchSources } from '@/lib/workbenchApi';
 import type { ConversationSession } from './useAgentConversation';
 
 export interface ProjectSection { id: number; name: string; }
-export interface ConversationProject { id: number; name: string; instructions: string; section_id: number | null; }
+export interface ConversationProject { id: number; name: string; instructions: string; section_id: number | null; has_knowledge_graph?: boolean; }
 export interface ConversationProjectControls {
   projects: ConversationProject[];
   sections: ProjectSection[];
@@ -25,7 +25,7 @@ export interface ConversationProjectControls {
   moveProject: (id: number, sectionId: number | null) => Promise<boolean>;
 }
 
-export function useConversationProjects(enabled: boolean, projectId: number | null, setProjectId: Dispatch<SetStateAction<number | null>>, setSessions: Dispatch<SetStateAction<ConversationSession[]>>, openProject: (id: number, conversationId?: string, draft?: string) => Promise<void>): ConversationProjectControls {
+export function useConversationProjects(enabled: boolean, projectId: number | null, setProjectId: Dispatch<SetStateAction<number | null>>, setSessions: Dispatch<SetStateAction<ConversationSession[]>>, openProject: (id: number, conversationId?: string, draft?: string) => Promise<void>, hasGraph?: boolean): ConversationProjectControls {
   useLocale();
   const [projects, setProjects] = useState<ConversationProject[]>([]);
   const [sections, setSections] = useState<ProjectSection[]>([]);
@@ -41,6 +41,10 @@ export function useConversationProjects(enabled: boolean, projectId: number | nu
     setError(false);
   }).catch(() => { setError(true); }), []);
   useEffect(() => { if (enabled) void reload(); }, [enabled, reload]);
+  const current = projects.find(project => project.id === projectId);
+  if (current && hasGraph !== undefined && !!current.has_knowledge_graph !== hasGraph) {
+    setProjects(projects.map(row => row.id === current.id ? { ...row, has_knowledge_graph: hasGraph } : row));
+  }
 
   const uploadFiles = async (id: number, files: File[]) => {
     setUploadProgress(0);
