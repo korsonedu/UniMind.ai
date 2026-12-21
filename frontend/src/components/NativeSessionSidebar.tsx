@@ -18,7 +18,7 @@ import { InlineUndoBar } from './ui/inline-undo-bar';
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubTrigger, DropdownMenuSubContent } from './ui/dropdown-menu';
 import { ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuSub, ContextMenuSubTrigger, ContextMenuSubContent } from './ui/context-menu';
 import type { SessionSidebarProps } from './SessionSidebar';
-import type { ConversationPatch, ConversationSession } from '@/hooks/useAgentConversation';
+import { latestTeaching, type ConversationPatch, type ConversationSession } from '@/hooks/useAgentConversation';
 import { isPersonalWorkspace } from '@/lib/workbenchMode';
 import { useIsMobile } from '@/lib/useIsMobile';
 import { useListReflow, type ListReflowCarry } from '@/hooks/useListReflow';
@@ -162,7 +162,7 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
     return <>
         <Item disabled={updating || !session.conversationId} onSelect={() => { setSearchOpen(false); setRenaming({ session, name: session.title || session.label }); }}><PencilSimple size={15} />{t('重命名')}</Item>
         <Item disabled={updating || !session.conversationId} onSelect={() => void updatePin(session)}><PushPin size={15} />{session.isPinned ? t('取消置顶') : t('置顶')}</Item>
-        <Sub><SubTrigger disabled={updating || controls.error || !session.conversationId}><Folder size={15} className="mr-2" />{t('移动到项目')}</SubTrigger><SubContent className="um-native-menu">
+        <Sub><SubTrigger disabled={updating || controls.error || !session.conversationId || !!latestTeaching(session.messages)}><Folder size={15} className="mr-2" />{t('移动到项目')}</SubTrigger><SubContent className="um-native-menu">
           <Item disabled={!session.projectId} onSelect={() => void update(session, { project_id: null })}>{t('自由对话')}</Item>
           {controls.projects.map(project => <Item key={project.id} disabled={session.projectId === project.id} onSelect={() => { setExpanded(project.id, true); void update(session, { project_id: project.id }); }}>{project.name}</Item>)}
         </SubContent></Sub>

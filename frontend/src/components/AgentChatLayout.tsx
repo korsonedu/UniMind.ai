@@ -178,6 +178,7 @@ export interface AgentChatLayoutProps {
     renderComposer?: (controls: ChatComposerControls) => React.ReactNode;
     onDraftSent?: () => void;
     chatHeader?: React.ReactNode;
+    hideBefore?: number;
   };
 
   /** Landing 页面标题下方额外内容（如数据卡片） */
@@ -897,7 +898,8 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
 
   if (layout === 'inline' || (showNativeLanding && !workbench)) {
     const useMobileDock = !!mobileComposer && (!workbench || showWorkbenchLanding);
-    const visibleMessages = messages.filter(message => message.role === 'user' || message.visible !== false);
+    const start = workbench?.hideBefore ? messages.findIndex(message => message.id === workbench.hideBefore) : 0;
+    const visibleMessages = messages.filter((message, i) => i >= start && (message.role === 'user' || message.visible !== false));
     const toolGroups = new Map<string, AgentStep[]>();
     if (appearance === 'native') {
       for (const { toolStep: step } of visibleMessages) {

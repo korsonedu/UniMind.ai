@@ -203,7 +203,7 @@ export function ProjectKnowledgeIntake({
       intent_mode: intent ?? 'quick_concept',
       baseline_level: baseline ?? 'beginner',
       ...(customNote ? { custom_note: customNote } : {}),
-      ...(requirements ? { requirements } : {}),
+      requirements: { ...requirements, teaching_protocol: 'ulp-v7' },
     }, {
       onSuccess: tree => {
         controls?.setDraft(current => current === prompt ? '' : current);

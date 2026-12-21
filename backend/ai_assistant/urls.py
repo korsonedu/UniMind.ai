@@ -24,6 +24,7 @@ from .views_learning_experiments import LearningExperimentView
 
 from .views_learning import LearningExposurePresentView, ProjectLearningView, ProjectLearningKnowledgeView
 from .views_learning_tasks import ProjectLearningTaskListView, ProjectLearningTaskDetailView
+from .views_ulp import UnitView, ReviewView, TeachingView
 from .views_workbench import (
     ProjectNoteListView, ProjectSourceBatchSelectView, ProjectSourceDetailView, ProjectSourceFileView,
     ProjectSourceImportView, ProjectSourceListView, ProjectSourceUploadView, ProjectStudioDetailView,
@@ -42,6 +43,9 @@ from .views_learning_memory_sources import LearningMemorySourcesView, LearningMe
 from .views_mcp_client import ExternalMcpServerDetailView, ExternalMcpServerListCreateView, ExternalMcpServerSyncView
 
 urlpatterns = [
+    path('projects/<int:pk>/learning/ulp/', UnitView.as_view(), name='project-ulp'),
+    path('projects/<int:pk>/learning/ulp/teach/<uuid:build_id>/', TeachingView.as_view(), name='project-ulp-teach'),
+    path('ulp/reviews/', ReviewView.as_view(), name='ulp-reviews'),
     path('learning/exposure/present/', LearningExposurePresentView.as_view(), name='learning-exposure-present'),
     path('learning-memory/mcp/', LearningMemoryMcpView.as_view(), name='learning-memory-mcp'),
     path('learning-memory/grants/', LearningMemoryGrantsView.as_view(), name='workspace-learning-memory-grants'),

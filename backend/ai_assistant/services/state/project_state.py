@@ -174,7 +174,8 @@ def learning_data(project, language='zh-CN', *, current_message=None, memory_rea
     from users.feature_access import has_learning_feature
     # Stage events carry private answer keys and are read through the lesson endpoint.
     event_rows = ProjectLearningEvent.objects.filter(project=project).exclude(
-        kind__in=('turn', 'knowledge_view', 'agent_checkpoint', 'block_recharge', 'block_quiz_review', 'stage_lesson', 'stage_pitfall', 'stage_review'),
+        kind__in=('turn', 'knowledge_view', 'agent_checkpoint', 'block_recharge', 'block_quiz_review',
+                  'stage_lesson', 'stage_pitfall', 'stage_review', 'ulp_activity', 'ulp_review'),
     )
     hidden_plans = unconfirmed_plan_ids(project)
     event_rows = event_rows.exclude(pk__in=hidden_plans)
@@ -268,7 +269,15 @@ def learning_data(project, language='zh-CN', *, current_message=None, memory_rea
     if current_message is None:
         from knowledge_builder.stage_progress import project_stage_progress
 
-        if stage_progress := project_stage_progress(project):
+        stage_progress = project_stage_progress(project)
+        build_id = (data['knowledge'].get('builder') or {}).get('build_id')
+        if build_id:
+            from .ulp import teaching_progress
+
+            deadline = state.plan.get('deadline') if state.planning_enabled else None
+            for block_id, progress in teaching_progress(project, build_id, deadline).items():
+                stage_progress.setdefault(block_id, progress)
+        if stage_progress:
             data['stage_progress'] = stage_progress
     if memory_read is not None:
         if data['revision'] != memory_read['packet']['project']['revision']:

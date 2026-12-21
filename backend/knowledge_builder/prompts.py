@@ -79,6 +79,8 @@ def render_messages(name, context, *, prompt_prefix=None):
         prefix = micro_lesson_prompt_prefix(context) if prompt_prefix is None else prompt_prefix
         return prefix, '输入数据如下：\n' + _compact_json(stage)
 
+    if name == 'streaming_entry' and context.get('requirements', {}).get('teaching_protocol') == 'ulp-v7':
+        return _read_prompt('ulp_entry'), _compact_json(context)
     names = (GROUNDED_PROMPT_BASE[name], name) if name in GROUNDED_PROMPT_BASE else (name,)
     instructions = '\n\n'.join(_read_prompt(template) for template in names)
     prefix_keys = SYSTEM_PREFIX_KEYS.get(name, ())

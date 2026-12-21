@@ -273,6 +273,7 @@ def complete_turn(request, bot, conversation_id, message, emit, *, course_contex
             session = None
             handoff = False
             context_sources = None
+            teaching = None
             if ulr:
                 from ai_assistant.services.runtime.project_file_tools import valid_folder_id
                 from ai_assistant.services.runtime.ulr_capabilities import (
@@ -309,9 +310,18 @@ def complete_turn(request, bot, conversation_id, message, emit, *, course_contex
                         check_active()
 
                     folder_options = {'project_folder_id': folder_id, 'check_desktop': check_desktop} if folder_id else {}
-                    content, cards, task_id, project_change, artifacts, context_sources = run_turn(
-                        user, message, chat_context, emit, source=reservation.pk, check_active=check_active,
-                        workbench=workbench, **folder_options)
+                    if (request.data.get('ulp') and _workbench_user(user, bot) and conversation.project_id
+                            and not (notes or chat_images or course_context or external_video_context
+                                     or metadata.get('learning_activity') or metadata.get('note_selection'))):
+                        from .ulp_teach import plan_chat_teaching
+                        teaching = plan_chat_teaching(conversation, request.data['ulp'], current,
+                                                      request.data.get('ulp_intent', 'reply'))
+                    if teaching:
+                        content, cards, task_id, project_change, artifacts, context_sources = teaching[0], [], None, None, None, {}
+                    else:
+                        content, cards, task_id, project_change, artifacts, context_sources = run_turn(
+                            user, message, chat_context, emit, source=reservation.pk, check_active=check_active,
+                            workbench=workbench, **folder_options)
                 except AIExecutionCancelled as exc:
                     raise exc.error from None
                 metadata = {'engine': 'ulr', 'ulr_task_id': context_sources.pop('resume_task_id', None)}
@@ -415,11 +425,18 @@ def complete_turn(request, bot, conversation_id, message, emit, *, course_contex
                         metadata['ulr_task_id'] = task_id if decision['action'] in ('respond_to_hint_request', 'wait') else None
                     if card:
                         cards.append(card)
+                if teaching:
+                    from .ulp_teach import teaching_marker
+                    teaching_event = teaching[1](conversation, reservation.request_id, current.timestamp)
+                    metadata['ulp'] = teaching_marker(teaching_event)
                 stored_metadata = {**metadata, 'ulr_context_sources': context_sources} if context_sources is not None else metadata
                 if ulr:
                     stored_metadata['ulr_continuation'] = context_sources.pop('continuation', {})
                 answer = AIChatMessage.objects.create(user=user, bot=bot, conversation_id=conversation_id,
                     role='assistant', content=content, metadata=stored_metadata)
+                if teaching:
+                    teaching_event.message = answer
+                    teaching_event.save(update_fields=['message'])
                 if ulr:
                     TeachingDecisionLog.objects.filter(message=current, answer__isnull=True).update(answer=answer)
                 from ai_assistant.services.facts import learning_diagnostics

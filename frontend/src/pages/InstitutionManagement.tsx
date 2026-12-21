@@ -3,6 +3,8 @@ import { Link, Navigate, useSearchParams } from 'react-router-dom';
 import type { AxiosRequestConfig } from 'axios';
 import { useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, ArrowUpRight, CheckCircle, Copy, FileVideo, FolderSimple, Key, MagnifyingGlass, Plus, UploadSimple, Users, ChartBar, TreeStructure } from '@phosphor-icons/react';
+import { UlpReviewQueue } from '@/components/UlpReviewQueue';
+import { activeWorkspace } from '@/lib/activeWorkspace';
 import { MorphButton } from '@/components/ui/morph-button';
 import { Progress } from '@/components/ui/progress';
 import { Button } from '@/components/ui/button';
@@ -21,6 +23,7 @@ const tabs = [
   { id: 'courses', name: '课程与资料', icon: FolderSimple },
   { id: 'knowledge', name: '知识结构', icon: TreeStructure },
   { id: 'members', name: '学生', icon: Users },
+  { id: 'reviews', name: '作品评审', icon: CheckCircle },
   { id: 'invites', name: '邀请码', icon: Key },
   { id: 'usage', name: '服务用量', icon: ChartBar },
 ] as const;
@@ -32,7 +35,8 @@ export default function InstitutionManagement() {
   const { data, isPending, isError, refetch } = useWorkspace();
   const client = useQueryClient();
   const [params, setParams] = useSearchParams();
-  const tab = tabs.find(item => item.id === params.get('tab')) || tabs[0];
+  const visibleTabs = data?.demo ? tabs.filter(item => item.id !== 'reviews') : tabs;
+  const tab = visibleTabs.find(item => item.id === params.get('tab')) || tabs[0];
   const [search, setSearch] = useState('');
   const [dialog, setDialog] = useState<'upload' | 'invite' | null>(null);
   const [selected, setSelected] = useState<WorkspaceCourse | null>(null);
@@ -95,12 +99,14 @@ export default function InstitutionManagement() {
     <div className="iw-management-body"><WorkspacePreviewNotice />
       <section className="iw-management-heading"><div><span className="iw-eyebrow">机构管理</span><h1>{data.workspace.name}</h1><p>管理课程内容、学生与学习服务。</p></div><Button variant="outline" onClick={() => { setWorkspaceName(data.workspace!.name); setError(''); setRenaming(true); }}>编辑名称</Button></section>
       <div className="iw-stats"><div><span>课程内容</span><strong>{data.courses.length}<small>节</small></strong><p>{published.length} 节已发布</p></div><div><span>已加入学生</span><strong>{data.members.length}<small>人</small></strong><p>{data.members.filter(member => member.active).length} 人服务有效</p></div><div><span>知识结构</span><strong>{data.courses.flatMap(course => course.knowledge).length}<small>个主题</small></strong><p>关联课程与讲稿</p></div><div><span>服务期限</span><strong className="iw-stat-date">{serviceDate(data.workspace.service_ends_at)}</strong><p>当前机构服务</p></div></div>
-      <nav className="iw-tabs" aria-label="机构管理分类">{tabs.map(item => <button key={item.id} aria-current={item.id === tab.id ? 'page' : undefined} onClick={() => { setParams({ tab: item.id }, { replace: true }); setSearch(''); }}><item.icon size={18} />{item.name}</button>)}</nav>
+      <nav className="iw-tabs" aria-label="机构管理分类">{visibleTabs.map(item => <button key={item.id} aria-current={item.id === tab.id ? 'page' : undefined} onClick={() => { setParams({ tab: item.id }, { replace: true }); setSearch(''); }}><item.icon size={18} />{item.name}</button>)}</nav>
       <section className="iw-panel" aria-label={tab.name}>
-        <div className="iw-panel-heading"><div><h2>{tab.name}</h2><p>{({ courses: '上传视频与资料，检查处理结果后发布给学生。', knowledge: '从课程内容中提取知识，并保留对应的讲稿依据。', members: '管理通过邀请码加入的学生及其学习服务。', invites: '统一通知学生，自行注册后输入邀请码加入。', usage: '查看课程处理与学生使用的服务额度。' })[tab.id]}</p></div>
+        <div className="iw-panel-heading"><div><h2>{tab.name}</h2><p>{({ courses: '上传视频与资料，检查处理结果后发布给学生。', knowledge: '从课程内容中提取知识，并保留对应的讲稿依据。', members: '管理通过邀请码加入的学生及其学习服务。', reviews: '机构内提交的作品自动进入待评列表。', invites: '统一通知学生，自行注册后输入邀请码加入。', usage: '查看课程处理与学生使用的服务额度。' })[tab.id]}</p></div>
           {tab.id === 'courses' && <Button onClick={() => openDialog('upload')}><UploadSimple size={17} />上传课程</Button>}
           {tab.id === 'invites' && <Button onClick={() => openDialog('invite')}><Plus size={17} />创建邀请码</Button>}
         </div>
+        {tab.id === 'reviews' && (data.workspace.id && activeWorkspace() === String(data.workspace.id)
+          ? <UlpReviewQueue workspaceId={data.workspace.id} /> : <p className="iw-empty">请先切换到该机构空间查看作品。</p>)}
         {(tab.id === 'courses' || tab.id === 'members') && <div className="iw-search"><MagnifyingGlass size={17} /><input aria-label={tab.id === 'courses' ? '搜索课程' : '搜索学生'} value={search} onChange={e => setSearch(e.target.value)} placeholder={tab.id === 'courses' ? '搜索课程或模块' : '搜索学生姓名'} /></div>}
         {tab.id === 'courses' && <div className="iw-table-wrap"><table><thead><tr><th>课程</th><th>所属模块</th><th>内容处理</th><th>发布状态</th><th><span className="sr-only">操作</span></th></tr></thead><tbody>{courses.map(course => <tr key={course.id}><td><div className="iw-title-cell"><span className="iw-file-icon"><FileVideo size={21} /></span><div><strong>{course.title}</strong><small>{course.duration} · {course.filename}</small></div></div></td><td>{course.module}</td><td><span className={course.status === 'processing' ? 'iw-muted' : 'iw-ready'}>{course.status === 'failed' ? course.error_message || '处理失败，请重试' : course.status === 'processing' ? '等待 ASR 与结构构建' : <><CheckCircle size={15} />讲稿与知识结构就绪</>}</span></td><td><span className={`iw-status iw-status-${course.status}`}>{statusNames[course.status]}</span></td><td><div className="iw-row-actions"><button onClick={() => void showCourse(course)} aria-label={`查看${course.title}`}>查看</button>{course.status === 'failed' && <button disabled={busy} onClick={() => void mutate(`courses/${course.id}/`, { retry: true }, 'patch')}>重试</button>}{['published', 'draft'].includes(course.status) && <button disabled={busy} onClick={() => void mutate(`courses/${course.id}/`, { status: course.status === 'published' ? 'draft' : 'published' }, 'patch')}>{course.status === 'published' ? '下架' : '发布'}</button>}</div></td></tr>)}</tbody></table>{!courses.length && <p className="iw-empty">{search ? '没有找到匹配的课程。' : '上传第一节课程，开始构建学习内容。'}</p>}</div>}
         {tab.id === 'knowledge' && <div className="iw-knowledge-list">{processed.length ? processed.map(course => <details key={course.id} open><summary><span><TreeStructure size={19} /><strong>{course.title}</strong></span><small>{course.knowledge.length} 个主题</small></summary><div className="iw-knowledge-branches">{course.knowledge.map(node => <div key={node.name}><h3>{node.name}</h3><ul>{node.children.map(child => <li key={child}>{child}</li>)}</ul></div>)}</div><button className="iw-source-link" onClick={() => void showCourse(course)}>查看来源讲稿<ArrowUpRight size={15} /></button></details>) : <p className="iw-empty">课程处理完成后，知识结构会显示在这里。</p>}</div>}
