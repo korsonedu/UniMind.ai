@@ -9,12 +9,9 @@ import { Progress } from '@/components/ui/progress';
 import { SegmentedHighlight } from '@/components/ui/segmented-control';
 import { useWorkbenchCourses } from '@/lib/workbenchApi';
 import { useFileDrop } from './useFileDrop';
+import { acceptedSourceFiles } from './workbenchSourcePresentation';
 
-const extensions = ['.pdf', '.pptx', '.docx', '.md', '.txt', '.png', '.jpg', '.jpeg', '.webp', '.mp4', '.mov', '.webm', '.mp3', '.m4a', '.wav'];
-const acceptedSourceFiles = extensions.join(',');
-export type SourcePickerTab = 'file' | 'url' | 'course';
-
-export function AddSourceDialog({ projectId, open, setOpen, pending, uploading, error, courseIds, initialTab = 'file', onUpload, onUrl, onCourse }: {
+export function AddSourceDialog({ projectId, open, setOpen, pending, uploading, error, courseIds, onUpload, onUrl, onCourse }: {
   projectId: number;
   open: boolean;
   setOpen: (open: boolean) => void;
@@ -22,7 +19,6 @@ export function AddSourceDialog({ projectId, open, setOpen, pending, uploading, 
   uploading: number | null;
   error: string;
   courseIds: Set<number | null>;
-  initialTab?: SourcePickerTab;
   onUpload: (files: File[]) => void;
   onUrl: (url: string) => void;
   onCourse: (id: number) => void;
@@ -35,8 +31,8 @@ export function AddSourceDialog({ projectId, open, setOpen, pending, uploading, 
           <Dialog.Title>{t('添加资料')}</Dialog.Title>
           <Dialog.Close asChild><button className="um-agent-icon-button" aria-label={t('关闭')} disabled={pending}><X size={17} /></button></Dialog.Close>
         </div>
-        <Dialog.Description>{t('选择课件、音视频、网页或站内课程。')}</Dialog.Description>
-        <SourcePicker key={initialTab} initialTab={initialTab} projectId={projectId} pending={pending} courseIds={courseIds}
+        <Dialog.Description className="sr-only">{t('选择课件、音视频、网页或站内课程。')}</Dialog.Description>
+        <SourcePicker projectId={projectId} pending={pending} courseIds={courseIds}
           uploading={uploading} onUpload={onUpload} onUrl={onUrl} onCourse={onCourse} />
         {error && <p className="um-wb-error" role="alert">{error}</p>}
       </Dialog.Content>
@@ -72,17 +68,16 @@ export function SourceFilePicker({ pending, uploading = null, onUpload }: {
   </>;
 }
 
-function SourcePicker({ projectId, pending, uploading, courseIds, initialTab, onUpload, onUrl, onCourse }: {
+function SourcePicker({ projectId, pending, uploading, courseIds, onUpload, onUrl, onCourse }: {
   projectId: number;
   pending: boolean;
   uploading: number | null;
   courseIds: Set<number | null>;
-  initialTab: SourcePickerTab;
   onUpload: (files: File[]) => void;
   onUrl: (url: string) => void;
   onCourse: (id: number) => void;
 }) {
-  const [tab, setTab] = useState<string>(initialTab);
+  const [tab, setTab] = useState('file');
   const [url, setUrl] = useState('');
   const [search, setSearch] = useState('');
   const feedback = useFieldFeedback();
@@ -92,7 +87,7 @@ function SourcePicker({ projectId, pending, uploading, courseIds, initialTab, on
   const rows = courses.data?.pages.flatMap(page => page.items) ?? [];
 
   return <Tabs.Root value={tab} onValueChange={value => { setTab(value); feedback.clear(); }}>
-    <Tabs.List className="um-wb-segments um-segmented" aria-label={t('添加方式')}>
+    <Tabs.List className="um-wb-segments um-segmented mt-3" aria-label={t('添加方式')}>
       <SegmentedHighlight />
       <Tabs.Trigger value="file" disabled={pending} data-segment-selected={tab === 'file' || undefined}><UploadSimple size={16} />{t('本地上传')}</Tabs.Trigger>
       <Tabs.Trigger value="url" disabled={pending} data-segment-selected={tab === 'url' || undefined}><LinkSimple size={16} />{t('网页链接')}</Tabs.Trigger>

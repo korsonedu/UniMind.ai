@@ -1,7 +1,9 @@
 import { getLocale, t, useLocale } from '@/i18n';
 import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { useLocation, useSearchParams } from 'react-router-dom';
-import { MagnifyingGlass, Plus, Trash, CaretRight, Folder, DotsThree, MapTrifold, PencilSimple, NotePencil, PushPin, X } from '@phosphor-icons/react';
+import { createPortal } from 'react-dom';
+import { MagnifyingGlass, Plus, Trash, CaretRight, Folder, FolderOpen, DotsThree, MapTrifold, PencilSimple, NotePencil, PushPin, X } from '@phosphor-icons/react';
+import { useWorkspaceSidebarHost } from './WorkspaceSidebar';
 import { SourceFilePicker, SourceUploadProgress } from './workbench/AddSourceDialog';
 import { ProjectFolderSettings } from './workbench/ProjectFolderSettings';
 import { Collapse } from './ui/collapse';
@@ -33,6 +35,8 @@ export interface ProjectSidebarNavigation {
   activeBlockId?: number;
   blockIdBySession: ReadonlyMap<number, number>;
   onOpenGraph: () => void;
+  onOpenIntake?: () => void;
+  onDropExcerpt?: (text: string) => void;
 }
 
 interface Props extends SessionSidebarProps {
@@ -41,7 +45,7 @@ interface Props extends SessionSidebarProps {
   claimMenuRequest: (key: string) => boolean;
   projectControls: ConversationProjectControls;
   projectNavigation?: ProjectSidebarNavigation;
-  onOpenProjectGraph?: (projectId: number) => void;
+  onOpenProjectGraph?: (projectId: number, mode?: 'graph') => void;
   onNewInProject: (id: number) => void;
   onUpdate: (session: ConversationSession, patch: ConversationPatch) => Promise<boolean>;
 }
@@ -49,6 +53,8 @@ interface Props extends SessionSidebarProps {
 export default function NativeSessionSidebar({ sessions, activeSessionId, thinkingIds, unreadIds, onSelect, onDelete, onNew, projectControls: controls, projectNavigation, onOpenProjectGraph, onNewInProject, onUpdate, claimMenuRequest, initialInstructions, deleteReflow }: Props) {
   useLocale();
   const isMobile = useIsMobile();
+  const [droppingExcerpt, setDroppingExcerpt] = useState(false);
+  const searchHost = useWorkspaceSidebarHost()?.searchHost;
   const [query, setQuery] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
   const [editing, setEditing] = useState<{ id?: number; sectionId?: number; name: string; instructions: string; files: File[]; planning?: boolean; closed?: boolean } | null>(null);
@@ -58,7 +64,8 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
   const [deletingPending, setDeletingPending] = useState(false);
   const deleteTimer = useRef<number | undefined>(undefined);
   const deleteSlot = useRef<HTMLDivElement>(null);
-  const [closedProjects, setClosedProjects] = useState<number[]>([]);
+  const [expandedProjects, setExpandedProjects] = useState<Record<number, boolean>>({});
+  const setExpanded = (id: number, open: boolean) => setExpandedProjects(previous => ({ ...previous, [id]: open }));
   const [renaming, setRenaming] = useState<{ session: ConversationSession; name: string } | null>(null);
   const [updating, setUpdating] = useState(false);
   const [pinnedFeedback, setPinnedFeedback] = useState<number>();
@@ -116,7 +123,11 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
     .reverse().sort((a, b) => Number(!!b.isPinned) - Number(!!a.isPinned));
   const filtered = ordered.filter(session => [session.title, session.label, ...session.messages.map(message => message.content)].join(' ').toLowerCase().includes(query.trim().toLowerCase()));
   const uncategorized = ordered.filter(session => !controls.projects.some(project => project.id === session.projectId));
-  const select = (session: ConversationSession) => { onSelect(session); setSearchOpen(false); };
+  const select = (session: ConversationSession) => {
+    if (searchOpen && session.projectId) setExpanded(session.projectId, true);
+    onSelect(session);
+    setSearchOpen(false);
+  };
   const update = async (session: ConversationSession, patch: ConversationPatch) => {
     if (updating) return false;
     setUpdating(true);
@@ -153,7 +164,7 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
         <Item disabled={updating || !session.conversationId} onSelect={() => void updatePin(session)}><PushPin size={15} />{session.isPinned ? t('取消置顶') : t('置顶')}</Item>
         <Sub><SubTrigger disabled={updating || controls.error || !session.conversationId || !!latestTeaching(session.messages)}><Folder size={15} className="mr-2" />{t('移动到项目')}</SubTrigger><SubContent className="um-native-menu">
           <Item disabled={!session.projectId} onSelect={() => void update(session, { project_id: null })}>{t('自由对话')}</Item>
-          {controls.projects.map(project => <Item key={project.id} disabled={session.projectId === project.id} onSelect={() => { setClosedProjects(previous => previous.filter(id => id !== project.id)); void update(session, { project_id: project.id }); }}>{project.name}</Item>)}
+          {controls.projects.map(project => <Item key={project.id} disabled={session.projectId === project.id} onSelect={() => { setExpanded(project.id, true); void update(session, { project_id: project.id }); }}>{project.name}</Item>)}
         </SubContent></Sub>
         {onDelete && <><Separator /><Item className="um-agent-menu-danger" disabled={!!queuedDelete} onSelect={() => setDeleting({ session, name: session.title || session.label })}><Trash size={15} />{t('删除对话')}</Item></>}
     </>;
@@ -179,45 +190,88 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
     </DropdownMenu>
   </li></ContextMenuTrigger><ContextMenuContent className="um-native-menu" onCloseAutoFocus={event => { if (renaming) event.preventDefault(); }}>{sessionActions(session, true)}</ContextMenuContent></ContextMenu>;
   };
-  const directoryActions = <div className="um-agent-session-actions">
-      <button className="um-agent-icon-button" data-session-new onClick={onNew} aria-label={t('开始新对话')} title={t('新对话')}><NotePencil size={18} /></button>
+  const searchDialog = (
       <Dialog.Root open={searchOpen} onOpenChange={open => { setSearchOpen(open); if (!open) setQuery(''); }}>
-        <Dialog.Trigger asChild><button className="um-agent-icon-button" aria-label={t('搜索对话')} title={t('搜索对话')}><MagnifyingGlass size={18} /></button></Dialog.Trigger>
+        <Dialog.Trigger asChild><button className="um-agent-icon-button" aria-label={t('搜索对话')} title={t('搜索对话')}><MagnifyingGlass size={isMobile ? 18 : 16} /></button></Dialog.Trigger>
         <Dialog.Portal><Dialog.Overlay className="um-agent-search-overlay" /><Dialog.Content className="um-native-agent um-agent-search-dialog">
           <Dialog.Title className="sr-only">{t('搜索对话')}</Dialog.Title><Dialog.Description className="sr-only">{t('按标题或对话内容搜索所有项目。')}</Dialog.Description>
           <label className="um-agent-search"><MagnifyingGlass size={18} /><input autoFocus value={query} onChange={event => setQuery(event.target.value)} placeholder={t('搜索标题或对话内容…')} aria-label={t('搜索标题或对话内容')} /><Dialog.Close asChild><button className="um-agent-icon-button" aria-label={t('关闭搜索')}><X size={16} /></button></Dialog.Close></label>
           <nav aria-label={t('搜索结果')}><ul>{filtered.map(session => renderSession(session, { search: true }))}</ul>{!filtered.length && <p className="um-agent-empty">{query.trim() ? t('没有匹配的对话') : t('暂无对话')}</p>}</nav>
         </Dialog.Content></Dialog.Portal>
       </Dialog.Root>
-    </div>;
+  );
   return <aside className="um-agent-sessions" aria-label={t('历史对话')}>
-    <header><h2>{t('对话')}</h2>{directoryActions}</header>
+    {searchHost ? createPortal(searchDialog, searchHost) : <header><h2>{t('对话')}</h2>
+      <div className="um-agent-session-actions">
+        <button className="um-agent-icon-button" data-session-new onClick={onNew} aria-label={t('开始新对话')} title={t('新对话')}><NotePencil size={18} /></button>
+        {searchDialog}
+      </div>
+    </header>}
     <nav ref={listRef} aria-label={t('会话列表')}>
       <SegmentedHighlight vertical />
       <ProjectSections controls={controls} onCreateProject={sectionId => setEditing({ sectionId, name: '', instructions: initialInstructions || '', files: [], planning: !personalSpace })}>
         {(project, moveMenu, dragHandle) => {
           if (queuedDelete && 'projectId' in queuedDelete && queuedDelete.projectId === project.id)
             return <section key={project.id} className="um-agent-project">{deleteFeedback}</section>;
-          const closed = closedProjects.includes(project.id);
+          const expanded = expandedProjects[project.id] ?? (isMobile || controls.projectId === project.id);
+          const toggle = () => setExpanded(project.id, !expanded);
+          const newChat = () => { setExpanded(project.id, true); onNewInProject(project.id); };
+          const contentId = `${projectsId}-${project.id}`;
           const projectSessions = ordered.filter(session => session.projectId === project.id);
           const navigation = projectNavigation?.projectId === project.id ? projectNavigation : undefined;
           const openGraph = navigation?.onOpenGraph ?? (onOpenProjectGraph ? () => onOpenProjectGraph(project.id) : undefined);
+          const openIntake = navigation?.onOpenIntake ?? (onOpenProjectGraph ? () => onOpenProjectGraph(project.id, 'graph') : openGraph);
           return <section key={project.id} className="um-agent-project" aria-label={t('项目：{0}', { 0: project.name })}>
             <div className="um-agent-project-heading" data-reflow-row={`project:${project.id}`} data-current={controls.projectId === project.id}>
-              <button className="um-learning-project-disclosure" aria-label={t('{0}项目目录：{1}', { 0: closed ? t('展开') : t('收起'), 1: project.name })} aria-expanded={!closed} aria-controls={`${projectsId}-${project.id}`} onClick={() => setClosedProjects(previous => closed ? previous.filter(id => id !== project.id) : [...previous, project.id])}><CaretRight size={12} className="um-disclosure-chevron" /></button>
-              <button className="um-learning-project-entry" {...dragHandle} data-session-open title={project.name} onClick={openGraph ?? (() => controls.open(project.id))} aria-label={t('进入项目：{0}', { 0: project.name })}><Folder size={16} /><span>{project.name}</span></button>
-              <button className="um-agent-icon-button" data-session-new aria-label={t('在项目「{0}」中新建对话', { 0: project.name })} title={t('新建对话')} onClick={() => { setClosedProjects(previous => previous.filter(id => id !== project.id)); onNewInProject(project.id); }}><NotePencil size={17} /></button>
+              <button className="um-learning-project-disclosure" aria-label={t('{0}项目目录：{1}', { 0: expanded ? t('收起') : t('展开'), 1: project.name })} aria-expanded={expanded} aria-controls={contentId} onClick={toggle}>
+                {isMobile ? <CaretRight size={12} className="um-disclosure-chevron" /> : <><Folder size={17} /><FolderOpen size={17} /></>}
+              </button>
+              <button className="um-learning-project-entry" {...dragHandle} data-session-open={isMobile || !expanded || undefined} title={project.name}
+                aria-expanded={isMobile ? undefined : expanded} aria-controls={isMobile ? undefined : contentId} onClick={() => {
+                if (!isMobile) {
+                  toggle();
+                  if (expanded || controls.projectId === project.id) return;
+                }
+                if (openGraph) openGraph(); else controls.open(project.id);
+              }} aria-label={t('进入项目：{0}', { 0: project.name })}>{isMobile && <Folder size={16} />}<span>{project.name}</span></button>
+              <button className="um-agent-icon-button" data-session-new aria-label={t('在项目「{0}」中新建对话', { 0: project.name })} title={t('新建对话')} onClick={newChat}><NotePencil size={17} /></button>
               <DropdownMenu><DropdownMenuTrigger asChild><button className="um-agent-icon-button" aria-label={t('项目菜单：{0}', { 0: project.name })}><DotsThree size={18} /></button></DropdownMenuTrigger><DropdownMenuContent className="um-native-menu" align="start" onCloseAutoFocus={event => { if (editing && !editing.closed) event.preventDefault(); }}>
-                <DropdownMenuItem data-session-new onSelect={() => { setClosedProjects(previous => previous.filter(id => id !== project.id)); onNewInProject(project.id); }}><NotePencil size={15} />{t('在项目中新建对话')}</DropdownMenuItem>
+                <DropdownMenuItem data-session-new onSelect={newChat}><NotePencil size={15} />{t('在项目中新建对话')}</DropdownMenuItem>
+                {openGraph && !project.has_knowledge_graph && <DropdownMenuItem data-session-open onSelect={() => {
+                  setExpanded(project.id, true);
+                  openIntake?.();
+                }}><MapTrifold size={15} />{t('生成知识图谱')}</DropdownMenuItem>}
                 <DropdownMenuItem onSelect={() => setEditing({ id: project.id, name: project.name, instructions: project.instructions || '', files: [] })}><PencilSimple size={15} />{t('项目设置')}</DropdownMenuItem>
                 {moveMenu}
                 <DropdownMenuSeparator /><DropdownMenuItem className="um-agent-menu-danger" disabled={controls.pending || !!queuedDelete} onSelect={() => setDeleting({ projectId: project.id, name: project.name })}><Trash size={15} />{t('删除项目')}</DropdownMenuItem>
               </DropdownMenuContent></DropdownMenu>
             </div>
-            <Collapse open={!closed} id={`${projectsId}-${project.id}`}><ul className="um-agent-project-sessions">
-              {openGraph && <li className="um-agent-project-graph-entry" data-reflow-row={`graph:${project.id}`} data-active={navigation?.graphActive}>
-                <button type="button" data-session-open onClick={openGraph} aria-current={navigation?.graphActive ? 'page' : undefined}>
-                  <span className="um-agent-session-title"><MapTrifold size={15} aria-hidden /><span className="um-agent-session-name">{t('知识结构图谱')}</span></span>
+            <Collapse open={expanded} id={contentId}><ul className="um-agent-project-sessions">
+              {openGraph && <li className="um-agent-project-graph-entry" data-empty={!project.has_knowledge_graph || undefined} data-reflow-row={`graph:${project.id}`} data-active={navigation?.graphActive}>
+                <button type="button" data-session-open data-drop-target={navigation?.onDropExcerpt && droppingExcerpt || undefined}
+                  onDragOver={event => {
+                    if (!navigation?.onDropExcerpt || !event.dataTransfer.types.includes('application/x-unimind-excerpt')) return;
+                    event.preventDefault();
+                    event.dataTransfer.dropEffect = 'copy';
+                    setDroppingExcerpt(true);
+                  }}
+                  onDragLeave={() => setDroppingExcerpt(false)}
+                  onDrop={event => {
+                    setDroppingExcerpt(false);
+                    const text = event.dataTransfer.getData('application/x-unimind-excerpt').trim();
+                    if (!text || !navigation?.onDropExcerpt) return;
+                    event.preventDefault();
+                    navigation.onDropExcerpt(text);
+                  }}
+                  onClick={project.has_knowledge_graph ? openGraph : openIntake} title={t(project.has_knowledge_graph ? '查看知识图谱' : '生成知识图谱')} aria-current={navigation?.graphActive ? 'page' : undefined}>
+                  <span className="um-agent-session-title">
+                    {project.has_knowledge_graph ? <MapTrifold size={15} aria-hidden /> : (
+                      <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeDasharray="2 1.5" strokeLinecap="round" aria-hidden>
+                        <path d="M1.5 2.5 6 4l4-1.5L14.5 4v9.5L10 12l-4 1.5L1.5 12zM6 4v9.5M10 2.5V12" />
+                      </svg>
+                    )}
+                    <span className="um-agent-session-name">{t('知识图谱')}</span>
+                  </span>
                 </button>
               </li>}
               {projectSessions.map(session => renderSession(session, {
@@ -228,7 +282,7 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
           </section>;
         }}
       </ProjectSections>
-      <div className="um-agent-section-label" data-current={controls.projectId === null && activeSessionId == null}><span>{t('自由对话')}</span><button type="button" className="um-agent-icon-button" data-session-new aria-label={t('新建自由对话')} title={t('新建自由对话')} onClick={() => onNew()}><Plus size={15} /></button></div>
+      <div className="um-agent-section-label" data-current={isMobile && controls.projectId === null && activeSessionId == null}><span>{t('自由对话')}</span><button type="button" className="um-agent-icon-button" data-session-new aria-label={t('新建自由对话')} title={t('新建自由对话')} onClick={() => onNew()}><Plus size={15} /></button></div>
       <ul>{uncategorized.map(session => renderSession(session))}</ul>
       {!uncategorized.length && <p className="um-agent-project-hint" data-empty-free={controls.projects.length > 0 || undefined}>{t('暂无对话')}</p>}
     </nav>

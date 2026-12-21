@@ -30,7 +30,7 @@ export function WorkbenchKnowledgeTreePanel({ selected, motherTrees, onOpenGraph
   return <section className="um-wb-mother-tree" aria-labelledby={`${id}-heading`}>
     <h3 id={`${id}-heading`}><TreeStructure size={18} weight="duotone" aria-hidden="true" />{t('知识母树')}</h3>
     <button className="um-agent-button um-agent-button-primary" type="button" onClick={() => onOpenIntake()}>
-      {t(hasGraph ? '新建知识图谱' : '构建知识图谱')}
+      {t(hasGraph ? '新建知识图谱' : '生成知识图谱')}
     </button>
     {list.isPending && <p className="um-wb-muted" role="status">{t('正在读取知识母树…')}</p>}
     {list.isError && <button className="um-agent-button" type="button" onClick={() => void list.refetch()}>

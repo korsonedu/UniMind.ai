@@ -240,6 +240,8 @@ def complete_turn(request, bot, conversation_id, message, emit, *, course_contex
                             **learning_activity_metadata(request, conversation_id), **interaction,
                             'ui_language': request_language(request),
                             'runtime_request_id': str(reservation.request_id), 'trace_id': trace_id}
+                if workbench and workbench.sources:
+                    metadata['workbench_attachments'] = workbench.message_attachments
                 if course_context:
                     metadata['course_context'] = course_context
                 if external_video_context:

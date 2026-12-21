@@ -76,8 +76,9 @@ it.each([
     due_block_ids: isDue ? [block.id] : [], streak_days: 0,
   }));
 
-  const badge = await screen.findByText(label);
-  expect(badge.closest('article')?.dataset.retentionState).toBe(state);
+  const card = await screen.findByRole('article');
+  await waitFor(() => expect(card.dataset.retentionState).toBe(state));
+  expect(card.textContent).not.toContain(label);
   const capsuleButton = screen.queryByRole('button', { name: startLabel });
   if (isDue) {
     expect(capsuleButton).toBeTruthy();
@@ -88,7 +89,7 @@ it.each([
   }
 });
 
-it('点击生锈徽标时，只为该节点准备一道微题', async () => {
+it('点击单块回血时，只为该节点准备一道微题', async () => {
   const post = vi.spyOn(api, 'post').mockResolvedValue({ data: { questions: [question] } });
   renderGraph(() => ({
     blocks: { [block.id]: { state: 'rusty', retention: 39, stability_days: 5, last_reviewed_at: reviewedAt } },
@@ -117,7 +118,7 @@ it('选错后可以立即重选，答对后无需等待刷新就能擦亮节点�
   });
   const { container } = renderGraph(readRetention);
 
-  const card = (await screen.findByText('⏳ 褪色 64%')).closest('article');
+  const card = (await screen.findByRole('button', { name: /10 秒回血.*债券久期/ })).closest('article');
   fireEvent.click(await screen.findByRole('button', { name: startLabel }));
   const dialog = within(await screen.findByRole('dialog'));
   expect(await dialog.findByText(question.prompt)).toBeTruthy();
@@ -133,7 +134,7 @@ it('选错后可以立即重选，答对后无需等待刷新就能擦亮节点�
   expect(post.mock.calls[1]?.[1]).toEqual({ action: 'complete', block_id: block.id, passed: true });
   expect(card?.dataset.retentionState).toBe('fresh');
   expect(card?.classList.contains('kb-retention-bloom')).toBe(true);
-  expect(card?.textContent).toContain('✓ 满血 100%');
+  expect(card?.textContent).not.toContain('10 秒回血');
   expect(container.querySelector('.kb-recharge-capsule')).toBeNull();
 
   await waitFor(() => expect(readRetention).toHaveBeenCalledTimes(2));
@@ -141,7 +142,7 @@ it('选错后可以立即重选，答对后无需等待刷新就能擦亮节点�
   expect(screen.queryByRole('dialog')).toBeNull();
   await act(async () => refreshed.resolve({ blocks: { [block.id]: updated }, due_block_ids: [], streak_days: 1 }));
   expect(screen.queryByRole('button', { name: startLabel })).toBeNull();
-  expect(screen.getByText('✓ 满血 100%')).toBeTruthy();
+  expect(card?.dataset.retentionState).toBe('fresh');
 });
 
 it('通关后的闭卷回血由服务端逐次判分，答对后刷新项目长期掌握状态', async () => {
@@ -187,6 +188,6 @@ it('通关后的闭卷回血由服务端逐次判分，答对后刷新项目长�
   expect(dialog.getByText(question.explanation)).toBeTruthy();
   expect(post.mock.calls[2]?.[1]).toEqual({ action: 'complete', block_id: block.id, review_id: 42, choice_index: 0 });
   expect(client.getQueryState(projectKey)?.isInvalidated).toBe(true);
-  expect(screen.getByText('✓ 满血 100%')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: /10 秒回血.*债券久期/ })).toBeNull();
   expect(screen.queryByRole('button', { name: '⚡ 10 秒闭卷回血' })).toBeNull();
 });

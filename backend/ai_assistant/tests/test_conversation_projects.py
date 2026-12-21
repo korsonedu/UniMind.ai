@@ -35,6 +35,15 @@ class ConversationProjectTests(APITestCase):
         self.assertEqual(self.client.patch(f'/api/ai/projects/{self.foreign_project.id}/', {'name': '不可修改'}).status_code, 404)
         self.assertEqual(self.client.delete(f'/api/ai/projects/{self.foreign_project.id}/').status_code, 404)
 
+    def test_project_graph_appears_when_available(self):
+        from knowledge_builder.models import KnowledgeTreeBuild
+
+        build = KnowledgeTreeBuild.objects.create(project=self.project, created_by=self.user, subject='金融学')
+        self.assertFalse(self.client.get('/api/ai/projects/').data[0]['has_knowledge_graph'])
+        build.status = KnowledgeTreeBuild.Status.STREAMING
+        build.save(update_fields=['status'])
+        self.assertTrue(self.client.get('/api/ai/projects/').data[0]['has_knowledge_graph'])
+
     def test_section_groups_projects_and_removal_preserves_their_contents(self):
         sections = '/api/ai/project-sections/'
         created = self.client.post(sections, {'name': ' 备考 '})

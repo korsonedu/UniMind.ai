@@ -82,6 +82,7 @@ export interface AdaptedEdge {
   exclusionReason: string;
   rationale: string;
   directnessScore: number;
+  members?: AdaptedEdge[];
 }
 
 export interface AdaptedKnowledgeTree {
@@ -107,8 +108,11 @@ export interface BoxRect {
   h: number;
 }
 
+type Point = [number, number];
 export interface ComputedOuterWire {
   edge: AdaptedEdge;
+  start: Point;
+  end: Point;
   d: string;
 }
 
@@ -543,6 +547,60 @@ export function computeColumnLayout(
   return { columns, rowSlots };
 }
 
+type Chapter = { id: number; title: string; columns: ColumnLayoutResult['columns'] };
+
+export function graphChapters({ columns }: ColumnLayoutResult, stages?: ReadonlyMap<number, string>) {
+  const chapters: Chapter[] = [];
+  for (const column of columns) {
+    const names = new Set(column.blocks.map(b => stages?.get(b.id) || (b.domainId != null && b.domainTitle)));
+    const title = names.size === 1 && [...names][0];
+    if (!title) break;
+    const last = chapters.at(-1);
+    if (last?.title === title) last.columns.push(column);
+    else chapters.push({ id: column.blocks[0].id, title, columns: [column] });
+  }
+  if (chapters.length > 1 && chapters.length < columns.length &&
+      chapters.flatMap(c => c.columns).length === columns.length) return chapters;
+  if (columns.length < 6) return [];
+
+  // Keep parallel blocks together even when the study plan has no shared stage.
+  const count = Math.ceil(columns.length / 4);
+  return Array.from({ length: count }, (_, i) => {
+    const part = columns.slice(Math.floor(i * columns.length / count), Math.floor((i + 1) * columns.length / count));
+    return { id: part[0].blocks[0].id, title: '', columns: part };
+  });
+}
+
+export function foldChapters(full: ColumnLayoutResult, edges: AdaptedEdge[], chapters: Chapter[], openIds: ReadonlySet<number>) {
+  const folded = new Map<number, Chapter>();
+  if (!chapters.length) return { layout: full, activeEdges: edges, folded };
+  const columns = chapters.flatMap(chapter => {
+    if (openIds.has(chapter.id)) return chapter.columns;
+    const first = chapter.columns[0];
+    for (const column of chapter.columns) for (const block of column.blocks) folded.set(block.id, chapter);
+    return [{ ...first, blocks: [first.blocks[0]] }];
+  });
+  const projected = new Map<string, AdaptedEdge>();
+  const names = new Map(full.columns.flatMap(c => c.blocks.map(b => [b.id, b.shortTitle] as const)));
+  for (const edge of edges) {
+    const start = folded.get(edge.from);
+    const end = folded.get(edge.to);
+    const from = start?.id ?? edge.from;
+    const to = end?.id ?? edge.to;
+    const key = `${from}:${to}:${edge.kind}`;
+    if (from === to) continue;
+    const fromName = names.get(edge.from) ?? edge.fromCode;
+    const toName = names.get(edge.to) ?? edge.toCode;
+    const existing = projected.get(key);
+    if (existing) existing.members!.push(edge);
+    else projected.set(key, {
+      ...edge, from, to, fromCode: start?.title ?? fromName, toCode: end?.title ?? toName,
+      members: [edge],
+    });
+  }
+  return { layout: { ...full, columns }, activeEdges: [...projected.values()], folded };
+}
+
 const CARD_WIDTH = 228;
 const CARD_HEIGHT = 84;
 const COLUMN_GAP = 104;
@@ -551,25 +609,26 @@ const SIDE_PADDING = 32;
 const FIRST_CARD_Y = 64;
 const BOTTOM_PADDING = 64;
 
-export function computeCanvasGeometry({ columns }: ColumnLayoutResult, topInset = 0, viewport?: { w: number; h: number }) {
+export function computeCanvasGeometry({ columns }: ColumnLayoutResult, topInset = 0, viewport?: { w: number; h: number }, columnCount = columns.length) {
   const blockBoxes = new Map<number, BoxRect>();
   const columnIndexByBlockId = new Map<number, number>();
   const layerHeaderBoxes: BoxRect[] = [];
   const maxRows = Math.max(0, ...columns.map(column => column.blocks.length));
-  const gutters = Math.max(0, columns.length - 1);
+  const gutters = Math.max(0, columnCount - 1);
   const sidePadding = viewport ? 24 : SIDE_PADDING;
   const rowGap = viewport ? 56 : ROW_GAP;
   const rowPitch = CARD_HEIGHT + rowGap;
   // Keep room for wire bends when fitting multiple layers into a smaller window.
   const minGap = 52;
   const innerWidth = (viewport?.w ?? 0) - 2 * sidePadding;
-  const cardWidth = viewport?.w && columns.length
-    ? Math.max(200, Math.min(CARD_WIDTH, Math.floor((innerWidth - gutters * minGap) / columns.length)))
+  const cardWidth = viewport?.w && columnCount
+    ? Math.max(200, Math.min(CARD_WIDTH, Math.floor((innerWidth - gutters * minGap) / columnCount)))
     : CARD_WIDTH;
+  const cardsWidth = columnCount * cardWidth;
   const columnGap = viewport?.w && gutters
-    ? Math.max(minGap, Math.min(COLUMN_GAP, Math.floor((innerWidth - columns.length * cardWidth) / gutters)))
+    ? Math.max(minGap, Math.min(COLUMN_GAP, Math.floor((innerWidth - cardsWidth) / gutters)))
     : COLUMN_GAP;
-  const baseWidth = 2 * sidePadding + columns.length * cardWidth + gutters * columnGap;
+  const baseWidth = 2 * sidePadding + columns.length * cardWidth + Math.max(0, columns.length - 1) * columnGap;
   const baseHeight = FIRST_CARD_Y + topInset + maxRows * CARD_HEIGHT + Math.max(0, maxRows - 1) * rowGap + BOTTOM_PADDING;
   const width = Math.max(baseWidth, viewport?.w ?? 0);
   const height = Math.max(baseHeight, viewport?.h ?? 0);
@@ -723,6 +782,22 @@ export function roundedOrthoPath(pts: [number, number][], radius = 12): string {
   return d;
 }
 
+// Project a direction onto an edge, leaving the rounded corners clear.
+export function edgeOffset(span: number, along: number, distance: number) {
+  return (span / 2 - Math.min(10, span * .12)) * along / Math.hypot(along, Math.max(span / 2, distance));
+}
+
+// When a manual endpoint faces away from the wire, follow the card perimeter to the gutter.
+export function toGutter(box: BoxRect, p: Point, gutter: number): Point[] {
+  const [x, y] = p;
+  const right = gutter > box.x;
+  if (x === (right ? box.x + box.w : box.x)) return [p, [gutter, y]];
+  const outsideY = y < box.y + box.h / 2 ? box.y - 7 : box.y + box.h + 5;
+  if (x > box.x && x < box.x + box.w) return [p, [x, outsideY], [gutter, outsideY]];
+  const outsideX = x + (right ? -12 : 12);
+  return [p, [outsideX, y], [outsideX, outsideY], [gutter, outsideY]];
+}
+
 /**
  * Outer wires use column gutters and horizontal lanes below the layer labels.
  */
@@ -732,44 +807,27 @@ export function computeOuterWireRoutes(params: {
   layerHeaderBoxes?: BoxRect[];
   columnIndexByBlockId: Map<number, number>;
   activeEdges: AdaptedEdge[];
+  getPort?: (edge: AdaptedEdge, id: number) => { x: number; y: number } | undefined;
 }): ComputedOuterWire[] {
   const { blockBoxes, headerBoxes, layerHeaderBoxes = [], columnIndexByBlockId, activeEdges } = params;
 
-  const outList = new Map<number, AdaptedEdge[]>();
-  const inList = new Map<number, AdaptedEdge[]>();
-  for (const id of blockBoxes.keys()) {
-    outList.set(id, []);
-    inList.set(id, []);
+  const sides = new Map<string, { axis: 0 | 1; start: number; span: number; points: Point[] }>();
+  function edgePoint(box: BoxRect, right: boolean, x: number, y: number, vertical = false): Point {
+    const cx = box.x + box.w / 2, cy = box.y + box.h / 2;
+    const axis = vertical ? 0 : 1;
+    const start = vertical ? box.x : box.y;
+    const span = vertical ? box.w : box.h;
+    const edgeX = right ? box.x + box.w : box.x;
+    const edgeY = y > cy ? box.y + box.h : box.y;
+    const point: Point = vertical
+      ? [cx + edgeOffset(span, x - cx, Math.abs(y - edgeY)), edgeY]
+      : [edgeX, cy + edgeOffset(span, y - cy, Math.abs(x - edgeX))];
+    const key = `${axis}:${point[1 - axis]}:${start}`;
+    const side = sides.get(key) ?? { axis, start, span, points: [] };
+    side.points.push(point);
+    sides.set(key, side);
+    return point;
   }
-
-  for (const edge of activeEdges) {
-    const c1 = columnIndexByBlockId.get(edge.from);
-    const c2 = columnIndexByBlockId.get(edge.to);
-    if (c1 === undefined || c2 === undefined || c1 === c2) continue;
-    outList.get(edge.from)?.push(edge);
-    inList.get(edge.to)?.push(edge);
-  }
-
-  for (const list of outList.values()) {
-    list.sort(
-      (a, b) =>
-        ((headerBoxes.get(a.to)?.y ?? 0) - (headerBoxes.get(b.to)?.y ?? 0)) ||
-        a.id - b.id
-    );
-  }
-  for (const list of inList.values()) {
-    list.sort(
-      (a, b) =>
-        ((headerBoxes.get(a.from)?.y ?? 0) - (headerBoxes.get(b.from)?.y ?? 0)) ||
-        a.id - b.id
-    );
-  }
-
-  const getPort = (box: BoxRect, list: AdaptedEdge[], edge: AdaptedEdge, right: boolean): [number, number] => {
-    const spanH = Math.min(48, Math.max(12, box.h - 24));
-    const offset = list.length <= 1 ? 0 : (list.indexOf(edge) / (list.length - 1) - 0.5) * spanH;
-    return [box.x + (right ? box.w : 0), box.y + box.h / 2 + offset];
-  };
 
   const cards = [...blockBoxes];
   if (!cards.length) return [];
@@ -817,7 +875,7 @@ export function computeOuterWireRoutes(params: {
     return chosen;
   };
 
-  const results: ComputedOuterWire[] = [];
+  const paths: (Omit<ComputedOuterWire, 'd'> & { draw: () => string })[] = [];
   let longIdx = 0;
 
   for (const edge of activeEdges) {
@@ -832,6 +890,15 @@ export function computeOuterWireRoutes(params: {
       continue;
     }
 
+    function pin(id: number, box: BoxRect): Point | undefined {
+      const port = params.getPort?.(edge, id);
+      return port && [box.x + port.x * box.w, box.y + port.y * box.h];
+    }
+    const from = pin(edge.from, headFrom);
+    const to = pin(edge.to, headTo);
+    const via = (a: Point, b: Point, gutter: number) => roundedOrthoPath([
+      ...toGutter(headFrom, a, gutter), ...toGutter(headTo, b, gutter).reverse(),
+    ]);
     if (c1 === c2) {
       const goesDown = boxFrom.y < boxTo.y;
       const xMid = boxFrom.x + boxFrom.w / 2;
@@ -841,37 +908,38 @@ export function computeOuterWireRoutes(params: {
         card.x < xMid && card.x + card.w > xMid && card.y > Math.min(boxFrom.y, boxTo.y) &&
         card.y < Math.max(boxFrom.y, boxTo.y),
       );
-      if (hasCardBetween) {
-        const xFrom = boxFrom.x + boxFrom.w;
-        const xTo = boxTo.x + boxTo.w;
-        const gutter = Math.max(xFrom, xTo) + 18;
-        const fromMid = boxFrom.y + boxFrom.h / 2;
-        const toMid = boxTo.y + boxTo.h / 2;
-        results.push({ edge, d: roundedOrthoPath([[xFrom, fromMid], [gutter, fromMid], [gutter, toMid], [xTo, toMid]]) });
+      if (from || to || hasCardBetween || edge.kind === 'bidirectional' || boxFrom.h > headFrom.h || boxTo.h > headTo.h) {
+        const right = from?.[0] !== headFrom.x && to?.[0] !== headTo.x;
+        const gutter = right ? Math.max(headFrom.x + headFrom.w, headTo.x + headTo.w) + 18 : headFrom.x - 18;
+        const a = from ?? edgePoint(headFrom, right, gutter, headTo.y + headTo.h / 2);
+        const b = to ?? edgePoint(headTo, right, gutter, headFrom.y + headFrom.h / 2);
+        paths.push({ edge, start: a, end: b, draw: () => via(a, b, gutter) });
       } else {
-        results.push({ edge, d: `M ${xMid.toFixed(1)} ${yStart.toFixed(1)} L ${xMid.toFixed(1)} ${yEnd.toFixed(1)}` });
+        paths.push({ edge, start: [xMid, yStart], end: [xMid, yEnd], draw: () => `M ${xMid.toFixed(1)} ${yStart.toFixed(1)} L ${xMid.toFixed(1)} ${yEnd.toFixed(1)}` });
       }
       continue;
     }
 
     const goesRight = c2 > c1;
     const direction = goesRight ? 1 : -1;
-    const [x1, y1] = getPort(headFrom, outList.get(edge.from)!, edge, goesRight);
-    const [x2, y2] = getPort(headTo, inList.get(edge.to)!, edge, !goesRight);
-    const span = Math.abs(c2 - c1);
-
-    if (span === 1) {
-      const dx = (x2 - x1) * 0.48;
-      const d = `M ${x1.toFixed(1)} ${y1.toFixed(1)} C ${(x1 + dx).toFixed(1)} ${y1.toFixed(1)}, ${(x2 - dx).toFixed(1)} ${y2.toFixed(1)}, ${x2.toFixed(1)} ${y2.toFixed(1)}`;
-      results.push({ edge, d });
+    const cy1 = headFrom.y + headFrom.h / 2, cy2 = headTo.y + headTo.h / 2;
+    if (Math.abs(c2 - c1) === 1) {
+      const a = from ?? edgePoint(headFrom, goesRight, headTo.x + headTo.w / 2, cy2);
+      const b = to ?? edgePoint(headTo, !goesRight, headFrom.x + headFrom.w / 2, cy1);
+      const exit = headFrom.x + (goesRight ? headFrom.w : 0);
+      const entry = headTo.x + (goesRight ? 0 : headTo.w);
+      const dx = (entry - exit) * .48;
+      paths.push({ edge, start: a, end: b, draw: () =>
+        a[0] !== exit || b[0] !== entry ? via(a, b, (exit + entry) / 2) :
+        `M ${a[0].toFixed(1)} ${a[1].toFixed(1)} C ${(a[0] + dx).toFixed(1)} ${a[1].toFixed(1)}, ${(b[0] - dx).toFixed(1)} ${b[1].toFixed(1)}, ${b[0].toFixed(1)} ${b[1].toFixed(1)}` });
       continue;
     }
 
     const stubOffset = 18 + (longIdx % 5) * 6;
     longIdx++;
-    const xOut = x1 + direction * stubOffset;
-    const xIn = x2 - direction * stubOffset;
-    const yPref = (y1 + y2) / 2;
+    const xOut = headFrom.x + (goesRight ? headFrom.w : 0) + direction * stubOffset;
+    const xIn = headTo.x + (goesRight ? 0 : headTo.w) - direction * stubOffset;
+    const yPref = (cy1 + cy2) / 2;
     const laneY = findCleanLane(
       Math.min(xOut, xIn),
       Math.max(xOut, xIn),
@@ -879,19 +947,32 @@ export function computeOuterWireRoutes(params: {
       edge.from,
       edge.to
     );
-    const d = roundedOrthoPath(
-      [
-        [x1, y1],
-        [xOut, y1],
-        [xOut, laneY],
-        [xIn, laneY],
-        [xIn, y2],
-        [x2, y2],
-      ],
-      12
-    );
-    results.push({ edge, d });
+    const connectLane = (box: BoxRect, head: BoxRect, right: boolean, x: number, pinned?: Point) => {
+      const cy = head.y + head.h / 2;
+      const vertical = Math.abs(laneY - cy) > Math.max(head.w / 2, head.h / 2 + laneClearance)
+        && (laneY < cy || head.h === box.h)
+        && !allCards.some(other => other !== box && other.x === box.x &&
+          other.y < Math.max(cy, laneY) + laneClearance && other.y + other.h > Math.min(cy, laneY) - laneClearance);
+      const p = pinned ?? edgePoint(head, right, x, laneY, vertical);
+      const direct = vertical && p[1] === (laneY < cy ? head.y : head.y + head.h);
+      return { p, points: (): Point[] => direct ? [p, [p[0], laneY]] : [...toGutter(head, p, x), [x, laneY]] };
+    };
+    const start = connectLane(boxFrom, headFrom, goesRight, xOut, from);
+    const end = connectLane(boxTo, headTo, !goesRight, xIn, to);
+    paths.push({ edge, start: start.p, end: end.p, draw: () => roundedOrthoPath([...start.points(), ...end.points().reverse()]) });
   }
 
-  return results;
+  // Only separate crowded endpoints. Keep the projected order and leave isolated wires alone.
+  for (const { axis, start, span, points } of sides.values()) {
+    if (points.length < 2) continue;
+    points.sort((a, b) => a[axis] - b[axis]);
+    const gap = Math.min(12, (span - 20) / (points.length - 1));
+    let next = start + 10;
+    points.forEach((point, i) => {
+      const limit = start + span - 10 - (points.length - 1 - i) * gap;
+      point[axis] = Math.min(limit, Math.max(next, point[axis]));
+      next = point[axis] + gap;
+    });
+  }
+  return paths.map(({ draw, ...route }) => ({ ...route, d: draw() }));
 }

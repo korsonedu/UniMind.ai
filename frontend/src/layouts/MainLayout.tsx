@@ -86,6 +86,7 @@ export const MainLayout: React.FC = () => {
   const [toolbarHost, setToolbarHost] = useState<HTMLDivElement | null>(null);
   const isMobile = useIsMobile();
   const [desktopSidebarHost, setDesktopSidebarHost] = useState<HTMLDivElement | null>(null);
+  const [searchHost, setSearchHost] = useState<HTMLSpanElement | null>(null);
   const isDesktopClient = document.documentElement.classList.contains('um-desktop');
   const [wideSidebarCollapsed, setWideSidebarCollapsed] = useState(false);
   const [compactSidebarCollapsed, setCompactSidebarCollapsed] = useState<boolean | null>(() =>
@@ -195,8 +196,12 @@ export const MainLayout: React.FC = () => {
     setNoteSession({ userId: user?.id, id });
     if (id) recordSidebarRecent({ key: `note:${id}`, view: 'notes', title: title || t('未命名笔记'), noteId: id });
   }, [user?.id, recordSidebarRecent]);
+  const openNote = (id: number) => {
+    setNoteOpenRequest(previous => ({ id, sequence: (previous?.sequence || 0) + 1 }));
+    selectSidebarView('notes');
+  };
   const openSidebarRecent = (item: SidebarRecentItem) => {
-    if (item.view === 'notes' && item.noteId) setNoteOpenRequest(previous => ({ id: item.noteId!, sequence: (previous?.sequence || 0) + 1 }));
+    if (item.view === 'notes' && item.noteId) return openNote(item.noteId);
     if (item.view === 'chat' && item.courseId && item.conversationId) navigate(`/course/${item.courseId}?conversation=${encodeURIComponent(item.conversationId)}`);
     selectSidebarView(item.view);
   };
@@ -335,7 +340,7 @@ export const MainLayout: React.FC = () => {
   if (learningPathAvailable) sidebarTools.push({ id: 'learning-path', label: t('学习路径'), icon: TreeStructure });
   if (workbenchAvailable) sidebarTools.push({ id: 'project-sources', label: t('资料源'), icon: Files });
   const visibleTabIds: SidebarView[] = workbenchAvailable
-    ? ['project-sources', 'notes', 'learning-path']
+    ? ['chat', 'project-sources', 'notes', 'learning-path']
     : [...new Set<SidebarView>([
       ...(learningPathAvailable ? ['notes', 'learning-path'] as const : []),
       ...openedSidebarTools,
@@ -508,7 +513,7 @@ export const MainLayout: React.FC = () => {
   const nativeOffline = useSyncExternalStore(subscribeOffline, isNativeOffline);
   const windowNavigation = <div className="um-window-navigation"><button aria-label={t('返回')} title={t('返回')} disabled={historyIndex <= 0} onClick={() => navigate(-1)}><ArrowLeft size={17} /></button><button aria-label={t('前进')} title={t('前进')} disabled={historyIndex >= historyEnd} onClick={() => navigate(1)}><ArrowRight size={17} /></button></div>;
   const windowWorkspace = <div className="um-window-workspace" ref={setToolbarHost}>{!hasWorkspaceToolbar && <WorkspaceTrail title={pageTitle || t('学习空间')} crumbs={[]} />}</div>;
-  const rightSidebarToggle = sidebarAvailable && (!mobileXiaoyu || projectChat.hasConversation || projectChat.projectId || sidebarVisible) && <button id="um-notes-toggle" data-native-back-close={sidebarVisible && !mobileNoteScreen ? true : undefined} type="button" className="um-right-sidebar-toggle um-agent-icon-button" aria-label={t('切换右侧栏')} title={sidebarVisible ? t('收起右侧栏') : t('展开右侧栏')} aria-expanded={sidebarVisible} aria-controls="um-right-panel" onClick={() => { if (sidebarVisible) closeNotes(); else if (inProjectChat) selectSidebarView('home'); else setNotesOpen(true); }}><SidebarSimple size={19} style={{ transform: 'scaleX(-1)' }} /></button>;
+  const rightSidebarToggle = sidebarAvailable && (!mobileXiaoyu || projectChat.hasConversation || projectChat.projectId || sidebarVisible) && <button id="um-notes-toggle" data-native-back-close={sidebarVisible && !mobileNoteScreen ? true : undefined} type="button" className="um-right-sidebar-toggle um-agent-icon-button" aria-label={t('切换右侧栏')} title={sidebarVisible ? t('收起右侧栏') : t('展开右侧栏')} aria-expanded={sidebarVisible} aria-controls="um-right-panel" onClick={() => { if (sidebarVisible) closeNotes(); else if (inProjectChat) selectSidebarView(projectChatAvailable ? 'chat' : 'home'); else setNotesOpen(true); }}><SidebarSimple size={19} style={{ transform: 'scaleX(-1)' }} /></button>;
   const offlineBanner = nativeOffline && <div role="status" className="flex shrink-0 items-center justify-between gap-2 bg-amber-50 text-amber-950 px-3 py-1 text-xs"><span>{t('离线缓存 · 已使用本地离线缓存')}</span><button type="button" className="min-h-11 underline shrink-0" onClick={() => { setNativeOffline(false); navigate('/settings'); void queryClient.invalidateQueries(); }}>{t('重新连接 / 服务器设置')}</button></div>;
   const windowPanes = (
       <div ref={panesRef} className="um-window-panes" data-notes-open={sidebarVisible} data-fullscreen={workspaceFullscreen} data-resizing={!!sidebarPreview} data-snap={sidebarPreview?.snap ?? undefined} style={{ '--um-notes-width': `${rightSidebarWidth}px` } as React.CSSProperties}>
@@ -519,7 +524,7 @@ export const MainLayout: React.FC = () => {
           <RightSidebarLayoutContext.Provider value={{ fullscreen: workspaceFullscreen, exitFullscreen: () => { setSidebarPreview(null); setSidebarFullscreen(false); } }}>
             <WorkspaceToolbarHostContext.Provider value={{ host: toolbarHost, enabled: hasWorkspaceToolbar && !focusMode }}>
               <WorkspaceActiveContext.Provider value={xiaoyuVisible}>
-                <NotesSidebarContext.Provider value={{ open: notesVisible, close: closeNotes, setAvailable: setNotesAvailable }}>
+                <NotesSidebarContext.Provider value={{ open: notesVisible, openNote, close: closeNotes, setAvailable: setNotesAvailable }}>
                   <CourseSidebarContext.Provider value={{ host: courseSidebarHost, view: activeSidebarView, visible: sidebarVisible, recordRecent: recordSidebarRecent, setAvailable: setCourseSidebarAvailable }}>
                     <ProjectChatSidebarContext.Provider value={{ host: projectChatHost, visible: sidebarVisible && activeSidebarView === 'chat', open: openProjectChat, close: closeNotes, setAvailable: setProjectChatAvailable }}>
                       <LearningPathSidebarContext.Provider value={{ host: learningPathHost, visible: sidebarVisible && activeSidebarView === 'learning-path', open: openLearningPath, openNotes: openSidebarNotes, close: closeNotes, setAvailable: setLearningPathAvailability }}>
@@ -556,7 +561,7 @@ export const MainLayout: React.FC = () => {
             const next = event.key === 'Home' ? 0 : event.key === 'End' ? sidebarTabs.length - 1 : (index + (event.key === 'ArrowRight' ? 1 : -1) + sidebarTabs.length) % sidebarTabs.length;
             selectSidebarView(sidebarTabs[next].id);
             document.getElementById(`sidebar-tab-${sidebarTabs[next].id}`)?.focus();
-          }}>{tab.id !== 'project-sources' && <tab.icon size={16} />}<span>{tab.label}</span></button>{!workbenchAvailable && !(learningPathAvailable && (tab.id === 'learning-path' || tab.id === 'notes')) && <button type="button" className="um-sidebar-tab-close" aria-label={t('关闭{0}标签', { 0: tab.label })} onClick={() => {
+          }}>{!(workbenchAvailable && projectChatAvailable) && tab.id !== 'project-sources' && <tab.icon size={16} />}<span>{tab.label}</span></button>{!workbenchAvailable && !(learningPathAvailable && (tab.id === 'learning-path' || tab.id === 'notes')) && <button type="button" className="um-sidebar-tab-close" aria-label={t('关闭{0}标签', { 0: tab.label })} onClick={() => {
             setOpenedSidebarTools(previous => previous.filter(id => id !== tab.id));
             if (activeSidebarView === tab.id) setSidebarView('home');
           }}><X size={12} /></button>}</div>)}</div>
@@ -580,7 +585,7 @@ export const MainLayout: React.FC = () => {
 
   return <TooltipProvider delayDuration={0}>
     <WorkspaceFocusContext.Provider value={{ active: focusMode, setActive: setFocusMode, navigationOpen: focusNavigationVisible, setNavigationOpen: showFocusNavigation }}>
-    <WorkspaceSidebarHostContext.Provider value={{ host: desktopSidebarHost, enabled: !isMobile, collapsed: sidebarCollapsed, toggle: () => setSidebarCollapsed(!sidebarCollapsed), expand: () => setSidebarCollapsed(false) }}>
+    <WorkspaceSidebarHostContext.Provider value={{ host: desktopSidebarHost, searchHost, enabled: !isMobile, collapsed: sidebarCollapsed, toggle: () => setSidebarCollapsed(!sidebarCollapsed), expand: () => setSidebarCollapsed(false) }}>
     <div ref={shellRef} data-focus-mode={focusMode || undefined} data-desktop-sidebar-collapsed={(!isMobile && sidebarCollapsed) || undefined} data-mobile-xiaoyu={mobileXiaoyu || undefined} data-mobile-notes={(isMobile && inNotesPage) || undefined} data-mobile-canvas={isMobilePracticeCanvas || undefined} data-mobile-immersive={isMobileImmersivePage || undefined} className="um-app-shell flex flex-col h-dvh bg-background text-foreground overflow-hidden font-sans selection:bg-primary selection:text-primary-foreground" data-nav-history={historyIndex > 0 || historyIndex < historyEnd ? 'true' : undefined} onKeyDown={event => {
       if (!focusMode || event.key !== 'Escape' || event.defaultPrevented) return;
       if (!isMobile && focusNavigationVisible) closeDesktopFocusNavigation();
@@ -644,6 +649,10 @@ export const MainLayout: React.FC = () => {
                     if (!item) return null;
                     const current = isActive(item) ? 'page' : undefined;
                     const content = <><Icon size={16} aria-hidden="true" /><span>{item.label}</span></>;
+                    if (to === '/xiaoyu' && xiaoyuVisible && canEnter(item)) return <div key={to} className="relative">
+                      <Link to={routeFor(to)} aria-current={current}>{content}</Link>
+                      <span ref={setSearchHost} className="absolute inset-y-0 right-0 flex items-center" />
+                    </div>;
                     return canEnter(item) ? <Link key={to} to={routeFor(to)} aria-current={current}>{content}</Link> : (
                       <Tooltip key={to}>
                         <TooltipTrigger asChild><span role="link" tabIndex={0} aria-disabled="true" aria-current={current} className="opacity-45 cursor-not-allowed">{content}</span></TooltipTrigger>

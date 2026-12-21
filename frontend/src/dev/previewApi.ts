@@ -8,7 +8,7 @@ import type { Message } from '@/hooks/useAgentConversation';
 import type { ConversationProject, ProjectSection } from '@/hooks/useConversationProjects';
 import type { ProjectLearning } from '@/lib/projectLearning';
 import { agentDemoScenes, buildDemoHistory, demoSceneForMessage } from './agentDemoFixtures';
-import { motionProject, workbenchMotionPreview } from './workbenchMotionPreview';
+import { motionProject, previewGraphBuilder, previewGraphProgress, projectSources, workbenchMotionPreview } from './workbenchMotionPreview';
 
 if (!import.meta.env.DEV) throw new Error('Development fixtures only.');
 
@@ -48,6 +48,7 @@ const practiceQuestions = [
 ];
 const bondQuestions = agentDemoScenes[3].tools[1].visual!.payload.questions as { id: number; text: string; q_type: string; options: string[]; kp_name: string }[];
 bondQuestions.forEach(question => practiceQuestions.push({ ...question, difficulty_level: 'normal', difficulty_level_display: '适当', difficulty: 1200, knowledge_point: 2, knowledge_point_detail: kps[1], is_favorite: false, is_mastered: false }));
+const submissions = new Map<string, { exam_id: number; answers: { position: number; answer: string }[] }>();
 const createExam = (id: number, answers: { question_id: number; answer: string }[]) => {
   const results = answers.map((answer, index) => {
     const question = practiceQuestions.find(item => item.id === answer.question_id) || practiceQuestions[0];
@@ -120,11 +121,11 @@ for (const project of projectFixtures.projects) project.section_id ??= null;
 const cardInteractions: { id: number; card_action_url: string; completed: boolean }[] = [];
 const saveProjects = () => sessionStorage.setItem('unimind-preview-demo-projects', JSON.stringify(projectFixtures));
 const previewKnowledge = {
-  version_id: 1, revision: 1, title: '债券定价知识地图',
+  version_id: 1, revision: 1, title: '债券定价知识地图', builder: previewGraphBuilder,
   nodes: [
-    { id: 'pv', title: '现金流折现', prerequisites: [], outcome: '把未来各期现金流折算为同一时点的价值。' },
-    { id: 'price', title: '债券定价', prerequisites: ['pv'], outcome: '根据票息、面值和到期收益率计算债券价格。' },
-    { id: 'duration', title: '久期与利率风险', prerequisites: ['price'], outcome: '比较不同债券价格对收益率变化的敏感程度。' },
+    { id: 'pv', ...(previewGraphProgress && { builder_block_ids: [1], learning_status: 'supported' as const }), title: '现金流折现', prerequisites: [], outcome: '把未来各期现金流折算为同一时点的价值。' },
+    { id: 'price', ...(previewGraphProgress && { builder_block_ids: [2], learning_status: 'review' as const }), title: '债券定价', prerequisites: ['pv'], outcome: '根据票息、面值和到期收益率计算债券价格。' },
+    { id: 'duration', ...(previewGraphProgress && { builder_block_ids: [4], learning_status: 'recheck' as const }), title: '久期与利率风险', prerequisites: ['price'], outcome: '比较不同债券价格对收益率变化的敏感程度。' },
   ].map(node => ({ ...node, citation: { resource_id: 1, revision: 1, quote: node.outcome, url: '', title: '金融学复习资料', read_at: '' } })),
 };
 const conversationFixtures: Record<string, { title: string; is_pinned: boolean }> = JSON.parse(sessionStorage.getItem('unimind-preview-demo-conversations') || '{}');
@@ -170,7 +171,8 @@ api.defaults.adapter = async config => {
   }
   const params = new URLSearchParams(url.search);
   Object.entries(config.params || {}).forEach(([key, value]) => params.set(key, String(value)));
-  if (showMotionDemo) {
+  if (showMotionDemo || (personalPreview && path.startsWith('/notes/items/')) || /^\/ai\/projects\/\d+\/(sources|block-conversations)\//.test(path) || path.startsWith('/knowledge-builder/')
+    || (path === '/courses/' && params.has('workbench_project'))) {
     const demo = await workbenchMotionPreview(path, config.method, params, payload, config.onUploadProgress);
     if (demo !== undefined) return { data: structuredClone(demo), status: 200, statusText: 'OK', headers: {}, config };
   }
@@ -184,13 +186,13 @@ api.defaults.adapter = async config => {
           conversation_id: null, server_time: new Date().toISOString(), planning_enabled: !!project.planning_enabled, reminders_enabled: false,
           status: 'preparing', plan: {}, resources: [], current_stage: '', feedback: '', next_action: '', pending_plan: {},
           followup_at: null, followup_text: '', resume_at: null, events: [],
+          stage_progress: project.id === 1 ? previewGraphProgress : undefined,
           knowledge: project.id === 1 ? { ...previewKnowledge, algorithm: 'preview', path: null, recommendations: [] } : undefined,
         } satisfies ProjectLearning; break;
         case 'learning/tasks': data = { tasks: [] }; break;
         case 'learning/knowledge': data = params.has('version_id') ? previewKnowledge : {
           maps: project.id === 1 ? [{ id: 1, title: previewKnowledge.title, versions: [{ id: 1, revision: 1 }] }] : [],
         }; break;
-        case 'sources': data = { project_id: project.id, sources: [], total_count: 0, selected_count: 0, ready_count: 0 }; break;
         case 'studio': data = { artifacts: [] }; break;
         case 'notes': data = { notes: [] }; break;
       }
@@ -257,7 +259,10 @@ api.defaults.adapter = async config => {
     case '/quizzes/mastered/toggle/': { const question = practiceQuestions.find(question => question.id === payload.question_id)!; question.is_mastered = !question.is_mastered; data = { is_mastered: question.is_mastered }; break; }
     case '/quizzes/submit-exam/': {
       if (showMotionDemo) await new Promise(resolve => setTimeout(resolve, 750));
-      const exam = createExam(Date.now(), payload.answers || []); exams.unshift(exam); data = { exam_id: exam.id, status: exam.status, href: exam.href }; break; }
+      const exam = createExam(Date.now(), payload.answers || []);
+      if (payload.submission_id) submissions.set(payload.submission_id, { exam_id: exam.id,
+        answers: exam.results.map(row => ({ position: row.position, answer: row.user_answer })) });
+      exams.unshift(exam); data = { exam_id: exam.id, status: exam.status, href: exam.href }; break; }
     case '/quizzes/exams/': data = { items: exams }; break;
     case '/quizzes/wrong-questions/insights/': data = { overview: { wrong_questions: 2, wrong_attempts: 5 }, recommended_drills: [{ drill_type: 'cause', drill_key: 'concept', drill_label: '概念理解', question_count: 2, question_ids: [103, 101], recommended_questions: 2 }, { drill_type: 'knowledge_point', drill_key: '2', drill_label: '货币政策', question_count: 2, question_ids: [103, 101], recommended_questions: 2 }], cause_breakdown: [{ cause_key: 'concept', cause_label: '概念理解', question_count: 2, wrong_attempts: 5, ratio: 1 }], knowledge_point_breakdown: [{ knowledge_point_id: 2, knowledge_point_name: '货币政策', question_count: 2, avg_wrong_count: 2.5 }] }; break;
     case '/payments/orders/': data = []; break;
@@ -308,6 +313,7 @@ api.defaults.adapter = async config => {
           learning_activity: { block_id: 2, version_id: previewKnowledge.version_id },
         }] : [];
       }
+      else if (path.startsWith('/quizzes/submissions/')) data = submissions.get(path.split('/')[3]) ?? null;
       else if (/^\/quizzes\/exams\/\d+\/(status\/|retry\/)?$/.test(path)) data = exams.find(exam => exam.id === Number(path.split('/')[3])) || exams[0];
       else if (/^\/ai\/conversations\/[^/]+\/$/.test(path)) {
         const id = path.split('/')[3];
@@ -366,19 +372,41 @@ window.fetch = async (input, init) => {
     const payload = JSON.parse(String(init?.body || '{}'));
     if (!(payload.conversation_id in projectFixtures.assignments)) projectFixtures.assignments[payload.conversation_id] = payload.project_id ?? null;
     saveProjects();
-    const scene = demoSceneForMessage(String(payload.message || ''));
+    const message = String(payload.message || '');
+    const block = payload.learning_activity?.block_id;
+    const practice = payload.workbench_source_ids?.length && block >= 1 && block <= 4 &&
+      /针对这个知识块的练习题|one practice question on this block/.test(message);
+    let scene = demoSceneForMessage(message);
+    const runId = crypto.randomUUID();
+    if (practice) {
+      const question = bondQuestions[block === 4 ? 2 : block === 3 ? 0 : 1];
+      const title = message.match(/「(.+?)」/)?.[1] || question.kp_name;
+      const tool = agentDemoScenes[3].tools[1];
+      const explanation = [
+        '把一年后的 105 元看成一笔到期现金流。如果今天投入 100 元，年收益率是 5%，一年后正好能拿到 105 元，所以这笔钱今天值 100 元。',
+        '按讲义中的例子，到期收到的 105 元包含 100 元本金和 5 元票息。若市场收益率为 8%，今天的价格就是 105 ÷ 1.08，约为 97.22 元。',
+        '以讲义中的 105 元到期现金流为例，收益率是 5% 时，现值为 100 元。收益率升到 8%，现值降到约 97.22 元。未来收的钱没变，今天愿意付的价格却降低了。',
+        '把讲义里的每笔现金流分别折现。越晚收到的钱，折现次数越多，对收益率变化也越敏感。久期把这种敏感程度汇总到一起。',
+      ][block - 1];
+      scene = { ...scene, answer: explanation, tools: [{ ...tool, summary: '已选取 1 道针对性练习', visual: { type: 'practice_quiz',
+        payload: { title, practice_id: runId, questions: [question] } } }] };
+    }
     const answer = scene.answer;
     const visuals = scene.tools.flatMap(tool => tool.visual ? [tool.visual] : []);
-    const runId = crypto.randomUUID();
     const messageId = Date.now();
     const conversationId = payload.conversation_id || runId;
     const title = conversationFixtures[conversationId]?.title || history.find(message => message.conversation_id === conversationId)?.conversation_title || scene.title;
     const base = { timestamp: new Date().toISOString(), conversation_id: conversationId, conversation_project: projectFixtures.assignments[conversationId], conversation_title: title, conversation_pinned: conversationFixtures[conversationId]?.is_pinned || false };
-    history.push({ ...base, id: messageId, role: 'user', content: payload.message });
-    const events: object[] = [];
+    const attachments = projectSources.get(Number(payload.project_id ?? base.conversation_project))
+      ?.filter(source => payload.workbench_source_ids?.includes(source.id))
+      .map(({ id, title, source_type }) => ({ id, title, source_type }));
+    const metadata = attachments?.length ? { workbench_attachments: attachments } : {};
+    history.push({ ...base, id: messageId, role: 'user', content: payload.message, metadata });
+    const events: object[] = [{ type: 'user_message', message_id: messageId, metadata }];
     scene.tools.forEach((tool, index) => {
       const step = { type: 'step', run_id: runId, call_id: `${runId}-${index}`, round: index + 1, name: tool.name, label: tool.label };
-      events.push({ ...step, status: 'queued' }, { ...step, status: 'running' }, { ...step, status: 'succeeded', duration_ms: 280 + index * 90, result_summary: tool.summary, ...(tool.visual ? { visual: tool.visual } : {}) });
+      const summary = scene.id === 'demo-summary' && attachments?.length ? `已选取 ${attachments.length} 份资料` : tool.summary;
+      events.push({ ...step, status: 'queued' }, { ...step, status: 'running' }, { ...step, status: 'succeeded', duration_ms: 280 + index * 90, result_summary: summary, ...(tool.visual ? { visual: tool.visual } : {}) });
     });
     const chunks = answer.match(/.{1,16}|\n/g) || [];
     chunks.forEach(delta => events.push({ type: 'text_delta', run_id: runId, delta }));

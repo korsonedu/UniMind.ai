@@ -52,7 +52,7 @@ function renderPanel(selected, trees = []) {
 }
 
 test('新建入口以按钮打开构建向导，右栏不再显示一套构建表单', () => {
-  assert.match(renderPanel([]), /<button[^>]+>构建知识图谱<\/button>/);
+  assert.match(renderPanel([]), /<button[^>]+>生成知识图谱<\/button>/);
   const html = renderPanel([source('a')], [tree('built')]);
   assert.match(html, /<button[^>]+>新建知识图谱<\/button>/);
   assert.doesNotMatch(html, /<form|<input|<select/);
