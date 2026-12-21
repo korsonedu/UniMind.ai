@@ -7,7 +7,7 @@ import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, Di
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { MorphButton } from '@/components/ui/morph-button';
-import { ArrowsClockwise, DotsThree, Folder, PencilSimple, Plus, Spinner, Trash, UploadSimple } from '@phosphor-icons/react';
+import { ArrowsClockwise, DotsThree, Folder, Graph, PencilSimple, Plus, Spinner, Trash, UploadSimple } from '@phosphor-icons/react';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem } from '@/components/ui/context-menu';
 import { t } from '@/i18n';
@@ -21,11 +21,12 @@ import { ProjectFileTree, ProjectTreeFileLabel, ProjectTreeFolder } from './Proj
 import { SourceInspectorDrawer } from './SourceInspectorDrawer';
 import { sourceTypeLabel, sourceUnitLabel } from './workbenchSourcePresentation';
 
-export function WorkbenchSourcesPane({ projectId, query, activeAnchor, onSelect, onBack, conversationId, folder, locate }: {
+export function WorkbenchSourcesPane({ projectId, query, activeAnchor, onSelect, onLocateSource, onBack, conversationId, folder, locate }: {
   projectId: number;
   query: ReturnType<typeof useWorkbenchSources>;
   activeAnchor: SourceAnchor | null;
   onSelect: (anchor: SourceAnchor) => void;
+  onLocateSource?: (source: ProjectSourceSummary, target?: SourceAnchor) => void;
   onBack: () => void;
   conversationId: string;
   folder?: ReturnType<typeof useProjectFolder>;
@@ -126,6 +127,9 @@ export function WorkbenchSourcesPane({ projectId, query, activeAnchor, onSelect,
   function renderSource(source: ProjectSourceSummary, local?: { path: string; title: string }) {
     const queued = deletion.pending?.id === source.id ? deletion.pending : undefined;
     const actionItems = (MenuItem: typeof DropdownMenuItem | typeof ContextMenuItem) => <>
+      {onLocateSource && source.status === 'ready' && <MenuItem onSelect={() => onLocateSource(source)}>
+        <Graph size={15} />{t('查看关联知识块')}
+      </MenuItem>}
       {local ? <MenuItem onSelect={() => revealLocal(local.path)}>{t('在文件夹中显示')}</MenuItem>
         : <MenuItem disabled={pending} onSelect={() => openRename(source)}><PencilSimple size={15} />{t('重命名')}</MenuItem>}
       {!local && <MenuItem className="um-agent-menu-danger" disabled={pending || !!deletion.pending} onSelect={() => openDelete(source)}><Trash size={15} />{t('删除资料')}</MenuItem>}
@@ -140,7 +144,7 @@ export function WorkbenchSourcesPane({ projectId, query, activeAnchor, onSelect,
             <input type="checkbox" checked={source.is_selected} disabled={pending}
               aria-label={t('选择资料：{0}', { 0: source.title })}
               onChange={event => void change({ type: 'patch', sourceId: source.id, patch: { is_selected: event.target.checked } })} />
-            <div className="um-wb-source-info">
+            <div className="um-wb-source-info" data-graph-source={source.status === 'ready' ? source.id : undefined}>
               <button type="button" className="um-wb-source-title" title={source.title} onClick={() => onSelect({ sourceId: source.id })}><ProjectTreeFileLabel title={local?.title ?? source.title} /></button>
               <div className="um-wb-source-meta">
                 <span className="um-wb-file-type" data-type={source.source_type}>{sourceTypeLabel(source)}</span>
@@ -168,7 +172,7 @@ export function WorkbenchSourcesPane({ projectId, query, activeAnchor, onSelect,
   return <>
     {activeAnchor && <SourceInspectorDrawer key={activeAnchor.sourceId}
       projectId={projectId} activeAnchor={activeAnchor} onBack={onBack} conversationId={conversationId}
-      summary={sources.find(source => source.id === activeAnchor.sourceId)} />
+      onLocateSource={onLocateSource} summary={sources.find(source => source.id === activeAnchor.sourceId)} />
     }
     <div className="um-wb-file-tree" hidden={!!activeAnchor}>
       <header className="um-wb-pane-header">

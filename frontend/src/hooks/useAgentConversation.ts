@@ -693,7 +693,7 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
 
   // ── Auto-scroll ──
 
-  const getLatestScrollTop = useCallback(() => {
+  const getLatestScrollTop = useCallback((autoFollow = false) => {
     const pane = scrollRef.current;
     if (!pane) return 0;
     // Study history can continue below the conversation inside the same pane.
@@ -701,14 +701,19 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
     const contentBottom = end
       ? pane.scrollTop + end.getBoundingClientRect().bottom - pane.getBoundingClientRect().top - pane.clientTop
       : pane.scrollHeight;
-    return Math.max(0, contentBottom - pane.clientHeight);
+    const bottom = Math.max(0, contentBottom - pane.clientHeight);
+    // 图表展开后保留正文，手动跳到最新回复仍可直达底部。
+    const reply = autoFollow && !end && pane.querySelector('[data-reply-cards]:last-child');
+    if (!reply) return bottom;
+    const replyTop = pane.scrollTop + reply.getBoundingClientRect().top - pane.getBoundingClientRect().top - 16;
+    return Math.min(bottom, Math.max(pane.scrollTop, replyTop));
   }, []);
 
   const bindScrollPane = useCallback((pane: HTMLDivElement | null, getScrollEnd?: () => HTMLElement | null) => {
     if (!pane) return;
     scrollRef.current = pane;
     scrollEndRef.current = getScrollEnd;
-    if (followScrollRef.current) pane.scrollTop = getLatestScrollTop();
+    if (followScrollRef.current) pane.scrollTop = getLatestScrollTop(true);
     lastScrollTop.current = pane.scrollTop;
     const onScroll = () => {
       if (!pane.clientHeight) return;
@@ -756,7 +761,7 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
   useLayoutEffect(() => {
     const pane = scrollRef.current;
     if (!pane?.clientHeight || !followScrollRef.current) return;
-    const bottom = getLatestScrollTop();
+    const bottom = getLatestScrollTop(true);
     // A new stream chunk can arrive before the browser dispatches the user's scroll event.
     if (Math.min(lastScrollTop.current, bottom) - pane.scrollTop >= CHAT_FOLLOW_DISTANCE) {
       followScrollRef.current = false;
@@ -768,7 +773,8 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
 
   // ── SSE streaming ──
 
-  const doSend = useCallback(async (text: string, silent = false, { preserveDraft = false, onDraftSent, onExternalDraftDelivered, learningActivity }: {
+  const doSend = useCallback(async (text: string, silent = false, { preserveDraft = false, onDraftSent, onExternalDraftDelivered, learningActivity, workbenchSourceIds }: {
+    workbenchSourceIds?: string[];
     preserveDraft?: boolean;
     onDraftSent?: () => void;
     // A study activity can own its own draft while sharing the conversation and composer.
@@ -848,6 +854,7 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
       message: text, bot_id: bot.id, conversation_id: requestConversationId,
       ...(options.enableProjects ? { project_id: requestProjectId } : {}),
       ...(!queuedSend && isVisible() ? getExtraPayloadRef.current?.() ?? {} : initialExtras),
+      ...(workbenchSourceIds && { workbench_source_ids: workbenchSourceIds }),
       ...((activity || blockActivity) && {
         learning_activity: activity && blockActivity ? { ...activity, block_id: blockActivity.block_id } : activity ?? blockActivity,
       }),

@@ -1,11 +1,30 @@
 import { createContext, type ComponentType } from 'react';
+import { t } from '@/i18n';
 import type { Root, RootContent, Text } from 'mdast';
 import type { Components } from 'react-markdown';
 import type { Plugin } from 'unified';
 import type { ProjectSourceSummary, SourceAnchor, WorkbenchCitation } from '@/types/workbench';
 import { AssetCitationLink, CitationPill, type AssetCitation } from './CitationPill';
 
+export function graphMentions(blocks: readonly { id: number; shortTitle: string }[], locate: (id: number) => void) {
+  const ids = new Map<string, number | undefined>();
+  for (const block of blocks) {
+    const name = block.shortTitle.trim();
+    if (name.length >= 2) ids.set(name, ids.has(name) ? undefined : block.id);
+  }
+  if (!ids.size) return;
+  const names = [...ids.keys()].sort((a, b) => b.length - a.length)
+    .map(name => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  return { ids, pattern: new RegExp('(' + names.join('|') + ')', 'g'), locate };
+}
+
+export type GraphPassage = SourceAnchor & { blockId: number; blockTitle: string };
+
 export interface WorkbenchCitationContextValue {
+  readerAnchor?: SourceAnchor | null;
+  passages?: GraphPassage[];
+  onPassages?: (passages: GraphPassage[]) => void;
+  graph?: ReturnType<typeof graphMentions>;
   conversationId: string;
   projectId?: number;
   projectSources?: readonly ProjectSourceSummary[];
@@ -34,7 +53,18 @@ export function splitCitationMarkers(content: string) {
   return parts;
 }
 
-const remarkWorkbenchCitations: Plugin<[], Root> = () => tree => {
+const remarkWorkbenchCitations = (graph: WorkbenchCitationContextValue['graph']): Plugin<[], Root> => () => tree => {
+  const mentioned = new Set<number>();
+  function linkBlocks(text: string): RootContent[] {
+    if (!graph) return [{ type: 'text', value: text }];
+    return text.split(graph.pattern).map((value, i) => {
+      const id = i % 2 ? graph.ids.get(value) : undefined;
+      if (id === undefined || mentioned.has(id)) return { type: 'text', value } satisfies Text;
+      mentioned.add(id);
+      return { type: 'emphasis', children: [{ type: 'text', value }],
+        data: { hName: 'span', hProperties: { 'data-graph-mention': value } } };
+    });
+  }
   function transform(node: Root | RootContent) {
     if (!('children' in node) || node.type === 'link' || node.type === 'linkReference') return;
     const children: RootContent[] = node.children;
@@ -43,9 +73,9 @@ const remarkWorkbenchCitations: Plugin<[], Root> = () => tree => {
         transform(child);
         return [child];
       }
-      if (!child.value.includes('[')) return [child];
+      if (!child.value.includes('[')) return graph ? linkBlocks(child.value) : [child];
       return splitCitationMarkers(child.value).flatMap((part): RootContent[] => {
-        if (typeof part === 'string') return [{ type: 'text', value: part } satisfies Text];
+        if (typeof part === 'string') return linkBlocks(part);
         return part.keys.map(key => ({
           type: 'emphasis', children: [],
           data: { hName: 'span', hProperties: { 'data-workbench-cite': key } },
@@ -61,10 +91,16 @@ export function workbenchCitationMarkdown(citations: WorkbenchCitation[], contex
   const byKey = new Map(citations.map(citation => [citation.cite_key, citation]));
   const assetsByKey = new Map(assets.map(citation => [citation.key, citation]));
   return {
-    extraRemarkPlugins: [remarkWorkbenchCitations],
+    extraRemarkPlugins: [remarkWorkbenchCitations(context?.graph)],
     components: {
       ...components,
       span: props => {
+        const mention = props.node?.properties['data-graph-mention'];
+        const graph = context?.graph;
+        const id = typeof mention === 'string' && graph?.ids.get(mention);
+        if (graph && typeof id === 'number') return <button type="button" title={t('在知识图谱中定位')}
+          className="cursor-pointer text-primary underline decoration-dotted underline-offset-4 hover:decoration-solid"
+          onClick={() => graph.locate(id)}>{props.children}</button>;
         const key = props.node?.properties['data-workbench-cite'];
         if (typeof key === 'string') {
           const asset = assetsByKey.get(key);

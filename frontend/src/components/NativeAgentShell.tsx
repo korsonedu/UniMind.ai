@@ -13,7 +13,7 @@ import { MobileDrawerBrandMark, MobileMenuIcon, type MobileNavigationSlot } from
 import { ProjectChatSidebarContext, RightSidebarLayoutContext, WorkspaceActiveContext, WorkspaceFocusContext } from './WorkspaceContext';
 import { WorkspaceSidebar, useWorkspaceSidebarHost } from './WorkspaceSidebar';
 
-export interface AgentWorkspace { active: boolean; header: ReactNode; activity: ReactNode; chatContext?: ReactNode; }
+export interface AgentWorkspace { active: boolean; header: ReactNode; activity: ReactNode; preserveSidebar?: boolean; chatContext?: ReactNode; }
 
 interface Props { directoryInitiallyCollapsed?: boolean; workspace?: AgentWorkspace; native?: boolean; sidebar?: ReactNode; onExitProject?: () => void; children: ReactNode; composer?: ReactNode; mobileHeaderTitle?: ReactNode; title?: string; label?: string; action?: ReactNode; }
 
@@ -33,9 +33,9 @@ export function NativeAgentShell({ native, sidebar, onExitProject, children, com
   const activityOpen = !!workspace?.active;
   useEffect(() => {
     setAvailable(workspaceActive && activityOpen);
-    if (workspaceActive && activityOpen) openChat();
+    if (workspaceActive && activityOpen && !workspace?.preserveSidebar) openChat();
     return () => setAvailable(false);
-  }, [workspaceActive, activityOpen, setAvailable, openChat]);
+  }, [workspaceActive, activityOpen, workspace?.preserveSidebar, setAvailable, openChat]);
   const conversation = <div className="um-agent-conversation" aria-label={t('小宇对话')} onKeyDown={event => { if (activityOpen && event.key === 'Escape' && !event.defaultPrevented) { event.preventDefault(); closeChat(); } }}><WorkspaceActiveContext.Provider value={workspaceActive && (!activityOpen || chatVisible)}>{workspace?.chatContext}{children}{composer}</WorkspaceActiveContext.Provider></div>;
   const directory = useDirectoryWidth(undefined, directoryInitiallyCollapsed);
   const directoryHidden = directory.collapsed || rightSidebarFullscreen;

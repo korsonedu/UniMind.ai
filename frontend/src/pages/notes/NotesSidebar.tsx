@@ -216,7 +216,7 @@ export default function NotesSidebar({ userId, initialNoteId, openRequest, visib
       <button type="button" onClick={onClose} aria-label={t('收起笔记')} title={t('收起笔记，保留当前内容')}><X size={18} /></button>
     </header>
     <div className="um-notes-document-bar">
-      <button type="button" className="um-notes-switch" aria-label={pickerOpen ? t('返回当前笔记') : t('切换笔记')} aria-expanded={pickerOpen} aria-controls="um-notes-picker" disabled={disabled} onClick={togglePicker}>
+      <button type="button" className="um-notes-switch" data-graph-note={!pickerOpen && note?.id || undefined} aria-label={pickerOpen ? t('返回当前笔记') : t('切换笔记')} aria-expanded={pickerOpen} aria-controls="um-notes-picker" disabled={disabled} onClick={togglePicker}>
         <span>{pickerOpen ? t('返回当前笔记') : displayed.title || t('随手记')}</span>{pickerOpen ? <ArrowLeft size={14} /> : <CaretDown size={14} />}
       </button>
       <span>{pickerOpen ? t('切换笔记') : note ? t('继续记录') : t('输入后自动保存')}</span>
@@ -243,7 +243,7 @@ export default function NotesSidebar({ userId, initialNoteId, openRequest, visib
       <div className="um-notes-results">{pickerView === 'archive' ? <AutoCaptureArchive
         notes={filterAutoCaptured(matches, archiveKind)} kind={archiveKind} onKindChange={setArchiveKind} onOpen={id => void open(id)}
         loading={loading} filtered={!!search} compact disabled={disabled}
-      /> : <>{matches.map(item => <button type="button" className="um-notes-result" key={item.id} aria-current={note?.id === item.id ? 'true' : undefined} disabled={disabled} onClick={() => void open(item.id)}>
+      /> : <>{matches.map(item => <button type="button" className="um-notes-result" data-graph-note={item.id} key={item.id} aria-current={note?.id === item.id ? 'true' : undefined} disabled={disabled} onClick={() => void open(item.id)}>
         <div><strong>{item.title || t('未命名笔记')}</strong>{note?.id === item.id ? <Check size={15} /> : item.is_favorite && <Star size={13} />}</div>
         <span>{item.content.replace(/[#*`>]/g, '').slice(0, 100) || t('还没有正文')}</span><small>{new Date(item.updated_at).toLocaleDateString(getLocale(), { month: 'short', day: 'numeric' })}</small>
       </button>)}{!matches.length && <div className="um-notes-picker-empty"><FileText size={28} /><p>{search ? t('没有找到相关笔记') : pickerView === 'favorite' ? t('还没有收藏的笔记') : t('还没有笔记')}</p><span>{search ? t('换个关键词，或新建一篇记录。') : t('点击右上角的 +，开始记录。')}</span></div>}</>}</div>

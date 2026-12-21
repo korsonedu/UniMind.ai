@@ -30,8 +30,8 @@ type Props = {
   mastery: boolean;
   onStepChange: (index: number, options?: { complete?: number; skip?: number; finish?: boolean }) => void;
   onBack: () => void;
-  nextBlock?: AdaptedBlock;
-  onOpenNextBlock?: () => void;
+  nextBlocks: AdaptedBlock[];
+  onOpenNextBlock: (id: number) => void;
   selectedAtoms: Readonly<Record<number, number>>;
   onSelectAtom: (stepId: number, atomId: number) => void;
   learnerLevel?: LearnerLevel;
@@ -84,7 +84,7 @@ function findPositionedContainer(fromEl: Element | null, toEl: Element | null): 
 export function ProjectBlockOnboarding({
   tree, block, projectId, canSend, onSend, conversation, expression, expressionPanel, onOpenAssessment,
   activeStepIndex, completedStepIndices, skippedStepIndices, mastery, onStepChange,
-  onBack, nextBlock, onOpenNextBlock, selectedAtoms, onSelectAtom, learnerLevel, requireScaffold, onNeedScaffold,
+  onBack, nextBlocks, onOpenNextBlock, selectedAtoms, onSelectAtom, learnerLevel, requireScaffold, onNeedScaffold,
 }: Props) {
   useLocale();
   const id = useId();
@@ -274,18 +274,16 @@ export function ProjectBlockOnboarding({
         })}
       </ul>
       <div className="um-zen-action-dock">
-        {interest && nextBlock && onOpenNextBlock && <button type="button"
-          className="um-agent-button um-agent-button-primary um-zen-primary" onClick={onOpenNextBlock}>
-          {t('继续探索：{code} · {title} →', { code: nextBlock.code, title: t(nextBlock.shortTitle) })}
-        </button>}
+        {nextBlocks.map(block => <button key={block.id} type="button"
+          className={interest && nextBlocks.length === 1 ? 'um-agent-button um-agent-button-primary um-zen-primary'
+            : 'um-agent-button um-zen-secondary'} onClick={() => onOpenNextBlock(block.id)}>
+          {t(interest ? '继续探索：{0} →' : '下一块：{0} →', { 0: block.shortTitle })}
+        </button>)}
         {!interest && <button type="button" className="um-agent-button um-agent-button-primary um-zen-primary"
           onClick={() => onOpenAssessment(false)}>{t('⚡ 开始本块通关检测')}</button>}
         {expression}
-        <button type="button" className={interest && !nextBlock ? 'um-agent-button um-agent-button-primary um-zen-primary'
+        <button type="button" className={interest && !nextBlocks.length ? 'um-agent-button um-agent-button-primary um-zen-primary'
           : 'um-agent-button um-zen-secondary'} onClick={onBack}>{t(interest ? '返回图谱继续探索' : '✨ 返回图谱看进度')}</button>
-        {!interest && nextBlock && onOpenNextBlock && <button type="button" className="um-agent-button um-zen-secondary" onClick={onOpenNextBlock}>
-          {t('下一块：{code} · {title} →', { code: nextBlock.code, title: t(nextBlock.shortTitle) })}
-        </button>}
       </div>
     </article>
     : scenes[activeStepIndex];

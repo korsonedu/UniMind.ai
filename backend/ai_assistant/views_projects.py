@@ -1,7 +1,7 @@
 from uuid import uuid4
 
 from django.db import transaction
-from django.db.models import Count, Q
+from django.db.models import Count, Exists, OuterRef, Q
 from django.shortcuts import get_object_or_404
 from rest_framework import generics, serializers, viewsets
 from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
@@ -34,6 +34,7 @@ class ProjectSerializer(serializers.ModelSerializer):
     )
     learning_summary = serializers.SerializerMethodField()
     source_count = serializers.SerializerMethodField()
+    has_knowledge_graph = serializers.BooleanField(read_only=True, default=False)
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -61,7 +62,7 @@ class ProjectSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = ConversationProject
-        fields = ('id', 'name', 'section_id', 'instructions', 'created_at', 'learning_summary', 'source_count')
+        fields = ('id', 'name', 'section_id', 'instructions', 'created_at', 'learning_summary', 'source_count', 'has_knowledge_graph')
         read_only_fields = ('id', 'created_at')
 
 
@@ -89,14 +90,24 @@ class ProjectAssignmentSerializer(serializers.Serializer):
         self.fields['project_id'].queryset = ConversationProject.objects.filter(user=self.context['request'].user)
 
 
+def _projects_for_user(user):
+    from knowledge_builder.models import KnowledgeTreeBuild
+
+    graphs = KnowledgeTreeBuild.objects.filter(
+        project_id=OuterRef('pk'), created_by=user,
+        status__in=(KnowledgeTreeBuild.Status.STREAMING, KnowledgeTreeBuild.Status.COMPLETED),
+    )
+    return ConversationProject.objects.filter(user=user).select_related('learning__last_conversation').annotate(
+        source_count=Count('workbench_sources'), has_knowledge_graph=Exists(graphs),
+    )
+
+
 class ProjectListCreateView(generics.ListCreateAPIView):
     serializer_class = ProjectCreateSerializer
     permission_classes = [IsMember]
 
     def get_queryset(self):
-        return ConversationProject.objects.filter(user=self.request.user).select_related(
-            'learning__last_conversation',
-        ).annotate(source_count=Count('workbench_sources'))
+        return _projects_for_user(self.request.user)
 
     def perform_create(self, serializer):
         serializer.save(user=self.request.user)
@@ -107,9 +118,7 @@ class ProjectDetailView(generics.RetrieveUpdateDestroyAPIView):
     permission_classes = [IsMember]
 
     def get_queryset(self):
-        return ConversationProject.objects.filter(user=self.request.user).select_related(
-            'learning__last_conversation',
-        ).annotate(source_count=Count('workbench_sources'))
+        return _projects_for_user(self.request.user)
 
     def perform_destroy(self, instance):
         from .services.dsh_runtime import quota_write_lock

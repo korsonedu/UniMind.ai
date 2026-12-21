@@ -5,14 +5,61 @@ import type { LearningTask, ProjectLearning } from '@/lib/projectLearning';
 import type { AtomMicroLessonResponse, BlockAssessmentResponse, KnowledgeTreeBuildDetail } from '@/types/knowledgeBuilder';
 import type { ProjectQuestionBankDetail, ProjectQuestionExamDetail, ProjectSourceSummary, StudioArtifact, StudioKind, StudioQuizAttempt, WorkbenchCitation } from '@/types/workbench';
 
-export const motionProject = { id: 9701, name: '债券学习 · 动效演示', instructions: '从折现理解债券的价格和利率风险。' };
+export const motionProject = { id: 9701, name: '债券学习 · 动效演示', instructions: '从折现理解债券的价格和利率风险。', has_knowledge_graph: true };
 const topics = [
   ['现金流折现', '未来收到的同样金额，要按折现率换算成今天的价值。'],
   ['债券定价', '把每一期票息和到期本金折算成现值，再加总得到债券价格。'],
   ['价格与收益率', '现金流相同，折现率越高，债券价格越低。'],
   ['久期与利率风险', '修正久期可以近似衡量收益率变动引起的价格变化。'],
 ];
-const buildId = 'preview-workbench-motion';
+const checks = [
+  ['一年后收到 105 元，按 5% 折现，今天值多少？', '今天值 100 元。用 105 除以 1.05。'],
+  ['一年后还本 100 元、付息 5 元，收益率为 8%，今天的价格是多少？', '105 ÷ 1.08，约为 97.22 元。'],
+  ['现金流不变时，收益率上升，价格会怎样？', '价格下降。相同金额要按更高的收益率折现。'],
+  ['修正久期为 4 年，收益率上升 0.5 个百分点，价格约变动多少？', '价格约下降 2%。'],
+];
+const branched = new URLSearchParams(location.search).get('branches') === '1';
+const longChain = branched || new URLSearchParams(location.search).get('longChain') === '1';
+const stages = ['理解基础', '掌握定价', '分析收益率变化', '评估利率风险'];
+if (longChain) {
+  for (const [stage, title, takeaway, question, answer] of [
+    ['修正线性估计', '凸性', '收益率变化较大时，用凸性修正久期估计的价格变化。', '为什么只用久期会有偏差？', '久期用切线近似弯曲的价格曲线。'],
+    ['拆分现金流', '即期利率', '不同期限的现金流可以分别用对应期限的即期利率折现。', '第三年收到的票息该用哪一期利率？', '三年期即期利率。'],
+    ['比较期限', '收益率曲线', '将不同期限的即期利率连起来，观察曲线的水平和斜率。', '长端不变，短端上升，斜率怎样变？', '长短端利差缩小，斜率下降。'],
+    ['推导未来利率', '远期利率', '比较直接投资两年和逐年滚动的回报，推导隐含远期利率。', '远期利率一定等于未来即期利率吗？', '不一定，未来利率仍有不确定性。'],
+    ['定位风险', '关键利率久期', '分期限考察利率变化，找出组合最敏感的曲线区段。', '如何衡量五年期利率单独变化的影响？', '查看五年期关键利率久期。'],
+    ['合并风险', '组合久期', '按市值权重汇总债券久期，估算组合对利率平移的敏感度。', '两只债券等市值，久期分别为 2 和 6 年，组合久期是多少？', '4 年。'],
+    ['匹配负债', '久期免疫', '让资产与负债的现值和久期匹配，减小利率小幅平移的影响。', '只匹配久期就够了吗？', '还应匹配现值，并定期再平衡。'],
+    ['综合应用', '组合压力测试', '分别模拟利率平移和曲线变陡，比较资产与负债的净值变化。', '为什么还要测试曲线变陡？', '久期匹配后仍可能存在分期限的风险敞口。'],
+  ]) {
+    stages.push(stage);
+    topics.push([title, takeaway]);
+    checks.push([question, answer]);
+  }
+}
+const layers = branched ? [1, 2, 3, 4, 5, 2, 3, 4, 5, 5, 6, 7] : topics.map((_, index) => index + 1);
+const chapterNames = branched ? ['折现与定价', '利率与风险', '组合管理'] : ['债券定价基础', '凸性与期限结构', '组合风险管理'];
+const chapterByLayer = branched ? [1, 1, 1, 2, 2, 3, 3] : layers.map(layer => Math.ceil(layer / 4));
+const edges = branched ? [[1, 2], [1, 6], [2, 3], [6, 7], [3, 4], [7, 8], [4, 5], [4, 10], [7, 9], [10, 11], [5, 12], [11, 12], [9, 12], [8, 12], [9, 10]]
+  : topics.slice(1).map((_, index) => [index + 1, index + 2]);
+const reasons: Record<string, string> = {
+  '1:2': '债券价格就是每笔未来现金流折现后的总和。',
+  '1:6': '同一笔钱在不同期限的现值不同，因此要分别确定每个期限的折现率。',
+  '2:3': '固定票息和本金后，改变折现率，就能看到债券价格怎样随收益率变化。',
+  '3:4': '知道价格随收益率反向变化后，久期进一步衡量价格会变化多少。',
+  '4:5': '久期用直线估算价格变化，凸性用来修正曲线弯曲带来的偏差。',
+  '4:10': '先衡量每只债券的利率敏感度，再按市值权重合并成组合久期。',
+  '6:7': '把各期限的即期利率按到期时间排列，就得到即期收益率曲线。',
+  '7:8': '比较曲线上两种期限的复利回报，就能推导中间一段时间的远期利率。',
+  '7:9': '关键利率久期把收益率曲线分段，考察每个期限单独变化时的影响。',
+  '9:10': '组合久期衡量整体平移的影响，关键利率久期能看出风险集中在哪些期限。',
+  '10:11': '比较资产和负债的组合久期，才能判断利率变化时两边的价值能否同步变化。',
+  '5:12': '利率大幅变动时，只用久期容易低估曲率的影响，压力测试也要考虑凸性。',
+  '8:12': '用当前曲线隐含的远期利率作参照，可以比较不同利率情景下的组合表现。',
+  '9:12': '不同期限的利率变动幅度不同时，要分段估算组合的损益。',
+  '11:12': '久期匹配主要抵御小幅平移，压力测试可以检验曲线变陡时还剩多少风险。',
+};
+const buildId = branched ? 'preview-branches' : longChain ? 'preview-long-chain' : 'preview-workbench-motion';
 const graphPath = '/knowledge-builder/';
 const projectPath = `/ai/projects/${motionProject.id}/`;
 const today = new Date().toISOString();
@@ -20,23 +67,29 @@ const assessmentDemo = new URLSearchParams(location.search).has('motionAssessmen
 const tree: KnowledgeTreeBuildDetail = {
   id: buildId, subject: '债券学习', status: 'COMPLETED', can_resume: false, current_stage: 'completed', archetype: '',
   dispatch_profile: {}, requirements: { intent_mode: assessmentDemo ? 'deep_exam' : 'quick_concept' }, build_track: 'ungrounded', grounding_mode: 'ungrounded',
-  project_id: motionProject.id, parent_build_id: null, source_ids: [], version: 1, stats: { block_count: topics.length, atom_count: topics.length },
-  error_message: '', created_at: today, updated_at: today, completed_at: today, modules: [], interfaces: [], atom_edges: [],
+  project_id: longChain ? 1 : motionProject.id, parent_build_id: null, source_ids: [], version: 1, stats: { block_count: topics.length, atom_count: topics.length },
+  error_message: '', created_at: today, updated_at: today, completed_at: today, interfaces: [], atom_edges: [],
+  modules: (longChain ? chapterNames : stages).map((title, index) => ({
+    id: index + 1, parent: null, code: `M${String(index + 1).padStart(2, '0')}`, title, path: title, depth: 0, order: index,
+  })),
   blocks: topics.map(([title, takeaway], index) => ({
-    id: index + 1, code: `B0${index + 1}`, short_title: title, narrative_summary: takeaway, core_question: `怎样理解${title}？`,
-    structure_type: '', intra_lines: [], layer: index + 1, contraction_group: '', is_entry_block: index === 0, node_shape: {}, order: index,
+    id: index + 1, code: `B${String(index + 1).padStart(2, '0')}`, short_title: title, narrative_summary: takeaway, core_question: `怎样理解${title}？`,
+    has_source_alignment: index < 2 || (branched && index === 3), structure_type: '', intra_lines: [], layer: layers[index], contraction_group: '', is_entry_block: index === 0, node_shape: {}, order: index,
     steps: [{ id: index + 1, step_index: 1, step_title: title, step_role: '', branch_condition: '', intra_lines: [],
       step_atoms: [{ atom: index + 1, membership_type: 'core', position: 0 }] }],
   })),
   atoms: topics.map(([title, takeaway], index) => ({
-    id: index + 1, module: 1, code: `B0${index + 1}A1`, name: title, goal_statement: takeaway, key_elements: [takeaway],
+    id: index + 1, module: longChain ? chapterByLayer[layers[index] - 1] : layers[index], code: `B${String(index + 1).padStart(2, '0')}A1`, name: title, goal_statement: takeaway, key_elements: [checks[index][1]],
     parent_path: '', goal_type: '', granularity_minutes: 3, cognitive_level: '', prerequisites_hint: [], common_misconceptions: [],
-    branch_condition: '', order: index, kind: '', overview_role: 'concrete', point_question: '', parent_question: '', covered_concepts: [],
+    branch_condition: '', order: index, kind: '', overview_role: 'concrete', point_question: checks[index][0], parent_question: '', covered_concepts: [],
     source_support_count: 0, core_level: '', coverage_tier: '',
   })),
-  block_edges: topics.slice(1).map((_, index) => ({ id: index + 1, from_block: index + 1, to_block: index + 2,
-    edge_kind: 'unidirectional', directness_score: 1, hard_constraint_count: 0, hard_net: 0, similarity: 0,
-    is_retained: true, exclusion_reason: '', rationale: '沿债券定价的学习顺序继续。' })),
+  block_edges: edges.map(([from_block, to_block], index) => {
+    const related = layers[from_block - 1] === layers[to_block - 1];
+    return { id: index + 1, from_block, to_block, edge_kind: related ? 'bidirectional' : 'unidirectional',
+      directness_score: 1, hard_constraint_count: 0, hard_net: 0, similarity: 0, is_retained: true, exclusion_reason: '',
+      rationale: reasons[`${from_block}:${to_block}`] ?? '' };
+  }),
 };
 const citation: WorkbenchCitation = {
   cite_key: 'S1#C1', index: 1, source_id: 'preview-bonds', source_title: '债券定价讲义.txt',
@@ -56,7 +109,18 @@ const makeSource = (id: string, title: string, source_type: ProjectSourceSummary
   summary: '', unit_count: 2, word_count: 80, duration_seconds: 0, metadata: {}, file_preview_url: null, companion_play_url: null,
   created_at: today, updated_at: today,
 });
-const sources = [makeSource('preview-bonds', '债券定价讲义.txt', 'text', 'ready')];
+export const projectSources = new Map([[motionProject.id, [makeSource('preview-bonds', '债券定价讲义.txt', 'text', 'ready')]]]);
+const handout = { ...makeSource('preview-fixed-income', '固定收益讲义', 'text', 'ready'), project_id: 1, is_selected: false, unit_count: branched ? 4 : 3, summary: '从票息和本金出发，计算每期现金流的现值。' };
+projectSources.set(handout.project_id, [handout]);
+const maturityQuote = '到期现金流包括最后一期票息和偿还的本金。';
+const handoutChunks = [
+  ['票息与本金', '持有固定利率债券时，每期票息由面值和票面利率决定。本金通常在到期日一次偿还。'],
+  ['到期现金流', maturityQuote + '以面值 100 元、年票息 5 元的债券为例，还剩一年到期时，最后一笔现金流就是 105 元。'],
+  ['折算现值', '将每笔现金流按对应期限的市场收益率折现，再把现值相加，就得到债券今天的价格。'],
+  ...(branched ? [['利率风险', '修正久期衡量债券价格对收益率变化的敏感程度。']] : []),
+].map(([heading, content], index) => ({ id: index + 1, chunk_index: index, heading, content,
+  slide_number: null, start_seconds: null, end_seconds: null,
+  locator_label: `第 ${index + 11} 页`, page_number: index + 11, anchor_type: 'page', token_estimate: 60, metadata: {} }));
 const cards = topics.map(([title, answer], index) => ({ id: String(index + 1), front: `什么是${title}？`,
   back: answer, hint: '', cite_key: '', mastery: 'unseen' as const }));
 const artifacts: StudioArtifact[] = [artifact, {
@@ -89,6 +153,13 @@ let failedExamOnce = false;
 let sequence = 0;
 
 const stageProgress: NonNullable<ProjectLearning['stage_progress']> = {};
+export const previewGraphProgress = longChain ? stageProgress : undefined;
+export const previewGraphBuilder = longChain ? { build_id: buildId } : undefined;
+if (longChain) {
+  for (const id of branched ? [1, 2, 3, 4, 6, 7, 8] : [1, 2, 3, 4, 5, 6]) {
+    stageProgress[id] = { status: 'explored', completed_step_ids: [id] };
+  }
+}
 const notebook = { id: 9701, name: '债券学习', parent: null, position: 0 };
 const reviewNotebook = { id: 9702, name: '考前复习', parent: null, position: 1 };
 const notes = new Map<number, Note>();
@@ -114,7 +185,9 @@ type MotionPayload = {
 export async function workbenchMotionPreview(path: string, method: string | undefined, params: URLSearchParams,
   input?: MotionPayload | FormData, onUploadProgress?: AxiosRequestConfig['onUploadProgress']): Promise<unknown> {
   const payload = input instanceof FormData ? {} : input ?? {};
-  const sourcePath = `${projectPath}sources/`;
+  const sourceProjectId = Number(path.match(/^\/ai\/projects\/(\d+)\/sources\//)?.[1]) || motionProject.id;
+  const sourcePath = `/ai/projects/${sourceProjectId}/sources/`;
+  const sources = projectSources.get(sourceProjectId) ?? [];
   const bankPath = `${projectPath}question-banks/`;
   const studioPath = `${projectPath}studio/`;
   const requestedBuild = path.split('/')[2];
@@ -127,7 +200,7 @@ export async function workbenchMotionPreview(path: string, method: string | unde
     followup_at: null, followup_text: '', resume_at: null, events: [],
     knowledge: { title: tree.subject, version_id: 1, algorithm: 'preview', builder: { build_id: tree.id }, path: null, nodes: [], recommendations: [] },
   } satisfies ProjectLearning;
-  if (path === '/courses/' && params.get('workbench_project') === String(motionProject.id)) {
+  if (path === '/courses/' && params.has('workbench_project')) {
     const page = Number(params.get('page') ?? 1);
     const matches = courses.filter(course => course.title.includes(params.get('search') ?? ''));
     if (page > 1) await pause(650);
@@ -159,11 +232,14 @@ export async function workbenchMotionPreview(path: string, method: string | unde
       return source;
     }
   }
+  if (method === 'get' && sourceProjectId === handout.project_id && path === `${sourcePath}${handout.id}/`) {
+    return { ...handout, chunks: handoutChunks };
+  }
   if (method === 'get' && path === `${sourcePath}${citation.source_id}/`) return {
     ...sources.find(source => source.id === citation.source_id),
     chunks: [{ ...citation, id: citation.chunk_id, content: citation.quote, token_estimate: 30, metadata: {} }],
   };
-  if (path === sourcePath) return { project_id: motionProject.id, sources, total_count: sources.length,
+  if (path === sourcePath) return { project_id: sourceProjectId, sources, total_count: sources.length,
     selected_count: sources.filter(row => row.is_selected).length, ready_count: sources.filter(row => row.status === 'ready').length };
   if (path === `${projectPath}workbench-overview/`) return { overview: '', suggested_questions: [] };
   if (method === 'post' && (path === `${sourcePath}upload/` || path === `${sourcePath}import/`)) {
@@ -176,10 +252,14 @@ export async function workbenchMotionPreview(path: string, method: string | unde
     const course = courses.find(row => row.id === payload.course_id);
     const added = (files.length ? files.map(file => file.name) : [payload.url ?? course?.title ?? '示例课程']).map(title => ({
       ...makeSource(`preview-source-${++sequence}`, title, files.length ? 'text' : course ? 'course' : 'web_url', 'processing'),
-      course_id: course?.id ?? null,
+      project_id: sourceProjectId, course_id: course?.id ?? null, source_url: payload.url ?? '',
     }));
     sources.unshift(...added);
-    setTimeout(() => added.forEach(row => { row.status = 'ready'; }), 3200);
+    projectSources.set(sourceProjectId, sources);
+    setTimeout(() => added.forEach(row => {
+      row.status = 'ready';
+      if (row.source_url) row.title = `示例网页 · ${new URL(row.source_url).hostname}`;
+    }), 3200);
     return files.length ? { sources: added } : added[0];
   }
   if (path === `${projectPath}learning/tasks/`) return { tasks: [] };
@@ -274,10 +354,27 @@ export async function workbenchMotionPreview(path: string, method: string | unde
     if (answer !== undefined) return { status: 'completed', results: [{ position: 1, status: 'graded',
       is_correct: true, user_answer: answer, correct_answer: answer, analysis: '票息和到期本金都要折算成现值，再把两者相加。' }] };
   }
+  function handoutAlignment(blockId: number) {
+    const pages = blockId === 1 ? [2] : blockId === 2 ? [1, 2] : blockId === 4 && branched ? [3] : [];
+    return pages.map(page => {
+      const chunk = handoutChunks[page];
+      return {
+        id: blockId * 10 + page, source_title: handout.title, locator: chunk.locator_label, excerpt_quote: page === 1 ? maturityQuote : chunk.content,
+        project_source_id: graph?.project_id === handout.project_id ? handout.id : '', source_chunk_id: chunk.id,
+        full_excerpt: chunk.content, block: blockId, source_url: '',
+      };
+    });
+  }
+  if (graph && path === `${buildPath}sources/`) {
+    return { sources: graph.project_id === handout.project_id ? [{ project_source_id: handout.id,
+      alignments: graph.blocks.filter(block => block.has_source_alignment).flatMap(block => handoutAlignment(block.id)) }] : [] };
+  }
   if (graph && path.startsWith(`${buildPath}blocks/`)) {
     const blockId = Number(path.split('/')[4]);
     if (path.endsWith('/resources/') && payload.action === 'ensure_project') return { project_id: motionProject.id };
-    if (path.endsWith('/resources/')) return { resources: [], internal_candidates: [], web_candidates: [] };
+    if (path.endsWith('/resources/')) {
+      return { resources: [], internal_candidates: [], web_candidates: [], source_alignments: handoutAlignment(blockId) };
+    }
     if (path.endsWith('/quiz/')) {
       const examId = blockId + 97010;
       if (payload.action === 'generate') {
@@ -341,29 +438,30 @@ export async function workbenchMotionPreview(path: string, method: string | unde
   }
   if (method === 'get' && path === '/notes/notebooks/') return [notebook, reviewNotebook];
   if (path === '/notes/tags/') return [];
-  if (path === graphPath && method === 'post' && payload.project_id === motionProject.id) {
+  if (path === graphPath && method === 'post' && payload.project_id) {
     await pause(950);
     const created: KnowledgeTreeBuildDetail = { ...tree, id: `preview-motion-build-${++sequence}`,
-      subject: payload.subject || '债券学习', source_ids: payload.source_ids ?? [],
+      project_id: payload.project_id, subject: payload.subject || '债券学习', source_ids: payload.source_ids ?? [],
       status: 'RUNNING', current_stage: 'drafting', created_at: new Date().toISOString(), completed_at: null,
       requirements: { ...tree.requirements, streaming_cold_start: true },
       planned_blocks: tree.blocks.length, completed_blocks: 0, blocks: [], block_edges: [] };
     builds.set(created.id, created);
     return created;
   }
-  if (path === graphPath && params.get('project') === String(motionProject.id)) return [...builds.values(), tree];
+  if (path === graphPath && params.has('project')) return [...builds.values(), tree].filter(row => row.project_id === Number(params.get('project')));
   if (method === 'get' && graph && (path === buildPath || path === `${buildPath}status/`)) {
     if (graph !== tree) {
       const completed = Math.min(tree.blocks.length, Math.floor((Date.now() - Date.parse(graph.created_at)) / 2500));
       const finished = completed === tree.blocks.length;
       Object.assign(graph, { completed_blocks: completed, status: finished ? 'COMPLETED' : completed ? 'STREAMING' : 'RUNNING',
         current_stage: finished ? 'completed' : 'drafting', completed_at: finished ? today : null,
-        blocks: tree.blocks.slice(0, completed), block_edges: tree.block_edges.slice(0, Math.max(0, completed - 1)) });
+        blocks: tree.blocks.slice(0, completed), block_edges: tree.block_edges.filter(edge => edge.from_block <= completed && edge.to_block <= completed) });
     }
     return graph;
   }
-  if (path === `${projectPath}block-conversations/` && payload.learning_activity) return {
-    conversation_id: `preview-motion-${payload.learning_activity.block_id}`, project_id: motionProject.id,
+  const blockProject = path.match(/^\/ai\/projects\/(\d+)\/block-conversations\/$/);
+  if (blockProject && payload.learning_activity) return {
+    conversation_id: `preview-motion-${blockProject[1]}-${payload.learning_activity.block_id}`, project_id: Number(blockProject[1]),
     title: payload.title, is_pinned: false, updated_at: today, message_count: 0, learning_activity: payload.learning_activity,
   };
   if (graph && path.startsWith(`${buildPath}atoms/`)) {

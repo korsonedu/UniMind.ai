@@ -88,6 +88,7 @@ export interface WorkbenchOverview {
 
 export interface SourceAnchor {
   sourceId: string;
+  blockId?: number;
   chunkId?: number;
   chunkIndex?: number;
   pageNumber?: number | null;

@@ -79,7 +79,7 @@ test('后台会话在其他页面完成时保留未读点', async t => {
   await textbox.fill('跨路由问题');
   await page.getByRole('button', { name: '发送消息', exact: true }).click();
   await page.waitForFunction(() => typeof window.emitChatEvent === 'function');
-  await page.getByRole('button', { name: '开始新对话' }).click();
+  await page.getByRole('button', { name: '新建自由对话' }).click();
 
   const accountMenu = page.getByRole('button', { name: '账户菜单', exact: true });
   await accountMenu.click();

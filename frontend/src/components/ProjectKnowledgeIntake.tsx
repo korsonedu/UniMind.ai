@@ -1,32 +1,38 @@
 import { focusComposerInput } from '@/lib/composerFocus';
-import { useId, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
-import { CaretDown, X } from '@phosphor-icons/react';
+import { useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { BookOpen, CaretDown, MapTrifold, UploadSimple, X } from '@phosphor-icons/react';
+import { ProjectSourceChip, sourceIcon } from './workbench/ProjectSourceChip';
+import type { ChatComposerControls } from '@/components/AgentChatLayout';
 import { KnowledgeBuildProgress } from '@/components/KnowledgeBuildProgress';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
-import { AddSourceDialog, SourceUploadProgress, type SourcePickerTab } from '@/components/workbench/AddSourceDialog';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { acceptedSourceFiles, SourceUploadProgress } from '@/components/workbench/AddSourceDialog';
 import { MorphButton } from '@/components/ui/morph-button';
-import { useChipExit } from '@/components/ui/use-chip-exit';
 import { useFileDrop } from '@/components/workbench/useFileDrop';
 import { XiaoYuComposerMark } from '@/components/XiaoYuComposerMark';
 import { useTypewriter } from '@/hooks/useTypewriter';
 import { t, useLocale } from '@/i18n';
 import { formatApiErrorToast } from '@/lib/apiError';
 import type { ProjectLearning } from '@/lib/projectLearning';
-import { sourceIsProcessing, useWorkbenchSourceActions, type SourceChange } from '@/lib/workbenchApi';
+import { sourceIsProcessing, useWorkbenchCourses, useWorkbenchSourceActions, type SourceChange } from '@/lib/workbenchApi';
 import { isBuildingMotherTree, isStoppedMotherTree, type useWorkbenchMotherTrees } from '@/lib/workbenchMotherTree';
 import { useSystemStore } from '@/store/useSystemStore';
 import { BUILD_STOP_LABELS, type BaselineLevel, type IntentMode } from '@/types/knowledgeBuilder';
 import type { ProjectMotherTreeSummary } from '@/types/motherTree';
 import type { ProjectSourceSummary } from '@/types/workbench';
 
+export type IntakeChoices = { intent?: IntentMode; baseline?: BaselineLevel };
+
 interface ProjectKnowledgeIntakeProps {
   project: ProjectLearning;
+  projectTitle?: ReactNode;
+  controls?: ChatComposerControls;
+  choices?: [IntakeChoices, (next: IntakeChoices) => void];
+  inline?: 'landing' | 'chat';
   motherTrees: ReturnType<typeof useWorkbenchMotherTrees>;
   sources?: readonly ProjectSourceSummary[];
-  conversationDraft?: { value: string; setValue: Dispatch<SetStateAction<string>> };
   initialBuild?: ProjectMotherTreeSummary;
   trackedBuildId?: string;
-  onStartBuild?: (buildId: string, newBuild: boolean) => void;
+  onStartBuild?: (buildId: string) => void;
   onRebuild?: (build: ProjectMotherTreeSummary) => void;
 }
 
@@ -120,6 +126,7 @@ function savedNote(requirements?: Record<string, unknown>) {
     .join(' · ').replace(/\s*\r?\n\s*/g, ' ').slice(0, 200);
 }
 
+
 function videoLink(value: string) {
   if (!URL.canParse(value)) return;
   const url = new URL(value);
@@ -134,36 +141,40 @@ function videoLink(value: string) {
 }
 
 export function ProjectKnowledgeIntake({
-  project, motherTrees, sources, conversationDraft, initialBuild, trackedBuildId, onStartBuild, onRebuild,
+  project, projectTitle, controls, choices, inline, motherTrees, sources, initialBuild, trackedBuildId, onStartBuild, onRebuild,
 }: ProjectKnowledgeIntakeProps) {
   const locale = useLocale();
   const id = useId();
   const initialSubject = (initialBuild?.subject ?? project.name).trim().slice(0, 200);
   const savedRequirements = initialBuild?.requirements;
   const [draft, setDraft] = useState(() => initialBuild ? [initialSubject, savedNote(savedRequirements)].filter(Boolean).join('\n') : '');
-  const prompt = conversationDraft?.value ?? draft;
-  const setPrompt = conversationDraft?.setValue ?? setDraft;
-  const selected = sources?.filter(source => source.is_selected && source.status !== 'failed') ?? [];
+  const prompt = controls?.input.value ?? draft;
+  const setPrompt = controls?.setDraft ?? setDraft;
+  const available = sources?.filter(source => source.status !== 'failed') ?? [];
+  const references = sources?.filter(source => source.is_selected) ?? [];
+  const selected = references.filter(source => source.status !== 'failed');
   const [topic = '', ...details] = prompt.trim().split('\n');
   const subject = topic.trim().slice(0, 200) || (selected.length === 0 ? initialSubject : '');
   const customNote = [topic.trim().slice(200), details.join('\n').trim()].filter(Boolean).join('\n').slice(0, 200);
-  const prompts = useMemo(() => intakePrompts.map(prompt => t(prompt)), [locale]);
-  const sendShortcut = useSystemStore(state => state.sendShortcut);
+  const prompts = useMemo(() => [
+    ...(sources ? [t('拖入文件、粘贴网页链接，或输入 / 引用资料和课程')] : []),
+    ...(controls ? [t('直接提问，或让小宇结合项目资料回答')] : []),
+    ...intakePrompts.map(prompt => t(prompt)),
+  ], [locale, !!controls, !!sources]);
+  const compact = inline === 'chat';
   const prefersReducedMotion = useSystemStore(state => state.reduceMotion);
-  const animatePrompt = !prefersReducedMotion && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-  const [intent, setIntent] = useState<IntentMode | undefined>(() => {
-    const value = savedRequirements?.intent_mode;
-    return value === 'quick_concept' || value === 'hands_on' || value === 'deep_exam' ? value : undefined;
+  const animatePrompt = !compact && !prefersReducedMotion && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  const rebuildChoices = useState<IntakeChoices>(() => {
+    const intent = savedRequirements?.intent_mode;
+    const baseline = savedRequirements?.baseline_level;
+    return {
+      intent: intent === 'quick_concept' || intent === 'hands_on' || intent === 'deep_exam' ? intent : undefined,
+      baseline: baseline === 'beginner' || baseline === 'intermediate' || baseline === 'advanced' ? baseline : undefined,
+    };
   });
-  const [baseline, setBaseline] = useState<BaselineLevel | undefined>(() => {
-    const value = savedRequirements?.baseline_level;
-    return value === 'beginner' || value === 'intermediate' || value === 'advanced' ? value : undefined;
-  });
+  const [{ intent, baseline }, setChoices] = choices ?? rebuildChoices;
   const [sourceError, setSourceError] = useState('');
-  const [sourceTab, setSourceTab] = useState<SourcePickerTab>();
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
-  const [addedIds, setAddedIds] = useState<string[]>([]);
-  const sourceChips = useChipExit(selected, project.project_id);
   const sourceActions = useWorkbenchSourceActions(project.project_id);
   const { list, hasActiveBuilds, pollError, create, resume, cancel } = motherTrees;
   const preparing = list.data?.find(tree => tree.status === 'PENDING' || tree.status === 'RUNNING');
@@ -171,7 +182,8 @@ export function ProjectKnowledgeIntake({
   const trackedBuild = trackedBuildId ? list.data?.find(tree => tree.id === trackedBuildId) : initialBuild;
   const candidate = trackedBuildId || initialBuild ? trackedBuild : list.data?.find(isStoppedMotherTree);
   const stopped = !preparing && candidate && isStoppedMotherTree(candidate) ? candidate : undefined;
-  const busy = !!preparing || create.isPending || resume.isPending || cancel.isPending || sourceActions.isPending;
+  const busy = sourceActions.isPending || (!compact && (!!preparing || create.isPending || resume.isPending || cancel.isPending));
+  const parsing = selected.some(sourceIsProcessing);
   const cancellable = preparing ?? (stopped?.status === 'PAUSED' ? stopped : undefined);
   const placeholder = useTypewriter({ words: prompts, enabled: animatePrompt && !prompt && !busy,
     typingSpeed: 65, deletingSpeed: 34, pauseDuration: 1550 });
@@ -191,8 +203,8 @@ export function ProjectKnowledgeIntake({
       ...(requirements ? { requirements } : {}),
     }, {
       onSuccess: tree => {
-        conversationDraft?.setValue(current => current === prompt ? '' : current);
-        onStartBuild?.(tree.id, true);
+        controls?.setDraft(current => current === prompt ? '' : current);
+        onStartBuild?.(tree.id);
       },
     });
   };
@@ -212,140 +224,196 @@ export function ProjectKnowledgeIntake({
           await sourceActions.mutateAsync({ type: 'patch', sourceId: source.id, patch: { is_selected: true } });
         }
       }
-      setAddedIds(added.filter(source => !selected.some(row => row.id === source.id)).map(source => source.id));
       return added;
     } catch (error) {
       setSourceError(formatApiErrorToast(error, t('资料操作失败，请重试。')));
     }
   };
 
-  const attachToTopic = async (change: Extract<SourceChange, { type: 'upload' | 'import' }>, link?: ReturnType<typeof videoLink>, launch = false) => {
-    const added = await attach(change);
+  const buildFromVideo = async (link: NonNullable<ReturnType<typeof videoLink>>) => {
+    const added = await attach({ type: 'import', input: { kind: 'web_url', url: link.url } });
     if (!added?.length) return;
-    const longTitle = added[0].title.trim();
-    const sourceTitle = (link && videoLink(longTitle) ? link.subject : longTitle).slice(0, 200);
-    const shouldUseTitle = !prompt.trim() || (!initialBuild && subject === initialSubject) || Boolean(videoLink(subject));
-    const topic = shouldUseTitle ? sourceTitle : subject;
-    if (launch) {
-      const addedIds = new Set(added.map(source => source.id));
-      build(topic, [...added, ...selected.filter(source => !addedIds.has(source.id))]);
-    } else if (shouldUseTitle) {
-      setPrompt([topic, customNote].filter(Boolean).join('\n'));
-    }
+    const title = added[0].title.trim();
+    build(videoLink(title) ? link.subject : title.slice(0, 200),
+      [...added, ...selected.filter(source => source.id !== added[0].id)]);
   };
 
-  const addVideo = (link: NonNullable<ReturnType<typeof videoLink>>, launch = false) =>
-    attachToTopic({ type: 'import', input: { kind: 'web_url', url: link.url } }, link, launch);
-
-  const addSource = async (change: Extract<SourceChange, { type: 'upload' | 'import' }>) => {
-    if (change.type === 'upload') setUploadProgress(0);
-    try {
-      if (await attach(change)) setSourceTab(undefined);
-    } finally {
-      setUploadProgress(null);
-    }
-  };
-
-  const drop = useFileDrop(async files => {
-    const pdfs = files.filter(file => file.name.toLowerCase().endsWith('.pdf'));
-    if (!pdfs.length) {
-      setSourceError(t('这个区域支持拖入 PDF。其他文件可通过「添加资料」上传。'));
-      return;
-    }
+  const upload = async (files: File[]) => {
     setUploadProgress(0);
-    try {
-      await attachToTopic({ type: 'upload', files: pdfs, onProgress: setUploadProgress });
-    } finally {
-      setUploadProgress(null);
-    }
-  }, !sources || busy);
-
-  const unselectSource = async (sourceId: string) => {
+    try { await attach({ type: 'upload', files, onProgress: setUploadProgress }); }
+    finally { setUploadProgress(null); }
+  };
+  const drop = useFileDrop(upload, !sources || busy);
+  const toggleSource = async (source: ProjectSourceSummary) => {
     setSourceError('');
     try {
-      await sourceActions.mutateAsync({ type: 'patch', sourceId, patch: { is_selected: false } });
-      return true;
+      await sourceActions.mutateAsync({ type: 'patch', sourceId: source.id, patch: { is_selected: !source.is_selected } });
     } catch (error) {
       setSourceError(formatApiErrorToast(error, t('资料操作失败，请重试。')));
-      return false;
     }
   };
 
-  return <section className="mx-auto my-auto grid w-full max-w-2xl gap-5 px-2 py-8 sm:px-6" aria-labelledby={`${id}-heading`}>
-    <h2 id={`${id}-heading`} className="text-center text-3xl font-semibold tracking-tight sm:text-4xl">
-      {t('今天想搞懂什么？')}
-    </h2>
-    <form className="grid gap-4" aria-busy={sourceActions.isPending || create.isPending} onSubmit={event => {
+  const fileInput = useRef<HTMLInputElement>(null);
+  const [slash, setSlash] = useState<{ input: HTMLTextAreaElement; from: number; to: number; text: string }>();
+  const [activeIndex, setActiveIndex] = useState(0);
+  const search = slash?.text.replace(/^引用/, '') ?? '';
+  const courses = useWorkbenchCourses(project.project_id, search, !!slash);
+  const options = !slash ? [] : [
+    ...(!search ? [{ title: t('本地上传'), icon: UploadSimple, choose: () => fileInput.current?.click() }] : []),
+    ...available.filter(source => !source.is_selected && source.title.toLowerCase().includes(search.toLowerCase()))
+      .map(source => ({ title: source.title, icon: sourceIcon(source), choose: () => void toggleSource(source) })),
+    ...(courses.data?.pages.flatMap(page => page.items) ?? [])
+      .filter(course => !available.some(source => source.course_id === course.id))
+      .map(course => ({ title: course.title, icon: BookOpen, choose: () => void attach({ type: 'import', input: { kind: 'course', course_id: course.id } }) })),
+  ];
+  const choose = (index: number) => {
+    if (!slash || busy || !options[index]) return;
+    const { input, from, to } = slash;
+    setPrompt(prompt.slice(0, from) + prompt.slice(to));
+    setSlash(undefined);
+    options[index].choose();
+    requestAnimationFrame(() => { input.focus(); input.setSelectionRange(from, from); });
+  };
+  const referenceLink = (
+    event: React.ClipboardEvent<HTMLTextAreaElement> | React.KeyboardEvent<HTMLTextAreaElement>,
+    text: string, from = event.currentTarget.selectionStart,
+  ) => {
+    if (!sources || busy || /\s/.test(text) || !URL.canParse(text)) return;
+    const link = new URL(text);
+    if (link.protocol !== 'https:' || link.username || link.password) return;
+    event.preventDefault();
+    const input = event.currentTarget;
+    if (from < input.selectionStart) {
+      setPrompt(input.value.slice(0, from) + input.value.slice(input.selectionStart));
+      requestAnimationFrame(() => input.setSelectionRange(from, from));
+    }
+    const existing = available.find(source => source.source_url === link.href);
+    if (existing) {
+      if (!existing.is_selected) void toggleSource(existing);
+      return;
+    }
+    void attach({ type: 'import', input: { kind: 'web_url', url: link.href } }).then(added => {
+      if (!added?.length) setPrompt(value => value.slice(0, from) + text + value.slice(from));
+    });
+  };
+  const onKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    const input = event.currentTarget;
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (event.key === ' ' && input.selectionStart === input.selectionEnd) {
+      const before = input.value.slice(0, input.selectionStart);
+      const url = before.match(/(?:^|[\s，。？！：、（“\p{Script=Han}])(https:\/\/[^\s]+)$/iu)?.[1];
+      if (url) return referenceLink(event, url, before.length - url.length);
+    }
+    if (slash) {
+      if (event.key === 'Escape') { event.preventDefault(); setSlash(undefined); }
+      if (event.key === 'Enter') { event.preventDefault(); choose(activeIndex); }
+      if (options.length && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+        event.preventDefault();
+        const next = (activeIndex + (event.key === 'ArrowDown' ? 1 : -1) + options.length) % options.length;
+        setActiveIndex(next);
+        input.parentElement?.querySelectorAll('[role=option]')[next]?.scrollIntoView?.({ block: 'nearest' });
+      }
+      return;
+    }
+    if (event.key === 'Backspace' && input.selectionStart === 0 && input.selectionEnd === 0 && references.length) {
+      event.preventDefault();
+      if (!busy) void toggleSource(references[0]);
+      return;
+    }
+    if (!busy && !parsing) controls?.input.onKeyDown?.(event);
+  };
+  const field = <div className="relative min-w-0 flex-1">
+    {references.length > 0 && <div role="group" className="note-mention-chips max-h-24 overflow-y-auto px-2 pt-1" aria-label={t('已添加 {0} 份资料', { 0: references.length })}>
+      {references.slice().reverse().map(source => (
+        <ProjectSourceChip key={source.id} source={source} muted={source.status !== 'ready'}>
+          {sourceIsProcessing(source) && <span className="shrink-0">{t('解析中…')}</span>}
+          {source.status === 'failed' && <span role="alert" title={source.error_message}>{t('解析失败')}</span>}
+          <button type="button" disabled={busy} className="rounded p-0.5 hover:bg-[var(--um-color-hover)]"
+            aria-label={t('移除引用 {0}', { 0: source.title })} onMouseDown={event => event.preventDefault()}
+            onClick={() => void toggleSource(source)}><X size={12} /></button>
+        </ProjectSourceChip>
+      ))}
+    </div>}
+    <textarea rows={2} {...controls?.input} autoComplete="off"
+      className={compact ? 'scrollbar-none' : 'um-project-intake-input w-full resize-none bg-transparent px-2 py-1.5 text-[var(--um-color-text)] placeholder:text-[var(--um-color-text-muted)]'}
+      aria-label={inline ? controls?.input['aria-label'] : t('学习主题')}
+      placeholder={compact ? t('输入 / 引用资料或课程，@ 引用笔记') : animatePrompt ? placeholder : prompts[0]}
+      value={prompt} maxLength={controls ? undefined : 401} disabled={controls?.input.disabled || (busy && !sourceActions.isPending)}
+      onChange={event => {
+        const input = event.currentTarget;
+        if (controls) controls.input.onChange?.(event);
+        else setDraft(input.value);
+        const to = input.selectionStart;
+        const match = sources && input.value.slice(0, to).match(/(?:^|[\s，。？！\p{Script=Han}])[/／]([^\s/／]*)$/u);
+        setSlash(match ? { input, from: to - match[1].length - 1, to, text: match[1] } : undefined);
+        setActiveIndex(0);
+      }}
+      onBlur={() => setSlash(undefined)} onClick={() => setSlash(undefined)}
+      onKeyDown={onKeyDown} onPaste={event => referenceLink(event, event.clipboardData.getData('text').trim())} />
+    {slash && <div className={`note-mention-menu absolute start-0 z-20 w-80 max-w-full shadow-lg ${compact ? 'bottom-full mb-2' : 'top-full'}`}
+      role="listbox" aria-label={t('引用资料或课程')} onMouseDown={event => event.preventDefault()}>
+      {options.map(({ title, icon: Icon }, index) => <button type="button" key={index} role="option" aria-selected={activeIndex === index}
+        onClick={() => choose(index)} disabled={busy}>
+        <Icon size={16} className="shrink-0" /><strong className="flex-1">{title}</strong>
+        {Icon === BookOpen && <small>{t('站内课程')}</small>}
+      </button>)}
+      {courses.isPending && <div role="status">{t('正在加载课程…')}</div>}
+      {courses.isError && <button type="button" onClick={() => void courses.refetch()}>{t('课程加载失败，重试')}</button>}
+      {courses.hasNextPage && <button type="button" disabled={courses.isFetchingNextPage}
+        onClick={() => void courses.fetchNextPage()}>{t('加载更多课程')}</button>}
+      {courses.isSuccess && !options.length && <div role="status">{t('没有匹配的资料或课程')}</div>}
+    </div>}
+  </div>;
+  const form = <>
+    {controls?.panel}
+    {sources && <input ref={fileInput} type="file" accept={acceptedSourceFiles} multiple hidden onChange={event => {
+      if (event.target.files?.length) void upload(Array.from(event.target.files));
+      event.target.value = '';
+    }} />}
+    {compact && controls ? <section className="um-file-drop-target relative" {...drop}>
+      {controls.renderCompact(field, busy || parsing || !!slash)}
+      {drop['data-file-drag-active'] && <span className="um-file-drop-intake-hint">{t('松开以上传')}</span>}
+    </section> : <form className="grid gap-4" aria-busy={sourceActions.isPending || create.isPending} onSubmit={event => {
       event.preventDefault();
       const link = sources && videoLink(subject);
-      if (link) void addVideo(link, true);
+      if (link) void buildFromVideo(link);
       else build(subject, selected);
     }}>
-      <div className="um-agent-roomy-composer um-file-drop-target relative flex flex-col justify-between gap-2 rounded-2xl border border-[var(--um-color-border)] bg-[var(--um-color-field)] p-2.5 shadow-sm transition-colors focus-within:border-[var(--um-color-text-muted)]"
+      <div className="um-file-drop-target relative flex flex-col justify-between rounded-2xl border border-[var(--um-color-border)] bg-[var(--um-color-field)] p-2.5 shadow-sm transition-colors focus-within:border-[var(--um-color-text-muted)] um-agent-roomy-composer gap-2"
         data-composer-focus onClick={focusComposerInput} {...(sources ? drop : {})}>
         <XiaoYuComposerMark />
-        {drop['data-file-drag-active'] && <span className="um-file-drop-intake-hint">{t('松开以上传 PDF')}</span>}
-        <label htmlFor={`${id}-subject`} className="sr-only">{t('学习主题')}</label>
-        <textarea id={`${id}-subject`} rows={2} className="um-project-intake-input min-w-0 resize-none bg-transparent px-2 py-1.5 text-[var(--um-color-text)] placeholder:text-[var(--um-color-text-muted)]"
-          placeholder={animatePrompt ? placeholder : prompts[0]}
-          value={prompt} maxLength={401} disabled={busy}
-          onChange={event => setPrompt(event.target.value)}
-          onKeyDown={event => {
-            if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing
-              || (sendShortcut !== 'enter' && !event.ctrlKey && !event.metaKey)) return;
-            event.preventDefault();
-            event.currentTarget.form?.requestSubmit();
-          }}
-          onPaste={event => {
-            const link = sources && videoLink(event.clipboardData.getData('text').trim());
-            if (!link) return;
-            event.preventDefault();
-            void addVideo(link);
-          }} />
-        <div className="flex min-w-0 flex-wrap items-center justify-end gap-1.5 text-xs text-[var(--um-color-text-muted)]">
-          <IntakeChoice label="学习目标" options={goals} value={intent} onChange={setIntent} disabled={busy} />
-          <IntakeChoice label="已有基础" options={experience} value={baseline} onChange={setBaseline} disabled={busy} />
-          {sourceChips.rows.map(({ item: source, leaving, style }) => <div key={source.id} data-motion-chip=""
-            className="inline-flex min-w-0 items-center rounded-md bg-[var(--um-color-context)]" style={style}
-            data-chip-exiting={leaving || undefined} inert={leaving}
-            data-motion-highlight={!leaving && !sourceTab && addedIds.includes(source.id) || undefined}>
-            <span title={source.title} className="max-w-36 truncate pl-2">
-              {source.title}{sourceIsProcessing(source) && ` · ${t('解析中…')}`}
-            </span>
-            <button type="button" className={removeButton} aria-label={t('移除 {0}', { 0: source.title })}
-              disabled={busy || leaving} onClick={event => sourceChips.remove(source, event.currentTarget, () => unselectSource(source.id))}><X size={12} aria-hidden="true" /></button>
-          </div>)}
-          {sources && <DropdownMenu modal={false}>
-            <DropdownMenuTrigger asChild>
-              <button type="button" className={toolButton} disabled={busy}>
-                {t('添加资料')}<CaretDown size={11} aria-hidden="true" />
-              </button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent className="um-native-menu um-project-intake-menu" align="end" sideOffset={8} aria-label={t('添加资料')}>
-              <DropdownMenuItem onSelect={() => { setSourceError(''); setSourceTab('file'); }}>{t('本地上传')}</DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => { setSourceError(''); setSourceTab('url'); }}>{t('网页或视频链接')}</DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => { setSourceError(''); setSourceTab('course'); }}>{t('站内课程')}</DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>}
-          <MorphButton type="submit" className="um-agent-button um-agent-button-primary ml-1 px-3"
-            disabled={busy || (!subject && !selected.length)}
-            status={create.isPending ? 'loading' : create.isError ? 'error' : 'idle'}
-            idleLabel={t('3 秒开局 →')} loadingLabel={t('正在创建…')} errorLabel={t('重试创建')} />
+        {drop['data-file-drag-active'] && <span className="um-file-drop-intake-hint">{t('松开以上传')}</span>}
+        {field}
+        <div className="flex min-w-0 items-end gap-2 text-xs text-[var(--um-color-text-muted)]">
+          <div className={`flex min-w-0 flex-1 flex-wrap items-center gap-1.5 ${controls ? '' : 'justify-end'}`}>
+            <IntakeChoice label="学习目标" options={goals} value={intent} onChange={intent => setChoices({ intent, baseline })} disabled={busy} />
+            <IntakeChoice label="已有基础" options={experience} value={baseline} onChange={baseline => setChoices({ intent, baseline })} disabled={busy} />
+            <MorphButton type="submit" variant={controls ? "ghost" : "default"} className={controls ? "h-8 rounded-full px-2.5 text-xs text-[var(--um-color-accent)]" : "h-9 rounded-full bg-[var(--um-color-accent)] px-4 text-[var(--um-color-on-accent)] hover:bg-[var(--um-color-accent-hover)]"}
+              disabled={busy || !!slash || (!subject && !selected.length)}
+              status={create.isPending ? 'loading' : create.isError ? 'error' : 'idle'}
+              idleLabel={<><MapTrifold size={16} aria-hidden />{t('生成知识图谱')}</>} loadingLabel={t('正在创建…')} errorLabel={t('重试创建')} />
+          </div>
+          {controls && <fieldset className="flex shrink-0 items-center self-center" disabled={busy || parsing || !!slash}>
+            {controls.actions}
+          </fieldset>}
         </div>
       </div>
-      {!sourceTab && (uploadProgress !== null ? <SourceUploadProgress percent={uploadProgress} />
-        : sourceActions.isPending && sourceActions.variables?.type !== 'patch' && <p role="status" className="um-wb-muted text-center">{t('正在添加资料…')}</p>)}
-      {!sourceTab && sourceError && <p role="alert" className="um-wb-error text-center">{sourceError}</p>}
-    </form>
-    {sources && <AddSourceDialog projectId={project.project_id} open={!!sourceTab} initialTab={sourceTab}
-      setOpen={() => { setSourceTab(undefined); setSourceError(''); }} pending={sourceActions.isPending}
-      uploading={uploadProgress} error={sourceError} courseIds={new Set(sources.map(source => source.course_id))}
-      onUpload={files => void addSource({ type: 'upload', files, onProgress: setUploadProgress })}
-      onUrl={url => void addSource({ type: 'import', input: { kind: 'web_url', url } })}
-      onCourse={course_id => void addSource({ type: 'import', input: { kind: 'course', course_id } })} />}
+    </form>}
+    {uploadProgress !== null ? <SourceUploadProgress percent={uploadProgress} />
+      : sourceActions.isPending && sourceActions.variables?.type !== 'patch' && <p role="status" className="um-wb-muted text-center">{t('正在添加资料…')}</p>}
+    {sourceError && <p role="alert" className="um-wb-error text-center">{sourceError}</p>}
+  </>;
+  if (inline) return form;
+  const [prefix, suffix] = t(controls ? '我们要在{0}中做什么？' : '来在{0}中构建知识图谱').split('{0}');
+  const title = prefix + project.name + suffix;
+  return <section className="mx-auto my-auto grid w-full max-w-2xl grid-cols-1 gap-7 px-2 py-8 sm:px-6 md:max-w-[720px] md:px-0" aria-labelledby={`${id}-heading`}>
+    <h2 id={`${id}-heading`} className="um-agent-start-title" aria-label={title}>
+      {projectTitle ? <>{prefix} {projectTitle} {suffix}</> : title}
+    </h2>
+    {form}
     {active && <div className="grid gap-2">
       <KnowledgeBuildProgress build={active} />
-      {onStartBuild && <button type="button" className="um-agent-button justify-self-start" onClick={() => onStartBuild(active.id, false)}>
+      {onStartBuild && <button type="button" className="um-agent-button justify-self-start" onClick={() => onStartBuild(active.id)}>
         {t('打开图谱')}
       </button>}
     </div>}
@@ -366,7 +434,7 @@ export function ProjectKnowledgeIntake({
         {stopped.can_resume && <MorphButton type="button" className="um-agent-button" disabled={busy}
           status={resume.variables !== stopped.id ? 'idle' : resume.isPending ? 'loading' : resume.isError ? 'error' : 'idle'}
           idleLabel={t('断点续建')} loadingLabel={t('正在续建…')} errorLabel={t('重试续建')}
-          onClick={() => resume.mutate(stopped.id, { onSuccess: tree => onStartBuild?.(tree.id, false) })} />}
+          onClick={() => resume.mutate(stopped.id, { onSuccess: tree => onStartBuild?.(tree.id) })} />}
         {onRebuild && stopped.id !== initialBuild?.id && <button type="button" className="um-agent-button" disabled={busy}
           onClick={() => onRebuild(stopped)}>{t('补充需求并重建')}</button>}
       </div>

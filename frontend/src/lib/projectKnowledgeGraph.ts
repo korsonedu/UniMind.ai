@@ -20,18 +20,22 @@ export function useProjectKnowledgeBuild(buildId?: string, poll = true) {
 }
 
 export function getProjectGraphState(knowledge: ProjectLearning['knowledge'], stages: ProjectLearning['plan']['stages']) {
-  const stageByNode = new Map(stages?.flatMap(stage => stage.knowledge_nodes?.map(id => [id, stage.id] as const) ?? []));
+  const stageByNode = new Map(stages?.flatMap(stage => stage.knowledge_nodes?.map(id => [id, stage] as const) ?? []));
   const targets = new Set(knowledge?.path?.targets);
   const blockProgress: Record<number, string> = {};
   const stageByBlock = new Map<number, string>();
+  const stageTitleByBlock = new Map<number, string>();
   const targetBlockIds = new Set<number>();
   for (const node of knowledge?.nodes ?? []) {
-    const stageId = stageByNode.get(node.id);
+    const stage = stageByNode.get(node.id);
     for (const blockId of node.builder_block_ids ?? []) {
       blockProgress[blockId] = node.learning_status ?? 'unassessed';
-      if (stageId) stageByBlock.set(blockId, stageId);
+      if (stage) {
+        stageByBlock.set(blockId, stage.id);
+        stageTitleByBlock.set(blockId, stage.title);
+      }
       if (targets.has(node.id)) targetBlockIds.add(blockId);
     }
   }
-  return { blockProgress, pathBlockIds: new Set(stageByBlock.keys()), stageByBlock, targetBlockIds };
+  return { blockProgress, pathBlockIds: new Set(stageByBlock.keys()), stageByBlock, stageTitleByBlock, targetBlockIds };
 }

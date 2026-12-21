@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, ArrowsOutSimple, Paperclip, SidebarSimple } from '@phosphor-icons/react';
+import { ArrowLeft, ArrowsOutSimple, CircleNotch, Paperclip, SidebarSimple } from '@phosphor-icons/react';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { t, useLocale } from '@/i18n';
@@ -141,8 +141,8 @@ export function ProjectBlockChatHeader({
         value={learnerLevel.level}
         onChange={learnerLevel.selectLevel}
         options={[
-          { value: 'novice', label: `🌱 ${t('零基础')}` },
-          { value: 'review', label: `⚡ ${t('有基础')}` },
+          { value: 'novice', label: t('零基础') },
+          { value: 'review', label: t('有基础') },
         ]}
       />}
       {(assessment || stagePitfalls !== undefined) &&
@@ -172,27 +172,25 @@ export function ProjectBlockGrowthStatus({ tree }: { tree: KnowledgeTreeBuildDet
     onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.knowledgeBuilder.detail(tree.id) }),
   });
 
-  const streaming = tree.status === 'STREAMING';
-  if (!streaming && !(tree.status === 'COMPLETED' && tree.requirements.streaming_cold_start === true)) return null;
-
-  const growthLabel = streaming
-    ? t('🌱 后台生长中 {completed}/{planned} 块', {
-      completed: tree.completed_blocks ?? tree.blocks.filter(item => item.materialization_status === 'ready').length,
-      planned: tree.planned_blocks ?? tree.blocks.length,
-    })
-    : t('✨ 全图谱已就绪');
+  if (tree.status !== 'STREAMING') return null;
+  const growthLabel = t('生成中 {completed}/{planned}', {
+    completed: tree.completed_blocks ?? tree.blocks.filter(item => (item.materialization_status ?? 'ready') === 'ready').length,
+    planned: tree.planned_blocks ?? tree.blocks.length,
+  });
 
   return <Popover>
     <PopoverTrigger asChild>
-      <button type="button" className="um-agent-button rounded-full border border-border text-muted-foreground">
-        {growthLabel}
+      <button type="button" aria-label={growthLabel} title={growthLabel}
+        className="um-project-graph-growth inline-flex min-h-8 items-center gap-1.5 whitespace-nowrap text-xs tabular-nums text-muted-foreground hover:text-foreground">
+        <CircleNotch size={16} aria-hidden="true" className="motion-safe:animate-spin" />
+        <span aria-live="polite">{growthLabel}</span>
       </button>
     </PopoverTrigger>
-    <PopoverContent align="start" aria-label={t('后台图谱实时生长状态')} className="z-[var(--z-tooltip)] max-w-[calc(100vw-2rem)] rounded-xl p-3">
-      <p className="mb-2 text-xs font-semibold">{t('后台图谱实时生长状态')}</p>
-      <ul className="grid max-h-72 gap-2 overflow-auto text-xs" aria-label={t('后台图谱实时生长状态')}>
+    <PopoverContent align="start" aria-label={t('图谱生成进度')} className="z-[var(--z-tooltip)] max-w-[calc(100vw-2rem)] rounded-xl p-3">
+      <p className="mb-2 text-xs font-semibold">{t('图谱生成进度')}</p>
+      <ul className="grid max-h-72 gap-2 overflow-auto text-xs" aria-label={t('图谱生成进度')}>
         {tree.blocks.map(item => {
-          const ready = item.materialization_status === 'ready';
+          const ready = (item.materialization_status ?? 'ready') === 'ready';
           const failed = item.materialization_status === 'failed';
           return <li key={item.id} className="flex items-center justify-between gap-2">
             <span>{item.code} · {item.short_title}</span>
@@ -201,7 +199,7 @@ export function ProjectBlockGrowthStatus({ tree }: { tree: KnowledgeTreeBuildDet
               disabled={generation.isPending} onClick={() => generation.mutate(item.id)}>
               {t('重试生成本块')}
             </button> : <span className={ready ? 'shrink-0 text-emerald-700 dark:text-emerald-300' : 'shrink-0 text-muted-foreground'}>
-              {t(ready ? '✓ 就绪' : '生长中…')}
+              {t(ready ? '已就绪' : '生成中…')}
             </span>}
           </li>;
         })}
