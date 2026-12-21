@@ -164,7 +164,6 @@ export function ProjectKnowledgeGraph({
     </div>}
     {priority.isError && <p role="alert">{normalizeApiError(priority.error, t('知识块暂时无法优先生成，请重试。')).message}</p>}
   </div> : undefined;
-  const pathKey = !!pathBlockIds.size && <p className="um-work-project-graph-key">{t('当前项目路径中的知识块')}</p>;
   const submitScope = showScopeControls && <MorphButton type="button" className="um-agent-button um-agent-button-primary"
     disabled={!scopeChanged || !selectedBlocks.size}
     status={scope.isPending ? 'loading' : scope.isError ? 'error' : 'idle'}
@@ -174,7 +173,6 @@ export function ProjectKnowledgeGraph({
       onProposal();
     } })} />;
   return <div className="um-work-project-graph" data-mode={mode}>
-    {!workbench && pathKey}
     <KnowledgeBuilderGraph tree={tree} guided={!!onTeach} centerInViewport={workbench} canvasControls={workbench} viewportKey={viewportKey} returnFocus={returnFocus}
       blockProgress={blockProgress} stageProgress={project.stage_progress} pathBlockIds={pathBlockIds}
       relatedChats={relatedChats} graphSource={graphSource} onSelectBlock={onSelectBlock}
@@ -216,20 +214,17 @@ export function ProjectKnowledgeGraph({
         const stageId = stageByBlock.get(id);
         if (stageId) onLocateStage(stageId);
       })} />
-    {(canPlan || (workbench && pathKey)) && <div className="um-work-knowledge-actions um-work-project-graph-scope">
-      {workbench && pathKey}
-      {canPlan && <>
-        {showScopeControls && <span aria-live="polite">{t('已选择 {0} 个目标学习块', { 0: selectedBlocks.size })}</span>}
-        {workbench ? <div className="um-project-scope-actions">
-          <button type="button" className="um-agent-button" disabled={scope.isPending} onClick={() => {
-            setSelection(undefined);
-            scope.reset();
-            setEditingScope(!editingScope);
-          }}>{t(editingScope ? '取消调整' : '调整学习范围')}</button>
-          {submitScope}
-        </div> : submitScope}
-        {showScopeControls && scope.isError && <p role="alert">{normalizeApiError(scope.error, t('学习路径暂时无法准备，请重试。')).message}</p>}
-      </>}
+    {canPlan && <div className="um-work-knowledge-actions um-work-project-graph-scope">
+      {showScopeControls && <span aria-live="polite">{t('已选择 {0} 个目标学习块', { 0: selectedBlocks.size })}</span>}
+      {workbench ? <div className="um-project-scope-actions">
+        <button type="button" className="um-agent-button" disabled={scope.isPending} onClick={() => {
+          setSelection(undefined);
+          scope.reset();
+          setEditingScope(!editingScope);
+        }}>{t(editingScope ? '取消调整' : '调整学习范围')}</button>
+        {submitScope}
+      </div> : submitScope}
+      {showScopeControls && scope.isError && <p role="alert">{normalizeApiError(scope.error, t('学习路径暂时无法准备，请重试。')).message}</p>}
     </div>}
     {block && <BlockStudyDialog key={`${buildId}:${block.id}`} tree={tree} block={block} project={project} inProjectWorkspace
       enableMicroLessons={enableMicroLessons} initialAtomId={study?.atomId} onClose={() => setStudy(undefined)} onChanged={() => {

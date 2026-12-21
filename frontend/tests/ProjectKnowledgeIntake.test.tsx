@@ -76,7 +76,7 @@ it('用一个输入框提交主题和补充范围，并将新建图谱 ID 交给
   fireEvent.click(submitButton());
   await waitFor(() => expect(post).toHaveBeenCalledExactlyOnceWith('/knowledge-builder/', {
     project_id: 8, subject: '公司治理', source_ids: [], intent_mode: 'quick_concept', baseline_level: 'beginner',
-    custom_note: '只看第 3 章',
+    custom_note: '只看第 3 章', requirements: { teaching_protocol: 'ulp-v7' },
   }, expect.anything()));
   await waitFor(() => expect(onStartBuild).toHaveBeenCalledExactlyOnceWith('build'));
   expect(submitButton().disabled).toBe(true);

@@ -4,8 +4,9 @@ import api from '@/lib/api';
 import { formatApiErrorToast } from '@/lib/apiError';
 import { Button } from './ui/button';
 import { Textarea } from './ui/textarea';
-import { SourceTable, SubmittedWork, verdict, type Material, type Work } from './UlpUnit';
+import { SourceTable, SubmittedWork, type Material, type Work } from './UlpUnit';
 
+const verdict = { pass: '通过', revise: '需修订', measure: '需区分统计口径', causality: '因果依据不足', pending: '待评审' };
 const url = '/ai/ulp/reviews/';
 type Queue = { rubric: string[]; items: (Work & {
   student: string; material: Material; earlier: { evidence: keyof typeof verdict; note: string; quote: string } | null;
@@ -40,7 +41,7 @@ export function UlpReviewQueue({ workspaceId }: { workspaceId: number }) {
           <SourceTable material={item.material} />
           <div className="min-w-0 space-y-3">
             <SubmittedWork work={item} />
-            {item.earlier && <p>上次批注　{item.earlier.quote}　{item.earlier.note}</p>}
+            {item.earlier && <p>上次批注 {item.earlier.quote} {item.earlier.note}</p>}
             <form key={item.earlier ? 'continue' : 'start'} onSubmit={e => { e.preventDefault(); void review(item.id, e.currentTarget); }}>
               <fieldset className="min-w-0 space-y-3" disabled={busy}>
                 {['evidence', 'decision'].map((name, i) => <label key={name} className="block">

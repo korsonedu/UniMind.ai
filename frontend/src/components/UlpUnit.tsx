@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { ArrowLeft, TreeStructure, NotePencil } from '@phosphor-icons/react';
 import api from '@/lib/api';
 import { formatApiErrorToast } from '@/lib/apiError';
@@ -52,16 +52,15 @@ export function SubmittedWork({ work, student = false }: { work: Work; student?:
     <p className="whitespace-pre-wrap break-words">{work.report}</p>
     {work.checks.map((check, i) => <p key={check.label}>
       {check.kind === 'quote' ? '「' + work.answers[i] + '」' :
-        <>{check.label}　{work.answers[i]}% · {check.correct ? '计算正确' : '需核对'}</>}
+        <>{check.label} {work.answers[i]}% · {check.correct ? '计算正确' : '需核对'}</>}
     </p>)}
   </div>;
 }
 
-export const verdict = { pass: '通过', revise: '需修订', measure: '需区分统计口径', causality: '因果依据不足', pending: '待评审' };
 function Feedback({ attempt }: { attempt: Attempt }) {
   const review = attempt.review;
   if (!review) return null;
-  return <div className="border-l-2 border-primary pl-3">
+  return <div>
     <p className="font-medium">老师的反馈</p>
     {[review.earlier, review].map(item => item && <div key={item.decision}>
       {item.quote && <blockquote className="text-muted-foreground">「{item.quote}」</blockquote>}
@@ -84,30 +83,32 @@ export function UlpUnit({ projectId, userId, onBack, graph, onCreateGraph }: Pro
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
 
-  async function request(index?: number, chunk?: number | null, post?: object, signal?: AbortSignal) {
-    setBusy(true); setError(''); setSaved(false);
-    try {
-      const response = post ? await api.post<Unit>(url, post)
-        : await api.get<Unit>(url, { params: { material: index, chunk }, signal });
-      if (!signal?.aborted) {
-        setUnit(response.data);
-        sessionStorage.setItem(position, JSON.stringify([response.data.index, response.data.chunk]));
-      }
+  const loadUnit = useCallback((index?: number, chunk?: number | null, post?: object, signal?: AbortSignal) => {
+    const pending = post ? api.post<Unit>(url, post)
+      : api.get<Unit>(url, { params: { material: index, chunk }, signal });
+    return pending.then(({ data }) => {
+      if (signal?.aborted) return false;
+      setUnit(data);
+      sessionStorage.setItem(position, JSON.stringify([data.index, data.chunk]));
       return true;
-    } catch (err) {
+    }).catch(err => {
       if (!signal?.aborted) setError(formatApiErrorToast(err, '学习单元暂时不可用，请重试。'));
       return false;
-    } finally {
+    }).finally(() => {
       if (!signal?.aborted) setBusy(false);
-    }
+    });
+  }, [url, position]);
+  function request(index?: number, chunk?: number | null, post?: object) {
+    setBusy(true); setError(''); setSaved(false);
+    return loadUnit(index, chunk, post);
   }
   useEffect(() => {
     const controller = new AbortController();
     const resume = JSON.parse(sessionStorage.getItem(position) || 'null');
     const [index, chunk] = Array.isArray(resume) ? resume : [];
-    void request(index, chunk, undefined, controller.signal);
+    void loadUnit(index, chunk, undefined, controller.signal);
     return () => controller.abort();
-  }, [url, position]);
+  }, [loadUnit, position]);
 
   useEffect(() => {
     if (busy || !unit?.attempts.some(a => a.shared && (!a.review || a.review.decision === 'pending'))) return;
