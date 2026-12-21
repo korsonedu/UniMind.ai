@@ -131,8 +131,10 @@ class ConversationUpdateSerializer(serializers.ModelSerializer):
         self.fields['project_id'].queryset = ConversationProject.objects.filter(user=self.context['request'].user)
 
     def validate_project_id(self, project):
-        if self.instance.knowledge_block_id and (project.pk if project else None) != self.instance.project_id:
-            raise ValidationError('知识块对话属于原项目。')
+        if (project.pk if project else None) != self.instance.project_id:
+            if self.instance.knowledge_block_id or AIChatMessage.objects.filter(
+                    conversation_id=self.instance.conversation_id, metadata__has_key='ulp').exists():
+                raise ValidationError('知识块对话属于原项目。')
         return project
 
 

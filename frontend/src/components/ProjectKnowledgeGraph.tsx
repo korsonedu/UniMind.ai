@@ -23,13 +23,14 @@ import '@/styles/knowledge-builder.css';
 import '@/styles/project-knowledge-graph.css';
 
 export function ProjectKnowledgeGraph({
-  buildId, project, mode = 'panel', onProposal, onLocateStage, onOpenBlockChat,
+  buildId, project, onTeach, mode = 'panel', onProposal, onLocateStage, onOpenBlockChat,
   autoEnterEntryBlock, onEntryAutoEnterHandled, onRebuild, onRebuilt, viewportMemory, returnFocus,
 }: {
   buildId: string;
   project: ProjectLearning;
   mode?: 'panel' | 'workbench';
   onProposal: () => void;
+  onTeach?: () => void;
   onLocateStage?: (stageId: string) => void;
   onOpenBlockChat?: (blockId: number, block: AdaptedBlock) => void;
   autoEnterEntryBlock?: boolean;
@@ -176,7 +177,7 @@ export function ProjectKnowledgeGraph({
     } })} />;
   return <div className="um-work-project-graph" data-mode={mode}>
     {!workbench && pathKey}
-    <KnowledgeBuilderGraph tree={tree} centerInViewport={workbench} canvasControls={workbench} viewportMemory={viewportMemory} returnFocus={returnFocus}
+    <KnowledgeBuilderGraph tree={tree} guided={!!onTeach} centerInViewport={workbench} canvasControls={workbench} viewportMemory={viewportMemory} returnFocus={returnFocus}
       blockProgress={blockProgress} stageProgress={project.stage_progress} pathBlockIds={pathBlockIds}
       blockRetention={interest ? undefined : retention.data?.blocks} rechargedBlockIds={rechargedBlockIds}
       assessmentDueBlockIds={new Set(retention.data?.assessment_due_block_ids)}
@@ -185,7 +186,8 @@ export function ProjectKnowledgeGraph({
         closedBookBlockIds={retention.data?.assessment_due_block_ids}
         request={rechargeRequest} onOpen={openRecharge} onClose={() => setRechargeRequest(undefined)} onComplete={applyRecharge} />}
       headerLeftSlot={workbench ? <h1 className="um-project-graph-title" title={graphTitle}>{graphTitle}</h1> : undefined}
-      headerRightSlot={<>{growth}{workbench ? useFeedbackComposer && <button type="button"
+      headerRightSlot={<>{growth}{onTeach && !showScopeControls && tree.blocks.some(b => (b.materialization_status ?? 'ready') === 'ready') &&
+        <button type="button" className="um-agent-button um-agent-button-primary" onClick={onTeach}>{t('小宇带我学')}</button>}{workbench ? useFeedbackComposer && <button type="button"
         className="um-agent-button um-project-graph-adjust" aria-label={t('调整方向')} title={t('调整方向')}
         aria-expanded={feedback === null} onClick={() => openFeedback(null)}>
         <Scissors size={16} aria-hidden="true" /><span>{t('调整方向')}</span>

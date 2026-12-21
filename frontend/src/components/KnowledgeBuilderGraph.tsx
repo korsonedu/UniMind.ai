@@ -21,6 +21,7 @@ export type KnowledgeGraphViewport = { left: number; top: number; zoom: number }
 export type KnowledgeGraphReturn = { blockId: number; nextBlockId?: number };
 
 interface KnowledgeBuilderGraphProps {
+  guided?: boolean;
   blockProgress?: Record<number, string>;
   stageProgress?: Readonly<Record<number, ProjectBlockStageProgress>>;
   tree: KnowledgeTreeBuildDetail;
@@ -342,9 +343,11 @@ function CanvasCard({
   const stageReviewDue = !interest && !!state.stageProgress?.review_atom_id;
   const readyForRecall = stageReviewDue || assessmentReviewDue;
   const openAssessmentReview = cardMode === 'study' && assessmentReviewDue && !stageReviewDue ? onRecharge : undefined;
-  const stageLabel = interest ? t(state.status === 'completed' ? '已了解'
+  const ulp = state.stageProgress?.ulp;
+  const stageLabel = ulp ? t({ practice: '跟练中', applied: '已完成变式', recheck: '待复查' }[ulp])
+    : interest ? t(state.status === 'completed' ? '已了解'
     : stageStatus === 'exploring' || state.completedSteps > 0 ? '探索中' : '未探索')
-    : readyForRecall ? t('待闭卷回血') : stageStatus === 'mastered' ? t('长期掌握')
+    : stageStatus === 'exploring' ? t('学习中') : readyForRecall ? t('待闭卷回血') : stageStatus === 'mastered' ? t('长期掌握')
     : stageStatus === 'initial' ? t('初通完成') : undefined;
   const status = stageLabel ?? t({ completed: '已掌握', ready: '可学', locked: '前置锁定' }[state.status]);
   const progressLabel = blocker
@@ -352,12 +355,12 @@ function CanvasCard({
     : t(progress === 'review' || progress === 'recheck' ? '按学习状态估算：{0} / {1} 步' : '{0} / {1} 步', {
       0: state.completedSteps, 1: state.totalSteps,
     });
-  const actionLabel = cardMode === 'study' && (openAssessmentReview || onOpenBlockChat) ? t(readyForRecall ? '闭卷回血' : suggestedNext ? '继续学习' : '进入学习')
+  const actionLabel = cardMode === 'study' && (openAssessmentReview || onOpenBlockChat) ? t(readyForRecall ? '闭卷回血' : suggestedNext || stageStatus === 'exploring' ? '继续学习' : '进入学习')
     : cardMode === 'scope' ? t('选择') : undefined;
   const onStudy = openAssessmentReview ?? (onOpenBlockChat && (() => onOpenBlockChat(block.id, block)));
   const onActivate = onAdjust ?? (cardMode === 'study' ? onStudy : cardMode === 'scope' ? onPlan : onToggle);
   const ScopeIcon = selected ? Check : Plus;
-  const accessibilityLabel = [showCode ? block.code : '', block.shortTitle, status, progressLabel,
+  const accessibilityLabel = [showCode ? block.code : '', block.shortTitle, status, ulp && !blocker ? '' : progressLabel,
     block.hasSourceAlignment ? t('原文已对齐') : '', inProjectPath ? t('当前项目路径中的知识块') : '', onAdjust ? t('提出修改意见') : actionLabel]
     .filter(Boolean).join(' · ');
   const memoryLabel = retention && t(RETENTION_LABELS[retention.state], { 0: retention.retention });
@@ -819,7 +822,7 @@ export function KnowledgeBuilderGraph(props: KnowledgeBuilderGraphProps) {
 }
 
 function KnowledgeCanvas({
-  tree, centerInViewport, canvasControls, blockProgress, stageProgress, headerLeftSlot, headerRightSlot, canvasTopSlot, renderFeedback, selectedBlockIds, onToggleBlockSelection, onStudyBlock,
+  tree, centerInViewport, canvasControls, guided, blockProgress, stageProgress, headerLeftSlot, headerRightSlot, canvasTopSlot, renderFeedback, selectedBlockIds, onToggleBlockSelection, onStudyBlock,
   pathBlockIds, onLocateBlock, studyLabel, onOpenBlockChat, cardMode, canvasStatus,
   autoEnterEntryBlock, onEntryAutoEnterHandled, onPrioritizeBlock, pendingPriorityBlockIds,
   blockRetention, assessmentDueBlockIds, rechargedBlockIds, onRechargeBlock,
@@ -868,8 +871,8 @@ function KnowledgeCanvas({
   const routes = useMemo(() => computeOuterWireRoutes({
     ...geometry, headerBoxes: geometry.blockBoxes, activeEdges,
   }), [activeEdges, geometry]);
-  const states = useMemo(() => deriveBlockStates(adapted.blocks, activeEdges, blockProgress, stageProgress, interest),
-    [adapted.blocks, activeEdges, blockProgress, stageProgress, interest]);
+  const states = useMemo(() => deriveBlockStates(adapted.blocks, guided ? [] : activeEdges, blockProgress, stageProgress, interest),
+    [adapted.blocks, activeEdges, guided, blockProgress, stageProgress, interest]);
   const suggestedNextId = returnFocus && states.get(returnFocus.blockId)?.status === 'completed' ? returnFocus.nextBlockId : undefined;
   const isStagePreview = tree.requirements?.stage_preview === 'finance_431_stage_preview';
 

@@ -7,6 +7,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from ai_assistant.models import ConversationProject
+from ai_engine.config import instance_codex_config, get_timeout_policy
 from ai_engine.transport import provider_scope
 
 from . import prompts
@@ -265,7 +266,8 @@ def _publish_entry(checkpoint, entry_id, result):
         predecessors=(), chunks=(), profile=profile,
     )
     atoms = persist_streaming_block_content(build, entry, module, generated)
-    _warm_entry_lesson(build, atoms['B01-A1'], result)
+    if build.requirements.get('teaching_protocol') != 'ulp-v7':
+        _warm_entry_lesson(build, atoms['B01-A1'], result)
     entry.materialization_status = LearningBlock.MaterializationStatus.READY
     entry.priority = 0
     entry.save(update_fields=['materialization_status', 'priority'])
@@ -289,7 +291,10 @@ def _publish_entry(checkpoint, entry_id, result):
 
 
 def run_streaming_seed(build, checkpoint, stage):
-    deadline = monotonic() + COLD_START_REQUEST_WINDOW_SECONDS
+    window = COLD_START_REQUEST_WINDOW_SECONDS
+    if instance_codex_config():
+        window = get_timeout_policy('knowledge_tree_dispatch', structured=True).attempt_hard_timeout
+    deadline = monotonic() + window
     if checkpoint.deadline is not None:
         deadline = min(deadline, checkpoint.deadline)
     entry = build.blocks.filter(is_entry_block=True).first()
@@ -327,9 +332,10 @@ def run_streaming_seed(build, checkpoint, stage):
         )
         entry = _persist_skeleton(checkpoint, result)
         stage(ENTRY_STAGE)
+    guided = requirements.get('teaching_protocol') == 'ulp-v7'
     result = _request_with_repair(ENTRY_STAGE, {
         **context, 'block': {'code': entry.code, 'short_title': entry.short_title, 'core_question': entry.core_question},
-    }, lambda reply: _validate_entry(reply, interest=build.is_interest_learning),
+    }, lambda reply: reply if guided else _validate_entry(reply, interest=build.is_interest_learning),
         deadline=deadline, checkpoint=checkpoint, max_tokens=1500)
     checkpoint.check_window()
     return _publish_entry(checkpoint, entry.pk, result)

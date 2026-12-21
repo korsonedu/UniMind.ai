@@ -1,3 +1,4 @@
+import { hasInstanceLocalCodex } from '@/lib/llmConfig';
 import { focusComposerInput } from '@/lib/composerFocus';
 import { useId, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { CaretDown, X } from '@phosphor-icons/react';
@@ -188,7 +189,7 @@ export function ProjectKnowledgeIntake({
       intent_mode: intent ?? 'quick_concept',
       baseline_level: baseline ?? 'beginner',
       ...(customNote ? { custom_note: customNote } : {}),
-      ...(requirements ? { requirements } : {}),
+      requirements: { ...requirements, teaching_protocol: 'ulp-v7' },
     }, {
       onSuccess: tree => {
         conversationDraft?.setValue(current => current === prompt ? '' : current);
@@ -330,7 +331,7 @@ export function ProjectKnowledgeIntake({
           <MorphButton type="submit" className="um-agent-button um-agent-button-primary ml-1 px-3"
             disabled={busy || (!subject && !selected.length)}
             status={create.isPending ? 'loading' : create.isError ? 'error' : 'idle'}
-            idleLabel={t('3 秒开局 →')} loadingLabel={t('正在创建…')} errorLabel={t('重试创建')} />
+            idleLabel={hasInstanceLocalCodex() ? t('构建知识图谱') : t('3 秒开局 →')} loadingLabel={t('正在创建…')} errorLabel={t('重试创建')} />
         </div>
       </div>
       {!sourceTab && (uploadProgress !== null ? <SourceUploadProgress percent={uploadProgress} />

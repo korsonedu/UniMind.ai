@@ -36,6 +36,16 @@ function parseThinkingStage(value: unknown): ThinkingStage | null {
   return typeof value === 'string' && THINKING_STAGES.has(value) ? (value as ThinkingStage) : null;
 }
 
+export type TeachingMarker = {
+  unit: string; revision: number; block: number; title: string; module: string; transfer_title?: string;
+};
+
+export function latestTeaching(messages: Message[]) {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i].role === 'assistant' && messages[i].metadata?.ulp) return messages[i];
+  }
+}
+
 export interface Message {
   role: 'user' | 'assistant';
   content: string;
@@ -49,7 +59,7 @@ export interface Message {
   conversation_title?: string;
   conversation_project?: number | null;
   conversation_pinned?: boolean;
-  metadata?: Record<string, unknown> & { visual?: VisualData; all_visuals?: VisualData[] };
+  metadata?: Record<string, unknown> & { visual?: VisualData; all_visuals?: VisualData[]; ulp?: TeachingMarker };
   streaming?: boolean;
 }
 
@@ -768,7 +778,8 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
 
   // ── SSE streaming ──
 
-  const doSend = useCallback(async (text: string, silent = false, { preserveDraft = false, onDraftSent, onExternalDraftDelivered, learningActivity }: {
+  const doSend = useCallback(async (text: string, silent = false, { preserveDraft = false, onDraftSent, onExternalDraftDelivered, learningActivity, ulpIntent }: {
+    ulpIntent?: 'show' | 'try';
     preserveDraft?: boolean;
     onDraftSent?: () => void;
     // A study activity can own its own draft while sharing the conversation and composer.
@@ -844,7 +855,9 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
       onRunSettledRef.current?.(requestConversationId, outcome);
     };
 
+    const lesson = requestProjectId && latestTeaching(previousMessages)?.metadata?.ulp;
     const body: Record<string, unknown> = {
+      ...(lesson && { ulp: { revision: lesson.revision }, ulp_intent: ulpIntent ?? 'reply' }),
       message: text, bot_id: bot.id, conversation_id: requestConversationId,
       ...(options.enableProjects ? { project_id: requestProjectId } : {}),
       ...(!queuedSend && isVisible() ? getExtraPayloadRef.current?.() ?? {} : initialExtras),

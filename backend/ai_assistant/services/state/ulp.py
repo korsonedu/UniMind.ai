@@ -1,0 +1,194 @@
+"""Rebuild the current unit from project-owned, versioned learner events."""
+import json
+from hashlib import sha256
+from pathlib import Path
+
+from django.utils import timezone
+from django.utils.dateparse import parse_datetime
+from rest_framework.exceptions import ValidationError
+
+from ai_assistant.models import ProjectLearningEvent, ProjectSource, ProjectSourceChunk
+from knowledge_builder.source_corpus import NONREADABLE_SOURCE_CONTENT
+
+UNIT = json.loads((Path(__file__).parents[2] / 'data' / 'ulp_evidence.json').read_text())
+MATERIALS = UNIT['materials']
+
+
+def readable_chunks(project):
+    return ProjectSourceChunk.objects.filter(
+        source__project=project, source__user_id=project.user_id,
+        source__owner_scope=ProjectSource.OwnerScope.PROJECT, source__status=ProjectSource.Status.READY,
+        source__is_selected=True, source__source_type__in=['text', 'pdf', 'docx', 'pptx'],
+    ).exclude(content__regex=NONREADABLE_SOURCE_CONTENT).order_by('source_id', 'chunk_index')
+
+
+def reading_unit(chunk):
+    version = sha256(chunk.content.encode()).hexdigest()
+    return {
+        'version': f'reading-1:{chunk.source_id}:{chunk.pk}:{version}',
+        'title': '原文能支持你的判断吗？',
+        'rubric': ['引文能否直接支持你的主张？', '哪些条件还需要额外证据？'],
+        'materials': [{
+            'title': f'{chunk.source.title} · {chunk.locator_label}', 'context': chunk.content,
+            'prompt': '从这段材料提出一个判断。引用一句原文，说明它能支持什么、还不能推出什么。',
+            'rows': [], 'alternative': '',
+            'hint': '把原文明确说出的事实和你自己补充的解释分开，再看两者之间缺少哪一步。',
+            'example': '例如，记录显示客流增加，不能据此断言顾客更满意。还需要满意度调查或其他独立证据。',
+            'reflection': '如果去掉你没有引用的背景，这个结论仍然成立吗？',
+        }],
+    }
+
+
+def records(project, unit=UNIT):
+    return ProjectLearningEvent.objects.filter(project=project, kind='ulp_activity',
+        content__unit=unit['version']).order_by('pk')
+
+
+def read_unit(project, index, unit=UNIT):
+    materials = unit['materials']
+    events = list(records(project, unit))
+    available = {0}
+    for event in events:
+        if event.content['action'] == 'submit':
+            available.add(event.content['material'] + 1)
+    if index not in available or not 0 <= index < len(materials):
+        raise ValidationError('请先完成当前材料。')
+    rows = [event for event in events if event.content['material'] == index]
+    reviews = {}
+    review_events = project.learning_events.filter(kind='ulp_review', content__unit=unit['version'])
+    for row in review_events.order_by('pk').values_list('content', flat=True):
+        review = {k: row[k] for k in ('evidence', 'decision', 'note', 'quote')}
+        review['earlier'] = reviews.get(row['attempt'])
+        reviews[row['attempt']] = review
+    attempts = []
+    assistance = []
+    if index == 0 and project.learning_events.filter(kind='ulp_activity', content__action='teach',
+            content__practice_unit=unit['version']).exists():
+        assistance.append('coach')
+    help_text = []
+    draft = None
+    sealed = None
+    for event in rows:
+        data = event.content
+        action = data['action']
+        if action == 'help':
+            assistance.append(data['support'])
+            help_text.append(data['issued'])
+        elif action == 'seal':
+            sealed = data['report']
+        elif action == 'submit':
+            review = reviews.get(event.pk)
+            attempts.append({
+                'id': event.pk, 'at': event.created_at, 'report': data['report'],
+                'answers': data['answers'], 'checks': data['checks'], 'assisted': data['assisted'],
+                'self_reported': data['self_reported'], 'shared': bool(data.get('workspace_id')),
+                'review': review, 'support': data['support'],
+            })
+            sealed = None
+        draft = {key: data.get(key) for key in ('answers', 'report')}
+    item = materials[index]
+    return {
+        'unit': unit['version'], 'title': unit['title'], 'index': index,
+        'material': {**{k: item[k] for k in ('title', 'context', 'prompt')},
+                     'rows': [{k: row[k] for k in ('label', 'before', 'after')} for row in item['rows']]},
+        'available': [m['title'] for i, m in enumerate(materials) if i in available],
+        'revision': rows[-1].pk if rows else 0, 'draft': draft, 'sealed': sealed,
+        'editing': not rows or rows[-1].content['action'] != 'submit',
+        'report_first': index > 0 and not attempts and not sealed,
+        'support': assistance, 'help_text': help_text, 'attempts': attempts,
+    }
+
+
+def teaching_state(project, build_id):
+    """Project-owned ready blocks, active path evidence and the last teaching exchange."""
+    from django.db.models import F
+    from django.shortcuts import get_object_or_404
+    from ai_assistant.models import ProjectLearning
+    from knowledge_builder.models import BlockStepAtom
+    from .knowledge.learning_knowledge import knowledge_state
+
+    build = get_object_or_404(project.knowledge_tree_builds, pk=build_id, created_by=project.user,
+                              status__in=['COMPLETED', 'STREAMING'])
+    learning = ProjectLearning.objects.filter(project=project).first()
+    graph = knowledge_state(project, learning) if learning else {}
+    aligned = str((graph.get('builder') or {}).get('build_id')) == str(build.pk)
+    nodes = {pk: node for node in graph.get('nodes', []) if aligned for pk in node.get('builder_block_ids', [])}
+    blocks = {}
+    for block in build.blocks.filter(materialization_status='ready'):
+        node = nodes.get(block.pk, {})
+        blocks[block.pk] = {
+            'id': block.pk, 'title': block.short_title, 'question': block.core_question,
+            'summary': block.narrative_summary, 'points': [], 'pitfalls': [], 'parents': [], 'children': [],
+            'status': node.get('learning_status', 'unassessed'), 'node': node.get('id'),
+            'source': None, 'entry': block.is_entry_block,
+        }
+    if not blocks:
+        raise ValidationError('图谱正在准备第一个知识块。')
+    for pk, name, elements, pitfalls in BlockStepAtom.objects.filter(
+            step__block_id__in=blocks, atom__build=build).order_by('step__step_index', 'position').values_list(
+                'step__block_id', 'atom__name', 'atom__key_elements', 'atom__common_misconceptions'):
+        blocks[pk]['points'].extend(str(v) for v in elements or [name])
+        blocks[pk]['pitfalls'].extend(str(v) for v in pitfalls or [])
+    for pk, quote, title, label, content in build.source_alignments.filter(
+            block_id__in=blocks, is_verified=True, source_chunk__in=readable_chunks(project),
+            project_source_id=F('source_chunk__source_id')).exclude(excerpt_quote='').values_list(
+                'block_id', 'excerpt_quote', 'project_source__title', 'locator', 'source_chunk__content'):
+        if not blocks[pk]['source'] and quote in content:
+            blocks[pk]['source'] = {'title': title, 'locator': label, 'quote': quote[:700]}
+    for a, b in build.block_edges.filter(is_retained=True, edge_kind='unidirectional').values_list('from_block_id', 'to_block_id'):
+        if a in blocks and b in blocks:
+            blocks[a]['children'].append(b)
+            blocks[b]['parents'].append(a)
+    bridges = {}
+    for pk, a, b, reason in build.cross_block_interfaces.filter(
+            from_block_id__in=blocks, to_block_id__in=blocks, block_edge__is_retained=True,
+            from_atom__build=build, to_atom__build=build).values_list(
+                'pk', 'from_block_id', 'to_block_id', 'bridge_explanation'):
+        if b in blocks[a]['children']:
+            bridges[pk] = {'id': pk, 'from': a, 'to': b, 'title': blocks[b]['title'], 'use': reason}
+    version = graph.get('version_id') if aligned else None
+    scope = f'ulp-live:{build.pk}:{build.version}'
+    events = records(project, {'version': scope}).exclude(content__has_key='conversation_id', message__isnull=True)
+    recent = list(events.reverse()[:12])
+    reviews = {}
+    for review in events.filter(content__review__block__isnull=False).values_list('content__review', flat=True):
+        if review['block'] in blocks:
+            reviews[review['block']] = review
+    suggested = next((pk for rec in graph.get('recommendations', []) for pk, n in nodes.items()
+                      if pk in blocks and rec['node_id'] == n['id']), None)
+    entry = next((i for i, block in blocks.items() if block['entry']), next(iter(blocks)))
+    return {'unit': scope, 'version': version, 'goal': build.subject,
+            'requirements': {k: build.requirements.get(k) for k in ('baseline_level', 'intent_mode', 'custom_note')},
+            'blocks': blocks, 'suggested': suggested or entry, 'bridges': bridges, 'reviews': reviews,
+            'last_at': recent[0].created_at if recent else None,
+            'deadline': learning.plan.get('deadline') if aligned and learning.planning_enabled else None,
+            'history': [r.content for r in reversed(recent)], 'revision': recent[0].pk if recent else 0}
+
+
+def block_evidence(project, unit, block):
+    # A reply belongs to the task the learner saw, even when the next turn changes blocks.
+    return records(project, {'version': unit}).filter(
+        content__block=block, content__observation__result__in=['gap', 'progress', 'unclear', 'help'],
+    ).values_list('content__observation', flat=True).last()
+
+
+def teaching_progress(project, build_id, deadline):
+    version = project.knowledge_tree_builds.filter(pk=build_id).values_list('version', flat=True).first()
+    events = records(project, {'version': f'ulp-live:{build_id}:{version}'})
+    progress, due = {}, {}
+    # The student's answer can concern a different block from the teacher's next step.
+    for shown, answered, result, condition, checked, review_at in events.values_list(
+            'content__turn__block', 'content__block', 'content__observation__result',
+            'content__observation__condition', 'content__observation__checked', 'content__review__due_at'):
+        progress.setdefault(shown, {'status': 'exploring'})
+        if result:
+            applied = result == 'progress' and condition == 'no_in_app_hint' and (checked or review_at)
+            progress[answered] = {'status': 'exploring', 'ulp': 'applied' if applied else 'practice'}
+        if review_at:
+            due[answered] = parse_datetime(review_at)
+    now = timezone.now()
+    if not deadline or timezone.localdate(now).isoformat() <= deadline:
+        for block, when in due.items():
+            if when <= now:
+                progress[block]['ulp'] = 'recheck'
+    return progress

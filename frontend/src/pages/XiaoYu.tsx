@@ -12,6 +12,8 @@ import type { ListReflowCarry } from '@/hooks/useListReflow';
 import { useIsMobile } from '@/lib/useIsMobile';
 import { useInstitutionStore } from '@/store/useInstitutionStore';
 import type { CourseProgress } from './course-center/types';
+import { UlpTeaching } from '@/components/UlpTeaching';
+import { UlpUnit } from '@/components/UlpUnit';
 import { LearningPathCanvas } from '@/components/LearningPathCanvas';
 import { learningComposerId, useLearningWorkspace } from '@/components/LearningWorkspace';
 import { ArrowLeft, Target, CalendarCheck, CheckCircle, ChartBar, BookOpen, Lightbulb, ChatCircleText, Brain, Stethoscope, WarningCircle, PlayCircle, NotePencil, CaretRight } from '@phosphor-icons/react';
@@ -51,7 +53,9 @@ import type { LearnerLevel } from '@/types/knowledgeBuilder';
 import { ProjectKnowledgeIntake } from '@/components/ProjectKnowledgeIntake';
 import { workbenchGraphBuildId, useWorkbenchMotherTrees } from '@/lib/workbenchMotherTree';
 import { adaptKnowledgeTree, deriveBlockStates, type AdaptedBlock } from '@/lib/knowledgeBuilderLayout';
-import type { ConversationSession } from '@/hooks/useAgentConversation';
+import { formatApiErrorToast } from '@/lib/apiError';
+import { restoreVisualSteps } from '@/lib/visualHistory';
+import { latestTeaching, type ConversationSession, type Message } from '@/hooks/useAgentConversation';
 
 const SKILLS = [
   { icon: Target, label: '制定学习路径', prompt: '我想系统学一个目标，能帮我制定学习路径吗？' },
@@ -68,7 +72,7 @@ const SKILLS = [
   { icon: PlayCircle, label: '开始刷题', prompt: '帮我出几道题练习一下' },
 ];
 
-type SelectWorkbenchView = (projectId: number, mode: 'graph' | 'chat') => void;
+type SelectWorkbenchView = (projectId: number, mode: 'graph' | 'chat' | 'ulp') => void;
 
 export const XiaoYu = () => {
   useLocale();
@@ -76,7 +80,7 @@ export const XiaoYu = () => {
   const userId = useAuthStore(state => state.user?.id);
   const projectId = personalWorkbenchProjectId(chat.projectId);
   const deleteReflow = useRef<ListReflowCarry>(undefined);
-  const [views, setViews] = useState<Record<number, 'graph' | 'chat'>>({});
+  const [views, setViews] = useState<Record<number, 'graph' | 'chat' | 'ulp'>>({});
   const [params] = useSearchParams();
   const selectView: SelectWorkbenchView = useCallback((projectId, mode) => setViews(previous => ({ ...previous, [projectId]: mode })), []);
   const linkedConversation = params.get('conversation');
@@ -97,7 +101,7 @@ export const XiaoYu = () => {
   </div>;
   if (window.unimindDesktop?.isFloatingWindow) return <XiaoYuFloating key={userId} />;
   return <XiaoYuWorkspace key={userId} workbenchProjectId={projectId}
-    preferredView={projectId === null ? undefined : views[projectId]}
+    preferredView={chat.projectId ? views[chat.projectId] : undefined}
     selectView={selectView} openProjectGraph={openProjectGraph} deleteReflow={deleteReflow} />;
 };
 
@@ -233,7 +237,7 @@ function matchBlockSessions(
     bySession.set(session.id, explicit);
   }
   for (const session of [...sessions].reverse()) {
-    if (session.learningActivity?.block_id !== undefined) continue;
+    if (session.learningActivity?.block_id !== undefined || latestTeaching(session.messages)) continue;
     const labelMatches = labels.get(normalize(session.title || session.label));
     const stage = session.learningActivity?.stage_id;
     const stageMatches = stage ? stages.get(stage) : undefined;
@@ -260,7 +264,7 @@ type BlockStreamProgress = {
 
 function XiaoYuWorkspace({ workbenchProjectId, preferredView, selectView, openProjectGraph, deleteReflow }: ProjectNavigationActions & {
   workbenchProjectId: number | null;
-  preferredView?: 'graph' | 'chat';
+  preferredView?: 'graph' | 'chat' | 'ulp';
 }) {
   const locale = useLocale();
   const { chat } = useXiaoYuChat();
@@ -271,7 +275,7 @@ function XiaoYuWorkspace({ workbenchProjectId, preferredView, selectView, openPr
   const { open: openSidebar, close: closeSidebar } = sidebar;
   const inWorkbench = workbenchProjectId !== null;
   const projectId = workbenchProjectId ?? 0;
-  const workspace = useLearningWorkspace({ autoOpen: !inWorkbench });
+  const workspace = useLearningWorkspace({ autoOpen: !inWorkbench && preferredView !== 'ulp' });
   const landing = useXiaoYuLanding(workspace, !inWorkbench);
   useNotesSidebarAvailability(!inWorkbench && chat.hasConversation);
   const getLearningPayload = workspace.getExtraPayload;
@@ -326,7 +330,14 @@ function XiaoYuWorkspace({ workbenchProjectId, preferredView, selectView, openPr
   const projectSessions = useMemo(() => chat.sessions.filter(session => session.projectId === projectId), [chat.sessions, projectId]);
   const matches = useMemo(() => matchBlockSessions(blocks ?? [], projectSessions, graphState.stageByBlock), [blocks, projectSessions, graphState]);
   const hasGeneralConversation = projectSessions.some(session => session.learningActivity?.block_id === undefined && !matches.bySession.has(session.id));
-  const projectViewMode = preferredView !== 'chat' && (buildId || configuring || preferredView === 'graph') ? 'graph' : 'chat';
+  const quizEnabled = useInstitutionStore(state => state.hasFeature('quiz.exam'));
+  const [opening, setOpening] = useState(false);
+  const closeLearningPath = workspace.sidebar.close;
+  const studying = preferredView === 'ulp' && quizEnabled && !!userId && !!workspace.project;
+  useEffect(() => {
+    if (studying) closeLearningPath();
+  }, [studying, closeLearningPath]);
+  const projectViewMode = studying ? 'ulp' : preferredView !== 'chat' && (buildId || configuring || preferredView === 'graph') ? 'graph' : 'chat';
   const showInitialIntake = preferredView !== 'chat' && !buildId && !chat.messages.length;
   const boundBlockId = chat.learningActivity?.block_id;
   const legacyBlockId = !boundBlockId && projectViewMode === 'chat' ? matches.bySession.get(chat.activeSessionId ?? -1) : undefined;
@@ -490,13 +501,16 @@ function XiaoYuWorkspace({ workbenchProjectId, preferredView, selectView, openPr
     }, legacySession);
   }, [adapted, blockVersionId, graphState.stageByBlock, legacyBlockId, legacySession, openBlockSession, projectId]);
 
+  const teachingMessage = projectViewMode === 'chat' ? latestTeaching(chat.messages) : undefined;
+  const lesson = teachingMessage?.metadata?.ulp;
   const pendingBlockEntry = useRef(0);
   const [graphViewports] = useState(() => new Map<string, KnowledgeGraphViewport>());
   const [graphReturn, setGraphReturn] = useState<(KnowledgeGraphReturn & { buildId: string })>();
   const showGraph = () => {
     ++pendingBlockEntry.current;
-    setGraphReturn(buildId && activeBlockId !== undefined
-      ? { buildId, blockId: activeBlockId, nextBlockId: nextBlock?.id } : undefined);
+    if (lesson) void client.invalidateQueries({ queryKey: learningKey(userId, projectId) });
+    const blockId = lesson?.block ?? activeBlockId;
+    setGraphReturn(buildId && blockId !== undefined ? { buildId, blockId, nextBlockId: nextBlock?.id } : undefined);
     selectView(projectId, 'graph');
   };
   const nextStudyStep = nextIncompleteStudyStep(studyGroups.length, activeStepIndex, completedStepIndices, skippedStepIndices);
@@ -684,13 +698,55 @@ function XiaoYuWorkspace({ workbenchProjectId, preferredView, selectView, openPr
   }, [getSources, legacyBlockId, folderId, syncFolder]);
   const graphLookupPending = workspace.query.isPending || (!buildId && motherTrees.list.isPending);
   const graphLookupError = (!project && workspace.query.isError) || (!buildId && motherTrees.list.isError);
+  const canTeach = buildId && tree?.project_id === projectId && tree.requirements?.stage_preview !== 'finance_431_stage_preview' && ['STREAMING', 'COMPLETED'].includes(tree.status);
+  const startTeaching = async (block?: number) => {
+    if (!buildId || !chat.bot || opening) return;
+    const request = ++pendingBlockEntry.current;
+    const selection = chat.getSelectionVersion();
+    const isCurrent = () => request === pendingBlockEntry.current && selection === chat.getSelectionVersion()
+      && useAuthStore.getState().user?.id === userId;
+    settleEntryAutoEnter();
+    sidebar.close();
+    setOpening(true);
+    try {
+      const url = `/ai/projects/${projectId}/learning/ulp/teach/${buildId}/`;
+      const { data: page } = await api.get(url, { params: { block } });
+      if (!isCurrent()) return;
+      const { data } = await api.post(url, { unit: page.unit, revision: page.revision, block: page.block,
+        intent: 'open', bot_id: chat.bot.id }, { timeout: 200000 });
+      if (!isCurrent()) return;
+      const { data: history } = await api.get<Message[]>('/ai/history/', {
+        params: { bot_id: chat.bot.id, conversation_id: data.conversation_id },
+      });
+      if (!isCurrent()) return;
+      const session = chat.groupIntoSessions(restoreVisualSteps(history.filter(m => m.content !== '[Thinking...]')))[0];
+      if (!session || session.projectId !== projectId || session.conversationId !== data.conversation_id) {
+        throw new Error('未能读取当前项目的带学对话。');
+      }
+      chat.setSessions(prev => [...prev.filter(s => s.conversationId !== session.conversationId), session]);
+      chat.handleLoadSession(session, false, true);
+      const key = `ulp-draft:${userId}:${projectId}:${page.unit}:${page.revision}`;
+      const draft = sessionStorage.getItem(key);
+      if (draft && latestTeaching(session.messages)?.metadata?.ulp?.revision === page.revision) {
+        chat.setInput(current => current || draft);
+        sessionStorage.removeItem(key);
+      }
+      selectView(projectId, 'chat');
+      requestAnimationFrame(() => chat.scrollToLatest('instant'));
+    } catch (error) {
+      if (isCurrent()) toast.error(formatApiErrorToast(error, '暂时无法打开带学对话，请重试。'));
+    } finally {
+      setOpening(false);
+    }
+  };
   const buildCanvas = projectViewMode === 'graph' && project && buildId && !configuring
     ? <div className="um-zen-view-enter-graph flex min-h-0 min-w-0 flex-1 flex-col">
       <ProjectKnowledgeGraph key={buildId} buildId={buildId} project={project} mode="workbench"
         viewportMemory={graphViewports} returnFocus={graphReturn?.buildId === buildId ? graphReturn : undefined}
         onProposal={() => { workspace.show('proposal'); workspace.openLearning(); }}
         autoEnterEntryBlock={knowledgeCanvas.autoEnterEntryBlock} onEntryAutoEnterHandled={settleEntryAutoEnter}
-        onOpenBlockChat={(_id, block) => void enterBlockChat(block)} onRebuild={openIntake} onRebuilt={openGraph} />
+        onTeach={canTeach ? () => startTeaching() : undefined}
+        onOpenBlockChat={(id, block) => canTeach ? startTeaching(id) : void enterBlockChat(block)} onRebuild={openIntake} onRebuilt={openGraph} />
     </div>
     : undefined;
   const showGraphIntake = projectViewMode === 'graph' && (configuring || (!buildId && !graphLookupPending));
@@ -717,6 +773,27 @@ function XiaoYuWorkspace({ workbenchProjectId, preferredView, selectView, openPr
       <Button variant="outline" onClick={() => { void workspace.query.refetch(); void motherTrees.list.refetch(); }}>{t('重试')}</Button>
     </div> : graphLookupPending && (preferredView !== 'chat' || boundBlockId !== undefined) ?
       <p className="p-4" role="status">{t('正在读取项目信息…')}</p> : undefined);
+  const unitProject = workspace.project;
+  const unitBuild = inWorkbench ? buildId : unitProject?.knowledge?.builder?.build_id;
+  const openUnit = () => {
+    if (!unitProject) return;
+    selectView(unitProject.project_id, 'ulp');
+  };
+  const unitCanvas = studying && unitProject && userId ? <UlpUnit key={unitProject.project_id}
+    projectId={unitProject.project_id} userId={userId}
+    onBack={() => inWorkbench ? openGraph(unitBuild) : selectView(unitProject.project_id, 'chat')}
+    onCreateGraph={() => {
+      selectView(unitProject.project_id, 'chat');
+      if (inWorkbench) openIntake();
+      else landing.onOpenKnowledgeIntake();
+    }}
+    graph={unitBuild && <ProjectKnowledgeGraph key={unitBuild} buildId={unitBuild} project={unitProject}
+      mode="workbench" onProposal={() => { workspace.show('proposal'); workspace.openLearning(); }}
+      onOpenBlockChat={inWorkbench ? (id, block) => canTeach ? startTeaching(id) : void enterBlockChat(block) : undefined}
+      onRebuilt={id => {
+        if (inWorkbench) openGraph(id);
+        else { selectView(unitProject.project_id, 'chat'); landing.onOpenKnowledgeGraph(id); }
+      }} />} /> : undefined;
   const pathWorkspace = projectViewMode === 'graph' ? { ...workspace, ask: (...args: Parameters<typeof workspace.ask>) => {
     showChat();
     workspace.ask(...args);
@@ -727,10 +804,14 @@ function XiaoYuWorkspace({ workbenchProjectId, preferredView, selectView, openPr
   return <WorkbenchCitationContext.Provider value={inWorkbench ? citationContext : null}>
     {workspace.sidebar.host && createPortal(
       <LearningPathCanvas workspace={pathWorkspace} messages={chat.messages} conversationId={chat.conversationId}
+        onStudyUnit={canTeach ? () => startTeaching() : !inWorkbench && quizEnabled ? openUnit : undefined}
         growthStatus={focusActive && tree && <ProjectBlockGrowthStatus tree={tree} />}
-        onOpenKnowledgeGraph={inWorkbench ? openGraph : landing.onOpenKnowledgeGraph}
+        onOpenKnowledgeGraph={inWorkbench ? openGraph : id => {
+          if (unitProject) selectView(unitProject.project_id, 'chat');
+          landing.onOpenKnowledgeGraph(id);
+        }}
         onOpenKnowledgeIntake={inWorkbench ? () => openIntake() : landing.onOpenKnowledgeIntake}
-        onOpenBlock={inWorkbench ? openBlockById : undefined} onOpenSources={inWorkbench ? openSources : undefined} />, workspace.sidebar.host,
+        onOpenBlock={inWorkbench ? canTeach ? startTeaching : openBlockById : undefined} onOpenSources={inWorkbench ? openSources : undefined} />, workspace.sidebar.host,
     )}
     {inWorkbench && sidebar.host && createPortal(<>
       <section id="sidebar-panel-project-sources" aria-labelledby="sidebar-tab-project-sources" role="tabpanel" className="um-right-panel-content um-wb-sidebar" hidden={sidebar.view !== 'project-sources'}>
@@ -767,12 +848,17 @@ function XiaoYuWorkspace({ workbenchProjectId, preferredView, selectView, openPr
         }
         return !!block;
       }}
-      workbench={inWorkbench ? {
+      workbench={unitCanvas ? { canvas: unitCanvas, canSend: false, renderEmpty: () => null } : inWorkbench ? {
         canSend: !!query.data && legacyBlockId === undefined,
-        canvas: projectCanvas,
+        canvas: opening && projectViewMode === 'graph'
+          ? <p className="m-auto animate-pulse text-sm text-muted-foreground" role="status">小宇正在准备讲解…</p> : projectCanvas,
         interactiveStage: focusActive,
         closedBook,
-        chatHeader: activeBlock && tree && project
+        hideBefore: lesson?.module === 'verify' ? teachingMessage?.id : undefined,
+        chatHeader: lesson ? <UlpTeaching lesson={lesson} onBack={() => openGraph(lesson.unit.split(':')[1])}
+          disabled={chat.loading || !query.data}
+          onAction={(text, ulpIntent) => void chat.doSend(text, false, { ulpIntent, preserveDraft: true })} />
+          : activeBlock && tree && project
           ? <ProjectBlockChatHeader key={streamKey} tree={tree} block={activeBlock}
             progress={blockProgress} onBack={showGraph} onStepChange={onStepChange}
             onOpenAtom={id => id == null ? openSources() : openStudyAtom(id)}

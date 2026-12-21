@@ -173,6 +173,8 @@ def schema_for(name, context):
             blocks={**schema['properties']['blocks'], 'minItems': minimum, 'maxItems': maximum},
             edges={**schema['properties']['edges'], 'minItems': minimum - 1},
         ))
+    if name == 'streaming_entry' and context.get('requirements', {}).get('teaching_protocol') == 'ulp-v7':
+        return obj({'steps': schema['properties']['steps']})
     if name == 'streaming_entry' and context.get('intent_mode') == 'quick_concept':
         return obj({key: value for key, value in schema['properties'].items() if key != 'quick_check'})
     if name == 'atom_micro_lesson':

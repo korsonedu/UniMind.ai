@@ -1,0 +1,245 @@
+"""End-to-end smoke checks for the opt-in teaching unit."""
+from datetime import datetime, timedelta
+
+from django.utils import timezone
+from rest_framework.test import APITestCase
+
+from ai_assistant.models import ConversationProject, ProjectSource, ProjectSourceChunk
+from users.models import CourseStudentStatus, Institution, User
+from users.models_workspace import Workspace, WorkspaceMembership
+from users.workspaces.identity import select_learner
+
+
+class UnitSmoke(APITestCase):
+    queue = '/api/ai/ulp/reviews/'
+
+    def start(self, user):
+        self.client.force_authenticate(user)
+        self.project = ConversationProject.objects.create(user=user, name='试教')
+        self.url = f'/api/ai/projects/{self.project.pk}/learning/ulp/'
+        self.state = self.client.get(self.url).data
+
+    def act(self, action, **kwargs):
+        data = {'action': action, 'revision': self.state['revision'], 'material': self.state['index'],
+                'unit': self.state['unit'], **kwargs}
+        response = self.client.post(self.url, data, format='json')
+        self.assertEqual(response.status_code, 200, response.data)
+        self.state = response.data
+
+    def test_scaffold_revision_and_fresh_material(self):
+        user = User.objects.create_user(username='learner')
+        CourseStudentStatus.objects.create(user=user, is_course_student=True)
+        self.start(user)
+        self.assertNotIn('reflection', self.state)
+        self.assertEqual(self.client.get(self.url + '?material=1').status_code, 400)
+        self.act('draft', report='初稿')
+        self.assertEqual(self.client.get(self.url).data['draft']['report'], '初稿')
+        self.act('help', support='hint', report='初稿')
+        self.assertEqual(self.state['draft']['report'], '初稿')
+        stale = {'unit': self.state['unit'], 'material': 0, 'revision': 0, 'action': 'draft'}
+        self.assertEqual(self.client.post(self.url, stale, format='json').status_code, 409)
+        self.act('submit', report='修订', answers=['18', '18'], self_reported='independent')
+        self.assertTrue(self.state['attempts'][0]['assisted'])
+        self.assertEqual(self.state['next']['module'], 'contrast')
+        self.act('submit', report='二稿', answers=['18', '0'], self_reported='independent')
+        self.assertEqual(self.state['next']['module'], 'transfer')
+        self.state = self.client.get(self.url + '?material=1').data
+        self.assertTrue(self.state['report_first'])
+        self.act('seal', report='总量与人数变化方向不同')
+        changed = {**stale, 'material': 1, 'revision': self.state['revision'], 'report': '另一个版本'}
+        self.assertEqual(self.client.post(self.url, changed, format='json').status_code, 400)
+        self.act('submit', answers=['50', '-10'], report=self.state['sealed'], self_reported='independent')
+        self.assertFalse(self.state['attempts'][0]['assisted'])
+        self.assertEqual(self.state['next']['module'], 'verify')
+        self.assertEqual(self.client.get(self.url).data['index'], 1)
+        self.state = self.client.get(self.url + '?material=2').data
+        self.act('help', support='reference', reference=1)
+        self.act('seal', report='第三份')
+        self.act('submit', report='第三份', answers=['-10', '20'], self_reported='independent')
+        self.assertTrue(self.state['attempts'][0]['assisted'])
+        self.assertFalse(self.project.learning_tasks.exists())
+        outsider = User.objects.create_user(username='outsider')
+        CourseStudentStatus.objects.create(user=outsider, is_course_student=True)
+        self.client.force_authenticate(outsider)
+        self.assertEqual(self.client.get(self.url).status_code, 404)
+
+    def test_reading_binds_quote_to_selected_project_revision(self):
+        user = User.objects.create_user(username='reader')
+        CourseStudentStatus.objects.create(user=user, is_course_student=True)
+        self.start(user)
+        source = ProjectSource.objects.create(project=self.project, user=user, source_type='text', title='资料', status='ready')
+        chunk = ProjectSourceChunk.objects.create(source=source, chunk_index=0, content='这次调查有三十人参加。')
+        url = self.url + f'?chunk={chunk.pk}'
+        self.state = self.client.get(url).data
+        self.act('submit', chunk=chunk.pk, report='样本较小', answers=['三百人'])
+        self.assertFalse(self.state['attempts'][0]['checks'][0]['correct'])
+        self.act('submit', chunk=chunk.pk, report='样本较小', answers=['三十人'])
+        self.assertEqual(self.state['next']['module'], 'verify')
+        chunk.content = '换版'
+        chunk.save()
+        self.assertEqual(self.client.get(url).data['attempts'], [])
+        source.is_selected = False
+        source.save()
+        self.assertEqual(self.client.get(url).status_code, 404)
+
+    def test_automatic_workspace_review_stays_on_original(self):
+        def space(name):
+            return Workspace.objects.create(institution=Institution.objects.create(name=name, slug=name),
+                service_ends_on=timezone.localdate() + timedelta(days=1), max_students=2)
+
+        def learner(name, workspace, role):
+            user = User.objects.create_user(username=name)
+            WorkspaceMembership.objects.create(user=user, workspace=workspace, role=role)
+            return select_learner(user, workspace.pk)
+
+        workspace = space('first')
+        student = learner('student', workspace, 'student')
+        admin = learner('reviewer', workspace, 'admin')
+        self.start(student)
+        self.assertEqual(self.client.get(self.queue).status_code, 403)
+        self.act('draft', report='仅草稿')
+        self.client.force_authenticate(admin)
+        self.assertEqual(self.client.get(self.queue).data['items'], [])
+        self.client.force_authenticate(student)
+        self.act('submit', report='送审', answers=['18', '0'])
+        self.assertIsNone(self.state['attempts'][0]['assisted'])
+        self.client.force_authenticate(learner('other', space('second'), 'admin'))
+        self.assertEqual(self.client.get(self.queue).data['items'], [])
+        self.client.force_authenticate(admin)
+        item, = self.client.get(self.queue).data['items']
+        self.assertEqual(item['report'], '送审')
+        payload = {'attempt': item['id'], 'quote': '送审', 'evidence': 'causality', 'decision': 'pending', 'note': '核对可比条件'}
+        self.assertEqual(self.client.post(self.queue, payload, format='json').status_code, 200)
+        self.assertEqual(self.client.get(self.queue).data['items'][0]['earlier']['note'], payload['note'])
+        self.client.force_authenticate(student)
+        self.state = self.client.get(self.url).data
+        self.assertIn('考试周', self.state['next']['cue'])
+        self.act('submit', report='新版本', answers=['18', '0'])
+        self.client.force_authenticate(admin)
+        payload.update(decision='pass', note='建议可行')
+        self.assertEqual(self.client.post(self.queue, payload, format='json').status_code, 200)
+        self.assertEqual(self.client.post(self.queue, payload, format='json').status_code, 404)
+        self.assertEqual([item['report'] for item in self.client.get(self.queue).data['items']], ['新版本'])
+        self.client.force_authenticate(student)
+        first, second = self.client.get(self.url).data['attempts']
+        self.assertEqual(first['review']['earlier']['note'], '核对可比条件')
+        self.assertEqual(first['review']['note'], '建议可行')
+        self.assertIsNone(second['review'])
+
+
+class GraphTeachingSmoke(APITestCase):
+    def test_teaching_prompt(self):
+        from ai_assistant.services.runtime.workbench_grounding import workbench_prompt
+        prompt = workbench_prompt('ulp_teach.txt')
+        for term in ('小宇', 'last_observation', 'result', 'focus', 'criterion', 'evidence_quote'):
+            self.assertIn(term, prompt)
+        self.assertNotIn('from django', prompt)
+
+    def test_graph_teaching(self):
+        from unittest.mock import patch
+        from knowledge_builder.models import KnowledgeTreeBuild, BlockEdge
+        from users.learning import set_weekly_quota_config
+        set_weekly_quota_config(experience_calls=2, course_calls=4)
+        user = User.objects.create_user(username='graphlearner')
+        CourseStudentStatus.objects.create(user=user, is_course_student=True)
+        self.client.force_authenticate(user)
+        project = ConversationProject.objects.create(user=user, name='观察')
+        build = KnowledgeTreeBuild.objects.create(project=project, created_by=user, subject='观察', status='COMPLETED')
+        a, b = [build.blocks.create(code=title, short_title=title, narrative_summary=title, core_question=title + '？')
+                for title in ('光源', '阴影')]
+        BlockEdge.objects.create(build=build, from_block=a, to_block=b, edge_kind='unidirectional')
+        url = f'/api/ai/projects/{project.pk}/learning/ulp/teach/{build.pk}/'
+        page = self.client.get(url + f'?block={b.pk}').data
+        self.assertEqual(page['parents'][0]['id'], a.pk)
+        self.assertIsNone(page['turn'])
+        self.assertEqual(page['block'], b.pk)
+        payload = {'unit': page['unit'], 'revision': page['revision'], 'block': b.pk, 'intent': 'open'}
+        with patch('ai_assistant.services.runtime.ulp_teach.model_provider_configured', return_value=False):
+            self.assertEqual(self.client.post(url, payload, format='json').status_code, 503)
+            self.assertEqual(self.client.get(url).data['revision'], 0)
+        with patch('ai_assistant.services.runtime.ulp_teach.propose_turn',
+                   return_value={'block': b.pk, 'module': 'explain', 'message': '固定光源，移动物体。',
+                                 'prompt': '影子怎么变？', 'variation': '距离', 'aid': 'demo',
+                                 'feedback': 'step', 'result': 'unobserved', 'focus': ''}):
+            page = self.client.post(url, payload, format='json').data
+            self.assertEqual(page['turn']['aid'], 'demo')
+            self.assertEqual(self.client.post(url, payload, format='json').status_code, 409)
+            self.assertEqual(self.client.get(url).data['turn'], page['turn'])
+
+        with patch('ai_assistant.services.runtime.ulp_teach.propose_turn') as generate:
+            generate.return_value = {'block': a.pk, 'module': 'contrast', 'message': '比较两种光源。',
+                                     'prompt': '哪个更大？', 'variation': '面积', 'aid': 'partial',
+                                     'feedback': 'step', 'result': 'gap', 'focus': '混淆了光源大小与距离'}
+            reply = {**payload, 'intent': 'reply', 'text': '光源变大了', 'revision': page['revision']}
+            page = self.client.post(url, reply, format='json').data
+            self.assertEqual(page['block'], a.pk)
+            self.assertNotIn('result', page['turn'])
+            generate.return_value = {**generate.return_value, 'block': b.pk, 'result': 'unobserved', 'focus': ''}
+            self.client.post(url, {**payload, 'revision': page['revision']}, format='json')
+            context = generate.call_args.args[0]
+            self.assertEqual(context['last_observation']['condition'], 'assisted')
+            self.assertEqual(context['last_observation']['result'], 'gap')
+            self.assertNotIn('verify', context['allowed'])
+
+        from ai_assistant.models import AIChatMessage, Bot, Conversation
+        from ai_assistant.services.runtime.ulp_teach import plan_chat_teaching
+        bot, _ = Bot.objects.get_or_create(is_xiaoyu=True, defaults={'name': '小宇'})
+        connect = {**payload, 'bot_id': bot.pk, 'revision': self.client.get(url).data['revision']}
+        chat = self.client.post(url, connect, format='json').data
+        self.assertEqual(self.client.post(url, connect, format='json').data, chat)
+        messages = list(AIChatMessage.objects.filter(conversation_id=chat['conversation_id']).order_by('pk'))
+        self.assertEqual([m.role for m in messages], ['assistant', 'user', 'assistant', 'assistant'])
+        self.assertEqual(messages[1].content, '光源变大了')
+        self.assertEqual(messages[-1].metadata['ulp']['revision'], connect['revision'])
+        self.assertNotIn('focus', messages[2].metadata['ulp'])
+        conversation = Conversation.objects.get(conversation_id=chat['conversation_id'])
+        question = AIChatMessage.objects.create(user=user, bot=bot, conversation_id=conversation.conversation_id,
+                                                role='user', content='请做一个交互实验。')
+        with patch('ai_assistant.services.runtime.ulp_teach.propose_turn', return_value={'module': 'agent'}):
+            self.assertIsNone(plan_chat_teaching(conversation, messages[-1].metadata['ulp'], question, 'reply'))
+        self.assertEqual(self.client.get(url).data['revision'], connect['revision'])
+
+    def test_delayed_transfer(self):
+        from unittest.mock import patch
+        from knowledge_builder.models import KnowledgeTreeBuild
+        from ai_assistant.services.decision.ulp import schedule_review, teach, teaching_context
+        from ai_assistant.services.state.ulp import teaching_progress, teaching_state
+        from ai_assistant.views_ulp import teaching_page
+
+        user = User.objects.create_user(username='returning')
+        goal = '以后每次拍照都要会判断光源方向'
+        project = ConversationProject.objects.create(user=user, name=goal)
+        build = KnowledgeTreeBuild.objects.create(project=project, created_by=user, subject=goal, status='COMPLETED')
+        block = build.blocks.create(code='A', short_title='光源').pk
+        state = teaching_state(project, build.pk)
+        task = {'module': 'verify', 'block': block, 'criterion': '影子在右侧，光源应在左侧',
+                'retention_goal': goal, 'aid': 'none', 'prompt': '影子在右侧，光来自哪里？'}
+        state['history'] = [{'turn': task}]
+        reply = {'result': 'progress', 'evidence_quote': '左边'}
+        now = timezone.now()
+        self.assertIsNone(schedule_review(state, user.pk, '不知道', reply, now))
+        review = schedule_review(state, user.pk, '左边', reply, now)
+        data = {'unit': state['unit'], 'block': block, 'action': 'teach', 'intent': 'reply', 'text': '左边',
+                'turn': {'block': block, 'module': 'feedback', 'prompt': ''}, 'review': review}
+        data['observation'] = {'result': 'progress', 'condition': 'no_in_app_hint', 'checked': True}
+        project.learning_events.create(kind='ulp_activity', content=data)
+        self.assertEqual(teaching_progress(project, build.pk, None)[block]['ulp'], 'applied')
+        state = teaching_state(project, build.pk)
+        self.assertIsNotNone(teaching_page(state, resume=True).data['turn'])
+        later = datetime.fromisoformat(review['due_at']) + timedelta(hours=1)
+        with patch('ai_assistant.services.decision.ulp.timezone.now', return_value=later):
+            self.assertEqual(teaching_progress(project, build.pk, None)[block]['ulp'], 'recheck')
+            self.assertIsNone(teaching_page(state, resume=True).data['turn'])
+            context = teaching_context(state, block, 'open', '', None)
+            self.assertEqual(context['allowed'], ['verify'])
+            turn = teach(state, {**task, 'variation': '换方向', 'prompt': '影子在左侧呢？', 'message': '再看看。',
+                                 'feedback': 'after', 'bridge_id': 0, 'criterion': '影子在左侧，光源应在右侧'}, context)
+            self.assertEqual(turn['criterion'], '影子在左侧，光源应在右侧')
+            self.assertEqual(turn['recheck_of'], review['last_at'])
+            state['history'].append({'turn': turn, 'text': ''})
+            page = teaching_page(state, resume=True).data
+            self.assertEqual(page['history'], [])
+            self.assertNotIn('criterion', page['turn'])
+            self.assertIsNone(schedule_review(state, user.pk, '提示一下', reply, later))
+            updated = schedule_review(state, user.pk, '右边', {**reply, 'evidence_quote': '右边'}, later)
+            self.assertGreater(updated['due_at'], later.isoformat())
