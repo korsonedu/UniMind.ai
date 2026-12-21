@@ -42,10 +42,9 @@ export function useConversationProjects(enabled: boolean, projectId: number | nu
   }).catch(() => { setError(true); }), []);
   useEffect(() => { if (enabled) void reload(); }, [enabled, reload]);
   const current = projects.find(project => project.id === projectId);
-  useEffect(() => {
-    if (!current || hasGraph === undefined || !!current.has_knowledge_graph === hasGraph) return;
-    setProjects(rows => rows.map(row => row.id === current.id ? { ...row, has_knowledge_graph: hasGraph } : row));
-  }, [current, hasGraph]);
+  if (current && hasGraph !== undefined && !!current.has_knowledge_graph !== hasGraph) {
+    setProjects(projects.map(row => row.id === current.id ? { ...row, has_knowledge_graph: hasGraph } : row));
+  }
 
   const uploadFiles = async (id: number, files: File[]) => {
     setUploadProgress(0);

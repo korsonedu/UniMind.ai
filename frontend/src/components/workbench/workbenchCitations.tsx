@@ -1,4 +1,4 @@
-import { createContext, type ComponentType } from 'react';
+import { createContext, useMemo, type ComponentType } from 'react';
 import { t } from '@/i18n';
 import type { Root, RootContent, Text } from 'mdast';
 import type { Components } from 'react-markdown';
@@ -6,7 +6,11 @@ import type { Plugin } from 'unified';
 import type { ProjectSourceSummary, SourceAnchor, WorkbenchCitation } from '@/types/workbench';
 import { AssetCitationLink, CitationPill, type AssetCitation } from './CitationPill';
 
-export function graphMentions(blocks: readonly { id: number; shortTitle: string }[], locate: (id: number) => void) {
+export function useGraphMentions(blocks?: readonly { id: number; shortTitle: string }[]) {
+  return useMemo(() => blocks && graphMentions(blocks), [blocks]);
+}
+
+function graphMentions(blocks: readonly { id: number; shortTitle: string }[]) {
   const ids = new Map<string, number | undefined>();
   for (const block of blocks) {
     const name = block.shortTitle.trim();
@@ -15,7 +19,7 @@ export function graphMentions(blocks: readonly { id: number; shortTitle: string 
   if (!ids.size) return;
   const names = [...ids.keys()].sort((a, b) => b.length - a.length)
     .map(name => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-  return { ids, pattern: new RegExp('(' + names.join('|') + ')', 'g'), locate };
+  return { ids, pattern: new RegExp('(' + names.join('|') + ')', 'g') };
 }
 
 export type GraphPassage = SourceAnchor & { blockId: number; blockTitle: string };
@@ -24,7 +28,7 @@ export interface WorkbenchCitationContextValue {
   readerAnchor?: SourceAnchor | null;
   passages?: GraphPassage[];
   onPassages?: (passages: GraphPassage[]) => void;
-  graph?: ReturnType<typeof graphMentions>;
+  graph?: ReturnType<typeof graphMentions> & { locate: (id: number) => void };
   conversationId: string;
   projectId?: number;
   projectSources?: readonly ProjectSourceSummary[];

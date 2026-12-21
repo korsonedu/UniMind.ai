@@ -9,9 +9,7 @@ import { Progress } from '@/components/ui/progress';
 import { SegmentedHighlight } from '@/components/ui/segmented-control';
 import { useWorkbenchCourses } from '@/lib/workbenchApi';
 import { useFileDrop } from './useFileDrop';
-
-const extensions = ['.pdf', '.pptx', '.docx', '.md', '.txt', '.png', '.jpg', '.jpeg', '.webp', '.mp4', '.mov', '.webm', '.mp3', '.m4a', '.wav'];
-export const acceptedSourceFiles = extensions.join(',');
+import { acceptedSourceFiles } from './workbenchSourcePresentation';
 
 export function AddSourceDialog({ projectId, open, setOpen, pending, uploading, error, courseIds, onUpload, onUrl, onCourse }: {
   projectId: number;

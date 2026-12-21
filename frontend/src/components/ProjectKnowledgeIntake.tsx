@@ -1,11 +1,12 @@
 import { focusComposerInput } from '@/lib/composerFocus';
 import { useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { BookOpen, CaretDown, MapTrifold, UploadSimple, X } from '@phosphor-icons/react';
-import { ProjectSourceChip, sourceIcon } from './workbench/ProjectSourceChip';
+import { ProjectSourceChip, ProjectSourceIcon } from './workbench/ProjectSourceChip';
 import type { ChatComposerControls } from '@/components/AgentChatLayout';
 import { KnowledgeBuildProgress } from '@/components/KnowledgeBuildProgress';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
-import { acceptedSourceFiles, SourceUploadProgress } from '@/components/workbench/AddSourceDialog';
+import { acceptedSourceFiles } from './workbench/workbenchSourcePresentation';
+import { SourceUploadProgress } from '@/components/workbench/AddSourceDialog';
 import { MorphButton } from '@/components/ui/morph-button';
 import { useFileDrop } from '@/components/workbench/useFileDrop';
 import { XiaoYuComposerMark } from '@/components/XiaoYuComposerMark';
@@ -156,11 +157,13 @@ export function ProjectKnowledgeIntake({
   const [topic = '', ...details] = prompt.trim().split('\n');
   const subject = topic.trim().slice(0, 200) || (selected.length === 0 ? initialSubject : '');
   const customNote = [topic.trim().slice(200), details.join('\n').trim()].filter(Boolean).join('\n').slice(0, 200);
+  const hasSources = !!sources;
+  const hasControls = !!controls;
   const prompts = useMemo(() => [
-    ...(sources ? [t('拖入文件、粘贴网页链接，或输入 / 引用资料和课程')] : []),
-    ...(controls ? [t('直接提问，或让小宇结合项目资料回答')] : []),
+    ...(hasSources ? [t('拖入文件、粘贴网页链接，或输入 / 引用资料和课程')] : []),
+    ...(hasControls ? [t('直接提问，或让小宇结合项目资料回答')] : []),
     ...intakePrompts.map(prompt => t(prompt)),
-  ], [locale, !!controls, !!sources]);
+  ], [locale, hasControls, hasSources]);
   const compact = inline === 'chat';
   const prefersReducedMotion = useSystemStore(state => state.reduceMotion);
   const animatePrompt = !compact && !prefersReducedMotion && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
@@ -259,19 +262,21 @@ export function ProjectKnowledgeIntake({
   const search = slash?.text.replace(/^引用/, '') ?? '';
   const courses = useWorkbenchCourses(project.project_id, search, !!slash);
   const options = !slash ? [] : [
-    ...(!search ? [{ title: t('本地上传'), icon: UploadSimple, choose: () => fileInput.current?.click() }] : []),
+    ...(!search ? [{ title: t('本地上传'), icon: <UploadSimple size={16} />, choose: undefined }] : []),
     ...available.filter(source => !source.is_selected && source.title.toLowerCase().includes(search.toLowerCase()))
-      .map(source => ({ title: source.title, icon: sourceIcon(source), choose: () => void toggleSource(source) })),
+      .map(source => ({ title: source.title, icon: <ProjectSourceIcon type={source.source_type} size={16} />, choose: () => void toggleSource(source) })),
     ...(courses.data?.pages.flatMap(page => page.items) ?? [])
       .filter(course => !available.some(source => source.course_id === course.id))
-      .map(course => ({ title: course.title, icon: BookOpen, choose: () => void attach({ type: 'import', input: { kind: 'course', course_id: course.id } }) })),
+      .map(course => ({ title: course.title, icon: <BookOpen size={16} />, course: true, choose: () => void attach({ type: 'import', input: { kind: 'course', course_id: course.id } }) })),
   ];
   const choose = (index: number) => {
     if (!slash || busy || !options[index]) return;
     const { input, from, to } = slash;
     setPrompt(prompt.slice(0, from) + prompt.slice(to));
     setSlash(undefined);
-    options[index].choose();
+    const action = options[index].choose;
+    if (action) action();
+    else fileInput.current?.click();
     requestAnimationFrame(() => { input.focus(); input.setSelectionRange(from, from); });
   };
   const referenceLink = (
@@ -352,10 +357,10 @@ export function ProjectKnowledgeIntake({
       onKeyDown={onKeyDown} onPaste={event => referenceLink(event, event.clipboardData.getData('text').trim())} />
     {slash && <div className={`note-mention-menu absolute start-0 z-20 w-80 max-w-full shadow-lg ${compact ? 'bottom-full mb-2' : 'top-full'}`}
       role="listbox" aria-label={t('引用资料或课程')} onMouseDown={event => event.preventDefault()}>
-      {options.map(({ title, icon: Icon }, index) => <button type="button" key={index} role="option" aria-selected={activeIndex === index}
+      {options.map((option, index) => <button type="button" key={index} role="option" aria-selected={activeIndex === index}
         onClick={() => choose(index)} disabled={busy}>
-        <Icon size={16} className="shrink-0" /><strong className="flex-1">{title}</strong>
-        {Icon === BookOpen && <small>{t('站内课程')}</small>}
+        {option.icon}<strong className="flex-1">{option.title}</strong>
+        {'course' in option && <small>{t('站内课程')}</small>}
       </button>)}
       {courses.isPending && <div role="status">{t('正在加载课程…')}</div>}
       {courses.isError && <button type="button" onClick={() => void courses.refetch()}>{t('课程加载失败，重试')}</button>}

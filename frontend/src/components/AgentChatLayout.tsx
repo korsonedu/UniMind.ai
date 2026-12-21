@@ -89,6 +89,14 @@ export interface ChatComposerControls {
   actions: React.ReactNode;
 }
 
+function ComposerSlot({ controls, render, children }: {
+  controls: ChatComposerControls;
+  render?: (controls: ChatComposerControls) => React.ReactNode;
+  children?: React.ReactNode;
+}) {
+  return render?.(controls) ?? children;
+}
+
 export interface AgentChatLayoutProps {
   workspace?: AgentWorkspace;
   composerId?: string;
@@ -686,8 +694,8 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
     panel: <>{queue}{noteMentions.panel}{quotaContact}</>,
     actions: <>{quotaIndicator}{compactSendButton}</>,
   };
-  const projectComposer = showWorkbenchCanvas ? null : workbench?.renderComposer?.(composerControls);
-  const nativeComposer = projectComposer ?? <>
+  const renderComposer = showWorkbenchCanvas ? undefined : workbench?.renderComposer;
+  const nativeComposer = <ComposerSlot controls={composerControls} render={renderComposer}>
     {composerControls.panel}
     <div ref={composerFrameRef} data-composer-focus onClick={focusComposerInput} data-tour={inputTourClass} className={cn('um-agent-composer um-agent-compact-composer', showLandingXiaoyu && 'um-agent-roomy-composer relative')}>
       {showLandingXiaoyu && <XiaoYuComposerMark />}
@@ -695,7 +703,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
         placeholder={personalLanding ? t('直接提问，或输入 @ 引用笔记') : chatPlaceholder} />
       <footer>{composerControls.actions}</footer>
     </div>
-  </>;
+  </ComposerSlot>;
   const mobileComposer = mobileLayout && <div className="um-agent-mobile-dock">{nativeComposer}</div>;
 
   const mobileHeaderTitle = mobileLayout ? (
@@ -733,7 +741,9 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
       </PopoverContent>
     </Popover> : null;
   const projectTitle = projectPicker && <>{t('我们要在')} {projectPicker} {t('中做什么？')}</>;
-  const canvas = typeof workbench?.canvas === 'function' ? workbench.canvas(projectPicker, composerControls) : workbench?.canvas;
+  const content = workbench?.canvas;
+  const canvas = typeof content === 'function'
+    ? <ComposerSlot controls={composerControls} render={controls => content(projectPicker, controls)} /> : content;
   const projectOverview = showWorkbenchEmpty && !showWorkbenchStudy
     && workbench?.renderEmpty(text => { void doSend(text, false, { preserveDraft: true }); }, canSend);
   const nativeLanding = showNativeLanding && (
@@ -1051,7 +1061,8 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
           {!useMobileDock && !workbench?.closedBook && <div className={cn("shrink-0 px-6 pb-4 pt-2", appearance === 'native' && 'um-agent-chat-input',
             showWorkbenchStudy && 'um-zen-composer')}>
             <div className="mx-auto max-w-[720px]">
-              {projectComposer ?? (compactComposer ? <>{composerControls.panel}{composerControls.renderCompact()}</> : <>
+              <ComposerSlot controls={composerControls} render={renderComposer}>
+              {compactComposer ? <>{composerControls.panel}{composerControls.renderCompact()}</> : <>
               <div data-composer-focus onClick={focusComposerInput} data-tour={inputTourClass} className={'rounded-2xl border border-border bg-white shadow-[0_2px_12px_rgba(0,0,0,0.06),0_0_0_1px_rgba(0,0,0,0.02)] overflow-hidden focus-within:border-primary/40 focus-within:ring-1 focus-within:ring-primary/20 transition-all'}>
                 {queue}
                 {noteMentions.panel}
@@ -1103,7 +1114,8 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
                 </div>
               </div>
               {quotaContact}
-              </>)}
+              </>}
+              </ComposerSlot>
             </div>
           </div>}
           </div>

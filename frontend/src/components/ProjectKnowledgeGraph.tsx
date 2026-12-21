@@ -15,7 +15,7 @@ import { useAuthStore } from '@/store/useAuthStore';
 import { useSystemStore } from '@/store/useSystemStore';
 import type { BuildRetention, GraphRechargeCompleteResult, KnowledgeTreeBuildDetail } from '@/types/knowledgeBuilder';
 import { ProjectBlockGrowthStatus } from './ProjectBlockChatHeader';
-import type { RenderRelated } from './GraphBlockLinks';
+import type { RenderRelated } from './useGraphLinks';
 import { BlockStudyDialog } from './BlockStudyDialog';
 import { GraphRechargeCapsule } from './GraphRechargeCapsule';
 import { KnowledgeBuilderGraph, type GraphNavigation, type KnowledgeGraphReturn } from './KnowledgeBuilderGraph';

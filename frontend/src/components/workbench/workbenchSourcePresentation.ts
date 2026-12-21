@@ -1,6 +1,8 @@
 import { t } from '@/i18n';
 import type { ProjectSourceChunk, ProjectSourceSummary, SourceAnchor } from '@/types/workbench';
 
+export const acceptedSourceFiles = '.pdf,.pptx,.docx,.md,.txt,.png,.jpg,.jpeg,.webp,.mp4,.mov,.webm,.mp3,.m4a,.wav';
+
 export function sourceTypeLabel(source: ProjectSourceSummary) {
   switch (source.source_type) {
     case 'pdf': return 'PDF';

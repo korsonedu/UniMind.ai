@@ -1,4 +1,5 @@
-import { GraphNotePicker, PassageTools, startGraphDrag, useGraphLinks, type GraphAttachment, type GraphExcerpt, type GraphQuestion, type RenderRelated } from './GraphBlockLinks';
+import { GraphNotePicker, PassageTools } from './GraphBlockLinks';
+import { startGraphDrag, useGraphLinks, type GraphAttachment, type GraphExcerpt, type GraphQuestion, type RenderRelated } from './useGraphLinks';
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSub, ContextMenuSubContent, ContextMenuSubTrigger, ContextMenuTrigger } from './ui/context-menu';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from './ui/dropdown-menu';
 import { Progress } from './ui/progress';
@@ -756,13 +757,13 @@ function CanvasMinimap({ geometry, states, view, highlighted, focused, viewportR
   viewportRef: RefObject<HTMLDivElement | null>;
 }) {
   const offset = useRef<{ x: number; y: number } | null>(null);
-  const [idle, setIdle] = useState(false);
+  const position = [view.left, view.top, geometry.width, geometry.height].join(':');
+  const [idleAt, setIdleAt] = useState<string>();
   useEffect(() => {
     if (!autoHide) return;
-    setIdle(false);
-    const timer = window.setTimeout(() => setIdle(true), 1800);
+    const timer = window.setTimeout(() => setIdleAt(position), 1800);
     return () => window.clearTimeout(timer);
-  }, [autoHide, view.left, view.top, geometry.width, geometry.height]);
+  }, [autoHide, position]);
   const w = Math.max(geometry.width, view.w, 1);
   const h = Math.max(geometry.height, view.h, 1);
   function mapPoint(event: ReactPointerEvent<SVGSVGElement>) {
@@ -773,7 +774,7 @@ function CanvasMinimap({ geometry, states, view, highlighted, focused, viewportR
     if (offset.current) viewportRef.current?.scrollTo(x - offset.current.x, y - offset.current.y);
   }
   return (
-    <div className="kb-minimap" data-auto={autoHide || undefined} data-idle={autoHide && idle || undefined}>
+    <div className="kb-minimap" data-auto={autoHide || undefined} data-idle={autoHide && idleAt === position || undefined}>
       <div className="kb-minimap-title"><MapTrifold size={13} />{t('小地图')}</div>
       <svg viewBox={`0 0 ${w} ${h}`} tabIndex={0} role="group" aria-label={t('小地图')}
         onPointerDown={event => {
@@ -1336,7 +1337,9 @@ function KnowledgeCanvas({
     viewport.querySelector<HTMLButtonElement>(`[data-block-id="${returnFocus.blockId}"] .kb-toggle`)?.focus({ preventScroll: true });
   }, [returnFocus, displayGeometry, syncView, w, h, adapted.blockById]);
 
-  const rememberCanvas = useEffectEvent(() => {
+  const [panelOpen, setPanelOpen] = useState(sidePanelOpen);
+  if (panelOpen !== sidePanelOpen) {
+    setPanelOpen(sidePanelOpen);
     if (sidePanelOpen && anchorId != null && w && renderRelated) {
       const box = displayGeometry.blockBoxes.get(anchorId);
       const id = box && (box.x + box.w < view.left || box.x > view.left + w)
@@ -1344,13 +1347,15 @@ function KnowledgeCanvas({
       setReading({ id: id ?? anchorId, zoom, width: w, left: view.left });
       setDraft(undefined);
     }
-  });
-  useLayoutEffect(() => { rememberCanvas(); }, [sidePanelOpen]);
+  }
   useLayoutEffect(() => {
     if (!reading || !w) return;
-    if (!sidePanelOpen) setReading(undefined);
     const box = displayGeometry.blockBoxes.get(reading.id);
     if (box) viewportRef.current!.scrollLeft = split ? box.x + (box.w - w) / 2 : reading.left;
+    if (!sidePanelOpen) {
+      const frame = requestAnimationFrame(() => setReading(undefined));
+      return () => cancelAnimationFrame(frame);
+    }
   }, [displayGeometry.blockBoxes, reading, sidePanelOpen, split, w]);
 
   function zoomTo(requested: number, point?: { x: number; y: number }) {
@@ -1480,7 +1485,11 @@ function KnowledgeCanvas({
       before: sourceTool?.before ?? captureView(), overview: sourceTool ? sourceTool.overview : beforeOverview });
   });
   const readyToLocate = !!(showRelated && h);
-  useLayoutEffect(() => { if (readyToLocate) changeSource(); }, [readyToLocate, graphSource]);
+  useLayoutEffect(() => {
+    if (!readyToLocate) return;
+    const frame = requestAnimationFrame(() => changeSource());
+    return () => cancelAnimationFrame(frame);
+  }, [readyToLocate, graphSource]);
   const locateSource = useEffectEvent((id: number) => {
     jumpToBlock(id, true);
     if (graphSource) graphSource.locate(sourceAnchors?.find(item => item.blockId === id) ?? { sourceId: graphSource.id, blockId: id });
@@ -1642,7 +1651,6 @@ function KnowledgeCanvas({
     if (!showRelated || mainOnly) return;
     const observer = new ResizeObserver(() => arrangeNotes());
     viewportRef.current!.querySelectorAll('.kb-related > div').forEach(item => observer.observe(item));
-    arrangeNotes();
     return () => observer.disconnect();
   }, [showRelated, mainOnly, questionsOnly, questions, geometry, zoom, positions, activeNoteId]);
   const related = showRelated && !mainOnly && layout.columns.flatMap((column, col) => column.blocks.map((block, row) => {

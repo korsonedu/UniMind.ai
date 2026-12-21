@@ -26,7 +26,7 @@ import '@/components/workbench/workbench.css';
 import { WorkbenchOverviewBanner } from '@/components/workbench/WorkbenchOverviewBanner';
 import { WorkbenchSourcesPane } from '@/components/workbench/WorkbenchSourcesPane';
 import { WorkbenchStudioPane } from '@/components/workbench/WorkbenchStudioPane';
-import { graphMentions, WorkbenchCitationContext, type GraphPassage } from '@/components/workbench/workbenchCitations';
+import { useGraphMentions, WorkbenchCitationContext, type GraphPassage } from '@/components/workbench/workbenchCitations';
 import { queryKeys } from '@/lib/queryKeys';
 import { selectedReadySources, useWorkbenchSources } from '@/lib/workbenchApi';
 import { useProjectFolder } from '@/lib/useProjectFolder';
@@ -34,7 +34,8 @@ import { isPersonalWorkspace, personalWorkbenchProjectId } from '@/lib/workbench
 import type { ProjectSourceList, SourceAnchor } from '@/types/workbench';
 import type { ProjectMotherTreeSummary } from '@/types/motherTree';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
-import { GraphBlockLinks, graphMessageNotes, saveGraphExcerpt, startGraphDrag, type GraphExcerpt } from '@/components/GraphBlockLinks';
+import { GraphBlockLinks } from '@/components/GraphBlockLinks';
+import { graphMessageNotes, saveGraphExcerpt, startGraphDrag, type GraphExcerpt } from '@/components/useGraphLinks';
 import { ProjectKnowledgeGraph } from '@/components/ProjectKnowledgeGraph';
 import type { GraphNavigation, KnowledgeGraphReturn } from '@/components/KnowledgeBuilderGraph';
 import { getProjectGraphState, useProjectKnowledgeBuild } from '@/lib/projectKnowledgeGraph';
@@ -282,7 +283,12 @@ function XiaoYuWorkspace({ workbenchProjectId, preferredView, selectView, openPr
   const client = useQueryClient();
   const [knowledgeCanvas, setKnowledgeCanvas] = useState<KnowledgeCanvas>({ kind: 'graph' });
   const [intakeChoices, setIntakeChoices] = useState<IntakeChoices>({});
-  useEffect(() => setIntakeChoices({}), [projectId, chat.conversationId]);
+  const intakeScope = projectId + ':' + chat.conversationId;
+  const [choiceScope, setChoiceScope] = useState(intakeScope);
+  if (choiceScope !== intakeScope) {
+    setChoiceScope(intakeScope);
+    setIntakeChoices({});
+  }
   const intakeRequest = useRef(0);
   const projectBuildId = project?.knowledge?.builder?.build_id;
   const defaultBuildId = workbenchGraphBuildId(project, motherTrees.list.data, preferredView === 'chat');
@@ -635,12 +641,13 @@ function XiaoYuWorkspace({ workbenchProjectId, preferredView, selectView, openPr
     ]);
     if (request === pendingBlockEntry.current) showGraph();
   };
+  const canDropExcerpt = inWorkbench && !isMobile && projectViewMode === 'chat' && tree?.status === 'COMPLETED' && blocks?.length;
   const projectNavigation: ProjectSidebarNavigation | undefined = inWorkbench ? {
     projectId,
     graphActive: projectViewMode === 'graph',
     activeBlockId: activeBlock?.id,
     blockIdBySession: matches.bySession,
-    onDropExcerpt: !isMobile && projectViewMode === 'chat' && tree?.status === 'COMPLETED' && blocks?.length ? text => {
+    onDropExcerpt: canDropExcerpt ? text => {
       const targets = activeBlock ? [activeBlock] : blocks.filter(block => text.includes(block.shortTitle));
       const pin = { text, conversationId: chat.conversationId,
         messageKey: window.getSelection()?.anchorNode?.parentElement?.closest<HTMLElement>('[data-message-key]')?.dataset.messageKey };
@@ -680,15 +687,12 @@ function XiaoYuWorkspace({ workbenchProjectId, preferredView, selectView, openPr
   const [passages, setPassages] = useState<GraphPassage[]>([]);
   const [sideNote, setSideNote] = useState<{ title: string; block: string; content: ReactNode }>();
   const reading = sidebar.view === 'studio' && projectViewMode === 'graph' && !configuring && sideNote;
-  useEffect(() => {
-    if (!reading) setSideNote(undefined);
-  }, [reading]);
+  if (sideNote && !reading) setSideNote(undefined);
   const [projectScope, setProjectScope] = useState(projectId);
   if (projectScope !== projectId) {
     setProjectScope(projectId);
     setExcerpt(undefined);
     setDragExcerpt(undefined);
-    excerptTarget.current = undefined;
     setSideNote(undefined);
     setKnowledgeCanvas({ kind: 'graph' });
     setGraphReturn(undefined);
@@ -699,6 +703,7 @@ function XiaoYuWorkspace({ workbenchProjectId, preferredView, selectView, openPr
   }
   useLayoutEffect(() => () => {
     ++pendingBlockEntry.current;
+    excerptTarget.current = undefined;
     unsyncedWrite.current = false;
   }, [projectId]);
   const openSources = () => {
@@ -723,7 +728,7 @@ function XiaoYuWorkspace({ workbenchProjectId, preferredView, selectView, openPr
   const onSelect = useCallback((target: SourceAnchor) => {
     setAnchor(target);
     openSidebar('project-sources');
-  }, [openSidebar]);
+  }, [openSidebar, setAnchor]);
   useEffect(() => {
     function onFileEvent(event: Event) {
       const detail = (event as CustomEvent<{ projectId: number; path: string }>).detail;
@@ -742,18 +747,20 @@ function XiaoYuWorkspace({ workbenchProjectId, preferredView, selectView, openPr
       window.removeEventListener('unimind:locate-project-file', onFileEvent);
     };
   }, [projectId, folderId, refreshFolder, openSidebar]);
-  const mentions = useMemo(() => buildId && tree?.status === 'COMPLETED' && blocks && !configuring
-    ? graphMentions(blocks, blockId => {
-      ++pendingBlockEntry.current;
-      setKnowledgeCanvas({ kind: 'graph', buildId });
-      setGraphReturn({ buildId, blockId, locate: true });
-      selectView(projectId, 'graph');
-      if (isMobile) closeSidebar();
-    }) : undefined, [buildId, tree?.status, blocks, configuring, selectView, projectId, isMobile, closeSidebar]);
-  const citationContext = useMemo(() => ({
-    graph: mentions, readerAnchor: anchor, passages, onPassages: setPassages,
+  const locateMention = useCallback((blockId: number) => {
+    if (!buildId) return;
+    ++pendingBlockEntry.current;
+    setKnowledgeCanvas({ kind: 'graph', buildId });
+    setGraphReturn({ buildId, blockId, locate: true });
+    selectView(projectId, 'graph');
+    if (isMobile) closeSidebar();
+  }, [buildId, selectView, projectId, isMobile, closeSidebar]);
+  const mentions = useGraphMentions(blocks);
+  const citationContext = {
+    graph: buildId && tree?.status === 'COMPLETED' && !configuring && mentions ? { ...mentions, locate: locateMention } : undefined,
+    readerAnchor: anchor, passages, onPassages: setPassages,
     onSelect, projectId, conversationId: chat.conversationId, projectSources: query.data?.sources,
-  }), [mentions, anchor, passages, onSelect, projectId, chat.conversationId, query.data?.sources]);
+  };
   const getSources = useCallback(() => client.getQueryData<ProjectSourceList>(queryKeys.workbench.sources(projectId)), [client, projectId]);
   const getExtraPayload = useCallback(() => ({
     workbench_source_ids: selectedReadySources(getSources()?.sources ?? []).map(source => source.id),
@@ -934,7 +941,7 @@ function XiaoYuWorkspace({ workbenchProjectId, preferredView, selectView, openPr
         canvas: projectCanvas,
         sidebarChat: !isMobile && !!buildCanvas && !dragExcerpt && tree?.status === 'COMPLETED',
         excerptCanvas: dragExcerpt && buildCanvas,
-        onExcerptPointerDown: projectNavigation?.onDropExcerpt ? startExcerptDrag : undefined,
+        onExcerptPointerDown: canDropExcerpt ? startExcerptDrag : undefined,
         renderComposer: !isMobile && !activeBlock && (!buildId || chat.hasConversation) ? projectComposer : undefined,
         onDraftSent: intakeCanvas ? showChat : undefined,
         interactiveStage: focusActive,
