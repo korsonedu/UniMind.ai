@@ -1,3 +1,5 @@
+import { slideOut } from '@/lib/mobileDismiss';
+import { MobileDismissHandle } from '@/components/MobileDismissHandle';
 import { NoteSaveStatus } from './NoteSaveStatus';
 import { SearchClear } from '@/components/ui/search-clear';
 import { clearSearchOnEscape } from '@/components/ui/search-clear-keyboard';
@@ -202,12 +204,16 @@ export default function NotesSidebar({ userId, initialNoteId, openRequest, visib
     .filter(item => (pickerView !== 'favorite' || item.is_favorite) && `${item.title}\n${item.content}`.toLowerCase().includes(search));
 
   return <aside className="um-notes-sidebar notes-workspace" aria-label={fullScreen ? undefined : t('笔记侧栏')} onKeyDown={event => { if (event.key === 'Escape' && pickerOpen && !event.defaultPrevented) { event.preventDefault(); event.stopPropagation(); setPickerOpen(false); } }}>
+    {fullScreen && visible && !pickerOpen && <MobileDismissHandle edge onDismiss={onClose} />}
     {fullScreen ? <header className="um-notes-screen-header">
-      <button type="button" ref={backButton} data-native-back-close={visible || undefined} aria-label={t('返回')} onClick={() => pickerOpen ? setPickerOpen(false) : onClose()}><ArrowLeft size={21} /></button>
+      <button type="button" ref={backButton} data-native-back-close={visible || undefined} aria-label={t('返回')} onClick={event => pickerOpen ? setPickerOpen(false) : slideOut(event.currentTarget, onClose)}><ArrowLeft size={21} /></button>
       <button type="button" className="um-notes-screen-title" aria-label={pickerOpen ? t('返回当前笔记') : t('切换笔记')} aria-expanded={pickerOpen} aria-controls="um-notes-picker" disabled={disabled} onClick={togglePicker}>
         <span>{pickerOpen ? t('选择笔记') : t('笔记')}</span><CaretDown size={13} weight="bold" />
       </button>
-      <button type="button" aria-label={t('新建笔记')} disabled={disabled} onClick={() => void newNote()}><Plus size={21} /></button>
+      {!pickerOpen && <button type="button" className="notes-phone-done" disabled={disabled || !!note?.deleted_at} onMouseDown={event => event.preventDefault()} onClick={() => {
+        if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+        void run(() => {});
+      }}>{t('完成')}</button>}
     </header> : <>
     <header className="um-notes-sidebar-header">
       <strong>{t('笔记')}</strong>
@@ -249,12 +255,9 @@ export default function NotesSidebar({ userId, initialNoteId, openRequest, visib
       </button>)}{!matches.length && <div className="um-notes-picker-empty"><FileText size={28} /><p>{search ? t('没有找到相关笔记') : pickerView === 'favorite' ? t('还没有收藏的笔记') : t('还没有笔记')}</p><span>{search ? t('换个关键词，或新建一篇记录。') : t('点击右上角的 +，开始记录。')}</span></div>}</>}</div>
     </section>}
     {!pickerOpen && listError && <p className="um-notes-list-error">{listError}<button type="button" onClick={() => setRefresh(value => value + 1)}>{t('刷新')}</button></p>}
-    <footer className="um-notes-sidebar-footer"><NoteSaveStatus failed={!!(message || error)}
-      label={loading ? t('正在加载…') : creating ? t('正在创建…') : message || error ? t('内容已保留，尚未保存') : note ? t(status) : t('尚未创建笔记')} />{fullScreen && !pickerOpen
-      ? <button type="button" className="notes-phone-done" disabled={disabled || !!note?.deleted_at} onMouseDown={event => event.preventDefault()} onClick={() => {
-        if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
-        void run(() => {});
-      }}>{t('完成')}</button>
-      : !fullScreen && <span>{t('关闭侧栏可继续学习')}</span>}</footer>
+    <footer className="um-notes-sidebar-footer" data-saved={fullScreen && !!note && !loading && !message && !error && !dirty && status === '已保存' || undefined}><NoteSaveStatus failed={!!(message || error)}
+      label={loading ? t('正在加载…') : creating ? t('正在创建…') : message || error ? t('内容已保留，尚未保存') : note ? t(status) : t('尚未创建笔记')} />{fullScreen
+      ? <button type="button" aria-label={t('新建笔记')} disabled={disabled} onClick={() => void newNote()}><Plus size={21} /></button>
+      : <span>{t('关闭侧栏可继续学习')}</span>}</footer>
   </aside>;
 }

@@ -15,12 +15,17 @@ import { WorkspaceSidebar, useWorkspaceSidebarHost } from './WorkspaceSidebar';
 
 export interface AgentWorkspace { active: boolean; header: ReactNode; activity: ReactNode; preserveSidebar?: boolean; chatContext?: ReactNode; }
 
-interface Props { directoryInitiallyCollapsed?: boolean; workspace?: AgentWorkspace; native?: boolean; sidebar?: ReactNode; onExitProject?: () => void; children: ReactNode; composer?: ReactNode; mobileHeaderTitle?: ReactNode; title?: string; label?: string; action?: ReactNode; }
+interface Props { mobileProjectId?: number | null; directoryInitiallyCollapsed?: boolean; workspace?: AgentWorkspace; native?: boolean; sidebar?: ReactNode; onExitProject?: () => void; children: ReactNode; composer?: ReactNode; mobileHeaderTitle?: ReactNode; title?: string; label?: string; action?: ReactNode; }
 
 /** Opt-in presentation; the existing Agent runtime and workbench keep their behavior. */
-export function NativeAgentShell({ native, sidebar, onExitProject, children, composer, mobileHeaderTitle, title = t('新对话'), label = t('小宇'), action, workspace, directoryInitiallyCollapsed }: Props) {
+export function NativeAgentShell({ native, mobileProjectId, sidebar, onExitProject, children, composer, mobileHeaderTitle, title = t('新对话'), label = t('小宇'), action, workspace, directoryInitiallyCollapsed }: Props) {
   useLocale();
   const [open, setOpen] = useState(false);
+  const [drawerProject, setDrawerProject] = useState(mobileProjectId);
+  if (drawerProject !== mobileProjectId) {
+    setDrawerProject(mobileProjectId);
+    if (mobileProjectId != null) setOpen(false);
+  }
   const { mobileNavigation } = useOutletContext<{ mobileNavigation?: MobileNavigationSlot }>() ?? {};
   const desktopSidebar = useWorkspaceSidebarHost();
   const useUnifiedSidebar = Boolean(desktopSidebar?.enabled && sidebar);
@@ -77,7 +82,9 @@ export function NativeAgentShell({ native, sidebar, onExitProject, children, com
           {action && <div className="um-agent-toolbar-actions">{action}</div>}
         </WorkspaceToolbar>}
         {hasNavigationDrawer && <Dialog.Portal>
-          <Dialog.Overlay className="um-agent-drawer-overlay" data-mobile-menu={!!mobileNavigation} />
+          {/* Dismissing a touch menu exposes the row underneath before the synthetic click. */}
+          <Dialog.Overlay className="um-agent-drawer-overlay" data-mobile-menu={!!mobileNavigation}
+            onTouchEnd={mobileNavigation ? event => event.preventDefault() : undefined} />
           <Dialog.Content className="um-native-agent um-agent-drawer" data-mobile-menu={!!mobileNavigation}
             onCloseAutoFocus={event => {
               const trigger = focusMode && document.getElementById('um-focus-navigation-toggle');
@@ -86,14 +93,12 @@ export function NativeAgentShell({ native, sidebar, onExitProject, children, com
               trigger.focus({ preventScroll: true });
             }}>
             <Dialog.Title className="sr-only">{drawerTitle}</Dialog.Title>
-            <Dialog.Description className="sr-only">{t('搜索、切换或删除历史对话。')}</Dialog.Description>
-            {mobileNavigation ? <>
-              <div className="um-m-drawer-head">
-                <SpaceSwitcher leading={<MobileDrawerBrandMark />} />
-                <Dialog.Close asChild><button type="button" className="um-m-drawer-close" aria-label={t('关闭侧栏')} data-native-back-close={focusMode || undefined}><X size={18} /></button></Dialog.Close>
-              </div>
-              <div onClick={closeAfterAppNavigation}>{mobileNavigation.links}</div>
-            </> : <Dialog.Close asChild><button className="um-agent-drawer-close" aria-label={t('关闭历史对话')}><X size={18} /></button></Dialog.Close>}
+            <Dialog.Description className="sr-only">{mobileNavigation ? t('轻点进入对话或项目，长按打开菜单。') : t('搜索、切换或删除历史对话。')}</Dialog.Description>
+            {mobileNavigation ? <div className="um-m-drawer-head" onClick={closeAfterAppNavigation}>
+              <SpaceSwitcher leading={<MobileDrawerBrandMark />} />
+              {mobileNavigation.links}
+              <Dialog.Close asChild><button type="button" className="um-m-drawer-close" aria-label={t('关闭')} data-native-back-close={focusMode || undefined}><X size={18} /></button></Dialog.Close>
+            </div> : <Dialog.Close asChild><button className="um-agent-drawer-close" aria-label={t('关闭历史对话')}><X size={18} /></button></Dialog.Close>}
             <div className={mobileNavigation ? 'um-agent-drawer-history um-m-drawer-body' : 'um-agent-drawer-history'} onClick={closeAfterSessionNavigation}>{sidebar}</div>
             {mobileNavigation?.account && <div className="um-m-drawer-footer" onClick={closeAfterAppNavigation}>{mobileNavigation.account}</div>}
           </Dialog.Content>

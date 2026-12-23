@@ -415,18 +415,18 @@
 }
 
 @media (max-width: 767px) and (prefers-reduced-motion: no-preference) {
-  .um-m-drawer[data-state='open'],
-  .um-agent-drawer[data-mobile-menu='true'][data-state='open'] {
+  .um-m-drawer[data-state='open'] {
     animation: um-m-drawer-in 240ms var(--m-ease-spring) both;
   }
-  .um-m-drawer[data-state='closed'],
-  .um-agent-drawer[data-mobile-menu='true'][data-state='closed'] {
+  .um-m-drawer[data-state='closed'] {
     animation: um-m-drawer-out 170ms ease-in both;
   }
+  .um-agent-drawer[data-mobile-menu='true'][data-state='open'],
   .um-m-drawer-overlay[data-state='open'],
   .um-agent-drawer-overlay[data-mobile-menu='true'][data-state='open'] {
     animation: um-m-fade-in 200ms ease-out both;
   }
+  .um-agent-drawer[data-mobile-menu='true'][data-state='closed'],
   .um-m-drawer-overlay[data-state='closed'],
   .um-agent-drawer-overlay[data-mobile-menu='true'][data-state='closed'] {
     animation: um-m-fade-out 150ms ease-in both;
@@ -442,10 +442,10 @@
   .um-m-drawer[data-state='open'] .um-m-drawer-nav > :nth-child(4),
   .um-agent-drawer[data-mobile-menu='true'][data-state='open'] .um-m-drawer-nav > :nth-child(4) { animation-delay: 66ms; }
 
-  body:has(.um-app-shell) :is(.um-native-menu, .um-app-menu, .um-agent-mobile-picker, .um-practice-nav-popover)[data-state='open'] {
+  body:has(.um-app-shell) :is(.um-native-menu, .um-app-menu, .um-practice-nav-popover)[data-state='open'] {
     animation: um-m-menu-in 180ms var(--m-ease-spring) both;
   }
-  body:has(.um-app-shell) :is(.um-native-menu, .um-app-menu, .um-agent-mobile-picker, .um-practice-nav-popover)[data-state='closed'] {
+  body:has(.um-app-shell) :is(.um-native-menu, .um-app-menu, .um-practice-nav-popover)[data-state='closed'] {
     animation: um-m-menu-out 120ms ease-in both;
   }
 
@@ -485,4 +485,18 @@
     from { opacity: 0; transform: translateX(14px); }
     to { opacity: 1; transform: translateX(0); }
   }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html.um-phone-ui:not([data-reduce-motion='true']) :is(.um-agent-button, .um-agent-icon-button, .um-mobile-topics > *, .um-agent-compact-send) {
+    --um-press-scale: .98;
+    transition: background-color 140ms ease-out, color 140ms ease-out, scale 100ms ease-out;
+  }
+  html.um-phone-ui:not([data-reduce-motion='true']) :is(.um-mobile-topics > *, .um-agent-compact-send):active:not(:disabled) {
+    scale: .98;
+  }
+  html.um-phone-ui:not([data-reduce-motion='true']) [data-favorite-feedback] {
+    animation: um-mobile-confirm 180ms ease-out;
+  }
+  @keyframes um-mobile-confirm { from { opacity: .55; } }
 }

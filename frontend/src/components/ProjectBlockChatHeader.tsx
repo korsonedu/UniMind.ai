@@ -1,3 +1,4 @@
+import { useIsMobile } from '@/lib/useIsMobile';
 import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, ArrowsOutSimple, CircleNotch, Paperclip, SidebarSimple } from '@phosphor-icons/react';
@@ -72,6 +73,7 @@ export function ProjectBlockChatHeader({
   }
 
   const assessmentTitle = t('⚡ {code} 通关检测', { code: block.code });
+  const isMobile = useIsMobile();
   return <header className="um-zen-header" data-mode={assessment ? 'assessment' : 'learn'}>
     <div className="um-zen-header-left">
       {!assessment && !closedBook && <button id="um-focus-navigation-toggle" type="button" className="um-agent-button um-zen-header-icon"
@@ -79,8 +81,8 @@ export function ProjectBlockChatHeader({
         <SidebarSimple size={17} aria-hidden="true" />
       </button>}
       <button type="button" className="um-agent-button" onClick={assessment?.onBack ?? onBack}
-        aria-label={t(assessment ? '返回本块学习' : '返回知识图谱')} title={t(assessment ? '返回本块学习' : '返回知识图谱')}>
-        <ArrowLeft size={16} aria-hidden="true" /><span>{t(assessment ? '返回本块学习' : '图谱')}</span>
+        aria-label={t(assessment ? '返回本块学习' : isMobile ? '返回章节列表' : '返回知识图谱')} title={t(assessment ? '返回本块学习' : isMobile ? '返回章节列表' : '返回知识图谱')}>
+        <ArrowLeft size={16} aria-hidden="true" /><span>{t(assessment ? '返回本块学习' : isMobile ? '章节列表' : '图谱')}</span>
       </button>
     </div>
     <div className="um-zen-header-center">

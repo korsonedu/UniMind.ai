@@ -1,4 +1,6 @@
-import { useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
+import { Fragment, useRef, useState } from 'react';
+import { usePhoneUi } from '@/lib/phoneUi';
 import { ArrowLeft, ArrowRight, ArrowsClockwise } from '@phosphor-icons/react';
 import { OdometerNumber } from '@/components/ui/odometer-number';
 import { t } from '@/i18n';
@@ -22,14 +24,25 @@ export function FlashcardDeckView({ cards, citations, onRate, saving, ...citatio
   const cardSurface = useRef<HTMLDivElement>(null);
   const slide = useRef<Animation>(undefined);
   const card = cards[index];
+  const phone = usePhoneUi();
   const citation = citations.find(row => row.cite_key === card.cite_key);
   const mastered = cards.filter(row => row.mastery === 'mastered').length;
   const [masteredPrefix, masteredSuffix] = t('已掌握 {0} 张').split('{0}');
   const move = (key: string) => {
     const next = flashcardStep(index, key, cards.length);
     if (next !== index) {
-      setFlipped(false);
-      setIndex(next);
+      const showCard = () => {
+        setFlipped(false);
+        setIndex(next);
+      };
+      const surface = cardSurface.current;
+      if (phone && surface && document.startViewTransition && !prefersReducedMotion()) {
+        surface.style.viewTransitionName = next > index ? 'um-next-card' : 'um-prev-card';
+        const transition = document.startViewTransition(() => flushSync(showCard));
+        void transition.finished.finally(() => { surface.style.viewTransitionName = ''; });
+        return;
+      }
+      showCard();
       if (!prefersReducedMotion()) {
         slide.current?.cancel();
         slide.current = cardSurface.current?.animate?.([
@@ -52,17 +65,19 @@ export function FlashcardDeckView({ cards, citations, onRate, saving, ...citatio
     </div>
     <progress className="um-wb-studio-progress" value={index + 1} max={cards.length} aria-label={t('闪卡进度')} />
     <div ref={cardSurface} className="um-wb-flashcard" data-flipped={flipped}>
-      <button type="button" className="um-wb-card-face um-wb-card-front" aria-label={`${card.front} · ${t('查看答案')}`}
-        aria-hidden={flipped || undefined} inert={flipped} onClick={() => { setFlipped(true); flipButton.current?.focus(); }}>
-        <small>{t('正面 · 问题')}</small>
-        <strong>{card.front}</strong>
-        {card.hint && <span>{t('提示：{0}', { 0: card.hint })}</span>}
-      </button>
-      <div className="um-wb-card-face um-wb-card-back" aria-hidden={!flipped || undefined} inert={!flipped}>
-        <small>{t('背面 · 答案')}</small>
-        <p>{card.back}</p>
-        {citation && <CitationPill citation={citation} {...citationContext} />}
-      </div>
+      <Fragment key={phone ? card.id : undefined}>
+        <button type="button" className="um-wb-card-face um-wb-card-front" aria-label={`${card.front} · ${t('查看答案')}`}
+          aria-hidden={flipped || undefined} inert={flipped} onClick={() => { setFlipped(true); flipButton.current?.focus(); }}>
+          <small>{phone ? t('问题') : t('正面 · 问题')}</small>
+          <strong>{card.front}</strong>
+          {card.hint && <span>{t('提示：{0}', { 0: card.hint })}</span>}
+        </button>
+        <div className="um-wb-card-face um-wb-card-back" aria-hidden={!flipped || undefined} inert={!flipped}>
+          <small>{phone ? t('答案') : t('背面 · 答案')}</small>
+          <p>{card.back}</p>
+          {citation && <CitationPill citation={citation} {...citationContext} />}
+        </div>
+      </Fragment>
     </div>
     <div className="um-wb-studio-tools">
       <button type="button" className="um-agent-button" ref={flipButton} aria-pressed={flipped} onClick={() => setFlipped(!flipped)}>

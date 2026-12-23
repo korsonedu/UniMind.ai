@@ -97,7 +97,7 @@ export default function NoteEditor({ note, notebooks, onChange, onOpen, autoFocu
       </div>}
     </div>
     <div className="notes-document-layout">
-    {showOutline && <nav className="notes-outline" aria-label={t('笔记目录')}>{headings.length ? headings.map(heading => <button type="button" key={heading.pos} style={{ paddingLeft: `${(heading.level - 1) * 12 + 8}px` }} onClick={() => { if (!editor) return; editor.commands.setTextSelection(heading.pos + 1); editor.view.domAtPos(heading.pos + 1).node.parentElement?.scrollIntoView({ block: 'center', behavior: 'smooth' }); editor.commands.focus(); }}>{heading.text || t('无标题')}</button>) : <span>{t('暂无标题')}</span>}</nav>}
+    {(showOutline || (compact && isMobile)) && <nav className="notes-outline" inert={!showOutline} aria-label={t('笔记目录')}>{headings.length ? headings.map(heading => <button type="button" key={heading.pos} style={{ paddingLeft: `${(heading.level - 1) * 12 + 8}px` }} onClick={() => { if (!editor) return; editor.commands.setTextSelection(heading.pos + 1); editor.view.domAtPos(heading.pos + 1).node.parentElement?.scrollIntoView({ block: 'center', behavior: 'smooth' }); editor.commands.focus(); }}>{heading.text || t('无标题')}</button>) : <span>{t('暂无标题')}</span>}</nav>}
     <div className="notes-editor-body" onClick={event => {
       const anchor = (event.target as HTMLElement).closest('a');
       const follow = isMobile || event.metaKey || event.ctrlKey;

@@ -1,8 +1,9 @@
+import { MobileDismissHandle } from '@/components/MobileDismissHandle';
 import { getLocale, t, useLocale } from '@/i18n';
 import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { useLocation, useSearchParams } from 'react-router-dom';
 import { createPortal } from 'react-dom';
-import { MagnifyingGlass, Plus, Trash, CaretRight, Folder, FolderOpen, DotsThree, MapTrifold, PencilSimple, NotePencil, PushPin, X } from '@phosphor-icons/react';
+import { MagnifyingGlass, Plus, Trash, CaretRight, Folder, FolderOpen, DotsThree, MapTrifold, PencilSimple, PencilSimpleLine, NotePencil, PushPin, X } from '@phosphor-icons/react';
 import { useWorkspaceSidebarHost } from './WorkspaceSidebar';
 import { SourceFilePicker, SourceUploadProgress } from './workbench/AddSourceDialog';
 import { ProjectFolderSettings } from './workbench/ProjectFolderSettings';
@@ -53,11 +54,16 @@ interface Props extends SessionSidebarProps {
 export default function NativeSessionSidebar({ sessions, activeSessionId, thinkingIds, unreadIds, onSelect, onDelete, onNew, projectControls: controls, projectNavigation, onOpenProjectGraph, onNewInProject, onUpdate, claimMenuRequest, initialInstructions, deleteReflow }: Props) {
   useLocale();
   const isMobile = useIsMobile();
+  const [showProjects, setShowProjects] = useState(false);
+  const mobileHistory = isMobile && !showProjects;
   const [droppingExcerpt, setDroppingExcerpt] = useState(false);
   const searchHost = useWorkspaceSidebarHost()?.searchHost;
   const [query, setQuery] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
+  const results = useRef<HTMLElement>(null);
+  const captureResults = useListReflow(isMobile && searchOpen ? results : undefined, query);
   const [editing, setEditing] = useState<{ id?: number; sectionId?: number; name: string; instructions: string; files: File[]; planning?: boolean; closed?: boolean } | null>(null);
+  const projectNameInput = useRef<HTMLInputElement>(null);
   const closeProjectEditor = () => setEditing(current => current && { ...current, files: [], closed: true });
   const [deleting, setDeleting] = useState<DeleteTarget | null>(null);
   const [queuedDelete, setQueuedDelete] = useState<DeleteTarget | null>(null);
@@ -121,6 +127,20 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
   const ordered = sessions
     .filter(session => session.learningActivity?.block_id == null && !projectNavigation?.blockIdBySession.has(session.id))
     .reverse().sort((a, b) => Number(!!b.isPinned) - Number(!!a.isPinned));
+  const historyGroups = new Map<string, ConversationSession[]>();
+  if (mobileHistory) {
+    const day = new Date();
+    const today = day.setHours(0, 0, 0, 0);
+    const yesterday = day.setDate(day.getDate() - 1);
+    for (const session of ordered) {
+      if (queuedDelete && 'session' in queuedDelete && queuedDelete.session.id === session.id) continue;
+      const time = Date.parse(session.lastTime);
+      const key = session.isPinned ? t('已置顶') : time >= today ? t('今天') : time >= yesterday ? t('昨天') : t('更早');
+      const group = historyGroups.get(key);
+      if (group) group.push(session);
+      else historyGroups.set(key, [session]);
+    }
+  }
   const filtered = ordered.filter(session => [session.title, session.label, ...session.messages.map(message => message.content)].join(' ').toLowerCase().includes(query.trim().toLowerCase()));
   const uncategorized = ordered.filter(session => !controls.projects.some(project => project.id === session.projectId));
   const select = (session: ConversationSession) => {
@@ -153,6 +173,10 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
     pinMove.current = move;
     if (!await update(session, { is_pinned: move.pinned }) && pinMove.current === move) pinMove.current = undefined;
   };
+  const ProjectMenu = isMobile ? ContextMenu : DropdownMenu;
+  const ProjectContent = isMobile ? ContextMenuContent : DropdownMenuContent;
+  const ProjectItem = isMobile ? ContextMenuItem : DropdownMenuItem;
+  const ProjectSeparator = isMobile ? ContextMenuSeparator : DropdownMenuSeparator;
   const sessionActions = (session: ConversationSession, context = false) => {
     const Item = context ? ContextMenuItem : DropdownMenuItem;
     const Separator = context ? ContextMenuSeparator : DropdownMenuSeparator;
@@ -174,46 +198,80 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
     active?: boolean;
   } = {}) => {
     if (!search && queuedDelete && 'session' in queuedDelete && queuedDelete.session.id === session.id)
-      return <li key={session.id}>{deleteFeedback}</li>;
+      return isMobile ? null : <li key={session.id}>{deleteFeedback}</li>;
     const thinking = session.conversationId ? thinkingIds?.includes(session.conversationId) : false;
     const unread = session.conversationId ? unreadIds?.has(session.conversationId) : false;
     const title = session.title || session.label;
-    return <ContextMenu key={session.id}><ContextMenuTrigger asChild><li data-active={active} data-session-row-id={search ? undefined : session.id} data-reflow-row={search ? undefined : `session:${session.id}`}
+    const projectName = (search || mobileHistory) && session.projectId
+      ? controls.projects.find(project => project.id === session.projectId)?.name : undefined;
+    return <ContextMenu key={session.id}><ContextMenuTrigger asChild><li data-active={active} data-session-row-id={search ? undefined : session.id} data-reflow-row={`session:${session.id}`}
       data-motion-highlight={!search && pinnedFeedback === session.id || undefined}>
     <button data-session-select aria-current={active ? 'page' : undefined} onClick={() => select(session)} title={t('{0} · {1} 条', { 0: title, 1: session.messages.length })}>
-      <span className="um-agent-session-title">{session.isPinned && <PushPin size={12} className="inline-block mr-1" aria-label={t('已置顶')} />}<span className="um-agent-session-name">{title}</span>{thinking ? <span className="um-agent-session-thinking" role="status" aria-label={t('正在思考')} title={t('正在思考')} /> : unread ? <span className="um-agent-unread-dot" role="status" aria-label={t('有新回复')} title={t('有新回复')} /> : null}</span>{search && <span className="um-agent-session-meta">{controls.projects.find(project => project.id === session.projectId)?.name || t('自由对话')} · {session.lastTime ? new Date(session.lastTime).toLocaleDateString(getLocale()) : ''}</span>}
+      <span className="um-agent-session-title">{session.isPinned && <PushPin size={12} className="inline-block mr-1" aria-label={t('已置顶')} />}<span className="um-agent-session-name">{title}</span>{thinking ? <span className="um-agent-session-thinking" role="status" aria-label={t('正在思考')} title={t('正在思考')} /> : unread ? <span className="um-agent-unread-dot" role="status" aria-label={t('有新回复')} title={t('有新回复')} /> : null}</span>
+      {search ? <span className="um-agent-session-meta">{projectName || t('自由对话')} · {session.lastTime ? new Date(session.lastTime).toLocaleDateString(getLocale()) : ''}</span>
+        : projectName && <span className="um-agent-session-meta">{projectName}</span>}
     </button>
-    <DropdownMenu><DropdownMenuTrigger asChild><button className="um-agent-session-menu um-agent-icon-button" aria-label={t('对话菜单：{0}', { 0: session.title || session.label })}><DotsThree size={18} /></button></DropdownMenuTrigger>
+    {!isMobile && <DropdownMenu><DropdownMenuTrigger asChild><button className="um-agent-session-menu um-agent-icon-button" aria-label={t('对话菜单：{0}', { 0: session.title || session.label })}><DotsThree size={18} /></button></DropdownMenuTrigger>
       <DropdownMenuContent className="um-native-menu" align="start" onCloseAutoFocus={event => { if (renaming) event.preventDefault(); }}>
         {sessionActions(session)}
       </DropdownMenuContent>
-    </DropdownMenu>
+    </DropdownMenu>}
   </li></ContextMenuTrigger><ContextMenuContent className="um-native-menu" onCloseAutoFocus={event => { if (renaming) event.preventDefault(); }}>{sessionActions(session, true)}</ContextMenuContent></ContextMenu>;
   };
+  const filePicker = editing && editing.id === undefined && personalSpace &&
+    <SourceFilePicker pending={controls.pending} onUpload={files => setEditing({ ...editing, files: [...editing.files, ...files] })} />;
   const searchDialog = (
-      <Dialog.Root open={searchOpen} onOpenChange={open => { setSearchOpen(open); if (!open) setQuery(''); }}>
+      <Dialog.Root open={searchOpen} onOpenChange={setSearchOpen}>
         <Dialog.Trigger asChild><button className="um-agent-icon-button" aria-label={t('搜索对话')} title={t('搜索对话')}><MagnifyingGlass size={isMobile ? 18 : 16} /></button></Dialog.Trigger>
-        <Dialog.Portal><Dialog.Overlay className="um-agent-search-overlay" /><Dialog.Content className="um-native-agent um-agent-search-dialog">
+        <Dialog.Portal><Dialog.Overlay className="um-agent-search-overlay" onTouchEnd={isMobile ? event => event.preventDefault() : undefined} /><Dialog.Content className="um-native-agent um-agent-search-dialog" onCloseAutoFocus={() => setQuery('')}>
           <Dialog.Title className="sr-only">{t('搜索对话')}</Dialog.Title><Dialog.Description className="sr-only">{t('按标题或对话内容搜索所有项目。')}</Dialog.Description>
-          <label className="um-agent-search"><MagnifyingGlass size={18} /><input autoFocus value={query} onChange={event => setQuery(event.target.value)} placeholder={t('搜索标题或对话内容…')} aria-label={t('搜索标题或对话内容')} /><Dialog.Close asChild><button className="um-agent-icon-button" aria-label={t('关闭搜索')}><X size={16} /></button></Dialog.Close></label>
-          <nav aria-label={t('搜索结果')}><ul>{filtered.map(session => renderSession(session, { search: true }))}</ul>{!filtered.length && <p className="um-agent-empty">{query.trim() ? t('没有匹配的对话') : t('暂无对话')}</p>}</nav>
+          <div className={isMobile ? 'um-mobile-history-search' : 'um-agent-search'}>
+            <label className={isMobile ? 'um-agent-search' : 'contents'}>
+              <MagnifyingGlass size={18} />
+              <input autoFocus type={isMobile ? 'search' : 'text'} value={query} onChange={event => {
+                if (isMobile && results.current) {
+                  results.current.scrollTop = 0;
+                  captureResults();
+                }
+                setQuery(event.target.value);
+              }} placeholder={t('搜索标题或对话内容…')} aria-label={t('搜索标题或对话内容')} />
+            </label>
+            <Dialog.Close asChild><button className={isMobile ? undefined : 'um-agent-icon-button'} aria-label={t('关闭搜索')}>{isMobile ? t('取消') : <X size={16} />}</button></Dialog.Close>
+          </div>
+          <nav ref={results} aria-label={t('搜索结果')}><ul>{filtered.map(session => renderSession(session, { search: true }))}</ul>{!filtered.length && <p className="um-agent-empty">{query.trim() ? t('没有匹配的对话') : t('暂无对话')}</p>}</nav>
         </Dialog.Content></Dialog.Portal>
       </Dialog.Root>
   );
   return <aside className="um-agent-sessions" aria-label={t('历史对话')}>
-    {searchHost ? createPortal(searchDialog, searchHost) : <header><h2>{t('对话')}</h2>
+    {searchHost ? createPortal(searchDialog, searchHost) : <header>
+      {isMobile ? <div className="um-mobile-directory-switch" role="group" aria-label={t('会话列表')}>
+        <SegmentedHighlight />
+        <button type="button" data-segment-selected={mobileHistory || undefined} aria-pressed={mobileHistory} onClick={() => setShowProjects(false)}>{getLocale() === 'en' ? t('记录') : t('历史对话')}</button>
+        <button type="button" data-segment-selected={showProjects || undefined} aria-pressed={showProjects} onClick={() => setShowProjects(true)}>{t('项目')}</button>
+      </div> : <h2>{t('对话')}</h2>}
       <div className="um-agent-session-actions">
-        <button className="um-agent-icon-button" data-session-new onClick={onNew} aria-label={t('开始新对话')} title={t('新对话')}><NotePencil size={18} /></button>
-        {searchDialog}
+        {(!isMobile || mobileHistory) && <>
+          <button className="um-agent-icon-button" data-session-new onClick={() => onNew()} aria-label={t('开始新对话')} title={t('新对话')}>
+            {isMobile ? <PencilSimpleLine size={20} /> : <NotePencil size={18} />}
+          </button>
+          {searchDialog}
+        </>}
       </div>
     </header>}
-    <nav ref={listRef} aria-label={t('会话列表')}>
-      <SegmentedHighlight vertical />
-      <ProjectSections controls={controls} onCreateProject={sectionId => setEditing({ sectionId, name: '', instructions: initialInstructions || '', files: [], planning: !personalSpace })}>
+    {isMobile && deleteFeedback}
+    <nav key={mobileHistory ? 'history' : 'projects'} ref={listRef} aria-label={t('会话列表')}>
+      {(!isMobile || mobileHistory) && <SegmentedHighlight vertical />}
+      {mobileHistory ? <>
+        {Array.from(historyGroups, ([label, group]) => <section key={label}>
+          {historyGroups.size > 1 && <h3 className="um-agent-section-label">{label}</h3>}
+          <ul>{group.map(session => renderSession(session))}</ul>
+        </section>)}
+        {!ordered.length && <p className="um-agent-empty">{t('暂无历史对话')}</p>}
+      </> : <ProjectSections controls={controls} onCreateProject={sectionId => setEditing({ sectionId, name: '', instructions: initialInstructions || '', files: [], planning: !personalSpace })}>
         {(project, moveMenu, dragHandle) => {
           if (queuedDelete && 'projectId' in queuedDelete && queuedDelete.projectId === project.id)
-            return <section key={project.id} className="um-agent-project">{deleteFeedback}</section>;
-          const expanded = expandedProjects[project.id] ?? (isMobile || controls.projectId === project.id);
+            return isMobile ? null : <section key={project.id} className="um-agent-project">{deleteFeedback}</section>;
+          const expanded = expandedProjects[project.id] ?? (controls.projectId === project.id);
           const toggle = () => setExpanded(project.id, !expanded);
           const newChat = () => { setExpanded(project.id, true); onNewInProject(project.id); };
           const contentId = `${projectsId}-${project.id}`;
@@ -221,33 +279,37 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
           const navigation = projectNavigation?.projectId === project.id ? projectNavigation : undefined;
           const openGraph = navigation?.onOpenGraph ?? (onOpenProjectGraph ? () => onOpenProjectGraph(project.id) : undefined);
           const openIntake = navigation?.onOpenIntake ?? (onOpenProjectGraph ? () => onOpenProjectGraph(project.id, 'graph') : openGraph);
+          const entry = <button className="um-learning-project-entry" {...dragHandle} data-session-open={isMobile || !expanded || undefined} title={project.name}
+            aria-expanded={isMobile ? undefined : expanded} aria-controls={isMobile ? undefined : contentId} onClick={() => {
+            if (!isMobile) {
+              toggle();
+              if (expanded || controls.projectId === project.id) return;
+            }
+            if (openGraph) openGraph(); else controls.open(project.id);
+          }} aria-label={t('进入项目：{0}', { 0: project.name })}>{isMobile && <Folder size={16} />}<span>{project.name}</span></button>;
           return <section key={project.id} className="um-agent-project" aria-label={t('项目：{0}', { 0: project.name })}>
-            <div className="um-agent-project-heading" data-reflow-row={`project:${project.id}`} data-current={controls.projectId === project.id}>
-              <button className="um-learning-project-disclosure" aria-label={t('{0}项目目录：{1}', { 0: expanded ? t('收起') : t('展开'), 1: project.name })} aria-expanded={expanded} aria-controls={contentId} onClick={toggle}>
-                {isMobile ? <CaretRight size={12} className="um-disclosure-chevron" /> : <><Folder size={17} /><FolderOpen size={17} /></>}
-              </button>
-              <button className="um-learning-project-entry" {...dragHandle} data-session-open={isMobile || !expanded || undefined} title={project.name}
-                aria-expanded={isMobile ? undefined : expanded} aria-controls={isMobile ? undefined : contentId} onClick={() => {
-                if (!isMobile) {
-                  toggle();
-                  if (expanded || controls.projectId === project.id) return;
-                }
-                if (openGraph) openGraph(); else controls.open(project.id);
-              }} aria-label={t('进入项目：{0}', { 0: project.name })}>{isMobile && <Folder size={16} />}<span>{project.name}</span></button>
-              <button className="um-agent-icon-button" data-session-new aria-label={t('在项目「{0}」中新建对话', { 0: project.name })} title={t('新建对话')} onClick={newChat}><NotePencil size={17} /></button>
-              <DropdownMenu><DropdownMenuTrigger asChild><button className="um-agent-icon-button" aria-label={t('项目菜单：{0}', { 0: project.name })}><DotsThree size={18} /></button></DropdownMenuTrigger><DropdownMenuContent className="um-native-menu" align="start" onCloseAutoFocus={event => { if (editing && !editing.closed) event.preventDefault(); }}>
-                <DropdownMenuItem data-session-new onSelect={newChat}><NotePencil size={15} />{t('在项目中新建对话')}</DropdownMenuItem>
-                {openGraph && !project.has_knowledge_graph && <DropdownMenuItem data-session-open onSelect={() => {
+            <ProjectMenu>
+              <div className="um-agent-project-heading" data-reflow-row={`project:${project.id}`} data-current={controls.projectId === project.id}>
+                <button className="um-learning-project-disclosure" aria-label={t('{0}项目目录：{1}', { 0: expanded ? t('收起') : t('展开'), 1: project.name })} aria-expanded={expanded} aria-controls={contentId} onClick={toggle}>
+                  {isMobile ? <CaretRight size={12} className="um-disclosure-chevron" /> : <><Folder size={17} /><FolderOpen size={17} /></>}
+                </button>
+                {isMobile ? <ContextMenuTrigger asChild>{entry}</ContextMenuTrigger> : entry}
+                {!isMobile && <button className="um-agent-icon-button" data-session-new aria-label={t('在项目「{0}」中新建对话', { 0: project.name })} title={t('新建对话')} onClick={newChat}><NotePencil size={17} /></button>}
+                {!isMobile && <DropdownMenuTrigger asChild><button className="um-agent-icon-button" aria-label={t('项目菜单：{0}', { 0: project.name })}><DotsThree size={18} /></button></DropdownMenuTrigger>}
+              </div>
+              <ProjectContent className="um-native-menu" align="start" collisionPadding={10} onCloseAutoFocus={event => { if (editing && !editing.closed) event.preventDefault(); }}>
+                <ProjectItem data-session-new onSelect={newChat}><NotePencil size={15} />{t('在项目中新建对话')}</ProjectItem>
+                {!isMobile && openGraph && !project.has_knowledge_graph && <ProjectItem data-session-open onSelect={() => {
                   setExpanded(project.id, true);
                   openIntake?.();
-                }}><MapTrifold size={15} />{t('生成知识图谱')}</DropdownMenuItem>}
-                <DropdownMenuItem onSelect={() => setEditing({ id: project.id, name: project.name, instructions: project.instructions || '', files: [] })}><PencilSimple size={15} />{t('项目设置')}</DropdownMenuItem>
+                }}><MapTrifold size={15} />{t('生成知识图谱')}</ProjectItem>}
+                <ProjectItem onSelect={() => setEditing({ id: project.id, name: project.name, instructions: project.instructions || '', files: [] })}><PencilSimple size={15} />{t('项目设置')}</ProjectItem>
                 {moveMenu}
-                <DropdownMenuSeparator /><DropdownMenuItem className="um-agent-menu-danger" disabled={controls.pending || !!queuedDelete} onSelect={() => setDeleting({ projectId: project.id, name: project.name })}><Trash size={15} />{t('删除项目')}</DropdownMenuItem>
-              </DropdownMenuContent></DropdownMenu>
-            </div>
+                <ProjectSeparator /><ProjectItem className="um-agent-menu-danger" disabled={controls.pending || !!queuedDelete} onSelect={() => setDeleting({ projectId: project.id, name: project.name })}><Trash size={15} />{t('删除项目')}</ProjectItem>
+              </ProjectContent>
+            </ProjectMenu>
             <Collapse open={expanded} id={contentId}><ul className="um-agent-project-sessions">
-              {openGraph && <li className="um-agent-project-graph-entry" data-empty={!project.has_knowledge_graph || undefined} data-reflow-row={`graph:${project.id}`} data-active={navigation?.graphActive}>
+              {openGraph && (!isMobile || project.has_knowledge_graph) && <li className="um-agent-project-graph-entry" data-empty={!project.has_knowledge_graph || undefined} data-reflow-row={`graph:${project.id}`} data-active={navigation?.graphActive}>
                 <button type="button" data-session-open data-drop-target={navigation?.onDropExcerpt && droppingExcerpt || undefined}
                   onDragOver={event => {
                     if (!navigation?.onDropExcerpt || !event.dataTransfer.types.includes('application/x-unimind-excerpt')) return;
@@ -263,14 +325,14 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
                     event.preventDefault();
                     navigation.onDropExcerpt(text);
                   }}
-                  onClick={project.has_knowledge_graph ? openGraph : openIntake} title={t(project.has_knowledge_graph ? '查看知识图谱' : '生成知识图谱')} aria-current={navigation?.graphActive ? 'page' : undefined}>
+                  onClick={project.has_knowledge_graph ? openGraph : openIntake} title={t(isMobile ? '章节列表' : project.has_knowledge_graph ? '查看知识图谱' : '生成知识图谱')} aria-current={navigation?.graphActive ? 'page' : undefined}>
                   <span className="um-agent-session-title">
-                    {project.has_knowledge_graph ? <MapTrifold size={15} aria-hidden /> : (
+                    {isMobile ? null : project.has_knowledge_graph ? <MapTrifold size={15} aria-hidden /> : (
                       <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeDasharray="2 1.5" strokeLinecap="round" aria-hidden>
                         <path d="M1.5 2.5 6 4l4-1.5L14.5 4v9.5L10 12l-4 1.5L1.5 12zM6 4v9.5M10 2.5V12" />
                       </svg>
                     )}
-                    <span className="um-agent-session-name">{t('知识图谱')}</span>
+                    <span className="um-agent-session-name">{t(isMobile ? '章节列表' : '知识图谱')}</span>
                   </span>
                 </button>
               </li>}
@@ -281,10 +343,12 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
             </ul></Collapse>
           </section>;
         }}
-      </ProjectSections>
-      <div className="um-agent-section-label" data-current={isMobile && controls.projectId === null && activeSessionId == null}><span>{t('自由对话')}</span><button type="button" className="um-agent-icon-button" data-session-new aria-label={t('新建自由对话')} title={t('新建自由对话')} onClick={() => onNew()}><Plus size={15} /></button></div>
-      <ul>{uncategorized.map(session => renderSession(session))}</ul>
-      {!uncategorized.length && <p className="um-agent-project-hint" data-empty-free={controls.projects.length > 0 || undefined}>{t('暂无对话')}</p>}
+      </ProjectSections>}
+      {!isMobile && <>
+        <div className="um-agent-section-label"><span>{t('自由对话')}</span><button type="button" className="um-agent-icon-button" data-session-new aria-label={t('新建自由对话')} title={t('新建自由对话')} onClick={() => onNew()}><Plus size={15} /></button></div>
+        <ul>{uncategorized.map(session => renderSession(session))}</ul>
+        {!uncategorized.length && <p className="um-agent-project-hint">{t('暂无对话')}</p>}
+      </>}
     </nav>
     <FormDialog open={renaming !== null} onOpenChange={open => { if (!open && !updating) setRenaming(null); }}>
       <DialogContent compact showClose={!updating}>
@@ -304,7 +368,15 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
       </DialogContent>
     </FormDialog>
     <Dialog.Root open={!!editing && !editing.closed} onOpenChange={open => { if (!open && !controls.pending) closeProjectEditor(); }}>
-      <Dialog.Portal><Dialog.Overlay className="um-agent-project-overlay um-agent-project-sheet-overlay" /><Dialog.Content className="um-native-agent um-agent-project-dialog um-agent-project-sheet um-agent-project-editor" aria-describedby={undefined}>
+      <Dialog.Portal><Dialog.Overlay className="um-agent-project-overlay um-agent-project-sheet-overlay" /><Dialog.Content className="um-native-agent um-agent-project-dialog um-agent-project-sheet um-agent-project-editor" aria-describedby={undefined}
+        onOpenAutoFocus={event => {
+          if (isMobile && editing?.id === undefined) {
+            event.preventDefault();
+            projectNameInput.current?.focus({ preventScroll: true });
+          }
+        }}>
+        {!controls.pending && editing && !editing.id && !editing.name && !editing.instructions && !editing.files.length &&
+          <MobileDismissHandle onDismiss={closeProjectEditor} />}
         <header className="um-agent-project-sheet-header">
           <Dialog.Title>{editing?.id === undefined ? t('新建项目') : t('项目设置')}</Dialog.Title>
           {isMobile && <Dialog.Close asChild><button className="um-agent-icon-button" aria-label={t('关闭')} disabled={controls.pending}><X size={18} /></button></Dialog.Close>}
@@ -315,10 +387,14 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
           if (saved) closeProjectEditor();
         }}>
           <div className="um-agent-project-fields">
-            <label>{t('项目名称')}<input autoFocus={!isMobile} required aria-label={t('项目名称')} placeholder={t('例如：金融学考研复习')} maxLength={60} value={editing.name} disabled={controls.pending} onChange={event => setEditing({ ...editing, name: event.target.value })} /></label>
-            {editing.id === undefined && personalSpace && <fieldset className="mb-4 min-w-0">
-              <legend className="mb-2 font-medium">{t('附件与资料（选填）')}</legend>
-              <SourceFilePicker pending={controls.pending} onUpload={files => setEditing({ ...editing, files: [...editing.files, ...files] })} />
+            <label>
+              {(!isMobile || editing.id !== undefined) && t('项目名称')}
+              <input ref={projectNameInput} autoFocus={!isMobile} required aria-label={t('项目名称')}
+                placeholder={isMobile ? t('项目名称，如公司金融') : t('例如：金融学考研复习')}
+                maxLength={60} value={editing.name} disabled={controls.pending} onChange={event => setEditing({ ...editing, name: event.target.value })} />
+            </label>
+            {filePicker && (!isMobile || editing.files.length > 0) && <fieldset className="mb-4 min-w-0">
+              {!isMobile && <><legend className="mb-2 font-medium">{t('附件与资料（选填）')}</legend>{filePicker}</>}
               {editing.files.length > 0 && <ul className="mt-2 max-h-32 overflow-y-auto">
                 {editing.files.map((file, index) => <li key={index} className="flex items-center gap-2">
                   <span className="min-w-0 flex-1 truncate" title={file.name}>{file.name}</span>
@@ -328,12 +404,16 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
               </ul>}
               {controls.uploadProgress !== null && <SourceUploadProgress percent={controls.uploadProgress} />}
             </fieldset>}
-            <label>{t('项目背景与要求（选填）')}<textarea aria-label={t('项目背景与要求')} maxLength={4000} rows={isMobile ? 2 : 3} value={editing.instructions} disabled={controls.pending} onChange={event => setEditing({ ...editing, instructions: event.target.value })} /></label>
+            {(!isMobile || editing.id !== undefined || initialInstructions || editing.instructions) &&
+              <label>{t('项目背景与要求（选填）')}<textarea aria-label={t('项目背景与要求')} maxLength={4000} rows={isMobile ? 2 : 3} value={editing.instructions} disabled={controls.pending} onChange={event => setEditing({ ...editing, instructions: event.target.value })} /></label>}
             {editing.id !== undefined && personalSpace && window.unimindDesktop?.projectFiles &&
               <ProjectFolderSettings key={editing.id} projectId={editing.id} disabled={controls.pending} />}
           </div>
-          <footer><button className="um-agent-button" type="button" onClick={closeProjectEditor} disabled={controls.pending}>{t('取消')}</button><MorphButton type="submit" status={controls.pending ? 'loading' : 'idle'} disabled={!editing.name.trim()}
-            idleLabel={t(editing.id === undefined ? '创建项目' : '保存')} loadingLabel={t('保存中…')} /></footer>
+          <footer>
+            {isMobile ? filePicker : <button className="um-agent-button" type="button" onClick={closeProjectEditor} disabled={controls.pending}>{t('取消')}</button>}
+            <MorphButton type="submit" status={controls.pending ? 'loading' : 'idle'} disabled={!editing.name.trim()}
+              idleLabel={t(editing.id === undefined ? '创建项目' : '保存')} loadingLabel={t('保存中…')} />
+          </footer>
         </form>}
       </Dialog.Content></Dialog.Portal>
     </Dialog.Root>

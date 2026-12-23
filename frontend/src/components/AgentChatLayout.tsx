@@ -1,8 +1,10 @@
+import { flushSync } from 'react-dom';
+import { Link } from 'react-router-dom';
 import { QueuedMessages } from '@/components/QueuedMessages';
 import { focusComposerInput } from '@/lib/composerFocus';
 import { getLocale, t, useLocale } from '@/i18n';
-import { XiaoYuComposerMark } from '@/components/XiaoYuComposerMark';
 import { UniMindBrandMark } from '@/components/MobileNavPrimitives';
+import { XiaoYuComposerMark } from '@/components/XiaoYuComposerMark';
 import { activeWorkspace } from '@/lib/activeWorkspace';
 import { useNoteMentions } from '@/pages/notes/useNoteMentions';
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react';
@@ -11,8 +13,9 @@ import { Button } from '@/components/ui/button';
 import { Portal as TooltipPortal } from '@radix-ui/react-tooltip';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
-import { PaperPlaneTilt, Spinner, ArrowCounterClockwise, Lightbulb, ClockCounterClockwise, Trash, Sparkle, Plus, ArrowUp, ArrowDown, MagnifyingGlass, Folder, Check, CaretDown } from '@phosphor-icons/react';
+import { ArrowLeft, PaperPlaneTilt, Spinner, ArrowCounterClockwise, Lightbulb, ClockCounterClockwise, Trash, Sparkle, Plus, ArrowUp, ArrowDown, MagnifyingGlass, Folder, Check, CaretDown, PencilSimpleLine } from '@phosphor-icons/react';
 import api from '@/lib/api';
+import { MOTION_SPRING, prefersReducedMotion } from '@/lib/motion';
 import { useIsMobile } from '@/lib/useIsMobile';
 import { reportMessageExposure } from '@/lib/learningExposure';
 import { cn } from '@/lib/utils';
@@ -109,7 +112,7 @@ export interface AgentChatLayoutProps {
   // Landing page
   landingTitle: string;
   landingDescription: string;
-  landingShortcuts?: React.ReactNode | ((actions: { fillPrompt: (prompt: string) => void }) => React.ReactNode);
+  landingShortcuts?: (loadSession: (session: ConversationSession) => void, fillPrompt: (text: string) => void) => React.ReactNode;
   skillTooltip?: string;
 
   // Chat header
@@ -177,6 +180,7 @@ export interface AgentChatLayoutProps {
     canvas?: React.ReactNode | ((projectTitle: React.ReactNode, controls: ChatComposerControls) => React.ReactNode);
     renderComposer?: (controls: ChatComposerControls) => React.ReactNode;
     onDraftSent?: () => void;
+    mobileLesson?: { title: string; onBack: () => void };
     chatHeader?: React.ReactNode;
     hideBefore?: number;
   };
@@ -249,7 +253,6 @@ function ThinkingStatus({ thinkingStage, quiet }: { thinkingStage: ThinkingStage
 export default function AgentChatLayout(props: AgentChatLayoutProps) {
   useLocale();
   const isMobile = useIsMobile();
-  const composerFrameRef = useRef<HTMLDivElement>(null);
   const sendShortcut = useSystemStore(state => state.sendShortcut);
   const shouldSend = (event: React.KeyboardEvent<HTMLTextAreaElement>) => event.key === 'Enter' && !event.shiftKey
     && (sendShortcut === 'enter' || event.ctrlKey || event.metaKey);
@@ -272,6 +275,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
     appearance, workspace, composerId, workbench,
   } = props;
 
+  const mobileLayout = isMobile && appearance === 'native';
   const setPageHeader = useSystemStore(state => state.setPageHeader);
   const [visual, setVisual] = useState<VisualData | VisualData[] | null>(null);
   const pendingVisualsRef = useRef<VisualData[]>([]);
@@ -280,7 +284,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
   const noteMentionsRef = useRef<ReturnType<typeof useNoteMentions> | null>(null);
   const { chat, activate, setPageHooks, unreadIds, openProject } = useXiaoYuChat();
   const removeUnread = useChatUnreadStore(state => state.remove);
-  const [projectPickerOpen, setProjectPickerOpen] = useState(false);
+  const [projectPickerOpen, setProjectPickerOpen] = useState<'header' | 'title' | null>(null);
   const [projectQuery, setProjectQuery] = useState('');
   const menuRequestRef = useRef<string | null>(null);
   const claimMenuRequest = useCallback((key: string) => {
@@ -298,7 +302,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
   const {
     bot, messages, loading, waitingForReply, thinkingStage, queuedTexts, generatingIds, isComposing, initialized, skillOpen,
     sessions, activeSessionId, sessionOpen, chatWidth, dragging, hasConversation, conversationId, taskList,
-    scrollRef, bindScrollPane, getLatestScrollTop, scrollToStart, followNextReply, scrollToLatest, projectId, setProjectId,
+    scrollRef, bindScrollPane, getLatestScrollTop, smoothTarget, scrollToStart, followNextReply, scrollToLatest, projectId, setProjectId,
     setSkillOpen, setSessionOpen, setIsComposition, setSessions,
     handleDragStart, handleLoadSession, handleRefreshSessions, handleDeleteSession, handleUpdateSession, handleReset,
     handleSkillSelect, groupIntoSessions, doSend, recoverMissingConversation,
@@ -342,7 +346,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
     const update = () => {
       if (!pane.clientHeight) return;
       const distance = getLatestScrollTop() - pane.scrollTop;
-      setAwayFromLatestConversation(distance >= CHAT_FOLLOW_DISTANCE ? conversationId : null);
+      setAwayFromLatestConversation(smoothTarget.current === undefined && distance >= CHAT_FOLLOW_DISTANCE ? conversationId : null);
     };
     const observer = new ResizeObserver(update);
     observer.observe(pane);
@@ -353,15 +357,13 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
       observer.disconnect();
       pane.removeEventListener('scroll', update);
     };
-  }, [hasNativeTimeline, timelineInSidebar, showWorkbenchStudy, conversationId, scrollRef, getLatestScrollTop]);
+  }, [hasNativeTimeline, timelineInSidebar, showWorkbenchStudy, conversationId, scrollRef, getLatestScrollTop, smoothTarget]);
 
   const jumpToLatestReply = () => {
     const pane = scrollRef.current;
     if (!pane) return;
     pane.focus({ preventScroll: true });
-    const reduced = document.documentElement.dataset.reduceMotion === 'true'
-      || window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    scrollToLatest(loading || reduced ? 'instant' : 'smooth');
+    scrollToLatest(prefersReducedMotion() || (loading && !mobileLayout) ? 'instant' : 'smooth');
   };
 
   useLayoutEffect(() => {
@@ -398,7 +400,6 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
   useLayoutEffect(() => { noteMentionsRef.current = noteMentions; }, [noteMentions]);
   const projectControls = useConversationProjects(appearance === 'native', projectId, setProjectId, setSessions, openProject, workbench?.hasGraph);
   const selectedProjectName = projectControls.projects.find(project => project.id === projectId)?.name;
-  const mobileLayout = Boolean(landingShortcuts) || (isMobile && !!workbench);
   const markdownComponents = useMemo(() => {
     const components = projectCourseLinks(projectId, conversationId);
     if (mobileLayout) {
@@ -470,17 +471,58 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
     return () => setPageHeader('');
   }, [setPageHeader]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const textarea = nativeInputRef.current;
     if (appearance !== 'native' || !textarea) return;
+    let growth: Animation | undefined;
     const resize = () => {
+      const from = mobileLayout && textarea.style.height ? textarea.offsetHeight : 0;
+      growth?.cancel();
       textarea.style.height = 'auto';
       textarea.style.height = `${Math.min(textarea.scrollHeight, 176)}px`;
+      if (from && from !== textarea.offsetHeight && !prefersReducedMotion()) {
+        growth = textarea.animate([{ height: `${from}px` }, { height: `${textarea.offsetHeight}px` }], { duration: 170, easing: MOTION_SPRING });
+      }
     };
     resize();
     window.addEventListener('resize', resize);
-    return () => window.removeEventListener('resize', resize);
-  }, [input, appearance, hasConversation, initialized, selectedProjectName, showWorkbenchCanvas]);
+    return () => {
+      growth?.cancel();
+      window.removeEventListener('resize', resize);
+    };
+  }, [input, appearance, mobileLayout, hasConversation, initialized, selectedProjectName, showWorkbenchCanvas]);
+
+  const sendOrigin = useRef<DOMRect | null>(null);
+  useLayoutEffect(() => {
+    const origin = sendOrigin.current;
+    if (!origin) return;
+    sendOrigin.current = null;
+    const pane = scrollRef.current;
+    if (!pane || messages.at(-1)?.role !== 'user') return;
+    const bubbles = pane.querySelectorAll<HTMLElement>('[data-native-message="user"]');
+    const bubble = bubbles[bubbles.length - 1];
+    if (!bubble) return;
+    const viewport = pane.getBoundingClientRect();
+    const shift = getLatestScrollTop(true) - pane.scrollTop;
+    if (shift > 0 && shift < viewport.height) {
+      pane.scrollTop += shift;
+      for (const row of Array.from(pane.querySelectorAll<HTMLElement>('.um-native-chat-bubble')).reverse()) {
+        if (row.contains(bubble)) continue;
+        if (row.getBoundingClientRect().bottom + shift < viewport.top) break;
+        row.animate([{ translate: `0 ${shift}px` }, { translate: '0 0' }], { duration: 260, easing: MOTION_SPRING });
+      }
+    }
+    const target = bubble.getBoundingClientRect();
+    const x = origin.left - target.left;
+    const y = Math.min(origin.bottom, viewport.bottom) - target.bottom;
+    bubble.animate([
+      { transform: `translate(${x}px, ${y}px) scale(.94)`, opacity: .7, borderRadius: '24px',
+        backgroundColor: 'color-mix(in srgb, var(--m-accent) 18%, var(--m-surface))',
+        boxShadow: '0 8px 24px rgb(57 79 157 / 14%)', easing: 'cubic-bezier(.21,.68,.25,1)' },
+      { transform: 'translate(0, -3px) scale(1.012)', opacity: 1, offset: .72, easing: 'ease-in-out' },
+      { transform: 'none', opacity: 1 },
+    ], { duration: y > 280 ? 490 : 380 });
+  }, [messages, scrollRef, getLatestScrollTop]);
 
   // 通知父组件 hasConversation 变化（用于控制外层容器宽度）
   // useLayoutEffect 确保在浏览器绘制前同步更新父组件，避免 landing→面板 的闪烁
@@ -527,13 +569,29 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
     });
   }, [sessions, activeSessionId, onSessionsReady, wrappedLoadSession, wrappedDeleteSession, wrappedReset]);
 
+  const startMobileChat = (id: number | null) => {
+    const reset = () => {
+      if (id) onOpenProject?.(id);
+      wrappedReset(false, id);
+      setProjectPickerOpen(null);
+      setProjectQuery('');
+    };
+    if (prefersReducedMotion() || !document.startViewTransition) return reset();
+    const main = document.querySelector<HTMLElement>('[data-mobile-xiaoyu] .um-app-main');
+    if (!main) return reset();
+    main.style.viewTransitionName = 'um-chat-reset';
+    const transition = document.startViewTransition(() => flushSync(reset));
+    void transition.finished.finally(() => main.style.removeProperty('view-transition-name'));
+  };
+
   const selectNewProject = (id: number | null) => {
+    if (mobileLayout && !id) return startMobileChat(null);
     if (id) {
       if (onOpenProject) onOpenProject(id);
       else void openProject(id);
     }
     else wrappedReset(false, null);
-    setProjectPickerOpen(false);
+    setProjectPickerOpen(null);
     setProjectQuery('');
   };
 
@@ -576,47 +634,16 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
     }
     const context = sidebarChat && workbench?.graphContext;
     void doSend(context ? t('当前知识块「{block}」\n{question}', { block: context, question: input }) : input, false, {
-      onDraftSent: workbench?.onDraftSent ?? (isMobile && compactComposer ? () => {
-        const frame = composerFrameRef.current;
-        const textarea = nativeInputRef.current;
-        if (!frame?.animate || !textarea || document.documentElement.dataset.reduceMotion === 'true'
-          || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-
-        const bounds = frame.getBoundingClientRect();
-        const inputBounds = textarea.getBoundingClientRect();
-        const style = getComputedStyle(frame);
-        const singleLineHeight = bounds.height - Math.max(0, inputBounds.height - parseFloat(style.getPropertyValue('--um-composer-control-size')));
-        const duration = 400;
-        const isRtl = style.direction === 'rtl';
-        const echo = textarea.cloneNode(false) as HTMLTextAreaElement;
-        echo.removeAttribute('id');
-        echo.setAttribute('aria-hidden', 'true');
-        echo.disabled = false;
-        echo.inert = true;
-        echo.classList.add('um-agent-composer-echo');
-        echo.style.width = `${inputBounds.width}px`;
-        echo.style.height = `${inputBounds.height}px`;
-        echo.value = textarea.value;
-        frame.append(echo);
-        frame.dataset.composerCompressing = 'true';
-        echo.scrollTop = textarea.scrollTop;
-        const removeEcho = () => { echo.remove(); delete frame.dataset.composerCompressing; };
-        echo.animate([
-          { transform: 'scale(1)', opacity: 1 },
-          { transform: `translateX(${isRtl ? -24 : 24}px) scale(.06, .34)`, opacity: 0 },
-        ], { duration: 210, easing: 'cubic-bezier(.45,0,.72,1)', fill: 'forwards' }).finished.then(removeEcho, removeEcho);
-        textarea.animate([{ opacity: 0 }, { opacity: 0, offset: .5 }, { opacity: 1 }], duration);
-        frame.animate([
-          { height: `${bounds.height}px`, transform: 'scale(1)' },
-          { height: `${singleLineHeight - 2}px`, transform: 'scale(.965, .96)', offset: .5, easing: 'cubic-bezier(.2,.8,.3,1)' },
-          { height: `${singleLineHeight + 1}px`, transform: 'scale(1.012, 1.025)', offset: .77 },
-          { height: `${singleLineHeight}px`, transform: 'scale(1)' },
-        ], { duration, easing: 'cubic-bezier(.22,.7,.26,1)' });
-      } : undefined),
+      onDraftSent: () => {
+        if (mobileLayout && !loading && !prefersReducedMotion()) {
+          sendOrigin.current = nativeInputRef.current?.getBoundingClientRect() ?? null;
+        }
+        workbench?.onDraftSent?.();
+      },
     });
   };
   const compactSendButton = <button type="button" className="um-agent-compact-send" disabled={!canSend || !input.trim()}
-    onClick={sendDraft} aria-label={t('发送消息')}>
+    onMouseDown={mobileLayout ? event => event.preventDefault() : undefined} onClick={sendDraft} aria-label={t('发送消息')}>
     <span aria-hidden="true">{loading && !input.trim() ? <Spinner size={18} className="animate-spin motion-reduce:animate-none" /> : <ArrowUp size={18} weight="bold" />}</span>
   </button>;
   const quotaText = quotaError ? t('AI 额度暂时无法读取，请稍后查看。') : !aiUsage ? t('正在读取 AI 额度…') : aiUsage.unlimited ? t('AI 问答不限次数') : (
@@ -630,7 +657,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
   </>;
   const quotaPercent = quotaError || !aiUsage ? 0 : aiUsage.unlimited ? 100 : aiUsage.limit && aiUsage.base_remaining !== null
     ? Math.min(100, Math.max(0, aiUsage.base_remaining / aiUsage.limit * 100)) : 0;
-  const quotaIndicator = compactComposer && <Popover open={quotaOpen} onOpenChange={setQuotaOpen}>
+  const quotaIndicator = compactComposer && (!mobileLayout || quotaLow || quotaExhausted) && <Popover open={quotaOpen} onOpenChange={setQuotaOpen}>
     <Tooltip>
       <TooltipTrigger asChild><PopoverTrigger asChild>
         <button type="button" className={cn('um-agent-quota', quotaLow && 'um-agent-quota-low')} aria-label={t('AI 额度')}>
@@ -647,7 +674,12 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
   </Popover>;
   const quotaContact = compactComposer && <ContactAdminModal open={contactOpen} onOpenChange={setContactOpen} />;
 
-  const nativeToolbarAction = toolbarAction && (
+  const nativeToolbarAction = mobileLayout && (hasConversation || projectId) ? (
+    <button type="button" className="um-agent-icon-button" onClick={() => startMobileChat(projectId)}
+      aria-label={t('新对话')} title={t('新对话')}>
+      <PencilSimpleLine size={20} aria-hidden="true" />
+    </button>
+  ) : toolbarAction && (
     <button type="button" className="um-agent-icon-button" onClick={toolbarAction.onClick}
       aria-label={toolbarAction.label} title={toolbarAction.tooltip}>
       <toolbarAction.icon size={18} aria-hidden="true" />
@@ -655,20 +687,10 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
   );
   const exitProject = projectId !== null ? () => wrappedReset(false) : undefined;
 
-  const fillPromptFromCard = (prompt: string) => {
-    setInput(prompt);
-    if (composerId) {
-      const el = document.getElementById(composerId);
-      if (el instanceof HTMLElement) el.focus();
-    }
-  };
-  const renderedLandingShortcuts = typeof landingShortcuts === 'function'
-    ? landingShortcuts({ fillPrompt: fillPromptFromCard })
-    : landingShortcuts;
-
   const composerControls: ChatComposerControls = {
     input: {
       id: composerId, ref: nativeInputRef, rows: 1, value: input, 'aria-label': t('和{0}对话', { 0: botDisplayName }),
+      enterKeyHint: mobileLayout ? (sendShortcut === 'enter' ? 'send' : 'enter') : undefined,
       onChange: event => { setInput(event.target.value); noteMentions.updateQuery(event.target.value, event.target.selectionStart); },
       onCompositionStart: () => setIsComposition(true), onCompositionEnd: () => setIsComposition(false),
       onKeyDown: event => {
@@ -682,7 +704,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
     },
     setDraft: chat.setInput,
     renderCompact: (field, pending) => (
-      <div ref={composerFrameRef} data-composer-focus onClick={focusComposerInput} data-tour={inputTourClass}
+      <div data-composer-focus onClick={focusComposerInput} data-tour={inputTourClass}
         className="um-agent-composer um-agent-compact-composer">
         {field ?? <textarea {...composerControls.input}
           placeholder={studyDraft?.placeholder ?? (workbench?.interactiveStage ? t('有疑问？随时问小宇…') : chatPlaceholder)}
@@ -698,49 +720,54 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
   const renderComposer = showWorkbenchCanvas ? undefined : workbench?.renderComposer;
   const nativeComposer = <ComposerSlot controls={composerControls} render={renderComposer}>
     {composerControls.panel}
-    <div ref={composerFrameRef} data-composer-focus onClick={focusComposerInput} data-tour={inputTourClass} className={cn('um-agent-composer um-agent-compact-composer', showLandingXiaoyu && 'um-agent-roomy-composer relative')}>
+    <div data-composer-focus onClick={focusComposerInput} data-tour={inputTourClass} className={cn('um-agent-composer um-agent-compact-composer', showLandingXiaoyu && 'um-agent-roomy-composer relative')}>
       {showLandingXiaoyu && <XiaoYuComposerMark />}
       <textarea {...composerControls.input} className="scrollbar-none"
         placeholder={personalLanding ? t('直接提问，或输入 @ 引用笔记') : chatPlaceholder} />
       <footer>{composerControls.actions}</footer>
     </div>
   </ComposerSlot>;
-  const mobileComposer = mobileLayout && <div className="um-agent-mobile-dock">{nativeComposer}</div>;
+  const mobileComposer = mobileLayout && <div className="um-agent-mobile-dock">
+    {showNativeLanding && landingShortcuts?.(wrappedLoadSession, setInput)}
+    {nativeComposer}
+  </div>;
 
-  const mobileHeaderTitle = mobileLayout ? (
-    projectControls.projects.length > 0 || selectedProjectName ? (
-      <Popover open={projectPickerOpen} onOpenChange={open => { setProjectPickerOpen(open); if (!open) setProjectQuery(''); }}>
-        <PopoverTrigger asChild>
-          <button
-            type="button"
-            className="um-mobile-header-title um-m-header-switcher"
-            aria-label={selectedProjectName ? t('切换项目，当前为{0}', { 0: selectedProjectName }) : t('切换学习项目')}
-          >
-            <span>{selectedProjectName || botDisplayName}</span>
-            <CaretDown size={13} weight="regular" className="um-m-header-caret" />
-          </button>
-        </PopoverTrigger>
-        <PopoverContent side="bottom" align="start" sideOffset={8} className="um-native-agent um-native-menu um-agent-project-picker um-agent-mobile-picker" aria-label={t('切换学习项目')} onCloseAutoFocus={event => { if (!mobileLayout) { event.preventDefault(); nativeInputRef.current?.focus(); } }}>
-          <label className="um-agent-project-picker-search"><MagnifyingGlass size={16} /><input autoFocus aria-label={t('搜索项目')} placeholder={t('搜索项目')} value={projectQuery} onChange={event => setProjectQuery(event.target.value)} /></label>
-          <div className="um-agent-project-picker-list" role="group" aria-label={t('切换学习项目')}>{projectControls.projects.filter(project => project.name.toLowerCase().includes(projectQuery.trim().toLowerCase())).map(project => <button key={project.id} aria-pressed={project.id === projectId} onClick={() => selectNewProject(project.id)}><Folder size={16} /><span>{project.name}</span>{project.id === projectId && <Check size={16} />}</button>)}</div>
-          {!projectControls.projects.some(project => project.name.toLowerCase().includes(projectQuery.trim().toLowerCase())) && <p className="um-agent-project-picker-empty">{t('没有匹配的项目')}</p>}
-          <button className="um-agent-project-picker-none" onClick={() => selectNewProject(null)}>{t('自由对话')}</button>
-        </PopoverContent>
-      </Popover>
-    ) : (
-      <span className="um-mobile-header-title um-agent-mobile-title">{botDisplayName}</span>
-    )
-  ) : undefined;
-
-  const projectPicker = !mobileLayout && selectedProjectName ? <Popover open={projectPickerOpen} onOpenChange={open => { setProjectPickerOpen(open); if (!open) setProjectQuery(''); }}>
-      <PopoverTrigger asChild><button className="um-agent-project-picker-trigger" aria-label={t('切换项目，当前为{0}', { 0: selectedProjectName })}>{selectedProjectName}</button></PopoverTrigger>
-      <PopoverContent side="top" align="center" sideOffset={12} className="um-native-agent um-native-menu um-agent-project-picker" aria-label={t('切换学习项目')} onCloseAutoFocus={event => { event.preventDefault(); nativeInputRef.current?.focus(); }}>
-        <label className="um-agent-project-picker-search"><MagnifyingGlass size={16} /><input autoFocus aria-label={t('搜索项目')} placeholder={t('搜索项目')} value={projectQuery} onChange={event => setProjectQuery(event.target.value)} /></label>
-        <div className="um-agent-project-picker-list" role="group" aria-label={t('切换学习项目')}>{projectControls.projects.filter(project => project.name.toLowerCase().includes(projectQuery.trim().toLowerCase())).map(project => <button key={project.id} aria-pressed={project.id === projectId} onClick={() => selectNewProject(project.id)}><Folder size={16} /><span>{project.name}</span>{project.id === projectId && <Check size={16} />}</button>)}</div>
-        {!projectControls.projects.some(project => project.name.toLowerCase().includes(projectQuery.trim().toLowerCase())) && <p className="um-agent-project-picker-empty">{t('没有匹配的项目')}</p>}
-        <button className="um-agent-project-picker-none" onClick={() => selectNewProject(null)}>{t('自由对话')}</button>
-      </PopoverContent>
-    </Popover> : null;
+  const mobileLesson = mobileLayout && workbench?.mobileLesson;
+  const projects = projectQuery ? projectControls.projects.filter(project => project.name.toLowerCase().includes(projectQuery.trim().toLowerCase())) : projectControls.projects;
+  const projectLabel = selectedProjectName || t('自由对话');
+  const picker = (position: 'header' | 'title') => <Popover open={projectPickerOpen === position} onOpenChange={open => {
+    setProjectPickerOpen(open ? position : null);
+    if (!open) setProjectQuery('');
+  }}>
+    <PopoverTrigger asChild>
+      {position === 'header' ? (
+        <button type="button" className="um-mobile-header-title um-m-header-switcher" aria-label={t('切换项目，当前为{0}', { 0: projectLabel })}>
+          <span>{projectLabel}</span><CaretDown size={13} weight="bold" className="um-m-header-caret" />
+        </button>
+      ) : <button className="um-agent-project-picker-trigger" aria-label={t('切换项目，当前为{0}', { 0: selectedProjectName })}>{selectedProjectName}</button>}
+    </PopoverTrigger>
+    <PopoverContent side={mobileLayout ? 'bottom' : 'top'} align={mobileLayout ? 'center' : 'start'} sideOffset={8}
+      collisionPadding={mobileLayout ? 12 : 0}
+      className="um-native-agent um-native-menu um-agent-project-picker" aria-label={t('切换学习项目')}
+      onOpenAutoFocus={event => { if (mobileLayout) event.preventDefault(); }}
+      onCloseAutoFocus={event => { if (!mobileLayout) { event.preventDefault(); nativeInputRef.current?.focus(); } }}>
+      {(!mobileLayout || projectControls.projects.length > 6) && <label className="um-agent-project-picker-search">
+        <MagnifyingGlass size={16} /><input autoFocus={!mobileLayout} aria-label={t('搜索项目')} placeholder={t('搜索项目')} value={projectQuery} onChange={event => setProjectQuery(event.target.value)} />
+      </label>}
+      <div className="um-agent-project-picker-list" role="group" aria-label={t('切换学习项目')}>
+        {projects.map(project => <button key={project.id} aria-pressed={project.id === projectId} onClick={() => selectNewProject(project.id)}>
+          {!mobileLayout && <Folder size={16} />}<span>{project.name}</span>{project.id === projectId && <Check size={16} />}
+        </button>)}
+      </div>
+      {!projects.length && projectQuery && <p className="um-agent-project-picker-empty">{t('没有匹配的项目')}</p>}
+      {(!mobileLayout || projectId) && <button className="um-agent-project-picker-none" onClick={() => selectNewProject(null)}>{t('自由对话')}</button>}
+      {mobileLayout && !projectControls.projects.length && <Link className="flex min-h-11 items-center gap-2 px-2" to="/xiaoyu?new=project" onClick={() => setProjectPickerOpen(null)}>
+        <Plus size={16} />{t('新建项目')}
+      </Link>}
+    </PopoverContent>
+  </Popover>;
+  const mobileHeaderTitle = mobileLayout && <div className={cn('flex min-w-0 flex-1 justify-center', showNativeLanding && !projectId ? 'pr-11' : 'pl-[52px]')}>{picker('header')}</div>;
+  const projectPicker = selectedProjectName ? picker('title') : null;
   const projectTitle = projectPicker && <>{t('我们要在')} {projectPicker} {t('中做什么？')}</>;
   const content = workbench?.canvas;
   const canvas = typeof content === 'function'
@@ -748,29 +775,16 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
   const projectOverview = showWorkbenchEmpty && !showWorkbenchStudy
     && workbench?.renderEmpty(text => { void doSend(text, false, { preserveDraft: true }); }, canSend);
   const nativeLanding = showNativeLanding && (
-        <div className="um-agent-landing">
-          <section className="um-agent-start" data-project={!!selectedProjectName} aria-label={t('开始对话')}>
-            {mobileComposer ? (
-              <div className="um-m-hero">
-                {showWorkbenchLanding && <UniMindBrandMark size={44} />}
-                {selectedProjectName && (
-                  <div className="um-m-project-badge">
-                    <Folder size={13} weight="regular" />
-                    <span>{selectedProjectName}</span>
-                  </div>
-                )}
-                <h2 className="um-agent-start-title">{contextPanel ? landingTitle : t('今天想学什么？')}</h2>
-                {renderedLandingShortcuts}
-              </div>
-            ) : (
-              <>
-                <h2 className="um-agent-start-title">{projectTitle ?? (contextPanel ? landingTitle : personalLanding ? t('今天想学什么？') : t('我们要做些什么？'))}</h2>
-                <div className="w-full max-w-[720px]">{nativeComposer}</div>
-              </>
-            )}
-          </section>
-          {projectOverview && <div className="mx-auto max-w-[740px] px-6 pb-5">{projectOverview}</div>}
-        </div>
+    <div className="um-agent-landing">
+      {mobileLayout ? <section className="um-mobile-welcome">
+        <UniMindBrandMark size={56} />
+        <h2 className="um-agent-start-title">{projectTitle ?? t('今天想学什么？')}</h2>
+      </section> : <section className="um-agent-start" data-project={!!selectedProjectName} aria-label={t('开始对话')}>
+        <h2 className="um-agent-start-title">{projectTitle ?? (contextPanel ? landingTitle : personalLanding ? t('今天想学什么？') : t('我们要做些什么？'))}</h2>
+        <div className="w-full max-w-[720px]">{nativeComposer}</div>
+      </section>}
+      {projectOverview && <div className="mx-auto max-w-[740px] px-6 pb-5">{projectOverview}</div>}
+    </div>
   );
   if (!showNativeLanding && !workbench && !hasConversation) {
     return (
@@ -897,7 +911,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
   // ── Chat state ──
 
   if (layout === 'inline' || (showNativeLanding && !workbench)) {
-    const useMobileDock = !!mobileComposer && (!workbench || showWorkbenchLanding);
+    const useMobileDock = !!mobileComposer && !showWorkbenchCanvas && !showWorkbenchStudy && !workbench?.closedBook;
     const start = workbench?.hideBefore ? messages.findIndex(message => message.id === workbench.hideBefore) : 0;
     const visibleMessages = messages.filter((message, i) => i >= start && (message.role === 'user' || message.visible !== false));
     const toolGroups = new Map<string, AgentStep[]>();
@@ -975,7 +989,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
     flushSteps();
     if (!loading) items.push(...cards);
     const inlineMessages = (
-      <div ref={showWorkbenchStudy ? studyMessagesRef : undefined} className={cn('max-w-[740px] mx-auto px-6 py-5', appearance === 'native' ? 'um-agent-message-list' : 'space-y-4',
+      <div ref={showWorkbenchStudy ? studyMessagesRef : undefined} data-mobile-lesson={!!mobileLesson || undefined} className={cn('max-w-[740px] mx-auto px-6 py-5', appearance === 'native' ? 'um-agent-message-list' : 'space-y-4',
         showWorkbenchStudy && 'um-zen-message-list empty:hidden')}>
         {projectOverview}
         {items}
@@ -1042,6 +1056,10 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
           {/* Messages — 内联视觉卡片 */}
           <AgentReplyContext.Provider value={{ onReply: onActionReply, projectId, conversationId }}>
             <div className="relative flex min-h-0 flex-1 flex-col">
+            {mobileLesson && <h2 className="um-mobile-lesson-title">
+              <button type="button" aria-label={t('返回章节列表')} data-native-back-close onClick={mobileLesson.onBack}><ArrowLeft size={18} /></button>
+              <span>{mobileLesson.title}</span>
+            </h2>}
             <div key={showWorkbenchStudy ? 'study' : showWorkbenchEmpty ? conversationId : 'timeline'} ref={showWorkbenchStudy ? bindStudyScrollPane : showWorkbenchEmpty ? undefined : bindScrollPane}
               tabIndex={-1} className="um-agent-scroll flex-1 overflow-y-auto min-h-0">
               {showWorkbenchStudy ? workbench?.renderStudy?.(text => {
@@ -1124,7 +1142,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
     </>;
     return (
       <TooltipProvider delayDuration={300}>
-        <NativeAgentShell mobileHeaderTitle={mobileHeaderTitle} composer={useMobileDock ? mobileComposer : undefined} workspace={sidebarChat
+        <NativeAgentShell mobileProjectId={mobileLayout ? projectId : undefined} mobileHeaderTitle={mobileHeaderTitle} composer={useMobileDock ? mobileComposer : undefined} workspace={sidebarChat
             ? { active: true, activity: canvas, header: null, preserveSidebar: true } : workspace} native={appearance === 'native'} sidebar={sessionDirectory}
           directoryInitiallyCollapsed={!!workbench}
           onExitProject={exitProject}
@@ -1139,7 +1157,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
               }
             }}
             onPointerDown={workbench.onExcerptPointerDown}
-            aria-label={t('项目对话')}>{(!sidebarChat || workbench.graphContext) && workbench.chatHeader}{showWorkbenchLanding ? nativeLanding : inlineChat}
+            aria-label={t('项目对话')}>{!mobileLesson && (!sidebarChat || workbench.graphContext) && workbench.chatHeader}{showWorkbenchLanding ? nativeLanding : inlineChat}
             {workbench.excerptCanvas}
           </section>
             : showNativeLanding ? <>{contextPanel?.({ bot, conversationId })}{nativeLanding}</> : inlineChat}

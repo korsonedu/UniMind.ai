@@ -3,7 +3,7 @@ import { useDeferredDelete } from '@/components/ui/use-deferred-delete';
 import { CopyButton } from '@/components/ui/copy-button';
 import { useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowLeft, ArrowUpRight, BookOpenText, Cards, ClipboardText, Copy, Exam, FileText, NotePencil, Sparkle, Trash, TreeStructure } from '@phosphor-icons/react';
+import { ArrowLeft, ArrowUpRight, BookOpenText, Cards, ClipboardText, Copy, Exam, Files, FileText, ListBullets, NotePencil, Sparkle, Trash, TreeStructure } from '@phosphor-icons/react';
 import { toast } from 'sonner';
 import { t } from '@/i18n';
 import { MarkdownContent } from '@/components/MarkdownContent';
@@ -23,6 +23,7 @@ import { QuestionBankModal } from './qbank/QuestionBankModal';
 import { QuestionBankSection } from './qbank/QuestionBankSection';
 import { FlashcardDeckView } from './FlashcardDeckView';
 import { StudioQuizView } from './StudioQuizView';
+import { useIsMobile } from '@/lib/useIsMobile';
 import { WorkbenchKnowledgeTreePanel } from './WorkbenchKnowledgeTreePanel';
 import { WorkbenchCitationContext, workbenchCitationMarkdown } from './workbenchCitations';
 
@@ -36,16 +37,18 @@ const studioKindTitle = (kind: StudioKind) => kind === 'faq' ? '核心问答' : 
 
 type StudioView = { kind: 'knowledge-tree' } | { kind: 'artifact'; id: string };
 
-export function WorkbenchStudioPane({ projectId, sources, selected, motherTrees, toolboxOpenRequest, onAskXiaoYu, onOpenGraph, onOpenIntake }: {
+export function WorkbenchStudioPane({ projectId, sources, selected, motherTrees, toolboxOpenRequest, onChooseSources, onAskXiaoYu, onOpenGraph, onOpenIntake }: {
   projectId: number;
   sources: ProjectSourceSummary[];
   selected: ProjectSourceSummary[];
   motherTrees: ReturnType<typeof useWorkbenchMotherTrees>;
   toolboxOpenRequest: number;
+  onChooseSources?: () => void;
   onAskXiaoYu: (prompt: string) => void;
   onOpenGraph: (buildId: string) => void;
   onOpenIntake: (build?: ProjectMotherTreeSummary) => void;
 }) {
+  const isMobile = useIsMobile();
   const studio = useWorkbenchStudio(projectId);
   const publishedTree = motherTrees.list.data?.find(tree => tree.status === 'COMPLETED' || tree.status === 'STREAMING');
   const treeStats = publishedTree?.stats;
@@ -73,7 +76,7 @@ export function WorkbenchStudioPane({ projectId, sources, selected, motherTrees,
   const [navigation, setNavigation] = useState<{ request: number; view: StudioView | null }>({
     request: toolboxOpenRequest, view: null,
   });
-  const view = navigation.request === toolboxOpenRequest ? navigation.view : null;
+  const view = navigation.request === toolboxOpenRequest && !(isMobile && navigation.view?.kind === 'knowledge-tree') ? navigation.view : null;
   const scroll = useRef<HTMLDivElement>(null);
   const backButton = useRef<HTMLButtonElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
@@ -217,23 +220,31 @@ export function WorkbenchStudioPane({ projectId, sources, selected, motherTrees,
           </>}
       </> : !view && <>
         <div className="um-wb-studio-grid">
-          <div className="um-wb-studio-action">
+          {isMobile ? publishedTree && <div className="um-wb-studio-action">
+            <button type="button" onClick={() => onOpenGraph(publishedTree.id)}><ListBullets size={20} aria-hidden="true" /><strong>{t('章节列表')}</strong></button>
+          </div> : <div className="um-wb-studio-action">
             <button id={`${id}-knowledge-tree`} type="button" onClick={event => openDetail({ kind: 'knowledge-tree' }, event.currentTarget)}>
-              <TreeStructure size={20} weight="duotone" aria-hidden="true" /><strong>{t('知识母树')}</strong>
-              <small>{treeDescription}</small>
+              <TreeStructure size={20} weight="duotone" aria-hidden="true" /><strong>{t(onChooseSources ? '知识图谱' : '知识母树')}</strong>
+              <small data-progress={!!publishedTree || undefined}>{treeDescription}</small>
             </button>
-          </div>
+          </div>}
           <div className="um-wb-studio-action">
             <button type="button" onClick={event => {
               rememberBankOpener(event.currentTarget);
               setCreateBankError(undefined);
               setCreatingBank(true);
             }}>
-              <Exam size={20} weight="duotone" aria-hidden="true" /><strong>{t('电子题库')}</strong>
+              <Exam size={20} weight="duotone" aria-hidden="true" /><strong>{t(onChooseSources ? '创建题库' : '电子题库')}</strong>
               <small>{t('将上传的题库/试卷资料 1:1 电子化，支持刷题、背题、模考与错题重刷')}</small>
             </button>
           </div>
-          {creationCards.map(({ kind, title, description, icon: Icon }) => <div key={kind} title={generateHint} className="um-wb-studio-action">
+          {onChooseSources && generateHint ? <div className="um-wb-studio-action">
+            <button type="button" onClick={onChooseSources}>
+              <Files size={20} weight="duotone" aria-hidden="true" />
+              <strong>{sources.length ? t('选择资料') : t('添加资料')}</strong>
+              <small data-progress>{t('生成闪卡、自测等')}</small>
+            </button>
+          </div> : creationCards.map(({ kind, title, description, icon: Icon }) => <div key={kind} title={generateHint} className="um-wb-studio-action">
             <MorphButton id={`${id}-tool-${kind}`} type="button" className="um-wb-generate-button"
               disabled={!!generateHint || studio.generate.isPending} animateWidth={false}
               status={studio.generate.variables?.kind === kind && studio.generate.isPending ? 'loading' : 'idle'}
@@ -243,12 +254,12 @@ export function WorkbenchStudioPane({ projectId, sources, selected, motherTrees,
               loadingLabel={t('正在创建…')} />
           </div>)}
         </div>
-        {generateHint && <p id={`${id}-source-hint`} className="um-wb-muted">{generateHint}</p>}
+        {generateHint && !onChooseSources && <p id={`${id}-source-hint`} className="um-wb-muted">{generateHint}</p>}
         <QuestionBankSection projectId={projectId} banks={questionBanks} onOpen={(bank, opener) => {
           rememberBankOpener(opener);
           setActiveBank(bank);
         }} />
-        <section className="um-wb-studio-section">
+        <section className="um-wb-studio-section" data-empty={studio.list.data?.length === 0 && !studio.list.isError}>
           <h3>{t('生成记录')}</h3>
           {studio.list.isPending ? <p role="status" className="um-wb-muted">{t('正在读取生成记录…')}</p>
             : studio.list.isError ? <button type="button" className="um-agent-button" onClick={() => void studio.list.refetch()}>{t('生成记录读取失败，重试')}</button>

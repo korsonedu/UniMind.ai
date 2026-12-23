@@ -55,7 +55,7 @@ export function QuestionBankSection({ projectId, banks, onOpen }: {
   const deletion = useDeferredDelete(projectId, deleteListRef, banks.list.data?.map(bank => bank.id));
   const reportError = (cause: unknown, message: string) => toast.error(normalizeApiError(cause, t(message)).message);
 
-  return <section className="um-wb-studio-section">
+  return <section className="um-wb-studio-section" data-empty={banks.list.data?.length === 0 && !banks.list.isError}>
     <h3>{t('电子题库')}</h3>
     {banks.list.isPending && <p role="status" className="um-wb-muted">{t('正在读取电子题库…')}</p>}
     {banks.list.isError && <button type="button" className="um-agent-button" onClick={() => void banks.list.refetch()}>{t('题库列表读取失败，重试')}</button>}

@@ -1,3 +1,4 @@
+import { useIsMobile } from '@/lib/useIsMobile';
 import { getLocale, t, useLocale } from '@/i18n';
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
@@ -23,6 +24,7 @@ export function LearningKnowledgeView({ project, selected, tasks, tasksLoading, 
   onOpenGraph?: (buildId: string) => void; onOpenIntake?: () => void;
 }) {
   const locale = useLocale();
+  const mobile = useIsMobile();
   const userId = useAuthStore(state => state.user?.id);
   const knowledge = project.knowledge;
   const activeBuildId = knowledge?.builder?.build_id;
@@ -31,7 +33,7 @@ export function LearningKnowledgeView({ project, selected, tasks, tasksLoading, 
   const [allNodes, setAllNodes] = useState(false);
   const [choosing, setChoosing] = useState(false);
   const [graphView, setGraphView] = useState(false);
-  const showGraph = !!buildId && graphView && !choosing;
+  const showGraph = !mobile && !!buildId && graphView && !choosing;
   const [shownVersion, setShownVersion] = useState(knowledge?.version_id);
   if (shownVersion !== knowledge?.version_id) {
     setShownVersion(knowledge?.version_id);
@@ -98,9 +100,9 @@ export function LearningKnowledgeView({ project, selected, tasks, tasksLoading, 
       <div><h2>{t(choosing ? '选择学习范围' : '知识关系')}</h2>
         {!choosing && knowledge?.title && <p>{knowledge.title}{t(' · 版本 {0}', { 0: knowledge.revision })}</p>}
       </div>
-      {!choosing && !showGraph && hasRelations && <button type="button" className="um-agent-button" onClick={() => setChoosing(true)}><FadersHorizontal size={15} />{t('选择学习范围')}</button>}
+      {!mobile && !choosing && !showGraph && hasRelations && <button type="button" className="um-agent-button" onClick={() => setChoosing(true)}><FadersHorizontal size={15} />{t('选择学习范围')}</button>}
     </header>
-    {!!buildId && !choosing && <div className="um-work-knowledge-views" role="group" aria-label={t('知识结构视图')}>
+    {!mobile && !!buildId && !choosing && <div className="um-work-knowledge-views" role="group" aria-label={t('知识结构视图')}>
       <button type="button" className="um-agent-button" aria-pressed={showGraph} onClick={() => setGraphView(true)}>
         <MapTrifold size={16} aria-hidden="true" />{t('结构图谱')}
       </button>

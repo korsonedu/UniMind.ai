@@ -93,8 +93,9 @@ export function SegmentedHighlight({ vertical = false }: { vertical?: boolean })
       }
       const transform = vertical ? `translate(${x}px, ${y}px)` : `translateX(${x}px)`;
       if (thumb.style.width === width && thumb.style.height === height && thumb.style.transform === transform && thumb.style.opacity === '1') return;
+      const duration = !vertical && document.documentElement.classList.contains('um-phone-ui') ? '210ms' : '340ms';
       thumb.style.transition = animate && ready.current && !prefersReducedMotion()
-        ? `transform 340ms ${MOTION_SPRING}, width 340ms ${MOTION_SPRING}, height 340ms ${MOTION_SPRING}` : 'none';
+        ? `transform ${duration} ${MOTION_SPRING}, width ${duration} ${MOTION_SPRING}, height ${duration} ${MOTION_SPRING}` : 'none';
       thumb.style.width = width;
       thumb.style.height = height;
       thumb.style.transform = transform;

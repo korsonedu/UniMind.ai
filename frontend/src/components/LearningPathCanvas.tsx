@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, ArrowRight, BookOpen, CaretDown, Check, Clock, NotePencil, Paperclip, PushPin, TreeStructure } from '@phosphor-icons/react';
 import { Link } from 'react-router-dom';
 import { t, useLocale } from '@/i18n';
+import { useIsMobile } from '@/lib/useIsMobile';
 import type { Message } from '@/hooks/useAgentConversation';
 import api from '@/lib/api';
 import { uniqueBlockSourceAlignments } from '@/lib/blockStudyResources';
@@ -220,16 +221,19 @@ function BlockLearningPath({ buildId, blockId, project, visible, onOpenKnowledge
 }
 
 export function LearningPathCanvas({ workspace, messages, conversationId, onOpenKnowledgeGraph, onOpenKnowledgeIntake, onOpenBlock,
-  onOpenSources, studyButton, growthStatus }: {
+  onOpenSources, studyButton, mobileLessonTitle, onOpenChapters, growthStatus }: {
   workspace: LearningWorkspace; messages: Message[]; conversationId: string;
   onOpenKnowledgeGraph?: (buildId: string) => void;
   onOpenKnowledgeIntake?: () => void;
   onOpenBlock?: (blockId: number) => void;
   onOpenSources?: () => void;
   studyButton?: ReactNode;
+  mobileLessonTitle?: string;
+  onOpenChapters?: () => void;
   growthStatus?: ReactNode;
 }) {
   const locale = useLocale();
+  const mobile = useIsMobile();
   const userId = useAuthStore(state => state.user?.id);
   const queryClient = useQueryClient();
   const workbenchCitations = useContext(WorkbenchCitationContext);
@@ -372,12 +376,22 @@ export function LearningPathCanvas({ workspace, messages, conversationId, onOpen
   if (openingProject || (query.fetchStatus === 'fetching' && !project)) return <p className="um-path-loading" role="status">{t('正在打开学习项目…')}</p>;
   if (query.isError && !project) return <p className="um-path-loading" role="alert">{t('学习安排暂时无法读取。')} <button className="um-agent-button" onClick={() => void query.refetch()}>{t('重试')}</button></p>;
   const studyEntry = project && view.kind === 'path' && studyButton;
+  const knowledgeEntry = mobile
+    ? onOpenChapters && <button className="um-agent-button" onClick={onOpenChapters}>{t('章节列表')}</button>
+    : project && <button className="um-agent-button" onClick={() => show('knowledge')}>{t('查看知识关系')}</button>;
   if (!project || (!project.planning_enabled && view.kind !== 'knowledge' && !blockLocation)) return <div className="um-path-empty">
-    <TreeStructure size={28} /><h2>{t('在项目中制定学习路径')}</h2>
-    <p>{project && <>{t('当前项目使用自由对话。')} </>}{t('新建学习项目后，在对话里告诉小宇你想学什么。')}</p>
-    <Link className="um-agent-button um-agent-button-primary" to="/xiaoyu?new=project&planning=1">{t('新建学习项目')}</Link>
-    {project && <button className="um-agent-button" onClick={() => show('knowledge')}>{t('查看知识关系')}</button>}
-    {studyEntry}
+    {mobile && project ? <>
+      <h2>{mobileLessonTitle || project.name}</h2>
+      {mobileLessonTitle
+        ? <button className="um-agent-button um-agent-button-primary" onClick={sidebar.close}>{t('继续学习')}</button>
+        : studyEntry}
+      {knowledgeEntry}
+    </> : <>
+      <TreeStructure size={28} /><h2>{t('在项目中制定学习路径')}</h2>
+      <p>{project && <>{t('当前项目使用自由对话。')} </>}{t('新建学习项目后，在对话里告诉小宇你想学什么。')}</p>
+    </>}
+    <Link className={mobile && project ? 'um-agent-button' : 'um-agent-button um-agent-button-primary'} to="/xiaoyu?new=project&planning=1">{t('新建学习项目')}</Link>
+    {!mobile && <>{knowledgeEntry}{studyEntry}</>}
     {project?.memory_connectors &&
       <LearningMemorySources key={`sources:${project.project_id}`} projectId={project.project_id} />
     }
@@ -485,9 +499,9 @@ export function LearningPathCanvas({ workspace, messages, conversationId, onOpen
           {report && <p>{goal}</p>}
           {!proposal && (!report || !!stages.length) && <div className="um-path-progress">
             {!!stages.length && <strong>{progressLabel}</strong>}
-            {!report && <button type="button" className="um-path-knowledge-button" onClick={() => show('knowledge')}>
+            {!report && (mobile ? knowledgeEntry : <button type="button" className="um-path-knowledge-button" onClick={() => show('knowledge')}>
               <TreeStructure size={15} />{t('知识关系')}
-            </button>}
+            </button>)}
             {!!stages.length && <progress value={completedStages.size} max={stages.length} aria-label={progressLabel} />}
           </div>}
         </header>
@@ -576,7 +590,7 @@ export function LearningPathCanvas({ workspace, messages, conversationId, onOpen
                     </div>}
                     <MarkdownContent content={stage.outcome} />
                     {!!prerequisites.length && <p className="um-path-muted">{t('先修阶段：{0}', { 0: prerequisites.map(item => item.title).join(locale === 'en' ? ', ' : '、') })}</p>}
-                    {!proposal && !!nodes.length && <ul>{nodes.map(item => <li key={item.id}><button className="um-learning-text-button" onClick={() => { selectNode(item.id); show('knowledge'); }}>
+                    {!mobile && !proposal && !!nodes.length && <ul>{nodes.map(item => <li key={item.id}><button className="um-learning-text-button" onClick={() => { selectNode(item.id); show('knowledge'); }}>
                       {item.title} · {t(knowledgeLabels[item.learning_status || 'unassessed'])}</button></li>)}</ul>}
                   </section>
                   {sidebar.visible && isOpen && visibleVersionId && structuredNodes.map(item => <LearningStageAtoms key={item.id}

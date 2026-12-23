@@ -10,9 +10,9 @@
 }
 
 /* Shared Radix dialogs and bespoke modal surfaces. Navigation drawers stay anchored to the side. */
-.um-phone-ui body :is(.um-mobile-sheet, .um-native-agent.um-agent-project-dialog, .um-native-agent.um-agent-search-dialog,
+.um-phone-ui body :is(.um-mobile-sheet, .um-native-agent.um-agent-project-dialog,
   .um-learning-dialog, .qbank-dialog, .qbank-lightbox, .qbank-sheet-mobile) {
-  inset: auto max(12px, env(safe-area-inset-right, 0px)) var(--um-sheet-inset) max(12px, env(safe-area-inset-left, 0px));
+  inset: auto 0 0;
   width: auto;
   max-width: none;
   max-height: calc(var(--um-mobile-visual-height, 100dvh) - var(--um-sheet-inset) - var(--safe-area-inset-top, env(safe-area-inset-top, 0px)) - 16px);
@@ -20,8 +20,10 @@
   transform: none;
   overflow-y: auto;
   overscroll-behavior: contain;
-  border: 0;
-  border-radius: 24px;
+  border: solid transparent;
+  border-width: 0 var(--safe-area-inset-right, env(safe-area-inset-right, 0px))
+    var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)) var(--safe-area-inset-left, env(safe-area-inset-left, 0px));
+  border-radius: 24px 24px 0 0;
   background: var(--m-surface, var(--background));
   box-shadow: var(--m-shadow-dock);
 }
@@ -40,9 +42,7 @@
 }
 
 .um-phone-ui .um-mobile-sheet-overlay {
-  background: var(--m-backdrop, rgb(15 20 30 / 42%));
-  backdrop-filter: blur(4px);
-  -webkit-backdrop-filter: blur(4px);
+  background: rgb(15 20 30 / 26%);
 }
 
 .um-phone-ui .um-mobile-sheet {
@@ -107,23 +107,67 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .um-phone-ui:not([data-reduce-motion='true']) .um-mobile-sheet-overlay[data-state="open"] {
+  .um-phone-ui:not([data-reduce-motion='true']) :is(.um-mobile-sheet-overlay, .um-agent-project-overlay, .um-agent-search-overlay, .qbank-nested-overlay)[data-state="open"] {
     animation: um-mobile-overlay-in 190ms ease-out both;
   }
-  .um-phone-ui:not([data-reduce-motion='true']) .um-mobile-sheet-overlay[data-state="closed"] {
+  .um-phone-ui:not([data-reduce-motion='true']) :is(.um-mobile-sheet-overlay, .um-agent-project-overlay, .um-agent-search-overlay, .qbank-nested-overlay)[data-state="closed"] {
     animation: um-mobile-overlay-out 140ms ease-in both;
   }
   .um-phone-ui:not([data-reduce-motion='true']) body :is(.um-mobile-sheet, .um-native-agent.um-agent-project-dialog,
-    .um-agent-search-dialog, .um-learning-dialog, .qbank-modal, .qbank-dialog, .qbank-lightbox, .qbank-sheet-mobile)[data-state="open"] {
+    .um-learning-dialog, .qbank-modal, .qbank-dialog, .qbank-sheet-mobile)[data-state="open"] {
     animation: um-mobile-sheet-in 240ms cubic-bezier(.22, 1, .36, 1) both;
   }
   .um-phone-ui:not([data-reduce-motion='true']) body :is(.um-mobile-sheet, .um-native-agent.um-agent-project-dialog,
-    .um-agent-search-dialog, .um-learning-dialog, .qbank-modal, .qbank-dialog, .qbank-lightbox, .qbank-sheet-mobile)[data-state="closed"] {
+    .um-learning-dialog, .qbank-modal, .qbank-dialog, .qbank-sheet-mobile)[data-state="closed"] {
     animation: um-mobile-sheet-out 160ms ease-in both;
   }
 }
 
 @keyframes um-mobile-overlay-in  { from { opacity: 0; } to { opacity: 1; } }
 @keyframes um-mobile-overlay-out { from { opacity: 1; } to { opacity: 0; } }
-@keyframes um-mobile-sheet-in  { from { opacity: 0.6; transform: translateY(calc(100% + var(--um-sheet-inset))) scale(0.985); } to { opacity: 1; transform: translateY(0) scale(1); } }
-@keyframes um-mobile-sheet-out { from { opacity: 1; transform: translateY(0) scale(1); } to { opacity: 0.6; transform: translateY(calc(100% + var(--um-sheet-inset))) scale(0.985); } }
+@keyframes um-mobile-sheet-in  { from { opacity: 0.6; transform: translateY(calc(100% + var(--um-sheet-inset))); } to { opacity: 1; transform: none; } }
+@keyframes um-mobile-sheet-out { from { opacity: 1; transform: none; } to { opacity: 0.6; transform: translateY(calc(100% + var(--um-sheet-inset))); } }
+
+.um-phone-ui .um-agent-project-sheet:not(:has(> .um-sheet-grip))::before {
+  content: '';
+  flex: 0 0 24px;
+}
+.um-phone-ui .um-sheet-grip {
+  display: grid;
+  place-items: center;
+  flex: none;
+  height: 24px;
+  touch-action: none;
+}
+.um-phone-ui .um-sheet-grip::before {
+  content: '';
+  width: 36px;
+  height: 4px;
+  border-radius: 4px;
+  background: var(--m-hairline-strong, rgb(127 127 127 / 24%));
+}
+.um-phone-ui .um-back-edge {
+  position: absolute;
+  inset: 0 auto 0 0;
+  z-index: 4;
+  width: 16px;
+  touch-action: pan-y pinch-zoom;
+}
+.um-phone-ui .qbank-nested-overlay { background: rgb(12 16 24 / 26%); }
+.um-phone-ui body .qbank-lightbox {
+  inset: 0 max(12px, env(safe-area-inset-right, 0px)) 0 max(12px, env(safe-area-inset-left, 0px));
+  margin-block: auto;
+  height: fit-content;
+  border: 0;
+  border-radius: 24px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  html.um-phone-ui:not([data-reduce-motion='true']) .qbank-lightbox[data-state='open'] {
+    animation: um-figure-zoom 240ms cubic-bezier(.22,1,.36,1);
+  }
+  html.um-phone-ui:not([data-reduce-motion='true']) .qbank-lightbox[data-state='closed'] {
+    animation: um-figure-return 180ms ease-in;
+  }
+}
+@keyframes um-figure-zoom { from { opacity: .45; transform: var(--figure-origin); } }
+@keyframes um-figure-return { to { opacity: 0; transform: var(--figure-origin); } }

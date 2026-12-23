@@ -1,3 +1,4 @@
+import { MobileDismissHandle } from '@/components/MobileDismissHandle';
 import { DeferredDelete } from '@/components/ui/deferred-delete';
 import { useDeferredDelete } from '@/components/ui/use-deferred-delete';
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react';
@@ -501,6 +502,7 @@ export function QuestionBankModal({ projectId, bankId, title, onClose, onSelectS
               event.preventDefault();
               sheetToggle.current?.focus({ preventScroll: true });
             }}>
+              <MobileDismissHandle onDismiss={() => setSheetOpen(false)} />
               <Dialog.Title className="sr-only">{t('答题卡')}</Dialog.Title>{sheet}
             </Dialog.Content>
           </Dialog.Portal>

@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 
 const MOBILE_QUERY = '(max-width: 767px)';
 
-function readIsMobile(): boolean {
+export function readIsMobile(): boolean {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
     return false;
   }
