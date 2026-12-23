@@ -220,13 +220,13 @@ function BlockLearningPath({ buildId, blockId, project, visible, onOpenKnowledge
 }
 
 export function LearningPathCanvas({ workspace, messages, conversationId, onOpenKnowledgeGraph, onOpenKnowledgeIntake, onOpenBlock,
-  onOpenSources, onStudyUnit, growthStatus }: {
+  onOpenSources, studyButton, growthStatus }: {
   workspace: LearningWorkspace; messages: Message[]; conversationId: string;
   onOpenKnowledgeGraph?: (buildId: string) => void;
   onOpenKnowledgeIntake?: () => void;
   onOpenBlock?: (blockId: number) => void;
   onOpenSources?: () => void;
-  onStudyUnit?: () => void;
+  studyButton?: ReactNode;
   growthStatus?: ReactNode;
 }) {
   const locale = useLocale();
@@ -371,11 +371,7 @@ export function LearningPathCanvas({ workspace, messages, conversationId, onOpen
 
   if (openingProject || (query.fetchStatus === 'fetching' && !project)) return <p className="um-path-loading" role="status">{t('正在打开学习项目…')}</p>;
   if (query.isError && !project) return <p className="um-path-loading" role="alert">{t('学习安排暂时无法读取。')} <button className="um-agent-button" onClick={() => void query.refetch()}>{t('重试')}</button></p>;
-  const studyEntry = project && onStudyUnit && view.kind === 'path' && (
-    <button className="um-agent-button um-agent-button-primary" onClick={onStudyUnit}>
-      <NotePencil size={16} />{t(project.knowledge?.builder?.build_id ? '小宇带我学' : '材料研读')}
-    </button>
-  );
+  const studyEntry = project && view.kind === 'path' && studyButton;
   if (!project || (!project.planning_enabled && view.kind !== 'knowledge' && !blockLocation)) return <div className="um-path-empty">
     <TreeStructure size={28} /><h2>{t('在项目中制定学习路径')}</h2>
     <p>{project && <>{t('当前项目使用自由对话。')} </>}{t('新建学习项目后，在对话里告诉小宇你想学什么。')}</p>

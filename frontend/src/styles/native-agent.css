@@ -28,6 +28,8 @@
 .um-agent-button:hover:not(:disabled) { background: var(--um-color-hover); }
 .um-agent-button-primary { color: var(--um-color-on-accent); background: var(--um-color-accent); border-color: var(--um-color-accent); }
 .um-agent-button-primary:hover:not(:disabled) { background: var(--um-color-accent-hover); }
+.dark .um-resume-learning:enabled { background: var(--um-color-accent-subtle); border-color: var(--um-color-border-strong); color: var(--um-color-accent); }
+.dark .um-resume-learning:enabled:hover { background: color-mix(in srgb, var(--um-color-accent) 12%, var(--um-color-accent-subtle)); border-color: var(--um-color-accent); }
 .um-agent-history-button { display: none; }
 .um-agent-sessions { position: relative; display: flex; flex-direction: column; flex-shrink: 0; min-height: 0; height: 100%; background: var(--um-color-context); border-right: 1px solid var(--um-color-border); }
 .um-agent-sessions > header { display: flex; align-items: center; justify-content: space-between; padding: 6px 16px; min-height: var(--um-height-header); }

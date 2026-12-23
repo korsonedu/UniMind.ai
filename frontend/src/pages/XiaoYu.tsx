@@ -844,6 +844,13 @@ function XiaoYuWorkspace({ workbenchProjectId, preferredView, selectView, openPr
       setOpening(false);
     }
   };
+  const canResumeTeaching = useMemo(() => projectSessions.some(session =>
+    latestTeaching(session.messages)?.metadata?.ulp?.unit === `ulp-live:${buildId}:${tree?.version}`),
+  [projectSessions, buildId, tree?.version]);
+  const resumeButton = canTeach && (
+    <button type="button" className="um-agent-button um-agent-button-primary um-resume-learning"
+      disabled={!canResumeTeaching || opening} onClick={() => startTeaching()}>{t('继续学习')}</button>
+  );
   const startExcerptDrag: React.PointerEventHandler<HTMLElement> = event => {
     startGraphDrag(event.nativeEvent, event.currentTarget, chat.conversationId, item => {
       setDragExcerpt(item?.kind === 'pin' ? item.pin : undefined);
@@ -879,7 +886,7 @@ function XiaoYuWorkspace({ workbenchProjectId, preferredView, selectView, openPr
         viewportKey={spaceStorageKey(['graph-view', userId, projectId, buildId].join(':'))}
         returnFocus={graphReturn?.buildId === buildId ? graphReturn : undefined}
         onProposal={() => { workspace.show('proposal'); workspace.openLearning(); }}
-        onTeach={canTeach ? () => startTeaching() : undefined}
+        resumeButton={resumeButton}
         onOpenBlockChat={(id, block) => canTeach ? startTeaching(id) : void enterBlockChat(block)} onRebuild={openIntake} onRebuilt={openGraph} />
     </div>
     : undefined;
@@ -953,7 +960,10 @@ function XiaoYuWorkspace({ workbenchProjectId, preferredView, selectView, openPr
     </Dialog>
     {workspace.sidebar.host && createPortal(
       <LearningPathCanvas workspace={pathWorkspace} messages={chat.messages} conversationId={chat.conversationId}
-        onStudyUnit={canTeach ? () => startTeaching() : !inWorkbench && quizEnabled ? openUnit : undefined}
+        studyButton={resumeButton || (!inWorkbench && quizEnabled &&
+          <button type="button" className="um-agent-button um-agent-button-primary" onClick={openUnit}>
+            <NotePencil size={16} />{t('材料研读')}
+          </button>)}
         growthStatus={focusActive && tree && <ProjectBlockGrowthStatus tree={tree} />}
         onOpenKnowledgeGraph={inWorkbench ? openGraph : id => {
           if (unitProject) selectView(unitProject.project_id, 'chat');

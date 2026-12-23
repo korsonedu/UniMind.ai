@@ -1,7 +1,7 @@
 {
   "name": "frontend",
   "private": true,
-  "version": "3.0.0",
+  "version": "3.0.1",
   "type": "module",
   "scripts": {
     "dev": "vite --logLevel info",
@@ -95,6 +95,8 @@
     "@capacitor/cli": "^8.6.2"
   },
   "overrides": {
+    "parse5": "8.1.1",
+    "plist": "5.0.1",
     "postcss-selector-parser": "^7.1.6",
     "katex": "$katex",
     "@capacitor/cli": {
