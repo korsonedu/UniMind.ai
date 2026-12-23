@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useMutation, useMutationState, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowUp, ArrowsOutSimple, FadersHorizontal, X } from '@phosphor-icons/react';
 import { toast } from 'sonner';
@@ -25,14 +25,14 @@ import '@/styles/knowledge-builder.css';
 import '@/styles/project-knowledge-graph.css';
 
 export function ProjectKnowledgeGraph({
-  buildId, project, onTeach, mode = 'panel', onProposal, onLocateStage, onOpenBlockChat, onAskBlocks,
+  buildId, project, resumeButton, mode = 'panel', onProposal, onLocateStage, onOpenBlockChat, onAskBlocks,
   onRebuild, onRebuilt, viewportKey, returnFocus, graphSource, onSelectBlock, relatedChats, openedBlockIds, renderRelated, hasRelated, sidePanelOpen,
 }: {
   buildId: string;
   project: ProjectLearning;
   mode?: 'panel' | 'workbench';
   onProposal: () => void;
-  onTeach?: () => void;
+  resumeButton?: ReactNode;
   onLocateStage?: (stageId: string) => void;
   onAskBlocks?: (prompt: string) => void;
   onOpenBlockChat?: (blockId: number, block: AdaptedBlock) => void;
@@ -173,7 +173,7 @@ export function ProjectKnowledgeGraph({
       onProposal();
     } })} />;
   return <div className="um-work-project-graph" data-mode={mode}>
-    <KnowledgeBuilderGraph tree={tree} guided={!!onTeach} centerInViewport={workbench} canvasControls={workbench} viewportKey={viewportKey} returnFocus={returnFocus}
+    <KnowledgeBuilderGraph tree={tree} guided={!!resumeButton} centerInViewport={workbench} canvasControls={workbench} viewportKey={viewportKey} returnFocus={returnFocus}
       blockProgress={blockProgress} stageProgress={project.stage_progress} pathBlockIds={pathBlockIds}
       relatedChats={relatedChats} graphSource={graphSource} onSelectBlock={onSelectBlock}
       stageTitleByBlock={stageTitleByBlock} openedBlockIds={openedBlockIds} renderRelated={renderRelated} hasRelated={hasRelated} sidePanelOpen={sidePanelOpen}
@@ -184,8 +184,8 @@ export function ProjectKnowledgeGraph({
         closedBookBlockIds={retention.data?.assessment_due_block_ids}
         request={rechargeRequest} onOpen={openRecharge} onClose={() => setRechargeRequest(undefined)} onComplete={applyRecharge} />}
       headerLeftSlot={workbench ? <h1 className="um-project-graph-title" title={graphTitle}>{graphTitle}</h1> : undefined}
-      headerRightSlot={<><ProjectBlockGrowthStatus tree={tree} />{onTeach && !showScopeControls && tree.blocks.some(b => (b.materialization_status ?? 'ready') === 'ready') &&
-        <button type="button" className="um-agent-button um-agent-button-primary" onClick={onTeach}>{t('小宇带我学')}</button>}{workbench ? useFeedbackComposer && <button type="button"
+      headerRightSlot={<><ProjectBlockGrowthStatus tree={tree} />{!showScopeControls && resumeButton}
+        {workbench ? useFeedbackComposer && <button type="button"
         className="kb-icon-btn um-project-graph-adjust" aria-label={t('调整方向')} title={t('调整方向')}
         aria-expanded={feedback === null} onClick={() => openFeedback(null)}>
         <FadersHorizontal size={18} aria-hidden="true" /><span>{t('调整方向')}</span>
