@@ -275,6 +275,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
     appearance, workspace, composerId, workbench,
   } = props;
 
+  const mobileLayout = isMobile && appearance === 'native';
   const setPageHeader = useSystemStore(state => state.setPageHeader);
   const [visual, setVisual] = useState<VisualData | VisualData[] | null>(null);
   const pendingVisualsRef = useRef<VisualData[]>([]);
@@ -399,7 +400,6 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
   useLayoutEffect(() => { noteMentionsRef.current = noteMentions; }, [noteMentions]);
   const projectControls = useConversationProjects(appearance === 'native', projectId, setProjectId, setSessions, openProject, workbench?.hasGraph);
   const selectedProjectName = projectControls.projects.find(project => project.id === projectId)?.name;
-  const mobileLayout = isMobile && appearance === 'native';
   const markdownComponents = useMemo(() => {
     const components = projectCourseLinks(projectId, conversationId);
     if (mobileLayout) {
@@ -728,10 +728,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
     </div>
   </ComposerSlot>;
   const mobileComposer = mobileLayout && <div className="um-agent-mobile-dock">
-    {showNativeLanding && landingShortcuts?.(wrappedLoadSession, text => {
-      setInput(text);
-      nativeInputRef.current?.focus({ preventScroll: true });
-    })}
+    {showNativeLanding && landingShortcuts?.(wrappedLoadSession, setInput)}
     {nativeComposer}
   </div>;
 

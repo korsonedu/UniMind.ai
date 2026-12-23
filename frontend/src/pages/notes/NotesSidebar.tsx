@@ -1,4 +1,5 @@
-import { MobileDismissHandle, slideOut } from '@/components/MobileDismissHandle';
+import { slideOut } from '@/lib/mobileDismiss';
+import { MobileDismissHandle } from '@/components/MobileDismissHandle';
 import { NoteSaveStatus } from './NoteSaveStatus';
 import { SearchClear } from '@/components/ui/search-clear';
 import { clearSearchOnEscape } from '@/components/ui/search-clear-keyboard';

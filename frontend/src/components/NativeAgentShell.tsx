@@ -21,9 +21,11 @@ interface Props { mobileProjectId?: number | null; directoryInitiallyCollapsed?:
 export function NativeAgentShell({ native, mobileProjectId, sidebar, onExitProject, children, composer, mobileHeaderTitle, title = t('新对话'), label = t('小宇'), action, workspace, directoryInitiallyCollapsed }: Props) {
   useLocale();
   const [open, setOpen] = useState(false);
-  useEffect(() => {
+  const [drawerProject, setDrawerProject] = useState(mobileProjectId);
+  if (drawerProject !== mobileProjectId) {
+    setDrawerProject(mobileProjectId);
     if (mobileProjectId != null) setOpen(false);
-  }, [mobileProjectId]);
+  }
   const { mobileNavigation } = useOutletContext<{ mobileNavigation?: MobileNavigationSlot }>() ?? {};
   const desktopSidebar = useWorkspaceSidebarHost();
   const useUnifiedSidebar = Boolean(desktopSidebar?.enabled && sidebar);

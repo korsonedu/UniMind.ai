@@ -234,7 +234,10 @@ function useXiaoYuLanding(workspace: ReturnType<typeof useLearningWorkspace>, en
           </button>;
         })}
         {starters.map(({ label, prompt }) => (
-          <button key={label} type="button" onClick={() => fillPrompt(t(prompt))}>
+          <button key={label} type="button" onClick={event => {
+            fillPrompt(t(prompt));
+            event.currentTarget.closest('.um-agent-mobile-dock')?.querySelector('textarea')?.focus({ preventScroll: true });
+          }}>
             {t(label)}
           </button>
         ))}
@@ -948,10 +951,12 @@ function XiaoYuWorkspace({ workbenchProjectId, preferredView, selectView, openPr
     const groups = graphChapters(layout, graphState.stageTitleByBlock);
     return groups.length ? groups : [{ id: 0, title: t('章节列表'), columns: layout.columns }];
   }, [mobileChapters, adapted, graphState, locale]);
-  const chapterList = () => {
-    if (graph.isError && !tree) return <button className="m-auto" onClick={() => void graph.refetch()}>{t('重试')}</button>;
-    if (!tree || ['PENDING', 'RUNNING'].includes(tree.status)) return <p className="m-auto" role="status">{t('加载中…')}</p>;
-    if (!blocks?.length) return <p className="m-auto">{t('暂无章节')}</p>;
+  let chapterList: ReactNode;
+  if (!mobileChapters) chapterList = null;
+  else if (graph.isError && !tree) chapterList = <button className="m-auto" onClick={() => void graph.refetch()}>{t('重试')}</button>;
+  else if (!tree || ['PENDING', 'RUNNING'].includes(tree.status)) chapterList = <p className="m-auto" role="status">{t('加载中…')}</p>;
+  else if (!blocks?.length) chapterList = <p className="m-auto">{t('暂无章节')}</p>;
+  else {
     let current: AdaptedBlock | undefined;
     for (const session of [...projectSessions].reverse()) {
       const item = latestTeaching(session.messages)?.metadata?.ulp;
@@ -982,7 +987,7 @@ function XiaoYuWorkspace({ workbenchProjectId, preferredView, selectView, openPr
           : !ready ? <small>{t('准备中')}</small> : resume && <ArrowRight size={20} />}
       </button>;
     }
-    return <nav className="um-chapter-list" ref={restoreChapters} aria-label={t('章节列表')}>
+    chapterList = <nav className="um-chapter-list" ref={restoreChapters} aria-label={t('章节列表')}>
       {chapterSource && !related?.length && <p role="status" className="um-source-status" data-loading={sourceLinks.isPending || undefined}>
         <span>{sourceLinks.isPending ? t('加载中…') : sourceLinks.isError
           ? <button type="button" onClick={() => void sourceLinks.refetch()}>{t('重试')}</button>
@@ -994,7 +999,7 @@ function XiaoYuWorkspace({ workbenchProjectId, preferredView, selectView, openPr
         {group.columns.flatMap(column => column.blocks).map(row)}
       </section>)}
     </nav>;
-  };
+  }
   const buildCanvas = !isMobile && (projectViewMode === 'graph' || dragExcerpt) && project && buildId && !configuring
     ? <div className={dragExcerpt ? 'absolute inset-0 z-20 flex flex-col bg-background' : 'um-zen-view-enter-graph flex min-h-0 min-w-0 flex-1 flex-col'}
         data-excerpt-drag={!!dragExcerpt || undefined}>
@@ -1049,7 +1054,7 @@ function XiaoYuWorkspace({ workbenchProjectId, preferredView, selectView, openPr
           <Button variant="outline" onClick={() => void query.refetch()}>{t('重试')}</Button>
         </div> : <p role="status">{t('正在读取项目资料…')}</p>}
     </section> : undefined;
-  const projectCanvas = mobileChapters ? chapterList() : (dragExcerpt ? undefined : buildCanvas) ?? intakeCanvas ?? (graphLookupError
+  const projectCanvas = mobileChapters ? chapterList : (dragExcerpt ? undefined : buildCanvas) ?? intakeCanvas ?? (graphLookupError
     ? <div className="flex flex-1 flex-col items-center justify-center gap-3 p-4" role="alert">
       <p>{t('项目暂时无法打开，请重试。')}</p>
       <Button variant="outline" onClick={() => { void workspace.query.refetch(); void motherTrees.list.refetch(); }}>{t('重试')}</Button>
