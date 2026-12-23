@@ -3,6 +3,8 @@ import { englishLandingCopy, landingScreenshot } from './cinematicLandingEnglish
 const glow = (distance, spread) => Math.exp(-(distance * distance) / (2 * spread * spread));
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 
+const heroOpacity = shade => .022 + .91 * (shade / 11) ** 1.45;
+
 function heroRenderer(original) {
   const canvas = original.cloneNode();
   const gl = canvas.getContext('webgl', { depth: false, antialias: false });
@@ -23,11 +25,11 @@ function heroRenderer(original) {
       if (narrow) pos = vec2((pos.x - .24) * 1.19, pos.y * .75 + .26);
       else pos.y += max(0., .54 - grain.x) * .35;
       pos *= viewport.xy;
-      float swell = grain.x * 7.4 + grain.y * 3.2 - time * .44;
-      float crossflow = grain.x * 11.5 - grain.y * 5.1 + time * .32;
-      float flow = min(viewport.y * .062, 52.) * clamp(.15 + (grain.x - .24) * 1.47, .15, 1.);
+      float swell = grain.x * 8.5 + grain.y * 2.4 + grain.w * .76 - time * .32;
+      float crossflow = grain.x * 12. - grain.y * 3. - grain.w * 5. + time * .44;
+      float flow = min(viewport.y * .125, 106.) * clamp(.15 + (grain.x - .24) * 1.47, .15, 1.);
       pos += (flow * vec2(
-        .38 * cos(swell) + .18 * sin(crossflow),
+        .29 * cos(swell) + .12 * sin(crossflow),
         .72 * sin(swell) + .25 * cos(crossflow)
       ) + vec2(3. * sin(grain.w + drift), 2.6 * cos(grain.w * 1.7 + drift))) * (narrow ? .82 : 1.);
 
@@ -75,9 +77,10 @@ function heroRenderer(original) {
     load(groups) {
       const data = new Float32Array(groups.reduce((sum, group) => sum + group.length, 0) * 5);
       groups.forEach((group, shade) => {
+        const alpha = heroOpacity(shade);
         for (const { x, y, size, phase } of group) {
           const offset = 5 * count++;
-          data.set([x, y, size, phase, .035 + shade * .053], offset);
+          data.set([x, y, size, phase, alpha], offset);
         }
       });
       gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
@@ -104,18 +107,42 @@ function heroRenderer(original) {
   };
 }
 
+function drawBelt(ctx, width, height, time, grains) {
+  ctx.clearRect(0, 0, width, height);
+  grains.forEach((group, shade) => {
+    ctx.fillStyle = `rgba(246, 228, 201, ${heroOpacity(shade)})`;
+    const step = width < 800 ? 3 : 1;
+    for (let i = 0; i < group.length; i += step) {
+      const point = group[i];
+      const angle = point.angle + time * point.speed;
+      const x = width * (.2 + .638 * point.radius * Math.cos(angle));
+      if (x < 0) continue;
+      const depth = point.radius * Math.sin(angle);
+      const y = height * (.5 + .34 * depth + point.tilt * Math.sin(angle + point.node));
+      const size = point.size * (1 + .24 * depth);
+      if (size > 1.8) {
+        ctx.beginPath();
+        ctx.arc(x, y, size / 2, 0, Math.PI * 2);
+        ctx.fill();
+      } else ctx.fillRect(x, y, size, size);
+    }
+  });
+}
+
 /* Each frame carries the same grains through soft folds of varying thickness. */
 function dustField(element, index, signal) {
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
   const scene = element.dataset.dust;
   const hero = scene === 'hero';
+  const nebula = scene === 'loop';
+  const belt = scene === 'finale';
   const renderer = hero ? heroRenderer(element) : null;
   const canvas = renderer?.canvas || element;
   const ctx = renderer ? null : canvas.getContext('2d');
   if (!renderer && !ctx) return;
   const animated = scene !== 'gallery';
   const tone = hero ? '218,210,199' : '213,208,199';
-  const count = hero ? 40500 : scene === 'finale' ? 54500 : animated ? 22300 : 9900;
+  const count = hero ? 49000 : nebula ? 22300 : belt ? 30000 : 9900;
   const grains = Array.from({ length: 12 }, () => []);
   let seed = 127 + index * 433;
   const random = () => {
@@ -130,36 +157,39 @@ function dustField(element, index, signal) {
     const normal = Math.sqrt(-2 * Math.log(Math.max(.0001, random()))) * Math.cos(random() * Math.PI * 2);
     const detail = random();
     const grain = random();
+
+    if (belt) {
+      const radius = (depth < .12 ? .86 : depth < .86 ? 1 : 1.075) + normal * (.008 + .084 * grain ** 2);
+      const shade = Math.floor(1 + 10.9 * detail ** 1.6);
+      grains[shade].push({
+        radius, angle: u * 2 * Math.PI, speed: .028 / radius ** 1.5,
+        tilt: .085 * grain ** 3, node: random() * 2 * Math.PI,
+        size: .37 + .72 * random() + 1.32 * detail ** 148,
+      });
+      continue;
+    }
+
     let x, y, opacity, size;
 
     if (hero) {
       const main = litFold || depth < .65;
-      const spine = .86 - .50 * u - .19 * Math.sin(Math.PI * u) + .13 * Math.sin(6 * u + .14);
+      const spine = .86 - .43 * u - .19 * Math.sin(Math.PI * u) + .13 * Math.sin(6 * u + .14);
       const fold = .93 - .45 * u + .21 * Math.sin(4 * u - .6);
-      const width = main ? .017 + .083 * glow(u - .71, .22) : .025 + .077 * glow(u - .33, .24);
+      const width = main ? .042 + .115 * glow(u - .65, .27) : .025 + .077 * glow(u - .33, .24);
       const crest = glow(u - .62, .24) * .68 + glow(u - .88, .15) * .25;
       const crease = litFold || main && detail < .22;
-      const spread = crease ? .10 + .30 * glow(u - .82, .14) : .98;
+      const spread = crease ? normal * .18 + (depth - .5) * 1.12 : normal;
       x = .24 + .94 * u + normal * width * (crease ? .08 : .26);
-      y = (main ? spine : fold) + normal * width * spread + (detail - .5) * (crease ? .018 : .051);
+      y = (main ? spine : fold) + width * spread + (detail - .5) * (crease ? .018 : .051);
       opacity = (.15 + .77 * crest) * (main ? .94 : .56) * clamp((u + .02) * 5, 0, 1);
       opacity *= .53 + .47 * glow(normal, .85);
       if (crease) opacity *= .42 + 1.99 * glow(u - .64, .21) * (.77 + .23 * Math.sin(u * 35));
       size = .51 + detail * (crease ? 1 : .88);
-    } else if (scene === 'loop') {
-      const ridge = .65 + .029 * Math.sin(u * 11 - .6) - .028 * Math.sin(u * 26);
-      const veil = Math.pow(grain, 2.5) * (.17 + .24 * glow(u - .53, .29));
-      x = -.035 + 1.07 * u + normal * (veil * .14);
-      y = ridge - (depth < .24 ? normal * .013 : veil) + normal * .026;
-      opacity = (.17 + .70 * glow(u - .50, .30)) * (.80 - veil) * Math.min(1, u * 7, (1 - u) * 7);
-      size = .40 + detail * .79;
-    } else if (scene === 'finale') {
-      const fold = .79 - .24 * Math.sin(4.3 * u - .5) + .115 * Math.sin(9.9 * u + 2.7);
-      const width = .062 + .128 * glow(u - .67, .25);
-      x = -.12 + 1.24 * u + normal * width * .18;
-      y = fold + normal * width * (grain < .17 ? .22 : 1);
-      opacity = (.34 + .30 * glow(u - .72, .28)) * (.56 + .44 * glow(normal, .83));
-      size = .37 + detail * .70;
+    } else if (nebula) {
+      x = u;
+      y = normal * (.07 + .21 * depth) + .09 * Math.sin(depth * 8);
+      opacity = (.36 + .82 * glow(normal, .92)) * (1 - .52 * depth);
+      size = .46 + detail * .9;
     } else {
       const width = .045 + .15 * glow(u - .68, .23);
       x = .03 + .99 * u - normal * width * .24;
@@ -177,7 +207,7 @@ function dustField(element, index, signal) {
     }
     opacity *= (.26 + .74 * grain) * (.78 + .22 * Math.sin(72 * u + detail));
     const shade = clamp(Math.floor(opacity * 15), 0, grains.length - 1);
-    grains[shade].push({ x, y, size, phase: u * 9 + normal, glyph: detail > .994 ? ".·,'"[i % 4] : '' });
+    grains[shade].push({ x, y, size, phase: hero || nebula ? depth : u * 9 + normal, glyph: detail > .994 ? ".·,'"[i % 4] : '' });
   }
   if (renderer) {
     renderer.load(grains);
@@ -188,13 +218,15 @@ function dustField(element, index, signal) {
   let targetX = -1000, targetY = -1000, pointerX = 0, pointerY = 0;
   let targetStrength = 0, strength = 0, moveTime = -Infinity;
   const area = canvas.parentElement;
+  let cloudCenter = 0, cloudHeight = 0;
 
   function draw(frames = 1) {
     if (!width || !height) return;
+    if (belt) return drawBelt(ctx, width, height, time, grains);
     const narrow = width < 620;
     const now = time;
     const radius = narrow ? 74 : 137;
-    const follow = 1 - .90 ** frames;
+    const follow = 1 - .76 ** frames;
     strength += (targetStrength - strength) * (1 - .915 ** frames);
     pointerX += (targetX - pointerX) * follow;
     pointerY += (targetY - pointerY) * follow;
@@ -205,16 +237,15 @@ function dustField(element, index, signal) {
     ctx.clearRect(0, 0, width, height);
     const radiusSquared = radius * radius;
     const direction = now * .16;
-    const flowAmplitude = Math.min(height * .062, 52);
+    const flowAmplitude = Math.min(height * .125, 106);
     const mainScale = narrow ? (hero ? .82 : .86) : 1;
 
     const activeLens = strength > .015;
     ctx.font = '8px monospace';
 
     grains.forEach((group, shade) => {
-      ctx.fillStyle = `rgba(${tone},${.035 + shade * (hero ? .053 : .057)})`;
-      const step = scene === 'finale' && narrow ? 2 : 1;
-      for (let i = 0; i < group.length; i += step) {
+      ctx.fillStyle = `rgba(${tone},${hero || nebula ? heroOpacity(shade) : .035 + shade * .057})`;
+      for (let i = 0; i < group.length; i++) {
         const grain = group[i];
         let x = grain.x * width;
         let y = grain.y * height;
@@ -228,14 +259,17 @@ function dustField(element, index, signal) {
         }
         if (hero) {
           // Match the WebGL flow when the canvas falls back to 2D.
-          const swell = grain.x * 7.4 + grain.y * 3.2 - now * .44;
-          const crossflow = grain.x * 11.5 - grain.y * 5.1 + now * .32;
+          const swell = grain.x * 8.5 + grain.y * 2.4 + grain.phase * .76 - now * .32;
+          const crossflow = grain.x * 12 - grain.y * 3 - grain.phase * 5 + now * .44;
           const flow = flowAmplitude * clamp(.15 + (grain.x - .24) * 1.47, .15, 1);
-          x += (flow * (.38 * Math.cos(swell) + .18 * Math.sin(crossflow)) + 3 * Math.sin(grain.phase + direction)) * mainScale;
+          x += (flow * (.29 * Math.cos(swell) + .12 * Math.sin(crossflow)) + 3 * Math.sin(grain.phase + direction)) * mainScale;
           y += (flow * (.72 * Math.sin(swell) + .25 * Math.cos(crossflow)) + 2.6 * Math.cos(grain.phase * 1.7 + direction)) * mainScale;
-        } else if (animated) {
-          x += (5.5 * Math.sin(grain.phase + direction) + 3 * Math.sin(grain.y * 12 - direction * .7)) * mainScale;
-          y += (8 * Math.sin(grain.x * 10 - direction + grain.y * 2) + 3.5 * Math.cos(grain.phase * 1.7 + direction)) * mainScale;
+        } else if (nebula) {
+          const u = 1.16 * ((grain.x + now * (.016 + .009 * grain.phase)) % 1) - .08;
+          const roll = u * 10 + grain.y * 3 - now * .28 + .72 * Math.sin(u * 5 + now * .12);
+          const curl = u * 24 - grain.y * 4 + grain.phase * 2 + now * .23;
+          x = width * (u + .035 * Math.cos(roll) + .015 * Math.sin(curl));
+          y = cloudCenter + cloudHeight * (grain.y + .16 * Math.sin(roll) + .09 * Math.cos(curl));
         }
         if (activeLens) {
           const dx = x - pointerX;
@@ -244,8 +278,7 @@ function dustField(element, index, signal) {
           if (square < radiusSquared) {
             const distance = Math.sqrt(square);
             const press = (1 - distance / radius) ** 2 * strength;
-            const ripple = hero ? 1 : 1 + .42 * Math.sin(distance / 10 - direction * 13);
-            const push = 45 * ripple * press / Math.max(14, distance);
+            const push = 45 * press / Math.max(14, distance);
             x += dx * push + 5 * press;
             y += dy * push - 8 * press;
           }
@@ -263,6 +296,12 @@ function dustField(element, index, signal) {
   const sizeObserver = new ResizeObserver(() => {
     width = canvas.clientWidth;
     height = canvas.clientHeight;
+    if (nebula) {
+      const top = area.querySelector('.loop-heading').getBoundingClientRect().bottom;
+      const bottom = area.querySelector('.loop-steps').getBoundingClientRect().top;
+      cloudCenter = (top + bottom) / 2 - canvas.getBoundingClientRect().top;
+      cloudHeight = bottom - top;
+    }
     const resolution = Math.min(devicePixelRatio || 1, 1.65);
     canvas.width = Math.round(width * resolution);
     canvas.height = Math.round(height * resolution);
@@ -276,20 +315,35 @@ function dustField(element, index, signal) {
     renderer?.dispose();
   }, { once: true });
   if (!animated) return;
-  if (scene !== 'loop') {
+  if (belt) {
+    const resetView = () => {
+      canvas.style.removeProperty('--orbit-yaw');
+      canvas.style.removeProperty('--orbit-pitch');
+    };
+    area.addEventListener('pointermove', event => {
+      if (event.pointerType !== 'mouse' || reducedMotion.matches) return;
+      const box = area.getBoundingClientRect();
+      const x = (event.clientX - box.left) / box.width - .5;
+      const y = (event.clientY - box.top) / box.height - .5;
+      canvas.style.setProperty('--orbit-yaw', `${x * 10}deg`);
+      canvas.style.setProperty('--orbit-pitch', `${-y * 6}deg`);
+    }, { passive: true, signal });
+    area.addEventListener('pointerleave', resetView, { signal });
+    reducedMotion.addEventListener('change', resetView, { signal });
+  }
+  if (hero) {
     area.addEventListener('pointermove', event => {
       if (event.pointerType !== 'mouse' || reducedMotion.matches) return;
       const box = canvas.getBoundingClientRect();
       targetX = event.clientX - box.left;
       targetY = event.clientY - box.top;
-      if (hero || strength < .025) {
+      if (strength < .025) {
         pointerX = targetX;
         pointerY = targetY;
       }
       targetStrength = 1;
       moveTime = performance.now();
     }, { passive: true, signal });
-    if (!hero) area.addEventListener('pointerleave', () => { targetStrength = 0; }, { signal });
   }
 
   let frame = 0, previous = 0;
@@ -297,9 +351,9 @@ function dustField(element, index, signal) {
     frame = 0;
     if (renderer || now - previous >= 30) {
       const elapsed = previous ? Math.min(55, now - previous) : 0;
-      time += (elapsed / 1000) * (hero ? .22 : 1);
+      time += elapsed / 1000;
       previous = now;
-      if (now - moveTime > (hero ? 1500 : 580)) targetStrength = 0;
+      if (now - moveTime > 1500) targetStrength = 0;
       draw(renderer ? elapsed * .03 : 1);
     }
     sync();

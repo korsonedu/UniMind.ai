@@ -411,7 +411,19 @@
   padding: 92px 0 105px;
   background: radial-gradient(ellipse at 63% 66%, #1e1e20, transparent 69%);
 }
-:where(.cinematic-landing) .finale::after { background: linear-gradient(0deg, var(--bg), transparent 26%); }
+:where(.cinematic-landing) .finale .dust {
+  top: calc(50% - 3vw);
+  left: -10%;
+  width: 120%;
+  height: clamp(210px, 30vw, 460px);
+  transform: translateY(-50%) rotate(-14deg) perspective(max(1400px, 190svh))
+    rotateY(var(--orbit-yaw, 0deg)) rotateX(calc(32deg + var(--orbit-pitch, 0deg)));
+  transition: transform 1s var(--ease);
+}
+:where(.cinematic-landing) .finale::after {
+  background: radial-gradient(ellipse 44% 190px at 50% 48%, #141415, #141415ee 57%, transparent),
+    linear-gradient(0deg, var(--bg), transparent 24%);
+}
 :where(.cinematic-landing) .finale-copy { text-align: center; }
 :where(.cinematic-landing) .finale h2 { font-size: clamp(32px, 5vw, 84px); font-weight: 300; line-height: 1.35; letter-spacing: .11em; text-wrap: balance; }
 :where(.cinematic-landing) .finale-copy p { margin-inline: auto; }
@@ -704,6 +716,7 @@
   :where(.cinematic-landing) .principles, :where(.cinematic-landing) .rsi, :where(.cinematic-landing) .audience-grid { grid-template-columns: 1fr; gap: 28px; }
   :where(.cinematic-landing) .principles { padding: 35px 0 66px; }
   :where(.cinematic-landing) .finale { min-height: max(540px, 78svh); }
+  :where(.cinematic-landing) .finale .dust { top: calc(50% - 84px); }
 }
 @media (max-width: 370px) {
   :where(.cinematic-landing) .rail-links { grid-template-columns: repeat(3, minmax(0, 1fr)); }
