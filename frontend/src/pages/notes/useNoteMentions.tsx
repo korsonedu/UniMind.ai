@@ -1,6 +1,8 @@
 import { t, useLocale } from '@/i18n';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type RefObject } from 'react';
 import { Link } from 'react-router-dom';
+import { readIsMobile } from '@/lib/useIsMobile';
+import { MOTION_SPRING, prefersReducedMotion } from '@/lib/motion';
 import { useChipExit } from '@/components/ui/use-chip-exit';
 import { FileText, X } from '@phosphor-icons/react';
 import { isAxiosError } from 'axios';
@@ -69,11 +71,26 @@ export function useNoteMentions({ enabled, disabled, botId, conversationId, inpu
     return () => controller.abort();
   }, [key, retry, botId, conversationId, current, store, onMissingConversation]);
   const queryText = query?.text;
-  const searchKey = `${key}:${queryText ?? ''}`;
+  const menu = useRef<HTMLDivElement>(null);
+  const previousHeight = useRef(0);
+  const mobile = !!query && readIsMobile();
+  const searchKey = query ? `${key}:${queryText}` : null;
   const [previousSearchKey, setPreviousSearchKey] = useState(searchKey);
   if (previousSearchKey !== searchKey) {
-    setPreviousSearchKey(searchKey); setMatches([]); setActive(0); setSearchState('loading');
+    setPreviousSearchKey(searchKey);
+    if (!mobile) setMatches([]);
+    setActive(0); setSearchState('loading');
   }
+  useLayoutEffect(() => {
+    const list = menu.current;
+    const from = previousHeight.current;
+    const to = mobile && matches.length && list ? list.offsetHeight : 0;
+    previousHeight.current = to;
+    if (list && from && to && from !== to && !prefersReducedMotion()) {
+      const animation = list.animate([{ height: `${from}px` }, { height: `${to}px` }], { duration: 200, easing: MOTION_SPRING });
+      return () => animation.cancel();
+    }
+  }, [mobile, matches]);
   useEffect(() => {
     if (queryText === undefined || !key) return;
     const controller = new AbortController();
@@ -101,7 +118,7 @@ export function useNoteMentions({ enabled, disabled, botId, conversationId, inpu
     store.update({ pending });
   };
   const choose = (note: NoteSummary) => {
-    if (disabled || !query || !session.ready || session.pending || session.notes.length >= 30 && !session.notes.some(item => item.id === note.id)) return;
+    if (disabled || !query || searchState !== 'ready' || !session.ready || session.pending || session.notes.length >= 30 && !session.notes.some(item => item.id === note.id)) return;
     const cursor = query.from;
     setInput(input.slice(0, query.from) + input.slice(query.to));
     setQuery(null);
@@ -144,7 +161,7 @@ export function useNoteMentions({ enabled, disabled, botId, conversationId, inpu
       </span>
     ))}</div>}
     {session.error && <div className="note-mention-error" role="alert">{session.error}<button type="button" onClick={() => session.ready ? persist(session.notes) : setRetry(value => value + 1)}>{t('重试')}</button></div>}
-    {query && <div className="note-mention-menu" role="listbox" aria-label={t('选择笔记')}>{searchState !== 'ready' ? <div role="status">{searchState === 'loading' ? t('搜索中…') : t('搜索失败，请重新输入')}</div> : !matches.length ? <div role="status">{t('没有匹配的笔记')}</div> : matches.map((note, index) => <button type="button" key={note.id} role="option" aria-selected={index === active} disabled={disabled || !session.ready || !!session.pending || session.notes.length >= 30 && !session.notes.some(item => item.id === note.id)} onMouseDown={event => event.preventDefault()} onClick={() => choose(note)} onMouseEnter={() => setActive(index)}><FileText size={18} /><span><strong>{note.title || t('未命名笔记')}</strong><small>{notebookPath(note.notebook, books)}</small></span></button>)}</div>}
+    {query && <div ref={menu} className="note-mention-menu" role="listbox" aria-busy={searchState === 'loading'} inert={mobile && searchState === 'loading' && matches.length > 0} aria-label={t('选择笔记')}>{searchState === 'error' || (searchState === 'loading' && !matches.length) ? <div role="status">{searchState === 'loading' ? t('搜索中…') : t('搜索失败，请重新输入')}</div> : !matches.length ? <div role="status">{t('没有匹配的笔记')}</div> : matches.map((note, index) => <button type="button" key={note.id} role="option" aria-selected={index === active} disabled={disabled || !session.ready || !!session.pending || session.notes.length >= 30 && !session.notes.some(item => item.id === note.id)} onMouseDown={event => event.preventDefault()} onClick={() => choose(note)} onMouseEnter={() => setActive(index)}><FileText size={18} /><span><strong>{note.title || t('未命名笔记')}</strong><small>{notebookPath(note.notebook, books)}</small></span></button>)}</div>}
   </div>;
   return { panel, beforeSend, onKeyDown, updateQuery, payload: () => ({ note_ids: store.getSnapshot().notes.map(note => note.id) }) };
 }

@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -17,9 +18,10 @@ const source: ProjectSourceSummary = {
 };
 
 function Pane() {
+  const [addOpen, setAddOpen] = useState(false);
   const query = useWorkbenchSources(source.project_id);
   return <WorkbenchSourcesPane projectId={source.project_id} query={query} activeAnchor={null}
-    onSelect={() => {}} onBack={() => {}} conversationId="conversation" />;
+    addOpen={addOpen} setAddOpen={setAddOpen} onSelect={() => {}} onBack={() => {}} conversationId="conversation" />;
 }
 
 async function renderSource(fields: Partial<ProjectSourceSummary>, locale: Locale = 'zh-CN') {

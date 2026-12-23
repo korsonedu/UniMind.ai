@@ -1,3 +1,4 @@
+import { useRef } from 'react';
 import { Disclosure } from '@/components/ui/collapse';
 import * as Dialog from '@radix-ui/react-dialog';
 import { MagnifyingGlassPlus, X } from '@phosphor-icons/react';
@@ -9,18 +10,25 @@ import { formatQuestionAnswer, questionNumber, questionTypes } from './questionB
 
 function QuestionFigure({ path, caption }: { path: string; caption: string }) {
   const { url, retry } = useWorkbenchBlob(path);
+  const thumbnail = useRef<HTMLImageElement>(null);
   if (url === null) return <button type="button" className="um-agent-button" onClick={retry}>{t('题图加载失败，重试')}</button>;
   if (!url) return <p className="um-wb-muted" role="status">{t('正在打开题图…')}</p>;
   return <figure className="qbank-figure">
     <Dialog.Root>
       <Dialog.Trigger asChild>
         <button type="button" className="qbank-figure-trigger" aria-label={t('放大题图')}>
-          <img src={url} alt={caption || t('题目配图')} /><MagnifyingGlassPlus size={20} />
+          <img ref={thumbnail} src={url} alt={caption || t('题目配图')} /><MagnifyingGlassPlus size={20} />
         </button>
       </Dialog.Trigger>
       <Dialog.Portal>
         <Dialog.Overlay className="qbank-overlay qbank-nested-overlay" />
-        <Dialog.Content className="um-native-agent qbank-lightbox" aria-describedby={undefined}>
+        <Dialog.Content className="um-native-agent qbank-lightbox" aria-describedby={undefined} ref={panel => {
+          if (!panel || !thumbnail.current || !document.documentElement.classList.contains('um-phone-ui')) return;
+          const rect = thumbnail.current.getBoundingClientRect();
+          const x = rect.left + rect.width / 2 - panel.offsetLeft - panel.offsetWidth / 2;
+          const y = rect.top + rect.height / 2 - panel.offsetTop - panel.offsetHeight / 2;
+          panel.style.setProperty('--figure-origin', `translate(${x}px, ${y}px) scale(${rect.width / panel.offsetWidth})`);
+        }}>
           <Dialog.Title className="sr-only">{caption || t('题目配图')}</Dialog.Title>
           <Dialog.Close asChild><button type="button" className="um-agent-icon-button" aria-label={t('关闭题图')}><X size={22} /></button></Dialog.Close>
           <img src={url} alt={caption || t('题目配图')} />

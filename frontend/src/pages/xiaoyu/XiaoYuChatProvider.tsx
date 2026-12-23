@@ -5,7 +5,7 @@ import { toast } from 'sonner';
 import api from '@/lib/api';
 import { normalizeApiError } from '@/lib/apiError';
 import { restoreVisualSteps } from '@/lib/visualHistory';
-import { useAgentConversation, type Bot, type Message } from '@/hooks/useAgentConversation';
+import { useAgentConversation, xiaoYuStartupId, type Bot, type Message } from '@/hooks/useAgentConversation';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useChatUnreadStore } from '@/store/useChatUnreadStore';
 import { readRecovery, recoveryScope } from '@/lib/conversationRecovery';
@@ -93,7 +93,7 @@ export function XiaoYuChatProvider({ children }: { children: ReactNode }) {
         setBot(found);
         if (floating) return;
         const saved = readRecovery(recoveryScope(userId, found.id));
-        const lastId = saved.lastConversationId;
+        const lastId = xiaoYuStartupId(saved);
         const lastProject = lastId && saved.conversations[lastId]?.projectId;
         recoveryProject.current = lastId && lastProject ? { userId, projectId: lastProject, conversationId: lastId } : null;
         const history = await fetchHistorySessions(found.id, config);

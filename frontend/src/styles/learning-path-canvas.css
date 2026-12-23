@@ -263,4 +263,16 @@ button.um-path-directory-row:enabled:hover, .um-path-directory-bind:hover { back
 .um-path-canvas .um-learning-task-detail .um-inline-practice { max-width: 100%; }
 @media (max-width: 767px) {
   .um-path-canvas { --path-gutter: 14px; }
+  [data-mobile-xiaoyu] .um-path-empty { gap: 8px; }
+  [data-mobile-xiaoyu] .um-path-empty h2 { margin-bottom: 12px; overflow-wrap: anywhere; line-height: 1.5; }
+  .um-app-shell[data-mobile-xiaoyu] .um-path-empty > .um-agent-button {
+    width: 100%;
+    min-height: 46px;
+    font-size: 15px;
+  }
+  .um-app-shell[data-mobile-xiaoyu] .um-path-empty > a:not(.um-agent-button-primary) {
+    border: 0;
+    color: var(--m-ink-secondary);
+    box-shadow: none;
+  }
 }

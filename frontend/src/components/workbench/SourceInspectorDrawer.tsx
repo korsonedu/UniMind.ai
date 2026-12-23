@@ -1,6 +1,8 @@
 import { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, ArrowUpRight, CaretLeft, CaretRight, Graph, Spinner } from '@phosphor-icons/react';
 import { t } from '@/i18n';
+import * as Dialog from '@radix-ui/react-dialog';
+import { MobileDismissHandle } from '@/components/MobileDismissHandle';
 import { sourceIsProcessing, useWorkbenchSourceDetail } from '@/lib/workbenchApi';
 import type { ProjectSourceSummary, SourceAnchor } from '@/types/workbench';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
@@ -27,13 +29,48 @@ function ImagePreview({ path, title }: { path: string; title: string }) {
   return <img className="um-wb-image-preview" src={url} alt={title} />;
 }
 
+function MobilePdf({ path, count, page }: { path: string; count: number; page: number }) {
+  const scroller = useRef<HTMLDivElement>(null);
+  const [visible, setVisible] = useState(new Set<number>());
+  useEffect(() => {
+    const root = scroller.current!;
+    const observer = new IntersectionObserver(entries => {
+      setVisible(previous => {
+        const next = new Set(previous);
+        for (const entry of entries) {
+          const number = Number((entry.target as HTMLElement).dataset.page);
+          if (entry.isIntersecting) next.add(number);
+          else next.delete(number);
+        }
+        return next;
+      });
+    }, { root, rootMargin: '400px 0px' });
+    for (const child of root.children) observer.observe(child);
+    return () => observer.disconnect();
+  }, [count]);
+  useEffect(() => {
+    scroller.current?.children[page - 1]?.scrollIntoView({ block: 'start' });
+  }, [page, count]);
+
+  return <div ref={scroller} className="um-source-pages">
+    {Array.from({ length: count }, (_, i) => i + 1).map(number =>
+      <div key={number} data-page={number} onLoad={event => {
+        const image = event.target as HTMLImageElement;
+        event.currentTarget.style.aspectRatio = `${image.naturalWidth} / ${image.naturalHeight}`;
+      }}>
+        {visible.has(number) && <ImagePreview path={`${path}?page=${number}`} title={t('第 {0} 页', { 0: number })} />}
+      </div>)}
+  </div>;
+}
+
 function excerpt(text: string, quote?: string) {
   const offset = quote ? text.indexOf(quote) : -1;
   if (offset < 0 || !quote) return text;
   return <>{text.slice(0, offset)}<mark>{quote}</mark>{text.slice(offset + quote.length)}</>;
 }
 
-export function SourceInspectorDrawer({ projectId, activeAnchor, summary, conversationId, onBack, onLocateSource }: {
+export function SourceInspectorDrawer({ projectId, activeAnchor, summary, conversationId, onBack, onLocateSource, mobile }: {
+  mobile: boolean;
   projectId: number;
   activeAnchor: SourceAnchor;
   summary?: ProjectSourceSummary;
@@ -41,7 +78,10 @@ export function SourceInspectorDrawer({ projectId, activeAnchor, summary, conver
   onBack: () => void;
   onLocateSource?: (source: ProjectSourceSummary, target?: SourceAnchor) => void;
 }) {
-  const detail = useWorkbenchSourceDetail(projectId, activeAnchor.sourceId, summary);
+  const needsPage = activeAnchor.pageNumber == null && (activeAnchor.chunkId != null || activeAnchor.chunkIndex != null || !!activeAnchor.quote);
+  const directFile = mobile && summary?.file_preview_url && (summary.source_type === 'image'
+    || (summary.source_type === 'pdf' && summary.unit_count > 0 && !needsPage));
+  const detail = useWorkbenchSourceDetail(directFile ? undefined : projectId, activeAnchor.sourceId, summary);
   const source = detail.data;
   const [previewChoice, setPreviewChoice] = useState<{ anchor: SourceAnchor; pdf: boolean }>();
   const backButton = useRef<HTMLButtonElement>(null);
@@ -78,8 +118,9 @@ export function SourceInspectorDrawer({ projectId, activeAnchor, summary, conver
       </DropdownMenuContent>
     </DropdownMenu>;
   }
-  const pdfPath = source?.source_type === 'pdf' ? source.file_preview_url : null;
-  const preview = !!pdfPath && (previewChoice?.anchor === activeAnchor ? previewChoice.pdf
+  const entry = source ?? summary;
+  const pdfPath = entry?.source_type === 'pdf' ? entry.file_preview_url : null;
+  const preview = !mobile && !!pdfPath && (previewChoice?.anchor === activeAnchor ? previewChoice.pdf
     : activeAnchor.pageNumber != null && (activeAnchor.chunkId == null || !activeChunk));
   useEffect(() => { backButton.current?.focus({ preventScroll: true }); }, []);
   useEffect(() => {
@@ -91,10 +132,11 @@ export function SourceInspectorDrawer({ projectId, activeAnchor, summary, conver
   }, [activeAnchor, activeChunk, preview]);
 
   const seconds = activeAnchor.startSeconds ?? activeChunk?.start_seconds ?? null;
-  const entry = source ?? summary;
   const topPlayback = source && sourcePlaybackHref(source, seconds, conversationId);
+  const title = entry?.title ?? t('资料原文');
+  const page = activeChunk?.page_number ?? activeAnchor.pageNumber ?? 1;
 
-  return <>
+  const header = !mobile && <>
     <header className="um-wb-pane-header um-wb-reader-back">
       <button ref={backButton} type="button" className="um-agent-button" onClick={onBack}><ArrowLeft size={16} />{t('返回资料列表')}</button>
       {onLocateSource && summary?.status === 'ready' && <button type="button" className="um-agent-button"
@@ -103,7 +145,7 @@ export function SourceInspectorDrawer({ projectId, activeAnchor, summary, conver
     </header>
     <div className="um-wb-reader-heading">
       <div className="flex items-center justify-between gap-2">
-        <h2>{source?.title ?? summary?.title ?? t('资料原文')}</h2>
+        <h2>{title}</h2>
         {!preview && current >= 0 && references.length > 1 && <div className="flex shrink-0 items-center text-xs tabular-nums text-muted-foreground">
           <button type="button" className="um-agent-icon-button" aria-label={t('上一处原文')} title={t('上一处原文')}
             disabled={current === 0} onClick={() => citations?.onSelect(references[current - 1])}><CaretLeft size={15} /></button>
@@ -120,11 +162,14 @@ export function SourceInspectorDrawer({ projectId, activeAnchor, summary, conver
         {seconds === null ? t('去伴学观看') : t('去伴学观看 ({0})', { 0: formatTimestamp(seconds) })}
       </WorkbenchPlaybackLink>}
     </div>
+  </>;
+  const reader = <>
+    {header}
     <div className="um-wb-reader-content">
       {detail.isPending && <p className="um-wb-muted" role="status"><Spinner size={16} className="um-wb-spin" />{t('正在读取资料…')}</p>}
       {detail.isError && <button className="um-agent-button" onClick={() => void detail.refetch()}>{t('资料读取失败，重试')}</button>}
       {preview && pdfPath && source
-        ? <PdfPreview path={pdfPath} page={activeChunk?.page_number ?? activeAnchor.pageNumber ?? 1} title={source.title} />
+        ? <PdfPreview path={pdfPath} page={page} title={source.title} />
         : source && <>
           {source.source_type === 'image' && source.file_preview_url &&
             <ImagePreview path={source.file_preview_url} title={source.title} />}
@@ -163,4 +208,23 @@ export function SourceInspectorDrawer({ projectId, activeAnchor, summary, conver
         </>}
     </div>
   </>;
+  if (!mobile) return reader;
+
+  return <Dialog.Root open onOpenChange={open => { if (!open) onBack(); }}>
+    <Dialog.Portal>
+      <Dialog.Content className="um-source-reader" aria-describedby={undefined}>
+        <MobileDismissHandle edge onDismiss={onBack} />
+        <header>
+          <button type="button" aria-label={t('返回资料列表')} onClick={onBack}><ArrowLeft size={21} /></button>
+          <Dialog.Title>{title}</Dialog.Title>
+        </header>
+        {topPlayback && <WorkbenchPlaybackLink href={topPlayback}>{t('去伴学观看')}</WorkbenchPlaybackLink>}
+        {pdfPath && entry && entry.unit_count > 0 && (directFile || source)
+          ? <MobilePdf path={pdfPath} count={entry.unit_count} page={page} />
+          : entry?.source_type === 'image' && entry.file_preview_url
+            ? <div className="um-wb-reader-content"><ImagePreview path={entry.file_preview_url} title={title} /></div>
+            : reader}
+      </Dialog.Content>
+    </Dialog.Portal>
+  </Dialog.Root>;
 }

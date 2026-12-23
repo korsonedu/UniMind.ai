@@ -10,6 +10,7 @@ import { MarkdownContent } from '@/components/MarkdownContent';
 import { DarkroomImagePending, GeneratedImageBlock } from '@/components/GeneratedChatImage';
 import { generatedImageStream } from '@/components/generatedImageStream';
 import { cn } from '@/lib/utils';
+import { readIsMobile } from '@/lib/useIsMobile';
 import api from '@/lib/api';
 import { toast } from 'sonner';
 import { NoteSources } from '@/pages/notes/NoteSources';
@@ -124,6 +125,8 @@ const ChatBubble: React.FC<ChatBubbleProps> = React.memo(({
     : undefined, [isUser, isThinking, workbench, citations, assets, streaming, generatedImages, markdownComponents]);
   const imageStream = generatedImages && streaming && !isUser ? generatedImageStream(msg.content) : null;
 
+  const streamText = streaming && !isUser ? stripStreamingCitations(imageStream?.text ?? msg.content) : msg.content;
+  const mobileReply = streaming && native && !isUser && readIsMobile();
   const attachments = msg.metadata?.workbench_attachments as ProjectAttachment[] | undefined;
   const showFeedback = !isUser && !isThinking && msg.content && msg.id;
   const showCopy = native && !isUser && !isThinking && !streaming && !!msg.content.trim();
@@ -176,7 +179,7 @@ const ChatBubble: React.FC<ChatBubbleProps> = React.memo(({
               <div className={cn(
                 "prose prose-sm max-w-full text-left overflow-x-auto",
                 "prose-p:my-2 prose-p:leading-[1.7] prose-li:my-1",
-                !!msg.metadata?.ulp && "[&_p]:whitespace-pre-wrap",
+                !!msg.metadata?.ulp && "um-ulp-reply [&_p]:whitespace-pre-wrap",
                 isUser ? "prose-p:my-0 prose-p:leading-[1.6] prose-p:text-background prose-strong:text-background prose-li:text-background" : "dark:prose-invert prose-p:text-foreground prose-strong:text-foreground prose-li:text-foreground",
                 "prose-headings:font-semibold prose-headings:tracking-tight prose-strong:font-semibold",
                 "prose-table:text-[13px] prose-table:border-collapse prose-table:my-3 prose-table:min-w-[200px]",
@@ -190,7 +193,11 @@ const ChatBubble: React.FC<ChatBubbleProps> = React.memo(({
               )}>
                 {streaming ? (
                   <>
-                    <StreamingText content={isUser ? msg.content : stripStreamingCitations(imageStream?.text ?? msg.content)} />
+                    {mobileReply ? (
+                      <div className="um-streaming-text" aria-live="polite">
+                        {streamText.split(/\n{2,}/).map((paragraph, i) => <p key={i}>{paragraph}</p>)}
+                      </div>
+                    ) : <StreamingText content={streamText} />}
                     {imageStream?.pending && <DarkroomImagePending />}
                   </>
                 ) : <MarkdownContent content={msg.content} components={markdownComponents} {...citedMarkdown} />}
@@ -281,7 +288,7 @@ const ChatBubble: React.FC<ChatBubbleProps> = React.memo(({
           {!(native && isUser) && <div className={cn(
             "flex items-center gap-0.5 mt-0.5 h-5 transition-opacity duration-150",
             showFeedback && hover ? "opacity-100" : "opacity-0 pointer-events-none",
-            native && (showFeedback || showCopy) && 'um-agent-feedback',
+            native && (showFeedback || showCopy || mobileReply) && 'um-agent-feedback',
           )}>
             {showCopy && graphDrag && <span className="kb-reply-grip" title={t('拖到画布')}><DotsSixVertical size={16} /></span>}
             {showCopy && <CopyButton text={stripStreamingCitations(msg.content)} iconLabel={t('复制回答')}

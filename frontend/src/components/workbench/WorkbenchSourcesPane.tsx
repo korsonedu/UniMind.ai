@@ -7,7 +7,7 @@ import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, Di
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { MorphButton } from '@/components/ui/morph-button';
-import { ArrowsClockwise, DotsThree, Folder, Graph, PencilSimple, Plus, Spinner, Trash, UploadSimple } from '@phosphor-icons/react';
+import { ArrowsClockwise, DotsThree, Folder, Graph, ListBullets, PencilSimple, Plus, Spinner, Trash, UploadSimple } from '@phosphor-icons/react';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem } from '@/components/ui/context-menu';
 import { t } from '@/i18n';
@@ -15,14 +15,17 @@ import { formatApiErrorToast } from '@/lib/apiError';
 import { sourceIsProcessing, useWorkbenchSourceActions, type SourceChange, type useWorkbenchSources } from '@/lib/workbenchApi';
 import type { ProjectSourceSummary, SourceAnchor } from '@/types/workbench';
 import { AddSourceDialog, SourceUploadProgress } from './AddSourceDialog';
+import { useIsMobile } from '@/lib/useIsMobile';
 import { useFileDrop } from './useFileDrop';
 import type { useProjectFolder } from '@/lib/useProjectFolder';
 import { ProjectFileTree, ProjectTreeFileLabel, ProjectTreeFolder } from './ProjectFileTree';
 import { SourceInspectorDrawer } from './SourceInspectorDrawer';
 import { sourceTypeLabel, sourceUnitLabel } from './workbenchSourcePresentation';
 
-export function WorkbenchSourcesPane({ projectId, query, activeAnchor, onSelect, onLocateSource, onBack, conversationId, folder, locate }: {
+export function WorkbenchSourcesPane({ projectId, query, addOpen, setAddOpen, activeAnchor, onSelect, onLocateSource, onBack, conversationId, folder, locate }: {
   projectId: number;
+  addOpen: boolean;
+  setAddOpen: (open: boolean) => void;
   query: ReturnType<typeof useWorkbenchSources>;
   activeAnchor: SourceAnchor | null;
   onSelect: (anchor: SourceAnchor) => void;
@@ -36,7 +39,7 @@ export function WorkbenchSourcesPane({ projectId, query, activeAnchor, onSelect,
   const selectedCount = sources.filter(source => source.is_selected).length;
   const [selectedPrefix, selectedSuffix] = t('已选 {0}/{1}', { 1: sources.length }).split('{0}');
   const allSelected = sources.length > 0 && selectedCount === sources.length;
-  const [addOpen, setAddOpen] = useState(false);
+  const touchSources = useIsMobile() && !folder?.enabled;
   const [editing, setEditing] = useState<{ source: ProjectSourceSummary; title: string } | null>(null);
   const [deleting, setDeleting] = useState<ProjectSourceSummary | null>(null);
   const [replacement, setReplacement] = useState<{ file: File; folderId: string; uploads: File[] } | null>(null);
@@ -128,14 +131,14 @@ export function WorkbenchSourcesPane({ projectId, query, activeAnchor, onSelect,
     const queued = deletion.pending?.id === source.id ? deletion.pending : undefined;
     const actionItems = (MenuItem: typeof DropdownMenuItem | typeof ContextMenuItem) => <>
       {onLocateSource && source.status === 'ready' && <MenuItem onSelect={() => onLocateSource(source)}>
-        <Graph size={15} />{t('查看关联知识块')}
+        {touchSources ? <ListBullets size={15} /> : <Graph size={15} />}{t(touchSources ? '关联章节' : '查看关联知识块')}
       </MenuItem>}
       {local ? <MenuItem onSelect={() => revealLocal(local.path)}>{t('在文件夹中显示')}</MenuItem>
         : <MenuItem disabled={pending} onSelect={() => openRename(source)}><PencilSimple size={15} />{t('重命名')}</MenuItem>}
       {!local && <MenuItem className="um-agent-menu-danger" disabled={pending || !!deletion.pending} onSelect={() => openDelete(source)}><Trash size={15} />{t('删除资料')}</MenuItem>}
     </>;
     return <ContextMenu key={source.id}>
-      <ContextMenuTrigger asChild>
+      <ContextMenuTrigger asChild disabled={!!queued}>
         <li className={queued ? undefined : 'um-wb-source'} data-reflow-row={source.id} data-selected={source.is_selected}
           data-located={!!locate && local?.path === locate}
           data-motion-highlight={!addOpen && addedIds.includes(source.id) || undefined}
@@ -152,16 +155,16 @@ export function WorkbenchSourcesPane({ projectId, query, activeAnchor, onSelect,
                   : source.status === 'failed'
                     ? <button className="um-wb-retry" title={source.error_message} disabled={pending}
                       onClick={() => void change({ type: 'patch', sourceId: source.id, patch: { action: 'retry' } })}>{t('失败 · 重试')}</button>
-                    : <span>{sourceUnitLabel(source)}</span>}
+                    : <span>{touchSources && source.source_type === 'pptx' ? t('{0} 页', { 0: source.unit_count }) : sourceUnitLabel(source)}</span>}
                 {source.status === 'ready' && (source.aligned_atom_count ?? 0) > 0 && (
                   <span className="um-wb-alignment-count">{t('已对齐 {0} 个知识点', { 0: source.aligned_atom_count })}</span>
                 )}
               </div>
             </div>
-            <DropdownMenu>
+            {!touchSources && <DropdownMenu>
               <DropdownMenuTrigger asChild><button className="um-agent-icon-button" aria-label={t('资料菜单：{0}', { 0: source.title })}><DotsThree size={18} /></button></DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="um-native-menu">{actionItems(DropdownMenuItem)}</DropdownMenuContent>
-            </DropdownMenu>
+            </DropdownMenu>}
           </>}
         </li>
       </ContextMenuTrigger>
@@ -170,12 +173,11 @@ export function WorkbenchSourcesPane({ projectId, query, activeAnchor, onSelect,
   }
 
   return <>
-    {activeAnchor && <SourceInspectorDrawer key={activeAnchor.sourceId}
+    {activeAnchor && <SourceInspectorDrawer key={activeAnchor.sourceId} mobile={touchSources}
       projectId={projectId} activeAnchor={activeAnchor} onBack={onBack} conversationId={conversationId}
-      onLocateSource={onLocateSource} summary={sources.find(source => source.id === activeAnchor.sourceId)} />
-    }
-    <div className="um-wb-file-tree" hidden={!!activeAnchor}>
-      <header className="um-wb-pane-header">
+      onLocateSource={onLocateSource} summary={sources.find(source => source.id === activeAnchor.sourceId)} />}
+    <div className="um-wb-file-tree" inert={!!activeAnchor} hidden={!!activeAnchor && !touchSources}>
+      {!touchSources && <header className="um-wb-pane-header">
         <h2 className="mr-auto whitespace-nowrap">{t('资料源')}</h2>
         <div className="flex shrink-0 items-center gap-1">
           {folder?.enabled && <button className="um-agent-button um-wb-add" type="button" disabled={pending || linking || folder.syncing}
@@ -191,13 +193,13 @@ export function WorkbenchSourcesPane({ projectId, query, activeAnchor, onSelect,
             <Plus size={15} />{t('添加')}
           </button>
         </div>
-      </header>
+      </header>}
       <div className="um-wb-source-body" {...drop}>
         {!addOpen && uploading !== null ? <div className="um-wb-dropzone um-wb-dropzone-small"><SourceUploadProgress percent={uploading} /></div>
           : <button type="button" className="um-wb-dropzone um-wb-dropzone-small um-file-drop-target"
               data-file-drag-active={drop['data-file-drag-active']} onClick={() => setAdd(true)} disabled={pending || linking}>
             <UploadSimple className="um-file-drop-icon" size={18} />
-            <span>{t(folder?.canDrop
+            <span>{touchSources ? t('添加资料') : t(folder?.canDrop
               ? (drop['data-file-drag-active'] ? '松开以添加' : '拖放文件或文件夹到这里')
               : (drop['data-file-drag-active'] ? '松开以上传' : '拖放文件到这里上传'))}</span>
           </button>}
@@ -205,7 +207,7 @@ export function WorkbenchSourcesPane({ projectId, query, activeAnchor, onSelect,
         {query.isPending && <p className="um-wb-muted" role="status">{t('正在加载资料…')}</p>}
         {folder?.snapshot?.unavailable && <p className="um-wb-error" role="alert">{t('无法读取关联文件夹。')}</p>}
         {query.isError && <button className="um-agent-button" onClick={() => void query.refetch()}>{t('资料列表加载失败，重试')}</button>}
-        {!!sources.length && <label className="um-wb-select-all">
+        {sources.length > (touchSources ? 1 : 0) && <label className="um-wb-select-all">
           <input type="checkbox" checked={allSelected} disabled={pending}
             ref={input => { if (input) input.indeterminate = selectedCount > 0 && !allSelected; }}
             onChange={() => void change({ type: 'selectAll', selected: !allSelected })} />
@@ -213,19 +215,21 @@ export function WorkbenchSourcesPane({ projectId, query, activeAnchor, onSelect,
         </label>}
         {error && !addOpen && !editing && !deleting && <p className="um-wb-error" role="alert">{error}</p>}
         <ul ref={deleteListRef} className="um-wb-sources">
-          {folder?.snapshot && <ProjectFileTree key={folder.snapshot.id} name={folder.snapshot.name} entries={folder.snapshot.entries} locate={locate}
-            renderFile={(entry, title) => {
-              const source = byKey.get(`local:${folder.snapshot!.id}:${entry.key}`);
-              return source ? renderSource(source, { path: entry.path, title })
-                : <li key={entry.path} className="um-wb-file-unsynced" data-located={locate === entry.path}
-                  ref={locate === entry.path ? focused : undefined}>
-                  <button type="button" className="um-wb-source-title" title={t('在文件夹中显示')}
-                    onClick={() => revealLocal(entry.path)}><ProjectTreeFileLabel title={title} /></button>
-                </li>;
-            }} />}
-          {uploaded.length > 0 && <ProjectTreeFolder title={t('已上传')} reflowKey="uploaded">{uploaded.map(source => renderSource(source))}</ProjectTreeFolder>}
-          {linkedElsewhere.length > 0 && <ProjectTreeFolder title={t('关联资料')} reflowKey="linked">{linkedElsewhere.map(source => renderSource(source))}</ProjectTreeFolder>}
-          {other.length > 0 && <ProjectTreeFolder title={t('其他资料')} reflowKey="other">{other.map(source => renderSource(source))}</ProjectTreeFolder>}
+          {touchSources ? sources.map(source => renderSource(source)) : <>
+            {folder?.snapshot && <ProjectFileTree key={folder.snapshot.id} name={folder.snapshot.name} entries={folder.snapshot.entries} locate={locate}
+              renderFile={(entry, title) => {
+                const source = byKey.get(`local:${folder.snapshot!.id}:${entry.key}`);
+                return source ? renderSource(source, { path: entry.path, title })
+                  : <li key={entry.path} className="um-wb-file-unsynced" data-located={locate === entry.path}
+                    ref={locate === entry.path ? focused : undefined}>
+                    <button type="button" className="um-wb-source-title" title={t('在文件夹中显示')}
+                      onClick={() => revealLocal(entry.path)}><ProjectTreeFileLabel title={title} /></button>
+                  </li>;
+              }} />}
+            {uploaded.length > 0 && <ProjectTreeFolder title={t('已上传')} reflowKey="uploaded">{uploaded.map(source => renderSource(source))}</ProjectTreeFolder>}
+            {linkedElsewhere.length > 0 && <ProjectTreeFolder title={t('关联资料')} reflowKey="linked">{linkedElsewhere.map(source => renderSource(source))}</ProjectTreeFolder>}
+            {other.length > 0 && <ProjectTreeFolder title={t('其他资料')} reflowKey="other">{other.map(source => renderSource(source))}</ProjectTreeFolder>}
+          </>}
         </ul>
       </div>
     </div>

@@ -5,6 +5,8 @@ import { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo } fr
 import api from '@/lib/api';
 import { notifyDesktop } from '@/lib/desktop';
 import { useAuthStore } from '@/store/useAuthStore';
+import { prefersReducedMotion } from '@/lib/motion';
+import { readIsMobile } from '@/lib/useIsMobile';
 import { deleteRecovery, readRecovery, recoveryScope, saveRecovery, type PendingChatRequest } from '@/lib/conversationRecovery';
 import { upsertChatMessage } from '@/lib/chatMessages';
 import { readChatStream } from '@/lib/chatStream';
@@ -39,6 +41,12 @@ function parseThinkingStage(value: unknown): ThinkingStage | null {
 export type TeachingMarker = {
   unit: string; revision: number; block: number; title: string; module: string; transfer_title?: string;
 };
+
+export function xiaoYuStartupId(saved: ReturnType<typeof readRecovery>) {
+  const id = saved.lastConversationId;
+  const last = id ? saved.conversations[id] : undefined;
+  return readIsMobile() && !last?.draft?.trim() && !last?.pending ? undefined : id;
+}
 
 export function latestTeaching(messages: Message[]) {
   for (let i = messages.length - 1; i >= 0; i--) {
@@ -177,6 +185,8 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const scrollEndRef = useRef<() => HTMLElement | null>(undefined);
   const followScrollRef = useRef(true);
+  const smoothTarget = useRef<number | undefined>(undefined);
+  const readingPositions = useRef(new Map<string, number>());
   const lastScrollTop = useRef(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const isDragging = useRef(false);
@@ -223,8 +233,9 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
     inputValueRef.current = next;
     ++inputRevisionRef.current;
     updateInput(next);
-    saveRecovery(scopeRef.current, conversationIdRef.current, { draft: next, draftRevision: crypto.randomUUID() });
-  }, []);
+    saveRecovery(scopeRef.current, conversationIdRef.current, { draft: next, draftRevision: crypto.randomUUID() },
+      options.enableProjects && readIsMobile());
+  }, [options.enableProjects]);
 
   const setCoursePosition = useCallback((position: number | null) => {
     updateCoursePosition(position);
@@ -580,6 +591,7 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
       ++sessionsRevisionRef.current;
       abortStream(id);
       messageBuffersRef.current.delete(id);
+      readingPositions.current.delete(id);
       sessionMetadataRef.current.delete(id);
       taskListsRef.current.delete(id);
       thinkingStagesRef.current.delete(id);
@@ -638,6 +650,7 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
     sendCountsRef.current.clear();
     generatingRef.current = new Map();
     messageBuffersRef.current.clear();
+    readingPositions.current.clear();
     taskListsRef.current.clear();
     thinkingStagesRef.current.clear();
     pendingSendsRef.current.clear();
@@ -679,7 +692,8 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
       }
     }
     // Initialization may have fetched history, but it must not overwrite a newly typed draft.
-    const lastId = saved.lastConversationId;
+    const lastId = options.enableProjects ? xiaoYuStartupId(saved) : saved.lastConversationId;
+    if (!lastId && saved.lastConversationId && !inputRevisionRef.current) return;
     const lastSession = lastId ? sessions.find(row => row.conversationId === lastId) : undefined;
     const lastProject = lastSession ? lastSession.projectId : lastId && saved.conversations[lastId]?.projectId;
     if (inputRevisionRef.current === 0 && lastId && !(options.enableProjects && lastProject)
@@ -727,19 +741,35 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
     lastScrollTop.current = pane.scrollTop;
     const onScroll = () => {
       if (!pane.clientHeight) return;
+      const target = smoothTarget.current;
+      const previous = lastScrollTop.current;
       lastScrollTop.current = pane.scrollTop;
+      if (target !== undefined && pane.scrollTop >= previous && pane.scrollTop < target - 1) return;
+      smoothTarget.current = undefined;
       const distance = getLatestScrollTop() - pane.scrollTop;
       followScrollRef.current = (getScrollEnd ? Math.abs(distance) : distance) < CHAT_FOLLOW_DISTANCE;
+      if (!getScrollEnd && options.enableProjects && readIsMobile()) {
+        const id = conversationIdRef.current;
+        if (followScrollRef.current) readingPositions.current.delete(id);
+        else readingPositions.current.set(id, pane.scrollTop);
+      }
     };
     pane.addEventListener('scroll', onScroll, { passive: true });
+    // Keep the latest message above the mobile keyboard as the composer grows.
+    const resize = !getScrollEnd && options.enableProjects && readIsMobile() ? new ResizeObserver(() => {
+      if (followScrollRef.current && pane.clientHeight) pane.scrollTop = getLatestScrollTop(true);
+    }) : null;
+    resize?.observe(pane);
     return () => {
+      smoothTarget.current = undefined;
+      resize?.disconnect();
       pane.removeEventListener('scroll', onScroll);
       if (scrollRef.current === pane) {
         scrollRef.current = null;
         scrollEndRef.current = undefined;
       }
     };
-  }, [getLatestScrollTop]);
+  }, [getLatestScrollTop, options.enableProjects]);
 
   const scrollToStart = useCallback(() => {
     const pane = scrollRef.current;
@@ -764,8 +794,16 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
   }, [followNextReply, getLatestScrollTop]);
 
   useLayoutEffect(() => {
+    smoothTarget.current = undefined;
     followScrollRef.current = !scrollEndRef.current;
     lastScrollTop.current = 0;
+    const position = readingPositions.current.get(conversationId);
+    const pane = scrollRef.current;
+    if (position !== undefined && pane && !scrollEndRef.current && readIsMobile()) {
+      followScrollRef.current = false;
+      pane.scrollTop = position;
+      lastScrollTop.current = pane.scrollTop;
+    }
   }, [conversationId]);
 
   useLayoutEffect(() => {
@@ -777,15 +815,25 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
       followScrollRef.current = false;
       return;
     }
+    // Retarget only when a new line grows the reply, not on every streamed token.
+    const delta = bottom - pane.scrollTop;
+    if (delta > 0 && delta < 100 && loading && messages.at(-1)?.streaming && !scrollEndRef.current
+        && options.enableProjects && readIsMobile() && !prefersReducedMotion()) {
+      if (smoothTarget.current !== bottom) {
+        smoothTarget.current = bottom;
+        pane.scrollTo({ top: bottom, behavior: 'smooth' });
+      }
+      return;
+    }
+    smoothTarget.current = undefined;
     pane.scrollTop = bottom;
     lastScrollTop.current = pane.scrollTop;
-  }, [conversationId, messages, loading, getLatestScrollTop]);
+  }, [conversationId, messages, loading, getLatestScrollTop, options.enableProjects]);
 
   // ── SSE streaming ──
 
-  const doSend = useCallback(async (text: string, silent = false, { preserveDraft = false, onDraftSent, onExternalDraftDelivered, learningActivity, ulpIntent, workbenchSourceIds }: {
+  const doSend = useCallback(async (text: string, silent = false, { preserveDraft = false, onDraftSent, onExternalDraftDelivered, learningActivity, workbenchSourceIds }: {
     workbenchSourceIds?: string[];
-    ulpIntent?: 'show' | 'try';
     preserveDraft?: boolean;
     onDraftSent?: () => void;
     // A study activity can own its own draft while sharing the conversation and composer.
@@ -863,7 +911,7 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
 
     const lesson = requestProjectId && latestTeaching(previousMessages)?.metadata?.ulp;
     const body: Record<string, unknown> = {
-      ...(lesson && { ulp: { revision: lesson.revision }, ulp_intent: ulpIntent ?? 'reply' }),
+      ...(lesson && { ulp: { revision: lesson.revision } }),
       message: text, bot_id: bot.id, conversation_id: requestConversationId,
       ...(options.enableProjects ? { project_id: requestProjectId } : {}),
       ...(!queuedSend && isVisible() ? getExtraPayloadRef.current?.() ?? {} : initialExtras),
@@ -1259,6 +1307,7 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
     scrollRef,
     bindScrollPane,
     getLatestScrollTop,
+    smoothTarget,
     scrollToStart,
     followNextReply,
     scrollToLatest,

@@ -1,3 +1,4 @@
+import { MobileDismissHandle } from '@/components/MobileDismissHandle';
 import { useRef, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import * as Tabs from '@radix-ui/react-tabs';
@@ -8,6 +9,7 @@ import { useFieldFeedback } from '@/components/ui/field-feedback';
 import { Progress } from '@/components/ui/progress';
 import { SegmentedHighlight } from '@/components/ui/segmented-control';
 import { useWorkbenchCourses } from '@/lib/workbenchApi';
+import { useIsMobile } from '@/lib/useIsMobile';
 import { useFileDrop } from './useFileDrop';
 import { acceptedSourceFiles } from './workbenchSourcePresentation';
 
@@ -27,6 +29,7 @@ export function AddSourceDialog({ projectId, open, setOpen, pending, uploading, 
     <Dialog.Portal>
       <Dialog.Overlay className="um-agent-project-overlay" />
       <Dialog.Content className="um-native-agent um-agent-project-dialog um-wb-dialog">
+        {!pending && <MobileDismissHandle onDismiss={() => setOpen(false)} />}
         <div className="um-wb-dialog-title">
           <Dialog.Title>{t('添加资料')}</Dialog.Title>
           <Dialog.Close asChild><button className="um-agent-icon-button" aria-label={t('关闭')} disabled={pending}><X size={17} /></button></Dialog.Close>
@@ -53,12 +56,13 @@ export function SourceFilePicker({ pending, uploading = null, onUpload }: {
 }) {
   const input = useRef<HTMLInputElement>(null);
   const drop = useFileDrop(onUpload, pending);
+  const mobile = useIsMobile();
   if (uploading !== null) return <div className="um-wb-dropzone"><SourceUploadProgress percent={uploading} /></div>;
   return <>
     <button type="button" className="um-wb-dropzone um-file-drop-target" aria-disabled={pending || undefined}
       onClick={() => { if (!pending) input.current?.click(); }} {...drop}>
       <UploadSimple className="um-file-drop-icon" size={23} />
-      <strong>{t(drop['data-file-drag-active'] ? '松开以上传' : '选择文件或拖到这里')}</strong>
+      <strong>{mobile ? t('选择文件') : t(drop['data-file-drag-active'] ? '松开以上传' : '选择文件或拖到这里')}</strong>
       <span>{t('PDF、DOCX、PPTX、MD、TXT、图片（PNG/JPG/WEBP）、音视频')}</span>
     </button>
     <input ref={input} type="file" disabled={pending} hidden multiple accept={acceptedSourceFiles} onChange={event => {

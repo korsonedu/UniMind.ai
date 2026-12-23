@@ -33,6 +33,7 @@ const fixtures = {
   '/api/notifications/': [],
   '/api/ai/bots/': [{ id: 1, name: '小宇', bot_type: 'planner', institution: null, is_active: true }],
   '/api/ai/history/': [],
+  '/api/ai/conversations/': [],
   '/api/ai/projects/': [],
   '/api/ai/project-sections/': [],
   '/api/notes/items/': [note],
@@ -124,8 +125,11 @@ try {
   const drawerLinks = page.locator('.um-m-drawer-nav a');
   await drawerLinks.first().waitFor();
   const navTargets = await drawerLinks.evaluateAll(nodes => nodes.map(node => { const r = node.getBoundingClientRect(); return { width: r.width, height: r.height }; }));
+  const target = await drawerLinks.first().getAttribute('href');
   await drawerLinks.first().tap();
+  await page.waitForURL(new URL(target, page.url()).href);
   await drawerLinks.first().waitFor({ state: 'hidden' });
+  await page.goto(new URL('/xiaoyu', page.url()).href);
   const input = page.locator('.um-native-agent textarea').first();
   await input.tap();
   await page.setViewportSize({ width: 390, height: 520 });
