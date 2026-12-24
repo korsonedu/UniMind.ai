@@ -209,8 +209,7 @@ def change_learning(project, data, *, message=None, model=False, language='zh-CN
         known_sources = {item['id'] for item in state.resources}
         if any(not set(stage['sources']).issubset(known_sources) for stage in plan['stages']):
             raise ValidationError('计划只能引用当前项目实际读取过的来源。')
-        if (model and not state.plan or data.get('require_confirmation') or _major(state.plan, plan)
-                or state.plan and data.get('major_change')):
+        if data.get('require_confirmation') or _major(state.plan, plan) or (state.plan and data.get('major_change')):
             state.pending_plan = {'plan': plan, 'reason': event['reason'], 'base_revision': state.revision}
             if plan.get('knowledge_path'):
                 from ai_assistant.services.state.knowledge.learning_knowledge import owned_version

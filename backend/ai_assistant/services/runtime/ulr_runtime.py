@@ -754,10 +754,11 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
         if quick_qa and (name not in quick_tools and name not in available_programs and name != 'find_learning_tools'
                          or name == KNOWLEDGE_TOOL and arguments.get('action') == 'probe'):
             return json.dumps({'error': '本轮未授权该学习操作。'}, ensure_ascii=False)
+        if name == 'plan_learning_project' and (require_plan or not (snapshot and snapshot.get('goal'))):
+            # Both preparation and commit use this call's arguments.
+            arguments['require_confirmation'] = True
         if require_plan:
             if name == 'plan_learning_project':
-                # Both preparation and commit use this call's arguments.
-                arguments['require_confirmation'] = True
                 if plan_topic and plan_topic.casefold() not in arguments['plan']['goal'].casefold():
                     raise ToolReferenceError('$.plan.goal', '方案的目标与用户指定的主题不符。请根据 plan_topic 重新规划。')
             elif (prepares_project_change(name, arguments) or name in ('get_practice_questions', 'run_diagnostic')):
@@ -1450,7 +1451,11 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
             while True:
                 request_messages, history_messages, request_tokens = pack_request(
                     prefix_messages, [round_context, budget_question, *transcript], provider_tools)
-                if request_tokens <= input_limit:
+                # Reuse verified file excerpts once replaying reasoning costs more than the rest of the request.
+                compact_file = (reading and transcript and (library_document or file_in_progress or document_receipt)
+                                and sum(chat_tokens(row['reasoning_content']) for row in transcript
+                                        if row.get('reasoning_content')) * 2 > request_tokens)
+                if request_tokens <= input_limit and not compact_file:
                     trimmed = history_messages != full_history or (turn_state.get('older_requests') and not local_program)
                     if round_context is context_message and (trimmed or focused_history and history_tokens > policy['max_tokens']):
                         packed, recent = compact_context(history_messages, input_limit - request_tokens)
@@ -1581,7 +1586,7 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
         content = AIEngine._strip_dsml(raw_content)
         complete_round = AIEngine._complete_tool_round(finish, calls, offered)
         repair_final = (tool_transcript and (reply_only or not calls)
-                        and not (file_in_progress or program_phase or card_reply or forced_tools)
+                        and not (project_change or file_in_progress or program_phase or card_reply or forced_tools)
                         and finish in ('stop', 'tool_calls', 'length'))
         if ((exercise_only or repair_final) and program_phase not in ('selected', 'repair')
                 and (not complete_round or incomplete_text or not (calls or content))):
@@ -1729,6 +1734,8 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
             raise ULRTurnUnavailable('本轮请提交已开放的组合指令。')
         calls = distinct_batch_calls(calls, {'get_practice_questions', PRACTICE_NAME})
         call_names = [call.get('function', {}).get('name') for call in calls]
+        if call_names.count('find_learning_tools') > 1:
+            raise ULRTurnUnavailable('请单独提交工具查询或组合指令。')
         if (len(calls) == 2 and set(call_names) == {'find_learning_tools', 'get_practice_questions'}
                 and initial_group == 'practice' and not require_plan
                 and any(tool['function']['name'] == 'get_practice_questions' for tool in offered)

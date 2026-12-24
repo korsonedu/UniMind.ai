@@ -124,6 +124,8 @@ class ULRObservationSmoke(TransactionTestCase):
         name = 'plan_learning_project'
         args = self.plan_arguments
         freezes = []
+        # Exercise the model reply after preparation, outside the direct plan receipt path.
+        request = '请为我的学习目标制定阶段计划，等我确认。'
 
         def provider(messages, **kwargs):
             if messages[-1]['role'] == 'user':
@@ -136,15 +138,15 @@ class ULRObservationSmoke(TransactionTestCase):
         with patch.object(AIEngine, 'call_provider', side_effect=provider) as model, \
                 patch.object(teaching_sidecar, 'current_bundle', wraps=teaching_sidecar.current_bundle) as bundle:
             with self.assertRaises(ulr_runtime.ULRTurnUnavailable):
-                self.ask('请制定一份学习计划，等我确认。')
+                self.ask(request)
             self.assertFalse(AIChatMessage.objects.filter(user=self.user).exists())
             client = APIClient()
             client.force_authenticate(self.user)
             recovery = client.get(f'/api/ai/chat-requests/{self.request_id}/').data
             self.assertEqual(recovery['status'], 'failed')
             self.assertNotIn('rsi_sidecar', recovery['response'])
-            reply = self.ask('请制定一份学习计划，等我确认。')
-            self.assertEqual(self.ask('请制定一份学习计划，等我确认。'), reply)
+            reply = self.ask(request)
+            self.assertEqual(self.ask(request), reply)
             self.assertEqual(model.call_count, 4)
             bundle.assert_called_once()
         self.assertEqual(freezes, [self.trigger().metadata['rsi_sidecar']] * 2)
