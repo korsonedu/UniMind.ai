@@ -157,8 +157,13 @@ def _embedding_scores(query, chunks):
     # The shared embedding client has a localhost default. Workbench needs an explicit opt-in.
     if not os.getenv('AI_EMBEDDING_BASE_URL', '').strip() or not chunks:
         return {}
+    from ai_engine.circuit_breaker import AICircuitBreaker, CircuitBreakerError
     from ai_engine.tool_router import _call_embedding_api, _cosine_similarity
 
+    try:
+        probe = AICircuitBreaker.check('workbench.embedding', probe_timeout=5)
+    except CircuitBreakerError:
+        return {}
     try:
         query_vector, *vectors = _call_embedding_api(
             [query[:500], *(f'{chunk.heading}\n{chunk.content[:1800]}' for chunk in chunks)],
@@ -170,9 +175,11 @@ def _embedding_scores(query, chunks):
         scores = [_cosine_similarity(query_vector, vector) for vector in vectors]
         if not all(math.isfinite(score) for score in scores):
             raise ValueError('Non-finite workbench embedding scores')
+        AICircuitBreaker.record_success('workbench.embedding', probe=probe)
         return {chunk.pk: score for chunk, score in zip(chunks, scores)}
-    except (httpx.HTTPError, ValueError, TypeError, KeyError):
-        logger.warning('Workbench embeddings unavailable for this search')
+    except (httpx.HTTPError, ValueError, TypeError, KeyError) as exc:
+        AICircuitBreaker.record_failure('workbench.embedding', probe=probe)
+        logger.warning('Workbench embeddings unavailable for this search: %s', type(exc).__name__)
         return {}
 
 
@@ -188,6 +195,7 @@ class WorkbenchGrounding:
             key: pk for pk, alias in self.aliases.items() for key in (alias, str(pk))
         }
         self.citation_registry = {}
+        self.embedding_unavailable = False
 
     @property
     def source_versions(self):
@@ -254,7 +262,8 @@ class WorkbenchGrounding:
         for group in self.chunks_by_source.values():
             if group and len(candidates) < 3 * RETRIEVAL_LIMIT and group[0].pk in scores:
                 candidates[group[0].pk] = group[0]
-        semantic = _embedding_scores(query, list(candidates.values()))
+        semantic = {} if self.embedding_unavailable else _embedding_scores(query, list(candidates.values()))
+        self.embedding_unavailable = not semantic
         if semantic:
             maximum = max(scores.values()) or 1
             ranked.sort(key=lambda chunk: -(

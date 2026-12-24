@@ -1446,7 +1446,7 @@ def test_ulr_reviews_saved_ordinary_exam_without_dsh(auth_client, user, settings
 
 
 @pytest.mark.django_db(transaction=True)
-@pytest.mark.parametrize('mode', ['complete', 'change_point', 'change_prompt', 'lookup_first', 'repair_range', 'repair_filters'])
+@pytest.mark.parametrize('mode', ['complete', 'mixed', 'change_point', 'change_prompt', 'lookup_first', 'repair_range', 'repair_filters'])
 def test_ulr_binds_ordinary_practice_cards(auth_client, user, settings, mode):
     from ai_assistant.services.memory_system import MemorySystem
     from quizzes.models import PracticeSubmission, QuizExam
@@ -1475,6 +1475,9 @@ def test_ulr_binds_ordinary_practice_cards(auth_client, user, settings, mode):
             assert name in {entry['function']['name'] for entry in kwargs['tools']}
             result = {'tool_calls': [{'id': name, 'type': 'function',
                 'function': {'name': name, 'arguments': json.dumps(args)}}]}
+            if mode == 'mixed' and not receipts:
+                result['tool_calls'].append({'id': 'find', 'type': 'function', 'function': {
+                    'name': 'find_learning_tools', 'arguments': '{"group":"practice"}'}})
             return {'choices': [{'finish_reason': 'tool_calls', 'message': result}]}
         if mode == 'change_point':
             Question.objects.filter(pk=question.pk).update(knowledge_point=None)

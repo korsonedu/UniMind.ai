@@ -302,6 +302,48 @@ def test_ulr_grounding_preserves_selection_tools_and_receipt(
     assert model.call_count == 2
 
 
+def test_workbench_repairs_final_reply_without_replaying_tools(auth_client, bot, project, materials, settings, tmp_path, monkeypatch):
+    settings.UNIMIND_LEARNING_RUNTIME = 'ulr'
+    settings.UNIMIND_DSH_STATE_DIR = str(tmp_path)
+    settings.UNIMIND_CONTENT_INSTITUTION_ID = 'global'
+    monkeypatch.setattr('ai_assistant.services.dsh_xiaoyu.schedule_conversation_title', Mock())
+    selected = materials[0]
+    payload = chat_payload(bot, project, workbench_source_ids=[str(selected.source_id)])
+    settings.UNIMIND_LEARNING_EXPERIMENTS_ENABLED = True
+    calls = [('find_learning_tools', {'group': 'authoring'}), ('unknown', {}),
+             ('read_workbench_source_chunks', {}), ('read_workbench_source_chunks', {'source_id': 'S1'}),
+             ('search_workbench_sources', {'query': '原始存款'})]
+
+    def answer(messages, tools, **kwargs):
+        index = model.call_count - 1
+        if index == 1:
+            assert json.loads(messages[-1]['content'])['group'] == 'authoring'
+        if index == 2:
+            assert 'read_workbench_source_chunks' in json.loads(messages[-1]['content'])['error']['available']
+        if index == 3:
+            assert json.loads(messages[-1]['content'])['source_ids'] == ['S1']
+        if index < len(calls):
+            name, args = calls[index]
+            assert name == 'unknown' or name in {tool['function']['name'] for tool in tools}
+            return {'choices': [{'finish_reason': 'tool_calls', 'message': {'tool_calls': [{
+                'id': str(index), 'type': 'function', 'function': {'name': name, 'arguments': json.dumps(args)},
+            }]}}]}
+        if index == len(calls):
+            assert kwargs['tool_choice'] == 'none'
+            content = '<function_calls><invoke name="unknown"></invoke></function_calls>'
+        else:
+            assert not tools and selected.content in str(messages)
+            content = '原始存款产生派生存款[S1#C0]。'
+        return {'choices': [{'finish_reason': 'stop', 'message': {'content': content}}]}
+
+    model = Mock(side_effect=answer)
+    monkeypatch.setattr(AIEngine, 'call_provider', model)
+    response = auth_client.post('/api/ai/chat/stream/', payload, format='json')
+    done = asyncio.run(stream_events(response))[-1]
+    assert done.get('engine') == 'ulr' and model.call_count == 7
+    assert done['metadata']['workbench_citations'][0]['chunk_id'] == selected.pk
+
+
 def test_large_corpus_search_and_tool_only_citation(auth_client, bot, project, monkeypatch):
     monkeypatch.delenv('AI_EMBEDDING_BASE_URL', raising=False)
     embedding = Mock(side_effect=AssertionError('unconfigured embedding'))
@@ -515,6 +557,19 @@ def test_search_tool_caps_results_and_transcript_references_to_visible_excerpts(
     assert 'inline_references' not in row
     citation, = extract_workbench_citations(f'见字幕[{key}T3]', grounding.citation_registry)
     assert (citation['quote'], citation['start_seconds']) == ('needle', 2)
+
+
+def test_workbench_skips_repeated_embedding_timeouts(project, monkeypatch):
+    import httpx
+
+    monkeypatch.setenv('AI_EMBEDDING_BASE_URL', 'http://127.0.0.1:1234/v1')
+    add_chunk(add_source(project, '教材'), 0, '存款准备金与货币乘数')
+    embedding = Mock(side_effect=httpx.ReadTimeout('timeout'))
+    monkeypatch.setattr('ai_engine.tool_router._call_embedding_api', embedding)
+    turn = WorkbenchGrounding(project, active_sources(project))
+    for query in ('准备金', '货币乘数'):
+        assert turn.search_workbench_sources(query)['chunks']
+    embedding.assert_called_once()
 
 
 def test_configured_embeddings_add_semantic_matches(project, monkeypatch):
