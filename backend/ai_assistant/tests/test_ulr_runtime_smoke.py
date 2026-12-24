@@ -1007,9 +1007,9 @@ def seed_long_history(user, bot, turns=8):
 
 
 @pytest.mark.django_db(transaction=True)
-@pytest.mark.parametrize(('with_visual', 'tight'), [(False, False), (True, False), (False, True)])
+@pytest.mark.parametrize(('with_visual', 'budget'), [(False, None), (True, None), (False, 40000), (False, 78000)])
 def test_ulr_fits_long_history_without_dropping_the_question_or_notes(
-        auth_client, user, settings, with_visual, tight, monkeypatch):
+        auth_client, user, settings, with_visual, budget, monkeypatch):
     from ai_assistant.services.dsh_xiaoyu import task_context, task_context_data
 
     settings.UNIMIND_LEARNING_RUNTIME = 'ulr'
@@ -1023,9 +1023,13 @@ def test_ulr_fits_long_history_without_dropping_the_question_or_notes(
     monkeypatch.delenv('AI_VISION_BASE_URL', raising=False)
     conversation, note_ids = seed_long_history(user, bot, turns=48)
     message = LONG_HISTORY_QUESTION + '续' * 1600
-    if tight:
-        monkeypatch.setattr('ai_assistant.services.runtime.ulr_runtime.chat_input_budget', lambda *args: 40000)
+    if budget:
+        monkeypatch.setattr('ai_assistant.services.runtime.ulr_runtime.chat_input_budget', lambda *args: budget)
         message = '请回忆第 3 轮我说的例子。'
+        if budget == 78000:
+            monkeypatch.setattr('ai_assistant.services.runtime.ulr_history.DEEPSEEK_CONTEXT_TOKENS', 85000)
+            settings.UNIMIND_LEARNING_MEMORY_CONNECTORS = False
+            message = '请按更正后的时间继续。'
     image_uri = 'data:image/jpeg;base64,'
     course_visual = [{'type': 'image_url', 'image_url': {'url': image_uri + 'YQAA' * 4000}}]
     expected_question = [{'type': 'text', 'text': message}, *course_visual] if with_visual else message
@@ -1041,10 +1045,15 @@ def test_ulr_fits_long_history_without_dropping_the_question_or_notes(
         history = messages[1:-2]
         complete = list(AIChatMessage.objects.filter(conversation_id=conversation.conversation_id, pk__lt=current.pk)
                         .order_by('pk').values('role', 'content'))
-        if tight:
+        if budget:
+            from ai_engine.config import chat_tokens
+            assert chat_tokens({'messages': messages, 'tools': kwargs['tools']}) <= budget
             assert 2 <= len(history) < len(complete) and history[-2:] == complete[-2:]
             retained = [item['text'] for item in context['earlier_requests']]
             assert complete[4]['content'] in retained and complete[0]['content'] in retained
+            if budget == 78000:
+                assert retained + [row['content'] for row in history if row['role'] == 'user'] == [
+                    row['content'] for row in complete if row['role'] == 'user']
         else:
             assert len(complete) == 96 and history == complete
             assert LONG_HISTORY_ANCHOR in history[7]['content']
@@ -2429,7 +2438,9 @@ def test_ulr_checks_course_scope_before_model_use_and_publication(auth_client, u
 
 
 @pytest.mark.django_db(transaction=True)
-def test_ulr_project_plan_commits_with_the_answer_and_still_requires_confirmation(auth_client, user, settings, tmp_path):
+@pytest.mark.parametrize('long_history', [False, True])
+def test_ulr_project_plan_commits_with_the_answer_and_still_requires_confirmation(
+        auth_client, user, settings, tmp_path, monkeypatch, long_history):
     from ai_engine.service import AICallError
 
     settings.DEBUG = settings.UNIMIND_ULR_PROTOTYPE = True
@@ -2440,7 +2451,13 @@ def test_ulr_project_plan_commits_with_the_answer_and_still_requires_confirmatio
     bot, _ = Bot.objects.get_or_create(is_xiaoyu=True, defaults={'name': '小宇'})
     project = ConversationProject.objects.create(user=user, name='合成阶段计划')
     state = ProjectLearning.objects.create(project=project, planning_enabled=True)
-    conversation = Conversation.objects.create(user=user, bot=bot, project=project, conversation_id=uuid4())
+    if long_history:
+        monkeypatch.setattr('ai_assistant.services.runtime.ulr_runtime.chat_input_budget', lambda *args: 78000)
+        conversation, _ = seed_long_history(user, bot, turns=40)
+        conversation.project = project
+        conversation.save(update_fields=['project'])
+    else:
+        conversation = Conversation.objects.create(user=user, bot=bot, project=project, conversation_id=uuid4())
     plan = {'goal': '解释折现率', 'deadline': None, 'weekly_minutes': 30, 'stages': [
         {'id': 'topic', 'title': '折现率', 'outcome': '解释要求回报', 'task': '做一道题',
          'prerequisites': [], 'sources': []}]}
@@ -2450,9 +2467,12 @@ def test_ulr_project_plan_commits_with_the_answer_and_still_requires_confirmatio
             'message': '请制定一份折现率的阶段计划，等我确认。'}
     reject = True
     revisions_when_model_replies = []
+    history_prefix = []
 
     def model(messages, **kwargs):
         if messages[-1]['role'] == 'tool':
+            if long_history:
+                assert turn_prefill(messages)[1:-2] == history_prefix
             state.refresh_from_db()
             revisions_when_model_replies.append(state.revision)
             if reject:
@@ -2461,6 +2481,9 @@ def test_ulr_project_plan_commits_with_the_answer_and_still_requires_confirmatio
             assert receipt['phase'] == 'prepared' and receipt['pending_plan'] is True
             kwargs['on_text']('方案已准备，请确认。')
             return {'choices': [{'finish_reason': 'stop', 'message': {'content': '方案已准备，请确认。'}}]}
+        if long_history:
+            history_prefix[:] = messages[1:-2]
+            assert history_prefix and turn_context(messages)['earlier_requests']
         assert 'plan_learning_project' in {tool['function']['name'] for tool in kwargs['tools']}
         return {'choices': [{'finish_reason': 'tool_calls', 'message': {'tool_calls': [{
             'id': 'plan', 'type': 'function', 'function': {'name': 'plan_learning_project', 'arguments': json.dumps(args)},

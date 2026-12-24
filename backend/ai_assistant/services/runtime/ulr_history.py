@@ -304,19 +304,27 @@ def scoped_history_window(user, current, note_versions, *, include_continuation=
     recent = []
     evicted = False
     remaining = DEEPSEEK_CONTEXT_TOKENS
+    full_count = None
     candidates = history.order_by('-timestamp', '-pk').values(
         'pk', 'timestamp', 'role', 'content', engine=F('metadata__engine'), **fields)
     with closing(candidates.iterator(chunk_size=64)) as stream:
         for row in stream:
             if remaining <= 0 and recent[-1]['role'] == 'user':
-                evicted = True
-                break
+                if turn_state is None or full_count is not None:
+                    evicted = True
+                    break
+                # Keep a bounded older layer of requests, retaining reply provenance for authorization.
+                full_count = len(recent)
+                remaining = DEEPSEEK_CONTEXT_TOKENS
+            if full_count is not None and row['role'] == 'assistant':
+                row['content'] = ''
             recent.append(row)
             remaining -= chat_tokens(row['content']) + 2
     window = recent[::-1]
     window_ids = {row['pk'] for row in window}
     requested = _referenced_user_turn(history, (current.timestamp, current.pk), recall_message)
-    referenced_source = f'message:{requested}' if evicted and requested and requested not in window_ids else None
+    compact_ids = {row['pk'] for row in recent[full_count:]} if full_count is not None else set()
+    referenced_source = f'message:{requested}' if requested and (requested in compact_ids or evicted and requested not in window_ids) else None
     project_id = conversation_project_id(user, current.conversation_id)
     workbench_ids = {pk for row in recent for pk in (row['sources'] or {}).get('workbench_sources', ())}
     workbench_versions = current_workbench_source_versions(user, project_id, workbench_ids)
@@ -435,8 +443,12 @@ def scoped_history_window(user, current, note_versions, *, include_continuation=
                     or action.get('url', '').strip() != current.content.strip()):
                 raise ValidationError({'error': '该选项与原答复不符，请重新选择。'})
             turn_state['selected_option'] = {key: choice.get(key, '') for key in ('title', 'description')}
+        if compact_ids:
+            turn_state['older_requests'] = {row['pk']: row['content'] for row, *_ in rows
+                                            if row['pk'] in compact_ids and row['role'] == 'user'}
+            rows = [entry for entry in rows if entry[0]['pk'] not in compact_ids]
         turn_state['history_ids'] = [row['pk'] for row, *_ in rows]
         turn_state['requested_id'] = requested
     for row, *_ in rows:
         row.pop('pk')
-    return rows, evicted, referenced_source
+    return rows, evicted or bool(compact_ids), referenced_source

@@ -88,6 +88,27 @@ def test_ulr_reads_only_explicit_evicted_user_turn_with_current_source_permissio
     assert read_referenced_user_turn(user, source, claims, version) is None
 
 
+@pytest.mark.django_db
+def test_older_request_layer_excludes_revoked_exchanges(user, monkeypatch):
+    monkeypatch.setattr('ai_assistant.services.runtime.ulr_history.DEEPSEEK_CONTEXT_TOKENS', 100)
+    scope = {'user': user, 'conversation_id': uuid4()}
+    first = AIChatMessage.objects.create(**scope, role='user', content='每周 120 分钟')
+    AIChatMessage.objects.create(**scope, role='assistant', content='收到')
+    withdrawn = AIChatMessage.objects.create(**scope, role='user', content='撤回笔记的问题')
+    AIChatMessage.objects.create(**scope, role='assistant', content='笔记内容', metadata={
+        'engine': 'ulr', 'learning_turn': {'completed': True, 'message_id': withdrawn.pk},
+        'ulr_context_sources': {'notes': [[123, 1]], 'question_answers': []}})
+    update = AIChatMessage.objects.create(**scope, role='user', content='改成每周 84 分钟')
+    AIChatMessage.objects.create(**scope, role='assistant', content='已修改')
+    AIChatMessage.objects.create(**scope, role='user', content='最近一轮')
+    AIChatMessage.objects.create(**scope, role='assistant', content='答' * 130)
+    current = AIChatMessage.objects.create(**scope, role='user', content='继续')
+    state = {}
+    history, evicted, _ = scoped_history_window(user, current, set(), turn_state=state)
+    assert evicted and len(history) == 2
+    assert list(state['older_requests'].items()) == [(first.pk, first.content), (update.pk, update.content)]
+
+
 def test_history_budget_keeps_complete_recent_turn_and_references_the_omitted_middle():
     history = [{'role': 'user', 'content': '上一轮'}, {'role': 'assistant', 'content': '开头' + '中' * 8000 + '结尾'},
                {'role': 'user', 'content': '甲' * 1200 + '不要提醒'}, {'role': 'assistant', 'content': '乙' * 3000}]

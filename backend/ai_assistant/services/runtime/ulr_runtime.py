@@ -1047,38 +1047,58 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
             '到最后一步时沿用原要求和例子，一句收束即结束。正文严格只包含当前步，任何一步都无需确认、'
             '另提新练习、新例子、其他主题或额外的下一轮请求。')
 
+    reply_budget = None
+
     def compact_context(visible, spare):
-        # Keep only authorized student requests. Never displace the latest exchange or a tool receipt.
+        nonlocal reply_budget
+        # Reserve the last exchange. Keep student requests in order before restoring older replies.
         ids = turn_state['history_ids']
-        wanted = (turn_state.get('requested_id'), (continuation or {}).get('origin_message_id'),
-                  ids[0] if ids and not history_window_evicted else None)
-        start = len(full_history) - len(visible)
-        latest = next((i for i in reversed(range(len(visible))) if visible[i]['role'] == 'user'), 0)
-        room = spare + sum(chat_tokens(row) for row in visible[:latest]) + chat_tokens(context_message)
-        instructions = list(model_context['instructions'])
+        offset = len(full_history) - len(visible)
+        cut = next((i for i in reversed(range(len(visible))) if visible[i]['role'] == 'user'), 0)
+        instructions = [*model_context['instructions'],
+            '历史已节选。earlier_requests 按时间排列，早于近期完整对话。以之后的更正为准。'
+            '没有找到时说明当前看不到，不要断言学生从未提过。']
         if can_read_history and history_window_notice not in instructions:
             instructions.append(history_window_notice)
-        packed = None
-        if instructions != model_context['instructions']:
-            notice = readonly_message({**model_context, 'instructions': instructions})
-            if chat_tokens(notice) <= room:
-                packed = notice
-        instructions.append('earlier_requests 是较早的提问，仅供核对。以之后的更正和本轮请求为准。')
-        earlier = []
-        for pk in dict.fromkeys(wanted):
-            if pk is None or pk not in ids:
+        data = {**model_context, 'instructions': instructions, 'earlier_requests': []}
+        room = spare + chat_tokens(context_message) - chat_tokens(readonly_message(data))
+        costs = [chat_tokens(row) + 2 for row in visible[:cut]]
+        room += sum(costs)
+        if room < 0:
+            return context_message, visible
+        older = turn_state.get('older_requests', {})
+        candidates = {pk: (i, text) for i, (pk, text) in enumerate(older.items(), -len(older))}
+        candidates.update({ids[i]: (i, full_history[i]['content']) for i in range(offset + cut)
+                           if full_history[i]['role'] == 'user'})
+        priority = (turn_state.get('requested_id'), (continuation or {}).get('origin_message_id'),
+                    next(iter(candidates), None))
+        earlier = {}
+        for pk in dict.fromkeys((*priority, *reversed(candidates))):
+            if pk not in candidates:
                 continue
-            i = ids.index(pk)
-            row = full_history[i]
-            if row['role'] != 'user' or (i >= start and row == visible[i - start]):
+            i, text = candidates[pk]
+            if pk == turn_state.get('requested_id') and 'referenced_user_turn' in model_context:
                 continue
-            item = {'text': row['content'], **({'source': f'message:{pk}'} if can_read_history else {})}
-            candidate = readonly_message({**model_context, 'instructions': instructions,
-                                          'earlier_requests': [*earlier, item]})
-            if chat_tokens(candidate) <= room:
-                earlier.append(item)
-                packed = candidate
-        return packed
+            item = {'text': text, **({'source': f'message:{pk}'} if can_read_history else {})}
+            cost = chat_tokens(json.dumps(item, ensure_ascii=False)) + 2
+            if cost <= room:
+                earlier[i] = item, cost
+                room -= cost
+        # Leave space for tool receipts so successive calls can reuse the same history prefix.
+        if reply_budget is None:
+            reply_budget = room - min(room // 10, policy['max_tokens'])
+        room = min(room, reply_budget)
+        for start in reversed(range(cut)):
+            if visible[start]['role'] != 'user':
+                continue
+            extra = sum(costs[start:cut]) - earlier.get(offset + start, (None, 0))[1]
+            if extra > room:
+                break
+            earlier.pop(offset + start, None)
+            room -= extra
+            cut = start
+        data['earlier_requests'] = [earlier[i][0] for i in sorted(earlier)]
+        return readonly_message(data), visible[cut:]
 
     def pack_request(prefix, tail, schemas):
         # Charge tools, reasoning, receipts and the current question before considering history.
@@ -1269,10 +1289,15 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
                 request_messages, history_messages, request_tokens = pack_request(
                     prefix_messages, [round_context, budget_question, *transcript], provider_tools)
                 if request_tokens <= input_limit:
-                    if history_messages != full_history and round_context is context_message:
-                        if packed := compact_context(history_messages, input_limit - request_tokens):
-                            round_context = packed
-                            continue
+                    if round_context is context_message and (history_messages != full_history
+                            or turn_state.get('older_requests') and not local_program):
+                        packed, recent = compact_context(history_messages, input_limit - request_tokens)
+                        if packed is not context_message:
+                            tail = request_messages[len(prefix_messages) + len(history_messages) + 1:]
+                            candidate = [*prefix_messages, *recent, packed, *tail]
+                            cost = chat_tokens({'messages': candidate, 'tools': provider_tools})
+                            if cost <= input_limit:
+                                request_messages, history_messages, request_tokens = candidate, recent, cost
                     request_messages[len(prefix_messages) + len(history_messages) + 1] = question
                     break
                 if document_receipt and not needs_save:
