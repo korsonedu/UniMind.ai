@@ -2438,6 +2438,79 @@ def test_ulr_checks_course_scope_before_model_use_and_publication(auth_client, u
 
 
 @pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize('revoke', [False, True])
+def test_ulr_guided_history_budget_and_explicit_expansion(auth_client, user, settings, revoke):
+    from ai_engine.config import chat_tokens
+    from ai_assistant.services.runtime.ulr_continuation import continuation_intent
+
+    for text in ('继续学习？', '我们接着上次的进度学吧', '按计划带我做下一步', 'Pick up where we left off.'):
+        assert continuation_intent(text) == 'resume'
+    assert continuation_intent('刚才讲到哪里了？') == 'recent'
+    for text in ('先不继续学习', '继续，但改成每周三次', '继续对比第一次和最后一次的记录'):
+        assert not continuation_intent(text)
+
+    settings.UNIMIND_LEARNING_RUNTIME = 'ulr'
+    settings.UNIMIND_CONTENT_INSTITUTION_ID = 'global'
+    settings.UNIMIND_SDTM_TASK_MEMORY_MODE = 'active'
+    settings.UNIMIND_LEARNING_MEMORY_CONNECTORS = True
+    CourseStudentStatus.objects.create(user=user, is_course_student=True)
+    WeeklyAIQuotaConfig.objects.update_or_create(pk=1, defaults={'course_calls': 30})
+    bot, _ = Bot.objects.get_or_create(is_xiaoyu=True, defaults={'name': '小宇'})
+    project = ConversationProject.objects.create(user=user, name='摄影')
+    state = ProjectLearning.objects.create(project=project, status='active', planning_enabled=True,
+        plan={'goal': '掌握构图', 'weekly_minutes': 84, 'stages': [
+            {'id': 'light', 'title': '侧光', 'task': '窗边实拍', 'outcome': '判断明暗'}]},
+        current_stage='light', next_action='窗边实拍')
+    cid = uuid4()
+    Conversation.objects.create(user=user, bot=bot, project=project, conversation_id=cid)
+    requests = {0: '只用手机，不联网。', 20: '贯穿项目的规则是左上角留白。', 40: '时间改成每周84分钟。'}
+    rows = []
+    for i in range(140):
+        for role, text in [('user', requests.get(i, f'拍摄记录{i}。' + '说明' * 35)),
+                           ('assistant', '原例中的旧镜头' if i == 20 else '拍摄建议' * 80)]:
+            rows.append(AIChatMessage(user=user, bot=bot, conversation_id=cid, role=role, content=text))
+    AIChatMessage.objects.bulk_create(rows)
+
+    def model(messages, **kwargs):
+        names = {t['function']['name'] for t in kwargs['tools']}
+        if messages[-1]['role'] == 'user':
+            assert {'find_learning_tools', 'read_learning_source'} <= names
+            assert 'plan_learning_project' not in names
+            context = turn_context(messages)
+            assert context['learning_snapshot']['weekly_minutes'] == 84
+            earlier = context['earlier_requests']
+            assert all({'source': f'message:{rows[2*i].pk}', 'text': text} in earlier for i, text in requests.items())
+            assert '原例中的旧镜头' not in str(messages)
+            assert chat_tokens({'messages': messages, 'tools': kwargs['tools']}) < 40000
+            if revoke:
+                ProjectLearning.objects.filter(pk=state.pk).update(planning_enabled=False)
+            return {'choices': [{'finish_reason': 'tool_calls', 'message': {'tool_calls': [{
+                'id': 'expand', 'type': 'function', 'function': {'name': 'find_learning_tools',
+                    'arguments': json.dumps({'group': 'history'})},
+            }]}}]}
+        assert messages[-1]['tool_call_id'] == 'expand'
+        discovery = next(t['function'] for t in kwargs['tools'] if t['function']['name'] == 'find_learning_tools')
+        assert 'history' not in discovery['parameters']['properties']['group']['enum']
+        assert '原例中的旧镜头' in str(messages)
+        return {'choices': [{'finish_reason': 'stop', 'message': {'content': '从窗边实拍继续。'}}]}
+
+    async def consume(response):
+        return [json.loads(frame[6:]) async for frame in response.streaming_content if frame.startswith(b'data: ')][-1]
+
+    with patch('ai_engine.service.AIEngine.call_provider', side_effect=model) as provider:
+        result = async_to_sync(consume)(auth_client.post('/api/ai/chat/stream/', {
+            'bot_id': bot.pk, 'conversation_id': str(cid), 'request_id': str(uuid4()), 'message': '我们接着上次的进度学吧',
+        }, format='json'))
+        if revoke:
+            assert result['is_error'] and provider.call_count == 1
+        else:
+            assert result['full_content'] == '从窗边实拍继续。'
+            assert provider.call_count == 2
+    state.refresh_from_db()
+    assert state.revision == 0 and not state.pending_plan
+
+
+@pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize('long_history', [False, True])
 def test_ulr_project_plan_commits_with_the_answer_and_still_requires_confirmation(
         auth_client, user, settings, tmp_path, monkeypatch, long_history):

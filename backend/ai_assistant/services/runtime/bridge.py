@@ -316,7 +316,15 @@ def build_context(user, message, recent_messages=None, chat_context=None, *, ulr
                     progress = project['task_progress']
                     learning['next_action'] = progress['next_action'] or project['next_action']
                     learning['feedback'] = progress['feedback'] or project['feedback']
-                    learning['guidance_status'] = project['teaching_guidance']['status']
+                    guidance = project['teaching_guidance']
+                    learning['guidance_status'] = guidance['status']
+                    if guidance.get('stalled'):
+                        learning['stalled'] = True
+                    task = next((t for t in project['tasks'] if str(t['id']) == learning['active_task_id']), None)
+                    if task and task['status'] != 'unavailable':
+                        learning['active_task'] = {k: task[k] for k in ('title', 'status', 'purpose', 'assistance') if k in task}
+                    if project.get('next_checks'):
+                        learning['next_checks'] = project['next_checks'][:3]
             if activity := project.get('viewed_activity'):
                 viewed = {key: activity[key] for key in ('kind', 'version_id', 'node_id', 'targets', 'stage_id', 'block_id', 'block') if key in activity}
                 if activity['kind'] == 'task':

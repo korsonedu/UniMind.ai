@@ -40,10 +40,32 @@ def short_reply(message):
     return unicodedata.normalize('NFKC', message).strip().rstrip('。.!').strip().casefold()
 
 
+# Recognize a standalone request to advance an existing activity. Extra instructions
+# (change, compare, quit, confirm, etc.) must go through normal interpretation.
+RESUME = re.compile(
+    r'(?:(?:那就|那|请|麻烦|咱们|我们|帮我|带我)\s*){0,3}'
+    r'(?:(?:按(?:照)?(?:原来|之前|当前|学习|原)?(?:的)?(?:计划|进度)|从(?:刚才|上次)(?:停下的地方|的进度)?)\s*)?'
+    r'(?:继续|接着|往下|进入|带我做|开始|进行)'
+    r'(?:(?:刚才|上次|之前|当前)的?(?:内容|进度|任务|课程|学习|练习|计划)?)?'
+    r'(?:往下|带我)?(?:学(?:习)?|讲(?:解)?|做|练(?:习)?|来|走|下一步|下一节|下去|讲下去|学下去)?(?:吧|好吗|可以吗)?'
+    r'|(?:please )?(?:resume|continue|go on(?: with)?|carry on(?: with)?|pick up where we left off)'
+    r'(?: (?:my |the )?(?:lesson|plan|learning|studying|course|next step))?(?: please)?')
+RECENT = re.compile(r'(?:(?:我们|我|你)?(?:刚才|刚刚|上次)?(?:学|讲|说|聊|做|进行)到哪(?:里|儿)?了?|where did we (?:stop|leave off))')
+
+
+def continuation_intent(message):
+    text = short_reply(message).rstrip('?…~ ').strip()
+    if text in CONTINUE_REPLIES or RESUME.fullmatch(text):
+        return 'resume'
+    if RECENT.fullmatch(text):
+        return 'recent'
+    return ''
+
+
 def resolve_reply(checkpoint, message):
     reply = short_reply(message)
     if not checkpoint.get('question'):
-        return {'continue': True} if reply in CONTINUE_REPLIES else None
+        return {'continue': True} if continuation_intent(message) == 'resume' else None
     options = checkpoint.get('options', [])
     if options and (match := OPTION_NUMBER.fullmatch(reply)):
         number = int(match[1])

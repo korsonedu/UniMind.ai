@@ -229,11 +229,15 @@ def grouped_tools(allowed, message, recent_messages=None, project=False, *, ulr=
         builders = [tool for name, tool in definitions.items() if name in EXPERIMENT_BUILDERS]
         selected = [*selected[:7 - len(builders)], *builders]
     if groups:
-        selected.append({'type': 'function', 'function': {
-            'name': 'find_learning_tools',
-            'description': '需要的学习能力不在当前工具中时，选择一个分组。它会替换当前分组；其他已取得的结果继续可用。' +
-                           '；'.join(f"{key}：{group['description']}" for key, group in groups.items()),
-            'parameters': {'type': 'object', 'properties': {'group': {'type': 'string', 'enum': list(groups)}},
-                           'required': ['group'], 'additionalProperties': False},
-        }})
+        selected.append(discovery_tool(groups))
     return selected, groups, initial
+
+
+def discovery_tool(groups):
+    return {'type': 'function', 'function': {
+        'name': 'find_learning_tools',
+        'description': '需要的学习能力不在当前工具中时，选择一个分组。它会替换当前分组；其他已取得的结果继续可用。' +
+                       '；'.join(f"{key}：{group['description']}" for key, group in groups.items()),
+        'parameters': {'type': 'object', 'properties': {'group': {'type': 'string', 'enum': list(groups)}},
+                       'required': ['group'], 'additionalProperties': False},
+    }}

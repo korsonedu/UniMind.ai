@@ -179,6 +179,42 @@ class DshMemorySmoke(TestCase):
         self.assertFalse(AgentMemory.objects.exists())
         self.assertFalse(MemoryExtractionLog.objects.exists())
 
+    @override_settings(UNIMIND_SDTM_TASK_MEMORY_MODE='active', UNIMIND_CONTENT_INSTITUTION_ID='global')
+    def test_ulr_scoped_condition_can_be_corrected_retracted_and_restated(self):
+        from ai_assistant.models import ConversationProject
+        from ai_assistant.services.ulr_memory import scoped_conditions
+        CourseStudentStatus.objects.create(user=self.user, is_course_student=True)
+        project = ConversationProject.objects.create(user=self.user, name='摄影')
+        self.conversation.project = project
+        self.conversation.save(update_fields=['project'])
+
+        def update(text, operation='set', existing=None):
+            question = AIChatMessage.objects.create(user=self.user, bot=self.question.bot,
+                conversation_id=self.conversation_id, role='user', content=text)
+            answer = self.answer_for(question)
+            claim = {**self.candidate, 'scope': 'project', 'operation': operation, 'key': '每周时长',
+                     '_existing_id': existing, 'evidence': text.split('。')[-1]}
+            with patch('ai_assistant.services.ulr_memory.run_collector', return_value={'memories': [claim]}) as model:
+                self.assertEqual(extract_answer_memory(question.pk, answer.pk), 1)
+                self.assertEqual(extract_answer_memory(question.pk, answer.pk), 0)
+                model.assert_called_once()
+                prompt = model.call_args.args[0]
+                self.assertIn(question.timestamp.isoformat(), prompt)
+                self.assertIn(claim['evidence'], prompt)
+                if existing:
+                    self.assertIn('每周时长', prompt)
+            return scoped_conditions(fact_snapshot(self.user, project=project))
+
+        update('每周120分钟')
+        pk = AgentMemory.objects.get(user=self.user).pk
+        corrected = update('背景。' * 300 + '更正为每周84分钟', existing=pk)
+        self.assertEqual(corrected['items'][0]['value'], '更正为每周84分钟')
+        self.assertFalse(scoped_conditions(fact_snapshot(self.user)))
+        removed = update('取消原时长限制', 'retract', pk)
+        self.assertFalse(removed['items'])
+        self.assertEqual(removed['unavailable'][0]['status'], 'retracted')
+        self.assertEqual(update('每周120分钟')['items'][0]['value'], '每周120分钟')
+
     def test_ulr_repeated_text_does_not_replace_a_deleted_source(self):
         CourseStudentStatus.objects.create(user=self.user, is_course_student=True)
         question_id, answer_id = self.question.pk, self.answer.pk

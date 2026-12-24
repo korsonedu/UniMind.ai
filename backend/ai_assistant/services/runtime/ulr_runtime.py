@@ -43,13 +43,13 @@ from ai_assistant.services.views.mechanics_scene import SCENE_PROMPT, is_mechani
 from ai_assistant.services.views.cards import learning_path_card
 from ai_assistant.services.views.step_formatting import SOURCE_STEP_TOOLS
 from ai_assistant.services.views.ulr_artifacts import TurnArtifacts
-from ai_assistant.services.runtime.tool_routing import PERSONAL_WRONG_QUESTIONS, ulr_tool_sort_key
+from ai_assistant.services.runtime.tool_routing import PERSONAL_WRONG_QUESTIONS, discovery_tool, ulr_tool_sort_key
 from ai_assistant.services.runtime.ulr_continuation import (
-    ACKNOWLEDGEMENTS, CONTINUE_REPLIES, CONTINUATION_NAME, CONTINUATION_TOOL, checkpoint_question, paced_step, prepare_checkpoint, resolve_reply, short_reply,
+    ACKNOWLEDGEMENTS, CONTINUATION_NAME, CONTINUATION_TOOL, checkpoint_question, continuation_intent, paced_step, prepare_checkpoint, resolve_reply, short_reply,
 )
 from ai_assistant.services.runtime.ulr_grading import grade_probe
 from ai_assistant.services.runtime.ulr_history import (
-    card_question_answers, conversation_project_id, fit_history, native_history_messages,
+    CONSTRAINT_CUE, card_question_answers, conversation_project_id, fit_history, native_history_messages,
     read_referenced_user_turn, require_current_practice_answers, scoped_history_window,
 )
 from ai_assistant.services.runtime.ulr_tool_program import (
@@ -446,7 +446,8 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
     allowed_names = {tool['function']['name'] for tool in available_tools}
     snapshot = turn_context.get('learning_snapshot')
     plain_turn = not (task or quick_qa or lesson_action or current.metadata.get('learning_activity'))
-    resume = plain_turn and not selection and not continuation and short_reply(message) in CONTINUE_REPLIES
+    intent = continuation_intent(message) if plain_turn and not selection else ''
+    resume = intent == 'resume' and not continuation
     if resume and turn_state.get('file_saved') and isinstance(snapshot, dict) and snapshot.get('next_action'):
         text = ('Continue with the document or the current study stage?' if english
                 else '你想接着整理文档，还是继续当前阶段的学习？')
@@ -528,16 +529,40 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
                                        or image_request or turn_state.get('requested_id') or turn_state.get('unavailable'))
     resume_project = (focused_turn and resume and isinstance(snapshot, dict) and snapshot.get('status') == 'active'
                       and snapshot.get('goal') and snapshot.get('next_action'))
+    if (resume_project or resolution or require_plan) and 'resolution' in memory and has_learning_feature(user, 'full.report'):
+        from ai_assistant.services.state.sdtm.ulr_memory import scoped_conditions
+        if conditions := scoped_conditions(memory):
+            turn_context['memory'] = conditions
+            buffer_reply = True
     if resume_project:
         turn_context['instructions'].append(
             '按 learning_snapshot 中已生效的阶段和 next_action 续学，历史讨论不改变正式安排。'
             '若上轮另有明确未完事项，先接续该事项。涉及正式任务详情、进展或写入时先读最新项目。')
+        if snapshot.get('stalled') or snapshot.get('guidance_status') in ('remediate', 'recheck', 'review'):
+            turn_context['instructions'].append(
+                '结合已核验的反馈换个讲法或安排复查。next_checks 仅是复查候选，不据此断言已掌握或未掌握。')
         if not snapshot.get('active_task_id') and snapshot.get('stage_task') == snapshot['next_action']:
             turn_context['instructions'].append(
-                '本轮是接着讲已采用的阶段任务。直接示范第一步，给学生一个能立刻动手的动作。'
-                '已提供当前任务，不重复读取项目、重新规划或自行建测验。确实缺少所需资料再用工具核对。')
+                '当前阶段任务已保存。接着上次的位置，用一个简短示范讲清眼下一个动作，给出判断做对的标准。'
+                '示范完成就直接答复。仅有需要下次接续的新步骤或问题时才保存待续信息，不重复保存已有任务。'
+                '不重复读取项目、重新规划或自行建测验。确实缺少所需资料再用工具核对。')
     # Apply a soft limit only to older replies when the task is known and originals can be reopened.
-    focused_history = focused_turn and can_read_history and (resume_project or resolution or require_plan)
+    focused_history = focused_turn and can_read_history and (resume_project or resolution or require_plan or intent == 'recent')
+    # Keep the full authorized catalog discoverable. Only narrow a known step with a way back to the original.
+    known_step = resume_project or intent == 'recent' or (resolution and resolution.get('continue'))
+    guided = bool(focused_history and discovery and known_step and not (require_plan or pace or direct_interaction))
+    expanded = False
+    if guided:
+        names = {'read_learning_source', 'read_learning_project'}
+        if isinstance(snapshot, dict) and snapshot.get('active_task_id'):
+            names.add(TASK_TOOL)
+        readers = [tool for tool in available_tools if tool['function']['name'] in names]
+        if history_tokens > policy['max_tokens']:
+            groups['history'] = {'tools': readers, 'description': '摘录不足且需要连续原文时，展开本次会话历史。'}
+            discovery = discovery_tool(groups)
+        tools = [*readers, discovery]
+    if intent == 'recent' and focused_turn:
+        turn_context['instructions'].append('只回顾刚才实际讲到的位置。缺少原文时先回读，不自动开始下一步。')
     if can_read_history and referenced_source:
         check_active()
         if previous_turn := read_referenced_user_turn(user, referenced_source, chat_context, memory['version']):
@@ -762,7 +787,7 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
 
     def accept_tool_result(outcome, call):
         nonlocal card_reply, buffer_reply, deadline, next_continuation, experiment_fallback
-        nonlocal experiment_repair, memory_items
+        nonlocal experiment_repair, memory_items, expanded, focused_history, reply_budget, discovery
         nonlocal artifacts, registry, pending_tools, project_change, program_phase, active_program, practice_point, program_repair
         name = outcome.call.name
         submitted = outcome.call.arguments
@@ -902,6 +927,10 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
                 active_program, program_phase = program, 'selected'
             else:
                 pending_tools = groups[result['group']]['tools']
+                if result['group'] == 'history':
+                    expanded, focused_history, reply_budget = True, False, None
+                    del groups['history']
+                    discovery = discovery_tool(groups)
                 if any(tool['function']['name'] in EXPERIMENT_BUILDERS for tool in pending_tools):
                     deadline = max(deadline, started_at + 120)
                 if instructions := prototype_instructions(result['group']):
@@ -986,7 +1015,7 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
                   **({'error': event['error']} if event.get('error') else {})})
 
     def require_current_context():
-        if ((memory_items and not has_learning_feature(user, 'full.report'))
+        if (((memory_items or 'memory' in turn_context) and not has_learning_feature(user, 'full.report'))
                 or context_memory(user, chat_context)['version'] != memory['version']
                 or (permitted_tools(user, chat_context), planning_for_chat(user, chat_context)) != permission_snapshot):
             raise ULRTurnUnavailable('当前学习权限或记忆已变化，请重新提问。')
@@ -1090,7 +1119,10 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
         priority = (turn_state.get('requested_id'), (continuation or {}).get('origin_message_id'),
                     next(iter(candidates), None))
         earlier = {}
-        for pk in dict.fromkeys((*priority, *reversed(candidates))):
+        selective = 'history' in groups
+        signals = {pk: None for pk in reversed(candidates) if CONSTRAINT_CUE.search(candidates[pk][1])} if selective else {}
+        routine_budget = policy['max_tokens']
+        for pk in dict.fromkeys((*priority, *signals, *reversed(candidates))):
             if pk not in candidates:
                 continue
             i, text = candidates[pk]
@@ -1098,6 +1130,10 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
                 continue
             item = {'text': text, **({'source': f'message:{pk}'} if can_read_history else {})}
             cost = chat_tokens(json.dumps(item, ensure_ascii=False)) + 2
+            if selective and pk not in priority and pk not in signals:
+                if cost > routine_budget:
+                    continue
+                routine_budget -= cost
             if cost <= room:
                 earlier[i] = item, cost
                 room -= cost
@@ -1395,6 +1431,14 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
                     reserve = 512 if needs_save and remaining_tokens >= 1024 else 0
                     max_tokens = min(max_tokens, remaining_tokens - reserve)
                 rolling = not standalone_artifact and generation_operation.startswith('assistant.chat.planner')
+                if index and (guided or 'memory' in turn_context):
+                    require_current_context()
+                log_ai_operation('assistant.chat.context', True, (monotonic() - started_at) * 1000, metadata={
+                    'round': index + 1, 'request_tokens': request_tokens, 'limit_tokens': input_limit,
+                    'history_messages': len(history_messages), 'tools_count': len(provider_tools or ()),
+                    'route': 'expanded' if expanded else 'recent' if guided and intent == 'recent' else
+                             'guided' if guided else 'focused' if focused_history else 'standard',
+                })
                 response = AIEngine.call_provider(request_messages, operation=generation_operation,
                     tools=provider_tools, tool_choice=tool_choice,
                     max_tokens=max_tokens, deadline=hard_deadline if rolling else deadline,

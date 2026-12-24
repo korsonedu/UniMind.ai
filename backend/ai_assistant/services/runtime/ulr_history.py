@@ -223,6 +223,13 @@ def native_history_messages(history):
     return messages
 
 
+# Candidates for verbatim evidence only. They never establish facts or permissions.
+CONSTRAINT_CUE = re.compile(
+    r'更正|纠正|改(?:成|为)|作废|取消|撤回|不再|以后|始终|每(?:天|周|次)|只(?:能|用|有|允许)|'
+    r'不得|不要|禁止|不许|不能|必须|务必|限制|原则|规则|约定|要求|偏好|习惯|喜欢|目标|截止|代号|记住|'
+    r'\b(?:instead|correction|always|never|only|must|prefer|weekly|deadline|rule|constraint|no longer|from now on)\b', re.I)
+
+
 def fit_history(messages, available, sources=(), *, measure=chat_tokens):
     """Keep the newest complete exchanges, then excerpt one boundary exchange without changing roles."""
     def size(row):

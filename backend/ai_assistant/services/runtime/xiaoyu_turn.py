@@ -216,6 +216,16 @@ def complete_turn(request, bot, conversation_id, message, emit, *, course_contex
             'trace_id': trace_id,
         }
         observation = runtime_observation.set(obs_state)
+        started = monotonic()
+        committed = False
+        first_text_ms = None
+
+        def emit_ulr(event):
+            nonlocal first_text_ms
+            if first_text_ms is None and event.get('type') == 'text_delta' and event.get('text'):
+                first_text_ms = int((monotonic() - started) * 1000)
+            emit(event)
+
         try:
             with quota_write_lock(), transaction.atomic():
                 conversations.select_for_update().exists()
@@ -323,7 +333,7 @@ def complete_turn(request, bot, conversation_id, message, emit, *, course_contex
                         content, cards, task_id, project_change, artifacts, context_sources = teaching[0], [], None, None, None, {}
                     else:
                         content, cards, task_id, project_change, artifacts, context_sources = run_turn(
-                            user, message, chat_context, emit, source=reservation.pk, check_active=check_active,
+                            user, message, chat_context, emit_ulr, source=reservation.pk, check_active=check_active,
                             workbench=workbench, **folder_options)
                 except AIExecutionCancelled as exc:
                     raise exc.error from None
@@ -483,6 +493,7 @@ def complete_turn(request, bot, conversation_id, message, emit, *, course_contex
                     # The ledger and conversation locks serialize admission through commit.
                     # Stateless turns can release the file lock before exposing the receipt.
                     turn_lock.close()
+            committed = True
             # Auxiliary failures never turn a committed answer into a second paid retry.
             from ai_assistant.services.state.sdtm.memory_core import record_completed_reply
             safely(record_completed_reply, answer)
@@ -528,9 +539,15 @@ def complete_turn(request, bot, conversation_id, message, emit, *, course_contex
                         current.delete()
             raise
         finally:
-            runtime_observation.reset(observation)
-            with quota_write_lock():
-                release_ai_call(reservation)
+            try:
+                if ulr:
+                    log_ai_operation('assistant.chat.turn', committed, (monotonic() - started) * 1000,
+                                     'none' if committed else 'not_committed',
+                                     metadata={'first_text_ms': first_text_ms} if first_text_ms is not None else {})
+            finally:
+                runtime_observation.reset(observation)
+                with quota_write_lock():
+                    release_ai_call(reservation)
 
 
 def validate_message(message, *, ulr):
