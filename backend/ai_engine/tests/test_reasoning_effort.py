@@ -58,10 +58,17 @@ def test_disabled_thinking_still_strips_reasoning_from_history():
     assert 'reasoning_effort' not in body
 
 
-def test_misconception_stream_forwards_reasoning_effort(monkeypatch):
+@pytest.mark.parametrize(('operation', 'host', 'effort', 'expected'), [
+    (OPERATION, 'example.invalid', None, 'low'),
+    ('assistant.chat.planner.learning', 'api.deepseek.com', 'none', None),
+    ('assistant.chat.planner.learning', 'example.invalid', 'none', 'high'),
+    ('assistant.chat.planner.learning', 'api.deepseek.com', None, 'high'),
+])
+def test_stream_reasoning_policy(monkeypatch, operation, host, effort, expected):
     monkeypatch.setenv('AI_MISCONCEPTION_REASONING_EFFORT', 'low')
     monkeypatch.setenv('LLM_API_KEY', 'test-key')
-    monkeypatch.setenv('LLM_BASE_URL', 'https://example.invalid/chat')
+    monkeypatch.setenv('LLM_BASE_URL', f'https://{host}/chat')
+    monkeypatch.setenv('AI_MODEL_CHAT_LEARNING', 'deepseek-flash')
     monkeypatch.setattr('ai_engine.circuit_breaker.AICircuitBreaker.check', Mock())
     monkeypatch.setattr('ai_engine.circuit_breaker.AICircuitBreaker.record_success', Mock())
     monkeypatch.setattr('ai_engine.service.record_ai_operation', Mock())
@@ -75,10 +82,10 @@ def test_misconception_stream_forwards_reasoning_effort(monkeypatch):
     monkeypatch.setattr('ai_engine.service._session.post', post)
 
     chunks = []
-    result = AIEngine.call_provider(MESSAGES, operation=OPERATION, on_text=chunks.append)
+    result = AIEngine.call_provider(MESSAGES, operation=operation, on_text=chunks.append, reasoning_effort=effort)
     assert chunks == ['result']
     assert result['choices'][0]['message']['content'] == 'result'
     request_body = post.call_args.kwargs['json']
     assert request_body['stream'] is True
-    assert request_body['thinking'] == {'type': 'enabled'}
-    assert request_body['reasoning_effort'] == 'low'
+    assert request_body['thinking'] == {'type': 'enabled' if expected else 'disabled'}
+    assert request_body.get('reasoning_effort') == expected

@@ -91,6 +91,7 @@ def test_ulr_plans_from_a_graded_diagnostic(auth_client, user, submitted_diagnos
         assert reference['role'] == 'user'
         prompt = reference['content']
         assert '【项目目标学习】' in prompt
+        assert kwargs.get('reasoning_effort') != 'none'
         assert '单独调用 plan_learning_project 准备计划' in prompt
         assert '当前项目的学习状态' not in messages[0]['content']
         context = json.loads(prompt[prompt.index('\n{') + 1:])

@@ -414,8 +414,11 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
         deadline = started_at + 90
     buffer_reply = bool(review or scoped_sources or memory_items or continuation or image_request)
     permission_snapshot = permitted_tools(user, chat_context), planning_for_chat(user, chat_context)
+    project_rules = []
+    if not exercise_only and context.get('project_policy'):
+        project_rules.append(context['project_policy'])
     if not exercise_only and permission_snapshot[1] and not quick_qa:
-        turn_context['instructions'].append('本轮需要调整项目安排时，读完必要资料后单独调用 plan_learning_project 准备计划，或单独用 '
+        project_rules.append('本轮需要调整项目安排时，读完必要资料后单独调用 plan_learning_project 准备计划，或单独用 '
                    'set_learning_followup 安排跟进、暂停、恢复或结束项目。工具返回准备回执后，简短说明并结束本轮。'
                    '从已选图谱准备学习路径时，单独提交 manage_learning_knowledge 的 from_build。'
                    '\n记录本轮进展后，如需保存或评估策略，使用随后提供的策略工具。'
@@ -533,8 +536,9 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
     can_read_history = 'read_learning_source' in allowed_names
     focused_turn = plain_turn and not (scoped_sources or workbench or course_visual or project_document
                                        or image_request or turn_state.get('requested_id') or turn_state.get('unavailable'))
-    resume_project = (focused_turn and resume and isinstance(snapshot, dict) and snapshot.get('status') == 'active'
+    active_project = (focused_turn and isinstance(snapshot, dict) and snapshot.get('status') == 'active'
                       and snapshot.get('goal') and snapshot.get('next_action'))
+    resume_project = resume and active_project
     if (resume_project or resolution or require_plan) and 'resolution' in memory and has_learning_feature(user, 'full.report'):
         from ai_assistant.services.state.sdtm.ulr_memory import scoped_conditions
         if conditions := scoped_conditions(memory):
@@ -558,17 +562,17 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
         evidence = []
         for pk, entry in comparison:
             _, courses, answers, reviews, transcripts = entry
-            item = {'source': f'message:{pk}', **native_history_messages([entry])[0]}
-            if not item['content']:
+            excerpt = {'source': f'message:{pk}', **native_history_messages([entry])[0]}
+            if not excerpt['content']:
                 # The older request layer deliberately omitted this reply. Reopen only its authorized page.
-                page = read_referenced_user_turn(user, item['source'], chat_context, memory['version'])
+                page = read_referenced_user_turn(user, excerpt['source'], chat_context, memory['version'])
                 if not page:
                     break
-                item['content'] = page['text']
+                excerpt['content'] = page['text']
                 if page.get('next_offset'):
-                    item['next_offset'] = page['next_offset']
+                    excerpt['next_offset'] = page['next_offset']
                 course_ids.update(page['course_dependencies'])
-            evidence.append(item)
+            evidence.append(excerpt)
             course_ids.update(courses)
             question_answers.update(answers)
             practice_reviews.update(reviews)
@@ -592,21 +596,34 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
     # Keep the full authorized catalog discoverable. Only narrow a known step with a way back to the original.
     guided = bool(can_guide and known_step)
     expanded = False
+    direct_step = False
     if guided:
         names = {'read_learning_source', 'read_learning_project'}
         if isinstance(snapshot, dict) and snapshot.get('active_task_id'):
             names.add(TASK_TOOL)
         readers = [tool for tool in available_tools if tool['function']['name'] in names]
-        if (resume_project and not snapshot.get('active_task_id') and not snapshot.get('stalled')
-                and not snapshot.get('pending_plan') and snapshot.get('stage_task') == snapshot['next_action']
+        if (active_project and (resume or intent == 'recent') and not snapshot.get('active_task_id')
+                and not snapshot.get('stalled') and not snapshot.get('pending_plan')
+                and snapshot.get('stage_task') == snapshot['next_action']
                 and snapshot.get('guidance_status') not in ('remediate', 'recheck', 'review')):
             groups['checkpoint'] = {'tools': [CONTINUATION_TOOL], 'description': '另有未完成的新任务时保存待续步骤。'}
+            direct_step = ('project' in groups and not continuation and not snapshot.get('stage_progress')
+                           and not snapshot.get('feedback') and not snapshot.get('next_checks'))
         if history_tokens > policy['max_tokens']:
             groups['history'] = {'tools': readers, 'description': '摘录不足且需要连续原文时，展开本次会话历史。'}
         discovery = discovery_tool(groups)
         tools = [discovery] if records_only and 'recall' in groups else [*readers, discovery]
+    if direct_step:
+        # The current stage is already authorized. Keep the full project reader discoverable for missing details.
+        tools = [tool for tool in tools if tool['function']['name'] != 'read_learning_project']
+        turn_context['instructions'].append(
+            '当前阶段资料已核验。直接依据已给的原文和 learning_snapshot 回答，确需更多项目资料时再发现 project。'
+            '给出操作时，讲清什么保持不变、什么需要改变并检查步骤相容。')
+    else:
+        turn_context['instructions'].extend(project_rules)
     if intent == 'recent' and focused_turn:
-        turn_context['instructions'].append('只回顾刚才实际讲到的位置。缺少原文时先回读，不自动开始下一步。')
+        next_continuation = continuation
+        turn_context['instructions'].append('用一两句话概括上次实际讲到的位置和仍待完成的动作。缺少原文时先回读，不自动开始下一步。')
     if can_read_history and referenced_source:
         check_active()
         if previous_turn := read_referenced_user_turn(user, referenced_source, chat_context, memory['version']):
@@ -1230,6 +1247,8 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
     attempts = Counter()
     remaining_tokens = 49152
     reasoning_effort = 'low' if guided and (intent == 'recent' or records_only) else None
+    if direct_step and generation_operation == 'assistant.chat.planner.learning':
+        reasoning_effort = 'none'
     reasoning_emitted = False
     switched_group = False
     request_limit = policy['max_requests']
@@ -1380,6 +1399,10 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
             if request_tokens > input_limit:
                 raise ULRTurnUnavailable('本轮问题超过可处理范围，请缩短后重试。')
         elif not card_reply and not local_round:
+            if direct_step and index == 1:
+                # Reintroduce the full workflow before interpreting a tool result or taking any project action.
+                model_context['instructions'].extend(project_rules)
+                context_message = readonly_message(model_context)
             if context_message is None:
                 if instructions := prototype_instructions(initial_group):
                     model_context['instructions'].append(instructions)
@@ -1485,6 +1508,7 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
                     require_current_context()
                 log_ai_operation('assistant.chat.context', True, (monotonic() - started_at) * 1000, metadata={
                     'round': index + 1, 'request_tokens': request_tokens, 'limit_tokens': input_limit,
+                    'direct_step': direct_step,
                     'history_messages': len(history_messages), 'tools_count': len(provider_tools or ()),
                     'route': 'expanded' if expanded else 'comparison' if comparing else
                              'recent' if guided and intent == 'recent' else
@@ -1708,7 +1732,9 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
         ]
         outcomes, results = [], []
         offered_names = {tool['function']['name'] for tool in coordinator.tool_definitions}
-        reasoning_effort = None
+        # Preserve the provider's reasoning protocol when replaying calls without reasoning_content.
+        if reasoning_effort != 'none':
+            reasoning_effort = None
         batch_sizes, batch_positions = Counter(call_names), Counter()
         progressed = False
         parts_before = len(draft.data.get('parts', ())) if draft else 0

@@ -353,7 +353,11 @@ def build_context(user, message, recent_messages=None, chat_context=None, *, ulr
             max_requests=6, max_tokens=6144 if ulr else 4096, max_request_bytes=262144,
         )
         if lesson is None:
-            instructions.append((prompt_dir / 'project_learning.txt').read_text())
+            project_policy = (prompt_dir / 'project_learning.txt').read_text()
+            if ulr:
+                context['project_policy'] = project_policy.strip()
+            else:
+                instructions.append(project_policy)
     if ulr:
         context['model_policy'].pop('max_request_bytes')
     if lesson is not None:

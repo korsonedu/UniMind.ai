@@ -741,7 +741,12 @@ class AIEngine:
         credential_source = config.get('credential_source', 'platform')
         platform = credential_source == 'platform'
         if platform and config.get('thinking') and reasoning_effort and config['model'].startswith('deepseek'):
-            config = {**config, 'thinking': reasoning_effort}
+            if reasoning_effort == 'none':
+                if (operation == 'assistant.chat.planner.learning' and config['model'] == 'deepseek-flash'
+                        and urlsplit(config['base_url']).hostname == 'api.deepseek.com'):
+                    config = {**config, 'thinking': None}
+            else:
+                config = {**config, 'thinking': reasoning_effort}
 
         if not config['api_key']:
             msg = "LLM_API_KEY 未设置，AI 调用被跳过。"

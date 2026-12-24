@@ -2475,7 +2475,9 @@ def test_ulr_guided_history_budget_and_explicit_expansion(auth_client, user, set
         names = {t['function']['name'] for t in kwargs['tools']}
         if messages[-1]['role'] == 'user':
             assert {'find_learning_tools', 'read_learning_source'} <= names
-            assert 'plan_learning_project' not in names and 'save_learning_continuation' not in names
+            assert names.isdisjoint({'read_learning_project', 'plan_learning_project', 'save_learning_continuation'})
+            assert kwargs.get('reasoning_effort') == 'none'
+            assert '【项目目标学习】' not in str(messages)
             discovery = next(t['function'] for t in kwargs['tools'] if t['function']['name'] == 'find_learning_tools')
             assert 'checkpoint' in discovery['parameters']['properties']['group']['enum']
             context = turn_context(messages)
@@ -2497,6 +2499,8 @@ def test_ulr_guided_history_budget_and_explicit_expansion(auth_client, user, set
                     'arguments': json.dumps({'goal': '侧光', 'next_step': '查看阴影', 'reply': '从窗边实拍继续。'})},
             }]}}]}
         assert messages[-1]['tool_call_id'] == 'expand'
+        assert '【项目目标学习】' in str(messages)
+        assert kwargs.get('reasoning_effort') == 'none'
         discovery = next(t['function'] for t in kwargs['tools'] if t['function']['name'] == 'find_learning_tools')
         assert 'history' not in discovery['parameters']['properties']['group']['enum']
         assert '原例中的旧镜头' in str(messages)
@@ -2518,6 +2522,14 @@ def test_ulr_guided_history_budget_and_explicit_expansion(auth_client, user, set
             assert result['full_content'] == '从窗边实拍继续。'
             assert provider.call_count == 3
     if not revoke:
+        with patch('ai_engine.service.AIEngine.call_provider', return_value={
+            'choices': [{'finish_reason': 'stop', 'message': {'content': '刚才在看窗边侧光。'}}]
+        }) as provider:
+            result = async_to_sync(consume)(auth_client.post('/api/ai/chat/stream/', {
+                'bot_id': bot.pk, 'conversation_id': str(cid), 'request_id': str(uuid4()), 'message': '刚才讲到哪里了？',
+            }, format='json'))
+            assert provider.call_args.kwargs.get('reasoning_effort') != 'none'
+            assert AIChatMessage.objects.get(pk=result['message_id']).metadata['ulr_continuation']['next_step'] == '查看阴影'
         for message, indices in [('对比第一次和最后一次的拍摄记录。', [2, 278]),
                                  ('请比较第 41 轮和第 21 轮', [80, 81, 40, 41])]:
             with patch('ai_engine.service.AIEngine.call_provider', return_value={
@@ -2647,6 +2659,14 @@ def test_ulr_project_plan_commits_with_the_answer_and_still_requires_confirmatio
     with patch('ai_engine.service.AIEngine.call_provider', side_effect=resume) as provider:
         assert ask()[-1]['full_content'] == '先看一道折现率例题。'
         provider.assert_called_once()
+        initial = provider.call_args
+    body.update(request_id=str(uuid4()), message='刚才讲到哪里了？')
+    with patch('ai_engine.service.AIEngine.call_provider', return_value={
+        'choices': [{'finish_reason': 'stop', 'message': {'content': '刚才在看折现率例题。'}}]
+    }) as provider:
+        assert ask()[-1]['full_content'] == '刚才在看折现率例题。'
+        assert provider.call_args.args[0][0] == initial.args[0][0]
+        assert provider.call_args.kwargs['tools'] == initial.kwargs['tools']
     if long_history:
         body.update(request_id=str(uuid4()), message='请找出之前举过的折现率推导例子。')
         with patch('ai_engine.service.AIEngine.call_provider', return_value={
