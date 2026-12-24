@@ -413,6 +413,16 @@ def get_vision_model_for_task(operation: str = 'general'):
     }
 
 
+def chat_input_budget(operation, max_output, images):
+    config = (get_vision_model_for_task if images else get_model_for_task)(operation)
+    # https://api-docs.deepseek.com/quick_start/pricing/ . Custom gateways can have smaller windows.
+    official = (config['model'] in _DEEPSEEK_MODELS and urlsplit(config['base_url']).hostname == 'api.deepseek.com')
+    window = 1_000_000 if official else 65_536
+    # Reserve completion (including reasoning), protocol overhead and image tokens.
+    # Charge UTF-8 JSON at one token per byte as a conservative bound, not billable usage.
+    return max(0, window - max_output - 2048 - images * (1024 if official else 4096))
+
+
 def _configured_api_keys(env_name: str, single_key: str) -> tuple[str, ...]:
     keys = tuple(dict.fromkeys(key for key in _KEY_SPLIT_RE.split(os.getenv(env_name, '')) if key))
     single_key = single_key.strip()

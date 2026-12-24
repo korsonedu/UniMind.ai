@@ -2,6 +2,7 @@
 from contextlib import closing, nullcontext
 from itertools import chain
 from math import isfinite
+import json
 import re
 
 from django.apps import apps
@@ -202,7 +203,6 @@ def unversioned_history_courses(row):
     return set()
 
 
-HISTORY_MESSAGE_LIMIT = 800
 HISTORY_WINDOW_LIMIT = 24
 HISTORY_EVICTION_CHUNK = 8
 USER_TURN_RECALL = re.compile(
@@ -220,11 +220,7 @@ def native_history_messages(history):
         content = row['content']
         if row['role'] == 'assistant':
             content = INLINE_MARKER.sub('', content)
-            if len(content) > HISTORY_MESSAGE_LIMIT:
-                # Keep the closing question or proposed next step within the same budget.
-                tail = HISTORY_MESSAGE_LIMIT // 4
-                content = content[:HISTORY_MESSAGE_LIMIT - tail - 3] + '\n…\n' + content[-tail:]
-        messages.append({'role': row['role'], 'content': content[:HISTORY_MESSAGE_LIMIT]})
+        messages.append({'role': row['role'], 'content': content})
     return messages
 
 
@@ -232,9 +228,46 @@ def _user_boundary(rows, start):
     return next((index for index, row in enumerate(rows[start:], start) if row['role'] == 'user'), len(rows))
 
 
-def history_eviction_count(messages):
-    # Keep at most 70% and evict at least two exchanges when the byte budget overflows.
-    return _user_boundary(messages, max(4, (len(messages) * 3 + 9) // 10))
+def fit_history(messages, available, sources=(), *, latest_budget=0):
+    """Keep the newest complete exchanges, then excerpt one boundary exchange without changing roles."""
+    def size(row):
+        # Inserting a history message into a nonempty JSON array also adds a separator.
+        return len(json.dumps(row, ensure_ascii=False).encode()) + 2
+
+    end = len(messages)
+    for start in reversed([i for i, row in enumerate(messages) if row['role'] == 'user']):
+        group = messages[start:end]
+        sizes = [size(row) for row in group]
+        total = sum(sizes)
+        if total <= available:
+            available -= total
+            end = start
+            continue
+        if end == len(messages):
+            available = max(available, latest_budget)
+            if total <= available:
+                return group
+        excerpt = list(group)
+        for n, i in enumerate(sorted(range(len(group)), key=sizes.__getitem__)):
+            limit = available // (len(group) - n)
+            if sizes[i] > limit:
+                if limit < 256:
+                    return messages[end:]
+                source = f'，原文 message:{sources[start + i]}' if sources else ''
+                marker = f'\n…[中间已省略{source}]…\n'
+                text = group[i]['content']
+                # Bound both UTF-8 and JSON escaping, including control characters.
+                side = min(len(text) // 2, (limit - size({**group[i], 'content': marker})) // 2)
+                while side > 0:
+                    excerpt[i] = {**group[i], 'content': text[:side] + marker + text[-side:]}
+                    if size(excerpt[i]) <= limit:
+                        break
+                    side //= 2
+                else:
+                    return messages[end:]
+            available -= size(excerpt[i])
+        return [*excerpt, *messages[end:]]
+    return messages[end:]
 
 
 def scoped_history(user, current, note_versions, *, include_continuation=False, include_workbench=False):
@@ -412,6 +445,7 @@ def scoped_history_window(user, current, note_versions, *, include_continuation=
                     or action.get('url', '').strip() != current.content.strip()):
                 raise ValidationError({'error': '该选项与原答复不符，请重新选择。'})
             turn_state['selected_option'] = {key: choice.get(key, '') for key in ('title', 'description')}
+        turn_state['history_ids'] = [row['pk'] for row, *_ in rows]
     for row, *_ in rows:
         row.pop('pk')
     return rows, evicted, referenced_source

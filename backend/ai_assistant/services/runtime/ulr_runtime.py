@@ -13,7 +13,7 @@ from django.conf import settings
 from rest_framework.exceptions import APIException, PermissionDenied, ValidationError
 
 from ai_engine import AIExecutionCancelled
-from ai_engine.config import XIAOYU_ARTIFACT_GENERATE, instance_codex_config, xiaoyu_artifact_glm_key
+from ai_engine.config import XIAOYU_ARTIFACT_GENERATE, chat_input_budget, instance_codex_config, xiaoyu_artifact_glm_key
 from ai_engine.observability import MODEL_TIMEOUT_CATEGORIES, log_ai_operation, model_token_counts
 from ai_engine.service import AICallError, AIEngine
 from ai_engine.tool_run import ToolReferenceError, ToolRunCoordinator, decode_tool_arguments, distinct_batch_calls
@@ -49,7 +49,7 @@ from ai_assistant.services.runtime.ulr_continuation import (
 )
 from ai_assistant.services.runtime.ulr_grading import grade_probe
 from ai_assistant.services.runtime.ulr_history import (
-    card_question_answers, conversation_project_id, history_eviction_count, native_history_messages,
+    card_question_answers, conversation_project_id, fit_history, native_history_messages,
     read_referenced_user_turn, require_current_practice_answers, scoped_history_window,
 )
 from ai_assistant.services.runtime.ulr_tool_program import (
@@ -482,7 +482,12 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
     if named_tools & registry.get('versions', {}).keys():
         tools = [*groups['session']['tools'], discovery]
         initial_group = 'session'
-    history_messages = native_history_messages(history)
+    full_history = native_history_messages(history)
+    image_count = sum(block['type'] == 'image_url' for block in course_visual)
+    # Only active work and the most recent exchange may borrow the larger document budget.
+    input_limit = min(262144, chat_input_budget(
+        generation_operation, 8192 if standalone_artifact else max(policy['max_tokens'], 3072), image_count))
+    history_limit = min(policy['max_request_bytes'], input_limit)
     pending_tools = None
     project_change = None
     strategy_use_ids = set()
@@ -1003,7 +1008,7 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
         if previous_artifact:
             model_context['previous_html_artifact'] = previous_artifact[1]
     history_window_notice = (
-        '较早轮次已从可见历史移出。需要核对其中的事实时用 read_learning_source，必要时先发现 recall 分组。'
+        '早期对话可能已移出或仅保留节选。需要原文时用 read_learning_source，用 message:编号 和 topic 定位原文或用 conversation_history 检索，必要时先发现 recall 分组。'
     )
     if history_window_evicted and can_read_history and 'referenced_user_turn' not in model_context:
         model_context['instructions'].append(history_window_notice)
@@ -1018,11 +1023,21 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
             '学生明确授权你选用合理的默认值。为可撤销的参数选值并当轮执行。'
             '只有缺少无法自行补齐的对象、原文或必要资料时才说明具体缺口。')
     if pace:
+        if continuation:
+            model_context['learning_continuation'].pop('pace', None)
         model_context['paced_learning_step'] = pace
         model_context['instructions'].append(
             '这是学生明确要求的分轮教学。提交本轮指定的一步和下一步摘要，保留原始条件。'
             '到最后一步时沿用原要求和例子，一句收束即结束。正文严格只包含当前步，任何一步都无需确认、'
             '另提新练习、新例子、其他主题或额外的下一轮请求。')
+
+    def pack_request(prefix, tail, schemas):
+        # Charge tools, reasoning, receipts and the current question before considering history.
+        size = len(json.dumps({'messages': [*prefix, *tail], 'tools': schemas}, ensure_ascii=False).encode())
+        visible = fit_history(full_history, history_limit - size, turn_state['history_ids'] if can_read_history else (),
+                              latest_budget=input_limit - size)
+        return [*prefix, *visible, *tail], visible, size
+
     context_message = None
     call_tool.workbench_grounding = workbench
     coordinator = ToolRunCoordinator(call_tool, tools, on_step=tool_event, strict_arguments=True)
@@ -1147,45 +1162,40 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
         tool_choice = None
         if provider_tools:
             tool_choice = 'none' if reply_only else 'required' if forced_tools else 'auto'
+        history_messages = []
         if compact_experiment:
             filename = 'experiment_implement.txt' if stage_draft else 'experiment_design.txt'
             prompt_dir = Path(settings.BASE_DIR) / 'prompts/ai_assistant/bots/xiaoyu'
             language = '\nRespond in English.' if english else '\n使用简体中文。'
             instructions = (prompt_dir / filename).read_text() + language
-            request_messages = [{'role': 'system', 'content': instructions}, *history_messages,
-                                question, *tool_transcript]
+            request_messages, history_messages, base_bytes = pack_request(
+                [{'role': 'system', 'content': instructions}], [question, *tool_transcript], offered)
             request_bytes = len(json.dumps({'messages': request_messages, 'tools': offered}, ensure_ascii=False).encode())
-            if request_bytes > policy['max_request_bytes']:
-                request_messages = [request_messages[0], question, *tool_transcript]
-                request_bytes = len(json.dumps({'messages': request_messages, 'tools': offered}, ensure_ascii=False).encode())
             if (experiment_repair and stage_draft and experiment_repair[0]['design_id'] == stage_draft[0]
                     and isinstance(question['content'], str)):
                 rejected, issues = experiment_repair
                 repair_tool = experiment_stage_tool(stage_tool, implementation=True, repair=True)
-                repair_messages = [{'role': 'system', 'content': (prompt_dir / 'experiment_repair.txt').read_text() + language},
-                    *history_messages, question, readonly_message({
-                        'approved_design': stage_draft[1], 'script': rejected['script'],
-                        'checks': rejected['checks'], 'visual_issues': issues,
-                    })]
+                repair_messages, repair_history, repair_base = pack_request(
+                    [{'role': 'system', 'content': (prompt_dir / 'experiment_repair.txt').read_text() + language}],
+                    [question, readonly_message({'approved_design': stage_draft[1], 'script': rejected['script'],
+                                                 'checks': rejected['checks'], 'visual_issues': issues})], [repair_tool])
                 repair_bytes = len(json.dumps({'messages': repair_messages, 'tools': [repair_tool]}, ensure_ascii=False).encode())
                 reasoning_bytes = sum(len(row.get('reasoning_content', '').encode()) for row in tool_transcript)
                 # Keep short repairs on the existing transcript unless it no longer fits.
-                if (repair_bytes <= policy['max_request_bytes'] and (
+                if (repair_base <= input_limit and (
                         reasoning_bytes >= repair_bytes and repair_bytes * 2 <= request_bytes
-                        or request_bytes > policy['max_request_bytes'])):
+                        or base_bytes > input_limit)):
                     focused_repair = True
-                    offered, request_messages = [repair_tool], repair_messages
+                    offered, request_messages, history_messages = [repair_tool], repair_messages, repair_history
             provider_tools = offered or None
             tool_choice = 'required' if forced_tools else 'auto'
-            if not focused_repair and request_bytes > policy['max_request_bytes']:
+            if not focused_repair and base_bytes > input_limit:
                 raise ULRTurnUnavailable('本轮问题和设计稿超过可处理范围。')
         elif standalone_artifact and not (card_reply or local_round or offered):
             provider_tools, tool_choice = None, None
             round_system = {'role': 'system', 'content': SCENE_PROMPT if structured_scene else artifact_prompt}
-            request_messages = [round_system, *history_messages, question, ARTIFACT_PREFILL]
-            if len(json.dumps({'messages': request_messages}, ensure_ascii=False).encode()) > policy['max_request_bytes']:
-                request_messages = [round_system, question, ARTIFACT_PREFILL]
-            if len(json.dumps({'messages': request_messages}, ensure_ascii=False).encode()) > policy['max_request_bytes']:
+            request_messages, history_messages, base_bytes = pack_request([round_system], [question, ARTIFACT_PREFILL], None)
+            if base_bytes > input_limit:
                 raise ULRTurnUnavailable('本轮问题超过可处理范围，请缩短后重试。')
         elif not card_reply and not local_round:
             if context_message is None:
@@ -1202,43 +1212,39 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
                     'instructions': [*model_context['instructions'], stopped_instruction, *retry_instructions]})
                 transcript = []
             while True:
-                request_messages = [*prefix_messages, *history_messages, round_context, budget_question, *transcript]
-                request_bytes = len(json.dumps({'messages': request_messages, 'tools': provider_tools}, ensure_ascii=False).encode())
-                if request_bytes <= policy['max_request_bytes']:
+                request_messages, history_messages, request_bytes = pack_request(
+                    prefix_messages, [round_context, budget_question, *transcript], provider_tools)
+                if request_bytes <= input_limit:
+                    if (history_messages != full_history and can_read_history
+                            and history_window_notice not in model_context['instructions'] and not stopped_verifications):
+                        model_context['instructions'].append(history_window_notice)
+                        context_message = round_context = readonly_message(model_context)
+                        continue
                     request_messages[len(prefix_messages) + len(history_messages) + 1] = question
                     break
-                if not history_messages:
-                    if document_receipt and not needs_save:
-                        card_reply = file_saved_reply
-                        break
-                    if reading and transcript and (library_document or file_in_progress):
-                        # Discard complete protocol groups, keeping distinct, citable excerpts.
-                        context_message = round_context = readonly_message({**model_context,
-                            **reading.context(), 'saved_project_files': draft.saved,
-                            'listed_directories': list(directory_listings),
-                            'project_file_error': file_retry,
-                            'document_draft': draft.progress(),
-                            'instructions': [*model_context['instructions'],
-                                '沿用已读摘录和草稿，避免重复读取或列目录。若文件参数有误，先修正参数再继续原任务。']})
-                        # Start the next round from this compacted context so new tool results survive.
-                        tool_transcript.clear()
-                        continue
-                    log_ai_operation('assistant.chat.request_budget', False, (monotonic() - started_at) * 1000,
-                                     'context_limit', metadata={'request_bytes': request_bytes,
-                                                                 'limit_bytes': policy['max_request_bytes']})
-                    raise ULRTurnUnavailable('本轮问题和资料超过可处理范围，请缩短问题或减少材料后重试。')
-                drop_count = history_eviction_count(history_messages)
-                history = history[drop_count:]
-                history_messages = history_messages[drop_count:]
-                if not history_window_evicted and can_read_history:
-                    history_window_evicted = True
-                    model_context['instructions'].append(history_window_notice)
-                    context_message = readonly_message(model_context)
-                    if not stopped_verifications:
-                        round_context = context_message
+                if document_receipt and not needs_save:
+                    card_reply = file_saved_reply
+                    break
+                if reading and transcript and (library_document or file_in_progress):
+                    # Discard complete protocol groups, keeping distinct, citable excerpts.
+                    model_context = {**model_context,
+                        **reading.context(), 'saved_project_files': draft.saved,
+                        'listed_directories': list(directory_listings),
+                        'project_file_error': file_retry,
+                        'document_draft': draft.progress(),
+                        'instructions': [*model_context['instructions'],
+                            '沿用已读摘录和草稿，避免重复读取或列目录。若文件参数有误，先修正参数再继续原任务。']}
+                    context_message = round_context = readonly_message(model_context)
+                    # Start the next round from this compacted context so new tool results survive.
+                    tool_transcript.clear()
+                    continue
+                log_ai_operation('assistant.chat.request_budget', False, (monotonic() - started_at) * 1000,
+                                 'context_limit', metadata={'request_bytes': request_bytes,
+                                                             'limit_bytes': input_limit})
+                raise ULRTurnUnavailable('本轮问题和资料超过可处理范围，请缩短问题或减少材料后重试。')
         hold_project_reply = any(tool['function']['name'] in PROJECT_CHANGE_RECEIPTS
                                  or tool['function']['name'] in (TASK_TOOL, KNOWLEDGE_TOOL, STRATEGY_TOOL) for tool in offered)
-        for _, courses, answers, reviews, transcripts in history:
+        for _, courses, answers, reviews, transcripts in history[len(history) - len(history_messages):]:
             course_ids.update(courses)
             question_answers.update(answers)
             practice_reviews.update(reviews)

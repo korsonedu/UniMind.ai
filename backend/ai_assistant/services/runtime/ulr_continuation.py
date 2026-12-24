@@ -80,7 +80,7 @@ def paced_step(message, previous, resolution):
     else:
         return None
     if total >= 2:
-        return {'step': 1, 'total': total, 'request': message[:1500]}
+        return {'step': 1, 'total': total, 'request': message}
 
 
 def checkpoint_question(checkpoint, english):

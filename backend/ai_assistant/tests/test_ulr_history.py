@@ -1,3 +1,4 @@
+import json
 from uuid import uuid4
 
 import pytest
@@ -5,7 +6,7 @@ import pytest
 from ai_assistant.models import AIChatMessage, Bot, Conversation
 from ai_assistant.services.runtime.bridge import context_memory
 from ai_assistant.services.runtime.ulr_history import (
-    history_eviction_count, read_referenced_user_turn, scoped_history_window,
+    fit_history, read_referenced_user_turn, scoped_history_window,
 )
 
 
@@ -73,15 +74,30 @@ def test_ulr_reads_only_explicit_evicted_user_turn_with_current_source_permissio
     assert scoped_history_window(user, current, set(),
         recall_message='Please recall what I told you in turn 3.')[2] == source
 
+    from ai_assistant.services.learning_recall import read_learning_source
+    long_reply = '前' * 8000 + '第三阶段' + '后' * 5000
+    AIChatMessage.objects.filter(pk=entries[5].pk).update(content=long_reply)
+    answer = f'message:{entries[5].pk}'
+    page = read_learning_source(None, user, answer, topic='第三阶段', current_message=current)
+    assert '第三阶段' in page['conversation'][0]['text']
+    offset = page['next_offset']
+    assert offset > 8000
+    tail = read_learning_source(None, user, answer, topic='第三阶段', offset=offset, current_message=current)
+    assert tail['conversation'][0]['text'] == long_reply[offset:] and tail['next_offset'] is None
+
     AIChatMessage.objects.filter(pk=entries[4].pk).update(metadata={'notes_context_used': True})
     assert read_referenced_user_turn(user, source, claims, version) is None
 
 
-@pytest.mark.parametrize(('roles', 'expected_drop'), [
-    (('user', 'assistant') * 12, 8),
-    (('user', 'assistant') * 5, 4),
-    (('user', 'assistant', 'user', 'assistant', 'assistant', 'user', 'assistant'), 5),
-    (('user', 'assistant', 'assistant'), 3),
-])
-def test_ulr_history_budget_evicts_a_chunk_at_a_user_boundary(roles, expected_drop):
-    assert history_eviction_count([{'role': role} for role in roles]) == expected_drop
+def test_history_budget_keeps_complete_recent_turn_and_references_the_omitted_middle():
+    history = [{'role': 'user', 'content': '上一轮'}, {'role': 'assistant', 'content': '开头' + '中' * 8000 + '结尾'},
+               {'role': 'user', 'content': '甲' * 1200 + '不要提醒'}, {'role': 'assistant', 'content': '乙' * 3000}]
+    packed = fit_history(history, 16_384, [1, 2, 3, 4])
+    assert packed[-2:] == history[-2:]
+    assert packed[0] == history[0]
+    excerpt = packed[1]['content']
+    assert excerpt.startswith('开头') and 'message:2' in excerpt and excerpt.endswith('结尾')
+    assert len(json.dumps(packed, ensure_ascii=False).encode()) <= 16_384
+    assert fit_history(history, 65536) == history
+    assert fit_history(history, 100, latest_budget=16384) == history[-2:]
+    assert not fit_history(history, 100)

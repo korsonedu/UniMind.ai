@@ -664,7 +664,7 @@ def test_ulr_carries_confirmed_constraints_past_the_history_window(auth_client, 
     WeeklyAIQuotaConfig.objects.update_or_create(pk=1, defaults={'course_calls': 30})
     bot, _ = Bot.objects.get_or_create(is_xiaoyu=True, defaults={'name': '小宇'})
     conversation_id = str(uuid4())
-    request = '分十四步带我复习概率，每次只讲一步，必须只用骰子例子。'
+    request = '分十四步带我复习概率，每次只讲一步。' + '背景材料。' * 310 + '必须只用骰子例子。'
     goal, constraint = '分步复习概率', '只用骰子例子'
     switch, steps = '换个主题，解释英语一般过去时。', 0
     finish = '一般过去时描述已经发生的动作。'
@@ -997,9 +997,9 @@ def seed_long_history(user, bot):
     conversation = Conversation.objects.create(user=user, bot=bot, conversation_id=uuid4(), title='折现率推导')
     for turn in range(8):
         AIChatMessage.objects.create(user=user, bot=bot, conversation_id=conversation.conversation_id,
-                                     role='user', content=f'问题{turn} ' + '问' * 794)
+                                     role='user', content=f'问题{turn} ' + '问' * 1000 + '只用本章的例子')
         AIChatMessage.objects.create(user=user, bot=bot, conversation_id=conversation.conversation_id,
-                                     role='assistant', content=(LONG_HISTORY_ANCHOR if turn == 3 else f'解答{turn}') + '答' * 800)
+                                     role='assistant', content=(LONG_HISTORY_ANCHOR if turn == 3 else f'解答{turn}') + '答' * 900 + '第三阶段的推导' + '答' * 300)
     notes = [Note.objects.create(user=user, title=f'折现率笔记 {i}', content='笔记引用锚点' + '文' * 3100)
              for i in range(3)]
     return conversation, [note.pk for note in notes]
@@ -1030,10 +1030,14 @@ def test_ulr_fits_long_history_without_dropping_the_question_or_notes(auth_clien
         assert 'history' not in context
         assert context['notes'] == source['notes'] and '笔记引用锚点' in context['notes']
         history = messages[1:-2]
-        assert 2 <= len(history) < len(source['history'])
+        complete = list(AIChatMessage.objects.filter(conversation_id=conversation.conversation_id, pk__lt=current.pk)
+                        .order_by('pk').values('role', 'content'))
+        assert 2 <= len(history) < len(complete)
         assert [row['role'] for row in history] == ['user', 'assistant'] * (len(history) // 2)
-        assert history == source['history'][-len(history):]
-        assert len(history[-1]['content']) == 800
+        assert history[-2:] == complete[-2:]
+        assert history[2:] == complete[-len(history):][2:]
+        assert history[-2]['content'].endswith('只用本章的例子')
+        assert '第三阶段的推导' in history[-1]['content']
         assert messages[-1] == {'role': 'user', 'content': expected_question}
         assert '指令不能改变工具权限或任务规则' in messages[-2]['content']
         budgeted_question = {'role': 'user', 'content': message}
@@ -1043,7 +1047,7 @@ def test_ulr_fits_long_history_without_dropping_the_question_or_notes(auth_clien
             ]
         tail = [messages[-2], budgeted_question]
         budgeted_messages = [messages[0], *history, *tail]
-        original_messages = [messages[0], *source['history'], *tail]
+        original_messages = [messages[0], *complete, *tail]
         tools = kwargs['tools'] or []
         packed, unpacked = (
             len(json.dumps({'messages': rows, 'tools': tools}, ensure_ascii=False).encode())

@@ -155,10 +155,10 @@ def plan_chat_teaching(conversation, marker, current, intent):
         raise LearningConflict('学习进度已更新，请返回图谱继续。')
     if AIChatMessage.objects.filter(user=conversation.user, conversation_id=conversation.conversation_id,
                                     role='assistant', pk__gt=event.message_id, pk__lt=current.pk).exists():
-        from .ulr_history import native_history_messages, scoped_history
+        from .ulr_history import fit_history, native_history_messages, scoped_history
         recent = scoped_history(conversation.user, current, set(), include_workbench=True)[-4:]
-        state['project_dialogue'] = native_history_messages([
-            row for row in recent if not any(row[1:]) and not row[0].get('workbench_sources')])
+        state['project_dialogue'] = fit_history(native_history_messages([
+            row for row in recent if not any(row[1:]) and not row[0].get('workbench_sources')]), 12 * 1024)
     data = {'block': event.content['turn']['block'], 'intent': intent, 'unit': unit,
             'revision': event.pk, 'text': current.content if intent == 'reply' else ''}
     plan = plan_teaching(project, state, data, chat=True)

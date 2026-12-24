@@ -101,7 +101,7 @@ def task_course_visual(user, claims, message):
 
 def task_context_data(user, claims, message, *, history_limit, reauthorize=False):
     """Resolve history and sources only for the authenticated product turn."""
-    from ai_assistant.services.runtime.ulr_history import HISTORY_MESSAGE_LIMIT, scoped_history
+    from ai_assistant.services.runtime.ulr_history import fit_history, scoped_history
     from ai_assistant.views import _get_chat_history
     current = task_message(user, claims, message)
     notes, sources = prepare_note_context(user, current.bot, current.conversation_id, message,
@@ -135,7 +135,7 @@ def task_context_data(user, claims, message, *, history_limit, reauthorize=False
     if external_video := current.metadata.get('external_video_context'):
         scope['external_video'] = external_video_context_text(external_video)
     note_context = notes[:6000]
-    return {'history': [{**row, 'content': row['content'][:HISTORY_MESSAGE_LIMIT]} for row in history],
+    return {'history': fit_history(history, 16 * 1024),
             'notes': note_context, 'course': course_text, 'note_citations': note_citation_rows(sources, note_context),
             'notice': '历史与资料按本轮预算截取，缺失内容请用户补充。',
             'note_versions': note_versions, **scope}
