@@ -2475,7 +2475,9 @@ def test_ulr_guided_history_budget_and_explicit_expansion(auth_client, user, set
         names = {t['function']['name'] for t in kwargs['tools']}
         if messages[-1]['role'] == 'user':
             assert {'find_learning_tools', 'read_learning_source'} <= names
-            assert 'plan_learning_project' not in names
+            assert 'plan_learning_project' not in names and 'save_learning_continuation' not in names
+            discovery = next(t['function'] for t in kwargs['tools'] if t['function']['name'] == 'find_learning_tools')
+            assert 'checkpoint' in discovery['parameters']['properties']['group']['enum']
             context = turn_context(messages)
             assert context['learning_snapshot']['weekly_minutes'] == 84
             earlier = context['earlier_requests']
@@ -2488,11 +2490,20 @@ def test_ulr_guided_history_budget_and_explicit_expansion(auth_client, user, set
                 'id': 'expand', 'type': 'function', 'function': {'name': 'find_learning_tools',
                     'arguments': json.dumps({'group': 'history'})},
             }]}}]}
+        if messages[-1]['tool_call_id'] == 'checkpoint':
+            assert 'save_learning_continuation' in names
+            return {'choices': [{'finish_reason': 'tool_calls', 'message': {'tool_calls': [{
+                'id': 'save', 'type': 'function', 'function': {'name': 'save_learning_continuation',
+                    'arguments': json.dumps({'goal': '侧光', 'next_step': '查看阴影', 'reply': '从窗边实拍继续。'})},
+            }]}}]}
         assert messages[-1]['tool_call_id'] == 'expand'
         discovery = next(t['function'] for t in kwargs['tools'] if t['function']['name'] == 'find_learning_tools')
         assert 'history' not in discovery['parameters']['properties']['group']['enum']
         assert '原例中的旧镜头' in str(messages)
-        return {'choices': [{'finish_reason': 'stop', 'message': {'content': '从窗边实拍继续。'}}]}
+        return {'choices': [{'finish_reason': 'tool_calls', 'message': {'tool_calls': [{
+            'id': 'checkpoint', 'type': 'function', 'function': {'name': 'find_learning_tools',
+                'arguments': json.dumps({'group': 'checkpoint'})},
+        }]}}]}
 
     async def consume(response):
         return [json.loads(frame[6:]) async for frame in response.streaming_content if frame.startswith(b'data: ')][-1]
@@ -2505,7 +2516,25 @@ def test_ulr_guided_history_budget_and_explicit_expansion(auth_client, user, set
             assert result['is_error'] and provider.call_count == 1
         else:
             assert result['full_content'] == '从窗边实拍继续。'
-            assert provider.call_count == 2
+            assert provider.call_count == 3
+    if not revoke:
+        for message, indices in [('对比第一次和最后一次的拍摄记录。', [2, 278]),
+                                 ('请比较第 41 轮和第 21 轮', [80, 81, 40, 41])]:
+            with patch('ai_engine.service.AIEngine.call_provider', return_value={
+                'choices': [{'finish_reason': 'stop', 'message': {'content': '对比完成。'}}]
+            }) as provider:
+                result = async_to_sync(consume)(auth_client.post('/api/ai/chat/stream/', {
+                    'bot_id': bot.pk, 'conversation_id': str(cid), 'request_id': str(uuid4()), 'message': message,
+                }, format='json'))
+                assert result['full_content'] == '对比完成。'
+                messages = provider.call_args.args[0]
+                assert turn_context(messages)['comparison_turns'] == [
+                    {'source': f'message:{rows[i].pk}', 'role': rows[i].role, 'content': rows[i].content}
+                    for i in indices]
+                assert not messages[1:-2]
+                assert ('拍摄建议' in str(messages)) == (len(indices) == 4)
+                answer = AIChatMessage.objects.get(pk=result['message_id'])
+                assert answer.metadata['ulr_continuation']['next_step'] == '查看阴影'
     state.refresh_from_db()
     assert state.revision == 0 and not state.pending_plan
 

@@ -314,6 +314,14 @@ class DshMemorySmoke(TestCase):
             extract_memories_with_mem0(self.user, self.history)
         submit.assert_not_called()
 
+    def test_ulr_skips_fact_extraction_only_for_plain_continuations(self):
+        from ai_assistant.services.memory_service import extract_memories_async
+        with patch('ai_assistant.services.ulr_memory.schedule_memory_extraction') as enqueue:
+            for text in ('接着上次的进度学吧', '刚才讲到哪里了？', '继续，但以后每周改为84分钟'):
+                extract_memories_async(self.user, [{'role': 'user', 'content': text}], self.conversation_id,
+                                       ulr=True, source_message_id=self.question.pk, answer_message_id=self.answer.pk)
+            enqueue.assert_called_once_with(self.question.pk, self.answer.pk)
+
     @override_settings(UNIMIND_LEARNING_RUNTIME='ulr', UNIMIND_DSH_MEMORY_ENABLED=False,
                        UNIMIND_DSH_GENERATION_ENABLED=False)
     def test_ulr_routes_memory_extraction_and_keeps_semantic_search(self):

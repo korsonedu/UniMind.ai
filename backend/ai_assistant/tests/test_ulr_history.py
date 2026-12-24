@@ -107,6 +107,10 @@ def test_older_request_layer_excludes_revoked_exchanges(user, monkeypatch):
     history, evicted, _ = scoped_history_window(user, current, set(), turn_state=state)
     assert evicted and len(history) == 2
     assert list(state['older_requests'].items()) == [(first.pk, first.content), (update.pk, update.content)]
+    for request, expected in [('对比第1轮和第2轮', []), ('对比第1轮和第3轮', [first.pk, update.pk])]:
+        state = {}
+        scoped_history_window(user, current, set(), turn_state=state, recall_message=request)
+        assert [pk for pk, _ in state.get('comparison', [])[::2]] == expected
 
 
 def test_history_budget_keeps_complete_recent_turn_and_references_the_omitted_middle():

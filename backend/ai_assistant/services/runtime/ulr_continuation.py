@@ -24,7 +24,7 @@ CONTINUATION_TOOL = {'type': 'function', 'function': {
         'known': {'type': 'array', 'maxItems': 12, 'items': {'type': 'string', 'maxLength': 200, 'pattern': r'\S'},
                   'description': '保留所有仍适用的已确认信息，更新学生本轮明确更正的内容。'},
         'next_step': {'type': 'string', 'maxLength': 320, 'pattern': r'\S'},
-        'reply': {'type': 'string', 'maxLength': 3000, 'description': '显示给学生的实际进展或可用结果。'},
+        'reply': {'type': 'string', 'maxLength': 3000, 'description': '直接发给学生的完整答复，包含本步的示范或结果，勿填写内部待办或教学摘要。'},
         'question': {'type': 'string', 'maxLength': 300, 'pattern': r'\S'},
         'question_reason': {'enum': ['missing_requirement', 'student_requested_choice'],
                             'description': '有问题时填写。缺少必要信息，或学生明确要求自己选择。'},

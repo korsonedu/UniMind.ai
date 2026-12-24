@@ -6,7 +6,7 @@ import json
 import re
 
 from django.apps import apps
-from django.db.models import F, Q
+from django.db.models import Case, F, Q, TextField, Value, When
 from django.db.models.functions import Substr
 from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 
@@ -274,6 +274,39 @@ def scoped_history(user, current, note_versions, *, include_continuation=False, 
     return rows
 
 
+TURN_COMPARISON = re.compile(
+    r'(?:请|帮我|请帮我)?(?:对比|比较)(?:一下)?\s*(?:'
+    r'第\s*([1-9]\d{0,5})\s*轮?\s*(?:和|与|跟|、)\s*第?\s*([1-9]\d{0,5})\s*轮(?:的?(?:问答|对话|回答|记录))?'
+    r'|(?:第一次|最早一次|首条)(?:和|与|跟)(?:最后一次|最近一次|末条)的?([\w ]{2,40}))'
+    r'[。？?!！]*')
+
+
+def comparison_turns(message, window, visible):
+    """Resolve positions before visibility filtering so a hidden turn never shifts an ordinal."""
+    match = TURN_COMPARISON.fullmatch(message.strip())
+    if not match:
+        return []
+    topic = match[3]
+    positions = [i for i, row in enumerate(window) if row['role'] == 'user'
+                 and (not topic or topic in row['content'] and not TURN_COMPARISON.fullmatch(row['content'].strip()))]
+    numbers = (1, len(positions)) if topic else (int(match[1]), int(match[2]))
+    if len(positions) < 2 or numbers[0] == numbers[1] or max(numbers) > len(positions):
+        return []
+    result = []
+    for number in numbers:
+        i = positions[number - 1]
+        if i + 1 >= len(window):
+            return []
+        question, reply = window[i:i + 2]
+        if (reply['role'] != 'assistant' or question['pk'] not in visible or reply['pk'] not in visible
+                or (reply['completed_turn'] or {}).get('message_id', question['pk']) != question['pk']):
+            return []
+        result.append(question['pk'])
+        if not message.rstrip(' 。？?!！').endswith('记录'):
+            result.append(reply['pk'])
+    return result
+
+
 def _referenced_user_turn(history, before, message):
     match = USER_TURN_RECALL.search(message)
     if not match or len(TURN_NUMBER.findall(message)) != 1:
@@ -312,21 +345,40 @@ def scoped_history_window(user, current, note_versions, *, include_continuation=
     evicted = False
     remaining = DEEPSEEK_CONTEXT_TOKENS
     full_count = None
-    candidates = history.order_by('-timestamp', '-pk').values(
-        'pk', 'timestamp', 'role', 'content', engine=F('metadata__engine'), **fields)
-    with closing(candidates.iterator(chunk_size=64)) as stream:
-        for row in stream:
-            if remaining <= 0 and recent[-1]['role'] == 'user':
-                if turn_state is None or full_count is not None:
-                    evicted = True
+    empty_cost = chat_tokens('') + 2
+    candidates = history.order_by('-timestamp', '-pk')
+    for compact in (False, True):
+        if compact:
+            # Older replies are used only to authorize their paired requests. Leave the body in the DB.
+            full_count = len(recent)
+            boundary = recent[-1]
+            candidates = candidates.filter(Q(timestamp__lt=boundary['timestamp']) |
+                Q(timestamp=boundary['timestamp'], pk__lt=boundary['pk']))
+            body = Case(When(role='user', then='content'), default=Value(''), output_field=TextField())
+            remaining = DEEPSEEK_CONTEXT_TOKENS
+            page = candidates.values('pk', 'timestamp', 'role', 'metadata', body=body)
+        else:
+            page = candidates.values('pk', 'timestamp', 'role', 'content', engine=F('metadata__engine'), **fields)
+        with closing(page.iterator(chunk_size=64)) as stream:
+            for row in stream:
+                if remaining <= 0 and recent[-1]['role'] == 'user':
+                    evicted = compact or turn_state is None
                     break
-                # Keep a bounded older layer of requests, retaining reply provenance for authorization.
-                full_count = len(recent)
-                remaining = DEEPSEEK_CONTEXT_TOKENS
-            if full_count is not None and row['role'] == 'assistant':
-                row['content'] = ''
-            recent.append(row)
-            remaining -= chat_tokens(row['content']) + 2
+                if compact:
+                    # Decode the stored receipt once, without retaining unrelated metadata.
+                    meta = row.pop('metadata')
+                    course = meta.get('course_context') or {}
+                    row.update(content=row.pop('body'), engine=meta.get('engine'), completed_turn=meta.get('learning_turn'),
+                               sources=meta.get('ulr_context_sources'), cards=meta.get('dsh_cards'),
+                               course_id=course.get('course_id'), course_transcript_id=course.get('transcript_id'),
+                               course_revision=course.get('revision'), attachments=meta.get('note_attachments'),
+                               note_selection=meta.get('note_selection'))
+                recent.append(row)
+                remaining -= chat_tokens(row['content']) + 2 if row['content'] else empty_cost
+            else:
+                break
+        if evicted:
+            break
     window = recent[::-1]
     window_ids = {row['pk'] for row in window}
     requested = _referenced_user_turn(history, (current.timestamp, current.pk), recall_message)
@@ -354,13 +406,14 @@ def scoped_history_window(user, current, note_versions, *, include_continuation=
     all_reviews, all_transcripts, previous_transcripts = set(), set(), set()
     all_excerpts, previous_excerpts = set(), set()
     previous_courses, previous_notes, previous_selection = set(), set(), False
+    empty_sources = (frozenset(),) * 5
     for row in chain(earlier, reversed(recent)):
         # Rows before the window carry only provenance.
         in_window = row.get('pk') in window_ids
         if row['role'] == 'user':
             prompt = row
             if in_window:
-                entries.append(({'role': 'user', 'content': row['content'], 'pk': row['pk']}, set(), set(), set(), set(), set()))
+                entries.append(({'role': 'user', 'content': row['content'], 'pk': row['pk']}, *empty_sources))
             continue
         if row['role'] != 'assistant':
             continue
@@ -450,6 +503,9 @@ def scoped_history_window(user, current, note_versions, *, include_continuation=
                     or action.get('url', '').strip() != current.content.strip()):
                 raise ValidationError({'error': '该选项与原答复不符，请重新选择。'})
             turn_state['selected_option'] = {key: choice.get(key, '') for key in ('title', 'description')}
+        if not evicted and (ids := comparison_turns(recall_message, window, visible - hidden)):
+            selected = {entry[0]['pk']: entry for entry in rows if entry[0]['pk'] in ids}
+            turn_state['comparison'] = [(pk, selected[pk]) for pk in ids]
         if compact_ids:
             turn_state['older_requests'] = {row['pk']: row['content'] for row, *_ in rows
                                             if row['pk'] in compact_ids and row['role'] == 'user'}

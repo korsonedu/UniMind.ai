@@ -503,7 +503,13 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
     image_count = sum(block['type'] == 'image_url' for block in course_visual)
     input_limit = model_limit = chat_input_budget(
         generation_operation, 8192 if standalone_artifact else max(policy['max_tokens'], 3072), image_count)
-    history_tokens = sum(chat_tokens(row) + 2 for row in full_history)
+    # Original messages stay alive and immutable for this turn. Remeasure only newly built excerpts.
+    history_costs = {id(row): chat_tokens(row) for row in full_history}
+    history_tokens = sum(history_costs.values()) + 2 * len(full_history)
+
+    def history_size(row):
+        return history_costs.get(id(row)) or chat_tokens(row)
+
     pending_tools = None
     project_change = None
     strategy_use_ids = set()
@@ -546,21 +552,59 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
                 '当前阶段任务已保存。接着上次的位置，用一个简短示范讲清眼下一个动作，给出判断做对的标准。'
                 '示范完成就直接答复。仅有需要下次接续的新步骤或问题时才保存待续信息，不重复保存已有任务。'
                 '不重复读取项目、重新规划或自行建测验。确实缺少所需资料再用工具核对。')
+    can_guide = focused_turn and can_read_history and discovery and not (require_plan or pace or direct_interaction)
+    comparison = turn_state.get('comparison') if can_guide else None
+    if comparison and history_tokens > policy['max_tokens']:
+        evidence = []
+        for pk, entry in comparison:
+            _, courses, answers, reviews, transcripts = entry
+            item = {'source': f'message:{pk}', **native_history_messages([entry])[0]}
+            if not item['content']:
+                # The older request layer deliberately omitted this reply. Reopen only its authorized page.
+                page = read_referenced_user_turn(user, item['source'], chat_context, memory['version'])
+                if not page:
+                    break
+                item['content'] = page['text']
+                if page.get('next_offset'):
+                    item['next_offset'] = page['next_offset']
+                course_ids.update(page['course_dependencies'])
+            evidence.append(item)
+            course_ids.update(courses)
+            question_answers.update(answers)
+            practice_reviews.update(reviews)
+            transcript_sources.update(transcripts)
+        if len(evidence) == len(comparison) and chat_tokens(evidence) <= min(input_limit // 4, 2 * policy['max_tokens']):
+            turn_context['comparison_turns'] = evidence
+            turn_context['instructions'].append(
+                '按 comparison_turns 的顺序简要对比两次原文，学生实际情况只依据 user 自述。'
+                '不从助手建议推断已执行的动作、数值或进步。缺少结果就说明，勿自行补齐。'
+                '有 next_offset 且证据不足时用 read_learning_source 继续读取。')
+    comparing = 'comparison_turns' in turn_context
+    records_only = comparing and len(comparison) == 2
+    if comparing:
+        next_continuation = continuation
+        if records_only:
+            turn_context['instructions'].append(
+                '两条学生记录均已取回全文。仅对比记录里写明的内容，缺少实测结果也是结论，不补查助手给的方案。')
     # Apply a soft limit only to older replies when the task is known and originals can be reopened.
-    focused_history = focused_turn and can_read_history and (resume_project or resolution or require_plan or intent == 'recent')
+    known_step = resume_project or intent == 'recent' or comparing or (resolution and resolution.get('continue'))
+    focused_history = focused_turn and can_read_history and (known_step or resolution or require_plan)
     # Keep the full authorized catalog discoverable. Only narrow a known step with a way back to the original.
-    known_step = resume_project or intent == 'recent' or (resolution and resolution.get('continue'))
-    guided = bool(focused_history and discovery and known_step and not (require_plan or pace or direct_interaction))
+    guided = bool(can_guide and known_step)
     expanded = False
     if guided:
         names = {'read_learning_source', 'read_learning_project'}
         if isinstance(snapshot, dict) and snapshot.get('active_task_id'):
             names.add(TASK_TOOL)
         readers = [tool for tool in available_tools if tool['function']['name'] in names]
+        if (resume_project and not snapshot.get('active_task_id') and not snapshot.get('stalled')
+                and not snapshot.get('pending_plan') and snapshot.get('stage_task') == snapshot['next_action']
+                and snapshot.get('guidance_status') not in ('remediate', 'recheck', 'review')):
+            groups['checkpoint'] = {'tools': [CONTINUATION_TOOL], 'description': '另有未完成的新任务时保存待续步骤。'}
         if history_tokens > policy['max_tokens']:
             groups['history'] = {'tools': readers, 'description': '摘录不足且需要连续原文时，展开本次会话历史。'}
-            discovery = discovery_tool(groups)
-        tools = [*readers, discovery]
+        discovery = discovery_tool(groups)
+        tools = [discovery] if records_only and 'recall' in groups else [*readers, discovery]
     if intent == 'recent' and focused_turn:
         turn_context['instructions'].append('只回顾刚才实际讲到的位置。缺少原文时先回读，不自动开始下一步。')
     if can_read_history and referenced_source:
@@ -1072,9 +1116,9 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
     history_window_notice = (
         '早期对话可能已移出或仅保留节选。需要原文时用 read_learning_source，用 message:编号 和 topic 定位原文或用 conversation_history 检索，必要时先发现 recall 分组。'
     )
-    if history_window_evicted and can_read_history and 'referenced_user_turn' not in model_context:
+    if history_window_evicted and can_read_history and not records_only and 'referenced_user_turn' not in model_context:
         model_context['instructions'].append(history_window_notice)
-    if continuation:
+    if continuation and not comparing:
         model_context['learning_continuation'] = {**continuation, 'resolution': resolution}
         model_context['instructions'].append(
             '上一轮有仍在进行的任务。若本轮提供了明确选择，执行已选下一步，勿重复询问；'
@@ -1100,15 +1144,16 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
         # Reserve the last exchange. Keep student requests in order before restoring older replies.
         ids = turn_state['history_ids']
         offset = len(full_history) - len(visible)
-        cut = next((i for i in reversed(range(len(visible))) if visible[i]['role'] == 'user'), 0)
+        pair_only = comparing and not expanded
+        cut = len(visible) if pair_only else next((i for i in reversed(range(len(visible))) if visible[i]['role'] == 'user'), 0)
         instructions = [*model_context['instructions'],
             '历史已节选。earlier_requests 按时间排列，早于近期完整对话。以之后的更正为准。'
             '没有找到时说明当前看不到，不要断言学生从未提过。']
-        if can_read_history and history_window_notice not in instructions:
+        if can_read_history and not records_only and history_window_notice not in instructions:
             instructions.append(history_window_notice)
         data = {**model_context, 'instructions': instructions, 'earlier_requests': []}
         room = spare + chat_tokens(context_message) - chat_tokens(readonly_message(data))
-        costs = [chat_tokens(row) + 2 for row in visible[:cut]]
+        costs = [history_size(row) + 2 for row in visible[:cut]]
         room += sum(costs)
         if room < 0:
             return context_message, visible
@@ -1122,15 +1167,19 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
         selective = 'history' in groups
         signals = {pk: None for pk in reversed(candidates) if CONSTRAINT_CUE.search(candidates[pk][1])} if selective else {}
         routine_budget = policy['max_tokens']
+        selected = {pk for pk, _ in comparison} if pair_only else set()
         for pk in dict.fromkeys((*priority, *signals, *reversed(candidates))):
-            if pk not in candidates:
+            if pk not in candidates or pk in selected:
                 continue
             i, text = candidates[pk]
             if pk == turn_state.get('requested_id') and 'referenced_user_turn' in model_context:
                 continue
+            routine = selective and pk not in priority and pk not in signals
+            if routine and (pair_only or len(text) // 2 > routine_budget):
+                continue
             item = {'text': text, **({'source': f'message:{pk}'} if can_read_history else {})}
             cost = chat_tokens(json.dumps(item, ensure_ascii=False)) + 2
-            if selective and pk not in priority and pk not in signals:
+            if routine:
                 if cost > routine_budget:
                     continue
                 routine_budget -= cost
@@ -1146,7 +1195,7 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
             if focused_history:
                 reply_budget = min(reply_budget, policy['max_tokens'])
         room = min(room, reply_budget)
-        for start in reversed(range(cut)):
+        for start in reversed(range(0 if pair_only else cut)):
             if visible[start]['role'] != 'user':
                 continue
             extra = sum(costs[start:cut]) - earlier.get(offset + start, (None, 0))[1]
@@ -1167,8 +1216,9 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
         if size + history_tokens <= input_limit:
             visible, cost = full_history, history_tokens
         else:
-            visible = fit_history(full_history, input_limit - size, turn_state['history_ids'] if can_read_history else ())
-            cost = sum(chat_tokens(row) + 2 for row in visible)
+            visible = fit_history(full_history, input_limit - size, turn_state['history_ids'] if can_read_history else (),
+                                  measure=history_size)
+            cost = sum(history_size(row) + 2 for row in visible)
         return [*prefix, *visible, *tail], visible, size + cost
 
     context_message = None
@@ -1179,7 +1229,7 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
     defer_discovery = False
     attempts = Counter()
     remaining_tokens = 49152
-    reasoning_effort = None
+    reasoning_effort = 'low' if guided and (intent == 'recent' or records_only) else None
     reasoning_emitted = False
     switched_group = False
     request_limit = policy['max_requests']
@@ -1242,7 +1292,7 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
                 # Preserve access to selected sources across tool groups before filling optional slots.
                 readers = [tool for tool in available_tools if tool['function']['name'] in WORKBENCH_TOOL_NAMES - shown_names]
                 offered = [*offered, *readers][:8]
-            if len(offered) < 8:
+            if len(offered) < 8 and not comparing and 'checkpoint' not in groups:
                 offered = [*offered, CONTINUATION_TOOL]
         if standalone_artifact and not local_round and not program_phase:
             offered, advertised_programs = [], []
@@ -1436,7 +1486,8 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
                 log_ai_operation('assistant.chat.context', True, (monotonic() - started_at) * 1000, metadata={
                     'round': index + 1, 'request_tokens': request_tokens, 'limit_tokens': input_limit,
                     'history_messages': len(history_messages), 'tools_count': len(provider_tools or ()),
-                    'route': 'expanded' if expanded else 'recent' if guided and intent == 'recent' else
+                    'route': 'expanded' if expanded else 'comparison' if comparing else
+                             'recent' if guided and intent == 'recent' else
                              'guided' if guided else 'focused' if focused_history else 'standard',
                 })
                 response = AIEngine.call_provider(request_messages, operation=generation_operation,
