@@ -2438,6 +2438,41 @@ def test_ulr_checks_course_scope_before_model_use_and_publication(auth_client, u
 
 
 @pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize('task, route', [
+    ('完整推导条件概率并核对错误答案', 'learning'),
+    ('拍摄物体的运动轨迹，计算加速度', 'learning'),
+    ('制作可交互的运动轨迹演示', 'prototype'),
+])
+def test_ulr_stage_reasoning(auth_client, user, settings, task, route):
+    settings.UNIMIND_LEARNING_RUNTIME = 'ulr'
+    settings.UNIMIND_CONTENT_INSTITUTION_ID = 'global'
+    settings.UNIMIND_LEARNING_MEMORY_CONNECTORS = settings.UNIMIND_LEARNING_EXPERIMENTS_ENABLED = True
+    CourseStudentStatus.objects.create(user=user, is_course_student=True)
+    WeeklyAIQuotaConfig.objects.update_or_create(pk=1, defaults={'course_calls': 10})
+    bot, _ = Bot.objects.get_or_create(is_xiaoyu=True, defaults={'name': '小宇'})
+    project = ConversationProject.objects.create(user=user, name='实验')
+    ProjectLearning.objects.create(project=project, status='active', planning_enabled=True,
+        plan={'goal': '分析数据', 'weekly_minutes': 60, 'stages': [
+            {'id': 'a', 'title': '分析', 'task': task, 'outcome': '会独立分析'}]},
+        current_stage='a', next_action=task)
+    cid = uuid4()
+    Conversation.objects.create(user=user, bot=bot, project=project, conversation_id=cid)
+
+    async def consume(response):
+        return [json.loads(frame[6:]) async for frame in response.streaming_content if frame.startswith(b'data: ')][-1]
+
+    with patch('ai_engine.service.AIEngine.call_provider', return_value={
+        'choices': [{'finish_reason': 'stop', 'message': {'content': '先核对已知条件。'}}]
+    }) as provider:
+        result = async_to_sync(consume)(auth_client.post('/api/ai/chat/stream/', {
+            'bot_id': bot.pk, 'conversation_id': str(cid), 'request_id': str(uuid4()), 'message': '继续学习',
+        }, format='json'))
+    assert result['full_content'] == '先核对已知条件。'
+    assert provider.call_args.kwargs['operation'] == 'assistant.chat.planner.' + route
+    assert provider.call_args.kwargs.get('reasoning_effort') is None
+
+
+@pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize('revoke', [False, True])
 def test_ulr_guided_history_budget_and_explicit_expansion(auth_client, user, settings, revoke):
     from ai_engine.config import chat_tokens
@@ -2453,6 +2488,7 @@ def test_ulr_guided_history_budget_and_explicit_expansion(auth_client, user, set
     settings.UNIMIND_CONTENT_INSTITUTION_ID = 'global'
     settings.UNIMIND_SDTM_TASK_MEMORY_MODE = 'active'
     settings.UNIMIND_LEARNING_MEMORY_CONNECTORS = True
+    settings.UNIMIND_LEARNING_EXPERIMENTS_ENABLED = not revoke
     CourseStudentStatus.objects.create(user=user, is_course_student=True)
     WeeklyAIQuotaConfig.objects.update_or_create(pk=1, defaults={'course_calls': 30})
     bot, _ = Bot.objects.get_or_create(is_xiaoyu=True, defaults={'name': '小宇'})
@@ -2479,7 +2515,10 @@ def test_ulr_guided_history_budget_and_explicit_expansion(auth_client, user, set
             assert kwargs.get('reasoning_effort') == 'none'
             assert '【项目目标学习】' not in str(messages)
             discovery = next(t['function'] for t in kwargs['tools'] if t['function']['name'] == 'find_learning_tools')
+            assert kwargs['operation'] == 'assistant.chat.planner.learning'
             assert 'checkpoint' in discovery['parameters']['properties']['group']['enum']
+            if not revoke:
+                assert 'authoring' in discovery['parameters']['properties']['group']['enum']
             context = turn_context(messages)
             assert context['learning_snapshot']['weekly_minutes'] == 84
             earlier = context['earlier_requests']

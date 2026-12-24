@@ -62,6 +62,16 @@ def continuation_intent(message):
     return ''
 
 
+def routine_stage(snapshot, previous_request):
+    # Only opt in to fast demonstrations. An unclassified stage keeps normal reasoning.
+    task = snapshot['stage_task']
+    stage = next((s for s in snapshot['stages'] if s['id'] == snapshot['active_stage_id']), {})
+    scope = '\n'.join((task, stage.get('title') or '', stage.get('outcome') or '', previous_request))
+    return bool(re.search(r'实拍|拍摄|跟读|朗读|临摹|抄写|\b(?:photograph|read aloud|repeat after)\b', task, re.I)
+                and not re.search(r'推导|证明|计算|求解|纠错|错题|复盘|诊断|核对|[=<>∫∑]|'
+                                  r'\b(?:derive|prove|calculate|solve|diagnose|review|verify)\b', scope, re.I))
+
+
 def resolve_reply(checkpoint, message):
     reply = short_reply(message)
     if not checkpoint.get('question'):

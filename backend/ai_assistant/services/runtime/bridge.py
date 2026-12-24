@@ -368,6 +368,9 @@ def build_context(user, message, recent_messages=None, chat_context=None, *, ulr
         if lesson is None:
             context['session_registry'] = session_registry(executor)
             context['learning_experiments'] = conversation_experiments(user, chat_context['conversation_id'])
+            if (ulr and planning and initial in ('project', 'recall') and not context['learning_experiments']
+                    and not context['session_registry']['versions']):
+                context['stage_policy'] = context['model_policy'].copy()
         context['model_policy'].update(
             operation='assistant.chat.planner.prototype',
             model=get_model_for_task('assistant.chat.planner.prototype')['model'],

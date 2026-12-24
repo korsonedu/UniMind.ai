@@ -45,7 +45,8 @@ from ai_assistant.services.views.step_formatting import SOURCE_STEP_TOOLS
 from ai_assistant.services.views.ulr_artifacts import TurnArtifacts
 from ai_assistant.services.runtime.tool_routing import PERSONAL_WRONG_QUESTIONS, discovery_tool, ulr_tool_sort_key
 from ai_assistant.services.runtime.ulr_continuation import (
-    ACKNOWLEDGEMENTS, CONTINUATION_NAME, CONTINUATION_TOOL, checkpoint_question, continuation_intent, paced_step, prepare_checkpoint, resolve_reply, short_reply,
+    ACKNOWLEDGEMENTS, CONTINUATION_NAME, CONTINUATION_TOOL, checkpoint_question, continuation_intent,
+    paced_step, prepare_checkpoint, resolve_reply, routine_stage, short_reply,
 )
 from ai_assistant.services.runtime.ulr_grading import grade_probe
 from ai_assistant.services.runtime.ulr_history import (
@@ -409,7 +410,6 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
     image_instructions = load_xiaoyu_image_prompt() if image_request else ''
     artifact_prompt = ('你是 UniMind.ai 的小宇。交付一份可独立观看的成品。' + image_instructions
                        if standalone_artifact else '')
-    generation_operation = XIAOYU_ARTIFACT_GENERATE if standalone_artifact else policy['operation']
     if standalone_artifact:
         deadline = started_at + 90
     buffer_reply = bool(review or scoped_sources or memory_items or continuation or image_request)
@@ -504,8 +504,6 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
         initial_group = 'session'
     full_history = native_history_messages(history)
     image_count = sum(block['type'] == 'image_url' for block in course_visual)
-    input_limit = model_limit = chat_input_budget(
-        generation_operation, 8192 if standalone_artifact else max(policy['max_tokens'], 3072), image_count)
     # Original messages stay alive and immutable for this turn. Remeasure only newly built excerpts.
     history_costs = {id(row): chat_tokens(row) for row in full_history}
     history_tokens = sum(history_costs.values()) + 2 * len(full_history)
@@ -544,7 +542,16 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
         if conditions := scoped_conditions(memory):
             turn_context['memory'] = conditions
             buffer_reply = True
-    if resume_project:
+    can_guide = focused_turn and can_read_history and discovery and not (require_plan or pace or direct_interaction)
+    direct_step = False
+    if (can_guide and active_project and (resume or intent == 'recent') and not snapshot.get('active_task_id')
+            and not snapshot.get('stalled') and not snapshot.get('pending_plan')
+            and snapshot.get('stage_task') == snapshot['next_action']
+            and snapshot.get('guidance_status') not in ('remediate', 'recheck', 'review')):
+        groups['checkpoint'] = {'tools': [CONTINUATION_TOOL], 'description': '另有未完成的新任务时保存待续步骤。'}
+        direct_step = ('project' in groups and not continuation and not snapshot.get('stage_progress')
+                       and not snapshot.get('feedback') and not snapshot.get('next_checks'))
+    if resume_project and not direct_step:
         turn_context['instructions'].append(
             '按 learning_snapshot 中已生效的阶段和 next_action 续学，历史讨论不改变正式安排。'
             '若上轮另有明确未完事项，先接续该事项。涉及正式任务详情、进展或写入时先读最新项目。')
@@ -556,7 +563,17 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
                 '当前阶段任务已保存。接着上次的位置，用一个简短示范讲清眼下一个动作，给出判断做对的标准。'
                 '示范完成就直接答复。仅有需要下次接续的新步骤或问题时才保存待续信息，不重复保存已有任务。'
                 '不重复读取项目、重新规划或自行建测验。确实缺少所需资料再用工具核对。')
-    can_guide = focused_turn and can_read_history and discovery and not (require_plan or pace or direct_interaction)
+    routine = False
+    if direct_step:
+        previous = next((row['content'] for row in reversed(full_history) if row['role'] == 'user'), '')
+        routine = routine_stage(snapshot, previous)
+        # Tool availability alone should not put an ordinary stage on the experiment model and budget.
+        if context.get('stage_policy') and not VISUAL_DEMO_REQUEST.search(snapshot['stage_task']):
+            policy = context['stage_policy']
+        groups['project']['description'] = '已提供当前阶段和任务。仅缺少其他项目详情或调整计划时使用。'
+    generation_operation = XIAOYU_ARTIFACT_GENERATE if standalone_artifact else policy['operation']
+    input_limit = model_limit = chat_input_budget(
+        generation_operation, 8192 if standalone_artifact else max(policy['max_tokens'], 3072), image_count)
     comparison = turn_state.get('comparison') if can_guide else None
     if comparison and history_tokens > policy['max_tokens']:
         evidence = []
@@ -596,19 +613,11 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
     # Keep the full authorized catalog discoverable. Only narrow a known step with a way back to the original.
     guided = bool(can_guide and known_step)
     expanded = False
-    direct_step = False
     if guided:
         names = {'read_learning_source', 'read_learning_project'}
         if isinstance(snapshot, dict) and snapshot.get('active_task_id'):
             names.add(TASK_TOOL)
         readers = [tool for tool in available_tools if tool['function']['name'] in names]
-        if (active_project and (resume or intent == 'recent') and not snapshot.get('active_task_id')
-                and not snapshot.get('stalled') and not snapshot.get('pending_plan')
-                and snapshot.get('stage_task') == snapshot['next_action']
-                and snapshot.get('guidance_status') not in ('remediate', 'recheck', 'review')):
-            groups['checkpoint'] = {'tools': [CONTINUATION_TOOL], 'description': '另有未完成的新任务时保存待续步骤。'}
-            direct_step = ('project' in groups and not continuation and not snapshot.get('stage_progress')
-                           and not snapshot.get('feedback') and not snapshot.get('next_checks'))
         if history_tokens > policy['max_tokens']:
             groups['history'] = {'tools': readers, 'description': '摘录不足且需要连续原文时，展开本次会话历史。'}
         discovery = discovery_tool(groups)
@@ -617,8 +626,15 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
         # The current stage is already authorized. Keep the full project reader discoverable for missing details.
         tools = [tool for tool in tools if tool['function']['name'] != 'read_learning_project']
         turn_context['instructions'].append(
-            '当前阶段资料已核验。直接依据已给的原文和 learning_snapshot 回答，确需更多项目资料时再发现 project。'
-            '给出操作时，讲清什么保持不变、什么需要改变并检查步骤相容。')
+            'learning_snapshot 已是核验过的最新项目状态，next_action 已保存，本轮未指定正式任务。'
+            '直接用已给的阶段任务和原文回答，不重复读取项目、保存原任务、重新规划或建测验。确实缺少资料时再查。')
+        if resume_project:
+            turn_context['instructions'].append('优先接续上轮明确未完的事项，否则按 next_action 教当前一步。')
+            turn_context['instructions'].append(
+                '用一个简短、可照做的示范讲清当前操作和判断标准。明确操作对象和具体动作，'
+                '检查每项固定条件都能在操作中保持，避免互相矛盾。' if routine else
+                '按学生要求讲清当前一步的依据。只要提示时保留独立作答机会。要求完整推导时给出关键步骤和核验，'
+                '区分充分与必要条件。结论限于已证范围，答完即止，不额外推广或出题。')
     else:
         turn_context['instructions'].extend(project_rules)
     if intent == 'recent' and focused_turn:
@@ -1247,7 +1263,7 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
     attempts = Counter()
     remaining_tokens = 49152
     reasoning_effort = 'low' if guided and (intent == 'recent' or records_only) else None
-    if direct_step and generation_operation == 'assistant.chat.planner.learning':
+    if routine and generation_operation == 'assistant.chat.planner.learning':
         reasoning_effort = 'none'
     reasoning_emitted = False
     switched_group = False
