@@ -7,7 +7,7 @@ SHORT_ACCEPTANCES = frozenset({
     '默认', '按默认来', '就按你说的', '好', '好的', '行', '可以', '就这样',
     'ok', 'okay', 'yes', 'sure', 'sounds good', 'default', 'use defaults',
 })
-CONTINUE_REPLIES = frozenset({'继续', '接着来', 'continue', 'go on'})
+CONTINUE_REPLIES = frozenset({'继续', '继续学习', '接着学', '接着来', 'continue', 'continue studying', 'go on'})
 ACKNOWLEDGEMENTS = frozenset({'好', '好的', '明白了', 'ok', 'okay', 'got it'})
 OPTION_NUMBER = re.compile(r'(?:选\s*|第\s*)?([0-9]{1,3})(?:\s*项)?')
 DEFAULT_REPLIES = frozenset({'默认', '按默认来', 'default', 'use defaults'})

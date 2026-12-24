@@ -306,6 +306,17 @@ def build_context(user, message, recent_messages=None, chat_context=None, *, ulr
                 'reminders_enabled': project['reminders_enabled'], 'followup_at': project['followup_at'],
                 'feedback': project['feedback'], 'next_action': project['next_action'],
             }
+            if plan:
+                learning.update(revision=project['revision'], weekly_minutes=plan.get('weekly_minutes'),
+                                deadline=plan.get('deadline'))
+                stage = next((s for s in plan.get('stages', ()) if s['id'] == project['current_stage']), None)
+                if stage:
+                    learning['stage_task'] = stage.get('task')
+                if project['status'] == 'active' and project['task_progress']:
+                    progress = project['task_progress']
+                    learning['next_action'] = progress['next_action'] or project['next_action']
+                    learning['feedback'] = progress['feedback'] or project['feedback']
+                    learning['guidance_status'] = project['teaching_guidance']['status']
             if activity := project.get('viewed_activity'):
                 viewed = {key: activity[key] for key in ('kind', 'version_id', 'node_id', 'targets', 'stage_id', 'block_id', 'block') if key in activity}
                 if activity['kind'] == 'task':

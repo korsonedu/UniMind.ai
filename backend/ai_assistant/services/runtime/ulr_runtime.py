@@ -524,6 +524,20 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
     question_answers = set()
     practice_reviews = set()
     can_read_history = 'read_learning_source' in allowed_names
+    focused_turn = plain_turn and not (scoped_sources or workbench or course_visual or project_document
+                                       or image_request or turn_state.get('requested_id') or turn_state.get('unavailable'))
+    resume_project = (focused_turn and resume and isinstance(snapshot, dict) and snapshot.get('status') == 'active'
+                      and snapshot.get('goal') and snapshot.get('next_action'))
+    if resume_project:
+        turn_context['instructions'].append(
+            '按 learning_snapshot 中已生效的阶段和 next_action 续学，历史讨论不改变正式安排。'
+            '若上轮另有明确未完事项，先接续该事项。涉及正式任务详情、进展或写入时先读最新项目。')
+        if not snapshot.get('active_task_id') and snapshot.get('stage_task') == snapshot['next_action']:
+            turn_context['instructions'].append(
+                '本轮是接着讲已采用的阶段任务。直接示范第一步，给学生一个能立刻动手的动作。'
+                '已提供当前任务，不重复读取项目、重新规划或自行建测验。确实缺少所需资料再用工具核对。')
+    # Apply a soft limit only to older replies when the task is known and originals can be reopened.
+    focused_history = focused_turn and can_read_history and (resume_project or resolution or require_plan)
     if can_read_history and referenced_source:
         check_active()
         if previous_turn := read_referenced_user_turn(user, referenced_source, chat_context, memory['version']):
@@ -895,6 +909,9 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
         if prepares_project_change(name, outcome.call.arguments):
             arguments = bind_task_strategy(outcome.call.arguments) if name == TASK_TOOL else outcome.call.arguments
             project_change = PreparedProjectChange(name, arguments, memory['version'], result.pop('_ulr_project_ticket', None))
+            if require_plan and name == 'plan_learning_project' and result.get('phase') == 'prepared':
+                # The transaction renders the final confirmation from the committed receipt.
+                card_reply = result['notice']
         if name == STRATEGY_TOOL and (use_id := result.get('use_id')):
             strategy_use_ids.add(use_id)
             result['phase'] = 'prepared'
@@ -1084,9 +1101,14 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
             if cost <= room:
                 earlier[i] = item, cost
                 room -= cost
+            elif visible is full_history and not older:
+                # A soft budget must never evict a user request that already fits.
+                return context_message, visible
         # Leave space for tool receipts so successive calls can reuse the same history prefix.
         if reply_budget is None:
             reply_budget = room - min(room // 10, policy['max_tokens'])
+            if focused_history:
+                reply_budget = min(reply_budget, policy['max_tokens'])
         room = min(room, reply_budget)
         for start in reversed(range(cut)):
             if visible[start]['role'] != 'user':
@@ -1289,14 +1311,14 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
                 request_messages, history_messages, request_tokens = pack_request(
                     prefix_messages, [round_context, budget_question, *transcript], provider_tools)
                 if request_tokens <= input_limit:
-                    if round_context is context_message and (history_messages != full_history
-                            or turn_state.get('older_requests') and not local_program):
+                    trimmed = history_messages != full_history or (turn_state.get('older_requests') and not local_program)
+                    if round_context is context_message and (trimmed or focused_history and history_tokens > policy['max_tokens']):
                         packed, recent = compact_context(history_messages, input_limit - request_tokens)
                         if packed is not context_message:
                             tail = request_messages[len(prefix_messages) + len(history_messages) + 1:]
                             candidate = [*prefix_messages, *recent, packed, *tail]
                             cost = chat_tokens({'messages': candidate, 'tools': provider_tools})
-                            if cost <= input_limit:
+                            if cost <= input_limit and (trimmed or cost < request_tokens):
                                 request_messages, history_messages, request_tokens = candidate, recent, cost
                     request_messages[len(prefix_messages) + len(history_messages) + 1] = question
                     break
