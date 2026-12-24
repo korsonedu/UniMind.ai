@@ -28,9 +28,15 @@ _DECLINED_HINT = re.compile(
     r"\b(?:no hints?|(?:do not|don't) give (?:me )?(?:a )?hint)\b",
     re.I,
 )
+REASONING_CHECK = (
+    '只评价原答明确写出的理由，未展示的步骤不判对错。沿用题设记号，等式两边须指同一对象。'
+    '用本题的计算或反例核验推理方向，区分充分与必要。引用一般判据须写明成立前提，特别是分母非零等限制。'
+    '答到所问即止，不追加通用口诀或反问。'
+)
 _MODE_INSTRUCTIONS = {
     'hint': '只给一个学生可以立刻尝试的下一步。把当前小问的选项、最终数值及直接得出它的末步计算留给学生。',
-    'check': '只核对学生指定的步骤或小问。说明哪里成立或有偏差及依据，把尚未请求的后续步骤留给学生。',
+    'check': '单步核对只写判断和依据。推论不成立时，给出满足原前提的简短反例，验证反例后立即结束。'
+             '不延伸到如何补充条件才能成立，也不继续后续步骤。',
     'explain': '完成学生明确请求的题目或小问。交代成立条件、关键推导和最终结论，涉及量纲时写出单位。',
 }
 _EXPLAIN_FOLLOWUP_RE = re.compile(
@@ -91,6 +97,8 @@ def teaching_instructions(mode: str | None, message: str | None = None) -> str:
             '本轮教学要求（完整讲解模式）：学生正在追问原因、请求解释概念/图示或排查代码。'
             '请先核对题干与图示依据，再给出完整、清晰、经核验的推导、对比或可运行示例，不要为凑反问删减关键步骤。'
         )
+    if mode in ('check', 'explain'):
+        parts.append(REASONING_CHECK)
     if message:
         if _NO_MATH_RE.search(message):
             parts.append(

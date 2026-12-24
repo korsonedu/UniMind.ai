@@ -20,7 +20,7 @@ from ai_engine.tool_run import ToolReferenceError, ToolRunCoordinator, decode_to
 from users.feature_access import has_learning_feature
 from ai_assistant.prompt_sync import load_xiaoyu_image_prompt
 from ai_assistant.services.decision.quick_qa import quick_qa_tools
-from ai_assistant.services.decision.teaching_reply import teaching_turn_instructions
+from ai_assistant.services.decision.teaching_reply import REASONING_CHECK, teaching_instructions, teaching_mode
 from ai_assistant.services.facts import teaching_sidecar
 from ai_assistant.services.facts.asset_citations import asset_citations, tool_citation_rows
 from ai_assistant.services.runtime.html_artifact_review import (
@@ -254,6 +254,7 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
     prototype_prompts = {}
     initial_group = ''
     lesson_action = False
+    mode = None
     route_message = f"{continuation['goal']}。{continuation['next_step']}" if resolution else message
     if selection:
         route_message = f"{selection['title']}。{message}"
@@ -306,8 +307,10 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
         prompt = context['system_prompt']
         turn_context, include_memory = context['turn_context'], context['include_memory']
         lesson_action = context.get('micro_lesson', False)
-        if not lesson_action and (teaching_instructions := teaching_turn_instructions(message).strip()):
-            turn_context['instructions'].append(teaching_instructions)
+        if not lesson_action:
+            mode = teaching_mode(message)
+            if guidance := teaching_instructions(mode, message).strip():
+                turn_context['instructions'].append(guidance)
         prototype_prompts = context['prototype_prompts']
         initial_group = context['routing']['initial_group']
         if any(tool['function']['name'] in EXPERIMENT_BUILDERS for tool in context['tools']) and initial_group in ('authoring', 'interactive'):
@@ -543,8 +546,10 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
             turn_context['memory'] = conditions
             buffer_reply = True
     can_guide = focused_turn and can_read_history and discovery and not (require_plan or pace or direct_interaction)
+    check_step = (mode == 'check' and initial_group == 'project'
+                  and not (selection or continuation or PROJECT_WORK.search(message) or turn_state.get('comparison')))
     direct_step = False
-    if (can_guide and active_project and (resume or intent == 'recent') and not snapshot.get('active_task_id')
+    if (can_guide and active_project and (resume or intent == 'recent' or check_step) and not snapshot.get('active_task_id')
             and not snapshot.get('stalled') and not snapshot.get('pending_plan')
             and snapshot.get('stage_task') == snapshot['next_action']
             and snapshot.get('guidance_status') not in ('remediate', 'recheck', 'review')):
@@ -566,7 +571,7 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
     routine = False
     if direct_step:
         previous = next((row['content'] for row in reversed(full_history) if row['role'] == 'user'), '')
-        routine = routine_stage(snapshot, previous)
+        routine = not check_step and routine_stage(snapshot, previous)
         # Tool availability alone should not put an ordinary stage on the experiment model and budget.
         if context.get('stage_policy') and not VISUAL_DEMO_REQUEST.search(snapshot['stage_task']):
             policy = context['stage_policy']
@@ -611,7 +616,7 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
     known_step = resume_project or intent == 'recent' or comparing or (resolution and resolution.get('continue'))
     focused_history = focused_turn and can_read_history and (known_step or resolution or require_plan)
     # Keep the full authorized catalog discoverable. Only narrow a known step with a way back to the original.
-    guided = bool(can_guide and known_step)
+    guided = direct_step or bool(can_guide and known_step)
     expanded = False
     if guided:
         names = {'read_learning_source', 'read_learning_project'}
@@ -627,14 +632,14 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
         tools = [tool for tool in tools if tool['function']['name'] != 'read_learning_project']
         turn_context['instructions'].append(
             'learning_snapshot 已是核验过的最新项目状态，next_action 已保存，本轮未指定正式任务。'
-            '直接用已给的阶段任务和原文回答，不重复读取项目、保存原任务、重新规划或建测验。确实缺少资料时再查。')
+            '依据当前提问和原文回答，不重复读取项目、保存原任务、重新规划或建测验。确实缺少资料时再查。')
         if resume_project:
             turn_context['instructions'].append('优先接续上轮明确未完的事项，否则按 next_action 教当前一步。')
             turn_context['instructions'].append(
                 '用一个简短、可照做的示范讲清当前操作和判断标准。明确操作对象和具体动作，'
                 '检查每项固定条件都能在操作中保持，避免互相矛盾。' if routine else
-                '按学生要求讲清当前一步的依据。只要提示时保留独立作答机会。要求完整推导时给出关键步骤和核验，'
-                '区分充分与必要条件。结论限于已证范围，答完即止，不额外推广或出题。')
+                '阶段任务是学习安排，不能据此断言学生已作答。只要提示时保留独立作答机会。'
+                '要求完整推导时，给出一条完整推导和一次独立核验，不重复演算。' + REASONING_CHECK)
     else:
         turn_context['instructions'].extend(project_rules)
     if intent == 'recent' and focused_turn:

@@ -2437,13 +2437,40 @@ def test_ulr_checks_course_scope_before_model_use_and_publication(auth_client, u
     assert WeeklyAIUsage.objects.get(user=user).ai_calls == 0
 
 
+def test_ulr_stage_review_keeps_wrong_notation_out_of_efficiency(settings, tmp_path):
+    scripts = Path(settings.BASE_DIR).parent / 'scripts'
+    tools = run_path(str(scripts / 'ulr_review_pairs.py'))
+    sample = tools['read'](scripts / 'fixtures/ulr_reasoning_review.json')
+    records = [
+        {**sample, 'runtime': runtime, 'trial': 1, 'revision': revision, 'model': 'mock',
+         'evidence': 'protocol_smoke', 'completed': True, 'metrics': {'completion_ms': elapsed},
+         'review': {'answer': answer, 'sources': [], 'result': {}}}
+        for runtime, revision, elapsed, answer in (
+            ('ulr_previous', 'before', 2000, 'P(X>2Y)=1/4，条件概率为 1/6。'),
+            ('ulr', 'after', 1000, 'Y=1/4，条件概率为 1/6。'))]
+    output = tmp_path / 'review'
+    tools['prepare'](records, output, 'ulr_previous')
+    packet = tools['read'](output / 'review.json')
+    pair, = packet['pairs']
+    for label, checks in pair['scores'].items():
+        checks.update(dict.fromkeys(checks, True))
+        checks['notation'] = not pair['responses'][label]['answer'].startswith('Y=')
+    report = tools['report'](tools['read'](output / 'private-key.json'), packet)
+    result = report['scenarios'][sample['case']['scenario']]
+    assert result['quality_issues'][0]['regressed_criteria'] == ['notation']
+    assert result['quality_passed_efficiency']['pair_count'] == 0
+
+
 @pytest.mark.django_db(transaction=True)
-@pytest.mark.parametrize('task, route', [
-    ('完整推导条件概率并核对错误答案', 'learning'),
-    ('拍摄物体的运动轨迹，计算加速度', 'learning'),
-    ('制作可交互的运动轨迹演示', 'prototype'),
+@pytest.mark.parametrize('task, message, route', [
+    ('完整推导条件概率并核对错误答案', '继续学习', 'learning'),
+    ('拍摄物体的运动轨迹，计算加速度', '继续学习', 'learning'),
+    ('制作可交互的运动轨迹演示', '继续学习', 'prototype'),
+    ('窗边实拍', '我写 f′(0)=0，所以 0 是极值点。请只核对这一步。', 'learning'),
 ])
-def test_ulr_stage_reasoning(auth_client, user, settings, task, route):
+def test_ulr_stage_reasoning(auth_client, user, settings, task, message, route):
+    from ai_assistant.services.decision.teaching_reply import REASONING_CHECK
+
     settings.UNIMIND_LEARNING_RUNTIME = 'ulr'
     settings.UNIMIND_CONTENT_INSTITUTION_ID = 'global'
     settings.UNIMIND_LEARNING_MEMORY_CONNECTORS = settings.UNIMIND_LEARNING_EXPERIMENTS_ENABLED = True
@@ -2465,9 +2492,13 @@ def test_ulr_stage_reasoning(auth_client, user, settings, task, route):
         'choices': [{'finish_reason': 'stop', 'message': {'content': '先核对已知条件。'}}]
     }) as provider:
         result = async_to_sync(consume)(auth_client.post('/api/ai/chat/stream/', {
-            'bot_id': bot.pk, 'conversation_id': str(cid), 'request_id': str(uuid4()), 'message': '继续学习',
+            'bot_id': bot.pk, 'conversation_id': str(cid), 'request_id': str(uuid4()), 'message': message,
         }, format='json'))
     assert result['full_content'] == '先核对已知条件。'
+    if route == 'learning':
+        request = provider.call_args
+        assert REASONING_CHECK in ''.join(turn_context(request.args[0])['instructions'])
+        assert {t['function']['name'] for t in request.kwargs['tools']} == {'read_learning_source', 'find_learning_tools'}
     assert provider.call_args.kwargs['operation'] == 'assistant.chat.planner.' + route
     assert provider.call_args.kwargs.get('reasoning_effort') is None
 
