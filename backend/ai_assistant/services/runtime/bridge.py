@@ -335,6 +335,8 @@ def build_context(user, message, recent_messages=None, chat_context=None, *, ulr
         )
         if lesson is None:
             instructions.append((prompt_dir / 'project_learning.txt').read_text())
+    if ulr:
+        context['model_policy'].pop('max_request_bytes')
     if lesson is not None:
         context['micro_lesson'] = True
         instructions.append((prompt_dir / 'micro_lesson.txt').read_text())

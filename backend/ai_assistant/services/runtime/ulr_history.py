@@ -10,6 +10,7 @@ from django.db.models import F, Q
 from django.db.models.functions import Substr
 from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 
+from ai_engine.config import DEEPSEEK_CONTEXT_TOKENS, chat_tokens
 from ai_assistant.models import AIChatMessage, Conversation
 from ai_assistant.services.facts.asset_citations import INLINE_MARKER
 from courses.models import TranscriptSegment
@@ -203,8 +204,6 @@ def unversioned_history_courses(row):
     return set()
 
 
-HISTORY_WINDOW_LIMIT = 24
-HISTORY_EVICTION_CHUNK = 8
 USER_TURN_RECALL = re.compile(
     r'(?:回忆|回顾|复述)[^。！？\n]{0,40}?第\s*([1-9][0-9]{0,5})\s*轮(?:中|里|时)?[，,\s]*'
     r'我(?:给你|发给你|告诉你|(?:跟你|和你|对你)?(?:说|提到|提供|写下))'
@@ -224,15 +223,11 @@ def native_history_messages(history):
     return messages
 
 
-def _user_boundary(rows, start):
-    return next((index for index, row in enumerate(rows[start:], start) if row['role'] == 'user'), len(rows))
-
-
-def fit_history(messages, available, sources=(), *, latest_budget=0):
+def fit_history(messages, available, sources=(), *, measure=chat_tokens):
     """Keep the newest complete exchanges, then excerpt one boundary exchange without changing roles."""
     def size(row):
         # Inserting a history message into a nonempty JSON array also adds a separator.
-        return len(json.dumps(row, ensure_ascii=False).encode()) + 2
+        return (measure(row) if measure else len(json.dumps(row, ensure_ascii=False).encode())) + 2
 
     end = len(messages)
     for start in reversed([i for i, row in enumerate(messages) if row['role'] == 'user']):
@@ -243,10 +238,6 @@ def fit_history(messages, available, sources=(), *, latest_budget=0):
             available -= total
             end = start
             continue
-        if end == len(messages):
-            available = max(available, latest_budget)
-            if total <= available:
-                return group
         excerpt = list(group)
         for n, i in enumerate(sorted(range(len(group)), key=sizes.__getitem__)):
             limit = available // (len(group) - n)
@@ -256,7 +247,7 @@ def fit_history(messages, available, sources=(), *, latest_budget=0):
                 source = f'，原文 message:{sources[start + i]}' if sources else ''
                 marker = f'\n…[中间已省略{source}]…\n'
                 text = group[i]['content']
-                # Bound both UTF-8 and JSON escaping, including control characters.
+                # Recheck the serialized excerpt, including the source marker and escaping.
                 side = min(len(text) // 2, (limit - size({**group[i], 'content': marker})) // 2)
                 while side > 0:
                     excerpt[i] = {**group[i], 'content': text[:side] + marker + text[-side:]}
@@ -276,7 +267,7 @@ def scoped_history(user, current, note_versions, *, include_continuation=False, 
     return rows
 
 
-def _evicted_user_turn(history, before, message):
+def _referenced_user_turn(history, before, message):
     match = USER_TURN_RECALL.search(message)
     if not match or len(TURN_NUMBER.findall(message)) != 1:
         return None
@@ -284,7 +275,7 @@ def _evicted_user_turn(history, before, message):
     timestamp, pk = before
     earlier = history.filter(role='user').filter(Q(timestamp__lt=timestamp) | Q(timestamp=timestamp, pk__lt=pk))
     ids = earlier.order_by('timestamp', 'pk').values_list('pk', flat=True)[ordinal - 1:ordinal]
-    return f'message:{ids[0]}' if ids else None
+    return ids[0] if ids else None
 
 
 def read_referenced_user_turn(user, source, chat_context, memory_version):
@@ -296,12 +287,12 @@ def read_referenced_user_turn(user, source, chat_context, memory_version):
     except NotFound:
         return None
     row, = result['conversation']
-    return {'source': source, 'text': row['text'], 'course_dependencies': result['course_dependencies']}
+    return {'source': source, 'text': row['text'], 'course_dependencies': result['course_dependencies'],
+            **({'next_offset': result['next_offset']} if result.get('next_offset') else {})}
 
 
 def scoped_history_window(user, current, note_versions, *, include_continuation=False, include_workbench=False,
                           recall_message='', turn_state=None):
-    # The extra row detects overflow and can supply source provenance.
     history = AIChatMessage.objects.filter(user_id=current.user_id, bot_id=current.bot_id,
         conversation_id=current.conversation_id).exclude(pk=current.pk).exclude(content='[Thinking...]')
     fields = dict(SOURCE_FIELDS)
@@ -309,24 +300,23 @@ def scoped_history_window(user, current, note_versions, *, include_continuation=
         fields.update(completed_turn=F('metadata__learning_turn'), file_project=F('metadata__project_file_receipt__project_id'))
     if include_continuation:
         fields['continuation'] = F('metadata__ulr_continuation')
-    recent = list(history.order_by('-timestamp', '-pk').values(
-        'pk', 'timestamp', 'role', 'content', engine=F('metadata__engine'), **fields)[:HISTORY_WINDOW_LIMIT + 1])
+    # Stream candidates in reverse order. Page size controls DB fetches only, never the turn count.
+    recent = []
+    evicted = False
+    remaining = DEEPSEEK_CONTEXT_TOKENS
+    candidates = history.order_by('-timestamp', '-pk').values(
+        'pk', 'timestamp', 'role', 'content', engine=F('metadata__engine'), **fields)
+    with closing(candidates.iterator(chunk_size=64)) as stream:
+        for row in stream:
+            if remaining <= 0 and recent[-1]['role'] == 'user':
+                evicted = True
+                break
+            recent.append(row)
+            remaining -= chat_tokens(row['content']) + 2
     window = recent[::-1]
-    evicted = len(recent) > HISTORY_WINDOW_LIMIT
-    referenced_source = None
-    if evicted:
-        latest = recent[0]
-        total = history.filter(Q(timestamp__lt=latest['timestamp']) |
-            Q(timestamp=latest['timestamp'], pk__lte=latest['pk'])).count()
-        # A new window starts only after another chunk no longer fits.
-        size = HISTORY_WINDOW_LIMIT - (HISTORY_WINDOW_LIMIT - total) % HISTORY_EVICTION_CHUNK
-        window = window[-size:]
-        window = window[_user_boundary(window, 0):]
-        if window and recall_message:
-            first_visible = window[0]
-            before = min((first_visible['timestamp'], first_visible['pk']), (current.timestamp, current.pk))
-            referenced_source = _evicted_user_turn(history, before, recall_message)
     window_ids = {row['pk'] for row in window}
+    requested = _referenced_user_turn(history, (current.timestamp, current.pk), recall_message)
+    referenced_source = f'message:{requested}' if evicted and requested and requested not in window_ids else None
     project_id = conversation_project_id(user, current.conversation_id)
     workbench_ids = {pk for row in recent for pk in (row['sources'] or {}).get('workbench_sources', ())}
     workbench_versions = current_workbench_source_versions(user, project_id, workbench_ids)
@@ -337,7 +327,7 @@ def scoped_history_window(user, current, note_versions, *, include_continuation=
     infer_answers = any(row['engine'] in older_engines and 'question_answers' not in (row['sources'] or {})
                         for row in recent)
     earlier = ()
-    if (infer_legacy_sources or infer_answers) and len(recent) > HISTORY_WINDOW_LIMIT:
+    if evicted and (infer_legacy_sources or infer_answers):
         oldest = recent[-1]
         earlier = history.filter(Q(timestamp__lt=oldest['timestamp']) |
             Q(timestamp=oldest['timestamp'], pk__lt=oldest['pk'])).order_by('timestamp', 'pk').values(
@@ -446,6 +436,7 @@ def scoped_history_window(user, current, note_versions, *, include_continuation=
                 raise ValidationError({'error': '该选项与原答复不符，请重新选择。'})
             turn_state['selected_option'] = {key: choice.get(key, '') for key in ('title', 'description')}
         turn_state['history_ids'] = [row['pk'] for row, *_ in rows]
+        turn_state['requested_id'] = requested
     for row, *_ in rows:
         row.pop('pk')
     return rows, evicted, referenced_source

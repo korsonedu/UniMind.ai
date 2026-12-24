@@ -26,7 +26,7 @@ from ai_assistant.services.title_generator import schedule_conversation_title, s
 from ai_assistant.services.memory_service import extract_memories_async
 from ai_assistant.views_projects import save_new_conversation_project, learning_activity_metadata
 from ai_engine import AIExecutionCancelled
-from ai_engine.config import active_user_llm_config, use_user_llm_config
+from ai_engine.config import active_user_llm_config, chat_input_budget, chat_tokens, use_user_llm_config
 from ai_engine.observability import log_ai_operation, normalize_trace_id, resolve_trace_id, runtime_observation
 from notes.context import prepare_note_context, conversation_uses_notes
 from notes.awareness import note_message_metadata
@@ -134,8 +134,8 @@ def task_context_data(user, claims, message, *, history_limit, reauthorize=False
             scope['prism'] = prism
     if external_video := current.metadata.get('external_video_context'):
         scope['external_video'] = external_video_context_text(external_video)
-    note_context = notes[:6000]
-    return {'history': fit_history(history, 16 * 1024),
+    note_context = notes if history_limit == 0 else notes[:6000]
+    return {'history': fit_history(history, 16 * 1024, measure=None),
             'notes': note_context, 'course': course_text, 'note_citations': note_citation_rows(sources, note_context),
             'notice': '历史与资料按本轮预算截取，缺失内容请用户补充。',
             'note_versions': note_versions, **scope}
@@ -533,15 +533,19 @@ def complete_turn(request, bot, conversation_id, message, emit, *, course_contex
                 release_ai_call(reservation)
 
 
-def validate_message(message):
-    if len(message) > 4000:
+def validate_message(message, *, ulr):
+    if len(message) <= 4000:
+        return
+    if not ulr:
         raise ValidationError('本轮问题最多 4000 字。')
+    if chat_tokens(message) > chat_input_budget('assistant.chat.planner', 4096):
+        raise ValidationError('本轮问题超过可处理范围，请缩短后重试。')
 
 
 def polling_response(request, bot, conversation_id, message, *, course_context=None, external_video_context=None, ulr=True):
     from ai_assistant.utils import _THREAD_POOL
 
-    validate_message(message)
+    validate_message(message, ulr=ulr)
     data = request.data.copy()
     if not data.get('request_id'):
         data['request_id'] = str(uuid4())
@@ -666,7 +670,7 @@ async def turn_events(request, bot, conversation_id, message, *, course_context=
 def response(request, bot, conversation_id, message, *, course_context=None, external_video_context=None, ulr=False):
     if not ulr and not (getattr(settings, 'UNIMIND_DSH_ENABLED', False) and getattr(settings, 'UNIMIND_DSH_SITE_ENABLED', False)):
         raise DshUnavailable('小宇 AI 运行环境尚未配置完成。')
-    validate_message(message)
+    validate_message(message, ulr=ulr)
     user_llm_config = active_user_llm_config()
 
     async def events():

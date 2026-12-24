@@ -1,3 +1,4 @@
+import json
 import os
 import re
 import threading
@@ -413,14 +414,26 @@ def get_vision_model_for_task(operation: str = 'general'):
     }
 
 
-def chat_input_budget(operation, max_output, images):
+# Native XiaoYu chat. Estimate above typical Chinese / English usage and retain a safety margin
+# for tokenizer variation, provider formatting and unreported reasoning.
+DEEPSEEK_CONTEXT_TOKENS = 1_000_000
+_CHAT_TEXT = re.compile(r'[\u4e00-\u9fff]+|[a-zA-Z]{3,}')
+
+
+def chat_tokens(value):
+    text = json.dumps(value, ensure_ascii=False)
+    # Mixed code, punctuation, escaped text and unfamiliar scripts keep their full byte cost.
+    return len(text.encode()) - sum(
+        len(run) * 2 if not run.isascii() else len(run) // 2 for run in _CHAT_TEXT.findall(text)
+    )
+
+
+def chat_input_budget(operation, max_output, images=0):
     config = (get_vision_model_for_task if images else get_model_for_task)(operation)
     # https://api-docs.deepseek.com/quick_start/pricing/ . Custom gateways can have smaller windows.
     official = (config['model'] in _DEEPSEEK_MODELS and urlsplit(config['base_url']).hostname == 'api.deepseek.com')
-    window = 1_000_000 if official else 65_536
-    # Reserve completion (including reasoning), protocol overhead and image tokens.
-    # Charge UTF-8 JSON at one token per byte as a conservative bound, not billable usage.
-    return max(0, window - max_output - 2048 - images * (1024 if official else 4096))
+    window = DEEPSEEK_CONTEXT_TOKENS if official else 65_536
+    return max(0, window - window // 10 - max_output - 2048 - images * (1024 if official else 4096))
 
 
 def _configured_api_keys(env_name: str, single_key: str) -> tuple[str, ...]:

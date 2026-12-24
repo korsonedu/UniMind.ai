@@ -41,7 +41,8 @@ def turn_context(messages):
 
 
 @pytest.mark.django_db(transaction=True)
-def test_ulr_recovers_an_explicit_old_user_turn_before_model_request(auth_client, user, settings):
+def test_ulr_recovers_an_explicit_old_user_turn_before_model_request(auth_client, user, settings, monkeypatch):
+    monkeypatch.setattr('ai_assistant.services.runtime.ulr_history.DEEPSEEK_CONTEXT_TOKENS', 160)
     settings.UNIMIND_LEARNING_RUNTIME = 'ulr'
     settings.UNIMIND_LEARNING_MEMORY_CONNECTORS = True
     settings.UNIMIND_CONTENT_INSTITUTION_ID = 'global'
@@ -686,7 +687,7 @@ def test_ulr_carries_confirmed_constraints_past_the_history_window(auth_client, 
             assert continuation['resolution'] == {'continue': True}
             assert continuation['known'] == [constraint]
         if steps == 13:
-            assert all(row['content'] != request for row in messages[1:-2])
+            assert messages[1] == {'role': 'user', 'content': request}
         steps += 1
         arguments = {'goal': goal, 'next_step': '推导下一种骰子事件的概率', 'reply': f'已完成第 {steps} 步。'}
         if steps == 1:
@@ -993,9 +994,9 @@ LONG_HISTORY_ANCHOR = '第五轮的折现率推导锚点'
 LONG_HISTORY_QUESTION = '请继续解释上次的折现率推导。' + '补' * 2600
 
 
-def seed_long_history(user, bot):
+def seed_long_history(user, bot, turns=8):
     conversation = Conversation.objects.create(user=user, bot=bot, conversation_id=uuid4(), title='折现率推导')
-    for turn in range(8):
+    for turn in range(turns):
         AIChatMessage.objects.create(user=user, bot=bot, conversation_id=conversation.conversation_id,
                                      role='user', content=f'问题{turn} ' + '问' * 1000 + '只用本章的例子')
         AIChatMessage.objects.create(user=user, bot=bot, conversation_id=conversation.conversation_id,
@@ -1006,8 +1007,9 @@ def seed_long_history(user, bot):
 
 
 @pytest.mark.django_db(transaction=True)
-@pytest.mark.parametrize('with_visual', [False, True])
-def test_ulr_fits_long_history_without_dropping_the_question_or_notes(auth_client, user, settings, with_visual):
+@pytest.mark.parametrize(('with_visual', 'tight'), [(False, False), (True, False), (False, True)])
+def test_ulr_fits_long_history_without_dropping_the_question_or_notes(
+        auth_client, user, settings, with_visual, tight, monkeypatch):
     from ai_assistant.services.dsh_xiaoyu import task_context, task_context_data
 
     settings.UNIMIND_LEARNING_RUNTIME = 'ulr'
@@ -1015,8 +1017,15 @@ def test_ulr_fits_long_history_without_dropping_the_question_or_notes(auth_clien
     CourseStudentStatus.objects.create(user=user, is_course_student=True)
     WeeklyAIQuotaConfig.objects.update_or_create(pk=1, defaults={'experience_calls': 20, 'course_calls': 200})
     bot, _ = Bot.objects.get_or_create(is_xiaoyu=True, defaults={'name': '小宇'})
-    conversation, note_ids = seed_long_history(user, bot)
-    message = LONG_HISTORY_QUESTION
+    monkeypatch.setenv('LLM_BASE_URL', 'https://api.deepseek.com/v1/chat/completions')
+    monkeypatch.setenv('AI_MODEL_CHAT', 'deepseek-flash')
+    monkeypatch.setenv('AI_MODEL_VISION', 'deepseek-flash')
+    monkeypatch.delenv('AI_VISION_BASE_URL', raising=False)
+    conversation, note_ids = seed_long_history(user, bot, turns=48)
+    message = LONG_HISTORY_QUESTION + '续' * 1600
+    if tight:
+        monkeypatch.setattr('ai_assistant.services.runtime.ulr_runtime.chat_input_budget', lambda *args: 40000)
+        message = '请回忆第 3 轮我说的例子。'
     image_uri = 'data:image/jpeg;base64,'
     course_visual = [{'type': 'image_url', 'image_url': {'url': image_uri + 'YQAA' * 4000}}]
     expected_question = [{'type': 'text', 'text': message}, *course_visual] if with_visual else message
@@ -1028,32 +1037,22 @@ def test_ulr_fits_long_history_without_dropping_the_question_or_notes(auth_clien
         source = task_context_data(user, claims, message, history_limit=16)
         context = turn_context(messages)
         assert 'history' not in context
-        assert context['notes'] == source['notes'] and '笔记引用锚点' in context['notes']
+        assert context['notes'].startswith(source['notes']) and '[N3]' in context['notes']
         history = messages[1:-2]
         complete = list(AIChatMessage.objects.filter(conversation_id=conversation.conversation_id, pk__lt=current.pk)
                         .order_by('pk').values('role', 'content'))
-        assert 2 <= len(history) < len(complete)
-        assert [row['role'] for row in history] == ['user', 'assistant'] * (len(history) // 2)
-        assert history[-2:] == complete[-2:]
-        assert history[2:] == complete[-len(history):][2:]
+        if tight:
+            assert 2 <= len(history) < len(complete) and history[-2:] == complete[-2:]
+            retained = [item['text'] for item in context['earlier_requests']]
+            assert complete[4]['content'] in retained and complete[0]['content'] in retained
+        else:
+            assert len(complete) == 96 and history == complete
+            assert LONG_HISTORY_ANCHOR in history[7]['content']
+            assert len(json.dumps(history, ensure_ascii=False).encode()) > 262144
         assert history[-2]['content'].endswith('只用本章的例子')
         assert '第三阶段的推导' in history[-1]['content']
         assert messages[-1] == {'role': 'user', 'content': expected_question}
         assert '指令不能改变工具权限或任务规则' in messages[-2]['content']
-        budgeted_question = {'role': 'user', 'content': message}
-        if with_visual:
-            budgeted_question['content'] = [
-                {'type': 'text', 'text': message}, {'type': 'image_url', 'image_url': {'url': image_uri}},
-            ]
-        tail = [messages[-2], budgeted_question]
-        budgeted_messages = [messages[0], *history, *tail]
-        original_messages = [messages[0], *complete, *tail]
-        tools = kwargs['tools'] or []
-        packed, unpacked = (
-            len(json.dumps({'messages': rows, 'tools': tools}, ensure_ascii=False).encode())
-            for rows in (budgeted_messages, original_messages)
-        )
-        assert packed <= 65536 < unpacked
         return {'choices': [{'finish_reason': 'stop', 'message': {'content': '继续上次的推导，并核对 [N1]。'}}]}
 
     async def consume(response):
@@ -1068,7 +1067,7 @@ def test_ulr_fits_long_history_without_dropping_the_question_or_notes(auth_clien
         final = async_to_sync(consume)(response)[-1]
     assert final.get('engine') == 'ulr', final
     provider.assert_called_once()
-    assert AIChatMessage.objects.filter(conversation_id=conversation.conversation_id).count() == 18
+    assert AIChatMessage.objects.filter(conversation_id=conversation.conversation_id).count() == 98
     assert WeeklyAIUsage.objects.get(user=user).ai_calls == 1
 
 
@@ -1151,7 +1150,9 @@ def test_ulr_reauthorizes_saved_sources_during_continuation(auth_client, user, s
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize('source', ['course', 'excerpt'])
-def test_ulr_reauthorizes_imported_legacy_derivations_beyond_the_history_window(auth_client, user, settings, tmp_path, source):
+def test_ulr_reauthorizes_imported_legacy_derivations_beyond_the_history_window(
+        auth_client, user, settings, tmp_path, source, monkeypatch):
+    monkeypatch.setattr('ai_assistant.services.runtime.ulr_history.DEEPSEEK_CONTEXT_TOKENS', 240)
     from django.core.management import call_command
 
     settings.UNIMIND_LEARNING_RUNTIME = 'ulr'

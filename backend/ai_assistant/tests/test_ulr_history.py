@@ -1,8 +1,8 @@
-import json
 from uuid import uuid4
 
 import pytest
 
+from ai_engine.config import chat_tokens
 from ai_assistant.models import AIChatMessage, Bot, Conversation
 from ai_assistant.services.runtime.bridge import context_memory
 from ai_assistant.services.runtime.ulr_history import (
@@ -11,7 +11,7 @@ from ai_assistant.services.runtime.ulr_history import (
 
 
 @pytest.mark.django_db
-def test_scoped_ulr_history_keeps_a_fixed_anchor_for_four_turns(user):
+def test_scoped_ulr_history_keeps_the_first_exchange_when_it_fits(user):
     conversation_id, other_conversation_id = uuid4(), uuid4()
     questions = []
 
@@ -20,18 +20,16 @@ def test_scoped_ulr_history_keeps_a_fixed_anchor_for_four_turns(user):
             user=user, conversation_id=conversation_id, role='user', content=f'Question {turn}',
         )
         history, evicted, source = scoped_history_window(user, current, set())
-        expected_anchor = 8 if turn == 17 else 4 if turn >= 13 else 0
-        assert evicted == bool(expected_anchor)
+        assert not evicted
         assert source is None
         assert [row for row, *_ in history] == [
             message
-            for index in range(expected_anchor, turn)
+            for index in range(turn)
             for message in (
                 {'role': 'user', 'content': questions[index].content},
                 {'role': 'assistant', 'content': f'Answer {index}'},
             )
         ]
-        assert len(history) <= 24
         questions.append(current)
         AIChatMessage.objects.create(
             user=user, conversation_id=other_conversation_id, role='user', content='Other conversation',
@@ -42,7 +40,8 @@ def test_scoped_ulr_history_keeps_a_fixed_anchor_for_four_turns(user):
 
 
 @pytest.mark.django_db
-def test_ulr_reads_only_explicit_evicted_user_turn_with_current_source_permissions(settings, user, django_user_model):
+def test_ulr_reads_only_explicit_evicted_user_turn_with_current_source_permissions(settings, user, django_user_model, monkeypatch):
+    monkeypatch.setattr('ai_assistant.services.runtime.ulr_history.DEEPSEEK_CONTEXT_TOKENS', 160)
     settings.UNIMIND_CONTENT_INSTITUTION_ID = 'global'
     settings.UNIMIND_LEARNING_MEMORY_CONNECTORS = True
     bot = Bot.objects.create(name='小宇')
@@ -92,12 +91,24 @@ def test_ulr_reads_only_explicit_evicted_user_turn_with_current_source_permissio
 def test_history_budget_keeps_complete_recent_turn_and_references_the_omitted_middle():
     history = [{'role': 'user', 'content': '上一轮'}, {'role': 'assistant', 'content': '开头' + '中' * 8000 + '结尾'},
                {'role': 'user', 'content': '甲' * 1200 + '不要提醒'}, {'role': 'assistant', 'content': '乙' * 3000}]
-    packed = fit_history(history, 16_384, [1, 2, 3, 4])
+    packed = fit_history(history, 6000, [1, 2, 3, 4])
     assert packed[-2:] == history[-2:]
     assert packed[0] == history[0]
     excerpt = packed[1]['content']
     assert excerpt.startswith('开头') and 'message:2' in excerpt and excerpt.endswith('结尾')
-    assert len(json.dumps(packed, ensure_ascii=False).encode()) <= 16_384
+    assert chat_tokens(packed) <= 6000
     assert fit_history(history, 65536) == history
-    assert fit_history(history, 100, latest_budget=16384) == history[-2:]
     assert not fit_history(history, 100)
+
+
+def test_context_compacts_only_repeated_reads_preserving_protocol():
+    from ai_assistant.services.runtime.ulr_runtime import compact_repeated_reads
+    calls = [{'id': str(i), 'function': {'name': name}} for i, name in enumerate(
+        ['read_learning_project'] * 3 + ['plan_learning_project'] * 2)]
+    results = ['a' * 500, 'a' * 500, 'b' * 500, 'c' * 500, 'c' * 500]
+    messages = [{'role': 'assistant', 'tool_calls': calls}, *[
+        {'role': 'tool', 'tool_call_id': str(i), 'content': value} for i, value in enumerate(results)]]
+    packed = compact_repeated_reads(messages)
+    assert packed[:2] == messages[:2] and packed[3:] == messages[3:]
+    assert packed[2] == {'role': 'tool', 'tool_call_id': '1', 'content': '{"same_result_as_tool_call_id": "0"}'}
+    assert messages[2]['content'] == results[1]

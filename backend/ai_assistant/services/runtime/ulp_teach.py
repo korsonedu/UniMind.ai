@@ -12,7 +12,7 @@ from ai_assistant.services.facts.ulp import write_event
 from ai_assistant.services.state.ulp import block_evidence, records, teaching_state
 from ai_assistant.services.state.project_state import LearningConflict
 
-from ai_engine.config import model_provider_configured
+from ai_engine.config import chat_input_budget, chat_tokens, model_provider_configured
 from ai_engine.service import AICallError, AIEngine
 from ai_assistant.services.dsh_runtime import DshUnavailable
 from .ulr_structured import InvalidStructuredOutput, StructuredProviderFailure
@@ -42,9 +42,15 @@ def propose_turn(context):
               'bridge_id': {'type': 'integer', 'enum': [0] + [b['id'] for b in context['bridges']]},
               'variation': {'type': 'string', 'maxLength': 150}}
     schema = {'type': 'object', 'properties': fields, 'required': list(fields), 'additionalProperties': False}
+    prompt = workbench_prompt('ulp_teach.txt')
+    if context.get('project_dialogue'):
+        from .ulr_history import fit_history
+        body = {key: value for key, value in context.items() if key != 'project_dialogue'}
+        remaining = chat_input_budget(operation, 2400) - chat_tokens([prompt, schema, body])
+        context = {**body, 'project_dialogue': fit_history(context['project_dialogue'], remaining)}
     try:
         result = AIEngine.structured_output(
-            messages=[{'role': 'system', 'content': workbench_prompt('ulp_teach.txt')},
+            messages=[{'role': 'system', 'content': prompt},
                       {'role': 'user', 'content': json.dumps(context, ensure_ascii=False)}],
             schema=schema, tool_name='teach_one_step', operation=operation,
             max_tokens=2400, temperature=0.3, raise_on_error=True)
@@ -155,10 +161,10 @@ def plan_chat_teaching(conversation, marker, current, intent):
         raise LearningConflict('学习进度已更新，请返回图谱继续。')
     if AIChatMessage.objects.filter(user=conversation.user, conversation_id=conversation.conversation_id,
                                     role='assistant', pk__gt=event.message_id, pk__lt=current.pk).exists():
-        from .ulr_history import fit_history, native_history_messages, scoped_history
-        recent = scoped_history(conversation.user, current, set(), include_workbench=True)[-4:]
-        state['project_dialogue'] = fit_history(native_history_messages([
-            row for row in recent if not any(row[1:]) and not row[0].get('workbench_sources')]), 12 * 1024)
+        from .ulr_history import native_history_messages, scoped_history
+        recent = scoped_history(conversation.user, current, set(), include_workbench=True)
+        state['project_dialogue'] = native_history_messages([
+            row for row in recent if not any(row[1:]) and not row[0].get('workbench_sources')])
     data = {'block': event.content['turn']['block'], 'intent': intent, 'unit': unit,
             'revision': event.pk, 'text': current.content if intent == 'reply' else ''}
     plan = plan_teaching(project, state, data, chat=True)
