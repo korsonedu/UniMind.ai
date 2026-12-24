@@ -2467,6 +2467,9 @@ def test_ulr_stage_review_keeps_wrong_notation_out_of_efficiency(settings, tmp_p
     ('拍摄物体的运动轨迹，计算加速度', '继续学习', 'learning'),
     ('制作可交互的运动轨迹演示', '继续学习', 'prototype'),
     ('窗边实拍', '我写 f′(0)=0，所以 0 是极值点。请只核对这一步。', 'learning'),
+    ('窗边实拍', '请完整推导牛顿第二定律下物块的加速度，不另出题。', 'learning'),
+    ('静摩擦', '请完整讲解我的错题。', 'prototype'),
+    ('静摩擦', '请完整讲解静摩擦，再出一道练习题。', 'prototype'),
 ])
 def test_ulr_stage_reasoning(auth_client, user, settings, task, message, route):
     from ai_assistant.services.decision.teaching_reply import REASONING_CHECK
@@ -2497,7 +2500,10 @@ def test_ulr_stage_reasoning(auth_client, user, settings, task, message, route):
     assert result['full_content'] == '先核对已知条件。'
     if route == 'learning':
         request = provider.call_args
-        assert REASONING_CHECK in ''.join(turn_context(request.args[0])['instructions'])
+        instructions = ''.join(turn_context(request.args[0])['instructions'])
+        assert REASONING_CHECK in instructions and '【项目目标学习】' not in instructions
+        if '完整推导' in message:
+            assert request.kwargs['max_tokens'] == 12288
         assert {t['function']['name'] for t in request.kwargs['tools']} == {'read_learning_source', 'find_learning_tools'}
     assert provider.call_args.kwargs['operation'] == 'assistant.chat.planner.' + route
     assert provider.call_args.kwargs.get('reasoning_effort') is None

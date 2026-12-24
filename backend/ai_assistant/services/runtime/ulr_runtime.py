@@ -43,7 +43,7 @@ from ai_assistant.services.views.mechanics_scene import SCENE_PROMPT, is_mechani
 from ai_assistant.services.views.cards import learning_path_card
 from ai_assistant.services.views.step_formatting import SOURCE_STEP_TOOLS
 from ai_assistant.services.views.ulr_artifacts import TurnArtifacts
-from ai_assistant.services.runtime.tool_routing import PERSONAL_WRONG_QUESTIONS, discovery_tool, ulr_tool_sort_key
+from ai_assistant.services.runtime.tool_routing import PERSONAL_WRONG_QUESTIONS, PRACTICE_QUESTION, discovery_tool, ulr_tool_sort_key
 from ai_assistant.services.runtime.ulr_continuation import (
     ACKNOWLEDGEMENTS, CONTINUATION_NAME, CONTINUATION_TOOL, checkpoint_question, continuation_intent,
     paced_step, prepare_checkpoint, resolve_reply, routine_stage, short_reply,
@@ -546,10 +546,14 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
             turn_context['memory'] = conditions
             buffer_reply = True
     can_guide = focused_turn and can_read_history and discovery and not (require_plan or pace or direct_interaction)
-    check_step = (mode == 'check' and initial_group == 'project'
-                  and not (selection or continuation or PROJECT_WORK.search(message) or turn_state.get('comparison')))
+    # A self-contained explanation can defer the planning workflow, just like a single-step check.
+    teaching_step = (mode in ('check', 'explain') and initial_group in ('project', 'practice')
+                     and not (selection or continuation or PROJECT_WORK.search(message) or turn_state.get('comparison')
+                              or local_program or practice_request or PRACTICE_QUESTION.search(message)
+                              or PERSONAL_WRONG_QUESTIONS.search(message) or re.search(r'诊断|diagnos', message, re.I)
+                              or EXERCISE_REQUEST.search(re.sub(r'不(?:要|用|必)?(?:另|再)?出题', '', message))))
     direct_step = False
-    if (can_guide and active_project and (resume or intent == 'recent' or check_step) and not snapshot.get('active_task_id')
+    if (can_guide and active_project and (resume or intent == 'recent' or teaching_step) and not snapshot.get('active_task_id')
             and not snapshot.get('stalled') and not snapshot.get('pending_plan')
             and snapshot.get('stage_task') == snapshot['next_action']
             and snapshot.get('guidance_status') not in ('remediate', 'recheck', 'review')):
@@ -571,10 +575,12 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
     routine = False
     if direct_step:
         previous = next((row['content'] for row in reversed(full_history) if row['role'] == 'user'), '')
-        routine = not check_step and routine_stage(snapshot, previous)
+        routine = not teaching_step and routine_stage(snapshot, previous)
         # Tool availability alone should not put an ordinary stage on the experiment model and budget.
         if context.get('stage_policy') and not VISUAL_DEMO_REQUEST.search(snapshot['stage_task']):
-            policy = context['stage_policy']
+            stage_policy = context['stage_policy']
+            # Keep the existing output headroom for full derivations.
+            policy = {**stage_policy, 'max_tokens': policy['max_tokens']} if mode == 'explain' else stage_policy
         groups['project']['description'] = '已提供当前阶段和任务。仅缺少其他项目详情或调整计划时使用。'
     generation_operation = XIAOYU_ARTIFACT_GENERATE if standalone_artifact else policy['operation']
     input_limit = model_limit = chat_input_budget(
@@ -630,9 +636,13 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
     if direct_step:
         # The current stage is already authorized. Keep the full project reader discoverable for missing details.
         tools = [tool for tool in tools if tool['function']['name'] != 'read_learning_project']
-        turn_context['instructions'].append(
-            'learning_snapshot 已是核验过的最新项目状态，next_action 已保存，本轮未指定正式任务。'
-            '依据当前提问和原文回答，不重复读取项目、保存原任务、重新规划或建测验。确实缺少资料时再查。')
+        if teaching_step:
+            turn_context['instructions'].append(
+                '本轮只处理学生当前给出的问题，学习计划仅供参考。题设足够就直接解答，需要核对来源再用工具。')
+        else:
+            turn_context['instructions'].append(
+                'learning_snapshot 已是核验过的最新项目状态，next_action 已保存，本轮未指定正式任务。'
+                '依据当前提问和原文回答，不重复读取项目、保存原任务、重新规划或建测验。确实缺少资料时再查。')
         if resume_project:
             turn_context['instructions'].append('优先接续上轮明确未完的事项，否则按 next_action 教当前一步。')
             turn_context['instructions'].append(
