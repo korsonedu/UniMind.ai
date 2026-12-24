@@ -69,12 +69,13 @@ async function persistReplyChoice(card: ActionCard) {
 }
 
 /** 加载用户卡片完成状态 */
-async function loadCompletionStatus(): Promise<Record<string, boolean>> {
+async function loadCompletionStatus(cards: ActionCard[]): Promise<Record<string, boolean>> {
   try {
     const { data } = await api.get('/ai/card-interactions/');
     const map: Record<string, boolean> = {};
     for (const item of data.interactions || []) {
-      if (item.completed) {
+      if (item.completed && cards.some(card => card.action.url === item.card_action_url
+          && card.action.type === item.card_action_type && (card.action.type !== 'reply' || card.title === item.card_title))) {
         map[item.card_action_url] = true;
       }
     }
@@ -87,7 +88,8 @@ async function loadCompletionStatus(): Promise<Record<string, boolean>> {
 export const ActionCardsRenderer: React.FC<{ payload: ActionCardsPayload }> = ({ payload }) => {
   useLocale();
   const navigate = useNavigate();
-  const { onReply, projectId, conversationId } = useAgentReply();
+  const { onReply, projectId, conversationId, singleChoice } = useAgentReply();
+  const [sending, setSending] = useState(false);
   const cards = (payload.cards || []).filter(c => c.title);
   const [completedMap, setCompletedMap] = useState<Record<string, boolean>>({});
   const [chosenUrl, setChosenUrl] = useState<string | null>(null);
@@ -97,7 +99,8 @@ export const ActionCardsRenderer: React.FC<{ payload: ActionCardsPayload }> = ({
   const [ratingValue, setRatingValue] = useState<number | null>(null);
 
   useEffect(() => {
-    loadCompletionStatus().then(map => {
+    if (singleChoice && cards.some(c => c.action.type === 'reply' && (c.action.reply_mode ?? 'single') === 'single')) return;
+    loadCompletionStatus(cards).then(map => {
       setCompletedMap(map);
       const replyCards = cards.filter(c => c.action.type === 'reply');
       const mode = replyCards[0]?.action.reply_mode || 'single';
@@ -155,6 +158,14 @@ export const ActionCardsRenderer: React.FC<{ payload: ActionCardsPayload }> = ({
       // input 模式：由输入框+发送按钮处理，不应走到这里
       if (mode === 'input') return;
 
+      if (singleChoice) {
+        if (sending || singleChoice.selected !== undefined) return;
+        setSending(true);
+        try { await singleChoice.send(url, payload.cards.indexOf(card)); }
+        finally { setSending(false); }
+        return;
+      }
+
       // single（默认）：点一个全锁
       if (onReply && !chosenUrl && url) {
         setChosenUrl(url);
@@ -188,7 +199,7 @@ export const ActionCardsRenderer: React.FC<{ payload: ActionCardsPayload }> = ({
     if (coursePath) navigate(coursePath);
     else if (url.startsWith('/')) navigate(url);
     else if (url.startsWith('http')) window.open(url, '_blank', 'noopener,noreferrer');
-  }, [navigate, onReply, chosenUrl, ratingSent, projectId, conversationId]);
+  }, [navigate, onReply, chosenUrl, ratingSent, projectId, conversationId, singleChoice, sending, payload.cards]);
 
   // ── 多选确认 ──
   const handleMultiConfirm = useCallback(() => {
@@ -278,8 +289,9 @@ export const ActionCardsRenderer: React.FC<{ payload: ActionCardsPayload }> = ({
             const Icon = numberedTasks || card.icon === 'review' ? null : ICON_MAP[card.icon] || TrendUp;
             const isCompleted = completedMap[card.action.url] || false;
             const isReply = card.action.type === 'reply';
-            const isChosen = chosenUrl === card.action.url;
-            const isLocked = chosenUrl !== null;
+            const bound = isReply && replyMode === 'single' && singleChoice;
+            const isChosen = bound ? bound.selected === payload.cards.indexOf(card) : chosenUrl === card.action.url;
+            const isLocked = bound ? sending || bound.selected !== undefined : chosenUrl !== null;
             const isMultiChecked = multiSelected.has(card.action.url);
 
 

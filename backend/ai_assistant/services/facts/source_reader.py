@@ -215,8 +215,10 @@ def _message_record(row, offset=0, limit=800, *, search_terms=()):
                 break
     entry = {'source': f'message:{row.pk}', 'conversation_id': str(row.conversation_id),
              'role': row.role, 'text': row.content[offset:offset + limit], 'at': row.timestamp}
-    if search_terms and offset:
+    if offset:
         entry['excerpt_start'] = offset
+    if offset + limit < len(row.content):
+        entry['next_offset'] = offset + limit
     if course := row.metadata.get('course_context'):
         entry['course_segment'] = {key: course.get(key) for key in ('course_id', 'video_seconds', 'revision')}
         entry['course_segment']['excerpt'] = ' '.join(item.get('text', '') for item in course.get('segments', [])[:2])[:700]
@@ -355,9 +357,9 @@ def read_learning_source(project, learner, source, topic='', offset=0, start_sec
         if kind == 'message':
             row = history.filter(pk=key).first()
             if row and _current_sources(learner, row):
-                entries = [_message_record(row, offset, 4000)]
-                next_offset = offset + 4000 if len(row.content) > offset + 4000 else None
-                return {'source': source, 'conversation': entries, 'next_offset': next_offset,
+                terms = [topic] if topic and not offset else ()
+                entries = [_message_record(row, offset, 4000, search_terms=terms)]
+                return {'source': source, 'conversation': entries, 'next_offset': entries[0].get('next_offset'),
                         **_history_dependencies(messages, entries)}
         else:
             if source == 'conversation_history':

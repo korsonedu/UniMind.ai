@@ -29,7 +29,7 @@ pyasn1_modules==0.4.2
 pycparser==3.0
 pydantic==2.13.5
 pyOpenSSL==26.4.0
-pypdf==7.1.1
+pypdf==7.2.0
 pypdfium2==5.15.2
 python-docx==1.2.0
 python-dotenv==1.2.2
@@ -38,11 +38,11 @@ redis==7.1.1
 requests==2.33.0
 pywebpush==2.5.0
 service-identity==24.2.0
-sqlparse==0.6.0
+sqlparse==0.6.1
 Twisted==26.10.0
 txaio==25.12.2
 typing_extensions==4.15.0
-ujson==5.13.0
+ujson==6.0.0
 urllib3==2.8.0
 zope.interface==8.2
 # Payment gateways

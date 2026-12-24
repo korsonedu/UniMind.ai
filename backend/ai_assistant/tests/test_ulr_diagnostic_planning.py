@@ -91,12 +91,14 @@ def test_ulr_plans_from_a_graded_diagnostic(auth_client, user, submitted_diagnos
         assert reference['role'] == 'user'
         prompt = reference['content']
         assert '【项目目标学习】' in prompt
+        assert kwargs.get('reasoning_effort') != 'none'
         assert '单独调用 plan_learning_project 准备计划' in prompt
         assert '当前项目的学习状态' not in messages[0]['content']
         context = json.loads(prompt[prompt.index('\n{') + 1:])
         pointer = context['learning_snapshot']
         assert pointer == {'project_id': state.project_id, 'title': '货币供给', 'active_stage_id': None,
                            'active_task_id': str(task.pk), 'pending_plan': messages[question_index]['content'] != PLAN_REQUEST,
+                           'reminders_enabled': False, 'followup_at': None,
                            'status': 'preparing', 'goal': None, 'stages': [], 'stage_progress': [],
                            'feedback': state.feedback, 'next_action': state.next_action}
         names = {tool['function']['name'] for tool in kwargs['tools'] or []}

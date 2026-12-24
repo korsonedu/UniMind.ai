@@ -2,13 +2,15 @@
 from contextlib import closing, nullcontext
 from itertools import chain
 from math import isfinite
+import json
 import re
 
 from django.apps import apps
-from django.db.models import F, Q
+from django.db.models import Case, F, Q, TextField, Value, When
 from django.db.models.functions import Substr
 from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 
+from ai_engine.config import DEEPSEEK_CONTEXT_TOKENS, chat_tokens
 from ai_assistant.models import AIChatMessage, Conversation
 from ai_assistant.services.facts.asset_citations import INLINE_MARKER
 from courses.models import TranscriptSegment
@@ -202,9 +204,6 @@ def unversioned_history_courses(row):
     return set()
 
 
-HISTORY_MESSAGE_LIMIT = 800
-HISTORY_WINDOW_LIMIT = 24
-HISTORY_EVICTION_CHUNK = 8
 USER_TURN_RECALL = re.compile(
     r'(?:回忆|回顾|复述)[^。！？\n]{0,40}?第\s*([1-9][0-9]{0,5})\s*轮(?:中|里|时)?[，,\s]*'
     r'我(?:给你|发给你|告诉你|(?:跟你|和你|对你)?(?:说|提到|提供|写下))'
@@ -220,17 +219,53 @@ def native_history_messages(history):
         content = row['content']
         if row['role'] == 'assistant':
             content = INLINE_MARKER.sub('', content)
-        messages.append({'role': row['role'], 'content': content[:HISTORY_MESSAGE_LIMIT]})
+        messages.append({'role': row['role'], 'content': content})
     return messages
 
 
-def _user_boundary(rows, start):
-    return next((index for index, row in enumerate(rows[start:], start) if row['role'] == 'user'), len(rows))
+# Candidates for verbatim evidence only. They never establish facts or permissions.
+CONSTRAINT_CUE = re.compile(
+    r'更正|纠正|改(?:成|为)|作废|取消|撤回|不再|以后|始终|每(?:天|周|次)|只(?:能|用|有|允许)|'
+    r'不得|不要|禁止|不许|不能|必须|务必|限制|原则|规则|约定|要求|偏好|习惯|喜欢|目标|截止|代号|记住|'
+    r'\b(?:instead|correction|always|never|only|must|prefer|weekly|deadline|rule|constraint|no longer|from now on)\b', re.I)
 
 
-def history_eviction_count(messages):
-    # Keep at most 70% and evict at least two exchanges when the byte budget overflows.
-    return _user_boundary(messages, max(4, (len(messages) * 3 + 9) // 10))
+def fit_history(messages, available, sources=(), *, measure=chat_tokens):
+    """Keep the newest complete exchanges, then excerpt one boundary exchange without changing roles."""
+    def size(row):
+        # Inserting a history message into a nonempty JSON array also adds a separator.
+        return (measure(row) if measure else len(json.dumps(row, ensure_ascii=False).encode())) + 2
+
+    end = len(messages)
+    for start in reversed([i for i, row in enumerate(messages) if row['role'] == 'user']):
+        group = messages[start:end]
+        sizes = [size(row) for row in group]
+        total = sum(sizes)
+        if total <= available:
+            available -= total
+            end = start
+            continue
+        excerpt = list(group)
+        for n, i in enumerate(sorted(range(len(group)), key=sizes.__getitem__)):
+            limit = available // (len(group) - n)
+            if sizes[i] > limit:
+                if limit < 256:
+                    return messages[end:]
+                source = f'，原文 message:{sources[start + i]}' if sources else ''
+                marker = f'\n…[中间已省略{source}]…\n'
+                text = group[i]['content']
+                # Recheck the serialized excerpt, including the source marker and escaping.
+                side = min(len(text) // 2, (limit - size({**group[i], 'content': marker})) // 2)
+                while side > 0:
+                    excerpt[i] = {**group[i], 'content': text[:side] + marker + text[-side:]}
+                    if size(excerpt[i]) <= limit:
+                        break
+                    side //= 2
+                else:
+                    return messages[end:]
+            available -= size(excerpt[i])
+        return [*excerpt, *messages[end:]]
+    return messages[end:]
 
 
 def scoped_history(user, current, note_versions, *, include_continuation=False, include_workbench=False):
@@ -239,7 +274,40 @@ def scoped_history(user, current, note_versions, *, include_continuation=False, 
     return rows
 
 
-def _evicted_user_turn(history, before, message):
+TURN_COMPARISON = re.compile(
+    r'(?:请|帮我|请帮我)?(?:对比|比较)(?:一下)?\s*(?:'
+    r'第\s*([1-9]\d{0,5})\s*轮?\s*(?:和|与|跟|、)\s*第?\s*([1-9]\d{0,5})\s*轮(?:的?(?:问答|对话|回答|记录))?'
+    r'|(?:第一次|最早一次|首条)(?:和|与|跟)(?:最后一次|最近一次|末条)的?([\w ]{2,40}))'
+    r'[。？?!！]*')
+
+
+def comparison_turns(message, window, visible):
+    """Resolve positions before visibility filtering so a hidden turn never shifts an ordinal."""
+    match = TURN_COMPARISON.fullmatch(message.strip())
+    if not match:
+        return []
+    topic = match[3]
+    positions = [i for i, row in enumerate(window) if row['role'] == 'user'
+                 and (not topic or topic in row['content'] and not TURN_COMPARISON.fullmatch(row['content'].strip()))]
+    numbers = (1, len(positions)) if topic else (int(match[1]), int(match[2]))
+    if len(positions) < 2 or numbers[0] == numbers[1] or max(numbers) > len(positions):
+        return []
+    result = []
+    for number in numbers:
+        i = positions[number - 1]
+        if i + 1 >= len(window):
+            return []
+        question, reply = window[i:i + 2]
+        if (reply['role'] != 'assistant' or question['pk'] not in visible or reply['pk'] not in visible
+                or (reply['completed_turn'] or {}).get('message_id', question['pk']) != question['pk']):
+            return []
+        result.append(question['pk'])
+        if not message.rstrip(' 。？?!！').endswith('记录'):
+            result.append(reply['pk'])
+    return result
+
+
+def _referenced_user_turn(history, before, message):
     match = USER_TURN_RECALL.search(message)
     if not match or len(TURN_NUMBER.findall(message)) != 1:
         return None
@@ -247,7 +315,7 @@ def _evicted_user_turn(history, before, message):
     timestamp, pk = before
     earlier = history.filter(role='user').filter(Q(timestamp__lt=timestamp) | Q(timestamp=timestamp, pk__lt=pk))
     ids = earlier.order_by('timestamp', 'pk').values_list('pk', flat=True)[ordinal - 1:ordinal]
-    return f'message:{ids[0]}' if ids else None
+    return ids[0] if ids else None
 
 
 def read_referenced_user_turn(user, source, chat_context, memory_version):
@@ -259,35 +327,63 @@ def read_referenced_user_turn(user, source, chat_context, memory_version):
     except NotFound:
         return None
     row, = result['conversation']
-    return {'source': source, 'text': row['text'], 'course_dependencies': result['course_dependencies']}
+    return {'source': source, 'text': row['text'], 'course_dependencies': result['course_dependencies'],
+            **({'next_offset': result['next_offset']} if result.get('next_offset') else {})}
 
 
 def scoped_history_window(user, current, note_versions, *, include_continuation=False, include_workbench=False,
-                          recall_message=''):
-    # The extra row detects overflow and can supply source provenance.
+                          recall_message='', turn_state=None):
     history = AIChatMessage.objects.filter(user_id=current.user_id, bot_id=current.bot_id,
         conversation_id=current.conversation_id).exclude(pk=current.pk).exclude(content='[Thinking...]')
     fields = dict(SOURCE_FIELDS)
+    if turn_state is not None:
+        fields.update(completed_turn=F('metadata__learning_turn'), file_project=F('metadata__project_file_receipt__project_id'))
     if include_continuation:
         fields['continuation'] = F('metadata__ulr_continuation')
-    recent = list(history.order_by('-timestamp', '-pk').values(
-        'pk', 'timestamp', 'role', 'content', engine=F('metadata__engine'), **fields)[:HISTORY_WINDOW_LIMIT + 1])
+    # Stream candidates in reverse order. Page size controls DB fetches only, never the turn count.
+    recent = []
+    evicted = False
+    remaining = DEEPSEEK_CONTEXT_TOKENS
+    full_count = None
+    empty_cost = chat_tokens('') + 2
+    candidates = history.order_by('-timestamp', '-pk')
+    for compact in (False, True):
+        if compact:
+            # Older replies are used only to authorize their paired requests. Leave the body in the DB.
+            full_count = len(recent)
+            boundary = recent[-1]
+            candidates = candidates.filter(Q(timestamp__lt=boundary['timestamp']) |
+                Q(timestamp=boundary['timestamp'], pk__lt=boundary['pk']))
+            body = Case(When(role='user', then='content'), default=Value(''), output_field=TextField())
+            remaining = DEEPSEEK_CONTEXT_TOKENS
+            page = candidates.values('pk', 'timestamp', 'role', 'metadata', body=body)
+        else:
+            page = candidates.values('pk', 'timestamp', 'role', 'content', engine=F('metadata__engine'), **fields)
+        with closing(page.iterator(chunk_size=64)) as stream:
+            for row in stream:
+                if remaining <= 0 and recent[-1]['role'] == 'user':
+                    evicted = compact or turn_state is None
+                    break
+                if compact:
+                    # Decode the stored receipt once, without retaining unrelated metadata.
+                    meta = row.pop('metadata')
+                    course = meta.get('course_context') or {}
+                    row.update(content=row.pop('body'), engine=meta.get('engine'), completed_turn=meta.get('learning_turn'),
+                               sources=meta.get('ulr_context_sources'), cards=meta.get('dsh_cards'),
+                               course_id=course.get('course_id'), course_transcript_id=course.get('transcript_id'),
+                               course_revision=course.get('revision'), attachments=meta.get('note_attachments'),
+                               note_selection=meta.get('note_selection'))
+                recent.append(row)
+                remaining -= chat_tokens(row['content']) + 2 if row['content'] else empty_cost
+            else:
+                break
+        if evicted:
+            break
     window = recent[::-1]
-    evicted = len(recent) > HISTORY_WINDOW_LIMIT
-    referenced_source = None
-    if evicted:
-        latest = recent[0]
-        total = history.filter(Q(timestamp__lt=latest['timestamp']) |
-            Q(timestamp=latest['timestamp'], pk__lte=latest['pk'])).count()
-        # A new window starts only after another chunk no longer fits.
-        size = HISTORY_WINDOW_LIMIT - (HISTORY_WINDOW_LIMIT - total) % HISTORY_EVICTION_CHUNK
-        window = window[-size:]
-        window = window[_user_boundary(window, 0):]
-        if window and recall_message:
-            first_visible = window[0]
-            before = min((first_visible['timestamp'], first_visible['pk']), (current.timestamp, current.pk))
-            referenced_source = _evicted_user_turn(history, before, recall_message)
     window_ids = {row['pk'] for row in window}
+    requested = _referenced_user_turn(history, (current.timestamp, current.pk), recall_message)
+    compact_ids = {row['pk'] for row in recent[full_count:]} if full_count is not None else set()
+    referenced_source = f'message:{requested}' if requested and (requested in compact_ids or evicted and requested not in window_ids) else None
     project_id = conversation_project_id(user, current.conversation_id)
     workbench_ids = {pk for row in recent for pk in (row['sources'] or {}).get('workbench_sources', ())}
     workbench_versions = current_workbench_source_versions(user, project_id, workbench_ids)
@@ -298,7 +394,7 @@ def scoped_history_window(user, current, note_versions, *, include_continuation=
     infer_answers = any(row['engine'] in older_engines and 'question_answers' not in (row['sources'] or {})
                         for row in recent)
     earlier = ()
-    if (infer_legacy_sources or infer_answers) and len(recent) > HISTORY_WINDOW_LIMIT:
+    if evicted and (infer_legacy_sources or infer_answers):
         oldest = recent[-1]
         earlier = history.filter(Q(timestamp__lt=oldest['timestamp']) |
             Q(timestamp=oldest['timestamp'], pk__lt=oldest['pk'])).order_by('timestamp', 'pk').values(
@@ -310,13 +406,14 @@ def scoped_history_window(user, current, note_versions, *, include_continuation=
     all_reviews, all_transcripts, previous_transcripts = set(), set(), set()
     all_excerpts, previous_excerpts = set(), set()
     previous_courses, previous_notes, previous_selection = set(), set(), False
+    empty_sources = (frozenset(),) * 5
     for row in chain(earlier, reversed(recent)):
         # Rows before the window carry only provenance.
         in_window = row.get('pk') in window_ids
         if row['role'] == 'user':
             prompt = row
             if in_window:
-                entries.append(({'role': 'user', 'content': row['content']}, set(), set(), set(), set(), set()))
+                entries.append(({'role': 'user', 'content': row['content'], 'pk': row['pk']}, *empty_sources))
             continue
         if row['role'] != 'assistant':
             continue
@@ -357,7 +454,7 @@ def scoped_history_window(user, current, note_versions, *, include_continuation=
             all_reviews.update(reviews)
             all_transcripts.update(transcripts)
             all_excerpts.update(excerpts)
-            visible_reply = {'role': 'assistant', 'content': row['content']}
+            visible_reply = {'role': 'assistant', 'content': row['content'], 'pk': row['pk']}
             if include_workbench and 'workbench_sources' in sources:
                 visible_reply['workbench_sources'] = sources['workbench_sources']
             if row is recent[0] and row['pk'] < current.pk:
@@ -375,4 +472,46 @@ def scoped_history_window(user, current, note_versions, *, include_continuation=
             for row, courses, answers, reviews, transcripts, excerpts in entries
             if courses <= authorized and answers.isdisjoint(protected) and reviews <= visible_reviews
             and transcripts <= current_transcripts and excerpts <= matched_excerpts.keys()]
-    return rows, evicted, referenced_source
+    if turn_state is not None:
+        # Only suppress the exact request paired with an unavailable, completed answer.
+        visible = {row['pk'] for row, *_ in rows}
+        hidden = set()
+        for answer in window:
+            if answer['role'] != 'assistant':
+                continue
+            turn = answer['completed_turn'] or {}
+            if answer['pk'] not in visible and turn.get('completed'):
+                if turn.get('message_id') in visible:
+                    hidden.add(turn['message_id'])
+                    if answer is recent[0]:
+                        turn_state['unavailable'] = True
+            if answer is recent[0] and project_id and answer['file_project'] == project_id:
+                turn_state['file_saved'] = True
+        rows = [entry for entry in rows if entry[0]['pk'] not in hidden]
+        if ref := current.metadata.get('card_reply'):
+            latest = recent[0] if recent else {}
+            if (latest.get('pk') != ref['message_id'] or latest['pk'] not in visible
+                    or latest['role'] != 'assistant' or latest.get('engine') != 'ulr'
+                    or latest.get('pk') >= current.pk):
+                raise ValidationError({'error': '该选项已过期，请查看最新答复。'})
+            cards = latest['cards'] or []
+            card = cards[ref['card']] if ref['card'] < len(cards) else {}
+            choices = card['payload']['cards'] if card.get('type') == 'action_cards' else []
+            choice = choices[ref['option']] if ref['option'] < len(choices) else {}
+            action = choice.get('action', {})
+            if (action.get('type') != 'reply' or action.get('reply_mode', 'single') != 'single'
+                    or action.get('url', '').strip() != current.content.strip()):
+                raise ValidationError({'error': '该选项与原答复不符，请重新选择。'})
+            turn_state['selected_option'] = {key: choice.get(key, '') for key in ('title', 'description')}
+        if not evicted and (ids := comparison_turns(recall_message, window, visible - hidden)):
+            selected = {entry[0]['pk']: entry for entry in rows if entry[0]['pk'] in ids}
+            turn_state['comparison'] = [(pk, selected[pk]) for pk in ids]
+        if compact_ids:
+            turn_state['older_requests'] = {row['pk']: row['content'] for row, *_ in rows
+                                            if row['pk'] in compact_ids and row['role'] == 'user'}
+            rows = [entry for entry in rows if entry[0]['pk'] not in compact_ids]
+        turn_state['history_ids'] = [row['pk'] for row, *_ in rows]
+        turn_state['requested_id'] = requested
+    for row, *_ in rows:
+        row.pop('pk')
+    return rows, evicted or bool(compact_ids), referenced_source

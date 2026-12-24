@@ -1,0 +1,13 @@
+{
+  "case_id": "explain-conditional",
+  "case": {
+    "scenario": "英语改写与时间关系",
+    "prompt": "我想说“如果当时听了你的建议，我现在就不会迷路了”，我写 If I listened to your advice then, I would not have been lost now. 请完整讲解哪里错，分别说明从句和主句的时间关系，只给一个符合原意的英文改句，不另出题。",
+    "reference": "过去未听建议，导致现在迷路。可改为 If I had listened to your advice then, I would not be lost now. 接受符合原意的等价表达。",
+    "criteria": {
+      "time": "分别解释过去的反事实条件和现在的反事实结果。",
+      "meaning": "没有颠倒是否听从建议或是否迷路，且前后解释一致。",
+      "correction": "只给一句完整改句。过去条件用过去完成时，现在结果用 would 加原形或等价结构。"
+    }
+  }
+}

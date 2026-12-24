@@ -18,8 +18,8 @@ import '@/styles/notes.css';
 
 const blankNote = (): Note => ({ id: 0, title: '', content: '', notebook: null, tags: [], is_favorite: false, version: 1, deleted_at: null, updated_at: '', backlinks: [] });
 
-export default function NotesSidebar({ userId, initialNoteId, openRequest, visible, fullScreen, onSelect, onClose }: {
-  userId: number; initialNoteId: number | null; openRequest?: { id: number; sequence: number } | null; visible: boolean; fullScreen: boolean; onSelect: (id: number | null, title?: string) => void; onClose: () => void;
+export default function NotesSidebar({ userId, initialNoteId, openRequest, visible, fullScreen, onSelect, onBack, onClose }: {
+  userId: number; initialNoteId: number | null; openRequest?: { id: number; sequence: number } | null; visible: boolean; fullScreen: boolean; onSelect: (id: number | null, title?: string) => void; onBack?: () => void; onClose: () => void;
 }) {
   useLocale();
   const navigate = useNavigate();
@@ -206,7 +206,7 @@ export default function NotesSidebar({ userId, initialNoteId, openRequest, visib
   return <aside className="um-notes-sidebar notes-workspace" aria-label={fullScreen ? undefined : t('笔记侧栏')} onKeyDown={event => { if (event.key === 'Escape' && pickerOpen && !event.defaultPrevented) { event.preventDefault(); event.stopPropagation(); setPickerOpen(false); } }}>
     {fullScreen && visible && !pickerOpen && <MobileDismissHandle edge onDismiss={onClose} />}
     {fullScreen ? <header className="um-notes-screen-header">
-      <button type="button" ref={backButton} data-native-back-close={visible || undefined} aria-label={t('返回')} onClick={event => pickerOpen ? setPickerOpen(false) : slideOut(event.currentTarget, onClose)}><ArrowLeft size={21} /></button>
+      <button type="button" ref={backButton} data-native-back-close={visible || undefined} aria-label={t('返回')} onClick={event => pickerOpen ? setPickerOpen(false) : onBack ? onBack() : slideOut(event.currentTarget, onClose)}><ArrowLeft size={21} /></button>
       <button type="button" className="um-notes-screen-title" aria-label={pickerOpen ? t('返回当前笔记') : t('切换笔记')} aria-expanded={pickerOpen} aria-controls="um-notes-picker" disabled={disabled} onClick={togglePicker}>
         <span>{pickerOpen ? t('选择笔记') : t('笔记')}</span><CaretDown size={13} weight="bold" />
       </button>

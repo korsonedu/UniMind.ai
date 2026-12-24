@@ -278,6 +278,8 @@ def change_learning(project, data, *, message=None, model=False, language='zh-CN
             state.status = 'active'
             _clear_followup(state)
             _schedule(state, data)
+            if action == 'schedule' and not state.followup_at:
+                raise ValidationError('当前计划没有可跟进的下一步。')
     elif action in ('accept', 'reject') and not model:
         pending = state.pending_plan
         if not pending:

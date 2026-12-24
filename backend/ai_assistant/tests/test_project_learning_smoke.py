@@ -280,6 +280,9 @@ class ProjectLearningSmoke(APITestCase):
         self.assertEqual(snapshot['status'], 'active')
         self.assertEqual(snapshot['goal'], self.plan['goal'])
         self.assertEqual(snapshot['active_stage_id'], 'graph')
+        self.assertEqual(snapshot['revision'], self.state.revision)
+        self.assertEqual(snapshot['weekly_minutes'], 120)
+        self.assertEqual(snapshot['stage_task'], '读一张图')
         self.assertEqual(snapshot['stages'], [
             {key: stage[key] for key in ('id', 'title', 'outcome', 'prerequisites')} for stage in self.plan['stages']
         ])

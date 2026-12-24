@@ -12,7 +12,7 @@ from statistics import median
 from uuid import UUID
 
 
-SYSTEMS = ('dsh', 'ulr_individual', 'ulr_model_instruction', 'ulr')
+SYSTEMS = ('dsh', 'ulr_individual', 'ulr_model_instruction', 'ulr_previous', 'ulr')
 METRICS = ('model_requests', 'tool_failures', 'input_tokens', 'output_tokens', 'cached_input_tokens',
            'embedding_requests', 'embedding_input_tokens', 'first_visible_ms', 'completion_ms', 'cost_microusd')
 EVIDENCE = ('protocol_smoke', 'same_model')
@@ -330,6 +330,8 @@ def prepare(records, output, baseline, operations=None, cost_rates=None):
         if positions and (invalid_position or len(positions) != len(by_runtime) or len(set(positions)) != len(positions)):
             raise ValueError(f'{group} 的执行顺序缺失、冲突或无效。')
         legacy, native = by_runtime[baseline], by_runtime['ulr']
+        if baseline == 'ulr_previous' and legacy['revision'] == native['revision']:
+            raise ValueError(f'{group} 的新旧 ULR 样本必须来自不同版本。')
         for field in ('case', 'model', 'evidence'):
             if legacy[field] != native[field]:
                 raise ValueError(f'{group} 的两条路径在 {field} 上不一致。')
@@ -357,6 +359,9 @@ def prepare(records, output, baseline, operations=None, cost_rates=None):
                 require_same_revision(revisions, mapping[label])
                 if operations is None:
                     raise ValueError('真实同模型样本需要 --operations 及原请求和执行批次编号。')
+            # Preserve the comparison label in the manifest, but verify both revisions as ULR.
+            if record['runtime'] == 'ulr_previous':
+                record = {**record, 'runtime': 'ulr'}
             trace = reconcile(record, values, operations, cost_rates) if operations is not None else None
             if trace is not None:
                 identities = {(trace['request_id'], attempt_id) for attempt_id in trace['attempt_ids']}

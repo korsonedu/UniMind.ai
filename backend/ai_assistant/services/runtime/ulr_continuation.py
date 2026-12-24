@@ -7,6 +7,7 @@ SHORT_ACCEPTANCES = frozenset({
     '默认', '按默认来', '就按你说的', '好', '好的', '行', '可以', '就这样',
     'ok', 'okay', 'yes', 'sure', 'sounds good', 'default', 'use defaults',
 })
+CONTINUE_REPLIES = frozenset({'继续', '继续学习', '接着学', '接着来', 'continue', 'continue studying', 'go on'})
 ACKNOWLEDGEMENTS = frozenset({'好', '好的', '明白了', 'ok', 'okay', 'got it'})
 OPTION_NUMBER = re.compile(r'(?:选\s*|第\s*)?([0-9]{1,3})(?:\s*项)?')
 DEFAULT_REPLIES = frozenset({'默认', '按默认来', 'default', 'use defaults'})
@@ -23,7 +24,7 @@ CONTINUATION_TOOL = {'type': 'function', 'function': {
         'known': {'type': 'array', 'maxItems': 12, 'items': {'type': 'string', 'maxLength': 200, 'pattern': r'\S'},
                   'description': '保留所有仍适用的已确认信息，更新学生本轮明确更正的内容。'},
         'next_step': {'type': 'string', 'maxLength': 320, 'pattern': r'\S'},
-        'reply': {'type': 'string', 'maxLength': 3000, 'description': '显示给学生的实际进展或可用结果。'},
+        'reply': {'type': 'string', 'maxLength': 3000, 'description': '直接发给学生的完整答复，包含本步的示范或结果，勿填写内部待办或教学摘要。'},
         'question': {'type': 'string', 'maxLength': 300, 'pattern': r'\S'},
         'question_reason': {'enum': ['missing_requirement', 'student_requested_choice'],
                             'description': '有问题时填写。缺少必要信息，或学生明确要求自己选择。'},
@@ -39,10 +40,42 @@ def short_reply(message):
     return unicodedata.normalize('NFKC', message).strip().rstrip('。.!').strip().casefold()
 
 
+# Recognize a standalone request to advance an existing activity. Extra instructions
+# (change, compare, quit, confirm, etc.) must go through normal interpretation.
+RESUME = re.compile(
+    r'(?:(?:那就|那|请|麻烦|咱们|我们|帮我|带我)\s*){0,3}'
+    r'(?:(?:按(?:照)?(?:原来|之前|当前|学习|原)?(?:的)?(?:计划|进度)|从(?:刚才|上次)(?:停下的地方|的进度)?)\s*)?'
+    r'(?:继续|接着|往下|进入|带我做|开始|进行)'
+    r'(?:(?:刚才|上次|之前|当前)的?(?:内容|进度|任务|课程|学习|练习|计划)?)?'
+    r'(?:往下|带我)?(?:学(?:习)?|讲(?:解)?|做|练(?:习)?|来|走|下一步|下一节|下去|讲下去|学下去)?(?:吧|好吗|可以吗)?'
+    r'|(?:please )?(?:resume|continue|go on(?: with)?|carry on(?: with)?|pick up where we left off)'
+    r'(?: (?:my |the )?(?:lesson|plan|learning|studying|course|next step))?(?: please)?')
+RECENT = re.compile(r'(?:(?:我们|我|你)?(?:刚才|刚刚|上次)?(?:学|讲|说|聊|做|进行)到哪(?:里|儿)?了?|where did we (?:stop|leave off))')
+
+
+def continuation_intent(message):
+    text = short_reply(message).rstrip('?…~ ').strip()
+    if text in CONTINUE_REPLIES or RESUME.fullmatch(text):
+        return 'resume'
+    if RECENT.fullmatch(text):
+        return 'recent'
+    return ''
+
+
+def routine_stage(snapshot, previous_request):
+    # Only opt in to fast demonstrations. An unclassified stage keeps normal reasoning.
+    task = snapshot['stage_task']
+    stage = next((s for s in snapshot['stages'] if s['id'] == snapshot['active_stage_id']), {})
+    scope = '\n'.join((task, stage.get('title') or '', stage.get('outcome') or '', previous_request))
+    return bool(re.search(r'实拍|拍摄|跟读|朗读|临摹|抄写|\b(?:photograph|read aloud|repeat after)\b', task, re.I)
+                and not re.search(r'推导|证明|计算|求解|纠错|错题|复盘|诊断|核对|[=<>∫∑]|'
+                                  r'\b(?:derive|prove|calculate|solve|diagnose|review|verify)\b', scope, re.I))
+
+
 def resolve_reply(checkpoint, message):
     reply = short_reply(message)
     if not checkpoint.get('question'):
-        return {'continue': True} if reply in {'继续', '接着来', 'continue', 'go on'} else None
+        return {'continue': True} if continuation_intent(message) == 'resume' else None
     options = checkpoint.get('options', [])
     if options and (match := OPTION_NUMBER.fullmatch(reply)):
         number = int(match[1])
@@ -79,7 +112,7 @@ def paced_step(message, previous, resolution):
     else:
         return None
     if total >= 2:
-        return {'step': 1, 'total': total, 'request': message[:1500]}
+        return {'step': 1, 'total': total, 'request': message}
 
 
 def checkpoint_question(checkpoint, english):

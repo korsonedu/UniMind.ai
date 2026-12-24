@@ -4,6 +4,7 @@ import logging
 from hashlib import sha256
 from concurrent.futures import Future
 from contextlib import ExitStack, aclosing
+from datetime import datetime
 from threading import Event
 from time import monotonic
 from types import SimpleNamespace
@@ -25,7 +26,7 @@ from ai_assistant.services.title_generator import schedule_conversation_title, s
 from ai_assistant.services.memory_service import extract_memories_async
 from ai_assistant.views_projects import save_new_conversation_project, learning_activity_metadata
 from ai_engine import AIExecutionCancelled
-from ai_engine.config import active_user_llm_config, use_user_llm_config
+from ai_engine.config import active_user_llm_config, chat_input_budget, chat_tokens, use_user_llm_config
 from ai_engine.observability import log_ai_operation, normalize_trace_id, resolve_trace_id, runtime_observation
 from notes.context import prepare_note_context, conversation_uses_notes
 from notes.awareness import note_message_metadata
@@ -100,7 +101,7 @@ def task_course_visual(user, claims, message):
 
 def task_context_data(user, claims, message, *, history_limit, reauthorize=False):
     """Resolve history and sources only for the authenticated product turn."""
-    from ai_assistant.services.runtime.ulr_history import HISTORY_MESSAGE_LIMIT, scoped_history
+    from ai_assistant.services.runtime.ulr_history import fit_history, scoped_history
     from ai_assistant.views import _get_chat_history
     current = task_message(user, claims, message)
     notes, sources = prepare_note_context(user, current.bot, current.conversation_id, message,
@@ -133,8 +134,8 @@ def task_context_data(user, claims, message, *, history_limit, reauthorize=False
             scope['prism'] = prism
     if external_video := current.metadata.get('external_video_context'):
         scope['external_video'] = external_video_context_text(external_video)
-    note_context = notes[:6000]
-    return {'history': [{**row, 'content': row['content'][:HISTORY_MESSAGE_LIMIT]} for row in history],
+    note_context = notes if history_limit == 0 else notes[:6000]
+    return {'history': fit_history(history, 16 * 1024, measure=None),
             'notes': note_context, 'course': course_text, 'note_citations': note_citation_rows(sources, note_context),
             'notice': '历史与资料按本轮预算截取，缺失内容请用户补充。',
             'note_versions': note_versions, **scope}
@@ -176,6 +177,8 @@ def complete_turn(request, bot, conversation_id, message, emit, *, course_contex
     )
     user = request.user
     interaction = chat_interaction(request.data)
+    if 'card_reply' in interaction and (not ulr or request.data.get('ulp') or interaction.get('interaction_mode')):
+        raise ValidationError('请返回原对话重新选择。')
     if ulr and standalone_ulr() and connection.vendor == 'sqlite' and request.data.get('request_id'):
         try:
             request_id = UUID(str(request.data['request_id']))
@@ -213,6 +216,16 @@ def complete_turn(request, bot, conversation_id, message, emit, *, course_contex
             'trace_id': trace_id,
         }
         observation = runtime_observation.set(obs_state)
+        started = monotonic()
+        committed = False
+        first_text_ms = None
+
+        def emit_ulr(event):
+            nonlocal first_text_ms
+            if first_text_ms is None and event.get('type') == 'text_delta' and event.get('text'):
+                first_text_ms = int((monotonic() - started) * 1000)
+            emit(event)
+
         try:
             with quota_write_lock(), transaction.atomic():
                 conversations.select_for_update().exists()
@@ -320,11 +333,13 @@ def complete_turn(request, bot, conversation_id, message, emit, *, course_contex
                         content, cards, task_id, project_change, artifacts, context_sources = teaching[0], [], None, None, None, {}
                     else:
                         content, cards, task_id, project_change, artifacts, context_sources = run_turn(
-                            user, message, chat_context, emit, source=reservation.pk, check_active=check_active,
+                            user, message, chat_context, emit_ulr, source=reservation.pk, check_active=check_active,
                             workbench=workbench, **folder_options)
                 except AIExecutionCancelled as exc:
                     raise exc.error from None
                 metadata = {'engine': 'ulr', 'ulr_task_id': context_sources.pop('resume_task_id', None)}
+                if 'card_reply' in interaction:
+                    metadata['card_reply'] = interaction['card_reply']
                 if workbench is not None:
                     from .workbench_grounding import extract_workbench_citations
                     metadata['workbench_citations'] = extract_workbench_citations(content, workbench.citation_registry)
@@ -417,6 +432,17 @@ def complete_turn(request, bot, conversation_id, message, emit, *, course_contex
                     artifacts.commit(user, conversation_id)
                 if ulr and project_change:
                     metadata.update(commit_project_change(user, chat_context, project_change, cards, source=reservation.pk))
+                    if plan := metadata.get('ulr_plan'):
+                        english = request_language(request) == 'en'
+                        if plan['pending_plan']:
+                            content = ('Your proposal is saved. Review it and confirm to apply it.' if english
+                                       else '方案已保存，待确认。查看学习路径并采用后才会生效。')
+                        else:
+                            content = 'Your plan has been updated.' if english else '学习计划已更新。'
+                    if (followup := metadata.get('ulr_followup')) and followup['action'] == 'schedule':
+                        when = timezone.localtime(datetime.fromisoformat(followup['followup_at'])).strftime('%Y-%m-%d %H:%M %Z')
+                        content = (f'Next reminder scheduled for {when}.' if request_language(request) == 'en'
+                                   else f'已安排下一次提醒，时间为 {when}。')
                 if ulr and task_id:
                     from ai_assistant.services.decision.ulr_teaching import record_decision
                     decision, card = record_decision(user, chat_context, current, task_id)
@@ -467,6 +493,7 @@ def complete_turn(request, bot, conversation_id, message, emit, *, course_contex
                     # The ledger and conversation locks serialize admission through commit.
                     # Stateless turns can release the file lock before exposing the receipt.
                     turn_lock.close()
+            committed = True
             # Auxiliary failures never turn a committed answer into a second paid retry.
             from ai_assistant.services.state.sdtm.memory_core import record_completed_reply
             safely(record_completed_reply, answer)
@@ -512,20 +539,30 @@ def complete_turn(request, bot, conversation_id, message, emit, *, course_contex
                         current.delete()
             raise
         finally:
-            runtime_observation.reset(observation)
-            with quota_write_lock():
-                release_ai_call(reservation)
+            try:
+                if ulr:
+                    log_ai_operation('assistant.chat.turn', committed, (monotonic() - started) * 1000,
+                                     'none' if committed else 'not_committed',
+                                     metadata={'first_text_ms': first_text_ms} if first_text_ms is not None else {})
+            finally:
+                runtime_observation.reset(observation)
+                with quota_write_lock():
+                    release_ai_call(reservation)
 
 
-def validate_message(message):
-    if len(message) > 4000:
+def validate_message(message, *, ulr):
+    if len(message) <= 4000:
+        return
+    if not ulr:
         raise ValidationError('本轮问题最多 4000 字。')
+    if chat_tokens(message) > chat_input_budget('assistant.chat.planner', 4096):
+        raise ValidationError('本轮问题超过可处理范围，请缩短后重试。')
 
 
 def polling_response(request, bot, conversation_id, message, *, course_context=None, external_video_context=None, ulr=True):
     from ai_assistant.utils import _THREAD_POOL
 
-    validate_message(message)
+    validate_message(message, ulr=ulr)
     data = request.data.copy()
     if not data.get('request_id'):
         data['request_id'] = str(uuid4())
@@ -571,6 +608,7 @@ async def turn_events(request, bot, conversation_id, message, *, course_context=
                       ulr=False, user_llm_config=None):
     run_id, round_number = ('ulr_' if ulr else 'dsh_') + uuid4().hex, 1
     pending = {}
+    prepared = set()
     closed = Event()
 
     def action(emit):
@@ -596,6 +634,10 @@ async def turn_events(request, bot, conversation_id, message, *, course_context=
                 continue
             if event['type'] in {'done', 'error'}:
                 for step in pending.values():
+                    if (step['call_id'] in prepared and event['type'] == 'done'
+                            and not event['result'].get('is_error')):
+                        yield {**step, 'status': 'succeeded'}
+                        continue
                     failed = {**step, 'status': 'failed', 'error': {
                         'code': 'tool_interrupted', 'message': '学习工具未完成，本轮调用已结束。'}}
                     yield failed
@@ -605,6 +647,9 @@ async def turn_events(request, bot, conversation_id, message, *, course_context=
             elif event['type'] == 'text_delta':
                 event = {'type': 'text_delta', 'delta': event['text']}
             elif event['type'] == 'tool_status':
+                if event.get('prepared') and event['status'] == 'succeeded':
+                    prepared.add(event['call_id'])
+                    continue
                 from ai_assistant.services.views.step_formatting import generate_step_label
                 event = {'type': 'step', 'run_id': run_id, 'call_id': event['call_id'],
                     'round': round_number, 'name': event['name'],
@@ -642,7 +687,7 @@ async def turn_events(request, bot, conversation_id, message, *, course_context=
 def response(request, bot, conversation_id, message, *, course_context=None, external_video_context=None, ulr=False):
     if not ulr and not (getattr(settings, 'UNIMIND_DSH_ENABLED', False) and getattr(settings, 'UNIMIND_DSH_SITE_ENABLED', False)):
         raise DshUnavailable('小宇 AI 运行环境尚未配置完成。')
-    validate_message(message)
+    validate_message(message, ulr=ulr)
     user_llm_config = active_user_llm_config()
 
     async def events():

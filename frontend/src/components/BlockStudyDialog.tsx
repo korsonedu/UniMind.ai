@@ -811,7 +811,7 @@ export function BlockStudyDialog({
                 ))}
               </div>
               <footer className="shrink-0 space-y-2 p-4">
-                {connected && loading && <p role="status" className="text-sm text-muted-foreground">{t('小宇正在思考…')}</p>}
+                {connected && loading && <p role="status" className="text-sm text-muted-foreground">{t('正在处理…')}</p>}
                 <form className="flex items-end gap-2" onSubmit={event => { event.preventDefault(); askXiaoYu(draft, true); }}>
                   <Input
                     className="min-w-0 flex-1"

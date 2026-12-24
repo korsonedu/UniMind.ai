@@ -122,6 +122,7 @@ export const MainLayout: React.FC = () => {
     try { localStorage.setItem(spaceStorageKey(DESKTOP_SIDEBAR_WIDTH_KEY), String(clamped)); } catch { /* Best effort. */ }
   };
   const [notesOpen, setNotesOpen] = useState(false);
+  const [notesOrigin, setNotesOrigin] = useState<SidebarView | null>(null);
   const [notesMounted, setNotesMounted] = useState(false);
   const [sidebarView, setSidebarView] = useState<SidebarView>('home');
   const [toolboxOpenRequest, setToolboxOpenRequest] = useState(0);
@@ -171,8 +172,11 @@ export const MainLayout: React.FC = () => {
       setOpenedSidebarTools(previous => previous.includes(view) ? previous : [...previous, view]);
       setAddedSidebarTools(previous => previous.includes(view) ? previous : [...previous, view]);
     }
-    if (view === 'notes') setNotesMounted(true);
-  }, []);
+    if (view === 'notes') {
+      setNotesMounted(true);
+      if (!notesOpen || sidebarView !== 'notes') setNotesOrigin(notesOpen ? sidebarView : null);
+    }
+  }, [notesOpen, sidebarView]);
   const openLearningPath = useCallback(() => selectSidebarView('learning-path'), [selectSidebarView]);
   const openSidebarNotes = useCallback(() => selectSidebarView('notes'), [selectSidebarView]);
   const openProjectChat = useCallback(() => selectSidebarView('chat'), [selectSidebarView]);
@@ -334,13 +338,13 @@ export const MainLayout: React.FC = () => {
     const forward = visibleTabIds.indexOf(view) > visibleTabIds.indexOf(activeSidebarView);
     if (!document.startViewTransition) {
       flushSync(select);
-      if (view !== 'notes') panel.querySelector(':scope > :is(.um-sidebar-home,.um-right-panel-content):not([hidden])')?.animate(
+      if (view !== 'notes' && !mobileNoteScreen) panel.querySelector(':scope > :is(.um-sidebar-home,.um-right-panel-content):not([hidden])')?.animate(
         [{ transform: `translateX(${forward ? 100 : -100}%)` }, { transform: 'none' }],
         { duration: 320, easing: 'cubic-bezier(.24,.78,.22,1)' },
       );
       return;
     }
-    if (view === 'notes') delete panel.dataset.tabSlide;
+    if (view === 'notes' || mobileNoteScreen) delete panel.dataset.tabSlide;
     else panel.dataset.tabSlide = forward ? 'next' : 'prev';
     const transition = document.startViewTransition(() => flushSync(select));
     panelTransition.current = transition;
@@ -348,6 +352,8 @@ export const MainLayout: React.FC = () => {
       if (panelTransition.current === transition) delete panel.dataset.tabSlide;
     });
   };
+  const returnTab = mobileXiaoyu && mobileNoteScreen ? notesOrigin : null;
+  const backFromNotes = returnTab ? () => selectPanelTab(returnTab) : undefined;
   const marker = mobileXiaoyu && !focusMode && <span aria-hidden="true" className="um-panel-indicator" />;
   const sidebarTools: { id: SidebarView; label: string; icon: typeof NotePencil }[] = [...(courseSidebarAvailable ? [
     { id: 'chat' as const, label: t('小宇'), icon: ChatCircle },
@@ -542,7 +548,7 @@ export const MainLayout: React.FC = () => {
   const nativeOffline = useSyncExternalStore(subscribeOffline, isNativeOffline);
   const windowNavigation = <div className="um-window-navigation"><button aria-label={t('返回')} title={t('返回')} disabled={historyIndex <= 0} onClick={() => navigate(-1)}><ArrowLeft size={17} /></button><button aria-label={t('前进')} title={t('前进')} disabled={historyIndex >= historyEnd} onClick={() => navigate(1)}><ArrowRight size={17} /></button></div>;
   const windowWorkspace = <div className="um-window-workspace" ref={setToolbarHost}>{!hasWorkspaceToolbar && <WorkspaceTrail title={pageTitle || t('学习空间')} crumbs={[]} />}</div>;
-  const rightSidebarToggle = sidebarAvailable && (!mobileXiaoyu || projectChat.hasConversation || projectChat.projectId || sidebarVisible) && <button id="um-notes-toggle" data-native-back-close={sidebarVisible && !mobileNoteScreen ? true : undefined} type="button" className="um-right-sidebar-toggle um-agent-icon-button" aria-label={mobileXiaoyu ? t('工具箱') : t('切换右侧栏')} title={sidebarVisible ? t('收起右侧栏') : t('展开右侧栏')} aria-expanded={sidebarVisible} aria-controls="um-right-panel" onClick={() => { if (sidebarVisible) closeNotes(); else if (inProjectChat) selectSidebarView(projectChatAvailable ? 'chat' : 'home'); else setNotesOpen(true); }}>
+  const rightSidebarToggle = sidebarAvailable && (!mobileXiaoyu || projectChat.hasConversation || projectChat.projectId || sidebarVisible) && <button id="um-notes-toggle" data-native-back-close={sidebarVisible && !mobileNoteScreen ? true : undefined} type="button" className="um-right-sidebar-toggle um-agent-icon-button" aria-label={mobileXiaoyu ? t('工具箱') : t('切换右侧栏')} title={sidebarVisible ? t('收起右侧栏') : t('展开右侧栏')} aria-expanded={sidebarVisible} aria-controls="um-right-panel" onClick={() => { if (sidebarVisible) closeNotes(); else if (inProjectChat) selectSidebarView(projectChatAvailable ? 'chat' : 'home'); else if (mobileXiaoyu) selectSidebarView('home'); else setNotesOpen(true); }}>
     {mobileXiaoyu ? <SquaresFour size={20} aria-hidden="true" /> : <SidebarSimple size={19} style={{ transform: 'scaleX(-1)' }} />}
   </button>;
   const offlineBanner = nativeOffline && <div role="status" className="flex shrink-0 items-center justify-between gap-2 bg-amber-50 text-amber-950 px-3 py-1 text-xs"><span>{t('离线缓存 · 已使用本地离线缓存')}</span><button type="button" className="min-h-11 underline shrink-0" onClick={() => { setNativeOffline(false); navigate('/settings'); void queryClient.invalidateQueries(); }}>{t('重新连接 / 服务器设置')}</button></div>;
@@ -579,7 +585,7 @@ export const MainLayout: React.FC = () => {
         data-mobile-note-screen={mobileNoteScreen || undefined} role={mobileNoteScreen ? 'dialog' : undefined} aria-modal={mobileNoteScreen || undefined} aria-label={mobileNoteScreen ? t('笔记') : undefined}
         aria-hidden={!sidebarVisible} inert={!sidebarVisible} onKeyDownCapture={event => {
         if (event.key === 'Escape' && workspaceFullscreen) { event.preventDefault(); event.stopPropagation(); setSidebarFullscreen(false); }
-      }} onKeyDown={event => { if (event.key === 'Escape' && !event.defaultPrevented) { event.preventDefault(); closeNotes(); } }}>
+      }} onKeyDown={event => { if (event.key === 'Escape' && !event.defaultPrevented) { event.preventDefault(); (backFromNotes ?? closeNotes)(); } }}>
         {mobileXiaoyu && sidebarVisible && !mobileNoteScreen && !focusMode && <MobileDismissHandle onDismiss={closeNotes} />}
         <header className="um-right-panel-header">
           {!focusMode && <button id="sidebar-toolbox-trigger" type="button" className="um-agent-icon-button" aria-label={t('工具入口')} aria-pressed={toolboxActive}
@@ -606,7 +612,7 @@ export const MainLayout: React.FC = () => {
           {sidebarVisible && savedCoursesAvailable && activeSidebarView === 'saved-courses' && <SavedCoursesPanel />}
         </div>
         <div id="sidebar-panel-notes" role={mobileNoteScreen ? undefined : 'tabpanel'} aria-labelledby={mobileNoteScreen ? undefined : 'sidebar-tab-notes'} className="um-right-panel-content" hidden={activeSidebarView !== 'notes'}>
-          {notesMounted && !inNotesPage && user && <NotesSidebar key={user.id} userId={user.id} visible={notesVisible} fullScreen={isMobile && !focusMode} openRequest={noteOpenRequest} initialNoteId={noteSession.userId === user.id ? noteSession.id : null} onSelect={rememberNote} onClose={closeNotes} />}
+          {notesMounted && !inNotesPage && user && <NotesSidebar key={user.id} userId={user.id} visible={notesVisible} fullScreen={isMobile && !focusMode} openRequest={noteOpenRequest} initialNoteId={noteSession.userId === user.id ? noteSession.id : null} onSelect={rememberNote} onBack={backFromNotes} onClose={returnTab ? () => selectSidebarView(returnTab) : closeNotes} />}
         </div>
       </div>
       </div>

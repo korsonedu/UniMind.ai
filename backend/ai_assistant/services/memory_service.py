@@ -36,6 +36,9 @@ def extract_memories_async(user, conversation_history, conversation_id=None, *, 
         if episode and episode.observation.get('collect_facts') and not active():
             return  # The bound completion owns both observations and personal facts.
     if ulr or standalone_ulr():
+        from .runtime.ulr_continuation import continuation_intent
+        if continuation_intent(_latest_user_message(conversation_history)):
+            return
         if source_message_id and answer_message_id:
             from .ulr_memory import schedule_memory_extraction
             schedule_memory_extraction(source_message_id, answer_message_id)

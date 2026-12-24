@@ -2,6 +2,7 @@
 from pathlib import Path
 
 from ai_assistant.services.decision.teaching_reply import (
+    REASONING_CHECK,
     exposes_exercise_answer,
     teaching_instructions,
     teaching_mode,
@@ -61,6 +62,9 @@ def test_followup_explanation_and_student_constraints_directives():
     # Backward-compatible 1-arg call
     assert '本轮教学要求：' in teaching_instructions('hint')
     assert teaching_instructions(None) == ''
+    assert REASONING_CHECK not in hint_instr
+    assert REASONING_CHECK in teaching_turn_instructions('请完整推导')
+    assert REASONING_CHECK in teaching_turn_instructions('只核对这一步')
 
 
 def test_tutoring_image_messages_prepends_visual_grounding_protocol():

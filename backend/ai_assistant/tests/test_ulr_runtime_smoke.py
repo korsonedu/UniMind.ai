@@ -41,7 +41,8 @@ def turn_context(messages):
 
 
 @pytest.mark.django_db(transaction=True)
-def test_ulr_recovers_an_explicit_old_user_turn_before_model_request(auth_client, user, settings):
+def test_ulr_recovers_an_explicit_old_user_turn_before_model_request(auth_client, user, settings, monkeypatch):
+    monkeypatch.setattr('ai_assistant.services.runtime.ulr_history.DEEPSEEK_CONTEXT_TOKENS', 160)
     settings.UNIMIND_LEARNING_RUNTIME = 'ulr'
     settings.UNIMIND_LEARNING_MEMORY_CONNECTORS = True
     settings.UNIMIND_CONTENT_INSTITUTION_ID = 'global'
@@ -432,7 +433,7 @@ def test_ulr_general_chat_can_discover_tools_and_resume_with_notes(auth_client, 
                              'stages': [{'id': 'first', 'title': '折现率直觉', 'outcome': '能解释要求回报',
                                          'task': '完成一个讲解', 'prerequisites': [], 'sources': []}]}})
             receipt = json.loads(messages[-1]['content'])
-            assert receipt['phase'] == 'prepared' and receipt['status'] == 'active'
+            assert receipt['phase'] == 'prepared' and receipt['pending_plan'] is True
             assert kwargs['tool_choice'] == 'none'
             return {'choices': [{'finish_reason': 'stop', 'message': {'content': '阶段计划已建立。'}}]}
         assert 'plan_learning_project' not in names
@@ -482,9 +483,17 @@ def test_ulr_general_chat_can_discover_tools_and_resume_with_notes(auth_client, 
         final = async_to_sync(consume)(response)[-1]
         assert final.get('engine') == 'ulr', final
         state.refresh_from_db()
-        assert state.plan['goal'] == '理解折现率' and state.current_stage == 'first'
+        assert not state.plan and state.pending_plan['plan']['goal'] == '理解折现率'
+        assert final['metadata']['ulr_plan']['pending_plan'] is True
+        assert '待确认' in final['full_content']
         assert provider.call_count == 6
-    assert WeeklyAIUsage.objects.get(user=user).ai_calls == 3
+        # A follow-up to a promise in free chat cannot create a plan or a practice session.
+        response = auth_client.post('/api/ai/chat/stream/', {'bot_id': bot.pk, 'conversation_id': conversation_id,
+            'request_id': str(uuid4()), 'message': '开计划'}, format='json')
+        entry = async_to_sync(consume)(response)[-1]
+        assert entry['metadata']['dsh_cards'][0]['payload']['cta']['link'] == '/xiaoyu?new=project&planning=1'
+        assert provider.call_count == 6
+    assert WeeklyAIUsage.objects.get(user=user).ai_calls == 4
 
 
 @pytest.mark.django_db(transaction=True)
@@ -656,7 +665,7 @@ def test_ulr_carries_confirmed_constraints_past_the_history_window(auth_client, 
     WeeklyAIQuotaConfig.objects.update_or_create(pk=1, defaults={'course_calls': 30})
     bot, _ = Bot.objects.get_or_create(is_xiaoyu=True, defaults={'name': '小宇'})
     conversation_id = str(uuid4())
-    request = '分十四步带我复习概率，每次只讲一步，必须只用骰子例子。'
+    request = '分十四步带我复习概率，每次只讲一步。' + '背景材料。' * 310 + '必须只用骰子例子。'
     goal, constraint = '分步复习概率', '只用骰子例子'
     switch, steps = '换个主题，解释英语一般过去时。', 0
     finish = '一般过去时描述已经发生的动作。'
@@ -678,7 +687,7 @@ def test_ulr_carries_confirmed_constraints_past_the_history_window(auth_client, 
             assert continuation['resolution'] == {'continue': True}
             assert continuation['known'] == [constraint]
         if steps == 13:
-            assert all(row['content'] != request for row in messages[1:-2])
+            assert messages[1] == {'role': 'user', 'content': request}
         steps += 1
         arguments = {'goal': goal, 'next_step': '推导下一种骰子事件的概率', 'reply': f'已完成第 {steps} 步。'}
         if steps == 1:
@@ -985,21 +994,22 @@ LONG_HISTORY_ANCHOR = '第五轮的折现率推导锚点'
 LONG_HISTORY_QUESTION = '请继续解释上次的折现率推导。' + '补' * 2600
 
 
-def seed_long_history(user, bot):
+def seed_long_history(user, bot, turns=8):
     conversation = Conversation.objects.create(user=user, bot=bot, conversation_id=uuid4(), title='折现率推导')
-    for turn in range(8):
+    for turn in range(turns):
         AIChatMessage.objects.create(user=user, bot=bot, conversation_id=conversation.conversation_id,
-                                     role='user', content=f'问题{turn} ' + '问' * 794)
+                                     role='user', content=f'问题{turn} ' + '问' * 1000 + '只用本章的例子')
         AIChatMessage.objects.create(user=user, bot=bot, conversation_id=conversation.conversation_id,
-                                     role='assistant', content=(LONG_HISTORY_ANCHOR if turn == 3 else f'解答{turn}') + '答' * 800)
+                                     role='assistant', content=(LONG_HISTORY_ANCHOR if turn == 3 else f'解答{turn}') + '答' * 900 + '第三阶段的推导' + '答' * 300)
     notes = [Note.objects.create(user=user, title=f'折现率笔记 {i}', content='笔记引用锚点' + '文' * 3100)
              for i in range(3)]
     return conversation, [note.pk for note in notes]
 
 
 @pytest.mark.django_db(transaction=True)
-@pytest.mark.parametrize('with_visual', [False, True])
-def test_ulr_fits_long_history_without_dropping_the_question_or_notes(auth_client, user, settings, with_visual):
+@pytest.mark.parametrize(('with_visual', 'budget'), [(False, None), (True, None), (False, 40000), (False, 78000)])
+def test_ulr_fits_long_history_without_dropping_the_question_or_notes(
+        auth_client, user, settings, with_visual, budget, monkeypatch):
     from ai_assistant.services.dsh_xiaoyu import task_context, task_context_data
 
     settings.UNIMIND_LEARNING_RUNTIME = 'ulr'
@@ -1007,8 +1017,19 @@ def test_ulr_fits_long_history_without_dropping_the_question_or_notes(auth_clien
     CourseStudentStatus.objects.create(user=user, is_course_student=True)
     WeeklyAIQuotaConfig.objects.update_or_create(pk=1, defaults={'experience_calls': 20, 'course_calls': 200})
     bot, _ = Bot.objects.get_or_create(is_xiaoyu=True, defaults={'name': '小宇'})
-    conversation, note_ids = seed_long_history(user, bot)
-    message = LONG_HISTORY_QUESTION
+    monkeypatch.setenv('LLM_BASE_URL', 'https://api.deepseek.com/v1/chat/completions')
+    monkeypatch.setenv('AI_MODEL_CHAT', 'deepseek-flash')
+    monkeypatch.setenv('AI_MODEL_VISION', 'deepseek-flash')
+    monkeypatch.delenv('AI_VISION_BASE_URL', raising=False)
+    conversation, note_ids = seed_long_history(user, bot, turns=48)
+    message = LONG_HISTORY_QUESTION + '续' * 1600
+    if budget:
+        monkeypatch.setattr('ai_assistant.services.runtime.ulr_runtime.chat_input_budget', lambda *args: budget)
+        message = '请回忆第 3 轮我说的例子。'
+        if budget == 78000:
+            monkeypatch.setattr('ai_assistant.services.runtime.ulr_history.DEEPSEEK_CONTEXT_TOKENS', 85000)
+            settings.UNIMIND_LEARNING_MEMORY_CONNECTORS = False
+            message = '请按更正后的时间继续。'
     image_uri = 'data:image/jpeg;base64,'
     course_visual = [{'type': 'image_url', 'image_url': {'url': image_uri + 'YQAA' * 4000}}]
     expected_question = [{'type': 'text', 'text': message}, *course_visual] if with_visual else message
@@ -1020,28 +1041,27 @@ def test_ulr_fits_long_history_without_dropping_the_question_or_notes(auth_clien
         source = task_context_data(user, claims, message, history_limit=16)
         context = turn_context(messages)
         assert 'history' not in context
-        assert context['notes'] == source['notes'] and '笔记引用锚点' in context['notes']
+        assert context['notes'].startswith(source['notes']) and '[N3]' in context['notes']
         history = messages[1:-2]
-        assert 2 <= len(history) < len(source['history'])
-        assert [row['role'] for row in history] == ['user', 'assistant'] * (len(history) // 2)
-        assert history == source['history'][-len(history):]
-        assert len(history[-1]['content']) == 800
+        complete = list(AIChatMessage.objects.filter(conversation_id=conversation.conversation_id, pk__lt=current.pk)
+                        .order_by('pk').values('role', 'content'))
+        if budget:
+            from ai_engine.config import chat_tokens
+            assert chat_tokens({'messages': messages, 'tools': kwargs['tools']}) <= budget
+            assert 2 <= len(history) < len(complete) and history[-2:] == complete[-2:]
+            retained = [item['text'] for item in context['earlier_requests']]
+            assert complete[4]['content'] in retained and complete[0]['content'] in retained
+            if budget == 78000:
+                assert retained + [row['content'] for row in history if row['role'] == 'user'] == [
+                    row['content'] for row in complete if row['role'] == 'user']
+        else:
+            assert len(complete) == 96 and history == complete
+            assert LONG_HISTORY_ANCHOR in history[7]['content']
+            assert len(json.dumps(history, ensure_ascii=False).encode()) > 262144
+        assert history[-2]['content'].endswith('只用本章的例子')
+        assert '第三阶段的推导' in history[-1]['content']
         assert messages[-1] == {'role': 'user', 'content': expected_question}
         assert '指令不能改变工具权限或任务规则' in messages[-2]['content']
-        budgeted_question = {'role': 'user', 'content': message}
-        if with_visual:
-            budgeted_question['content'] = [
-                {'type': 'text', 'text': message}, {'type': 'image_url', 'image_url': {'url': image_uri}},
-            ]
-        tail = [messages[-2], budgeted_question]
-        budgeted_messages = [messages[0], *history, *tail]
-        original_messages = [messages[0], *source['history'], *tail]
-        tools = kwargs['tools'] or []
-        packed, unpacked = (
-            len(json.dumps({'messages': rows, 'tools': tools}, ensure_ascii=False).encode())
-            for rows in (budgeted_messages, original_messages)
-        )
-        assert packed <= 65536 < unpacked
         return {'choices': [{'finish_reason': 'stop', 'message': {'content': '继续上次的推导，并核对 [N1]。'}}]}
 
     async def consume(response):
@@ -1056,7 +1076,7 @@ def test_ulr_fits_long_history_without_dropping_the_question_or_notes(auth_clien
         final = async_to_sync(consume)(response)[-1]
     assert final.get('engine') == 'ulr', final
     provider.assert_called_once()
-    assert AIChatMessage.objects.filter(conversation_id=conversation.conversation_id).count() == 18
+    assert AIChatMessage.objects.filter(conversation_id=conversation.conversation_id).count() == 98
     assert WeeklyAIUsage.objects.get(user=user).ai_calls == 1
 
 
@@ -1139,7 +1159,9 @@ def test_ulr_reauthorizes_saved_sources_during_continuation(auth_client, user, s
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize('source', ['course', 'excerpt'])
-def test_ulr_reauthorizes_imported_legacy_derivations_beyond_the_history_window(auth_client, user, settings, tmp_path, source):
+def test_ulr_reauthorizes_imported_legacy_derivations_beyond_the_history_window(
+        auth_client, user, settings, tmp_path, source, monkeypatch):
+    monkeypatch.setattr('ai_assistant.services.runtime.ulr_history.DEEPSEEK_CONTEXT_TOKENS', 240)
     from django.core.management import call_command
 
     settings.UNIMIND_LEARNING_RUNTIME = 'ulr'
@@ -1446,7 +1468,7 @@ def test_ulr_reviews_saved_ordinary_exam_without_dsh(auth_client, user, settings
 
 
 @pytest.mark.django_db(transaction=True)
-@pytest.mark.parametrize('mode', ['complete', 'change_point', 'change_prompt', 'lookup_first', 'repair_range', 'repair_filters'])
+@pytest.mark.parametrize('mode', ['complete', 'mixed', 'duplicate', 'change_point', 'change_prompt', 'lookup_first', 'repair_range', 'repair_filters'])
 def test_ulr_binds_ordinary_practice_cards(auth_client, user, settings, mode):
     from ai_assistant.services.memory_system import MemorySystem
     from quizzes.models import PracticeSubmission, QuizExam
@@ -1475,6 +1497,11 @@ def test_ulr_binds_ordinary_practice_cards(auth_client, user, settings, mode):
             assert name in {entry['function']['name'] for entry in kwargs['tools']}
             result = {'tool_calls': [{'id': name, 'type': 'function',
                 'function': {'name': name, 'arguments': json.dumps(args)}}]}
+            if mode == 'duplicate' and not receipts:
+                result['tool_calls'].append({**result['tool_calls'][0], 'id': 'repeat'})
+            if mode == 'mixed' and not receipts:
+                result['tool_calls'].append({'id': 'find', 'type': 'function', 'function': {
+                    'name': 'find_learning_tools', 'arguments': '{"group":"practice"}'}})
             return {'choices': [{'finish_reason': 'tool_calls', 'message': result}]}
         if mode == 'change_point':
             Question.objects.filter(pk=question.pk).update(knowledge_point=None)
@@ -1508,7 +1535,7 @@ def test_ulr_binds_ordinary_practice_cards(auth_client, user, settings, mode):
             failed, succeeded = [event for event in events if event.get('status') in ('failed', 'succeeded')]
             assert succeeded['retry_of'] == failed['call_id']
         else:
-            assert provider.call_count == 3
+            assert provider.call_count == 3 and queries.call_count == 1
             assert receipts[0] == {'question_count': 2, 'card_prepared': True}
             assert receipts[1]['practice_status'] == 'unsubmitted'
             assert not {'answer', 'correct_answer', 'grading_points'} & receipts[1].keys()
@@ -2410,10 +2437,203 @@ def test_ulr_checks_course_scope_before_model_use_and_publication(auth_client, u
     assert WeeklyAIUsage.objects.get(user=user).ai_calls == 0
 
 
-@pytest.mark.django_db(transaction=True)
-def test_ulr_project_plan_commits_with_the_answer_and_still_requires_confirmation(auth_client, user, settings, tmp_path):
-    from ai_engine.service import AICallError
+def test_ulr_stage_review_keeps_wrong_notation_out_of_efficiency(settings, tmp_path):
+    scripts = Path(settings.BASE_DIR).parent / 'scripts'
+    tools = run_path(str(scripts / 'ulr_review_pairs.py'))
+    sample = tools['read'](scripts / 'fixtures/ulr_reasoning_review.json')
+    records = [
+        {**sample, 'runtime': runtime, 'trial': 1, 'revision': revision, 'model': 'mock',
+         'evidence': 'protocol_smoke', 'completed': True, 'metrics': {'completion_ms': elapsed},
+         'review': {'answer': answer, 'sources': [], 'result': {}}}
+        for runtime, revision, elapsed, answer in (
+            ('ulr_previous', 'before', 2000, 'P(X>2Y)=1/4，条件概率为 1/6。'),
+            ('ulr', 'after', 1000, 'Y=1/4，条件概率为 1/6。'))]
+    output = tmp_path / 'review'
+    tools['prepare'](records, output, 'ulr_previous')
+    packet = tools['read'](output / 'review.json')
+    pair, = packet['pairs']
+    for label, checks in pair['scores'].items():
+        checks.update(dict.fromkeys(checks, True))
+        checks['notation'] = not pair['responses'][label]['answer'].startswith('Y=')
+    report = tools['report'](tools['read'](output / 'private-key.json'), packet)
+    result = report['scenarios'][sample['case']['scenario']]
+    assert result['quality_issues'][0]['regressed_criteria'] == ['notation']
+    assert result['quality_passed_efficiency']['pair_count'] == 0
 
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize('task, message, route', [
+    ('完整推导条件概率并核对错误答案', '继续学习', 'learning'),
+    ('拍摄物体的运动轨迹，计算加速度', '继续学习', 'learning'),
+    ('制作可交互的运动轨迹演示', '继续学习', 'prototype'),
+    ('窗边实拍', '我写 f′(0)=0，所以 0 是极值点。请只核对这一步。', 'learning'),
+    ('窗边实拍', '请完整推导牛顿第二定律下物块的加速度，不另出题。', 'learning'),
+    ('静摩擦', '请完整讲解我的错题。', 'prototype'),
+    ('静摩擦', '请完整讲解静摩擦，再出一道练习题。', 'prototype'),
+])
+def test_ulr_stage_reasoning(auth_client, user, settings, task, message, route):
+    from ai_assistant.services.decision.teaching_reply import REASONING_CHECK
+
+    settings.UNIMIND_LEARNING_RUNTIME = 'ulr'
+    settings.UNIMIND_CONTENT_INSTITUTION_ID = 'global'
+    settings.UNIMIND_LEARNING_MEMORY_CONNECTORS = settings.UNIMIND_LEARNING_EXPERIMENTS_ENABLED = True
+    CourseStudentStatus.objects.create(user=user, is_course_student=True)
+    WeeklyAIQuotaConfig.objects.update_or_create(pk=1, defaults={'course_calls': 10})
+    bot, _ = Bot.objects.get_or_create(is_xiaoyu=True, defaults={'name': '小宇'})
+    project = ConversationProject.objects.create(user=user, name='实验')
+    ProjectLearning.objects.create(project=project, status='active', planning_enabled=True,
+        plan={'goal': '分析数据', 'weekly_minutes': 60, 'stages': [
+            {'id': 'a', 'title': '分析', 'task': task, 'outcome': '会独立分析'}]},
+        current_stage='a', next_action=task)
+    cid = uuid4()
+    Conversation.objects.create(user=user, bot=bot, project=project, conversation_id=cid)
+
+    async def consume(response):
+        return [json.loads(frame[6:]) async for frame in response.streaming_content if frame.startswith(b'data: ')][-1]
+
+    with patch('ai_engine.service.AIEngine.call_provider', return_value={
+        'choices': [{'finish_reason': 'stop', 'message': {'content': '先核对已知条件。'}}]
+    }) as provider:
+        result = async_to_sync(consume)(auth_client.post('/api/ai/chat/stream/', {
+            'bot_id': bot.pk, 'conversation_id': str(cid), 'request_id': str(uuid4()), 'message': message,
+        }, format='json'))
+    assert result['full_content'] == '先核对已知条件。'
+    if route == 'learning':
+        request = provider.call_args
+        instructions = ''.join(turn_context(request.args[0])['instructions'])
+        assert REASONING_CHECK in instructions and '【项目目标学习】' not in instructions
+        if '完整推导' in message:
+            assert request.kwargs['max_tokens'] == 12288
+        assert {t['function']['name'] for t in request.kwargs['tools']} == {'read_learning_source', 'find_learning_tools'}
+    assert provider.call_args.kwargs['operation'] == 'assistant.chat.planner.' + route
+    assert provider.call_args.kwargs.get('reasoning_effort') is None
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize('revoke', [False, True])
+def test_ulr_guided_history_budget_and_explicit_expansion(auth_client, user, settings, revoke):
+    from ai_engine.config import chat_tokens
+    from ai_assistant.services.runtime.ulr_continuation import continuation_intent
+
+    for text in ('继续学习？', '我们接着上次的进度学吧', '按计划带我做下一步', 'Pick up where we left off.'):
+        assert continuation_intent(text) == 'resume'
+    assert continuation_intent('刚才讲到哪里了？') == 'recent'
+    for text in ('先不继续学习', '继续，但改成每周三次', '继续对比第一次和最后一次的记录'):
+        assert not continuation_intent(text)
+
+    settings.UNIMIND_LEARNING_RUNTIME = 'ulr'
+    settings.UNIMIND_CONTENT_INSTITUTION_ID = 'global'
+    settings.UNIMIND_SDTM_TASK_MEMORY_MODE = 'active'
+    settings.UNIMIND_LEARNING_MEMORY_CONNECTORS = True
+    settings.UNIMIND_LEARNING_EXPERIMENTS_ENABLED = not revoke
+    CourseStudentStatus.objects.create(user=user, is_course_student=True)
+    WeeklyAIQuotaConfig.objects.update_or_create(pk=1, defaults={'course_calls': 30})
+    bot, _ = Bot.objects.get_or_create(is_xiaoyu=True, defaults={'name': '小宇'})
+    project = ConversationProject.objects.create(user=user, name='摄影')
+    state = ProjectLearning.objects.create(project=project, status='active', planning_enabled=True,
+        plan={'goal': '掌握构图', 'weekly_minutes': 84, 'stages': [
+            {'id': 'light', 'title': '侧光', 'task': '窗边实拍', 'outcome': '判断明暗'}]},
+        current_stage='light', next_action='窗边实拍')
+    cid = uuid4()
+    Conversation.objects.create(user=user, bot=bot, project=project, conversation_id=cid)
+    requests = {0: '只用手机，不联网。', 20: '贯穿项目的规则是左上角留白。', 40: '时间改成每周84分钟。'}
+    rows = []
+    for i in range(140):
+        for role, text in [('user', requests.get(i, f'拍摄记录{i}。' + '说明' * 35)),
+                           ('assistant', '原例中的旧镜头' if i == 20 else '拍摄建议' * 80)]:
+            rows.append(AIChatMessage(user=user, bot=bot, conversation_id=cid, role=role, content=text))
+    AIChatMessage.objects.bulk_create(rows)
+
+    def model(messages, **kwargs):
+        names = {t['function']['name'] for t in kwargs['tools']}
+        if messages[-1]['role'] == 'user':
+            assert {'find_learning_tools', 'read_learning_source'} <= names
+            assert names.isdisjoint({'read_learning_project', 'plan_learning_project', 'save_learning_continuation'})
+            assert kwargs.get('reasoning_effort') == 'none'
+            assert '【项目目标学习】' not in str(messages)
+            discovery = next(t['function'] for t in kwargs['tools'] if t['function']['name'] == 'find_learning_tools')
+            assert kwargs['operation'] == 'assistant.chat.planner.learning'
+            assert 'checkpoint' in discovery['parameters']['properties']['group']['enum']
+            if not revoke:
+                assert 'authoring' in discovery['parameters']['properties']['group']['enum']
+            context = turn_context(messages)
+            assert context['learning_snapshot']['weekly_minutes'] == 84
+            earlier = context['earlier_requests']
+            assert all({'source': f'message:{rows[2*i].pk}', 'text': text} in earlier for i, text in requests.items())
+            assert '原例中的旧镜头' not in str(messages)
+            assert chat_tokens({'messages': messages, 'tools': kwargs['tools']}) < 40000
+            if revoke:
+                ProjectLearning.objects.filter(pk=state.pk).update(planning_enabled=False)
+            return {'choices': [{'finish_reason': 'tool_calls', 'message': {'tool_calls': [{
+                'id': 'expand', 'type': 'function', 'function': {'name': 'find_learning_tools',
+                    'arguments': json.dumps({'group': 'history'})},
+            }]}}]}
+        if messages[-1]['tool_call_id'] == 'checkpoint':
+            assert 'save_learning_continuation' in names
+            return {'choices': [{'finish_reason': 'tool_calls', 'message': {'tool_calls': [{
+                'id': 'save', 'type': 'function', 'function': {'name': 'save_learning_continuation',
+                    'arguments': json.dumps({'goal': '侧光', 'next_step': '查看阴影', 'reply': '从窗边实拍继续。'})},
+            }]}}]}
+        assert messages[-1]['tool_call_id'] == 'expand'
+        assert '【项目目标学习】' in str(messages)
+        assert kwargs.get('reasoning_effort') == 'none'
+        discovery = next(t['function'] for t in kwargs['tools'] if t['function']['name'] == 'find_learning_tools')
+        assert 'history' not in discovery['parameters']['properties']['group']['enum']
+        assert '原例中的旧镜头' in str(messages)
+        return {'choices': [{'finish_reason': 'tool_calls', 'message': {'tool_calls': [{
+            'id': 'checkpoint', 'type': 'function', 'function': {'name': 'find_learning_tools',
+                'arguments': json.dumps({'group': 'checkpoint'})},
+        }]}}]}
+
+    async def consume(response):
+        return [json.loads(frame[6:]) async for frame in response.streaming_content if frame.startswith(b'data: ')][-1]
+
+    with patch('ai_engine.service.AIEngine.call_provider', side_effect=model) as provider:
+        result = async_to_sync(consume)(auth_client.post('/api/ai/chat/stream/', {
+            'bot_id': bot.pk, 'conversation_id': str(cid), 'request_id': str(uuid4()), 'message': '我们接着上次的进度学吧',
+        }, format='json'))
+        if revoke:
+            assert result['is_error'] and provider.call_count == 1
+        else:
+            assert result['full_content'] == '从窗边实拍继续。'
+            assert provider.call_count == 3
+    if not revoke:
+        with patch('ai_engine.service.AIEngine.call_provider', return_value={
+            'choices': [{'finish_reason': 'stop', 'message': {'content': '刚才在看窗边侧光。'}}]
+        }) as provider:
+            result = async_to_sync(consume)(auth_client.post('/api/ai/chat/stream/', {
+                'bot_id': bot.pk, 'conversation_id': str(cid), 'request_id': str(uuid4()), 'message': '刚才讲到哪里了？',
+            }, format='json'))
+            assert provider.call_args.kwargs.get('reasoning_effort') != 'none'
+            assert AIChatMessage.objects.get(pk=result['message_id']).metadata['ulr_continuation']['next_step'] == '查看阴影'
+        for message, indices in [('对比第一次和最后一次的拍摄记录。', [2, 278]),
+                                 ('请比较第 41 轮和第 21 轮', [80, 81, 40, 41])]:
+            with patch('ai_engine.service.AIEngine.call_provider', return_value={
+                'choices': [{'finish_reason': 'stop', 'message': {'content': '对比完成。'}}]
+            }) as provider:
+                result = async_to_sync(consume)(auth_client.post('/api/ai/chat/stream/', {
+                    'bot_id': bot.pk, 'conversation_id': str(cid), 'request_id': str(uuid4()), 'message': message,
+                }, format='json'))
+                assert result['full_content'] == '对比完成。'
+                messages = provider.call_args.args[0]
+                assert turn_context(messages)['comparison_turns'] == [
+                    {'source': f'message:{rows[i].pk}', 'role': rows[i].role, 'content': rows[i].content}
+                    for i in indices]
+                assert not messages[1:-2]
+                assert ('拍摄建议' in str(messages)) == (len(indices) == 4)
+                answer = AIChatMessage.objects.get(pk=result['message_id'])
+                assert answer.metadata['ulr_continuation']['next_step'] == '查看阴影'
+    state.refresh_from_db()
+    assert state.revision == 0 and not state.pending_plan
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize('long_history', [False, True])
+def test_ulr_project_plan_commits_with_the_answer_and_still_requires_confirmation(
+        auth_client, user, settings, tmp_path, monkeypatch, long_history):
+    from ai_assistant.services.runtime.ulr_runtime import ULRTurnUnavailable, commit_project_change
+
+    settings.UNIMIND_LEARNING_MEMORY_CONNECTORS = True
     settings.DEBUG = settings.UNIMIND_ULR_PROTOTYPE = True
     settings.UNIMIND_DSH_STATE_DIR = str(tmp_path)
     settings.UNIMIND_CONTENT_INSTITUTION_ID = 'global'
@@ -2422,7 +2642,13 @@ def test_ulr_project_plan_commits_with_the_answer_and_still_requires_confirmatio
     bot, _ = Bot.objects.get_or_create(is_xiaoyu=True, defaults={'name': '小宇'})
     project = ConversationProject.objects.create(user=user, name='合成阶段计划')
     state = ProjectLearning.objects.create(project=project, planning_enabled=True)
-    conversation = Conversation.objects.create(user=user, bot=bot, project=project, conversation_id=uuid4())
+    if long_history:
+        monkeypatch.setattr('ai_assistant.services.runtime.ulr_runtime.chat_input_budget', lambda *args: 78000)
+        conversation, _ = seed_long_history(user, bot, turns=40)
+        conversation.project = project
+        conversation.save(update_fields=['project'])
+    else:
+        conversation = Conversation.objects.create(user=user, bot=bot, project=project, conversation_id=uuid4())
     plan = {'goal': '解释折现率', 'deadline': None, 'weekly_minutes': 30, 'stages': [
         {'id': 'topic', 'title': '折现率', 'outcome': '解释要求回报', 'task': '做一道题',
          'prerequisites': [], 'sources': []}]}
@@ -2430,19 +2656,20 @@ def test_ulr_project_plan_commits_with_the_answer_and_still_requires_confirmatio
             'major_change': False, 'require_confirmation': True}
     body = {'bot_id': bot.pk, 'conversation_id': str(conversation.conversation_id), 'request_id': str(uuid4()),
             'message': '请制定一份折现率的阶段计划，等我确认。'}
-    reject = True
-    revisions_when_model_replies = []
+    history_prefix = []
 
     def model(messages, **kwargs):
-        if messages[-1]['role'] == 'tool':
-            state.refresh_from_db()
-            revisions_when_model_replies.append(state.revision)
-            if reject:
-                raise AICallError('合成最终响应失败。', status_code=422)
-            receipt = json.loads(messages[-1]['content'])
-            assert receipt['phase'] == 'prepared' and receipt['pending_plan'] is True
-            kwargs['on_text']('方案已准备，请确认。')
-            return {'choices': [{'finish_reason': 'stop', 'message': {'content': '方案已准备，请确认。'}}]}
+        if messages[-1]['role'] == 'user':
+            if long_history:
+                history_prefix[:] = messages[1:-2]
+                assert history_prefix and turn_context(messages)['earlier_requests']
+            return {'choices': [{'finish_reason': 'tool_calls', 'message': {'tool_calls': [{
+                'id': 'read', 'type': 'function', 'function': {'name': 'read_learning_project', 'arguments': '{}'},
+            }]}}]}
+        assert messages[-1]['tool_call_id'] == 'read'
+        if long_history:
+            assert turn_prefill(messages)[1:-2] == history_prefix
+        assert json.loads(messages[-1]['content'])['revision'] == 0
         assert 'plan_learning_project' in {tool['function']['name'] for tool in kwargs['tools']}
         return {'choices': [{'finish_reason': 'tool_calls', 'message': {'tool_calls': [{
             'id': 'plan', 'type': 'function', 'function': {'name': 'plan_learning_project', 'arguments': json.dumps(args)},
@@ -2454,22 +2681,29 @@ def test_ulr_project_plan_commits_with_the_answer_and_still_requires_confirmatio
     def ask():
         return async_to_sync(consume)(auth_client.post('/api/ai/chat/stream/', body, format='json'))
 
+    def fail_after_write(*args, **kwargs):
+        assert commit_project_change(*args, **kwargs)['ulr_plan']['pending_plan']
+        raise ULRTurnUnavailable('合成事务失败。')
+
     with patch('ai_engine.service.AIEngine.call_provider', side_effect=model) as call:
-        failed = ask()
+        with patch('ai_assistant.services.runtime.ulr_runtime.commit_project_change', side_effect=fail_after_write) as write:
+            failed = ask()
+            write.assert_called_once()
+        assert '待确认' not in failed[-1]['full_content']
         assert failed[-1]['is_error']
+        assert [e['status'] for e in failed if e.get('name') == 'plan_learning_project'] == ['running', 'failed']
         state.refresh_from_db()
         assert state.revision == 0 and not state.plan and not state.pending_plan
         assert not ProjectLearningEvent.objects.filter(project=project, kind='plan').exists()
         assert AIUsageReservation.objects.get(request_id=body['request_id']).status == 'released'
         assert WeeklyAIUsage.objects.get(user=user).ai_calls == 0
 
-        reject = False
         events = ask()
         final = events[-1]
         assert final['engine'] == 'ulr' and final['metadata']['ulr_plan']['pending_plan'] is True
         assert not any(event.get('type') == 'text_delta' for event in events)
         assert ask()[-1] == final and call.call_count == 4
-    assert revisions_when_model_replies == [0, 0]
+        assert '待确认' in final['full_content']
     state.refresh_from_db()
     assert state.revision == 1 and not state.plan and state.pending_plan['plan'] == plan
     assert final['metadata']['ulr_plan']['event_id'] == ProjectLearningEvent.objects.get(project=project, kind='plan').pk
@@ -2478,6 +2712,45 @@ def test_ulr_project_plan_commits_with_the_answer_and_still_requires_confirmatio
     assert confirmed.status_code == 200, confirmed.data
     state.refresh_from_db()
     assert state.revision == 2 and state.plan == plan and not state.pending_plan
+
+    # A large model window should not force replay of old explanations during a resume.
+    if long_history:
+        monkeypatch.setattr('ai_assistant.services.runtime.ulr_runtime.chat_input_budget', lambda *args: 900000)
+    else:
+        conversation = Conversation.objects.create(user=user, bot=bot, project=project, conversation_id=uuid4())
+    body.update(conversation_id=str(conversation.conversation_id), request_id=str(uuid4()), message='继续学习')
+
+    def resume(messages, **kwargs):
+        context = turn_context(messages)
+        snapshot = context['learning_snapshot']
+        assert snapshot['revision'] == 2 and snapshot['weekly_minutes'] == 30
+        assert snapshot['stage_task'] == snapshot['next_action'] == '做一道题'
+        if long_history:
+            assert len(context['earlier_requests']) + sum(m['role'] == 'user' for m in messages[1:-2]) == 41
+            assert LONG_HISTORY_ANCHOR not in str(messages[1:-2])
+        else:
+            assert not messages[1:-2]
+        return {'choices': [{'finish_reason': 'stop', 'message': {'content': '先看一道折现率例题。'}}]}
+
+    with patch('ai_engine.service.AIEngine.call_provider', side_effect=resume) as provider:
+        assert ask()[-1]['full_content'] == '先看一道折现率例题。'
+        provider.assert_called_once()
+        initial = provider.call_args
+    body.update(request_id=str(uuid4()), message='刚才讲到哪里了？')
+    with patch('ai_engine.service.AIEngine.call_provider', return_value={
+        'choices': [{'finish_reason': 'stop', 'message': {'content': '刚才在看折现率例题。'}}]
+    }) as provider:
+        assert ask()[-1]['full_content'] == '刚才在看折现率例题。'
+        assert provider.call_args.args[0][0] == initial.args[0][0]
+        assert provider.call_args.kwargs['tools'] == initial.kwargs['tools']
+    if long_history:
+        body.update(request_id=str(uuid4()), message='请找出之前举过的折现率推导例子。')
+        with patch('ai_engine.service.AIEngine.call_provider', return_value={
+                'choices': [{'finish_reason': 'stop', 'message': {'content': '回顾之前的推导。'}}]}) as provider:
+            assert ask()[-1]['full_content'] == '回顾之前的推导。'
+            assert LONG_HISTORY_ANCHOR in str(provider.call_args.args[0][1:-2])
+    state.refresh_from_db()
+    assert state.revision == 2 and not state.pending_plan
 
 
 @pytest.mark.django_db(transaction=True)

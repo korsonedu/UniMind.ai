@@ -56,6 +56,13 @@ def test_text_and_vision_pool_configuration(monkeypatch):
     assert config.get_model_for_task()['api_key'] == ''
 
 
+def test_billing_cooldown_survives_worker_restart(settings):
+    settings.IS_PROD = True
+    config.mark_api_key_unavailable(PRIMARY, status_code=402)
+    config.reset_api_key_pool_state()
+    assert config.ordered_api_keys((PRIMARY, BACKUP)) == [BACKUP, PRIMARY]
+
+
 def test_round_robin_tracks_each_pool_and_recovers_on_expiry(monkeypatch):
     now = 100.0
     monkeypatch.setattr(config, 'time', SimpleNamespace(monotonic=lambda: now))

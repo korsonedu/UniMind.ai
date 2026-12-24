@@ -303,8 +303,28 @@ def build_context(user, message, recent_messages=None, chat_context=None, *, ulr
                 'active_stage_id': project['current_stage'] or None,
                 'active_task_id': project['focus_task_id'] or project['task_progress'].get('next_task_id'),
                 'pending_plan': bool(project['pending_plan']),
+                'reminders_enabled': project['reminders_enabled'], 'followup_at': project['followup_at'],
                 'feedback': project['feedback'], 'next_action': project['next_action'],
             }
+            if plan:
+                learning.update(revision=project['revision'], weekly_minutes=plan.get('weekly_minutes'),
+                                deadline=plan.get('deadline'))
+                stage = next((s for s in plan.get('stages', ()) if s['id'] == project['current_stage']), None)
+                if stage:
+                    learning['stage_task'] = stage.get('task')
+                if project['status'] == 'active' and project['task_progress']:
+                    progress = project['task_progress']
+                    learning['next_action'] = progress['next_action'] or project['next_action']
+                    learning['feedback'] = progress['feedback'] or project['feedback']
+                    guidance = project['teaching_guidance']
+                    learning['guidance_status'] = guidance['status']
+                    if guidance.get('stalled'):
+                        learning['stalled'] = True
+                    task = next((t for t in project['tasks'] if str(t['id']) == learning['active_task_id']), None)
+                    if task and task['status'] != 'unavailable':
+                        learning['active_task'] = {k: task[k] for k in ('title', 'status', 'purpose', 'assistance') if k in task}
+                    if project.get('next_checks'):
+                        learning['next_checks'] = project['next_checks'][:3]
             if activity := project.get('viewed_activity'):
                 viewed = {key: activity[key] for key in ('kind', 'version_id', 'node_id', 'targets', 'stage_id', 'block_id', 'block') if key in activity}
                 if activity['kind'] == 'task':
@@ -323,6 +343,9 @@ def build_context(user, message, recent_messages=None, chat_context=None, *, ulr
             instructions.append(learning)
         if chat_context:
             context['learning_activity'] = learning_activity
+    if ulr and not any(t['function']['name'] == 'plan_learning_project' for t in allowed):
+        instructions.append('当前会话只能给出文字安排。保存续学信息仅供下次接着聊，不能保存或启用项目计划、安排提醒。'
+                            '不要邀请用户回复口令开启计划。需要保存时，引导用户进入已开启规划的学习项目。')
     if planning and (quick_tools is None or 'plan_learning_project' in quick_tools):
         context['model_policy'].update(
             operation='assistant.chat.planner.learning',
@@ -330,7 +353,13 @@ def build_context(user, message, recent_messages=None, chat_context=None, *, ulr
             max_requests=6, max_tokens=6144 if ulr else 4096, max_request_bytes=262144,
         )
         if lesson is None:
-            instructions.append((prompt_dir / 'project_learning.txt').read_text())
+            project_policy = (prompt_dir / 'project_learning.txt').read_text()
+            if ulr:
+                context['project_policy'] = project_policy.strip()
+            else:
+                instructions.append(project_policy)
+    if ulr:
+        context['model_policy'].pop('max_request_bytes')
     if lesson is not None:
         context['micro_lesson'] = True
         instructions.append((prompt_dir / 'micro_lesson.txt').read_text())
@@ -339,6 +368,9 @@ def build_context(user, message, recent_messages=None, chat_context=None, *, ulr
         if lesson is None:
             context['session_registry'] = session_registry(executor)
             context['learning_experiments'] = conversation_experiments(user, chat_context['conversation_id'])
+            if (ulr and planning and initial in ('project', 'recall', 'practice') and not context['learning_experiments']
+                    and not context['session_registry']['versions']):
+                context['stage_policy'] = context['model_policy'].copy()
         context['model_policy'].update(
             operation='assistant.chat.planner.prototype',
             model=get_model_for_task('assistant.chat.planner.prototype')['model'],

@@ -1,3 +1,4 @@
+import json
 import os
 import re
 import threading
@@ -6,11 +7,14 @@ from collections.abc import Iterable
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, fields
+from hashlib import sha256
 from math import isfinite
 from urllib.parse import urlsplit
 
 from django.conf import ENVIRONMENT_VARIABLE, settings
+from django.core.cache import cache
 from django.core.exceptions import ImproperlyConfigured
+from redis.exceptions import RedisError
 
 from .external_provider import normalize_external_completion_url
 
@@ -410,6 +414,28 @@ def get_vision_model_for_task(operation: str = 'general'):
     }
 
 
+# Native XiaoYu chat. Estimate above typical Chinese / English usage and retain a safety margin
+# for tokenizer variation, provider formatting and unreported reasoning.
+DEEPSEEK_CONTEXT_TOKENS = 1_000_000
+_CHAT_TEXT = re.compile(r'[\u4e00-\u9fff]+|[a-zA-Z]{3,}')
+
+
+def chat_tokens(value):
+    text = json.dumps(value, ensure_ascii=False)
+    # Mixed code, punctuation, escaped text and unfamiliar scripts keep their full byte cost.
+    return len(text.encode()) - sum(
+        len(run) * 2 if not run.isascii() else len(run) // 2 for run in _CHAT_TEXT.findall(text)
+    )
+
+
+def chat_input_budget(operation, max_output, images=0):
+    config = (get_vision_model_for_task if images else get_model_for_task)(operation)
+    # https://api-docs.deepseek.com/quick_start/pricing/ . Custom gateways can have smaller windows.
+    official = (config['model'] in _DEEPSEEK_MODELS and urlsplit(config['base_url']).hostname == 'api.deepseek.com')
+    window = DEEPSEEK_CONTEXT_TOKENS if official else 65_536
+    return max(0, window - window // 10 - max_output - 2048 - images * (1024 if official else 4096))
+
+
 def _configured_api_keys(env_name: str, single_key: str) -> tuple[str, ...]:
     keys = tuple(dict.fromkeys(key for key in _KEY_SPLIT_RE.split(os.getenv(env_name, '')) if key))
     single_key = single_key.strip()
@@ -424,11 +450,22 @@ def _get_api_key():
     return os.getenv('LLM_API_KEY', '')
 
 
+def _billing_cooldown_key(key):
+    return 'ai:billing:' + sha256(key.encode()).hexdigest()
+
+
 def ordered_api_keys(keys: Iterable[str]) -> list[str]:
     """Rotate healthy keys first, then try cooling keys in expiration order."""
     pool = tuple(dict.fromkeys(keys))
     if len(pool) <= 1:
         return list(pool)
+    # A 402 applies across workers. Keep local failover available if Redis is down.
+    shared = {}
+    if settings.configured and getattr(settings, 'IS_PROD', False):
+        try:
+            shared = cache.get_many([_billing_cooldown_key(key) for key in pool])
+        except (RedisError, OSError):
+            pass
     with _KEY_POOL_LOCK:
         now = time.monotonic()
         healthy, cooling = [], []
@@ -443,13 +480,21 @@ def ordered_api_keys(keys: Iterable[str]) -> list[str]:
             offset = cursor % len(healthy)
             healthy = healthy[offset:] + healthy[:offset]
             _KEY_POOL_CURSORS[pool] = cursor + 1
-        return healthy + sorted(cooling, key=_KEY_COOLDOWN_UNTIL.__getitem__)
+        ordered = healthy + sorted(cooling, key=_KEY_COOLDOWN_UNTIL.__getitem__)
+        if shared:
+            ordered.sort(key=lambda key: _billing_cooldown_key(key) in shared)
+        return ordered
 
 
 def mark_api_key_unavailable(api_key: str, *, status_code: int) -> None:
     cooldown = API_KEY_COOLDOWNS.get(status_code)
     if not api_key or cooldown is None:
         return
+    if status_code == 402 and settings.configured and getattr(settings, 'IS_PROD', False):
+        try:
+            cache.set(_billing_cooldown_key(api_key), 1, timeout=cooldown)
+        except (RedisError, OSError):
+            pass
     with _KEY_POOL_LOCK:
         _KEY_COOLDOWN_UNTIL[api_key] = max(_KEY_COOLDOWN_UNTIL.get(api_key, 0), time.monotonic() + cooldown)
 

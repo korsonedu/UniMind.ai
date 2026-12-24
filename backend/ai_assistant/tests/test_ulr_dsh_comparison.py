@@ -690,7 +690,8 @@ def test_ulr_and_dsh_course_source(auth_client, user, settings, tmp_path, live_s
                 assert context['role'] == 'user' and '笔记引用锚点' in context['content']
                 assert '笔记引用锚点' not in system['content']
                 assert history and len(history) % 2 == 0
-                assert history == expected_history[-len(history):]
+                assert history[-2:] == expected_history[-2:]
+                assert history[2:] == expected_history[-len(history):][2:]
                 deltas, reason = [{'content': '从上次的折现率推导继续，并核对 [N1]。'}], 'stop'
             elif program_mode:
                 program_messages = request['messages']
@@ -2140,8 +2141,8 @@ def test_ulr_and_dsh_course_source(auth_client, user, settings, tmp_path, live_s
         long_history = {}
         for engine, model_calls in (('dsh', anthropic_calls), ('ulr', openai_calls)):
             conversation, note_ids = seed_long_history(user, bot)
-            expected_history = [{**row, 'content': row['content'][:800]} for row in AIChatMessage.objects.filter(
-                conversation_id=conversation.conversation_id).order_by('pk').values('role', 'content')]
+            expected_history = list(AIChatMessage.objects.filter(
+                conversation_id=conversation.conversation_id).order_by('pk').values('role', 'content'))
             _, stats = run(engine, model_calls, None, LONG_HISTORY_QUESTION, conversation=conversation, note_ids=note_ids)
             assert stats['model_requests'] == 1 and stats['replay_model_requests'] == 0
             assert AIChatMessage.objects.filter(conversation_id=conversation.conversation_id).count() == 18

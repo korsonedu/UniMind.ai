@@ -222,28 +222,24 @@ export interface AgentChatLayoutProps {
 function thinkingStageLabel(stage: ThinkingStage): string {
   switch (stage) {
     case 'exploring':
-      return t('正在探索宇宙…');
+      return t('正在理解问题…');
     case 'tools':
-      return t('正在校准星图…');
+      return t('正在处理…');
     case 'reasoning':
-      return t('正在深空推演…');
+      return t('正在分析…');
     case 'responding':
-      return t('正在传回信号…');
+      return t('正在整理回答…');
   }
 }
 
-function ThinkingStatus({ thinkingStage, quiet }: { thinkingStage: ThinkingStage | null; quiet: boolean }) {
+function ThinkingStatus({ thinkingStage }: { thinkingStage: ThinkingStage | null }) {
   useLocale();
   const stage = thinkingStage ?? 'exploring';
 
   return (
     <div className="um-agent-thinking-status" role="status" aria-live="polite">
       <ThinkingSphere />
-      {quiet ? <span className="sr-only">{t('正在思考…')}</span> : (
-        <span key={stage} className="animate-in fade-in duration-300">
-          {thinkingStageLabel(stage)}
-        </span>
-      )}
+      <span>{thinkingStageLabel(stage)}</span>
     </div>
   );
 }
@@ -914,6 +910,11 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
     const useMobileDock = !!mobileComposer && !showWorkbenchCanvas && !showWorkbenchStudy && !workbench?.closedBook;
     const start = workbench?.hideBefore ? messages.findIndex(message => message.id === workbench.hideBefore) : 0;
     const visibleMessages = messages.filter((message, i) => i >= start && (message.role === 'user' || message.visible !== false));
+    const choices = new Map<string, number>();
+    for (const row of visibleMessages) {
+      const choice = row.role === 'assistant' && row.metadata?.card_reply;
+      if (choice) choices.set(`${choice.message_id}:${choice.card}`, choice.option);
+    }
     const toolGroups = new Map<string, AgentStep[]>();
     if (appearance === 'native') {
       for (const { toolStep: step } of visibleMessages) {
@@ -972,7 +973,24 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
       }
       if (msg.role === 'assistant' && Array.isArray(msg.metadata?.dsh_cards)) {
         const tools = msg.metadata.dsh_cards as DshCard[];
-        tools.forEach((card, index) => cards.push(<DshToolCard key={`${key}-card-${index}`} card={card} />));
+        tools.forEach((card, index) => {
+          const messageId = msg.id;
+          const cardKey = `${key}-card-${index}`;
+          if (card.type !== 'action_cards' || !messageId || msg.metadata?.engine !== 'ulr') {
+            cards.push(<DshToolCard key={cardKey} card={card} />);
+            return;
+          }
+          const singleChoice = {
+            selected: choices.get(`${messageId}:${index}`),
+            send: (text: string, option: number) => {
+              followNextReply();
+              return doSend(text, true, { preserveDraft: true, cardReply: { message_id: messageId, card: index, option } });
+            },
+          };
+          cards.push(<AgentReplyContext.Provider key={cardKey} value={{ onReply: onActionReply, singleChoice, projectId, conversationId }}>
+            <DshToolCard card={card} />
+          </AgentReplyContext.Provider>);
+        });
         if (showWorkbenchStudy && !studyDraft && workbench?.interactiveStage && tools.some(card => card.type === 'learning_experiment')) {
           cards.push(<button key={`${key}-back`} type="button" className="um-agent-button inline-flex items-center gap-1 text-sm" onClick={scrollToStart}>
             <ArrowUp size={14} aria-hidden="true" />{t('回到本幕')}
@@ -994,7 +1012,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
         {projectOverview}
         {items}
         {appearance === 'native' && waitingForReply && (
-          <ThinkingStatus key={conversationId} thinkingStage={thinkingStage} quiet={!!taskList?.items.length} />
+          <ThinkingStatus key={conversationId} thinkingStage={thinkingStage ?? (taskList?.items.length ? 'tools' : null)} />
         )}
         {appearance !== 'native' && loading && (
           <ChatBubble msg={{ role: 'assistant', content: '' }} isUser={false} isThinking index={messages.length} />
@@ -1070,7 +1088,6 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
             {hasNativeTimeline && awayFromLatestConversation === conversationId && (
               <button type="button" className="um-agent-latest-reply" data-generating={loading}
                 aria-label={loading ? t('正在生成，跳到最新回复') : t('跳到最新回复')} onClick={jumpToLatestReply}>
-                {loading && <ThinkingSphere />}
                 <ArrowDown size={14} weight="bold" className="um-agent-latest-arrow" aria-hidden="true" />
               </button>
             )}

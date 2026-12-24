@@ -1,3 +1,4 @@
+import type { CardReply } from '@/pages/xiaoyu/visuals/agentReplyContext';
 import type { LearningActivityReference } from '@/lib/projectLearning';
 import { t, useLocale } from '@/i18n';
 import type { VisualData } from '@/pages/xiaoyu/visuals';
@@ -67,7 +68,7 @@ export interface Message {
   conversation_title?: string;
   conversation_project?: number | null;
   conversation_pinned?: boolean;
-  metadata?: Record<string, unknown> & { visual?: VisualData; all_visuals?: VisualData[]; ulp?: TeachingMarker };
+  metadata?: Record<string, unknown> & { card_reply?: CardReply; visual?: VisualData; all_visuals?: VisualData[]; ulp?: TeachingMarker };
   streaming?: boolean;
 }
 
@@ -832,7 +833,8 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
 
   // ── SSE streaming ──
 
-  const doSend = useCallback(async (text: string, silent = false, { preserveDraft = false, onDraftSent, onExternalDraftDelivered, learningActivity, workbenchSourceIds }: {
+  const doSend = useCallback(async (text: string, silent = false, { preserveDraft = false, onDraftSent, onExternalDraftDelivered, learningActivity, workbenchSourceIds, cardReply }: {
+    cardReply?: CardReply;
     workbenchSourceIds?: string[];
     preserveDraft?: boolean;
     onDraftSent?: () => void;
@@ -911,7 +913,7 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
 
     const lesson = requestProjectId && latestTeaching(previousMessages)?.metadata?.ulp;
     const body: Record<string, unknown> = {
-      ...(lesson && { ulp: { revision: lesson.revision } }),
+      ...(cardReply ? { card_reply: cardReply } : lesson && { ulp: { revision: lesson.revision } }),
       message: text, bot_id: bot.id, conversation_id: requestConversationId,
       ...(options.enableProjects ? { project_id: requestProjectId } : {}),
       ...(!queuedSend && isVisible() ? getExtraPayloadRef.current?.() ?? {} : initialExtras),
