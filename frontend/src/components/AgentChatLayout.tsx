@@ -222,28 +222,24 @@ export interface AgentChatLayoutProps {
 function thinkingStageLabel(stage: ThinkingStage): string {
   switch (stage) {
     case 'exploring':
-      return t('正在探索宇宙…');
+      return t('正在理解问题…');
     case 'tools':
-      return t('正在校准星图…');
+      return t('正在处理…');
     case 'reasoning':
-      return t('正在深空推演…');
+      return t('正在分析…');
     case 'responding':
-      return t('正在传回信号…');
+      return t('正在整理回答…');
   }
 }
 
-function ThinkingStatus({ thinkingStage, quiet }: { thinkingStage: ThinkingStage | null; quiet: boolean }) {
+function ThinkingStatus({ thinkingStage }: { thinkingStage: ThinkingStage | null }) {
   useLocale();
   const stage = thinkingStage ?? 'exploring';
 
   return (
     <div className="um-agent-thinking-status" role="status" aria-live="polite">
       <ThinkingSphere />
-      {quiet ? <span className="sr-only">{t('正在思考…')}</span> : (
-        <span key={stage} className="animate-in fade-in duration-300">
-          {thinkingStageLabel(stage)}
-        </span>
-      )}
+      <span>{thinkingStageLabel(stage)}</span>
     </div>
   );
 }
@@ -994,7 +990,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
         {projectOverview}
         {items}
         {appearance === 'native' && waitingForReply && (
-          <ThinkingStatus key={conversationId} thinkingStage={thinkingStage} quiet={!!taskList?.items.length} />
+          <ThinkingStatus key={conversationId} thinkingStage={thinkingStage ?? (taskList?.items.length ? 'tools' : null)} />
         )}
         {appearance !== 'native' && loading && (
           <ChatBubble msg={{ role: 'assistant', content: '' }} isUser={false} isThinking index={messages.length} />
@@ -1070,7 +1066,6 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
             {hasNativeTimeline && awayFromLatestConversation === conversationId && (
               <button type="button" className="um-agent-latest-reply" data-generating={loading}
                 aria-label={loading ? t('正在生成，跳到最新回复') : t('跳到最新回复')} onClick={jumpToLatestReply}>
-                {loading && <ThinkingSphere />}
                 <ArrowDown size={14} weight="bold" className="um-agent-latest-arrow" aria-hidden="true" />
               </button>
             )}

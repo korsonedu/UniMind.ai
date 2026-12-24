@@ -249,9 +249,6 @@
 .um-agent-latest-reply[data-generating='true']::before { opacity: 1; }
 .um-agent-latest-reply:hover { color: var(--um-color-text); }
 .um-agent-latest-reply > * { grid-area: 1 / 1; }
-.um-agent-latest-reply .um-agent-thinking-icon { width: 18px; height: 18px; }
-.um-agent-latest-arrow { transition: opacity 200ms ease, scale 240ms cubic-bezier(.22,.8,.3,1); }
-.um-agent-latest-reply[data-generating='true'] .um-agent-latest-arrow { opacity: 0; scale: .55; }
 @media (prefers-reduced-motion: no-preference) {
   html:not(.um-phone-ui, [data-reduce-motion='true']) .um-agent-latest-reply[data-generating='true']::before {
     animation: um-agent-latest-shimmer 1.9s ease-in-out infinite alternate;

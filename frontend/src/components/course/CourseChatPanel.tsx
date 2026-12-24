@@ -210,7 +210,7 @@ function CourseChatSession({ courseId, videoRef, onSeek, mode, visible, onModeCh
   return <div hidden={!visible} className="um-course-assistant" data-mode={mode} data-expanded={(floating && expanded) || undefined}>
     {floating && !open && <button ref={launcherRef} type="button" className="um-course-assistant-launcher" aria-label={t('打开小宇课程助手')} aria-expanded={false} onClick={() => setOpen(true)}>
       <span className="um-course-assistant-orb" data-thinking={loading || undefined}><Sparkle size={19} weight="fill" /></span>
-      <span>{loading ? t('小宇思考中') : t('问小宇')}</span>
+      <span>{loading ? t('正在处理…') : t('问小宇')}</span>
     </button>}
     <section hidden={floating && !open} className="um-course-chat" role={floating ? 'dialog' : 'region'} aria-modal={floating ? false : undefined} aria-label={t('小宇课程助手')} onKeyDown={event => { if (floating && event.key === 'Escape') close(); }}>
     <header className="um-course-chat-header">
