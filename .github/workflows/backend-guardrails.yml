@@ -95,7 +95,20 @@ jobs:
 
       - name: Dependency vulnerability scan
         if: matrix.suite == 'regression'
-        run: pip install pip-audit && pip-audit --strict
+        run: |
+          pip install pip-audit
+          # GHSA-rr9w-vmjp-9cg9 affects ImageMath. Recheck when Pillow ships a fix.
+          audit_args=()
+          if [[ $(date -u +%Y%m%d) -lt 20270108 && $(python -c 'import PIL; print(PIL.__version__)') == 13.0.0 ]]; then
+            if git grep -inE 'ImageMath|_imagingmath' -- 'backend/*.py'; then
+              echo 'ImageMath requires a patched Pillow release.'
+              exit 1
+            else
+              test "$?" = 1
+            fi
+            audit_args+=(--ignore-vuln CVE-2026-137940)
+          fi
+          pip-audit --strict "${audit_args[@]}"
 
       - name: Install pytest-xdist for parallel test execution
         if: matrix.suite == 'regression'
