@@ -60,6 +60,26 @@ def decode_tool_arguments(arguments, *, repair_invalid_apostrophes=False):
         return TOOL_ARGUMENT_DECODER.decode(repaired)
 
 
+def distinct_batch_calls(calls, names):
+    """Collapse repeated generation requests within one model response, before assigning call IDs."""
+    seen, result = set(), []
+    for call in calls:
+        function = call.get('function') or {}
+        name = function.get('name')
+        if name in names:
+            try:
+                args = decode_tool_arguments(function.get('arguments') or '{}')
+                key = (name, json.dumps(args, sort_keys=True))
+            except (ValueError, TypeError, RecursionError):
+                pass  # Preserve malformed calls for the normal argument validator.
+            else:
+                if key in seen:
+                    continue
+                seen.add(key)
+        result.append(call)
+    return result
+
+
 class InvalidStructuredOutput(ValueError):
     def __init__(self, message, *, error_category='invalid_structured_output', request_id=None,
                  offset=None, line=None, column=None, duplicate_key=None):
@@ -442,6 +462,8 @@ class ToolRunCoordinator:
             parsed = None
 
         if isinstance(parsed, dict) and not parsed.get('duplicate'):
+            if parsed.get('phase') == 'prepared':
+                extras['prepared'] = True
             if call.name in ULR_INSTRUCTION_TOOLS:
                 extras['steps_executed'] = parsed.get('steps_executed', [])
             visual = parsed.get('visual')

@@ -44,7 +44,14 @@ class QuickContextInput(serializers.Serializer):
         return value
 
 
+class CardReplyInput(serializers.Serializer):
+    message_id = serializers.IntegerField(min_value=1)
+    card = serializers.IntegerField(min_value=0)
+    option = serializers.IntegerField(min_value=0)
+
+
 class ChatInteractionInput(serializers.Serializer):
+    card_reply = CardReplyInput(required=False)
     interaction_mode = serializers.ChoiceField(choices=('quick_qa',), required=False)
     quick_context = QuickContextInput(required=False)
 
@@ -55,7 +62,7 @@ class ChatInteractionInput(serializers.Serializer):
 
 
 def chat_interaction(data):
-    if 'interaction_mode' not in data and 'quick_context' not in data:
+    if not any(key in data for key in ('interaction_mode', 'quick_context', 'card_reply')):
         return {}
     serializer = ChatInteractionInput(data=data)
     serializer.is_valid(raise_exception=True)

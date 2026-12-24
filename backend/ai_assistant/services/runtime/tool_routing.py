@@ -121,6 +121,8 @@ def grouped_tools(allowed, message, recent_messages=None, project=False, *, ulr=
                    'tools': [definitions[name] for name in names if name in definitions]}
               for key, (title, description, names) in GROUPS.items()}
     groups = {key: group for key, group in groups.items() if group['tools']}
+    if 'manage_learning_tasks' not in definitions:
+        groups.pop('tasks', None)
     if reading_only:
         groups = {key: group for key, group in groups.items() if key in ('workbench', 'recall', 'resources')}
     can_build = EXPERIMENT_BUILDERS & definitions.keys()
@@ -146,7 +148,7 @@ def grouped_tools(allowed, message, recent_messages=None, project=False, *, ulr=
     concept_read = ulr and not project and CONCEPT_QUESTION.search(message) and not PRACTICE_QUESTION.search(message)
     # Ordinary ULR turns route from the current request. Short acceptances
     # already reuse the previous user request above.
-    routing_history = recent_messages if not ulr or (project and not course_read) else None
+    routing_history = None if ulr else recent_messages
     intent = classify_intent_keywords(message, routing_history, bot_type='planner')
     promote_visual = not NON_REQUIRED_DRAWING.search(message)
     if concept_read and intent == 'general':

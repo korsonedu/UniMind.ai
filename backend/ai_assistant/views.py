@@ -1148,12 +1148,15 @@ class ActionCardInteractionView(APIView):
             return Response({"error": "card_action_url 必填"}, status=400)
 
         completed = data.get('completed', False)
+        action_type = data.get('card_action_type', 'quiz')
+        title = data.get('card_title', '')
         interaction, created = ActionCardInteraction.objects.update_or_create(
             user=request.user,
             card_action_url=url,
+            card_action_type=action_type,
+            **({'card_title': title} if action_type == 'reply' else {}),
             defaults={
-                'card_title': data.get('card_title', ''),
-                'card_action_type': data.get('card_action_type', 'quiz'),
+                'card_title': title,
                 'card_icon': data.get('card_icon', ''),
                 'card_description': data.get('card_description', ''),
                 'completed': completed,

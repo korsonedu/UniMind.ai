@@ -220,6 +220,10 @@ def native_history_messages(history):
         content = row['content']
         if row['role'] == 'assistant':
             content = INLINE_MARKER.sub('', content)
+            if len(content) > HISTORY_MESSAGE_LIMIT:
+                # Keep the closing question or proposed next step within the same budget.
+                tail = HISTORY_MESSAGE_LIMIT // 4
+                content = content[:HISTORY_MESSAGE_LIMIT - tail - 3] + '\n…\n' + content[-tail:]
         messages.append({'role': row['role'], 'content': content[:HISTORY_MESSAGE_LIMIT]})
     return messages
 
@@ -263,11 +267,13 @@ def read_referenced_user_turn(user, source, chat_context, memory_version):
 
 
 def scoped_history_window(user, current, note_versions, *, include_continuation=False, include_workbench=False,
-                          recall_message=''):
+                          recall_message='', turn_state=None):
     # The extra row detects overflow and can supply source provenance.
     history = AIChatMessage.objects.filter(user_id=current.user_id, bot_id=current.bot_id,
         conversation_id=current.conversation_id).exclude(pk=current.pk).exclude(content='[Thinking...]')
     fields = dict(SOURCE_FIELDS)
+    if turn_state is not None:
+        fields.update(completed_turn=F('metadata__learning_turn'), file_project=F('metadata__project_file_receipt__project_id'))
     if include_continuation:
         fields['continuation'] = F('metadata__ulr_continuation')
     recent = list(history.order_by('-timestamp', '-pk').values(
@@ -316,7 +322,7 @@ def scoped_history_window(user, current, note_versions, *, include_continuation=
         if row['role'] == 'user':
             prompt = row
             if in_window:
-                entries.append(({'role': 'user', 'content': row['content']}, set(), set(), set(), set(), set()))
+                entries.append(({'role': 'user', 'content': row['content'], 'pk': row['pk']}, set(), set(), set(), set(), set()))
             continue
         if row['role'] != 'assistant':
             continue
@@ -357,7 +363,7 @@ def scoped_history_window(user, current, note_versions, *, include_continuation=
             all_reviews.update(reviews)
             all_transcripts.update(transcripts)
             all_excerpts.update(excerpts)
-            visible_reply = {'role': 'assistant', 'content': row['content']}
+            visible_reply = {'role': 'assistant', 'content': row['content'], 'pk': row['pk']}
             if include_workbench and 'workbench_sources' in sources:
                 visible_reply['workbench_sources'] = sources['workbench_sources']
             if row is recent[0] and row['pk'] < current.pk:
@@ -375,4 +381,37 @@ def scoped_history_window(user, current, note_versions, *, include_continuation=
             for row, courses, answers, reviews, transcripts, excerpts in entries
             if courses <= authorized and answers.isdisjoint(protected) and reviews <= visible_reviews
             and transcripts <= current_transcripts and excerpts <= matched_excerpts.keys()]
+    if turn_state is not None:
+        # Only suppress the exact request paired with an unavailable, completed answer.
+        visible = {row['pk'] for row, *_ in rows}
+        hidden = set()
+        for answer in window:
+            if answer['role'] != 'assistant':
+                continue
+            turn = answer['completed_turn'] or {}
+            if answer['pk'] not in visible and turn.get('completed'):
+                if turn.get('message_id') in visible:
+                    hidden.add(turn['message_id'])
+                    if answer is recent[0]:
+                        turn_state['unavailable'] = True
+            if answer is recent[0] and project_id and answer['file_project'] == project_id:
+                turn_state['file_saved'] = True
+        rows = [entry for entry in rows if entry[0]['pk'] not in hidden]
+        if ref := current.metadata.get('card_reply'):
+            latest = recent[0] if recent else {}
+            if (latest.get('pk') != ref['message_id'] or latest['pk'] not in visible
+                    or latest['role'] != 'assistant' or latest.get('engine') != 'ulr'
+                    or latest.get('pk') >= current.pk):
+                raise ValidationError({'error': '该选项已过期，请查看最新答复。'})
+            cards = latest['cards'] or []
+            card = cards[ref['card']] if ref['card'] < len(cards) else {}
+            choices = card['payload']['cards'] if card.get('type') == 'action_cards' else []
+            choice = choices[ref['option']] if ref['option'] < len(choices) else {}
+            action = choice.get('action', {})
+            if (action.get('type') != 'reply' or action.get('reply_mode', 'single') != 'single'
+                    or action.get('url', '').strip() != current.content.strip()):
+                raise ValidationError({'error': '该选项与原答复不符，请重新选择。'})
+            turn_state['selected_option'] = {key: choice.get(key, '') for key in ('title', 'description')}
+    for row, *_ in rows:
+        row.pop('pk')
     return rows, evicted, referenced_source

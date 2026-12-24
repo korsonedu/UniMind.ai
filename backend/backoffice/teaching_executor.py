@@ -31,11 +31,13 @@ class TeachingExecutor(ExamGeneratorToolExecutor):
         count = serializers.IntegerField(min_value=1, max_value=100).run_validation(args.get('count', 5))
         difficulty = serializers.ChoiceField(choices=teaching.DIFFICULTIES).run_validation(args.get('difficulty', 'normal'))
         kps = list(teaching.scoped(teaching.KnowledgePoint).filter(pk__in=ids))
-        self._last_generated = _author_generate(kps, q_per_kp=max(1, -(-count//len(kps))), difficulty=difficulty, types=args.get('types'))[:count]
-        for question in self._last_generated:
+        questions = _author_generate(kps, q_per_kp=max(1, -(-count//len(kps))), difficulty=difficulty, types=args.get('types'))[:count]
+        if not questions:
+            return {'error': '未生成有效题目，请调整出题要求后重试。'}
+        for question in questions:
             teaching.validate_kps([question.get('kp_id')])
-        self.generated_batches.extend(self._last_generated)
-        return {'count': len(self._last_generated), 'questions': self._last_generated, 'requires_confirmation': True}
+        self.generated_batches.extend(questions)
+        return {'count': len(questions), 'questions': questions, 'requires_confirmation': True}
 
     def _handle_save_questions_to_bank(self, args):
         return {'error': '题目须由管理员在待审核面板选择并确认入库。'}

@@ -910,6 +910,11 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
     const useMobileDock = !!mobileComposer && !showWorkbenchCanvas && !showWorkbenchStudy && !workbench?.closedBook;
     const start = workbench?.hideBefore ? messages.findIndex(message => message.id === workbench.hideBefore) : 0;
     const visibleMessages = messages.filter((message, i) => i >= start && (message.role === 'user' || message.visible !== false));
+    const choices = new Map<string, number>();
+    for (const row of visibleMessages) {
+      const choice = row.role === 'assistant' && row.metadata?.card_reply;
+      if (choice) choices.set(`${choice.message_id}:${choice.card}`, choice.option);
+    }
     const toolGroups = new Map<string, AgentStep[]>();
     if (appearance === 'native') {
       for (const { toolStep: step } of visibleMessages) {
@@ -968,7 +973,24 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
       }
       if (msg.role === 'assistant' && Array.isArray(msg.metadata?.dsh_cards)) {
         const tools = msg.metadata.dsh_cards as DshCard[];
-        tools.forEach((card, index) => cards.push(<DshToolCard key={`${key}-card-${index}`} card={card} />));
+        tools.forEach((card, index) => {
+          const messageId = msg.id;
+          const cardKey = `${key}-card-${index}`;
+          if (card.type !== 'action_cards' || !messageId || msg.metadata?.engine !== 'ulr') {
+            cards.push(<DshToolCard key={cardKey} card={card} />);
+            return;
+          }
+          const singleChoice = {
+            selected: choices.get(`${messageId}:${index}`),
+            send: (text: string, option: number) => {
+              followNextReply();
+              return doSend(text, true, { preserveDraft: true, cardReply: { message_id: messageId, card: index, option } });
+            },
+          };
+          cards.push(<AgentReplyContext.Provider key={cardKey} value={{ onReply: onActionReply, singleChoice, projectId, conversationId }}>
+            <DshToolCard card={card} />
+          </AgentReplyContext.Provider>);
+        });
         if (showWorkbenchStudy && !studyDraft && workbench?.interactiveStage && tools.some(card => card.type === 'learning_experiment')) {
           cards.push(<button key={`${key}-back`} type="button" className="um-agent-button inline-flex items-center gap-1 text-sm" onClick={scrollToStart}>
             <ArrowUp size={14} aria-hidden="true" />{t('回到本幕')}

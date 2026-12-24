@@ -432,7 +432,7 @@ def test_ulr_general_chat_can_discover_tools_and_resume_with_notes(auth_client, 
                              'stages': [{'id': 'first', 'title': '折现率直觉', 'outcome': '能解释要求回报',
                                          'task': '完成一个讲解', 'prerequisites': [], 'sources': []}]}})
             receipt = json.loads(messages[-1]['content'])
-            assert receipt['phase'] == 'prepared' and receipt['status'] == 'active'
+            assert receipt['phase'] == 'prepared' and receipt['pending_plan'] is True
             assert kwargs['tool_choice'] == 'none'
             return {'choices': [{'finish_reason': 'stop', 'message': {'content': '阶段计划已建立。'}}]}
         assert 'plan_learning_project' not in names
@@ -482,9 +482,17 @@ def test_ulr_general_chat_can_discover_tools_and_resume_with_notes(auth_client, 
         final = async_to_sync(consume)(response)[-1]
         assert final.get('engine') == 'ulr', final
         state.refresh_from_db()
-        assert state.plan['goal'] == '理解折现率' and state.current_stage == 'first'
+        assert not state.plan and state.pending_plan['plan']['goal'] == '理解折现率'
+        assert final['metadata']['ulr_plan']['pending_plan'] is True
+        assert '待确认' in final['full_content']
         assert provider.call_count == 6
-    assert WeeklyAIUsage.objects.get(user=user).ai_calls == 3
+        # A follow-up to a promise in free chat cannot create a plan or a practice session.
+        response = auth_client.post('/api/ai/chat/stream/', {'bot_id': bot.pk, 'conversation_id': conversation_id,
+            'request_id': str(uuid4()), 'message': '开计划'}, format='json')
+        entry = async_to_sync(consume)(response)[-1]
+        assert entry['metadata']['dsh_cards'][0]['payload']['cta']['link'] == '/xiaoyu?new=project&planning=1'
+        assert provider.call_count == 6
+    assert WeeklyAIUsage.objects.get(user=user).ai_calls == 4
 
 
 @pytest.mark.django_db(transaction=True)
@@ -1446,7 +1454,7 @@ def test_ulr_reviews_saved_ordinary_exam_without_dsh(auth_client, user, settings
 
 
 @pytest.mark.django_db(transaction=True)
-@pytest.mark.parametrize('mode', ['complete', 'mixed', 'change_point', 'change_prompt', 'lookup_first', 'repair_range', 'repair_filters'])
+@pytest.mark.parametrize('mode', ['complete', 'mixed', 'duplicate', 'change_point', 'change_prompt', 'lookup_first', 'repair_range', 'repair_filters'])
 def test_ulr_binds_ordinary_practice_cards(auth_client, user, settings, mode):
     from ai_assistant.services.memory_system import MemorySystem
     from quizzes.models import PracticeSubmission, QuizExam
@@ -1475,6 +1483,8 @@ def test_ulr_binds_ordinary_practice_cards(auth_client, user, settings, mode):
             assert name in {entry['function']['name'] for entry in kwargs['tools']}
             result = {'tool_calls': [{'id': name, 'type': 'function',
                 'function': {'name': name, 'arguments': json.dumps(args)}}]}
+            if mode == 'duplicate' and not receipts:
+                result['tool_calls'].append({**result['tool_calls'][0], 'id': 'repeat'})
             if mode == 'mixed' and not receipts:
                 result['tool_calls'].append({'id': 'find', 'type': 'function', 'function': {
                     'name': 'find_learning_tools', 'arguments': '{"group":"practice"}'}})
@@ -1511,7 +1521,7 @@ def test_ulr_binds_ordinary_practice_cards(auth_client, user, settings, mode):
             failed, succeeded = [event for event in events if event.get('status') in ('failed', 'succeeded')]
             assert succeeded['retry_of'] == failed['call_id']
         else:
-            assert provider.call_count == 3
+            assert provider.call_count == 3 and queries.call_count == 1
             assert receipts[0] == {'question_count': 2, 'card_prepared': True}
             assert receipts[1]['practice_status'] == 'unsubmitted'
             assert not {'answer', 'correct_answer', 'grading_points'} & receipts[1].keys()
@@ -2460,6 +2470,7 @@ def test_ulr_project_plan_commits_with_the_answer_and_still_requires_confirmatio
     with patch('ai_engine.service.AIEngine.call_provider', side_effect=model) as call:
         failed = ask()
         assert failed[-1]['is_error']
+        assert [e['status'] for e in failed if e.get('name') == 'plan_learning_project'] == ['running', 'failed']
         state.refresh_from_db()
         assert state.revision == 0 and not state.plan and not state.pending_plan
         assert not ProjectLearningEvent.objects.filter(project=project, kind='plan').exists()

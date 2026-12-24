@@ -7,6 +7,7 @@ SHORT_ACCEPTANCES = frozenset({
     '默认', '按默认来', '就按你说的', '好', '好的', '行', '可以', '就这样',
     'ok', 'okay', 'yes', 'sure', 'sounds good', 'default', 'use defaults',
 })
+CONTINUE_REPLIES = frozenset({'继续', '接着来', 'continue', 'go on'})
 ACKNOWLEDGEMENTS = frozenset({'好', '好的', '明白了', 'ok', 'okay', 'got it'})
 OPTION_NUMBER = re.compile(r'(?:选\s*|第\s*)?([0-9]{1,3})(?:\s*项)?')
 DEFAULT_REPLIES = frozenset({'默认', '按默认来', 'default', 'use defaults'})
@@ -42,7 +43,7 @@ def short_reply(message):
 def resolve_reply(checkpoint, message):
     reply = short_reply(message)
     if not checkpoint.get('question'):
-        return {'continue': True} if reply in {'继续', '接着来', 'continue', 'go on'} else None
+        return {'continue': True} if reply in CONTINUE_REPLIES else None
     options = checkpoint.get('options', [])
     if options and (match := OPTION_NUMBER.fullmatch(reply)):
         number = int(match[1])

@@ -4,6 +4,7 @@ import logging
 from hashlib import sha256
 from concurrent.futures import Future
 from contextlib import ExitStack, aclosing
+from datetime import datetime
 from threading import Event
 from time import monotonic
 from types import SimpleNamespace
@@ -176,6 +177,8 @@ def complete_turn(request, bot, conversation_id, message, emit, *, course_contex
     )
     user = request.user
     interaction = chat_interaction(request.data)
+    if 'card_reply' in interaction and (not ulr or request.data.get('ulp') or interaction.get('interaction_mode')):
+        raise ValidationError('请返回原对话重新选择。')
     if ulr and standalone_ulr() and connection.vendor == 'sqlite' and request.data.get('request_id'):
         try:
             request_id = UUID(str(request.data['request_id']))
@@ -325,6 +328,8 @@ def complete_turn(request, bot, conversation_id, message, emit, *, course_contex
                 except AIExecutionCancelled as exc:
                     raise exc.error from None
                 metadata = {'engine': 'ulr', 'ulr_task_id': context_sources.pop('resume_task_id', None)}
+                if 'card_reply' in interaction:
+                    metadata['card_reply'] = interaction['card_reply']
                 if workbench is not None:
                     from .workbench_grounding import extract_workbench_citations
                     metadata['workbench_citations'] = extract_workbench_citations(content, workbench.citation_registry)
@@ -417,6 +422,17 @@ def complete_turn(request, bot, conversation_id, message, emit, *, course_contex
                     artifacts.commit(user, conversation_id)
                 if ulr and project_change:
                     metadata.update(commit_project_change(user, chat_context, project_change, cards, source=reservation.pk))
+                    if plan := metadata.get('ulr_plan'):
+                        english = request_language(request) == 'en'
+                        if plan['pending_plan']:
+                            content = ('Your proposal is saved. Review it and confirm to apply it.' if english
+                                       else '方案已保存，待确认。查看学习路径并采用后才会生效。')
+                        else:
+                            content = 'Your plan has been updated.' if english else '学习计划已更新。'
+                    if (followup := metadata.get('ulr_followup')) and followup['action'] == 'schedule':
+                        when = timezone.localtime(datetime.fromisoformat(followup['followup_at'])).strftime('%Y-%m-%d %H:%M %Z')
+                        content = (f'Next reminder scheduled for {when}.' if request_language(request) == 'en'
+                                   else f'已安排下一次提醒，时间为 {when}。')
                 if ulr and task_id:
                     from ai_assistant.services.decision.ulr_teaching import record_decision
                     decision, card = record_decision(user, chat_context, current, task_id)
@@ -571,6 +587,7 @@ async def turn_events(request, bot, conversation_id, message, *, course_context=
                       ulr=False, user_llm_config=None):
     run_id, round_number = ('ulr_' if ulr else 'dsh_') + uuid4().hex, 1
     pending = {}
+    prepared = set()
     closed = Event()
 
     def action(emit):
@@ -596,6 +613,10 @@ async def turn_events(request, bot, conversation_id, message, *, course_context=
                 continue
             if event['type'] in {'done', 'error'}:
                 for step in pending.values():
+                    if (step['call_id'] in prepared and event['type'] == 'done'
+                            and not event['result'].get('is_error')):
+                        yield {**step, 'status': 'succeeded'}
+                        continue
                     failed = {**step, 'status': 'failed', 'error': {
                         'code': 'tool_interrupted', 'message': '学习工具未完成，本轮调用已结束。'}}
                     yield failed
@@ -605,6 +626,9 @@ async def turn_events(request, bot, conversation_id, message, *, course_context=
             elif event['type'] == 'text_delta':
                 event = {'type': 'text_delta', 'delta': event['text']}
             elif event['type'] == 'tool_status':
+                if event.get('prepared') and event['status'] == 'succeeded':
+                    prepared.add(event['call_id'])
+                    continue
                 from ai_assistant.services.views.step_formatting import generate_step_label
                 event = {'type': 'step', 'run_id': run_id, 'call_id': event['call_id'],
                     'round': round_number, 'name': event['name'],
