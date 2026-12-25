@@ -118,7 +118,10 @@ def run_collector(prompt, *, instruction, operation, name, schema, max_tokens, t
         check_active=check_active, description=description)
 
 
-def _within_request_budget(messages, tools, operation):
+def _within_request_budget(messages, tools, operation, max_tokens=0):
+    if operation == 'assistant.chat.planner.ulp':
+        from ai_engine.config import chat_input_budget, chat_tokens
+        return chat_tokens([messages, tools]) <= chat_input_budget(operation, max_tokens)
     # Count inline images separately from text and tool schemas. Preserve the original
     # messages sent to the provider, including the full image payload.
     text_messages, image_bytes = [], 0
@@ -166,7 +169,7 @@ def _decode_arguments(arguments, request_id, *, repair_invalid_apostrophes=False
     return result
 
 
-def _tool_reply(response, offered, request_id):
+def _tool_reply(response, offered, request_id, *, allow_text=False):
     choices = response.get('choices') if isinstance(response, dict) else None
     choice = choices[0] if isinstance(choices, list) and choices else None
     if not isinstance(choice, dict):
@@ -183,6 +186,10 @@ def _tool_reply(response, offered, request_id):
     calls = message.get('tool_calls')
     if calls is None or calls == []:
         calls = AIEngine._extract_tool_calls(response)
+    if (allow_text and calls == [] and finish_reason == 'stop' and isinstance(content, str)
+            and content.strip() and not content.lstrip().startswith(('{', '[', '```', '<'))
+            and AIEngine._strip_dsml(content) == content and not AIEngine._has_open_dsml(content)):
+        return message, content, []
     if (not isinstance(calls, list) or not isinstance(content, str) or not isinstance(finish_reason, str)
             or not AIEngine._complete_tool_round(finish_reason, calls, offered)
             or AIEngine._has_open_dsml(content) or not 1 <= len(calls) <= 8):
@@ -232,7 +239,7 @@ def _transport_error(exc, deadline_expired, request_id):
 def collect_messages(messages, *, operation, name, schema, max_tokens, temperature,
                      repair=False, research_tools=(), executor=None, max_requests=1, array_key='items',
                      description='提交本次结构化结果', deadline=None, normalize_result=None, request_id=None,
-                     model_override=None, check_active=None):
+                     model_override=None, check_active=None, text_result=None):
     output_array_key = array_key if schema.get('type') == 'array' else None
     if output_array_key is not None:
         schema = {'type': 'object', 'properties': {array_key: schema},
@@ -269,7 +276,7 @@ def collect_messages(messages, *, operation, name, schema, max_tokens, temperatu
     seen_ids = set()
     for attempt in range(budget):
         offered = [*research_tools, tool] if attempt < budget - 1 else [tool]
-        if not _within_request_budget(messages, offered, operation):
+        if not _within_request_budget(messages, offered, operation, max_tokens):
             raise ValueError('结构化任务超出执行预算。')
         check_scope()
         with ExitStack() as breaker:
@@ -288,10 +295,11 @@ def collect_messages(messages, *, operation, name, schema, max_tokens, temperatu
                 except AICallError as exc:
                     raise _transport_error(exc, scope_expired(), request_id) from exc
                 check_scope()
-                message, content, calls = _tool_reply(response, offered, request_id)
+                message, content, calls = _tool_reply(response, offered, request_id,
+                    allow_text=text_result is not None and not research)
                 names = [call['function']['name'] for call in calls]
-                if names == [name]:
-                    parsed = _decode_arguments(
+                if not calls or names == [name]:
+                    parsed = text_result(content) if not calls else _decode_arguments(
                         calls[0]['function']['arguments'], request_id,
                         repair_invalid_apostrophes=operation == 'knowledge_builder_micro_lesson',
                     )

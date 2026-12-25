@@ -31,7 +31,7 @@ _DECLINED_HINT = re.compile(
 REASONING_CHECK = (
     '只评价原答明确写出的理由，未展示的步骤不判对错。改写保留原意、时间和否定关系。'
     '推导沿用题设记号，等式两边须指同一对象。核验优先用题设数据。条件不足时只写能确定的关系和缺少的条件，不补设数值、大小关系或范围。'
-    '反例须满足原前提。引用判据写明成立条件（如分母非零），区分充分与必要。答到所问即止。'
+    '比较时保持题设范围不变，只解释产生差异的关键关系。反例须满足原前提。引用判据写明成立条件（如分母非零），区分充分与必要。答到所问即止。'
 )
 _MODE_INSTRUCTIONS = {
     'hint': '只给一个学生可以立刻尝试的下一步。把当前小问的选项、最终数值及直接得出它的末步计算留给学生。',
@@ -39,30 +39,12 @@ _MODE_INSTRUCTIONS = {
              '不延伸到如何补充条件才能成立，也不继续后续步骤。',
     'explain': '逐项回答所问。选一条直接的解法，写全关键步骤、成立条件和必要的单位。多组数据分别代入，给出每组用于判断的中间量和结论，可用表格。每个结论只说一次，可用一句话代入核验，不再重复汇总。',
 }
-_EXPLAIN_FOLLOWUP_RE = re.compile(
-    r"\b(?:explain|why (?:is|are|does|do|did|would|not|isn't|aren't|can't|couldn't)|how (?:does|do|did|is|are|to)|"
-    r'walk (?:me )?through|clarify|help me understand|what (?:does|do|is|are) .{1,40}(?:mean|work|represent|differ)|'
-    r"what(?:'s| is) the difference between|can you (?:show|explain|clarify|break down|give an example)|"
-    r'could you (?:show|explain|clarify|break down|give an example)|'
-    r'debug|fix (?:my|this) code|why did (?:my|this) (?:code|function))\b|'
-    r'为什么|怎么理解|解释一下|讲讲|帮我看看这段代码|有什么区别',
-    re.I,
-)
-_NO_MATH_RE = re.compile(
-    r'\b(?:no (?:math|equations?|formulas?|calculations?)|without (?:using )?(?:math|equations?|formulas?|calculations?)|'
-    r"(?:do not|don't) (?:use|include|show) (?:any )?(?:math|equations?|formulas?|calculations?)|"
-    r'intuitive(?:ly)?(?:\s+explanation)?\s+without)\b|不用公式|不要公式|别写公式|不要计算',
-    re.I,
-)
-_EMOTION_RE = re.compile(
-    r"\b(?:confus(?:ed|ing)|frustrat(?:ed|ing)|stuck|lost|overwhelm(?:ed|ing)|don't (?:get|understand)|"
-    r'struggl(?:ing|e)|makes no sense|not sure why|hard to understand|anxious|worried)\b|'
-    r'看不懂|搞不懂|好难|焦虑|崩溃|迷糊|不确定|困惑',
-    re.I,
-)
-_WHY_OTHER_RE = re.compile(
-    r'\b(?:other options?|wrong options?|each option|instead of|why not [A-D])\b|为什么不选|其他选项',
-    re.I,
+TEACHING_POLICY = (
+    '\n结合上下文辨别本轮实际委托、讨论对象和限制，按最新更正理解各分句。'
+    '引用、翻译、假设、否定、撤回或回顾中的动作本身不构成请求。工具可用不代表要执行。'
+    '尊重对内容、结构和节奏的限制。拒绝分步时用连贯短文直接讲清，省去编号、分级标题和停顿。只要提示时仅给所问处的一条线索，保留答案及关键末步。'
+    '只核对一步时给判断和依据，必要时给反例，不继续代做。追问先解答疑点，明确要求完整解法时给全推导。'
+    '尊重学生对公式、例子和对比范围的要求。困惑时针对卡点换讲法。' + REASONING_CHECK
 )
 
 _ANNOUNCED_ANSWER = re.compile(
@@ -76,7 +58,7 @@ _CONFIRMED_OPTION = re.compile(r'(?:选项|option\s+)([A-Z])\s*(?:才?是正确(
 
 
 def teaching_mode(message: str | None) -> str | None:
-    """Detect explicit per-turn teaching mode (`hint`, `check`, `explain`) from a student message."""
+    """Estimate resource needs only. A mention does not authorize a teaching action."""
     if not message:
         return None
     cleaned = _DECLINED_HINT.sub('', message)
@@ -84,36 +66,15 @@ def teaching_mode(message: str | None) -> str | None:
 
 
 def teaching_instructions(mode: str | None, message: str | None = None) -> str:
-    """Build per-turn pedagogical mode and student-constraint directives.
-
-    Keeps strict Socratic guidance untouched for bare mid-problem attempts, while activating
-    complete verified explanation and explicit format/empathy/contrast cues when requested.
-    """
-    parts: list[str] = []
-    if mode and mode in _MODE_INSTRUCTIONS:
-        parts.append('本轮教学要求：' + _MODE_INSTRUCTIONS[mode])
-    elif message and _EXPLAIN_FOLLOWUP_RE.search(message):
-        parts.append(
-            '本轮教学要求（完整讲解模式）：学生正在追问原因、请求解释概念/图示或排查代码。'
-            '请先核对题干与图示依据，再给出完整、清晰、经核验的推导、对比或可运行示例，不要为凑反问删减关键步骤。'
-        )
-    if mode in ('check', 'explain'):
-        parts.append(REASONING_CHECK)
-    if message:
-        if _NO_MATH_RE.search(message):
-            parts.append(
-                '严格格式约束：学生明确要求不使用数学公式或计算，请完全用直觉、概念与日常类比解释，严禁出现任何公式或代数演算。'
-            )
-        if _EMOTION_RE.search(message):
-            parts.append('共情提示：学生表达了困惑或困难，开头请先用一句真诚、温和的话共情并安抚学生，再展开讲解。')
-        if _WHY_OTHER_RE.search(message):
-            parts.append('对比提示：请明确说明为何其他选项或替代做法不成立。')
-    return ('\n' + '\n'.join(parts)) if parts else ''
+    if message is not None:
+        return teaching_turn_instructions(message)
+    if mode not in _MODE_INSTRUCTIONS:
+        return ''
+    return '\n本轮教学要求：' + _MODE_INSTRUCTIONS[mode] + ('' if mode == 'hint' else REASONING_CHECK)
 
 
 def teaching_turn_instructions(message: str | None) -> str:
-    """Convenience helper combining `teaching_mode` and `teaching_instructions` for a user turn."""
-    return teaching_instructions(teaching_mode(message), message)
+    return TEACHING_POLICY if message else ''
 
 
 def exposes_exercise_answer(reply: str, question: dict | None) -> bool:

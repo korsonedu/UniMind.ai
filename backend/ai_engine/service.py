@@ -1121,7 +1121,7 @@ class AIEngine:
                           tool_description="Submit the structured output",
                           temperature=0.7, max_tokens=8192, operation='general',
                           raise_on_error=False, *, normalize_result=None, request_id=None,
-                          model_override=None, deadline=None, check_active=None):
+                          model_override=None, deadline=None, check_active=None, text_result=None):
         """
         强制模型输出符合 JSON Schema 的结构化数据。
         替代 regex-based extract_json()，消除 JSON 解析失败风险。
@@ -1134,7 +1134,7 @@ class AIEngine:
         from ai_assistant.services.dsh_generation import enabled, generate
         legacy_enabled = enabled(operation)
         collector_options = {
-            key: value for key, value in dict(normalize_result=normalize_result, request_id=request_id,
+            key: value for key, value in dict(normalize_result=normalize_result, text_result=text_result, request_id=request_id,
                 model_override=model_override, deadline=deadline, check_active=check_active).items()
             if value is not None
         }

@@ -41,7 +41,142 @@ def turn_context(messages):
 
 
 @pytest.mark.django_db(transaction=True)
-def test_ulr_recovers_an_explicit_old_user_turn_before_model_request(auth_client, user, settings, monkeypatch):
+@pytest.mark.parametrize('case', ['enabled', 'revoked', 'edited'])
+def test_ulr_preserves_authorized_dialogue_independently_of_search(auth_client, user, settings, case):
+    from notes.models import NoteAISettings
+    settings.UNIMIND_LEARNING_RUNTIME = 'ulr'
+    settings.UNIMIND_CONTENT_INSTITUTION_ID = 'global'
+    CourseStudentStatus.objects.create(user=user, is_course_student=True)
+    WeeklyAIQuotaConfig.objects.update_or_create(pk=1, defaults={'course_calls': 20})
+    bot, _ = Bot.objects.get_or_create(is_xiaoyu=True, defaults={'name': '小宇'})
+    room = Conversation.objects.create(user=user, bot=bot, conversation_id=uuid4(), title='摄影')
+    NoteAISettings.objects.update_or_create(user=user, defaults={'enabled': case != 'revoked'})
+    note = Note.objects.create(user=user, title='摄影', content='PRIVATE_NOTE_BODY')
+    versions = [[note.pk, note.version]]
+    if case == 'edited':
+        Note.objects.filter(pk=note.pk).update(version=note.version + 1)
+    base = {'user': user, 'bot': bot, 'conversation_id': room.conversation_id}
+    first = AIChatMessage.objects.create(**base, role='user', content='开始组织学习')
+    question = '想怎么学？\n- A. 用手机拍旅行照\n- B. 用相机练曝光\n- C. 练构图\n- D. 学后期\n\n回一个字母就行。'
+    AIChatMessage.objects.create(**base, role='assistant', content=question, metadata={
+        'engine': 'ulr', 'ulr_continuation': {}, 'ulr_context_sources': {'notes': versions},
+        'learning_turn': {'completed': True, 'message_id': first.pk}})
+
+    async def consume(response):
+        return [json.loads(frame[6:]) async for frame in response.streaming_content if frame.startswith(b'data: ')]
+
+    history = [{'role': 'user', 'content': first.content}, {'role': 'assistant', 'content': question}]
+    turns = [('我出门一般只带一部手机，家里人不喜欢摆拍。', '那我们从抓拍开始，要试一下吗？'),
+             ('好', '试试在窗边拍一张。想先练什么？\n- A. 光线\n- B. 构图'),
+             ('A', '先观察光从哪个方向来。')]
+    with patch('ai_engine.service.AIEngine.call_provider') as provider, \
+            patch('ai_assistant.services.dsh_xiaoyu.extract_memories_async'):
+        for text, reply in turns:
+            provider.reset_mock()
+            provider.return_value = {'choices': [{'finish_reason': 'stop', 'message': {'content': reply}}]}
+            result = auth_client.post('/api/ai/chat/stream/', {'bot_id': bot.pk, 'conversation_id': str(room.conversation_id),
+                'request_id': str(uuid4()), 'message': text}, format='json')
+            final = async_to_sync(consume)(result)[-1]
+            assert provider.call_count == 1
+            messages = provider.call_args.args[0]
+            assert messages[-1]['content'] == text
+            assert 'PRIVATE_NOTE_BODY' not in str(messages)
+            assert messages[1:-2] == (history if case == 'enabled' else [])
+            saved = AIChatMessage.objects.get(pk=final['message_id'])
+            assert saved.metadata['ulr_context_sources']['notes'] == (versions if case == 'enabled' else [])
+            if case != 'enabled':
+                break
+            history.extend([{'role': 'user', 'content': text}, {'role': 'assistant', 'content': reply}])
+
+
+@pytest.mark.django_db(transaction=True)
+def test_ulr_rechecks_recalled_answer_before_the_next_tool(auth_client, user, settings):
+    from ai_assistant.models import ProjectSource
+
+    settings.UNIMIND_LEARNING_RUNTIME = 'ulr'
+    settings.UNIMIND_CONTENT_INSTITUTION_ID = 'global'
+    settings.UNIMIND_LEARNING_MEMORY_CONNECTORS = True
+    user.is_member = True
+    user.save(update_fields=['is_member'])
+    CourseStudentStatus.objects.create(user=user, is_course_student=True)
+    WeeklyAIQuotaConfig.objects.update_or_create(pk=1, defaults={'course_calls': 20})
+    bot, _ = Bot.objects.get_or_create(is_xiaoyu=True, defaults={'name': '小宇'})
+    project = ConversationProject.objects.create(user=user, name='观察')
+    source = ProjectSource.objects.create(user=user, project=project, source_type='text', title='手册',
+                                          status='ready', is_selected=False)
+    old, current = [Conversation.objects.create(user=user, bot=bot, project=project, conversation_id=uuid4(),
+                                               title='观察') for _ in range(2)]
+    AIChatMessage.objects.create(user=user, bot=bot, conversation_id=old.conversation_id, role='assistant',
+        content='观察卡编号 LZ-7538', metadata={'engine': 'ulr', 'ulr_context_sources': {
+            'workbench_project': project.pk, 'workbench_sources': {str(source.pk): source.updated_at.isoformat()}}})
+
+    def model(messages, **kwargs):
+        assert 'read_learning_source' in {tool['function']['name'] for tool in kwargs['tools']}
+        if messages[-1]['role'] == 'tool':
+            assert 'LZ-7538' in messages[-1]['content']
+            source.save(update_fields=['updated_at'])
+        return {'choices': [{'finish_reason': 'tool_calls', 'message': {'tool_calls': [{
+            'id': str(uuid4()), 'type': 'function', 'function': {'name': 'read_learning_source',
+                'arguments': json.dumps({'source': 'conversation_history', 'topic': '观察卡'})},
+        }]}}]}
+
+    async def consume(response):
+        return [json.loads(frame[6:]) async for frame in response.streaming_content if frame.startswith(b'data: ')]
+
+    with patch('ai_engine.service.AIEngine.call_provider', side_effect=model) as provider:
+        events = async_to_sync(consume)(auth_client.post('/api/ai/chat/stream/', {'bot_id': bot.pk,
+            'conversation_id': str(current.conversation_id), 'request_id': str(uuid4()),
+            'message': '请查一下对话历史，观察卡编号是什么？'}, format='json'))
+    assert provider.call_count == 2
+    assert events[-1]['is_error'] and events[-1]['full_content'] == '当前项目资料已变化，请重新选择资料后提问。'
+    assert sum(event.get('status') == 'running' for event in events) == 1
+    assert not AIChatMessage.objects.filter(conversation_id=current.conversation_id).exists()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_ulr_keeps_long_correction_without_inheriting_excluded_material(auth_client, user, settings, monkeypatch):
+    from ai_assistant.models import ProjectSource
+    from ai_engine.config import chat_tokens
+
+    settings.UNIMIND_LEARNING_RUNTIME = 'ulr'
+    settings.UNIMIND_CONTENT_INSTITUTION_ID = 'global'
+    monkeypatch.setattr('ai_assistant.services.runtime.ulr_runtime.chat_input_budget', lambda *args: 26000)
+    CourseStudentStatus.objects.create(user=user, is_course_student=True)
+    WeeklyAIQuotaConfig.objects.update_or_create(pk=1, defaults={'course_calls': 20})
+    bot, _ = Bot.objects.get_or_create(is_xiaoyu=True, defaults={'name': '小宇'})
+    project = ConversationProject.objects.create(user=user, name='摄影')
+    source = ProjectSource.objects.create(user=user, project=project, source_type='text', title='旧教材',
+                                          status='ready', is_selected=False)
+    room = Conversation.objects.create(user=user, bot=bot, project=project, conversation_id=uuid4(), title='摄影')
+    scope = {'user': user, 'bot': bot, 'conversation_id': room.conversation_id}
+    correction = '更正为每天只练十分钟。'
+    AIChatMessage.objects.create(**scope, role='user', content='之前' * 18000 + correction + '之后' * 18000)
+    AIChatMessage.objects.create(**scope, role='assistant', content='教材中的私有示例', metadata={
+        'engine': 'ulr', 'ulr_context_sources': {'workbench_project': project.pk,
+            'workbench_sources': {str(source.pk): source.updated_at.isoformat()}}})
+    for i in range(20):
+        AIChatMessage.objects.create(**scope, role='user', content=f'练习{i}')
+        AIChatMessage.objects.create(**scope, role='assistant', content='示范' * 900 + f'结论{i}')
+
+    async def consume(response):
+        return [json.loads(frame[6:]) async for frame in response.streaming_content if frame.startswith(b'data: ')][-1]
+
+    reply = {'choices': [{'finish_reason': 'stop', 'message': {'content': '每天十分钟。'}}]}
+    with patch('ai_engine.service.AIEngine.call_provider', return_value=reply) as provider:
+        result = async_to_sync(consume)(auth_client.post('/api/ai/chat/stream/', {'bot_id': bot.pk,
+            'conversation_id': str(room.conversation_id), 'request_id': str(uuid4()), 'message': '我的时间限制呢？'},
+            format='json'))
+    messages = provider.call_args.args[0]
+    assert chat_tokens({'messages': messages, 'tools': provider.call_args.kwargs['tools']}) <= 26000
+    assert '结论19' in str(messages) and correction in str(messages)
+    assert '教材中的私有示例' not in str(messages)
+    saved = AIChatMessage.objects.get(pk=result['message_id'])
+    assert not saved.metadata['ulr_context_sources'].get('workbench_sources')
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize('mixed', [False, True])
+def test_ulr_recovers_an_explicit_old_user_turn_before_model_request(auth_client, user, settings, monkeypatch, mixed):
     monkeypatch.setattr('ai_assistant.services.runtime.ulr_history.DEEPSEEK_CONTEXT_TOKENS', 160)
     settings.UNIMIND_LEARNING_RUNTIME = 'ulr'
     settings.UNIMIND_LEARNING_MEMORY_CONNECTORS = True
@@ -52,15 +187,21 @@ def test_ulr_recovers_an_explicit_old_user_turn_before_model_request(auth_client
     room = Conversation.objects.create(user=user, bot=bot, conversation_id=uuid4())
     scope = {'user': user, 'bot': bot, 'conversation_id': room.conversation_id}
     earlier = '我给风机取名为青槐。'
-    first = AIChatMessage.objects.create(**scope, role='user', content=earlier)
+    first = AIChatMessage.objects.create(**scope, role='user', content=earlier,
+                                         metadata={'runtime_request_id': str(uuid4())} if mixed else {})
     AIChatMessage.objects.create(**scope, role='assistant', content='收到。')
     for number in range(2, 16):
         AIChatMessage.objects.create(**scope, role='user', content=f'这里是第 {number} 轮。')
         AIChatMessage.objects.create(**scope, role='assistant', content='继续。')
 
+    if mixed:
+        AIChatMessage.objects.create(**scope, role='user', content='引用的资料', metadata={'notes_context_used': True})
+        AIChatMessage.objects.create(**scope, role='assistant', content='不可再用的资料内容', metadata={
+            'engine': 'ulr', 'ulr_context_sources': {'notes': [[123, 1]]}})
     answer = '你给风机取名为青槐。'
 
     def model(messages, **kwargs):
+        assert '不可再用的资料内容' not in str(messages)
         assert all(earlier not in row['content'] for row in messages[1:-2])
         assert turn_context(messages)['referenced_user_turn'] == {'source': f'message:{first.pk}', 'text': earlier}
         kwargs['on_text'](answer)
@@ -171,7 +312,8 @@ def test_ulr_polling_and_sse_share_the_renamed_xiaoyu_turn(auth_client, user, se
         else:
             assert context['interface_language'] == 'English'
             assert messages[0] == first_prefill[0]
-            assert any('严格格式约束' in rule for rule in context['instructions'])
+            assert not any('严格格式约束' in rule for rule in context['instructions'])
+            assert messages[-1]['content'] == second['message']
             assert messages[1:-2] == [
                 {'role': 'user', 'content': first['message']},
                 {'role': 'assistant', 'content': '第一轮由 ULR 保存。'},
@@ -525,10 +667,17 @@ def test_ulr_continues_after_acceptance_and_stops_failed_verification(auth_clien
         latest_question = turn_prefill(messages)[-1]['content']
         if latest_question == request:
             assert 'save_learning_continuation' in names
-            return call('save_learning_continuation', {'goal': '复利交互演示', 'next_step': '生成复利交互演示',
+            schema = next(t['function']['parameters'] for t in kwargs['tools'] if t['function']['name'] == 'save_learning_continuation')
+            assert 'known' not in schema['properties']
+            result = call('save_learning_continuation', {'goal': '复利交互演示', 'next_step': '生成复利交互演示',
                 'question': '用哪个参数方案？', 'question_reason': 'student_requested_choice',
                 'options': ['本金 1000 元、年利率 5%', '本金 2000 元、年利率 3%'],
                 'default_choice': 1})
+            result['choices'][0]['message']['content'] = '这两个方案你选哪个？'
+            return result
+        if latest_question == '好':
+            assert fallback in messages[-3]['content']
+            return reply('好。')
         assert latest_question == acceptance
         assert turn_context(messages)['learning_continuation']['resolution'] == {'choice': '本金 1000 元、年利率 5%'}
         failures = sum(row['role'] == 'tool' for row in messages)
@@ -555,8 +704,48 @@ def test_ulr_continues_after_acceptance_and_stops_failed_verification(auth_clien
             final = async_to_sync(consume)(response)[-1]
             assert final.get('engine') == 'ulr' and final['full_content'] == expected, final
         assert preview.call_count == attempts
-        assert provider.call_count == attempts + 1
+        assert provider.call_count == attempts + 2
         assert not final['metadata']['dsh_cards']
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize('question', ['请不要做交互实验，先出设计稿再写交互是什么意思？',
+                                      '翻译“帮我画一张海报”，不要画图。', '帮我画一张海报'])
+def test_ulr_ambiguous_mentions_keep_the_regular_turn(auth_client, user, settings, question):
+    from ai_engine.config import XIAOYU_ARTIFACT_GENERATE
+    settings.UNIMIND_LEARNING_RUNTIME = 'ulr'
+    settings.UNIMIND_LEARNING_EXPERIMENTS_ENABLED = True
+    settings.UNIMIND_XIAOYU_HTML_ARTIFACTS_ENABLED = True
+    settings.UNIMIND_XIAOYU_ARTIFACT_REVIEW_ENABLED = False
+    settings.UNIMIND_CONTENT_INSTITUTION_ID = 'global'
+    CourseStudentStatus.objects.create(user=user, is_course_student=True)
+    WeeklyAIQuotaConfig.objects.update_or_create(pk=1, defaults={'course_calls': 20})
+    bot, _ = Bot.objects.get_or_create(is_xiaoyu=True, defaults={'name': '小宇'})
+    draw = question == '帮我画一张海报'
+
+    async def consume(response):
+        return [json.loads(frame[6:]) async for frame in response.streaming_content if frame.startswith(b'data: ')]
+
+    def model(messages, **kwargs):
+        if kwargs['operation'] == XIAOYU_ARTIFACT_GENERATE:
+            assert draw and messages[-1]['prefix']
+            content = '<div>海报</div>'
+        else:
+            assert messages[-1]['content'] == question and kwargs['tool_choice'] == 'auto'
+            if draw:
+                return {'choices': [{'finish_reason': 'tool_calls', 'message': {'tool_calls': [{
+                    'id': str(uuid4()), 'type': 'function', 'function': {'name': 'find_learning_tools',
+                    'arguments': json.dumps({'group': 'artwork'})}}]}}]}
+            content = '直接回答。'
+        return {'choices': [{'finish_reason': 'stop', 'message': {'content': content}}]}
+
+    with patch('ai_assistant.services.runtime.ulr_runtime.xiaoyu_artifact_glm_key', return_value='test'), \
+            patch('ai_engine.service.AIEngine.call_provider', side_effect=model) as provider:
+        response = auth_client.post('/api/ai/chat/stream/', {'bot_id': bot.pk, 'conversation_id': str(uuid4()),
+            'request_id': str(uuid4()), 'message': question}, format='json')
+        final = async_to_sync(consume)(response)[-1]
+    assert final.get('message_id'), final
+    assert provider.call_count == (2 if draw else 1)
 
 
 @pytest.mark.django_db(transaction=True)
@@ -590,10 +779,10 @@ def test_ulr_experiment_visual_repair_keeps_the_approved_design_and_checks(
     implementation = {}
 
     def model(messages, **kwargs):
-        tool, = kwargs['tools']
-        assert tool['function']['name'] == 'build_learning_experiment'
+        tool = next(t for t in kwargs['tools'] if t['function']['name'] == 'build_learning_experiment')
         required = set(tool['function']['parameters']['required'])
-        if 'design_html' in required:
+        if 'design_html' in tool['function']['parameters']['properties']:
+            assert kwargs['tool_choice'] == 'auto' and messages[-1]['content'] == question
             args = {'title': '参数练习', 'design_html': design, 'fallback_text': fallback}
         elif 'design_id' in required:
             receipt = json.loads(messages[-1]['content'])
@@ -666,8 +855,8 @@ def test_ulr_carries_confirmed_constraints_past_the_history_window(auth_client, 
     bot, _ = Bot.objects.get_or_create(is_xiaoyu=True, defaults={'name': '小宇'})
     conversation_id = str(uuid4())
     request = '分十四步带我复习概率，每次只讲一步。' + '背景材料。' * 310 + '必须只用骰子例子。'
-    goal, constraint = '分步复习概率', '只用骰子例子'
-    switch, steps = '换个主题，解释英语一般过去时。', 0
+    constraint = '只用骰子例子'
+    switch, steps = '不要分三步、每次只讲一步。换个主题，一次讲完英语一般过去时。', 0
     finish = '一般过去时描述已经发生的动作。'
 
     def model(messages, **kwargs):
@@ -675,47 +864,39 @@ def test_ulr_carries_confirmed_constraints_past_the_history_window(auth_client, 
         assert messages[-1]['role'] == 'user'
         text = messages[-1]['content']
         context = turn_context(messages)
+        assert 'paced_learning_step' not in context and 'learning_continuation' not in context
+        if text == '好':
+            assert messages[-3]['content'] == (finish if steps == 14 else '已完成第 1 步。')
+            return {'choices': [{'finish_reason': 'stop', 'message': {'content': '好。'}}]}
+        if text == '刚才讲到哪里了？':
+            assert 'save_learning_continuation' not in {t['function']['name'] for t in kwargs['tools'] or []}
+            assert request in str(messages) and '已完成第 1 步。' in str(messages)
+            return {'choices': [{'finish_reason': 'stop', 'message': {'content': '讲完了第一步。'}}]}
         if text == switch:
-            assert 'paced_learning_step' not in context
+            assert kwargs['tools']
             return {'choices': [{'finish_reason': 'stop', 'message': {'content': finish}}]}
-        assert {tool['function']['name'] for tool in kwargs['tools'] or []} == {'save_learning_continuation'}
-        assert kwargs['tool_choice'] == 'required'
-        assert context['paced_learning_step'] == {'step': steps + 1, 'total': 14, 'request': request}
         if steps:
             assert text == '继续'
-            continuation = context['learning_continuation']
-            assert continuation['resolution'] == {'continue': True}
-            assert continuation['known'] == [constraint]
+            assert constraint in str(messages)
         if steps == 13:
             assert messages[1] == {'role': 'user', 'content': request}
         steps += 1
-        arguments = {'goal': goal, 'next_step': '推导下一种骰子事件的概率', 'reply': f'已完成第 {steps} 步。'}
-        if steps == 1:
-            arguments['known'] = [constraint]
-        return {'choices': [{'finish_reason': 'tool_calls', 'message': {'tool_calls': [{
-            'id': str(uuid4()), 'type': 'function', 'function': {
-                'name': 'save_learning_continuation', 'arguments': json.dumps(arguments),
-            },
-        }]}}]}
+        return {'choices': [{'finish_reason': 'stop', 'message': {'content': f'已完成第 {steps} 步。'}}]}
 
     async def consume(response):
         return [json.loads(frame[6:]) async for frame in response.streaming_content if frame.startswith(b'data: ')][-1]
 
     with patch('ai_engine.service.AIEngine.call_provider', side_effect=model) as provider:
-        messages = [(request, '已完成第 1 步。'), ('好', '好。'),
+        messages = [(request, '已完成第 1 步。'), ('好', '好。'), ('刚才讲到哪里了？', '讲完了第一步。'),
                     *(('继续', f'已完成第 {step} 步。') for step in range(2, 15)), (switch, finish), ('好', '好。')]
         for message, expected in messages:
             response = auth_client.post('/api/ai/chat/stream/', {'bot_id': bot.pk, 'conversation_id': conversation_id,
                 'request_id': str(uuid4()), 'message': message}, format='json')
             final = async_to_sync(consume)(response)
             assert final.get('engine') == 'ulr' and final['full_content'] == expected, final
-        assert provider.call_count == 15
+        assert provider.call_count == len(messages)
     turns = AIChatMessage.objects.filter(conversation_id=conversation_id, role='assistant').order_by('id')
-    origin = AIChatMessage.objects.get(conversation_id=conversation_id, content=request).pk
-    latest_active = turns.get(content='已完成第 13 步。').metadata['ulr_continuation']
-    assert latest_active['origin_message_id'] == origin and latest_active['known'] == [constraint]
-    assert turns.get(content='已完成第 14 步。').metadata['ulr_continuation'] == {}
-    assert turns.get(content=finish).metadata['ulr_continuation'] == {}
+    assert all(not row.metadata['ulr_continuation'] for row in turns)
 
 
 @pytest.mark.django_db(transaction=True)
@@ -2501,7 +2682,8 @@ def test_ulr_stage_reasoning(auth_client, user, settings, task, message, route):
     if route == 'learning':
         request = provider.call_args
         instructions = ''.join(turn_context(request.args[0])['instructions'])
-        assert REASONING_CHECK in instructions and '【项目目标学习】' not in instructions
+        assert REASONING_CHECK in request.args[0][0]['content']
+        assert REASONING_CHECK not in instructions and '【项目目标学习】' not in instructions
         if '完整推导' in message:
             assert request.kwargs['max_tokens'] == 12288
         assert {t['function']['name'] for t in request.kwargs['tools']} == {'read_learning_source', 'find_learning_tools'}
@@ -2649,28 +2831,22 @@ def test_ulr_project_plan_commits_with_the_answer_and_still_requires_confirmatio
         conversation.save(update_fields=['project'])
     else:
         conversation = Conversation.objects.create(user=user, bot=bot, project=project, conversation_id=uuid4())
-    plan = {'goal': '解释折现率', 'deadline': None, 'weekly_minutes': 30, 'stages': [
-        {'id': 'topic', 'title': '折现率', 'outcome': '解释要求回报', 'task': '做一道题',
-         'prerequisites': [], 'sources': []}]}
-    args = {'revision': 0, 'plan': plan, 'next_action': '做一道题', 'reason': '用户要求规划',
-            'major_change': False, 'require_confirmation': True}
+    stage = {'id': 'topic', 'title': '折现率', 'outcome': '解释要求回报', 'task': '做一道题', 'prerequisites': []}
+    draft = {'deadline': None, 'weekly_minutes': 30, 'stages': [stage]}
+    args = {**draft, 'reason': '用户要求规划'}
+    plan = {**draft, 'goal': '折现率', 'stages': [{**stage, 'sources': []}]}
     body = {'bot_id': bot.pk, 'conversation_id': str(conversation.conversation_id), 'request_id': str(uuid4()),
             'message': '请制定一份折现率的阶段计划，等我确认。'}
-    history_prefix = []
 
     def model(messages, **kwargs):
-        if messages[-1]['role'] == 'user':
-            if long_history:
-                history_prefix[:] = messages[1:-2]
-                assert history_prefix and turn_context(messages)['earlier_requests']
-            return {'choices': [{'finish_reason': 'tool_calls', 'message': {'tool_calls': [{
-                'id': 'read', 'type': 'function', 'function': {'name': 'read_learning_project', 'arguments': '{}'},
-            }]}}]}
-        assert messages[-1]['tool_call_id'] == 'read'
+        context = turn_context(messages)
+        assert context['learning_snapshot']['revision'] == 0 and context['plan_topic'] == '折现率'
         if long_history:
-            assert turn_prefill(messages)[1:-2] == history_prefix
-        assert json.loads(messages[-1]['content'])['revision'] == 0
-        assert 'plan_learning_project' in {tool['function']['name'] for tool in kwargs['tools']}
+            assert context['earlier_requests']
+        functions = {tool['function']['name']: tool['function'] for tool in kwargs['tools']}
+        assert functions.keys() == {'plan_learning_project', 'read_learning_source'}
+        fields = functions['plan_learning_project']['parameters']['properties']
+        assert fields.keys() == args.keys() and fields['stages']['items']['properties'].keys() == stage.keys()
         return {'choices': [{'finish_reason': 'tool_calls', 'message': {'tool_calls': [{
             'id': 'plan', 'type': 'function', 'function': {'name': 'plan_learning_project', 'arguments': json.dumps(args)},
         }]}}]}
@@ -2702,7 +2878,7 @@ def test_ulr_project_plan_commits_with_the_answer_and_still_requires_confirmatio
         final = events[-1]
         assert final['engine'] == 'ulr' and final['metadata']['ulr_plan']['pending_plan'] is True
         assert not any(event.get('type') == 'text_delta' for event in events)
-        assert ask()[-1] == final and call.call_count == 4
+        assert ask()[-1] == final and call.call_count == 2
         assert '待确认' in final['full_content']
     state.refresh_from_db()
     assert state.revision == 1 and not state.plan and state.pending_plan['plan'] == plan

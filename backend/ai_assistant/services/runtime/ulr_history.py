@@ -1,6 +1,6 @@
 """Reauthorize historical model input without altering the saved conversation."""
 from contextlib import closing, nullcontext
-from itertools import chain
+from itertools import chain, pairwise
 from math import isfinite
 import json
 import re
@@ -13,12 +13,14 @@ from rest_framework.exceptions import NotFound, PermissionDenied, ValidationErro
 from ai_engine.config import DEEPSEEK_CONTEXT_TOKENS, chat_tokens
 from ai_assistant.models import AIChatMessage, Conversation
 from ai_assistant.services.facts.asset_citations import INLINE_MARKER
+from ai_assistant.services.facts.source_reader import independent_request
 from courses.models import TranscriptSegment
 from quizzes.services.practice_results import practice_question_reviews
 from ai_assistant.services.course_context import current_transcript_sources, require_current_transcript_sources
 from ai_assistant.services.runtime.ulr_capabilities import (
     require_visible_course_sources, require_visible_practice_review_sources, visible_course_ids, visible_practice_review_sources,
 )
+from .ulr_continuation import DEFAULT_REPLIES, SHORT_ACCEPTANCES, resolve_reply, short_reply
 from .workbench_grounding import current_workbench_source_versions, require_workbench_source_versions
 
 
@@ -155,21 +157,47 @@ def require_receipt_sources(user, receipt):
     require_current_transcript_sources(transcripts)
     if len(match_legacy_transcript_excerpts(excerpts)) != len(excerpts):
         raise ValidationError('当前课程讲稿已更新，请重新发起提问。')
-    if notes:
-        if not apps.is_installed('notes'):
-            raise PermissionDenied('引用笔记已不可访问，请重新提问。')
-        from notes.models import Note, NoteAISettings
+    require_note_versions(user, answer['bot_id'], answer['conversation_id'], notes)
 
-        note_ids = {note_id for note_id, _ in notes}
-        available = Note.objects.filter(user=user, deleted_at__isnull=True, pk__in=note_ids)
-        if not NoteAISettings.objects.filter(user=user, enabled=True).exists():
-            available = available.filter(conversation_references__user=user, conversation_references__bot_id=answer['bot_id'],
-                conversation_references__conversation__conversation_id=answer['conversation_id'])
-        current = dict(available.values_list('pk', 'version'))
-        if note_ids != current.keys():
-            raise PermissionDenied('引用笔记已不可访问，请重新提问。')
-        if notes != current.items():
-            raise ValidationError('引用笔记已更新，请重新提问。')
+
+def recalled_history_sources(user, entries):
+    # Only bind returned excerpts, never other hits or the entire room. Keep provenance out of tool text.
+    ids = {int(entry['source'].split(':')[1]) for entry in entries
+           if entry['role'] == 'assistant' or entry.get('course_segment')}
+    if not ids:
+        return
+    rows = AIChatMessage.objects.filter(user=user, pk__in=ids).values('pk', **SOURCE_FIELDS)
+    for row in rows:
+        ids.remove(row['pk'])
+        sources = row['sources'] or {}
+        refs = {'workbench_sources': sources.get('workbench_sources', {}),
+                'note_versions': map(tuple, sources.get('notes', ()))}
+        transcripts = reply_transcript_sources(None, row)
+        courses = legacy_courses(row) | set(sources.get('courses', ())) | {ref[0] for ref in transcripts}
+        yield refs, courses, reply_question_answers(row), reply_practice_reviews(row), transcripts
+    if ids:
+        raise ValidationError('原对话已变化，请重新提问。')
+
+
+def current_note_versions(user, bot_id, conversation_id, note_ids):
+    if not note_ids or not apps.is_installed('notes'):
+        return {}
+    from notes.models import Note, NoteAISettings
+
+    available = Note.objects.filter(user=user, deleted_at__isnull=True, pk__in=note_ids)
+    if not NoteAISettings.objects.filter(user=user, enabled=True).exists():
+        available = available.filter(conversation_references__user=user, conversation_references__bot_id=bot_id,
+            conversation_references__conversation__conversation_id=conversation_id)
+    return dict(available.values_list('pk', 'version'))
+
+
+def require_note_versions(user, bot_id, conversation_id, notes):
+    note_ids = {note_id for note_id, _ in notes}
+    current = current_note_versions(user, bot_id, conversation_id, note_ids)
+    if note_ids != current.keys():
+        raise PermissionDenied('引用笔记已不可访问，请重新提问。')
+    if notes != current.items():
+        raise ValidationError('引用笔记已更新，请重新提问。')
 
 
 def card_question_answers(cards):
@@ -213,6 +241,19 @@ USER_TURN_RECALL = re.compile(
 TURN_NUMBER = re.compile(r'第\s*[0-9]+\s*轮|\bturn [0-9]+\b', re.IGNORECASE)
 
 
+def with_displayed_choices(content, cards):
+    # Keep the displayed order for typed follow-ups. Only an explicit card_reply can select an action.
+    for card in cards or ():
+        if not isinstance(card, dict) or card.get('type') != 'action_cards':
+            continue
+        payload = card['payload']
+        lines = [payload.get('title') or '选项']
+        for choice in payload['cards']:
+            lines.append('- ' + ' · '.join(filter(None, (choice['title'], choice.get('description')))))
+        content += '\n\n' + '\n'.join(lines)
+    return content
+
+
 def native_history_messages(history):
     messages = []
     for row, *_ in history:
@@ -228,6 +269,30 @@ CONSTRAINT_CUE = re.compile(
     r'更正|纠正|改(?:成|为)|作废|取消|撤回|不再|以后|始终|每(?:天|周|次)|只(?:能|用|有|允许)|'
     r'不得|不要|禁止|不许|不能|必须|务必|限制|原则|规则|约定|要求|偏好|习惯|喜欢|目标|截止|代号|记住|'
     r'\b(?:instead|correction|always|never|only|must|prefer|weekly|deadline|rule|constraint|no longer|from now on)\b', re.I)
+
+
+def request_excerpt(text, side, marker):
+    # Keep complete statements verbatim, prioritizing later corrections over repeated context.
+    edge = max(1, side // 2)
+    passages = []
+    left = side
+    for sentence in reversed(re.split(r'(?<=[。！？!?\n])|(?<=\.)(?=\s)', text[edge:-edge])):
+        if sentence and CONSTRAINT_CUE.search(sentence):
+            if len(sentence) > left:
+                if not passages:
+                    cue = 0
+                    for match in CONSTRAINT_CUE.finditer(sentence):
+                        cue = match.start()
+                    start = max(0, min(cue - left // 4, len(sentence) - left))
+                    passages.append(sentence[start:start + left])
+                break
+            passages.append(sentence)
+            left -= len(sentence) + len(marker)
+            if left <= 0:
+                break
+    if not passages:
+        return text[:side] + marker + text[-side:]
+    return marker.join((text[:edge], *reversed(passages), text[-edge:]))
 
 
 def fit_history(messages, available, sources=(), *, measure=chat_tokens):
@@ -257,7 +322,9 @@ def fit_history(messages, available, sources=(), *, measure=chat_tokens):
                 # Recheck the serialized excerpt, including the source marker and escaping.
                 side = min(len(text) // 2, (limit - size({**group[i], 'content': marker})) // 2)
                 while side > 0:
-                    excerpt[i] = {**group[i], 'content': text[:side] + marker + text[-side:]}
+                    body = (request_excerpt(text, side, marker) if group[i]['role'] == 'user'
+                            else text[:side] + marker + text[-side:])
+                    excerpt[i] = {**group[i], 'content': body}
                     if size(excerpt[i]) <= limit:
                         break
                     side //= 2
@@ -268,8 +335,8 @@ def fit_history(messages, available, sources=(), *, measure=chat_tokens):
     return messages[end:]
 
 
-def scoped_history(user, current, note_versions, *, include_continuation=False, include_workbench=False):
-    rows, _, _ = scoped_history_window(user, current, note_versions, include_continuation=include_continuation,
+def scoped_history(user, current, *, include_continuation=False, include_workbench=False):
+    rows, _, _ = scoped_history_window(user, current, include_continuation=include_continuation,
                                        include_workbench=include_workbench)
     return rows
 
@@ -307,13 +374,12 @@ def comparison_turns(message, window, visible):
     return result
 
 
-def _referenced_user_turn(history, before, message):
+def _referenced_user_turn(history, message):
     match = USER_TURN_RECALL.search(message)
     if not match or len(TURN_NUMBER.findall(message)) != 1:
         return None
     ordinal = int(match[1] or match[2])
-    timestamp, pk = before
-    earlier = history.filter(role='user').filter(Q(timestamp__lt=timestamp) | Q(timestamp=timestamp, pk__lt=pk))
+    earlier = history.filter(role='user')
     ids = earlier.order_by('timestamp', 'pk').values_list('pk', flat=True)[ordinal - 1:ordinal]
     return ids[0] if ids else None
 
@@ -331,10 +397,35 @@ def read_referenced_user_turn(user, source, chat_context, memory_version):
             **({'next_offset': result['next_offset']} if result.get('next_offset') else {})}
 
 
-def scoped_history_window(user, current, note_versions, *, include_continuation=False, include_workbench=False,
+def restore_visible_exchanges(history, rows, compact_ids):
+    # The first window was measured before authorization. Refill only from authorized earlier turns.
+    room = DEEPSEEK_CONTEXT_TOKENS - sum(chat_tokens(row['content']) + 2 for row, *_ in rows
+                                         if row['pk'] not in compact_ids)
+    if room <= 0:
+        return
+    older = [row for row, *_ in reversed(rows) if row['pk'] in compact_ids]
+    for start in range(0, len(older), 64):
+        batch = older[start:start + 64]
+        ids = [row['pk'] for row in batch if row['role'] == 'assistant']
+        replies = {pk: with_displayed_choices(text, cards) if engine == 'ulr' else text
+                   for pk, text, engine, cards in history.filter(pk__in=ids).values_list(
+                       'pk', 'content', 'metadata__engine', 'metadata__dsh_cards')}
+        for row in batch:
+            pk = row['pk']
+            if row['role'] == 'assistant':
+                if pk not in replies:
+                    continue
+                row['content'] = replies[pk]
+            compact_ids.remove(pk)
+            room -= chat_tokens(row['content']) + 2
+            if room <= 0 and row['role'] == 'user':
+                return
+
+
+def scoped_history_window(user, current, *, include_continuation=False, include_workbench=False,
                           recall_message='', turn_state=None):
     history = AIChatMessage.objects.filter(user_id=current.user_id, bot_id=current.bot_id,
-        conversation_id=current.conversation_id).exclude(pk=current.pk).exclude(content='[Thinking...]')
+        conversation_id=current.conversation_id, pk__lt=current.pk).exclude(content='[Thinking...]')
     fields = dict(SOURCE_FIELDS)
     if turn_state is not None:
         fields.update(completed_turn=F('metadata__learning_turn'), file_project=F('metadata__project_file_receipt__project_id'))
@@ -369,10 +460,13 @@ def scoped_history_window(user, current, note_versions, *, include_continuation=
                     meta = row.pop('metadata')
                     course = meta.get('course_context') or {}
                     row.update(content=row.pop('body'), engine=meta.get('engine'), completed_turn=meta.get('learning_turn'),
+                               continuation=meta.get('ulr_continuation') if include_continuation else None,
                                sources=meta.get('ulr_context_sources'), cards=meta.get('dsh_cards'),
                                course_id=course.get('course_id'), course_transcript_id=course.get('transcript_id'),
                                course_revision=course.get('revision'), attachments=meta.get('note_attachments'),
                                note_selection=meta.get('note_selection'))
+                elif row['role'] == 'assistant' and row['engine'] == 'ulr' and row['cards']:
+                    row['content'] = with_displayed_choices(row['content'], row['cards'])
                 recent.append(row)
                 remaining -= chat_tokens(row['content']) + 2 if row['content'] else empty_cost
             else:
@@ -381,9 +475,8 @@ def scoped_history_window(user, current, note_versions, *, include_continuation=
             break
     window = recent[::-1]
     window_ids = {row['pk'] for row in window}
-    requested = _referenced_user_turn(history, (current.timestamp, current.pk), recall_message)
+    requested = _referenced_user_turn(history, recall_message)
     compact_ids = {row['pk'] for row in recent[full_count:]} if full_count is not None else set()
-    referenced_source = f'message:{requested}' if requested and (requested in compact_ids or evicted and requested not in window_ids) else None
     project_id = conversation_project_id(user, current.conversation_id)
     workbench_ids = {pk for row in recent for pk in (row['sources'] or {}).get('workbench_sources', ())}
     workbench_versions = current_workbench_source_versions(user, project_id, workbench_ids)
@@ -401,7 +494,7 @@ def scoped_history_window(user, current, note_versions, *, include_continuation=
                 'role', **SOURCE_FIELDS).iterator()
     prompt = {}
     entries = []
-    all_courses = set()
+    all_courses, note_ids = set(), set()
     all_answers, previous_answers = set(), set()
     all_reviews, all_transcripts, previous_transcripts = set(), set(), set()
     all_excerpts, previous_excerpts = set(), set()
@@ -448,21 +541,27 @@ def scoped_history_window(user, current, note_versions, *, include_continuation=
                 courses, notes, selection = previous_courses.copy(), previous_notes, previous_selection
                 transcripts = previous_transcripts.copy()
                 excerpts = previous_excerpts.copy()
-        if in_window and not selection and notes <= note_versions:
+        if in_window and not selection:
             all_courses.update(courses)
             all_answers.update(answers)
             all_reviews.update(reviews)
             all_transcripts.update(transcripts)
             all_excerpts.update(excerpts)
             visible_reply = {'role': 'assistant', 'content': row['content'], 'pk': row['pk']}
+            if notes:
+                note_ids.update(pk for pk, _ in notes)
+                visible_reply['note_versions'] = notes
             if include_workbench and 'workbench_sources' in sources:
                 visible_reply['workbench_sources'] = sources['workbench_sources']
-            if row is recent[0] and row['pk'] < current.pk:
+            if row is recent[0]:
                 if (continuation := row.get('continuation')) is not None:
                     if continuation or not any(isinstance(card, dict) and card.get('type') == 'action_cards'
                                                for card in row['cards'] or ()):
-                        visible_reply['continuation'] = continuation
+                        # Never promote legacy model summaries into user facts.
+                        visible_reply['continuation'] = {k: v for k, v in continuation.items() if k != 'known'}
             entries.append((visible_reply, courses, answers, reviews, transcripts, excerpts))
+    # Authorize history in one batch, independently of what the current message retrieved.
+    note_versions = current_note_versions(user, current.bot_id, current.conversation_id, note_ids).items()
     authorized = visible_course_ids(user, all_courses, project_id=project_id)
     protected = bound_practice_answers(user, all_answers)
     visible_reviews = visible_practice_review_sources(user, all_reviews)
@@ -470,10 +569,11 @@ def scoped_history_window(user, current, note_versions, *, include_continuation=
     matched_excerpts = match_legacy_transcript_excerpts({ref for ref in all_excerpts if ref[0] in authorized})
     rows = [(row, courses, answers, reviews, transcripts | {matched_excerpts[ref] for ref in excerpts})
             for row, courses, answers, reviews, transcripts, excerpts in entries
-            if courses <= authorized and answers.isdisjoint(protected) and reviews <= visible_reviews
+            if ('note_versions' not in row or row['note_versions'] <= note_versions)
+            and courses <= authorized and answers.isdisjoint(protected) and reviews <= visible_reviews
             and transcripts <= current_transcripts and excerpts <= matched_excerpts.keys()]
     if turn_state is not None:
-        # Only suppress the exact request paired with an unavailable, completed answer.
+        # Only a completed answer can identify its paired request.
         visible = {row['pk'] for row, *_ in rows}
         hidden = set()
         for answer in window:
@@ -487,12 +587,44 @@ def scoped_history_window(user, current, note_versions, *, include_continuation=
                         turn_state['unavailable'] = True
             if answer is recent[0] and project_id and answer['file_project'] == project_id:
                 turn_state['file_saved'] = True
-        rows = [entry for entry in rows if entry[0]['pk'] not in hidden]
+        if hidden:
+            # Only independent user text survives a revoked answer. Never restore the linked action.
+            hidden -= {pk for pk, meta in history.filter(pk__in=hidden, role='user').values_list(
+                'pk', 'metadata').iterator() if independent_request(meta)}
+            rows = [entry for entry in rows if entry[0]['pk'] not in hidden]
+        if include_continuation:
+            # Recover decisions from adjacent, authorized originals, even after the task has ended.
+            # Filtering first could pair a short reply with the wrong question.
+            choices = {}
+            for reply, offer in pairwise(recent):
+                checkpoint = offer.get('continuation')
+                if not (checkpoint and checkpoint.get('options') and offer['role'] == 'assistant'
+                        and offer['pk'] in visible and reply['role'] == 'user'
+                        and reply['pk'] in visible and reply['pk'] not in hidden):
+                    continue
+                # A generic acknowledgement can advance a step without confirming the suggested default.
+                if short_reply(reply['content']) in SHORT_ACCEPTANCES - DEFAULT_REPLIES:
+                    continue
+                resolved = resolve_reply(checkpoint, reply['content'])
+                if resolved and resolved.get('choice'):
+                    choices[offer['pk']] = {'source': f"message:{reply['pk']}", 'reply': reply['content'].strip(),
+                                            'offer': f"message:{offer['pk']}", 'choice': resolved['choice']}
+                    if len(choices) == 12:
+                        break
+            if choices:
+                offers = dict(history.filter(pk__in=choices.keys() & compact_ids).values_list('pk', 'content'))
+                turn_state['choices'] = []
+                for entry in rows:
+                    row = entry[0]
+                    if choice := choices.get(row['pk']):
+                        text = offers.get(row['pk'], row['content'])
+                        turn_state['choices'].append((choice, INLINE_MARKER.sub('', text), entry))
+        if compact_ids and len(visible) < len(window):
+            restore_visible_exchanges(history, rows, compact_ids)
         if ref := current.metadata.get('card_reply'):
             latest = recent[0] if recent else {}
             if (latest.get('pk') != ref['message_id'] or latest['pk'] not in visible
-                    or latest['role'] != 'assistant' or latest.get('engine') != 'ulr'
-                    or latest.get('pk') >= current.pk):
+                    or latest['role'] != 'assistant' or latest.get('engine') != 'ulr'):
                 raise ValidationError({'error': '该选项已过期，请查看最新答复。'})
             cards = latest['cards'] or []
             card = cards[ref['card']] if ref['card'] < len(cards) else {}
@@ -514,4 +646,5 @@ def scoped_history_window(user, current, note_versions, *, include_continuation=
         turn_state['requested_id'] = requested
     for row, *_ in rows:
         row.pop('pk')
-    return rows, evicted or bool(compact_ids), referenced_source
+    outside = requested in compact_ids or evicted and requested not in window_ids
+    return rows, evicted or bool(compact_ids), f'message:{requested}' if requested and outside else None

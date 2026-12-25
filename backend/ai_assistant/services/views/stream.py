@@ -8,6 +8,8 @@ from threading import Event, Thread
 from django.db import close_old_connections, connections
 from rest_framework.exceptions import APIException
 
+from school_system.exception_handlers import _extract_message
+
 
 async def action_events(action, *, closed=None):
     queue = Queue()
@@ -25,9 +27,9 @@ async def action_events(action, *, closed=None):
             result = action(publish)
             event = {'type': 'done', 'result': result}
         except APIException as exc:
-            detail = exc.detail
+            detail = exc.detail.get('error', '本轮未完成。') if isinstance(exc.detail, dict) else exc.detail
             event = {'type': 'error', 'status': exc.status_code,
-                     'error': str(detail.get('error', '本轮未完成。')) if isinstance(detail, dict) else str(detail)}
+                     'error': _extract_message(detail)}
         except Exception:
             event = {'type': 'error', 'status': 503, 'error': '小宇本轮未完成，请稍后恢复同一请求。'}
         finally:

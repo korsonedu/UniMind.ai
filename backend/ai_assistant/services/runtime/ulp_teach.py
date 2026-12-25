@@ -7,9 +7,9 @@ from rest_framework.exceptions import APIException
 from django.shortcuts import get_object_or_404
 
 from ai_assistant.models import AIChatMessage, Conversation, ConversationProject, Bot
-from ai_assistant.services.decision.ulp import POLICY, observation, schedule_review, teach, teaching_context
+from ai_assistant.services.decision.ulp import POLICY, last_teaching_turn, observation, schedule_review, teach, teaching_context
 from ai_assistant.services.facts.ulp import write_event
-from ai_assistant.services.state.ulp import block_evidence, records, teaching_state
+from ai_assistant.services.state.ulp import block_evidence, records, teaching_history, teaching_state, visible_teaching_event
 from ai_assistant.services.state.project_state import LearningConflict
 
 from ai_engine.config import chat_input_budget, chat_tokens, model_provider_configured
@@ -24,14 +24,14 @@ class TeachingUnavailable(APIException):
     default_detail = '小宇本轮未能生成有效讲解，学习记录没有改变，请重试。'
 
 
-def propose_turn(context):
+def propose_turn(context, *, history=(), used=None):
     operation = 'assistant.chat.planner.ulp'
     if not model_provider_configured(operation):
         raise TeachingUnavailable('当前服务未配置教学模型。')
     fields = {'block': {'type': 'integer', 'enum': [b['id'] for b in context['candidates']]},
               'module': {'type': 'string', 'enum': context['allowed']},
-              'message': {'type': 'string', 'minLength': 1, 'maxLength': 900},
-              'prompt': {'type': 'string', 'maxLength': 240},
+              'message': {'type': 'string', 'minLength': 1},
+              'prompt': {'type': 'string'},
               'result': {'type': 'string', 'enum': ['gap', 'progress', 'unclear', 'unobserved']},
               'focus': {'type': 'string', 'maxLength': 200},
               'aid': {'type': 'string', 'enum': ['none', 'clue', 'partial', 'demo']},
@@ -41,31 +41,78 @@ def propose_turn(context):
               'evidence_quote': {'type': 'string', 'maxLength': 240},
               'bridge_id': {'type': 'integer', 'enum': [0] + [b['id'] for b in context['bridges']]},
               'variation': {'type': 'string', 'maxLength': 150}}
+    if context.get('pending_task'):
+        fields['task_relation'] = {'type': 'string', 'enum': ['answer', 'help', 'aside', 'leave']}
     schema = {'type': 'object', 'properties': fields, 'required': list(fields), 'additionalProperties': False}
     prompt = workbench_prompt('ulp_teach.txt')
-    if context.get('project_dialogue'):
+    # Reserve the current request, grading contract and intervening project dialogue before older lessons.
+    context = dict(context)
+    dialogue = context.pop('project_dialogue', [])
+
+    def messages():
+        return [{'role': 'system', 'content': prompt},
+                {'role': 'user', 'content': json.dumps(context, ensure_ascii=False)}]
+
+    tool = AIEngine._tool_def('teach_one_step', 'Submit the structured output', schema)
+    remaining = chat_input_budget(operation, 2400) - chat_tokens([messages(), [tool]]) - 64
+    if remaining <= 0:
+        raise TeachingUnavailable('当前问题和教学材料超过模型可用范围，请缩短本次输入。')
+    if dialogue:
         from .ulr_history import fit_history
-        body = {key: value for key, value in context.items() if key != 'project_dialogue'}
-        remaining = chat_input_budget(operation, 2400) - chat_tokens([prompt, schema, body])
-        context = {**body, 'project_dialogue': fit_history(context['project_dialogue'], remaining)}
+        context['project_dialogue'] = fit_history(
+            dialogue, remaining, measure=lambda row: chat_tokens(json.dumps(row, ensure_ascii=False)))
+        remaining -= chat_tokens(json.dumps(context['project_dialogue'], ensure_ascii=False))
+    recent = []
+    for row in history:
+        teacher = {} if row.get('withheld') else row['turn']
+        item = {'student': row['text'], 'request': row['intent'],
+                'teacher': {k: teacher[k] for k in ('block', 'module', 'message', 'prompt', 'aid', 'feedback') if k in teacher}}
+        remaining -= chat_tokens(json.dumps(item, ensure_ascii=False)) + 2
+        if remaining < 0:
+            break
+        used.update(row.get('source_refs', {}))
+        recent.append(item)
+    context['recent'] = recent[::-1] if recent else context.get('recent', [])
+
+    used_text = False
+
+    def text_reply(text):
+        nonlocal used_text
+        # Dialogue alone cannot change blocks, certify an attempt or schedule a review.
+        reply = dict(block=context['current'], module='feedback', message=text, prompt='', result='unobserved',
+                     focus='', aid='none', feedback='end', criterion='', retention_goal='', evidence_quote='',
+                     bridge_id=0, variation='')
+        if context.get('pending_task'):
+            reply['task_relation'] = 'aside'
+            used_text = True
+        return reply
+
     try:
         result = AIEngine.structured_output(
-            messages=[{'role': 'system', 'content': prompt},
-                      {'role': 'user', 'content': json.dumps(context, ensure_ascii=False)}],
-            schema=schema, tool_name='teach_one_step', operation=operation,
+            messages=messages(), schema=schema, tool_name='teach_one_step', operation=operation,
+            text_result=text_reply if 'feedback' in context['allowed'] else None,
             max_tokens=2400, temperature=0.3, raise_on_error=True)
     except (AICallError, DshUnavailable, InvalidStructuredOutput, StructuredProviderFailure) as exc:
         raise TeachingUnavailable() from exc
     if not Draft202012Validator(schema).is_valid(result) or not result['message'].strip():
         raise TeachingUnavailable()
+    if used_text:
+        result['interrupted'] = True
     if result['module'] == 'agent':
         return result
-    if not result['prompt'].strip() and result['module'] not in ('explain', 'feedback'):
+    if result['module'] in ('pause', 'resume'):
+        return {**result, 'task_relation': 'aside', 'block': context['current'], 'prompt': '', 'aid': 'none', 'variation': '',
+                'result': 'unobserved', 'focus': '', 'evidence_quote': ''}
+    if context['request'] == 'show':
+        result = {**result, 'prompt': ''}
+    elif result['module'] in ('diagnose', 'produce', 'verify', 'consolidate') and not result['prompt'].strip():
         raise TeachingUnavailable()
     if result['result'] != 'unobserved' and not result['focus'].strip():
-        raise TeachingUnavailable()
+        result['result'] = 'unobserved'
     if result['module'] == 'verify':
-        seen = {row['teacher']['prompt'].strip() for row in context['recent']}
+        seen = {row['teacher'].get('prompt', '').strip() for row in context.get('recent', [])}
+        if context.get('pending_task'):
+            seen.add(context['pending_task']['prompt'].strip())
         if context['recheck']:
             seen.add(context['recheck']['prompt'].strip())
         if (result['aid'] != 'none' or not result['variation'].strip() or not result['criterion'].strip()
@@ -84,6 +131,11 @@ def teaching_marker(event):
             'title': turn['title'], 'module': turn['module'], 'transfer_title': turn.get('transfer_title')}
 
 
+def teaching_sources(event):
+    versions = {source: stamp for source, stamp, _ in event.content.get('source_refs', {}).values()}
+    return {'workbench_project': event.project_id, 'workbench_sources': versions} if versions else {}
+
+
 def connect_history(project, state, bot_id):
     """Called with the project locked. Import unlinked pilot turns once, in their original order."""
     bot = get_object_or_404(Bot, pk=bot_id, is_xiaoyu=True, is_active=True)
@@ -96,13 +148,14 @@ def connect_history(project, state, bot_id):
         chat = Conversation.objects.create(user=project.user, project=project, bot=bot,
             conversation_id=uuid4(), title=('小宇带学 · ' + project.name)[:120])
     for event in rows.filter(message__isnull=True).exclude(content__has_key='conversation_id'):
-        data = event.content
+        data = visible_teaching_event(event.content, state)
         question = data['text'] or {'show': '做给我看', 'try': '我自己试试'}.get(data['intent'])
         if question:
             AIChatMessage.objects.create(user=project.user, bot=bot, conversation_id=chat.conversation_id,
                                          role='user', content=question)
         answer = AIChatMessage.objects.create(user=project.user, bot=bot, conversation_id=chat.conversation_id,
-            role='assistant', content=teaching_content(data['turn']), metadata={'ulp': teaching_marker(event)})
+            role='assistant', content=teaching_content(data['turn']), metadata={'ulp': teaching_marker(event),
+                'ulr_context_sources': teaching_sources(event)})
         event.message = answer
         event.content['conversation_id'] = str(chat.conversation_id)
         event.save(update_fields=['message', 'content'])
@@ -112,13 +165,19 @@ def connect_history(project, state, bot_id):
 
 
 def plan_teaching(project, state, data, *, chat=False):
-    evidence = block_evidence(project, state['unit'], data['block'])
-    context = teaching_context(state, data['block'], data['intent'], data['text'], evidence)
+    evidence = block_evidence(project, state, data['block'])
+    context = teaching_context(state, data['block'], data['intent'], data['text'], evidence.get('observation'))
+    ids = {str(item['id']) for item in context['candidates']}
+    used = {k: v for k, v in state['source_refs'].items() if k in ids}
+    used.update(evidence.get('source_refs', {}))
+    if state['history']:
+        used.update(state['history'][-1].get('source_refs', {}))
+    state['used_sources'] = used
     if 'project_dialogue' in state:
         context['project_dialogue'] = state['project_dialogue']
     if chat and data['intent'] == 'reply':
         context['allowed'].append('agent')
-    proposal = propose_turn(context)
+    proposal = propose_turn(context, history=teaching_history(project, state), used=used)
     if proposal['module'] == 'agent':
         return None
     return context, proposal, teach(state, proposal, context)
@@ -128,6 +187,8 @@ def commit_teaching(project, state, current, data, plan, request_id, submitted_a
     context, proposal, turn = plan
     if state['unit'] != current['unit'] or state['revision'] != current['revision']:
         raise LearningConflict('图谱或对话已更新，请重新载入。')
+    if any(current['source_refs'].get(key) != ref for key, ref in state['used_sources'].items()):
+        raise LearningConflict('教学资料已变化，请重新载入。')
     for i in {data['block'], turn['block']}:
         if i not in current['blocks'] or any(current['blocks'][i][k] != state['blocks'][i][k]
                 for k in ('source', 'question', 'points', 'status')):
@@ -136,14 +197,26 @@ def commit_teaching(project, state, current, data, plan, request_id, submitted_a
         raise LearningConflict('知识关联已更新，请重新载入。')
     intent, text = data['intent'], data['text']
     evidence = observation(current, intent, proposal, text)
-    if 'project_dialogue' in state and evidence and evidence['condition'] == 'no_in_app_hint':
+    interrupted = ('project_dialogue' in state or proposal.get('interrupted')
+                   or bool(state['history'] and state['history'][-1].get('interrupted')))
+    if interrupted and evidence and evidence['condition'] == 'no_in_app_hint':
         evidence.update(condition='unknown', checked=False)
     review = None
-    if intent == 'reply' and 'project_dialogue' not in state:
+    if evidence and evidence.get('checked'):
         review = schedule_review(current, project.user_id, text, proposal, submitted_at)
+    relation = proposal.get('task_relation')
+    held = None
+    if (context['pending_task'] and relation in ('aside', 'help') and turn['block'] == data['block']
+            and not turn['prompt']):
+        held = last_teaching_turn(current)
+        if relation == 'help' or turn['aid'] != 'none':
+            held = {**held, 'aid': turn['aid'] if turn['aid'] != 'none' else 'clue'}
     return write_event(project, 'ulp_activity', {**data, 'action': 'teach',
         'version_id': current['version'], 'policy_version': POLICY, 'turn': turn,
         'observation': evidence, 'review': review,
+        'task_relation': relation, 'source_refs': state['used_sources'],
+        **({'paused_task': held} if held else {}),
+        **({'interrupted': True} if interrupted and (held or proposal['module'] == 'resume') else {}),
         'allowed': context['allowed'], 'request_id': str(request_id),
         **({'conversation_id': str(conversation.conversation_id)} if conversation else {})})
 
@@ -162,9 +235,9 @@ def plan_chat_teaching(conversation, marker, current, intent):
     if AIChatMessage.objects.filter(user=conversation.user, conversation_id=conversation.conversation_id,
                                     role='assistant', pk__gt=event.message_id, pk__lt=current.pk).exists():
         from .ulr_history import native_history_messages, scoped_history
-        recent = scoped_history(conversation.user, current, set(), include_workbench=True)
+        recent = scoped_history(conversation.user, current, include_workbench=True)
         state['project_dialogue'] = native_history_messages([
-            row for row in recent if not any(row[1:]) and not row[0].get('workbench_sources')])
+            row for row in recent if row[0]['pk'] > event.message_id and not any(row[1:]) and not row[0].get('workbench_sources') and not row[0].get('note_versions')])
     data = {'block': event.content['turn']['block'], 'intent': intent, 'unit': unit,
             'revision': event.pk, 'text': current.content if intent == 'reply' else ''}
     plan = plan_teaching(project, state, data, chat=True)

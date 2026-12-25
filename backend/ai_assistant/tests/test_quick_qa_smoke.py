@@ -1,5 +1,6 @@
 """Exercise quick reading turns through the regular XiaoYu endpoints."""
 import json
+from concurrent.futures import ThreadPoolExecutor
 from time import monotonic, sleep
 from unittest.mock import patch
 from uuid import uuid4
@@ -86,11 +87,13 @@ def test_quick_qa_prompt_and_tool_isolation(path, mode, auth_client, user, weekl
             }]}}]}
         return {'choices': [{'finish_reason': 'stop', 'message': {'content': '这里指对学习时间与内容的安排。'}}]}
 
+    # The polling receipt is visible before post-commit work closes its database connection.
     with caplog.at_level('INFO', logger='ai_engine.observability'), \
             patch('ai_engine.service.AIEngine.call_provider', side_effect=model), \
             patch('ai_assistant.services.runtime.ulr_runtime.execute_tool') as execute, \
             patch('ai_assistant.services.runtime.xiaoyu_turn.schedule_conversation_title'), \
-            patch('ai_assistant.services.runtime.xiaoyu_turn.extract_memories_async'):
+            patch('ai_assistant.services.runtime.xiaoyu_turn.extract_memories_async'), \
+            ThreadPoolExecutor(max_workers=1) as pool, patch('ai_assistant.utils._THREAD_POOL', pool):
         response = auth_client.post(path, body, format='json', HTTP_X_TRACE_ID=trace_id)
         assert response.status_code == 200
         if response.streaming:

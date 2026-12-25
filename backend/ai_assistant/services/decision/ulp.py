@@ -5,7 +5,7 @@ from datetime import timedelta
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
-POLICY = 'ulp-v7.7'
+POLICY = 'ulp-v7.8'
 
 
 def next_activity(checks, assisted, review=None, *, alternative=''):
@@ -54,13 +54,19 @@ def due_review(state, block=None, *, resume=False):
     return None
 
 
+def last_teaching_turn(state):
+    # The last visible reply may be an aside, a hint or a pause.
+    row = state['history'][-1]
+    return row.get('paused_task') or row['turn']
+
+
 def teaching_context(state, block_id, intent, text, evidence):
     blocks = state['blocks']
     block = blocks[block_id]
     history = state['history']
     prior = [row for row in history if row['turn']['block'] == block_id]
     options = {
-        'open': ['explain', 'contrast', 'simulate', 'diagnose'],
+        'open': ['explain', 'contrast', 'simulate', 'diagnose', 'verify', 'produce', 'consolidate'],
         'show': ['explain', 'contrast'],
         'try': ['verify'],
         'reply': ['feedback', 'diagnose', 'contrast', 'explain', 'simulate', 'produce', 'verify', 'consolidate'],
@@ -69,29 +75,22 @@ def teaching_context(state, block_id, intent, text, evidence):
     review = due_review(state, block_id) if intent in ('open', 'try') else None
     if review:
         allowed = ['verify']
-    elif intent == 'open':
-        result = evidence and evidence['result']
-        if result in ('gap', 'help'):
-            allowed = ['contrast', 'explain', 'diagnose']
-        elif result == 'unclear':
-            allowed = ['diagnose']
-        elif result == 'progress' and evidence['condition'] == 'assisted':
-            allowed = ['verify']
-        elif result == 'progress' or block['status'] in ('supported', 'recheck'):
-            allowed = ['verify', 'produce']
-        elif block['status'] == 'review' or state['requirements']['baseline_level'] == 'beginner':
-            allowed = ['explain', 'contrast', 'simulate']
     candidates = [block_id]
+    pending = None
     if intent == 'reply':
+        allowed.append('pause')
+        previous = last_teaching_turn(state)
+        if previous['block'] == block_id and previous['prompt']:
+            pending = previous
+            allowed.append('resume')
         candidates.extend(block['parents'] + block['children'])
     elif intent == 'show' and prior and prior[-1]['intent'] == 'show':
         candidates.extend(i for i in block['parents'] if blocks[i]['status'] != 'supported')
     return {'goal': state['goal'], 'requirements': state['requirements'], 'current': block_id,
             'allowed': allowed, 'request': intent, 'student': text, 'last_observation': evidence,
+            'pending_task': pending,
             'bridges': [v for v in state['bridges'].values() if v['from'] == block_id][:8],
             'recheck': {k: review[k] for k in ('criterion', 'prompt')} if review else None,
-            'recent': [{'student': row['text'], 'request': row['intent'], 'teacher': row['turn']}
-                       for row in history[-5:]],
             'candidates': [{**blocks[i], 'points': blocks[i]['points'][:6], 'pitfalls': blocks[i]['pitfalls'][:3]}
                            for i in candidates[:10]]}
 
@@ -99,10 +98,13 @@ def teaching_context(state, block_id, intent, text, evidence):
 def observation(state, intent, proposal, text):
     if intent == 'open':
         return None
-    previous = state['history'][-1]['turn']
+    previous = last_teaching_turn(state)
     if intent == 'show':
         return {'result': 'help', 'condition': 'assisted', 'focus': previous['prompt'] or previous['message']}
-    if intent != 'reply' or proposal['result'] == 'unobserved':
+    if proposal.get('task_relation', 'answer') != 'answer':
+        return None
+    quote = proposal.get('evidence_quote', '').strip()
+    if intent != 'reply' or proposal['result'] == 'unobserved' or not quote or quote not in text:
         return None
     # A verification turn records the conditions in the app, never a claim of mastery.
     condition = 'unknown'
@@ -110,12 +112,13 @@ def observation(state, intent, proposal, text):
         condition = 'assisted'
     elif previous['module'] == 'verify' and previous.get('aid') == 'none':
         condition = 'no_in_app_hint'
-    quote = proposal.get('evidence_quote', '').strip()
     return {'result': proposal['result'], 'condition': condition, 'focus': proposal['focus'],
-            'checked': condition == 'no_in_app_hint' and bool(quote and quote in text)}
+            'checked': condition == 'no_in_app_hint', 'quote': quote}
 
 
 def teach(state, proposal, context):
+    if proposal['module'] == 'resume':
+        return dict(last_teaching_turn(state))
     node = state['blocks'][proposal['block']]
     turn = {k: proposal[k] for k in ('module', 'block', 'message', 'prompt', 'aid', 'feedback', 'variation')}
     turn.update(title=node['title'], node=node['node'], status=node['status'])
@@ -135,10 +138,10 @@ def schedule_review(state, user_id, text, proposal, submitted_at):
     from quizzes.memorix.optimizer import W_INIT_D
     from quizzes.memorix.service import load_optimizer
 
-    task = state['history'][-1]['turn']
+    task = last_teaching_turn(state)
     quote = proposal.get('evidence_quote', '').strip()
     goal = task.get('retention_goal', '').strip()
-    if (task['module'] != 'verify' or task['aid'] != 'none' or not goal or not quote or quote not in text
+    if (proposal.get('task_relation', 'answer') != 'answer' or task['module'] != 'verify' or task['aid'] != 'none' or not goal or not quote or quote not in text
             or proposal['result'] not in ('gap', 'progress')):
         return None
     prior = state['reviews'].get(task['block'])

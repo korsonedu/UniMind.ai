@@ -194,6 +194,18 @@ def test_rejects_invalid_arguments_before_executor_runs():
     assert all(json.loads(outcome.result)["error"]["code"] == "invalid_arguments" for outcome in outcomes)
 
 
+def test_strict_tool_error_locates_unexpected_field_without_echoing_values():
+    definition = _tool_definition(parameters={"type": "object", "properties": {
+        "plan": {"type": "object", "properties": {"stages": {"type": "array"}}, "additionalProperties": False},
+    }})
+    executor = RecordingExecutor([definition])
+    coordinator = ToolRunCoordinator(executor, [definition], strict_arguments=True)
+    call = _tool_call(arguments={"plan": {"stages": [], "extra": "private value"}})
+    outcome, = coordinator.execute_batch([call], round_number=1)
+    assert not executor.calls and "private value" not in outcome.result
+    assert outcome.error["field"] == "$.plan.extra" and outcome.error["expected"] == ["stages"]
+
+
 def test_rejects_duplicate_tool_fields_in_json_and_dsml_before_execution():
     from ai_engine.service import AIEngine
 

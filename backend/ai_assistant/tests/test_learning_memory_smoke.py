@@ -83,6 +83,39 @@ def test_history_recall_ranks_relevant_old_messages_and_pages_within_project(set
 
 
 @pytest.mark.django_db
+def test_history_search_keeps_only_standalone_requests_in_the_active_restricted_chat(settings, user):
+    from ai_assistant.services.learning_recall import recall, read_learning_source
+
+    settings.UNIMIND_CONTENT_INSTITUTION_ID = 'global'
+    settings.UNIMIND_LEARNING_MEMORY_CONNECTORS = True
+    user.is_member = True
+    user.save(update_fields=['is_member'])
+    bot = Bot.objects.create(name='小宇')
+    project = ConversationProject.objects.create(user=user, name='Observation')
+    rooms = [Conversation.objects.create(user=user, bot=bot, project=project, conversation_id=uuid4()) for _ in range(2)]
+
+    def record(room, role='user', **metadata):
+        return AIChatMessage.objects.create(user=user, bot=bot, conversation_id=room.conversation_id,
+            role=role, content='Heron', metadata={'runtime_request_id': str(uuid4()), **metadata})
+
+    original = record(rooms[0])
+    for room in rooms:
+        record(room, notes_context_used=True, learning_recall_courses=[999999])
+        record(room, role='assistant')
+        record(room, note_attachments=[{'note_id': 7}])
+    record(rooms[1])
+    current = record(rooms[0])
+    record(rooms[0])
+    args = (project, user, 'conversation_history')
+    for result in (read_learning_source(*args, topic='Heron', current_message=current),
+                   read_learning_source(*args, topics=['Heron'], current_message=current),
+                   recall(project, user, 'Heron', current_message=current)):
+        assert [entry['source'] for entry in result['conversation']] == [f'message:{original.pk}']
+        assert result['course_dependencies'] == []
+    assert not read_learning_source(*args, topic='Heron')['conversation']
+
+
+@pytest.mark.django_db
 def test_multi_topic_history_returns_scoped_neighbors_and_unique_sources(settings, user, auth_client, django_user_model):
     settings.UNIMIND_CONTENT_INSTITUTION_ID = 'global'
     settings.UNIMIND_LEARNING_MEMORY_CONNECTORS = True

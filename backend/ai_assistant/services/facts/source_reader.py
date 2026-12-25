@@ -174,7 +174,17 @@ def _project_scope(project, learner, state, visible, messages):
     return rooms, messages, courses
 
 
+def independent_request(metadata):
+    # Only a native, text-only request can stand on its own when the answer loses a source.
+    return bool(metadata.get('runtime_request_id')) and metadata.keys() <= {
+        'runtime_request_id', 'trace_id', 'ui_language', 'rsi_sidecar', 'rsi_observations',
+    }
+
+
 def _readable_history(messages, visible, courses, current_message, include_practice):
+    if current_message is not None:
+        # A retry must see the same preceding turns, before the current request's own source flags.
+        messages = messages.exclude(conversation_id=current_message.conversation_id, pk__gte=current_message.pk)
     course_messages = messages.annotate(
         course_key=Cast(KeyTextTransform.from_lookup('metadata__course_context__course_id'), IntegerField()),
     )
@@ -192,7 +202,14 @@ def _readable_history(messages, visible, courses, current_message, include_pract
     )
     if not include_practice:
         history = history.exclude(conversation_id__in=messages.filter(metadata__learning_practice_used=True).values('conversation_id'))
-    return history.exclude(pk=current_message.pk) if current_message is not None else history
+    # A restricted room can still supply the author's own standalone requests in this chat.
+    if current_message and not history.filter(conversation_id=current_message.conversation_id).exists():
+        requests = messages.filter(conversation_id=current_message.conversation_id, role='user',
+                                   user_id=current_message.user_id, bot_id=current_message.bot_id,
+                                   metadata__has_key='runtime_request_id')
+        ids = [pk for pk, meta in requests.values_list('pk', 'metadata').iterator() if independent_request(meta)]
+        history = history | requests.filter(pk__in=ids)
+    return history
 
 
 def _current_sources(learner, row):
@@ -340,6 +357,15 @@ def read_learning_source(project, learner, source, topic='', offset=0, start_sec
         if course:
             return _read_course(course, learner, words, offset, start_seconds)
     if kind == 'message':
+        # In the active chat the author's independent text has no dependency on other
+        # exchanges in the room. Cross-chat, linked and assistant messages use the full scope.
+        if current_message and int(key) < current_message.pk:
+            request = messages.filter(pk=key, role='user', conversation_id=current_message.conversation_id,
+                                      user_id=current_message.user_id, bot_id=current_message.bot_id).first()
+            if request and independent_request(request.metadata):
+                entry = _message_record(request, offset, 4000, search_terms=[topic] if topic and not offset else ())
+                return {'source': source, 'conversation': [entry], 'next_offset': entry.get('next_offset'),
+                        'course_dependencies': [], 'practice_dependency': False}
         room = messages.filter(pk=key).values_list('conversation_id', flat=True).first()
         messages = messages.filter(conversation_id=room)
     if kind == 'conversation':
@@ -353,14 +379,14 @@ def read_learning_source(project, learner, source, topic='', offset=0, start_sec
         if topics is not None:
             entries = _history_evidence(history, learner, list(dict.fromkeys(value.strip() for value in topics)))
             return {'source': source, 'conversation': entries, 'next_offset': None,
-                    **_history_dependencies(messages, entries)}
+                    **_history_dependencies(history, entries)}
         if kind == 'message':
             row = history.filter(pk=key).first()
             if row and _current_sources(learner, row):
                 terms = [topic] if topic and not offset else ()
                 entries = [_message_record(row, offset, 4000, search_terms=terms)]
                 return {'source': source, 'conversation': entries, 'next_offset': entries[0].get('next_offset'),
-                        **_history_dependencies(messages, entries)}
+                        **_history_dependencies(history, entries)}
         else:
             if source == 'conversation_history':
                 matching, search_terms = _ranked_history(history, topic)
@@ -372,5 +398,5 @@ def read_learning_source(project, learner, source, topic='', offset=0, start_sec
                            if _current_sources(learner, row)]
                 return {'source': source, 'conversation': entries,
                         'next_offset': offset + HISTORY_PAGE_SIZE if len(rows) > HISTORY_PAGE_SIZE else None,
-                        **_history_dependencies(messages, entries)}
+                        **_history_dependencies(history, entries)}
     raise NotFound('找不到可读取的学习来源。')
