@@ -118,7 +118,7 @@ def run_collector(prompt, *, instruction, operation, name, schema, max_tokens, t
         check_active=check_active, description=description)
 
 
-def _within_request_budget(messages, tools, operation, max_tokens):
+def _within_request_budget(messages, tools, operation, max_tokens=0):
     if operation == 'assistant.chat.planner.ulp':
         from ai_engine.config import chat_input_budget, chat_tokens
         return chat_tokens([messages, tools]) <= chat_input_budget(operation, max_tokens)

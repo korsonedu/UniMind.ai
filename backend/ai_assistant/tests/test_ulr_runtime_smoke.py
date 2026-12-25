@@ -2682,7 +2682,8 @@ def test_ulr_stage_reasoning(auth_client, user, settings, task, message, route):
     if route == 'learning':
         request = provider.call_args
         instructions = ''.join(turn_context(request.args[0])['instructions'])
-        assert REASONING_CHECK in instructions and '【项目目标学习】' not in instructions
+        assert REASONING_CHECK in request.args[0][0]['content']
+        assert REASONING_CHECK not in instructions and '【项目目标学习】' not in instructions
         if '完整推导' in message:
             assert request.kwargs['max_tokens'] == 12288
         assert {t['function']['name'] for t in request.kwargs['tools']} == {'read_learning_source', 'find_learning_tools'}
