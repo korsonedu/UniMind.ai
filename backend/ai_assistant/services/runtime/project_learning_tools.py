@@ -31,6 +31,18 @@ def tool(name, description, schema):
     return {'type': 'function', 'function': {'name': name, 'description': description, 'parameters': schema}}
 
 
+# The first draft has no existing graph or resources. Bind the student's topic and project version on the server.
+_draft_stage = obj({k: v for k, v in stage['properties'].items() if k not in ('knowledge_nodes', 'sources')},
+                   ('id', 'title', 'outcome', 'task', 'prerequisites'))
+FIRST_PLAN_TOOL = tool('plan_learning_project', '按 plan_topic 提交首份待确认方案。目标和项目版本由服务端绑定。阶段体现具体学习成果。',
+    obj({'deadline': plan['properties']['deadline'],
+         'weekly_minutes': {**plan['properties']['weekly_minutes'],
+                            'description': '仅填写学生明确给出的每周分钟数，未说明填 0。'},
+         'stages': {**plan['properties']['stages'], 'items': _draft_stage},
+         'reason': text('简述安排依据，首个阶段的 task 将作为下一步。')},
+        ('deadline', 'weekly_minutes', 'stages', 'reason')))
+
+
 CURRENT_PROGRESS = 'current_progress'
 PROGRESS_STRATEGY_TOOL = tool('manage_learning_strategies',
     '用进展工具实际返回的 event_ref 绑定本轮观察。save 保留候选方法，review 核对以前试用的方法。'

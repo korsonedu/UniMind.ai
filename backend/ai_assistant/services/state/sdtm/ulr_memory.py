@@ -20,7 +20,7 @@ def scoped_conditions(memory):
     # Unknown slots with no visible claims can belong to another project. Even their keys stay private.
     visible = {row['id'] for row in memory.get('resolution', {}).get('claims', ()) if row['evidence']}
     unavailable = [item for item in memory.get('unavailable', ()) if item['id'] in visible]
-    items = [{key: item[key] for key in ('key', 'value', 'memory_type', 'source_message_id', 'scope_project_id')
+    items = [{key: item[key] for key in ('key', 'value', 'memory_type', 'source', 'source_message_id', 'scope_project_id')
               if key in item} for item in memory['items']
              if item.get('scope_project_id') or item['memory_type'] in ('preference', 'interaction')]
     return {'items': items, 'unavailable': unavailable} if items or unavailable else {}

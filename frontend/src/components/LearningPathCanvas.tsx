@@ -653,7 +653,7 @@ export function LearningPathCanvas({ workspace, messages, conversationId, onOpen
           </details>}
           {!proposal && project.memory_connectors &&
             <LearningMemorySources key={`sources:${project.project_id}`} projectId={project.project_id} />}
-          {!proposal && !stages.length && !project.instructions.trim() && <details className="um-path-sample">
+          {!mobile && !proposal && !stages.length && !project.instructions.trim() && <details className="um-path-sample">
             <summary>{t('体验函数基础样板')}</summary><button className="um-agent-button" disabled={busy} onClick={() => void setupSample()}>{t('接入样板')}</button>
           </details>}
         </>}

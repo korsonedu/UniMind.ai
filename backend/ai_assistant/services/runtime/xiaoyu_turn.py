@@ -36,6 +36,7 @@ from users.learning import ChatConversationBusy, confirm_ai_call, finish_ai_call
 from users.models import AIUsageReservation
 from ai_assistant.services.dsh_runtime import DshUnavailable, run_site_action, site_request_lock, quota_write_lock
 from ai_assistant.services.views.stream import action_events
+from school_system.exception_handlers import _extract_message
 from ai_assistant.services.facts.course_context import (
     course_context_text, course_visual_messages, require_current_transcript_sources, transcript_source,
 )
@@ -111,8 +112,9 @@ def task_context_data(user, claims, message, *, history_limit, reauthorize=False
     note_versions = [(source['note_id'], source['version']) for source in sources]
     scope = {}
     if reauthorize:
-        recent = scoped_history(user, current, set(note_versions))[-history_limit:]
+        recent = scoped_history(user, current)[-history_limit:]
         history = [row for row, *_ in recent]
+        history_notes = set(note_versions).union(*(row.pop('note_versions', ()) for row in history))
         course_ids = {course['course_id']} if course else set()
         transcripts = {transcript_source(course)} if course else set()
         transcripts.update(*(refs for _, _, _, _, refs in recent))
@@ -121,7 +123,7 @@ def task_context_data(user, claims, message, *, history_limit, reauthorize=False
             'courses': sorted(course_ids.union(*(ids for _, ids, *_ in recent))),
             'question_answers': sorted(set().union(*(ids for _, _, ids, *_ in recent))),
             'practice_reviews': sorted(set().union(*(refs for _, _, _, refs, _ in recent))),
-            'notes': note_versions, 'selection': bool(current.metadata.get('note_selection')),
+            'notes': sorted(history_notes), 'selection': bool(current.metadata.get('note_selection')),
             'transcripts': sorted(transcripts),
         }
     else:
@@ -397,6 +399,9 @@ def complete_turn(request, bot, conversation_id, message, emit, *, course_contex
                 if not AIUsageReservation.objects.filter(pk=reservation.pk, status='pending', attempt_id=reservation.attempt_id).exists():
                     raise DshUnavailable('本轮运行已失效，请恢复当前请求。')
                 if ulr or handoff:
+                    from ai_assistant.services.runtime.ulr_history import require_note_versions
+                    require_note_versions(user, current.bot_id, current.conversation_id,
+                                          {tuple(ref) for ref in context_sources.get('notes', ())})
                     transcripts = {tuple(source) for source in context_sources.get('transcripts', ())}
                     if course_context:
                         transcripts.add(transcript_source(course_context))
@@ -452,9 +457,10 @@ def complete_turn(request, bot, conversation_id, message, emit, *, course_contex
                     if card:
                         cards.append(card)
                 if teaching:
-                    from .ulp_teach import teaching_marker
+                    from .ulp_teach import teaching_marker, teaching_sources
                     teaching_event = teaching[1](conversation, reservation.request_id, current.timestamp)
                     metadata['ulp'] = teaching_marker(teaching_event)
+                    context_sources.update(teaching_sources(teaching_event))
                 stored_metadata = {**metadata, 'ulr_context_sources': context_sources} if context_sources is not None else metadata
                 if ulr:
                     stored_metadata['ulr_continuation'] = context_sources.pop('continuation', {})
@@ -521,7 +527,7 @@ def complete_turn(request, bot, conversation_id, message, emit, *, course_contex
                 if saved is not None:
                     failure = None
                     if isinstance(exc, Exception):
-                        error = str(exc.detail) if isinstance(exc, APIException) else '本轮执行失败，未扣除问答额度，请重新发送。'
+                        error = _extract_message(exc.detail) if isinstance(exc, APIException) else '本轮执行失败，未扣除问答额度，请重新发送。'
                         failure = {
                             'done': True, 'is_error': True, 'full_content': error,
                             **({'learning_failure': saved['learning_failure']} if saved.get('learning_failure') else {})}

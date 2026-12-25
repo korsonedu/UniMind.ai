@@ -135,6 +135,93 @@ class GraphTeachingSmoke(APITestCase):
             self.assertIn(term, prompt)
         self.assertNotIn('from django', prompt)
 
+    def test_feedback_and_followup_are_independent_but_verification_needs_a_task(self):
+        from unittest.mock import patch
+        from ai_assistant.services.runtime.ulp_teach import TeachingUnavailable, propose_turn
+
+        context = {'request': 'reply', 'candidates': [{'id': 1}], 'allowed': ['contrast', 'verify'], 'bridges': [],
+                   'recent': [], 'recheck': None}
+        answer = {'module': 'contrast', 'block': 1, 'message': '同样是十人，分母不同，占比不同。',
+                  'prompt': '', 'aid': 'none', 'feedback': 'end', 'result': 'unobserved', 'focus': '',
+                  'variation': '分母', 'criterion': '正确选择分母', 'bridge_id': 0, 'retention_goal': '', 'evidence_quote': ''}
+        with patch('ai_assistant.services.runtime.ulp_teach.model_provider_configured', return_value=True), \
+                patch('ai_engine.service.AIEngine.structured_output', return_value=answer):
+            self.assertEqual(propose_turn(context)['prompt'], '')
+            answer['prompt'] = '那换成二十人呢？'
+            self.assertEqual(propose_turn(context)['prompt'], answer['prompt'])
+            answer['module'] = 'verify'
+            self.assertEqual(propose_turn(context)['prompt'], answer['prompt'])
+            answer['prompt'] = ''
+            with self.assertRaises(TeachingUnavailable):
+                propose_turn(context)
+
+    def test_complete_dialogue_is_not_a_grade_or_an_incomplete_tool_call(self):
+        from unittest.mock import patch
+        from ai_assistant.services.runtime.ulp_teach import TeachingUnavailable, propose_turn
+        context = {'request': 'reply', 'current': 1, 'candidates': [{'id': 1}], 'allowed': ['feedback'],
+                   'pending_task': {'prompt': '原题'}, 'bridges': [], 'recheck': None}
+        reply = {'finish_reason': 'stop', 'message': {'content': 'May I see your reservation?'}}
+        with patch('ai_assistant.services.runtime.ulp_teach.model_provider_configured', return_value=True), \
+                patch('ai_assistant.services.ulr_config.standalone_ulr', return_value=True), \
+                patch('ai_engine.service.AIEngine.call_provider', return_value={'choices': [reply]}):
+            result = propose_turn(context)
+            self.assertEqual(result['result'], 'unobserved')
+            self.assertTrue(result['interrupted'])
+            reply['finish_reason'] = 'length'
+            with self.assertRaises(TeachingUnavailable):
+                propose_turn(context)
+            reply['finish_reason'] = 'stop'
+            reply['message']['content'] = '{"module": "verify"'
+            with self.assertRaises(TeachingUnavailable):
+                propose_turn(context)
+
+    def test_pause_preserves_task_and_observations_need_student_evidence(self):
+        from ai_assistant.services.decision.ulp import observation, teach
+        from ai_assistant.views_ulp import teaching_page
+        task = {'block': 1, 'module': 'verify', 'aid': 'none', 'prompt': '哪个更大？', 'criterion': '比较面积'}
+        state = {'history': [{'paused_task': task, 'turn': {'block': 1, 'module': 'pause', 'prompt': ''}}]}
+        state.update(unit='test', revision=2, blocks={1: {'source': '提示', 'parents': [], 'children': []}})
+        page = teaching_page(state, 1, resume=True).data
+        self.assertIsNone(page['source'])
+        self.assertEqual(page['history'], [])
+        self.assertEqual(teach(state, {'module': 'resume'}, {}), task)
+        answer = {'result': 'progress', 'evidence_quote': '左边', 'focus': '比较面积'}
+        self.assertIsNone(observation(state, 'reply', answer, '先不答'))
+        self.assertTrue(observation(state, 'reply', answer, '我选左边')['checked'])
+
+    def test_hint_pause_resume_and_source_withdrawal(self):
+        from unittest.mock import patch
+        from ai_assistant.services.facts.ulp import write_event
+        from ai_assistant.services.runtime.ulp_teach import commit_teaching, plan_teaching
+        from ai_assistant.services.state.ulp import teaching_history, teaching_state
+        from knowledge_builder.models import KnowledgeTreeBuild, SourceAlignment
+
+        user = User.objects.create_user(username='lesson_context')
+        project = ConversationProject.objects.create(user=user, name='练习')
+        build = KnowledgeTreeBuild.objects.create(project=project, created_by=user, subject='占比', status='COMPLETED')
+        block = build.blocks.create(code='A', short_title='整体')
+        source = ProjectSource.objects.create(project=project, user=user, source_type='text', title='日志', status='ready')
+        chunk = ProjectSourceChunk.objects.create(source=source, chunk_index=0, content='原始记录')
+        SourceAlignment.objects.create(build=build, block=block, project_source=source, source_chunk=chunk,
+                                       excerpt_quote=chunk.content, is_verified=True)
+        task = {'block': block.pk, 'module': 'verify', 'message': '原始记录', 'prompt': '确定分母', 'aid': 'none'}
+        data = {'unit': teaching_state(project, build.pk)['unit'], 'block': block.pk, 'intent': 'reply', 'text': '我想自己做'}
+        write_event(project, 'ulp_activity', {**data, 'action': 'teach', 'turn': task, 'source_refs': {}})
+        for text, module, relation in [('提示一下', 'explain', 'help'), ('先停', 'pause', 'aside'), ('继续原题', 'resume', 'aside')]:
+            state = teaching_state(project, build.pk)
+            proposal = {**task, 'module': module, 'task_relation': relation, 'prompt': '', 'variation': '',
+                        'feedback': 'end', 'result': 'unobserved', 'message': '结合原始记录。'}
+            with patch('ai_assistant.services.runtime.ulp_teach.propose_turn', return_value=proposal):
+                plan = plan_teaching(project, state, {**data, 'text': text})
+            event = commit_teaching(project, state, state, {**data, 'text': text}, plan, text, timezone.now())
+            self.assertIsNone(event.content['observation'])
+        self.assertEqual(event.content['turn'], {**task, 'aid': 'clue'})
+        source.is_selected = False
+        source.save(update_fields=['is_selected'])
+        state = teaching_state(project, build.pk)
+        self.assertNotIn('原始记录', str(state['history'][-1]))
+        self.assertEqual(next(teaching_history(project, state))['text'], '继续原题')
+
     def test_graph_teaching(self):
         from unittest.mock import patch
         from knowledge_builder.models import KnowledgeTreeBuild, BlockEdge
@@ -169,7 +256,8 @@ class GraphTeachingSmoke(APITestCase):
         with patch('ai_assistant.services.runtime.ulp_teach.propose_turn') as generate:
             generate.return_value = {'block': a.pk, 'module': 'contrast', 'message': '比较两种光源。',
                                      'prompt': '哪个更大？', 'variation': '面积', 'aid': 'partial',
-                                     'feedback': 'step', 'result': 'gap', 'focus': '混淆了光源大小与距离'}
+                                     'feedback': 'step', 'result': 'gap', 'focus': '混淆了光源大小与距离',
+                                     'evidence_quote': '光源变大了'}
             reply = {**payload, 'intent': 'reply', 'text': '光源变大了', 'revision': page['revision']}
             page = self.client.post(url, reply, format='json').data
             self.assertEqual(page['block'], a.pk)
@@ -179,7 +267,8 @@ class GraphTeachingSmoke(APITestCase):
             context = generate.call_args.args[0]
             self.assertEqual(context['last_observation']['condition'], 'assisted')
             self.assertEqual(context['last_observation']['result'], 'gap')
-            self.assertNotIn('verify', context['allowed'])
+            self.assertIn('verify', context['allowed'])
+            self.assertIn('explain', context['allowed'])
 
         from ai_assistant.models import AIChatMessage, Bot, Conversation
         from ai_assistant.services.runtime.ulp_teach import plan_chat_teaching

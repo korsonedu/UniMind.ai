@@ -14,7 +14,7 @@ from users.feature_access import has_learning_feature
 from users.permissions import IsMember
 from users.workspaces.access import membership_for
 from .models import ConversationProject, ProjectLearningEvent
-from .services.decision.ulp import POLICY, due_review, next_activity
+from .services.decision.ulp import POLICY, due_review, last_teaching_turn, next_activity
 from .services.facts.ulp import check_answers, write_event
 from .services.state.project_state import LearningConflict
 from .services.state.ulp import MATERIALS, UNIT, read_unit, records, readable_chunks, reading_unit, teaching_state
@@ -221,11 +221,11 @@ class TurnInput(serializers.Serializer):
     revision = serializers.IntegerField(min_value=0)
     block = serializers.IntegerField(min_value=1)
     intent = serializers.ChoiceField(choices=['open', 'show', 'try', 'reply'])
-    text = serializers.CharField(max_length=1600, allow_blank=True, default='')
+    text = serializers.CharField(allow_blank=True, default='')
 
 
 def resume_review(state, block):
-    if state['history'] and state['history'][-1]['turn']['module'] == 'verify':
+    if state['history'] and last_teaching_turn(state)['module'] == 'verify':
         return None
     return due_review(state, block, resume=True)
 
@@ -246,13 +246,15 @@ def teaching_page(state, block_id=None, *, resume=False):
 
     turn = visible(last) if not review and last and last['block'] == block_id else None
 
+    verifying = turn and last_teaching_turn(state)['module'] == 'verify'
+
     def links(direction):
         return [{'id': i, 'title': state['blocks'][i]['title']} for i in block[direction]]
 
     return Response({'unit': state['unit'], 'revision': state['revision'], 'turn': turn, 'block': block_id,
                      'parents': links('parents'), 'children': links('children'),
-                     'source': block['source'] if turn and turn['module'] != 'verify' else None,
-                     'history': [] if turn and turn['module'] == 'verify' else [
+                     'source': block['source'] if turn and not verifying else None,
+                     'history': [] if verifying else [
                          {'text': h['text'], 'turn': visible(h['turn'])} for h in history]})
 
 

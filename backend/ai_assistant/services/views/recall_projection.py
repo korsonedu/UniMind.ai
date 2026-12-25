@@ -93,8 +93,8 @@ def recall(project, learner, topic='', *, current_message=None, include_notes=Tr
     } for row in _matching(notes, words, 'title', 'content').order_by('-updated_at', '-pk')[:5]] if include_notes else []
 
     include_practice = (include_workspace_checkpoints or not project) and has_learning_feature(learner, 'quiz.exam')
-    history, search_terms = _ranked_history(
-        _readable_history(messages, visible, courses, current_message, include_practice), topic)
+    readable = _readable_history(messages, visible, courses, current_message, include_practice)
+    history, search_terms = _ranked_history(readable, topic)
     reply_rows = [_message_record(row, search_terms=search_terms) for row in history[:HISTORY_PAGE_SIZE]
                   if _current_sources(learner, row)]
 
@@ -145,5 +145,5 @@ def recall(project, learner, topic='', *, current_message=None, include_notes=Tr
         from ai_assistant.services.facts.learning_practice_memory import recent_practice
         result['practice_sources'] = list(recent_practice(learner, words))
     if current_message is not None and reply_rows:
-        result.update(_history_dependencies(messages, reply_rows))
+        result.update(_history_dependencies(readable, reply_rows))
     return result

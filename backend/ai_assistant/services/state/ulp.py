@@ -99,6 +99,17 @@ def read_unit(project, index, unit=UNIT):
     }
 
 
+def visible_teaching_event(data, state):
+    refs = data.get('source_refs')
+    if (refs is None and not state['legacy_sources']) or (
+            refs is not None and all(state['source_refs'].get(key) == ref for key, ref in refs.items())):
+        return data
+    # Keep the learner's own words and the event cursor, never the withdrawn answer or its derivatives.
+    return {'intent': data['intent'], 'text': data['text'], 'withheld': True, 'turn': {
+        'block': data['turn']['block'], 'module': 'feedback', 'message': '这条历史讲解的资料依据已无法核实。',
+        'prompt': '', 'aid': 'none', 'feedback': 'end', 'variation': ''}}
+
+
 def teaching_state(project, build_id):
     """Project-owned ready blocks, active path evidence and the last teaching exchange."""
     from django.db.models import F
@@ -129,12 +140,15 @@ def teaching_state(project, build_id):
                 'step__block_id', 'atom__name', 'atom__key_elements', 'atom__common_misconceptions'):
         blocks[pk]['points'].extend(str(v) for v in elements or [name])
         blocks[pk]['pitfalls'].extend(str(v) for v in pitfalls or [])
-    for pk, quote, title, label, content in build.source_alignments.filter(
+    refs = {}
+    for pk, quote, title, label, content, source_id, updated in build.source_alignments.filter(
             block_id__in=blocks, is_verified=True, source_chunk__in=readable_chunks(project),
             project_source_id=F('source_chunk__source_id')).exclude(excerpt_quote='').values_list(
-                'block_id', 'excerpt_quote', 'project_source__title', 'locator', 'source_chunk__content'):
+                'block_id', 'excerpt_quote', 'project_source__title', 'locator', 'source_chunk__content',
+                'project_source_id', 'project_source__updated_at'):
         if not blocks[pk]['source'] and quote in content:
             blocks[pk]['source'] = {'title': title, 'locator': label, 'quote': quote[:700]}
+            refs[str(pk)] = [str(source_id), updated.isoformat(), sha256(quote.encode()).hexdigest()]
     for a, b in build.block_edges.filter(is_retained=True, edge_kind='unidirectional').values_list('from_block_id', 'to_block_id'):
         if a in blocks and b in blocks:
             blocks[a]['children'].append(b)
@@ -150,26 +164,38 @@ def teaching_state(project, build_id):
     scope = f'ulp-live:{build.pk}:{build.version}'
     events = records(project, {'version': scope}).exclude(content__has_key='conversation_id', message__isnull=True)
     recent = list(events.reverse()[:12])
+    scope_info = {'source_refs': refs, 'legacy_sources': bool(refs) or build.source_alignments.exists()}
     reviews = {}
-    for review in events.filter(content__review__block__isnull=False).values_list('content__review', flat=True):
-        if review['block'] in blocks:
+    for data in events.filter(content__review__block__isnull=False).values_list('content', flat=True):
+        review = visible_teaching_event(data, scope_info).get('review')
+        if review and review['block'] in blocks:
             reviews[review['block']] = review
     suggested = next((pk for rec in graph.get('recommendations', []) for pk, n in nodes.items()
                       if pk in blocks and rec['node_id'] == n['id']), None)
     entry = next((i for i, block in blocks.items() if block['entry']), next(iter(blocks)))
-    return {'unit': scope, 'version': version, 'goal': build.subject,
+    return {**scope_info, 'unit': scope, 'version': version, 'goal': build.subject,
             'requirements': {k: build.requirements.get(k) for k in ('baseline_level', 'intent_mode', 'custom_note')},
             'blocks': blocks, 'suggested': suggested or entry, 'bridges': bridges, 'reviews': reviews,
             'last_at': recent[0].created_at if recent else None,
             'deadline': learning.plan.get('deadline') if aligned and learning.planning_enabled else None,
-            'history': [r.content for r in reversed(recent)], 'revision': recent[0].pk if recent else 0}
+            'history': [visible_teaching_event(r.content, scope_info) for r in reversed(recent)],
+            'revision': recent[0].pk if recent else 0}
 
 
-def block_evidence(project, unit, block):
+def teaching_history(project, state):
+    events = records(project, {'version': state['unit']}).filter(pk__lte=state['revision']).exclude(
+        content__has_key='conversation_id', message__isnull=True)
+    for data in events.reverse().values_list('content', flat=True).iterator(chunk_size=32):
+        yield visible_teaching_event(data, state)
+
+
+def block_evidence(project, state, block):
     # A reply belongs to the task the learner saw, even when the next turn changes blocks.
-    return records(project, {'version': unit}).filter(
-        content__block=block, content__observation__result__in=['gap', 'progress', 'unclear', 'help'],
-    ).values_list('content__observation', flat=True).last()
+    row = records(project, {'version': state['unit']}).filter(
+        pk__lte=state['revision'], content__block=block,
+        content__observation__result__in=['gap', 'progress', 'unclear', 'help'],
+    ).exclude(content__has_key='conversation_id', message__isnull=True).values_list('content', flat=True).last()
+    return visible_teaching_event(row, state) if row else {}
 
 
 def teaching_progress(project, build_id, deadline):

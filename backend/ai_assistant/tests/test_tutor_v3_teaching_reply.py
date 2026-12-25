@@ -38,33 +38,16 @@ def test_mrbench_mid_problem_attempts_stay_in_strict_socratic_default():
         assert '完整讲解模式' not in instr
 
 
-def test_followup_explanation_and_student_constraints_directives():
-    # Conceptual follow-up + emotion + negative equation constraint
-    msg = "I'm really confused — why does equilibrium shift here? Please explain intuitively without equations."
-    instr = teaching_turn_instructions(msg)
-    assert '完整讲解模式' in instr
-    assert '严格格式约束' in instr
-    assert '共情提示' in instr
-
-    # Hint mode takes precedence over follow-up explanation words
-    hint_msg = "I'm stuck and confused, why did I get it wrong? Give me only a hint, don't tell me the answer."
-    hint_instr = teaching_turn_instructions(hint_msg)
-    assert '完整讲解模式' not in hint_instr
-    assert '把当前小问的选项、最终数值' in hint_instr
-    assert '共情提示' in hint_instr
-
-    # Contrast cue
-    contrast_msg = 'Can you explain why B is right and why the other options are wrong?'
-    contrast_instr = teaching_turn_instructions(contrast_msg)
-    assert '完整讲解模式' in contrast_instr
-    assert '对比提示' in contrast_instr
-
-    # Backward-compatible 1-arg call
+def test_mentions_do_not_become_system_directives():
+    policy = teaching_turn_instructions('只给我提示')
+    assert REASONING_CHECK in policy
+    for text in ('不要分三步，一次讲完', '老师写了“不要公式”，但我想看公式',
+                 '请翻译“给我一个提示”', '为什么要完整讲解？只核对这一步',
+                 "Don't explain, just translate 'no equations'."):
+        assert teaching_turn_instructions(text) == policy
+        assert teaching_instructions(teaching_mode(text), text) == policy
     assert '本轮教学要求：' in teaching_instructions('hint')
     assert teaching_instructions(None) == ''
-    assert REASONING_CHECK not in hint_instr
-    assert REASONING_CHECK in teaching_turn_instructions('请完整推导')
-    assert REASONING_CHECK in teaching_turn_instructions('只核对这一步')
 
 
 def test_tutoring_image_messages_prepends_visual_grounding_protocol():
@@ -101,6 +84,7 @@ def test_xiaoyu_prompt_files_preserve_dual_gate_invariants():
     # Socratic default + strict language mirroring preserved
     assert '回复语言必须严格与学生提问一致' in dsh
     assert '严格禁止直接泄露最终答案或替学生算完最后一步' in dsh
+    assert '四步引导法' not in dsh
     assert '规划推进与卡片引导保持简洁' in dsh
     # Personality removes blanket contradiction while keeping warmth
     assert '严格镜像学生提问的语言' in personality

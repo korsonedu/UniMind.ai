@@ -207,6 +207,13 @@ def validate_declared_arguments(schema, arguments):
         rule = error.validator
         if rule == 'required':
             field += '.' + next(name for name in error.validator_value if name not in error.instance)
+        if rule == 'additionalProperties' and not error.schema.get('patternProperties'):
+            allowed = list(error.schema.get('properties', {}))
+            extra = next((key for key in error.instance if key not in allowed), '')
+            if re.fullmatch(r'[A-Za-z_][A-Za-z_0-9]{0,63}', extra):
+                field += '.' + extra
+            return {'code': 'invalid_arguments', 'message': f'{field} 包含未声明的字段，请只提交允许的字段。',
+                    'field': field, 'rule': rule, 'expected': allowed}
         return {'code': 'invalid_arguments', 'message': f'{field} 未通过工具参数校验。', 'field': field, 'rule': rule,
                 **({'expected': error.validator_value} if rule in ('minimum', 'maximum', 'enum', 'type') else {})}
     return None
