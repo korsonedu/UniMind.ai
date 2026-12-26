@@ -186,6 +186,13 @@ class GraphTeachingSmoke(APITestCase):
             self.assertIn('只解释半影', sent)
             self.assertNotIn('旧题', sent)
             self.assertNotIn('practice_relation', generate.call_args.kwargs['schema']['properties'])
+            check = dict(observation={'focus': '能判断光源方向'}, source_refs={'2': ['visible', 'v', 'digest']})
+            history = [dict(text='长文' * 20000, intent='reply', turn={})]
+            propose_turn(context, history=history, used=used, previous_check=check)
+            sent = generate.call_args.kwargs['messages'][-1]['content']
+            self.assertIn('能判断光源方向', sent)
+            self.assertNotIn('长文', sent)
+            self.assertEqual(used, check['source_refs'])
 
     def test_complete_dialogue_is_not_a_grade_or_an_incomplete_tool_call(self):
         from unittest.mock import patch
@@ -264,12 +271,14 @@ class GraphTeachingSmoke(APITestCase):
         from ai_assistant.services.facts.ulp import write_event
         from ai_assistant.services.runtime.ulp_teach import commit_teaching, plan_teaching
         from ai_assistant.services.state.ulp import teaching_history, teaching_state
-        from knowledge_builder.models import KnowledgeTreeBuild, SourceAlignment
+        from knowledge_builder.models import BlockEdge, KnowledgeTreeBuild, SourceAlignment
 
         user = User.objects.create_user(username='lesson_context')
         project = ConversationProject.objects.create(user=user, name='练习')
         build = KnowledgeTreeBuild.objects.create(project=project, created_by=user, subject='占比', status='COMPLETED')
         block = build.blocks.create(code='A', short_title='整体')
+        parent = build.blocks.create(code='B', short_title='分数')
+        BlockEdge.objects.create(build=build, from_block=parent, to_block=block, edge_kind='unidirectional')
         source = ProjectSource.objects.create(project=project, user=user, source_type='text', title='日志', status='ready')
         chunk = ProjectSourceChunk.objects.create(source=source, chunk_index=0, content='原始记录')
         SourceAlignment.objects.create(build=build, block=block, project_source=source, source_chunk=chunk,
@@ -277,20 +286,36 @@ class GraphTeachingSmoke(APITestCase):
         task = {'block': block.pk, 'module': 'verify', 'message': '原始记录', 'prompt': '确定分母', 'aid': 'none'}
         data = {'unit': teaching_state(project, build.pk)['unit'], 'block': block.pk, 'intent': 'reply', 'text': '我想自己做'}
         write_event(project, 'ulp_activity', {**data, 'action': 'teach', 'turn': task, 'source_refs': {}})
-        for text, module, relation in [('提示一下', 'explain', 'help'), ('先停', 'pause', 'aside'), ('继续原题', 'resume', 'aside')]:
+        for text, module, relation in [('先用别的例子讲分数', 'explain', 'help'), ('提示一下', 'explain', 'help'),
+                                       ('先停', 'pause', 'aside'), ('继续原题', 'resume', 'aside')]:
             state = teaching_state(project, build.pk)
             proposal = {**task, 'module': module, 'task_relation': relation, 'prompt': '', 'variation': '',
                         'feedback': 'end', 'result': 'unobserved', 'message': '结合原始记录。'}
+            if text == '先用别的例子讲分数':
+                proposal.update(block=parent.pk, aid='partial')
             with patch('ai_assistant.services.runtime.ulp_teach.propose_turn', return_value=proposal):
                 plan = plan_teaching(project, state, {**data, 'text': text})
             event = commit_teaching(project, state, state, {**data, 'text': text}, plan, text, timezone.now())
+            self.assertEqual(plan[0]['pending_task']['prompt'], task['prompt'])
+            self.assertEqual(event.content['turn']['block'], block.pk)
             self.assertIsNone(event.content['observation'])
-        self.assertEqual(event.content['turn'], {**task, 'aid': 'clue'})
+        self.assertEqual(event.content['turn'], {**task, 'aid': 'partial'})
+        state = teaching_state(project, build.pk)
+        solution = {**proposal, 'module': 'explain', 'task_relation': 'solution', 'message': '分母是总数。'}
+        data = {**data, 'text': '直接讲答案'}
+        with patch('ai_assistant.services.runtime.ulp_teach.propose_turn', return_value=solution):
+            plan = plan_teaching(project, state, data)
+        event = commit_teaching(project, state, state, data, plan, 'solution', timezone.now())
+        self.assertNotIn('paused_task', event.content)
+        self.assertEqual(event.content['turn']['aid'], 'demo')
+        self.assertIsNone(event.content['observation'])
         source.is_selected = False
         source.save(update_fields=['is_selected'])
         state = teaching_state(project, build.pk)
         self.assertNotIn('原始记录', str(state['history'][-1]))
-        self.assertEqual(next(teaching_history(project, state))['text'], '继续原题')
+        history = teaching_history(project, state)
+        self.assertEqual(next(history)['text'], '直接讲答案')
+        self.assertEqual(next(history)['text'], '继续原题')
 
     def test_progress_uses_only_visible_evidence(self):
         from knowledge_builder.models import KnowledgeTreeBuild, SourceAlignment
@@ -312,14 +337,34 @@ class GraphTeachingSmoke(APITestCase):
         attempt = project.learning_events.create(kind='ulp_activity', content=dict(data, source_refs=state['source_refs'],
             observation=dict(result='progress', condition='no_in_app_hint', checked=True)))
         self.assertEqual(teaching_progress(project, build.pk, None)[block]['ulp'], 'applied')
+        # A guided attempt and another request for help cannot erase a completed variation.
+        project.learning_events.create(kind='ulp_activity', content=dict(data, source_refs={},
+            observation=dict(result='progress', condition='assisted', checked=False)))
+        project.learning_events.create(kind='ulp_activity', content=dict(data, source_refs={}, intent='show',
+            observation=dict(result='help', condition='assisted')))
+        state = teaching_state(project, build.pk)
+        evidence = block_evidence(project, state, block)
+        self.assertEqual(evidence['observation']['result'], 'progress')
+        self.assertEqual(evidence['observation']['condition'], 'assisted')
+        self.assertEqual(evidence['previous_check']['source_refs'], state['source_refs'])
+        progress = teaching_progress(project, build.pk, None)[block]
+        self.assertEqual(progress['ulp'], 'applied')
+        self.assertEqual(progress['ulp_observation']['event_id'], attempt.pk)
         source.is_selected = False
         source.save(update_fields=['is_selected'])
         state = teaching_state(project, build.pk)
-        self.assertEqual(block_evidence(project, state, block)['observation']['result'], 'gap')
+        evidence = block_evidence(project, state, block)
+        self.assertFalse(evidence['previous_check'])
+        self.assertEqual(evidence['observation']['condition'], 'assisted')
         self.assertEqual(teaching_progress(project, build.pk, None)[block]['ulp'], 'practice')
         attempt.content.update(conversation_id='removed', source_refs={})
         attempt.save(update_fields=['content'])
         self.assertEqual(teaching_progress(project, build.pk, None)[block]['ulp'], 'practice')
+        self.assertFalse(block_evidence(project, teaching_state(project, build.pk), block)['previous_check'])
+        for result, expected in [('progress', 'applied'), ('gap', 'practice')]:
+            project.learning_events.create(kind='ulp_activity', content=dict(data, source_refs={},
+                observation=dict(result=result, condition='no_in_app_hint', checked=True)))
+            self.assertEqual(teaching_progress(project, build.pk, None)[block]['ulp'], expected)
 
     def test_graph_teaching(self):
         from unittest.mock import patch

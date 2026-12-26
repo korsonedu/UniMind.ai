@@ -65,14 +65,14 @@ def _verify_work(result, context):
     return result
 
 
-def propose_turn(context, *, history=(), used=None, review_refs=None):
+def propose_turn(context, *, history=(), used=None, review_refs=None, previous_check=None):
     operation = 'assistant.chat.planner.ulp'
     if not model_provider_configured(operation):
         raise TeachingUnavailable('当前服务未配置教学模型。')
     fields = {}
     if context.get('pending_task'):
         fields = {
-            'task_relation': {'type': 'string', 'enum': ['answer', 'help', 'aside', 'leave']},
+            'task_relation': {'type': 'string', 'enum': ['answer', 'help', 'solution', 'aside', 'leave']},
             'followup': {'type': 'string', 'enum': ['none', 'requested', 'agreed', 'clarify'],
                          'description': '新任务的依据。仅作答或复述填 none。学生要求练习或继续填 requested，已约定连续练习填 agreed，回答当前问题必须澄清才填 clarify。'},
         }
@@ -128,9 +128,20 @@ def propose_turn(context, *, history=(), used=None, review_refs=None):
         teacher = {} if row.get('withheld') else row['turn']
         item = {'student': row['text'], 'request': row['intent'],
                 'teacher': {k: teacher[k] for k in ('block', 'module', 'message', 'prompt', 'aid', 'feedback') if k in teacher}}
-        remaining -= chat_tokens(json.dumps(item, ensure_ascii=False)) + 2
-        if remaining < 0:
+        cost = chat_tokens(json.dumps(item, ensure_ascii=False)) + 2
+        # Preserve the newest complete exchange before adding an older assessment.
+        if not recent and previous_check:
+            obs = previous_check['observation']
+            extra = {'previous_check': {k: obs[k] for k in ('result', 'focus', 'quote') if k in obs}}
+            size = chat_tokens(json.dumps(extra, ensure_ascii=False))
+            reserved = cost if cost <= remaining else 0
+            if size <= remaining - reserved:
+                context.update(extra)
+                remaining -= size
+                used.update(previous_check['source_refs'])
+        if cost > remaining:
             break
+        remaining -= cost
         used.update(row.get('source_refs', {}))
         recent.append(item)
     context['recent'] = recent[::-1] if recent else context.get('recent', [])
@@ -265,6 +276,7 @@ def plan_teaching(project, state, data, *, chat=False):
     if chat and data['intent'] == 'reply':
         context['allowed'].append('agent')
     proposal = propose_turn(context, history=teaching_history(project, state), used=used,
+                            previous_check=evidence.get('previous_check'),
                             review_refs=state['reviews'].get(data['block'], {}).get('source_refs'))
     if proposal['module'] == 'agent':
         return None
@@ -277,7 +289,7 @@ def commit_teaching(project, state, current, data, plan, request_id, submitted_a
         raise LearningConflict('图谱或对话已更新，请重新载入。')
     if any(current['source_refs'].get(key) != ref for key, ref in state['used_sources'].items()):
         raise LearningConflict('教学资料已变化，请重新载入。')
-    for i in {data['block'], turn['block']}:
+    for i in {data['block'], turn['block'], proposal['block']}:
         if i not in current['blocks'] or any(current['blocks'][i][k] != state['blocks'][i][k]
                 for k in ('source', 'question', 'points', 'status')):
             raise LearningConflict('学习依据发生变化，请重新载入。')
@@ -292,11 +304,12 @@ def commit_teaching(project, state, current, data, plan, request_id, submitted_a
     review = schedule_review(current, project.user_id, evidence, submitted_at)
     relation = proposal.get('task_relation')
     held = None
-    if (context['pending_task'] and proposal.get('criterion_status') != 'invalid' and relation in ('aside', 'help') and turn['block'] == data['block']
-            and not turn['prompt']):
+    if (context['pending_task'] and proposal.get('criterion_status') != 'invalid'
+            and relation in ('aside', 'help') and not turn['prompt']):
         held = last_teaching_turn(current)
-        if relation == 'help' or turn['aid'] != 'none':
-            held = {**held, 'aid': turn['aid'] if turn['aid'] != 'none' else 'clue'}
+        aid = 'clue' if relation == 'help' and turn['aid'] == 'none' else turn['aid']
+        levels = ('none', 'clue', 'partial', 'demo')
+        held = {**held, 'aid': max(held['aid'], aid, key=levels.index)}
     return write_event(project, 'ulp_activity', {**data, 'action': 'teach',
         'version_id': current['version'], 'policy_version': POLICY, 'turn': turn,
         'submitted_at': submitted_at.isoformat(),
