@@ -3,8 +3,10 @@ import { t, useLocale } from '@/i18n';
 import { NoteAttachments } from '@/pages/notes/NoteMentions';
 import { ProjectSourceChip, type ProjectAttachment } from './workbench/ProjectSourceChip';
 import React, { useState, useCallback, useContext, useId, useMemo } from 'react';
-import { CaretDown, Copy, DotsSixVertical, Sparkle, ThumbsUp, ThumbsDown } from '@phosphor-icons/react';
+import { CaretDown, CheckCircle, Circle, Copy, DotsSixVertical, Sparkle, ThumbsUp, ThumbsDown } from '@phosphor-icons/react';
 import { CopyButton } from '@/components/ui/copy-button';
+import { useAgentReply } from '@/pages/xiaoyu/visuals/agentReplyContext';
+import { TouchMessageMenu } from './TouchMessageMenu';
 import type { Components } from 'react-markdown';
 import { MarkdownContent } from '@/components/MarkdownContent';
 import { DarkroomImagePending, GeneratedImageBlock } from '@/components/GeneratedChatImage';
@@ -54,6 +56,7 @@ export interface ChatBubbleMessage {
   content: string;
   id?: number;
   _id?: string;
+  timestamp?: string;
   feedback?: boolean | null;
   metadata?: Record<string, unknown>;
 }
@@ -63,6 +66,7 @@ interface ChatBubbleProps {
   native?: boolean;
   graphDrag?: boolean;
   msg: ChatBubbleMessage;
+  onFeedbackSaved?: (messageId: number, feedback: boolean | null) => void;
   isUser: boolean;
   isThinking?: boolean;
   index: number;
@@ -78,6 +82,7 @@ interface ChatBubbleProps {
 const ChatBubble: React.FC<ChatBubbleProps> = React.memo(({
   children,
   msg,
+  onFeedbackSaved,
   isUser,
   isThinking = false,
   index,
@@ -97,23 +102,28 @@ const ChatBubble: React.FC<ChatBubbleProps> = React.memo(({
     setFeedbackSource({ id: msg.id, feedback: msg.feedback });
     setFeedback(msg.feedback);
   }
-  const [hover, setHover] = useState(false);
   const [hoveredCitationKey, setHoveredCitationKey] = useState<string | null>(null);
   const [citationsOpen, setCitationsOpen] = useState(false);
   const citationsPanelId = useId();
 
+  const savingFeedback = React.useRef(false);
   const handleFeedback = useCallback(async (value: boolean) => {
-    if (!msg.id) return;
+    if (!msg.id || savingFeedback.current) return;
+    savingFeedback.current = true;
     const prev = feedback;
     // 再次点击取消反馈
     const newValue = feedback === value ? null : value;
     setFeedback(newValue);
     try {
       await api.post('/ai/feedback/', { message_id: msg.id, feedback: newValue });
+      onFeedbackSaved?.(msg.id, newValue);
     } catch {
-      setFeedback(prev); // 失败回滚
+      setFeedback(prev);
+      toast.error(t('反馈失败，请重试'));
+    } finally {
+      savingFeedback.current = false;
     }
-  }, [msg.id, feedback]);
+  }, [msg.id, feedback, onFeedbackSaved]);
 
   const workbenchContext = useContext(WorkbenchCitationContext);
   const workbench = isUser || isThinking ? null : workbenchContext;
@@ -128,8 +138,17 @@ const ChatBubble: React.FC<ChatBubbleProps> = React.memo(({
   const streamText = streaming && !isUser ? stripStreamingCitations(imageStream?.text ?? msg.content) : msg.content;
   const mobileReply = streaming && native && !isUser && readIsMobile();
   const attachments = msg.metadata?.workbench_attachments as ProjectAttachment[] | undefined;
-  const showFeedback = !isUser && !isThinking && msg.content && msg.id;
-  const showCopy = native && !isUser && !isThinking && !streaming && !!msg.content.trim();
+  const showCopy = !isThinking && !streaming && !!msg.content.trim();
+  const touch = window.matchMedia('(any-pointer: coarse)').matches;
+  const { selection } = useAgentReply();
+  const selectable = touch && showCopy && msg.id && selection?.ids ? msg.id : undefined;
+  const checked = selectable && selection?.ids?.includes(selectable);
+  const copyText = showCopy && !isUser ? stripStreamingCitations(msg.content) : msg.content;
+  const showFeedback = showCopy && !isUser && !!msg.id;
+  const sentAt = msg.timestamp ? new Date(msg.timestamp) : null;
+  const messageTime = showCopy && sentAt && Number.isFinite(sentAt.getTime()) && (
+    <time dateTime={msg.timestamp} className="mr-1.5 text-[13px] text-[var(--um-color-text-muted)] tabular-nums opacity-80">{sentAt.toTimeString().slice(0, 5)}</time>
+  );
   const file = msg.metadata?.project_file_receipt as { project_id?: number; folder_id?: string; path?: string } | undefined;
   const filePath = !isUser && !isThinking && !streaming && typeof file?.path === 'string' ? file.path : '';
   const bridge = window.unimindDesktop?.projectFiles;
@@ -143,11 +162,14 @@ const ChatBubble: React.FC<ChatBubbleProps> = React.memo(({
   return (
     <div
       data-reply-cards={children ? '' : undefined}
-      className={cn("flex w-full group", native && 'um-native-chat-bubble', compact ? "gap-0" : "gap-2", isUser ? "flex-row-reverse" : "flex-row")}
+      className={cn("um-chat-bubble flex w-full group", selectable && "relative pl-10 min-h-11", native && 'um-native-chat-bubble', compact ? "gap-0" : "gap-2", isUser ? "flex-row-reverse" : "flex-row")}
       style={{ animationDelay: `${Math.min(index * 40, 200)}ms` }}
-      onMouseEnter={() => setHover(true)}
-      onMouseLeave={() => setHover(false)}
     >
+      {selectable && <button type="button" role="checkbox" aria-checked={!!checked} aria-label={copyText.slice(0, 50)}
+        className="absolute inset-y-0 left-0 z-10 flex w-11 items-center pl-1 rounded-xl"
+        onClick={() => selection?.toggle(selectable)}>
+        {checked ? <CheckCircle size={24} weight="fill" className="text-primary" /> : <Circle size={24} className="text-muted-foreground" />}
+      </button>}
       {!isUser && !compact && !native && (
         <div className={cn("h-6 w-6 rounded-full overflow-hidden shrink-0 mt-0.5", botAvatar ? "" : `bg-gradient-to-br ${botGradient} flex items-center justify-center`)}>
           {botAvatar ? (
@@ -159,7 +181,13 @@ const ChatBubble: React.FC<ChatBubbleProps> = React.memo(({
       )}
       <CitationHighlightProvider hoveredKey={hoveredCitationKey} onHoverChange={setHoveredCitationKey}>
         <div className={cn("flex flex-col max-w-[85%]", isUser ? "items-end" : "items-start")}>
-          <div data-message-key={native && !streaming ? msg.id ?? msg._id ?? index : undefined}
+          <TouchMessageMenu text={touch && showCopy ? copyText : undefined} messageId={msg.id}
+            feedback={feedback} onFeedback={showFeedback ? handleFeedback : undefined}>
+          <div onClickCapture={selectable ? event => {
+            event.preventDefault();
+            event.stopPropagation();
+            selection?.toggle(selectable);
+          } : undefined} data-message-key={native && !streaming ? msg.id ?? msg._id ?? index : undefined}
             data-native-message={native ? (isUser ? 'user' : 'assistant') : undefined} className={cn(
             "w-fit um-motion-surface animate-in fade-in duration-[180ms] ease-out",
             compact
@@ -204,6 +232,7 @@ const ChatBubble: React.FC<ChatBubbleProps> = React.memo(({
               </div>
             )}
           </div>
+          </TouchMessageMenu>
 
           {filePath && (
             <div className="mt-1 flex flex-wrap items-center gap-2 break-all text-xs text-muted-foreground">
@@ -285,15 +314,15 @@ const ChatBubble: React.FC<ChatBubbleProps> = React.memo(({
           {children}
 
           {/* Feedback row — 始终占位，hover 时显示，避免 layout shift */}
-          {!(native && isUser) && <div className={cn(
-            "flex items-center gap-0.5 mt-0.5 h-5 transition-opacity duration-150",
-            showFeedback && hover ? "opacity-100" : "opacity-0 pointer-events-none",
-            native && (showFeedback || showCopy || mobileReply) && 'um-agent-feedback',
+          {touch ? messageTime : showCopy && <div className={cn(
+            "um-agent-feedback flex items-center gap-0.5 mt-0.5 h-7 text-muted-foreground transition-opacity duration-150",
+            isUser && "pr-1",
           )}>
-            {showCopy && graphDrag && <span className="kb-reply-grip" title={t('拖到画布')}><DotsSixVertical size={16} /></span>}
-            {showCopy && <CopyButton text={stripStreamingCitations(msg.content)} iconLabel={t('复制回答')}
-              label={<Copy aria-hidden="true" />} className="size-7 p-0 [&_svg]:size-3.5"
-              failureMessage={t('复制失败，请手动选中复制。')} />}
+            {messageTime}
+            {!isUser && graphDrag && <span className="kb-reply-grip" title={t('拖到画布')}><DotsSixVertical size={16} /></span>}
+            <CopyButton text={copyText} iconLabel={isUser ? t('复制') : t('复制回答')}
+              label={<Copy aria-hidden="true" />} className="size-7 p-0 [&_svg]:size-4"
+              failureMessage={t('复制失败，请手动选中复制。')} />
             <button
               hidden={!showFeedback}
               onClick={() => handleFeedback(true)}
@@ -307,7 +336,7 @@ const ChatBubble: React.FC<ChatBubbleProps> = React.memo(({
               aria-label={t('有帮助')}
               aria-pressed={feedback === true}
             >
-              <ThumbsUp className="h-3 w-3" weight={feedback === true ? "fill" : "regular"} />
+              <ThumbsUp className="size-4" weight={feedback === true ? "fill" : "regular"} />
             </button>
             <button
               hidden={!showFeedback}
@@ -322,7 +351,7 @@ const ChatBubble: React.FC<ChatBubbleProps> = React.memo(({
               aria-label={t('不满意')}
               aria-pressed={feedback === false}
             >
-              <ThumbsDown className="h-3 w-3" weight={feedback === false ? "fill" : "regular"} />
+              <ThumbsDown className="size-4" weight={feedback === false ? "fill" : "regular"} />
             </button>
           </div>}
         </div>

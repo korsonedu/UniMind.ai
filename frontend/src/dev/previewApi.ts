@@ -226,6 +226,7 @@ api.defaults.adapter = async config => {
     case '/ai/dashboard/': data = dashboard; break;
     case '/users/me/checkin/': data = { created: !dashboard.stats.today_checked_in }; if (!dashboard.stats.today_checked_in) dashboard.stats.checkin_streak++; dashboard.stats.today_checked_in = true; break;
     case '/ai/delete-conversation/': removePreviewConversations([payload.conversation_id]); break;
+    case '/ai/messages/delete/': history = history.filter(message => !payload.message_ids.includes(message.id)); break;
     case '/ai/feedback/': history = history.map(message => message.id === payload.message_id ? { ...message, feedback: payload.feedback } : message); break;
     case '/csrf/': data = { csrf_token: 'local-preview' }; break;
     case '/users/institution/me/features/': data = { features: [...Object.values(FEATURES), 'learning.memory.connectors'].filter(feature => !blockedFeatures.includes(feature)), is_platform_admin: false, has_course_catalog: !personalPreview }; break;
@@ -270,6 +271,9 @@ api.defaults.adapter = async config => {
     case '/payments/referral/validate/': data = { valid: params.get('code') === 'PREVIEW' }; break;
     default:
       if (/^\/notifications\/read\/\d+\/$/.test(path)) { const notification = notifications.find(item => item.id === Number(path.split('/')[3])); if (notification) notification.is_read = true; }
+      else if (/^\/ai\/messages\/\d+\/$/.test(path) && config.method === 'delete') {
+        history = history.filter(message => message.id !== Number(path.split('/')[3]));
+      }
       else if (path === '/ai/learning-memory/grants/' && config.method === 'get') data = [...previewGrants];
       else if (path === '/ai/learning-memory/grants/' && config.method === 'post') {
         await new Promise(resolve => setTimeout(resolve, 600));

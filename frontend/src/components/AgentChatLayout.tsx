@@ -36,6 +36,7 @@ import {
 import { toolStepGroupKey, type AgentStep } from '@/types/toolRun';
 import type { Icon } from '@phosphor-icons/react';
 import type { VisualData } from '@/pages/xiaoyu/visuals';
+import { useMessageSelection } from '@/components/useMessageSelection';
 import { AgentReplyContext } from '@/pages/xiaoyu/visuals/agentReplyContext';
 import { NativeAgentShell, type AgentWorkspace } from '@/components/NativeAgentShell';
 import { useConversationProjects, type ConversationProjectControls } from '@/hooks/useConversationProjects';
@@ -302,6 +303,10 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
   const sidebarChat = !!workbench?.sidebarChat;
   const showWorkbenchCanvas = !!workbench?.canvas;
   const showWorkbenchEmpty = !!workbench && messages.length === 0;
+  const start = workbench?.hideBefore ? messages.findIndex(message => message.id === workbench.hideBefore) : 0;
+  const visibleMessages = messages.filter((message, i) => i >= start && (message.role === 'user' || message.visible !== false));
+  const { selection, bar: selectionBar, exitOnBlank } = useMessageSelection(conversationId,
+    workbench ? visibleMessages.map(lessonMessageForDisplay) : visibleMessages, loading ? undefined : chat.deleteMessages);
   const showWorkbenchLanding = appearance === 'native' && showWorkbenchEmpty && !hasConversation && !showWorkbenchCanvas;
   const showNativeLanding = appearance === 'native' && !hasConversation && (!workbench || showWorkbenchLanding);
   const showLandingXiaoyu = !isMobile && appearance === 'native' && !hasConversation
@@ -696,7 +701,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
   </ComposerSlot>;
   const mobileComposer = mobileLayout && <div className="um-agent-mobile-dock">
     {showNativeLanding && landingShortcuts?.(wrappedLoadSession, setInput)}
-    {nativeComposer}
+    {selectionBar ?? nativeComposer}
   </div>;
 
   const mobileLesson = mobileLayout && workbench?.mobileLesson;
@@ -879,8 +884,6 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
 
   if (layout === 'inline' || (showNativeLanding && !workbench)) {
     const useMobileDock = !!mobileComposer && !showWorkbenchCanvas;
-    const start = workbench?.hideBefore ? messages.findIndex(message => message.id === workbench.hideBefore) : 0;
-    const visibleMessages = messages.filter((message, i) => i >= start && (message.role === 'user' || message.visible !== false));
     const choices = new Map<string, number>();
     for (const row of visibleMessages) {
       const choice = row.role === 'assistant' && row.metadata?.card_reply;
@@ -915,6 +918,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
     };
     // 实时图表来自独立工具步骤，历史图表随正文返回。只在本轮回答中合并，保留纯卡片消息。
     let cards: React.ReactNode[] = [];
+    let lastMessageTime: Date | undefined;
     for (const [i, msg] of visibleMessages.entries()) {
       const key = msg._id || i;
       if (msg.role === 'user' || msg.content || i >= liveStart || msg.toolStep?.status === 'failed') flushSteps();
@@ -964,7 +968,22 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
         });
       }
       if (!msg.content && cards.length) continue;
-      items.push(<ChatBubble generatedImages graphDrag={sidebarChat} native={appearance === 'native'} key={key} msg={workbench ? lessonMessageForDisplay(msg) : msg}
+      const sentAt = msg.timestamp ? new Date(msg.timestamp) : null;
+      if (sentAt && Number.isFinite(sentAt.getTime())) {
+        if (!lastMessageTime || sentAt.toDateString() !== lastMessageTime.toDateString()
+            || sentAt.getTime() - lastMessageTime.getTime() >= 30 * 60 * 1000) {
+          const today = new Date();
+          const yesterday = new Date(today);
+          yesterday.setDate(today.getDate() - 1);
+          const day = sentAt.toDateString() === today.toDateString() ? t('今天')
+            : sentAt.toDateString() === yesterday.toDateString() ? t('昨天') : sentAt.toLocaleDateString(getLocale());
+          items.push(<time key={`time-${key}`} dateTime={msg.timestamp} className="block text-center text-sm text-[var(--um-color-text-muted)] tabular-nums opacity-80">
+            {day} {sentAt.toTimeString().slice(0, 5)}
+          </time>);
+        }
+        lastMessageTime = sentAt;
+      }
+      items.push(<ChatBubble generatedImages onFeedbackSaved={chat.syncFeedback} graphDrag={sidebarChat} native={appearance === 'native'} key={key} msg={workbench ? lessonMessageForDisplay(msg) : msg}
         isUser={msg.role === 'user'} index={i} streaming={msg.streaming} markdownComponents={markdownComponents}>
         {!msg.streaming && cards.length > 0 && cards}
       </ChatBubble>);
@@ -1037,14 +1056,20 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
           </div>
 
           {/* Messages — 内联视觉卡片 */}
-          <AgentReplyContext.Provider value={{ onReply: onActionReply, projectId, conversationId }}>
+          <AgentReplyContext.Provider value={{ onReply: onActionReply, projectId, conversationId,
+            quoteMessage: !canSend ? undefined : quote => {
+              setInput(quote + input);
+              nativeInputRef.current?.focus({ preventScroll: true });
+            },
+            selection,
+          }}>
             <div className="relative flex min-h-0 flex-1 flex-col">
             {mobileLesson && <h2 className="um-mobile-lesson-title">
               <button type="button" aria-label={t('返回章节列表')} data-native-back-close onClick={mobileLesson.onBack}><ArrowLeft size={18} /></button>
               <span>{mobileLesson.title}</span>
             </h2>}
             <div key={showWorkbenchEmpty ? conversationId : 'timeline'} ref={showWorkbenchEmpty ? undefined : bindScrollPane}
-              tabIndex={-1} className="um-agent-scroll flex-1 overflow-y-auto min-h-0">
+              tabIndex={-1} onClick={exitOnBlank} className="um-agent-scroll flex-1 overflow-y-auto min-h-0">
               {inlineMessages}
             </div>
             {hasNativeTimeline && awayFromLatestConversation === conversationId && (
@@ -1057,7 +1082,8 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
           </AgentReplyContext.Provider>
 
           {/* Input */}
-          {!useMobileDock && <div className={cn("shrink-0 px-6 pb-4 pt-2", appearance === 'native' && 'um-agent-chat-input')}>
+          {!useMobileDock && selectionBar && <div className="p-3">{selectionBar}</div>}
+          {!selectionBar && !useMobileDock && <div className={cn("shrink-0 px-6 pb-4 pt-2", appearance === 'native' && 'um-agent-chat-input')}>
             <div className="mx-auto max-w-[720px]">
               <ComposerSlot controls={composerControls} render={renderComposer}>
               {compactComposer ? <>{composerControls.panel}{composerControls.renderCompact()}</> : <>
@@ -1225,7 +1251,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
                 msg.toolStep ? (
                   <ToolStepMessage key={msg._id || i} step={msg.toolStep} index={i} />
                 ) : (
-                  <ChatBubble generatedImages key={msg._id || i} msg={msg} isUser={msg.role === 'user'} index={i} compact streaming={msg.streaming} markdownComponents={markdownComponents} />
+                  <ChatBubble generatedImages onFeedbackSaved={chat.syncFeedback} key={msg._id || i} msg={msg} isUser={msg.role === 'user'} index={i} compact streaming={msg.streaming} markdownComponents={markdownComponents} />
                 )
               ))}
               {loading && (

@@ -29,6 +29,13 @@ class AIChatMessage(models.Model):
         ]
 
 
+class MessageShare(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    anchor = models.ForeignKey(AIChatMessage, on_delete=models.CASCADE)
+    versions = models.JSONField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+
 class ProjectSection(models.Model):
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
     name = models.CharField(max_length=60)
