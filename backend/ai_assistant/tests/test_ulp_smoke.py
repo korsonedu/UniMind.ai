@@ -137,25 +137,31 @@ class GraphTeachingSmoke(APITestCase):
 
     def test_feedback_and_followup_are_independent_but_verification_needs_a_task(self):
         from unittest.mock import patch
-        from ai_assistant.services.runtime.ulp_teach import TeachingUnavailable, propose_turn
+        from ai_assistant.services.runtime.ulp_teach import TeachingUnavailable, _normalize_turn, propose_turn
 
-        context = {'request': 'reply', 'candidates': [{'id': 1}], 'allowed': ['contrast', 'verify'], 'bridges': [],
+        explanation = dict(module='explain', prompt='', message='用总数作分母。', feedback='none')
+        self.assertEqual(_normalize_turn(explanation.copy(), {})['feedback'], 'end')
+        exercise = {**explanation, 'module': 'verify', 'prompt': '求占比'}
+        self.assertEqual(_normalize_turn(exercise.copy(), {}), exercise)
+
+        context = {'request': 'reply', 'current': 1, 'candidates': [{'id': 1}], 'allowed': ['contrast', 'verify', 'feedback'], 'bridges': [],
                    'recent': [], 'recheck': None}
-        answer = {'module': 'contrast', 'block': 1, 'message': '同样是十人，分母不同，占比不同。',
+        answer = {'module': 'contrast', 'block': 1, 'followup': 'none', 'message': '同样是十人，分母不同，占比不同。',
                   'prompt': '', 'aid': 'none', 'feedback': 'end', 'result': 'unobserved', 'focus': '',
                   'variation': '分母', 'criterion': '正确选择分母', 'bridge_id': 0, 'retention_goal': '', 'evidence_quote': ''}
         with patch('ai_assistant.services.runtime.ulp_teach.model_provider_configured', return_value=True), \
                 patch('ai_engine.service.AIEngine.structured_output', return_value=answer):
             self.assertEqual(propose_turn(context)['prompt'], '')
             answer['prompt'] = '那换成二十人呢？'
+            self.assertEqual(propose_turn(context)['prompt'], '')
+            answer['followup'] = 'requested'
             self.assertEqual(propose_turn(context)['prompt'], answer['prompt'])
             answer['module'] = 'verify'
             self.assertEqual(propose_turn(context)['prompt'], answer['prompt'])
             answer['prompt'] = ''
             with self.assertRaises(TeachingUnavailable):
                 propose_turn(context)
-            context.update(current=1, pending_task={'module': 'produce', 'prompt': '复述一遍。'})
-            context['allowed'].append('feedback')
+            context['pending_task'] = {'module': 'produce', 'prompt': '复述一遍。'}
             answer.update(task_relation='answer', followup='none', prompt='那换成二十人呢？')
             feedback = propose_turn(context)
             self.assertEqual((feedback['module'], feedback['message'], feedback['prompt']),
@@ -169,7 +175,7 @@ class GraphTeachingSmoke(APITestCase):
 
         context = dict(request='reply', student='只解释半影', candidates=[{'id': 1}], allowed=['explain'],
                        bridges=[], recheck={'prompt': '旧题' * 20000, 'criterion': '旧标准'})
-        answer = dict(block=1, module='explain', message='半影是部分遮光区。', prompt='', aid='none',
+        answer = dict(block=1, module='explain', followup='none', message='半影是部分遮光区。', prompt='', aid='none',
                       feedback='after', result='unobserved', focus='', variation='', criterion='', bridge_id=0,
                       retention_goal='', evidence_quote='')
         with patch('ai_assistant.services.runtime.ulp_teach.model_provider_configured', return_value=True), \
@@ -190,6 +196,18 @@ class GraphTeachingSmoke(APITestCase):
             self.assertIn('能判断光源方向', sent)
             self.assertNotIn('长文', sent)
             self.assertEqual(used, check['source_refs'])
+            history[0].update(turn=dict(message='两盏灯只遮住一盏。', criterion='隐藏标准'),
+                              source_refs={'3': ['lesson', 'v', 'digest']})
+            propose_turn(context, history=history, used=used)
+            sent = generate.call_args.kwargs['messages'][-1]['content']
+            self.assertIn('两盏灯只遮住一盏', sent)
+            self.assertIn('student_omitted', sent)
+            self.assertNotIn('长文', sent)
+            self.assertNotIn('隐藏标准', sent)
+            self.assertIn('3', used)
+            history[0]['withheld'] = True
+            propose_turn(context, history=history, used={})
+            self.assertNotIn('两盏灯只遮住一盏', generate.call_args.kwargs['messages'][-1]['content'])
 
     def test_complete_dialogue_is_not_a_grade_or_an_incomplete_tool_call(self):
         from unittest.mock import patch
@@ -215,7 +233,7 @@ class GraphTeachingSmoke(APITestCase):
                 propose_turn(context)
 
     def test_work_is_scoped_to_student_and_visible_help(self):
-        from ai_assistant.services.runtime.ulp_teach import _verify_work
+        from ai_assistant.services.runtime.ulp_teach import _normalize_turn
         from ai_assistant.services.decision.ulp import observation, schedule_review, teaching_context
 
         text = '以40为分母，14÷40=45%'
@@ -228,7 +246,7 @@ class GraphTeachingSmoke(APITestCase):
         answer = dict(criterion_status='valid', task_relation='answer', result='gap', focus='除法', evidence_quote=text)
 
         def observe(*parts):
-            reply = _verify_work(dict(answer, work=list(parts)), ctx)
+            reply = _normalize_turn(dict(answer, work=list(parts)), ctx)
             return observation(state, 'reply', reply, text)
 
         mixed = observe(method, calc)
