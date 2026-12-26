@@ -15,6 +15,8 @@ from ai_assistant.services.state.project_state import LearningConflict
 from ai_engine.config import chat_input_budget, chat_tokens, model_provider_configured
 from ai_engine.service import AICallError, AIEngine
 from ai_assistant.services.dsh_runtime import DshUnavailable
+from .ulp_arithmetic import calculation
+from .ulp_review import review_explanation
 from .ulr_structured import InvalidStructuredOutput, StructuredProviderFailure
 from .workbench_grounding import workbench_prompt
 
@@ -40,9 +42,14 @@ _WORK = {'type': 'array', 'maxItems': 4, 'items': _WORK_ITEM}
 _WORK_VALIDATOR = Draft202012Validator(_WORK)
 
 
-def _verify_work(result, context):
+def _normalize_turn(result, context):
+    if not isinstance(result, dict):
+        return result
+    # A standalone explanation has no next exercise or feedback schedule.
+    if result.get('module') in ('explain', 'contrast', 'feedback') and result.get('prompt') == '':
+        result.update(feedback='end', criterion='', retention_goal='', bridge_id=0, variation='')
     # Keep the reply if the optional attribution cannot be verified.
-    if not isinstance(result, dict) or 'work' not in result:
+    if 'work' not in result:
         return result
     work = result['work']
     if not _WORK_VALIDATOR.is_valid(work):
@@ -70,12 +77,15 @@ def propose_turn(context, *, history=(), used=None, review_refs=None, previous_c
     if not model_provider_configured(operation):
         raise TeachingUnavailable('当前服务未配置教学模型。')
     fields = {}
-    if context.get('pending_task'):
-        fields = {
-            'task_relation': {'type': 'string', 'enum': ['answer', 'help', 'solution', 'aside', 'leave']},
-            'followup': {'type': 'string', 'enum': ['none', 'requested', 'agreed', 'clarify'],
-                         'description': '新任务的依据。仅作答或复述填 none。学生要求练习或继续填 requested，已约定连续练习填 agreed，回答当前问题必须澄清才填 clarify。'},
+    if context['request'] == 'reply':
+        if not context.get('pending_task') and not context.get('project_dialogue') and calculation(context.get('student', '')):
+            fields['arithmetic_mode'] = {'type': 'string', 'enum': ['exact_base10', 'rounded', 'other_or_unsure']}
+        fields['followup'] = {
+            'type': 'string', 'enum': ['none', 'requested', 'agreed', 'clarify'],
+            'description': '新任务的依据。仅求讲解、作答或复述填 none。学生要求练习或继续填 requested，已约定连续练习填 agreed，缺少必要信息无法解答才填 clarify。',
         }
+    if context.get('pending_task'):
+        fields['task_relation'] = {'type': 'string', 'enum': ['answer', 'help', 'solution', 'aside', 'leave']}
         if context['pending_task'].get('module') == 'verify':
             fields['criterion_status'] = {
                 'type': 'string', 'enum': ['valid', 'invalid', 'unchecked'],
@@ -84,11 +94,13 @@ def propose_turn(context, *, history=(), used=None, review_refs=None, previous_c
     fields.update({
         'result': {'type': 'string', 'enum': ['gap', 'progress', 'unclear', 'unobserved'],
                    'description': '只按可见题面要求判定。未指定方法时接受等价论证。要求理由却仅排除个别其他答案用 unclear。'},
-        'focus': {'type': 'string', 'maxLength': 200},
+        'focus': {'type': 'string', 'maxLength': 200,
+                  'description': '有作答写表现。仅求补讲时写「已知…；未知…」，区分题设给出的事实和不能推断的细节。其余留空。'},
         'evidence_quote': {'type': 'string', 'maxLength': 240},
         'block': {'type': 'integer', 'enum': [b['id'] for b in context['candidates']]},
         'module': {'type': 'string', 'enum': context['allowed']},
-        'message': {'type': 'string', 'minLength': 1},
+        'message': {'type': 'string', 'minLength': 1,
+                    'description': '从已知事实直接推到学生缺的一步，保留原话中限定数量和范围的词。示意假设需明说。可用简短对照展示差别，不给原句中的单个词硬套含义。'},
         'prompt': {'type': 'string'},
         'aid': {'type': 'string', 'enum': ['none', 'clue', 'partial', 'demo']},
         'feedback': {'type': 'string', 'enum': ['step', 'after', 'end']},
@@ -100,7 +112,6 @@ def propose_turn(context, *, history=(), used=None, review_refs=None, previous_c
     schema = {'type': 'object', 'properties': fields, 'required': list(fields), 'additionalProperties': False}
     prompt = workbench_prompt('ulp_teach.txt')
     # Reserve the current request, grading contract and intervening project dialogue before older lessons.
-    context = dict(context)
     prior = context.get('last_observation')
     if prior and prior.get('work'):
         context['last_observation'] = {**prior, 'work': [
@@ -129,6 +140,10 @@ def propose_turn(context, *, history=(), used=None, review_refs=None, previous_c
         item = {'student': row['text'], 'request': row['intent'],
                 'teacher': {k: teacher[k] for k in ('block', 'module', 'message', 'prompt', 'aid', 'feedback') if k in teacher}}
         cost = chat_tokens(json.dumps(item, ensure_ascii=False)) + 2
+        # A long pasted document can overflow even when the explanation the student refers to fits.
+        if cost > remaining and row['text'] and teacher.get('message'):
+            item = {'student_omitted': True, 'teacher': item['teacher']}
+            cost = chat_tokens(json.dumps(item, ensure_ascii=False)) + 2
         # Preserve the newest complete exchange before adding an older assessment.
         if not recent and previous_check:
             obs = previous_check['observation']
@@ -144,7 +159,9 @@ def propose_turn(context, *, history=(), used=None, review_refs=None, previous_c
         remaining -= cost
         used.update(row.get('source_refs', {}))
         recent.append(item)
-    context['recent'] = recent[::-1] if recent else context.get('recent', [])
+        if item.get('student_omitted'):
+            break
+    context['recent'] = recent[::-1]
 
     # Do not evict the student's task or dialogue to fit an optional review.
     if optional_review:
@@ -173,8 +190,12 @@ def propose_turn(context, *, history=(), used=None, review_refs=None, previous_c
         reply = dict(block=context['current'], module='feedback', message=text, prompt='', result='unobserved',
                      focus='', aid='none', feedback='end', criterion='', retention_goal='', evidence_quote='',
                      bridge_id=0, variation='')
+        if 'arithmetic_mode' in fields:
+            reply['arithmetic_mode'] = 'other_or_unsure'
+        if 'followup' in fields:
+            reply['followup'] = 'none'
         if context.get('pending_task'):
-            reply.update(task_relation='aside', followup='none')
+            reply['task_relation'] = 'aside'
             used_text = True
         if 'criterion_status' in fields:
             reply['criterion_status'] = 'unchecked'
@@ -185,7 +206,7 @@ def propose_turn(context, *, history=(), used=None, review_refs=None, previous_c
     try:
         result = AIEngine.structured_output(
             messages=messages(), schema=schema, tool_name='teach_one_step', operation=operation,
-            normalize_result=lambda data: _verify_work(data, context),
+            normalize_result=lambda data: _normalize_turn(data, context),
             text_result=text_reply if 'feedback' in context['allowed'] else None,
             max_tokens=2400, temperature=0.3, raise_on_error=True)
     except (AICallError, DshUnavailable, InvalidStructuredOutput, StructuredProviderFailure) as exc:
@@ -199,11 +220,12 @@ def propose_turn(context, *, history=(), used=None, review_refs=None, previous_c
     if result['module'] in ('pause', 'resume'):
         return {**result, 'task_relation': 'aside', 'block': context['current'], 'prompt': '', 'aid': 'none', 'variation': '',
                 'result': 'unobserved', 'focus': '', 'evidence_quote': ''}
-    if result.get('followup') == 'none' and result['prompt'].strip():
+    needs_prompt = result['module'] in ('diagnose', 'produce', 'verify', 'consolidate')
+    if result.get('followup') == 'none' and (result['prompt'].strip() or needs_prompt):
         result = {**result, 'module': 'feedback', 'block': context['current'], 'prompt': '', 'variation': ''}
     elif context['request'] == 'show':
         result = {**result, 'prompt': ''}
-    elif result['module'] in ('diagnose', 'produce', 'verify', 'consolidate') and not result['prompt'].strip():
+    elif needs_prompt and not result['prompt'].strip():
         raise TeachingUnavailable()
     if result['result'] != 'unobserved' and not result['focus'].strip():
         result['result'] = 'unobserved'
@@ -275,11 +297,14 @@ def plan_teaching(project, state, data, *, chat=False):
         context['project_dialogue'] = state['project_dialogue']
     if chat and data['intent'] == 'reply':
         context['allowed'].append('agent')
-    proposal = propose_turn(context, history=teaching_history(project, state), used=used,
+    # Both model calls use the same fitted exchanges, separate from the business state.
+    model_context = dict(context)
+    proposal = propose_turn(model_context, history=teaching_history(project, state), used=used,
                             previous_check=evidence.get('previous_check'),
                             review_refs=state['reviews'].get(data['block'], {}).get('source_refs'))
     if proposal['module'] == 'agent':
         return None
+    proposal = review_explanation(project, state, model_context, proposal)
     return context, proposal, teach(state, proposal, context)
 
 
@@ -312,8 +337,9 @@ def commit_teaching(project, state, current, data, plan, request_id, submitted_a
         held = {**held, 'aid': max(held['aid'], aid, key=levels.index)}
     return write_event(project, 'ulp_activity', {**data, 'action': 'teach',
         'version_id': current['version'], 'policy_version': POLICY, 'turn': turn,
-        'submitted_at': submitted_at.isoformat(),
         'observation': evidence, 'review': review,
+        'submitted_at': submitted_at.isoformat(),
+        **({'content_check': proposal['content_check']} if 'content_check' in proposal else {}),
         'task_relation': relation, 'source_refs': state['used_sources'],
         **({'criterion_status': proposal['criterion_status']} if 'criterion_status' in proposal else {}),
         **({'paused_task': held} if held else {}),

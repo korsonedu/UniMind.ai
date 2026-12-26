@@ -140,25 +140,31 @@ class GraphTeachingSmoke(APITestCase):
 
     def test_feedback_and_followup_are_independent_but_verification_needs_a_task(self):
         from unittest.mock import patch
-        from ai_assistant.services.runtime.ulp_teach import TeachingUnavailable, propose_turn
+        from ai_assistant.services.runtime.ulp_teach import TeachingUnavailable, _normalize_turn, propose_turn
 
-        context = {'request': 'reply', 'candidates': [{'id': 1}], 'allowed': ['contrast', 'verify'], 'bridges': [],
+        explanation = dict(module='explain', prompt='', message='用总数作分母。', feedback='none')
+        self.assertEqual(_normalize_turn(explanation.copy(), {})['feedback'], 'end')
+        exercise = {**explanation, 'module': 'verify', 'prompt': '求占比'}
+        self.assertEqual(_normalize_turn(exercise.copy(), {}), exercise)
+
+        context = {'request': 'reply', 'current': 1, 'candidates': [{'id': 1}], 'allowed': ['contrast', 'verify', 'feedback'], 'bridges': [],
                    'recent': [], 'recheck': None}
-        answer = {'module': 'contrast', 'block': 1, 'message': '同样是十人，分母不同，占比不同。',
+        answer = {'module': 'contrast', 'block': 1, 'followup': 'none', 'message': '同样是十人，分母不同，占比不同。',
                   'prompt': '', 'aid': 'none', 'feedback': 'end', 'result': 'unobserved', 'focus': '',
                   'variation': '分母', 'criterion': '正确选择分母', 'bridge_id': 0, 'retention_goal': '', 'evidence_quote': ''}
         with patch('ai_assistant.services.runtime.ulp_teach.model_provider_configured', return_value=True), \
                 patch('ai_engine.service.AIEngine.structured_output', return_value=answer):
             self.assertEqual(propose_turn(context)['prompt'], '')
             answer['prompt'] = '那换成二十人呢？'
+            self.assertEqual(propose_turn(context)['prompt'], '')
+            answer['followup'] = 'requested'
             self.assertEqual(propose_turn(context)['prompt'], answer['prompt'])
             answer['module'] = 'verify'
             self.assertEqual(propose_turn(context)['prompt'], answer['prompt'])
             answer['prompt'] = ''
             with self.assertRaises(TeachingUnavailable):
                 propose_turn(context)
-            context.update(current=1, pending_task={'module': 'produce', 'prompt': '复述一遍。'})
-            context['allowed'].append('feedback')
+            context['pending_task'] = {'module': 'produce', 'prompt': '复述一遍。'}
             answer.update(task_relation='answer', followup='none', prompt='那换成二十人呢？')
             feedback = propose_turn(context)
             self.assertEqual((feedback['module'], feedback['message'], feedback['prompt']),
@@ -172,7 +178,7 @@ class GraphTeachingSmoke(APITestCase):
 
         context = dict(request='reply', student='只解释半影', candidates=[{'id': 1}], allowed=['explain'],
                        bridges=[], recheck={'prompt': '旧题' * 20000, 'criterion': '旧标准'})
-        answer = dict(block=1, module='explain', message='半影是部分遮光区。', prompt='', aid='none',
+        answer = dict(block=1, module='explain', followup='none', message='半影是部分遮光区。', prompt='', aid='none',
                       feedback='after', result='unobserved', focus='', variation='', criterion='', bridge_id=0,
                       retention_goal='', evidence_quote='')
         with patch('ai_assistant.services.runtime.ulp_teach.model_provider_configured', return_value=True), \
@@ -193,6 +199,18 @@ class GraphTeachingSmoke(APITestCase):
             self.assertIn('能判断光源方向', sent)
             self.assertNotIn('长文', sent)
             self.assertEqual(used, check['source_refs'])
+            history[0].update(turn=dict(message='两盏灯只遮住一盏。', criterion='隐藏标准'),
+                              source_refs={'3': ['lesson', 'v', 'digest']})
+            propose_turn(context, history=history, used=used)
+            sent = generate.call_args.kwargs['messages'][-1]['content']
+            self.assertIn('两盏灯只遮住一盏', sent)
+            self.assertIn('student_omitted', sent)
+            self.assertNotIn('长文', sent)
+            self.assertNotIn('隐藏标准', sent)
+            self.assertIn('3', used)
+            history[0]['withheld'] = True
+            propose_turn(context, history=history, used={})
+            self.assertNotIn('两盏灯只遮住一盏', generate.call_args.kwargs['messages'][-1]['content'])
 
     def test_complete_dialogue_is_not_a_grade_or_an_incomplete_tool_call(self):
         from unittest.mock import patch
@@ -218,7 +236,7 @@ class GraphTeachingSmoke(APITestCase):
                 propose_turn(context)
 
     def test_work_is_scoped_to_student_and_visible_help(self):
-        from ai_assistant.services.runtime.ulp_teach import _verify_work
+        from ai_assistant.services.runtime.ulp_teach import _normalize_turn
         from ai_assistant.services.decision.ulp import observation, schedule_review, teaching_context
 
         text = '以40为分母，14÷40=45%'
@@ -231,7 +249,7 @@ class GraphTeachingSmoke(APITestCase):
         answer = dict(criterion_status='valid', task_relation='answer', result='gap', focus='除法', evidence_quote=text)
 
         def observe(*parts):
-            reply = _verify_work(dict(answer, work=list(parts)), ctx)
+            reply = _normalize_turn(dict(answer, work=list(parts)), ctx)
             return observation(state, 'reply', reply, text)
 
         mixed = observe(method, calc)
@@ -269,7 +287,9 @@ class GraphTeachingSmoke(APITestCase):
     def test_hint_pause_resume_and_source_withdrawal(self):
         from unittest.mock import patch
         from ai_assistant.services.facts.ulp import write_event
-        from ai_assistant.services.runtime.ulp_teach import commit_teaching, plan_teaching
+        from ai_assistant.services.runtime.ulp_teach import commit_teaching, plan_teaching, teaching_content
+        from ai_assistant.services.runtime.ulp_review import review_explanation
+        from ai_assistant.services.state.project_state import LearningConflict
         from ai_assistant.services.state.ulp import teaching_history, teaching_state
         from knowledge_builder.models import BlockEdge, KnowledgeTreeBuild, SourceAlignment
 
@@ -293,8 +313,11 @@ class GraphTeachingSmoke(APITestCase):
                         'feedback': 'end', 'result': 'unobserved', 'message': '结合原始记录。'}
             if text == '先用别的例子讲分数':
                 proposal.update(block=parent.pk, aid='partial')
-            with patch('ai_assistant.services.runtime.ulp_teach.propose_turn', return_value=proposal):
+            with patch('ai_assistant.services.runtime.ulp_teach.propose_turn', return_value=proposal), \
+                    patch('ai_engine.service.AIEngine.structured_output', return_value={'edits': []}) as check:
                 plan = plan_teaching(project, state, {**data, 'text': text})
+                if proposal['block'] == parent.pk:
+                    self.assertIn('current_task', check.call_args.kwargs['messages'][-1]['content'])
             event = commit_teaching(project, state, state, {**data, 'text': text}, plan, text, timezone.now())
             self.assertEqual(plan[0]['pending_task']['prompt'], task['prompt'])
             self.assertEqual(event.content['turn']['block'], block.pk)
@@ -303,19 +326,123 @@ class GraphTeachingSmoke(APITestCase):
         state = teaching_state(project, build.pk)
         solution = {**proposal, 'module': 'explain', 'task_relation': 'solution', 'message': '分母是总数。'}
         data = {**data, 'text': '直接讲答案'}
-        with patch('ai_assistant.services.runtime.ulp_teach.propose_turn', return_value=solution):
+        check = {'edits': [{'before': '总数', 'after': '同一范围内的总数'}]}
+        with patch('ai_assistant.services.runtime.ulp_teach.propose_turn', return_value=solution), \
+                patch('ai_engine.service.AIEngine.structured_output', return_value=check):
             plan = plan_teaching(project, state, data)
+        self.assertEqual(teaching_content(plan[2]), '分母是同一范围内的总数。')
         event = commit_teaching(project, state, state, data, plan, 'solution', timezone.now())
         self.assertNotIn('paused_task', event.content)
         self.assertEqual(event.content['turn']['aid'], 'demo')
         self.assertIsNone(event.content['observation'])
+        self.assertEqual(event.content['content_check'], 'corrected')
+        self.assertEqual(event.content['turn'], plan[2])
+        state = teaching_state(project, build.pk)
+        state['used_sources'] = state['source_refs']
         source.is_selected = False
         source.save(update_fields=['is_selected'])
+        with patch('ai_engine.service.AIEngine.structured_output') as review:
+            with self.assertRaises(LearningConflict):
+                review_explanation(project, state, plan[0], solution)
+            review.assert_not_called()
         state = teaching_state(project, build.pk)
         self.assertNotIn('原始记录', str(state['history'][-1]))
         history = teaching_history(project, state)
         self.assertEqual(next(history)['text'], '直接讲答案')
         self.assertEqual(next(history)['text'], '继续原题')
+
+    def test_review_keeps_student_conditions_and_visible_corrections(self):
+        import json
+        from unittest.mock import patch
+        from ai_assistant.services.runtime.ulp_review import review_explanation
+
+        state = dict(unit='ulp-live:1:v', revision=2, blocks={1: dict(title='方差', source=None)},
+                     used_sources={}, source_refs={})
+        task = dict(block=1, message='数据为 1、2、3。', prompt='求方差。', criterion='隐藏答案')
+        context = dict(current=1, student='现在除以几？', pending_task=task,
+                       recent=[dict(student='', teacher=dict(block=1, message='先看三个数。')),
+                               dict(student='视作总体。', teacher=task),
+                               dict(student='帮我算均值', teacher=dict(block=1, message='均值为2。'))],
+                       project_dialogue=[dict(role='user', content='改成样本，要求无偏估计。')])
+        draft = dict(block=1, module='explain', prompt='', message='除以2。', result='unobserved')
+        with patch('ai_assistant.services.runtime.ulp_review.teaching_state', return_value=state), \
+                patch('ai_engine.service.AIEngine.structured_output', return_value={'edits': []}) as check:
+            review_explanation(None, state, context, draft)
+        schema = check.call_args.kwargs['schema']
+        self.assertIn('discard_assessment', schema['properties'])
+        self.assertNotIn('discard_assessment', schema['required'])
+        packet = json.loads(check.call_args.kwargs['messages'][-1]['content'])
+        self.assertEqual(packet['earlier'][0], dict(role='assistant', content='先看三个数。'))
+        self.assertEqual(packet['earlier'][1], dict(role='user', content='视作总体。'))
+        self.assertEqual(packet['previous'], '均值为2。')
+        self.assertEqual(packet['pending_task'], '数据为 1、2、3。\n求方差。')
+        self.assertEqual(packet['project_dialogue'], context['project_dialogue'])
+        self.assertNotIn('隐藏答案', str(packet))
+
+    def test_only_complete_exact_answers_can_skip_review(self):
+        from ai_assistant.services.runtime.ulp_arithmetic import arithmetic_evidence, calculation, matches_answer
+
+        self.assertTrue(matches_answer(calculation('（0.1＋0.2）×10＝？'), '(0.1+0.2)×10 = 0.3×10 = 3。'))
+        problem = calculation('5/12+7/18=?')
+        self.assertTrue(matches_answer(problem, '29/36'))
+        self.assertEqual(arithmetic_evidence(problem[1]), dict(fraction='29/36', decimal_prefix='0.80', repeating_digits='5'))
+        for question, answer in [('1+2=?', '1+2=4=3'), ('1+2=?', '2+1=3'), ('1+2=?', '3，因为…'),
+                                 ('1/3=?', '0.33'), ('1/0=?', '0'), ('2**3=?', '8'), ('1+2', '3')]:
+            self.assertFalse(matches_answer(calculation(question), answer))
+
+    def test_calculation_does_not_bypass_an_active_task_or_publish_a_known_error_on_timeout(self):
+        from unittest.mock import patch
+        from ai_assistant.services.runtime.ulp_review import review_explanation
+        from ai_assistant.services.runtime.ulr_structured import StructuredProviderFailure
+
+        state = dict(unit='ulp-live:1:v', revision=2, blocks={1: dict(title='计算', source=None)},
+                     used_sources={}, source_refs={})
+        context = dict(request='reply', current=1, student='7×8=?', pending_task=None)
+        draft = dict(block=1, module='explain', prompt='', message='56', result='unobserved', arithmetic_mode='exact_base10')
+        with patch('ai_assistant.services.runtime.ulp_review.teaching_state', return_value=state), \
+                patch('ai_engine.service.AIEngine.structured_output', side_effect=StructuredProviderFailure('timeout')) as check:
+            self.assertEqual(review_explanation(None, state, context, draft)['content_check'], 'calculated')
+            check.assert_not_called()
+            result = review_explanation(None, state, context, {**draft, 'message': '57'})
+            self.assertIn('56', result['message'])
+            self.assertEqual(result['content_check'], 'unchecked')
+            check.side_effect = None
+            check.return_value = {'edits': []}
+            self.assertIn('56', review_explanation(None, state, context, {**draft, 'message': '57'})['message'])
+            other = {**draft, 'arithmetic_mode': 'other_or_unsure', 'message': '10'}
+            binary = review_explanation(None, state, {**context, 'student': '1+1=?'}, other)
+            self.assertEqual(binary['message'], '10')
+            check.side_effect = StructuredProviderFailure('timeout')
+            context['pending_task'] = dict(prompt='只给提示')
+            self.assertEqual(review_explanation(None, state, context, draft)['content_check'], 'unchecked')
+
+    def test_explanation_edits_must_match_the_original_once(self):
+        from ai_assistant.services.runtime.ulp_review import _apply_edits
+
+        edits = [dict(before='甲', after='乙'), dict(before='乙', after='丙')]
+        self.assertEqual(_apply_edits('甲和乙', edits), '乙和丙')
+        self.assertIsNone(_apply_edits('甲和甲乙', edits))
+        self.assertIsNone(_apply_edits('只有甲', edits))
+        self.assertIsNone(_apply_edits('甲乙', edits + [dict(before='甲乙', after='丁')]))
+
+    def test_review_cannot_promote_or_grade_an_unchecked_answer(self):
+        from unittest.mock import patch
+        from ai_assistant.services.runtime.ulp_review import review_explanation
+        from ai_assistant.services.runtime.ulr_structured import StructuredProviderFailure
+
+        state = dict(unit='ulp-live:1:v', revision=2, blocks={1: dict(title='史料', source=None)},
+                     history=[], used_sources={}, source_refs={})
+        context = dict(current=1, student='请替我写一段分析。', pending_task=None)
+        draft = dict(block=1, module='feedback', prompt='', message='史料不足以证明因果。',
+                     result='gap', focus='误认因果', evidence_quote='替我写一段分析')
+        with patch('ai_assistant.services.runtime.ulp_review.teaching_state', return_value=state), \
+                patch('ai_engine.service.AIEngine.structured_output') as check:
+            check.return_value = {'edits': [], 'discard_assessment': True}
+            self.assertEqual(review_explanation(None, state, context, draft)['result'], 'unobserved')
+            check.side_effect = StructuredProviderFailure('timeout')
+            result = review_explanation(None, state, context, draft)
+            self.assertEqual((result['message'], result['result'], result['content_check']),
+                             (draft['message'], 'unobserved', 'unchecked'))
 
     def test_progress_uses_only_visible_evidence(self):
         from knowledge_builder.models import KnowledgeTreeBuild, SourceAlignment
@@ -397,7 +524,9 @@ class GraphTeachingSmoke(APITestCase):
             self.assertEqual(self.client.post(url, payload, format='json').status_code, 409)
             self.assertEqual(self.client.get(url).data['turn'], page['turn'])
 
-        with patch('ai_assistant.services.runtime.ulp_teach.propose_turn') as generate:
+        with patch('ai_assistant.services.runtime.ulp_teach.propose_turn') as generate, \
+                patch('ai_engine.service.AIEngine.structured_output',
+                      return_value={'edits': [], 'discard_assessment': False}) as check:
             generate.return_value = {'block': a.pk, 'module': 'contrast', 'message': '比较两种光源。',
                                      'prompt': '哪个更大？', 'variation': '面积', 'aid': 'partial',
                                      'feedback': 'step', 'result': 'gap', 'focus': '混淆了光源大小与距离',
@@ -406,6 +535,8 @@ class GraphTeachingSmoke(APITestCase):
             page = self.client.post(url, reply, format='json').data
             self.assertEqual(page['block'], a.pk)
             self.assertNotIn('result', page['turn'])
+            check.assert_called_once()
+            self.assertIn('discard_assessment', check.call_args.kwargs['schema']['required'])
             generate.return_value = {**generate.return_value, 'block': b.pk, 'result': 'unobserved', 'focus': ''}
             self.client.post(url, {**payload, 'revision': page['revision']}, format='json')
             context = generate.call_args.args[0]
