@@ -86,6 +86,10 @@ class RSIExposureSmoke(TestCase):
         return result
 
     def test_ulp_replay_requires_a_visible_turn_before_the_response(self):
+        import json
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from django.core.management import call_command
         from knowledge_builder.models import KnowledgeTreeBuild
         from ai_assistant.services.state.rsi.rsi_dataset import ulp_replay
 
@@ -102,15 +106,23 @@ class RSIExposureSmoke(TestCase):
         self.assertEqual(self.present(self.reply, surface='ulp_reply').status_code, 404)
         self.assertTrue(self.present(reply, surface='ulp_reply').data['created'])
         self.assertFalse(self.present(reply, surface='ulp_reply').data['created'])
-        self.project.learning_events.create(kind='ulp_activity', content=dict(data, intent='reply', revision=prompt.pk,
-            submitted_at=timezone.now().isoformat(), turn=dict(turn, module='feedback', prompt=''),
+        submitted = timezone.now().isoformat()
+        answer = self.project.learning_events.create(kind='ulp_activity', content=dict(data, intent='reply', revision=prompt.pk,
+            submitted_at=submitted, review=dict(block=block, last_at=submitted), turn=dict(turn, module='feedback', prompt=''),
             observation=dict(quote='私有原文', condition='no_in_app_hint', result='progress', checked=True)))
         first, = ulp_replay(self.project, cutoff)['rows']
         self.assertIsNone(first['presented_at'])
         self.assertIsNone(first['followup'])
-        report = ulp_replay(self.project, timezone.now())
+        self.project.learning_events.create(kind='ulp_activity', content=dict(data, intent='try', revision=answer.pk,
+            turn=dict(turn, recheck_of=submitted)))
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / 'report.json'
+            call_command('research_teaching_mechanisms', '--kind', 'ULP', '--project', str(self.project.pk),
+                         '--cutoff', timezone.now().isoformat(), '--output', str(path))
+            report = json.loads(path.read_text())
         self.assertNotIn('私有原文', str(report))
-        first, second = report['rows']
+        first, second, review = report['rows']
+        self.assertEqual(review['recheck_of_response'], answer.pk)
         self.assertTrue(first['verified_response'])
         self.assertEqual(first['response_id'], second['event_id'])
         self.assertFalse(second['verified_response'])

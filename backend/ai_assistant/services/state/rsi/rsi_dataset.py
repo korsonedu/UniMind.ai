@@ -61,6 +61,7 @@ def ulp_replay(project, cutoff_at):
         ready = set(build.blocks.filter(materialization_status='ready').values_list('pk', flat=True))
         _, scope = teaching_source_scope(project, build, ready)
         prior = None
+        reviews = {}
         for event in events.iterator():
             data, reply = event.content, event.message
             turn = data['turn']
@@ -77,9 +78,14 @@ def ulp_replay(project, cutoff_at):
                     prior.update(response_id=event.pk, condition=observation['condition'], result=observation['result'])
                     submitted = _stamp(data.get('submitted_at'))
                     shown = _stamp(prior['presented_at'])
-                    prior['verified_response'] = bool(shown and submitted and shown <= submitted <= event.created_at
-                        and prior['has_prompt'] and prior['policy_version'] and prior['module'] == 'verify' and prior['aid'] == 'none' and observation.get('checked')
+                    prior['verified_response'] = bool(
+                        shown and submitted and shown <= submitted <= event.created_at
+                        and prior['has_prompt'] and prior['policy_version'] and prior['module'] == 'verify'
+                        and prior['aid'] == 'none' and observation.get('checked')
                         and observation['condition'] == 'no_in_app_hint' and observation['result'] in ('progress', 'gap'))
+                    review = data.get('review')
+                    if review and review.get('block') == prior['block'] and review.get('last_at'):
+                        reviews[prior['version_id'], prior['block'], review['last_at']] = event.pk
             receipt = (reply.metadata.get('ulp_presentation') or {}) if reply else {}
             shown = _stamp(receipt.get('presented_at'))
             prior = {'event_id': event.pk, 'unit': unit, 'version_id': data.get('version_id'),
@@ -87,6 +93,8 @@ def ulp_replay(project, cutoff_at):
                      'module': turn['module'], 'aid': turn.get('aid'), 'has_prompt': bool(turn.get('prompt')),
                      'presented_at': shown.isoformat() if shown and event.created_at <= shown <= cutoff else None,
                      'followup': None, 'verified_response': False}
+            if turn.get('recheck_of'):
+                prior['recheck_of_response'] = reviews.get((prior['version_id'], prior['block'], turn['recheck_of']))
             rows.append(prior)
     return {'project': project.pk, 'cutoff': cutoff.isoformat(), 'rows': rows, 'candidate_activation': False,
             'notice': '仅含当前可核实的图谱版本。回执仅表明进入可见区域。无后续记录不代表退出。无应用内提示不证明独立完成或教学增益。'}
