@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react';
+import { AnswerAssistance } from './AnswerAssistance';
 import { MarkdownContent } from '@/components/MarkdownContent';
 import { MorphButton } from '@/components/ui/morph-button';
 import { CircleNotch } from '@phosphor-icons/react';
@@ -39,7 +40,7 @@ type AssessmentQuestionView = {
   pending: boolean;
   error?: string;
   last: boolean;
-  onAnswer: (answer: string) => void;
+  onAnswer: (answer: string, assistance: string) => void;
   onNext: () => void;
 };
 
@@ -70,6 +71,7 @@ function QuestionView({
   question, feedback, pending, error, last, onAnswer, onNext,
 }: AssessmentQuestionView) {
   const [answer, setAnswer] = useState('');
+  const [assistance, setAssistance] = useState('unknown');
   const optionEntries = Array.isArray(question.options)
     ? question.options.map((text, index): [string, string] => [String.fromCharCode(65 + index), text])
     : Object.entries(question.options).sort(([a], [b]) => a.localeCompare(b));
@@ -92,6 +94,7 @@ function QuestionView({
       <h2 className="zen-assessment-sr-heading" ref={heading} tabIndex={-1}>{t('本题题干')}</h2>
       <MarkdownContent className="zen-assessment-stem" content={processMathContent(question.text)} />
 
+      {!feedback && <AnswerAssistance value={assistance} disabled={pending} onChange={setAssistance} />}
       {objective ? <div className="zen-assessment-options" role="group" aria-label={t('选择答案')}>
         {options.map(([key, option]) => {
           const selected = pickedOption?.[0] === key;
@@ -103,7 +106,7 @@ function QuestionView({
             aria-pressed={selected} aria-busy={selected && pending && !feedback || undefined} data-result={result} disabled={locked}
             onClick={() => {
               setAnswer(option);
-              onAnswer(option);
+              onAnswer(option, assistance);
             }}
           >
             <span className="zen-assessment-option-key shrink-0 whitespace-nowrap">{key}.</span>
@@ -115,7 +118,7 @@ function QuestionView({
         })}
       </div> : <form className="zen-assessment-answer" onSubmit={event => {
         event.preventDefault();
-        if (!locked && answer.trim()) onAnswer(answer.trim());
+        if (!locked && answer.trim()) onAnswer(answer.trim(), assistance);
       }}>
         <textarea
           className="zen-assessment-written-answer" aria-label={t('本题答案')}

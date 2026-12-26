@@ -95,7 +95,15 @@ class SubmitExamView(APIView):
             if questions is None:
                 questions = validate_exam_answers(request.user, questions_data, request=request, lock=ulr_enabled())
             from ai_assistant.services.language import request_language
+            from quizzes.memorix.service import question_mastery_points
+            points = question_mastery_points(questions.values())
+            mastery_assistance = assistance if task else None
+            if task and assistance in ('independent', 'hint'):
+                from ai_assistant.services.facts.learning_diagnostics import excluded_tasks, read_sources
+                if excluded_tasks(read_sources(task.project, [str(task.pk)])):
+                    mastery_assistance = 'unknown'
             exam = QuizExam.objects.create(
+                mastery_assistance=mastery_assistance,
                 ui_language=request_language(request),
                 user=request.user,
                 status='pending',
@@ -121,6 +129,7 @@ class SubmitExamView(APIView):
                     max_score=question.get_max_score(),
                     status='pending',
                     question_snapshot=snapshot,
+                    mastery_knowledge_point_ids=points.get(question.pk, []),
                 ))
             ExamQuestionResult.objects.bulk_create(results)
             response = {'status': 'processing', 'exam_id': exam.id, 'total_questions': len(questions_data)}

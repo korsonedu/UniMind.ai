@@ -82,7 +82,7 @@ export type ZenAssessmentView =
     pending: boolean;
     error?: string;
     last: boolean;
-    onAnswer: (answer: string) => void;
+    onAnswer: (answer: string, assistance: string) => void;
     onNext: () => void;
   }
   | { status: 'complete'; result: ZenAssessmentResult };
@@ -230,7 +230,7 @@ export function useZenBlockAssessment(scope?: Scope) {
     setRun(current => ({ identity, entry: current.entry + 1 }));
   }
 
-  async function submit(answer: string) {
+  async function submit(answer: string, assistance: string) {
     if (!answer.trim() || !item || !question || !projectId || examId || busy.current === run.entry) return;
     busy.current = run.entry;
     updateRun({ index, pending: true, error: undefined });
@@ -238,7 +238,7 @@ export function useZenBlockAssessment(scope?: Scope) {
       const { data } = await api.post<{ exam_id: number }>('/quizzes/submit-exam/', {
         submission_id: item.task.payload.practice_id,
         learning_task_id: item.task.id,
-        assistance: 'independent',
+        assistance,
         answers: [{ question_id: question.id, answer }],
       });
       if (!Number.isInteger(data.exam_id) || data.exam_id <= 0) {
@@ -339,7 +339,7 @@ export function useZenBlockAssessment(scope?: Scope) {
       pending: !!run.pending || recordingGrade || (!!examId && !feedback),
       error: run.error,
       last,
-      onAnswer: answer => void submit(answer),
+      onAnswer: (answer, assistance) => void submit(answer, assistance),
       onNext: () => void next(),
     };
   }

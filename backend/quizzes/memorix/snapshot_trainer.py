@@ -185,7 +185,7 @@ def _choose_complexity(n_interactions: int, latent_dim: Optional[int], readout_m
 
 def _load_institution_sequences(scope_id, as_of: datetime) -> Dict[int, List[Tuple[int, Tuple[int, ...], int, float]]]:
     """Load chronological graded attempts grouped by student for one content scope."""
-    from ai_assistant.services.state.sdtm.assessment_memory import graded_results_at
+    from ai_assistant.services.state.sdtm.assessment_memory import POINT_FIELDS, graded_results_at, mastery_points
 
     rows = (
         graded_results_at(as_of)
@@ -195,22 +195,14 @@ def _load_institution_sequences(scope_id, as_of: datetime) -> Dict[int, List[Tup
         .values_list(
             "exam__user_id",
             "question_id",
-            "question__knowledge_point_id",
-            "mastery_knowledge_point_ids",
+            *POINT_FIELDS,
             "submitted_at",
             "is_correct",
         )
     )
     by_user: Dict[int, List[Tuple[int, Tuple[int, ...], int, float]]] = defaultdict(list)
-    for uid, qid, primary_kp, linked, submitted_at, is_correct in rows.iterator(chunk_size=5000):
-        if linked:
-            kcs = tuple(int(p) for p in linked if isinstance(p, int) and p > 0)
-        elif primary_kp:
-            kcs = (int(primary_kp),)
-        else:
-            kcs = (f"q:{qid}",)
-        if not kcs:
-            kcs = (f"q:{qid}",)
+    for uid, qid, *fields, submitted_at, is_correct in rows.iterator(chunk_size=5000):
+        kcs = mastery_points(*fields) or (f"q:{qid}",)
         by_user[int(uid)].append((int(qid), kcs, 1 if is_correct else 0, submitted_at.timestamp()))
     return by_user
 

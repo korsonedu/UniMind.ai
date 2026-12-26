@@ -207,6 +207,7 @@ class QuizExam(models.Model):
     summary = models.TextField(blank=True, help_text="AI 对整张试卷的综合点评")
     status = models.CharField(max_length=12, choices=STATUS_CHOICES, default='pending', db_index=True)
     requires_ulr = models.BooleanField(default=False)
+    mastery_assistance = models.CharField(max_length=16, null=True, editable=False)
     total_questions = models.PositiveIntegerField(default=0)
     graded_count = models.PositiveIntegerField(default=0)
     failed_count = models.PositiveIntegerField(default=0)

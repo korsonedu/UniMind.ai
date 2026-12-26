@@ -4,6 +4,7 @@ import api from '@/lib/api';
 import { formatApiErrorToast } from '@/lib/apiError';
 import { spaceStorageKey } from '@/lib/activeWorkspace';
 import { Button } from './ui/button';
+import { AnswerAssistance } from './AnswerAssistance';
 import { Textarea } from './ui/textarea';
 
 export type Material = {
@@ -169,10 +170,11 @@ export function UlpUnit({ projectId, userId, onBack, graph, onCreateGraph }: Pro
 
 function Activity({ unit, cacheKey, load, send, onEdit }: {
   unit: Unit; cacheKey: string; load: (index: number) => void; onEdit: () => void;
-  send: (data: Draft & { action: string; support?: string; reference?: number }) => void;
+  send: (data: Draft & { action: string; self_reported?: string; support?: string; reference?: number }) => void;
 }) {
   const { attempts, next, material, report_first: first } = unit;
   const last = attempts.at(-1);
+  const [assistance, setAssistance] = useState('unknown');
   const [editing, setEditing] = useState(unit.editing || !!sessionStorage.getItem(cacheKey));
   const [draft, setDraft] = useState<Draft>(() => JSON.parse(sessionStorage.getItem(cacheKey) || 'null')
     ?? unit.draft ?? { report: '', answers: [] });
@@ -223,6 +225,7 @@ function Activity({ unit, cacheKey, load, send, onEdit }: {
         <Textarea rows={5} maxLength={6000} value={draft.report} readOnly={!!unit.sealed}
           onChange={e => edit({ report: e.target.value })} />
       </label>
+      {!first && !assisted && <AnswerAssistance value={assistance} onChange={setAssistance} />}
       {first && <p>先提交原稿，再补充计算。原稿将保留，完成后可另存修订版。</p>}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap gap-2">
@@ -233,7 +236,8 @@ function Activity({ unit, cacheKey, load, send, onEdit }: {
         <div className="flex gap-2">
           <Button variant="ghost" onClick={() => send({ ...draft, action: 'draft' })}>保存草稿</Button>
           <Button disabled={!draft.report.trim() || (unit.chunk ? !draft.answers[0]?.trim() : !first && material.rows.some((_, i) => !draft.answers[i]?.trim()))}
-            onClick={() => send({ ...draft, action: first ? 'seal' : 'submit' })}>
+            onClick={() => send({ ...draft, action: first ? 'seal' : 'submit',
+              self_reported: ['hint', 'guided'].includes(assistance) ? 'assisted' : assistance })}>
             {first ? '提交初稿' : '提交作答'}</Button>
         </div>
       </div>

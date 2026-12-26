@@ -356,21 +356,21 @@ def _field_rerank(question_ids, user, now, _alpha_unused=None):
 
     乘性形式（论文 §5.1）：u_i 高的 KP 不会被邻居拖到前面。
     """
-    from quizzes.models import UserQuestionStatus, Question
     from quizzes.memorix.service import estimate_user_mastery, load_optimizer, predict_retrievability
     from quizzes.memorix.field import get_u_vector, compute_field_score, ensure_u_entry, get_field_params
 
-    adj = _build_adjacency_from_edges()
-    if not adj:
+    if len(question_ids) < 2:
         return question_ids
-
-    q_to_kp = dict(Question.objects.filter(
-        id__in=question_ids
-    ).values_list('id', 'knowledge_point_id'))
-
-    kp_ids = set(q_to_kp.values())
+    adj = _build_adjacency_from_edges()
     mastery_snapshot = estimate_user_mastery(user, question_ids, now=now, kc_graph=adj)
-    calibrated_preds = mastery_snapshot.get('predictions', {})
+    calibrated_preds = mastery_snapshot['predictions']
+    has_history = mastery_snapshot['history_count'] > 0
+    points = mastery_snapshot['knowledge_points']
+    kp_ids = {kp for linked in points.values() for kp in linked}
+    if not any(adj.get(kp) for kp in kp_ids):
+        if not has_history:
+            return question_ids
+        return sorted(question_ids, key=lambda qid: calibrated_preds.get(qid, 0.5))
 
     # 加载 u 向量（扩散状态估计器）
     u = get_u_vector(user.id)
@@ -386,12 +386,14 @@ def _field_rerank(question_ids, user, now, _alpha_unused=None):
     kp_urgency_fallback = {}
     if kps_without_u:
         statuses = list(UserQuestionStatus.objects.filter(
-            user=user,
+            user=user, reps__gt=0, question__institution_id=get_content_institution_id(user),
             question__knowledge_point_id__in=kps_without_u,
-        ).select_related('question'))
+        ).select_related('question').order_by('-last_review', '-pk'))
         optimizer = load_optimizer(user.id) if statuses else None
         for st in statuses:
             kp_id = st.question.knowledge_point_id
+            if kp_id in kp_urgency_fallback:
+                continue
             elapsed = (now - st.last_review).total_seconds() / 86400 if st.last_review else 999
             R = predict_retrievability(st.stability, elapsed, optimizer=optimizer)
             kp_urgency_fallback[kp_id] = max(0.0, 1.0 - R)
@@ -400,20 +402,19 @@ def _field_rerank(question_ids, user, now, _alpha_unused=None):
 
     # 评分：将校准的 1 - P(correct) 与图扩散分融合，优先攻克低掌握且高中心性节点
     scored = []
-    has_history = mastery_snapshot.get('history_count', 0) > 0
     for qid in question_ids:
-        kp_id = q_to_kp.get(qid)
-        if kp_id and kp_id in u:
-            # 有扩散状态 → 乘性评分（机构参数）
-            field_score = compute_field_score(u, kp_id, adj, params)
+        linked = points.get(qid, ())
+        field_scores = [compute_field_score(u, kp, adj, params) for kp in linked if kp in u]
+        if field_scores:
+            field_score = sum(field_scores) / len(field_scores)
             if has_history and qid in calibrated_preds:
                 score = 0.5 * field_score + 0.5 * (1.0 - calibrated_preds[qid])
             else:
                 score = field_score
         elif has_history and qid in calibrated_preds:
             score = max(0.0, 1.0 - calibrated_preds[qid])
-        elif kp_id and kp_id in kp_urgency_fallback:
-            score = kp_urgency_fallback[kp_id]
+        elif fallback := [kp_urgency_fallback[kp] for kp in linked if kp in kp_urgency_fallback]:
+            score = sum(fallback) / len(fallback)
         else:
             # 全新 KP（无 u 条目、无复习记录）→ 中性分，不挤到最末
             score = 0.5

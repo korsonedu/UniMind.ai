@@ -14,7 +14,7 @@ Usage:
 
 import math
 import logging
-from collections import Counter, defaultdict
+from collections import Counter
 from typing import Optional
 
 import numpy as np
@@ -243,7 +243,7 @@ def question_mastery_points(questions):
 
 def _hierarchical_priors(user, now, scope_id, questions, points, known_kcs, default_global_prior):
     """Fit empirical population prior + hierarchical multi-KC/item priors + 2PL/3PL IRT params."""
-    from ai_assistant.services.state.sdtm.assessment_memory import graded_results_at
+    from ai_assistant.services.state.sdtm.assessment_memory import POINT_FIELDS, graded_results_at, mastery_points
 
     nearby = Question.objects.filter(institution_id=scope_id).filter(
         Q(pk__in=questions)
@@ -251,17 +251,8 @@ def _hierarchical_priors(user, now, scope_id, questions, points, known_kcs, defa
         | Q(additional_knowledge_points__in=known_kcs),
     ).values('pk').distinct()
     counts = graded_results_at(now).filter(question_id__in=nearby).exclude(exam__user=user).order_by().values(
-        'question_id', 'question__knowledge_point_id', 'question__q_type', 'question__subjective_type',
+        'question_id', *POINT_FIELDS, 'question__q_type', 'question__subjective_type',
     ).annotate(n=Count('pk'), correct=Count('pk', filter=Q(is_correct=True)))
-
-    # Map additional KCs for peer questions so multi-KC questions contribute to all linked KCs
-    peer_extra = defaultdict(list)
-    peer_qids = [row['question_id'] for row in counts]
-    if peer_qids:
-        for qid, kp_id in Question.additional_knowledge_points.through.objects.filter(
-            question_id__in=peer_qids, knowledgepoint__institution_id=scope_id, knowledgepoint__level='kp',
-        ).values_list('question_id', 'knowledgepoint_id'):
-            peer_extra[qid].append(kp_id)
 
     kc_n, kc_correct, format_n, format_correct = Counter(), Counter(), Counter(), Counter()
     item_counts = {}
@@ -271,17 +262,9 @@ def _hierarchical_priors(user, now, scope_id, questions, points, known_kcs, defa
         n_val, ok_val = row['n'], row['correct']
         tot_n += n_val
         tot_ok += ok_val
-        item_counts[qid] = (ok_val, n_val)
-        linked = []
-        primary_kp = row['question__knowledge_point_id']
-        if primary_kp is not None:
-            linked.append(primary_kp)
-        for extra_kp in peer_extra.get(qid, ()):
-            if extra_kp != primary_kp:
-                linked.append(extra_kp)
-        if not linked:
-            linked = [None]
-        for kp in linked:
+        correct, total = item_counts.get(qid, (0, 0))
+        item_counts[qid] = (correct + ok_val, total + n_val)
+        for kp in mastery_points(*(row[key] for key in POINT_FIELDS)) or (None,):
             key = (kp, row['question__q_type'], row['question__subjective_type'] or '')
             kc_n[kp] += n_val
             kc_correct[kp] += ok_val
@@ -407,7 +390,7 @@ def estimate_user_mastery(
         qid = attempt.question_id
         estimator.update_question(
             state, [point for point in attempt.knowledge_point_ids if point in known_kcs] or [f'q:{qid}'],
-            attempt.is_correct, question_id=qid, ts_sec=attempt.submitted_at.timestamp(),
+            attempt.is_correct, question_id=qid, ts_sec=attempt.submitted_at.timestamp(), assistance=attempt.assistance,
         )
 
     predictions = {

@@ -1,14 +1,16 @@
 from unittest.mock import patch
 
 from django.test import override_settings
+from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.test import APITestCase
 
 from ai_assistant.models import (ConversationProject, LearningKnowledgeMap, LearningKnowledgeVersion,
     ProjectLearning, ProjectLearningEvent, ProjectLearningTask)
 from ai_assistant.services.learning_tasks import create_task, task_data
+from ai_assistant.services.state.sdtm.assessment_memory import graded_results_at, read_mastery_attempts
 from quizzes.ai_workflow import run_exam_grading
-from quizzes.models import Question, QuizExam, UserQuestionStatus
+from quizzes.models import KnowledgePoint, Question, QuizExam, UserQuestionStatus
 from users.models import User
 
 
@@ -67,7 +69,43 @@ class LearningTasksSmoke(APITestCase):
         self.assertEqual(event.content['label_source'], 'objective_answer_key')
         self.assertEqual(event.content['outcome'], 'success')
         self.assertEqual(UserQuestionStatus.objects.get(user=self.user, question=self.question).reps, 1)
+        from quizzes.memorix.snapshot_trainer import _load_institution_sequences
+        self.question.knowledge_point = KnowledgePoint.objects.create(name='后加的考点', level='kp')
+        self.question.save(update_fields=['knowledge_point'])
+        now = timezone.now()
+        attempt, = read_mastery_attempts(self.user, as_of=now)
+        self.assertEqual(attempt.knowledge_point_ids, ())
+        self.assertEqual(_load_institution_sequences(None, now)[self.user.pk][0][1], (f'q:{self.question.pk}',))
         self.assertEqual(self.submit(learning_task_id=None).status_code, 400)
+
+    def test_assisted_grade_is_weighted_only_in_personal_history(self):
+        extra = KnowledgePoint.objects.create(name='函数定义域', level='kp')
+        self.question.additional_knowledge_points.add(extra)
+        response = self.submit(assistance='hint')
+        self.question.additional_knowledge_points.clear()
+        with patch('quizzes.ai_workflow._queue_experience_verification'), self.captureOnCommitCallbacks(execute=True):
+            run_exam_grading(self.user.pk, response.data['exam_id'])
+        event = ProjectLearningEvent.objects.get(kind='assessment')
+        self.assertEqual((event.content['assistance'], event.content['outcome']), ('hint', 'success'))
+        self.assertFalse(UserQuestionStatus.objects.filter(user=self.user).exists())
+        now = timezone.now()
+        attempt, = read_mastery_attempts(self.user, as_of=now)
+        self.assertEqual(attempt.assistance, 'hint')
+        self.assertFalse(graded_results_at(now).exists())
+        self.assertEqual(attempt.knowledge_point_ids, (extra.pk,))
+        self.task.delete()
+        self.assertFalse(graded_results_at(now).exists())
+
+    def test_certified_help_overrides_independent_for_mastery_only(self):
+        with patch('ai_assistant.services.facts.learning_diagnostics.read_sources',
+                   return_value={str(self.task.pk): {'deliveries': {'hint': {}}}}):
+            response = self.submit()
+        self.assertEqual(self.submit().data['exam_id'], response.data['exam_id'])
+        with patch('quizzes.ai_workflow._queue_experience_verification'), self.captureOnCommitCallbacks(execute=True):
+            run_exam_grading(self.user.pk, response.data['exam_id'])
+        self.assertEqual(ProjectLearningEvent.objects.get(kind='assessment').content['assistance'], 'independent')
+        self.assertFalse(UserQuestionStatus.objects.filter(user=self.user).exists())
+        self.assertEqual(read_mastery_attempts(self.user, as_of=timezone.now()), [])
 
     def test_snapshot_scope_ownership_and_active_plan(self):
         with patch('ai_assistant.services.learning_tasks.has_learning_feature', return_value=False):

@@ -2,6 +2,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from django.http import QueryDict
+from django.utils import timezone
 from django.test import TestCase, override_settings
 
 from users.models import User
@@ -39,6 +40,18 @@ class PracticeQuestionFilterTests(TestCase):
         ids = f'{self.other.id},{self.normal.id},{self.hard.id}'
         self.assertEqual(list(self.queryset(f'ids={ids}')), [self.other, self.normal, self.hard])
         self.assertEqual(list(self.queryset(f'ids={ids}&difficulty_level=hard')), [self.other, self.hard])
+
+    @patch('quizzes.services.memorix_scheduler._build_adjacency_from_edges', return_value={})
+    @patch('quizzes.memorix.service.estimate_user_mastery')
+    def test_kt_reorders_without_edges_only_with_history(self, estimate, edges):
+        from quizzes.services.memorix_scheduler import _field_rerank
+
+        ids = [self.normal.pk, self.hard.pk]
+        estimate.return_value = {'history_count': 0, 'knowledge_points': {},
+                                 'predictions': {ids[0]: .9, ids[1]: .2}}
+        self.assertEqual(_field_rerank(ids, self.user, timezone.now()), ids)
+        estimate.return_value['history_count'] = 1
+        self.assertEqual(_field_rerank(ids, self.user, timezone.now()), ids[::-1])
 
     def test_empty_difficulty_keeps_mixed_questions(self):
         self.assertCountEqual(self.queryset('search=题&difficulty_level='), [self.normal, self.hard, self.other])
