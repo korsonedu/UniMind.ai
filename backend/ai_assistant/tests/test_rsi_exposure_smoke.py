@@ -109,6 +109,7 @@ class RSIExposureSmoke(TestCase):
         submitted = timezone.now().isoformat()
         answer = self.project.learning_events.create(kind='ulp_activity', content=dict(data, intent='reply', revision=prompt.pk,
             submitted_at=submitted, review=dict(block=block, last_at=submitted), turn=dict(turn, module='feedback', prompt=''),
+            criterion_status='valid', content_check='passed',
             observation=dict(quote='私有原文', condition='no_in_app_hint', result='progress', checked=True)))
         first, = ulp_replay(self.project, cutoff)['rows']
         self.assertIsNone(first['presented_at'])
@@ -125,6 +126,10 @@ class RSIExposureSmoke(TestCase):
         self.assertEqual(review['recheck_of_response'], answer.pk)
         self.assertTrue(first['verified_response'])
         self.assertEqual(first['response_id'], second['event_id'])
+        self.assertEqual(first['response_check'], 'passed')
+        answer.content['content_check'] = 'corrected'
+        answer.save(update_fields=['content'])
+        self.assertFalse(ulp_replay(self.project, timezone.now())['rows'][0]['verified_response'])
         self.assertFalse(second['verified_response'])
         self.assertFalse(report['candidate_activation'])
 

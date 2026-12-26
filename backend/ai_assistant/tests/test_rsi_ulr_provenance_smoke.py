@@ -35,7 +35,8 @@ class RuntimeBundleSmoke(TestCase):
         native = {
             'G': ('runtime/ulp_teach', 'ulr_runtime', 'ulr_tool_program', 'ulr_capabilities', 'public_methods'),
             'S': ('decision/ulp', 'ulr_teaching', 'public_methods', 'method_adoption', 'decision/rsi_policy', 'state/rsi/rsi_evidence'),
-            'E': ('state/ulp', 'facts/ulp', 'ulr_grading', 'ulr_structured', 'learning_diagnostics'),
+            'E': ('state/ulp', 'facts/ulp', 'runtime/ulp_review', 'runtime/ulp_arithmetic',
+                  'ulr_grading', 'ulr_structured', 'learning_diagnostics'),
             'M': ('teaching_sidecar', 'teaching_shadow', 'state/rsi/rsi_dataset', 'decision/rsi_governance'),
         }
         sdtm = ('task_memory_store', 'task_memory_projection', 'learning_continuity', 'fact_evidence',
@@ -53,6 +54,8 @@ class RuntimeBundleSmoke(TestCase):
             self.assertFalse(content['candidate_activation'])
             self.assertFalse(content['provider_weights_pinned'])
             self.assert_source_hashes(content, modules)
+            if kind == 'E':
+                self.assertIn('prompts/ai_assistant/workbench/ulp_review.txt', content['sources'])
             if kind == 'G':
                 self.assert_source_hashes(content, ('facts/asset_citations', 'learning_experiments', 'runtime/bridge',
                     'runtime/project_learning_tools', 'runtime/tool_routing', 'runtime/ulr_continuation'))

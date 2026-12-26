@@ -72,6 +72,8 @@ def ulp_replay(project, cutoff_at):
                 continue
             if prior and data.get('revision') == prior['event_id']:
                 prior['followup'] = data['intent']
+                prior['response_policy_version'] = data.get('policy_version')
+                prior['response_check'] = data.get('content_check')
                 observation = data.get('observation') or {}
                 if (data['intent'] == 'reply' and data['block'] == prior['block']
                         and data.get('version_id') == prior['version_id'] and observation.get('quote')):
@@ -81,7 +83,8 @@ def ulp_replay(project, cutoff_at):
                     prior['verified_response'] = bool(
                         shown and submitted and shown <= submitted <= event.created_at
                         and prior['has_prompt'] and prior['policy_version'] and prior['module'] == 'verify'
-                        and prior['aid'] == 'none' and observation.get('checked')
+                        and prior['response_policy_version'] and prior['response_check'] == 'passed'
+                        and data.get('criterion_status') == 'valid' and prior['aid'] == 'none' and observation.get('checked')
                         and observation['condition'] == 'no_in_app_hint' and observation['result'] in ('progress', 'gap'))
                     review = data.get('review')
                     if review and review.get('block') == prior['block'] and review.get('last_at'):
@@ -91,6 +94,7 @@ def ulp_replay(project, cutoff_at):
             prior = {'event_id': event.pk, 'unit': unit, 'version_id': data.get('version_id'),
                      'policy_version': data.get('policy_version'), 'block': turn['block'], 'node': turn.get('node'),
                      'module': turn['module'], 'aid': turn.get('aid'), 'has_prompt': bool(turn.get('prompt')),
+                     'content_check': data.get('content_check'),
                      'presented_at': shown.isoformat() if shown and event.created_at <= shown <= cutoff else None,
                      'followup': None, 'verified_response': False}
             if turn.get('recheck_of'):
