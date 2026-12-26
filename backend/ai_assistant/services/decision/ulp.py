@@ -5,7 +5,7 @@ from datetime import timedelta
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
-POLICY = 'ulp-v7.8'
+POLICY = 'ulp-v7.16'
 
 
 def next_activity(checks, assisted, review=None, *, alternative=''):
@@ -41,17 +41,14 @@ def next_activity(checks, assisted, review=None, *, alternative=''):
     return choose('verify', '检查结论的依据与建议的条件', '两项计算都正确。再检查一下，数字能支持你写的每个结论吗？')
 
 
-def due_review(state, block=None, *, resume=False):
+def due_review(state, block):
+    review = state['reviews'].get(block)
+    if not review or not review['due_at']:
+        return None
     now = timezone.now()
     if state['deadline'] and timezone.localdate(now).isoformat() > state['deadline']:
         return None
-    for review in sorted((r for r in state['reviews'].values() if r['due_at']), key=lambda r: r['due_at']):
-        if block is not None and review['block'] != block:
-            continue
-        due = parse_datetime(review['due_at'])
-        if due <= now and (not resume or state['last_at'] < due):
-            return review
-    return None
+    return review if parse_datetime(review['due_at']) <= now else None
 
 
 def last_teaching_turn(state):
@@ -72,20 +69,20 @@ def teaching_context(state, block_id, intent, text, evidence):
         'reply': ['feedback', 'diagnose', 'contrast', 'explain', 'simulate', 'produce', 'verify', 'consolidate'],
     }
     allowed = options[intent]
-    review = due_review(state, block_id) if intent in ('open', 'try') else None
-    if review:
-        allowed = ['verify']
     candidates = [block_id]
     pending = None
-    if intent == 'reply':
-        allowed.append('pause')
+    if intent in ('reply', 'show') and history:
         previous = last_teaching_turn(state)
         if previous['block'] == block_id and previous['prompt']:
             pending = previous
+    if intent == 'reply':
+        allowed.append('pause')
+        if pending:
             allowed.append('resume')
         candidates.extend(block['parents'] + block['children'])
     elif intent == 'show' and prior and prior[-1]['intent'] == 'show':
         candidates.extend(i for i in block['parents'] if blocks[i]['status'] != 'supported')
+    review = due_review(state, block_id) if intent == 'try' or (intent == 'reply' and not pending) else None
     return {'goal': state['goal'], 'requirements': state['requirements'], 'current': block_id,
             'allowed': allowed, 'request': intent, 'student': text, 'last_observation': evidence,
             'pending_task': pending,
@@ -95,16 +92,23 @@ def teaching_context(state, block_id, intent, text, evidence):
                            for i in candidates[:10]]}
 
 
+def answer_quote(task, proposal, text):
+    if proposal.get('task_relation', 'answer') != 'answer':
+        return ''
+    if task['module'] == 'verify' and proposal.get('criterion_status') != 'valid':
+        return ''
+    quote = proposal.get('evidence_quote', '').strip()
+    return quote if quote in text else ''
+
+
 def observation(state, intent, proposal, text):
     if intent == 'open':
         return None
     previous = last_teaching_turn(state)
     if intent == 'show':
         return {'result': 'help', 'condition': 'assisted', 'focus': previous['prompt'] or previous['message']}
-    if proposal.get('task_relation', 'answer') != 'answer':
-        return None
-    quote = proposal.get('evidence_quote', '').strip()
-    if intent != 'reply' or proposal['result'] == 'unobserved' or not quote or quote not in text:
+    quote = answer_quote(previous, proposal, text)
+    if intent != 'reply' or proposal['result'] == 'unobserved' or not quote:
         return None
     # A verification turn records the conditions in the app, never a claim of mastery.
     condition = 'unknown'
@@ -112,42 +116,63 @@ def observation(state, intent, proposal, text):
         condition = 'assisted'
     elif previous['module'] == 'verify' and previous.get('aid') == 'none':
         condition = 'no_in_app_hint'
-    return {'result': proposal['result'], 'condition': condition, 'focus': proposal['focus'],
-            'checked': condition == 'no_in_app_hint', 'quote': quote}
+    result = proposal['result']
+    work = proposal.get('work', [])
+    if work:
+        if all(part['basis'] == 'provided' for part in work):
+            return None
+        if any(part['basis'] in ('provided', 'guided') for part in work):
+            condition = 'assisted'
+        elif condition == 'no_in_app_hint' and any(part['basis'] == 'unknown' for part in work):
+            condition = 'unknown'
+        # Mixed findings guide the next turn but cannot grade the whole skill.
+        if any(part['result'] != result for part in work):
+            result = 'unclear'
+    return {'result': result, 'condition': condition, 'focus': proposal['focus'], 'quote': quote,
+            'checked': condition == 'no_in_app_hint' and result in ('gap', 'progress'),
+            **({'work': work} if work else {})}
 
 
 def teach(state, proposal, context):
     if proposal['module'] == 'resume':
         return dict(last_teaching_turn(state))
-    node = state['blocks'][proposal['block']]
     turn = {k: proposal[k] for k in ('module', 'block', 'message', 'prompt', 'aid', 'feedback', 'variation')}
+    # An explanation can draw on a prerequisite without moving the learner out of the exercise.
+    relation = proposal.get('task_relation')
+    if context.get('pending_task') and not turn['prompt'] and relation in ('help', 'aside', 'solution'):
+        turn['block'] = context['current']
+        if relation == 'solution':
+            turn['aid'] = 'demo'
+    node = state['blocks'][turn['block']]
     turn.update(title=node['title'], node=node['node'], status=node['status'])
     if turn['module'] == 'verify':
         bridge = state['bridges'].get(proposal['bridge_id'])
         if bridge:
             turn.update(bridge_id=bridge['id'], transfer_title=bridge['title'])
         turn.update(criterion=proposal['criterion'], retention_goal=proposal['retention_goal'])
-        if context['recheck']:
+        if (context['recheck'] and turn['block'] == context['current']
+                and (context['request'] == 'try' or proposal.get('practice_relation') == 'same_skill')):
             prior = state['reviews'][turn['block']]
             turn.update(retention_goal=prior['goal'], recheck_of=prior['last_at'])
     return turn
 
 
-def schedule_review(state, user_id, text, proposal, submitted_at):
+def schedule_review(state, user_id, evidence, submitted_at):
     """Use Memorix for timing only. Never update formal grades or the user's training profile."""
+    if not evidence or not evidence.get('checked'):
+        return None
     from quizzes.memorix.optimizer import W_INIT_D
     from quizzes.memorix.service import load_optimizer
 
     task = last_teaching_turn(state)
-    quote = proposal.get('evidence_quote', '').strip()
     goal = task.get('retention_goal', '').strip()
-    if (proposal.get('task_relation', 'answer') != 'answer' or task['module'] != 'verify' or task['aid'] != 'none' or not goal or not quote or quote not in text
-            or proposal['result'] not in ('gap', 'progress')):
+    if (task['module'] != 'verify' or task['aid'] != 'none' or not goal
+            or evidence['result'] not in ('gap', 'progress')):
         return None
     prior = state['reviews'].get(task['block'])
-    passed = proposal['result'] == 'progress'
+    passed = evidence['result'] == 'progress'
     if prior:
-        if task.get('recheck_of') != prior['last_at'] or submitted_at < parse_datetime(prior['due_at']):
+        if not prior['due_at'] or task.get('recheck_of') != prior['last_at'] or submitted_at < parse_datetime(prior['due_at']):
             return None
     elif not passed or not any(goal in value for value in (state['goal'], state['requirements']['custom_note'] or '')):
         return None
@@ -167,5 +192,5 @@ def schedule_review(state, user_id, text, proposal, submitted_at):
     if state['deadline'] and timezone.localdate(due).isoformat() > state['deadline']:
         due = None
     return {'block': task['block'], 'criterion': task['criterion'], 'prompt': task['prompt'], 'goal': goal,
-            'quote': quote, 'bridge_id': task.get('bridge_id'), 'last_at': submitted_at.isoformat(),
+            'quote': evidence['quote'], 'bridge_id': task.get('bridge_id'), 'last_at': submitted_at.isoformat(),
             'stability': float(stability), 'difficulty': float(difficulty), 'due_at': due.isoformat() if due else None}

@@ -579,7 +579,8 @@ function CanvasCard({
   const action = cardMode === 'study' ? <>{actionLabel}<ArrowRight size={14} aria-hidden="true" /></>
     : <><ScopeIcon size={13} />{selected ? t('已选择') : actionLabel}</>;
   const tintLabel = tone && t(tones[tone][0]);
-  const accessibilityLabel = [showCode ? block.code : '', block.shortTitle, tintLabel, unread ? t('未读') : '', status, ulp && !blocker ? '' : progressLabel,
+  const reviewLabel = state.stageProgress?.ulp_review_due ? t('待复查') : undefined;
+  const accessibilityLabel = [showCode ? block.code : '', block.shortTitle, tintLabel, unread ? t('未读') : '', status, reviewLabel, ulp && !blocker ? '' : progressLabel,
     block.hasSourceAlignment ? t('原文已对齐') : '', inProjectPath ? t('当前项目路径中的知识块') : '', onAdjust ? t('提出修改意见') : onLocate ? t('打开原文') : canPreview ? t('预览知识块') : actionLabel]
     .filter(Boolean).join(' · ');
   const memoryLabel = retention && t(RETENTION_LABELS[retention.state], { 0: retention.retention });
@@ -597,7 +598,7 @@ function CanvasCard({
       <button type="button" className="kb-toggle" aria-expanded={onAdjust ? !!feedbackSelected : cardMode && !canPreview ? undefined : expanded}
         aria-haspopup={canPreview || onAdjust || !cardMode || (!onLocate && openAssessmentReview) ? 'dialog' : undefined}
         aria-controls={(!cardMode || canPreview) && expanded ? previewId : undefined} aria-pressed={cardMode === 'scope' ? selected : undefined}
-        title={[block.domainTitle, block.shortTitle, tintLabel].filter(Boolean).join(' · ')}
+        title={[block.domainTitle, block.shortTitle, tintLabel, reviewLabel].filter(Boolean).join(' · ')}
         aria-label={accessibilityLabel}
         disabled={!onActivate} onClick={onActivate} onDoubleClick={canPreview ? onStudy : undefined}>
         <span className="kb-card-heading">
