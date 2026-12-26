@@ -6,7 +6,7 @@ import { getServerOrigin } from './serverConfig';
 import { toast } from 'sonner';
 import { getLoginPath } from './routing';
 import { getApiBaseUrl, getRegisteredAuthToken, isNativePlatform } from './serverConfig';
-import { activeWorkspace, setActiveWorkspace, spaceStorageKey } from './activeWorkspace';
+import { activeWorkspace, navigateToWorkspace, spaceStorageKey } from './activeWorkspace';
 import type { LearningAccess } from '@/types/learning';
 import {
   currentLLMContext, getRequestLLMHeaders, hasInstanceLocalCodex, isLocalCodexBackend, isLoopbackHost, LLMConfigurationError,
@@ -225,8 +225,7 @@ api.interceptors.response.use(
     if (error instanceof LLMConfigurationError) return Promise.reject(error);
     if (error.config?.background) return Promise.reject(error);
     if (error.response?.status === 403 && error.response?.data?.code === 'workspace_unavailable') {
-      setActiveWorkspace(null);
-      window.location.replace('/xiaoyu');
+      navigateToWorkspace(null, '/xiaoyu', true);
       return Promise.reject(error);
     }
     if (isNativePlatform() && !error.response && !axios.isCancel(error)) {
@@ -296,10 +295,12 @@ api.interceptors.response.use(
       config.__retryCount = retryCount + 1;
       // Respect Retry-After header if present, otherwise exponential backoff
       const retryAfter = error.response?.headers?.['retry-after'];
-      const delay = retryAfter
-        ? Math.min(parseInt(retryAfter, 10) * 1000, 30000)
-        : 1000 * Math.pow(2, retryCount);
+      const wait = !retryAfter ? NaN : /^\d+$/.test(retryAfter)
+        ? Number(retryAfter) * 1000 : Date.parse(retryAfter) - Date.now();
+      if (wait > 30000) return Promise.reject(error);
+      const delay = Number.isFinite(wait) && wait > 0 ? wait : 1000 * Math.pow(2, retryCount);
       await new Promise(r => setTimeout(r, delay));
+      if (config.signal?.aborted) throw new axios.CanceledError();
       return api(config);
     }
     if (!isNativeOffline() && navigator.onLine && axios.isAxiosError(error) && error.code === 'ERR_NETWORK') {

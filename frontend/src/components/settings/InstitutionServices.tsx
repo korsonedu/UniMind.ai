@@ -8,7 +8,7 @@ import { AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, A
 import api from '@/lib/api';
 import { formatApiErrorToast } from '@/lib/apiError';
 import { useWorkspace, syncWorkspace, workspacePath, serviceDate, type InvitePreview, type JoinedWorkspace } from '@/lib/workspace';
-import { activeWorkspace, setActiveWorkspace } from '@/lib/activeWorkspace';
+import { activeWorkspace, navigateToWorkspace } from '@/lib/activeWorkspace';
 import '@/styles/institution-workspace.css';
 
 export function WorkspacePreviewNotice() {
@@ -44,9 +44,9 @@ export function InstitutionServices() {
     setBusy(true); setError('');
     try {
       await api.post(`${workspacePath}select/`, { workspace_id: id });
-      setActiveWorkspace(id);
-      window.location.assign('/settings/institution');
-    } catch (err) { setError(formatApiErrorToast(err, '暂时无法打开机构管理，请稍后重试。')); setBusy(false); }
+      navigateToWorkspace(id, '/settings/institution');
+    } catch (err) { setError(formatApiErrorToast(err, '暂时无法打开机构管理，请稍后重试。')); }
+    finally { setBusy(false); }
   }
   async function changeWorkspace(action: 'switch' | 'leave', workspaceId: number) {
     if (busy) return;

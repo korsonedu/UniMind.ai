@@ -1,3 +1,4 @@
+import { useNoteFiles } from './useNoteFiles';
 import { NoteSaveStatus } from './NoteSaveStatus';
 import { SearchClear } from '@/components/ui/search-clear';
 import { clearSearchOnEscape } from '@/components/ui/search-clear-keyboard';
@@ -131,6 +132,11 @@ export default function NotesPage() {
   }, []);
   const { note: savedNote, documentKey, dirty, status, error, load, change, flush, syncSaved } = useNoteSave(onSaved);
   const note = id ? savedNote : null;
+  const onFileChanged = useCallback((saved: Note) => {
+    onSaved(saved);
+    if (saved.id === note?.id) load(saved);
+  }, [onSaved, note?.id, load]);
+  const files = useNoteFiles(userId, items, note, dirty || busy || loading, onFileChanged);
   const blocker = useBlocker(dirty || busy);
   const blocking = useRef(false);
   useEffect(() => {
@@ -577,6 +583,12 @@ export default function NotesPage() {
         </div>
       )}
       <div className="notes-list-heading" data-default={!query && !hasFilters && !listLoading || undefined}><span>{view === 'trash' ? t('回收站') : selectedNotebook?.name || t('笔记')}</span><small>{listLoading ? t('加载中…') : t('{0} 篇', { 0: orderedItems.length })}</small></div>
+      {files.enabled && <div className="mx-4 mt-1 text-xs text-muted-foreground">
+        <button type="button" className="inline-flex items-center gap-1 py-1 hover:text-foreground" onClick={files.open}>
+          <Folders size={15} />{t('打开本地笔记目录')}
+        </button>
+        {files.problem && <p role="status">{t(files.problem)}</p>}
+      </div>}
       {offlineMode && <p className="mx-4 mt-2 rounded-lg bg-muted px-3 py-2 text-xs leading-5 text-muted-foreground" role="status">{t('离线模式：显示本地缓存，笔记修改会在联网后同步。')}</p>}
       {listError && <p className="notes-error" role="alert">{listError}<button onClick={reload}>{t('重试')}</button></p>}
       <div ref={notesListRef} className="notes-list" aria-busy={listLoading}>{noteListNodes}{!listLoading && !orderedItems.length && !undoNote && !listError && <p className="notes-empty">{view === 'trash' ? t('回收站是空的。') : t('没有匹配的笔记。')}{view !== 'trash' && <button onClick={createNote}>{t('写一篇新笔记')}</button>}</p>}</div>

@@ -1,6 +1,7 @@
+import { toast } from 'sonner';
 import { getLocale, t, useLocale } from '@/i18n';
 import { useEffect, useRef, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { queryKeys } from '@/lib/queryKeys';
 import { Bell, CheckCircle, Info, Brain } from '@phosphor-icons/react';
 import { EmptyState } from '@/components/EmptyState';
@@ -17,7 +18,7 @@ import { Button } from '@/components/ui/button';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { cn } from '@/lib/utils';
 import { useNavigate } from 'react-router-dom';
-import api from '@/lib/api';
+import api, { backgroundRequest } from '@/lib/api';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useDesktopStore, notifyDesktop } from '@/lib/desktop';
 
@@ -34,7 +35,8 @@ import {
 
 export const NotificationBell = () => {
   useLocale();
-  const { notifications, unreadCount, fetchNotifications, markAsRead, clearAll } = useNotificationStore();
+  const client = useQueryClient();
+  const { failed, notifications, unreadCount, fetchNotifications, markAsRead, clearAll } = useNotificationStore();
   const navigate = useNavigate();
   const [isOpen, setIsOpen] = useState(false);
   const [showClearAlert, setShowClearAlert] = useState(false);
@@ -51,7 +53,7 @@ export const NotificationBell = () => {
 
   const { data: unreadData, isFetching } = useQuery({
     queryKey: [...queryKeys.notifications.unreadCount, userId],
-    queryFn: () => api.get('/notifications/unread-count/').then(r => r.data),
+    queryFn: ({ signal }) => api.get('/notifications/unread-count/', { ...backgroundRequest, signal }).then(r => r.data),
     enabled: !!userId,
     refetchInterval: 30000,
     refetchIntervalInBackground: desktopNotifications,
@@ -68,7 +70,7 @@ export const NotificationBell = () => {
     previousUnread.current = count;
     if (added <= 0) return;
     let active = true;
-    void api.get('/notifications/').then(({ data }) => {
+    void api.get('/notifications/', backgroundRequest).then(({ data }) => {
       if (!active || !Array.isArray(data)) return;
       const supportsCategories = useDesktopStore.getState().state?.preferences.notifyLearning !== undefined;
       const latest = (data as typeof notifications).filter(item => !item.is_read).slice(0, added);
@@ -150,7 +152,9 @@ export const NotificationBell = () => {
           </div>
         </DropdownMenuLabel>
         <ScrollArea className="h-80">
-          {notifications.length === 0 ? (
+          {failed && !notifications.length ? (
+            <Button variant="ghost" onClick={fetchNotifications}>{t('重新加载通知')}</Button>
+          ) : notifications.length === 0 ? (
             <EmptyState icon={Bell} title={t('暂无消息通知')} description={t('银河系暂时没有发来新消息。——《银河搭车客指南》')} className="py-6 [&>p:last-child]:italic" />
           ) : (
             <div className="p-1 space-y-0.5">
@@ -194,7 +198,15 @@ export const NotificationBell = () => {
             <AlertDialogCancel>{t('取消')}</AlertDialogCancel>
             <AlertDialogAction
               variant="destructive"
-              onClick={() => { clearAll(); setIsOpen(false); }}
+              onClick={async () => {
+                const ok = await clearAll();
+                if (useAuthStore.getState().user?.id !== userId) return;
+                if (!ok) { toast.error(t('通知清除失败，请重试。')); return; }
+                const queryKey = [...queryKeys.notifications.unreadCount, userId];
+                await client.cancelQueries({ queryKey });
+                client.setQueryData(queryKey, { unread_count: 0 });
+                setIsOpen(false);
+              }}
             >
               {t('确认清除')}</AlertDialogAction>
           </AlertDialogFooter>

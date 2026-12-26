@@ -127,7 +127,7 @@ export function WorkbenchStudioPane({ projectId, sources, selected, motherTrees,
   const generate = (kind: 'flashcards', opener?: HTMLButtonElement) => {
     if (generateHint || studio.generate.isPending) return;
     if (opener) setCreatedArtifactId(undefined);
-    studio.generate.mutate({ kind, sourceIds: selected.map(source => source.id) }, {
+    studio.generate.mutate({ kind, regenerate: !opener, sourceIds: selected.map(source => source.id) }, {
       onSuccess: row => {
         if (opener) setCreatedArtifactId(row.id);
         else setNavigation(current => current === navigation

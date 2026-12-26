@@ -125,6 +125,8 @@ class UnitSmoke(APITestCase):
         self.assertIn('考试周', self.state['next']['cue'])
         self.act('submit', report='新版本', answers=['18', '0'])
         self.client.force_authenticate(admin)
+        self.assertEqual([row['report'] for row in self.client.get(self.queue, {'queue': 'new'}).data['items']], ['新版本'])
+        self.assertEqual([row['id'] for row in self.client.get(self.queue, {'queue': 'later'}).data['items']], [item['id']])
         payload.update(decision='pass', note='建议可行')
         self.assertEqual(self.client.post(self.queue, payload, format='json').status_code, 200)
         self.assertEqual(self.client.post(self.queue, payload, format='json').status_code, 404)

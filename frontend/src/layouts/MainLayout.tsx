@@ -16,6 +16,7 @@ import { GlobalMobileDrawer, type MobileNavigationSlot } from '@/components/Mobi
 import { useQuery } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
+import { flushOfflineOutbox, offlineCacheSupported, saveBeforeLogout } from '@/lib/offlineData';
 import api, { logoutSession } from '@/lib/api';
 import { queryClient } from '@/lib/queryClient';
 import { Button } from '@/components/ui/button';
@@ -25,7 +26,6 @@ import { useSystemStore } from '@/store/useSystemStore';
 import { useInstitutionStore } from '@/store/useInstitutionStore';
 import { NotificationBell } from '@/components/NotificationBell';
 import { useIsMobile } from '@/lib/useIsMobile';
-import { usePhoneUi } from '@/lib/phoneUi';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { useWorkspace } from '@/lib/workspace';
@@ -220,12 +220,29 @@ export const MainLayout: React.FC = () => {
   }, [setSidebarFullscreen]);
   const inNotesPage = location.pathname === '/notes' || location.pathname.startsWith('/notes/');
   useDesktopRuntime(user?.id);
+  const offlineUser = useDesktopStore(state => state.state?.offlineSession?.userId);
+  useEffect(() => {
+    const id = user?.id;
+    if (!id || !offlineCacheSupported() || (window.unimindDesktop && offlineUser !== id)) return;
+    const resume = () => { if (navigator.onLine) void flushOfflineOutbox(id).catch(() => {}); };
+    resume();
+    window.addEventListener('online', resume);
+    return () => window.removeEventListener('online', resume);
+  }, [user?.id, offlineUser]);
   const pendingLearningRecords = useDesktopStore(state => state.state?.learningSync?.pending ?? 0);
   const logout = useAuthStore(state => state.logout);
   const updateUser = useAuthStore(state => state.updateUser);
   const { primaryColor, pageTitle } = useSystemStore();
   const { fetchFeatures, hasFeature, loading: featuresLoading, hasCourseCatalog } = useInstitutionStore();
-  const phone = usePhoneUi();
+  const handleLogout = async () => {
+    try { await saveBeforeLogout(); }
+    catch { toast.error(t('笔记尚未保存，请保留内容后再退出。')); return; }
+    try { await logoutSession(); } catch { /* Local logout remains available. */ }
+    await queryClient.cancelQueries();
+    queryClient.clear();
+    logout();
+    navigate('/login', { replace: true });
+  };
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [showLogoutAlert, setShowLogoutAlert] = useState(false);
   const [showTour, setShowTour] = useState(false);
@@ -473,7 +490,7 @@ export const MainLayout: React.FC = () => {
         ].map(item => <DropdownMenuItem key={item.to} asChild><Link to={item.to}><item.icon size={15} />{item.label}</Link></DropdownMenuItem>)}
         <DropdownMenuItem onSelect={() => setInviteOpen(true)}><UserPlus size={15} />{t('邀请好友')}</DropdownMenuItem>
         <DropdownMenuSeparator />
-        <DropdownMenuItem onSelect={() => setShowLogoutAlert(true)} className="text-[var(--um-color-danger)] focus:bg-[var(--um-color-danger)] focus:text-[var(--um-color-on-danger)]"><SignOut size={15} />{t('退出登录')}</DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => pendingLearningRecords ? setShowLogoutAlert(true) : void handleLogout()} className="text-[var(--um-color-danger)] focus:bg-[var(--um-color-danger)] focus:text-[var(--um-color-on-danger)]"><SignOut size={15} />{t('退出登录')}</DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -788,11 +805,11 @@ export const MainLayout: React.FC = () => {
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>{t('确认退出登录？')}</AlertDialogTitle>
-            <AlertDialogDescription>{t(phone ? '今天先到这里。下次回来，和小宇接着学。' : '退出后需要重新登录才能访问学习记录和课程。')}{pendingLearningRecords > 0 && t(' 当前还有 {0} 条离线学习记录未同步，退出会清除这些记录，建议先返回桌面设置联网同步。', { 0: pendingLearningRecords })}</AlertDialogDescription>
+            <AlertDialogDescription>{t('当前还有 {0} 条离线学习记录未同步，退出会清除这些记录，建议先返回桌面设置联网同步。', { 0: pendingLearningRecords })}</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>{t('取消')}</AlertDialogCancel>
-            <AlertDialogAction variant={pendingLearningRecords > 0 ? 'destructive' : 'default'} onClick={async () => { try { await logoutSession(); } catch { /* Local logout remains available. */ } await queryClient.cancelQueries(); queryClient.clear(); logout(); navigate('/login', { replace: true }); }}>{t('确认退出')}</AlertDialogAction>
+            <AlertDialogAction variant="destructive" onClick={() => void handleLogout()}>{t('确认退出')}</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

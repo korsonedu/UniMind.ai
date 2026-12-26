@@ -22,7 +22,6 @@ import { isPersonalWorkspace } from '@/lib/workbenchMode';
 import { toast } from 'sonner';
 import { shouldTogglePlayback } from './videoLessonKeyboard';
 import { useLearningSession } from '@/hooks/useLearningSession';
-import { useDesktopStore } from '@/lib/desktop';
 import { useIsMobile } from '@/lib/useIsMobile';
 import { CourseSidebarContext, ProjectChatSidebarContext, useNotesSidebarAvailability } from '@/components/WorkspaceContext';
 import '@/styles/course-lesson.css';
@@ -59,7 +58,6 @@ export const VideoLesson: React.FC<VideoLessonProps> = ({
   const workbenchProject = workbenchVideo ? projectId : null;
   const linkedConversation = searchParams.get('conversation') || undefined;
   const userId = useAuthStore(s => s.user?.id);
-  const desktopState = useDesktopStore(s => s.state);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const videoContainerRef = useRef<HTMLDivElement | null>(null);
   const [course, setCourse] = useState<Course | null>(null);
@@ -108,31 +106,6 @@ export const VideoLesson: React.FC<VideoLessonProps> = ({
   const [videoAspectRatio, setVideoAspectRatio] = useState(16 / 9);
   const hideControlsTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const courseId = Number(id);
-  const offlineDownload = desktopState?.downloads.find(item => item.courseId === courseId);
-  const [offlineNow, setOfflineNow] = useState(Date.now);
-  useEffect(() => {
-    if (!offlineDownload?.expiresAt) return;
-    const timer = window.setInterval(() => setOfflineNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, [offlineDownload?.expiresAt]);
-  const offlineReady = offlineDownload?.status === 'ready'
-    && (!offlineDownload.expiresAt || offlineDownload.expiresAt > offlineNow);
-  const [offlinePending, setOfflinePending] = useState(false);
-
-  const handleOffline = async () => {
-    const desktop = window.unimindDesktop;
-    if (!desktop) return;
-    setOfflinePending(true);
-    try {
-      if (offlineReady) await desktop.openOfflineCourse(courseId);
-      else useDesktopStore.setState({ state: await desktop.downloadCourse(courseId) });
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : t('离线课程操作失败，请重试。'));
-    } finally {
-      setOfflinePending(false);
-    }
-  };
-
   useNotesSidebarAvailability(!loading && course?.id === courseId);
   const sidebarReady = !loading && course?.id === courseId;
   useEffect(() => {
@@ -478,20 +451,6 @@ export const VideoLesson: React.FC<VideoLessonProps> = ({
         <header className="um-lesson-heading">
           <div>{!privateCompanion && <p className="um-lesson-module">{[course.subject_name, course.module_name].filter(Boolean).join(' / ') || t('待归类')}</p>}<h1>{course.title}</h1></div>
           {!personal && <div className="flex flex-wrap items-center justify-end gap-2">
-            {window.unimindDesktop && course.video_file && (
-              <button className="um-lesson-favorite" disabled={offlinePending || offlineDownload?.status === 'downloading'} onClick={() => void handleOffline()} title={offlineDownload?.error}>
-                {offlineReady ? <Play size={18} /> : <Download size={18} />}
-                {offlineDownload?.status === 'downloading'
-                  ? t('下载中{0}', { 0: offlineDownload.totalBytes > 0 ? ` ${Math.min(100, Math.floor(offlineDownload.receivedBytes / offlineDownload.totalBytes * 100))}%` : '…' })
-                  : offlineReady ? t('离线播放') : offlineDownload?.status === 'paused' ? t('继续下载') : offlineDownload?.status === 'failed' ? t('重试下载') : offlineDownload ? t('重新下载') : t('下载课程')}
-              </button>
-            )}
-            {offlineDownload?.status === 'downloading' && window.unimindDesktop?.pauseDownload && <button className="um-lesson-favorite" disabled={offlinePending} onClick={async () => {
-              setOfflinePending(true);
-              try { useDesktopStore.setState({ state: await window.unimindDesktop!.pauseDownload!(courseId) }); }
-              catch (error) { toast.error(error instanceof Error ? error.message : t('暂停失败，请重试。')); }
-              finally { setOfflinePending(false); }
-            }}><Pause size={18} />{t('暂停下载')}</button>}
             <button className="um-lesson-favorite" disabled={favoritePending || !onFavoriteChange} onClick={onFavoriteChange} aria-pressed={isFavorite}><Star size={18} weight={isFavorite ? 'fill' : 'regular'} data-favorite-feedback={favoriteFeedback} />{hasCourseCatalog ? (isFavorite ? t('已收藏') : t('收藏')) : (isFavorite ? t('已保存') : t('保存课程'))}</button>
           </div>}
         </header>

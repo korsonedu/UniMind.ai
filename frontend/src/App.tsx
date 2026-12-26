@@ -1,4 +1,4 @@
-import { activeWorkspace, setActiveWorkspace, spaceStorageKey } from '@/lib/activeWorkspace';
+import { activeWorkspace, navigateToWorkspace, spaceStorageKey } from '@/lib/activeWorkspace';
 import { companionProjectId, companionReturnHref } from '@/lib/companionVideo';
 import { useXiaoYuChat } from '@/pages/xiaoyu/xiaoYuChatContext';
 import { getLocale, t, useLocale } from '@/i18n';
@@ -150,13 +150,17 @@ const RootRedirect = () => {
   const location = useLocation();
   const [offlineAccess, setOfflineAccess] = useState<{ userId: number; error: unknown } | null>(null);
 
-  const { data: userData, isLoading, isFetched, isError, error } = useQuery({
+  const { data: userData, isLoading, isFetched, isError, error, refetch } = useQuery({
     queryKey: queryKeys.user.me,
     queryFn: ({ signal }) => api.get('/users/me/', { signal }).then(r => r.data),
     enabled: hasHydrated && (!isNativePlatform() || !!nativeToken),
+    networkMode: 'always',
     retry: false,
   });
   const status = axios.isAxiosError(error) ? error.response?.status : undefined;
+
+  const temporaryWebError = isError && !isNativePlatform() && !window.unimindDesktop
+    && (!status || status === 429 || status >= 500);
 
   // Sync auth store with query result
   useEffect(() => {
@@ -171,7 +175,7 @@ const RootRedirect = () => {
 
   // A network failure may keep the desktop offline session; only a 401 logs out.
   useEffect(() => {
-    if (!isError) return;
+    if (!isError || temporaryWebError) return;
     if (keepNativeSession(isNativePlatform(), !!storeUser, !!nativeToken, status)) return;
     const desktop = window.unimindDesktop;
     if (status === 401 || !desktop || !storeUser) {
@@ -186,7 +190,7 @@ const RootRedirect = () => {
       else logout({ preserveDesktop: true });
     }).catch(() => { if (active) logout({ preserveDesktop: true }); });
     return () => { active = false; };
-  }, [isError, error, status, logout, storeUser, nativeToken]);
+  }, [isError, temporaryWebError, error, status, logout, storeUser, nativeToken]);
 
   // Anonymous visitors see the landing immediately; /users/me/ keeps validating in the background.
   const anonymousLanding = hasHydrated && !storeUser && location.pathname === '/' && !window.unimindDesktop && !isNativePlatform();
@@ -195,6 +199,14 @@ const RootRedirect = () => {
   if (hasHydrated && isNativePlatform() && !nativeToken) return <Navigate to={getLoginPath(location.pathname + location.search + location.hash)} replace />;
 
   if (!hasHydrated || (isLoading && !anonymousLanding)) return <Loading message={t('正在验证登录状态…')} fullScreen size="lg" />;
+
+  if (temporaryWebError && !anonymousLanding) {
+    if (userData && userData.id === storeUser?.id) return <Outlet />;
+    return <div className="grid min-h-dvh place-content-center gap-3 text-center">
+      <p>{t('暂时无法验证登录状态')}</p>
+      <button type="button" className="text-primary" onClick={() => void refetch()}>{t('重试')}</button>
+    </div>;
+  }
 
   if (userData && !isError) {
     if (storeUser?.id !== userData.id) return <Loading message={t('正在验证登录状态…')} fullScreen size="lg" />;
@@ -283,7 +295,31 @@ function InstitutionCourses() {
   return <PersonalCourseRedirect />;
 }
 
+function PracticeEntry() {
+  const { pathname, search } = useLocation();
+  const target = new URLSearchParams(search).get('space');
+  const [failed, setFailed] = useState(false);
+  const switching = !!target && target !== activeWorkspace();
+  const id = target === 'personal' ? null : Number(target);
+  const invalid = id !== null && (!Number.isSafeInteger(id) || id < 1);
+  useEffect(() => {
+    if (!switching || invalid) return;
+    const controller = new AbortController();
+    void api.post(workspacePath + 'select/', { workspace_id: id }, { ...backgroundRequest, signal: controller.signal })
+      .then(() => { if (!controller.signal.aborted) navigateToWorkspace(id, pathname, true); })
+      .catch(() => { if (!controller.signal.aborted) setFailed(true); });
+    return () => controller.abort();
+  }, [id, invalid, pathname, switching]);
+  if (switching) return failed || invalid ? <p role="alert">{t('无法进入原练习所在空间。')}</p> : <PageLoader />;
+  return <FeatureGuard feature="ai.assistant">{workspacePage(PracticeSession)}</FeatureGuard>;
+}
+
 function InstitutionPractice() {
+  const { pathname, search } = useLocation();
+  const session = new URLSearchParams(search).get('session_id');
+  if (pathname === '/tests/session' && session) {
+    return <Navigate to={'/xiaoyu/practice/' + (/^[a-f0-9]{32}$/i.test(session) ? session : 'invalid')} replace />;
+  }
   return activeWorkspace() === 'personal' ? <Navigate to={HOME_PATH} replace /> : <Outlet />;
 }
 
@@ -307,8 +343,7 @@ function WorkspaceReminder() {
     void api.post(`${workspacePath}select/`, { workspace_id: id }, { ...backgroundRequest, signal: controller.signal })
       .then(() => {
         if (controller.signal.aborted) return;
-        setActiveWorkspace(id);
-        window.location.replace(HOME_PATH);
+        navigateToWorkspace(id, HOME_PATH, true);
       })
       .catch(() => {
         if (!controller.signal.aborted) {
@@ -359,7 +394,7 @@ const router = createBrowserRouter([
           { path: "xiaoyu/knowledge-builder", element: <FeatureGuard feature="ai.assistant">{workspacePage(KnowledgeBuilder)}</FeatureGuard> },
           { path: "xiaoyu/knowledge-builder/:buildId", element: <FeatureGuard feature="ai.assistant">{workspacePage(KnowledgeBuilder)}</FeatureGuard> },
           { path: "xiaoyu", element: <FeatureGuard feature="ai.assistant">{workspacePage(XiaoYu)}</FeatureGuard> },
-          { path: "xiaoyu/practice/:sessionId", element: <FeatureGuard feature="ai.assistant">{workspacePage(PracticeSession)}</FeatureGuard> },
+          { path: "xiaoyu/practice/:sessionId", element: <PracticeEntry /> },
           { path: "settings", element: workspacePage(Settings) },
           { path: "settings/institution", element: workspacePage(InstitutionManagement) },
           { path: "billing", element: workspacePage(BillingPage) },

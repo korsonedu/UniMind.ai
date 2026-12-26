@@ -77,6 +77,8 @@ contextBridge.exposeInMainWorld('unimindDesktop', {
   removeDownload: (courseId: number) => invoke('removeDownload', courseId),
   openOfflineLibrary: () => invoke('openOfflineLibrary'),
   openOfflineCourse: (courseId: number) => invoke('openOfflineCourse', courseId),
+  noteFiles: (request: unknown) => invoke('noteFiles', request),
+  modelKey: (value: unknown) => invoke('modelKey', value),
   readOfflineData: () => invoke('readOfflineData'),
   writeOfflineData: (value: unknown) => invoke('writeOfflineData', value),
   clearOfflineData: () => invoke('clearOfflineData'),

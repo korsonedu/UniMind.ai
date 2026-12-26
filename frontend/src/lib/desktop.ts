@@ -1,3 +1,4 @@
+import type { NoteFileRequest, NoteFileReply } from './noteFiles';
 import { create } from 'zustand';
 
 export interface DesktopLoginState {
@@ -47,6 +48,8 @@ interface DesktopBridge {
   removeDownload(courseId: number): Promise<DesktopState>;
   openOfflineLibrary(): Promise<void>;
   openOfflineCourse(courseId: number): Promise<void>;
+  noteFiles?(request: NoteFileRequest): Promise<NoteFileReply>;
+  modelKey?(input: { userId: number; scope: string; key?: string; sealed?: string }): Promise<string>;
   readOfflineData?(): Promise<unknown | null>;
   writeOfflineData?(value: unknown): Promise<DesktopState>;
   clearOfflineData?(): Promise<DesktopState>;
@@ -65,6 +68,7 @@ export interface ProjectFolderEntry {
   kind: 'file' | 'directory';
   key?: string;
   revision?: string;
+  media?: boolean;
 }
 export interface ProjectFolderSnapshot {
   id: string;
@@ -73,9 +77,10 @@ export interface ProjectFolderSnapshot {
   unavailable?: boolean;
 }
 interface ProjectFilesBridge {
-  (input: { projectId: number; action: 'list' | 'choose' }): Promise<ProjectFolderSnapshot | null>;
+  (input: { projectId: number; action: 'list' | 'choose' | 'preview' }): Promise<ProjectFolderSnapshot | null>;
   (input: { projectId: number; action: 'unlink' | 'reveal' | 'open'; folderId: string; path?: string }): Promise<null>;
   (input: { projectId: number; action: 'execute'; folderId: string; operationId: string }): Promise<{ path: string } | null>;
+  (input: { projectId: number; action: 'apply'; folderId: string }): Promise<ProjectFolderSnapshot>;
   (input: { projectId: number; action: 'readForSync'; folderId: string; path: string; revision: string }): Promise<Uint8Array>;
 }
 declare global { interface Window { unimindDesktop?: DesktopBridge } }

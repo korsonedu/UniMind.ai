@@ -5,11 +5,13 @@ import { link, lstat, mkdir, open, readFile, readdir, realpath, rename, rm, writ
 import path from 'node:path';
 
 const sourceExtensions = new Set(['.pdf', '.docx', '.pptx', '.md', '.txt', '.png', '.jpg', '.jpeg', '.webp']);
+const mediaExtensions = new Set(['.mp4', '.mov', '.webm', '.mp3', '.m4a', '.wav']);
+const maxMediaBytes = 500 * 1024 * 1024;
 const maxSourceBytes = 50 * 1024 * 1024;
 const maxEntries = 5000;
 const maxTextBytes = 512 * 1024;
 type Binding = { id: string; root: string };
-type Entry = { path: string; kind: 'file' | 'directory'; key?: string; revision?: string };
+type Entry = { path: string; kind: 'file' | 'directory'; key?: string; revision?: string; media?: boolean };
 type JsonRequest = (route: string, body?: unknown) => Promise<unknown>;
 type FileCommand = {
   action: 'list' | 'search' | 'read' | 'create' | 'edit';
@@ -90,8 +92,10 @@ async function contents(binding: Binding) {
       } else if (item.isFile()) {
         const info = await lstat(absolute);
         if (!info.isFile()) continue;
-        const indexable = sourceExtensions.has(path.extname(relative).toLowerCase()) && info.size > 0 && info.size <= maxSourceBytes;
-        entries.push({ path: relative, kind: 'file', key: fingerprint(relative), revision: indexable ? sourceRevision(info) : undefined });
+        const ext = path.extname(relative).toLowerCase();
+        const media = mediaExtensions.has(ext);
+        const indexable = (media || sourceExtensions.has(ext)) && info.size > 0 && info.size <= (media ? maxMediaBytes : maxSourceBytes);
+        entries.push({ path: relative, kind: 'file', key: fingerprint(relative), media, revision: indexable ? sourceRevision(info) : undefined });
       }
     }
   }
@@ -171,6 +175,8 @@ async function executeFileCommand(binding: Binding, command: FileCommand, expire
   } finally { await rm(temporary, { force: true }); }
 }
 
+const selections = new WeakMap<BrowserWindow, { record: string; previous?: string; next: Binding }>();
+
 export async function projectFiles(window: BrowserWindow, origin: string, request: JsonRequest, payload: unknown, droppedFolder?: string) {
   const input = payload as { action?: unknown; projectId?: number; path?: unknown; folderId?: string | null; revision?: string; operationId?: string };
   if (!input || !Number.isSafeInteger(input.projectId) || input.projectId! <= 0) throw new Error('无效的项目');
@@ -184,24 +190,36 @@ export async function projectFiles(window: BrowserWindow, origin: string, reques
     return null;
   });
 
-  if (input.action === 'choose') {
-    let selected: string;
-    if (droppedFolder !== undefined) {
-      if (typeof droppedFolder !== 'string' || !path.isAbsolute(droppedFolder)
-        || !(await lstat(droppedFolder)).isDirectory()) throw new Error('请选择本地文件夹');
-      if (input.folderId !== (binding?.id ?? null)) throw new Error('关联文件夹已变更，请重试');
-      selected = droppedFolder;
+  if (input.action === 'apply' || input.action === 'choose' || input.action === 'preview') {
+    let next: Binding;
+    if (input.action === 'apply') {
+      const draft = selections.get(window);
+      if (!draft || draft.record !== record || draft.previous !== binding?.id || draft.next.id !== input.folderId)
+        throw new Error('关联文件夹已变更，请重新选择');
+      next = draft.next;
     } else {
-      const picked = await dialog.showOpenDialog(window, { properties: ['openDirectory'] });
-      if (picked.canceled) return null;
-      selected = picked.filePaths[0];
+      let selected: string;
+      if (droppedFolder !== undefined) {
+        if (typeof droppedFolder !== 'string' || !path.isAbsolute(droppedFolder)
+          || !(await lstat(droppedFolder)).isDirectory()) throw new Error('请选择本地文件夹');
+        if (input.folderId !== (binding?.id ?? null)) throw new Error('关联文件夹已变更，请重试');
+        selected = droppedFolder;
+      } else {
+        const picked = await dialog.showOpenDialog(window, { properties: ['openDirectory'] });
+        if (picked.canceled) return null;
+        selected = picked.filePaths[0];
+      }
+      const current = await request('/api/users/me/') as { id?: number };
+      if (current.id !== user.id) throw new Error('账号已变更，请重试');
+      const root = await realpath(selected);
+      next = binding?.root === root ? binding : { id: randomUUID(), root };
     }
-    const current = await request('/api/users/me/') as { id?: number };
-    if (current.id !== user.id) throw new Error('账号已变更，请重试');
-    const root = await realpath(selected);
-    const next = binding?.root === root ? binding : { id: randomUUID(), root };
     const snapshot = await contents(next);
-    if (next === binding) {
+    if (input.action === 'preview') {
+      selections.set(window, { record, previous: binding?.id, next });
+      return snapshot;
+    }
+    if (next.id === binding?.id) {
       await request(route, { action: 'link', folder_id: next.id });
       return snapshot;
     }
@@ -258,8 +276,9 @@ export async function projectFiles(window: BrowserWindow, origin: string, reques
     if (await shell.openPath(file)) throw new Error('无法打开该文件');
     return null;
   }
-  if (input.action === 'readForSync' && sourceExtensions.has(path.extname(file).toLowerCase())) {
-    const { bytes, info } = await readProjectFile(file, maxSourceBytes);
+  const ext = path.extname(file).toLowerCase();
+  if (input.action === 'readForSync' && (sourceExtensions.has(ext) || mediaExtensions.has(ext))) {
+    const { bytes, info } = await readProjectFile(file, mediaExtensions.has(ext) ? maxMediaBytes : maxSourceBytes);
     if (!bytes.length || sourceRevision(info) !== input.revision) throw new Error('文件已变更，请重新同步');
     return Uint8Array.from(bytes);
   }

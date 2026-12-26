@@ -189,7 +189,7 @@ export const resources: Resource[] = [
     entries: [
       {
         id: 'password', title: ['忘记密码怎么办？', 'What if I forgot my password?'],
-        body: ['在登录页切到「密码登录」，选择「忘记密码？」按提示重置。也可以切回「验证码登录 / 注册」，用同一邮箱收验证码登录。', 'On the sign-in page, switch to Password sign-in and choose Forgot password? to reset it. You can also use the email-code tab to sign in with the same address.'],
+        body: ['可用同一邮箱的验证码登录。首次设置密码可在「设置 → 账户 → 设置密码」验证邮箱后完成。已有密码可在支持「忘记密码」的登录页重置。', 'Sign in with an email code. To set your first password, verify your email under Settings → Account → Set password. To reset an existing password, use Forgot password where available.'],
         link: ['/login', ['打开登录页', 'Open sign-in']],
       },
       {

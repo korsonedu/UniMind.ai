@@ -30,6 +30,7 @@ from .services.facts.workbench_ingest import dispatch_project_source_processing
 from .services.facts.workbench_pdf_render import render_pdf_page
 from .services.runtime.workbench_grounding import active_sources, is_personal_space
 from .services.views.workbench_overview import extractive_overview, source_signature
+from .workbench_receipts import operation
 from .services.runtime.workbench_studio import artifact_note_markdown, generate_studio_artifact, grade_studio_quiz
 
 
@@ -134,7 +135,11 @@ class ProjectStudioListView(ProjectStudioView):
         project = self.get_project(pk)
         serializer = StudioCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        artifact = generate_studio_artifact(project, **serializer.validated_data)
+        with operation(request, project.pk) as receipt:
+            if receipt and receipt.result:
+                artifact = self.get_artifact(project, receipt.result['id'])
+            else:
+                artifact = generate_studio_artifact(project, receipt=receipt, **serializer.validated_data)
         return Response(ProjectStudioArtifactSerializer(artifact).data, status=status.HTTP_201_CREATED)
 
 
@@ -196,7 +201,10 @@ class ProjectStudioSubmitQuizView(ProjectStudioView):
             raise ValidationError('请选择自测产物。')
         serializer = StudioQuizSubmitSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        return Response(grade_studio_quiz(artifact, serializer.validated_data['answers']))
+        with operation(request, artifact.project_id) as receipt:
+            if receipt and receipt.result:
+                return Response(receipt.result)
+            return Response(grade_studio_quiz(artifact, serializer.validated_data['answers'], receipt=receipt))
 
 
 class ProjectNoteListView(ProjectStudioView):

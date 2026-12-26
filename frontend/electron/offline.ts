@@ -66,21 +66,34 @@ export class OfflineLibrary {
       : null;
   }
   private offlineDataFile() {
-    return this.actor ? path.join(this.root, String(this.actor), 'notes.bin') : null;
+    const site = createHash('sha256').update(new URL(this.source).origin).digest('hex');
+    return this.actor ? path.join(this.root, site, String(this.actor), 'notes.bin') : null;
+  }
+  async modelKey(input: unknown) {
+    const { userId, scope, key, sealed } = input as { userId: number; scope: string; key?: string; sealed?: string };
+    if (!this.actor || this.actor !== userId || this.locked || this.credential !== await this.fingerprint()
+        || !safeStorage.isEncryptionAvailable() || (process.platform === 'linux' && safeStorage.getSelectedStorageBackend() === 'basic_text'))
+      throw new Error('系统凭据存储不可用');
+    const origin = new URL(this.source).origin;
+    if (key) return safeStorage.encryptString(JSON.stringify({ origin, userId, scope, key })).toString('base64');
+    const saved = JSON.parse(safeStorage.decryptString(Buffer.from(sealed!, 'base64')));
+    if (saved.origin !== origin || saved.userId !== userId || saved.scope !== scope || !saved.key) throw new Error('凭据已失效');
+    return saved.key as string;
   }
   async readOfflineData(): Promise<unknown | null> {
     const file = this.offlineDataFile();
-    if (!file || !this.offlineSession() || !safeStorage.isEncryptionAvailable()) return null;
+    if (!file || !this.offlineSession() || !safeStorage.isEncryptionAvailable()) throw new Error('离线存储不可用');
     try {
       const text = safeStorage.decryptString(await readFile(file));
       return JSON.parse(text);
-    } catch {
-      return null;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+      throw error;
     }
   }
   async writeOfflineData(value: unknown): Promise<void> {
     const file = this.offlineDataFile();
-    if (!file || !this.offlineSession()) throw new Error('离线数据不可用，请先联网同步账号');
+    if (!file || !this.offlineSession() || (value as { userId?: number })?.userId !== this.actor) throw new Error('离线数据不可用，请先联网同步账号');
     if (!safeStorage.isEncryptionAvailable()) throw new Error('系统加密不可用，无法保存离线笔记');
     const text = JSON.stringify(value);
     if (Buffer.byteLength(text) > 8 * 1024 * 1024) throw new Error('离线数据超过 8 MB');
@@ -95,7 +108,11 @@ export class OfflineLibrary {
   }
   async clearOfflineData(): Promise<void> {
     const file = this.offlineDataFile();
-    if (file) await rm(file, { force: true });
+    if (!file) return;
+    await this.dataWrites;
+    const data = await this.readOfflineData() as { outbox?: unknown[] } | null;
+    if (data?.outbox?.length) throw new Error('仍有笔记等待同步，请同步后再清理。');
+    await rm(file, { force: true });
   }
   async restore() {
     try {
@@ -113,6 +130,12 @@ export class OfflineLibrary {
         else entry.receivedBytes = info.size;
       }
       const directory = path.join(this.root, String(this.actor));
+      const legacy = path.join(directory, 'notes.bin');
+      const target = this.offlineDataFile()!;
+      if (await stat(legacy).catch(() => null)) {
+        await mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
+        if (!await stat(target).catch(() => null)) await rename(legacy, target);
+      }
       const retained = new Set(this.entries.map(entry => entry.courseId));
       for (const filename of await readdir(directory).catch(() => [] as string[])) {
         const match = /^([1-9]\d*)\.video(\.part)?$/.exec(filename);
@@ -134,7 +157,11 @@ export class OfflineLibrary {
     this.actor = null; this.credential = ''; this.locked = false; this.leaseExpiresAt = 0; this.entries = []; this.usedBytes = 0; this.playerTokens.clear(); this.learning.clear(); this.identityChanged();
     const cleanup = this.cleanup.then(async () => {
       await Promise.allSettled(pending);
-      if (oldDirectory) await rm(oldDirectory, { recursive: true, force: true });
+      if (oldDirectory) {
+        for (const name of await readdir(oldDirectory).catch(() => [] as string[])) {
+          if (/^\d+\.video(?:\.part)?$/.test(name)) await rm(path.join(oldDirectory, name), { force: true });
+        }
+      }
     });
     this.cleanup = cleanup;
     await this.persist(); this.changed();

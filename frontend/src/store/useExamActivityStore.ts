@@ -1,3 +1,5 @@
+import { spaceStorageKey } from '@/lib/activeWorkspace';
+import { getServerOrigin } from '@/lib/serverConfig';
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 
@@ -87,7 +89,7 @@ export const useExamActivityStore = create<ExamActivityState>()(
       clear: () => set({ activities: [] }),
     }),
     {
-      name: 'exam-activity-storage',
+      name: spaceStorageKey('exam-activity-storage:' + getServerOrigin()),
       version: 1,
       partialize: (state) => ({ activities: state.activities }),
       onRehydrateStorage: () => (state) => {

@@ -205,6 +205,19 @@ class ProjectSourceChunk(models.Model):
         indexes = [models.Index(fields=['source', 'anchor_type'])]
 
 
+class WorkbenchReceipt(models.Model):
+    project = models.ForeignKey(ConversationProject, on_delete=models.CASCADE)
+    request_id = models.UUIDField()
+    fingerprint = models.CharField(max_length=64)
+    result = models.JSONField(null=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=['project', 'request_id'], name='uniq_workbench_request'),
+        ]
+
+
 class ProjectStudioArtifact(models.Model):
     class Kind(models.TextChoices):
         STUDY_GUIDE = 'study_guide', '资料导读'

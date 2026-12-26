@@ -4,6 +4,7 @@ import type {
   ProjectQuestionItemDetail, QuestionAnswerResponse, QuestionAnswerValue,
 } from '@/types/workbench';
 import api from './api';
+import { workbenchRequest } from './workbenchRequest';
 import { queryKeys } from './queryKeys';
 
 const banksUrl = (projectId: number) => `/ai/projects/${projectId}/question-banks/`;
@@ -83,7 +84,7 @@ export function useWorkbenchQuestionBank(projectId: number, bankId: string) {
 
   const answer = useMutation({
     mutationFn: async ({ id, body }: { id: string; body: QuestionAnswer }) =>
-      (await api.post<QuestionAnswerResponse>(`${itemUrl(id)}answer/`, body, aiWrite)).data,
+      workbenchRequest<QuestionAnswerResponse>(`${itemUrl(id)}answer/`, body),
     onSuccess: result => updateItem(result.item_id, item => ({
       ...item, progress: result.progress, correct_answer: result.correct_answer, explanation: result.explanation,
     })),
@@ -99,8 +100,8 @@ export function useWorkbenchQuestionBank(projectId: number, bankId: string) {
   });
   const submitExam = useMutation({
     mutationFn: async (body: ExamSubmission) =>
-      (await api.post<ProjectQuestionExamDetail>(`${url}exam-submit/`, body, aiWrite)).data,
-    onSuccess: exam => update(bank => ({ ...bank, recent_exams: [exam, ...bank.recent_exams].slice(0, 5) })),
+      workbenchRequest<ProjectQuestionExamDetail>(`${url}exam-submit/`, body),
+    onSuccess: exam => update(bank => ({ ...bank, recent_exams: [exam, ...bank.recent_exams.filter(row => row.id !== exam.id)].slice(0, 5) })),
   });
   const reset = useMutation({
     mutationFn: async () => (await api.patch<ProjectQuestionBankSummary>(url, { action: 'reset_progress' })).data,

@@ -37,8 +37,9 @@ export function useExamActivity() {
       },
       enabled: isActiveExamStatus(activity.status),
       staleTime: 0,
-      retry: 2,
-      refetchInterval: (query: { state: { data?: ExamStatusResponse } }) => {
+      retry: false,
+      refetchInterval: (query: { state: { data?: ExamStatusResponse; status: string } }) => {
+        if (query.state.status === 'error') return 30000;
         const data = query.state.data;
         return data && !isActiveExamStatus(data.status) ? false : POLL_INTERVAL;
       },
@@ -77,13 +78,6 @@ export function useExamActivity() {
             void queryClient.invalidateQueries({ queryKey: queryKeys.notifications.unreadCount });
           }
         }
-      }
-
-      if (result.isError && (result.failureCount ?? 0) >= 2 && isActiveExamStatus(current.status)) {
-        useExamActivityStore.getState().update(activity.examId, {
-          status: 'failed',
-          failed: current.total,
-        });
       }
     });
   }, [active, results]);

@@ -285,6 +285,9 @@ def run_start_practice(user, *, topic='', subject='', difficulty='', count=5):
             'message': '当前没有匹配的练习题。',
         }
 
+    from users.workspaces.identity import learner_identity
+    identity = learner_identity(user)
+    space = identity.workspace_id if identity else 'personal'
     session_id = uuid4().hex
     cache.set(
         f'practice:session:{session_id}',
@@ -313,7 +316,7 @@ def run_start_practice(user, *, topic='', subject='', difficulty='', count=5):
         'total_time_estimate': len(sanitized) * 90,
         'weak_points_used': weak_points_used,
         'questions': sanitized,
-        'href': f'/tests/session?session_id={session_id}',
+        'href': f'/xiaoyu/practice/{session_id}?space={space}',
     }
 
 
