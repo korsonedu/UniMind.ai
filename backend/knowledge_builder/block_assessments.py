@@ -94,7 +94,7 @@ def assessment_data(event, *, sync_results=True):
     review = assessment_review(event.project, event.content['build_id'], event.content['block_id']) if passed else None
     return {'id': event.pk, 'block_id': event.content['block_id'], 'mode': event.content['mode'], 'items': items,
             'complete': complete, 'accuracy': accuracy, 'passed': passed,
-            'review_due_at': review.content['due_at'] if review else None}
+            'review_due_at': review.content['due_at'] if review and not review.content.get('mastered_at') else None}
 
 
 def complete_preparation(preparation, assessment):

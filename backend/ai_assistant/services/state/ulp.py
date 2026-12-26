@@ -231,12 +231,14 @@ def teaching_progress(project, build_id, deadline):
                                                  status__in=['COMPLETED', 'STREAMING']).first()
     if not build:
         return {}
-    events = teaching_events(project, f'ulp-live:{build.pk}:{build.version}')
+    unit = f'ulp-live:{build.pk}:{build.version}'
+    events = teaching_events(project, unit)
     if not events.exists():
         return {}
     ready = build.blocks.filter(materialization_status='ready').values_list('pk', flat=True)
     _, scope = teaching_source_scope(project, build, ready)
     progress, due = {}, {}
+    resume = None
     # The student's answer can concern a different block from the teacher's next step.
     for pk, version, shown, answered, result, condition, checked, reviewed, review_at, refs in events.values_list(
             'pk', 'content__version_id',
@@ -244,7 +246,9 @@ def teaching_progress(project, build_id, deadline):
             'content__observation__condition', 'content__observation__checked', 'content__review__block',
             'content__review__due_at', 'content__source_refs').iterator():
         if not sources_current(refs, scope):
+            resume = None
             continue
+        resume = (shown, pk)
         progress.setdefault(shown, {'status': 'exploring'})
         if result:
             stage = progress.setdefault(answered, {'status': 'exploring'})
@@ -256,6 +260,8 @@ def teaching_progress(project, build_id, deadline):
                                             'result': result, 'condition': condition}
         if reviewed is not None:
             due[reviewed] = parse_datetime(review_at) if review_at else None
+    if resume and resume[0] in ready:
+        progress[resume[0]]['ulp_resume'] = {'unit': unit, 'revision': resume[1]}
     now = timezone.now()
     if not deadline or timezone.localdate(now).isoformat() <= deadline:
         for block, when in due.items():

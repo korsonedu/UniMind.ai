@@ -152,17 +152,16 @@ def project_stage_progress(project):
         for review in assessment_reviews:
             block_id = review['block_id']
             current = progress.get(block_id, {})
-            if block_id not in visible_ids or current.get('status') == 'mastered':
+            if block_id not in visible_ids:
                 continue
-            if review.get('mastered_at'):
+            # Completing one review cannot settle a different, still scheduled check.
+            if review.get('mastered_at') and not current.get('review_due_at'):
                 progress[block_id] = {'status': 'mastered'}
                 continue
-            due_at = parse_datetime(review['due_at'])
-            status = 'due' if now >= due_at or current.get('status') == 'due' else 'initial'
-            result = {'status': status, 'review_due_at': min(review['due_at'], current.get('review_due_at', review['due_at']))}
-            if 'review_atom_id' in current:
-                result['review_atom_id'] = current['review_atom_id']
-            progress[block_id] = result
+            due_at = min(parse_datetime(value) for value in (
+                current.get('review_due_at'), None if review.get('mastered_at') else review['due_at']) if value)
+            progress[block_id] = {**current, 'status': 'due' if now >= due_at else 'initial',
+                                  'review_due_at': due_at.isoformat()}
     for block_id, step_ids in _completed_steps(lessons, assignment_by_atom).items():
         progress.setdefault(block_id, {'status': 'partial'})['completed_step_ids'] = sorted(step_ids)
     # Keep old review records intact, but do not surface them as interest-course mastery.

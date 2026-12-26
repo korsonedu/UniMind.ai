@@ -551,6 +551,13 @@ class BlockLearningSmoke(APITestCase):
             self.assertEqual(right.data['retention'], 100)
             self.assertEqual(graph_status(), 'mastered')
             self.assertNotIn(self.block.pk, self.client.get(retention_url).data['due_block_ids'])
+            self.assertIsNone(self.assessment(action='read').json()['assessment']['review_due_at'])
+            atom = self.build.atoms.first()
+            self.project.learning_events.create(kind='stage_review', content={
+                'build_id': str(self.build.pk), 'block_id': self.block.pk, 'atom_id': atom.pk, 'due_at': due.isoformat(),
+            })
+            self.assertEqual(graph_status(), 'due')
+            self.assertEqual(self.client.get(project_url).data['stage_progress'][self.block.pk]['review_atom_id'], atom.pk)
 
     def test_generation_failure_and_project_resource_snapshot(self):
         from rest_framework.exceptions import ValidationError

@@ -121,6 +121,7 @@ export interface TeachingGuidance {
 export interface ProjectBlockStageProgress {
   ulp?: 'practice' | 'applied' | 'recheck';
   ulp_review_due?: boolean;
+  ulp_resume?: { unit: string; revision: number };
   ulp_observation?: { event_id: number; version_id: number | null; result: string; condition: string };
   status: 'partial' | 'initial' | 'due' | 'mastered' | 'exploring' | 'explored';
   completed_step_ids?: number[];

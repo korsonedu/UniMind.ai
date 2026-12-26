@@ -580,6 +580,10 @@ class GraphTeachingSmoke(APITestCase):
         event = project.learning_events.create(kind='ulp_activity', content=dict(
             action='teach', intent='reply', text='继续', unit=unit, block=old, turn=draft,
             review=dict(block=old, due_at=due.isoformat(), criterion='复查标准', prompt='旧题')))
+        from ai_assistant.services.state.ulp import teaching_progress
+        progress = teaching_progress(project, build.pk, None)
+        self.assertEqual(progress[current]['ulp_resume'], {'unit': unit, 'revision': event.pk})
+        self.assertNotIn('ulp_resume', progress.get(old, {}))
         url = f'/api/ai/projects/{project.pk}/learning/ulp/teach/{build.pk}/'
         with patch('ai_assistant.services.decision.ulp.timezone.now', return_value=due + timedelta(days=1)), \
                 patch('users.learning.reserve_ai_call') as reserve:

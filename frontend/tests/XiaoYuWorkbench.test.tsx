@@ -552,6 +552,23 @@ afterEach(() => {
 });
 
 describe('项目工作台', () => {
+  it('手机在没有本地对话时按项目位置续学，点击后以服务端最新章节为准', async () => {
+    const match = window.matchMedia;
+    vi.spyOn(window, 'matchMedia').mockImplementation(query =>
+      Object.assign(match(query), { matches: query === '(max-width: 767px)' }));
+    const unit = `ulp-live:${buildId}:1`;
+    renderWorkbench({ currentProject: { ...project, stage_progress: {
+      20: { status: 'exploring', ulp_resume: { unit, revision: 31 } },
+    } } });
+    const resume = await screen.findByRole('button', { name: /继续学习.*债券久期/ });
+    const path = `/ai/projects/${projectId}/learning/ulp/teach/${buildId}/`;
+    vi.mocked(api.get).mockResolvedValueOnce({ data: { unit, revision: 32, block: 10 } });
+    vi.mocked(api.post).mockRejectedValueOnce(new Error('停止在打开对话前'));
+    fireEvent.click(resume);
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith(path, { params: { block: undefined } }));
+    expect(api.post).toHaveBeenCalledWith(path, expect.objectContaining({ revision: 32, block: 10 }), expect.anything());
+  });
+
   it('未建图谱时直接在项目首屏用已选资料提问', async () => {
     readChatStream.mockImplementationOnce(async function* () {
       yield { type: 'user_message', message_id: 299, metadata: { workbench_attachments: [durationSource] } };
