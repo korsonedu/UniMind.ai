@@ -74,7 +74,7 @@ def test_ulr_and_dsh_course_source(auth_client, user, settings, tmp_path, live_s
     project = ConversationProject.objects.create(user=user, name='隔离对照')
     ProjectLearning.objects.create(project=project, planning_enabled=True, status='active', current_stage='topic', plan={
         'stages': [{'id': 'topic', 'title': '折现率', 'outcome': '解释直觉', 'task': '练习', 'prerequisites': [], 'sources': []}]})
-    point = KnowledgePoint.objects.create(name='折现率', code='ARC-01', subject='合成公司金融', description='合成审题知识点定义')
+    point = KnowledgePoint.objects.create(name='折现率', code='KP-01', subject='合成公司金融', description='合成审题知识点定义')
     question = Question.objects.create(knowledge_point=point, text='折现率是什么？', options=['甲', '乙'], correct_answer='A')
     task = create_task(project, {'stage_id': 'topic', 'title': '折现率练习', 'instructions': '先独立尝试。', 'question_ids': [question.pk]})
     recheck_question = Question.objects.create(knowledge_point=point, text='合成复测题面标识：折现率何时调整？',
@@ -155,11 +155,9 @@ def test_ulr_and_dsh_course_source(auth_client, user, settings, tmp_path, live_s
     parse_question = {'question': '解释折现率。', 'q_type': 'subjective', 'subjective_type': 'short',
                       'options': None, 'answer': '', 'grading_points': None, 'difficulty_level': 'normal'}
     objective_analysis = {'why_correct': '甲反映折现率。', 'why_wrong': '乙不符合定义。', 'pitfalls': '核对计算口径。'}
-    arc_question = {**parse_question, 'question': '在项目评估中解释折现率。', 'answer': '用来把未来现金流换算成现值。',
+    candidate_question = {**parse_question, 'question': '在项目评估中解释折现率。', 'answer': '用来把未来现金流换算成现值。',
                     'grading_points': ['明确计算时点']}
-    revised = {**arc_question, 'question': '已知未来现金流时，说明折现率如何用于计算项目现值。'}
-    arc_mode = False
-    inconsistent_review = False
+    candidate_mode = False
     invalid_classifier = False
     invalid_streaming_seed = False
     seed_context = {'subject': 'ULR_STREAMING_SEED_TEST', 'intent_mode': 'quick_concept',
@@ -172,8 +170,6 @@ def test_ulr_and_dsh_course_source(auth_client, user, settings, tmp_path, live_s
         'edges': [{'from_block': f'B{index:02}', 'to_block': f'B{index + 1:02}'} for index in range(1, 5)],
     }
     workbench_notice = '请为学员准备一条学习通知。'
-    workbench_arc = '请为折现率准备 ARC 精修草稿。'
-    workbench_arc_args = {'kp_ids': [point.pk], 'questions_per_kp': 2, 'difficulty': 'easy', 'types': ['subjective:short']}
     workbench_draft = '请生成一道折现率简答题。'
     notification_args = {'student_id': user.pk, 'title': '合成学习提醒', 'content': '合成通知正文'}
     workbench_mode = False
@@ -212,27 +208,14 @@ def test_ulr_and_dsh_course_source(auth_client, user, settings, tmp_path, live_s
             if invalid_streaming_seed and 'schema_error' not in json.dumps(messages, ensure_ascii=False):
                 return 'streaming_seed', {**seed, 'blocks': 'malformed'}
             return 'streaming_seed', seed
-        if arc_mode:
+        if candidate_mode:
             if 'submit_questions' in names:
-                return 'submit_questions', {'questions': [arc_question]}
-            if 'submit_revised_question' in names:
-                return 'submit_revised_question', {'revised_question': revised}
+                return 'submit_questions', {'questions': [candidate_question]}
             if 'submit_classification' in names:
                 return 'submit_classification', {'detected_difficulty': 'normal', 'difficulty_match': True,
                     'difficulty_mismatch_reason': '', 'knowledge_tags': [point.code], 'question_type': 'subjective',
                     'subjective_type': 'short', 'answer_correct': 'invalid' if invalid_classifier else True,
                     'answer_accuracy_note': '', 'bloom_level': 'apply'}
-            if 'submit_review' in names:
-                latest = json.dumps(messages[-1], ensure_ascii=False)
-                if point.description not in latest:
-                    assert 'lookup_knowledge_point_definition' in names
-                    return 'lookup_knowledge_point_definition', {'code': point.code}
-                if inconsistent_review:
-                    return 'submit_review', {'score': .95, 'feedback': '题目表述含混。',
-                                             'dimensions': {'clarity': .1, 'coverage': .9, 'discrimination': .9}}
-                score = .85 if revised['question'] in json.dumps(messages, ensure_ascii=False) else .5
-                return 'submit_review', {'score': score, 'feedback': '明确题干的计算对象。',
-                                         'dimensions': {key: score for key in ('clarity', 'coverage', 'discrimination')}}
         return next(((name, result) for name, result in structured_responses.items() if name in names), None)
 
     def artifact_decision(names, messages):
@@ -459,11 +442,6 @@ def test_ulr_and_dsh_course_source(auth_client, user, settings, tmp_path, live_s
             return actions
         if 'ULR_STREAMING_SEED_TEST' in json.dumps(body) and 'streaming_seed' not in tools:
             return None
-        if workbench_arc in json.dumps(body['messages'], ensure_ascii=False):
-            if 'requires_confirmation' in json.dumps(body['messages'][-1], ensure_ascii=False):
-                return [('submit_text', {'text': '精修草稿已准备，请确认。'})]
-            assert 'launch_arc_pipeline' in tools
-            return [('launch_arc_pipeline', workbench_arc_args)]
         if workbench_notice in json.dumps(body['messages'], ensure_ascii=False):
             if notification_args['content'] in json.dumps(body['messages'][-1], ensure_ascii=False):
                 return [('submit_text', {'text': '通知已准备，请确认。'})]
@@ -596,9 +574,6 @@ def test_ulr_and_dsh_course_source(auth_client, user, settings, tmp_path, live_s
                         assert result['requires_confirmation'] and result['sent'] is False
                         assert 'preview_token' not in result['preview']
                         content = '通知已准备，请确认。'
-                    elif last_input == workbench_arc:
-                        assert result['requires_confirmation'] and result['payload']['questions_per_kp'] == 2
-                        content = '精修草稿已准备，请确认。'
                     else:
                         assert result['count'] == 1 and result['requires_confirmation']
                         content = '题目已准备，请审核。'
@@ -607,16 +582,13 @@ def test_ulr_and_dsh_course_source(auth_client, user, settings, tmp_path, live_s
                 assert not names & {'save_questions_to_bank', 'render_visual'}
                 selected, arguments = ('send_notification', notification_args) if last_input == workbench_notice else (
                     'quick_generate', {'kp_ids': [point.pk], 'count': 1, 'types': ['subjective:short']})
-                if last_input == workbench_arc:
-                    selected, arguments = 'launch_arc_pipeline', workbench_arc_args
                 assert selected in names
                 self.tool_reply(selected, arguments)
                 return
             if decision := structured_decision(names, request['messages']):
                 name, result = decision
-                research = 'submit_review' in names
                 thinking = request.get('thinking', {}).get('type') == 'enabled'
-                assert request.get('tool_choice') == ('auto' if research or thinking else 'required')
+                assert request.get('tool_choice') == ('auto' if thinking else 'required')
                 assert not request.get('stream')
                 self.tool_reply(name, result)
                 return
@@ -1018,42 +990,6 @@ def test_ulr_and_dsh_course_source(auth_client, user, settings, tmp_path, live_s
         assert analysis['score'] == 0 and objective_analysis['why_wrong'] in analysis['feedback']
         assert objective_analysis['why_correct'] in analysis['analysis']
         return draft.result, analysis
-
-    def arc(ulr, calls, admin):
-        settings.UNIMIND_ULR_PROTOTYPE = ulr
-        settings.UNIMIND_DSH_TEACHING_ENABLED = not ulr
-        draft = ContentPipelineTask.objects.create(created_by=admin, title='合成审题', status='pending',
-            payload={'kind': 'arc', 'kp_ids': [point.pk], 'count': 1, 'difficulty': 'normal', 'types': ['subjective:short']})
-        before = len(calls)
-        question_count = Question.objects.count()
-        run_teaching_task(draft.pk)
-        run_teaching_task(draft.pk)
-        draft.refresh_from_db()
-        assert Question.objects.count() == question_count
-        if inconsistent_review and ulr:
-            assert draft.status == 'failed' and not draft.result
-            assert len(calls) - before == 3
-            return
-        assert draft.status == 'review', draft.error_message
-        result, = draft.result['questions']
-        if inconsistent_review:
-            assert result['review_score'] == .95 and result['review_dimensions']['clarity'] == .1
-            assert len(calls) - before == 4
-            return
-        assert len(calls) - before == 7
-        assert result['question'] == revised['question'] and result['iteration'] == 2
-        assert result['review_score'] == .85 and result['answer_correct'] is True
-        if ulr:
-            request = SimpleNamespace(user=admin)
-            data = {'id': draft.pk, 'action': 'approve', 'question_indices': [0]}
-            with pytest.raises(ValidationError):
-                teaching_write(teaching_ops.review, request, data)
-            before = len(calls)
-            approved = teaching_write(teaching_ops.review, request, {**data, 'confirmed': True})
-            assert approved['saved'] == 1
-            assert teaching_write(teaching_ops.review, request, {**data, 'confirmed': True}) == approved
-            assert Question.objects.count() == question_count + 1 and len(calls) == before
-        return result
 
     def followup_case(engine, model_calls):
         settings.UNIMIND_ULR_PROTOTYPE = engine == 'ulr'
@@ -1527,12 +1463,6 @@ def test_ulr_and_dsh_course_source(auth_client, user, settings, tmp_path, live_s
         second_admin = User.objects.create_superuser(username='synthetic-teaching-operator-two', email='operator2@example.test')
         settings.UNIMIND_DIRECTUS_ADMIN_MAP = {str(uuid4()): admin.pk, str(uuid4()): second_admin.pk}
         assert teaching(False, anthropic_calls, admin) == teaching(True, openai_calls, admin)
-        arc_mode = True
-        assert arc(False, anthropic_calls, admin) == arc(True, openai_calls, admin)
-        inconsistent_review = True
-        arc(False, anthropic_calls, admin)
-        arc(True, openai_calls, admin)
-        arc_mode = False
         reject_followup = True
         followup_case('dsh', anthropic_calls)
         anthropic.response_status = 200
@@ -1570,41 +1500,9 @@ def test_ulr_and_dsh_course_source(auth_client, user, settings, tmp_path, live_s
         assert rewrite_before == (len(anthropic_calls), len(openai_calls), WeeklyAIUsage.objects.get(user=user).ai_calls)
         Bot.objects.create(name='合成教师工作台', bot_type='exam_generator', system_prompt='按教师要求准备草稿。')
         workbench_mode = True
-        dsh_arc, dsh_arc_requests = workbench(False, anthropic_calls, admin, workbench_arc)
-        ulr_arc, ulr_arc_requests = workbench(True, openai_calls, admin, workbench_arc)
-        arc_previews = []
-        for source in (dsh_arc, ulr_arc):
-            confirmation, = source.result['confirmations']
-            assert confirmation['type'] == 'arc'
-            preview = confirmation['payload']
-            assert preview['count'] == 2
-            assert {key: preview[key] for key in ('kp_ids', 'difficulty', 'types')} == {
-                key: workbench_arc_args[key] for key in ('kp_ids', 'difficulty', 'types')}
-            arc_previews.append({**preview, 'source_task_id': source.pk, 'confirmed': True})
-        old_arc, new_arc = arc_previews
-        assert not ContentPipelineTask.objects.filter(request_id=old_arc['request_id']).exists()
-        arc_draft = ContentPipelineTask.objects.get(request_id=new_arc['request_id'])
-        assert arc_draft.status == 'draft'
-        with patch('backoffice.tasks.run_teaching_task.delay') as enqueue:
-            with override_settings(UNIMIND_ULR_PROTOTYPE=False), transaction.atomic():
-                edited = teaching_write(teaching_ops.launch, SimpleNamespace(user=admin), {**old_arc, 'count': 3})
-                assert edited['payload']['count'] == 3
-                transaction.set_rollback(True)
-            enqueue.assert_not_called()
-            with override_settings(DEBUG=False, UNIMIND_LEARNING_RUNTIME='ulr', UNIMIND_DSH_ENABLED=False, UNIMIND_DSH_PYTHON=''):
-                jobs = []
-                for preview in arc_previews:
-                    with pytest.raises(ValidationError):
-                        teaching_write(teaching_ops.launch, SimpleNamespace(user=admin), {**preview, 'count': 3})
-                    job = teaching_write(teaching_ops.launch, SimpleNamespace(user=admin), preview)
-                    replay = teaching_write(teaching_ops.launch, SimpleNamespace(user=admin), preview)
-                    assert job['id'] == replay['id'] and job['status'] == 'pending'
-                    jobs.append(job['id'])
-                assert jobs[1] == arc_draft.pk
-            assert [call.args[0] for call in enqueue.call_args_list] == jobs
         dsh_notice, dsh_notice_requests = workbench(False, anthropic_calls, admin, workbench_notice)
         ulr_notice, ulr_notice_requests = workbench(True, openai_calls, admin, workbench_notice)
-        assert (dsh_notice_requests, ulr_notice_requests) == (3, 2)
+        assert (dsh_notice_requests, ulr_notice_requests) == (2, 2)
         assert dsh_notice.status == ulr_notice.status == 'completed'
         request = SimpleNamespace(user=admin)
         for notice in (dsh_notice, ulr_notice):
@@ -1639,20 +1537,20 @@ def test_ulr_and_dsh_course_source(auth_client, user, settings, tmp_path, live_s
             assert [call.args[0] for call in email.call_args_list] == [sent['id'], legacy_sent['id']]
         Notification.objects.filter(recipient=user, title=notification_args['title']).delete()
         starting_questions = Question.objects.count()
-        arc_mode = True
+        candidate_mode = True
         ulr_draft, draft_requests = workbench(True, openai_calls, admin, workbench_draft)
         assert (ulr_draft.status, draft_requests) == ('review', 3)
-        assert ulr_draft.result['questions'][0]['question'] == arc_question['question']
+        assert ulr_draft.result['questions'][0]['question'] == candidate_question['question']
         assert Question.objects.count() == starting_questions
-        arc_mode = workbench_mode = False
+        candidate_mode = workbench_mode = False
         foreign = Institution.objects.create(name='隔离对照机构', slug='bulk-comparison-foreign')
-        KnowledgePoint.objects.create(name='FOREIGN_BULK_MARKER', code='FOREIGN-ARC', subject=point.subject, institution=foreign)
-        arc_mode = True
+        KnowledgePoint.objects.create(name='FOREIGN_BULK_MARKER', code='FOREIGN-KP', subject=point.subject, institution=foreign)
+        candidate_mode = True
         assert bulk(False, anthropic_calls, admin) == bulk(True, openai_calls, admin)
         invalid_classifier = True
         bulk(False, anthropic_calls, admin)
         bulk(True, openai_calls, admin)
-        arc_mode = False
+        candidate_mode = False
         knowledge_streaming_seed(False, anthropic_calls)
         knowledge_streaming_seed(True, openai_calls)
         invalid_streaming_seed = True
@@ -2407,9 +2305,6 @@ def test_ulr_and_dsh_course_source(auth_client, user, settings, tmp_path, live_s
                           'auxiliary_generation': {'dsh': dsh_auxiliary, 'ulr': ulr_auxiliary},
                           'teaching_import_and_objective_analysis': {'same_draft_and_feedback': True,
                               'requests_per_task': 1, 'duplicate_import_requests': 0, 'automatic_question_writes': 0},
-                          'arc': {'same_revised_draft_and_review': True, 'requests_per_path': 7,
-                                  'automatic_question_writes': 0, 'confirmed_inserts_after_replay': 1,
-                                  'inconsistent_review': {'dsh': 'review', 'ulr': 'failed'}},
                           'project_followup': {'deliveries_after_failed_answer': {'dsh': 1, 'ulr': 0},
                                                'deliveries_after_switch_without_legacy_receipt': 0,
                                                'legacy_reminders_after_switch': {'failed': 0, 'completed': 1},
@@ -2433,10 +2328,6 @@ def test_ulr_and_dsh_course_source(auth_client, user, settings, tmp_path, live_s
                                         'confirmed_notification_count': 1, 'ulr_draft_requests': draft_requests,
                                         'dsh_accepted_altered_preview': True, 'ulr_accepted_altered_preview': False,
                                         'confirmed_old_preview_after_switch': True, 'email_jobs_per_confirmed_notice': 1},
-                          'workbench_arc_confirmation': {'draft_requests': {'dsh': dsh_arc_requests, 'ulr': ulr_arc_requests},
-                              'dsh_accepted_changed_count': True, 'ulr_accepted_changed_count': False,
-                              'durable_draft': arc_draft.pk == jobs[1], 'old_preview_confirmed_with_dsh_off': True,
-                              'queue_jobs_per_confirmed_preview': 1},
                           'bulk_generation': {'same_review_draft': True, 'requests_per_path': 2,
                                               'invalid_audit': {'dsh': 'empty_review_with_answer_error', 'ulr': 'failed'},
                                               'confirmed_inserts_after_replay': 1},

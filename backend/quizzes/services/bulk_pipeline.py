@@ -1,10 +1,6 @@
 """
 批量出题管线 (Bulk Question Generation Pipeline)
 
-与 ARC 对抗性管线的区别：
-- ARC：Author → Reviewer → AuthorRevise → Classifier，追求单题极致质量
-- Bulk：Author → Classifier，追求速度和数量，通过率 ≥ 70% 即可
-
 由教研后台提交并审核候选题目。
 
 难度分布默认：easy:normal:hard = 1:2:1
@@ -24,7 +20,7 @@ from django.utils import timezone
 from ai_assistant.services.ulr_structured import teaching_enabled
 from ai_engine.config import get_model_for_task
 from quizzes.models import ContentPipelineTask, KnowledgePoint, Question
-from quizzes.services.adversarial_pipeline import (
+from quizzes.services.question_candidates import (
     _author_generate,
     _classifier_tag,
     _difficulty_label,

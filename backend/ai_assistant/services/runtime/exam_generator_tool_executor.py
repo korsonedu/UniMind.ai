@@ -4,7 +4,6 @@
 继承 BaseToolExecutor，提供出题专用工具：
 - search_knowledge: 搜索知识点或知识树（合并）
 - quick_generate: Author 单步快速出题
-- launch_arc_pipeline: 启动 ARC 精修管线
 - check_pipeline_status: 查询管线进度
 - get_workbench_stats: 题库统计
 """
@@ -262,40 +261,6 @@ class ExamGeneratorToolExecutor(BaseToolExecutor):
             "saved_count": len(saved),
             "question_ids": [s['id'] for s in saved],
             "questions": saved,
-        }
-
-    # ── ARC 管线 ────────────────────────────────────────────
-
-    def _handle_launch_arc_pipeline(self, args: Dict) -> Dict:
-        from quizzes.services.adversarial_pipeline import run_adversarial_pipeline
-
-        kp_ids = args.get('kp_ids', [])
-        if not kp_ids:
-            return {"error": "请提供至少一个知识点 ID"}
-
-        questions_per_kp = int(args.get('questions_per_kp', 3))
-        difficulty = args.get('difficulty', 'normal')
-        types = args.get('types')
-        title = args.get('title', '')
-
-        try:
-            task_id = run_adversarial_pipeline(
-                kp_ids=kp_ids,
-                created_by=self.user,
-                task_title=title,
-                questions_per_kp=questions_per_kp,
-                difficulty=difficulty,
-                types=types,
-                institution=self.institution,
-            )
-        except Exception:
-            logger.exception("launch_arc_pipeline 失败")
-            return {"error": "启动失败，请稍后重试"}
-
-        self._last_pipeline_task_id = task_id
-        return {
-            "task_id": task_id,
-            "message": f"ARC 管线已启动（任务 #{task_id}），预计 2-5 分钟完成。你可以稍后问我进度。",
         }
 
     # ── 查询管线状态 ────────────────────────────────────────

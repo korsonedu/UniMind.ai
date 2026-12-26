@@ -47,7 +47,7 @@ class TeachingSmoke(TestCase):
                 second = teaching.launch(self.request, data)
             self.assertEqual(first['id'], second['id'])
             dispatch.assert_called_once_with(first['id'])
-        with patch('quizzes.services.adversarial_pipeline._author_generate', return_value=[self.candidate]):
+        with patch('quizzes.services.question_candidates._author_generate', return_value=[self.candidate]):
             run_teaching_task(first['id'])
             run_teaching_task(first['id'])
         self.assertFalse(Question.objects.exists())
@@ -200,55 +200,6 @@ class TeachingSmoke(TestCase):
         self.assertFalse(Question.objects.exists())
 
     @override_settings(DEBUG=True, UNIMIND_ULR_PROTOTYPE=True, UNIMIND_DSH_TEACHING_ENABLED=False)
-    def test_ulr_arc_stops_when_reviewer_uses_an_invalid_lookup(self):
-        task = self.task(status='pending', payload={'kind': 'arc', 'kp_ids': [self.kp.pk], 'count': 1})
-        question = {'question': '合成审题题目', 'q_type': 'subjective', 'subjective_type': 'short',
-                    'options': None, 'answer': '参考答案', 'grading_points': ['要点'], 'difficulty_level': 'normal'}
-
-        def provider(messages, *, operation, **kwargs):
-            name, result = ('submit_questions', {'questions': [question]}) if operation == 'pipeline.author' else (
-                'search_similar_questions', {'kp_code': self.kp.code, 'limit': 100})
-            return {'choices': [{'finish_reason': 'tool_calls', 'message': {'tool_calls': [{
-                'id': 'call', 'function': {'name': name, 'arguments': json.dumps(result)},
-            }]}}]}
-
-        with patch('ai_engine.service.AIEngine.call_provider', side_effect=provider) as call, \
-             patch('ai_assistant.services.dsh_generation.generate') as dsh:
-            run_teaching_task(task.pk)
-        self.assertEqual(call.call_count, 2)
-        dsh.assert_not_called()
-        task.refresh_from_db()
-        self.assertEqual(task.status, 'failed')
-        self.assertFalse(task.result)
-        self.assertFalse(Question.objects.exists())
-
-    @override_settings(DEBUG=True, UNIMIND_ULR_PROTOTYPE=True, UNIMIND_DSH_TEACHING_ENABLED=False)
-    def test_ulr_reviewer_replays_a_text_lookup_as_a_tool_call(self):
-        from quizzes.services.adversarial_pipeline import _reviewer_evaluate
-
-        review = {'score': 0.8, 'feedback': '知识点一致。',
-                  'dimensions': {'discrimination': 0.8, 'clarity': 0.8, 'coverage': 0.8}}
-
-        def provider(messages, **kwargs):
-            if messages[-1]['role'] == 'user':
-                text = ('<function_calls><invoke name="lookup_knowledge_point_definition">'
-                        f'<parameter name="code">{self.kp.code}</parameter></invoke></function_calls>')
-                return {'choices': [{'finish_reason': 'stop', 'message': {'role': 'assistant', 'content': text}}]}
-            request, receipt = messages[-2:]
-            self.assertIsNone(request['content'])
-            call, = request['tool_calls']
-            self.assertEqual(receipt['tool_call_id'], call['id'])
-            self.assertEqual(json.loads(receipt['content'])['code'], self.kp.code)
-            return {'choices': [{'finish_reason': 'tool_calls', 'message': {'tool_calls': [{
-                'id': 'review', 'function': {'name': 'submit_review', 'arguments': json.dumps(review)},
-            }]}}]}
-
-        with patch('ai_engine.service.AIEngine.call_provider', side_effect=provider) as call:
-            self.assertEqual(_reviewer_evaluate({'question': '合成审题题目', 'kp_code': self.kp.code},
-                                               institution=self.scope, strict_scope=True), review)
-        self.assertEqual(call.call_count, 2)
-
-    @override_settings(DEBUG=True, UNIMIND_ULR_PROTOTYPE=True, UNIMIND_DSH_TEACHING_ENABLED=False)
     def test_ulr_workbench_discards_a_reply_after_operator_is_disabled(self):
         bot = Bot.objects.create(name='Workbench', bot_type='exam_generator', institution=self.scope)
         conversation = Conversation.objects.create(user=self.admin, bot=bot, conversation_id=uuid4())
@@ -345,34 +296,6 @@ class TeachingSmoke(TestCase):
             sender.assert_not_called()
 
     @override_settings(DEBUG=False, UNIMIND_LEARNING_RUNTIME='ulr')
-    def test_ulr_confirms_saved_arc_parameters_and_dispatches_once(self):
-        preview = {'kind': 'arc', 'kp_ids': [self.kp.pk], 'count': 2, 'difficulty': 'easy',
-                   'types': ['subjective:short'], 'request_id': str(uuid4())}
-        source = self.task(status='completed', payload={'kind': 'chat'},
-            result={'confirmations': [{'type': 'arc', 'payload': preview}]})
-        data = {**preview, 'source_task_id': source.pk}
-        with patch('backoffice.tasks.run_teaching_task.delay') as dispatch, self.captureOnCommitCallbacks(execute=True):
-            for invalid in (data, {**data, 'confirmed': True, 'count': 3},
-                            {**data, 'confirmed': True, 'types': ['objective']}):
-                with self.assertRaises(ValidationError):
-                    teaching.launch(self.request, invalid)
-            self.assertFalse(ContentPipelineTask.objects.filter(request_id=preview['request_id']).exists())
-            first = teaching.launch(self.request, {**data, 'confirmed': True})
-            second = teaching.launch(self.request, {**data, 'confirmed': True})
-            self.assertEqual((first['id'], first['status']), (second['id'], 'pending'))
-            dispatch.assert_not_called()
-        dispatch.assert_called_once_with(first['id'])
-        with patch('quizzes.services.adversarial_pipeline._execute_pipeline') as execute:
-            run_teaching_task(first['id'])
-            run_teaching_task(first['id'])
-        execute.assert_called_once()
-        self.assertEqual([kp.pk for kp in execute.call_args.args[1]], [self.kp.pk])
-        self.assertEqual(execute.call_args.args[2], 2)
-        self.assertEqual(execute.call_args.kwargs['difficulty'], 'easy')
-        self.assertEqual(execute.call_args.kwargs['types'], ['subjective:short'])
-        self.assertTrue(execute.call_args.kwargs['review_only'])
-
-    @override_settings(DEBUG=False, UNIMIND_LEARNING_RUNTIME='ulr')
     def test_ulr_confirms_only_the_exact_notification_preview(self):
         from notifications.models import Notification
 
@@ -419,18 +342,10 @@ class TeachingSmoke(TestCase):
             self.assertEqual(first, second)
             sender.assert_called_once()
 
-    def test_arc_and_bulk_reuse_services_without_saving(self):
-        from quizzes.services.adversarial_pipeline import _execute_pipeline, _get_subject_knowledge_points, _get_reviewer_tool_executor
+    def test_bulk_reuses_services_without_saving(self):
+        from quizzes.services.question_candidates import _get_subject_knowledge_points
         from quizzes.services.bulk_pipeline import _execute_bulk_pipeline
         self.assertEqual([self.kp.pk], [row.pk for row in _get_subject_knowledge_points([self.kp], self.scope, strict_scope=True)])
-        arc = self.task(status='running', payload={})
-        with patch('quizzes.services.adversarial_pipeline._author_generate', return_value=[dict(self.candidate)]), \
-             patch('quizzes.services.adversarial_pipeline._reviewer_evaluate', return_value={'score': 1, 'feedback': 'OK'}), \
-             patch('quizzes.services.adversarial_pipeline._classifier_tag', return_value={}), \
-             patch('quizzes.services.adversarial_pipeline._classifier_batch_report', return_value={}):
-            _execute_pipeline(arc, [self.kp], 1, institution=self.scope, strict_scope=True, review_only=True)
-        arc.refresh_from_db()
-        self.assertEqual(arc.status, 'review')
         bulk = self.task(status='running', payload={})
         with patch('quizzes.services.bulk_pipeline._author_generate', return_value=[dict(self.candidate)]), \
              patch('quizzes.services.bulk_pipeline._classifier_tag', return_value={}):

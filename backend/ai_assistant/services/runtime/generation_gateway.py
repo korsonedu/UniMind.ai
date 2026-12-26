@@ -23,8 +23,7 @@ TEXT_SCHEMA = {'type': 'object', 'properties': {'text': {'type': 'string'}},
 TEACHING_OPERATIONS = frozenset({
     'assistant.chat.exam_generator', 'quizzes.bulk_generate', 'quizzes.generate_ai_answer',
     'quizzes.single_pipeline.reviewer', 'quizzes.preview_parse', 'generate_knowledge_tree',
-    'knowledge_edge_analyze', 'pipeline.author', 'pipeline.reviewer',
-    'pipeline.author_revise', 'pipeline.classifier',
+    'knowledge_edge_analyze', 'pipeline.author', 'pipeline.classifier',
 })
 
 

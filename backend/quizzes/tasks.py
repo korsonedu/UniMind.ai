@@ -45,10 +45,6 @@ def question_pipeline_delivery(task):
         fields = ('subject', 'total_target', 'difficulty_dist', 'type_dist', 'kp_code', 'institution_only')
         arguments = {field: payload[field] for field in fields if field in payload}
         return run_bulk_pipeline_task, {**arguments, 'task_id': task.pk, 'institution_id': task.institution_id}
-    if {'kp_ids', 'questions_per_kp'} <= payload.keys():
-        fields = ('kp_ids', 'questions_per_kp', 'difficulty', 'types')
-        arguments = {field: payload[field] for field in fields if field in payload}
-        return run_adversarial_pipeline_task, {**arguments, 'task_id': task.pk}
     return None
 
 
@@ -166,19 +162,6 @@ def _run_queued_question_pipeline(task_id, worker_name, execute, *, redelivered)
 
 
 # Keep accepting the original Celery arguments for messages already queued.
-@shared_task(bind=True, name='quizzes.run_adversarial_pipeline_task', soft_time_limit=600, time_limit=QUESTION_PIPELINE_HARD_LIMIT)
-def run_adversarial_pipeline_task(self, task_id: int, kp_ids: list, questions_per_kp: int, difficulty: str = "normal", types: list = None):
-    from quizzes.models import KnowledgePoint
-    from quizzes.services.adversarial_pipeline import _execute_pipeline
-
-    def execute(task, kp_ids, questions_per_kp, difficulty='normal', types=None):
-        kps = list(KnowledgePoint.objects.filter(id__in=kp_ids))
-        _execute_pipeline(task, kps, questions_per_kp, difficulty=difficulty, types=types, institution=task.institution)
-
-    return _run_queued_question_pipeline(task_id, self.name, execute,
-        redelivered=(self.request.delivery_info or {}).get('redelivered'))
-
-
 @shared_task(bind=True, name='quizzes.run_bulk_pipeline_task', soft_time_limit=600, time_limit=QUESTION_PIPELINE_HARD_LIMIT)
 def run_bulk_pipeline_task(
     self,

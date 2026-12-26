@@ -40,7 +40,7 @@ AI 加量、机构套餐、课程服务包和激活码已停止新销售。在�
 | 笔记与 Agent 参考 | `frontend/src/pages/notes/`、`backend/notes/`；Agent 回答留在聊天中，笔记由用户编辑 |
 | 练习、批改与复习 | `backend/quizzes/`、`backend/quizzes/memorix/` |
 | 课程与学习记录 | `frontend/src/pages/course-center/`、`backend/courses/`、`backend/users/views_activity.py` |
-| 教学管理与 ARC 内容生产 | `admin-extension/src/`、`backend/backoffice/`，生成结果经管理员确认后入库 |
+| 教学管理与题目生成 | `admin-extension/src/`、`backend/backoffice/`，生成结果经管理员确认后入库 |
 | 平台分析 | `backend/core/analytics.py`、`backend/core/tasks.py`，保留事件、每日统计与 CSV 导出 |
 
 模拟面试、旧 AI 助教和专属学生导师均不作为现行产品功能。右下角产品反馈及 NPS 满意度问卷已在本地移除；Agent 回复赞踩、练习批改反馈继续保留。

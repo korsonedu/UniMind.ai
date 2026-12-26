@@ -15,7 +15,7 @@ from quizzes.models import ContentPipelineTask, KnowledgePoint
 from .common import content_institution
 
 logger = logging.getLogger(__name__)
-TEACHING_JOB_KINDS = ('quick', 'arc', 'bulk', 'parse', 'chat', 'report')
+TEACHING_JOB_KINDS = ('quick', 'bulk', 'parse', 'chat', 'report')
 # Hard limit is 960s; allow a minute for the worker to finish recording failure.
 TEACHING_JOB_TIMEOUT = timedelta(seconds=1020)
 
@@ -72,22 +72,11 @@ def _run_teaching_task(task_id):
             raise ValueError('管理员账号已停用。')
         args = task.payload
         kind = args.get('kind')
-        if kind in ['quick', 'arc']:
+        if kind == 'quick':
             ids = validate_kps(args.get('kp_ids'))
             kps = list(KnowledgePoint.objects.filter(institution=scope, pk__in=ids))
             count_per_kp = max(1, -(-args.get('count', 5)//len(ids)))
-            if kind == 'arc':
-                from quizzes.services.adversarial_pipeline import _execute_pipeline
-                if args.get('arc_confirmation'):
-                    points = {point.pk: point for point in kps if point.level == 'kp'}
-                    if points.keys() != set(ids):
-                        raise ValueError('已确认的考点范围发生变化。')
-                    kps = [points[pk] for pk in ids]
-                    count_per_kp = args['questions_per_kp']
-                _execute_pipeline(task, kps, count_per_kp, difficulty=args.get('difficulty', 'normal'),
-                    types=args.get('types'), institution=scope, strict_scope=True, review_only=True)
-                return
-            from quizzes.services.adversarial_pipeline import _author_generate
+            from quizzes.services.question_candidates import _author_generate
             questions = _author_generate(kps, q_per_kp=count_per_kp, difficulty=args.get('difficulty', 'normal'), types=args.get('types'))[:args.get('count', 5)]
             if not questions:
                 raise ValueError('生成未返回有效题目。')
@@ -169,18 +158,17 @@ def run_chat(task):
     ulr = ulr_enabled()
     if ulr:
         descriptions = {'send_notification': '准备通知预览，教师确认后才发送。',
-                        'launch_arc_pipeline': '准备精修任务参数，教师确认后才启动。',
                         'quick_generate': '生成待教师审核的题目草稿，无权入库。'}
         for item in tools:
             function = item['function']
             if function['name'] in descriptions:
                 function['description'] = descriptions[function['name']]
-            if function['name'] in ('send_notification', 'launch_arc_pipeline'):
+            if function['name'] == 'send_notification':
                 function['parameters'] = {**function['parameters'], 'additionalProperties': False}
     set_permitted_tools(executor, tools)
     executor._allowed_tool_names = {item['function']['name'] for item in tools}
     prompt = AssistantChatService._build_agent_system_prompt(bot, '', '', executor.institution)
-    messages = [{'role': 'system', 'content': prompt + '\n所有通知、精修启动和题目入库均需管理员在界面明确确认。不得声称已发送或已入库。'}]
+    messages = [{'role': 'system', 'content': prompt + '\n所有通知和题目入库均需管理员在界面明确确认。不得声称已发送或已入库。'}]
     messages.extend({'role': row.role, 'content': row.content} for row in reversed(history) if row.role in ['user', 'assistant'])
     messages.append({'role': 'user', 'content': args['message']})
 
@@ -211,13 +199,11 @@ def run_chat(task):
         check_teaching_task(task.pk)
         Conversation.objects.select_for_update().get(pk=conversation.pk, user=user, bot=bot)
         if ulr:
-            from .teaching import save_arc_draft, seal_notification_preview, student
+            from .teaching import seal_notification_preview, student
             for confirmation in executor.confirmations:
                 if confirmation['type'] == 'notification':
                     student(confirmation['payload'])
                     confirmation['payload'] = seal_notification_preview(user, confirmation['payload'])
-                elif confirmation['type'] == 'arc':
-                    save_arc_draft(task, confirmation['payload'])
         AIChatMessage.objects.create(user=user, bot=bot, conversation_id=conversation.conversation_id, role='user', content=args['message'])
         AIChatMessage.objects.create(user=user, bot=bot, conversation_id=conversation.conversation_id, role='assistant', content=content, metadata=metadata)
         Conversation.objects.filter(pk=conversation.pk).update(updated_at=timezone.now())

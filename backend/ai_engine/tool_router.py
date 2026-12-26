@@ -147,16 +147,11 @@ EXAM_GENERATOR_TOOLS_META = [
     ToolMeta(
         name="quick_generate",
         description="快速生成新题目（Author单步，首轮约15秒，逐题展示）",
-        body="生成全新题目。触发词：出题、生成、出几道、来几道、给我出、新题、再来一组、换一道、再出。参数: kp_ids(list)=知识点ID列表, count(int)=总题数(默认5)。调用AI生成全新题目，不会从题库中选取已有题目。不适用于：随机抽题/抽取/选题/从题库选（用list_questions random=true）、精修题目（用launch_arc_pipeline）。",
-    ),
-    ToolMeta(
-        name="launch_arc_pipeline",
-        description="启动ARC对抗精修管线",
-        body="对已有题目进行精修审核。触发词：精修、ARC、润色、改进、提升质量、对抗审核、管线。参数: kp_ids(list)=知识点ID列表, questions_per_kp(int)=每知识点题数(默认3), difficulty(str)=难度, types(list)=题型, title(str)=任务标题。返回：task_id用于追踪进度。不适用于：快速出题（用quick_generate）。",
+        body="生成全新题目。触发词：出题、生成、出几道、来几道、给我出、新题、再来一组、换一道、再出。参数: kp_ids(list)=知识点ID列表, count(int)=总题数(默认5)。调用AI生成全新题目，不会从题库中选取已有题目。不适用于：随机抽题/抽取/选题/从题库选（用list_questions random=true）。",
     ),
     ToolMeta(
         name="check_pipeline_status",
-        description="检查ARC管线执行状态",
+        description="检查出题任务执行状态",
         body="查询管线任务进度。触发词：进度、跑完没、好了吗、状态、结果、完成没。参数: task_id(int)=管线任务ID。返回：状态(pending/running/completed/failed)、当前阶段、进度百分比。",
     ),
     ToolMeta(
@@ -182,7 +177,7 @@ EXAM_GENERATOR_TOOLS_META = [
     ToolMeta(
         name="list_questions",
         description="从题库中浏览或随机抽题",
-        body="从机构已有题库中选取题目。触发词：随机抽、抽取、抽几道、选题、选几道、从题库选、看看题库、有没有题、找题、浏览题库。这是从已有题库检索，不会生成新题目。参数: kp_name(str)=知识点搜索(可选), subject(str)=学科筛选(可选), q_type(str)=题型筛选(可选), difficulty(str)=难度筛选(可选), random(bool)=是否随机排列(默认false), limit(int)=数量上限(默认20)。返回：题目ID、题干摘要、题型、难度、知识点。教师说随机或抽取时必须传random=true。不适用于：生成新题（用quick_generate）、精修题目（用launch_arc_pipeline）。",
+        body="从机构已有题库中选取题目。触发词：随机抽、抽取、抽几道、选题、选几道、从题库选、看看题库、有没有题、找题、浏览题库。这是从已有题库检索，不会生成新题目。参数: kp_name(str)=知识点搜索(可选), subject(str)=学科筛选(可选), q_type(str)=题型筛选(可选), difficulty(str)=难度筛选(可选), random(bool)=是否随机排列(默认false), limit(int)=数量上限(默认20)。返回：题目ID、题干摘要、题型、难度、知识点。教师说随机或抽取时必须传random=true。不适用于：生成新题（用quick_generate）。",
     ),
     ToolMeta(
         name="list_articles",
@@ -379,17 +374,11 @@ EXAM_GENERATOR_INTENT_MAP = {
             "search_knowledge", "quick_generate",
         ],
     },
-    "refine": {
-        "keywords": ["精修", "arc", "润色", "改进", "提升", "高质量", "对抗", "审核", "题目质量"],
-        "tools": [
-            "launch_arc_pipeline", "check_pipeline_status", "render_visual",
-        ],
-    },
     "generate": {
         "keywords": ["出题", "生成", "命题", "出一组", "出几道", "给我出", "来几道", "新题",
                      "再来", "换", "调整", "改", "不同", "其他", "再难", "更难", "简单"],
         "tools": [
-            "search_knowledge", "quick_generate", "launch_arc_pipeline",
+            "search_knowledge", "quick_generate",
             "render_visual",
         ],
     },
@@ -515,7 +504,7 @@ def classify_intent_keywords(user_message: str, recent_messages: List[Dict[str, 
 # 工作流延续信号：AI 上一轮在等用户回复来完成某工作流时，
 # 当前消息的语义路由可能遗漏该工作流的关键工具。
 _WORKFLOW_SIGNALS = {
-    "generate":   ["出题", "题目", "生成", "精修", "调整", "换"],
+    "generate":   ["出题", "题目", "生成", "调整", "换"],
     "student_lookup": ["学生", "学得", "数据", "成绩"],
 }
 

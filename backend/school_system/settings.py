@@ -573,7 +573,7 @@ CELERY_BROKER_TRANSPORT_OPTIONS = {
 CELERY_TASK_QUEUES = (
     # high_priority: 短任务 (< 30s) — 知识树冷启动 / 对话轨迹和标题 / 用户画像
     Queue("high_priority", routing_key="high_priority"),
-    # default: 中等任务 (30s-10min) — ARC 管线 / AI 批改 / PDF 生成 / 批量操作
+    # default: 中等任务 (30s-10min) — AI 批改 / PDF 生成 / 批量操作
     Queue("default", routing_key="default"),
     # low_priority: 后台任务 — 知识树逐块生成 / MUTAR 周度分析 / IRT 估计
     Queue("low_priority", routing_key="low_priority"),

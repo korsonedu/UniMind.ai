@@ -73,30 +73,6 @@ AUTHOR_OUTPUT_SCHEMA = {
     "required": ["questions"],
 }
 
-REVIEWER_OUTPUT_SCHEMA = {
-    "type": "object",
-    "properties": {
-        "score": {
-            "type": "number", "minimum": 0, "maximum": 1,
-            "description": "综合质量分 (三维度均值)",
-        },
-        "feedback": {
-            "type": "string",
-            "description": "具体可操作的修改建议",
-        },
-        "dimensions": deepcopy(_REVIEW_DIMENSIONS_SCHEMA),
-    },
-    "required": ["score", "feedback", "dimensions"],
-}
-
-AUTHOR_REVISE_OUTPUT_SCHEMA = {
-    "type": "object",
-    "properties": {
-        "revised_question": deepcopy(_QUESTION_SCHEMA),
-    },
-    "required": ["revised_question"],
-}
-
 CLASSIFIER_OUTPUT_SCHEMA = {
     "type": "object",
     "properties": {
@@ -143,30 +119,6 @@ CLASSIFIER_OUTPUT_SCHEMA = {
     "required": ["detected_difficulty", "difficulty_match", "difficulty_mismatch_reason", "knowledge_tags", "question_type", "subjective_type", "answer_correct", "answer_accuracy_note", "bloom_level"],
 }
 
-BATCH_DIVERSITY_REPORT_SCHEMA = {
-    "type": "object",
-    "properties": {
-        "similar_pairs": {
-            "type": "array",
-            "items": {
-                "type": "object",
-                "properties": {
-                    "q1_index": {"type": "integer", "description": "题目 1 的序号（从 0 开始）"},
-                    "q2_index": {"type": "integer", "description": "题目 2 的序号（从 0 开始）"},
-                    "reason": {"type": "string", "description": "相似原因"},
-                },
-                "required": ["q1_index", "q2_index", "reason"],
-            },
-            "description": "高度相似的题目对",
-        },
-        "overall_assessment": {
-            "type": "string",
-            "description": "批次整体评价（100 字以内）",
-        },
-    },
-    "required": ["similar_pairs", "overall_assessment"],
-}
-
 # ── 便捷包装 ─────────────────────────────────────────────────
 
 def get_author_tool():
@@ -179,26 +131,6 @@ def get_author_tool():
         },
     }
 
-def get_reviewer_tool():
-    return {
-        "type": "function",
-        "function": {
-            "name": "submit_review",
-            "description": "提交题目评审结果，含三维度评分和修改建议",
-            "parameters": REVIEWER_OUTPUT_SCHEMA,
-        },
-    }
-
-def get_author_revise_tool():
-    return {
-        "type": "function",
-        "function": {
-            "name": "submit_revised_question",
-            "description": "提交根据 Reviewer 反馈修改后的题目",
-            "parameters": AUTHOR_REVISE_OUTPUT_SCHEMA,
-        },
-    }
-
 def get_classifier_tool():
     return {
         "type": "function",
@@ -206,16 +138,6 @@ def get_classifier_tool():
             "name": "submit_classification",
             "description": "提交题目审计结果（难度审计 + 知识标签 + 题型分类 + 答案正确性 + Bloom 认知层级）",
             "parameters": CLASSIFIER_OUTPUT_SCHEMA,
-        },
-    }
-
-def get_batch_diversity_tool():
-    return {
-        "type": "function",
-        "function": {
-            "name": "submit_diversity_report",
-            "description": "提交批次多样性报告（相似题目 + 覆盖缺口 + 整体评价）",
-            "parameters": BATCH_DIVERSITY_REPORT_SCHEMA,
         },
     }
 
@@ -561,19 +483,6 @@ SEARCH_ARTICLES_SCHEMA = {
     "required": ["query"],
 }
 
-# ── Reviewer Agent 研究工具 Schema ──────────────────────────────
-
-LOOKUP_KNOWLEDGE_POINT_SCHEMA = {
-    "type": "object",
-    "properties": {
-        "code": {
-            "type": "string",
-            "description": "知识点编码（如 MB-1001）",
-        },
-    },
-    "required": ["code"],
-}
-
 SEARCH_SIMILAR_QUESTIONS_SCHEMA = {
     "type": "object",
     "properties": {
@@ -662,15 +571,6 @@ def get_planner_tools():
     ]
     return base_tools + planner_only
 
-def get_reviewer_research_tools():
-    """Reviewer Agent 研究工具集——在评分前查知识点定义和已有题目。"""
-    return [
-        _make_tool("lookup_knowledge_point_definition", "查询知识点的标准定义、范围和核心内容。用于验证题目是否准确命中目标知识点。", LOOKUP_KNOWLEDGE_POINT_SCHEMA,
-            impl_summary="主键查询 knowledge_point 表，返回 name、description、parent 关联。用于 Reviewer 验证题目与知识点的匹配度。"),
-        _make_tool("search_similar_questions", "搜索同一知识点下的已有题目。用于检查是否与现有题目雷同或重复。", SEARCH_SIMILAR_QUESTIONS_SCHEMA,
-            impl_summary="查询 question 表 WHERE knowledge_point_id IN (...)，返回同知识点下的已有题目列表（题干、答案），用于去重检查。"),
-    ]
-
 # ── Exam Generator Agent 工具 Schema ──────────────────────────
 
 SEARCH_KNOWLEDGE_SCHEMA = {
@@ -711,38 +611,6 @@ QUICK_GENERATE_SCHEMA = {
             "type": "string",
             "enum": ["entry", "easy", "normal", "hard", "extreme"],
             "description": "题目难度。用户说「简单/基础」→ easy，「适中/中等」→ normal，「困难/难题」→ hard，「极难」→ extreme。默认 normal。",
-        },
-    },
-    "required": ["kp_ids"],
-}
-
-LAUNCH_ARC_PIPELINE_SCHEMA = {
-    "type": "object",
-    "properties": {
-        "kp_ids": {
-            "type": "array",
-            "items": {"type": "integer"},
-            "description": "知识点 ID 列表",
-        },
-        "questions_per_kp": {
-            "type": "integer",
-            "minimum": 1,
-            "maximum": 10,
-            "description": "每个知识点的目标题数，默认 3",
-        },
-        "difficulty": {
-            "type": "string",
-            "enum": ["entry", "easy", "normal", "hard", "extreme"],
-            "description": "目标难度，默认 normal",
-        },
-        "types": {
-            "type": "array",
-            "items": {"type": "string"},
-            "description": "题型筛选",
-        },
-        "title": {
-            "type": "string",
-            "description": "任务标题，如'期中模拟卷'",
         },
     },
     "required": ["kp_ids"],
@@ -823,11 +691,9 @@ def get_exam_generator_tools():
     return [
         _make_tool("search_knowledge", "搜索知识点或知识树结构。出题前先用此工具确认知识点存在并获取 ID。", SEARCH_KNOWLEDGE_SCHEMA,
             impl_summary="合并搜索：mode=kp 时模糊匹配 knowledge_point 表的 name 和 code；mode=tree 时搜索知识树结构（sub/ch/sec 层级）；mode=auto 时先搜 kp，无结果则自动搜 tree。支持 subject 过滤。返回知识点 ID 和名称。"),
-        _make_tool("quick_generate", "快速出题（Author 单步，首轮约 15 秒，逐题展示）。根据知识点生成候选题目，教师审阅后可选择 ARC 精修。", QUICK_GENERATE_SCHEMA,
+        _make_tool("quick_generate", "快速出题（Author 单步，首轮约 15 秒，逐题展示）。根据知识点生成候选题目，由教师审核入库。", QUICK_GENERATE_SCHEMA,
             impl_summary="调用 single_generate_pipeline 的 Author 阶段（skip_review=True），仅做 LLM 生成 + 去重 + schema 校验 + 本地完整性检查。返回题目列表存入内存候选池，通过 metadata 传给前端 QuestionPanel 展示。"),
-        _make_tool("launch_arc_pipeline", "启动 ARC 精修管线（异步，2-5 分钟）。对已出的题目进行 4-agent 对抗精修：Author→Reviewer→Revise→Classifier。", LAUNCH_ARC_PIPELINE_SCHEMA,
-            impl_summary="创建 PipelineTask 记录并 dispatch Celery 异步任务。返回 task_id 用于轮询进度。前端 QuestionPanel 有进度条实时展示。"),
-        _make_tool("check_pipeline_status", "查询 ARC 管线的执行进度。", CHECK_PIPELINE_STATUS_SCHEMA,
+        _make_tool("check_pipeline_status", "查询出题任务的执行进度。", CHECK_PIPELINE_STATUS_SCHEMA,
             impl_summary="主键查询 pipeline_task 表，返回 status（pending/running/completed/failed）、current_stage、progress 百分比、已生成题目数。"),
         _make_tool("get_workbench_stats", "获取题库统计数据。教师问'出了多少题''题库情况'时使用。", GET_WORKBENCH_STATS_SCHEMA,
             impl_summary="scope=summary 返回总题数和按学科/难度/题型分布；scope=recent 返回最近 20 道题；scope=insights 返回教师出题偏好分析。所有数据按机构隔离。"),
