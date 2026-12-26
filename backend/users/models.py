@@ -21,6 +21,7 @@ class User(AbstractUser):
     historical_elo_score = models.IntegerField(null=True, blank=True, editable=False, verbose_name="历史 ELO 分数")
     has_completed_initial_assessment = models.BooleanField(default=False)
     avatar_style = models.CharField(max_length=50, default='avataaars')
+    avatar_photo = models.TextField(blank=True, editable=False)
     avatar_seed = models.CharField(max_length=100, blank=True)
     historical_last_active = models.DateTimeField(null=True, blank=True, editable=False, verbose_name="历史活跃时间")
     bio = models.TextField(blank=True, null=True)
@@ -51,7 +52,10 @@ class User(AbstractUser):
 
     @property
     def avatar_url(self):
-        seed = self.avatar_seed or self.username
+        from urllib.parse import quote
+        if self.avatar_photo:
+            return self.avatar_photo
+        seed = quote(self.avatar_seed or f'user-{self.pk}', safe='')
         return f"/api/users/avatar/{self.avatar_style}/{seed}/"
 
     def save(self, *args, **kwargs):

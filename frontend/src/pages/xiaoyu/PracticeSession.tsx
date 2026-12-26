@@ -10,6 +10,7 @@ import { MorphButton } from '@/components/ui/morph-button';
 import { WorkspaceToolbar } from '@/components/WorkspaceToolbar';
 import { useLearningSession } from '@/hooks/useLearningSession';
 import { cachePractice, getCachedPractice, offlineCacheSupported } from '@/lib/offlineData';
+import { getServerOrigin } from '@/lib/serverConfig';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useNotesSidebarAvailability } from '@/components/WorkspaceContext';
 import { isNativeOffline, subscribeOffline } from '@/lib/offlineSession';
@@ -79,15 +80,15 @@ const PracticeSessionContent: React.FC<{ sessionId?: string }> = ({ sessionId })
 
   const [phase, setPhase] = useState<Phase>('loading');
   const [questions, setQuestions] = useState<QuestionItem[]>([]);
-  const progressKey = `practice:${sessionId}:index`;
-  const pendingKey = `practice:${sessionId}:pending`;
+  const progressKey = `practice:${getServerOrigin()}:${userId}:${sessionId}:index`;
+  const pendingKey = `practice:${getServerOrigin()}:${userId}:${sessionId}:pending`;
   const [savedIndex, setCurrentIdx] = useState(() => Math.max(0, Number.parseInt(localStorage.getItem(progressKey) || '', 10) || 0));
   const currentIdx = Math.min(savedIndex, Math.max(0, questions.length - 1));
   const [submissionPending, setSubmissionPending] = useState(() => localStorage.getItem(pendingKey) === '1');
   const checking = React.useRef(false);
   const [answers, setAnswers] = useState<Record<number, string>>(() => {
     if (!sessionId) return {};
-    const saved = localStorage.getItem(`practice:${sessionId}:answers`);
+    const saved = localStorage.getItem(`practice:${getServerOrigin()}:${userId}:${sessionId}:answers`);
     if (!saved) return {};
     try { return JSON.parse(saved); } catch { return {}; }
   });
@@ -114,7 +115,7 @@ const PracticeSessionContent: React.FC<{ sessionId?: string }> = ({ sessionId })
     setPhase('results');
     setError('');
     localStorage.removeItem(pendingKey);
-    localStorage.removeItem(`practice:${sessionId}:answers`);
+    localStorage.removeItem(`practice:${getServerOrigin()}:${userId}:${sessionId}:answers`);
     if (userId && sessionId && offlineCacheSupported()) void cachePractice(userId, sessionId, items, result);
   }, [pendingKey, sessionId, userId]);
 
@@ -156,6 +157,10 @@ const PracticeSessionContent: React.FC<{ sessionId?: string }> = ({ sessionId })
         }
       })
       .catch(async (err) => {
+        if (err.response) {
+          setError(formatApiErrorToast(err, t('原练习已过期或当前空间无法访问。')));
+          return;
+        }
         const cached = userId && offlineCacheSupported() ? await getCachedPractice(userId, sessionId) : null;
         if (cached) {
           setOffline(true);
@@ -209,7 +214,7 @@ const PracticeSessionContent: React.FC<{ sessionId?: string }> = ({ sessionId })
   // ── Persist answers to localStorage ──────────────────
   const persistAnswers = (updated: Record<number, string>) => {
     if (!sessionId) return;
-    localStorage.setItem(`practice:${sessionId}:answers`, JSON.stringify(updated));
+    localStorage.setItem(`practice:${getServerOrigin()}:${userId}:${sessionId}:answers`, JSON.stringify(updated));
   };
 
   // ── Answer handlers ──────────────────────────────────

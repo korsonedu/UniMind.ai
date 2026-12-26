@@ -19,12 +19,16 @@ export function useProjectFolder(projectId: number, enabled = true) {
     enabled: Boolean(bridge && userId), retry: false, staleTime: Infinity,
   });
   const [syncing, setSyncing] = useState(false);
-  const sync = useCallback(async () => {
+  const sync = useCallback(async (selected?: string) => {
     if (!bridge || !userId) return;
     const flightKey = `${userId}:${projectId}`;
     setSyncing(true);
     try {
       let flight = flights.get(flightKey);
+      if (flight && selected) {
+        await flight;
+        flight = undefined;
+      }
       if (!flight) {
         flight = (async () => {
           const snapshot = (await refetch({ throwOnError: true })).data;
@@ -39,13 +43,16 @@ export function useProjectFolder(projectId: number, enabled = true) {
           try {
             for (const entry of snapshot.entries) {
               if (useAuthStore.getState().user?.id !== userId) return;
-              if (!entry.key || !entry.revision) continue;
+              if (!entry.key) continue;
               files.add(entry.key);
+              if (!entry.revision) continue;
+              if (selected ? entry.key !== selected : entry.media) continue;
               const previous = current.get(entry.key)?.metadata.local_revision;
               if (previous === entry.revision) continue;
               const bytes = await bridge({ projectId, action: 'readForSync', folderId: snapshot.id, path: entry.path, revision: entry.revision });
               const form = new FormData();
               form.set('action', 'upsert');
+              if (entry.media) form.set('selected', '1');
               form.set('folder_id', snapshot.id);
               form.set('file_key', entry.key);
               form.set('revision', entry.revision);
@@ -54,6 +61,7 @@ export function useProjectFolder(projectId: number, enabled = true) {
               if (useAuthStore.getState().user?.id !== userId) return;
               await api.post(url, form, { timeout: 30 * 60_000 });
             }
+            if (selected) return;
             for (const [key, source] of current) {
               if (useAuthStore.getState().user?.id !== userId) return;
               if (files.has(key)) continue;
@@ -81,6 +89,11 @@ export function useProjectFolder(projectId: number, enabled = true) {
         client.setQueryData(key, next);
       }
       return next;
+    },
+    apply: async (folderId: string) => {
+      if (!bridge) return;
+      await flights.get(String(userId) + ':' + projectId)?.catch(() => {});
+      client.setQueryData(key, await bridge({ projectId, action: 'apply', folderId }));
     },
     unlink: async () => {
       if (!snapshot || !bridge) return;

@@ -5,6 +5,8 @@ import { LearningMemoryConnections } from '@/components/LearningMemoryConnection
 import { LanguageSelect } from '@/components/LanguageSelect';
 import { t, useLocale } from '@/i18n';
 import { SelectField, SelectOption } from '@/components/ui/select';
+import { supportsNoteFiles } from '@/lib/noteFiles';
+import { NoteStorageSettings } from '@/components/settings/NoteStorageSettings';
 import { DesktopSettings } from '@/components/DesktopSettings';
 import { AndroidUpdateSettings } from '@/components/AndroidUpdateSettings';
 import { Capacitor } from '@capacitor/core';
@@ -26,14 +28,15 @@ import { useAuthStore, flushNativeToken } from '@/store/useAuthStore';
 import { FEATURES, useInstitutionStore } from '@/store/useInstitutionStore';
 import { useSystemStore, DEFAULT_EXPERIENCE, type ExperiencePreferences } from '@/store/useSystemStore';
 import { ArrowCounterClockwise, FloppyDisk, CreditCard, ArrowRight, MagnifyingGlass, UserCircle, Palette, Notebook, Database, DownloadSimple, SlidersHorizontal, Bell, Keyboard, HardDrives, ArrowLeft, ChatCircle, GraduationCap, Buildings, PlugsConnected, WarningCircle, CaretRight, SignOut, Info } from '@phosphor-icons/react';
-import { AlertDialog, AlertDialogAction, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogCancel } from '@/components/ui/alert-dialog';
+import { AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogCancel } from '@/components/ui/alert-dialog';
+import { saveBeforeLogout } from '@/lib/offlineData';
 import api, { logoutSession } from '@/lib/api';
 import { getServerOrigin, isNativePlatform, SERVER_ORIGIN_CHANGED_EVENT } from '@/lib/serverConfig';
 import { ServerConfigControl } from '@/components/ServerConfigControl';
 import { WorkspaceSidebar, useWorkspaceSidebarHost } from '@/components/WorkspaceSidebar';
 import { useIsMobile } from '@/lib/useIsMobile';
-import { usePhoneUi } from '@/lib/phoneUi';
 import { queryClient } from '@/lib/queryClient';
+import { queryKeys } from '@/lib/queryKeys';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import '@/styles/settings.css';
@@ -47,7 +50,7 @@ const SECTIONS = [
   { id: 'institution', label: '机构与学习服务', icon: Buildings, keywords: '机构 学习 服务 workspace 邀请码 加入 课程 管理 学生' },
   { id: 'account', label: '账户', icon: UserCircle, keywords: '昵称 简介 头像 风格 账号 邮箱 密码 修改 服务 使用情况' },
   { id: 'shortcuts', label: '键盘快捷键', icon: Keyboard, keywords: '键盘 快捷键 Enter 发送 全局', desktopOnly: true },
-  { id: 'storage', label: '存储', icon: HardDrives, keywords: '下载 离线 缓存 同步 存储', desktopOnly: true },
+  { id: 'storage', label: '存储', icon: HardDrives, keywords: '下载 离线 缓存 同步 存储 位置 笔记 目录 文件夹' },
   { id: 'data', label: '数据管理', icon: Database, keywords: '导出 下载 注销 删除 隐私 协议 离线 缓存 同步' },
   { id: 'about', label: '关于 UniMind.ai', icon: ChatCircle, keywords: '客户端 版本 关于 更新', desktopOnly: true },
   { id: 'agent-connections', label: '连接', icon: PlugsConnected, keywords: '高级 连接 外部 Agent 授权 学习记忆 MCP Codex WorkBuddy Notion Obsidian GitHub' },
@@ -60,7 +63,6 @@ const AVATAR_STYLES: Record<string, string> = {
 export const Settings: React.FC = () => {
   const locale = useLocale();
   const isMobile = useIsMobile();
-  const phone = usePhoneUi();
   const navigate = useNavigate();
   const desktopSidebar = useWorkspaceSidebarHost();
   const useUnifiedSidebar = Boolean(desktopSidebar?.enabled);
@@ -90,18 +92,27 @@ export const Settings: React.FC = () => {
   const [exportFailed, setExportFailed] = useState(false);
   const [profileSave, setProfileSave] = useState<'idle' | 'success' | 'error'>('idle');
   const [profile, setProfile] = useState({ nickname: user?.nickname || user?.username || '', bio: user?.bio || '' });
-  const [avatar, setAvatar] = useState({ style: user?.avatar_style || 'avataaars', seed: user?.avatar_seed || user?.username || '' });
+  const [avatar, setAvatar] = useState({ style: user?.avatar_style || 'avataaars', seed: user?.avatar_seed || '' });
+  const avatarInput = useRef<HTMLInputElement>(null);
+  const [photo, setPhoto] = useState<{ file: File; url: string } | null>(null);
+  const [removePhoto, setRemovePhoto] = useState(false);
+  useEffect(() => () => { if (photo) URL.revokeObjectURL(photo.url); }, [photo]);
   const [email, setEmail] = useState('');
   const [passwords, setPasswords] = useState({ old: '', new: '' });
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const noPassword = user?.has_password === false;
+  const [code, setCode] = useState('');
+  const [sentTo, setSentTo] = useState('');
+  const unchangedEmail = email.trim().toLowerCase() === user?.email?.toLowerCase();
   const [deletePassword, setDeletePassword] = useState('');
-  const [logoutOpen, setLogoutOpen] = useState(false);
   const contentRef = useRef<HTMLElement>(null);
   const [nav, setNav] = useState<HTMLDivElement | null>(null);
   const navHighlightRef = useRef<HTMLDivElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
   const deleteTriggerRef = useRef<HTMLButtonElement>(null);
+  const noteStorage = !!user?.id && supportsNoteFiles();
   const filtered = SECTIONS.filter(item => item.id !== 'agent-connections' || canConnectAgents)
+    .filter(item => item.id !== 'storage' || noteStorage || !!window.unimindDesktop)
     .filter(item => !('desktopOnly' in item) || !!window.unimindDesktop)
     .filter(item => {
       const keywords = item.id === 'learning' && !showPracticeSettings ? '课程 倍速 字幕' : item.keywords;
@@ -110,7 +121,8 @@ export const Settings: React.FC = () => {
       return `${t(item.label)} ${t(keywords)} ${keywords} ${t(floating)} ${floating}`.toLowerCase().includes(query.trim().toLowerCase());
     });
   const current = filtered.find(item => item.id === section) || filtered[0];
-  const previewUrl = `https://api.dicebear.com/7.x/${avatar.style}/svg?seed=${encodeURIComponent(avatar.seed)}`;
+  const photoUrl = photo?.url || (!removePhoto && user?.avatar_url?.startsWith('data:image/') ? user.avatar_url : '');
+  const previewUrl = photoUrl || `/api/users/avatar/${avatar.style}/${encodeURIComponent(avatar.seed.trim() || 'user-' + user?.id)}/`;
 
   useLayoutEffect(() => {
     const highlight = navHighlightRef.current;
@@ -156,7 +168,9 @@ export const Settings: React.FC = () => {
     setProfileSave('idle');
     setEmailSave('idle');
     setProfile({ nickname: user?.nickname || user?.username || '', bio: user?.bio || '' });
-    setAvatar({ style: user?.avatar_style || 'avataaars', seed: user?.avatar_seed || user?.username || '' });
+    setPhoto(null); setRemovePhoto(false);
+    setAvatar({ style: user?.avatar_style || 'avataaars', seed: user?.avatar_seed || '' });
+    setCode(''); setSentTo('');
     setEmail(user?.email || ''); setPasswords({ old: '', new: '' }); setEditing(value);
   };
   const handleSaveProfile = async (event: React.FormEvent) => {
@@ -165,8 +179,17 @@ export const Settings: React.FC = () => {
     setBusy('profile');
     setProfileSave('idle');
     try {
-      const { data } = await api.patch('/users/me/update/', { ...profile, avatar_style: avatar.style, avatar_seed: avatar.seed });
+      const fields = { ...profile, avatar_style: avatar.style, avatar_seed: avatar.seed };
+      const form = new FormData();
+      if (photo) {
+        for (const [key, value] of Object.entries(fields)) form.append(key, value);
+        form.append('avatar_file', photo.file);
+      }
+      const { data } = await api.patch('/users/me/update/', photo ? form : { ...fields, remove_avatar: removePhoto });
+      setPhoto(null);
+      if (useAuthStore.getState().user?.id !== data.id) return;
       updateUser(data);
+      queryClient.setQueryData(queryKeys.user.me, (old: typeof data) => old?.id === data.id ? { ...old, ...data } : old);
       setProfileSave('success');
       await new Promise(resolve => window.setTimeout(resolve, 700));
       setEditing(null);
@@ -177,6 +200,23 @@ export const Settings: React.FC = () => {
       setBusy(null);
     }
   };
+  const verification = (purpose: 'change_email' | 'first_password' | 'delete_account') => {
+    const address = purpose === 'change_email' ? email.trim() : user?.email;
+    const send = async () => {
+      setBusy('code');
+      try {
+        await api.post('/users/send-verification-code/', { purpose, email: address });
+        setSentTo(purpose + address);
+      } catch (error) { toast.error(formatApiErrorToast(error, t('验证码发送失败'))); }
+      finally { setBusy(null); }
+    };
+    return <div className="mt-3 flex items-center gap-2">
+      <Input aria-label={t('邮箱验证码')} required autoComplete="one-time-code" inputMode="numeric" placeholder={t('邮箱验证码')}
+        value={code} onChange={e => setCode(e.target.value.trim())} />
+      <Button type="button" variant="outline" disabled={!!busy || (purpose === 'change_email' && (!address || unchangedEmail))}
+        onClick={() => void send()}>{t(sentTo === purpose + address ? '重新发送' : '发送验证码')}</Button>
+    </div>;
+  };
   const handleUpdateEmail = async (event: React.FormEvent) => {
     event.preventDefault();
     if (busy || !email.trim()) return;
@@ -184,8 +224,9 @@ export const Settings: React.FC = () => {
     setEmailSave('idle');
     const value = email.trim();
     try {
-      await api.patch('/users/me/email/', { email: value });
-      updateUser({ email: value });
+      const { data } = await api.patch('/users/me/email/', { email: value, code });
+      updateUser({ email: data.email });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.user.me });
       setEmailSave('success');
       await new Promise(resolve => window.setTimeout(resolve, 700));
       setEditing(null);
@@ -202,14 +243,15 @@ export const Settings: React.FC = () => {
     setBusy('password');
     try {
       const { data } = await api.patch('/users/me/password/', {
-        old_password: passwords.old, new_password: passwords.new, ...(nativePlatform && { remember_device: true }),
+        ...(noPassword ? { code } : { old_password: passwords.old }), new_password: passwords.new, ...(nativePlatform && { remember_device: true }),
       });
       if (nativePlatform && typeof data?.token === 'string' && data.token && user) {
         setAuth(user, data.token, data.refresh_token);
         await flushNativeToken();
         void queryClient.invalidateQueries({ queryKey: ['native-media'] });
       }
-      setEditing(null); toast.success(t("密码已更新")); setPasswords({ old: '', new: '' });
+      updateUser({ has_password: true });
+      setEditing(null); setPasswords({ old: '', new: '' });
     } catch (error) { toast.error(formatApiErrorToast(error, t("密码更新失败，请核对后重试。"))); }
     finally { setBusy(null); }
   };
@@ -231,10 +273,10 @@ export const Settings: React.FC = () => {
   };
   const deleteAccount = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (busy || !deletePassword) return;
+    if (busy || !(noPassword ? code : deletePassword)) return;
     setBusy('delete');
     try {
-      await api.post('/users/me/delete/', { password: deletePassword });
+      await api.post('/users/me/delete/', noPassword ? { verification_code: code } : { password: deletePassword });
       await queryClient.cancelQueries(); queryClient.clear(); useAuthStore.getState().logout();
       window.location.href = '/';
     } catch (error) { toast.error(formatApiErrorToast(error, t("注销失败，请核对密码后重试。"))); }
@@ -242,6 +284,7 @@ export const Settings: React.FC = () => {
   };
 
   const handleLogout = async () => {
+    try { await saveBeforeLogout(); } catch { toast.error(t('笔记尚未保存，请保留内容后再退出。')); return; }
     try { await logoutSession(); } catch { /* Local logout remains available. */ }
     await queryClient.cancelQueries();
     queryClient.clear();
@@ -249,6 +292,7 @@ export const Settings: React.FC = () => {
     navigate('/login', { replace: true });
   };
   const closeEditor = () => {
+    setPhoto(null);
     setEditing(null);
     setPasswords({ old: '', new: '' });
     setEmail('');
@@ -256,7 +300,7 @@ export const Settings: React.FC = () => {
   const themeLabel = theme === 'dark' ? t('深色') : theme === 'light' ? t('浅色') : t('跟随系统');
   const roleLabel = user?.is_admin || user?.role === 'admin' ? t('管理员') : user?.is_member ? t('课程学员') : t('注册学生');
 
-  const avatarUrl = user?.avatar_url || `https://api.dicebear.com/7.x/${user?.avatar_style || 'avataaars'}/svg?seed=${encodeURIComponent(user?.avatar_seed || user?.username || '')}`;
+  const avatarUrl = user?.avatar_url;
   const displayName = user?.nickname || user?.username || '';
   const profileSubtitle = user?.email ? `${user.email} · ${roleLabel}` : roleLabel;
 
@@ -327,6 +371,11 @@ export const Settings: React.FC = () => {
               <CaretRight size={15} className="um-m-settings-item-chevron" aria-hidden="true" />
             </button>
           )}
+          {(noteStorage || window.unimindDesktop) && <button type="button" className="um-m-settings-item" onClick={() => setSection('storage')}>
+            <HardDrives size={19} weight="regular" className="um-m-settings-item-icon" aria-hidden="true" />
+            <span className="um-m-settings-item-label">{t('存储')}</span>
+            <CaretRight size={15} className="um-m-settings-item-chevron" aria-hidden="true" />
+          </button>}
           <button type="button" className="um-m-settings-item" onClick={() => setSection('data')}>
             <Database size={19} weight="regular" className="um-m-settings-item-icon" aria-hidden="true" />
             <span className="um-m-settings-item-label">{t('数据管理')}</span>
@@ -350,7 +399,7 @@ export const Settings: React.FC = () => {
       </div>
 
       <section className="um-m-settings-card um-m-settings-logout-card">
-        <button type="button" className="um-m-settings-item um-m-settings-logout-button" onClick={() => setLogoutOpen(true)}>
+        <button type="button" className="um-m-settings-item um-m-settings-logout-button" onClick={() => void handleLogout()}>
           <SignOut size={19} weight="regular" aria-hidden="true" />
           <span className="um-m-settings-item-label">{t('退出登录')}</span>
         </button>
@@ -414,7 +463,10 @@ export const Settings: React.FC = () => {
         {current?.id === 'institution' && <InstitutionServices />}
         {current?.id === 'agent-connections' && <LearningMemoryConnections />}
         {current?.id === 'notifications' && <DesktopSettings key="notifications" section="notifications" />}
-        {current?.id === 'storage' && <DesktopSettings key="storage" section="storage" />}
+        {current?.id === 'storage' && <>
+          {noteStorage && <NoteStorageSettings key={user.id} userId={user.id} />}
+          {window.unimindDesktop && <DesktopSettings key="storage" section="storage" />}
+        </>}
         {current?.id === 'shortcuts' && <>
           <DesktopSettings key="shortcuts" section="shortcuts" />
         </>}
@@ -422,7 +474,7 @@ export const Settings: React.FC = () => {
           {accountError && <p className="um-desktop-error" role="alert">{t("账户资料刷新失败，请刷新页面重试。")}</p>}
           <h3 className="um-settings-group-title">{t("个人资料")}</h3>
           <section className="um-settings-group" aria-label={t("当前个人资料")}>
-            <div className="um-settings-row um-settings-profile-summary"><Avatar className="h-14 w-14"><AvatarImage src={user?.avatar_url || `https://api.dicebear.com/7.x/${user?.avatar_style || 'avataaars'}/svg?seed=${encodeURIComponent(user?.avatar_seed || user?.username || '')}`} alt={t("当前头像")} /><AvatarFallback>{(user?.nickname || user?.username || '?')[0]}</AvatarFallback></Avatar><div><strong>{user?.nickname || user?.username}</strong></div><Button type="button" variant="outline" onClick={() => startEditing('profile')}>{t("修改资料")}</Button></div>
+            <div className="um-settings-row um-settings-profile-summary"><Avatar className="h-14 w-14"><AvatarImage src={user?.avatar_url} alt={t("当前头像")} /><AvatarFallback>{(user?.nickname || user?.username || '?')[0]}</AvatarFallback></Avatar><div><strong>{user?.nickname || user?.username}</strong></div><Button type="button" variant="outline" onClick={() => startEditing('profile')}>{t("修改资料")}</Button></div>
             <div className="um-settings-row"><span>{t("昵称")}</span><span className="um-settings-value">{user?.nickname || t("未设置")}</span></div>
             <div className="um-settings-row"><span>{t("登录账号")}</span><span className="um-settings-value">{user?.username}</span></div>
             <div className="um-settings-row"><span>{t("个人简介")}</span><span className="um-settings-value">{user?.bio || t("未填写")}</span></div>
@@ -430,14 +482,14 @@ export const Settings: React.FC = () => {
           <h3 className="um-settings-group-title">{t("账户安全")}</h3>
           <section className="um-settings-group" aria-label={t("账户安全")}>
             <div className="um-settings-row"><span>{t("电子邮箱")}</span><div className="um-settings-account-value"><span className="um-settings-value">{user?.email || (accountError ? t("读取失败") : user?.email === '' ? t("未绑定") : t("正在读取…"))}</span><Button type="button" variant="outline" onClick={() => startEditing('email')}>{t("修改邮箱")}</Button></div></div>
-            <div className="um-settings-row"><span>{t("登录密码")}</span><div className="um-settings-account-value"><span className="um-settings-value">••••••••</span><Button type="button" variant="outline" onClick={() => startEditing('password')}>{t("修改密码")}</Button></div></div>
+            <div className="um-settings-row"><span>{t("登录密码")}</span><div className="um-settings-account-value"><span className="um-settings-value">{noPassword ? t('未设置') : '••••••••'}</span><Button type="button" variant="outline" onClick={() => startEditing('password')}>{t(noPassword ? '设置密码' : '修改密码')}</Button></div></div>
           </section>
           <h3 className="um-settings-group-title">{t("身份与服务")}</h3>
           <section className="um-settings-group" aria-label={t("身份与服务")}>
             <div className="um-settings-row"><span>{t("当前身份")}</span><span className="um-settings-value">{user?.is_admin || user?.role === 'admin' ? t("管理员") : user?.is_member ? t("课程学员") : t("注册学生")}</span></div>
             <div className="um-settings-row"><div><span>{t("使用情况与计费")}</span></div><Button asChild variant="outline"><Link to="/billing"><CreditCard size={16} />{t("查看服务")}<ArrowRight size={15} /></Link></Button></div>
           </section>
-          <h3 className="um-settings-group-title">{t("账户注销")}</h3><section className="um-settings-group"><div className="um-settings-row"><div><span>{t("注销账户")}</span></div><Button type="button" variant="outline" className="um-settings-danger" ref={deleteTriggerRef} disabled={!!busy} onClick={() => setDeleteOpen(true)}>{t("注销账户")}</Button></div></section>
+          <h3 className="um-settings-group-title">{t("账户注销")}</h3><section className="um-settings-group"><div className="um-settings-row"><div><span>{t("注销账户")}</span></div><Button type="button" variant="outline" className="um-settings-danger" ref={deleteTriggerRef} disabled={!!busy} onClick={() => { setCode(''); setSentTo(''); setDeleteOpen(true); }}>{t("注销账户")}</Button></div></section>
         </>}
         {current?.id === 'appearance' && <>
           <section className="um-settings-group"><div className="um-settings-row"><div><label htmlFor="settings-language">{t('语言')}</label></div><LanguageSelect variant="field" id="settings-language" /></div></section>
@@ -504,21 +556,35 @@ export const Settings: React.FC = () => {
     <Dialog open={!!editing} onOpenChange={open => { if (!open && !busy) closeEditor(); }}>
       <DialogContent compact={editing !== 'profile'} showClose={!busy} className="um-settings-edit-dialog">
         <DialogHeader>
-          <DialogTitle className="text-lg">{editing === 'profile' ? t("修改个人资料") : editing === 'email' ? t("修改邮箱") : t("修改密码")}</DialogTitle>
+          <DialogTitle className="text-lg">{editing === 'profile' ? t("修改个人资料") : editing === 'email' ? t("修改邮箱") : t(noPassword ? '设置密码' : '修改密码')}</DialogTitle>
           <DialogDescription>{t("保存后更新账户资料，取消不会更改当前信息。")}</DialogDescription>
         </DialogHeader>
         {editing === 'profile' && <form onSubmit={event => void handleSaveProfile(event)}>
           <h3 className="um-settings-group-title">{t("个人信息")}</h3>
           <section className="um-settings-group" aria-label={t("个人信息")}>
-            <div className="um-settings-row um-settings-profile-summary"><Avatar className="h-14 w-14"><AvatarImage src={previewUrl} alt={t("头像预览")} /><AvatarFallback>{(profile.nickname || user?.username || '?')[0]}</AvatarFallback></Avatar><div><strong>{user?.nickname || user?.username}</strong></div></div>
+            <div className="um-settings-row um-settings-profile-summary"><Avatar className="h-14 w-14"><AvatarImage src={previewUrl} className="object-cover" alt={t("头像预览")} /><AvatarFallback>{(profile.nickname || user?.username || '?')[0]}</AvatarFallback></Avatar><div><strong>{user?.nickname || user?.username}</strong></div></div>
             <div className="um-settings-row"><div><label htmlFor="settings-nickname">{t("昵称")}</label></div><Input id="settings-nickname" disabled={!!busy} value={profile.nickname} onChange={event => setProfile({ ...profile, nickname: event.target.value })} autoComplete="nickname" /></div>
             <div className="um-settings-row"><div><span>{t("登录账号")}</span></div><span className="um-settings-value">{user?.username}</span></div>
             <div className="um-settings-row um-settings-row-top"><div><label htmlFor="settings-bio">{t("个人简介")}</label></div><textarea id="settings-bio" disabled={!!busy} className="um-focus-field" value={profile.bio} onChange={event => setProfile({ ...profile, bio: event.target.value })} rows={4} placeholder={t("写下你的学习目标与兴趣…")} /></div>
           </section>
           <h3 className="um-settings-group-title">{t("头像")}</h3>
           <section className="um-settings-group" aria-label={t("头像设置")}>
-            <div className="um-settings-row"><label htmlFor="settings-avatar-style">{t("头像风格")}</label><SelectField id="settings-avatar-style" disabled={!!busy} value={avatar.style} onValueChange={value => setAvatar({ ...avatar, style: value })}>{Object.entries(AVATAR_STYLES).map(([id, label]) => <SelectOption key={id} value={id}>{t(label)}</SelectOption>)}</SelectField></div>
-            <div className="um-settings-row"><div><label htmlFor="settings-avatar-seed">{t("头像特征")}</label></div><div className="um-settings-control"><Input id="settings-avatar-seed" disabled={!!busy} value={avatar.seed} onChange={event => setAvatar({ ...avatar, seed: event.target.value })} /><button type="button" className="um-settings-icon-button" disabled={!!busy} aria-label={t("随机生成头像")} onClick={() => setAvatar({ ...avatar, seed: Math.random().toString(36).substring(7) })}><ArrowCounterClockwise size={17} /></button></div></div>
+            <div className="um-settings-row">
+              <input hidden ref={avatarInput} type="file" accept="image/jpeg,image/png,image/webp" onChange={event => {
+                const file = event.target.files?.[0];
+                event.target.value = '';
+                if (!file) return;
+                if (file.size > 10 * 1024 * 1024) { toast.error(t('头像不能超过 10 MB。')); return; }
+                setPhoto({ file, url: URL.createObjectURL(file) });
+                setRemovePhoto(false);
+              }} />
+              <Button type="button" variant="outline" disabled={!!busy} onClick={() => avatarInput.current?.click()}>{photoUrl ? t('更换图片') : t('上传头像')}</Button>
+              {photoUrl && <Button type="button" variant="ghost" disabled={!!busy} onClick={() => { setPhoto(null); setRemovePhoto(true); }}>{t('使用生成头像')}</Button>}
+            </div>
+            {!photoUrl && <>
+              <div className="um-settings-row"><label htmlFor="settings-avatar-style">{t("头像风格")}</label><SelectField id="settings-avatar-style" disabled={!!busy} value={avatar.style} onValueChange={value => setAvatar({ ...avatar, style: value })}>{Object.entries(AVATAR_STYLES).map(([id, label]) => <SelectOption key={id} value={id}>{t(label)}</SelectOption>)}</SelectField></div>
+              <div className="um-settings-row"><div><label htmlFor="settings-avatar-seed">{t("头像特征")}</label></div><div className="um-settings-control"><Input id="settings-avatar-seed" disabled={!!busy} value={avatar.seed} onChange={event => setAvatar({ ...avatar, seed: event.target.value })} /><button type="button" className="um-settings-icon-button" disabled={!!busy} aria-label={t("随机生成头像")} onClick={() => setAvatar({ ...avatar, seed: Math.random().toString(36).substring(7) })}><ArrowCounterClockwise size={17} /></button></div></div>
+            </>}
           </section>
           <DialogFooter className="mt-4">
             <Button type="button" variant="outline" disabled={!!busy} onClick={closeEditor}>{t("取消")}</Button>
@@ -530,36 +596,25 @@ export const Settings: React.FC = () => {
         </form>}
 
         {editing === 'email' && <form onSubmit={event => void handleUpdateEmail(event)}>
-          <Input id="settings-email" type="email" aria-label={t("新邮箱地址")} value={email} required onChange={event => setEmail(event.target.value)} placeholder={t("新邮箱地址")} autoComplete="email" spellCheck={false} />
+          <Input id="settings-email" type="email" aria-label={t("新邮箱地址")} value={email} required onChange={event => { setEmail(event.target.value); setCode(''); }} placeholder={t("新邮箱地址")} autoComplete="email" spellCheck={false} />
+          {verification('change_email')}
           <DialogFooter className="mt-4">
             <Button type="button" variant="outline" disabled={!!busy} onClick={closeEditor}>{t("取消")}</Button>
-            <MorphButton type="submit" disabled={!!busy || !email.trim()}
+            <MorphButton type="submit" disabled={!!busy || !email.trim() || unchangedEmail || !code}
               status={emailSave === 'success' ? 'success' : busy === 'email' ? 'loading' : emailSave}
               idleLabel={t("更新邮箱")} loadingLabel={t("更新中…")} successLabel={t("邮箱已更新")} errorLabel={t("重试更新")} />
           </DialogFooter>
         </form>}
         {editing === 'password' && <form onSubmit={event => void handleUpdatePassword(event)}>
-          <label className="grid gap-2 text-sm">{t("当前密码")}<Input id="settings-old-password" type="password" value={passwords.old} onChange={event => setPasswords({ ...passwords, old: event.target.value })} required autoComplete="current-password" /></label>
+          {noPassword ? verification('first_password') : <label className="grid gap-2 text-sm">{t("当前密码")}<Input id="settings-old-password" type="password" value={passwords.old} onChange={event => setPasswords({ ...passwords, old: event.target.value })} required autoComplete="current-password" /></label>}
           <label className="mt-3 grid gap-2 text-sm">{t("新密码")}<Input id="settings-new-password" type="password" value={passwords.new} onChange={event => setPasswords({ ...passwords, new: event.target.value })} required minLength={6} autoComplete="new-password" /></label>
           <DialogFooter className="mt-4">
             <Button type="button" variant="outline" disabled={!!busy} onClick={closeEditor}>{t("取消")}</Button>
-            <Button type="submit" disabled={!!busy || !passwords.old || passwords.new.length < 6}>{busy === 'password' ? t("更新中…") : t("更新密码")}</Button>
+            <Button type="submit" disabled={!!busy || !(noPassword ? code : passwords.old) || passwords.new.length < 6}>{busy === 'password' ? t("更新中…") : t("更新密码")}</Button>
           </DialogFooter>
         </form>}
       </DialogContent>
     </Dialog>
-    <AlertDialog open={deleteOpen} onOpenChange={open => { if (busy === 'delete') return; setDeleteOpen(open); if (!open) setDeletePassword(''); }}><AlertDialogContent onCloseAutoFocus={event => { event.preventDefault(); deleteTriggerRef.current?.focus(); }}><form onSubmit={event => void deleteAccount(event)}><AlertDialogHeader><AlertDialogTitle>{t("确认注销账户？")}</AlertDialogTitle><AlertDialogDescription>{t("注销后无法恢复账户。请先导出需要保留的数据，再输入当前密码确认。")}</AlertDialogDescription></AlertDialogHeader><label className="um-settings-delete-password" htmlFor="settings-delete-password">{t("当前密码")}<Input id="settings-delete-password" type="password" value={deletePassword} onChange={event => setDeletePassword(event.target.value)} required autoComplete="current-password" /></label><AlertDialogFooter><AlertDialogCancel type="button" disabled={busy === 'delete'}>{t("取消")}</AlertDialogCancel><Button type="submit" variant="destructive" disabled={!!busy || !deletePassword}>{busy === 'delete' ? t("正在注销…") : t("确认注销账户")}</Button></AlertDialogFooter></form></AlertDialogContent></AlertDialog>
-    <AlertDialog open={logoutOpen} onOpenChange={setLogoutOpen}>
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>{t('确认退出登录？')}</AlertDialogTitle>
-          <AlertDialogDescription>{t(phone ? '今天先到这里。下次回来，和小宇接着学。' : '退出后需要重新登录才能访问学习记录和课程。')}</AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel>{t('取消')}</AlertDialogCancel>
-          <AlertDialogAction onClick={() => void handleLogout()}>{t('确认退出')}</AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
+    <AlertDialog open={deleteOpen} onOpenChange={open => { if (busy === 'delete') return; setDeleteOpen(open); setCode(''); setSentTo(''); if (!open) setDeletePassword(''); }}><AlertDialogContent onCloseAutoFocus={event => { event.preventDefault(); deleteTriggerRef.current?.focus(); }}><form onSubmit={event => void deleteAccount(event)}><AlertDialogHeader><AlertDialogTitle>{t("确认注销账户？")}</AlertDialogTitle><AlertDialogDescription>{t("注销后无法恢复账户。请先导出需要保留的数据。")}</AlertDialogDescription></AlertDialogHeader>{noPassword ? verification('delete_account') : <label className="um-settings-delete-password" htmlFor="settings-delete-password">{t("当前密码")}<Input id="settings-delete-password" type="password" value={deletePassword} onChange={event => setDeletePassword(event.target.value)} required autoComplete="current-password" /></label>}<AlertDialogFooter><AlertDialogCancel type="button" disabled={busy === 'delete'}>{t("取消")}</AlertDialogCancel><Button type="submit" variant="destructive" disabled={!!busy || !(noPassword ? code : deletePassword)}>{busy === 'delete' ? t("正在注销…") : t("确认注销账户")}</Button></AlertDialogFooter></form></AlertDialogContent></AlertDialog>
   </div>;
 };

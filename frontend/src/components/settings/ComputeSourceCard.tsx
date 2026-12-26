@@ -15,7 +15,7 @@ import {
   isLocalCodexBackend,
   LLMConfigurationError,
   LOCAL_CODEX_BACKEND_MESSAGE,
-  saveLLMConfig,
+  canRememberModelKey, saveLLMConfig, withModelKey,
   setLocalCodexBridgeEnabled,
   type DeepSeekModel,
   type LLMComputeConfig,
@@ -58,6 +58,7 @@ function diagnostic(error: unknown, fallback: string): string {
 export function ComputeSourceCard({ config, onConfigChange, onCodexBridgeStatusChange, usage }: Props) {
   const [mode, setMode] = useState(config.mode);
   const [apiKey, setApiKey] = useState(config.apiKey);
+  const [remember, setRemember] = useState(!!config.remember);
   const [model, setModel] = useState(config.model);
   const [showKey, setShowKey] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -122,7 +123,7 @@ export function ComputeSourceCard({ config, onConfigChange, onCodexBridgeStatusC
   }, [desktop, mode, codexChecks, onCodexBridgeStatusChange]);
 
   function byokConfig(): LLMComputeConfig {
-    return { mode: 'user_api_key', apiKey: apiKey.trim(), model };
+    return { mode: 'user_api_key', apiKey: apiKey.trim(), model, remember, sealed: apiKey.trim() ? undefined : config.sealed };
   }
 
   function resetDraftFeedback() {
@@ -154,7 +155,9 @@ export function ComputeSourceCard({ config, onConfigChange, onCodexBridgeStatusC
       } else if (config.mode === 'local_codex') {
         await setLocalCodexBridgeEnabled(false);
       }
-      saveLLMConfig(next);
+      next = await saveLLMConfig(next);
+      setApiKey(next.apiKey);
+      setRemember(!!next.remember);
       onConfigChange(next);
       setMode(next.mode);
       onCodexBridgeStatusChange(next.mode === 'local_codex');
@@ -197,7 +200,7 @@ export function ComputeSourceCard({ config, onConfigChange, onCodexBridgeStatusC
     setTestStatus('loading');
     try {
       const { data } = await api.post<ConnectionTest>('/users/learning/llm-test/', {}, {
-        headers: getCustomLLMHeaders(byokConfig()),
+        headers: getCustomLLMHeaders(await withModelKey(byokConfig())),
       });
       if (!data.ok) throw new Error(connectionFailed);
       setTestStatus('success');
@@ -243,6 +246,7 @@ export function ComputeSourceCard({ config, onConfigChange, onCodexBridgeStatusC
               type={showKey ? 'text' : 'password'}
               spellCheck={false}
               autoComplete="off"
+              placeholder={config.sealed ? t('已在本机保存') : undefined}
               value={apiKey}
               onChange={event => {
                 setApiKey(event.target.value);
@@ -267,13 +271,15 @@ export function ComputeSourceCard({ config, onConfigChange, onCodexBridgeStatusC
           </select>
         </div>
       </div>
-      <p className="text-sm text-muted-foreground">{t('密钥保存在当前设备。启用后，小宇问答及支持的学习操作使用你的 DeepSeek 额度。')}</p>
+      {canRememberModelKey() && <label className="flex items-center gap-2 text-sm">
+        <input type="checkbox" checked={remember} onChange={event => setRemember(event.target.checked)} />{t('在此设备记住密钥')}
+      </label>}
       <div className="flex flex-wrap gap-2">
         <MorphButton
           type="button"
           variant="outline"
           status={testStatus}
-          disabled={!apiKey.trim()}
+          disabled={!apiKey.trim() && !config.sealed}
           idleLabel={t('测试连通性')}
           loadingLabel={t('测试中…')}
           successLabel={t('连接成功')}
@@ -283,7 +289,7 @@ export function ComputeSourceCard({ config, onConfigChange, onCodexBridgeStatusC
         <MorphButton
           type="button"
           status={saveStatus}
-          disabled={!apiKey.trim()}
+          disabled={!apiKey.trim() && !config.sealed}
           idleLabel={t('保存并在本地启用')}
           loadingLabel={t('正在启用…')}
           successLabel={t('已启用')}
@@ -318,6 +324,9 @@ export function ComputeSourceCard({ config, onConfigChange, onCodexBridgeStatusC
       </>}
     </div>}
 
+    {(config.apiKey || config.sealed) && <Button type="button" size="sm" variant="ghost" disabled={busy}
+      onClick={() => void activate({ mode: config.mode === 'user_api_key' ? 'platform' : config.mode, model, apiKey: '' })}>
+      {t('从本机移除密钥')}</Button>}
     {feedback && !feedback.error && (
       <p className="mt-3 flex items-center gap-1.5 text-sm text-[hsl(var(--unimind-green))]" role="status">
         <CheckCircle size={15} weight="fill" className="shrink-0" aria-hidden="true" />

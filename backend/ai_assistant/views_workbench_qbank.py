@@ -12,7 +12,7 @@ from .models import WORKBENCH_FIGURE_PREFIX, ProjectQuestionBank, ProjectQuestio
 from .serializers_workbench_qbank import (
     ProjectQuestionAnswerSerializer, ProjectQuestionBankCreateSerializer, ProjectQuestionBankPatchSerializer,
     ProjectQuestionBankSummarySerializer, ProjectQuestionExamSerializer, ProjectQuestionExamSubmitSerializer,
-    ProjectQuestionItemDetailSerializer, ProjectQuestionItemPatchSerializer, ProjectQuestionProgressSerializer,
+    ProjectQuestionItemDetailSerializer, ProjectQuestionItemPatchSerializer,
 )
 from .services.runtime.workbench_question_bank import (
     dispatch_question_bank_digitization, question_bank_can_retry, ready_sources,
@@ -21,6 +21,7 @@ from .services.runtime.workbench_question_practice import (
     export_question_bank, grade_question_item, submit_question_bank_exam,
 )
 from .views_workbench import ProjectStudioView
+from .workbench_receipts import operation
 
 
 def _summaries(banks, user):
@@ -159,9 +160,10 @@ class ProjectQuestionItemAnswerView(ProjectQuestionBankView):
         item = get_object_or_404(bank.items, pk=item_id)
         payload = ProjectQuestionAnswerSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
-        result = grade_question_item(request.user, item, **payload.validated_data)
-        result['progress'] = ProjectQuestionProgressSerializer(result['progress']).data
-        return Response(result)
+        with operation(request, pk) as receipt:
+            if receipt and receipt.result:
+                return Response(receipt.result)
+            return Response(grade_question_item(request.user, item, receipt=receipt, **payload.validated_data))
 
 
 class ProjectQuestionItemFigureView(ProjectQuestionBankView):
@@ -186,7 +188,11 @@ class ProjectQuestionBankExamView(ProjectQuestionBankView):
         bank = self.get_bank(pk, bank_id)
         payload = ProjectQuestionExamSubmitSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
-        attempt = submit_question_bank_exam(request.user, bank, **payload.validated_data)
+        with operation(request, pk) as receipt:
+            if receipt and receipt.result:
+                attempt = get_object_or_404(bank.exam_attempts, pk=receipt.result['id'], user=request.user)
+            else:
+                attempt = submit_question_bank_exam(request.user, bank, receipt=receipt, **payload.validated_data)
         return Response(ProjectQuestionExamSerializer(attempt).data, status=status.HTTP_201_CREATED)
 
 

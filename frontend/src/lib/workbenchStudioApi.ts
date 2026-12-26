@@ -1,11 +1,11 @@
 import { skipToken, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import api from './api';
+import { workbenchRequest } from './workbenchRequest';
 import { notesApi, type NoteSummary } from './notes';
 import { queryKeys } from './queryKeys';
 import type { FlashcardMastery, ProjectNote, StudioArtifact, StudioQuizAnswer, StudioQuizAttempt } from '@/types/workbench';
 
 const studioUrl = (projectId: number) => `/ai/projects/${projectId}/studio/`;
-const aiWrite = { timeout: 180_000 };
 
 export function useWorkbenchStudio(projectId: number) {
   const client = useQueryClient();
@@ -26,10 +26,10 @@ export function useWorkbenchStudio(projectId: number) {
     : [artifact, ...previous]);
 
   const generate = useMutation({
-    mutationFn: async ({ kind, sourceIds }: { kind: 'flashcards'; sourceIds: string[] }) =>
-      (await api.post<StudioArtifact>(url, {
+    mutationFn: async ({ kind, sourceIds, regenerate }: { kind: 'flashcards'; sourceIds: string[]; regenerate?: boolean }) =>
+      workbenchRequest<StudioArtifact>(url, {
         kind, source_ids: sourceIds,
-      }, aiWrite)).data,
+      }, regenerate),
     onSuccess: upsert,
     onError: () => { void client.invalidateQueries({ queryKey: key }); },
   });
@@ -40,7 +40,7 @@ export function useWorkbenchStudio(projectId: number) {
   });
   const submitQuiz = useMutation({
     mutationFn: async ({ id, answers }: { id: string; answers: StudioQuizAnswer[] }) =>
-      (await api.post<StudioQuizAttempt>(`${url}${id}/submit-quiz/`, { answers }, aiWrite)).data,
+      workbenchRequest<StudioQuizAttempt>(`${url}${id}/submit-quiz/`, { answers }),
     onSuccess: (attempt, { id }) => update(previous => previous.map(row =>
       row.id === id && row.status === 'ready' && row.kind === 'quiz'
         ? { ...row, structured_payload: { ...row.structured_payload, latest_attempt: attempt } } : row)),

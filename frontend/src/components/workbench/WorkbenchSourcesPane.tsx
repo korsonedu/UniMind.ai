@@ -42,7 +42,7 @@ export function WorkbenchSourcesPane({ projectId, query, addOpen, setAddOpen, ac
   const touchSources = useIsMobile() && !folder?.enabled;
   const [editing, setEditing] = useState<{ source: ProjectSourceSummary; title: string } | null>(null);
   const [deleting, setDeleting] = useState<ProjectSourceSummary | null>(null);
-  const [replacement, setReplacement] = useState<{ file: File; folderId: string; uploads: File[] } | null>(null);
+  const [replacement, setReplacement] = useState<{ file?: File; folderId: string; uploads: File[] } | null>(null);
   const [linking, setLinking] = useState(false);
   const [error, setError] = useState('');
   const [uploading, setUploading] = useState<number | null>(null);
@@ -100,6 +100,7 @@ export function WorkbenchSourcesPane({ projectId, query, addOpen, setAddOpen, ac
       setError(formatApiErrorToast(cause, '本地文件夹操作失败，请重试。'));
     } finally { setLinking(false); }
   }
+  const affected = folder?.snapshot && sources.filter(row => row.external_key.startsWith('local:' + folder.snapshot!.id + ':')).length;
   const drop = useFileDrop((files, items) => {
     const folders = files.filter((_, index) => items[index]?.webkitGetAsEntry?.()?.isDirectory);
     if (!folders.length) {
@@ -113,8 +114,8 @@ export function WorkbenchSourcesPane({ projectId, query, addOpen, setAddOpen, ac
       return;
     }
     const uploads = files.filter(file => !folders.includes(file));
-    if (folder.snapshot) setReplacement({ file: folders[0], folderId: folder.snapshot.id, uploads });
-    else void linkFolder({ file: folders[0], folderId: null }, uploads);
+    if (folder.snapshot && affected) setReplacement({ file: folders[0], folderId: folder.snapshot.id, uploads });
+    else void linkFolder({ file: folders[0], folderId: folder.snapshot?.id ?? null }, uploads);
   }, pending || linking || !!replacement);
   const openRename = (source: ProjectSourceSummary) => { setError(''); setEditing({ source, title: source.title }); };
   const openDelete = (source: ProjectSourceSummary) => { setError(''); setDeleting(source); };
@@ -127,7 +128,7 @@ export function WorkbenchSourcesPane({ projectId, query, addOpen, setAddOpen, ac
   const uploaded = sources.filter(source => !source.external_key.startsWith('local:') && source.file_preview_url);
   const linkedElsewhere = sources.filter(source => source.external_key.startsWith('local:') && !localKeys.has(source.external_key));
   const other = sources.filter(source => !source.external_key.startsWith('local:') && !source.file_preview_url);
-  function renderSource(source: ProjectSourceSummary, local?: { path: string; title: string }) {
+  function renderSource(source: ProjectSourceSummary, local?: { path: string; title: string; updatedKey?: string }) {
     const queued = deletion.pending?.id === source.id ? deletion.pending : undefined;
     const actionItems = (MenuItem: typeof DropdownMenuItem | typeof ContextMenuItem) => <>
       {onLocateSource && source.status === 'ready' && <MenuItem onSelect={() => onLocateSource(source)}>
@@ -150,6 +151,9 @@ export function WorkbenchSourcesPane({ projectId, query, addOpen, setAddOpen, ac
             <div className="um-wb-source-info" data-graph-source={source.status === 'ready' ? source.id : undefined}>
               <button type="button" className="um-wb-source-title" title={source.title} onClick={() => onSelect({ sourceId: source.id })}><ProjectTreeFileLabel title={local?.title ?? source.title} /></button>
               <div className="um-wb-source-meta">
+                {local?.updatedKey && folder && <button type="button" disabled={folder.syncing}
+                  onClick={() => void folder.sync(local.updatedKey).catch(err => setError(formatApiErrorToast(err, '上传失败，请重试。')))}>
+                  {t('本地已变更 · 更新到项目')}</button>}
                 <span className="um-wb-file-type" data-type={source.source_type}>{sourceTypeLabel(source)}</span>
                 {sourceIsProcessing(source) ? <span role="status"><Spinner size={13} className="um-wb-spin" />{t('解析中…')}</span>
                   : source.status === 'failed'
@@ -181,7 +185,8 @@ export function WorkbenchSourcesPane({ projectId, query, addOpen, setAddOpen, ac
         <h2 className="mr-auto whitespace-nowrap">{t('资料源')}</h2>
         <div className="flex shrink-0 items-center gap-1">
           {folder?.enabled && <button className="um-agent-button um-wb-add" type="button" disabled={pending || linking || folder.syncing}
-            onClick={() => void linkFolder()}>
+            onClick={() => folder.snapshot && affected
+              ? setReplacement({ folderId: folder.snapshot.id, uploads: [] }) : void linkFolder()}>
             <Folder size={15} aria-hidden />{t(folder.snapshot ? '更换文件夹' : '关联文件夹')}
           </button>}
           {folder?.snapshot && <button className="um-agent-icon-button" type="button" disabled={linking || folder.syncing}
@@ -219,9 +224,13 @@ export function WorkbenchSourcesPane({ projectId, query, addOpen, setAddOpen, ac
             {folder?.snapshot && <ProjectFileTree key={folder.snapshot.id} name={folder.snapshot.name} entries={folder.snapshot.entries} locate={locate}
               renderFile={(entry, title) => {
                 const source = byKey.get(`local:${folder.snapshot!.id}:${entry.key}`);
-                return source ? renderSource(source, { path: entry.path, title })
+                return source ? renderSource(source, { path: entry.path, title,
+                  updatedKey: entry.media && entry.revision && entry.revision !== source.metadata.local_revision ? entry.key : undefined })
                   : <li key={entry.path} className="um-wb-file-unsynced" data-located={locate === entry.path}
                     ref={locate === entry.path ? focused : undefined}>
+                    {entry.media && entry.revision ? <button type="button" className="um-agent-button shrink-0" disabled={folder.syncing}
+                      onClick={() => { setError(''); void folder.sync(entry.key).catch(err => setError(formatApiErrorToast(err, '上传失败，请重试。'))); }}>
+                      {t('仅本地 · 加入项目')}</button> : <small>{t('仅本地')}</small>}
                     <button type="button" className="um-wb-source-title" title={t('在文件夹中显示')}
                       onClick={() => revealLocal(entry.path)}><ProjectTreeFileLabel title={title} /></button>
                   </li>;
@@ -241,12 +250,12 @@ export function WorkbenchSourcesPane({ projectId, query, addOpen, setAddOpen, ac
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>{t('更换关联文件夹？')}</AlertDialogTitle>
-          <AlertDialogDescription>{t('更换后，原文件夹已同步的资料会从项目中移除。')}</AlertDialogDescription>
+          <AlertDialogDescription>{t('更换后将从项目移除原文件夹的 {0} 份资料，本地文件保留。', { 0: affected ?? 0 })}</AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel>{t('取消')}</AlertDialogCancel>
           <AlertDialogAction onClick={() => {
-            if (replacement) void linkFolder(replacement, replacement.uploads);
+            if (replacement) void linkFolder(replacement.file ? { file: replacement.file, folderId: replacement.folderId } : undefined, replacement.uploads);
           }}>{t('更换文件夹')}</AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>

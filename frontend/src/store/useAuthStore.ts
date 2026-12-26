@@ -1,3 +1,5 @@
+import { queryClient } from '@/lib/queryClient';
+import { useNotificationStore } from './useNotificationStore';
 import { setActiveWorkspace, spaceStorageKey } from '@/lib/activeWorkspace';
 import { setLocale, t, type Locale } from '@/i18n';
 import { toast } from 'sonner';
@@ -15,6 +17,7 @@ import { setNativeOffline } from '@/lib/offlineSession';
 
 const NATIVE_TOKEN_KEY = 'unimind_native_auth_token';
 let authEpoch = 0;
+export const currentAuthEpoch = () => String(authEpoch) + ':' + useAuthStore.getState().user?.id;
 
 let nativeTokenWrite: Promise<void> = Promise.resolve();
 export function flushNativeToken(): Promise<void> { return nativeTokenWrite; }
@@ -32,6 +35,7 @@ interface User {
   workspace_id?: number | null;
   username: string;
   email?: string;
+  has_password?: boolean;
   nickname: string;
   role: 'student' | 'admin';
   avatar_url: string;
@@ -81,10 +85,15 @@ export const useAuthStore = create<AuthState>()(
         set({ user, token: nextToken, refreshToken: nextRefreshToken, tokenHydrated: true });
         if (previousId !== user.id) {
           useChatUnreadStore.getState().reset();
+          useNotificationStore.getState().reset();
+          useExamActivityStore.getState().clear();
           resetOfflineCache();
         }
       },
       logout: (options) => {
+        for (const key of Object.keys(sessionStorage)) {
+          if (key.startsWith('llm-compute-config:')) sessionStorage.removeItem(key);
+        }
         setActiveWorkspace(null);
         languageUserId = null;
         setNativeOffline(false);
@@ -97,6 +106,7 @@ export const useAuthStore = create<AuthState>()(
           void window.unimindDesktop?.logout().catch(() => {});
         }
         set({ user: null, token: null, refreshToken: null, tokenHydrated: true });
+        useNotificationStore.getState().reset();
         useInstitutionStore.getState().clear();
         useExamActivityStore.getState().clear();
         useChatUnreadStore.getState().reset();
@@ -162,5 +172,6 @@ void hydrateNativeAuth();
 
 // Clear in-memory state when 401 interceptor fires
 window.addEventListener('auth:logout', () => {
+  queryClient.clear();
   useAuthStore.getState().logout({ preserveDesktop: true });
 });

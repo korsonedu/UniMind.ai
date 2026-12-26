@@ -114,23 +114,20 @@ export function DesktopSettings({ section = 'all' }: { section?: 'all' | 'genera
       {[['打开设置', ','], ['打开课程中心', '2'], ['新聊天', 'T'], ['离线课程库', '⇧ O']].map(([label, key]) => <div className="um-settings-row" key={label}><span>{t(label)}</span><kbd>{state.platform === 'darwin' ? '⌘' : 'Ctrl'} {key}</kbd></div>)}
     </section></>}
     {(section === 'all' || section === 'storage') && <>
-    <h3 className="um-settings-group-title">{t('离线课程')}</h3>
+    {state.downloads.length > 0 && <h3 className="um-settings-group-title">{t('离线课程')}</h3>}
     <section className="um-settings-group">
-      <div className="um-settings-row"><div><span>{t('已下载的课程')}</span></div><Button variant="outline" disabled={!!busy} onClick={() => void run('library', desktop.openOfflineLibrary)}>{t('打开离线课程库')}</Button></div>
-      {state.storage && <div className="um-settings-row"><div><span>{t('本机课程缓存')}</span><p>{t('已占用')} {storageLabel}</p></div></div>}
+      {state.downloads.length > 0 && <div className="um-settings-row"><div><span>{t('已下载的课程')}</span></div><Button variant="outline" disabled={!!busy} onClick={() => void run('library', desktop.openOfflineLibrary)}>{t('打开离线课程库')}</Button></div>}
+      {state.storage && usedBytes > 0 && <div className="um-settings-row"><div><span>{t('本机课程缓存')}</span><p>{t('已占用')} {storageLabel}</p></div></div>}
       {state.learningSync && <div className="um-settings-row"><div><span>{t('学习记录同步')}</span><p role="status">{state.learningSync.pending ? t('{0} 条记录等待同步，联网后会继续。', { 0: state.learningSync.pending }) : t('暂无待同步记录。')}{state.learningSync.rejected > 0 && t(' {0} 条记录因课程权限或授权变化未计入账户。', { 0: state.learningSync.rejected })}</p>{state.learningSync.error && <p>{state.learningSync.error}</p>}</div>
         <MorphButton variant="outline" status={busy === 'sync-learning' ? 'loading' : syncResult}
           disabled={!!busy || syncResult === 'success'} idleLabel={t('重新同步')} loadingLabel={t('同步中…')}
           successLabel={t('已同步')} errorLabel={t('重试同步')} onClick={() => void syncLearning()} />
       </div>}
-      {!state.downloads.length && <div className="um-settings-row"><p>{t('暂无下载。')}</p></div>}
       {state.downloads.map(course => <div className="um-settings-row um-desktop-download" key={course.courseId}>
-        <div><strong>{course.title}</strong><p>{course.status === 'downloading' || course.status === 'paused' ? `${course.status === 'paused' ? t('已暂停，可继续下载') : t('正在下载')} · ${Math.min(100, Math.floor(course.receivedBytes / Math.max(1, course.totalBytes) * 100))}%` : course.status === 'failed' ? t(course.error || '下载失败，请重试') : t('可离线观看{0}', { 0: course.expiresAt ? t(' · 有效至 {0}', { 0: new Date(course.expiresAt).toLocaleString(getLocale()) }) : '' })}</p>{course.status === 'downloading' && <Progress aria-label={t('{0}下载进度', { 0: course.title })} max={course.totalBytes || 1}
+        <div><strong>{course.title}</strong><p>{course.status === 'downloading' || course.status === 'paused' ? `${course.status === 'paused' ? t('已暂停') : t('正在下载')} · ${Math.min(100, Math.floor(course.receivedBytes / Math.max(1, course.totalBytes) * 100))}%` : course.status === 'failed' ? t('未完成') : t('可离线观看{0}', { 0: course.expiresAt ? t(' · 有效至 {0}', { 0: new Date(course.expiresAt).toLocaleString(getLocale()) }) : '' })}</p>{course.status === 'downloading' && <Progress aria-label={t('{0}下载进度', { 0: course.title })} max={course.totalBytes || 1}
           value={course.totalBytes > 0 ? course.receivedBytes : undefined} />}</div>
         <div className="um-desktop-actions">
           {course.status === 'ready' && <Button variant="outline" disabled={!!busy} onClick={() => void run(`play-${course.courseId}`, () => desktop.openOfflineCourse(course.courseId))}>{t('播放')}</Button>}
-          {course.status === 'downloading' && desktop.pauseDownload && <Button variant="outline" disabled={!!busy} onClick={() => void run(`pause-${course.courseId}`, () => desktop.pauseDownload!(course.courseId))}>{t('暂停')}</Button>}
-          {(course.status === 'failed' || course.status === 'paused') && <Button variant="outline" disabled={!!busy} onClick={() => void run(`retry-${course.courseId}`, () => desktop.downloadCourse(course.courseId))}>{course.status === 'paused' ? t('继续下载') : t('重试')}</Button>}
           <Button variant="ghost" disabled={!!busy} onClick={() => void run(`remove-${course.courseId}`, () => desktop.removeDownload(course.courseId))}>{course.status === 'downloading' ? t('取消并移除') : t('移除')}</Button>
         </div>
       </div>)}

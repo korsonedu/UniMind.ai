@@ -1,4 +1,4 @@
-import { activeWorkspace, setActiveWorkspace } from '@/lib/activeWorkspace';
+import { activeWorkspace, navigateToWorkspace } from '@/lib/activeWorkspace';
 import { useQuery } from '@tanstack/react-query';
 import axios from 'axios';
 import api from '@/lib/api';
@@ -36,8 +36,7 @@ export const emptyWorkspace: WorkspaceSnapshot = { available: false, role: null,
 export async function syncWorkspace(data: WorkspaceSnapshot) {
   const id = data.workspace?.id ?? null;
   await api.post(`${workspacePath}select/`, { workspace_id: id });
-  setActiveWorkspace(id);
-  window.location.assign('/xiaoyu');
+  navigateToWorkspace(id, '/xiaoyu');
 }
 export function useWorkspace() {
   const userId = useAuthStore(state => state.user?.id);

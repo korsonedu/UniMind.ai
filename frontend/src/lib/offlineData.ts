@@ -33,6 +33,16 @@ export interface OfflineCache {
   updatedAt: string;
 }
 
+const editors = new Set<() => Promise<void>>();
+export function registerNoteSave(save: () => Promise<void>) {
+  editors.add(save);
+  return () => { editors.delete(save); };
+}
+
+export async function saveBeforeLogout() {
+  for (const save of editors) await save();
+}
+
 const MAX_NOTES = 200;
 const MAX_PRACTICE = 20;
 const bridge = () => (
@@ -89,7 +99,7 @@ export async function loadOfflineCache(userId?: number): Promise<OfflineCache | 
     await loadFlight;
     return loadOfflineCache(userId);
   }
-  if (cacheUserId !== userId || cacheOrigin !== origin) resetOfflineCache();
+  if (cacheUserId !== null && (cacheUserId !== userId || cacheOrigin !== origin)) resetOfflineCache();
   const epoch = cacheEpoch;
   const flight = desktop.readOfflineData!().then(value => {
     if (epoch !== cacheEpoch || origin !== getServerOrigin()) return null;
@@ -138,19 +148,25 @@ export async function cacheNotes(userId: number, notes: Note[], replace = false)
   await mutate(userId, value => {
     const pending = value.notes.filter(note => value.outbox.some(entry => entry.noteId === note.id));
     const merged = new Map((replace ? [] : value.notes).map(note => [note.id, note]));
-    for (const note of notes) merged.set(note.id, note);
+    const existing = new Map(value.notes.map(note => [note.id, note]));
+    for (const note of notes) {
+      const local = existing.get(note.id);
+      merged.set(note.id, local && local.version > note.version ? local : note);
+    }
     for (const note of pending) merged.set(note.id, note);
     value.notes = [...merged.values()].sort((a, b) => b.updated_at.localeCompare(a.updated_at)).slice(0, MAX_NOTES);
   });
 }
 
-export async function cacheNote(userId: number, note: Note) {
-  await mutate(userId, value => {
+export async function cacheNote(userId: number, note: Note, immediate = false) {
+  const changed = await mutate(userId, value => {
     const pending = value.outbox.find(entry => entry.noteId === note.id);
+    if (!pending && value.notes.some(item => item.id === note.id && item.version > note.version)) return;
     if (pending) note = { ...note, ...pending.draft, version: pending.baseVersion };
     value.notes = [note, ...value.notes.filter(item => item.id !== note.id)]
       .sort((a, b) => b.updated_at.localeCompare(a.updated_at)).slice(0, MAX_NOTES);
   });
+  if (immediate && changed && changed === cache) await scheduleWrite(true);
 }
 
 export async function cacheNotebooks(userId: number, notebooks: Notebook[]) {
@@ -181,11 +197,13 @@ export async function getCachedPractice(userId: number, sessionId: string): Prom
   return value?.practice[sessionId] ?? null;
 }
 
-export async function queueNoteSave(userId: number, noteId: number, baseVersion: number, draft: NoteDraft) {
+export async function queueNoteSave(userId: number, noteId: number, baseVersion: number, draft: NoteDraft, snapshot?: Note) {
   const value = await loadOfflineCache(userId);
   if (!value) return false;
+  if (value !== cache || cacheOrigin !== getServerOrigin()) throw new Error(t('账号已变更，请重新保存。'));
   const index = value.notes.findIndex(note => note.id === noteId);
   if (index >= 0) value.notes[index] = { ...value.notes[index], ...draft, updated_at: now() };
+  else if (snapshot) value.notes.unshift({ ...snapshot, ...draft, updated_at: now() });
   const existing = value.outbox.find(entry => entry.noteId === noteId);
   value.outbox = value.outbox.filter(entry => entry.noteId !== noteId);
   value.outbox.push({ id: crypto.randomUUID(), noteId, baseVersion: existing?.baseVersion ?? baseVersion, draft, queuedAt: now() });
@@ -204,7 +222,7 @@ export async function removeQueuedNote(userId: number, noteId: number) {
 
 export function flushOfflineOutbox(userId: number) {
   if (syncFlight && cacheUserId === userId && cacheOrigin === getServerOrigin()) return syncFlight;
-  if (syncFlight) resetOfflineCache();
+  if (syncFlight || (cacheUserId !== null && (cacheUserId !== userId || cacheOrigin !== getServerOrigin()))) resetOfflineCache();
   const controller = new AbortController();
   syncController = controller;
   const flight = syncOutbox(userId, controller.signal).finally(() => {
@@ -224,15 +242,18 @@ async function syncOutbox(userId: number, signal: AbortSignal): Promise<{ synced
   for (const entry of [...value.outbox]) {
     if (signal.aborted || cache !== value || cacheOrigin !== getServerOrigin()) break;
     try {
-      const { data } = await api.patch<Note>(
-        `/notes/items/${entry.noteId}/`,
-        { ...entry.draft, version: entry.baseVersion },
-        writeConfig,
-      );
+      const { data } = entry.noteId < 0
+        ? await api.post<Note>('/notes/items/', entry.draft, writeConfig)
+        : await api.patch<Note>(
+          `/notes/items/${entry.noteId}/`,
+          { ...entry.draft, version: entry.baseVersion },
+          writeConfig,
+        );
       if (signal.aborted || cache !== value || cacheOrigin !== getServerOrigin()) break;
       const newer = value.outbox.find(item => item.noteId === entry.noteId && item.id !== entry.id);
       if (newer) newer.baseVersion = data.version;
       const index = value.notes.findIndex(note => note.id === entry.noteId);
+      if (entry.noteId < 0) value.notes.unshift(data);
       if (index >= 0) value.notes[index] = newer ? { ...data, ...newer.draft } : data;
       value.outbox = value.outbox.filter(item => item.id !== entry.id);
       notes.push(data);
@@ -240,6 +261,8 @@ async function syncOutbox(userId: number, signal: AbortSignal): Promise<{ synced
     } catch (error) {
       if (signal.aborted || cache !== value || cacheOrigin !== getServerOrigin()) break;
       const status = axios.isAxiosError(error) ? error.response?.status : undefined;
+      // A validation error (including a note in trash) only blocks its own draft.
+      if (status === 400) continue;
       if (status !== 409 && status !== 404) break;
       try {
         const { data } = await api.post<Note>('/notes/items/', {
@@ -250,6 +273,15 @@ async function syncOutbox(userId: number, signal: AbortSignal): Promise<{ synced
           is_favorite: entry.draft.is_favorite,
         }, writeConfig);
         if (signal.aborted || cache !== value || cacheOrigin !== getServerOrigin()) break;
+        const newer = value.outbox.some(item => item.noteId === entry.noteId && item.id !== entry.id);
+        if (!newer) {
+          value.notes = value.notes.filter(note => note.id !== entry.noteId);
+          if (status === 409) {
+            const original = await api.get<Note>('/notes/items/' + entry.noteId + '/', { signal }).catch(() => null);
+            if (signal.aborted || cache !== value || cacheOrigin !== getServerOrigin()) break;
+            if (original && !value.outbox.some(item => item.noteId === entry.noteId && item.id !== entry.id)) value.notes.push(original.data);
+          }
+        }
         value.notes = [data, ...value.notes].slice(0, MAX_NOTES);
         value.outbox = value.outbox.filter(item => item.id !== entry.id);
         conflicts += 1;

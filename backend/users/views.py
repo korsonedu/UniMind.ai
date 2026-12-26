@@ -346,7 +346,9 @@ class UserDetailView(generics.RetrieveAPIView):
     def retrieve(self, request, *args, **kwargs):
         response = super().retrieve(request, *args, **kwargs)
         from users.workspaces.identity import account_user
-        response.data['email'] = account_user(request.user).email
+        account = account_user(request.user)
+        response.data['email'] = account.email
+        response.data['has_password'] = account.has_usable_password()
         return response
 
     def get_object(self):
@@ -366,24 +368,46 @@ class TourDismissView(generics.UpdateAPIView):
             user.save(update_fields=['tour_dismissed_at'])
         return Response({'tour_dismissed_at': user.tour_dismissed_at})
 
-class UpdateEmailView(generics.UpdateAPIView):
-    serializer_class = UserSerializer
+def account_code_key(user, purpose, email):
+    from django.utils.crypto import salted_hmac
+    return 'account-code:' + salted_hmac('account-verify', f'{user.pk}:{purpose}:{user.email}:{email}').hexdigest()
+
+
+def consume_account_code(user, purpose, email, code):
+    from django.contrib.auth.hashers import check_password
+    from django.core.cache import cache
+    key = account_code_key(user, purpose, email)
+    challenge = cache.get(key)
+    if not code or not challenge or not check_password(str(code), challenge['code_hash']):
+        return False
+    return cache.delete(key)
+
+
+class UpdateEmailView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
-    def get_object(self):
-        return self.request.user
-
-    def patch(self, request, *args, **kwargs):
-        user = self.get_object()
-        email = str(request.data.get('email', '')).strip().lower()
-        if not email or '@' not in email:
-            return Response({'error': '请提供有效的邮箱地址'}, status=400)
-        if User.objects.filter(email=email, email_verified=True).exclude(id=user.id).exists():
+    @method_decorator(rate_limit(key_prefix="verify_email_change", max_requests=6, window_seconds=600))
+    def patch(self, request):
+        from rest_framework import serializers
+        user = request.user
+        email = serializers.EmailField(max_length=254).run_validation(request.data.get('email')).lower()
+        if user.email_verified and email == user.email.lower():
+            return Response({**UserSerializer(user).data, 'email': user.email})
+        if not consume_account_code(user, 'change_email', email, request.data.get('code')):
+            return Response({'error': '验证码错误或已过期'}, status=400)
+        from .accounts.services import is_verified_email_conflict
+        try:
+            with transaction.atomic():
+                if not User.objects.filter(pk=user.pk, email=user.email, is_active=True).update(email=email, email_verified=True):
+                    return Response({'error': '邮箱已变更，请刷新后重试'}, status=409)
+        except IntegrityError as exc:
+            if not is_verified_email_conflict(exc):
+                raise
             return Response({'error': '该邮箱已被注册'}, status=409)
         user.email = email
-        user.email_verified = False
-        user.save(update_fields=['email', 'email_verified'])
-        return Response(UserSerializer(user).data)
+        user.email_verified = True
+        return Response({**UserSerializer(user).data, 'email': email})
+
 
 class UpdatePasswordView(generics.UpdateAPIView):
     permission_classes = [permissions.IsAuthenticated]
@@ -391,8 +415,10 @@ class UpdatePasswordView(generics.UpdateAPIView):
     def get_object(self):
         return self.request.user
 
+    @method_decorator(rate_limit(key_prefix="verify_password_change", max_requests=6, window_seconds=600))
+    @transaction.atomic
     def patch(self, request, *args, **kwargs):
-        user = self.get_object()
+        user = User.objects.select_for_update().get(pk=request.user.pk)
         old_p = request.data.get('old_password', '')
         new_p = request.data.get('new_password', '')
         from django.core.exceptions import ValidationError
@@ -404,7 +430,10 @@ class UpdatePasswordView(generics.UpdateAPIView):
             return Response({'error': '；'.join(exc.messages)}, status=400)
         if old_p and old_p == new_p:
             return Response({'error': '新密码不能与旧密码相同'}, status=400)
-        if user.check_password(old_p):
+        first = not user.has_usable_password()
+        if first and not (user.email_verified and consume_account_code(user, 'first_password', user.email, request.data.get('code'))):
+            return Response({'error': '验证码错误或已过期'}, status=400)
+        if first or user.check_password(old_p):
             user.set_password(new_p)
             user.save(update_fields=['password'])
             record_security_event('password_change', request=request, user=user, detail='authenticated_change')
@@ -426,12 +455,23 @@ class SendVerificationCodeView(APIView):
 
     @method_decorator(rate_limit(key_prefix="send_code", max_requests=3, window_seconds=600))
     def post(self, request):
-        email = str(request.data.get('email', '')).strip().lower()
-        if not email:
-            return Response({'error': '请提供邮箱地址'}, status=400)
-
+        from rest_framework import serializers
         purpose = str(request.data.get('purpose', 'register')).strip()
-        existing_verified = User.objects.filter(email=email, email_verified=True).exists()
+        account_action = purpose in ('change_email', 'first_password', 'delete_account')
+        email = str(request.data.get('email', '')).strip().lower()
+        if account_action:
+            from .workspaces.identity import account_user
+            if not request.user.is_authenticated:
+                return Response(status=401)
+            account = account_user(request.user)
+            if purpose != 'change_email':
+                if not account.email or not account.email_verified or account.has_usable_password():
+                    return Response({'error': '请使用当前密码验证身份'}, status=400)
+                email = account.email
+        email = serializers.EmailField(max_length=254).run_validation(email)
+        existing_verified = User.objects.filter(email__iexact=email, email_verified=True).exists()
+        if purpose == 'change_email' and existing_verified:
+            return Response({'error': '该邮箱已被注册'}, status=409)
 
         if purpose == 'register' and existing_verified:
             if request.user.is_authenticated:
@@ -443,7 +483,7 @@ class SendVerificationCodeView(APIView):
 
         code = generate_verification_code()
         cache.set(
-            f"verification_code:{email}",
+            account_code_key(account, purpose, email) if account_action else f"verification_code:{email}",
             {
                 "code_hash": make_password(code),
                 "sent_at": timezone.now().isoformat(),
@@ -656,12 +696,9 @@ class AccountDeleteView(APIView):
         if password:
             if not user.has_usable_password() or not user.check_password(password):
                 return Response({'error': '密码错误'}, status=400)
-        elif verification_code:
-            from django.contrib.auth.hashers import check_password as check_pw
-            cached = cache.get(f"verification_code:{user.email}")
-            if not cached or not check_pw(verification_code, cached.get("code_hash", "")):
-                return Response({'error': '验证码错误或已过期'}, status=400)
-            cache.delete(f"verification_code:{user.email}")
+        elif user.has_usable_password() or not user.email_verified or not consume_account_code(
+                user, 'delete_account', user.email, verification_code):
+            return Response({'error': '验证码错误或已过期'}, status=400)
 
         from ai_assistant.services.dsh_runtime import quota_write_lock
 
@@ -677,6 +714,7 @@ class AccountDeleteView(APIView):
                 user.nickname = ''
                 user.bio = ''
                 user.avatar_seed = ''
+                user.avatar_photo = ''
                 user.historical_verification_code = ''
                 user.historical_verification_code_sent_at = None
                 user.set_unusable_password()
@@ -927,13 +965,14 @@ class AvatarProxyView(APIView):
 
         allowed_styles = [
             'avataaars', 'big-ears', 'big-smile', 'bottts', 'fun-emoji',
-            'icons', 'identicon', 'initials', 'lorelei', 'micah',
+            'icons', 'identicon', 'initials', 'lorelei', 'micah', 'adventurer', 'notionists',
             'miniavs', 'personas', 'pixel-art', 'thumbs',
         ]
         if style not in allowed_styles:
             return Response({'error': 'Invalid style'}, status=400)
 
-        url = f"https://api.dicebear.com/7.x/{style}/svg?seed={seed}"
+        from hashlib import sha256
+        url = f"https://api.dicebear.com/7.x/{style}/svg?seed={sha256(seed.encode()).hexdigest()}"
         try:
             with httpx.Client(timeout=5.0) as client:
                 resp = client.get(url)

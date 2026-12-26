@@ -14,6 +14,7 @@ from ai_engine.service import AICallError, AIEngine
 from users.learning import confirm_ai_call, release_ai_call, reserve_ai_call
 
 from ai_assistant.models import ProjectStudioArtifact
+from ai_assistant.workbench_receipts import complete
 from ai_assistant.services.dsh_runtime import DshUnavailable
 from .project_learning_tools import obj
 from .ulr_structured import InvalidStructuredOutput, StructuredOutputSchemaError, StructuredProviderFailure
@@ -103,7 +104,7 @@ def _generate(grounding, excerpts, focus):
     return {'content_markdown': '', 'structured_payload': payload, 'citations': citations}
 
 
-def generate_studio_artifact(project, *, kind, source_ids=None, custom_focus=''):
+def generate_studio_artifact(project, *, kind, receipt=None, source_ids=None, custom_focus=''):
     if kind != Kind.FLASHCARDS:
         raise ValidationError({'kind': '仅支持生成记忆闪卡。'})
     sources = active_sources(project, source_ids, error_field='source_ids')
@@ -132,6 +133,7 @@ def generate_studio_artifact(project, *, kind, source_ids=None, custom_focus='')
                 if not target.update(**output, status=Status.READY, updated_at=timezone.now()):
                     raise NotFound()
                 _confirm_reservation(reservation)
+                complete(receipt, {'id': str(artifact.pk)})
             completed = True
     finally:
         if not completed:
@@ -192,11 +194,11 @@ def _validate_answers(questions, answers):
             raise ValidationError({'answers': f'题目 {question_id} 的答案必须是 1–4000 字的文本。'})
 
 
-def grade_studio_quiz(artifact, answers):
+def grade_studio_quiz(artifact, answers, *, receipt=None):
     questions = artifact.structured_payload['questions']
     _validate_answers(questions, answers)
     citations = {row['cite_key']: row for row in artifact.citations}
-    results, reservation, ai_graded, completed = [], None, False, False
+    results, reservations, completed = [], [], False
     try:
         for question in questions:
             question_id, kind = question['id'], question['type']
@@ -217,9 +219,13 @@ def grade_studio_quiz(artifact, answers):
                     try:
                         points, feedback, method = _grade_subjective(question, answer, citation)
                     except _OUTPUT_ERRORS:
+                        release_ai_call(reservation)
                         points, feedback, method = _fallback_grade(question, answer)
+                    except Exception:
+                        release_ai_call(reservation)
+                        raise
                     else:
-                        ai_graded = True
+                        reservations.append(reservation)
                 score = round(points / len(question['rubric']), 2)
             results.append({
                 'question_id': question_id, 'answer': answer, 'correct_answer': correct_answer,
@@ -237,13 +243,12 @@ def grade_studio_quiz(artifact, answers):
             if not target.update(structured_payload={**artifact.structured_payload, 'latest_attempt': attempt},
                                  updated_at=timezone.now()):
                 raise NotFound()
-            if reservation is not None:
-                if ai_graded:
-                    _confirm_reservation(reservation)
-                else:
-                    release_ai_call(reservation)
+            complete(receipt, attempt)
+            for reservation in reservations:
+                _confirm_reservation(reservation)
         completed = True
         return attempt
     finally:
-        if reservation is not None and not completed:
-            release_ai_call(reservation)
+        if not completed:
+            for reservation in reservations:
+                release_ai_call(reservation)

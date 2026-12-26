@@ -124,6 +124,8 @@ public class MainActivity extends BridgeActivity {
     protected void onCreate(Bundle savedInstanceState) {
         SplashScreen.installSplashScreen(this);
         registerPlugin(MessageShare.class);
+        registerPlugin(NoteFilesPlugin.class);
+        registerPlugin(ModelKeyPlugin.class);
         super.onCreate(savedInstanceState);
     }
 }

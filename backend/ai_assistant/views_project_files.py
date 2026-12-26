@@ -66,8 +66,8 @@ class ProjectLocalFolderView(ProjectSourceView):
             payload.is_valid(raise_exception=True)
             file, = payload.validated_data['files']
             source_type, mime_type = UPLOAD_FORMATS[Path(file.name).suffix.lower()]
-            if source_type == ProjectSource.Type.UPLOADED_MEDIA:
-                raise ValidationError({'file': '音视频可以通过项目上传入口添加。'})
+            if source_type == ProjectSource.Type.UPLOADED_MEDIA and request.data.get('selected') != '1':
+                raise ValidationError({'file': '请选择要加入项目的音视频。'})
             source = source or ProjectSource(project=project, user=request.user, external_key=external_key, title=file.name[:240])
             previous_file = source.file.name
             if source.file and not previous_file.startswith(f'{WORKBENCH_SOURCE_PREFIX}{request.user.pk}/'):

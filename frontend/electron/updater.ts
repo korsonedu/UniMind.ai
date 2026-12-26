@@ -27,7 +27,7 @@ export class DesktopUpdater {
       autoUpdater.allowPrerelease = false; autoUpdater.allowDowngrade = false;
       this.configured = true; this.state = { status: 'idle' };
       for (const [event, status] of [['checking-for-update', 'checking'], ['update-available', 'available'], ['update-not-available', 'idle'], ['download-progress', 'downloading'], ['update-downloaded', 'downloaded']] as const) {
-        autoUpdater.on(event, (info: { version?: string }) => { this.state = { status, ...(info.version ? { version: info.version } : this.state.version ? { version: this.state.version } : {}) }; this.changed(); });
+        autoUpdater.on(event, (info?: { version?: string }) => { this.state = { status, ...(info?.version ? { version: info.version } : this.state.version ? { version: this.state.version } : {}) }; this.changed(); });
       }
       autoUpdater.on('error', error => { this.state = { status: 'error', error: error.message }; this.changed(); });
     } catch { /* Missing signed distributor configuration remains unconfigured. */ }

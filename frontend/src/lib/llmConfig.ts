@@ -1,3 +1,4 @@
+import { Capacitor, registerPlugin } from '@capacitor/core';
 import { t } from '@/i18n';
 import { useAuthStore } from '@/store/useAuthStore';
 import { spaceStorageKey } from './activeWorkspace';
@@ -10,6 +11,8 @@ export type LLMComputeMode = 'platform' | 'user_api_key' | 'local_codex';
 export interface LLMComputeConfig {
   mode: LLMComputeMode;
   apiKey: string;
+  remember?: boolean;
+  sealed?: string;
   model: DeepSeekModel;
 }
 
@@ -43,12 +46,19 @@ export function getLLMConfig(): LLMComputeConfig {
   try {
     const { accountId, serverOrigin, storageKey } = currentLLMContext();
     if (accountId) {
-      const saved = JSON.parse(localStorage.getItem(storageKey) || 'null');
+      const key = [storageKey, serverOrigin, accountId].join(':');
+      const legacy = localStorage.getItem(storageKey);
+      if (legacy) {
+        localStorage.removeItem(storageKey);
+        if (!localStorage.getItem(key)) sessionStorage.setItem(key, legacy);
+      }
+      const saved = JSON.parse(sessionStorage.getItem(key) || localStorage.getItem(key) || 'null');
       if (saved?.accountId === accountId && saved.serverOrigin === serverOrigin
         && (saved.baseUrl === undefined || saved.baseUrl === 'https://api.deepseek.com/v1')) {
         return {
-          mode: saved.mode === 'local_codex' || (saved.mode === 'user_api_key' && typeof saved.apiKey === 'string' && saved.apiKey.trim())
+          mode: saved.mode === 'local_codex' || (saved.mode === 'user_api_key' && (saved.sealed || (typeof saved.apiKey === 'string' && saved.apiKey.trim())))
             ? saved.mode : 'platform',
+          remember: !!saved.sealed, sealed: saved.sealed,
           apiKey: typeof saved.apiKey === 'string' ? saved.apiKey : '',
           model: saved.model === 'deepseek-v4-pro' ? saved.model : DEFAULT_CONFIG.model,
         };
@@ -60,10 +70,47 @@ export function getLLMConfig(): LLMComputeConfig {
   return { ...DEFAULT_CONFIG };
 }
 
-export function saveLLMConfig(config: LLMComputeConfig): void {
+const androidKey = registerPlugin<{
+  run(input: { scope: string; key?: string; sealed?: string }): Promise<{ value: string }>;
+}>('ModelKey');
+
+export function canRememberModelKey() {
+  return !!window.unimindDesktop?.modelKey || Capacitor.isPluginAvailable('ModelKey');
+}
+
+async function systemKey(input: { key?: string; sealed?: string }) {
+  const userId = useAuthStore.getState().user?.id;
+  const store = window.unimindDesktop?.modelKey;
+  if (!canRememberModelKey() || !userId) throw new LLMConfigurationError(t('当前设备无法读取系统凭据，请重新输入密钥。'));
+  const { storageKey: scope, serverOrigin } = currentLLMContext();
+  try {
+    const result = store ? await store({ ...input, userId, scope })
+      : (await androidKey.run({ ...input, scope: [serverOrigin, userId, scope].join(':') })).value;
+    if (userId === useAuthStore.getState().user?.id && serverOrigin === currentLLMContext().serverOrigin && scope === currentLLMContext().storageKey) return result;
+  } catch { /* Keep the previous preference if the keychain is locked. */ }
+  throw new LLMConfigurationError(t('无法访问系统凭据，请使用本次会话模式。'));
+}
+
+export async function withModelKey(config: LLMComputeConfig) {
+  return config.sealed && !config.apiKey && config.mode === 'user_api_key'
+    ? { ...config, apiKey: await systemKey({ sealed: config.sealed }) } : config;
+}
+
+export async function saveLLMConfig(config: LLMComputeConfig) {
   const { accountId, serverOrigin, storageKey } = currentLLMContext();
   if (!accountId) throw new LLMConfigurationError(t('请登录后设置算力来源。'));
-  localStorage.setItem(storageKey, JSON.stringify({ ...config, accountId, serverOrigin }));
+  const key = [storageKey, serverOrigin, accountId].join(':');
+  if (config.remember && config.apiKey) {
+    config = { ...config, sealed: await systemKey({ key: config.apiKey }), apiKey: '' };
+  } else if (!config.remember && config.sealed) {
+    config = { ...config, apiKey: config.apiKey || await systemKey({ sealed: config.sealed }), sealed: undefined };
+  }
+  const temporary = !!config.apiKey;
+  const target = temporary ? sessionStorage : localStorage;
+  target.setItem(key, JSON.stringify({ ...config, accountId, serverOrigin }));
+  (temporary ? localStorage : sessionStorage).removeItem(key);
+  localStorage.removeItem(storageKey);
+  return config;
 }
 
 export function isLoopbackHost(hostname: string): boolean {
@@ -151,5 +198,5 @@ export async function getRequestLLMHeaders(): Promise<Record<string, string>> {
       throw new LLMConfigurationError(t('当前算力设置已变更，请重新发起请求。'));
     }
   }
-  return getCustomLLMHeaders(config);
+  return getCustomLLMHeaders(await withModelKey(config));
 }

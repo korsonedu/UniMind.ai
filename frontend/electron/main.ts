@@ -1,3 +1,4 @@
+import { noteFiles } from './note-files';
 import { nt, setNativeLanguage, getNativeLanguage } from './language';
 import { app, BrowserWindow, Menu, clipboard, dialog, session, ipcMain, Notification, nativeImage, protocol, powerMonitor, globalShortcut, screen, Tray, type MenuItemConstructorOptions } from 'electron';
 import path from 'node:path';
@@ -351,6 +352,8 @@ function installIPC() {
     removeDownload: async (id: unknown) => { await offline.remove(courseId(id)); return state(); },
     openOfflineLibrary: () => openOffline(),
     openOfflineCourse: (id: unknown) => openOffline(courseId(id)),
+    noteFiles: value => noteFiles(value, offline.offlineSession()?.userId, sourceUrl),
+    modelKey: value => offline.modelKey(value),
     readOfflineData: () => offline.readOfflineData(),
     writeOfflineData: async (value: unknown) => { await offline.writeOfflineData(value); return state(); },
     clearOfflineData: async () => { await offline.clearOfflineData(); return state(); },

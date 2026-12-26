@@ -63,6 +63,8 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
   const results = useRef<HTMLElement>(null);
   const captureResults = useListReflow(isMobile && searchOpen ? results : undefined, query);
   const [editing, setEditing] = useState<{ id?: number; sectionId?: number; name: string; instructions: string; files: File[]; planning?: boolean; closed?: boolean } | null>(null);
+  const saveFolder = useRef<() => Promise<boolean>>(null);
+  const [savingProject, setSavingProject] = useState(false);
   const projectNameInput = useRef<HTMLInputElement>(null);
   const closeProjectEditor = () => setEditing(current => current && { ...current, files: [], closed: true });
   const [deleting, setDeleting] = useState<DeleteTarget | null>(null);
@@ -367,7 +369,7 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
         </form>}
       </DialogContent>
     </FormDialog>
-    <Dialog.Root open={!!editing && !editing.closed} onOpenChange={open => { if (!open && !controls.pending) closeProjectEditor(); }}>
+    <Dialog.Root open={!!editing && !editing.closed} onOpenChange={open => { if (!open && !controls.pending && !savingProject) closeProjectEditor(); }}>
       <Dialog.Portal><Dialog.Overlay className="um-agent-project-overlay um-agent-project-sheet-overlay" /><Dialog.Content className="um-native-agent um-agent-project-dialog um-agent-project-sheet um-agent-project-editor" aria-describedby={undefined}
         onOpenAutoFocus={event => {
           if (isMobile && editing?.id === undefined) {
@@ -383,8 +385,12 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
         </header>
         {editing && <form onSubmit={async event => {
           event.preventDefault();
-          const saved = editing.id === undefined ? await controls.create(editing.name, editing.instructions, !!editing.planning, editing.files, editing.sectionId) : await controls.update(editing.id, editing.name, editing.instructions);
-          if (saved) closeProjectEditor();
+          if (savingProject) return;
+          setSavingProject(true);
+          try {
+            const saved = editing.id === undefined ? await controls.create(editing.name, editing.instructions, !!editing.planning, editing.files, editing.sectionId) : await controls.update(editing.id, editing.name, editing.instructions);
+            if (saved && (!saveFolder.current || await saveFolder.current())) closeProjectEditor();
+          } finally { setSavingProject(false); }
         }}>
           <div className="um-agent-project-fields">
             <label>
@@ -407,11 +413,11 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
             {(!isMobile || editing.id !== undefined || initialInstructions || editing.instructions) &&
               <label>{t('项目背景与要求（选填）')}<textarea aria-label={t('项目背景与要求')} maxLength={4000} rows={isMobile ? 2 : 3} value={editing.instructions} disabled={controls.pending} onChange={event => setEditing({ ...editing, instructions: event.target.value })} /></label>}
             {editing.id !== undefined && personalSpace && window.unimindDesktop?.projectFiles &&
-              <ProjectFolderSettings key={editing.id} projectId={editing.id} disabled={controls.pending} />}
+              <ProjectFolderSettings ref={saveFolder} key={editing.id} projectId={editing.id} disabled={controls.pending || savingProject} />}
           </div>
           <footer>
-            {isMobile ? filePicker : <button className="um-agent-button" type="button" onClick={closeProjectEditor} disabled={controls.pending}>{t('取消')}</button>}
-            <MorphButton type="submit" status={controls.pending ? 'loading' : 'idle'} disabled={!editing.name.trim()}
+            {isMobile ? filePicker : <button className="um-agent-button" type="button" onClick={closeProjectEditor} disabled={controls.pending || savingProject}>{t('取消')}</button>}
+            <MorphButton type="submit" status={controls.pending || savingProject ? 'loading' : 'idle'} disabled={!editing.name.trim()}
               idleLabel={t(editing.id === undefined ? '创建项目' : '保存')} loadingLabel={t('保存中…')} />
           </footer>
         </form>}

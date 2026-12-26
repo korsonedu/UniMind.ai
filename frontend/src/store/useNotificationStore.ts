@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import api from '@/lib/api';
+import api, { backgroundRequest } from '@/lib/api';
 
 interface Notification {
   id: number;
@@ -17,28 +17,44 @@ interface NotificationState {
   fetchNotifications: () => Promise<void>;
   fetchUnreadCount: () => Promise<void>;
   markAsRead: (id?: number) => Promise<boolean>;
-  clearAll: () => Promise<void>;
+  clearAll: () => Promise<boolean>;
+  reset: () => void;
+  failed: boolean;
 }
+
+let session = 0;
+let listRequest = 0;
+let countRequest = 0;
 
 export const useNotificationStore = create<NotificationState>((set, get) => ({
   notifications: [],
   unreadCount: 0,
+  failed: false,
+  reset: () => {
+    session++; listRequest++; countRequest++;
+    set({ notifications: [], unreadCount: 0, failed: false });
+  },
   fetchNotifications: async () => {
+    const request = ++listRequest;
     try {
-      const res = await api.get('/notifications/');
-      set({ notifications: res.data });
-    } catch (e) { console.error('fetchNotifications failed', e); }
+      const res = await api.get('/notifications/', backgroundRequest);
+      if (request === listRequest) set({ notifications: res.data, failed: false });
+    } catch { if (request === listRequest) set({ failed: true }); }
   },
   fetchUnreadCount: async () => {
+    const request = ++countRequest;
     try {
-      const res = await api.get('/notifications/unread-count/');
-      set({ unreadCount: res.data.unread_count });
+      const res = await api.get('/notifications/unread-count/', backgroundRequest);
+      if (request === countRequest) set({ unreadCount: res.data.unread_count });
     } catch (e) { console.error('fetchUnreadCount failed', e); }
   },
   markAsRead: async (id) => {
+    const owner = session;
     try {
       const url = id ? `/notifications/read/${id}/` : '/notifications/read/';
       await api.post(url);
+      if (owner !== session) return false;
+      listRequest++;
       set(state => ({
         notifications: state.notifications.map(n =>
           (!id || n.id === id) && !n.is_read ? { ...n, is_read: true } : n
@@ -50,9 +66,12 @@ export const useNotificationStore = create<NotificationState>((set, get) => ({
     } catch (e) { console.error('markAsRead failed', e); return false; }
   },
   clearAll: async () => {
+    const owner = session;
     try {
       await api.delete('/notifications/clear/');
-      set({ notifications: [], unreadCount: 0 });
-    } catch (e) { console.error('clearAll failed', e); }
+      if (owner !== session) return false;
+      get().reset();
+      return true;
+    } catch { return false; }
   },
 }));
