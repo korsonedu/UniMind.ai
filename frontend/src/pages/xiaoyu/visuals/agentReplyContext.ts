@@ -4,6 +4,12 @@ import { createContext, useContext } from 'react';
 export type CardReply = { message_id: number; card: number; option: number };
 export const AgentReplyContext = createContext<{
   onReply?: (value: string) => void;
+  quoteMessage?: (quote: string) => void;
+  selection?: {
+    ids: number[] | null;
+    toggle: (id: number) => void;
+    start: (id: number, share: boolean) => void;
+  };
   singleChoice?: { selected?: number; send: (text: string, option: number) => Promise<void> };
   projectId?: number | null;
   conversationId?: string;
