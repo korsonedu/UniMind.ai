@@ -443,6 +443,8 @@ class BlockLearningSmoke(APITestCase):
             first = next(node for node in state['nodes'] if node['id'] == f'kb_{self.block.pk}')
             self.assertEqual(first['learning_status'], 'recheck' if index == 0 else 'supported')
             self.assertEqual(len(state['evidence']), index + 1)
+            page = self.client.get(f'/api/ai/projects/{self.project.pk}/learning/').data
+            self.assertEqual(page['teaching_guidance']['status'], 'recheck' if index == 0 else 'review')
         self.assertEqual(ProjectLearningTask.objects.filter(project=self.project).count(), 4)
         self.assertNotEqual(state['recommendations'][0]['node_id'], f'kb_{self.block.pk}')
 
@@ -451,6 +453,14 @@ class BlockLearningSmoke(APITestCase):
         first, second = assessment['items']
 
         exam_id = self.grade_answer(first['task'], 'B')
+        from ai_assistant.services.state.sdtm.task_memory_store import preview
+        page = self.client.get(f'/api/ai/projects/{self.project.pk}/learning/').data
+        self.assertEqual(page['task_progress']['next_task_id'], second['task_id'])
+        self.assertNotIn('block_tasks', page['knowledge'])
+        from ai_assistant.services.state.project_state import activity_snapshot
+        self.assertTrue(activity_snapshot(self.project, {'task_id': second['task_id']})['mainline'])
+        packet = preview(self.project, self.user)['packet']
+        self.assertEqual(packet['teaching_guidance']['task_id'], second['task_id'])
         result = self.client.get(f'/api/quizzes/exams/{exam_id}/')
         self.assertEqual(result.status_code, 200, result.data)
         (graded,) = result.data['results']
@@ -499,6 +509,46 @@ class BlockLearningSmoke(APITestCase):
         self.assertEqual((progress['status'], progress['ulp']), ('initial', 'applied'))
         self.assertTrue(progress['ulp_review_due'])
         self.assertGreater(parse_datetime(progress['review_due_at']), timezone.now())
+
+    def test_reused_member_does_not_make_a_second_independent_block_assessment(self):
+        from ai_assistant.models import LearningKnowledgeVersion
+        from ai_assistant.services.state.knowledge.learning_continuity import formal_observations
+        self.finish(self.assessment().data['assessment'])
+        path = self.state.plan['knowledge_path']
+        old = LearningKnowledgeVersion.objects.get(pk=path['version_id'])
+        new = LearningKnowledgeVersion.objects.create(knowledge_map=old.knowledge_map,
+            revision=old.revision + 1, snapshot=old.snapshot)
+        path['version_id'] = new.pk
+        self.state.save(update_fields=['plan'])
+        # Repeat just the first prompt, with a new second question in the same round.
+        generate = self.generate
+        def mixed(*args, **kwargs):
+            question = generate(*args, **kwargs)
+            if self.counter == 3:
+                question['stem'] = question['stem'].replace('情境3', '情境1')
+            return question
+        with patch.object(self, 'generate', side_effect=mixed):
+            self.finish(self.assessment().data['assessment'])
+        rows, verified, _ = formal_observations(self.project, new.pk)
+        self.assertEqual(len(verified['events']), 4)
+        self.assertEqual([row['version_id'] for row in rows], [old.pk])
+        self.assertEqual(verified['repeated_questions'], 1)
+
+    def test_offline_evaluation_checks_help_on_every_member_without_exporting_task_ids(self):
+        import json
+        from io import StringIO
+        from django.core.management import call_command
+        assessment = self.assessment().data['assessment']
+        self.finish(assessment)
+        second = assessment['items'][1]['task_id']
+        output = StringIO()
+        with patch('ai_assistant.services.facts.learning_diagnostics.read_sources',
+                   return_value={second: {'deliveries': {'hint': {}}}}) as support:
+            call_command('evaluate_bep', project_id=self.project.pk, version_id=self.state.plan['knowledge_path']['version_id'],
+                         test_after=timezone.now().isoformat(), data_origin='synthetic', stdout=output)
+        self.assertIn(second, support.call_args.args[1])
+        self.assertEqual(json.loads(output.getvalue())['formal_provenance']['excluded_by_help'], 1)
+        self.assertNotIn(second, output.getvalue())
 
     def test_passed_block_opens_verified_graph_review_after_72_hours(self):
         project_url = f'/api/ai/projects/{self.project.pk}/learning/'

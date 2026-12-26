@@ -91,10 +91,14 @@ def formal_observations(project, version_id):
             'quote': result.user_answer, 'reason': result.feedback or '参照冻结标准给出的本次评价。',
             'rubric': '单选题按标准答案确定性判分。' if objective else snapshot.get('grading_points') or '模型按任务标准评价，未独立复核。',
             'source': result.user_answer, 'conversation_id': None, 'message_id': None, 'exam_id': result.exam_id})
+    verified['block_tasks'] = {}
     # Multiple atom questions from one block assessment are one observation.
     # Incomplete, unverified or repeated questions cannot complete its coverage.
     for group in ProjectLearningEvent.objects.filter(project=project, kind='block_assessment', content__version_id=version_id):
         manifest = group.content['items']
+        for position, item in enumerate(manifest):
+            verified['block_tasks'][item['task_id']] = {
+                'block': group.content['block_id'], 'round': group.pk, 'position': position}
         ids = {item['task_id'] for item in manifest}
         members = [row for row in rows if row['task_id'] in ids]
         rows = [row for row in rows if row['task_id'] not in ids]

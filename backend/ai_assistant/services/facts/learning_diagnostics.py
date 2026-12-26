@@ -340,6 +340,10 @@ def observation_tasks(row):
     return row.get('task_ids') or [row['task_id']]
 
 
+def eligible_observations(rows, excluded):
+    return [row for row in rows if excluded.isdisjoint(observation_tasks(row))]
+
+
 def excluded_tasks(source):
     # A scalar grade cannot recover which decisions the learner made independently.
     return {task_id for task_id, binding in source.items() if binding['deliveries']}

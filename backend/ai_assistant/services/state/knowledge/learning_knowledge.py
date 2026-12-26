@@ -278,10 +278,9 @@ def knowledge_state(project, state, *, compact=False, current_message=None, esti
         if excluded is None:
             excluded = learning_diagnostics.excluded_tasks(learning_diagnostics.read_sources(
                 project, {task for row in formal for task in learning_diagnostics.observation_tasks(row)}))
-    for row in formal:
-        if excluded.isdisjoint(learning_diagnostics.observation_tasks(row)):
-            observations.setdefault((row['node_id'], row['mode']), []).append(row)
-        evidence.append(row)
+    for row in learning_diagnostics.eligible_observations(formal, excluded):
+        observations.setdefault((row['node_id'], row['mode']), []).append(row)
+    evidence.extend(formal)
     evidence.sort(key=lambda row: (row['at'], row['event_id']))
     for rows in observations.values():
         rows.sort(key=lambda row: row['at'])
@@ -365,6 +364,7 @@ def knowledge_state(project, state, *, compact=False, current_message=None, esti
         result['evidence'] = evidence[-20:][::-1]
     if include_observations:
         result['observations'] = observations
+        result['block_tasks'] = task_provenance['block_tasks']
     return result
 
 

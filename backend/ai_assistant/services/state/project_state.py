@@ -220,7 +220,11 @@ def learning_data(project, language='zh-CN', *, current_message=None, memory_rea
         progress_at = next((event.created_at for event in events if event.kind == 'progress' and event.content.get('stage') == state.current_stage and event.content.get('mainline', True)), None)
         focused = _focused_task(project, state, project_tasks)
         focus_task_id = str(focused.pk) if focused else None
-        guidance = teaching_guidance(state, tasks, progress_at=progress_at, focus_task_id=focus_task_id, language=language)
+        knowledge = knowledge_state(project, state, current_message=current_message,
+                                    diagnostic_excluded=diagnostic_excluded, include_observations=True)
+        observations = knowledge.pop('observations', {})
+        guidance = teaching_guidance(state, tasks, progress_at=progress_at, focus_task_id=focus_task_id, language=language,
+            block_tasks=knowledge.pop('block_tasks', {}), observations=(row for rows in observations.values() for row in rows))
         task_progress = {'completed': sum(task['status'] == 'completed' for task in tasks), 'total': len(tasks),
                          'feedback': guidance['feedback'], 'next_action': guidance['next_action'],
                          'next_task_id': guidance['task_id']}
@@ -231,13 +235,14 @@ def learning_data(project, language='zh-CN', *, current_message=None, memory_rea
         focus_task_id = focused.content.get('task_id') if focused and project_tasks.filter(
             pk=focused.content.get('task_id'), knowledge_version_id=version_id, stage_id=state.current_stage).exists() else None
         guidance = {'next_action': state.next_action, 'feedback': state.feedback}
+        knowledge = knowledge_state(project, state, current_message=current_message,
+            estimates=memory_read['packet']['estimates'] if memory_read.get('task_access', True) else None,
+            diagnostic_excluded=diagnostic_excluded)
     data = {
         'teaching_guidance': guidance, 'focus_task_id': focus_task_id,
         'task_progress': task_progress,
         'tasks': [{key: task[key] for key in ('id', 'title', 'version_id', 'node_id', 'stage_id', 'status', 'exam_id', 'assistance', 'purpose', 'source_task_id', 'review_due_at', 'summary')} for task in tasks],
-        'knowledge': knowledge_state(project, state, current_message=current_message,
-            estimates=memory_read['packet']['estimates'] if memory_read and memory_read.get('task_access', True) else None,
-            diagnostic_excluded=diagnostic_excluded),
+        'knowledge': knowledge,
         'strategy_uses': project_strategy_uses(project),
         'project_id': project.pk, 'name': project.name, 'instructions': project.instructions,
         'planning_enabled': state.planning_enabled, 'reminders_enabled': state.reminders_enabled,
@@ -308,7 +313,14 @@ def activity_snapshot(project, raw):
                 while item.source_task_id:
                     item = item.source_task
                 return item.pk
-            result['mainline'] = result['mainline'] and data['is_current'] and root(focused) == root(task)
+            if result['mainline'] and root(focused) != root(task):
+                result['mainline'] = False
+                if focused.knowledge_version_id == task.knowledge_version_id and focused.node_id == task.node_id:
+                    groups = project.learning_events.filter(kind='block_assessment',
+                        content__version_id=task.knowledge_version_id, content__node_id=task.node_id)
+                    blocks = {item['task_id']: group['block_id'] for group in groups.values_list('content', flat=True)
+                              for item in group['items']}
+                    result['mainline'] = str(task.pk) in blocks and blocks[str(task.pk)] == blocks.get(str(focused.pk))
         if data.get('summary') and task.exam_id:
             from quizzes.services.practice_results import exam_result_payload
             result['results'] = exam_result_payload(task.exam)

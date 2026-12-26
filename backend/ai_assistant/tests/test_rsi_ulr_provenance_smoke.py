@@ -56,6 +56,9 @@ class RuntimeBundleSmoke(TestCase):
             self.assert_source_hashes(content, modules)
             if kind == 'E':
                 self.assertIn('prompts/ai_assistant/workbench/ulp_review.txt', content['sources'])
+                self.assert_source_hashes(content, ('state/knowledge/learning_knowledge',))
+                self.assertIn('knowledge_builder/block_retention.py', content['sources'])
+                self.assertIn('knowledge_builder/stage_progress.py', content['sources'])
             if kind == 'G':
                 self.assert_source_hashes(content, ('facts/asset_citations', 'learning_experiments', 'runtime/bridge',
                     'runtime/project_learning_tools', 'runtime/tool_routing', 'runtime/ulr_continuation'))

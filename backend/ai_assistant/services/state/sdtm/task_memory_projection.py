@@ -114,6 +114,8 @@ def project_source(project, *, now=None):
             'focus_task_id':focus.content.get('task_id') if focus else None,
             'progress_at':progress.created_at if progress else None},'observations':observations,
             'conversation_observations':conversations_checked,'replies':replies}
+    if verified['block_tasks']:
+        source['project']['block_tasks'] = verified['block_tasks']
     source['project']['readout_schema']='task-episodes-v1'
     if continuity is not None:
         source['evidence_continuity']=continuity

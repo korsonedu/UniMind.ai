@@ -189,6 +189,17 @@ class RSIEvidenceSmoke(TestCase):
         with self.assertRaises(PermissionDenied):
             project_method_evidence(self.project)
 
+    def test_upgrade_from_310_keeps_the_threshold_and_replays_the_original_frame(self):
+        self.task('解释缓存未命中。')
+        with patch.object(task_memory_store, 'CODE', 'ee02c325b53d2ab2a29c65f3d585172a2b2310ee5fc539514a9247ddbe948839'):
+            task_memory_store.publish_policy(.61, request_key='production-310')
+            old = task_memory_store.prepare(self.project, self.user)
+        new = task_memory_store.prepare(self.project, self.user)
+        self.assertNotEqual(new['program_id'], old['program_id'])
+        self.assertEqual(task_memory_store._bootstrap().definition['threshold'], .61)
+        for frame in (old, new):
+            self.assertEqual(task_memory_store.restore(frame['frame_id'], self.user), frame['packet'])
+
     def test_compatible_bootstrap_preserves_old_and_new_frame_replay(self):
         previous_code = '672d763b69b0de63d13aad0fe3baab9514565620aca67a241bc24dcb6676ef06'
         task = self.task('请解释缓存命中的执行过程。')
