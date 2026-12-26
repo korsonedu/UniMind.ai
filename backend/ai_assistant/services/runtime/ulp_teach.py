@@ -15,6 +15,7 @@ from ai_assistant.services.state.project_state import LearningConflict
 from ai_engine.config import chat_input_budget, chat_tokens, model_provider_configured
 from ai_engine.service import AICallError, AIEngine
 from ai_assistant.services.dsh_runtime import DshUnavailable
+from .ulp_review import review_explanation
 from .ulr_structured import InvalidStructuredOutput, StructuredProviderFailure
 from .workbench_grounding import workbench_prompt
 
@@ -297,6 +298,7 @@ def plan_teaching(project, state, data, *, chat=False):
                             review_refs=state['reviews'].get(data['block'], {}).get('source_refs'))
     if proposal['module'] == 'agent':
         return None
+    proposal = review_explanation(project, state, context, proposal)
     return context, proposal, teach(state, proposal, context)
 
 
@@ -330,6 +332,7 @@ def commit_teaching(project, state, current, data, plan, request_id, submitted_a
     return write_event(project, 'ulp_activity', {**data, 'action': 'teach',
         'version_id': current['version'], 'policy_version': POLICY, 'turn': turn,
         'observation': evidence, 'review': review,
+        **({'content_check': proposal['content_check']} if 'content_check' in proposal else {}),
         'task_relation': relation, 'source_refs': state['used_sources'],
         **({'criterion_status': proposal['criterion_status']} if 'criterion_status' in proposal else {}),
         **({'paused_task': held} if held else {}),

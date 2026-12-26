@@ -284,7 +284,9 @@ class GraphTeachingSmoke(APITestCase):
     def test_hint_pause_resume_and_source_withdrawal(self):
         from unittest.mock import patch
         from ai_assistant.services.facts.ulp import write_event
-        from ai_assistant.services.runtime.ulp_teach import commit_teaching, plan_teaching
+        from ai_assistant.services.runtime.ulp_teach import commit_teaching, plan_teaching, teaching_content
+        from ai_assistant.services.runtime.ulp_review import review_explanation
+        from ai_assistant.services.state.project_state import LearningConflict
         from ai_assistant.services.state.ulp import teaching_history, teaching_state
         from knowledge_builder.models import BlockEdge, KnowledgeTreeBuild, SourceAlignment
 
@@ -308,7 +310,8 @@ class GraphTeachingSmoke(APITestCase):
                         'feedback': 'end', 'result': 'unobserved', 'message': '结合原始记录。'}
             if text == '先用别的例子讲分数':
                 proposal.update(block=parent.pk, aid='partial')
-            with patch('ai_assistant.services.runtime.ulp_teach.propose_turn', return_value=proposal):
+            with patch('ai_assistant.services.runtime.ulp_teach.propose_turn', return_value=proposal), \
+                    patch('ai_engine.service.AIEngine.structured_output', return_value={'edits': []}):
                 plan = plan_teaching(project, state, {**data, 'text': text})
             event = commit_teaching(project, state, state, {**data, 'text': text}, plan, text, timezone.now())
             self.assertEqual(plan[0]['pending_task']['prompt'], task['prompt'])
@@ -318,19 +321,58 @@ class GraphTeachingSmoke(APITestCase):
         state = teaching_state(project, build.pk)
         solution = {**proposal, 'module': 'explain', 'task_relation': 'solution', 'message': '分母是总数。'}
         data = {**data, 'text': '直接讲答案'}
-        with patch('ai_assistant.services.runtime.ulp_teach.propose_turn', return_value=solution):
+        check = {'edits': [{'before': '总数', 'after': '同一范围内的总数'}]}
+        with patch('ai_assistant.services.runtime.ulp_teach.propose_turn', return_value=solution), \
+                patch('ai_engine.service.AIEngine.structured_output', return_value=check):
             plan = plan_teaching(project, state, data)
+        self.assertEqual(teaching_content(plan[2]), '分母是同一范围内的总数。')
         event = commit_teaching(project, state, state, data, plan, 'solution', timezone.now())
         self.assertNotIn('paused_task', event.content)
         self.assertEqual(event.content['turn']['aid'], 'demo')
         self.assertIsNone(event.content['observation'])
+        self.assertEqual(event.content['content_check'], 'corrected')
+        self.assertEqual(event.content['turn'], plan[2])
+        state = teaching_state(project, build.pk)
+        state['used_sources'] = state['source_refs']
         source.is_selected = False
         source.save(update_fields=['is_selected'])
+        with patch('ai_engine.service.AIEngine.structured_output') as review:
+            with self.assertRaises(LearningConflict):
+                review_explanation(project, state, plan[0], solution)
+            review.assert_not_called()
         state = teaching_state(project, build.pk)
         self.assertNotIn('原始记录', str(state['history'][-1]))
         history = teaching_history(project, state)
         self.assertEqual(next(history)['text'], '直接讲答案')
         self.assertEqual(next(history)['text'], '继续原题')
+
+    def test_explanation_edits_must_match_the_original_once(self):
+        from ai_assistant.services.runtime.ulp_review import _apply_edits
+
+        edits = [dict(before='甲', after='乙'), dict(before='乙', after='丙')]
+        self.assertEqual(_apply_edits('甲和乙', edits), '乙和丙')
+        self.assertIsNone(_apply_edits('甲和甲乙', edits))
+        self.assertIsNone(_apply_edits('只有甲', edits))
+        self.assertIsNone(_apply_edits('甲乙', edits + [dict(before='甲乙', after='丁')]))
+
+    def test_review_cannot_promote_or_grade_an_unchecked_answer(self):
+        from unittest.mock import patch
+        from ai_assistant.services.runtime.ulp_review import review_explanation
+        from ai_assistant.services.runtime.ulr_structured import StructuredProviderFailure
+
+        state = dict(unit='ulp-live:1:v', revision=2, blocks={1: dict(title='史料', source=None)},
+                     history=[], used_sources={}, source_refs={})
+        context = dict(current=1, student='请替我写一段分析。', pending_task=None)
+        draft = dict(block=1, module='feedback', prompt='', message='史料不足以证明因果。',
+                     result='gap', focus='误认因果', evidence_quote='替我写一段分析')
+        with patch('ai_assistant.services.runtime.ulp_review.teaching_state', return_value=state), \
+                patch('ai_engine.service.AIEngine.structured_output') as check:
+            check.return_value = {'edits': [], 'discard_assessment': True}
+            self.assertEqual(review_explanation(None, state, context, draft)['result'], 'unobserved')
+            check.side_effect = StructuredProviderFailure('timeout')
+            result = review_explanation(None, state, context, draft)
+            self.assertEqual((result['message'], result['result'], result['content_check']),
+                             (draft['message'], 'unobserved', 'unchecked'))
 
     def test_progress_uses_only_visible_evidence(self):
         from knowledge_builder.models import KnowledgeTreeBuild, SourceAlignment
