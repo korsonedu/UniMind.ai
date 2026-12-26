@@ -65,7 +65,7 @@ def _verify_work(result, context):
     return result
 
 
-def propose_turn(context, *, history=(), used=None, review_refs=None):
+def propose_turn(context, *, history=(), used=None, review_refs=None, previous_check=None):
     operation = 'assistant.chat.planner.ulp'
     if not model_provider_configured(operation):
         raise TeachingUnavailable('当前服务未配置教学模型。')
@@ -128,9 +128,20 @@ def propose_turn(context, *, history=(), used=None, review_refs=None):
         teacher = {} if row.get('withheld') else row['turn']
         item = {'student': row['text'], 'request': row['intent'],
                 'teacher': {k: teacher[k] for k in ('block', 'module', 'message', 'prompt', 'aid', 'feedback') if k in teacher}}
-        remaining -= chat_tokens(json.dumps(item, ensure_ascii=False)) + 2
-        if remaining < 0:
+        cost = chat_tokens(json.dumps(item, ensure_ascii=False)) + 2
+        # Preserve the newest complete exchange before adding an older assessment.
+        if not recent and previous_check:
+            obs = previous_check['observation']
+            extra = {'previous_check': {k: obs[k] for k in ('result', 'focus', 'quote') if k in obs}}
+            size = chat_tokens(json.dumps(extra, ensure_ascii=False))
+            reserved = cost if cost <= remaining else 0
+            if size <= remaining - reserved:
+                context.update(extra)
+                remaining -= size
+                used.update(previous_check['source_refs'])
+        if cost > remaining:
             break
+        remaining -= cost
         used.update(row.get('source_refs', {}))
         recent.append(item)
     context['recent'] = recent[::-1] if recent else context.get('recent', [])
@@ -265,6 +276,7 @@ def plan_teaching(project, state, data, *, chat=False):
     if chat and data['intent'] == 'reply':
         context['allowed'].append('agent')
     proposal = propose_turn(context, history=teaching_history(project, state), used=used,
+                            previous_check=evidence.get('previous_check'),
                             review_refs=state['reviews'].get(data['block'], {}).get('source_refs'))
     if proposal['module'] == 'agent':
         return None

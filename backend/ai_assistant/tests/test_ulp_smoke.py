@@ -183,6 +183,13 @@ class GraphTeachingSmoke(APITestCase):
             self.assertIn('只解释半影', sent)
             self.assertNotIn('旧题', sent)
             self.assertNotIn('practice_relation', generate.call_args.kwargs['schema']['properties'])
+            check = dict(observation={'focus': '能判断光源方向'}, source_refs={'2': ['visible', 'v', 'digest']})
+            history = [dict(text='长文' * 20000, intent='reply', turn={})]
+            propose_turn(context, history=history, used=used, previous_check=check)
+            sent = generate.call_args.kwargs['messages'][-1]['content']
+            self.assertIn('能判断光源方向', sent)
+            self.assertNotIn('长文', sent)
+            self.assertEqual(used, check['source_refs'])
 
     def test_complete_dialogue_is_not_a_grade_or_an_incomplete_tool_call(self):
         from unittest.mock import patch
@@ -309,14 +316,32 @@ class GraphTeachingSmoke(APITestCase):
         attempt = project.learning_events.create(kind='ulp_activity', content=dict(data, source_refs=state['source_refs'],
             observation=dict(result='progress', condition='no_in_app_hint', checked=True)))
         self.assertEqual(teaching_progress(project, build.pk, None)[block]['ulp'], 'applied')
+        # A guided attempt and another request for help cannot erase a completed variation.
+        project.learning_events.create(kind='ulp_activity', content=dict(data, source_refs={},
+            observation=dict(result='progress', condition='assisted', checked=False)))
+        project.learning_events.create(kind='ulp_activity', content=dict(data, source_refs={}, intent='show',
+            observation=dict(result='help', condition='assisted')))
+        state = teaching_state(project, build.pk)
+        evidence = block_evidence(project, state, block)
+        self.assertEqual(evidence['observation']['result'], 'progress')
+        self.assertEqual(evidence['observation']['condition'], 'assisted')
+        self.assertEqual(evidence['previous_check']['source_refs'], state['source_refs'])
+        self.assertEqual(teaching_progress(project, build.pk, None)[block]['ulp'], 'applied')
         source.is_selected = False
         source.save(update_fields=['is_selected'])
         state = teaching_state(project, build.pk)
-        self.assertEqual(block_evidence(project, state, block)['observation']['result'], 'gap')
+        evidence = block_evidence(project, state, block)
+        self.assertFalse(evidence['previous_check'])
+        self.assertEqual(evidence['observation']['condition'], 'assisted')
         self.assertEqual(teaching_progress(project, build.pk, None)[block]['ulp'], 'practice')
         attempt.content.update(conversation_id='removed', source_refs={})
         attempt.save(update_fields=['content'])
         self.assertEqual(teaching_progress(project, build.pk, None)[block]['ulp'], 'practice')
+        self.assertFalse(block_evidence(project, teaching_state(project, build.pk), block)['previous_check'])
+        for result, expected in [('progress', 'applied'), ('gap', 'practice')]:
+            project.learning_events.create(kind='ulp_activity', content=dict(data, source_refs={},
+                observation=dict(result=result, condition='no_in_app_hint', checked=True)))
+            self.assertEqual(teaching_progress(project, build.pk, None)[block]['ulp'], expected)
 
     def test_graph_teaching(self):
         from unittest.mock import patch

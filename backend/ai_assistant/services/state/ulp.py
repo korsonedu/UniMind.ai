@@ -208,9 +208,22 @@ def block_evidence(project, state, block):
     # A reply belongs to the task the learner saw, even when the next turn changes blocks.
     rows = teaching_events(project, state['unit']).filter(
         pk__lte=state['revision'], content__block=block,
-        content__observation__result__in=['gap', 'progress', 'unclear', 'help'],
-    ).reverse().values_list('content', flat=True).iterator(chunk_size=16)
-    return next((row for row in rows if sources_current(row.get('source_refs'), state)), {})
+        content__observation__result__in=['gap', 'progress', 'unclear'],
+    ).reverse()
+
+    def latest_visible(events):
+        for obs, refs in events.values_list('content__observation', 'content__source_refs').iterator(chunk_size=16):
+            if sources_current(refs, state):
+                return {'observation': obs, 'source_refs': refs or {}}
+        return {}
+
+    latest = latest_visible(rows)
+    obs = latest.get('observation')
+    if obs and (not obs.get('checked') or obs['result'] == 'unclear'):
+        latest['previous_check'] = latest_visible(rows.filter(
+            content__observation__checked=True, content__observation__condition='no_in_app_hint',
+            content__observation__result__in=['progress', 'gap']))
+    return latest
 
 
 def teaching_progress(project, build_id, deadline):
@@ -233,8 +246,11 @@ def teaching_progress(project, build_id, deadline):
             continue
         progress.setdefault(shown, {'status': 'exploring'})
         if result:
-            applied = result == 'progress' and condition == 'no_in_app_hint' and (checked or review_at)
-            progress[answered] = {'status': 'exploring', 'ulp': 'applied' if applied else 'practice'}
+            stage = progress.setdefault(answered, {'status': 'exploring'})
+            stage.setdefault('ulp', 'practice')
+            # Asking for help or practising with a hint says nothing about the last unaided attempt.
+            if result in ('progress', 'gap') and condition == 'no_in_app_hint' and (checked or review_at):
+                stage['ulp'] = 'applied' if result == 'progress' else 'practice'
         if reviewed is not None:
             due[reviewed] = parse_datetime(review_at) if review_at else None
     now = timezone.now()

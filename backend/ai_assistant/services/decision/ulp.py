@@ -5,7 +5,7 @@ from datetime import timedelta
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
-POLICY = 'ulp-v7.10'
+POLICY = 'ulp-v7.11'
 
 
 def next_activity(checks, assisted, review=None, *, alternative=''):
