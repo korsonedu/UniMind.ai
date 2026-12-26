@@ -300,11 +300,14 @@ def test_studio_uses_byok_at_zero_platform_quota(auth_client, exhausted_quota, m
 
     def output(**kwargs):
         seen.append(user_llm_override.get())
-        return {'content_markdown': '债券与市场利率反向变动 [S1#C1]。'}
+        return {'cards': [
+            {'front': f'债券价格与市场利率的关系 {i}', 'back': '反向变动', 'hint': '考虑贴现率', 'cite_key': 'S1#C1'}
+            for i in range(10)
+        ]}
 
     monkeypatch.setattr(AIEngine, 'structured_output', output)
     url = reverse('project-studio-list', args=[project.pk])
-    body = {'kind': 'briefing'}
+    body = {'kind': 'flashcards'}
     assert auth_client.post(url, body, format='json').status_code == 403
     assert not seen
     response = auth_client.post(url, body, format='json', headers=HEADERS)

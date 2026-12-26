@@ -45,32 +45,6 @@ def entry_reply():
                 'key_elements': ['折现率', '现值'],
             },
         ],
-        'hook_summary': '复利把每期利息计入本金，再一起计息。',
-        'scenario_decision': {
-            'prompt': '100 元按年利率 10% 复利两年，能拿回多少？',
-            'options': [
-                {'label': '120 元', 'feedback': '120 元只算了每年本金的利息，漏掉了第一年的利息再次计息。', 'is_optimal': False},
-                {'label': '121 元', 'feedback': '第二年按 110 元计息，会再赚 11 元。', 'is_optimal': True},
-            ],
-        },
-        'comparison_table': {
-            'title': '复利与单利',
-            'columns': ['复利', '单利'],
-            'rows': [
-                {'dimension': '第二年计息基数', 'cells': ['110 元', '100 元']},
-                {'dimension': '两年到期金额', 'cells': ['121 元', '120 元']},
-            ],
-        },
-        'key_terms': [{'term': '本金', 'explanation': '本金是最初拿去计息的钱。这里用起初的 100 元计算第一年的利息。'}],
-        'quick_check': {
-            'question': '年利率为 10% 时，一年后的 110 元值今天多少钱？',
-            'options': [
-                {'key': 'A', 'label': '100 元', 'feedback': '以 10% 折现一年，110 元除以 1.1 得到 100 元。'},
-                {'key': 'B', 'label': '110 元', 'feedback': '110 元是到期收到的金额，还需要按利率折回今天。'},
-            ],
-            'answer': 'A',
-            'explanation': '110 除以 1.1 等于 100。',
-        },
     }
 
 
@@ -104,13 +78,11 @@ def calculus_streaming_model(monkeypatch, settings):
         assert kwargs['raise_on_error'] is True
         _, _, shared_json = kwargs['system_prompt'].partition('\n共享前置上下文：\n')
         shared = json.loads(shared_json) if shared_json else {}
-        local = json.loads(kwargs['user_prompt'].split('\n', 1)[1])
+        local = json.loads(kwargs['user_prompt'].split('\n', 1)[-1])
         context = {**shared, **local}
         requests.append((name, context))
         if name == 'block_internals':
             return fixture.block_internals(context)
-        if name == 'streaming_entry' and context.get('intent_mode') == 'quick_concept':
-            return {key: value for key, value in entry.items() if key != 'quick_check'}
         return replies[name]
 
     monkeypatch.setattr(AIService, 'structured_output', answer)

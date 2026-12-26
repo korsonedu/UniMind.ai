@@ -36,6 +36,7 @@ import {
 import { toolStepGroupKey, type AgentStep } from '@/types/toolRun';
 import type { Icon } from '@phosphor-icons/react';
 import type { VisualData } from '@/pages/xiaoyu/visuals';
+import { useMessageSelection } from '@/components/useMessageSelection';
 import { AgentReplyContext } from '@/pages/xiaoyu/visuals/agentReplyContext';
 import { NativeAgentShell, type AgentWorkspace } from '@/components/NativeAgentShell';
 import { useConversationProjects, type ConversationProjectControls } from '@/hooks/useConversationProjects';
@@ -161,16 +162,6 @@ export interface AgentChatLayoutProps {
 
   workbench?: {
     renderEmpty: (onSend: (text: string) => void, canSend: boolean) => React.ReactNode;
-    renderStudy?: (onSend: (text: string) => void, canSend: boolean, conversation: React.ReactNode) => React.ReactNode;
-    studyDraft?: {
-      input: string;
-      setInput: (value: string) => void;
-      placeholder: string;
-      message: (value: string) => string;
-    };
-    studySceneKey?: string;
-    interactiveStage?: boolean;
-    closedBook?: boolean;
     canSend: boolean;
     hasGraph?: boolean;
     onExcerptPointerDown?: React.PointerEventHandler<HTMLElement>;
@@ -293,12 +284,11 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
   const [quotaOpen, setQuotaOpen] = useState(false);
   const [contactOpen, setContactOpen] = useState(false);
   const [awayFromLatestConversation, setAwayFromLatestConversation] = useState<string | null>(null);
-  const studyMessagesRef = useRef<HTMLDivElement>(null);
 
   const {
     bot, messages, loading, waitingForReply, thinkingStage, queuedTexts, generatingIds, isComposing, initialized, skillOpen,
     sessions, activeSessionId, sessionOpen, chatWidth, dragging, hasConversation, conversationId, taskList,
-    scrollRef, bindScrollPane, getLatestScrollTop, smoothTarget, scrollToStart, followNextReply, scrollToLatest, projectId, setProjectId,
+    scrollRef, bindScrollPane, getLatestScrollTop, smoothTarget, followNextReply, scrollToLatest, projectId, setProjectId,
     setSkillOpen, setSessionOpen, setIsComposition, setSessions,
     handleDragStart, handleLoadSession, handleRefreshSessions, handleDeleteSession, handleUpdateSession, handleReset,
     handleSkillSelect, groupIntoSessions, doSend, recoverMissingConversation,
@@ -313,27 +303,18 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
   const sidebarChat = !!workbench?.sidebarChat;
   const showWorkbenchCanvas = !!workbench?.canvas;
   const showWorkbenchEmpty = !!workbench && messages.length === 0;
-  const showWorkbenchStudy = !!workbench?.renderStudy && !showWorkbenchCanvas;
-  const showWorkbenchLanding = appearance === 'native' && showWorkbenchEmpty && !hasConversation && !showWorkbenchCanvas
-    && !showWorkbenchStudy && !workbench?.closedBook;
+  const start = workbench?.hideBefore ? messages.findIndex(message => message.id === workbench.hideBefore) : 0;
+  const visibleMessages = messages.filter((message, i) => i >= start && (message.role === 'user' || message.visible !== false));
+  const { selection, bar: selectionBar, exitOnBlank } = useMessageSelection(conversationId,
+    workbench ? visibleMessages.map(lessonMessageForDisplay) : visibleMessages, loading ? undefined : chat.deleteMessages);
+  const showWorkbenchLanding = appearance === 'native' && showWorkbenchEmpty && !hasConversation && !showWorkbenchCanvas;
   const showNativeLanding = appearance === 'native' && !hasConversation && (!workbench || showWorkbenchLanding);
   const showLandingXiaoyu = !isMobile && appearance === 'native' && !hasConversation
     && (showWorkbenchLanding || (!workbench && projectId === null && activeWorkspace() === 'personal'));
   const personalLanding = showLandingXiaoyu && !workbench && !contextPanel;
-  const studyDraft = showWorkbenchStudy ? workbench.studyDraft : undefined;
-  const { input, setInput } = studyDraft ?? chat;
-  const usingStudyDraft = !!studyDraft;
-  useLayoutEffect(() => {
-    if (usingStudyDraft) nativeInputRef.current?.focus({ preventScroll: true });
-  }, [usingStudyDraft]);
-  const studySceneKey = workbench?.studySceneKey;
-  const bindStudyScrollPane = useCallback((pane: HTMLDivElement | null) =>
-    bindScrollPane(pane, () => studyMessagesRef.current), [bindScrollPane]);
-  useLayoutEffect(() => {
-    if (initialized && showWorkbenchStudy) scrollToStart();
-  }, [initialized, showWorkbenchStudy, studySceneKey, scrollToStart]);
+  const { input, setInput } = chat;
 
-  const hasNativeTimeline = initialized && appearance === 'native' && layout === 'inline' && (!showWorkbenchCanvas || sidebarChat) && !workbench?.closedBook
+  const hasNativeTimeline = initialized && appearance === 'native' && layout === 'inline' && (!showWorkbenchCanvas || sidebarChat)
     && messages.length > 0 && (hasConversation || !!workbench);
   const timelineInSidebar = sidebarChat || !!workspace?.active;
   useEffect(() => {
@@ -347,13 +328,12 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
     const observer = new ResizeObserver(update);
     observer.observe(pane);
     if (pane.firstElementChild) observer.observe(pane.firstElementChild);
-    if (studyMessagesRef.current) observer.observe(studyMessagesRef.current);
     pane.addEventListener('scroll', update, { passive: true });
     return () => {
       observer.disconnect();
       pane.removeEventListener('scroll', update);
     };
-  }, [hasNativeTimeline, timelineInSidebar, showWorkbenchStudy, conversationId, scrollRef, getLatestScrollTop, smoothTarget]);
+  }, [hasNativeTimeline, timelineInSidebar, conversationId, scrollRef, getLatestScrollTop, smoothTarget]);
 
   const jumpToLatestReply = () => {
     const pane = scrollRef.current;
@@ -390,7 +370,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
   }, [conversationId, messages]);
 
   const noteMentions = useNoteMentions({
-    enabled: enableNoteMentions, disabled: usingStudyDraft && loading, botId: bot?.id, conversationId,
+    enabled: enableNoteMentions, disabled: false, botId: bot?.id, conversationId,
     input, setInput, textareaRef: nativeInputRef, onMissingConversation: recoverMissingConversation,
   });
   useLayoutEffect(() => { noteMentionsRef.current = noteMentions; }, [noteMentions]);
@@ -425,8 +405,8 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
   // Action card reply → send as chat message
   const onActionReply = useCallback((value: string) => {
     followNextReply();
-    void doSend(value, true, { preserveDraft: showWorkbenchStudy });
-  }, [doSend, followNextReply, showWorkbenchStudy]);
+    void doSend(value, true);
+  }, [doSend, followNextReply]);
 
   // 从 messages 或当前 session 中提取标题（与侧栏保持同一来源）
   const conversationTitle = React.useMemo(() => {
@@ -620,14 +600,10 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
   const quotaLow = aiUsage && !aiUsage.unlimited && aiUsage.remaining !== null && aiUsage.remaining > 0 && aiUsage.remaining <= 5;
   const compactComposer = appearance === 'native';
   const queue = <QueuedMessages queuedTexts={queuedTexts} />;
-  const canSend = (!loading || !usingStudyDraft) && !!bot && (workbench?.canSend ?? true) && !workbench?.closedBook;
+  const canSend = !!bot && (workbench?.canSend ?? true);
   const sendDraft = () => {
     if (!canSend || !input.trim()) return;
     followNextReply();
-    if (studyDraft) {
-      void doSend(studyDraft.message(input.trim()), false, { onExternalDraftDelivered: () => studyDraft.setInput('') });
-      return;
-    }
     const context = sidebarChat && workbench?.graphContext;
     void doSend(context ? t('当前知识块「{block}」\n{question}', { block: context, question: input }) : input, false, {
       onDraftSent: () => {
@@ -696,14 +672,14 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
           sendDraft();
         }
       },
-      disabled: !bot || workbench?.canSend === false || (loading && usingStudyDraft),
+      disabled: !bot || workbench?.canSend === false,
     },
     setDraft: chat.setInput,
     renderCompact: (field, pending) => (
       <div data-composer-focus onClick={focusComposerInput} data-tour={inputTourClass}
         className="um-agent-composer um-agent-compact-composer">
         {field ?? <textarea {...composerControls.input}
-          placeholder={studyDraft?.placeholder ?? (workbench?.interactiveStage ? t('有疑问？随时问小宇…') : chatPlaceholder)}
+          placeholder={chatPlaceholder}
           autoComplete="off" className="scrollbar-none" />}
         <fieldset className="um-agent-composer-actions flex items-center" disabled={pending}>
           {composerControls.actions}
@@ -725,7 +701,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
   </ComposerSlot>;
   const mobileComposer = mobileLayout && <div className="um-agent-mobile-dock">
     {showNativeLanding && landingShortcuts?.(wrappedLoadSession, setInput)}
-    {nativeComposer}
+    {selectionBar ?? nativeComposer}
   </div>;
 
   const mobileLesson = mobileLayout && workbench?.mobileLesson;
@@ -768,7 +744,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
   const content = workbench?.canvas;
   const canvas = typeof content === 'function'
     ? <ComposerSlot controls={composerControls} render={controls => content(projectPicker, controls)} /> : content;
-  const projectOverview = showWorkbenchEmpty && !showWorkbenchStudy
+  const projectOverview = showWorkbenchEmpty
     && workbench?.renderEmpty(text => { void doSend(text, false, { preserveDraft: true }); }, canSend);
   const nativeLanding = showNativeLanding && (
     <div className="um-agent-landing">
@@ -907,9 +883,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
   // ── Chat state ──
 
   if (layout === 'inline' || (showNativeLanding && !workbench)) {
-    const useMobileDock = !!mobileComposer && !showWorkbenchCanvas && !showWorkbenchStudy && !workbench?.closedBook;
-    const start = workbench?.hideBefore ? messages.findIndex(message => message.id === workbench.hideBefore) : 0;
-    const visibleMessages = messages.filter((message, i) => i >= start && (message.role === 'user' || message.visible !== false));
+    const useMobileDock = !!mobileComposer && !showWorkbenchCanvas;
     const choices = new Map<string, number>();
     for (const row of visibleMessages) {
       const choice = row.role === 'assistant' && row.metadata?.card_reply;
@@ -944,6 +918,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
     };
     // 实时图表来自独立工具步骤，历史图表随正文返回。只在本轮回答中合并，保留纯卡片消息。
     let cards: React.ReactNode[] = [];
+    let lastMessageTime: Date | undefined;
     for (const [i, msg] of visibleMessages.entries()) {
       const key = msg._id || i;
       if (msg.role === 'user' || msg.content || i >= liveStart || msg.toolStep?.status === 'failed') flushSteps();
@@ -991,14 +966,24 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
             <DshToolCard card={card} />
           </AgentReplyContext.Provider>);
         });
-        if (showWorkbenchStudy && !studyDraft && workbench?.interactiveStage && tools.some(card => card.type === 'learning_experiment')) {
-          cards.push(<button key={`${key}-back`} type="button" className="um-agent-button inline-flex items-center gap-1 text-sm" onClick={scrollToStart}>
-            <ArrowUp size={14} aria-hidden="true" />{t('回到本幕')}
-          </button>);
-        }
       }
       if (!msg.content && cards.length) continue;
-      items.push(<ChatBubble generatedImages graphDrag={sidebarChat} native={appearance === 'native'} key={key} msg={showWorkbenchStudy ? lessonMessageForDisplay(msg) : msg}
+      const sentAt = msg.timestamp ? new Date(msg.timestamp) : null;
+      if (sentAt && Number.isFinite(sentAt.getTime())) {
+        if (!lastMessageTime || sentAt.toDateString() !== lastMessageTime.toDateString()
+            || sentAt.getTime() - lastMessageTime.getTime() >= 30 * 60 * 1000) {
+          const today = new Date();
+          const yesterday = new Date(today);
+          yesterday.setDate(today.getDate() - 1);
+          const day = sentAt.toDateString() === today.toDateString() ? t('今天')
+            : sentAt.toDateString() === yesterday.toDateString() ? t('昨天') : sentAt.toLocaleDateString(getLocale());
+          items.push(<time key={`time-${key}`} dateTime={msg.timestamp} className="block text-center text-sm text-[var(--um-color-text-muted)] tabular-nums opacity-80">
+            {day} {sentAt.toTimeString().slice(0, 5)}
+          </time>);
+        }
+        lastMessageTime = sentAt;
+      }
+      items.push(<ChatBubble generatedImages onFeedbackSaved={chat.syncFeedback} graphDrag={sidebarChat} native={appearance === 'native'} key={key} msg={workbench ? lessonMessageForDisplay(msg) : msg}
         isUser={msg.role === 'user'} index={i} streaming={msg.streaming} markdownComponents={markdownComponents}>
         {!msg.streaming && cards.length > 0 && cards}
       </ChatBubble>);
@@ -1007,8 +992,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
     flushSteps();
     if (!loading) items.push(...cards);
     const inlineMessages = (
-      <div ref={showWorkbenchStudy ? studyMessagesRef : undefined} data-mobile-lesson={!!mobileLesson || undefined} className={cn('max-w-[740px] mx-auto px-6 py-5', appearance === 'native' ? 'um-agent-message-list' : 'space-y-4',
-        showWorkbenchStudy && 'um-zen-message-list empty:hidden')}>
+      <div data-mobile-lesson={!!mobileLesson || undefined} className={cn('max-w-[740px] mx-auto px-6 py-5', appearance === 'native' ? 'um-agent-message-list' : 'space-y-4')}>
         {projectOverview}
         {items}
         {appearance === 'native' && waitingForReply && (
@@ -1072,18 +1056,21 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
           </div>
 
           {/* Messages — 内联视觉卡片 */}
-          <AgentReplyContext.Provider value={{ onReply: onActionReply, projectId, conversationId }}>
+          <AgentReplyContext.Provider value={{ onReply: onActionReply, projectId, conversationId,
+            quoteMessage: !canSend ? undefined : quote => {
+              setInput(quote + input);
+              nativeInputRef.current?.focus({ preventScroll: true });
+            },
+            selection,
+          }}>
             <div className="relative flex min-h-0 flex-1 flex-col">
             {mobileLesson && <h2 className="um-mobile-lesson-title">
               <button type="button" aria-label={t('返回章节列表')} data-native-back-close onClick={mobileLesson.onBack}><ArrowLeft size={18} /></button>
               <span>{mobileLesson.title}</span>
             </h2>}
-            <div key={showWorkbenchStudy ? 'study' : showWorkbenchEmpty ? conversationId : 'timeline'} ref={showWorkbenchStudy ? bindStudyScrollPane : showWorkbenchEmpty ? undefined : bindScrollPane}
-              tabIndex={-1} className="um-agent-scroll flex-1 overflow-y-auto min-h-0">
-              {showWorkbenchStudy ? workbench?.renderStudy?.(text => {
-                followNextReply();
-                void doSend(text, false, { preserveDraft: true });
-              }, canSend, workbench?.closedBook ? null : inlineMessages) : inlineMessages}
+            <div key={showWorkbenchEmpty ? conversationId : 'timeline'} ref={showWorkbenchEmpty ? undefined : bindScrollPane}
+              tabIndex={-1} onClick={exitOnBlank} className="um-agent-scroll flex-1 overflow-y-auto min-h-0">
+              {inlineMessages}
             </div>
             {hasNativeTimeline && awayFromLatestConversation === conversationId && (
               <button type="button" className="um-agent-latest-reply" data-generating={loading}
@@ -1095,8 +1082,8 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
           </AgentReplyContext.Provider>
 
           {/* Input */}
-          {!useMobileDock && !workbench?.closedBook && <div className={cn("shrink-0 px-6 pb-4 pt-2", appearance === 'native' && 'um-agent-chat-input',
-            showWorkbenchStudy && 'um-zen-composer')}>
+          {!useMobileDock && selectionBar && <div className="p-3">{selectionBar}</div>}
+          {!selectionBar && !useMobileDock && <div className={cn("shrink-0 px-6 pb-4 pt-2", appearance === 'native' && 'um-agent-chat-input')}>
             <div className="mx-auto max-w-[720px]">
               <ComposerSlot controls={composerControls} render={renderComposer}>
               {compactComposer ? <>{composerControls.panel}{composerControls.renderCompact()}</> : <>
@@ -1104,7 +1091,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
                 {queue}
                 {noteMentions.panel}
                 <textarea {...composerControls.input}
-                  placeholder={studyDraft?.placeholder ?? (workbench?.interactiveStage ? t('有疑问？随时问小宇…') : chatPlaceholder)}
+                  placeholder={chatPlaceholder}
                   autoComplete="off"
                   className="w-full bg-transparent border-none resize-none text-sm px-4 py-2 placeholder:text-muted-foreground/55 focus:outline-none min-h-[36px]"
                 />
@@ -1165,8 +1152,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
           onExitProject={exitProject}
           label={botDisplayName} action={nativeToolbarAction}
           title={(workbench || showNativeLanding ? selectedProjectName : undefined) || conversationTitle || t(workbench ? '项目' : '新对话')}>
-          {workbench ? (sidebarChat ? null : canvas) ?? <section className={cn('um-wb-chat relative', showWorkbenchStudy && 'um-zen-view-enter-study',
-            workbench.interactiveStage && 'um-stage-focus')}
+          {workbench ? (sidebarChat ? null : canvas) ?? <section className="um-wb-chat relative"
             onDragStart={event => {
               const selection = window.getSelection();
               if (selection && !selection.isCollapsed && event.currentTarget.contains(selection.anchorNode)) {
@@ -1265,7 +1251,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
                 msg.toolStep ? (
                   <ToolStepMessage key={msg._id || i} step={msg.toolStep} index={i} />
                 ) : (
-                  <ChatBubble generatedImages key={msg._id || i} msg={msg} isUser={msg.role === 'user'} index={i} compact streaming={msg.streaming} markdownComponents={markdownComponents} />
+                  <ChatBubble generatedImages onFeedbackSaved={chat.syncFeedback} key={msg._id || i} msg={msg} isUser={msg.role === 'user'} index={i} compact streaming={msg.streaming} markdownComponents={markdownComponents} />
                 )
               ))}
               {loading && (

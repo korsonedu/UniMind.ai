@@ -580,6 +580,34 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
     }
   }, [bot, getSelectionVersion, groupIntoSessions, handleLoadSession, options.enableProjects, registerBlockConversation, sessions, userId]);
 
+  const syncFeedback = useCallback((messageId: number, feedback: boolean | null) => {
+    if (!messageBuffersRef.current.has(conversationId)) return;
+    const next = updateConversationMessages(conversationId, rows =>
+      rows.map(row => row.id === messageId ? { ...row, feedback } : row));
+    setSessions(previous => previous.map(session =>
+      session.conversationId === conversationId ? { ...session, messages: next } : session));
+  }, [conversationId, updateConversationMessages]);
+
+  const deleteMessages = useCallback(async (messageIds: number[]) => {
+    const id = conversationIdRef.current;
+    const epoch = recoveryEpochRef.current;
+    try {
+      await api.post('/ai/messages/delete/', { message_ids: messageIds });
+      if (epoch !== recoveryEpochRef.current) return false;
+      const removed = new Set(messageIds);
+      const next = updateConversationMessages(id, rows => rows.filter(row => !row.id || !removed.has(row.id)));
+      if (!next.length) {
+        setSessions(previous => previous.flatMap(session => session.conversationId !== id
+          ? [session] : session.learningActivity ? [{ ...session, messages: [] }] : []));
+        if (id === conversationIdRef.current && !sessionMetadataRef.current.get(id)?.learning_activity) setActiveSessionId(null);
+      } else if (id !== conversationIdRef.current) syncSession(id, next);
+      return true;
+    } catch {
+      toast.error(t('删除失败，请重试'));
+      return false;
+    }
+  }, [syncSession, updateConversationMessages]);
+
   const handleDeleteSession = useCallback(async (session: ConversationSession) => {
     if (!session.conversationId) return;
     const id = session.conversationId;
@@ -1334,6 +1362,8 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
     handleOpenBlockSession,
     handleRefreshSessions,
     handleDeleteSession,
+    deleteMessages,
+    syncFeedback,
     handleUpdateSession,
     handleReset,
     recoverMissingConversation,

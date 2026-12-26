@@ -120,7 +120,6 @@ export function useWorkbenchMotherTrees(projectId: number) {
         client.invalidateQueries({ queryKey: ['knowledge-tree-sources', userId, result.build_id] }),
         client.invalidateQueries({ queryKey: ['knowledge-block-resources', userId, result.build_id] }),
         client.invalidateQueries({ queryKey: ['knowledge-block-resources-full', userId, result.build_id] }),
-        client.invalidateQueries({ queryKey: ['knowledge-atom-micro-lesson', userId, result.build_id] }),
       ]);
     },
     onError: cause => reportError(cause, '知识母树增量更新失败，请重试。'),

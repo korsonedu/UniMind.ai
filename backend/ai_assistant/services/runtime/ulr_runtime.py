@@ -264,7 +264,6 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
     resolution = resolve_reply(continuation, message) if continuation else None
     prototype_prompts = {}
     initial_group = ''
-    lesson_action = False
     mode = None
     route_message = f"{continuation['goal']}。{continuation['next_step']}" if resolution else message
     if selection:
@@ -311,10 +310,8 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
                                 exact_history_reference=bool(referenced_source), quick_tools=quick_tools)
         prompt = context['system_prompt']
         turn_context, include_memory = context['turn_context'], context['include_memory']
-        lesson_action = context.get('micro_lesson', False)
-        if not lesson_action:
-            mode = teaching_mode(message)
-            prompt += TEACHING_POLICY
+        mode = teaching_mode(message)
+        prompt += TEACHING_POLICY
         prototype_prompts = context['prototype_prompts']
         initial_group = context['routing']['initial_group']
         if any(tool['function']['name'] in EXPERIMENT_BUILDERS for tool in context['tools']) and initial_group in ('authoring', 'interactive'):
@@ -323,7 +320,7 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
         available_tools = context['available_tools']
         registry = context.get('session_registry', {})
         policy = context['model_policy']
-        if project_document and not lesson_action and not task:
+        if project_document and not task:
             policy['max_requests'] = 12
             versions = [workbench.source_versions if workbench else {}, source_context['note_versions'],
                         context['permissions_version'], memory['version']]
@@ -401,7 +398,7 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
     requests_options = bool(REQUESTS_OPTIONS.search(message))
     experiment_candidate = initial_group in ('authoring', 'interactive') and VISUAL_DEMO_REQUEST.search(message)
     artifact_candidate = image_request and bool(local_codex or xiaoyu_artifact_glm_key()) and not (
-        lesson_action or task or image_revision or scoped_sources or course_visual or workbench or project_id or continuation
+        task or image_revision or scoped_sources or course_visual or workbench or project_id or continuation
         or current.metadata.get('chat_images') or SOURCE_REQUEST.search(message)
     )
     standalone_artifact = structured_scene = False
@@ -448,7 +445,7 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
                 or re.search(r'knowledge point.*(?:practice|exercise|question)', message, re.I))))
     allowed_names = {tool['function']['name'] for tool in available_tools}
     snapshot = turn_context.get('learning_snapshot')
-    plain_turn = not (task or quick_qa or lesson_action or current.metadata.get('learning_activity'))
+    plain_turn = not (task or quick_qa or current.metadata.get('learning_activity'))
     intent = continuation_intent(message) if plain_turn and not selection else ''
     resume = intent == 'resume' and not continuation
     if resume and turn_state.get('file_saved') and isinstance(snapshot, dict) and snapshot.get('next_action'):
@@ -557,7 +554,7 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
         if conditions := scoped_conditions(memory):
             turn_context['memory'] = conditions
             buffer_reply = True
-    can_guide = focused_turn and can_read_history and discovery and not (require_plan or lesson_action or experiment_candidate)
+    can_guide = focused_turn and can_read_history and discovery and not (require_plan or experiment_candidate)
     # A self-contained explanation can defer the planning workflow, just like a single-step check.
     teaching_step = (mode in ('check', 'explain') and initial_group in ('project', 'practice')
                      and not (selection or continuation or PROJECT_WORK.search(message) or turn_state.get('comparison')
@@ -1224,11 +1221,11 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
         model_context['instructions'].append(
             'learning_continuation 是助手上轮的建议，仅在本轮接续该任务时推进。resolution 是本轮解析结果。'
             '学生已选择就执行，不重复询问。仅回顾或核对时保留原状，勿将原建议中的下一步当作本轮要求。')
-    if not (task or lesson_action):
+    if not task:
         model_context['instructions'].append(
             '收尾前判断：还需要学生回答才能完成本轮要求吗？若不需要，交付后立即停止。'
             '省去“如果你需要，我还可以…”“告诉我…”等邀约和无关提醒。若学生正等着练习或提示，照常引导。')
-    if requests_options and not (task or lesson_action or quick_qa):
+    if requests_options and not (task or quick_qa):
         model_context['instructions'].append(
             '若学生明确要求先选方案再执行，用 save_learning_continuation 的 question 和 options 给出可直接回复的选项，正文不重复提问。')
     if resolution and resolution.get('use_defaults'):
@@ -1413,8 +1410,8 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
         if len(strategy_use_ids) == 1:
             offered = [task_tool_with_strategy_ref(tool) if tool['function']['name'] == TASK_TOOL else tool for tool in offered]
         local_round = index == 0 and local_program is not None
-        forced_tools = tools if index == 0 and lesson_action else []
-        if direct_plan and not (forced_tools or card_reply or project_change):
+        forced_tools = []
+        if direct_plan and not (card_reply or project_change):
             if first_draft:
                 forced_tools = [FIRST_PLAN_TOOL, *(tool for tool in available_tools
                                                   if tool['function']['name'] == 'read_learning_source')]
@@ -1428,7 +1425,7 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
         elif forced_tools and not card_reply:
             offered = forced_tools
             advertised_programs = []
-        elif not (lesson_action or quick_qa or task or project_change or program_phase or card_reply):
+        elif not (quick_qa or task or project_change or program_phase or card_reply):
             if len(offered) < 8 and not project_folder_id and workbench and workbench.sources and discovery in tools:
                 # Preserve access to selected sources across tool groups before filling optional slots.
                 readers = [tool for tool in available_tools if tool['function']['name'] in WORKBENCH_TOOL_NAMES - shown_names]
@@ -1444,7 +1441,7 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
         if standalone_artifact and not local_round and not program_phase:
             offered, advertised_programs = [], []
         if project_folder_id and not (reply_only or local_round or forced_tools or task or quick_qa
-                                      or program_phase or project_change or lesson_action or standalone_artifact):
+                                      or program_phase or project_change or standalone_artifact):
             # Reserve slots for discovery and selected materials even on a quiz-routed question.
             if workbench and workbench.sources and (not switched_group or library_document):
                 readers = [tool for tool in available_tools if tool['function']['name'] in WORKBENCH_TOOL_NAMES]
@@ -1794,9 +1791,6 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
                 context_sources.update(workbench_project=project_id, workbench_sources=source_versions)
             if document_receipt:
                 context_sources['project_file_receipt'] = document_receipt
-            if lesson_action:
-                context_sources['micro_lesson'] = {'version': 1, 'action': initial_group,
-                                                   'block_id': current.metadata['learning_activity']['block_id']}
             if task and not task.exam_id:
                 context_sources['resume_task_id'] = str(task.pk)
             if citations := asset_citations(content, citation_rows):

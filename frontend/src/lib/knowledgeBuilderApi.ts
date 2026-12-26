@@ -1,13 +1,11 @@
 import api from '@/lib/api';
 import { hasInstanceLocalCodex } from '@/lib/llmConfig';
-import type { BlockResourceItem, BlockResourcePayload, BlockResourcesResponse, BlockQuizMode, BlockAssessmentResponse } from '@/types/knowledgeBuilder';
+import type { BlockResourceItem, BlockResourcePayload, BlockResourcesResponse } from '@/types/knowledgeBuilder';
 import type { BuildArchetype, BuildSummary, KnowledgeTreeBuildDetail, IntakeRequestPayload, IntakeResponsePayload } from '@/types/knowledgeBuilder';
-import type { KnowledgeBuildAnchors, LearnerSignal, LearnerSignalReport, LearningBlock } from '@/types/knowledgeBuilder';
-import type { BuildRetention, GraphRechargeAnswerResult, GraphRechargePrepareResult } from '@/types/knowledgeBuilder';
+import type { KnowledgeBuildAnchors, LearningBlock } from '@/types/knowledgeBuilder';
+import type { BuildRetention } from '@/types/knowledgeBuilder';
 import type { AssetTrack, BlockResourceUpdatePayload, BlockResourceVotePayload, TreeAutoDiscoverResponse, TreePublicAssetImportPayload, TreePublicAssetsResponse } from '@/types/knowledgeBuilder';
-import type { AtomDifficultyInfo, AtomMicroLessonResponse, CreateTreeSourcePayload, EnsureBlockProjectResponse, LearnerLevel, MicroLessonStyle, SourceAlignmentItem, SourceCoverageSummary, TreeAtomPoint, TreeSourceAlignResponse, TreeSourceItem, TreeSourcesListResponse } from '@/types/knowledgeBuilder';
-
-export const KNOWLEDGE_MICRO_LESSONS_ENABLED = false;
+import type { AtomDifficultyInfo, CreateTreeSourcePayload, EnsureBlockProjectResponse, SourceAlignmentItem, SourceCoverageSummary, TreeAtomPoint, TreeSourceAlignResponse, TreeSourceItem, TreeSourcesListResponse } from '@/types/knowledgeBuilder';
 
 function localStructuredRequestConfig(timeout = 250_000) {
   // The synchronous endpoint can perform two structured model attempts.
@@ -86,24 +84,6 @@ export async function getBuildRetention(buildId: string, signal?: AbortSignal): 
   return data;
 }
 
-export async function prepareGraphRecharge(buildId: string, blockIds?: number[]): Promise<GraphRechargePrepareResult> {
-  const { data } = await api.post<GraphRechargePrepareResult>(
-    `/knowledge-builder/${encodeURIComponent(buildId)}/recharge/`,
-    { action: 'prepare', block_ids: blockIds },
-  );
-  return data;
-}
-
-export async function completeGraphRecharge(
-  buildId: string, blockId: number, answer: { passed: boolean } | { review_id: number; choice_index: number },
-): Promise<GraphRechargeAnswerResult> {
-  const { data } = await api.post<GraphRechargeAnswerResult>(
-    `/knowledge-builder/${encodeURIComponent(buildId)}/recharge/`,
-    { action: 'complete', block_id: blockId, ...answer },
-  );
-  return data;
-}
-
 export async function getKnowledgeBuildStatus(buildId: string, signal?: AbortSignal): Promise<BuildSummary> {
   const { data } = await api.get<BuildSummary>(`/knowledge-builder/${encodeURIComponent(buildId)}/status/`, { signal });
   return data;
@@ -139,14 +119,6 @@ export async function prioritizeBlock(buildId: string, blockId: number): Promise
   return data;
 }
 
-export async function reportLearnerSignal(buildId: string, payload: LearnerSignalReport): Promise<{ learner_signal: LearnerSignal }> {
-  const { data } = await api.post<{ learner_signal: LearnerSignal }>(
-    `/knowledge-builder/${encodeURIComponent(buildId)}/learner-signal/`,
-    payload,
-  );
-  return data;
-}
-
 export async function adjustKnowledgeGraph(buildId: string, instruction: string, blockCode?: string): Promise<KnowledgeTreeBuildDetail> {
   const { data } = await api.post<KnowledgeTreeBuildDetail>(
     `/knowledge-builder/${encodeURIComponent(buildId)}/adjust/`,
@@ -159,13 +131,12 @@ export async function adjustKnowledgeGraph(buildId: string, instruction: string,
 export async function ensureBlockProject(
   buildId: string,
   blockId: number,
-  payload?: { project_id?: number | null; atom_id?: number | null; assessment_only?: boolean }
+  payload?: { project_id?: number | null; atom_id?: number | null }
 ): Promise<EnsureBlockProjectResponse> {
   const { data } = await api.post<EnsureBlockProjectResponse>(`${blockPath(buildId, blockId)}/resources/`, {
     action: 'ensure_project',
     ...(payload?.project_id ? { project_id: payload.project_id } : {}),
     ...(payload?.atom_id ? { atom_id: payload.atom_id } : {}),
-    ...(payload?.assessment_only ? { assessment_only: true } : {}),
   });
   return data;
 }
@@ -248,77 +219,6 @@ export async function deleteSourceAlignment(buildId: string, sourceId: string, a
   await api.delete(`${treeSourcePath(buildId, sourceId)}alignments/${alignmentId}/`);
 }
 
-export function zenMicroLessonStyle(tree: KnowledgeTreeBuildDetail | undefined): MicroLessonStyle {
-  return tree?.requirements.streaming_cold_start === true ? 'balanced' : 'intuition';
-}
-
-export function atomMicroLessonMutationKey(userId: number | undefined, buildId: string | undefined, atomId: number | undefined, level?: LearnerLevel, style: MicroLessonStyle = 'balanced') {
-  return ['generate-knowledge-atom-micro-lesson', userId, buildId, atomId, level, style] as const;
-}
-
-export function atomMicroLessonQueryKey(userId: number | undefined, buildId: string | undefined, atomId: number | undefined, level?: LearnerLevel, style: MicroLessonStyle = 'balanced') {
-  return ['knowledge-atom-micro-lesson', userId, buildId, atomId, level, style] as const;
-}
-
-export function readyAtomMicroLesson(lesson: AtomMicroLessonResponse | undefined) {
-  if (!lesson?.exists || lesson.status === 'generating' || lesson.status === 'failed') return undefined;
-  return lesson.hook_summary?.trim() || lesson.narration_script?.trim() || lesson.visuals?.length
-    || atomMicroLessonStages(lesson) ? lesson : undefined;
-}
-
-export function atomMicroLessonStages(lesson: AtomMicroLessonResponse | undefined) {
-  if (!lesson?.exists || lesson.status === 'generating' || lesson.status === 'failed') return undefined;
-  if (lesson.schema_version !== 'v2' && lesson.schema_version !== 2) return undefined;
-  return Array.isArray(lesson.stages) && lesson.stages.length ? lesson.stages : undefined;
-}
-
-export function hasAtomMicroLessonScaffold(lesson: AtomMicroLessonResponse | undefined) {
-  const firstStage = atomMicroLessonStages(lesson)?.[0];
-  if (lesson?.teaching_plan && lesson.learner_level === 'novice') {
-    return !!firstStage && firstStage.kind !== 'custom_sandbox';
-  }
-  return !!firstStage && [
-    'diagram_anatomy', 'step_trace', 'slot_builder', 'balance_sim', 'asset_sort', 'faded_derivation', 'feynman_skeleton',
-  ].includes(firstStage.kind);
-}
-
-export function atomMicroLessonQuickCheck(lesson: AtomMicroLessonResponse | undefined) {
-  const check = lesson?.quick_check;
-  if (!check?.question?.trim() || !Array.isArray(check.options) || check.options.length < 2) return undefined;
-  return check.options.some(option => option.key === check.answer) ? check : undefined;
-}
-
-export async function getAtomMicroLesson(
-  buildId: string,
-  atomId: number,
-  signal?: AbortSignal,
-  learnerLevel?: LearnerLevel,
-  style: MicroLessonStyle = 'balanced',
-  pollGeneration = false,
-): Promise<AtomMicroLessonResponse> {
-  const { data } = await api.get<AtomMicroLessonResponse>(
-    `/knowledge-builder/${encodeURIComponent(buildId)}/atoms/${atomId}/micro-lesson/`,
-    { signal, params: { learner_level: learnerLevel, style, ...(pollGeneration && { poll_generation: true }) } }
-  );
-  return data;
-}
-export async function generateAtomMicroLesson(
-  buildId: string,
-  atomId: number,
-  payload?: { regenerate?: boolean; restart?: boolean; style?: MicroLessonStyle; learner_level?: LearnerLevel }
-): Promise<AtomMicroLessonResponse> {
-  const { data } = await api.post<AtomMicroLessonResponse>(
-    `/knowledge-builder/${encodeURIComponent(buildId)}/atoms/${atomId}/micro-lesson/`,
-    {
-      regenerate: payload?.regenerate ?? false,
-      ...(payload?.restart && { restart: true }),
-      style: payload?.style ?? 'balanced',
-      learner_level: payload?.learner_level,
-    },
-    localStructuredRequestConfig() ?? { timeout: 75_000 },
-  );
-  return data;
-}
 export async function getTreePublicAssets(buildId: string, signal?: AbortSignal): Promise<TreePublicAssetsResponse> {
   const { data } = await api.get<TreePublicAssetsResponse>(`/knowledge-builder/${encodeURIComponent(buildId)}/public-assets/`, { signal });
   return data;
@@ -346,10 +246,6 @@ export async function voteBlockResource(buildId: string, blockId: number, resour
 }
 export async function deleteBlockResource(buildId: string, blockId: number, resourceId: number): Promise<void> {
   await api.delete(`${blockPath(buildId, blockId)}/resources/`, { data: { resource_id: resourceId } });
-}
-export async function blockAssessment(buildId: string, blockId: number, payload: { project_id: number; action: 'read' | 'generate'; mode?: BlockQuizMode; retest?: boolean }): Promise<BlockAssessmentResponse> {
-  const { data } = await api.post<BlockAssessmentResponse>(`${blockPath(buildId, blockId)}/quiz/`, payload);
-  return data;
 }
 export async function attachBlockResourceToProject(buildId: string, blockId: number, projectId: number, resourceId: number): Promise<{ notice: string }> {
   const { data } = await api.post(`${blockPath(buildId, blockId)}/resources/`, { action: 'attach_project', project_id: projectId, resource_id: resourceId });

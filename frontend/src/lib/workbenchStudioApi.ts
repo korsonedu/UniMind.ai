@@ -2,7 +2,7 @@ import { skipToken, useMutation, useQuery, useQueryClient } from '@tanstack/reac
 import api from './api';
 import { notesApi, type NoteSummary } from './notes';
 import { queryKeys } from './queryKeys';
-import type { FlashcardMastery, ProjectNote, StudioArtifact, StudioKind, StudioQuizAnswer, StudioQuizAttempt } from '@/types/workbench';
+import type { FlashcardMastery, ProjectNote, StudioArtifact, StudioQuizAnswer, StudioQuizAttempt } from '@/types/workbench';
 
 const studioUrl = (projectId: number) => `/ai/projects/${projectId}/studio/`;
 const aiWrite = { timeout: 180_000 };
@@ -26,9 +26,9 @@ export function useWorkbenchStudio(projectId: number) {
     : [artifact, ...previous]);
 
   const generate = useMutation({
-    mutationFn: async ({ kind, sourceIds }: { kind: StudioKind; sourceIds: string[] }) =>
+    mutationFn: async ({ kind, sourceIds }: { kind: 'flashcards'; sourceIds: string[] }) =>
       (await api.post<StudioArtifact>(url, {
-        kind, source_ids: sourceIds, ...(kind === 'quiz' ? { include_subjective: true } : {}),
+        kind, source_ids: sourceIds,
       }, aiWrite)).data,
     onSuccess: upsert,
     onError: () => { void client.invalidateQueries({ queryKey: key }); },

@@ -25,7 +25,7 @@ import type {
   BlockResourceUpdatePayload,
   KnowledgeTreeBuildDetail,
   LearningBlock,
-  MicroLessonCitation,
+  BlockSourceCitation,
   SourceAlignmentItem,
   TreeAtomPoint,
 } from '@/types/knowledgeBuilder';
@@ -71,7 +71,7 @@ function resourceTrack(resource: BlockResourceItem): AssetTrack {
 }
 
 export function BlockSourcePeekButton({ citation, summary, conversationId, onOpenSource }: {
-  citation: MicroLessonCitation | SourceAlignmentItem;
+  citation: BlockSourceCitation | SourceAlignmentItem;
   summary?: ProjectSourceSummary;
   conversationId?: string;
   onOpenSource?: (anchor: SourceAnchor) => void;

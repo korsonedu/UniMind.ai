@@ -6,11 +6,10 @@ import type { KnowledgeTreeBuildDetail } from '@/types/knowledgeBuilder';
 const tierMarks = { L1: '🟢', L2: '🟡', L3: '🔴' };
 type StepGroup = { title: string; index?: number; atoms: LearningBuilderAtom[] };
 
-export function LearningStageAtoms({ node, tree, multipleNodes, onMicroLesson, onPractice }: {
+export function LearningStageAtoms({ node, tree, multipleNodes, onPractice }: {
   node: Pick<LearningKnowledgeNode, 'title' | 'builder_atoms' | 'builder_block_ids'>;
   tree?: KnowledgeTreeBuildDetail;
   multipleNodes: boolean;
-  onMicroLesson?: (atomId: number) => void;
   onPractice: (atom: LearningBuilderAtom, step: string) => void;
 }) {
   const groups = new Map<number | undefined, Map<number | string, StepGroup>>();
@@ -47,9 +46,6 @@ export function LearningStageAtoms({ node, tree, multipleNodes, onMicroLesson, o
               </div>
               {atom.outcome && <p>{atom.outcome}</p>}
               <div className="um-path-atom-actions">
-                {onMicroLesson && <button type="button" className="um-agent-button" onClick={() => onMicroLesson(atom.id)}>
-                  <span aria-hidden="true">✨</span>{t('微课件')}
-                </button>}
                 <button type="button" className="um-agent-button" onClick={() => onPractice(atom, stepLabel)}>
                   <span aria-hidden="true">💬</span>{t('小宇带练')}
                 </button>

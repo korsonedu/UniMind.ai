@@ -325,16 +325,16 @@ def practice_submit_view(request):
 def feedback_view(request):
     """
     POST /api/ai/feedback/
-    Body: { message_id: int, feedback: bool }
+    Body: { message_id: int, feedback: bool | null }
     静默记录用户对 AI 回复的反馈（赞/踩），同步更新 MUTAR 轨迹 outcome。
     """
     message_id = request.data.get('message_id')
     feedback = request.data.get('feedback')
 
-    if message_id is None or feedback is None:
+    if message_id is None or 'feedback' not in request.data:
         return Response({'error': 'message_id and feedback are required'}, status=400)
-    if not isinstance(feedback, bool):
-        return Response({'error': 'feedback must be true or false'}, status=400)
+    if feedback is not None and not isinstance(feedback, bool):
+        return Response({'error': 'feedback must be true, false or null'}, status=400)
 
     from .models import AIChatMessage
     try:
@@ -350,9 +350,16 @@ def feedback_view(request):
         from .models import AITrajectory
         from django.utils import timezone
         trajectory = AITrajectory.objects.filter(
-            conversation_id=msg.conversation_id,
+            user=request.user, conversation_id=msg.conversation_id,
         ).order_by('-created_at').first()
-        if trajectory:
+        if trajectory and feedback is None:
+            if trajectory.outcome_metrics.get('feedback_message_id') == msg.id:
+                trajectory.outcome = 'unknown'
+                trajectory.outcome_metrics.pop('feedback_source', None)
+                trajectory.outcome_metrics.pop('feedback_message_id', None)
+                trajectory.evaluated_at = None
+                trajectory.save(update_fields=['outcome', 'outcome_metrics', 'evaluated_at'])
+        elif trajectory:
             trajectory.outcome = 'success' if feedback else 'failure'
             trajectory.outcome_metrics = {
                 **trajectory.outcome_metrics,

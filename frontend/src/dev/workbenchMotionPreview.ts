@@ -1,8 +1,8 @@
 import { AUTO_CAPTURE_TAG, type Note, type NoteDraft } from '@/lib/notes';
 import type { AxiosRequestConfig } from 'axios';
 import type { QuestionItemPatch } from '@/lib/workbenchQuestionBankApi';
-import type { LearningTask, ProjectLearning } from '@/lib/projectLearning';
-import type { AtomMicroLessonResponse, BlockAssessmentResponse, KnowledgeTreeBuildDetail } from '@/types/knowledgeBuilder';
+import type { ProjectLearning } from '@/lib/projectLearning';
+import type { KnowledgeTreeBuildDetail } from '@/types/knowledgeBuilder';
 import type { ProjectQuestionBankDetail, ProjectQuestionExamDetail, ProjectSourceSummary, StudioArtifact, StudioKind, StudioQuizAttempt, WorkbenchCitation } from '@/types/workbench';
 
 export const motionProject = { id: 9701, name: '债券学习 · 动效演示', instructions: '从折现理解债券的价格和利率风险。', has_knowledge_graph: true };
@@ -63,10 +63,9 @@ const buildId = branched ? 'preview-branches' : longChain ? 'preview-long-chain'
 const graphPath = '/knowledge-builder/';
 const projectPath = `/ai/projects/${motionProject.id}/`;
 const today = new Date().toISOString();
-const assessmentDemo = new URLSearchParams(location.search).has('motionAssessment');
 const tree: KnowledgeTreeBuildDetail = {
   id: buildId, subject: '债券学习', status: 'COMPLETED', can_resume: false, current_stage: 'completed', archetype: '',
-  dispatch_profile: {}, requirements: { intent_mode: assessmentDemo ? 'deep_exam' : 'quick_concept' }, build_track: 'ungrounded', grounding_mode: 'ungrounded',
+  dispatch_profile: {}, requirements: { intent_mode: 'quick_concept' }, build_track: 'ungrounded', grounding_mode: 'ungrounded',
   project_id: longChain ? 1 : motionProject.id, parent_build_id: null, source_ids: [], version: 1, stats: { block_count: topics.length, atom_count: topics.length },
   error_message: '', created_at: today, updated_at: today, completed_at: today, interfaces: [], atom_edges: [],
   modules: (longChain ? chapterNames : stages).map((title, index) => ({
@@ -375,23 +374,6 @@ export async function workbenchMotionPreview(path: string, method: string | unde
     if (path.endsWith('/resources/')) {
       return { resources: [], internal_candidates: [], web_candidates: [], source_alignments: handoutAlignment(blockId) };
     }
-    if (path.endsWith('/quiz/')) {
-      const examId = blockId + 97010;
-      if (payload.action === 'generate') {
-        exams.delete(examId);
-        await pause(550);
-      }
-      const complete = exams.has(examId);
-      const task: LearningTask = { id: `motion-${blockId}`, stage_id: '', title: '检测', instructions: '', node_id: '', version_id: null,
-        status: complete ? 'completed' : 'ready', exam_id: complete ? examId : null, assistance: 'independent', review_due_at: null,
-        response_type: 'explanation', summary: complete ? { total_score: 1, max_score: 1, graded_count: 1, total_questions: 1 } : null,
-        payload: { practice_id: `motion-${blockId}`, title: '债券定价检测题', questions: [{
-          id: 1, q_type: 'subjective', text: '债券定价时，应当把哪些现金流折算成现值？', options: [],
-        }] } };
-      return { assessment: { id: blockId, block_id: blockId, mode: 'objective', complete, passed: complete, accuracy: complete ? 1 : null,
-        items: [{ task_id: task.id, atom_id: blockId, atom_name: topics[blockId - 1]?.[0], membership_type: 'core', q_type: 'subjective', task }] },
-        preparation: null } satisfies BlockAssessmentResponse;
-    }
   }
   if (path === `${projectPath}studio/${artifact.id}/save-note/` && method === 'post') {
     await pause(550);
@@ -464,20 +446,4 @@ export async function workbenchMotionPreview(path: string, method: string | unde
     conversation_id: `preview-motion-${blockProject[1]}-${payload.learning_activity.block_id}`, project_id: Number(blockProject[1]),
     title: payload.title, is_pinned: false, updated_at: today, message_count: 0, learning_activity: payload.learning_activity,
   };
-  if (graph && path.startsWith(`${buildPath}atoms/`)) {
-    const atom = Number(path.split('/')[4]);
-    if (path.endsWith('/stage-signal/')) {
-      if (payload.action === 'explore' && payload.block_id) stageProgress[payload.block_id] = { status: 'explored', completed_step_ids: [payload.block_id] };
-      return { review_status: 'unscheduled', review_due_at: null, pitfalls: [] };
-    }
-    if (path.endsWith('/micro-lesson/')) return {
-      exists: true, build: graph.id, atom, version: 1, difficulty_tier: 'L1', difficulty_label: '入门',
-      is_source_grounded: false, hook_summary: topics[atom - 1]?.[1],
-      pitfalls: ['票息和到期本金都属于现金流，计算现值时要把两项都算进去。'],
-      citations: [{ alignment_id: 1, source_id: citation.source_id, project_source_id: citation.source_id,
-        source_chunk_id: citation.chunk_id, heading_path: citation.heading, title: citation.source_title,
-        source_kind: 'markdown', section_title: '', locator: citation.locator_label, quote: citation.quote,
-        url: '', alignment_role: 'primary_textbook' }], status: 'ready',
-    } satisfies AtomMicroLessonResponse;
-  }
 }

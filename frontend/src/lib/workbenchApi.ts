@@ -1,6 +1,5 @@
 import { skipToken, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import api from './api';
-import { hasInstanceLocalCodex } from './llmConfig';
 import { queryKeys } from './queryKeys';
 import type {
   ProjectSourceCounts, ProjectSourceDetail, ProjectSourceList, ProjectSourceSummary, WorkbenchOverview,
@@ -127,18 +126,13 @@ export function useWorkbenchSourceActions(projectId: number) {
 
 export function useWorkbenchOverview(projectId: number, sources: ProjectSourceSummary[]) {
   const selection = sources.map(source => [source.id, source.updated_at]).sort(([a], [b]) => a.localeCompare(b));
-  const query = (generate: boolean) => ({
-    queryKey: queryKeys.workbench.overview(projectId, selection, generate),
-    queryFn: async () => (generate
-      ? await api.post<WorkbenchOverview>(overviewUrl(projectId), undefined, { timeout: hasInstanceLocalCodex() ? 130_000 : 90_000 })
-      : await api.get<WorkbenchOverview>(overviewUrl(projectId))).data,
+  return useQuery({
+    queryKey: queryKeys.workbench.overview(projectId, selection),
+    queryFn: async () => (await api.get<WorkbenchOverview>(overviewUrl(projectId))).data,
     enabled: sources.length > 0,
     staleTime: Infinity,
     retry: false as const,
   });
-  const extract = useQuery(query(false));
-  const synthesis = useQuery(query(true));
-  return { overview: synthesis.data ?? extract.data, pending: synthesis.isPending, error: synthesis.isError, regenerate: synthesis.refetch };
 }
 
 interface CoursePage {

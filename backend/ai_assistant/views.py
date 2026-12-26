@@ -547,6 +547,44 @@ class AIChatListView(generics.ListAPIView):
         return qs
 
 
+class AIChatMessageDeleteView(APIView):
+    permission_classes = [IsMember]
+
+    def delete(self, request, pk):
+        return self._delete(request, {pk})
+
+    def post(self, request):
+        ids = serializers.ListField(child=serializers.IntegerField(min_value=1), allow_empty=False)
+        return self._delete(request, set(ids.run_validation(request.data.get('message_ids'))))
+
+    def _delete(self, request, ids):
+        from django.db.models import Q
+        from django.http import Http404
+        from users.models import AIUsageReservation
+        from .services.dsh_runtime import quota_write_lock, site_request_lock
+
+        messages = AIChatMessage.objects.filter(user=request.user, pk__in=ids, role__in=['user', 'assistant']).exclude(content='[Thinking...]')
+        conversation_id = messages.values_list('conversation_id', flat=True).first()
+        if not conversation_id:
+            raise Http404
+        with site_request_lock(request.user, conversation_id), quota_write_lock(), transaction.atomic():
+            Conversation.objects.select_for_update().filter(user=request.user, conversation_id=conversation_id).exists()
+            receipts = AIUsageReservation.objects.filter(user=request.user)
+            if receipts.filter(conversation_id=conversation_id, status='pending').exists():
+                return Response({'detail': '当前对话仍在生成，请稍后重试。'}, status=409)
+            messages = messages.filter(conversation_id=conversation_id)
+            if set(messages.select_for_update().values_list('pk', flat=True)) != ids:
+                raise Http404
+            # 仅失效本轮回执，避免重连时重新显示已删除的消息。
+            receipts.filter(
+                Q(conversation_id=conversation_id) | Q(conversation_id__isnull=True),
+                Q(response__message_id__in=ids) | Q(response__user_message__message_id__in=ids)
+                | Q(response__metadata__learning_turn__message_id__in=ids),
+            ).update(response={'deleted': True})
+            messages.delete()
+        return Response(status=204)
+
+
 class AIChatDeleteConversationView(APIView):
     """删除指定 conversation_id 的对话记录。"""
     permission_classes = [IsMember]

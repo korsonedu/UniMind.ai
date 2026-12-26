@@ -1,6 +1,6 @@
 from django.urls import path
 from .views import (
-    AIChatView, AIChatListView, AIChatDeleteConversationView, AIChatStreamView,
+    AIChatView, AIChatListView, AIChatMessageDeleteView, AIChatDeleteConversationView, AIChatStreamView,
     AgentMemoryListCreateView, AgentMemoryDetailView,
     BotListView,
     ConversationListView,
@@ -8,8 +8,8 @@ from .views import (
     SemanticMemoryListView, SemanticMemoryDeleteView,
     ActionCardInteractionView,
 )
+from .views_share import MessageLinkView, shared_message
 from .views_recovery import ChatRequestStatusView
-from .views_video_rescue import video_rescue
 from .views_dashboard import XiaoYuDashboardView
 from .views_projects import (
     ConversationDetailView, ProjectBlockConversationView, ProjectListCreateView, ProjectDetailView,
@@ -74,7 +74,6 @@ urlpatterns = [
     path('dashboard/', XiaoYuDashboardView.as_view(), name='xiaoyu-dashboard'),
     path('chat/', AIChatView.as_view(), name='ai-chat'),
     path('chat/stream/', AIChatStreamView.as_view(), name='ai-chat-stream'),
-    path('video-rescue/', video_rescue, name='video-rescue'),
     path('external-audio-snippet/', ExternalAudioSnippetView.as_view(), name='external-audio-snippet'),
     path('chat-requests/<uuid:request_id>/', ChatRequestStatusView.as_view(), name='ai-chat-request-status'),
     path('history/', AIChatListView.as_view(), name='ai-chat-history'),
@@ -108,6 +107,10 @@ urlpatterns = [
     path('projects/<int:pk>/sources/batch-select/', ProjectSourceBatchSelectView.as_view(), name='project-source-batch-select'),
     path('projects/<int:pk>/sources/<uuid:source_id>/', ProjectSourceDetailView.as_view(), name='project-source-detail'),
     path('projects/<int:pk>/sources/<uuid:source_id>/file/', ProjectSourceFileView.as_view(), name='project-source-file'),
+    path('messages/delete/', AIChatMessageDeleteView.as_view(), name='ai-chat-messages-delete'),
+    path('messages/<int:pk>/share/', MessageLinkView.as_view(), name='ai-message-link'),
+    path('shared/<uuid:token>/', shared_message, name='ai-shared-message'),
+    path('messages/<int:pk>/', AIChatMessageDeleteView.as_view(), name='ai-chat-message-delete'),
     path('delete-conversation/', AIChatDeleteConversationView.as_view(), name='ai-chat-delete-conversation'),
     path('memories/', AgentMemoryListCreateView.as_view(), name='agent-memory-list'),
     path('memories/<int:pk>/', AgentMemoryDetailView.as_view(), name='agent-memory-detail'),

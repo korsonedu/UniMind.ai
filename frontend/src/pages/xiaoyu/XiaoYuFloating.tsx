@@ -69,7 +69,7 @@ export function XiaoYuFloating() {
     </header>
     <div ref={bindScrollPane} className="min-h-0 flex-1 space-y-3 overflow-y-auto px-3 py-4" aria-label={t('小宇对话')}>
       {messages.filter(msg => msg.role === 'user' || (msg.visible !== false && !msg.toolStep && msg.content)).map((msg, index) =>
-        <ChatBubble key={msg._id || msg.id || index} msg={msg} isUser={msg.role === 'user'} index={index} compact streaming={msg.streaming} />)}
+        <ChatBubble onFeedbackSaved={chat.syncFeedback} key={msg._id || msg.id || index} msg={msg} isUser={msg.role === 'user'} index={index} compact streaming={msg.streaming} />)}
       {waitingForReply && <ChatBubble msg={{ role: 'assistant', content: '' }} isUser={false} index={messages.length} compact isThinking />}
     </div>
     <form className="shrink-0 border-t p-3" onSubmit={event => { event.preventDefault(); send(); }}>

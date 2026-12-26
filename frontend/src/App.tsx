@@ -328,6 +328,7 @@ const lazyPage = (Component: React.ComponentType) => (
 );
 
 const router = createBrowserRouter([
+  { path: '/share/:token', element: lazyPage(lazy(() => import('./pages/SharedConversation'))) },
   {
     element: <XiaoYuChatHost />,
     children: [

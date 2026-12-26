@@ -785,7 +785,7 @@ class AIEngine:
         body = cls._build_body(config, messages, temperature, max_tokens, tools, tool_choice, stream=stream,
             _preserve_tool_choice=_preserve_tool_choice, _response_format=_response_format)
         strict_request = None
-        if strict_schema and strict_tool_schema_enabled(default=operation == 'knowledge_builder_micro_lesson'):
+        if strict_schema and strict_tool_schema_enabled():
             strict_request = _strict_tool_request(config, body)
 
         def notify_reasoning():

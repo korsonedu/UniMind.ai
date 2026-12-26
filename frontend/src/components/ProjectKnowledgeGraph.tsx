@@ -5,7 +5,7 @@ import { toast } from 'sonner';
 import { t, useLocale } from '@/i18n';
 import api from '@/lib/api';
 import { normalizeApiError } from '@/lib/apiError';
-import { adjustKnowledgeGraph, getBuildRetention, KNOWLEDGE_MICRO_LESSONS_ENABLED, prioritizeBlock } from '@/lib/knowledgeBuilderApi';
+import { adjustKnowledgeGraph, getBuildRetention, prioritizeBlock } from '@/lib/knowledgeBuilderApi';
 import type { AdaptedBlock, BoxRect } from '@/lib/knowledgeBuilderLayout';
 import { isInterestLearning } from '@/lib/learningPolicy';
 import { getProjectGraphState, useProjectKnowledgeBuild } from '@/lib/projectKnowledgeGraph';
@@ -13,11 +13,10 @@ import { learningKey, type ProjectLearning } from '@/lib/projectLearning';
 import { queryKeys } from '@/lib/queryKeys';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useSystemStore } from '@/store/useSystemStore';
-import type { BuildRetention, GraphRechargeCompleteResult, KnowledgeTreeBuildDetail } from '@/types/knowledgeBuilder';
+import type { KnowledgeTreeBuildDetail } from '@/types/knowledgeBuilder';
 import { ProjectBlockGrowthStatus } from './ProjectBlockChatHeader';
 import type { RenderRelated } from './useGraphLinks';
 import { BlockStudyDialog } from './BlockStudyDialog';
-import { GraphRechargeCapsule } from './GraphRechargeCapsule';
 import { KnowledgeBuilderGraph, type GraphNavigation, type KnowledgeGraphReturn } from './KnowledgeBuilderGraph';
 import { MorphButton } from '@/components/ui/morph-button';
 import { XiaoYuComposerMark } from './XiaoYuComposerMark';
@@ -80,8 +79,6 @@ export function ProjectKnowledgeGraph({
   const [selection, setSelection] = useState<Set<number>>();
   const selectedBlocks = selection ?? targetBlockIds;
   const [study, setStudy] = useState<{ blockId: number; atomId?: number | null }>();
-  const [rechargeRequest, setRechargeRequest] = useState<{ blockIds: number[] }>();
-  const [rechargedBlockIds, setRechargedBlockIds] = useState<ReadonlySet<number>>();
   const [feedback, setFeedback] = useState<AdaptedBlock | null>();
   const [feedbackExpanded, setFeedbackExpanded] = useState(false);
   const feedbackInput = useRef<HTMLTextAreaElement>(null);
@@ -102,25 +99,6 @@ export function ProjectKnowledgeGraph({
     setFeedback(undefined);
     feedbackTrigger.current?.focus();
   }
-  const openRecharge = (blockIds: number[]) => {
-    setRechargedBlockIds(undefined);
-    setRechargeRequest({ blockIds });
-  };
-  const applyRecharge = async (result: GraphRechargeCompleteResult) => {
-    const { block_id, retention, state, stability_days, last_reviewed_at, streak_days } = result;
-    await queryClient.cancelQueries({ queryKey: retentionKey });
-    queryClient.setQueryData<BuildRetention>(retentionKey, current => current && ({
-      blocks: { ...current.blocks, [block_id]: { retention, state, stability_days, last_reviewed_at } },
-      due_block_ids: state === 'fresh' ? current.due_block_ids.filter(id => id !== block_id) : current.due_block_ids,
-      assessment_due_block_ids: result.passed
-        ? current.assessment_due_block_ids?.filter(id => id !== block_id)
-        : current.assessment_due_block_ids,
-      streak_days,
-    }));
-    if (state === 'fresh') setRechargedBlockIds(new Set([block_id]));
-    if (result.passed) void queryClient.invalidateQueries({ queryKey: learningKey(userId, project.project_id) });
-    void queryClient.invalidateQueries({ queryKey: retentionKey });
-  };
   const scopeChanged = selectedBlocks.size !== targetBlockIds.size || [...selectedBlocks].some(id => !targetBlockIds.has(id));
   const scope = useMutation({
     mutationFn: (blockIds: number[]) => api.post<ProjectLearning>(`/ai/projects/${project.project_id}/learning/knowledge/`, {
@@ -153,7 +131,6 @@ export function ProjectKnowledgeGraph({
   const streamingBuild = streaming || tree.requirements?.streaming_cold_start === true;
   const useFeedbackComposer = workbench && canAdjustGraph(tree);
   const graphTitle = streamingBuild ? tree.subject : project.name;
-  const enableMicroLessons = streamingBuild || KNOWLEDGE_MICRO_LESSONS_ENABLED;
   const preparing = tree.status === 'PENDING' || tree.status === 'RUNNING';
   const stopped = tree.status === 'FAILED' || tree.status === 'PAUSED' || tree.status === 'CANCELLED';
   const canvasStatus = preparing || stopped || priority.isError ? <div className="um-project-graph-canvas-status">
@@ -177,12 +154,8 @@ export function ProjectKnowledgeGraph({
       blockProgress={blockProgress} stageProgress={project.stage_progress} pathBlockIds={pathBlockIds}
       relatedChats={relatedChats} graphSource={graphSource} onSelectBlock={onSelectBlock}
       stageTitleByBlock={stageTitleByBlock} openedBlockIds={openedBlockIds} renderRelated={renderRelated} hasRelated={hasRelated} sidePanelOpen={sidePanelOpen}
-      blockRetention={interest ? undefined : retention.data?.blocks} rechargedBlockIds={rechargedBlockIds}
+      blockRetention={interest ? undefined : retention.data?.blocks}
       assessmentDueBlockIds={new Set(retention.data?.assessment_due_block_ids)}
-      onRechargeBlock={blockId => openRecharge([blockId])}
-      canvasTopSlot={!interest && <GraphRechargeCapsule key={buildId} buildId={buildId} dueBlockIds={retention.data?.due_block_ids ?? []}
-        closedBookBlockIds={retention.data?.assessment_due_block_ids}
-        request={rechargeRequest} onOpen={openRecharge} onClose={() => setRechargeRequest(undefined)} onComplete={applyRecharge} />}
       headerLeftSlot={workbench ? <h1 className="um-project-graph-title" title={graphTitle}>{graphTitle}</h1> : undefined}
       headerRightSlot={<><ProjectBlockGrowthStatus tree={tree} />{!showScopeControls && resumeButton}
         {workbench ? useFeedbackComposer && <button type="button"
@@ -209,7 +182,7 @@ export function ProjectKnowledgeGraph({
         return next;
       }) : undefined}
       onStudyBlock={workbench ? undefined : (blockId, atomId) => setStudy({ blockId, atomId })}
-      studyLabel={t(enableMicroLessons ? '微课件' : '资源与任务')}
+      studyLabel={t('资源与任务')}
       onLocateBlock={onLocateStage && (id => {
         const stageId = stageByBlock.get(id);
         if (stageId) onLocateStage(stageId);
@@ -227,7 +200,7 @@ export function ProjectKnowledgeGraph({
       {showScopeControls && scope.isError && <p role="alert">{normalizeApiError(scope.error, t('学习路径暂时无法准备，请重试。')).message}</p>}
     </div>}
     {block && <BlockStudyDialog key={`${buildId}:${block.id}`} tree={tree} block={block} project={project} inProjectWorkspace
-      enableMicroLessons={enableMicroLessons} initialAtomId={study?.atomId} onClose={() => setStudy(undefined)} onChanged={() => {
+      initialAtomId={study?.atomId} onClose={() => setStudy(undefined)} onChanged={() => {
         void queryClient.invalidateQueries({ queryKey: detailKey });
         void queryClient.invalidateQueries({ queryKey: retentionKey });
         void queryClient.invalidateQueries({ queryKey: ['knowledge-tree-public-assets', userId, buildId] });

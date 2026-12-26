@@ -1,19 +1,14 @@
-import { isInterestLearning } from '@/lib/learningPolicy';
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { getBlockStudySourceScope } from '@/lib/blockStudyResources';
+import { uniqueBlockSourceAlignments } from '@/lib/blockStudyResources';
 import { getBlockStudySteps, preferredStudyEntry } from '@/lib/blockStudySteps';
 import {
-  atomMicroLessonQuickCheck,
   ensureBlockProject,
   getBlockResources,
   inferAtomDifficultyTier,
-  KNOWLEDGE_MICRO_LESSONS_ENABLED,
-  readyAtomMicroLesson,
-  reportLearnerSignal,
   resolvePublicAssetLink,
 } from '@/lib/knowledgeBuilderApi';
 import type {
@@ -21,15 +16,12 @@ import type {
   BlockStep,
   KnowledgeTreeBuildDetail,
   LearningBlock,
-  MicroLessonCitation,
-  MicroLessonStyle,
+  BlockSourceCitation,
   TreeAtomPoint,
 } from '@/types/knowledgeBuilder';
 import type { SourceAnchor } from '@/types/workbench';
 import { learningKey, learningUrl, useProjectLearning, type LearningActivityReference, type ProjectLearning } from '@/lib/projectLearning';
 import { MarkdownContent } from '@/components/MarkdownContent';
-import { useAtomMicroLessonGeneration, useAtomMicroLessonQuery, useStartAtomMicroLesson } from '@/hooks/useAtomMicroLesson';
-import { MicroLessonUpgrade } from './MicroLessonUpgrade';
 import { InlineVisualCard } from '@/components/InlineVisualCard';
 import { DshToolCard, type DshCard } from '@/components/DshToolCard';
 import { BlockResourceDrawer, BlockSourcePeekButton } from '@/components/BlockResourceDrawer';
@@ -40,13 +32,11 @@ import { useSpeechNarration } from '@/hooks/useSpeechNarration';
 import { Link } from 'react-router-dom';
 import { useAuthStore } from '@/store/useAuthStore';
 import { t, useLocale } from '@/i18n';
-import { MicroLessonQuickCheck } from './MicroLessonQuickCheck';
 
 type Props = {
   tree: KnowledgeTreeBuildDetail;
   block: LearningBlock;
   initialAtomId?: number | null;
-  enableMicroLessons?: boolean;
   onClose: () => void;
   onChanged: () => void;
 } & (
@@ -71,13 +61,6 @@ const studyGuides = {
     prompts: ['🧪 手把手带我推演/算一遍', '📝 出一道实战计算或综合案例题', '🎯 拆解这个难点的解题步骤'],
   },
 } satisfies Record<AtomDifficultyTier, { mark: string; theme: string; prompts: string[] }>;
-
-const styleOptions: { value: MicroLessonStyle; label: string }[] = [
-  { value: 'balanced', label: '标准均衡' },
-  { value: 'intuition', label: '大白话直觉' },
-  { value: 'exam', label: '考场辨析防坑' },
-  { value: 'visual', label: '强图解板书' },
-];
 
 const blockNode = (project: ProjectLearning | undefined, treeId: string, blockId: number) => {
   if (project?.knowledge?.builder?.build_id !== treeId) return undefined;
@@ -124,7 +107,7 @@ function errorMessage(error: unknown): string {
 }
 
 export function BlockStudyDialog({
-  tree, block, initialAtomId, enableMicroLessons = KNOWLEDGE_MICRO_LESSONS_ENABLED,
+  tree, block, initialAtomId,
   project, inProjectWorkspace, learningActivity, connectBlockChat, onClose, onChanged,
 }: Props) {
   useLocale();
@@ -159,27 +142,8 @@ export function BlockStudyDialog({
     refetchOnMount: 'always',
   });
 
-  // Native multimodal micro-lesson lazy fetch + auto-generate
-  const loadMicroLesson = enableMicroLessons && Boolean(activeAtomId);
-  const [lessonStyle, setLessonStyle] = useState<MicroLessonStyle>('balanced');
-  const { generate: generateLesson, generating: generatingLesson, generationIdle, generationFailed } =
-    useAtomMicroLessonGeneration(userId, tree.id, activeAtomId, undefined, lessonStyle);
-  const microLessonQuery = useAtomMicroLessonQuery(userId, tree.id, activeAtomId, undefined, lessonStyle, loadMicroLesson);
-  const lessonResponse = enableMicroLessons ? microLessonQuery.lesson : undefined;
-  const microLesson = readyAtomMicroLesson(lessonResponse);
-  const lessonNeedsGeneration = !!lessonResponse && !microLesson && !microLessonQuery.isError
-    && lessonResponse.status !== 'generating' && lessonResponse.status !== 'failed' && !lessonResponse.error_message;
-
-  const [sourcesExpanded, setSourcesExpanded] = useState(!enableMicroLessons);
+  const [sourcesExpanded, setSourcesExpanded] = useState(true);
   const [drawerOpen, setDrawerOpen] = useState(false);
-
-  useEffect(() => {
-    if (loadMicroLesson && !generatingLesson && lessonNeedsGeneration
-      && (lessonResponse.exists ? generationIdle : !generationFailed)) {
-      generateLesson(lessonResponse?.exists === true);
-    }
-  }, [generateLesson, generatingLesson, generationFailed, generationIdle, lessonNeedsGeneration, lessonResponse?.exists, loadMicroLesson]);
-
   const [error, setError] = useState('');
 
   // Project companion wiring
@@ -191,9 +155,6 @@ export function BlockStudyDialog({
   const projectConversation = boundProject?.conversation_id ?? currentProject?.conversation_id;
   const hasActiveBlockProject = projectId !== null && (boundProject ? boundProject.status === 'active' : existingProjectId !== null)
     && (!learningActivity || learningActivity.version_id === currentProject?.knowledge?.version_id);
-  useStartAtomMicroLesson({
-    buildId: tree.id, atomId: activeAtomId, projectId: projectId ?? undefined, blockId: block.id, lessonVersion: microLesson?.version,
-  }, !!microLesson && (inProjectWorkspace || hasActiveBlockProject), isInterestLearning(tree));
   const chatReady = !!userId && initialized && !!bot;
   const connected = chatReady && (inProjectWorkspace || hasActiveBlockProject) && chatProjectId === projectId
     && (!connectBlockChat || chat.learningActivity?.block_id === block.id)
@@ -348,12 +309,10 @@ export function BlockStudyDialog({
   // Combined citations & extended resources for collapsible bottom anchor bar
   const blockResources = resourcesQuery.data?.resources ?? block.resources ?? [];
   const blockAlignments = resourcesQuery.data?.source_alignments;
-  const cachedCitations = lessonResponse?.citations ?? [];
-  // Alignment rows determine which citations remain available after sources change.
-  const cachedByAlignment = new Map(cachedCitations.map(citation => [citation.alignment_id, citation]));
-  const sourceScope = getBlockStudySourceScope(blockAlignments ?? [], activeAtomId, enableMicroLessons);
   const displayCitations = blockAlignments
-    ? sourceScope.alignments.map((alignment): MicroLessonCitation => ({
+    ? uniqueBlockSourceAlignments(blockAlignments.filter(item =>
+        activeAtomId === undefined || item.atom === null || item.atom === activeAtomId,
+      )).map((alignment): BlockSourceCitation => ({
         alignment_id: alignment.id,
         source_id: alignment.source_document,
         project_source_id: alignment.project_source_id,
@@ -365,12 +324,12 @@ export function BlockStudyDialog({
         locator: alignment.locator,
         quote: alignment.excerpt_quote,
         full_excerpt: alignment.full_excerpt,
-        url: alignment.source_url || cachedByAlignment.get(alignment.id)?.url || '',
+        url: alignment.source_url || '',
         alignment_role: alignment.alignment_role,
         match_reason: alignment.match_reason,
         is_verified: alignment.is_verified,
       }))
-    : cachedCitations;
+    : [];
 
   const atomResources = activeAtomId ? blockResources.filter(r => r.atom === activeAtomId || r.atom === null) : blockResources;
   const totalSourceCount = displayCitations.length + atomResources.length;
@@ -384,32 +343,8 @@ export function BlockStudyDialog({
   } : undefined;
 
   const selectAtom = (id: number | null, stepId?: number) => {
-    speech.stop();
     setSelection({ atomId: id, stepId });
   };
-
-  const handleStyleChange = (nextStyle: MicroLessonStyle) => {
-    speech.stop();
-    setLessonStyle(nextStyle);
-    if (nextStyle === 'intuition' && tree.requirements.streaming_cold_start === true && activeAtom && activeStep) {
-      void reportLearnerSignal(tree.id, {
-        block_code: block.code,
-        event: 'need_intuition',
-        detail: { atom_code: activeAtom.code, step_index: activeStep.step_index },
-      }).catch(() => {});
-    }
-  };
-
-  const activePitfalls = microLesson?.pitfalls ?? [];
-  const quickCheck = isInterestLearning(tree) ? undefined : atomMicroLessonQuickCheck(microLesson);
-  const isLessonGenerating = microLessonQuery.isLoading || generatingLesson || microLessonQuery.polling;
-  const refreshFailed = generationFailed || !!microLesson?.error_message;
-  const lessonError = generationFailed
-    ? t('暂时无法生成微课件。')
-    : microLessonQuery.isError
-      ? t('暂时无法读取微课件。')
-      : lessonResponse?.error_message ? t(lessonResponse.error_message)
-        : lessonResponse?.status === 'failed' ? t('暂时无法生成微课件。') : undefined;
 
   return (
     <>
@@ -458,7 +393,7 @@ export function BlockStudyDialog({
             <div className="min-w-0 space-y-4 lg:col-span-7">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 id="kb-study-overview-title" className="text-sm font-semibold">
-                  {enableMicroLessons ? `✨ ${t('原生微课件')}` : t('学习资料')}
+                  {t('学习资料')}
                 </h2>
                 <Button
                   size="sm"
@@ -475,7 +410,6 @@ export function BlockStudyDialog({
               <section aria-labelledby="kb-study-overview-title" className="space-y-4">
                 {activeAtom && activeStep && activeDiff && guide ? (
                   <article className="space-y-4 break-words rounded-2xl border bg-card p-4 sm:p-5 shadow-sm">
-                    {/* Micro-lesson compact header strip */}
                     <header className="space-y-2 border-b pb-3">
                       <div className="flex flex-wrap items-start justify-between gap-2">
                         <div className="space-y-1 min-w-0">
@@ -484,38 +418,6 @@ export function BlockStudyDialog({
                           </p>
                           <h2 className="text-xl font-bold tracking-tight sm:text-2xl">{activeAtom.name}</h2>
                         </div>
-                        {enableMicroLessons && <div className="flex flex-wrap items-center gap-1.5">
-                          {speech.supported && microLesson?.exists && microLesson.narration_script && (
-                            <Button
-                              size="sm"
-                              variant={speech.speakingKey === `lesson-${activeAtom.id}` ? 'default' : 'outline'}
-                              className="h-8 rounded-full text-xs"
-                              onClick={() => speech.toggleSpeak(`lesson-${activeAtom.id}`, microLesson.narration_script!)}
-                            >
-                              {speech.speakingKey === `lesson-${activeAtom.id}` ? `⏹ ${t('停止朗读')}` : `🎧 ${t('听 1 分钟串讲')}`}
-                            </Button>
-                          )}
-                          <select
-                            aria-label={t('微课件讲解风格')}
-                            className="kb-study-select h-8 rounded-full text-xs"
-                            value={lessonStyle}
-                            disabled={isLessonGenerating}
-                            onChange={e => handleStyleChange(e.target.value as MicroLessonStyle)}
-                          >
-                            {styleOptions.map(opt => (
-                              <option key={opt.value} value={opt.value}>{t(opt.label)}</option>
-                            ))}
-                          </select>
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            className="h-8 rounded-full text-xs"
-                            disabled={isLessonGenerating}
-                            onClick={() => generateLesson('restart')}
-                          >
-                            {isLessonGenerating ? t('生成中…') : `↻ ${t('换种讲法')}`}
-                          </Button>
-                        </div>}
                       </div>
                       <div className="flex flex-wrap items-center gap-1.5 text-xs">
                         <span className={`rounded-full border px-2.5 py-0.5 font-semibold ${guide.theme}`}>
@@ -527,85 +429,11 @@ export function BlockStudyDialog({
                         <span className="rounded-full border px-2.5 py-0.5">
                           {t('预计 {minutes} 分钟', { minutes: activeAtom.granularity_minutes })}
                         </span>
-                        {enableMicroLessons && microLesson?.exists && <span className={`rounded-full border px-2.5 py-0.5 ${microLesson.is_source_grounded ? 'border-sky-200 bg-sky-50 text-sky-900 dark:border-sky-900 dark:bg-sky-950/40 dark:text-sky-100' : 'text-muted-foreground'}`}>
-                          {microLesson.is_source_grounded ? `📌 ${t('基于已对齐主线资料提炼')}` : `🌐 ${t('基于通用学科知识生成')}`}
-                        </span>}
                       </div>
                     </header>
 
-                    {microLesson && (microLesson.upgrade_available || refreshFailed) && <MicroLessonUpgrade reason={microLesson.stale_reason}
-                      pending={isLessonGenerating} failed={refreshFailed} errorMessage={microLesson.error_message} onUpgrade={() => generateLesson(true)} />}
-                    {/* Core intuition / skeleton during lazy generation */}
-                    {!enableMicroLessons ? (
-                      <p className="text-sm leading-relaxed">{activeAtom.goal_statement}</p>
-                    ) : isLessonGenerating && !microLesson?.exists ? (
-                      <div className="space-y-3">
-                        <div className="rounded-xl border bg-muted/30 p-3.5 space-y-2">
-                          <p className="text-xs font-medium text-primary animate-pulse" role="status">✨ {t('正在按 {tier} 难度编排多模态微课件…', { tier: activeDiff.tier })}</p>
-                          <p className="text-sm leading-relaxed">{activeAtom.goal_statement}</p>
-                          {!!activeAtom.key_elements?.length && (
-                            <ul className="flex flex-wrap gap-1.5 pt-1">
-                              {activeAtom.key_elements.map((el, i) => (
-                                <li key={i} className="rounded-md bg-muted px-2 py-0.5 text-xs">{el}</li>
-                              ))}
-                            </ul>
-                          )}
-                        </div>
-                        <div className="h-36 rounded-xl bg-muted/50 animate-pulse" aria-hidden="true" />
-                      </div>
-                    ) : lessonError && !microLesson ? (
-                      <div className="rounded-xl border border-red-200 bg-red-50/50 p-4 space-y-2 text-sm">
-                        <p className="text-red-700" role="alert">{lessonError}</p>
-                        <p className="text-muted-foreground">{activeAtom.goal_statement}</p>
-                        <Button size="sm" variant="outline" onClick={() => generateLesson(true)}>
-                          {t('重新生成微课件')}
-                        </Button>
-                      </div>
-                    ) : microLesson?.exists ? (
-                      <div className="space-y-4">
-                        {/* 1-sentence core intuition */}
-                        {!!microLesson.hook_summary?.trim() && <div className="rounded-xl border border-primary/20 bg-primary/5 px-4 py-3">
-                          <p className="text-xs font-semibold text-primary mb-1">💡 {t('一句话核心直觉')}</p>
-                          <p className="text-sm leading-relaxed font-medium">{microLesson.hook_summary}</p>
-                        </div>}
-
-                        {/* Inline Multimodal Visual Cards */}
-                        {Array.isArray(microLesson.visuals) && microLesson.visuals.length > 0 && (
-                          <div className="space-y-2">
-                            {microLesson.visuals.map((visual, idx) => (
-                              <InlineVisualCard key={`${activeAtom.id}-v-${idx}`} visual={visual} index={idx} />
-                            ))}
-                          </div>
-                        )}
-
-                        {/* 30-second Inline Quick Check */}
-                        {quickCheck && (
-                          <MicroLessonQuickCheck key={`${activeStep.id}:${microLesson.id}:${microLesson.version}`} check={quickCheck}
-                            calibration={tree.requirements.streaming_cold_start === true && activeStep ? {
-                              buildId: tree.id, blockCode: block.code, atomCode: activeAtom.code,
-                              stepIndex: activeStep.step_index, lessonVersion: microLesson?.version,
-                            } : undefined} />
-                        )}
-
-                        {/* Pitfalls capsule */}
-                        {activePitfalls.length > 0 && (
-                          <section className="rounded-xl border border-amber-200 bg-amber-50/60 p-3 dark:border-amber-900 dark:bg-amber-950/30">
-                            <h3 className="text-xs font-semibold">⚠️ {t('易混误区与防坑点拨')}</h3>
-                            <ul className="mt-1 list-disc space-y-1 pl-5 text-xs leading-relaxed">
-                              {activePitfalls.map((item, index) => <li key={index}>{item}</li>)}
-                            </ul>
-                          </section>
-                        )}
-                      </div>
-                    ) : (
-                      <div className="space-y-3">
-                        <p className="text-sm leading-relaxed">{activeAtom.goal_statement}</p>
-                        <Button size="sm" onClick={() => generateLesson(false)}>
-                          ✨ {t('生成多模态微课件')}
-                        </Button>
-                      </div>
-                    )}
-                    {activeDiff.tier === 'L3' && (!enableMicroLessons || microLesson?.exists) && (
+                    <p className="text-sm leading-relaxed">{activeAtom.goal_statement}</p>
+                    {activeDiff.tier === 'L3' && (
                       <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50/50 px-4 py-2.5 dark:border-rose-900 dark:bg-rose-950/30">
                         <span className="text-xs font-medium">🔴 硬核攻坚点：建议结合分步板书，让右侧小宇手把手带练推导</span>
                         <Button
@@ -653,9 +481,7 @@ export function BlockStudyDialog({
                     aria-expanded={sourcesExpanded}
                     onClick={() => setSourcesExpanded(prev => !prev)}
                   >
-                    <span className="font-semibold shrink-0">{sourceScope.blockFallback
-                      ? `📌 ${t('本块已对齐的资料切片')} (${displayCitations.length})`
-                      : `📚 权威出处与延伸资源（${totalSourceCount}）`}</span>
+                    <span className="font-semibold shrink-0">📚 权威出处与延伸资源（{totalSourceCount}）</span>
                     <span className="truncate text-xs text-muted-foreground">
                       {displayCitations.length > 0
                         ? displayCitations.slice(0, 2).map(c => `《${c.title}》${c.locator || c.heading_path || c.section_title}`).join(' · ')
@@ -670,7 +496,7 @@ export function BlockStudyDialog({
                     <div className="border-t px-4 py-3 space-y-3">
                       {displayCitations.length > 0 && (
                         <div className="space-y-2">
-                          {!sourceScope.blockFallback && <p className="text-xs font-semibold text-muted-foreground">📌 主线资料精准锚点</p>}
+                          <p className="text-xs font-semibold text-muted-foreground">📌 主线资料精准锚点</p>
                           <div className="grid gap-2">
                             {displayCitations.map(citation => {
                               const href = citation.url ? resolvePublicAssetLink(citation.url, citation.locator) : undefined;
@@ -695,7 +521,7 @@ export function BlockStudyDialog({
                                       )}
                                     </div>
                                   </div>
-                                  {!sourceScope.blockFallback && citation.match_reason && <p className="text-muted-foreground">看点：{citation.match_reason}</p>}
+                                  {citation.match_reason && <p className="text-muted-foreground">看点：{citation.match_reason}</p>}
                                 </article>
                               );
                             })}

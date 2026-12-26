@@ -1,5 +1,5 @@
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { ArrowLeft, ArrowRight, BookOpen, CaretDown, Check, Clock, NotePencil, Paperclip, PushPin, TreeStructure } from '@phosphor-icons/react';
 import { Link } from 'react-router-dom';
 import { t, useLocale } from '@/i18n';
@@ -7,16 +7,15 @@ import { useIsMobile } from '@/lib/useIsMobile';
 import type { Message } from '@/hooks/useAgentConversation';
 import api from '@/lib/api';
 import { uniqueBlockSourceAlignments } from '@/lib/blockStudyResources';
-import { getBlockResources, getKnowledgeBuildDetail, KNOWLEDGE_MICRO_LESSONS_ENABLED } from '@/lib/knowledgeBuilderApi';
+import { getBlockResources, getKnowledgeBuildDetail } from '@/lib/knowledgeBuilderApi';
 import { adaptKnowledgeTree, deriveBlockStates } from '@/lib/knowledgeBuilderLayout';
 import { isInterestLearning } from '@/lib/learningPolicy';
 import { MOTION_SPRING, prefersReducedMotion } from '@/lib/motion';
 import { getProjectGraphState } from '@/lib/projectKnowledgeGraph';
 import { queryKeys } from '@/lib/queryKeys';
-import { failedLearningTask, findRemedialTask, passedLearningTask, playableLearningTask, stageAtoms, type LearningBuilderAtom, type LearningKnowledgeNode, type LearningKnowledgeVersion, type LearningResource, type LearningStage, type LearningTask, type ProjectLearning } from '@/lib/projectLearning';
+import { failedLearningTask, findRemedialTask, passedLearningTask, playableLearningTask, type LearningBuilderAtom, type LearningKnowledgeNode, type LearningKnowledgeVersion, type LearningResource, type LearningStage, type LearningTask, type ProjectLearning } from '@/lib/projectLearning';
 import type { PracticeResult } from '@/pages/xiaoyu/visuals/PracticeQuizCard';
 import { useAuthStore } from '@/store/useAuthStore';
-import { BlockStudyDialog } from './BlockStudyDialog';
 import type { DshCard } from './DshToolCard';
 import { projectCoursePath } from './course/projectCourseLinks';
 import { LearningKnowledgeView } from './LearningKnowledgeView';
@@ -26,7 +25,6 @@ import { LearningTaskDetail } from './LearningTasksPanel';
 import type { LearningWorkspace } from './LearningWorkspace';
 import { MarkdownContent } from './MarkdownContent';
 import { WorkbenchSidebarContext } from './WorkspaceContext';
-import { Dialog, DialogContent, DialogTitle } from './ui/dialog';
 import { Switch } from './ui/switch';
 import { WorkbenchCitationContext } from './workbench/workbenchCitations';
 import '@/styles/learning-workspace.css';
@@ -34,7 +32,6 @@ import '@/styles/learning-path-canvas.css';
 
 type StageState = 'passed' | 'current' | 'remediate' | 'upcoming';
 type CourseLink = { href: string; title: string; stageId?: string };
-type StudySelection = { projectId: number; versionId: number; stageId: string; nodeId: string; atomId: number };
 
 const stageLabels = { passed: '已通过', current: '当前阶段', remediate: '待巩固', upcoming: '待学习' };
 const taskLabels = { ready: '待作答', processing: '批改中', completed: '已批改', partial: '批改未全部完成', failed: '批改待重试', unavailable: '内容不可用' };
@@ -235,7 +232,6 @@ export function LearningPathCanvas({ workspace, messages, conversationId, onOpen
   const locale = useLocale();
   const mobile = useIsMobile();
   const userId = useAuthStore(state => state.user?.id);
-  const queryClient = useQueryClient();
   const workbenchCitations = useContext(WorkbenchCitationContext);
   const { project, query, taskQuery, tasks, openingProject, busy, view, show, sidebar,
     completedStages, nextStage, allDone, act, ask, locateStage, openTask, backFromTask, prefill, refresh, setupSample } = workspace;
@@ -244,7 +240,6 @@ export function LearningPathCanvas({ workspace, messages, conversationId, onOpen
   const [highlightedStageKey, setHighlightedStageKey] = useState<string | null>(null);
   const [appliedStage, setAppliedStage] = useState<{ id: string }>();
   const [selection, setSelection] = useState<{ projectId: number; versionId: number; nodeId: string }>();
-  const [studySelection, setStudySelection] = useState<StudySelection>();
   const [fallbackNow] = useState(() => Date.now());
   const scroll = useRef<HTMLDivElement>(null);
   const returnScroll = useRef(0);
@@ -271,14 +266,12 @@ export function LearningPathCanvas({ workspace, messages, conversationId, onOpen
   const visibleKnowledge = proposal && proposalVersionId !== versionId ? proposalVersion.data : project?.knowledge;
   const visibleVersionId = proposal ? proposalVersionId : versionId;
   const buildId = visibleKnowledge?.builder?.build_id;
-  const study = KNOWLEDGE_MICRO_LESSONS_ENABLED && studySelection && studySelection.projectId === project?.project_id &&
-    studySelection.versionId === visibleVersionId ? studySelection : undefined;
   const needsLegacyDetails = sidebar.visible && (view.kind === 'path' || proposal) && visibleKnowledge?.nodes.some(node =>
     node.builder_atoms?.some(atom => atom.block_id == null));
   const buildDetail = useQuery({
     queryKey: queryKeys.knowledgeBuilder.detail(buildId ?? ''),
     queryFn: ({ signal }) => getKnowledgeBuildDetail(buildId!, signal),
-    enabled: !!buildId && (!!study || !!needsLegacyDetails),
+    enabled: !!buildId && !!needsLegacyDetails,
   });
   const tree = buildDetail.data;
   useEffect(() => {
@@ -410,10 +403,6 @@ export function LearningPathCanvas({ workspace, messages, conversationId, onOpen
   };
   const stages = project.plan.stages || [];
   const visibleStages = proposal ? pending.stages : stages;
-  const studyNode = study && visibleKnowledge?.nodes.find(item => item.id === study.nodeId);
-  const studyAtom = study && studyNode && stageAtoms(studyNode, tree).find(atom => atom.id === study.atomId);
-  const studyBlock = studyAtom && tree?.blocks.find(block => block.id === studyAtom.block_id &&
-    block.steps.some(step => step.step_atoms.some(item => item.atom === studyAtom.id)));
   const activeTasks = tasks.filter(task => task.is_current !== false);
   const diagnostics = tasks.filter(task => task.purpose === 'diagnostic' && (task.is_current !== false || task.exam_id));
   const assessed = tasks.filter(task => task.status !== 'unavailable' && task.exam_id && task.summary?.graded_count
@@ -595,9 +584,6 @@ export function LearningPathCanvas({ workspace, messages, conversationId, onOpen
                   </section>
                   {sidebar.visible && isOpen && visibleVersionId && structuredNodes.map(item => <LearningStageAtoms key={item.id}
                     node={item} multipleNodes={structuredNodes.length > 1} tree={tree}
-                    onMicroLesson={KNOWLEDGE_MICRO_LESSONS_ENABLED && buildId ? atomId => setStudySelection({
-                      projectId: project.project_id, versionId: visibleVersionId, stageId: stage.id, nodeId: item.id, atomId,
-                    }) : undefined}
                     onPractice={(atom, step) => ask(atomPracticePrompt(stage.title, step, atom),
                       { stage_id: stage.id, node_id: item.id, version_id: visibleVersionId })} />)}
                   {stage.task && <section><h4>{t('学习与练习')}</h4><MarkdownContent content={stage.task} /></section>}
@@ -681,22 +667,5 @@ export function LearningPathCanvas({ workspace, messages, conversationId, onOpen
           {t(plannedGoal ? '请小宇制定路径' : '告诉小宇学习目标')}<ArrowRight size={16} />
         </button>}
     </footer>}
-    {study && (studyAtom && studyBlock && tree ? <BlockStudyDialog
-      key={`${study.versionId}:${study.nodeId}:${study.atomId}`} tree={tree} block={studyBlock}
-      initialAtomId={studyAtom.id} project={project} inProjectWorkspace
-      learningActivity={{ stage_id: study.stageId, node_id: study.nodeId, version_id: study.versionId }}
-      onClose={() => setStudySelection(undefined)} onChanged={() => {
-        refresh();
-        void queryClient.invalidateQueries({ queryKey: queryKeys.knowledgeBuilder.detail(tree.id) });
-        void queryClient.invalidateQueries({ queryKey: ['knowledge-tree-public-assets', userId, tree.id] });
-      }} />
-      : <Dialog open onOpenChange={open => { if (!open) setStudySelection(undefined); }}>
-        <DialogContent aria-describedby={undefined}>
-          <DialogTitle>{t('微课件')}</DialogTitle>
-          {buildDetail.isPending ? <p role="status">{t('正在读取知识块…')}</p> : buildDetail.isError ?
-            <p role="alert">{t('知识块暂时无法读取。')} <button type="button" className="um-agent-button" onClick={() => void buildDetail.refetch()}>{t('重试')}</button></p>
-            : <p role="alert">{t('这个知识点在当前图谱中已不可用。')}</p>}
-        </DialogContent>
-      </Dialog>)}
   </section>;
 }

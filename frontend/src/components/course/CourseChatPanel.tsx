@@ -13,6 +13,7 @@ import { useAuthStore } from '@/store/useAuthStore';
 import type { ExperiencePreferences } from '@/store/useSystemStore';
 import { useAgentConversation, type Bot, type Message } from '@/hooks/useAgentConversation';
 import { CourseSidebarContext } from '@/components/WorkspaceContext';
+import { useMessageSelection } from '@/components/useMessageSelection';
 import { AgentReplyContext } from '@/pages/xiaoyu/visuals/agentReplyContext';
 import { InlineVisualCard } from '@/components/InlineVisualCard';
 import { ToolStepMessage } from '@/components/AgentStepCard';
@@ -72,7 +73,7 @@ function CourseChatSession({ courseId, videoRef, onSeek, mode, visible, onModeCh
   const floating = mode === 'floating';
   const { setBot, setInitialized, groupIntoSessions, setSessions, handleLoadSession,
     conversationId, input, setInput, messages, loading, queuedTexts, initialized, bindScrollPane, scrollToLatest, doSend,
-    handleReset, sessions, handleRefreshSessions,
+    handleReset, sessions, handleRefreshSessions, deleteMessages, syncFeedback,
     coursePosition, setCoursePosition } = useAgentConversation({
     courseId,
     initialConversationId: linkedConversation,
@@ -206,6 +207,7 @@ function CourseChatSession({ courseId, videoRef, onSeek, mode, visible, onModeCh
   }, [visible, initialized, recentTitle, courseId, conversationId, recordRecent]);
   const lastQuestion = messages.map(message => message.role).lastIndexOf('user');
   const visibleMessages = !floating || expanded ? messages : messages.slice(Math.max(0, lastQuestion));
+  const { selection, bar: selectionBar, exitOnBlank } = useMessageSelection(conversationId, visibleMessages, loading ? undefined : deleteMessages);
 
   return <div hidden={!visible} className="um-course-assistant" data-mode={mode} data-expanded={(floating && expanded) || undefined}>
     {floating && !open && <button ref={launcherRef} type="button" className="um-course-assistant-launcher" aria-label={t('打开小宇课程助手')} aria-expanded={false} onClick={() => setOpen(true)}>
@@ -234,8 +236,9 @@ function CourseChatSession({ courseId, videoRef, onSeek, mode, visible, onModeCh
     {loadError ? <div role="alert" className="um-course-chat-status"><p>{loadError}</p><button type="button" onClick={() => { setLoadError(''); setLoadVersion(version => version + 1); }}>{t('重新加载')}</button></div>
       : !initialized ? <p className="um-course-chat-status" role="status">{t('正在加载课程问答…')}</p>
       : <>
-        <AgentReplyContext.Provider value={{ onReply: send }}>
-          <div className="um-course-chat-messages" ref={bindScrollPane} aria-live="polite">
+        <AgentReplyContext.Provider value={{ onReply: send, selection,
+          quoteMessage: quote => { editDraft(quote + input); composerRef.current?.focus(); } }}>
+          <div className="um-course-chat-messages" ref={bindScrollPane} onClick={exitOnBlank} aria-live="polite">
             {!messages.length && <div className="um-course-chat-empty"><p>{t('哪里没听懂，直接问我')}</p>
               <div className="um-course-chat-suggestions"><button type="button" onClick={() => send(t('请解释一下这里的核心概念。'))}>{t('解释这一步')}</button><button type="button" onClick={() => send(t('结合这里的讲解，举一个简单的例子。'))}>{t('举个例子')}</button></div>
             </div>}
@@ -249,7 +252,7 @@ function CourseChatSession({ courseId, videoRef, onSeek, mode, visible, onModeCh
                 {anchor?.visual && message.role === 'user' && <CourseVisualPreview visual={anchor.visual} />}
                 {message.toolStep ? <ToolStepMessage step={message.toolStep} /> : <>
                   {(message.metadata?.dsh_cards as VisualData[] | undefined)?.map((visual, cardIndex) => <InlineVisualCard key={cardIndex} visual={visual} />)}
-                  <ChatBubble generatedImages native compact msg={message} isUser={message.role === 'user'} index={index} streaming={message.streaming} markdownComponents={courseCitationComponents(message.metadata?.course_context, courseId, onSeek)} />
+                  <ChatBubble generatedImages native compact onFeedbackSaved={syncFeedback} msg={message} isUser={message.role === 'user'} index={index} streaming={message.streaming} markdownComponents={courseCitationComponents(message.metadata?.course_context, courseId, onSeek)} />
                 </>}
                 {anchor?.start_seconds !== undefined && anchor.end_seconds !== undefined && message.role === 'assistant' && <button type="button" className="um-course-chat-source" onClick={() => onSeek(anchor.start_seconds!)}><Clock size={13} />{t('讲稿参考')} {formatDuration(anchor.start_seconds)}–{formatDuration(anchor.end_seconds)}</button>}
                 {anchor && message.role === 'assistant' && !message.toolStep && message.id && !message.streaming && <div className="um-course-chat-note">
@@ -266,7 +269,7 @@ function CourseChatSession({ courseId, videoRef, onSeek, mode, visible, onModeCh
         {draft?.error && <div className="um-course-visual-error" role="alert"><p>{draft.error}</p>
           {draft.textOnly ? <p>{t('已选择仅用讲稿提问。')}</p> : <button type="button" onClick={() => { if (draftRef.current) updateDraft({ ...draftRef.current, textOnly: true }); }}>{t('仅用讲稿提问')}</button>}
         </div>}
-        <form className="um-course-chat-composer" onSubmit={event => { event.preventDefault(); send(input, true); }}>
+        {selectionBar ?? <form className="um-course-chat-composer" onSubmit={event => { event.preventDefault(); send(input, true); }}>
           {input.trim() && <div className="um-course-chat-fragment"><span><Clock size={14} />{selectedPosition !== null
             ? t('已固定 {0}–{1}', { 0: formatDuration(Math.max(0, selectedPosition - 30)), 1: formatDuration(selectedPosition + 30) })
             : t('未选择提问片段')}</span>
@@ -279,7 +282,7 @@ function CourseChatSession({ courseId, videoRef, onSeek, mode, visible, onModeCh
             <div className="um-course-chat-send-row">
               <button type="submit" disabled={!input.trim() || (!draft?.visual && !draft?.textOnly)} aria-label={t('发送课程问题')}><ArrowUp size={18} /></button></div>
           </div>
-        </form>
+        </form>}
         {messages.length > 0 && <footer className="um-course-chat-footer">{floating && <button type="button" className="um-course-chat-details" onClick={() => setExpanded(value => !value)}>{expanded ? t('收起本次对话') : t('展开本次对话')}</button>}<button className="um-course-chat-new" type="button" disabled={loading} onClick={() => { updateDraft(null); draftTextRef.current = ''; setInput(''); handleReset(false); }}><ArrowCounterClockwise size={13} />{t('新对话')}</button></footer>}
       </>}
   </section>

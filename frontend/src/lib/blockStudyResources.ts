@@ -10,11 +10,3 @@ export function uniqueBlockSourceAlignments(alignments: readonly SourceAlignment
   }
   return [...bySlice.values()];
 }
-
-export function getBlockStudySourceScope(
-  alignments: readonly SourceAlignmentItem[], atomId: number | undefined, includeBlockFallback: boolean,
-) {
-  const focused = atomId === undefined ? alignments : alignments.filter(item => item.atom === null || item.atom === atomId);
-  const blockFallback = includeBlockFallback && focused.length === 0 && alignments.length > 0;
-  return { alignments: uniqueBlockSourceAlignments(blockFallback ? alignments : focused), blockFallback };
-}

@@ -659,11 +659,6 @@ LOGGING = {
             "level": "DEBUG",
             "propagate": False,
         },
-        "knowledge_builder.micro_lesson_service": {
-            "handlers": ["file_agent"],
-            "level": "INFO",
-            "propagate": True,
-        },
         "ai_assistant.services.tool_executor": {
             "handlers": ["console", "file_agent"],
             "level": "INFO",

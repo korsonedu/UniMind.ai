@@ -3,7 +3,6 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FullscreenBlock, KnowledgeBuilderGraph } from '@/components/KnowledgeBuilderGraph';
 import { setLocale } from '@/i18n';
-import { KNOWLEDGE_MICRO_LESSONS_ENABLED } from '@/lib/knowledgeBuilderApi';
 import { adaptKnowledgeTree } from '@/lib/knowledgeBuilderLayout';
 import type { KnowledgeTreeBuildDetail, TreeAtomPoint } from '@/types/knowledgeBuilder';
 
@@ -38,7 +37,7 @@ afterEach(() => {
 });
 
 describe('知识图谱的知识块对话入口', () => {
-  it('带学变式、微课进度和复查日程可以并存', () => {
+  it('带学变式、历史进度和复查日程可以并存', () => {
     render(<QueryClientProvider client={new QueryClient()}><KnowledgeBuilderGraph tree={tree} stageProgress={{ 10: {
       status: 'initial', completed_step_ids: [101], ulp: 'applied', ulp_review_due: true,
     } }} /></QueryClientProvider>);
@@ -105,7 +104,7 @@ describe('知识图谱的知识块对话入口', () => {
     expect(onOpenBlockChat).toHaveBeenLastCalledWith(...onOpenBlockChat.mock.calls[0]);
     expect(screen.queryByRole('dialog')).toBeNull();
 
-    fireEvent.click(openPreview().getByRole('button', { name: KNOWLEDGE_MICRO_LESSONS_ENABLED ? '微课件' : '资源与任务' }));
+    fireEvent.click(openPreview().getByRole('button', { name: '资源与任务' }));
     expect(onStudyBlock).toHaveBeenCalledWith(10, undefined);
   });
 

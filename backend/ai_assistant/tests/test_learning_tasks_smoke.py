@@ -107,6 +107,42 @@ class LearningTasksSmoke(APITestCase):
         self.assertFalse(UserQuestionStatus.objects.filter(user=self.user).exists())
         self.assertEqual(read_mastery_attempts(self.user, as_of=timezone.now()), [])
 
+    @patch('ai_assistant.services.learning_task_evidence.has_learning_feature', return_value=True)
+    def test_historical_round_keeps_each_rubric_and_deduplicates_across_versions(self, access):
+        from ai_assistant.services.facts.learning_tasks import task_states
+        from ai_assistant.services.state.knowledge.learning_continuity import formal_observations
+        self.version.snapshot['nodes'][0]['prerequisites'] = []
+        self.version.save(update_fields=['snapshot'])
+
+        def round_for(version, prompt):
+            self.state.plan['knowledge_path']['version_id'] = version.pk
+            self.state.save(update_fields=['plan'])
+            tasks = [create_task(self.project, {**self.arguments, 'version_id': version.pk, 'question_ids': [],
+                'definition': {'prompt': text, 'response_type': 'objective', 'reference_answer': 'A',
+                               'options': {'A': '自变量', 'B': '函数值'}, 'criteria': ['按标准答案比对。']}})
+                     for text in ('函数输入称为什么？', prompt)]
+            self.project.learning_events.create(kind='block_assessment', content={
+                'version_id': version.pk, 'node_id': 'domain', 'block_id': 7,
+                'items': [{'task_id': str(task.pk), 'membership_type': 'core'} for task in tasks]})
+            for task in reversed(tasks):
+                self.task = task
+                response = self.submit(answers=[{'question_id': 0, 'answer': 'A'}])
+                with patch('quizzes.ai_workflow._queue_experience_verification'), self.captureOnCommitCallbacks(execute=True):
+                    run_exam_grading(self.user.pk, response.data['exam_id'])
+
+        round_for(self.version, '函数中哪些量作为输入？')
+        new = LearningKnowledgeVersion.objects.create(knowledge_map=self.version.knowledge_map,
+            revision=2, snapshot=self.version.snapshot)
+        round_for(new, '哪一个量可以独立变化？')
+        rows, verified, _ = formal_observations(self.project, new.pk)
+        self.assertEqual((len(verified['events']), verified['repeated_questions']), (4, 1))
+        row, = rows
+        self.assertEqual(row['version_id'], self.version.pk)
+        self.assertTrue(row['question'].startswith('函数输入称为什么？'))
+        self.assertIn('第2题', row['rubric'])
+        summaries = [t['summary'] for t in task_states(self.project, self.state) if t['summary']]
+        self.assertEqual({summary['label_source'] for summary in summaries}, {'objective_answer_key'})
+
     def test_snapshot_scope_ownership_and_active_plan(self):
         with patch('ai_assistant.services.learning_tasks.has_learning_feature', return_value=False):
             self.assertEqual(task_data(self.task)['status'], 'unavailable')

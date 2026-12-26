@@ -1,4 +1,4 @@
-"""Block resources and question generation for owned project tasks."""
+"""Block resources for owned project tasks."""
 import hashlib
 import http.client
 import logging
@@ -15,26 +15,18 @@ from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied, ValidationError
 
 from ai_engine import config
-from ai_service import AIService
 from ai_assistant.models import LearningResource, LearningResourceVersion, ProjectSource
 from ai_assistant.services import learning_resources
 from ai_assistant.services.facts.workbench_parsers import clean_resource_excerpt
 from ai_assistant.services.learning_library import resource_data
-from core.utils import get_content_institution_id
-from quizzes.models import KnowledgePoint
-from quizzes.services.question_generator import QuestionGenerator
-from quizzes.services.question_normalizer import normalize_options, normalize_objective_answer
-from quizzes.services.single_generate_pipeline import _check_latex_integrity, _check_objective_integrity
-from .intake import _bank_question
 from .models import BlockResource, BlockStepAtom, KnowledgeTreeBuild, LearningBlock
-from .serializers import BlockResourceSerializer
 
 logger = logging.getLogger(__name__)
 _DEFAULT_PUBLIC_TEXT = learning_resources.public_text
 
 
 @transaction.atomic
-def ensure_block_learning_project(user, block, project_id=None, atom_id=None, *, assessment_only=False):
+def ensure_block_learning_project(user, block, project_id=None, atom_id=None):
     """Activate an owned graph learning path and optionally reuse its companion conversation."""
     from ai_assistant.models import ConversationProject, LearningKnowledgeVersion
 
@@ -43,15 +35,12 @@ def ensure_block_learning_project(user, block, project_id=None, atom_id=None, *,
     if block.materialization_status != LearningBlock.MaterializationStatus.READY:
         raise ValidationError('请等待知识块生成完成。')
     streaming = _is_streaming_block(block)
-    if (streaming or assessment_only) and block.build.project_id:
+    if streaming and block.build.project_id:
         if project_id and project_id != block.build.project_id:
             raise ValidationError('请在图谱所属项目中学习当前知识块。')
         project_id = block.build.project_id
     projects = ConversationProject.objects.filter(user=user)
-    if assessment_only and project_id is not None:
-        project = get_object_or_404(projects, pk=project_id)
-    else:
-        project = projects.filter(pk=project_id).first() if project_id else None
+    project = projects.filter(pk=project_id).first() if project_id else None
     if project is None:
         version_ids = list(LearningKnowledgeVersion.objects.filter(
             knowledge_map__user=user, snapshot__builder__build_id=str(block.build_id)).values_list('pk', flat=True))
@@ -65,8 +54,8 @@ def ensure_block_learning_project(user, block, project_id=None, atom_id=None, *,
             user=user, name=block.build.subject[:60],
             instructions=f'围绕《{block.build.subject}》知识结构图谱进行分步学习、概念速通与难点检验。')
 
-    state = _activate_block_learning_path(project, block, streaming=streaming, for_assessment=assessment_only)
-    bot, conversation = (None, None) if assessment_only else _ensure_companion(project, block, state)
+    state = _activate_block_learning_path(project, block, streaming=streaming)
+    bot, conversation = _ensure_companion(project, block, state)
     return {
         'project_id': project.pk,
         'conversation_id': str(conversation.conversation_id) if conversation else None,
@@ -104,28 +93,7 @@ def _is_streaming_block(block):
             or block.build.requirements.get('streaming_cold_start') is True)
 
 
-def ensure_block_assessment_path(user, block, project_id):
-    """Activate a graph already associated with the project before generating its assessment."""
-    from ai_assistant.models import ConversationProject, LearningKnowledgeVersion, ProjectLearning
-
-    streaming = _is_streaming_block(block)
-    if block.build.project_id not in (None, project_id) or (streaming and block.build.project_id is None):
-        return
-    get_user_model().objects.select_for_update(no_key=True).get(pk=user.pk)
-    project = get_object_or_404(ConversationProject, pk=project_id, user=user)
-    if block.build.project_id is None:
-        state = ProjectLearning.objects.select_for_update().filter(project=project).first()
-        if state is None:
-            return
-        plans = (state.plan, state.pending_plan.get('plan') or {})
-        version_ids = {(plan.get('knowledge_path') or {}).get('version_id') for plan in plans}
-        if not LearningKnowledgeVersion.objects.filter(pk__in=version_ids, knowledge_map__user=user,
-                snapshot__builder__build_id=str(block.build_id)).exists():
-            return
-    _activate_block_learning_path(project, block, streaming=streaming, for_assessment=True)
-
-
-def _activate_block_learning_path(project, block, *, streaming, for_assessment):
+def _activate_block_learning_path(project, block, *, streaming):
     from ai_assistant.models import ConversationProject, LearningKnowledgeVersion, ProjectLearning
     from ai_assistant.services.learning_knowledge import knowledge_operation
     from ai_assistant.services.project_learning import change_learning
@@ -155,14 +123,11 @@ def _activate_block_learning_path(project, block, *, streaming, for_assessment):
             node['id'] in stage.get('knowledge_nodes', []) for stage in state.plan.get('stages', []))
         for node in version.snapshot.get('nodes', []))
     needs_activation = state.status != 'active' or not included
-    if streaming and (not for_assessment or needs_activation):
+    if streaming:
         from ai_assistant.services.state.knowledge.knowledge_build_path import sync_streaming_project_path
 
         sync_streaming_project_path(build, activate=True)
         state.refresh_from_db()
-        if state.status != 'active' and for_assessment:
-            change_learning(project, {'action': 'resume', 'revision': state.revision})
-            state.refresh_from_db()
     elif needs_activation:
         target_block_ids = list(block.build.blocks.filter(materialization_status=LearningBlock.MaterializationStatus.READY)
                                 .values_list('pk', flat=True)[:26])
@@ -466,76 +431,8 @@ def auto_discover_block_resources(user, block, request=None, atom_id=None, max_m
     return mounted
 
 
-def _hash(stem):
-    return hashlib.sha256(_normalized(stem).encode()).hexdigest()
-
-
-def _knowledge_points(user, assignments):
-    return {kp.name: kp for kp in KnowledgePoint.objects.filter(
-        institution_id=get_content_institution_id(user), name__in=[row.atom.name for row in assignments]).order_by('-pk')}
-
-
-def _clean_question(raw, q_type):
-    if raw.get('q_type', q_type) != q_type:
-        return None
-    stem = str(raw.get('stem') or raw.get('question') or raw.get('text') or '').strip()
-    if not stem:
-        return None
-    options = normalize_options(raw.get('options')) if q_type == 'objective' else {}
-    answer = normalize_objective_answer(raw.get('correct_answer') or raw.get('answer'), options) if options else str(raw.get('correct_answer') or raw.get('answer') or '')
-    grading_points = raw.get('grading_points') or ''
-    if isinstance(grading_points, list):
-        grading_points = '；'.join(str(point) for point in grading_points)
-    rubric = raw.get('rubric') or []
-    if q_type == 'subjective' and grading_points and not rubric:
-        points = [point.strip() for point in re.split(r'[；;\n]', grading_points) if point.strip()]
-        rubric = [{'point': point, 'score': 10 / len(points)} for point in points]
-    item = dict(stem=stem, q_type=q_type, options=options, correct_answer=answer,
-                explanation=str(raw.get('explanation') or raw.get('analysis') or ''),
-                grading_points=grading_points, rubric=rubric,
-                subjective_type=raw.get('subjective_type') or 'short', question_id=raw.get('question_id'))
-    if q_type == 'objective':
-        # The existing checker expects ABCD; two-choice judgement questions are valid too.
-        actual = {key: value for key, value in options.items() if value}
-        if len(actual) not in (2, 4) or answer not in actual or len(set(actual.values())) != len(actual):
-            return None
-        if _check_objective_integrity(item) and len(actual) != 2:
-            return None
-        item['options'] = actual
-    elif item['subjective_type'] not in ('calculate', 'short') or not answer or not item['grading_points'] or not item['rubric']:
-        return None
-    if _check_latex_integrity(' '.join([stem, answer, *options.values(), item['explanation'], str(item['grading_points']), str(item['rubric'])])):
-        return None
-    return item
-
-
-def _generate_question(row, block, q_type, seen, source_context='', *, before_retry=None):
-    atom = row.atom
-    if config.model_provider_configured('quizzes.bulk_generate'):
-        description = (f'所属学习块：{block.short_title}；掌握目标：{atom.goal_statement}；认知层级：{atom.cognitive_level}；'
-                       f'核心要素：{"、".join(atom.key_elements)}；常见误区（请用作干扰项）：{"、".join(atom.common_misconceptions)}；'
-                       f'本轮出题标识：{uuid4().hex}。请创作新的情境和题干。')
-        if q_type == 'subjective':
-            description += '请生成进阶简答或计算题，围绕核心机制或公式推导，必须包含 grading_points 和 rubric。'
-        if source_context:
-            description += f'\n当前项目实际保存的参考摘录（摘要不代表完整原文，不能虚构字幕或出处）：\n{source_context}'
-        try:
-            generated = QuestionGenerator(AIService)._request_bulk_generate_once(
-                [{'id': atom.pk, 'code': atom.code, 'name': atom.name, 'description': description}],
-                1, ['objective'] if q_type == 'objective' else ['subjective:short', 'subjective:calculate'],
-                'normal' if q_type == 'objective' else 'hard', '', before_retry=before_retry)
-            for raw in generated:
-                item = _clean_question(raw, q_type)
-                if item and _hash(item['stem']) not in seen:
-                    return item
-        except Exception:
-            logger.exception('Block task generation failed')
-    raise ValidationError('暂时未能生成有效的新题，未创建检测或学习证据。请稍后重试。')
-
-
 @transaction.atomic
 def attach_project_resource(user, block, project_id, resource_id, request):
-    from django.shortcuts import get_object_or_404
     from ai_assistant.models import ConversationProject, ProjectLearning
     from ai_assistant.services.learning_library import resource_operation
     project = get_object_or_404(ConversationProject, pk=project_id, user=user)
