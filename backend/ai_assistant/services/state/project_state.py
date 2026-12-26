@@ -276,7 +276,7 @@ def learning_data(project, language='zh-CN', *, current_message=None, memory_rea
 
             deadline = state.plan.get('deadline') if state.planning_enabled else None
             for block_id, progress in teaching_progress(project, build_id, deadline).items():
-                stage_progress.setdefault(block_id, progress)
+                stage_progress[block_id] = {**progress, **stage_progress.get(block_id, {})}
         if stage_progress:
             data['stage_progress'] = stage_progress
     if memory_read is not None:

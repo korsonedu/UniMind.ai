@@ -160,7 +160,6 @@ export function TreePublicAssetModal({ tree, onClose, onChanged }: Props) {
       queryClient.invalidateQueries({ queryKey: sourcesKey }),
       queryClient.invalidateQueries({ queryKey: legacyKey }),
       queryClient.invalidateQueries({ queryKey: ['knowledge-block-resources', userId, tree.id] }),
-      queryClient.invalidateQueries({ queryKey: ['knowledge-atom-micro-lesson', userId, tree.id] }),
     ]);
   };
 

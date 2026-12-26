@@ -3,7 +3,7 @@ import { useDeferredDelete } from '@/components/ui/use-deferred-delete';
 import { CopyButton } from '@/components/ui/copy-button';
 import { useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowLeft, ArrowUpRight, BookOpenText, Cards, ClipboardText, Copy, Exam, Files, FileText, ListBullets, NotePencil, Sparkle, Trash, TreeStructure } from '@phosphor-icons/react';
+import { ArrowLeft, ArrowUpRight, Cards, Copy, Exam, Files, ListBullets, NotePencil, Sparkle, Trash, TreeStructure } from '@phosphor-icons/react';
 import { toast } from 'sonner';
 import { t } from '@/i18n';
 import { MarkdownContent } from '@/components/MarkdownContent';
@@ -29,11 +29,8 @@ import { WorkbenchCitationContext, workbenchCitationMarkdown } from './workbench
 
 const creationCards = [
   { kind: 'flashcards', icon: Cards, title: '记忆闪卡', description: '翻转问答闪卡，标记掌握情况' },
-  { kind: 'quiz', icon: ClipboardText, title: '出题自测', description: '围绕已选资料出题，提交后查看判分和解析' },
-  { kind: 'study_guide', icon: BookOpenText, title: '资料导读', description: '提炼主线问题、概念词典与阅读脉络' },
-  { kind: 'briefing', icon: FileText, title: '精华简报', description: '合并课件与讲稿，去重后生成考前串讲讲义' },
 ] as const;
-const studioKindTitle = (kind: StudioKind) => kind === 'faq' ? '核心问答' : creationCards.find(card => card.kind === kind)!.title;
+const studioKindTitle = (kind: StudioKind) => ({ flashcards: '记忆闪卡', quiz: '出题自测', study_guide: '资料导读', briefing: '精华简报', faq: '核心问答' })[kind];
 
 type StudioView = { kind: 'knowledge-tree' } | { kind: 'artifact'; id: string };
 
@@ -127,7 +124,7 @@ export function WorkbenchStudioPane({ projectId, sources, selected, motherTrees,
   };
   const generateHint = selected.length ? undefined : t('请在资料源中勾选至少一份已就绪的资料。');
   const error = (cause: unknown, fallback: string) => toast.error(normalizeApiError(cause, fallback).message);
-  const generate = (kind: StudioKind, opener?: HTMLButtonElement) => {
+  const generate = (kind: 'flashcards', opener?: HTMLButtonElement) => {
     if (generateHint || studio.generate.isPending) return;
     if (opener) setCreatedArtifactId(undefined);
     studio.generate.mutate({ kind, sourceIds: selected.map(source => source.id) }, {
@@ -181,16 +178,15 @@ export function WorkbenchStudioPane({ projectId, sources, selected, motherTrees,
         {artifact.status === 'generating' ? <p role="status" className="um-wb-muted">{t('正在生成…')}</p>
           : artifact.status === 'failed' ? <div className="um-wb-note-editor">
             <p className="um-wb-error" role="alert">{artifact.error_message}</p>
-            <span title={generateHint}><button type="button" className="um-agent-button" disabled={!!generateHint || studio.generate.isPending}
-              onClick={() => generate(artifact.kind)}>{t('重新生成')}</button></span>
+            {artifact.kind === 'flashcards' && <span title={generateHint}><button type="button" className="um-agent-button" disabled={!!generateHint || studio.generate.isPending}
+              onClick={() => generate('flashcards')}>{t('重新生成')}</button></span>}
           </div> : artifact.kind === 'flashcards' ? <FlashcardDeckView key={artifact.id}
             cards={artifact.structured_payload.cards} citations={artifact.citations} {...citationContext} saving={busy}
             onRate={(cardId, mastery) => studio.rate.mutate({ id: artifact.id, cardId, mastery }, {
               onError: cause => error(cause, '掌握状态未保存，请重试。'),
             })} /> : artifact.kind === 'quiz' ? <StudioQuizView key={artifact.id}
-            questions={artifact.structured_payload.questions} attempt={artifact.structured_payload.latest_attempt}
             submitting={busy} submissionFailed={studio.submitQuiz.isError && studio.submitQuiz.variables?.id === artifact.id}
-            generating={studio.generate.isPending} generateHint={generateHint} {...citationContext}
+            questions={artifact.structured_payload.questions} attempt={artifact.structured_payload.latest_attempt} {...citationContext}
             onSubmit={async answers => {
               try {
                 await studio.submitQuiz.mutateAsync({ id: artifact.id, answers });
@@ -200,7 +196,7 @@ export function WorkbenchStudioPane({ projectId, sources, selected, motherTrees,
                 error(cause, '自测提交失败，请重试。');
                 return false;
               }
-            }} onGenerate={() => generate('quiz')} /> : <>
+            }} /> : <>
             <div className="um-wb-studio-tools">
               {linkedNote.data && noteButtonStatus !== 'loading' && noteButtonStatus !== 'success'
                 ? <Link to={`/notes/${linkedNote.data.id}`} className="um-agent-button">{t('打开个人笔记')}<ArrowUpRight size={14} /></Link>
@@ -242,7 +238,7 @@ export function WorkbenchStudioPane({ projectId, sources, selected, motherTrees,
             <button type="button" onClick={onChooseSources}>
               <Files size={20} weight="duotone" aria-hidden="true" />
               <strong>{sources.length ? t('选择资料') : t('添加资料')}</strong>
-              <small data-progress>{t('生成闪卡、自测等')}</small>
+              <small data-progress>{t('生成记忆闪卡')}</small>
             </button>
           </div> : creationCards.map(({ kind, title, description, icon: Icon }) => <div key={kind} title={generateHint} className="um-wb-studio-action">
             <MorphButton id={`${id}-tool-${kind}`} type="button" className="um-wb-generate-button"

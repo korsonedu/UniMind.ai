@@ -14,7 +14,7 @@ from ai_assistant.services.facts.workbench_parsers import clean_resource_excerpt
 from ai_engine import config
 from users.workspaces.identity import learner_identity
 from . import prompts, source_corpus
-from .models import AtomMicroLesson, BlockStepAtom, KnowledgeTreeBuild, LearningBlock, SourceAlignment
+from .models import BlockStepAtom, KnowledgeTreeBuild, LearningBlock, SourceAlignment
 
 logger = logging.getLogger(__name__)
 
@@ -22,13 +22,6 @@ ALIGN_BATCH_SIZE = 28
 DEFAULT_CONFIDENCE_THRESHOLD = 0.55
 MAX_ALIGNMENTS_PER_ATOM = 2
 MOTHER_TREE_EVIDENCE_REASON = '知识母树引用'
-
-
-def mark_lessons_for_new_evidence(build: KnowledgeTreeBuild, atom_ids: set[int]) -> None:
-    if atom_ids:
-        AtomMicroLesson.objects.filter(build=build, atom_id__in=atom_ids).update(
-            needs_refresh=True, stale_reason='new_source_aligned',
-        )
 
 
 def api_source_kind(source: ProjectSource) -> str:
@@ -436,8 +429,6 @@ def align_project_source(
             source_rows.exclude(pk__in=suggestions.values('pk')).values_list('block_id', 'atom_id', 'source_node_id')
         )
         prior_suggestions = {(row.block_id, row.atom_id, row.source_node_id): row for row in suggestions}
-        prior_chunks = set(source_rows.values_list('atom_id', 'source_chunk_id'))
-        affected_atoms = set()
 
         for code, candidates in per_atom_best.items():
             block, atom = atom_meta_by_code[code]
@@ -483,11 +474,8 @@ def align_project_source(
                         build=build, project_source=source, block=block, atom=atom, source_node_id=nid, **fields,
                     )
                     created_count += 1
-                if chunk is not None and (atom.pk, chunk.pk) not in prior_chunks:
-                    affected_atoms.add(atom.pk)
 
         suggestions.filter(pk__in=[row.pk for row in prior_suggestions.values()]).delete()
-        mark_lessons_for_new_evidence(build, affected_atoms)
 
     all_rows = list(build_alignments(build).filter(project_source=source))
     return {

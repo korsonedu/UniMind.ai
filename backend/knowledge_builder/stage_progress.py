@@ -4,8 +4,6 @@ from collections import defaultdict
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
-from ai_assistant.models import ProjectLearningEvent, ProjectLearningTask
-
 from .block_retention import ASSESSMENT_REVIEW_EVENT
 from .models import AtomMicroLesson, BlockStepAtom, KnowledgeTreeBuild, LearningBlock
 from .stage_registry import normalize_cached_stages
@@ -55,30 +53,6 @@ def _completed_steps(lessons, assignment_by_atom):
             if script and has_complete_lesson_evidence(script['stages'], evidence):
                 steps[assignment.step.block_id].add(assignment.step_id)
     return steps
-
-
-def has_started_atom(user, build, atom):
-    """Find persisted learning by this user across the atom's lesson versions."""
-    events = ProjectLearningEvent.objects.filter(project__user=user, content__build_id=str(build.pk))
-    if events.filter(kind__in=(LESSON_EVENT, REVIEW_EVENT), content__atom_id=atom.pk).exists():
-        return True
-
-    if build.created_by_id == user.pk:
-        for key in ('quick_check_first_try_passes', 'quick_check_first_try_misses', 'fast_forward_observations'):
-            for attempt in build.learner_signal.get(key, []):
-                observation = attempt.rsplit('@', 1)[0] if key.startswith('quick_check') else attempt
-                if observation.split(':', 2)[2:] == [atom.code]:
-                    return True
-
-    task_ids = [
-        item['task_id']
-        for items in events.filter(kind='block_assessment').values_list('content__items', flat=True)
-        for item in items
-        if item['atom_id'] == atom.pk
-    ]
-    return bool(task_ids) and ProjectLearningTask.objects.filter(
-        pk__in=task_ids, project__user=user, exam__user=user,
-    ).exists()
 
 
 def project_stage_progress(project):

@@ -20,7 +20,7 @@ import { learningComposerId, useLearningWorkspace } from '@/components/LearningW
 import { ArrowLeft, ArrowRight, Spinner, NotePencil, Target, CalendarCheck, CheckCircle, ChartBar, BookOpen, Lightbulb, ChatCircleText, Brain, Stethoscope, WarningCircle, PlayCircle, ClockCounterClockwise, X, Graph } from '@phosphor-icons/react';
 import AgentChatLayout, { type AgentChatLayoutProps, type ChatComposerControls } from '@/components/AgentChatLayout';
 import NativeSessionSidebar, { type ProjectSidebarNavigation } from '@/components/NativeSessionSidebar';
-import { NotesSidebarContext, ProjectChatSidebarContext, useNotesSidebarAvailability, WorkbenchSidebarContext, WorkspaceFocusContext } from '@/components/WorkspaceContext';
+import { NotesSidebarContext, ProjectChatSidebarContext, useNotesSidebarAvailability, WorkbenchSidebarContext } from '@/components/WorkspaceContext';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useXiaoYuChat } from './xiaoyu/xiaoYuChatContext';
 import { XiaoYuFloating } from './xiaoyu/XiaoYuFloating';
@@ -42,18 +42,8 @@ import { graphMessageNotes, saveGraphExcerpt, startGraphDrag, type GraphExcerpt 
 import { ProjectKnowledgeGraph } from '@/components/ProjectKnowledgeGraph';
 import type { GraphNavigation, KnowledgeGraphReturn } from '@/components/KnowledgeBuilderGraph';
 import { getProjectGraphState, useProjectKnowledgeBuild } from '@/lib/projectKnowledgeGraph';
-import { ProjectBlockChatHeader, ProjectBlockGrowthStatus } from '@/components/ProjectBlockChatHeader';
-import { ProjectBlockOnboarding } from '@/components/ProjectBlockOnboarding';
-import { useBlockExplanation } from '@/components/useBlockExplanation';
-import { ProjectBlockLesson } from '@/components/ProjectBlockLesson';
-import { ZenBlockAssessment } from '@/components/ZenBlockAssessment';
-import { useProjectBlockStages } from '@/components/stages/useProjectBlockStages';
-import { useLearnerLevel } from '@/components/stages/useLearnerLevel';
-import { useAtomMicroLessonGeneration, useAtomMicroLessonQuery } from '@/hooks/useAtomMicroLesson';
-import { useZenBlockAssessment } from '@/hooks/useZenBlockAssessment';
-import { getBlockStudySteps, nextIncompleteStudyStep, preferredStudyEntry } from '@/lib/blockStudySteps';
-import { atomMicroLessonQueryKey, getAtomMicroLesson, hasAtomMicroLessonScaffold, listTreeSources, zenMicroLessonStyle } from '@/lib/knowledgeBuilderApi';
-import type { LearnerLevel } from '@/types/knowledgeBuilder';
+import { ProjectBlockGrowthStatus } from '@/components/ProjectBlockChatHeader';
+import { listTreeSources } from '@/lib/knowledgeBuilderApi';
 import { ProjectKnowledgeIntake, type IntakeChoices } from '@/components/ProjectKnowledgeIntake';
 import { workbenchGraphBuildId, useWorkbenchMotherTrees } from '@/lib/workbenchMotherTree';
 import { adaptKnowledgeTree, computeColumnLayout, deriveBlockStates, graphChapters, type AdaptedBlock } from '@/lib/knowledgeBuilderLayout';
@@ -297,13 +287,6 @@ type KnowledgeCanvas =
   | { kind: 'graph'; buildId?: string }
   | { kind: 'intake'; request: number; initialBuild?: ProjectMotherTreeSummary };
 
-type BlockStreamProgress = {
-  activeStepIndex: number;
-  completedStepIndices: ReadonlySet<number>;
-  skippedStepIndices: ReadonlySet<number>;
-  mastery: boolean;
-};
-
 function XiaoYuWorkspace({ workbenchProjectId, preferredView, selectView, openProjectGraph, deleteReflow }: ProjectNavigationActions & {
   workbenchProjectId: number | null;
   preferredView?: WorkbenchView;
@@ -313,7 +296,6 @@ function XiaoYuWorkspace({ workbenchProjectId, preferredView, selectView, openPr
   const sidebar = useContext(WorkbenchSidebarContext);
   const { visible: chatVisible, open: openChatSidebar } = useContext(ProjectChatSidebarContext);
   const { open: notesVisible } = useContext(NotesSidebarContext);
-  const { setActive: setFocusActive, navigationOpen, setNavigationOpen } = useContext(WorkspaceFocusContext);
   const isMobile = useIsMobile();
   const { open: openSidebar, close: closeSidebar } = sidebar;
   const inWorkbench = workbenchProjectId !== null;
@@ -343,8 +325,6 @@ function XiaoYuWorkspace({ workbenchProjectId, preferredView, selectView, openPr
   const buildId = knowledgeCanvas.kind === 'graph' ? knowledgeCanvas.buildId ?? defaultBuildId : defaultBuildId;
   const graph = useProjectKnowledgeBuild(buildId);
   const tree = graph.data;
-  const interest = isInterestLearning(tree);
-  const learnerLevel = useLearnerLevel(projectId, userId, tree?.requirements.learner_level);
   const streamingProjectStatus = tree?.project_id === projectId && (tree.status === 'STREAMING'
     || (tree.status === 'COMPLETED' && tree.requirements.streaming_cold_start === true)) ? tree.status : undefined;
   const alignmentWatch = streamingProjectStatus === 'COMPLETED' && tree?.completed_at && tree.source_ids.length
@@ -373,6 +353,7 @@ function XiaoYuWorkspace({ workbenchProjectId, preferredView, selectView, openPr
   const stages = usesProjectPlan ? project?.plan.stages : undefined;
   const graphState = useMemo(() => getProjectGraphState(knowledge, stages), [knowledge, stages]);
   const blocks = adapted?.blocks;
+  const interest = isInterestLearning(tree);
   const stageProgressByBlock = project?.stage_progress;
   const progress = useMemo(() => adapted &&
     deriveBlockStates(adapted.blocks, adapted.edges, graphState.blockProgress, stageProgressByBlock, interest),
@@ -396,143 +377,10 @@ function XiaoYuWorkspace({ workbenchProjectId, preferredView, selectView, openPr
   const legacyBlockId = !boundBlockId && projectViewMode === 'chat' ? matches.bySession.get(chat.activeSessionId ?? -1) : undefined;
   const legacySession = legacyBlockId === undefined ? undefined : matches.byBlock.get(legacyBlockId);
   const activeBlock = projectViewMode === 'chat' && boundBlockId !== undefined ? adapted?.blockById.get(boundBlockId) : undefined;
-  const focusActive = !!activeBlock;
-  useLayoutEffect(() => {
-    if (!focusActive) return;
-    setFocusActive(true);
-    return () => setFocusActive(false);
-  }, [focusActive, setFocusActive]);
   const activeBlockId = activeBlock?.id;
-  const learningBlock = activeBlock && tree?.blocks.find(block => block.id === activeBlock.id);
-  const blockProgress = activeBlock && progress?.get(activeBlock.id);
   const successors = new Set(activeBlock && adapted?.edges.filter(edge => edge.isRetained && edge.from === activeBlock.id).map(edge => edge.to));
   const nextBlocks = adapted?.blocks.filter(block => successors.has(block.id) && block.id !== activeBlockId
     && block.materializationStatus === 'ready' && progress?.get(block.id)?.status !== 'completed') ?? [];
-  const [streamProgress, setStreamProgress] = useState<Partial<Record<string, BlockStreamProgress>>>({});
-  const streamKey = tree && activeBlock ? `${tree.id}:${activeBlock.id}` : undefined;
-  const savedStream = streamKey ? streamProgress[streamKey] : undefined;
-  const totalSteps = activeBlock?.steps.length ?? 0;
-  const assessmentPassed = !interest && activeBlockId !== undefined && graphState.blockProgress[activeBlockId] === 'supported';
-  const persistedStepIds = new Set(activeBlockId === undefined ? [] : stageProgressByBlock?.[activeBlockId]?.completed_step_ids);
-  const completedStepIndices = new Set([
-    ...(activeBlock?.steps.flatMap((step, index) => assessmentPassed || persistedStepIds.has(step.id) ? [index] : []) ?? []),
-    ...(savedStream?.completedStepIndices ?? []),
-  ]);
-  const skippedStepIndices = new Set([...(savedStream?.skippedStepIndices ?? [])].filter(index => !completedStepIndices.has(index)));
-  const firstIncompleteStep = activeBlock?.steps.findIndex((_, index) => !completedStepIndices.has(index)) ?? -1;
-  const lastStepIndex = Math.max(0, totalSteps - 1);
-  const activeStepIndex = Math.min(savedStream?.activeStepIndex ?? (firstIncompleteStep >= 0 ? firstIncompleteStep : lastStepIndex), lastStepIndex);
-  const completedInteractiveBlock = totalSteps > 0 && activeBlock?.steps.every(step => persistedStepIds.has(step.id));
-  const mastery = savedStream?.mastery ?? (totalSteps > 0 && completedStepIndices.size === totalSteps);
-  // Keep the lesson in view while a successful save refreshes the persisted step list.
-  if (project && streamKey && !savedStream && totalSteps > 0) {
-    setStreamProgress(previous => ({ ...previous, [streamKey]: {
-      activeStepIndex, completedStepIndices: new Set(), skippedStepIndices: new Set(), mastery,
-    } }));
-  }
-  const [assessmentEntry, setAssessmentEntry] = useState<{ key: string; atomId?: number; skippedLearning: boolean; retest: boolean }>();
-  const [retestBlockKey, setRetestBlockKey] = useState<string>();
-  const [remediation, setRemediation] = useState<{ key: string; atomId: number; token: number }>();
-  const remediationSequence = useRef(0);
-  if (assessmentEntry && assessmentEntry.key !== streamKey) setAssessmentEntry(undefined);
-  if (remediation && remediation.key !== streamKey) setRemediation(undefined);
-  const mode = !interest && assessmentEntry && assessmentEntry.key === streamKey ? 'assessment' : 'learning';
-  const assessment = useZenBlockAssessment(tree && learningBlock && project ? {
-    tree, block: learningBlock, project, projectId, enabled: mode === 'assessment',
-    atomId: assessmentEntry?.atomId, skippedLearning: assessmentEntry?.skippedLearning, retest: assessmentEntry?.retest,
-  } : undefined);
-  const studyGroups = tree && learningBlock ? getBlockStudySteps(learningBlock, tree.atoms) : [];
-  const [selectedAtomsByBlock, setSelectedAtomsByBlock] = useState<Record<string, Record<number, number>>>({});
-  const [reviewFocus, setReviewFocus] = useState<{ blockId: number; atomId?: number }>();
-  if (reviewFocus && reviewFocus.blockId !== activeBlockId) setReviewFocus(undefined);
-  const selectedAtoms = (streamKey && selectedAtomsByBlock[streamKey]) || {};
-  const selectAtom = (stepId: number, atomId: number) => {
-    if (!streamKey) return;
-    setSelectedAtomsByBlock(previous => ({
-      ...previous,
-      [streamKey]: { ...previous[streamKey], [stepId]: atomId },
-    }));
-  };
-  const reviewAtomId = interest ? undefined : reviewFocus && reviewFocus.blockId === activeBlockId ? reviewFocus.atomId
-    : activeBlockId === undefined ? undefined : stageProgressByBlock?.[activeBlockId]?.review_atom_id;
-  const reviewGroup = reviewAtomId === undefined ? undefined : studyGroups.find(group =>
-    group.entries.some(entry => entry.atom.id === reviewAtomId));
-  const studyGroup = reviewGroup ?? studyGroups[activeStepIndex];
-  const stageEntry = studyGroup && (studyGroup.entries.find(entry => entry.atom.id === (reviewGroup ? reviewAtomId : selectedAtoms[studyGroup.step.id]))
-    ?? preferredStudyEntry(studyGroup.entries));
-  const atomId = stageEntry?.atom.id;
-  const lessonBuildId = tree?.id;
-  const lessonScope = lessonBuildId && atomId !== undefined ? `${lessonBuildId}:${atomId}` : undefined;
-  const [scaffoldScope, setScaffoldScope] = useState<string>();
-  const requireScaffold = learnerLevel.level === 'novice' && lessonScope !== undefined && scaffoldScope === lessonScope;
-  function selectLearnerLevel(next: LearnerLevel, reason?: 'terms' | 'confused') {
-    if (next === learnerLevel.level) return;
-    setScaffoldScope(next === 'novice' ? lessonScope : undefined);
-    learnerLevel.selectLevel(next, reason);
-  }
-  const lessonStyle = zenMicroLessonStyle(tree);
-  const stageLesson = useAtomMicroLessonQuery(userId, lessonBuildId, atomId, learnerLevel.level, lessonStyle, !!tree);
-  const { generate: generateStageLesson, generating, generationFailed } =
-    useAtomMicroLessonGeneration(userId, lessonBuildId, atomId, learnerLevel.level, lessonStyle);
-  const stageLessonGenerating = generating || stageLesson.polling;
-  const stageLessonResponse = stageLesson.lesson;
-  const reviewLessonMissing = !!reviewGroup && stageLessonResponse?.exists === false
-    && stageLessonResponse.status !== 'generating' && stageLessonResponse.status !== 'failed' && !stageLesson.isError;
-  useEffect(() => {
-    if (mode === 'learning' && reviewLessonMissing && !generationFailed && !stageLessonGenerating) generateStageLesson(false);
-  }, [generateStageLesson, generationFailed, mode, reviewLessonMissing, stageLessonGenerating]);
-
-  useEffect(() => {
-    if (!lessonBuildId || atomId === undefined || learnerLevel.level !== 'review' || stageLesson.data?.learner_level !== 'review') return;
-    void client.prefetchQuery({
-      queryKey: atomMicroLessonQueryKey(userId, lessonBuildId, atomId, 'novice', lessonStyle),
-      queryFn: ({ signal }) => getAtomMicroLesson(lessonBuildId, atomId, signal, 'novice', lessonStyle),
-      staleTime: 60_000,
-    });
-  }, [atomId, client, learnerLevel.level, lessonBuildId, lessonStyle, stageLesson.data?.learner_level, userId]);
-  const interactive = useProjectBlockStages({
-    userId, treeId: tree?.id, blockId: activeBlockId, projectId, atomId,
-    lesson: stageLessonResponse?.prefer_micro_lesson_view
-      || (requireScaffold && !stageLessonResponse?.upgrade_available && !hasAtomMicroLessonScaffold(stageLessonResponse))
-      ? undefined : stageLessonResponse,
-    learnerLevel: learnerLevel.level,
-    interest, waitForReview: !!reviewGroup,
-    restartToken: remediation && remediation.key === streamKey && remediation.atomId === atomId ? remediation.token : undefined,
-  });
-  if (reviewGroup && activeBlockId !== undefined && interactive && !interactive.closedBook) {
-    setReviewFocus({ blockId: activeBlockId });
-  }
-  const archivedPitfalls = [...new Map(
-    [...(interactive?.pitfalls ?? []), ...assessment.pitfalls].map(pitfall => [pitfall.id, pitfall]),
-  ).values()];
-  const loadingReviewLesson = !!reviewGroup && !interactive && (stageLesson.isPending || stageLessonGenerating
-    || (reviewLessonMissing && !generationFailed));
-  const reviewLessonFailed = !!reviewGroup && (stageLesson.isError || generationFailed || stageLessonResponse?.status === 'failed');
-  const closedBook = mode === 'learning' && (loadingReviewLesson || !!interactive?.closedBook);
-  const interactiveLesson = mastery && (interest || completedInteractiveBlock) && !closedBook ? undefined : interactive;
-  const explanation = useBlockExplanation(
-    mode === 'learning' && !closedBook ? learningBlock : undefined, chat.conversationId, chat.messages,
-    stageLessonResponse?.experiments_available === true,
-  );
-  const onStepChange = (index: number, { complete, skip, finish = false }: {
-    complete?: number; skip?: number; finish?: boolean;
-  } = {}) => {
-    if (!streamKey || index < 0 || index >= totalSteps) return;
-    explanation.close();
-    setStreamProgress(previous => {
-      const current = previous[streamKey];
-      const completed = new Set(current?.completedStepIndices);
-      const skipped = new Set(current?.skippedStepIndices);
-      if (complete !== undefined) {
-        completed.add(complete);
-        skipped.delete(complete);
-      }
-      if (skip !== undefined && !completedStepIndices.has(skip)) skipped.add(skip);
-      return { ...previous, [streamKey]: {
-        activeStepIndex: index, completedStepIndices: completed, skippedStepIndices: skipped, mastery: finish,
-      } };
-    });
-  };
   const stageId = activeBlockId === undefined ? undefined : graphState.stageByBlock.get(activeBlockId);
   const versionId = project?.knowledge?.version_id;
   const blockVersionId = knowledge?.version_id;
@@ -628,7 +476,6 @@ function XiaoYuWorkspace({ workbenchProjectId, preferredView, selectView, openPr
     setGraphReturn(buildId && blockId !== undefined ? { buildId, blockId, nextBlockId: nextBlocks[0]?.id } : undefined);
     selectView(projectId, 'graph');
   };
-  const nextStudyStep = nextIncompleteStudyStep(studyGroups.length, activeStepIndex, completedStepIndices, skippedStepIndices);
   const openGraph = (buildId?: string) => {
     const target = buildId ?? defaultBuildId;
     setKnowledgeCanvas(current => current.kind === 'graph' && current.buildId === target
@@ -675,38 +522,6 @@ function XiaoYuWorkspace({ workbenchProjectId, preferredView, selectView, openPr
     const block = adapted?.blockById.get(id);
     if (block) void enterBlockChat(block);
   };
-  const openAssessment = (skippedLearning: boolean) => {
-    if (!streamKey || interest) return;
-    if (sidebar.view || workspace.sidebar.visible || notesVisible) sidebar.close();
-    if (navigationOpen) setNavigationOpen(false);
-    setAssessmentEntry({ key: streamKey, atomId, skippedLearning, retest: retestBlockKey === streamKey });
-    setRetestBlockKey(undefined);
-  };
-  const openStudyAtom = (targetAtomId?: number | null) => {
-    const index = studyGroups.findIndex(group => group.entries.some(entry => entry.atom.id === targetAtomId));
-    if (index === -1 || targetAtomId == null || activeBlockId === undefined) return;
-    setReviewFocus({ blockId: activeBlockId });
-    selectAtom(studyGroups[index].step.id, targetAtomId);
-    onStepChange(index);
-  };
-  const reviewAssessmentWeakness = (targetAtomId: number) => {
-    setAssessmentEntry(undefined);
-    if (!streamKey) return;
-    setRetestBlockKey(streamKey);
-    setRemediation({ key: streamKey, atomId: targetAtomId, token: ++remediationSequence.current });
-    openStudyAtom(targetAtomId);
-  };
-  const returnFromAssessment = async () => {
-    if (!tree) return;
-    const request = ++pendingBlockEntry.current;
-    await Promise.all([
-      client.invalidateQueries({ queryKey: learningKey(userId, projectId) }),
-      client.invalidateQueries({ queryKey: ['learning-tasks', userId, projectId] }),
-      client.invalidateQueries({ queryKey: queryKeys.knowledgeBuilder.detail(tree.id) }),
-      client.invalidateQueries({ queryKey: queryKeys.knowledgeBuilder.retention(userId, tree.id), refetchType: 'all' }),
-    ]);
-    if (request === pendingBlockEntry.current) showGraph();
-  };
   const canDropExcerpt = inWorkbench && !isMobile && projectViewMode === 'chat' && tree?.status === 'COMPLETED' && blocks?.length;
   const projectNavigation: ProjectSidebarNavigation | undefined = inWorkbench ? {
     projectId,
@@ -746,7 +561,6 @@ function XiaoYuWorkspace({ workbenchProjectId, preferredView, selectView, openPr
     void client.invalidateQueries({ queryKey: learningKey(userId, projectId) });
     void client.invalidateQueries({ queryKey: ['learning-knowledge-version', userId, projectId] });
     void client.invalidateQueries({ queryKey: ['knowledge-block-resources', userId] });
-    void client.invalidateQueries({ queryKey: ['knowledge-atom-micro-lesson', userId] });
   }, [alignedSources, buildId, client, projectId, userId]);
   const selected = selectedReadySources(query.data?.sources ?? []);
   const [anchor, setAnchor] = useState<SourceAnchor | null>(null);
@@ -767,7 +581,6 @@ function XiaoYuWorkspace({ workbenchProjectId, preferredView, selectView, openPr
     setAnchor(null);
     setAddSourceOpen(false);
     setLocatedFile(undefined);
-    setReviewFocus(undefined);
   }
   useLayoutEffect(() => () => {
     ++pendingBlockEntry.current;
@@ -779,16 +592,6 @@ function XiaoYuWorkspace({ workbenchProjectId, preferredView, selectView, openPr
     openSidebar('project-sources');
   };
   const resourcesOpen = chatVisible || !!sidebar.view || workspace.sidebar.visible || notesVisible;
-  useLayoutEffect(() => {
-    if (!closedBook) return;
-    setNavigationOpen(false);
-    if (resourcesOpen) closeSidebar();
-  }, [closedBook, closeSidebar, resourcesOpen, setNavigationOpen]);
-
-  const toggleResources = () => {
-    if (resourcesOpen) sidebar.close();
-    else openSources();
-  };
   function locateGraphSource(source: ProjectSourceList['sources'][number], target?: SourceAnchor) {
     setGraphSource({ id: source.id, title: source.title, blockId: target?.blockId,
       locate: next => setAnchor(target && target.blockId === next.blockId ? target : next) });
@@ -1106,7 +909,7 @@ function XiaoYuWorkspace({ workbenchProjectId, preferredView, selectView, openPr
           <button type="button" className="um-agent-button um-agent-button-primary" onClick={openUnit}>
             <NotePencil size={16} />{t('材料研读')}
           </button>)}
-        growthStatus={focusActive && tree && <ProjectBlockGrowthStatus tree={tree} />}
+        growthStatus={activeBlock && tree && <ProjectBlockGrowthStatus tree={tree} />}
         onOpenKnowledgeGraph={isMobile ? undefined : inWorkbench ? openGraph : id => {
           if (unitProject) selectView(unitProject.project_id, 'chat');
           landing.onOpenKnowledgeGraph(id);
@@ -1183,8 +986,6 @@ function XiaoYuWorkspace({ workbenchProjectId, preferredView, selectView, openPr
         onExcerptPointerDown: canDropExcerpt ? startExcerptDrag : undefined,
         renderComposer: !isMobile && !activeBlock && (!buildId || chat.hasConversation) ? projectComposer : undefined,
         onDraftSent: intakeCanvas ? showChat : undefined,
-        interactiveStage: focusActive,
-        closedBook,
         graphContext: graphBlock && [graphBlock.shortTitle, graphBlock.narrativeSummary].filter(Boolean).join(' · '),
         hideBefore: lesson?.module === 'verify' ? teachingMessage?.id : undefined,
         mobileLesson: lesson && {
@@ -1199,61 +1000,8 @@ function XiaoYuWorkspace({ workbenchProjectId, preferredView, selectView, openPr
             <Button size="icon" variant="ghost" className="ml-auto size-7" aria-label={t('移除知识块引用')}
               onClick={() => setSelection(undefined)}><X size={14} /></Button>
           </div>
-        ) : activeBlock && tree && project
-          ? <ProjectBlockChatHeader key={streamKey} tree={tree} block={activeBlock}
-            progress={blockProgress} onBack={showGraph} onStepChange={onStepChange}
-            onOpenAtom={id => id == null ? openSources() : openStudyAtom(id)}
-            activeStepIndex={activeStepIndex} completedStepIndices={completedStepIndices} skippedStepIndices={skippedStepIndices} mastery={mastery}
-            onToggleNavigation={() => setNavigationOpen(!navigationOpen)} navigationOpen={navigationOpen}
-            onToggleResources={toggleResources} resourcesOpen={resourcesOpen}
-            assessment={mode === 'assessment' ? {
-              index: assessment.index, total: assessment.total, onBack: () => setAssessmentEntry(undefined),
-              pitfalls: archivedPitfalls,
-            } : undefined}
-            stageProgress={interactiveLesson?.progress} stagePitfalls={interactive || archivedPitfalls.length ? archivedPitfalls : undefined}
-            closedBook={closedBook} learnerLevel={{ level: learnerLevel.level, selectLevel: selectLearnerLevel }} />
-          : !isMobile && buildId ? <div className="shrink-0 px-3 pt-2"><Button variant="ghost" size="sm" onClick={showGraph}><ArrowLeft size={16} />{t('返回知识图谱')}</Button></div>
+        ) : !isMobile && buildId ? <div className="shrink-0 px-3 pt-2"><Button variant="ghost" size="sm" onClick={showGraph}><ArrowLeft size={16} />{t('返回知识图谱')}</Button></div>
           : null,
-        studyDraft: explanation.studyDraft,
-        studySceneKey: `${streamKey}:${mode === 'assessment' ? `assessment:${assessment.index}` : explanation.panel ? 'explanation' : mastery ? 'mastery' : activeStepIndex}`,
-        renderStudy: learningBlock && tree && project ? (onSend, canSend, conversation) => mode === 'assessment' ? <>
-          <ZenBlockAssessment {...assessment.view} onReturnToGraph={() => void returnFromAssessment()}
-            onReviewWeakness={reviewAssessmentWeakness} />
-          {conversation}
-        </> : loadingReviewLesson
-          ? <section className="lesson-stages"><div className="stage-wrap"><p role="status">{t('正在读取复习安排…')}</p></div></section>
-          : reviewLessonFailed && !interactive
-          ? <section className="lesson-stages"><div className="stage-wrap">
-            <p role="alert">{t(stageLesson.isError ? '暂时无法读取微课件。' : stageLessonResponse?.error_message || '暂时无法生成微课件。')}</p>
-            <button type="button" className="stage-ghost"
-              onClick={() => stageLesson.isError ? void stageLesson.refetch() : generateStageLesson(true)}>{t('重试')}</button>
-          </div></section>
-          : interactiveLesson && stageEntry && studyGroup
-          ? <ProjectBlockLesson key={interactiveLesson.key} flow={interactiveLesson} block={learningBlock} atom={stageEntry.atom}
-            expression={explanation.entry} expressionPanel={explanation.panel}
-            conversation={conversation}
-            upgrade={{ pending: stageLessonGenerating, failed: generationFailed, refresh: () => generateStageLesson(true) }}
-            onNeedScaffold={reason => selectLearnerLevel('novice', reason)}
-            onAsk={canSend ? onSend : undefined}
-            onFinish={() => onStepChange(nextStudyStep === -1 ? activeStepIndex : nextStudyStep,
-              { complete: activeStepIndex, finish: nextStudyStep === -1 })} onBack={showGraph}
-            hasNextStep={nextStudyStep !== -1}
-            onReviewStart={() => {
-              if (activeBlockId !== undefined) setReviewFocus({ blockId: activeBlockId, atomId: stageEntry.atom.id });
-            }}
-            onOpenAssessment={skippedLearning => {
-              if (!skippedLearning) onStepChange(activeStepIndex, { complete: activeStepIndex });
-              openAssessment(skippedLearning);
-            }}
-            entries={studyGroup.entries} onSelectAtom={atomId => selectAtom(studyGroup.step.id, atomId)} />
-          : <ProjectBlockOnboarding key={streamKey}
-          expression={explanation.entry} expressionPanel={explanation.panel}
-          tree={tree} block={learningBlock} projectId={projectId} onOpenAssessment={openAssessment}
-          learnerLevel={learnerLevel.level} requireScaffold={requireScaffold} onNeedScaffold={() => selectLearnerLevel('novice', 'confused')}
-          canSend={canSend} onSend={onSend} conversation={conversation} onBack={showGraph}
-          nextBlocks={nextBlocks} onOpenNextBlock={openBlockById}
-          activeStepIndex={activeStepIndex} completedStepIndices={completedStepIndices} skippedStepIndices={skippedStepIndices}
-          onStepChange={onStepChange} mastery={mastery} selectedAtoms={selectedAtoms} onSelectAtom={selectAtom} /> : undefined,
         renderEmpty: (onSend, canSend) => !isMobile && !activeBlock && !hasGeneralConversation && query.data && <WorkbenchOverviewBanner
           projectId={projectId} totalCount={query.data.total_count} selected={selected} canSend={canSend} onSend={onSend} />,
       } : landing.props.workbench} />
@@ -1278,7 +1026,7 @@ function XiaoYuConversation({ selectView, openProjectGraph, deleteReflow, onSele
       projectNavigation={projectNavigation} onOpenProjectGraph={personal ? openProjectGraph : undefined}
       onNewInProject={id => { selectView(id, 'chat'); props.onNewInProject(id); }} />}
     skills={SKILLS.map(skill => ({ ...skill, label: t(skill.label), prompt: t(skill.prompt) }))} typewriterWords={[t('让小宇分析薄弱知识点'), t('让小宇安排今天的复习'), t('让小宇推荐适合的课程'), t('让小宇看看复习进度')]}
-    chatPlaceholder={props.workbench?.renderStudy ? t('随时问小宇…') : isMobile ? t('问问小宇') : t('和小宇对话，@ 引用笔记…')}
+    chatPlaceholder={isMobile ? t('问问小宇') : t('和小宇对话，@ 引用笔记…')}
     landingTitle={t('小宇')} landingDescription="" botDisplayName={t('小宇')}
     onDeleteSession={() => {}}
     onOpenProject={isMobile ? id => {

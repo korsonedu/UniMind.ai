@@ -12,15 +12,12 @@ function answerLabel(question: StudioQuizQuestion, value: StudioQuizResult['answ
   return question.type === 'single_choice' && typeof value === 'number' ? question.options[value] : value;
 }
 
-export function StudioQuizView({ questions, attempt, submitting, submissionFailed, generating, generateHint, onSubmit, onGenerate, ...citationContext }: WorkbenchCitationContextValue & {
+export function StudioQuizView({ questions, attempt, submitting, submissionFailed, onSubmit, ...citationContext }: WorkbenchCitationContextValue & {
   questions: StudioQuizQuestion[];
   attempt?: StudioQuizAttempt;
   submitting: boolean;
   submissionFailed: boolean;
-  generating: boolean;
-  generateHint?: string;
   onSubmit: (answers: StudioQuizAnswer[]) => Promise<boolean>;
-  onGenerate: () => void;
 }) {
   const formId = useId();
   const [drafts, setDrafts] = useState<StudioQuizDrafts>({});
@@ -64,8 +61,6 @@ export function StudioQuizView({ questions, attempt, submitting, submissionFaile
         <button type="button" className="um-agent-button" onClick={() => { setDrafts({}); setRetaking(true); }}>
           <ArrowClockwise size={15} />{t('重新作答')}
         </button>
-        <span title={generateHint}><button type="button" className="um-agent-button" disabled={generating || !!generateHint}
-          onClick={onGenerate}>{generating ? t('正在生成…') : t('生成新自测')}</button></span>
       </> : <>
         <MorphButton type="submit" className="um-agent-button um-agent-button-primary" disabled={!answers.length}
           status={submitting ? 'loading' : submissionFailed ? 'error' : 'idle'}

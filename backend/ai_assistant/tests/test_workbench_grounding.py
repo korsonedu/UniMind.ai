@@ -633,7 +633,7 @@ def test_institution_chat_preserves_its_planning_mode(api_client, user, bot, pla
     assert api_client.post(url).status_code == 403
 
 
-def test_overview_fast_get_model_post_and_selection_invalidation(auth_client, project, materials, monkeypatch):
+def test_overview_reads_existing_summary_and_invalidates_selection(auth_client, project, materials, monkeypatch):
     url = f'/api/ai/projects/{project.pk}/workbench-overview/'
     output = {'overview': '三份资料共同解释了存款创造。', 'suggested_questions': [
         '教材和课件对准备金率的解释如何对应？', '视频中的例子体现了什么关系？', '尝试推导简单货币乘数。',
@@ -646,16 +646,11 @@ def test_overview_fast_get_model_post_and_selection_invalidation(auth_client, pr
     assert all(chunk.source.title in first['overview'] for chunk in materials)
     model.assert_not_called()
 
-    response = auth_client.post(url)
-    assert response.status_code == 200
-    assert response.data == {**output, 'source_signature': first['source_signature']}
-    model.assert_called_once()
-    prompt = model.call_args.kwargs['messages'][-1]['content']
-    assert all(chunk.content in prompt for chunk in materials)
-    project.refresh_from_db()
-    assert project.workbench_overview == response.data
-    assert auth_client.get(url).data == auth_client.post(url).data == response.data
-    model.assert_called_once()
+    assert auth_client.post(url).status_code == 405
+    project.workbench_overview = {**output, 'source_signature': first['source_signature']}
+    project.save(update_fields=['workbench_overview'])
+    assert auth_client.get(url).data == project.workbench_overview
+    model.assert_not_called()
 
     slide = materials[1]
     assert auth_client.patch(f'/api/ai/projects/{project.pk}/sources/{slide.source_id}/',
@@ -663,8 +658,6 @@ def test_overview_fast_get_model_post_and_selection_invalidation(auth_client, pr
     next_overview = auth_client.get(url).data
     assert next_overview['source_signature'] != first['source_signature']
     assert slide.source.title not in next_overview['overview']
-    assert auth_client.post(url).data['source_signature'] == next_overview['source_signature']
-    assert model.call_count == 2 and slide.content not in model.call_args.kwargs['messages'][-1]['content']
 
     # Updating a source that stays selected also invalidates its synthesis.
     pdf = materials[0]
@@ -675,42 +668,26 @@ def test_overview_fast_get_model_post_and_selection_invalidation(auth_client, pr
     assert '新版金融教材.pdf' in renamed['overview']
 
 
-def test_overview_scope_empty_and_failed_synthesis(auth_client, project, monkeypatch):
+def test_overview_scope_empty_and_no_synthesis(auth_client, project, monkeypatch):
     other = User.objects.create_user(username='overview-other')
     foreign_project = ConversationProject.objects.create(user=other, name='私有项目')
     foreign_url = f'/api/ai/projects/{foreign_project.pk}/workbench-overview/'
     model = Mock(return_value={'overview': '无效结果', 'suggested_questions': []})
     monkeypatch.setattr(AIEngine, 'structured_output', model)
-    assert auth_client.get(foreign_url).status_code == auth_client.post(foreign_url).status_code == 404
+    assert auth_client.get(foreign_url).status_code == 404
 
     url = f'/api/ai/projects/{project.pk}/workbench-overview/'
     add_source(project, '仍待处理', status='pending')
     empty = auth_client.get(url).data
     assert empty['overview'] == '' and empty['suggested_questions'] == []
-    assert auth_client.post(url).data == empty
+    assert auth_client.post(url).status_code == 405
     model.assert_not_called()
 
     add_chunk(add_source(project, '正文'), 0, '已经就绪的文本')
-    assert auth_client.post(url).status_code == 502
+    assert auth_client.post(url).status_code == 405
     project.refresh_from_db()
     assert not project.workbench_overview
     assert '已经就绪的文本' in auth_client.get(url).data['overview']
-
-
-def test_overview_rejects_synthesis_if_selection_changes_during_generation(auth_client, project, monkeypatch):
-    source = add_source(project, '会被取消选择的正文', summary='正文摘要')
-    url = f'/api/ai/projects/{project.pk}/workbench-overview/'
-
-    def generate(**kwargs):
-        source.is_selected = False
-        source.save(update_fields=['is_selected', 'updated_at'])
-        return {'overview': '上一版选择的综合概览', 'suggested_questions': ['问题一？', '问题二？', '问题三？']}
-
-    monkeypatch.setattr(AIEngine, 'structured_output', generate)
-    assert auth_client.post(url).status_code == 409
-    project.refresh_from_db()
-    assert project.workbench_overview == {}
-    assert auth_client.get(url).data['overview'] == ''
 
 
 def test_chat_cites_exact_article_line_and_second_subtitle(auth_client, bot, project, materials, monkeypatch):

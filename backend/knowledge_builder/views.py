@@ -14,7 +14,6 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from ai_assistant.models import ConversationProject, ProjectSource
-from ai_assistant.services.learning_experiments import available_to as experiments_available_to
 from ai_assistant.services.facts.workbench_ingest import backfill_source_toc, process_project_source
 from ai_engine.service import AICallError
 from core.authentication import CookieTokenAuthentication
@@ -32,17 +31,11 @@ from .models import (
     LearningBlock,
     PublicAssetCatalog,
     SourceAlignment,
-    TreeAtomPoint,
 )
 from .pipeline import GraftConflictError, GraftSourceError, create_build, run_incremental_graft
 from .serializers import (
-    BASELINE_LEVELS,
     AdjustBuildSerializer,
-    AtomMicroLessonRequestSerializer,
-    AtomMicroLessonSerializer,
     AttachBlockResourceSerializer,
-    BlockQuizRequestSerializer,
-    BlockRechargeSerializer,
     BlockResourceSerializer,
     BlockResourceUpdateSerializer,
     BlockSerializer,
@@ -51,7 +44,6 @@ from .serializers import (
     CreateTreeSourceSerializer,
     FullKnowledgeTreeSerializer,
     GraftBuildSerializer,
-    LearnerSignalSerializer,
     PublicAssetCatalogSerializer,
     RequirementIntakeSerializer,
     SourceAlignmentSerializer,
@@ -59,7 +51,7 @@ from .serializers import (
     TreePublicAssetImportSerializer,
     TreeSourceSerializer,
 )
-from . import block_study, intake, micro_lesson_service, public_asset_service, source_alignment, source_corpus
+from . import block_study, intake, public_asset_service, source_alignment, source_corpus
 from .tasks import build_knowledge_tree, dispatch_next_skeleton_blocks
 
 logger = logging.getLogger(__name__)
@@ -300,70 +292,6 @@ class PrioritizeBlockView(BuildStatusView):
                         status=status.HTTP_202_ACCEPTED)
 
 
-def _signal_observation(block_code, detail):
-    step = detail.get('step_index')
-    atom = detail.get('atom_code')
-    return ':'.join((block_code, str(step) if type(step) is int else '',
-                     atom[:40] if isinstance(atom, str) else '')).rstrip(':')
-
-
-def _merge_learner_signal(signal, block_code, event, detail):
-    signal = dict(signal)
-    context = detail if isinstance(detail, dict) else {}
-    observation = _signal_observation(block_code, context)
-    correct_check = event == 'quick_check_first_try_pass'
-    wrong_check = event == 'misconception' and context.get('source') == 'quick_check'
-    if correct_check or wrong_check:
-        passes = signal.get('quick_check_first_try_passes', [])
-        misses = signal.get('quick_check_first_try_misses', [])
-        version = context.get('lesson_version')
-        attempt = f'{observation}@{version}' if type(version) is int else observation
-        if attempt in passes or attempt in misses:
-            return signal
-        key = 'quick_check_first_try_passes' if correct_check else 'quick_check_first_try_misses'
-        signal[key] = [*signal.get(key, []), attempt][-24:]
-    if event == 'need_intuition':
-        signal['intuition_requests'] = signal.get('intuition_requests', 0) + 1
-    elif event == 'misconception':
-        tags = context.get('tags', [context.get('tag') if isinstance(detail, dict) else detail])
-        if isinstance(tags, list):
-            cleaned = (tag.strip()[:120] for tag in tags if isinstance(tag, str) and tag.strip())
-            signal['misconception_tags'] = list(dict.fromkeys([*signal.get('misconception_tags', []), *cleaned]))[-12:]
-    elif event == 'fast_forward':
-        key = 'fast_forward_observations'
-        signal[key] = list(dict.fromkeys([*signal.get(key, []), observation]))[-24:]
-        signal['fast_forward_blocks'] = list(dict.fromkeys([*signal.get('fast_forward_blocks', []), block_code]))
-
-    baseline = BASELINE_LEVELS.index(signal.get('baseline_level', 'beginner'))
-    passes = {attempt.rsplit('@', 1)[0] for attempt in signal.get('quick_check_first_try_passes', [])}
-    fluency = len(passes.union(signal.get('fast_forward_observations', [])))
-    depth = baseline + (fluency >= 2) - (signal.get('intuition_requests', 0) >= 2)
-    signal['effective_depth'] = BASELINE_LEVELS[max(0, min(depth, len(BASELINE_LEVELS) - 1))]
-    return signal
-
-
-class BuildLearnerSignalView(BuildStatusView):
-    http_method_names = ('post', 'options')
-
-    @transaction.atomic
-    def post(self, request, build_id):
-        serializer = LearnerSignalSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        data = serializer.validated_data
-        builds = _visible_builds(request.user).filter(created_by=request.user).select_for_update(of=('self',))
-        build = get_object_or_404(builds, pk=build_id)
-        if build.status not in (KnowledgeTreeBuild.Status.STREAMING, KnowledgeTreeBuild.Status.COMPLETED):
-            return Response({'detail': '该图谱当前无法记录学习反馈。'}, status=status.HTTP_409_CONFLICT)
-        get_object_or_404(
-            build.blocks, code=data['block_code'], materialization_status=LearningBlock.MaterializationStatus.READY,
-        )
-        build.learner_signal = _merge_learner_signal(
-            build.learner_signal, data['block_code'], data['event'], data.get('detail'),
-        )
-        build.save(update_fields=('learner_signal',))
-        return Response({'learner_signal': build.learner_signal})
-
-
 class BuildAdjustView(BuildDetailView):
     http_method_names = ('post', 'options')
 
@@ -394,30 +322,6 @@ class BuildRetentionView(BuildStatusView):
 
         build = get_object_or_404(_visible_builds(request.user), pk=build_id)
         return Response(build_retention(request.user, build))
-
-
-class BuildRechargeView(BuildStatusView):
-    http_method_names = ('post', 'options')
-    parser_classes = (JSONParser,)
-
-    def post(self, request, build_id):
-        from .block_retention import assessment_recharge_questions, complete_assessment_recharge, complete_recharge, recharge_blocks
-
-        build = get_object_or_404(_visible_builds(request.user), pk=build_id)
-        serializer = BlockRechargeSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        data = serializer.validated_data
-        if data['action'] == 'prepare':
-            from .block_recharge_questions import prepare_recharge_questions
-
-            blocks = recharge_blocks(request.user, build, data.get('block_ids'))
-            scheduled = assessment_recharge_questions(request.user, build, [block.pk for block in blocks])
-            prepared = prepare_recharge_questions(build, request.user, [block for block in blocks if block.pk not in scheduled])
-            questions = {**scheduled, **{question['block_id']: question for question in prepared['questions']}}
-            return Response({**prepared, 'questions': [questions[block.pk] for block in blocks if block.pk in questions]})
-        if 'review_id' in data:
-            return Response(complete_assessment_recharge(request.user, build, data['block_id'], data['review_id'], data['choice_index']))
-        return Response(complete_recharge(request.user, build, data['block_id'], data['passed']))
 
 
 class BlockResourceView(BuildStatusView):
@@ -488,9 +392,8 @@ class BlockResourceView(BuildStatusView):
                 atom_id = serializers.IntegerField(min_value=1).run_validation(atom_id)
             else:
                 atom_id = None
-            assessment_only = serializers.BooleanField().run_validation(request.data.get('assessment_only', False))
             result = block_study.ensure_block_learning_project(
-                request.user, block, project_id=project_id, atom_id=atom_id, assessment_only=assessment_only)
+                request.user, block, project_id=project_id, atom_id=atom_id)
             return Response(result, status=status.HTTP_200_OK)
         if request.data.get('action') == 'vote':
             resource_id = serializers.IntegerField(min_value=1).run_validation(request.data.get('resource_id'))
@@ -654,18 +557,6 @@ class TreePublicAssetView(BuildStatusView):
             'public_asset': PublicAssetCatalogSerializer(result['public_asset']).data if result['public_asset'] else None,
             'resources': BlockResourceSerializer(result['resources'], many=True, context={'request': request}).data,
         }, status=status.HTTP_201_CREATED)
-
-
-class BlockQuizView(BlockResourceView):
-    http_method_names = ('post', 'options')
-
-    def post(self, request, build_id, block_id):
-        block = self.get_block(request, build_id, block_id)
-        serializer = BlockQuizRequestSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        payload = serializer.validated_data
-        from .block_assessments import block_assessment
-        return Response(block_assessment(request.user, block, **payload))
 
 
 TREE_SOURCE_FILE_TYPES = {
@@ -884,66 +775,3 @@ class SourceAlignmentDetailView(TreeSourceView):
             )
             alignment.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
-
-
-class AtomMicroLessonView(BuildStatusView):
-    def _lesson_response(self, build, atom, lesson, citations, learner_level, style):
-        if lesson is not None and lesson.pk is not None:
-            data = AtomMicroLessonSerializer(lesson).data
-            # The final step can refer back to an experiment from an earlier step in this block.
-            # Permission belongs to the current learner, never to the cached lesson.
-            data['experiments_available'] = experiments_available_to(self.request.user)
-            return Response(data, status=status.HTTP_200_OK)
-
-        tier, label = public_asset_service.compute_atom_difficulty(atom)
-        data = {
-            'exists': False,
-            'atom': atom.pk,
-            'build': str(build.pk),
-            'difficulty_tier': tier,
-            'difficulty_label': label,
-            'learner_level': learner_level,
-            'style': style,
-            'is_source_grounded': bool(citations),
-            'citations': citations,
-        }
-        if lesson is not None:
-            data['status'] = lesson.status
-            if lesson.failure_reason:
-                data.update(failure_reason=lesson.failure_reason, error_message=lesson.error_message)
-        return Response(data, status=status.HTTP_200_OK)
-
-    def get(self, request, build_id, atom_id):
-        build = get_object_or_404(_visible_builds(request.user), pk=build_id)
-        atom = get_object_or_404(TreeAtomPoint, build=build, pk=atom_id)
-        serializer = AtomMicroLessonRequestSerializer(data={
-            key: request.query_params[key]
-            for key in ('learner_level', 'style', 'poll_generation') if key in request.query_params
-        })
-        serializer.is_valid(raise_exception=True)
-        payload = serializer.validated_data
-        learner_level = micro_lesson_service.resolve_learner_level(build, payload.get('learner_level'))
-        lesson, citations = micro_lesson_service.get_or_generate_micro_lesson(
-            build, atom, learner_level=learner_level, style=payload['style'], user=request.user,
-            poll_generation=payload['poll_generation'],
-        )
-        return self._lesson_response(build, atom, lesson, citations, learner_level, payload['style'])
-
-    def post(self, request, build_id, atom_id):
-        build = get_object_or_404(_visible_builds(request.user), pk=build_id)
-        atom = get_object_or_404(TreeAtomPoint, build=build, pk=atom_id)
-        serializer = AtomMicroLessonRequestSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        payload = serializer.validated_data
-        learner_level = micro_lesson_service.resolve_learner_level(build, payload.get('learner_level'))
-        lesson, citations = micro_lesson_service.get_or_generate_micro_lesson(
-            build,
-            atom,
-            generate=True,
-            regenerate=payload['regenerate'],
-            restart=payload['restart'],
-            style=payload['style'],
-            learner_level=learner_level,
-            user=request.user,
-        )
-        return self._lesson_response(build, atom, lesson, citations, learner_level, payload['style'])

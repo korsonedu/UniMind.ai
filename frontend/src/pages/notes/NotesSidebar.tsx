@@ -5,13 +5,12 @@ import { SearchClear } from '@/components/ui/search-clear';
 import { clearSearchOnEscape } from '@/components/ui/search-clear-keyboard';
 import { getLocale, t, useLocale } from '@/i18n';
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react';
-import { ArrowLeft, ArrowSquareOut, CaretDown, Check, FileText, MagnifyingGlass, Plus, ShieldCheck, Star, X } from '@phosphor-icons/react';
+import { ArrowLeft, ArrowSquareOut, CaretDown, Check, FileText, MagnifyingGlass, Plus, Star, X } from '@phosphor-icons/react';
 import { useBlocker, useNavigate } from 'react-router-dom';
-import { filterAutoCaptured, noteDraft, notesApi, type Note, type NoteDraft } from '@/lib/notes';
+import { noteDraft, notesApi, type Note, type NoteDraft } from '@/lib/notes';
 import { cacheNote, cacheNotes, loadOfflineCache } from '@/lib/offlineData';
 import { useAuthStore } from '@/store/useAuthStore';
 import { isNativeOffline, subscribeOffline } from '@/lib/offlineSession';
-import AutoCaptureArchive, { type ArchiveKindFilter } from './AutoCaptureArchive';
 import NoteEditor from './NoteEditor';
 import { useNoteSave } from './useNoteSave';
 import '@/styles/notes.css';
@@ -26,8 +25,7 @@ export default function NotesSidebar({ userId, initialNoteId, openRequest, visib
   const [items, setItems] = useState<Note[]>([]);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [query, setQuery] = useState('');
-  const [pickerView, setPickerView] = useState<'all' | 'favorite' | 'archive'>('all');
-  const [archiveKind, setArchiveKind] = useState<ArchiveKindFilter>('');
+  const [pickerView, setPickerView] = useState<'all' | 'favorite'>('all');
   const [loading, setLoading] = useState(true);
   const [readingNote, setReadingNote] = useState(false);
   const [switching, setSwitching] = useState(false);
@@ -242,17 +240,13 @@ export default function NotesSidebar({ userId, initialNoteId, openRequest, visib
       <div className="um-notes-picker-views" role="group" aria-label={t('笔记视图')}>
         <button type="button" aria-pressed={pickerView === 'all'} onClick={() => setPickerView('all')}>{t('全部笔记')}</button>
         <button type="button" aria-pressed={pickerView === 'favorite'} onClick={() => setPickerView('favorite')}><Star size={14} weight={pickerView === 'favorite' ? 'fill' : 'regular'} aria-hidden="true" />{t('收藏')}</button>
-        <button type="button" className="notes-archive-entry" aria-pressed={pickerView === 'archive'} onClick={() => setPickerView('archive')}><ShieldCheck size={15} aria-hidden="true" />{t('自动防坑档案')}</button>
       </div>
-      {pickerView !== 'archive' && <div className="um-notes-picker-heading"><span>{search ? t('{0} 篇匹配', { 0: matches.length }) : pickerView === 'favorite' ? t('收藏的笔记') : t('最近编辑')}</span></div>}
+      <div className="um-notes-picker-heading"><span>{search ? t('{0} 篇匹配', { 0: matches.length }) : pickerView === 'favorite' ? t('收藏的笔记') : t('最近编辑')}</span></div>
       {listError && <p className="um-notes-list-error" role="status">{listError}<button type="button" onClick={() => setRefresh(value => value + 1)}>{t('刷新')}</button></p>}
-      <div className="um-notes-results">{pickerView === 'archive' ? <AutoCaptureArchive
-        notes={filterAutoCaptured(matches, archiveKind)} kind={archiveKind} onKindChange={setArchiveKind} onOpen={id => void open(id)}
-        loading={loading} filtered={!!search} compact disabled={disabled}
-      /> : <>{matches.map(item => <button type="button" className="um-notes-result" data-graph-note={item.id} key={item.id} aria-current={note?.id === item.id ? 'true' : undefined} disabled={disabled} onClick={() => void open(item.id)}>
+      <div className="um-notes-results">{matches.map(item => <button type="button" className="um-notes-result" data-graph-note={item.id} key={item.id} aria-current={note?.id === item.id ? 'true' : undefined} disabled={disabled} onClick={() => void open(item.id)}>
         <div><strong>{item.title || t('未命名笔记')}</strong>{note?.id === item.id ? <Check size={15} /> : item.is_favorite && <Star size={13} />}</div>
         <span>{item.content.replace(/[#*`>]/g, '').slice(0, 100) || t('还没有正文')}</span><small>{new Date(item.updated_at).toLocaleDateString(getLocale(), { month: 'short', day: 'numeric' })}</small>
-      </button>)}{!matches.length && <div className="um-notes-picker-empty"><FileText size={28} /><p>{search ? t('没有找到相关笔记') : pickerView === 'favorite' ? t('还没有收藏的笔记') : t('还没有笔记')}</p><span>{search ? t('换个关键词，或新建一篇记录。') : t('点击右上角的 +，开始记录。')}</span></div>}</>}</div>
+      </button>)}{!matches.length && <div className="um-notes-picker-empty"><FileText size={28} /><p>{search ? t('没有找到相关笔记') : pickerView === 'favorite' ? t('还没有收藏的笔记') : t('还没有笔记')}</p><span>{search ? t('换个关键词，或新建一篇记录。') : t('点击右上角的 +，开始记录。')}</span></div>}</div>
     </section>}
     {!pickerOpen && listError && <p className="um-notes-list-error">{listError}<button type="button" onClick={() => setRefresh(value => value + 1)}>{t('刷新')}</button></p>}
     <footer className="um-notes-sidebar-footer" data-saved={fullScreen && !!note && !loading && !message && !error && !dirty && status === '已保存' || undefined}><NoteSaveStatus failed={!!(message || error)}

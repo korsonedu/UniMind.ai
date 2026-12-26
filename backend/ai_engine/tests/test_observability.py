@@ -80,7 +80,7 @@ def test_planner_cache_failure_does_not_interrupt_observation(monkeypatch, caplo
     ('{"title":', None),
 ])
 def test_capture_provider_attempt_reports_sse_timing_usage_and_empty_shell(monkeypatch, arguments, finish):
-    operation = 'knowledge_builder_micro_lesson'
+    operation = 'knowledge_tree_block'
     monkeypatch.setenv('LLM_API_KEY', 'local-fixture-only')
     response = Mock(status_code=200, headers={'Content-Type': 'text/event-stream'})
     packets = [{'choices': [{'delta': {'tool_calls': [{

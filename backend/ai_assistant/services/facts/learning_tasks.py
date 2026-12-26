@@ -2,7 +2,6 @@
 import hashlib
 import json
 import logging
-from functools import partial
 from uuid import UUID
 
 from django.db import transaction
@@ -324,8 +323,6 @@ def sync_task_result(result):
         request_key=hashlib.sha256(f'exam_result:{result.pk}'.encode()).hexdigest(),
         defaults={'project': task.project, 'kind': 'assessment', 'content': content},
     )
-    from knowledge_builder.block_assessments import record_assessment_grade
-    transaction.on_commit(partial(record_assessment_grade, task, result, snapshot), robust=True)
     if task.strategy_use_id:
         from ai_assistant.services.facts.teaching_sidecar import observe, record_task_outcome
         observe(record_task_outcome, task, result, event)

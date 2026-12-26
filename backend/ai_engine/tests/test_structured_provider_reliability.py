@@ -104,11 +104,11 @@ def test_strict_rejection_falls_back_once_and_full_local_validation_still_applie
 
 
 @pytest.mark.parametrize(('operation', 'setting', 'strict'), [
-    ('knowledge_builder_micro_lesson', None, True),
-    ('knowledge_builder_micro_lesson', False, False),
+    ('knowledge_tree_block', True, True),
+    ('knowledge_tree_block', False, False),
     ('knowledge_tree_block', None, False),
 ])
-def test_micro_lesson_prefers_strict_tool_schema_without_global_opt_in(
+def test_knowledge_tree_uses_strict_tool_schema_with_global_opt_in(
     provider, settings, monkeypatch, operation, setting, strict,
 ):
     monkeypatch.delenv('AI_STRICT_TOOL_SCHEMA_ENABLED', raising=False)
