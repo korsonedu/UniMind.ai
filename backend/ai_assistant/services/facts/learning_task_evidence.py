@@ -79,6 +79,8 @@ def verified_task_events(project, version_id):
 
 
 def formal_observations(project, version_id):
+    from knowledge_builder.block_assessments import assessment_passed
+
     verified = verified_task_events(project, version_id)
     rows = []
     for event, task, result in verified['events']:
@@ -98,10 +100,8 @@ def formal_observations(project, version_id):
         rows = [row for row in rows if row['task_id'] not in ids]
         if len(members) != len(ids) or not members:
             continue
-        by_task = {row['task_id']: row for row in members}
-        ratios = [row['score'] / row['max_score'] for row in members]
-        core = [by_task[item['task_id']] for item in manifest if item['membership_type'] == 'core']
-        passed = bool(core) and all(row['score'] / row['max_score'] >= .75 for row in core) and sum(ratios) / len(ratios) >= .75
+        ratios = {row['task_id']: row['score'] / row['max_score'] for row in members}
+        passed = assessment_passed(manifest, ratios)
         rows.append({**members[0], 'event_id': group.pk, 'builder_block_id': group.content['block_id'],
             'task_ids': sorted(ids), 'score': sum(row['score'] for row in members), 'max_score': sum(row['max_score'] for row in members), 'task_at': min(row['task_at'] for row in members), 'at': max(row['at'] for row in members),
             'outcome': 'success' if passed else 'failure',

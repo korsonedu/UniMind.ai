@@ -481,6 +481,21 @@ class BlockLearningSmoke(APITestCase):
         self.assertEqual(settlement['accuracy'], 0.5)
         self.assertIsNone(settlement['review_due_at'])
 
+    def test_block_progress_keeps_lesson_and_teaching_evidence(self):
+        self.finish(self.assessment().data['assessment'])
+        self.project.knowledge_tree_builds.add(self.build)
+        block = self.block.pk
+        self.project.learning_events.create(kind='ulp_activity', content={
+            'unit': f'ulp-live:{self.build.pk}:{self.build.version}', 'action': 'teach',
+            'turn': {'block': block}, 'block': block, 'source_refs': {},
+            'observation': {'result': 'progress', 'condition': 'no_in_app_hint', 'checked': True},
+            'review': {'block': block, 'due_at': timezone.now().isoformat()},
+        })
+        progress = self.client.get(f'/api/ai/projects/{self.project.pk}/learning/').data['stage_progress'][block]
+        self.assertEqual((progress['status'], progress['ulp']), ('initial', 'applied'))
+        self.assertTrue(progress['ulp_review_due'])
+        self.assertGreater(parse_datetime(progress['review_due_at']), timezone.now())
+
     def test_passed_block_opens_verified_graph_review_after_72_hours(self):
         project_url = f'/api/ai/projects/{self.project.pk}/learning/'
         retention_url = f'/api/knowledge-builder/{self.build.pk}/retention/'

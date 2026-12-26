@@ -558,11 +558,12 @@ function CanvasCard({
   const readyForRecall = stageReviewDue || assessmentReviewDue;
   const openAssessmentReview = cardMode === 'study' && assessmentReviewDue && !stageReviewDue ? onRecharge : undefined;
   const ulp = state.stageProgress?.ulp;
-  const stageLabel = ulp ? t({ practice: '跟练中', applied: '已完成变式', recheck: '待复查' }[ulp])
-    : interest ? t(state.status === 'completed' ? '已了解'
+  const teachingLabel = ulp && t({ practice: '跟练中', applied: '已完成变式', recheck: '待复查' }[ulp]);
+  const lessonLabel = interest ? t(state.status === 'completed' ? '已了解'
     : stageStatus === 'exploring' || state.completedSteps > 0 ? '探索中' : '未探索')
-    : stageStatus === 'exploring' ? t('学习中') : readyForRecall ? t('待闭卷回血') : stageStatus === 'mastered' ? t('长期掌握')
-    : stageStatus === 'initial' ? t('初通完成') : undefined;
+    : readyForRecall || stageStatus === 'due' ? t('待闭卷回血') : stageStatus === 'mastered' ? t('长期掌握')
+    : stageStatus === 'initial' ? t('初通完成') : stageStatus === 'exploring' && !ulp ? t('学习中') : undefined;
+  const stageLabel = teachingLabel || lessonLabel;
   const status = stageLabel ?? t({ completed: '已掌握', ready: '可学', locked: '前置锁定' }[state.status]);
   const progressLabel = blocker
     ? t('需先学：{0}', { 0: blocker.shortTitle })
@@ -580,7 +581,8 @@ function CanvasCard({
     : <><ScopeIcon size={13} />{selected ? t('已选择') : actionLabel}</>;
   const tintLabel = tone && t(tones[tone][0]);
   const reviewLabel = state.stageProgress?.ulp_review_due ? t('待复查') : undefined;
-  const accessibilityLabel = [showCode ? block.code : '', block.shortTitle, tintLabel, unread ? t('未读') : '', status, reviewLabel, ulp && !blocker ? '' : progressLabel,
+  const details = [teachingLabel && lessonLabel, reviewLabel].filter(Boolean).join(' · ');
+  const accessibilityLabel = [showCode ? block.code : '', block.shortTitle, tintLabel, unread ? t('未读') : '', status, details, ulp && !blocker && !state.stageProgress?.completed_step_ids?.length ? '' : progressLabel,
     block.hasSourceAlignment ? t('原文已对齐') : '', inProjectPath ? t('当前项目路径中的知识块') : '', onAdjust ? t('提出修改意见') : onLocate ? t('打开原文') : canPreview ? t('预览知识块') : actionLabel]
     .filter(Boolean).join(' · ');
   const memoryLabel = retention && t(RETENTION_LABELS[retention.state], { 0: retention.retention });
@@ -598,7 +600,7 @@ function CanvasCard({
       <button type="button" className="kb-toggle" aria-expanded={onAdjust ? !!feedbackSelected : cardMode && !canPreview ? undefined : expanded}
         aria-haspopup={canPreview || onAdjust || !cardMode || (!onLocate && openAssessmentReview) ? 'dialog' : undefined}
         aria-controls={(!cardMode || canPreview) && expanded ? previewId : undefined} aria-pressed={cardMode === 'scope' ? selected : undefined}
-        title={[block.domainTitle, block.shortTitle, tintLabel, reviewLabel].filter(Boolean).join(' · ')}
+        title={[block.domainTitle, block.shortTitle, tintLabel, teachingLabel, details].filter(Boolean).join(' · ')}
         aria-label={accessibilityLabel}
         disabled={!onActivate} onClick={onActivate} onDoubleClick={canPreview ? onStudy : undefined}>
         <span className="kb-card-heading">
@@ -611,7 +613,7 @@ function CanvasCard({
             : <span className="kb-step-dots" aria-hidden="true">{state.dots.map((dot, index) => <i key={index} data-progress={dot} />)}</span>)}
           {blocker ? <span className="kb-lock" title={progressLabel}>
             <LockSimple size={12} /><span>{blocker.shortTitle}</span>
-          </span> : !cardMode && (stageLabel ? <span className="kb-stage-progress">{stageLabel}</span>
+          </span> : (!cardMode || (cardMode === 'study' && teachingLabel)) && (stageLabel ? <span className="kb-stage-progress">{[stageLabel, reviewLabel].filter(Boolean).join(' · ')}</span>
             : <ProgressTally state={state} label={progressLabel} />)}
           {actionLabel && !separateStudy && <span className="kb-card-action" aria-hidden="true">{action}</span>}
         </span>
@@ -1174,7 +1176,7 @@ function KnowledgeCanvas({
     if (colorMode === 'weakness') {
       const memory = blockRetention?.[id]?.state;
       if (blockProgress?.[id] === 'review') return 'weak';
-      if (stageProgress?.[id]?.review_atom_id || assessmentDueBlockIds?.has(id) || blockProgress?.[id] === 'recheck'
+      if (stageProgress?.[id]?.review_atom_id || stageProgress?.[id]?.ulp_review_due || assessmentDueBlockIds?.has(id) || blockProgress?.[id] === 'recheck'
         || memory === 'rusty' || memory === 'fading') return 'due';
       if (questions[id]?.some(q => !q.understood)) return 'doubt';
       if (blockProgress?.[id] === 'supported' || stageProgress?.[id]?.status === 'mastered') return 'passed';

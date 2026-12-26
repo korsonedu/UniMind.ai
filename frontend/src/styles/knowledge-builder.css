@@ -507,6 +507,9 @@
 .kb-card[data-state="completed"] .kb-tally svg { color: inherit; }
 
 .kb-stage-progress {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   padding: 1px 6px;
   border-radius: 999px;
   color: var(--kb-completed-ink);
