@@ -300,17 +300,17 @@ function PracticeEntry() {
   const target = new URLSearchParams(search).get('space');
   const [failed, setFailed] = useState(false);
   const switching = !!target && target !== activeWorkspace();
+  const id = target === 'personal' ? null : Number(target);
+  const invalid = id !== null && (!Number.isSafeInteger(id) || id < 1);
   useEffect(() => {
-    if (!switching) return;
-    const id = target === 'personal' ? null : Number(target);
-    if (id !== null && (!Number.isSafeInteger(id) || id < 1)) { setFailed(true); return; }
+    if (!switching || invalid) return;
     const controller = new AbortController();
     void api.post(workspacePath + 'select/', { workspace_id: id }, { ...backgroundRequest, signal: controller.signal })
       .then(() => { if (!controller.signal.aborted) navigateToWorkspace(id, pathname, true); })
       .catch(() => { if (!controller.signal.aborted) setFailed(true); });
     return () => controller.abort();
-  }, [target, pathname, switching]);
-  if (switching) return failed ? <p role="alert">{t('无法进入原练习所在空间。')}</p> : <PageLoader />;
+  }, [id, invalid, pathname, switching]);
+  if (switching) return failed || invalid ? <p role="alert">{t('无法进入原练习所在空间。')}</p> : <PageLoader />;
   return <FeatureGuard feature="ai.assistant">{workspacePage(PracticeSession)}</FeatureGuard>;
 }
 

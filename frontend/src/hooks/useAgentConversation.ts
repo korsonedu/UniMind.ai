@@ -399,10 +399,11 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
   // Another device may still be running the last turn. Read its receipt without submitting it again.
   const last = messages[messages.length - 1];
   const [receiptRevision, checkReceipts] = useState(0);
-  const localRequest = pendingSendsRef.current.get(conversationId);
-  const remoteRequest = localRequest?.id ?? (last?.role === 'user' && last.id && last.conversation_id === conversationId
-    ? last.metadata?.runtime_request_id : undefined);
+  const historyRequest = last?.role === 'user' && last.id && last.conversation_id === conversationId
+    ? last.metadata?.runtime_request_id : undefined;
   useEffect(() => {
+    const localRequest = pendingSendsRef.current.get(conversationId);
+    const remoteRequest = localRequest?.id ?? historyRequest;
     if (loading || !userId || typeof remoteRequest !== 'string' || !/^[a-f0-9-]{36}$/i.test(remoteRequest)) return;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
@@ -443,7 +444,7 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
     resume();
     window.addEventListener('online', resume);
     return () => { controller.abort(); clearTimeout(timer); window.removeEventListener('online', resume); };
-  }, [conversationId, loading, remoteRequest, localRequest, receiptRevision, setInput, updateConversationMessages, userId]);
+  }, [conversationId, loading, historyRequest, receiptRevision, setInput, updateConversationMessages, userId]);
 
   const abortStream = useCallback((id: string) => {
     queueRef.current.filter(item => item.conversationId === id).forEach(item => item.start(false));

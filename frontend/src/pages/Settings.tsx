@@ -28,7 +28,7 @@ import { useAuthStore, flushNativeToken } from '@/store/useAuthStore';
 import { FEATURES, useInstitutionStore } from '@/store/useInstitutionStore';
 import { useSystemStore, DEFAULT_EXPERIENCE, type ExperiencePreferences } from '@/store/useSystemStore';
 import { ArrowCounterClockwise, FloppyDisk, CreditCard, ArrowRight, MagnifyingGlass, UserCircle, Palette, Notebook, Database, DownloadSimple, SlidersHorizontal, Bell, Keyboard, HardDrives, ArrowLeft, ChatCircle, GraduationCap, Buildings, PlugsConnected, WarningCircle, CaretRight, SignOut, Info } from '@phosphor-icons/react';
-import { AlertDialog, AlertDialogAction, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogCancel } from '@/components/ui/alert-dialog';
+import { AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogCancel } from '@/components/ui/alert-dialog';
 import { saveBeforeLogout } from '@/lib/offlineData';
 import api, { logoutSession } from '@/lib/api';
 import { getServerOrigin, isNativePlatform, SERVER_ORIGIN_CHANGED_EVENT } from '@/lib/serverConfig';

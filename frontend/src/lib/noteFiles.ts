@@ -72,7 +72,7 @@ function markdown(note: Note) {
 }
 
 function fileName(note: Note) {
-  const title = [...note.title.replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').trim()].slice(0, 48).join('');
+  const title = [...note.title.replace(/[\\/:*?"<>|\p{Cc}]/gu, '_').trim()].slice(0, 48).join('');
   return (title || 'Note') + ' [' + note.id + '].md';
 }
 

@@ -3,7 +3,7 @@ import { constants, copyFile, lstat, mkdir, readFile, readdir, rename, unlink, w
 import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
 
-const validName = /^[^/\\:\x00-\x1f]{1,120} \[[1-9]\d*\]\.md$/u;
+const validName = /^[^/\\:\p{Cc}]{1,120} \[[1-9]\d*\]\.md$/u;
 const maxBytes = 8 * 1024 * 1024;
 
 export async function noteFiles(input: unknown, actor: number | undefined, source: string) {
