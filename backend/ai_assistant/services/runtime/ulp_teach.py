@@ -9,7 +9,7 @@ from django.shortcuts import get_object_or_404
 from ai_assistant.models import AIChatMessage, Conversation, ConversationProject, Bot
 from ai_assistant.services.decision.ulp import POLICY, last_teaching_turn, observation, schedule_review, teach, teaching_context
 from ai_assistant.services.facts.ulp import write_event
-from ai_assistant.services.state.ulp import block_evidence, records, teaching_history, teaching_state, visible_teaching_event
+from ai_assistant.services.state.ulp import block_evidence, teaching_events, teaching_history, teaching_state, visible_teaching_event
 from ai_assistant.services.state.project_state import LearningConflict
 
 from ai_engine.config import chat_input_budget, chat_tokens, model_provider_configured
@@ -24,7 +24,7 @@ class TeachingUnavailable(APIException):
     default_detail = '小宇本轮未能生成有效讲解，学习记录没有改变，请重试。'
 
 
-def propose_turn(context, *, history=(), used=None):
+def propose_turn(context, *, history=(), used=None, review_refs=None):
     operation = 'assistant.chat.planner.ulp'
     if not model_provider_configured(operation):
         raise TeachingUnavailable('当前服务未配置教学模型。')
@@ -43,11 +43,19 @@ def propose_turn(context, *, history=(), used=None):
               'variation': {'type': 'string', 'maxLength': 150}}
     if context.get('pending_task'):
         fields['task_relation'] = {'type': 'string', 'enum': ['answer', 'help', 'aside', 'leave']}
+        if context['pending_task'].get('module') == 'verify':
+            fields['criterion_status'] = {
+                'type': 'string', 'enum': ['valid', 'invalid', 'unchecked'],
+                'description': '只判断旧题面能否推出旧 criterion。缺关键条件、参考答案有错均为 invalid，即使学生答对。未核对填 unchecked。',
+            }
     schema = {'type': 'object', 'properties': fields, 'required': list(fields), 'additionalProperties': False}
     prompt = workbench_prompt('ulp_teach.txt')
     # Reserve the current request, grading contract and intervening project dialogue before older lessons.
     context = dict(context)
     dialogue = context.pop('project_dialogue', [])
+    optional_review = context['recheck'] if context['request'] == 'reply' else None
+    if optional_review:
+        context['recheck'] = None
 
     def messages():
         return [{'role': 'system', 'content': prompt},
@@ -73,6 +81,21 @@ def propose_turn(context, *, history=(), used=None):
         used.update(row.get('source_refs', {}))
         recent.append(item)
     context['recent'] = recent[::-1] if recent else context.get('recent', [])
+
+    # Do not evict the student's task or dialogue to fit an optional review.
+    if optional_review:
+        relation = {
+            'type': 'string', 'enum': ['same_skill', 'different_skill', 'no_practice'],
+            'description': '只比较新题和 recheck 的核心判断。换情境、数字或正确答案仍可考同一能力。同章节不等于同能力。',
+        }
+        extra = [json.dumps(optional_review, ensure_ascii=False), {'practice_relation': relation}, 'practice_relation']
+        if chat_tokens(extra) <= remaining:
+            context['recheck'] = optional_review
+            fields['practice_relation'] = relation
+            schema['required'].append('practice_relation')
+
+    if context['recheck'] and review_refs:
+        used.update(review_refs)
 
     used_text = False
 
@@ -139,7 +162,7 @@ def teaching_sources(event):
 def connect_history(project, state, bot_id):
     """Called with the project locked. Import unlinked pilot turns once, in their original order."""
     bot = get_object_or_404(Bot, pk=bot_id, is_xiaoyu=True, is_active=True)
-    rows = records(project, {'version': state['unit']})
+    rows = teaching_events(project, state['unit'])
     linked = rows.filter(message__isnull=False).last()
     if linked:
         chat = get_object_or_404(Conversation, user=project.user, project=project,
@@ -177,7 +200,8 @@ def plan_teaching(project, state, data, *, chat=False):
         context['project_dialogue'] = state['project_dialogue']
     if chat and data['intent'] == 'reply':
         context['allowed'].append('agent')
-    proposal = propose_turn(context, history=teaching_history(project, state), used=used)
+    proposal = propose_turn(context, history=teaching_history(project, state), used=used,
+                            review_refs=state['reviews'].get(data['block'], {}).get('source_refs'))
     if proposal['module'] == 'agent':
         return None
     return context, proposal, teach(state, proposal, context)
@@ -206,7 +230,7 @@ def commit_teaching(project, state, current, data, plan, request_id, submitted_a
         review = schedule_review(current, project.user_id, text, proposal, submitted_at)
     relation = proposal.get('task_relation')
     held = None
-    if (context['pending_task'] and relation in ('aside', 'help') and turn['block'] == data['block']
+    if (context['pending_task'] and proposal.get('criterion_status') != 'invalid' and relation in ('aside', 'help') and turn['block'] == data['block']
             and not turn['prompt']):
         held = last_teaching_turn(current)
         if relation == 'help' or turn['aid'] != 'none':
@@ -215,6 +239,7 @@ def commit_teaching(project, state, current, data, plan, request_id, submitted_a
         'version_id': current['version'], 'policy_version': POLICY, 'turn': turn,
         'observation': evidence, 'review': review,
         'task_relation': relation, 'source_refs': state['used_sources'],
+        **({'criterion_status': proposal['criterion_status']} if 'criterion_status' in proposal else {}),
         **({'paused_task': held} if held else {}),
         **({'interrupted': True} if interrupted and (held or proposal['module'] == 'resume') else {}),
         'allowed': context['allowed'], 'request_id': str(request_id),
