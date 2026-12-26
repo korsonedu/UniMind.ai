@@ -154,6 +154,14 @@ class GraphTeachingSmoke(APITestCase):
             answer['prompt'] = ''
             with self.assertRaises(TeachingUnavailable):
                 propose_turn(context)
+            context.update(current=1, pending_task={'module': 'produce', 'prompt': '复述一遍。'})
+            context['allowed'].append('feedback')
+            answer.update(task_relation='answer', followup='none', prompt='那换成二十人呢？')
+            feedback = propose_turn(context)
+            self.assertEqual((feedback['module'], feedback['message'], feedback['prompt']),
+                             ('feedback', answer['message'], ''))
+            answer['followup'] = 'agreed'
+            self.assertEqual(propose_turn(context)['prompt'], answer['prompt'])
 
     def test_optional_review_cannot_crowd_out_the_current_request(self):
         from unittest.mock import patch
@@ -180,7 +188,7 @@ class GraphTeachingSmoke(APITestCase):
         from unittest.mock import patch
         from ai_assistant.services.runtime.ulp_teach import TeachingUnavailable, propose_turn
         context = {'request': 'reply', 'current': 1, 'candidates': [{'id': 1}], 'allowed': ['feedback'],
-                   'pending_task': {'prompt': '原题'}, 'bridges': [], 'recheck': None}
+                   'pending_task': {'module': 'verify', 'prompt': '原题'}, 'bridges': [], 'recheck': None}
         reply = {'finish_reason': 'stop', 'message': {'content': 'May I see your reservation?'}}
         with patch('ai_assistant.services.runtime.ulp_teach.model_provider_configured', return_value=True), \
                 patch('ai_assistant.services.ulr_config.standalone_ulr', return_value=True), \
@@ -188,6 +196,9 @@ class GraphTeachingSmoke(APITestCase):
             result = propose_turn(context)
             self.assertEqual(result['result'], 'unobserved')
             self.assertTrue(result['interrupted'])
+            self.assertEqual(result['criterion_status'], 'unchecked')
+            context.update(pending_task=None, recheck={'prompt': '旧题', 'criterion': '核对'})
+            self.assertEqual(propose_turn(context)['practice_relation'], 'no_practice')
             reply['finish_reason'] = 'length'
             with self.assertRaises(TeachingUnavailable):
                 propose_turn(context)
@@ -195,6 +206,39 @@ class GraphTeachingSmoke(APITestCase):
             reply['message']['content'] = '{"module": "verify"'
             with self.assertRaises(TeachingUnavailable):
                 propose_turn(context)
+
+    def test_work_is_scoped_to_student_and_visible_help(self):
+        from ai_assistant.services.runtime.ulp_teach import _verify_work
+        from ai_assistant.services.decision.ulp import observation, schedule_review, teaching_context
+
+        text = '以40为分母，14÷40=45%'
+        task = dict(block=1, module='verify', aid='none', prompt='图册占比是多少？', criterion='14÷40=35%')
+        state = dict(history=[dict(turn=task, intent='try')], goal='占比', requirements={}, reviews={},
+                     blocks={1: dict(points=[], pitfalls=[], parents=[], children=[])}, bridges={})
+        ctx = teaching_context(state, 1, 'reply', text, None)
+        method = dict(action='选择分母', quote='以40为分母', basis='attempt', help_quote='', result='progress')
+        calc = dict(action='计算占比', quote='14÷40=45%', basis='attempt', help_quote='', result='gap')
+        answer = dict(criterion_status='valid', task_relation='answer', result='gap', focus='除法', evidence_quote=text)
+
+        def observe(*parts):
+            reply = _verify_work(dict(answer, work=list(parts)), ctx)
+            return observation(state, 'reply', reply, text)
+
+        mixed = observe(method, calc)
+        self.assertFalse(mixed['checked'])
+        self.assertIsNone(schedule_review(state, 1, mixed, timezone.now()))
+        self.assertEqual([p['result'] for p in mixed['work']], ['progress', 'gap'])
+        self.assertEqual(teaching_context(state, 1, 'reply', '继续', mixed)['last_observation'], mixed)
+        self.assertIsNone(observe({**calc, 'quote': '14÷40=35%'}))
+        self.assertIsNone(observe({'quote': text}))
+        copied = {**method, 'basis': 'provided', 'help_quote': '以40为分母'}
+        # An internal criterion or current feedback is not visible prior help.
+        self.assertEqual(observe({**copied, 'help_quote': task['criterion']})['condition'], 'unknown')
+        task['message'] = '以40为分母，自己算。'
+        self.assertIsNone(observe(copied))
+        assisted = observe(copied, calc)
+        self.assertEqual(assisted['condition'], 'assisted')
+        self.assertFalse(assisted['checked'])
 
     def test_pause_preserves_task_and_observations_need_student_evidence(self):
         from ai_assistant.services.decision.ulp import observation, teach
@@ -370,7 +414,7 @@ class GraphTeachingSmoke(APITestCase):
     def test_delayed_transfer(self):
         from unittest.mock import patch
         from knowledge_builder.models import KnowledgeTreeBuild
-        from ai_assistant.services.decision.ulp import schedule_review, teach, teaching_context
+        from ai_assistant.services.decision.ulp import observation, schedule_review, teach, teaching_context
         from ai_assistant.services.state.ulp import teaching_progress, teaching_state
         from ai_assistant.views_ulp import teaching_page
 
@@ -383,12 +427,16 @@ class GraphTeachingSmoke(APITestCase):
         task = {'module': 'verify', 'block': block, 'criterion': '影子在右侧，光源应在左侧',
                 'retention_goal': goal, 'aid': 'none', 'prompt': '影子在右侧，光来自哪里？'}
         state['history'] = [{'turn': task}]
-        reply = {'result': 'progress', 'evidence_quote': '左边', 'criterion_status': 'valid'}
+
+        def review_for(text, proposal, at):
+            return schedule_review(state, user.pk, observation(state, 'reply', proposal, text), at)
+
+        reply = {'result': 'progress', 'focus': '光源方向', 'evidence_quote': '左边', 'criterion_status': 'valid'}
         now = timezone.now()
-        self.assertIsNone(schedule_review(state, user.pk, '不知道', reply, now))
+        self.assertIsNone(review_for('不知道', reply, now))
         for status in ('unchecked', 'invalid', None):
-            self.assertIsNone(schedule_review(state, user.pk, '左边', {**reply, 'criterion_status': status}, now))
-        review = schedule_review(state, user.pk, '左边', reply, now)
+            self.assertIsNone(review_for('左边', {**reply, 'criterion_status': status}, now))
+        review = review_for('左边', reply, now)
         data = {'unit': state['unit'], 'block': block, 'action': 'teach', 'intent': 'reply', 'text': '左边',
                 'turn': {'block': block, 'module': 'feedback', 'prompt': ''}, 'review': review}
         data['observation'] = {'result': 'progress', 'condition': 'no_in_app_hint', 'checked': True}
@@ -420,8 +468,8 @@ class GraphTeachingSmoke(APITestCase):
             page = teaching_page(state).data
             self.assertEqual(page['history'], [])
             self.assertNotIn('criterion', page['turn'])
-            self.assertIsNone(schedule_review(state, user.pk, '提示一下', reply, later))
-            updated = schedule_review(state, user.pk, '右边', {**reply, 'evidence_quote': '右边'}, later)
+            self.assertIsNone(review_for('提示一下', reply, later))
+            updated = review_for('右边', {**reply, 'evidence_quote': '右边'}, later)
             self.assertGreater(updated['due_at'], later.isoformat())
             # An explicit end of scheduling clears the earlier date, not the work.
             project.learning_events.create(kind='ulp_activity',

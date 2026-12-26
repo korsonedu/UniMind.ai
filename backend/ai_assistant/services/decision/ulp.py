@@ -5,7 +5,7 @@ from datetime import timedelta
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
-POLICY = 'ulp-v7.9'
+POLICY = 'ulp-v7.10'
 
 
 def next_activity(checks, assisted, review=None, *, alternative=''):
@@ -114,8 +114,21 @@ def observation(state, intent, proposal, text):
         condition = 'assisted'
     elif previous['module'] == 'verify' and previous.get('aid') == 'none':
         condition = 'no_in_app_hint'
-    return {'result': proposal['result'], 'condition': condition, 'focus': proposal['focus'],
-            'checked': condition == 'no_in_app_hint', 'quote': quote}
+    result = proposal['result']
+    work = proposal.get('work', [])
+    if work:
+        if all(part['basis'] == 'provided' for part in work):
+            return None
+        if any(part['basis'] in ('provided', 'guided') for part in work):
+            condition = 'assisted'
+        elif condition == 'no_in_app_hint' and any(part['basis'] == 'unknown' for part in work):
+            condition = 'unknown'
+        # Mixed findings guide the next turn but cannot grade the whole skill.
+        if any(part['result'] != result for part in work):
+            result = 'unclear'
+    return {'result': result, 'condition': condition, 'focus': proposal['focus'], 'quote': quote,
+            'checked': condition == 'no_in_app_hint' and result in ('gap', 'progress'),
+            **({'work': work} if work else {})}
 
 
 def teach(state, proposal, context):
@@ -136,19 +149,20 @@ def teach(state, proposal, context):
     return turn
 
 
-def schedule_review(state, user_id, text, proposal, submitted_at):
+def schedule_review(state, user_id, evidence, submitted_at):
     """Use Memorix for timing only. Never update formal grades or the user's training profile."""
+    if not evidence or not evidence.get('checked'):
+        return None
     from quizzes.memorix.optimizer import W_INIT_D
     from quizzes.memorix.service import load_optimizer
 
     task = last_teaching_turn(state)
-    quote = answer_quote(task, proposal, text)
     goal = task.get('retention_goal', '').strip()
-    if (task['module'] != 'verify' or task['aid'] != 'none' or not goal or not quote
-            or proposal['result'] not in ('gap', 'progress')):
+    if (task['module'] != 'verify' or task['aid'] != 'none' or not goal
+            or evidence['result'] not in ('gap', 'progress')):
         return None
     prior = state['reviews'].get(task['block'])
-    passed = proposal['result'] == 'progress'
+    passed = evidence['result'] == 'progress'
     if prior:
         if not prior['due_at'] or task.get('recheck_of') != prior['last_at'] or submitted_at < parse_datetime(prior['due_at']):
             return None
@@ -170,5 +184,5 @@ def schedule_review(state, user_id, text, proposal, submitted_at):
     if state['deadline'] and timezone.localdate(due).isoformat() > state['deadline']:
         due = None
     return {'block': task['block'], 'criterion': task['criterion'], 'prompt': task['prompt'], 'goal': goal,
-            'quote': quote, 'bridge_id': task.get('bridge_id'), 'last_at': submitted_at.isoformat(),
+            'quote': evidence['quote'], 'bridge_id': task.get('bridge_id'), 'last_at': submitted_at.isoformat(),
             'stability': float(stability), 'difficulty': float(difficulty), 'due_at': due.isoformat() if due else None}

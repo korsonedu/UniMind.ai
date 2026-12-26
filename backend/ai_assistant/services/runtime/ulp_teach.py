@@ -24,34 +24,87 @@ class TeachingUnavailable(APIException):
     default_detail = '小宇本轮未能生成有效讲解，学习记录没有改变，请重试。'
 
 
+_WORK_ITEM = {
+    'type': 'object', 'additionalProperties': False,
+    'properties': {
+        'action': {'type': 'string', 'minLength': 1, 'maxLength': 60},
+        'quote': {'type': 'string', 'minLength': 1, 'maxLength': 120},
+        'result': {'enum': ['progress', 'gap', 'unclear'], 'type': 'string'},
+        'basis': {'enum': ['attempt', 'guided', 'provided', 'unknown'], 'type': 'string'},
+        'help_quote': {'type': 'string', 'maxLength': 120},
+    },
+    'required': ['action', 'quote', 'result', 'basis', 'help_quote'],
+}
+
+_WORK = {'type': 'array', 'maxItems': 4, 'items': _WORK_ITEM}
+_WORK_VALIDATOR = Draft202012Validator(_WORK)
+
+
+def _verify_work(result, context):
+    # Keep the reply if the optional attribution cannot be verified.
+    if not isinstance(result, dict) or 'work' not in result:
+        return result
+    work = result['work']
+    if not _WORK_VALIDATOR.is_valid(work):
+        result.pop('work')
+        result['result'] = 'unobserved'
+        return result
+    if not work:
+        return result
+    teachers = [context.get('pending_task') or {}] + [r['teacher'] for r in context.get('recent', [])]
+    for part in work:
+        quote, help_quote = part['quote'].strip(), part['help_quote'].strip()
+        if not quote or quote not in context.get('student', '') or not part['action'].strip():
+            result.pop('work')
+            result['result'] = 'unobserved'
+            break
+        if help_quote and not any(help_quote in t.get(k, '') for t in teachers for k in ('message', 'prompt')):
+            part.update(basis='unknown', help_quote='')
+        elif bool(help_quote) != (part['basis'] in ('provided', 'guided')):
+            part['basis'] = 'unknown'
+    return result
+
+
 def propose_turn(context, *, history=(), used=None, review_refs=None):
     operation = 'assistant.chat.planner.ulp'
     if not model_provider_configured(operation):
         raise TeachingUnavailable('当前服务未配置教学模型。')
-    fields = {'block': {'type': 'integer', 'enum': [b['id'] for b in context['candidates']]},
-              'module': {'type': 'string', 'enum': context['allowed']},
-              'message': {'type': 'string', 'minLength': 1},
-              'prompt': {'type': 'string'},
-              'result': {'type': 'string', 'enum': ['gap', 'progress', 'unclear', 'unobserved']},
-              'focus': {'type': 'string', 'maxLength': 200},
-              'aid': {'type': 'string', 'enum': ['none', 'clue', 'partial', 'demo']},
-              'feedback': {'type': 'string', 'enum': ['step', 'after', 'end']},
-              'criterion': {'type': 'string', 'maxLength': 160},
-              'retention_goal': {'type': 'string', 'maxLength': 200},
-              'evidence_quote': {'type': 'string', 'maxLength': 240},
-              'bridge_id': {'type': 'integer', 'enum': [0] + [b['id'] for b in context['bridges']]},
-              'variation': {'type': 'string', 'maxLength': 150}}
+    fields = {}
     if context.get('pending_task'):
-        fields['task_relation'] = {'type': 'string', 'enum': ['answer', 'help', 'aside', 'leave']}
+        fields = {
+            'task_relation': {'type': 'string', 'enum': ['answer', 'help', 'aside', 'leave']},
+            'followup': {'type': 'string', 'enum': ['none', 'requested', 'agreed', 'clarify'],
+                         'description': '新任务的依据。仅作答或复述填 none。学生要求练习或继续填 requested，已约定连续练习填 agreed，回答当前问题必须澄清才填 clarify。'},
+        }
         if context['pending_task'].get('module') == 'verify':
             fields['criterion_status'] = {
                 'type': 'string', 'enum': ['valid', 'invalid', 'unchecked'],
-                'description': '只判断旧题面能否推出旧 criterion。缺关键条件、参考答案有错均为 invalid，即使学生答对。未核对填 unchecked。',
+                'description': '作答时先独立核对旧题。题面足以推出旧 criterion 填 valid，学生使用等价解法不影响核对。缺关键条件或参考答案错误填 invalid。未核对填 unchecked。',
             }
+    fields.update({
+        'result': {'type': 'string', 'enum': ['gap', 'progress', 'unclear', 'unobserved'],
+                   'description': '只按可见题面要求判定。未指定方法时接受等价论证。要求理由却仅排除个别其他答案用 unclear。'},
+        'focus': {'type': 'string', 'maxLength': 200},
+        'evidence_quote': {'type': 'string', 'maxLength': 240},
+        'block': {'type': 'integer', 'enum': [b['id'] for b in context['candidates']]},
+        'module': {'type': 'string', 'enum': context['allowed']},
+        'message': {'type': 'string', 'minLength': 1},
+        'prompt': {'type': 'string'},
+        'aid': {'type': 'string', 'enum': ['none', 'clue', 'partial', 'demo']},
+        'feedback': {'type': 'string', 'enum': ['step', 'after', 'end']},
+        'criterion': {'type': 'string', 'maxLength': 160},
+        'retention_goal': {'type': 'string', 'maxLength': 200},
+        'bridge_id': {'type': 'integer', 'enum': [0] + [b['id'] for b in context['bridges']]},
+        'variation': {'type': 'string', 'maxLength': 150},
+    })
     schema = {'type': 'object', 'properties': fields, 'required': list(fields), 'additionalProperties': False}
     prompt = workbench_prompt('ulp_teach.txt')
     # Reserve the current request, grading contract and intervening project dialogue before older lessons.
     context = dict(context)
+    prior = context.get('last_observation')
+    if prior and prior.get('work'):
+        context['last_observation'] = {**prior, 'work': [
+            {k: part[k] for k in ('action', 'result', 'basis')} for part in prior['work']]}
     dialogue = context.pop('project_dialogue', [])
     optional_review = context['recheck'] if context['request'] == 'reply' else None
     if optional_review:
@@ -90,9 +143,13 @@ def propose_turn(context, *, history=(), used=None, review_refs=None):
         }
         extra = [json.dumps(optional_review, ensure_ascii=False), {'practice_relation': relation}, 'practice_relation']
         if chat_tokens(extra) <= remaining:
+            remaining -= chat_tokens(extra)
             context['recheck'] = optional_review
             fields['practice_relation'] = relation
             schema['required'].append('practice_relation')
+
+    if context['request'] == 'reply' and context.get('student') and chat_tokens({'work': _WORK}) <= remaining:
+        fields['work'] = _WORK
 
     if context['recheck'] and review_refs:
         used.update(review_refs)
@@ -106,13 +163,18 @@ def propose_turn(context, *, history=(), used=None, review_refs=None):
                      focus='', aid='none', feedback='end', criterion='', retention_goal='', evidence_quote='',
                      bridge_id=0, variation='')
         if context.get('pending_task'):
-            reply['task_relation'] = 'aside'
+            reply.update(task_relation='aside', followup='none')
             used_text = True
+        if 'criterion_status' in fields:
+            reply['criterion_status'] = 'unchecked'
+        if 'practice_relation' in fields:
+            reply['practice_relation'] = 'no_practice'
         return reply
 
     try:
         result = AIEngine.structured_output(
             messages=messages(), schema=schema, tool_name='teach_one_step', operation=operation,
+            normalize_result=lambda data: _verify_work(data, context),
             text_result=text_reply if 'feedback' in context['allowed'] else None,
             max_tokens=2400, temperature=0.3, raise_on_error=True)
     except (AICallError, DshUnavailable, InvalidStructuredOutput, StructuredProviderFailure) as exc:
@@ -126,7 +188,9 @@ def propose_turn(context, *, history=(), used=None, review_refs=None):
     if result['module'] in ('pause', 'resume'):
         return {**result, 'task_relation': 'aside', 'block': context['current'], 'prompt': '', 'aid': 'none', 'variation': '',
                 'result': 'unobserved', 'focus': '', 'evidence_quote': ''}
-    if context['request'] == 'show':
+    if result.get('followup') == 'none' and result['prompt'].strip():
+        result = {**result, 'module': 'feedback', 'block': context['current'], 'prompt': '', 'variation': ''}
+    elif context['request'] == 'show':
         result = {**result, 'prompt': ''}
     elif result['module'] in ('diagnose', 'produce', 'verify', 'consolidate') and not result['prompt'].strip():
         raise TeachingUnavailable()
@@ -225,9 +289,7 @@ def commit_teaching(project, state, current, data, plan, request_id, submitted_a
                    or bool(state['history'] and state['history'][-1].get('interrupted')))
     if interrupted and evidence and evidence['condition'] == 'no_in_app_hint':
         evidence.update(condition='unknown', checked=False)
-    review = None
-    if evidence and evidence.get('checked'):
-        review = schedule_review(current, project.user_id, text, proposal, submitted_at)
+    review = schedule_review(current, project.user_id, evidence, submitted_at)
     relation = proposal.get('task_relation')
     held = None
     if (context['pending_task'] and proposal.get('criterion_status') != 'invalid' and relation in ('aside', 'help') and turn['block'] == data['block']
