@@ -78,9 +78,15 @@ class UnitSmoke(APITestCase):
         self.assertFalse(self.state['attempts'][0]['checks'][0]['correct'])
         self.act('submit', chunk=chunk.pk, report='样本较小', answers=['三十人'])
         self.assertEqual(self.state['next']['module'], 'verify')
+        from ai_assistant.services.state.rsi.rsi_dataset import ulp_replay
+        index = ulp_replay(self.project, timezone.now())['criterion_index']
+        quotes = [ref for refs in index.values() for ref in refs if ref['kind'] == 'quote']
+        self.assertEqual([ref['correct'] for ref in quotes], [False, True])
+        self.assertNotIn('三十人', str(index))
         chunk.content = '换版'
         chunk.save()
         self.assertEqual(self.client.get(url).data['attempts'], [])
+        self.assertEqual(ulp_replay(self.project, timezone.now())['criterion_index'], {})
         source.is_selected = False
         source.save()
         self.assertEqual(self.client.get(url).status_code, 404)
@@ -128,6 +134,16 @@ class UnitSmoke(APITestCase):
         self.assertEqual(first['review']['earlier']['note'], '核对可比条件')
         self.assertEqual(first['review']['note'], '建议可行')
         self.assertIsNone(second['review'])
+        from ai_assistant.services.state.rsi.rsi_dataset import ulp_replay
+        from ai_assistant.services.decision.ulp import next_activity
+        self.assertEqual(next_activity(first['checks'], None, first['review'])['module'], 'contrast')
+        passed = {'evidence': 'pass', 'decision': 'pass'}
+        self.assertEqual(next_activity(first['checks'], None, passed)['module'], 'transfer')
+        self.assertEqual(next_activity(first['checks'], False, passed)['module'], 'complete')
+        index = ulp_replay(self.project, timezone.now())['criterion_index']
+        decisions = [ref for refs in index.values() for ref in refs if ref.get('field') == 'decision']
+        self.assertEqual([(row['event_id'], row['verdict']) for row in decisions],
+                         [(first['id'], 'pass'), (second['id'], None)])
 
 
 class GraphTeachingSmoke(APITestCase):

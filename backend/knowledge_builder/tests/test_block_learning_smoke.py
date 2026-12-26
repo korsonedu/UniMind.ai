@@ -533,6 +533,10 @@ class BlockLearningSmoke(APITestCase):
         self.assertEqual(len(verified['events']), 4)
         self.assertEqual([row['version_id'] for row in rows], [old.pk])
         self.assertEqual(verified['repeated_questions'], 1)
+        self.assertIn('第2题', rows[0]['rubric'])
+        from ai_assistant.services.facts.learning_tasks import task_states
+        self.assertEqual({row['summary']['label_source'] for row in task_states(self.project, self.state)},
+                         {'objective_answer_key'})
 
     def test_offline_evaluation_checks_help_on_every_member_without_exporting_task_ids(self):
         import json

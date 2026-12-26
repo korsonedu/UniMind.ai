@@ -96,7 +96,7 @@ class RSIExposureSmoke(TestCase):
         build = KnowledgeTreeBuild.objects.create(project=self.project, created_by=self.user, status='COMPLETED', subject='缓存')
         block = build.blocks.create(code='A', short_title='命中').pk
         unit = f'ulp-live:{build.pk}:{build.version}'
-        turn = dict(block=block, module='verify', aid='none', prompt='举例')
+        turn = dict(block=block, module='verify', aid='none', prompt='举例', criterion='说明访问过程')
         data = dict(unit=unit, block=block, source_refs={}, action='teach', policy_version='trial')
         reply = self.message('举例', role='assistant')
         prompt = self.project.learning_events.create(kind='ulp_activity', message=reply, content=dict(data, turn=turn, intent='open'))
@@ -113,6 +113,10 @@ class RSIExposureSmoke(TestCase):
             observation=dict(quote='私有原文', condition='no_in_app_hint', result='progress', checked=True)))
         first, = ulp_replay(self.project, cutoff)['rows']
         self.assertIsNone(first['presented_at'])
+        self.assess(self.task('解释私有原文中的访问过程'))
+        key = teaching_sidecar.canonical_hash([self.project.pk, turn['criterion']])
+        before = ulp_replay(self.project, cutoff)['criterion_index'][key]
+        self.assertEqual([ref['kind'] for ref in before], ['verify'])
         self.assertIsNone(first['followup'])
         self.project.learning_events.create(kind='ulp_activity', content=dict(data, intent='try', revision=answer.pk,
             turn=dict(turn, recheck_of=submitted)))
@@ -122,6 +126,9 @@ class RSIExposureSmoke(TestCase):
                          '--cutoff', timezone.now().isoformat(), '--output', str(path))
             report = json.loads(path.read_text())
         self.assertNotIn('私有原文', str(report))
+        self.assertNotIn('说明访问过程', str(report))
+        refs = report['criterion_index'][key]
+        self.assertCountEqual([ref['kind'] for ref in refs], ['formal', 'verify', 'verify'])
         first, second, review = report['rows']
         self.assertEqual(review['recheck_of_response'], answer.pk)
         self.assertTrue(first['verified_response'])

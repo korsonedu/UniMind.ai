@@ -299,6 +299,12 @@ def _task_result_content(task, result):
     return snapshot
 
 
+def _summary_label(task):
+    if any(s['q_type'] != 'objective' for s in task.question_snapshot.values()):
+        return 'model_rubric_grade'
+    return 'objective_answer_key'
+
+
 def task_label_source(task, result):
     return 'objective_answer_key' if result.question_snapshot.get('q_type') == 'objective' else 'model_rubric_grade'
 
@@ -353,7 +359,7 @@ def task_data(task, *, sync_results=True, scope=None):
     if exam and sync_results and owned_exam:
         for item in exam.results.filter(status='graded'):
             sync_exam_task_result(item.pk)
-    label_source = 'model_rubric_grade' if any(s['q_type'] != 'objective' for s in task.question_snapshot.values()) else 'objective_answer_key'
+    label_source = _summary_label(task)
     if summary:
         summary['label_source'] = label_source
     questions = []
@@ -410,7 +416,7 @@ def task_index(project, *, query='', after_task_id=None):
         item = {key: data[key] for key in ('id', 'title', 'status', 'is_current', 'version_id', 'node_id',
             'stage_id', 'mode', 'purpose', 'source_task_id', 'created_at', 'exam_id', 'assistance')}
         item['summary'] = {key: data['summary'][key] for key in
-            ('id', 'status', 'total_score', 'max_score') if key in data['summary']} if data['summary'] else None
+            ('id', 'status', 'total_score', 'max_score', 'label_source') if key in data['summary']} if data['summary'] else None
         items.append(item)
     return {'tasks': items, 'task_index': {'total': total, 'scope': 'current_and_historical',
         'order': 'created_at_ascending', 'query': query,
@@ -447,8 +453,7 @@ def task_states(project, state, *, scope=None):
         available = authorized and owned_exam and (bool(task.definition) or len(set(task.question_ids) & available_ids) == len(task.question_ids))
         summary = _exam_result_payload(task.exam, results[task.exam_id], False) if authorized and task.exam_id and owned_exam else None
         if summary:
-            summary['label_source'] = 'model_rubric_grade' if task.definition or any(
-                s['q_type'] != 'objective' for s in task.question_snapshot.values()) else 'objective_answer_key'
+            summary['label_source'] = _summary_label(task)
         status = ('processing' if task.exam.status in ('pending', 'grading') else task.exam.status) if task.exam_id else 'ready'
         current = (str(task.pk) in current_ids if current_ids is not None else
                    task.knowledge_version_id == version_id and task.stage_id in stage_ids)

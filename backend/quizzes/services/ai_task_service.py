@@ -42,7 +42,7 @@ class QuizAITaskService:
         ) or ''
 
     @staticmethod
-    def _resolve_grading_points(ai, grading_points, rubric, normalized_subjective_type):
+    def format_rubric(rubric):
         if rubric and isinstance(rubric, list) and len(rubric) > 0:
             lines = []
             for i, item in enumerate(rubric, 1):
@@ -55,8 +55,12 @@ class QuizAITaskService:
                         lines.append(f"{i}. {point}")
                 else:
                     lines.append(f"{i}. {item}")
-            return '\n'.join(lines) if lines else (grading_points or ai.default_grading_points(normalized_subjective_type))
-        return grading_points or ai.default_grading_points(normalized_subjective_type)
+            return '\n'.join(lines)
+        return ''
+
+    @classmethod
+    def _resolve_grading_points(cls, ai, grading_points, rubric, normalized_subjective_type):
+        return cls.format_rubric(rubric) or grading_points or ai.default_grading_points(normalized_subjective_type)
 
     @classmethod
     def _analyze_objective(cls, ai, question_text, options, correct_answer, user_answer, is_correct, language='zh-CN', *, ulr=False):
