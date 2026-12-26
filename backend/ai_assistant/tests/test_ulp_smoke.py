@@ -311,8 +311,10 @@ class GraphTeachingSmoke(APITestCase):
             if text == '先用别的例子讲分数':
                 proposal.update(block=parent.pk, aid='partial')
             with patch('ai_assistant.services.runtime.ulp_teach.propose_turn', return_value=proposal), \
-                    patch('ai_engine.service.AIEngine.structured_output', return_value={'edits': []}):
+                    patch('ai_engine.service.AIEngine.structured_output', return_value={'edits': []}) as check:
                 plan = plan_teaching(project, state, {**data, 'text': text})
+                if proposal['block'] == parent.pk:
+                    self.assertIn('current_task', check.call_args.kwargs['messages'][-1]['content'])
             event = commit_teaching(project, state, state, {**data, 'text': text}, plan, text, timezone.now())
             self.assertEqual(plan[0]['pending_task']['prompt'], task['prompt'])
             self.assertEqual(event.content['turn']['block'], block.pk)
@@ -363,6 +365,9 @@ class GraphTeachingSmoke(APITestCase):
         with patch('ai_assistant.services.runtime.ulp_review.teaching_state', return_value=state), \
                 patch('ai_engine.service.AIEngine.structured_output', return_value={'edits': []}) as check:
             review_explanation(None, state, context, draft)
+        schema = check.call_args.kwargs['schema']
+        self.assertIn('discard_assessment', schema['properties'])
+        self.assertNotIn('discard_assessment', schema['required'])
         packet = json.loads(check.call_args.kwargs['messages'][-1]['content'])
         self.assertEqual(packet['earlier'][0], dict(role='assistant', content='先看三个数。'))
         self.assertEqual(packet['earlier'][1], dict(role='user', content='视作总体。'))
@@ -370,6 +375,43 @@ class GraphTeachingSmoke(APITestCase):
         self.assertEqual(packet['pending_task'], '数据为 1、2、3。\n求方差。')
         self.assertEqual(packet['project_dialogue'], context['project_dialogue'])
         self.assertNotIn('隐藏答案', str(packet))
+
+    def test_only_complete_exact_answers_can_skip_review(self):
+        from ai_assistant.services.runtime.ulp_arithmetic import arithmetic_evidence, calculation, matches_answer
+
+        self.assertTrue(matches_answer(calculation('（0.1＋0.2）×10＝？'), '(0.1+0.2)×10 = 0.3×10 = 3。'))
+        problem = calculation('5/12+7/18=?')
+        self.assertTrue(matches_answer(problem, '29/36'))
+        self.assertEqual(arithmetic_evidence(problem[1]), dict(fraction='29/36', decimal_prefix='0.80', repeating_digits='5'))
+        for question, answer in [('1+2=?', '1+2=4=3'), ('1+2=?', '2+1=3'), ('1+2=?', '3，因为…'),
+                                 ('1/3=?', '0.33'), ('1/0=?', '0'), ('2**3=?', '8'), ('1+2', '3')]:
+            self.assertFalse(matches_answer(calculation(question), answer))
+
+    def test_calculation_does_not_bypass_an_active_task_or_publish_a_known_error_on_timeout(self):
+        from unittest.mock import patch
+        from ai_assistant.services.runtime.ulp_review import review_explanation
+        from ai_assistant.services.runtime.ulr_structured import StructuredProviderFailure
+
+        state = dict(unit='ulp-live:1:v', revision=2, blocks={1: dict(title='计算', source=None)},
+                     used_sources={}, source_refs={})
+        context = dict(request='reply', current=1, student='7×8=?', pending_task=None)
+        draft = dict(block=1, module='explain', prompt='', message='56', result='unobserved', arithmetic_mode='exact_base10')
+        with patch('ai_assistant.services.runtime.ulp_review.teaching_state', return_value=state), \
+                patch('ai_engine.service.AIEngine.structured_output', side_effect=StructuredProviderFailure('timeout')) as check:
+            self.assertEqual(review_explanation(None, state, context, draft)['content_check'], 'calculated')
+            check.assert_not_called()
+            result = review_explanation(None, state, context, {**draft, 'message': '57'})
+            self.assertIn('56', result['message'])
+            self.assertEqual(result['content_check'], 'unchecked')
+            check.side_effect = None
+            check.return_value = {'edits': []}
+            self.assertIn('56', review_explanation(None, state, context, {**draft, 'message': '57'})['message'])
+            other = {**draft, 'arithmetic_mode': 'other_or_unsure', 'message': '10'}
+            binary = review_explanation(None, state, {**context, 'student': '1+1=?'}, other)
+            self.assertEqual(binary['message'], '10')
+            check.side_effect = StructuredProviderFailure('timeout')
+            context['pending_task'] = dict(prompt='只给提示')
+            self.assertEqual(review_explanation(None, state, context, draft)['content_check'], 'unchecked')
 
     def test_explanation_edits_must_match_the_original_once(self):
         from ai_assistant.services.runtime.ulp_review import _apply_edits
@@ -477,7 +519,9 @@ class GraphTeachingSmoke(APITestCase):
             self.assertEqual(self.client.post(url, payload, format='json').status_code, 409)
             self.assertEqual(self.client.get(url).data['turn'], page['turn'])
 
-        with patch('ai_assistant.services.runtime.ulp_teach.propose_turn') as generate:
+        with patch('ai_assistant.services.runtime.ulp_teach.propose_turn') as generate, \
+                patch('ai_engine.service.AIEngine.structured_output',
+                      return_value={'edits': [], 'discard_assessment': False}) as check:
             generate.return_value = {'block': a.pk, 'module': 'contrast', 'message': '比较两种光源。',
                                      'prompt': '哪个更大？', 'variation': '面积', 'aid': 'partial',
                                      'feedback': 'step', 'result': 'gap', 'focus': '混淆了光源大小与距离',
@@ -486,6 +530,8 @@ class GraphTeachingSmoke(APITestCase):
             page = self.client.post(url, reply, format='json').data
             self.assertEqual(page['block'], a.pk)
             self.assertNotIn('result', page['turn'])
+            check.assert_called_once()
+            self.assertIn('discard_assessment', check.call_args.kwargs['schema']['required'])
             generate.return_value = {**generate.return_value, 'block': b.pk, 'result': 'unobserved', 'focus': ''}
             self.client.post(url, {**payload, 'revision': page['revision']}, format='json')
             context = generate.call_args.args[0]

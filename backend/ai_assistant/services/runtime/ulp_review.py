@@ -6,6 +6,7 @@ from ai_engine.config import chat_input_budget, chat_tokens
 from ai_engine.service import AICallError, AIEngine
 from ai_assistant.services.state.project_state import LearningConflict
 from ai_assistant.services.state.ulp import sources_current, teaching_state
+from .ulp_arithmetic import arithmetic_evidence, calculation, matches_answer
 from .ulr_history import fit_history
 from .ulr_structured import InvalidStructuredOutput, StructuredProviderFailure
 from .workbench_grounding import workbench_prompt
@@ -40,8 +41,19 @@ def _visible_text(turn):
 
 
 def review_explanation(project, state, context, proposal):
-    if proposal['module'] not in ('explain', 'contrast', 'feedback') or proposal['prompt']:
+    explanation = proposal['module'] in ('explain', 'contrast', 'feedback') and not proposal['prompt']
+    assessment = context.get('request') == 'reply' and proposal['result'] != 'unobserved'
+    if not explanation and not assessment:
         return proposal
+
+    block = state['blocks'][proposal['block']]
+    problem = matches = None
+    if (proposal.get('arithmetic_mode') == 'exact_base10' and not context['pending_task'] and not context.get('project_dialogue')
+            and not block['source'] and proposal['result'] == 'unobserved' and proposal['block'] == context['current']):
+        problem = calculation(context['student'])
+        matches = matches_answer(problem, proposal['message'])
+        if matches:
+            return {**proposal, 'content_check': 'calculated'}
 
     # Reauthorize before the second model request. Never send answer keys or planning history.
     current = teaching_state(project, state['unit'].split(':')[1])
@@ -49,8 +61,12 @@ def review_explanation(project, state, context, proposal):
             or proposal['block'] not in current['blocks']
             or not sources_current(state['used_sources'], current)):
         raise LearningConflict('教学资料或对话已变化，请重新载入。')
-    block = state['blocks'][proposal['block']]
     packet = dict(topic=block['title'], student=context['student'], draft=proposal['message'])
+    if proposal['prompt']:
+        # The next exercise is context only. Edits apply to feedback on the previous attempt.
+        packet['next_prompt'] = proposal['prompt']
+    if problem:
+        packet['exact_arithmetic'] = arithmetic_evidence(problem[1])
     recent = context.get('recent', [])
     previous = recent[-1]['teacher'] if recent else {}
     if previous.get('block') == context['current']:
@@ -76,17 +92,24 @@ def review_explanation(project, state, context, proposal):
         packet['project_dialogue'] = fit_history(context['project_dialogue'], 2048)
     if block['source']:
         packet['source'] = block['source']['quote']
-    fields = {'edits': _EDITS}
+    original = state['blocks'][context['current']]
+    if original['source'] and original['source'] != block['source']:
+        packet['current_task'] = dict(topic=original['title'], source=original['source']['quote'])
+    fields = {'edits': _EDITS, 'discard_assessment': {'type': 'boolean'}}
+    required = ['edits']
     if proposal['result'] != 'unobserved':
         packet['assessment'] = {k: proposal[k] for k in ('result', 'focus', 'evidence_quote')}
-        fields['discard_assessment'] = {'type': 'boolean'}
+        required.append('discard_assessment')
 
     operation = 'assistant.chat.planner.ulp'
-    schema = dict(type='object', properties=fields, required=list(fields), additionalProperties=False)
+    schema = dict(type='object', properties=fields, required=required, additionalProperties=False)
     messages = [dict(role='system', content=workbench_prompt('ulp_review.txt')),
                 dict(role='user', content=json.dumps(packet, ensure_ascii=False))]
     tool = AIEngine._tool_def('review_explanation', 'Submit the structured output', schema)
     unchecked = {**proposal, 'content_check': 'unchecked', 'result': 'unobserved'}
+    calculated = f'按十进制四则运算，结果为 {problem[1]}。' if problem else None
+    if matches is False:
+        unchecked['message'] = calculated
     if chat_tokens([messages, [tool]]) > chat_input_budget(operation, 1700):
         return unchecked
     try:
@@ -98,7 +121,11 @@ def review_explanation(project, state, context, proposal):
     message = _apply_edits(proposal['message'], check['edits'])
     if message is None:
         return {**unchecked, 'message': '这段解释有一处我还无法核实，暂时不能给出可靠结论。',
-                'content_check': 'conflict', 'task_relation': 'aside', 'block': context['current'], 'aid': 'none'}
+                'content_check': 'conflict', 'task_relation': 'aside', 'block': context['current'], 'aid': 'none',
+                'module': 'feedback', 'prompt': '', 'variation': ''}
+    # A second model can agree with a wrong result or introduce a new arithmetic error.
+    if problem and matches_answer(problem, message) is False:
+        message = calculated
     corrected = message != proposal['message']
     result = {**proposal, 'message': message, 'content_check': 'corrected' if corrected else 'passed'}
     if check.get('discard_assessment') or corrected:

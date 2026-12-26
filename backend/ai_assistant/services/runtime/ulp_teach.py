@@ -15,6 +15,7 @@ from ai_assistant.services.state.project_state import LearningConflict
 from ai_engine.config import chat_input_budget, chat_tokens, model_provider_configured
 from ai_engine.service import AICallError, AIEngine
 from ai_assistant.services.dsh_runtime import DshUnavailable
+from .ulp_arithmetic import calculation
 from .ulp_review import review_explanation
 from .ulr_structured import InvalidStructuredOutput, StructuredProviderFailure
 from .workbench_grounding import workbench_prompt
@@ -77,6 +78,8 @@ def propose_turn(context, *, history=(), used=None, review_refs=None, previous_c
         raise TeachingUnavailable('当前服务未配置教学模型。')
     fields = {}
     if context['request'] == 'reply':
+        if not context.get('pending_task') and not context.get('project_dialogue') and calculation(context.get('student', '')):
+            fields['arithmetic_mode'] = {'type': 'string', 'enum': ['exact_base10', 'rounded', 'other_or_unsure']}
         fields['followup'] = {
             'type': 'string', 'enum': ['none', 'requested', 'agreed', 'clarify'],
             'description': '新任务的依据。仅求讲解、作答或复述填 none。学生要求练习或继续填 requested，已约定连续练习填 agreed，缺少必要信息无法解答才填 clarify。',
@@ -187,6 +190,8 @@ def propose_turn(context, *, history=(), used=None, review_refs=None, previous_c
         reply = dict(block=context['current'], module='feedback', message=text, prompt='', result='unobserved',
                      focus='', aid='none', feedback='end', criterion='', retention_goal='', evidence_quote='',
                      bridge_id=0, variation='')
+        if 'arithmetic_mode' in fields:
+            reply['arithmetic_mode'] = 'other_or_unsure'
         if 'followup' in fields:
             reply['followup'] = 'none'
         if context.get('pending_task'):
