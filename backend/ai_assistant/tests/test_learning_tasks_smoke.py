@@ -104,6 +104,10 @@ class LearningTasksSmoke(APITestCase):
         with patch('quizzes.ai_workflow._queue_experience_verification'), self.captureOnCommitCallbacks(execute=True):
             run_exam_grading(self.user.pk, response.data['exam_id'])
         self.assertEqual(ProjectLearningEvent.objects.get(kind='assessment').content['assistance'], 'independent')
+        from ai_assistant.services.facts.learning_task_evidence import formal_observations
+        with patch('ai_assistant.services.learning_task_evidence.has_learning_feature', return_value=True):
+            rows, _ = formal_observations(self.project, self.version.pk)
+        self.assertEqual(rows[0]['assistance'], 'unknown')
         self.assertFalse(UserQuestionStatus.objects.filter(user=self.user).exists())
         self.assertEqual(read_mastery_attempts(self.user, as_of=timezone.now()), [])
 

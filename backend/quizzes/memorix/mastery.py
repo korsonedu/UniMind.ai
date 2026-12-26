@@ -29,12 +29,7 @@ from typing import Any, Dict, Hashable, Iterable, List, Optional, Sequence, Tupl
 import numpy as np
 
 
-ASSISTANCE_WEIGHTS = {
-    "independent": 1.0,
-    "hint": 0.35,
-    "guided": 0.0,
-    "unknown": 0.0,
-}
+from quizzes.services.assessment_policy import ASSISTANCE_WEIGHTS
 
 FEATURE_NAMES: Tuple[str, ...] = (
     "b_q",
@@ -1059,7 +1054,7 @@ class UnifiedMasteryEstimator:
         primary_step: bool = True,
         cache: Optional[dict] = None,
     ) -> None:
-        weight = ASSISTANCE_WEIGHTS.get(assistance, 1.0)
+        weight = ASSISTANCE_WEIGHTS.get(assistance, 0.0)
         if weight <= 0.0:
             return
         cfg = self.config

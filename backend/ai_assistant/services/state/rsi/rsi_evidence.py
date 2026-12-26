@@ -84,6 +84,7 @@ def _private_outcome(row, use, source_available, reply, completed, excluded):
         return None
     reasons = [reason for reason in saved['reasons'] if excluded is None or reason != DISCLOSURE]
     checks = [
+        (result.exam.assistance_for_mastery(task) != 'independent', 'assistance_not_independent'),
         (not saved['timing_verified'] or not reply or result.exam.created_at <= max(completed, reply.timestamp)
          or result.exam.created_at < max(use.created_at, task.created_at) or result.graded_at < result.exam.created_at,
          'no_completed_prior_teaching'),

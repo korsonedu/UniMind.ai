@@ -20,10 +20,11 @@ from typing import Optional
 import numpy as np
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Count, Exists, OuterRef, Q
+from django.db.models import Exists, OuterRef
 from django.utils import timezone
 
 from core.utils import get_content_institution_id
+from quizzes.services.assessment_evidence import peer_counts, question_mastery_points, read_mastery_attempts
 from quizzes.models import (
     GradingRecord, ItemParameter, KnowledgePoint, MemorixProfile, Question, ReviewLog, UserQuestionStatus,
 )
@@ -221,50 +222,19 @@ class MemorixService:
             _save_weights(profile, _get_optimizer(user_id, profile=profile))
 
 
-def question_mastery_points(questions):
-    """Read the primary and explicitly tagged leaf points in each question's content scope."""
-    by_id = {question.pk: question for question in questions if question.pk}
-    primary_ids = {q.knowledge_point_id for q in by_id.values() if q.knowledge_point_id}
-    primary_scopes = dict(KnowledgePoint.objects.filter(pk__in=primary_ids).values_list('pk', 'institution_id'))
-    links = {
-        qid: [q.knowledge_point_id] if q.knowledge_point_id in primary_scopes
-        and primary_scopes[q.knowledge_point_id] == q.institution_id else []
-        for qid, q in by_id.items()
-    }
-    edges = Question.additional_knowledge_points.through.objects.filter(
-        question_id__in=by_id, knowledgepoint__level='kp',
-    ).order_by('knowledgepoint_id')
-    for qid, point, institution in edges.values_list('question_id', 'knowledgepoint_id', 'knowledgepoint__institution_id'):
-        question = by_id[qid]
-        if institution == question.institution_id and point != question.knowledge_point_id:
-            links[qid].append(point)
-    return links
-
-
 def _hierarchical_priors(user, now, scope_id, questions, points, known_kcs, default_global_prior):
     """Fit empirical population prior + hierarchical multi-KC/item priors + 2PL/3PL IRT params."""
-    from ai_assistant.services.state.sdtm.assessment_memory import POINT_FIELDS, graded_results_at, mastery_points
-
-    nearby = Question.objects.filter(institution_id=scope_id).filter(
-        Q(pk__in=questions)
-        | Q(knowledge_point_id__in=known_kcs)
-        | Q(additional_knowledge_points__in=known_kcs),
-    ).values('pk').distinct()
-    counts = graded_results_at(now).filter(question_id__in=nearby).exclude(exam__user=user).order_by().values(
-        'question_id', *POINT_FIELDS, 'question__q_type', 'question__subjective_type',
-    ).annotate(n=Count('pk'), correct=Count('pk', filter=Q(is_correct=True)))
-
     kc_n, kc_correct, format_n, format_correct = Counter(), Counter(), Counter(), Counter()
     item_counts = {}
     tot_ok, tot_n = 0, 0
-    for row in counts:
+    for row, linked in peer_counts(user, now, scope_id, questions, known_kcs):
         qid = row['question_id']
         n_val, ok_val = row['n'], row['correct']
         tot_n += n_val
         tot_ok += ok_val
         correct, total = item_counts.get(qid, (0, 0))
         item_counts[qid] = (correct + ok_val, total + n_val)
-        for kp in mastery_points(*(row[key] for key in POINT_FIELDS)) or (None,):
+        for kp in linked or (None,):
             key = (kp, row['question__q_type'], row['question__subjective_type'] or '')
             kc_n[kp] += n_val
             kc_correct[kp] += ok_val
@@ -324,7 +294,6 @@ def estimate_user_mastery(
     hot-loads its fitted 2PL/MIRT/readout parameters and merges live hierarchical priors for any
     newly added questions; otherwise falls back seamlessly to online zero-fit Memorix-KT v3.
     """
-    from ai_assistant.services.state.sdtm.assessment_memory import read_mastery_attempts
     from quizzes.memorix.snapshot_trainer import load_institution_snapshot
 
     now = now or timezone.now()

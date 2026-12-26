@@ -52,6 +52,7 @@ def _criterion_index(project, cutoff):
     from ai_assistant.services.facts.learning_task_evidence import formal_observations
     from ai_assistant.services.state.knowledge.learning_knowledge import verified_knowledge_events
     from ai_assistant.services.state.ulp import UNIT, readable_chunks, reading_unit
+    from quizzes.services.assessment_policy import grading_standards
     from users.workspaces.access import membership_for
 
     events = project.learning_events.filter(created_at__lte=cutoff).order_by('pk')
@@ -88,13 +89,11 @@ def _criterion_index(project, cutoff):
         _, verified = formal_observations(project, version, cutoff=cutoff)
         for event, task, result in verified['events']:
             snapshot = task.question_snapshot['0' if task.definition else str(result.question_id)]
-            standards = snapshot.get('criteria') or snapshot.get('rubric') or [snapshot.get('grading_points')]
-            if event.content['label_source'] == 'objective_answer_key':
-                standards = [['answer_key', event.content['question_hash']]]
-            for standard in standards if isinstance(standards, list) else [standards]:
+            for standard in grading_standards(snapshot, event.content['question_hash']):
                 add(standard, 'formal', event, version_id=version, node=task.node_id,
                     member=verified['block_tasks'].get(str(task.pk)), label_source=event.content['label_source'],
-                    assistance=task.assistance, mastery_assistance=result.exam.mastery_assistance)
+                    assistance=task.assistance, mode=task.mode, question_hash=event.content['question_hash'],
+                    mastery_assistance=result.exam.assistance_for_mastery(task))
     versions = events.filter(kind='progress', content__knowledge_check__isnull=False).values_list(
         'content__knowledge_check__version_id', flat=True)
     for version in sorted(set(versions), key=str):
@@ -326,7 +325,7 @@ def _recheck_reward(project, log, completed):
         return None, 'unverified_timing'
     if str(task.pk) in learning_diagnostics.excluded_tasks(learning_diagnostics.read_sources(project, {str(task.pk)})):
         return None, 'disclosed'
-    if task.assistance != 'independent':
+    if result.exam.assistance_for_mastery(task) != 'independent':
         return None, 'non_independent'
     try:
         anchor = objective_anchor(task, result)

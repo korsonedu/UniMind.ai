@@ -95,7 +95,7 @@ class SubmitExamView(APIView):
             if questions is None:
                 questions = validate_exam_answers(request.user, questions_data, request=request, lock=ulr_enabled())
             from ai_assistant.services.language import request_language
-            from quizzes.memorix.service import question_mastery_points
+            from quizzes.services.assessment_evidence import question_mastery_points
             points = question_mastery_points(questions.values())
             mastery_assistance = assistance if task else None
             if task and assistance in ('independent', 'hint'):

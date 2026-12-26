@@ -48,7 +48,7 @@ def observations(project, version_id):
     from ai_assistant.services.facts.learning_task_evidence import verified_task_events
     rows = []
     for event, task, result in verified_task_events(project, version_id)['events']:
-        if (event.content['label_source'] != 'objective_answer_key' or task.assistance != 'independent'
+        if (event.content['label_source'] != 'objective_answer_key' or result.exam.assistance_for_mastery(task) != 'independent'
                 or not task.node_id or task.mode not in ('apply', 'transfer')):
             continue
         rows.append({'id': str(event.pk), 'verified': True,

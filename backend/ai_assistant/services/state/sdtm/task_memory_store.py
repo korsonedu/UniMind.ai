@@ -413,6 +413,7 @@ def apply_projection(data, prepared):
 
 
 CODE = hashlib.sha256(('\n'.join(inspect.getsource(f) for f in [project_view, task_packet, _run, eligible_observations, estimate_groups])
+    + json.dumps(bayesian_evidence.ASSISTANCE_WEIGHTS, sort_keys=True)
     + Path(bayesian_evidence.__file__).read_text() + Path(learning_guidance.__file__).read_text()
     + inspect.getsource(public_methods.route) + Path(method_adoption.__file__).read_text()
     + Path(learning_continuity.__file__).read_text()

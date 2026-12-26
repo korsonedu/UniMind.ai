@@ -218,6 +218,10 @@ class QuizExam(models.Model):
     notified_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
+    def assistance_for_mastery(self, task):
+        # Prior submissions only recorded the learner's report on the task.
+        return self.mastery_assistance or (task.assistance if task else 'independent')
+
     class Meta:
         ordering = ['-created_at']
 

@@ -12,6 +12,7 @@ from ai_engine.tools import (
     QUESTION_LIST_SCHEMA,
 )
 from quizzes.models import KnowledgePoint, Question
+from quizzes.services.assessment_policy import format_rubric
 
 logger = logging.getLogger(__name__)
 
@@ -42,25 +43,8 @@ class QuizAITaskService:
         ) or ''
 
     @staticmethod
-    def format_rubric(rubric):
-        if rubric and isinstance(rubric, list) and len(rubric) > 0:
-            lines = []
-            for i, item in enumerate(rubric, 1):
-                if isinstance(item, dict):
-                    point = item.get('point', item.get('criteria', str(item)))
-                    score = item.get('score', item.get('max_score', ''))
-                    if score:
-                        lines.append(f"{i}. {point}（{score}分）")
-                    else:
-                        lines.append(f"{i}. {point}")
-                else:
-                    lines.append(f"{i}. {item}")
-            return '\n'.join(lines)
-        return ''
-
-    @classmethod
-    def _resolve_grading_points(cls, ai, grading_points, rubric, normalized_subjective_type):
-        return cls.format_rubric(rubric) or grading_points or ai.default_grading_points(normalized_subjective_type)
+    def _resolve_grading_points(ai, grading_points, rubric, normalized_subjective_type):
+        return format_rubric(rubric) or grading_points or ai.default_grading_points(normalized_subjective_type)
 
     @classmethod
     def _analyze_objective(cls, ai, question_text, options, correct_answer, user_answer, is_correct, language='zh-CN', *, ulr=False):

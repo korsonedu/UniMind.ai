@@ -289,7 +289,7 @@ def history_source(project, verified, tasks, catalogue, verified_versions, *, di
                 for other in uses if other.pk != use.pk and other.task_id == use.task_id)
             overlap = overlap or any(assigned <= stamp <= result.exam.created_at for stamp in private_uses)
             reasons = [reason for condition, reason in [
-                (not timing, 'no_completed_prior_reply'), (task.assistance != 'independent', 'assistance_not_independent'),
+                (not timing, 'no_completed_prior_reply'), (result.exam.assistance_for_mastery(task) != 'independent', 'assistance_not_independent'),
                 (repeated, 'repeated_question'), (overlap, 'registered_methods_overlap'),
                 (not source_ok or not available, 'source_unavailable')] if condition]
             outcomes.append({'result_id': result.pk, 'event_id': event.pk, 'outcome': event.content['outcome'],

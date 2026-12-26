@@ -82,7 +82,7 @@ def verified_task_events(project, version_id, *, cutoff=None):
 
 def formal_observations(project, version_id, *, cutoff=None):
     from knowledge_builder.block_assessments import assessment_passed
-    from quizzes.services.ai_task_service import QuizAITaskService
+    from quizzes.services.assessment_policy import format_rubric
 
     verified = verified_task_events(project, version_id, cutoff=cutoff)
     rows = []
@@ -91,12 +91,12 @@ def formal_observations(project, version_id, *, cutoff=None):
         objective = event.content['label_source'] == 'objective_answer_key'
         rubric = '单选题按标准答案确定性判分。'
         if not objective:
-            rubric = (QuizAITaskService.format_rubric(snapshot.get('rubric')) or snapshot.get('grading_points')
+            rubric = (format_rubric(snapshot.get('rubric')) or snapshot.get('grading_points')
                       or '模型按任务标准评价，未独立复核。')
         rows.append({**event.content, 'event_id': event.pk, 'task_at': task.created_at.isoformat(),
             'at': result.graded_at.isoformat(), 'evidence_type': 'formal', 'question': snapshot['text'],
             'quote': result.user_answer, 'reason': result.feedback or '参照冻结标准给出的本次评价。',
-            'rubric': rubric,
+            'rubric': rubric, 'assistance': result.exam.assistance_for_mastery(task),
             'source': result.user_answer, 'conversation_id': None, 'message_id': None, 'exam_id': result.exam_id})
     verified['block_tasks'] = {}
     # Multiple atom questions from one block assessment are one observation.

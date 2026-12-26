@@ -63,7 +63,8 @@ SOURCES = {
           'quizzes/services/ai_task_service.py', 'quizzes/services/question_generator.py',
           'ai_assistant/services/dsh_tasks.py', 'ai_assistant/services/dsh_generation.py',
           'ai_assistant/services/ulr_grading.py', 'ai_assistant/services/ulr_structured.py',
-          'ai_assistant/services/learning_diagnostics.py', 'ai_assistant/services/state/sdtm/assessment_memory.py',
+          'ai_assistant/services/learning_diagnostics.py', 'quizzes/services/assessment_policy.py',
+          'quizzes/services/assessment_evidence.py',
           'quizzes/views_exam.py', 'quizzes/ai_workflow.py', 'quizzes/memorix/snapshot_trainer.py'],
     'M': ['ai_assistant/services/teaching_sidecar.py', 'ai_assistant/services/teaching_shadow.py',
           'ai_assistant/services/state/rsi/rsi_dataset.py', 'ai_assistant/services/decision/rsi_governance.py'],
@@ -465,7 +466,7 @@ def record_task_outcome(task, result, event):
     reasons = []
     if not timing:
         reasons.append('no_completed_prior_teaching')
-    if task.assistance != 'independent':
+    if result.exam.assistance_for_mastery(task) != 'independent':
         reasons.append('assistance_not_independent')
     if repeated:
         reasons.append('repeated_question')
