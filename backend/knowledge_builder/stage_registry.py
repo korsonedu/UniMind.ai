@@ -1,4 +1,4 @@
-"""Typed v2 stage scripts and stage-local normalization for micro-lessons."""
+"""Read persisted v2 scripts for historical progress without changing stage indices."""
 
 import html
 import logging
@@ -697,30 +697,6 @@ STAGE_POOL_A = (
 STAGE_POOL_B = ('scenario_duel', 'spot_the_trap', 'decision_probe')
 
 
-def _provider_schema(schema):
-    omit = {'title', 'default'}
-    schema = {key: value for key, value in schema.items() if key not in omit}
-    if 'const' in schema:
-        schema['enum'] = [schema.pop('const')]
-    for key in ('$defs', 'properties'):
-        if key in schema:
-            schema[key] = {name: _provider_schema(child) for name, child in schema[key].items()}
-    if 'items' in schema:
-        schema['items'] = _provider_schema(schema['items'])
-    if 'anyOf' in schema:
-        schema['anyOf'] = [_provider_schema(child) for child in schema['anyOf']]
-    return schema
-
-
-def stage_json_schema(kind: str) -> dict:
-    """Return the LLM generation schema for one teaching primitive."""
-    from .stage_dto_adapter import STAGE_GENERATION_MODELS
-
-    if kind not in STAGE_GENERATION_MODELS:
-        raise ValueError('Expected a registered teaching primitive')
-    return _provider_schema(STAGE_GENERATION_MODELS[kind].model_json_schema())
-
-
 def _parse_script(raw):
     if not isinstance(raw, str):
         return raw
@@ -1174,7 +1150,7 @@ def validate_and_normalize_stages(
 
 
 def normalize_cached_stages(raw) -> dict | None:
-    """Keep persisted indices stable for rendering and evidence keyed by lesson version."""
+    """Keep persisted indices stable for evidence keyed by lesson version."""
     raw = _parse_script(raw)
     if isinstance(raw, dict) and raw.get('schema_version') == 'v2' and raw.get('stage_validation') == 'local':
         stages = raw.get('stages')
@@ -1182,18 +1158,13 @@ def normalize_cached_stages(raw) -> dict | None:
             return None
         metadata = _cached_stage_metadata(raw)
         if 'teaching_plan' in raw or 'planning_version' in raw:
-            from .exceptions import AIResponseError
-            from .prompts import validate_micro_lesson_plan
-
             if raw.get('planning_version') != PLANNING_VERSION:
                 return None
             plan = raw.get('teaching_plan')
-            try:
-                validate_micro_lesson_plan(plan)
-            except AIResponseError:
+            items = plan.get('stage_plan') if isinstance(plan, dict) else None
+            if not isinstance(items, list) or not all(isinstance(item, dict) and 'kind' in item for item in items):
                 return None
-            # Experiments must stay paired with the exact stage they were planned for.
-            if [item['kind'] for item in plan['stage_plan']] != [
+            if [item['kind'] for item in items] != [
                 stage.get('kind') if isinstance(stage, dict) else None for stage in stages
             ]:
                 return None
@@ -1221,24 +1192,3 @@ def _cached_stage_metadata(raw) -> dict:
     if raw.get('prefer_micro_lesson_view') is True:
         metadata['prefer_micro_lesson_view'] = True
     return metadata
-
-
-def has_teaching_stage(script: dict | None) -> bool:
-    """Check the normalized stages for a registered teaching primitive."""
-    return bool(script and any(
-        stage['kind'] in STAGE_REGISTRY and stage['kind'] != 'custom_sandbox' for stage in script['stages']
-    ))
-
-
-def migrate_stage_script(stage_script, from_ver: str, to_ver: str) -> dict | None:
-    """Normalize a compatible script to the target format while preserving stage positions."""
-    previous = parse_stage_protocol(from_ver)
-    target = parse_stage_protocol(to_ver)
-    if previous is None or target is None or previous[0] != target[0]:
-        return None
-    script = normalize_cached_stages(stage_script)
-    if not has_teaching_stage(script):
-        return None
-    if isinstance(stage_script, dict) and stage_script.get('stage_validation') == 'local':
-        script['stage_validation'] = 'local'
-    return {**script, 'protocol_version': to_ver}

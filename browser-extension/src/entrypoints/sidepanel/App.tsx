@@ -9,7 +9,6 @@ import { PracticeQuizCard, type PracticePayload } from '../../components/Practic
 import { ProjectSelector } from '../../components/ProjectSelector';
 import { QuickActionsBar } from '../../components/QuickActionsBar';
 import { APPEARANCE_STORAGE_KEY, SettingsDrawer } from '../../components/SettingsDrawer';
-import { VideoRescueCard } from '../../components/VideoRescueCard';
 import {
   sendRuntimeMessage, sendTabMessage, UNIMIND_CAPTURE_CONTEXT_FOR_ASK,
   UNIMIND_CAPTURE_SOURCE_FOR_WORKBENCH, UNIMIND_GET_ACTIVE_VIDEO, UNIMIND_VIDEO_STATE_CHANGED, type BridgeMessage,
@@ -208,7 +207,6 @@ function LearningPanel({ session, onSettings, selection }: {
   const [botRevision, setBotRevision] = useState(0);
   const [videoTab, setVideoTab] = useState<VideoTab | null>(null);
   const [tabReady, setTabReady] = useState(false);
-  const [rescueSuspended, setRescueSuspended] = useState(false);
   const [conversation, setConversation] = useState<Conversation | null>(null);
   const [restoring, setRestoring] = useState(false);
   const [restoreRevision, setRestoreRevision] = useState(0);
@@ -230,8 +228,6 @@ function LearningPanel({ session, onSettings, selection }: {
   const textarea = useRef<HTMLTextAreaElement>(null);
   const unknownIdentityScope = useRef(crypto.randomUUID());
   const video = videoTab?.descriptor ?? null;
-  const rescueTab = !rescueSuspended && (video?.platform === 'bilibili' || video?.platform === 'youtube') ? videoTab : null;
-  const rescueKey = rescueTab ? `${rescueTab.id}:${rescueTab.descriptor.video_key}` : null;
   const routeKey = `${botId}:${video?.video_key ?? 'generic'}`;
   const currentRoute = useRef(routeKey);
   currentRoute.current = routeKey;
@@ -296,7 +292,6 @@ function LearningPanel({ session, onSettings, selection }: {
         ]);
         if (mounted && version === tabVersion.current && loadingTab === undefined) {
           setVideoTab(tabId !== undefined && descriptor ? { id: tabId, descriptor } : null);
-          setRescueSuspended(false);
           setTabReady(true);
         }
       } finally { clearTimeout(timer); }
@@ -310,7 +305,6 @@ function LearningPanel({ session, onSettings, selection }: {
         // A reload invalidates the lesson without switching the conversation away from this video.
         loadingTab = tabId;
         ++tabVersion.current;
-        setRescueSuspended(true);
       } else if (change.status === 'complete') {
         loadingTab = undefined;
         void refreshTab();
@@ -321,7 +315,6 @@ function LearningPanel({ session, onSettings, selection }: {
       if (message?.type !== UNIMIND_VIDEO_STATE_CHANGED || tabId === undefined || tabId !== activeTab.current || tabId === loadingTab) return;
       ++tabVersion.current;
       setVideoTab(message.payload ? { id: tabId, descriptor: message.payload } : null);
-      setRescueSuspended(false);
       setTabReady(true);
     }
     void refreshTab();
@@ -391,13 +384,6 @@ function LearningPanel({ session, onSettings, selection }: {
     });
     return () => { controller.abort(); streaming.current?.abort(); };
   }, [api, botId, video?.video_key, restoreRevision]);
-
-  useEffect(() => {
-    if (rescueKey && scroller.current) {
-      keepAtBottom.current = false;
-      scroller.current.scrollTop = 0;
-    }
-  }, [rescueKey]);
 
   useEffect(() => {
     if (keepAtBottom.current && scroller.current) scroller.current.scrollTop = scroller.current.scrollHeight;
@@ -561,8 +547,6 @@ function LearningPanel({ session, onSettings, selection }: {
       const element = scroller.current;
       if (element) keepAtBottom.current = element.scrollHeight - element.scrollTop - element.clientHeight < 100;
     }}>
-      {rescueTab && <VideoRescueCard key={rescueKey} video={rescueTab.descriptor} tabId={rescueTab.id}
-        api={api} projectId={conversation?.projectId ?? null} onAuthError={expireAuth} />}
       {(botLoading || restoring) && <div className="loading-state" role="status"><Spinner size={18} className="spin" />{botLoading ? '正在连接小宇…' : '接续这段视频的学习记录…'}</div>}
       {restoreError && <div className="restore-error" role="alert"><p>{restoreError}</p><button type="button" className="secondary-button" onClick={() => setRestoreRevision(value => value + 1)}>重新读取历史</button><button type="button" className="text-button" onClick={startNewConversation}>开启新对话</button></div>}
       {ready && !conversation.messages.length && <section className="chat-welcome">

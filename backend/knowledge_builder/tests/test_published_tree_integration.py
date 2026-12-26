@@ -331,10 +331,10 @@ def test_workbench_reparse_invalidates_published_and_cached_citations(auth_clien
     publish_tree(build_id)
     evidence = SourceAlignment.objects.filter(build_id=build_id, project_source=source)
     row = evidence.first()
-    lesson_url = build_url(build_id, f'atoms/{row.atom_id}/micro-lesson/')
-    lesson = auth_client.get(lesson_url).data
-    assert lesson['is_source_grounded']
-    AtomMicroLesson.objects.create(
+    from knowledge_builder.micro_lesson_service import cached_citations_visible, collect_atom_alignments
+    frozen = [{'alignment_id': row.pk, 'source_id': str(source.pk), 'source_chunk_id': row.source_chunk_id}]
+    assert cached_citations_visible(frozen, collect_atom_alignments(row.build, row.atom))
+    lesson = AtomMicroLesson.objects.create(
         build_id=build_id,
         atom_id=row.atom_id,
         hook_summary='货币让交易双方能用同一个单位报价，并让买入和卖出分开进行。',
@@ -353,9 +353,8 @@ def test_workbench_reparse_invalidates_published_and_cached_citations(auth_clien
                 ],
             }],
         },
-        citations=lesson['citations'],
+        citations=frozen,
     )
-    assert auth_client.get(lesson_url).data['exists']
 
     # Emulate a dangling citation written before the new chunk deletion policy.
     evidence.filter(pk=row.pk).update(source_chunk_id=None)
@@ -366,8 +365,8 @@ def test_workbench_reparse_invalidates_published_and_cached_citations(auth_clien
     assert evidence.count() == 1
     sources = auth_client.get(build_url(build_id, 'sources/')).data['sources']
     assert sources[0]['alignments'] == []
-    lesson = auth_client.get(lesson_url).data
-    assert not lesson['exists'] and not lesson['citations']
+    lesson.refresh_from_db()
+    assert not cached_citations_visible(frozen, collect_atom_alignments(row.build, row.atom))
 
 
 @pytest.mark.parametrize('retained', [True, False])

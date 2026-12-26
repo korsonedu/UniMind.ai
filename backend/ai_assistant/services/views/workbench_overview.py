@@ -1,4 +1,4 @@
-"""Build a fast project overview and a richer synthesis on demand."""
+"""Read selected source summaries without generating a new artifact."""
 import hashlib
 import json
 
@@ -6,17 +6,6 @@ from django.db.models import F, Window
 from django.db.models.functions import RowNumber
 
 from ai_assistant.models import ProjectSourceChunk
-from ai_engine.service import AIEngine
-from ai_assistant.services.runtime.project_learning_tools import obj, text
-from ai_assistant.services.runtime.workbench_grounding import workbench_prompt
-
-OVERVIEW_SCHEMA = obj({
-    'overview': {**text(), 'minLength': 1, 'maxLength': 2400},
-    'suggested_questions': {
-        'type': 'array', 'minItems': 3, 'maxItems': 4,
-        'items': {**text(), 'minLength': 1, 'maxLength': 300},
-    },
-}, ('overview', 'suggested_questions'))
 
 
 def source_signature(sources):
@@ -57,35 +46,3 @@ def extractive_overview(sources):
             '能否用选中资料中的观点共同分析一个具体例子？',
         ]
     return {'overview': '\n\n'.join(paragraphs), 'suggested_questions': questions}
-
-
-def synthesize_overview(sources):
-    materials = {
-        source.pk: {'title': source.title, 'type': source.source_type, 'summary': source.summary[:600],
-                    'unit_count': source.unit_count, 'excerpts': []}
-        for source in sources
-    }
-    for row in _sample_chunks(sources, limit=2):
-        materials[row['source_id']]['excerpts'].append({
-            'locator': row['locator_label'], 'heading': row['heading'], 'text': row['content'][:600],
-        })
-    result = AIEngine.structured_output(
-        messages=[
-            {'role': 'system', 'content': workbench_prompt('project_overview.txt')},
-            {'role': 'user', 'content': json.dumps(list(materials.values()), ensure_ascii=False)},
-        ],
-        schema=OVERVIEW_SCHEMA,
-        tool_name='submit_workbench_overview',
-        operation='assistant.chat.planner.workbench_overview',
-        max_tokens=1600,
-        temperature=0.3,
-    )
-    if not isinstance(result, dict):
-        return None
-    overview = result.get('overview')
-    questions = result.get('suggested_questions')
-    if (not isinstance(overview, str) or not 0 < len(overview.strip()) <= 2400
-            or not isinstance(questions, list) or not 3 <= len(questions) <= 4
-            or any(not isinstance(question, str) or not 0 < len(question.strip()) <= 300 for question in questions)):
-        return None
-    return {'overview': overview.strip(), 'suggested_questions': [question.strip() for question in questions]}

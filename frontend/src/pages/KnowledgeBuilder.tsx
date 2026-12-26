@@ -479,7 +479,6 @@ export default function KnowledgeBuilder() {
           key={`${detailQuery.data.id}:${block.id}`} tree={detailQuery.data} block={block}
           project={projectQuery.data}
           initialAtomId={studyAtomId}
-          enableMicroLessons={streamingBuild && block.is_entry_block ? true : undefined}
           onClose={() => {
             setStudyBlockId(null);
             setStudyAtomId(null);

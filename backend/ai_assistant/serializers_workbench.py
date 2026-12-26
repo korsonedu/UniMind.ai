@@ -44,18 +44,12 @@ class ProjectStudioArtifactSerializer(serializers.ModelSerializer):
 
 
 class StudioCreateSerializer(serializers.Serializer):
-    kind = serializers.ChoiceField(choices=ProjectStudioArtifact.Kind.choices)
+    kind = serializers.ChoiceField(choices=[ProjectStudioArtifact.Kind.FLASHCARDS])
     source_ids = serializers.ListField(child=serializers.UUIDField(), required=False, allow_empty=False)
     custom_focus = serializers.CharField(max_length=1500, allow_blank=True, required=False)
-    include_subjective = serializers.BooleanField(required=False)
 
     def validate_source_ids(self, values):
         return tuple(dict.fromkeys(values))
-
-    def validate(self, attrs):
-        if 'include_subjective' in attrs and attrs['kind'] != ProjectStudioArtifact.Kind.QUIZ:
-            raise serializers.ValidationError({'include_subjective': '只有自测支持此选项。'})
-        return attrs
 
 
 class StudioPatchSerializer(serializers.Serializer):

@@ -20,7 +20,7 @@ from ai_assistant.services.runtime.ulr_config import ulr_enabled
 KNOWLEDGE_TREE_COLLECTORS = frozenset({
     'knowledge_tree_dispatch', 'knowledge_tree_decompose', 'knowledge_tree_edges',
     'knowledge_tree_repair', 'knowledge_tree_block',
-    'knowledge_builder_source_align', 'knowledge_builder_micro_lesson',
+    'knowledge_builder_source_align',
 })
 KNOWLEDGE_TREE_REQUEST_BUDGET_BYTES = 256 * 1024
 DEFAULT_PROMPT_BUDGET_BYTES = 48_000
@@ -146,9 +146,9 @@ def _within_request_budget(messages, tools, operation, max_tokens=0):
     return image_bytes <= 16 * 1024 * 1024 and text_bytes <= text_limit
 
 
-def _decode_arguments(arguments, request_id, *, repair_invalid_apostrophes=False):
+def _decode_arguments(arguments, request_id):
     try:
-        result = decode_tool_arguments(arguments, repair_invalid_apostrophes=repair_invalid_apostrophes)
+        result = decode_tool_arguments(arguments)
     except DuplicateToolArgument as exc:
         raise InvalidStructuredOutput(f'结构化结果重复提交了字段 {exc.key!r}。', error_category='duplicate_key',
                                       request_id=request_id, duplicate_key=exc.key) from None
@@ -301,7 +301,6 @@ def collect_messages(messages, *, operation, name, schema, max_tokens, temperatu
                 if not calls or names == [name]:
                     parsed = text_result(content) if not calls else _decode_arguments(
                         calls[0]['function']['arguments'], request_id,
-                        repair_invalid_apostrophes=operation == 'knowledge_builder_micro_lesson',
                     )
                     result = _validate_result(parsed, validator, normalize_result, output_array_key, request_id)
                     check_scope()

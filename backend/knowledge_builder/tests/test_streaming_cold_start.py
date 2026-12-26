@@ -10,7 +10,6 @@ from ai_assistant.models import (
 )
 from knowledge_builder.models import AtomMicroLesson, KnowledgeTreeBuild, LearningBlock
 from knowledge_builder.pipeline import run_build
-from knowledge_builder.stage_registry import CURRENT_STAGE_PROTOCOL
 from knowledge_builder.tasks import materialize_single_block
 from knowledge_builder.tests.streaming_fixtures import entry_lesson, seed_plan  # noqa: F401
 
@@ -65,18 +64,14 @@ def streaming_tree(new_build, seed_plan, entry_lesson, monkeypatch):
     return start
 
 
-def test_only_interest_entry_omits_the_separate_quick_check(entry_lesson):
+def test_entry_only_requests_graph_steps(entry_lesson):
     import jsonschema
     from knowledge_builder.schemas import schema_for
 
-    schema = schema_for('streaming_entry', {'intent_mode': 'quick_concept'})
-    assert 'quick_check' not in schema['properties']
-    assert 'scenario_decision' in schema['required']
-    jsonschema.validate({k: v for k, v in entry_lesson.items() if k != 'quick_check'}, schema)
-    for intent in ('hands_on', 'deep_exam'):
-        standard = schema_for('streaming_entry', {'intent_mode': intent})
-        assert 'quick_check' in standard['required']
-        jsonschema.validate(entry_lesson, standard)
+    for intent in ('quick_concept', 'hands_on', 'deep_exam'):
+        schema = schema_for('streaming_entry', {'intent_mode': intent})
+        assert list(schema['properties']) == ['steps']
+        jsonschema.validate({'steps': entry_lesson['steps']}, schema)
 
 
 def test_seed_publishes_skeleton_then_only_b01_can_be_studied(
@@ -110,29 +105,12 @@ def test_seed_publishes_skeleton_then_only_b01_can_be_studied(
     assert entry.steps.count() == len(entry_lesson['steps'])
     assert build.atoms.count() == len(entry_lesson['steps'])
     first_atom = entry.steps.first().step_atoms.get().atom
-    lesson = AtomMicroLesson.objects.get(build=build, atom=first_atom)
-    assert lesson.status == AtomMicroLesson.Status.READY
-    assert lesson.hook_summary == entry_lesson['hook_summary']
-    assert lesson.stage_script['protocol_version'] == CURRENT_STAGE_PROTOCOL
-    assert lesson.stage_script['stages'][0]['kind'] == 'diagram_anatomy'
-    lesson_url = f'/{build.pk}/atoms/{first_atom.pk}/micro-lesson/'
-    warmed = auth_client.get(lesson_url).data
-    assert warmed['id'] == lesson.pk
-    assert warmed['style'] == 'balanced'
-    assert warmed['prefer_micro_lesson_view'] is True
-    assert warmed['stages'] == lesson.stage_script['stages']
-    assert not warmed.get('teaching_plan')
-    assert auth_client.post(lesson_url, {}, format='json').data == warmed
+    assert first_atom.point_question == entry.core_question
+    assert not AtomMicroLesson.objects.filter(build=build).exists()
+    url = f'/{build.pk}/atoms/{first_atom.pk}/micro-lesson/'
+    assert auth_client.post(url, {}).status_code == 404
+    assert auth_client.post(url + 'stage-signal/', {}).status_code == 404
     assert [name for name, _, _ in requests] == ['streaming_seed', 'streaming_entry']
-    assert lesson.scenario_decision == entry_lesson['scenario_decision']
-    diagram, comparison = lesson.visuals
-    assert diagram['type'] == 'concept_diagram'
-    assert comparison['type'] == 'comparison_table'
-    assert comparison['payload']['columns'] == ['复利', '单利']
-    assert [row['cells'] for row in comparison['payload']['rows']] == [['110 元', '100 元'], ['121 元', '120 元']]
-    assert lesson.quick_check is None
-    assert lesson.atom.point_question == entry.core_question
-    assert lesson.key_terms == entry_lesson['key_terms']
     assert not build.cross_block_interfaces.exists()
     state = ProjectLearning.objects.get(project=project)
     assert state.planning_enabled
@@ -247,52 +225,6 @@ def test_cold_start_retries_transient_provider_errors_without_validation_feedbac
     assert retry.kwargs['max_attempts'] == 1
     assert 'validation_errors' not in retry.args[1]
     assert 'previous_reply' not in retry.args[1]
-
-
-@pytest.mark.parametrize('option_changes, answer, error_message', [
-    pytest.param({'key': 'A'}, 'A', '选项编号不能重复', id='duplicate-key'),
-    pytest.param({'label': '100 元'}, 'A', '选项文本不能重复', id='duplicate-label'),
-    pytest.param({}, 'C', "答案 'C' 必须在选项编号中", id='answer-outside-options'),
-])
-def test_streaming_entry_repairs_invalid_quick_check(
-    new_build, seed_plan, entry_lesson, monkeypatch, option_changes, answer, error_message,
-):
-    build = new_build(intent_mode='hands_on')
-    seed_plan['blocks'].append(dict(code='B06', short_title='应用', core_question='如何选择方案？'))
-    seed_plan['edges'].append({'from_block': 'B05', 'to_block': 'B06'})
-    quick_check = entry_lesson['quick_check']
-    first, second = quick_check['options']
-    invalid_lesson = {
-        **entry_lesson,
-        'quick_check': {**quick_check, 'options': [first, {**second, **option_changes}], 'answer': answer},
-    }
-    ask = Mock(side_effect=[seed_plan, invalid_lesson, entry_lesson])
-    monkeypatch.setattr('knowledge_builder.streaming_seed.prompts.ask', ask)
-
-    run_build(build.pk)
-
-    build.refresh_from_db()
-    assert (build.status, build.completed_blocks) == ('STREAMING', 1)
-    entry = build.blocks.get(code='B01')
-    assert entry.materialization_status == LearningBlock.MaterializationStatus.READY
-    lesson = AtomMicroLesson.objects.get(build=build)
-    assert lesson.status == AtomMicroLesson.Status.READY
-    assert lesson.quick_check['answer'] == quick_check['answer']
-    assert lesson.quick_check['option_feedback']['B'] == quick_check['options'][1]['feedback']
-    assert [(option['key'], option['label']) for option in lesson.quick_check['options']] == [
-        (option['key'], option['label']) for option in quick_check['options']
-    ]
-    assert [request.args[0] for request in ask.call_args_list] == [
-        'streaming_seed', 'streaming_entry', 'streaming_entry',
-    ]
-    _, first_request, repair_request = ask.call_args_list
-    repair_context = dict(repair_request.args[1])
-    error, = repair_context.pop('validation_errors')
-    assert error_message in error['message']
-    assert repair_context.pop('previous_reply') == invalid_lesson
-    assert repair_context == first_request.args[1]
-    assert repair_request.args[2] == first_request.args[2]
-    assert repair_request.kwargs['max_attempts'] == first_request.kwargs['max_attempts'] == 1
 
 
 def test_light_anchor_accepts_a_pending_owned_source(user, new_build):
@@ -472,13 +404,8 @@ def test_streaming_mutations_are_owner_only(auth_client):
             build=build, code='B01', short_title='现值', materialization_status='skeleton',
         )
         assert auth_client.post(f'/{build.pk}/blocks/{block.pk}/prioritize/').status_code == 404
-        assert auth_client.post(
-            f'/{build.pk}/learner-signal/', {'event': 'need_intuition', 'block_code': block.code}, format='json',
-        ).status_code == 404
         block.refresh_from_db()
-        build.refresh_from_db()
         assert not block.priority
-        assert not build.learner_signal
 
 
 def test_existing_block_defaults_to_ready(auth_client, user):
@@ -489,33 +416,6 @@ def test_existing_block_defaults_to_ready(auth_client, user):
     block, = response.data['blocks']
     assert block['materialization_status'] == 'ready'
     assert block['materialization_error'] == ''
-
-
-def test_quick_check_correction_does_not_count_as_first_try_mastery(auth_client, user):
-    build = KnowledgeTreeBuild.objects.create(
-        subject='公司理财', created_by=user, status='STREAMING',
-        learner_signal={'baseline_level': 'beginner', 'effective_depth': 'beginner'},
-    )
-    entry = LearningBlock.objects.create(build=build, code='B01', short_title='现值与复利')
-    origin = {'source': 'quick_check', 'step_index': 1, 'atom_code': 'B01-A1', 'lesson_version': 1}
-
-    def send(event, detail):
-        response = auth_client.post(f'/{build.pk}/learner-signal/', {
-            'event': event, 'block_code': entry.code, 'detail': detail,
-        }, format='json')
-        assert response.status_code == 200, response.data
-        return response.data['learner_signal']
-
-    send('misconception', {**origin, 'tag': '混淆现值与终值'})
-    corrected = send('quick_check_first_try_pass', origin)
-    assert corrected['misconception_tags'] == ['混淆现值与终值']
-    assert not corrected.get('quick_check_first_try_passes')
-    fluent = send('quick_check_first_try_pass', {**origin, 'step_index': 2, 'atom_code': 'B01-A2'})
-    assert len(fluent['quick_check_first_try_passes']) == 1
-    assert fluent['effective_depth'] == 'beginner'
-    adapted = send('fast_forward', {'step_index': 1, 'atom_code': 'B01-A1'})
-    assert adapted['fast_forward_blocks'] == ['B01']
-    assert adapted['effective_depth'] == 'intermediate'
 
 
 @pytest.fixture
@@ -565,7 +465,7 @@ def test_prioritize_selects_requested_block_before_topological_order(
     ]
 
 
-def test_new_learner_signal_is_used_by_next_block_and_published_once(
+def test_saved_learner_signal_is_used_by_next_block_and_published_once(
     auth_client, user, streaming_tree, generate_block, seed_plan,
 ):
     project = ConversationProject.objects.create(user=user, name='折现学习')
@@ -574,15 +474,9 @@ def test_new_learner_signal_is_used_by_next_block_and_published_once(
     entry_stage_id = state.current_stage
     version_id = state.plan['knowledge_path']['version_id']
     blocks = list(build.blocks.all())
-    entry, next_block = blocks[:2]
-    for _ in range(2):
-        response = auth_client.post(f'/{build.pk}/learner-signal/', {
-            'event': 'need_intuition', 'block_code': entry.code,
-        }, format='json')
-        assert response.status_code == 200, response.data
-    signal = response.data['learner_signal']
-    assert signal['intuition_requests'] == 2
-    assert signal['effective_depth'] == 'beginner'
+    next_block = blocks[1]
+    signal = {**build.learner_signal, 'intuition_requests': 2, 'effective_depth': 'beginner'}
+    KnowledgeTreeBuild.objects.filter(pk=build.pk).update(learner_signal=signal)
 
     materialize_single_block.run(str(build.pk), next_block.pk)
     build.refresh_from_db()

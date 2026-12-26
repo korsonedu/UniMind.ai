@@ -1,6 +1,3 @@
-import type { LearningTask } from '@/components/LearningTasksPanel';
-import type { VisualData } from '@/pages/xiaoyu/visuals';
-import type { StageItem } from '@/components/stages/types';
 export type BuildArchetype =
   | 'auto'
   | 'institution_mechanism_theory'
@@ -24,7 +21,6 @@ export type BuildStatus = 'PENDING' | 'RUNNING' | 'STREAMING' | 'COMPLETED' | 'F
 export type MaterializationStatus = 'skeleton' | 'generating' | 'ready' | 'failed';
 export type IntentMode = 'quick_concept' | 'hands_on' | 'deep_exam';
 export type BaselineLevel = 'beginner' | 'intermediate' | 'advanced';
-export type LearnerSignalEvent = 'quick_check_first_try_pass' | 'need_intuition' | 'fast_forward' | 'misconception';
 
 export interface KnowledgeBuildAnchors {
   intent_mode?: IntentMode;
@@ -38,12 +34,6 @@ export interface LearnerSignal extends KnowledgeBuildAnchors {
   intuition_requests?: number;
   misconception_tags?: string[];
   [key: string]: unknown;
-}
-
-export interface LearnerSignalReport {
-  block_code: string;
-  event: LearnerSignalEvent;
-  detail?: string | Record<string, unknown>;
 }
 
 export const BUILD_STAGE_LABELS = new Map([
@@ -246,33 +236,6 @@ export interface BuildRetention {
   streak_days: number;
 }
 
-type GraphRechargeQuestionContent = {
-  block_id: number;
-  block_title: string;
-  prompt: string;
-  choices: string[];
-};
-
-export type GraphRechargeQuestion = GraphRechargeQuestionContent & (
-  | { review_id?: never; correct_index: number; explanation: string; choice_feedback?: string[] }
-  | { review_id: number; correct_index?: never; explanation?: never; choice_feedback?: never }
-);
-
-export interface GraphRechargePrepareResult {
-  questions: GraphRechargeQuestion[];
-  unavailable_block_ids?: number[];
-}
-
-export interface GraphRechargeCompleteResult extends BlockRetention {
-  block_id: number;
-  next_review_days: number;
-  streak_days: number;
-  passed?: true;
-  explanation?: string;
-}
-
-export type GraphRechargeAnswerResult = GraphRechargeCompleteResult | { passed: false; feedback: string };
-
 export interface BlockEdge {
   id: number;
   from_block: number;
@@ -358,7 +321,6 @@ export interface IntakeResponsePayload {
   requirements_draft: RequirementsDraft; ready_to_build: boolean;
 }
 
-export type BlockQuizMode = 'objective' | 'challenge';
 export type AssetTrack = 'spine' | 'spotlight' | 'wiki';
 export type AssetSourceKind = 'course' | 'library' | 'web' | 'bilibili' | 'github' | 'wikipedia' | 'youtube';
 export type PedagogicalRole = '' | 'series_episode' | 'concept_intuition' | 'core_derivation' | 'worked_example' | 'wiki_reference';
@@ -463,24 +425,10 @@ export interface BlockResourcesResponse {
   wiki_candidates?: WikiCandidateItem[];
   catalog_candidates?: PublicAssetCatalogItem[];
 }
-export interface BlockAssessment {
-  id: number; block_id: number; mode: BlockQuizMode; complete: boolean; passed: boolean; accuracy: number | null;
-  review_due_at?: string | null;
-  items: { task_id: string; atom_id: number; atom_name: string; membership_type: 'core' | 'extension'; q_type: 'objective' | 'subjective'; task: LearningTask }[];
-}
-export interface BlockAssessmentResponse {
-  assessment: BlockAssessment | null;
-  preparation: { status: 'pending' | 'completed' | 'failed'; error: string } | null;
-  pitfalls?: { id: number; title: string; body: string }[];
-}
-
-
 export type TreeSourceKind =
   | 'pdf' | 'pptx' | 'docx' | 'markdown' | 'text' | 'web_url'
   | 'uploaded_media' | 'course' | 'external_video' | 'bilibili_series' | 'course_album' | 'web_repo';
 export type AlignmentRole = 'primary_textbook' | 'official_syllabus' | 'video_lecture' | 'worked_example';
-export type MicroLessonStyle = 'balanced' | 'intuition' | 'exam' | 'visual';
-export type LearnerLevel = 'novice' | 'review';
 
 export interface SourceTocNode {
   node_id: string;
@@ -582,7 +530,7 @@ export interface TreeSourceAlignResponse {
   alignments: SourceAlignmentItem[];
 }
 
-export interface MicroLessonCitation {
+export interface BlockSourceCitation {
   alignment_id: number;
   source_id: string;
   project_source_id: string;
@@ -598,64 +546,4 @@ export interface MicroLessonCitation {
   alignment_role: AlignmentRole;
   match_reason?: string;
   is_verified?: boolean;
-}
-
-export interface MicroLessonQuickCheck {
-  question: string;
-  options: { key: string; label: string }[];
-  answer: string;
-  explanation: string;
-  option_feedback?: Record<string, string>;
-}
-
-export interface MicroLessonKeyTerm {
-  term: string;
-  explanation: string;
-}
-
-export interface MicroLessonScenarioDecision {
-  prompt: string;
-  options: { label: string; feedback: string; is_optimal: boolean }[];
-}
-
-export interface AtomMicroLessonResponse {
-  exists: boolean;
-  id?: number;
-  build: string;
-  atom: number;
-  version?: number;
-  difficulty_tier: AtomDifficultyTier;
-  difficulty_label: string;
-  style?: MicroLessonStyle;
-  learner_level?: LearnerLevel;
-  is_source_grounded: boolean;
-  grounded_source_ids?: number[];
-  hook_summary?: string;
-  pitfalls?: string[];
-  narration_script?: string;
-  key_terms?: MicroLessonKeyTerm[];
-  scenario_decision?: MicroLessonScenarioDecision | null;
-  visuals?: VisualData[];
-  quick_check?: MicroLessonQuickCheck | null;
-  schema_version?: 'v2' | 2;
-  stages?: StageItem[];
-  teaching_plan?: {
-    knowledge_logic: { type: string; elements: string[]; relation: string };
-    stage_plan: {
-      kind: Exclude<StageItem['kind'], 'custom_sandbox'>;
-      action: string;
-      goal: string;
-      experiment: string;
-    }[];
-  };
-  experiments_available?: boolean;
-  prefer_micro_lesson_view?: boolean;
-  upgrade_available?: boolean;
-  stale_reason?: string;
-  citations: MicroLessonCitation[];
-  status?: 'ready' | 'generating' | 'failed';
-  error_message?: string;
-  failure_reason?: string;
-  created_at?: string;
-  updated_at?: string;
 }

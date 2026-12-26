@@ -37,31 +37,9 @@ def _object(**properties):
 
 
 _CITE_KEY = {'type': 'string', 'pattern': r'^S[1-9]\d*#C\d+$'}
-_MARKED_ENTRY = {**_string(900), 'pattern': CITATION_MARKER.pattern}
-_GUIDE = _object(
-    main_question=_MARKED_ENTRY,
-    source_outline=_array(_MARKED_ENTRY, 1, 60),
-    key_concepts=_array(_object(concept=_string(80), explanation=_MARKED_ENTRY), 1, 20),
-    confusing_points=_array(_MARKED_ENTRY, 0, 12),
-    study_order=_array(_MARKED_ENTRY, 1, 12),
-)
 _CARD = _object(front=_string(500), back=_string(1000), hint=_string(350), cite_key=_CITE_KEY)
-_QUESTION = {'prompt': _string(1000), 'explanation': _string(1000), 'cite_key': _CITE_KEY}
-_RUBRIC_POINT = _object(criterion=_string(350), keywords=_array(_string(100), 1, 5))
-_SCHEMAS = {
-    Kind.STUDY_GUIDE: _GUIDE,
-    Kind.BRIEFING: _object(content_markdown=_string(16000)),
-    Kind.FAQ: _object(pairs=_array(_object(question=_string(300), answer=_MARKED_ENTRY), 6, 10)),
-    Kind.FLASHCARDS: _object(cards=_array(_CARD, 10, 16)),
-    Kind.QUIZ: _object(questions=_array({'oneOf': [
-        _object(**_QUESTION, type={'const': 'single_choice'}, options={
-            **_array(_string(350), 2, 5), 'uniqueItems': True,
-        }, answer_index={'type': 'integer', 'minimum': 0, 'maximum': 4}),
-        _object(**_QUESTION, type={'const': 'subjective'}, reference_answer=_string(1500),
-                rubric=_array(_RUBRIC_POINT, 1, 5)),
-    ]}, 4, 6)),
-}
-_VALIDATORS = {kind: Draft202012Validator(schema) for kind, schema in _SCHEMAS.items()}
+_CARD_SCHEMA = _object(cards=_array(_CARD, 10, 16))
+_CARD_VALIDATOR = Draft202012Validator(_CARD_SCHEMA)
 _GRADING_SCHEMA = _object(
     matched_points={**_array({'type': 'integer', 'minimum': 1}, 0, 5), 'uniqueItems': True},
     feedback=_string(700),
@@ -76,21 +54,6 @@ class StudioOutputError(ValueError):
 _OUTPUT_ERRORS = (AICallError, DshUnavailable, StudioOutputError)
 
 
-def _guide_markdown(guide):
-    concepts = []
-    for item in guide['key_concepts']:
-        concept = item['concept'].replace('|', r'\|').replace('\n', ' ')
-        explanation = item['explanation'].replace('|', r'\|').replace('\n', ' ')
-        concepts.append(f'| {concept} | {explanation} |')
-    return '\n'.join([
-        '## 核心主线问题', '', guide['main_question'], '',
-        '## 各份资料与章节脉络', '', *(f'- {line}' for line in guide['source_outline']), '',
-        '## 核心概念速查表', '', '| 概念 | 解释 |', '| --- | --- |', *concepts, '',
-        '## 易混对比点', '', *(f'- {line}' for line in guide['confusing_points']), '',
-        '## 建议学习顺序', '', *(f'{i}. {line}' for i, line in enumerate(guide['study_order'], 1)),
-    ])
-
-
 def _flashcard_markdown(cards):
     return '\n\n'.join(
         f"## {card['front']}\n\n{card['back']} [{card['cite_key']}]\n\n提示：{card['hint']}" for card in cards
@@ -103,76 +66,51 @@ def artifact_note_markdown(artifact):
     return artifact.content_markdown
 
 
-def _validate_quiz(questions, include_subjective):
-    subjective_count = sum(question['type'] == 'subjective' for question in questions)
-    if subjective_count > 1 or (include_subjective is not None and subjective_count != include_subjective):
-        raise StudioOutputError('Invalid number of subjective questions')
-    for question in questions:
-        if question['type'] == 'single_choice' and not 0 <= question['answer_index'] < len(question['options']):
-            raise StudioOutputError('Answer index outside options')
-
-
-def _generate(kind, grounding, excerpts, focus, include_subjective, *, citation_retry):
+def _generate(grounding, excerpts, focus):
     context = {
         'custom_focus': focus,
         'sources': {grounding.aliases[source.pk]: source.title for source in grounding.sources.values()},
         'excerpts': {row['marker']: row['content'] for row in excerpts},
     }
-    if kind == Kind.QUIZ:
-        context['include_subjective'] = include_subjective
-    instruction = workbench_prompt('studio_grounding.txt') + '\n\n' + workbench_prompt(f'studio_{kind}.txt')
-    if citation_retry:
-        instruction += '\n\n上一次有条目未通过原文引用格式校验。请逐条检查，原样复制 excerpts 中的引用锚点，保留半角方括号。'
+    instruction = workbench_prompt('studio_grounding.txt') + '\n\n' + workbench_prompt('studio_flashcards.txt')
     result = AIEngine.structured_output(
         messages=[
             {'role': 'system', 'content': instruction},
             {'role': 'user', 'content': json.dumps(context, ensure_ascii=False)},
         ],
-        schema=_SCHEMAS[kind], tool_name='submit_studio_artifact',
-        operation=f'assistant.chat.planner.studio.{kind}', max_tokens=6500,
+        schema=_CARD_SCHEMA, tool_name='submit_studio_artifact',
+        operation='assistant.chat.planner.studio.flashcards', max_tokens=6500,
         temperature=0.25, raise_on_error=True,
     )
-    schema_error = next(_VALIDATORS[kind].iter_errors(result), None)
+    schema_error = next(_CARD_VALIDATOR.iter_errors(result), None)
     if schema_error is not None:
         raise StructuredOutputSchemaError(schema_error)
 
-    markdown, payload, keys = '', result, []
-    if kind == Kind.STUDY_GUIDE:
-        markdown = _guide_markdown(result)
-    elif kind == Kind.BRIEFING:
-        markdown, payload = result['content_markdown'], {}
-    elif kind == Kind.FAQ:
-        markdown = '\n\n'.join(f"## {item['question']}\n\n{item['answer']}" for item in result['pairs'])
-    elif kind == Kind.FLASHCARDS:
-        payload = {'cards': [
-            {**card, 'id': f'fc_{i}', 'mastery': ProjectStudioArtifact.Mastery.UNSEEN}
-            for i, card in enumerate(result['cards'], 1)
-        ]}
-        keys = [card['cite_key'] for card in payload['cards']]
-    else:
-        _validate_quiz(result['questions'], include_subjective)
-        payload = {'questions': [{**question, 'id': f'q_{i}'} for i, question in enumerate(result['questions'], 1)]}
-        keys = [question['cite_key'] for question in payload['questions']]
+    payload = {'cards': [
+        {**card, 'id': f'fc_{i}', 'mastery': ProjectStudioArtifact.Mastery.UNSEEN}
+        for i, card in enumerate(result['cards'], 1)
+    ]}
+    keys = [card['cite_key'] for card in payload['cards']]
 
-    # Resolve explicit anchors in cards/questions as well as inline Markdown markers.
-    cited_content = markdown + '\n' + ''.join(f'[{key}]' for key in keys)
+    # Resolve explicit anchors in cards as well as inline Markdown markers.
+    cited_content = ''.join(f'[{key}]' for key in keys)
     cited_content += json.dumps(result, ensure_ascii=False)
     citations = extract_workbench_citations(cited_content, grounding.citation_registry)
     if not citations or set(CITATION_MARKER.findall(cited_content)) != {row['cite_key'] for row in citations}:
         raise StudioOutputError('Missing or unknown source citation')
     if not set(keys) <= grounding.citation_registry.keys():
         raise StudioOutputError('Unknown card or question citation')
-    return {'content_markdown': markdown, 'structured_payload': payload, 'citations': citations}
+    return {'content_markdown': '', 'structured_payload': payload, 'citations': citations}
 
 
-def generate_studio_artifact(project, *, kind, source_ids=None, custom_focus='', include_subjective=None):
+def generate_studio_artifact(project, *, kind, source_ids=None, custom_focus=''):
+    if kind != Kind.FLASHCARDS:
+        raise ValidationError({'kind': '仅支持生成记忆闪卡。'})
     sources = active_sources(project, source_ids, error_field='source_ids')
     if not sources:
         raise ValidationError({'source_ids': '请至少选择一份已就绪的资料。'})
     grounding = WorkbenchGrounding(project, sources)
     excerpts = grounding.studio_excerpts(custom_focus)
-    if not custom_focus and include_subjective is None:
-        include_subjective = False
 
     artifacts = project.studio_artifacts.filter(user_id=project.user_id)
     with transaction.atomic():
@@ -185,22 +123,16 @@ def generate_studio_artifact(project, *, kind, source_ids=None, custom_focus='',
     completed = False
     error_message = '生成失败，请重新生成。'
     try:
-        for attempt in range(2):
-            try:
-                output = _generate(kind, grounding, excerpts, custom_focus, include_subjective, citation_retry=bool(attempt))
-            except (*_OUTPUT_ERRORS, InvalidStructuredOutput, StructuredProviderFailure) as exc:
-                logger.warning('Studio generation failed for %s on attempt %d (%s)', artifact.pk, attempt + 1, type(exc).__name__)
-                if (not attempt and kind == Kind.STUDY_GUIDE and isinstance(exc, StructuredOutputSchemaError)
-                        and exc.pattern == CITATION_MARKER.pattern):
-                    error_message = '资料导读的原文引用格式校验失败，自动重试一次后仍未生成。请点击「重新生成」。'
-                    continue
-            else:
-                with transaction.atomic():
-                    if not target.update(**output, status=Status.READY, updated_at=timezone.now()):
-                        raise NotFound()
-                    _confirm_reservation(reservation)
-                completed = True
-            break
+        try:
+            output = _generate(grounding, excerpts, custom_focus)
+        except (*_OUTPUT_ERRORS, InvalidStructuredOutput, StructuredProviderFailure) as exc:
+            logger.warning('Studio generation failed for %s (%s)', artifact.pk, type(exc).__name__)
+        else:
+            with transaction.atomic():
+                if not target.update(**output, status=Status.READY, updated_at=timezone.now()):
+                    raise NotFound()
+                _confirm_reservation(reservation)
+            completed = True
     finally:
         if not completed:
             with transaction.atomic():

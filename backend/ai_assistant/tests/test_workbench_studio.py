@@ -70,21 +70,9 @@ def _quiz(subjective=False):
 def model(monkeypatch):
     def generate(**kwargs):
         kind = kwargs['operation'].rsplit('.', 1)[-1]
-        if kind == 'quiz':
-            user_payload = json.loads(kwargs['messages'][-1]['content'])
-            return _quiz(user_payload['include_subjective'])
         if kind == 'workbench_studio':
             return {'matched_points': [1, 2], 'feedback': '答对了利率和价格的方向。'}
         return {
-            'study_guide': {
-                'main_question': '怎样理解债券定价？ [S1#C2]',
-                'source_outline': ['课本讲收益率 [S1#C2]', '课件讲久期 [S2#C1]', '视频讲价格变动 [S3#C3]'],
-                'key_concepts': [{'concept': '久期', 'explanation': '平均回收时间 [S2#C1]'}],
-                'confusing_points': ['先比较久期与收益率 [S2#C1] [S1#C2]'],
-                'study_order': ['先学习收益率 [S1#C2]', '再看价格的变化 [S3#C3]'],
-            },
-            'briefing': {'content_markdown': '## 债券定价\n\n折现率 [S1#C2]、久期 [S2#C1]、价格变动 [S3#C3]。'},
-            'faq': {'pairs': [{'question': f'核心问题 {i}', 'answer': f'关键回答 [{MARKERS[i % 3]}]'} for i in range(6)]},
             'flashcards': {'cards': [
                 {'front': f'知识点 {i}', 'back': f'知识点解释 {i}', 'hint': '用定义回想', 'cite_key': MARKERS[i % 3]}
                 for i in range(10)
@@ -102,7 +90,7 @@ def _generate(client, project, kind, **options):
     return response.data
 
 
-@pytest.mark.parametrize('kind', ['study_guide', 'briefing', 'faq', 'flashcards', 'quiz'])
+@pytest.mark.parametrize('kind', ['flashcards'])
 def test_generate_selected_sources_and_resolve_multimodal_citations(auth_client, studio, model, kind):
     project, sources = studio
     unselected, _ = _source(project, 'text', '未选', 0, 'section', '正文', '这段未选正文不应发给模型。')
@@ -120,22 +108,9 @@ def test_generate_selected_sources_and_resolve_multimodal_citations(auth_client,
     assert by_key[MARKERS[1]]['slide_number'] == 5
     assert by_key[MARKERS[2]]['start_seconds'] == 42
     assert by_key[MARKERS[2]]['companion_url'] == 'https://www.bilibili.com/video/BV1Studio?p=2&t=42'
-    if kind in ('study_guide', 'briefing', 'faq'):
-        assert all(f'[{key}]' in artifact['content_markdown'] for key in MARKERS)
-    if kind == 'study_guide':
-        assert '核心概念速查表' in artifact['content_markdown']
-        assert artifact['structured_payload']['key_concepts'][0]['concept'] == '久期'
-    if kind == 'faq':
-        assert len(artifact['structured_payload']['pairs']) == 6
     if kind == 'flashcards':
         assert [card['id'] for card in artifact['structured_payload']['cards']] == [f'fc_{i}' for i in range(1, 11)]
         assert {card['mastery'] for card in artifact['structured_payload']['cards']} == {'unseen'}
-    if kind == 'quiz':
-        assert all('quote' not in row for row in by_key.values())
-        assert len(artifact['structured_payload']['questions']) == 4
-        assert all(set(question) == {'id', 'type', 'prompt', 'options', 'cite_key'}
-                   for question in artifact['structured_payload']['questions'])
-
     context = json.loads(model.call_args.kwargs['messages'][-1]['content'])
     assert context['custom_focus'] == '重看债券定价'
     assert context['excerpts'] == {f'[{key}]': chunk.content for key, (_, chunk) in zip(MARKERS, sources)}
@@ -154,16 +129,16 @@ def test_explicit_selection_rejects_unready_and_foreign_sources(auth_client, stu
     other = ConversationProject.objects.create(user=project.user, name='另一个项目')
     other_source, _ = _source(other, 'text', '其他项目资料', 0, 'section', '正文', '其他项目内容')
     for ids in ([], ['invalid'], [str(pending.pk)], [str(other_source.pk)], [str(empty.pk)]):
-        response = auth_client.post(_url(project), {'kind': 'briefing', 'source_ids': ids}, format='json')
+        response = auth_client.post(_url(project), {'kind': 'flashcards', 'source_ids': ids}, format='json')
         assert response.status_code == 400, response.data
-    response = auth_client.post(_url(other), {'kind': 'briefing', 'source_ids': [str(source.pk)]}, format='json')
+    response = auth_client.post(_url(other), {'kind': 'flashcards', 'source_ids': [str(source.pk)]}, format='json')
     assert response.status_code == 400
     assert not project.studio_artifacts.exists()
     model.assert_not_called()
 
     model.side_effect = None
-    model.return_value = {'content_markdown': '久期 [S1#C1]。'}
-    artifact = _generate(auth_client, project, 'briefing', source_ids=[str(source.pk)])
+    model.return_value = {'cards': [dict(front='题', back='答', hint='提示', cite_key='S1#C1')] * 10}
+    artifact = _generate(auth_client, project, 'flashcards', source_ids=[str(source.pk)])
     assert artifact['source_ids'] == [str(source.pk)]
     assert artifact['citations'][0]['chunk_id'] == chunk.pk
 
@@ -171,13 +146,13 @@ def test_explicit_selection_rejects_unready_and_foreign_sources(auth_client, stu
 def test_generation_requires_ready_selection_and_available_quota(auth_client, studio, model):
     project, _ = studio
     project.workbench_sources.update(is_selected=False)
-    response = auth_client.post(_url(project), {'kind': 'briefing'}, format='json')
+    response = auth_client.post(_url(project), {'kind': 'flashcards'}, format='json')
     assert response.status_code == 400 and 'source_ids' in response.data
     project.workbench_sources.update(is_selected=True)
     config = get_weekly_quota_config()
     config.experience_calls = 0
     config.save(update_fields=['experience_calls'])
-    assert auth_client.post(_url(project), {'kind': 'briefing'}, format='json').status_code == 403
+    assert auth_client.post(_url(project), {'kind': 'flashcards'}, format='json').status_code == 403
     assert not project.studio_artifacts.exists()
     assert not AIUsageReservation.objects.filter(user=project.user).exists()
     model.assert_not_called()
@@ -191,7 +166,7 @@ def test_large_selection_supplies_excerpts_from_each_source(auth_client, studio,
                            content='一段很长的课本正文。' * 240 + ('基准收益率' if index == 9 else ''))
         for index in range(3, 17)
     ])
-    _generate(auth_client, project, 'briefing', custom_focus='基准收益率')
+    _generate(auth_client, project, 'flashcards', custom_focus='基准收益率')
     excerpts = json.loads(model.call_args.kwargs['messages'][-1]['content'])['excerpts']
     assert {'[S1#C2]', '[S1#C9]', '[S1#C16]', '[S2#C1]', '[S3#C3]'} <= excerpts.keys()
     assert '基准收益率' in excerpts['[S1#C9]']
@@ -203,7 +178,7 @@ def test_failed_generation_is_persisted_and_releases_quota(auth_client, studio, 
     project, _ = studio
     model.side_effect = None
     model.return_value = invalid_output
-    response = auth_client.post(_url(project), {'kind': 'briefing'}, format='json')
+    response = auth_client.post(_url(project), {'kind': 'flashcards'}, format='json')
     assert response.status_code == 201
     artifact = auth_client.get(_url(project, response.data['id'])).data
     assert artifact['status'] == 'failed' and artifact['error_message']
@@ -212,59 +187,16 @@ def test_failed_generation_is_persisted_and_releases_quota(auth_client, studio, 
     assert usage_info(project.user)['used'] == 0
 
 
-@pytest.mark.parametrize('outcome', ['recovered', 'invalid_citation', 'invalid_schema', 'provider_error'])
-def test_study_guide_retries_only_citation_format_errors(auth_client, studio, settings, monkeypatch, outcome):
-    settings.UNIMIND_LEARNING_RUNTIME = 'ulr'
-    project, _ = studio
-    valid = {
-        'main_question': '怎样理解债券定价？ [S1#C2]',
-        'source_outline': ['课本讲收益率 [S1#C2]'] * 5,
-        'key_concepts': [{'concept': '收益率', 'explanation': '现金流折现率 [S1#C2]'}],
-        'confusing_points': [], 'study_order': ['先看收益率 [S1#C2]'],
-    }
-    invalid = {**valid, 'source_outline': [*valid['source_outline'][:4], '课本讲收益率 ［S1#C2］']}
-
-    def reply(result):
-        return {'choices': [{'finish_reason': 'tool_calls', 'message': {'tool_calls': [{
-            'function': {'name': 'submit_studio_artifact', 'arguments': json.dumps(result)},
-        }]}}]}
-
-    if outcome == 'invalid_schema':
-        valid.pop('study_order')
-        replies = [reply(valid)]
-    else:
-        retry = {
-            'recovered': reply(valid), 'invalid_citation': reply(invalid),
-            'provider_error': AICallError('provider unavailable'),
-        }[outcome]
-        replies = [reply(invalid), retry]
-    provider = Mock(side_effect=replies)
-    monkeypatch.setattr(AIEngine, 'call_provider', provider)
-
-    response = auth_client.post(_url(project), {'kind': 'study_guide'}, format='json')
-
-    assert response.status_code == 201
-    assert provider.call_count == len(replies)
-    assert project.studio_artifacts.count() == 1
-    assert response.data['status'] == ('ready' if outcome == 'recovered' else 'failed')
-    if outcome in ('invalid_citation', 'provider_error'):
-        assert '引用格式' in response.data['error_message']
-        assert '自动重试' in response.data['error_message']
-    assert AIUsageReservation.objects.get(user=project.user).status == (
-        'succeeded' if outcome == 'recovered' else 'released'
-    )
-
-
 def test_deleting_a_generating_artifact_prevents_publication_and_charge(auth_client, studio, model):
     project, _ = studio
 
     def delete_during_generation(**kwargs):
         artifact = project.studio_artifacts.get(status='generating')
         assert auth_client.delete(_url(project, artifact.pk)).status_code == 204
-        return {'content_markdown': '收益率 [S1#C2]。'}
+        return {'cards': [dict(front='题', back='答', hint='提示', cite_key='S1#C2')] * 10}
 
     model.side_effect = delete_during_generation
-    response = auth_client.post(_url(project), {'kind': 'briefing'}, format='json')
+    response = auth_client.post(_url(project), {'kind': 'flashcards'}, format='json')
     assert response.status_code == 404
     assert not project.studio_artifacts.exists()
     assert AIUsageReservation.objects.get(user=project.user).status == 'released'
@@ -291,10 +223,25 @@ def test_flashcard_progress_title_and_delete(auth_client, studio, model):
     assert auth_client.get(url).status_code == 404
 
 
+@pytest.mark.parametrize('kind', ['study_guide', 'briefing', 'faq', 'quiz'])
+def test_retired_studio_creation_does_not_call_model(auth_client, studio, model, kind):
+    project, _ = studio
+    assert auth_client.post(_url(project), {'kind': kind}, format='json').status_code == 400
+    model.assert_not_called()
+
+
+def _historical_quiz(client, project, subjective=False):
+    artifact = _generate(client, project, 'flashcards')
+    questions = _quiz(subjective)['questions']
+    for index, question in enumerate(questions, 1):
+        question['id'] = f'q_{index}'
+    project.studio_artifacts.filter(pk=artifact['id']).update(kind='quiz', structured_payload={'questions': questions})
+    return client.get(_url(project, artifact['id'])).data
+
+
 def test_objective_quiz_grades_answers_and_keeps_latest_attempt(auth_client, studio, model):
     project, sources = studio
-    artifact = _generate(auth_client, project, 'quiz')
-    assert json.loads(model.call_args.kwargs['messages'][-1]['content'])['include_subjective'] is False
+    artifact = _historical_quiz(auth_client, project)
     url = _url(project, artifact['id'], 'submit-quiz/')
     for answers in (
         [{'question_id': 'q_9', 'answer': 0}],
@@ -323,7 +270,7 @@ def test_objective_quiz_grades_answers_and_keeps_latest_attempt(auth_client, stu
 @pytest.mark.parametrize('mode', ['ai', 'invalid', 'unavailable', 'quota'])
 def test_subjective_quiz_rubric_and_deterministic_fallback(auth_client, studio, model, mode):
     project, _ = studio
-    artifact = _generate(auth_client, project, 'quiz', include_subjective=True)
+    artifact = _historical_quiz(auth_client, project, subjective=True)
     question = artifact['structured_payload']['questions'][-1]
     assert question['type'] == 'subjective'
     assert 'rubric' not in question and 'reference_answer' not in question
@@ -350,7 +297,7 @@ def test_subjective_quiz_rubric_and_deterministic_fallback(auth_client, studio, 
     assert model.call_count == (1 if mode == 'quota' else 2)
 
 
-@pytest.mark.parametrize('kind', ['study_guide', 'briefing', 'faq', 'flashcards'])
+@pytest.mark.parametrize('kind', ['flashcards'])
 def test_save_note_reuses_project_notebook_and_preserves_edits(auth_client, studio, model, kind):
     project, _ = studio
     notes_url = reverse('project-note-list', args=[project.pk])
@@ -391,7 +338,7 @@ def test_save_note_reuses_project_notebook_and_preserves_edits(auth_client, stud
 
 def test_studio_endpoints_return_404_for_other_projects_users_and_spaces(auth_client, studio, model):
     project, _ = studio
-    artifact = _generate(auth_client, project, 'quiz')
+    artifact = _historical_quiz(auth_client, project)
     notes_url = reverse('project-note-list', args=[project.pk])
     other_project = ConversationProject.objects.create(user=project.user, name='同一用户的另一个项目')
     for suffix in ('', 'save-note/', 'submit-quiz/'):

@@ -11,7 +11,7 @@ export function WorkbenchOverviewBanner({ projectId, totalCount, selected, canSe
   canSend: boolean;
   onSend: (text: string) => void;
 }) {
-  const { overview, pending, error, regenerate } = useWorkbenchOverview(projectId, selected);
+  const { data: overview, isLoading: pending, error, refetch } = useWorkbenchOverview(projectId, selected);
 
   if (!totalCount) return <section className="um-wb-overview um-wb-overview-empty">
     <div className="um-wb-overview-icon"><Books size={25} weight="duotone" /></div>
@@ -26,10 +26,10 @@ export function WorkbenchOverviewBanner({ projectId, totalCount, selected, canSe
   </section>;
 
   return <section className="um-wb-overview">
-    <header><Sparkle weight="duotone" size={20} /><h2>{t('资料全景导读')}</h2></header>
+    <header><Sparkle weight="duotone" size={20} /><h2>{t('已选资料')}</h2></header>
     {overview?.overview && <MarkdownContent className="um-wb-overview-text" content={overview.overview} />}
-    {pending && <p className="um-wb-muted" role="status"><Spinner size={14} className="um-wb-spin" />{t('正在整理资料导读…')}</p>}
-    {error && <button className="um-agent-button" onClick={() => void regenerate()}>{t('导读生成失败，重试')}</button>}
+    {pending && <p className="um-wb-muted" role="status"><Spinner size={14} className="um-wb-spin" />{t('正在读取资料…')}</p>}
+    {error && <button className="um-agent-button" onClick={() => void refetch()}>{t('资料读取失败，重试')}</button>}
     {!!overview?.suggested_questions.length && <>
       <h3>{t('推荐问题')}</h3>
       <div className="um-wb-questions">{overview.suggested_questions.map((question, index) =>

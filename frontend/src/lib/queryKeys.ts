@@ -26,8 +26,8 @@ export const queryKeys = {
     courses: (projectId: number, search: string) => ['workbench', projectId, 'courses', search] as const,
     source: (projectId: number | undefined, sourceId: string, status?: string, updatedAt?: string) =>
       ['workbench', projectId, 'source', sourceId, status, updatedAt] as const,
-    overview: (projectId: number, selection: string[][], generate: boolean) =>
-      ['workbench', projectId, 'overview', selection, generate] as const,
+    overview: (projectId: number, selection: string[][]) =>
+      ['workbench', projectId, 'overview', selection] as const,
   },
   knowledgeBuilder: {
     list: (userId: number | undefined) => ['knowledge-builder', 'list', userId] as const,

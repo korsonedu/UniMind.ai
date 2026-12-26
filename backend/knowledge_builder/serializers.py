@@ -9,7 +9,6 @@ from .archetypes import PROFILES
 from .build_state import STOPPED_RESUMABLE_STATUSES, can_resume_build, lock_build_for_resume
 from .public_asset_service import compute_atom_difficulty
 from .source_alignment import alignment_chunk, api_source_kind
-from .stage_registry import normalize_cached_stages
 
 
 INTENT_MODES = ('quick_concept', 'hands_on', 'deep_exam')
@@ -60,26 +59,6 @@ class CreateBuildSerializer(serializers.Serializer):
                   'intent_mode', 'baseline_level', 'custom_note')
 
 
-class LearnerSignalSerializer(serializers.Serializer):
-    block_code = serializers.CharField(max_length=32)
-    event = serializers.ChoiceField(choices=(
-        'quick_check_first_try_pass', 'need_intuition', 'fast_forward', 'misconception',
-    ))
-    detail = serializers.JSONField(required=False)
-
-    def validate_detail(self, value):
-        if not isinstance(value, (dict, str)):
-            raise serializers.ValidationError('请提供文字或 JSON 对象。')
-        if isinstance(value, dict):
-            validate_json_object(value)
-        if len(json.dumps(value, ensure_ascii=False)) > 1000:
-            raise serializers.ValidationError('校准事件详情不能超过 1000 字符。')
-        return value
-
-    class Meta:
-        fields = ('block_code', 'event', 'detail')
-
-
 class AdjustBuildSerializer(serializers.Serializer):
     instruction = serializers.CharField(max_length=500)
     block_code = serializers.CharField(max_length=32, required=False)
@@ -95,34 +74,6 @@ class GraftBuildSerializer(serializers.Serializer):
 
     class Meta:
         fields = ('source_ids',)
-
-
-class BlockRechargeSerializer(serializers.Serializer):
-    action = serializers.ChoiceField(choices=('prepare', 'complete'))
-    block_ids = serializers.ListField(
-        child=serializers.IntegerField(min_value=1, max_value=2**63 - 1),
-        max_length=3, allow_empty=False, required=False,
-    )
-    block_id = serializers.IntegerField(min_value=1, max_value=2**63 - 1, required=False)
-    passed = serializers.BooleanField(required=False)
-    review_id = serializers.IntegerField(min_value=1, max_value=2**63 - 1, required=False)
-    choice_index = serializers.IntegerField(min_value=0, max_value=3, required=False)
-
-    def validate_block_ids(self, ids):
-        if len(set(ids)) != len(ids):
-            raise serializers.ValidationError('知识块列表不能包含重复项。')
-        return ids
-
-    def validate(self, attrs):
-        if attrs['action'] == 'complete':
-            verified = 'review_id' in attrs or 'choice_index' in attrs
-            required = {'block_id', 'review_id', 'choice_index'} if verified else {'block_id', 'passed'}
-            missing = required - attrs.keys()
-            if missing:
-                raise serializers.ValidationError({field: '此字段为必填项。' for field in missing})
-            if verified and 'passed' in attrs:
-                raise serializers.ValidationError({'passed': '闭卷回血由服务端判定结果。'})
-        return attrs
 
 
 class IntakeMessageSerializer(serializers.Serializer):
@@ -320,16 +271,6 @@ class BlockResourceUpdateSerializer(serializers.Serializer):
 
     class Meta:
         fields = ('resource_id', 'block_id', 'step_id', 'atom_id', 'asset_track', 'pedagogical_role', 'locator')
-
-
-class BlockQuizRequestSerializer(serializers.Serializer):
-    action = serializers.ChoiceField(choices=('generate', 'read'), default='generate')
-    project_id = serializers.IntegerField(min_value=1)
-    mode = serializers.ChoiceField(choices=('objective', 'challenge'), default='objective')
-    retest = serializers.BooleanField(default=False)
-
-    class Meta:
-        fields = ('action', 'project_id', 'mode', 'retest')
 
 
 class BlockSerializer(serializers.ModelSerializer):
@@ -539,48 +480,3 @@ class SourceAlignmentUpdateSerializer(serializers.Serializer):
 
     class Meta:
         fields = ('is_verified',)
-
-
-class AtomMicroLessonSerializer(serializers.ModelSerializer):
-    exists = serializers.SerializerMethodField()
-    difficulty_label = serializers.SerializerMethodField()
-    upgrade_available = serializers.SerializerMethodField()
-    stale_reason = serializers.SerializerMethodField()
-
-    def to_representation(self, instance):
-        data = super().to_representation(instance)
-        if script := normalize_cached_stages(instance.stage_script):
-            data.update(script)
-        return data
-
-    def get_exists(self, instance):
-        return True
-
-    def get_upgrade_available(self, instance):
-        return bool(getattr(instance, 'upgrade_reason', ''))
-
-    def get_stale_reason(self, instance):
-        return getattr(instance, 'upgrade_reason', '')
-
-    def get_difficulty_label(self, instance):
-        return {'L1': '基础速通', 'L2': '机制辨析', 'L3': '硬核攻坚'}.get(instance.difficulty_tier, '基础速通')
-
-    class Meta:
-        model = models.AtomMicroLesson
-        fields = (
-            'exists', 'id', 'build', 'atom', 'version', 'difficulty_tier', 'difficulty_label',
-            'style', 'learner_level', 'is_source_grounded', 'grounded_source_ids', 'hook_summary', 'pitfalls',
-            'narration_script', 'key_terms', 'scenario_decision', 'visuals', 'quick_check', 'citations', 'status',
-            'error_message', 'failure_reason', 'upgrade_available', 'stale_reason', 'created_at', 'updated_at',
-        )
-
-
-class AtomMicroLessonRequestSerializer(serializers.Serializer):
-    regenerate = serializers.BooleanField(default=False)
-    restart = serializers.BooleanField(default=False)
-    poll_generation = serializers.BooleanField(default=False)
-    style = serializers.ChoiceField(choices=('balanced', 'intuition', 'exam', 'visual'), default='balanced')
-    learner_level = serializers.ChoiceField(choices=models.AtomMicroLesson.LearnerLevel.values, required=False)
-
-    class Meta:
-        fields = ('regenerate', 'restart', 'poll_generation', 'style', 'learner_level')
