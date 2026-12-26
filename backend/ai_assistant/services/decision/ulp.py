@@ -5,7 +5,7 @@ from datetime import timedelta
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
-POLICY = 'ulp-v7.11'
+POLICY = 'ulp-v7.12'
 
 
 def next_activity(checks, assisted, review=None, *, alternative=''):
@@ -71,11 +71,13 @@ def teaching_context(state, block_id, intent, text, evidence):
     allowed = options[intent]
     candidates = [block_id]
     pending = None
-    if intent == 'reply':
-        allowed.append('pause')
+    if intent in ('reply', 'show') and history:
         previous = last_teaching_turn(state)
         if previous['block'] == block_id and previous['prompt']:
             pending = previous
+    if intent == 'reply':
+        allowed.append('pause')
+        if pending:
             allowed.append('resume')
         candidates.extend(block['parents'] + block['children'])
     elif intent == 'show' and prior and prior[-1]['intent'] == 'show':
@@ -134,8 +136,14 @@ def observation(state, intent, proposal, text):
 def teach(state, proposal, context):
     if proposal['module'] == 'resume':
         return dict(last_teaching_turn(state))
-    node = state['blocks'][proposal['block']]
     turn = {k: proposal[k] for k in ('module', 'block', 'message', 'prompt', 'aid', 'feedback', 'variation')}
+    # An explanation can draw on a prerequisite without moving the learner out of the exercise.
+    relation = proposal.get('task_relation')
+    if context.get('pending_task') and not turn['prompt'] and relation in ('help', 'aside', 'solution'):
+        turn['block'] = context['current']
+        if relation == 'solution':
+            turn['aid'] = 'demo'
+    node = state['blocks'][turn['block']]
     turn.update(title=node['title'], node=node['node'], status=node['status'])
     if turn['module'] == 'verify':
         bridge = state['bridges'].get(proposal['bridge_id'])

@@ -72,7 +72,7 @@ def propose_turn(context, *, history=(), used=None, review_refs=None, previous_c
     fields = {}
     if context.get('pending_task'):
         fields = {
-            'task_relation': {'type': 'string', 'enum': ['answer', 'help', 'aside', 'leave']},
+            'task_relation': {'type': 'string', 'enum': ['answer', 'help', 'solution', 'aside', 'leave']},
             'followup': {'type': 'string', 'enum': ['none', 'requested', 'agreed', 'clarify'],
                          'description': '新任务的依据。仅作答或复述填 none。学生要求练习或继续填 requested，已约定连续练习填 agreed，回答当前问题必须澄清才填 clarify。'},
         }
@@ -289,7 +289,7 @@ def commit_teaching(project, state, current, data, plan, request_id, submitted_a
         raise LearningConflict('图谱或对话已更新，请重新载入。')
     if any(current['source_refs'].get(key) != ref for key, ref in state['used_sources'].items()):
         raise LearningConflict('教学资料已变化，请重新载入。')
-    for i in {data['block'], turn['block']}:
+    for i in {data['block'], turn['block'], proposal['block']}:
         if i not in current['blocks'] or any(current['blocks'][i][k] != state['blocks'][i][k]
                 for k in ('source', 'question', 'points', 'status')):
             raise LearningConflict('学习依据发生变化，请重新载入。')
@@ -304,11 +304,12 @@ def commit_teaching(project, state, current, data, plan, request_id, submitted_a
     review = schedule_review(current, project.user_id, evidence, submitted_at)
     relation = proposal.get('task_relation')
     held = None
-    if (context['pending_task'] and proposal.get('criterion_status') != 'invalid' and relation in ('aside', 'help') and turn['block'] == data['block']
-            and not turn['prompt']):
+    if (context['pending_task'] and proposal.get('criterion_status') != 'invalid'
+            and relation in ('aside', 'help') and not turn['prompt']):
         held = last_teaching_turn(current)
-        if relation == 'help' or turn['aid'] != 'none':
-            held = {**held, 'aid': turn['aid'] if turn['aid'] != 'none' else 'clue'}
+        aid = 'clue' if relation == 'help' and turn['aid'] == 'none' else turn['aid']
+        levels = ('none', 'clue', 'partial', 'demo')
+        held = {**held, 'aid': max(held['aid'], aid, key=levels.index)}
     return write_event(project, 'ulp_activity', {**data, 'action': 'teach',
         'version_id': current['version'], 'policy_version': POLICY, 'turn': turn,
         'observation': evidence, 'review': review,
