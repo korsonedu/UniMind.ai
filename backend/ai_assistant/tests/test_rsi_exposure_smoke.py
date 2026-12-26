@@ -129,6 +129,7 @@ class RSIExposureSmoke(TestCase):
         self.assertNotIn('说明访问过程', str(report))
         refs = report['criterion_index'][key]
         self.assertCountEqual([ref['kind'] for ref in refs], ['formal', 'verify', 'verify'])
+        self.assertEqual([ref['verified_response'] for ref in refs if ref['kind'] == 'verify'], [True, False])
         first, second, review = report['rows']
         self.assertEqual(review['recheck_of_response'], answer.pk)
         self.assertTrue(first['verified_response'])

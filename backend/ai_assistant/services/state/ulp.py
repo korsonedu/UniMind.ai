@@ -44,6 +44,52 @@ def records(project, unit=UNIT):
         content__unit=unit['version']).order_by('pk')
 
 
+def _reviews(project, attempts, *, cutoff=None):
+    shared = {e.pk: e for e in attempts if e.content.get('workspace_id') and e.content['action'] == 'submit'}
+    if not shared:
+        return
+    events = project.learning_events.filter(kind='ulp_review', content__unit=UNIT['version']).order_by('pk')
+    if cutoff:
+        events = events.filter(created_at__lte=cutoff)
+    for event in events:
+        row = event.content
+        attempt = shared.get(row['attempt'])
+        if (attempt and attempt.content['unit'] == row['unit'] and attempt.created_at <= event.created_at
+                and attempt.content['workspace_id'] == row.get('workspace_id')
+                and (not row.get('quote') or row['quote'] in attempt.content['report'])):
+            yield event
+
+
+def verified_submissions(project, cutoff):
+    from decimal import InvalidOperation
+    from ai_assistant.services.facts.ulp import check_answers
+    from users.workspaces.access import membership_for
+
+    submissions = list(project.learning_events.filter(kind='ulp_activity', content__action='submit',
+        created_at__lte=cutoff).order_by('pk'))
+    units = {UNIT['version']: UNIT}
+    chunks = {e.content['chunk'] for e in submissions if e.content.get('chunk')}
+    member = membership_for(project.user)
+    if chunks and not member:
+        for chunk in readable_chunks(project).filter(pk__in=chunks).select_related('source'):
+            unit = reading_unit(chunk)
+            units[unit['version']] = unit
+    reviews = {e.content['attempt']: e for e in _reviews(project, submissions, cutoff=cutoff)}
+    for event in submissions:
+        data = event.content
+        unit = units.get(data['unit'])
+        if not unit or not 0 <= data['material'] < len(unit['materials']):
+            continue
+        if data.get('workspace_id') and (not member or member.workspace_id != data['workspace_id']):
+            continue
+        try:
+            checks = check_answers(unit['materials'][data['material']], data['answers'])
+        except (InvalidOperation, ValidationError):
+            continue
+        if checks == data['checks']:
+            yield event, unit, reviews.get(event.pk)
+
+
 def read_unit(project, index, unit=UNIT):
     materials = unit['materials']
     events = list(records(project, unit))
@@ -55,8 +101,8 @@ def read_unit(project, index, unit=UNIT):
         raise ValidationError('请先完成当前材料。')
     rows = [event for event in events if event.content['material'] == index]
     reviews = {}
-    review_events = project.learning_events.filter(kind='ulp_review', content__unit=unit['version'])
-    for row in review_events.order_by('pk').values_list('content', flat=True):
+    for event in _reviews(project, rows):
+        row = event.content
         review = {k: row[k] for k in ('evidence', 'decision', 'note', 'quote')}
         review['earlier'] = reviews.get(row['attempt'])
         reviews[row['attempt']] = review

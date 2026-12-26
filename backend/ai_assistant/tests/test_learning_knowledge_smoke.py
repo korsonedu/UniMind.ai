@@ -234,6 +234,17 @@ class LearningKnowledgeSmoke(APITestCase):
         plan['stages'] = stages(['sequence', 'branch', 'sequence'])
         validate_path(self.project, state, plan)
 
+    def test_changed_rubric_invalidates_a_presented_answer(self):
+        from ai_assistant.services.state.knowledge.learning_knowledge import verified_knowledge_events
+        probe = self.probe()
+        self.present(probe)
+        self.turn('先将 a 设为一，再加二，最后是三。')
+        self.progress(probe)
+        row = self.project.learning_events.get(pk=probe['probe_id'])
+        row.content['rubric'] = '改变标准'
+        row.save(update_fields=['content'])
+        self.assertEqual(verified_knowledge_events(self.project, self.version['version_id'])['excluded_provenance'], 1)
+
     def test_removed_task_presentation_stops_contributing_to_estimate(self):
         probe = self.probe(); self.present(probe)
         self.turn('先赋值为二，再加三，得到五。')

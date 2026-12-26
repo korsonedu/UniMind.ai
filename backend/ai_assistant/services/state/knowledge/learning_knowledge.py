@@ -222,10 +222,16 @@ def validate_check(project, state, message, raw, stage, assistance):
             'algorithm': ALGORITHM_VERSION, 'question': probe.content['question'], 'rubric': probe.content['rubric']}
 
 
-def verified_knowledge_events(project, version_id):
+def verified_knowledge_events(project, version_id, *, cutoff=None):
     """Share the current provenance rules between the page and read-only evaluation."""
-    checks = list(ProjectLearningEvent.objects.filter(project=project, kind='progress',
-        content__knowledge_check__version_id=version_id).select_related('message').order_by('created_at', 'pk'))
+    checks = ProjectLearningEvent.objects.filter(project=project, kind='progress',
+        content__knowledge_check__version_id=version_id)
+    if cutoff:
+        checks = checks.filter(created_at__lte=cutoff)
+    checks = list(checks.select_related('message').order_by('created_at', 'pk'))
+    foreign = set(Conversation.objects.filter(conversation_id__in=[
+        event.message.conversation_id for event in checks if event.message_id
+    ]).exclude(project=project, user_id=project.user_id).values_list('conversation_id', flat=True))
     probes_by_id = {probe.pk: probe for probe in ProjectLearningEvent.objects.filter(project=project, kind='probe',
         pk__in=[event.content['knowledge_check']['probe_id'] for event in checks], message__isnull=False).select_related('message')}
     unconfirmed = unconfirmed_progress_ids(project.user_id, project.pk)
@@ -237,7 +243,16 @@ def verified_knowledge_events(project, version_id):
             other_algorithm += 1
             continue
         probe = probes_by_id.get(check['probe_id'])
-        if event.pk in unconfirmed or not event.message or not probe or check['quote'] not in event.message.content or not presented(probe, event.message):
+        answer = event.message
+        if (event.pk in unconfirmed or not answer or not probe or answer.conversation_id in foreign
+                or not (probe.message.user_id == answer.user_id == project.user_id)
+                or not (probe.message.role == answer.role == 'user')
+                or probe.message.conversation_id != answer.conversation_id or probe.message.bot_id != answer.bot_id
+                or not probe.created_at < answer.timestamp <= event.created_at
+                or any(check.get(key) != probe.content.get(key) for key in ('version_id', 'node_id', 'mode'))
+                or any(key in check and check[key] != probe.content.get(key) for key in ('question', 'rubric'))
+                or ('answer_hash' in check and check['answer_hash'] != _fingerprint(answer.content))
+                or not check.get('quote') or check['quote'] not in answer.content or not presented(probe, answer)):
             excluded_count += 1
             continue
         valid.append((event, probe))

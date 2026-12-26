@@ -80,7 +80,7 @@ def project_source(project, *, now=None):
     from ai_assistant.services.learning_knowledge import verified_knowledge_events
     conversations_checked=[]
     if version is not None:
-        for event,probe in verified_knowledge_events(project,version)['events']:
+        for event,probe in verified_knowledge_events(project,version,cutoff=now)['events']:
             conversations_checked.append({**event.content['knowledge_check'], 'event_id':event.pk,
                 'message_id':event.message_id, 'probe_message_id':probe.message_id,
                 'conversation_id':str(event.message.conversation_id), 'source':event.message.content,

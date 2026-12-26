@@ -51,9 +51,8 @@ def _criterion_index(project, cutoff):
     """Match exact standards within a project. A task grade never scores its individual criteria."""
     from ai_assistant.services.facts.learning_task_evidence import formal_observations
     from ai_assistant.services.state.knowledge.learning_knowledge import verified_knowledge_events
-    from ai_assistant.services.state.ulp import UNIT, readable_chunks, reading_unit
+    from ai_assistant.services.state.ulp import UNIT, verified_submissions
     from quizzes.services.assessment_policy import grading_standards
-    from users.workspaces.access import membership_for
 
     events = project.learning_events.filter(created_at__lte=cutoff).order_by('pk')
     index = defaultdict(list)
@@ -62,25 +61,14 @@ def _criterion_index(project, cutoff):
         if standard:
             index[canonical_hash([project.pk, standard])].append(dict(kind=kind, event_id=event.pk, **context))
 
-    submissions = list(events.filter(kind='ulp_activity', content__action='submit'))
-    units = {UNIT['version']: UNIT}
-    chunks = {e.content['unit'].split(':')[2] for e in submissions if e.content['unit'].startswith('reading-1:')}
-    if chunks and not membership_for(project.user):
-        for chunk in readable_chunks(project).filter(pk__in=chunks).select_related('source'):
-            unit = reading_unit(chunk)
-            units[unit['version']] = unit
-    reviews = {e.content['attempt']: e for e in events.filter(kind='ulp_review', content__unit=UNIT['version'])}
-    for event in submissions:
+    for event, unit, review in verified_submissions(project, cutoff):
         data = event.content
-        unit = units.get(data['unit'])
-        if not unit:
-            continue
         ref = dict(unit=data['unit'], material=data['material'], assisted=data['assisted'])
         for i, check in enumerate(data['checks']):
             kind = check.get('kind', 'rate')
             add([kind, data['unit'], data['material'], i], kind, event, correct=check['correct'], **ref)
-        review = reviews.get(event.pk)
-        for field, standard in zip(('evidence', 'decision'), unit['rubric']):
+        fields = ('evidence', 'decision' if unit is UNIT else 'conditions')
+        for field, standard in zip(fields, unit['rubric']):
             add(standard, 'report', event, field=field, review_id=review.pk if review else None,
                 verdict=review.content[field] if review else None, **ref)
 
@@ -97,13 +85,10 @@ def _criterion_index(project, cutoff):
     versions = events.filter(kind='progress', content__knowledge_check__isnull=False).values_list(
         'content__knowledge_check__version_id', flat=True)
     for version in sorted(set(versions), key=str):
-        for event, probe in verified_knowledge_events(project, version)['events']:
+        for event, probe in verified_knowledge_events(project, version, cutoff=cutoff)['events']:
             check = event.content['knowledge_check']
-            standard = probe.content.get('rubric')
-            if (event.created_at <= cutoff and check.get('rubric', standard) == standard
-                    and all(check[key] == probe.content.get(key) for key in ('node_id', 'mode', 'version_id'))):
-                add(standard, 'probe', event, version_id=version, node=check['node_id'],
-                    assistance=check['assistance'], probe_id=probe.pk)
+            add(probe.content.get('rubric'), 'probe', event, version_id=version, node=check['node_id'],
+                mode=check['mode'], assistance=check['assistance'], probe_id=probe.pk)
     return index
 
 
@@ -159,12 +144,15 @@ def ulp_replay(project, cutoff_at):
                      'presented_at': shown.isoformat() if shown and event.created_at <= shown <= cutoff else None,
                      'followup': None, 'verified_response': False}
             if turn['module'] == 'verify' and turn.get('criterion'):
-                key = canonical_hash([project.pk, turn['criterion']])
-                criteria[key].append(dict(kind='verify', event_id=event.pk, version_id=prior['version_id'],
-                                          node=prior['node'], block=prior['block']))
+                prior['criterion_id'] = canonical_hash([project.pk, turn['criterion']])
             if turn.get('recheck_of'):
                 prior['recheck_of_response'] = reviews.get((prior['version_id'], prior['block'], turn['recheck_of']))
             rows.append(prior)
+    for row in rows:
+        if 'criterion_id' in row:
+            criteria[row['criterion_id']].append(dict(kind='verify', event_id=row['event_id'], unit=row['unit'],
+                version_id=row['version_id'], node=row['node'], block=row['block'],
+                response_id=row.get('response_id'), verified_response=row['verified_response']))
     return {'project': project.pk, 'cutoff': cutoff.isoformat(), 'rows': rows, 'candidate_activation': False,
             'criterion_index': dict(criteria),
             'notice': '标准相同仅供追溯，不表示能力等价或逐项得分。图谱仅含当前可核实的版本。回执仅表明进入可见区域。无后续记录不代表退出。无应用内提示不证明独立完成或教学增益。'}
