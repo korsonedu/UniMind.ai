@@ -33,9 +33,9 @@ class RuntimeBundleSmoke(TestCase):
     def test_mechanisms_hash_native_sources_and_route_changes(self):
         baseline = teaching_sidecar.current_bundle()
         native = {
-            'G': ('ulr_runtime', 'ulr_tool_program', 'ulr_capabilities', 'public_methods'),
-            'S': ('ulr_teaching', 'public_methods', 'method_adoption', 'decision/rsi_policy', 'state/rsi/rsi_evidence'),
-            'E': ('ulr_grading', 'ulr_structured', 'learning_diagnostics'),
+            'G': ('runtime/ulp_teach', 'ulr_runtime', 'ulr_tool_program', 'ulr_capabilities', 'public_methods'),
+            'S': ('decision/ulp', 'ulr_teaching', 'public_methods', 'method_adoption', 'decision/rsi_policy', 'state/rsi/rsi_evidence'),
+            'E': ('state/ulp', 'facts/ulp', 'ulr_grading', 'ulr_structured', 'learning_diagnostics'),
             'M': ('teaching_sidecar', 'teaching_shadow', 'state/rsi/rsi_dataset', 'decision/rsi_governance'),
         }
         sdtm = ('task_memory_store', 'task_memory_projection', 'learning_continuity', 'fact_evidence',
@@ -56,7 +56,7 @@ class RuntimeBundleSmoke(TestCase):
             if kind == 'G':
                 self.assert_source_hashes(content, ('facts/asset_citations', 'learning_experiments', 'runtime/bridge',
                     'runtime/project_learning_tools', 'runtime/tool_routing', 'runtime/ulr_continuation'))
-                for prompt in ('bots/xiaoyu/quick_qa', 'workbench/grounded_qa', 'workbench/file_research',
+                for prompt in ('workbench/ulp_teach', 'bots/xiaoyu/quick_qa', 'workbench/grounded_qa', 'workbench/file_research',
                                'workbench/asset_citations'):
                     self.assertIn(f'prompts/ai_assistant/{prompt}.txt', content['sources'])
         self.assertNotIn('ai_assistant/services/task_memory_store.py', content['sources'])

@@ -1,7 +1,7 @@
 import type { Message } from '@/hooks/useAgentConversation';
 import api, { backgroundRequest } from './api';
 
-type Surface = 'chat_card' | 'hint_reply' | 'recheck_card' | 'practice_card';
+type Surface = 'chat_card' | 'hint_reply' | 'recheck_card' | 'practice_card' | 'ulp_reply';
 const reportedPresentations = new Set<string>();
 
 export function reportLearningExposure(messageId: number, surface: Surface, cardType = '') {

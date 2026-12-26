@@ -1,3 +1,4 @@
+import { reportLearningExposure } from '@/lib/learningExposure';
 import { ProtectedImage } from '@/components/ProtectedImage';
 import { t, useLocale } from '@/i18n';
 import { NoteAttachments } from '@/pages/notes/NoteMentions';
@@ -101,6 +102,27 @@ const ChatBubble: React.FC<ChatBubbleProps> = React.memo(({
   const [hoveredCitationKey, setHoveredCitationKey] = useState<string | null>(null);
   const [citationsOpen, setCitationsOpen] = useState(false);
   const citationsPanelId = useId();
+  const bubble = React.useRef<HTMLDivElement>(null);
+  const ulpId = !isUser && !streaming && msg.metadata?.ulp && msg.content ? msg.id : undefined;
+  React.useEffect(() => {
+    if (!ulpId || !bubble.current || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (!entry?.isIntersecting || document.hidden) return;
+      reportLearningExposure(ulpId, 'ulp_reply');
+      observer.disconnect();
+    });
+    const element = bubble.current;
+    const observe = () => {
+      observer.disconnect();
+      if (!document.hidden) observer.observe(element);
+    };
+    observe();
+    document.addEventListener('visibilitychange', observe);
+    return () => {
+      observer.disconnect();
+      document.removeEventListener('visibilitychange', observe);
+    };
+  }, [ulpId]);
 
   const handleFeedback = useCallback(async (value: boolean) => {
     if (!msg.id) return;
@@ -142,6 +164,7 @@ const ChatBubble: React.FC<ChatBubbleProps> = React.memo(({
 
   return (
     <div
+      ref={bubble}
       data-reply-cards={children ? '' : undefined}
       className={cn("flex w-full group", native && 'um-native-chat-bubble', compact ? "gap-0" : "gap-2", isUser ? "flex-row-reverse" : "flex-row")}
       style={{ animationDelay: `${Math.min(index * 40, 200)}ms` }}

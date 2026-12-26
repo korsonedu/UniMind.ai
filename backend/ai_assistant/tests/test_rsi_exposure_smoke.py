@@ -85,6 +85,37 @@ class RSIExposureSmoke(TestCase):
         sync_task_result(result)
         return result
 
+    def test_ulp_replay_requires_a_visible_turn_before_the_response(self):
+        from knowledge_builder.models import KnowledgeTreeBuild
+        from ai_assistant.services.state.rsi.rsi_dataset import ulp_replay
+
+        build = KnowledgeTreeBuild.objects.create(project=self.project, created_by=self.user, status='COMPLETED', subject='缓存')
+        block = build.blocks.create(code='A', short_title='命中').pk
+        unit = f'ulp-live:{build.pk}:{build.version}'
+        turn = dict(block=block, module='verify', aid='none', prompt='举例')
+        data = dict(unit=unit, block=block, source_refs={}, action='teach', policy_version='trial')
+        reply = self.message('举例', role='assistant')
+        prompt = self.project.learning_events.create(kind='ulp_activity', message=reply, content=dict(data, turn=turn, intent='open'))
+        reply.metadata = {'ulp': {'revision': prompt.pk, 'unit': unit}}
+        reply.save(update_fields=['metadata'])
+        cutoff = timezone.now()
+        self.assertEqual(self.present(self.reply, surface='ulp_reply').status_code, 404)
+        self.assertTrue(self.present(reply, surface='ulp_reply').data['created'])
+        self.assertFalse(self.present(reply, surface='ulp_reply').data['created'])
+        self.project.learning_events.create(kind='ulp_activity', content=dict(data, intent='reply', revision=prompt.pk,
+            submitted_at=timezone.now().isoformat(), turn=dict(turn, module='feedback', prompt=''),
+            observation=dict(quote='私有原文', condition='no_in_app_hint', result='progress', checked=True)))
+        first, = ulp_replay(self.project, cutoff)['rows']
+        self.assertIsNone(first['presented_at'])
+        self.assertIsNone(first['followup'])
+        report = ulp_replay(self.project, timezone.now())
+        self.assertNotIn('私有原文', str(report))
+        first, second = report['rows']
+        self.assertTrue(first['verified_response'])
+        self.assertEqual(first['response_id'], second['event_id'])
+        self.assertFalse(second['verified_response'])
+        self.assertFalse(report['candidate_activation'])
+
     def test_owner_receipt_and_duplicate_keep_first_presentation(self):
         teaching_sidecar.record_turn_completion(self.reply)
         rows = [self.decision, self.use]

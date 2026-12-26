@@ -21,7 +21,7 @@ from ai_engine.observability import current_trace_id, normalize_trace_id
 from users.feature_access import has_learning_feature
 
 logger = logging.getLogger('ai_assistant.services.teaching_sidecar')
-PRESENTATION_SURFACES = ('chat_card', 'hint_reply', 'recheck_card', 'practice_card')
+PRESENTATION_SURFACES = ('chat_card', 'hint_reply', 'recheck_card', 'practice_card', 'ulp_reply')
 SCHEMA = 'rsi-sidecar-6ab-v1'
 SOURCES = {
     'G': ['prompts/ai_assistant/bots/xiaoyu/project_learning.txt',
@@ -33,6 +33,8 @@ SOURCES = {
           'prompts/ai_assistant/bots/xiaoyu/experiment_implement.txt',
           'prompts/ai_assistant/bots/xiaoyu/experiment_repair.txt',
           'prompts/ai_assistant/bots/xiaoyu/session_tool_prototype.txt',
+          'prompts/ai_assistant/workbench/ulp_teach.txt',
+          'ai_assistant/services/runtime/ulp_teach.py',
           'prompts/ai_assistant/workbench/asset_citations.txt',
           'prompts/ai_assistant/workbench/file_research.txt',
           'prompts/ai_assistant/workbench/grounded_qa.txt',
@@ -46,11 +48,12 @@ SOURCES = {
           'ai_assistant/services/project_learning.py', 'ai_assistant/services/dsh_service.py',
           'ai_assistant/services/ulr_runtime.py', 'ai_assistant/services/ulr_tool_program.py',
           'ai_assistant/services/ulr_capabilities.py', 'ai_assistant/services/public_methods.py'],
-    'S': ['ai_assistant/services/learning_library.py', 'ai_assistant/services/bayesian_evidence.py',
+    'S': ['ai_assistant/services/decision/ulp.py', 'ai_assistant/services/learning_library.py', 'ai_assistant/services/bayesian_evidence.py',
           'ai_assistant/services/ulr_teaching.py', 'ai_assistant/services/public_methods.py',
           'ai_assistant/services/method_adoption.py', 'ai_assistant/services/decision/rsi_policy.py',
           'ai_assistant/services/state/rsi/rsi_evidence.py'],
-    'E': ['prompts/quizzes/grading_prompt.txt', 'ai_assistant/services/learning_guidance.py',
+    'E': ['ai_assistant/services/state/ulp.py', 'ai_assistant/services/facts/ulp.py',
+          'prompts/quizzes/grading_prompt.txt', 'ai_assistant/services/learning_guidance.py',
           'ai_assistant/services/learning_task_evidence.py', 'ai_assistant/services/learning_tasks.py',
           'quizzes/services/ai_task_service.py', 'quizzes/services/question_generator.py',
           'ai_assistant/services/dsh_tasks.py', 'ai_assistant/services/dsh_generation.py',
@@ -329,17 +332,31 @@ def record_exposure_presentation(user, *, message_id, surface='chat_card', card_
 
     from ai_assistant.services.facts.learning_library import unconfirmed_strategy_use_ids
     with transaction.atomic():
-        reply = AIChatMessage.objects.select_for_update().filter(pk=message_id, user=user, role='assistant',
-            metadata__learning_turn__completed=True).first()
+        replies = AIChatMessage.objects.select_for_update().filter(pk=message_id, user=user, role='assistant')
+        if surface == 'ulp_reply':
+            reply = replies.filter(metadata__has_key='ulp').first()
+            marker = reply.metadata['ulp'] if reply else None
+            if not isinstance(marker, dict) or type(marker.get('revision')) is not int or not ProjectLearningEvent.objects.filter(
+                    pk=marker['revision'], kind='ulp_activity', message=reply, project__user=user,
+                    project_id__in=Conversation.objects.filter(user=user, conversation_id=reply.conversation_id).values('project_id'),
+                    content__action='teach', content__unit=marker.get('unit')).exists():
+                raise NotFound('学习回复记录不可用。')
+        else:
+            reply = replies.filter(metadata__learning_turn__completed=True).first()
         if not reply or not Conversation.objects.filter(user=user, conversation_id=reply.conversation_id).exists():
             raise NotFound('学习回复记录不可用。')
 
-        receipt = reply.metadata.get('rsi_presentation')
+        receipt_key = 'ulp_presentation' if surface == 'ulp_reply' else 'rsi_presentation'
+        receipt = reply.metadata.get(receipt_key)
         created = receipt is None
         if created:
             receipt = {'status': 'presented', 'presented_at': timezone.now().isoformat(),
                        'surface': surface, 'card_type': card_type}
-            reply.metadata['rsi_presentation'] = receipt
+            reply.metadata[receipt_key] = receipt
+        if surface == 'ulp_reply':
+            if created:
+                reply.save(update_fields=['metadata'])
+            return {'message_id': reply.pk, **receipt, 'created': created, 'updated_decisions': 0, 'updated_strategy_uses': 0}
         teaching = reply.metadata.get('ulr_teaching')
         mark_teaching = isinstance(teaching, dict) and teaching.get('presentation') == 'unknown'
         if mark_teaching:

@@ -47,6 +47,51 @@ def _cutoff(value):
     return value
 
 
+def ulp_replay(project, cutoff_at):
+    """Observe direct responses only. Never infer exposure, adherence or a causal effect."""
+    from ai_assistant.services.state.ulp import sources_current, teaching_events, teaching_source_scope
+
+    project = authorize(project)
+    cutoff = _cutoff(cutoff_at)
+    rooms = set(Conversation.objects.filter(project=project, user=project.user).values_list('conversation_id', flat=True))
+    rows = []
+    for build in project.knowledge_tree_builds.filter(created_by=project.user, status__in=['COMPLETED', 'STREAMING']):
+        unit = f'ulp-live:{build.pk}:{build.version}'
+        events = teaching_events(project, unit).filter(content__action='teach', created_at__lte=cutoff).select_related('message')
+        ready = set(build.blocks.filter(materialization_status='ready').values_list('pk', flat=True))
+        _, scope = teaching_source_scope(project, build, ready)
+        prior = None
+        for event in events.iterator():
+            data, reply = event.content, event.message
+            turn = data['turn']
+            if turn['block'] not in ready or not sources_current(data.get('source_refs'), scope) or (
+                    reply and (reply.user_id != project.user_id or reply.conversation_id not in rooms
+                               or reply.role != 'assistant' or (reply.metadata.get('ulp') or {}).get('revision') != event.pk)):
+                prior = None
+                continue
+            if prior and data.get('revision') == prior['event_id']:
+                prior['followup'] = data['intent']
+                observation = data.get('observation') or {}
+                if (data['intent'] == 'reply' and data['block'] == prior['block']
+                        and data.get('version_id') == prior['version_id'] and observation.get('quote')):
+                    prior.update(response_id=event.pk, condition=observation['condition'], result=observation['result'])
+                    submitted = _stamp(data.get('submitted_at'))
+                    shown = _stamp(prior['presented_at'])
+                    prior['verified_response'] = bool(shown and submitted and shown <= submitted <= event.created_at
+                        and prior['has_prompt'] and prior['policy_version'] and prior['module'] == 'verify' and prior['aid'] == 'none' and observation.get('checked')
+                        and observation['condition'] == 'no_in_app_hint' and observation['result'] in ('progress', 'gap'))
+            receipt = (reply.metadata.get('ulp_presentation') or {}) if reply else {}
+            shown = _stamp(receipt.get('presented_at'))
+            prior = {'event_id': event.pk, 'unit': unit, 'version_id': data.get('version_id'),
+                     'policy_version': data.get('policy_version'), 'block': turn['block'], 'node': turn.get('node'),
+                     'module': turn['module'], 'aid': turn.get('aid'), 'has_prompt': bool(turn.get('prompt')),
+                     'presented_at': shown.isoformat() if shown and event.created_at <= shown <= cutoff else None,
+                     'followup': None, 'verified_response': False}
+            rows.append(prior)
+    return {'project': project.pk, 'cutoff': cutoff.isoformat(), 'rows': rows, 'candidate_activation': False,
+            'notice': '仅含当前可核实的图谱版本。回执仅表明进入可见区域。无后续记录不代表退出。无应用内提示不证明独立完成或教学增益。'}
+
+
 def _frame(project, cutoff_at):
     frames = TaskMemoryFrame.objects.filter(memory__project=project, memory__owner_id=project.user_id)
     if cutoff_at is not None:
