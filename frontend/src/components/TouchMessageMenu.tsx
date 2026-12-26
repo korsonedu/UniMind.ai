@@ -18,7 +18,7 @@ interface Props {
 export function TouchMessageMenu({ children, text, messageId, feedback, onFeedback }: Props) {
   const { quoteMessage, selection } = useAgentReply();
   const bubble = useRef<HTMLSpanElement>(null);
-  const [selecting, setSelecting] = useState(false);
+  const [selecting, setSelecting] = useState<HTMLSpanElement | false>(false);
 
   if (!text || selection?.ids) return children;
   const copy = async (value = text) => {
@@ -33,7 +33,7 @@ export function TouchMessageMenu({ children, text, messageId, feedback, onFeedba
   };
   return <>
     <ContextMenu>
-      <Trigger asChild ref={bubble} disabled={selecting} data-selecting={selecting || undefined}
+      <Trigger asChild ref={bubble} disabled={!!selecting} data-selecting={!!selecting || undefined}
         style={{ WebkitTouchCallout: selecting ? 'default' : 'none' }}>{children}</Trigger>
       <ContextMenuContent className="um-message-menu" side="bottom" align="center" sideOffset={18}
         collisionPadding={12} onCloseAutoFocus={event => event.preventDefault()}>
@@ -47,7 +47,7 @@ export function TouchMessageMenu({ children, text, messageId, feedback, onFeedba
           const excerpt = text.trim().replace(/\s+/g, ' ');
           requestAnimationFrame(() => quoteMessage(`> ${excerpt.length > 240 ? excerpt.slice(0, 240) + '…' : excerpt}\n\n`));
         }}><ArrowUUpLeft />{t('回复')}</ContextMenuItem>}
-        <ContextMenuItem onSelect={() => setSelecting(true)}><CursorText />{t('选择')}</ContextMenuItem>
+        <ContextMenuItem onSelect={() => setSelecting(bubble.current ?? false)}><CursorText />{t('选择')}</ContextMenuItem>
         {onFeedback && <>
           <ContextMenuItem onSelect={() => onFeedback(true)} data-selected={feedback === true}>
             <ThumbsUp weight={feedback === true ? 'fill' : 'regular'} />{t('喜欢')}
@@ -64,6 +64,6 @@ export function TouchMessageMenu({ children, text, messageId, feedback, onFeedba
         </>}
       </ContextMenuContent>
     </ContextMenu>
-    {selecting && bubble.current && <MessageSelection bubble={bubble.current} onClose={setSelecting} onCopy={copy} />}
+    {selecting && <MessageSelection bubble={selecting} onClose={setSelecting} onCopy={copy} />}
   </>;
 }

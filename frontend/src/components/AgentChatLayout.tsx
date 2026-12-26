@@ -1092,7 +1092,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
 
           {/* Messages — 内联视觉卡片 */}
           <AgentReplyContext.Provider value={{ onReply: onActionReply, projectId, conversationId,
-            quoteMessage: composerControls.input.disabled ? undefined : quote => {
+            quoteMessage: !canSend ? undefined : quote => {
               setInput(quote + input);
               nativeInputRef.current?.focus({ preventScroll: true });
             },

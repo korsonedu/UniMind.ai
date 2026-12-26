@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import { CaretLeft, CaretRight, Copy, DownloadSimple, Export, ImageSquare, LinkSimple } from '@phosphor-icons/react';
 import { toast } from 'sonner';
@@ -115,7 +115,8 @@ export function MessageShareSheet({ items, onClose }: {
 }) {
   const [files, setFiles] = useState<File[]>([]);
   const [page, setPage] = useState(0);
-  const [image, setImage] = useState('');
+  const image = useRef<HTMLImageElement>(null);
+  const download = useRef<HTMLAnchorElement>(null);
   const [busy, setBusy] = useState(false);
   const [manualCopy, setManualCopy] = useState('');
   const text = shareText(items);
@@ -127,7 +128,8 @@ export function MessageShareSheet({ items, onClose }: {
   useEffect(() => {
     if (!file) return;
     const url = URL.createObjectURL(file);
-    setImage(url);
+    if (image.current) image.current.src = url;
+    if (download.current) download.current.href = url;
     return () => URL.revokeObjectURL(url);
   }, [file]);
 
@@ -179,7 +181,7 @@ export function MessageShareSheet({ items, onClose }: {
         {file ? t('分享图片') : t('分享')}
       </DialogTitle>
       {file ? <>
-        <img src={image || undefined} className="mx-auto w-[min(100%,31dvh)] rounded-xl shadow-sm" alt={t('分享图片')} />
+        <img ref={image} className="mx-auto w-[min(100%,31dvh)] rounded-xl shadow-sm" alt={t('分享图片')} />
         {files.length > 1 && <div className="flex items-center justify-center gap-4 text-sm tabular-nums">
           <button aria-label={t('上一页')} className="p-3 disabled:opacity-30" disabled={!page || busy} onClick={() => setPage(page - 1)}><CaretLeft size={20} /></button>
           {page + 1} / {files.length}
@@ -188,7 +190,7 @@ export function MessageShareSheet({ items, onClose }: {
         <div className="um-message-share">
           {canShare && <button disabled={busy} onClick={share}><Export />{files.length > 1 ? t('分享全部') : t('分享图片')}</button>}
           {native ? <button disabled={busy} onClick={save}><DownloadSimple />{files.length > 1 ? t('保存本页') : t('保存图片')}</button>
-            : <a href={image} download={file.name}><DownloadSimple />{files.length > 1 ? t('下载本页') : t('下载图片')}</a>}
+            : <a ref={download} download={file.name}><DownloadSimple />{files.length > 1 ? t('下载本页') : t('下载图片')}</a>}
         </div>
       </> : <>
         <div className="um-message-share">

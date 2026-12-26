@@ -1,4 +1,4 @@
-import { useEffect, useState, type MouseEvent } from 'react';
+import { useState, type MouseEvent } from 'react';
 import { Export, Trash } from '@phosphor-icons/react';
 import { Button } from '@/components/ui/button';
 import type { Message } from '@/hooks/useAgentConversation';
@@ -15,12 +15,17 @@ export function useMessageSelection(conversationId: string, messages: Message[],
   const [sharing, setSharing] = useState(false);
   const [preview, setPreview] = useState(false);
   const [busy, setBusy] = useState(false);
-  useEffect(() => { setIds(null); setPreview(false); }, [conversationId, remove]);
+  const [selectionConversation, setSelectionConversation] = useState(conversationId);
+  if (ids && (!remove || selectionConversation !== conversationId)) {
+    setIds(null);
+    setPreview(false);
+  }
 
   const toggle = (id: number) => {
     if (!busy) setIds(prev => prev?.includes(id) ? prev.filter(item => item !== id) : [...(prev ?? []), id]);
   };
   const start = (id: number, share: boolean) => {
+    setSelectionConversation(conversationId);
     setSharing(share);
     setIds([id]);
   };
