@@ -24,7 +24,7 @@ from knowledge_builder.models import (
 pytestmark = pytest.mark.django_db
 
 
-def _record_knowledge_check(project, version, block, at, outcome='success', *, block_scope=None):
+def _record_knowledge_check(project, version, block, at, outcome='success', *, block_scope=None, assistance='independent'):
     conversation_id = uuid4()
 
     def message(role, content, timestamp, **extra):
@@ -53,7 +53,7 @@ def _record_knowledge_check(project, version, block, at, outcome='success', *, b
         project=project, message=answer, kind='progress', content={'knowledge_check': {
             'algorithm': ALGORITHM_VERSION, 'probe_id': probe.pk, 'version_id': version.pk,
             'node_id': f'kb_{block.pk}', 'mode': 'apply', 'outcome': outcome,
-            'assistance': 'independent', 'quote': answer.content,
+            'assistance': assistance, 'quote': answer.content,
         }},
     )
     ProjectLearningEvent.objects.filter(pk=check.pk).update(created_at=at)
@@ -113,6 +113,19 @@ def test_retention_tracks_learning_checks_and_orders_due_blocks(auth_client, lea
     assert 55 <= retention[str(fading.pk)]['retention'] < 80
     assert 0 <= retention[str(rusty.pk)]['retention'] < 55
     assert response.data['due_block_ids'] == [rusty.pk, fading.pk]
+
+
+def test_assisted_and_failed_checks_do_not_refresh_independent_recall(auth_client, learned_graph):
+    from ai_assistant.services.state.rsi.rsi_dataset import _criterion_index
+    build, (_, _, rusty, _) = learned_graph
+    version = LearningKnowledgeVersion.objects.get(pk=build.project.learning.plan['knowledge_path']['version_id'])
+    url = _url(build, 'retention')
+    before = auth_client.get(url).json()['blocks'][str(rusty.pk)]
+    _record_knowledge_check(build.project, version, rusty, timezone.now() - timedelta(minutes=5), assistance='hint')
+    _record_knowledge_check(build.project, version, rusty, timezone.now(), outcome='failure')
+    assert auth_client.get(url).json()['blocks'][str(rusty.pk)] == before
+    refs, = _criterion_index(build.project, timezone.now()).values()
+    assert any(ref['kind'] == 'probe' and ref['assistance'] == 'hint' for ref in refs)
 
 
 def test_block_chat_refreshes_only_the_assessed_member_of_a_merged_node(auth_client, learned_graph):

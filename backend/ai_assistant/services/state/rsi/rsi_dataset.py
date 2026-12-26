@@ -100,8 +100,10 @@ def _criterion_index(project, cutoff):
     for version in sorted(set(versions), key=str):
         for event, probe in verified_knowledge_events(project, version)['events']:
             check = event.content['knowledge_check']
-            if event.created_at <= cutoff and check['rubric'] == probe.content['rubric']:
-                add(check['rubric'], 'probe', event, version_id=version, node=check['node_id'],
+            standard = probe.content.get('rubric')
+            if (event.created_at <= cutoff and check.get('rubric', standard) == standard
+                    and all(check[key] == probe.content.get(key) for key in ('node_id', 'mode', 'version_id'))):
+                add(standard, 'probe', event, version_id=version, node=check['node_id'],
                     assistance=check['assistance'], probe_id=probe.pk)
     return index
 

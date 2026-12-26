@@ -96,6 +96,8 @@ def _observed_blocks(user, build, *, lock):
                 continue
             block_ids = build_blocks.intersection(node['builder_block_ids'])
             for evidence in knowledge['observations'].get((node['id'], 'apply'), ()):
+                if evidence['assistance'] != 'independent' or evidence['outcome'] != 'success':
+                    continue
                 # Explicit block assessments and block-chat activity narrow a merged node's evidence.
                 specific_block_id = evidence.get('builder_block_id') or evidence.get('review_block_id')
                 related = block_ids & {specific_block_id} if specific_block_id else block_ids
