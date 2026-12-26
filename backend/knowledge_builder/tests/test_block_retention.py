@@ -164,6 +164,17 @@ def test_block_chat_refreshes_only_the_assessed_member_of_a_merged_node(auth_cli
     assert after[str(block.pk)]['state'] == 'fresh'
     assert after[str(sibling.pk)] == before[str(sibling.pk)]
 
+    from ai_assistant.services.state.knowledge.learning_knowledge import knowledge_state
+    from ai_assistant.services.state.ulp import teaching_state
+    _record_knowledge_check(build.project, version, block, timezone.now(), block_scope=block.pk)
+    graph = knowledge_state(build.project, state)
+    merged = next(node for node in graph['nodes'] if node['id'] == merged_id)
+    assert merged['learning_status'] == 'recheck'
+    assert merged['block_status'] == {block.pk: 'supported', sibling.pk: 'unassessed'}
+    lesson = teaching_state(build.project, build.pk)
+    assert lesson['blocks'][sibling.pk]['status'] == 'unassessed'
+    assert lesson['blocks'][block.pk]['status'] == 'supported'
+
 
 def test_prepare_reuses_existing_micro_lesson_quick_checks(auth_client, learned_graph, quick_checks, monkeypatch):
     def unexpected_model_call(*args, **kwargs):

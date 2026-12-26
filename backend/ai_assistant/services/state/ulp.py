@@ -154,7 +154,7 @@ def teaching_state(project, build_id):
         blocks[block.pk] = {
             'id': block.pk, 'title': block.short_title, 'question': block.core_question,
             'summary': block.narrative_summary, 'points': [], 'pitfalls': [], 'parents': [], 'children': [],
-            'status': node.get('learning_status', 'unassessed'), 'node': node.get('id'),
+            'status': node.get('block_status', {}).get(block.pk, node.get('learning_status', 'unassessed')), 'node': node.get('id'),
             'source': None, 'entry': block.is_entry_block,
         }
     if not blocks:
@@ -188,7 +188,8 @@ def teaching_state(project, build_id):
         if review and review['block'] in blocks:
             reviews[review['block']] = {**review, 'source_refs': data.get('source_refs', {})}
     suggested = next((pk for rec in graph.get('recommendations', []) for pk, n in nodes.items()
-                      if pk in blocks and rec['node_id'] == n['id']), None)
+                      if pk in blocks and rec['node_id'] == n['id']
+                      and (rec['mode'] == 'transfer' or blocks[pk]['status'] != 'supported')), None)
     entry = next((i for i, block in blocks.items() if block['entry']), next(iter(blocks)))
     return {**scope_info, 'unit': scope, 'version': version, 'goal': build.subject,
             'requirements': {k: build.requirements.get(k) for k in ('baseline_level', 'intent_mode', 'custom_note')},

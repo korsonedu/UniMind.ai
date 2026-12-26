@@ -32,6 +32,7 @@ export interface LearningKnowledgeNode {
   layer?: number;
   project_source_anchors?: { source_id: string; source_title: string; chunk_id: number; locator: string }[];
   builder_atoms?: LearningBuilderAtom[];
+  block_status?: Record<number, NonNullable<LearningKnowledgeNode['learning_status']>>;
   builder_block_ids?: number[]; learning_status?: 'unassessed' | 'recheck' | 'review' | 'supported';
   id: string; title: string; outcome: string; prerequisites: string[];
   citation: { resource_id: number; revision: number; quote: string; url: string; title: string; read_at: string; source_kind?: string };

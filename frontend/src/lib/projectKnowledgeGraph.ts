@@ -29,7 +29,7 @@ export function getProjectGraphState(knowledge: ProjectLearning['knowledge'], st
   for (const node of knowledge?.nodes ?? []) {
     const stage = stageByNode.get(node.id);
     for (const blockId of node.builder_block_ids ?? []) {
-      blockProgress[blockId] = node.learning_status ?? 'unassessed';
+      blockProgress[blockId] = node.block_status?.[blockId] ?? node.learning_status ?? 'unassessed';
       if (stage) {
         stageByBlock.set(blockId, stage.id);
         stageTitleByBlock.set(blockId, stage.title);

@@ -257,11 +257,10 @@ def knowledge_state(project, state, *, compact=False, current_message=None, esti
     for event, probe in verified['events']:
         check = event.content['knowledge_check']
         observed = {**check, 'at': event.created_at.isoformat()}
-        if include_observations:
-            # Use the activity saved when the messages were sent, before a chat can be rebound.
-            activity = probe.message.metadata.get('learning_activity') or {}
-            reply_activity = event.message.metadata.get('learning_activity') or {}
-            observed['review_block_id'] = activity.get('block_id') or reply_activity.get('block_id')
+        # Bind a check to its original block even if the conversation later moves.
+        activity = probe.message.metadata.get('learning_activity') or {}
+        reply_activity = event.message.metadata.get('learning_activity') or {}
+        observed['review_block_id'] = activity.get('block_id') or reply_activity.get('block_id')
         observations.setdefault((check['node_id'], check['mode']), []).append(observed)
         evidence.append({'event_id': event.pk, 'message_id': event.message_id, 'source': event.message.content[:2000], 'conversation_id': str(event.message.conversation_id),
             'at': event.created_at.isoformat(), **check})
@@ -294,30 +293,40 @@ def knowledge_state(project, state, *, compact=False, current_message=None, esti
     states = [{**node, 'beliefs': {mode: estimate(node['id'], mode) for mode in ('apply', 'transfer')}} for node in nodes]
     by_id = {node['id']: node for node in states}
     # Conservative routing heuristic, not a mastery gate or a calibrated probability threshold.
-    def ready(node):
-        if version.snapshot.get('builder'):
-            rows = observations.get((node['id'], 'apply'), [])
-            if rows and all(row.get('builder_block_id') for row in rows):
-                return all(
-                    len(checks := [row for row in rows if row['builder_block_id'] == block_id]) >= 2
-                    and all(row['outcome'] == 'success' and row['assistance'] == 'independent' for row in checks[-2:])
-                    for block_id in node.get('builder_block_ids', [])
-                ) and (node['beliefs']['apply']['stale_days'] or 0) <= 30
-            return (len(rows) >= 2 and all(row['outcome'] == 'success' and row['assistance'] == 'independent' for row in rows[-2:])
-                    and (node['beliefs']['apply']['stale_days'] or 0) <= 30)
-        estimate = node['beliefs']['apply']
-        return estimate['independent_count'] >= 2 and estimate['interval'][0] >= .5
+    def status(rows, supported):
+        if supported:
+            return 'supported'
+        if not rows:
+            return 'unassessed'
+        return 'review' if rows[-1]['outcome'] == 'failure' else 'recheck'
+
+    def block_status(rows):
+        supported = (len(rows) >= 2 and all(row['outcome'] == 'success' and row['assistance'] == 'independent'
+                                             for row in rows[-2:])
+                     and (now - datetime.fromisoformat(rows[-1]['at'])).total_seconds() <= 30 * 86400)
+        return status(rows, supported)
+
     for node in states:
         rows = observations.get((node['id'], 'apply'), [])
-        node['learning_status'] = ('supported' if ready(node) else 'review' if rows and rows[-1]['outcome'] == 'failure'
-                                   else 'recheck' if rows else 'unassessed')
+        blocks = node.get('builder_block_ids', [])
+        if version.snapshot.get('builder') and len(blocks) > 1:
+            # Unscoped observations describe the node but cannot certify each of its members.
+            members = {block: block_status([row for row in rows if
+                       (row.get('builder_block_id') or row.get('review_block_id')) == block]) for block in blocks}
+            node['block_status'] = members
+            node['learning_status'] = status(rows, all(value == 'supported' for value in members.values()))
+        elif version.snapshot.get('builder'):
+            node['learning_status'] = block_status(rows)
+        else:
+            estimate = node['beliefs']['apply']
+            node['learning_status'] = status(rows, estimate['independent_count'] >= 2 and estimate['interval'][0] >= .5)
     recommendations = []
     for node in states:
-        blockers = [parent for parent in node['prerequisites'] if not ready(by_id[parent])]
+        blockers = [parent for parent in node['prerequisites'] if by_id[parent]['learning_status'] != 'supported']
         if blockers:
             continue
-        mode = 'transfer' if path['depth'] == 'transfer' and ready(node) else 'apply'
-        if version.snapshot.get('builder') and ready(node) and mode == 'apply':
+        mode = 'transfer' if path['depth'] == 'transfer' and node['learning_status'] == 'supported' else 'apply'
+        if version.snapshot.get('builder') and node['learning_status'] == 'supported' and mode == 'apply':
             continue
         estimate = node['beliefs'][mode]
         coverage = sum(node['id'] in {item['id'] for item in closure(version.snapshot, [target])} for target in path['targets']) / len(path['targets'])

@@ -24,7 +24,7 @@ import { KnowledgeGraphAdjust } from '@/components/ProjectKnowledgeGraph';
 import { useXiaoYuChat } from '@/pages/xiaoyu/xiaoYuChatContext';
 import api from '@/lib/api';
 import { normalizeApiError } from '@/lib/apiError';
-import { useProjectKnowledgeBuild } from '@/lib/projectKnowledgeGraph';
+import { getProjectGraphState, useProjectKnowledgeBuild } from '@/lib/projectKnowledgeGraph';
 import { learningKey, learningUrl, useProjectLearning, type ProjectLearning } from '@/lib/projectLearning';
 import { KnowledgeBuilderGraph } from '@/components/KnowledgeBuilderGraph';
 import { BlockStudyDialog } from '@/components/BlockStudyDialog';
@@ -410,7 +410,7 @@ export default function KnowledgeBuilder() {
           onPrioritizeBlock={id => priorityMutation.mutate({ buildId: detailQuery.data.id, blockId: id })}
           pendingPriorityBlockIds={new Set(pendingPriorityIds.filter(item => item.buildId === detailQuery.data.id).map(item => item.blockId))}
           blockProgress={projectQuery.data?.knowledge?.builder?.build_id === detailQuery.data.id
-            ? Object.fromEntries(projectQuery.data.knowledge.nodes.flatMap(node => (node.builder_block_ids || []).map(id => [id, node.learning_status || 'unassessed']))) : undefined}
+            ? getProjectGraphState(projectQuery.data.knowledge, undefined).blockProgress : undefined}
           selectedBlockIds={complete ? selectedBlocks : undefined}
           onToggleBlockSelection={complete ? id => setSelection(current => {
             const blocks = new Set(current.blocks);
