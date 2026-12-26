@@ -43,6 +43,9 @@ class UnitSmoke(APITestCase):
         self.assertEqual(self.state['next']['module'], 'contrast')
         self.act('submit', report='二稿', answers=['18', '0'], self_reported='independent')
         self.assertEqual(self.state['next']['module'], 'transfer')
+        first, revised = self.client.get(self.url).data['attempts']
+        self.assertEqual(revised['previous'], first['id'])
+        self.assertTrue(revised['assisted'])
         self.state = self.client.get(self.url + '?material=1').data
         self.assertTrue(self.state['report_first'])
         self.act('seal', report='总量与人数变化方向不同')

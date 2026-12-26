@@ -336,6 +336,10 @@ def read_sources(project, task_ids, *, now=None):
     return source
 
 
+def observation_tasks(row):
+    return row.get('task_ids') or [row['task_id']]
+
+
 def excluded_tasks(source):
     # A scalar grade cannot recover which decisions the learner made independently.
     return {task_id for task_id, binding in source.items() if binding['deliveries']}

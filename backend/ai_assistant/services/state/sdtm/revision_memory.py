@@ -28,7 +28,7 @@ def _revise_projection(project, initial, packet, impact, now):
     source = {**initial, 'diagnostic_support': support,
               'method_history': list(method_adoption.qualify_diagnostic_outcomes(
                   initial['method_history'], excluded, changed=changed))}
-    dirty = {row['node_id'] + ':' + row['mode'] for row in initial['observations'] if row['task_id'] in changed}
+    dirty = {row['node_id'] + ':' + row['mode'] for row in initial['observations'] if not changed.isdisjoint(learning_diagnostics.observation_tasks(row))}
     return source, task_memory_store.estimate_groups(source, now, previous=packet['estimates'], dirty=dirty)
 
 

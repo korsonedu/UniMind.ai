@@ -488,10 +488,14 @@ class BlockLearningSmoke(APITestCase):
         self.project.learning_events.create(kind='ulp_activity', content={
             'unit': f'ulp-live:{self.build.pk}:{self.build.version}', 'action': 'teach',
             'turn': {'block': block}, 'block': block, 'source_refs': {},
+            'version_id': self.state.plan['knowledge_path']['version_id'],
             'observation': {'result': 'progress', 'condition': 'no_in_app_hint', 'checked': True},
             'review': {'block': block, 'due_at': timezone.now().isoformat()},
         })
-        progress = self.client.get(f'/api/ai/projects/{self.project.pk}/learning/').data['stage_progress'][block]
+        data = self.client.get(f'/api/ai/projects/{self.project.pk}/learning/').data
+        progress = data['stage_progress'][block]
+        node = next(n for n in data['knowledge']['nodes'] if block in n['builder_block_ids'])
+        self.assertEqual(node['ulp_practice'], [dict(progress['ulp_observation'], block_id=block)])
         self.assertEqual((progress['status'], progress['ulp']), ('initial', 'applied'))
         self.assertTrue(progress['ulp_review_due'])
         self.assertGreater(parse_datetime(progress['review_due_at']), timezone.now())

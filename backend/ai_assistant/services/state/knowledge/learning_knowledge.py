@@ -278,9 +278,9 @@ def knowledge_state(project, state, *, compact=False, current_message=None, esti
         excluded = diagnostic_excluded
         if excluded is None:
             excluded = learning_diagnostics.excluded_tasks(learning_diagnostics.read_sources(
-                project, {row['task_id'] for row in formal}))
+                project, {task for row in formal for task in learning_diagnostics.observation_tasks(row)}))
     for row in formal:
-        if row['task_id'] not in excluded:
+        if excluded.isdisjoint(learning_diagnostics.observation_tasks(row)):
             observations.setdefault((row['node_id'], row['mode']), []).append(row)
         evidence.append(row)
     evidence.sort(key=lambda row: (row['at'], row['event_id']))

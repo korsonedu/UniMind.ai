@@ -11,7 +11,6 @@ from rest_framework.exceptions import APIException, PermissionDenied, Validation
 
 from ai_assistant.models import AIChatMessage, Conversation, ConversationProject, ProjectLearning, ProjectLearningEvent
 from ai_assistant.services.runtime.ulr_config import ulr_enabled
-from ai_assistant.services.views.guidance_messages import guidance_text
 
 
 class LearningConflict(APIException):
@@ -217,22 +216,14 @@ def learning_data(project, language='zh-CN', *, current_message=None, memory_rea
                 project.learning_tasks.values('id', 'knowledge_version_id', 'node_id', 'stage_id')]
             selected = project_tasks.filter(Q(pk__in=current_task_ids(state.plan, identities, scope)) | Q(purpose='diagnostic', stage_id=''))
         tasks = [task_data(task, scope=scope) for task in selected.select_related('project', 'exam').order_by('created_at', 'pk')]
-        completed_tasks = [task for task in tasks if task['status'] == 'completed']
-        next_task = next((task for task in tasks if task['status'] in ('ready', 'partial', 'failed', 'processing')), None)
-        latest = max(completed_tasks, key=lambda task: str(task['summary'].get('completed_at') or ''), default=None)
-        task_progress = {'completed': len(completed_tasks), 'total': len(tasks),
-            'feedback': guidance_text('最近完成“{0}”，得分 {1}/{2}。', language, latest['title'], latest['summary']['total_score'], latest['summary']['max_score']) if latest else '',
-            'next_action': (guidance_text('先复盘错误与解析，再继续：', language) if latest and latest['summary']['total_score'] < latest['summary']['max_score'] else guidance_text('接下来：', language)) + next_task['title'] if next_task else (guidance_text('本轮任务已完成，按复习时间重新检查，并和小宇核对下一阶段。', language) if latest else ''),
-            'next_task_id': next_task['id'] if next_task else None}
         from ai_assistant.services.decision.learning_guidance import teaching_guidance
         progress_at = next((event.created_at for event in events if event.kind == 'progress' and event.content.get('stage') == state.current_stage and event.content.get('mainline', True)), None)
         focused = _focused_task(project, state, project_tasks)
         focus_task_id = str(focused.pk) if focused else None
         guidance = teaching_guidance(state, tasks, progress_at=progress_at, focus_task_id=focus_task_id, language=language)
-        # All learner surfaces follow the same current episode. Other tasks still keep their results.
-        task_progress.update(feedback=guidance['feedback'], next_action=guidance['next_action'], next_task_id=guidance['task_id'])
-        if not next_task and len(completed_tasks) < len(tasks):
-            task_progress['next_action'] = guidance_text('有任务内容当前不可用，请和小宇重新安排，已有成绩继续保留。', language)
+        task_progress = {'completed': sum(task['status'] == 'completed' for task in tasks), 'total': len(tasks),
+                         'feedback': guidance['feedback'], 'next_action': guidance['next_action'],
+                         'next_task_id': guidance['task_id']}
     else:
         tasks = []
         task_progress = {}
@@ -277,6 +268,13 @@ def learning_data(project, language='zh-CN', *, current_message=None, memory_rea
             deadline = state.plan.get('deadline') if state.planning_enabled else None
             for block_id, progress in teaching_progress(project, build_id, deadline).items():
                 stage_progress[block_id] = {**progress, **stage_progress.get(block_id, {})}
+            # Only attach practice context to the exact target version. It never contributes a grade.
+            for node in data['knowledge']['nodes']:
+                practice = [dict(observation, block_id=block) for block in node.get('builder_block_ids', [])
+                            if (observation := stage_progress.get(block, {}).get('ulp_observation'))
+                            and observation['version_id'] == data['knowledge']['version_id']]
+                if practice:
+                    node['ulp_practice'] = practice
         if stage_progress:
             data['stage_progress'] = stage_progress
     if memory_read is not None:

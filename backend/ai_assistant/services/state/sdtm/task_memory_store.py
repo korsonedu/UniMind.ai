@@ -91,7 +91,7 @@ def _project(project, user):
 def estimate_groups(source, now, *, previous=None, dirty=None):
     groups = {}
     excluded = learning_diagnostics.excluded_tasks(source.get('diagnostic_support', {}))
-    formal = [row for row in source['observations'] if row['task_id'] not in excluded]
+    formal = [row for row in source['observations'] if excluded.isdisjoint(learning_diagnostics.observation_tasks(row))]
     for row in sorted(formal + source.get('conversation_observations', []), key=lambda row: (row['at'], row['event_id'])):
         groups.setdefault(row['node_id'] + ':' + row['mode'], []).append(row)
     return {key: previous[key] if previous is not None and dirty is not None and key in previous and key not in dirty
@@ -361,25 +361,10 @@ def apply_projection(data, prepared):
     permitted = prepared.get('task_access', True)
     pending = packet['pending_tasks'] if permitted else []
     data['tasks'] = pending
-    current = [task for task in pending if task['stage_id'] == data['current_stage']]
-    candidates = current or pending
-    focused = next((task for task in candidates if task['id'] == data['focus_task_id']), None)
-    first = (focused or candidates[0]) if candidates and packet['project']['status'] == 'active' else None
-    action = ('继续当前待做任务：' + first['title']) if first else (
-        '保留暂停状态，等待用户恢复。' if packet['project']['status'] == 'paused' else '核对实际完成记录，再决定后续安排。')
-    if first and first['status'] == 'unavailable':
-        action = '任务来源或权限当前不可用，先核对并重新安排任务。'
-    elif first and first['status'] == 'processing':
-        action = '等待当前评价完成，保留已有提交，不重复作答。'
-    if not permitted:
-        action = '当前无法读取练习任务与结果，保留既有计划并核对权限；不能据此判断任务已完成。'
     guidance = packet['teaching_guidance']
-    if first and guidance['status'] in ('start', 'review'):
-        guidance = {**guidance, 'status': 'continue', 'task_id': first['id'],
-            'stage_id': first['stage_id'], 'next_action': action,
-            'reason': '按当前有效任务保留未完成事项。'}
     if not permitted:
-        guidance = {**guidance, 'task_id': None, 'next_action': action}
+        guidance = {**guidance, 'task_id': None, 'feedback': '', 'reason': '',
+                    'next_action': '当前无法读取练习任务与结果，保留既有计划并核对权限，不能据此判断任务已完成。'}
     data['task_progress'] = {'completed': packet['completed_tasks'] if permitted else None,
         'total': packet['completed_tasks'] + len(pending) if permitted else None, 'feedback': guidance['feedback'],
         'next_task_id': guidance['task_id'], 'next_action': guidance['next_action']}
@@ -416,5 +401,5 @@ CODE = hashlib.sha256(('\n'.join(inspect.getsource(f) for f in [project_view, ta
     + inspect.getsource(public_methods.route) + Path(method_adoption.__file__).read_text()
     + Path(learning_continuity.__file__).read_text()
     + '\n'.join(inspect.getsource(fn) for fn in (
-        learning_diagnostics.interpret, learning_diagnostics.excluded_tasks))).encode()).hexdigest()
+        learning_diagnostics.interpret, learning_diagnostics.observation_tasks, learning_diagnostics.excluded_tasks))).encode()).hexdigest()
 CONTEXT_CODE = hashlib.sha256(inspect.getsource(apply_projection).encode()).hexdigest()

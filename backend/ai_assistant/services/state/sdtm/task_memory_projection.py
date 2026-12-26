@@ -127,7 +127,7 @@ def project_source(project, *, now=None):
     if learning_diagnostics.active():
         from ai_assistant.models import TaskMemoryObject
         relevant_tasks = {task['id'] for task in tasks if task['is_current'] and task['status'] == 'ready'}
-        relevant_tasks.update(row['task_id'] for row in observations)
+        relevant_tasks.update(task for row in observations for task in learning_diagnostics.observation_tasks(row))
         relevant_tasks.update(str(pk) for pk in TaskMemoryObject.objects.filter(
             project=project, owner_id=project.user_id, kind='method_use').values_list('task_id', flat=True))
         support = learning_diagnostics.read_sources(project, relevant_tasks, now=now)

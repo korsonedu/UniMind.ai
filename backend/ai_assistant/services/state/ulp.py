@@ -79,7 +79,7 @@ def read_unit(project, index, unit=UNIT):
         elif action == 'submit':
             review = reviews.get(event.pk)
             attempts.append({
-                'id': event.pk, 'at': event.created_at, 'report': data['report'],
+                'id': event.pk, 'previous': data.get('previous'), 'at': event.created_at, 'report': data['report'],
                 'answers': data['answers'], 'checks': data['checks'], 'assisted': data['assisted'],
                 'self_reported': data['self_reported'], 'shared': bool(data.get('workspace_id')),
                 'review': review, 'support': data['support'],
@@ -225,7 +225,8 @@ def teaching_progress(project, build_id, deadline):
     _, scope = teaching_source_scope(project, build, ready)
     progress, due = {}, {}
     # The student's answer can concern a different block from the teacher's next step.
-    for shown, answered, result, condition, checked, reviewed, review_at, refs in events.values_list(
+    for pk, version, shown, answered, result, condition, checked, reviewed, review_at, refs in events.values_list(
+            'pk', 'content__version_id',
             'content__turn__block', 'content__block', 'content__observation__result',
             'content__observation__condition', 'content__observation__checked', 'content__review__block',
             'content__review__due_at', 'content__source_refs').iterator():
@@ -234,7 +235,9 @@ def teaching_progress(project, build_id, deadline):
         progress.setdefault(shown, {'status': 'exploring'})
         if result:
             applied = result == 'progress' and condition == 'no_in_app_hint' and (checked or review_at)
-            progress[answered] = {'status': 'exploring', 'ulp': 'applied' if applied else 'practice'}
+            progress[answered] = {'status': 'exploring', 'ulp': 'applied' if applied else 'practice',
+                                  'ulp_observation': {'event_id': pk, 'version_id': version,
+                                                      'result': result, 'condition': condition}}
         if reviewed is not None:
             due[reviewed] = parse_datetime(review_at) if review_at else None
     now = timezone.now()

@@ -580,7 +580,7 @@ function CanvasCard({
   const action = cardMode === 'study' ? <>{actionLabel}<ArrowRight size={14} aria-hidden="true" /></>
     : <><ScopeIcon size={13} />{selected ? t('已选择') : actionLabel}</>;
   const tintLabel = tone && t(tones[tone][0]);
-  const reviewLabel = state.stageProgress?.ulp_review_due ? t('待复查') : undefined;
+  const reviewLabel = state.stageProgress?.ulp_review_due && ulp !== 'recheck' && !readyForRecall && stageStatus !== 'due' ? t('待复查') : undefined;
   const details = [teachingLabel && lessonLabel, reviewLabel].filter(Boolean).join(' · ');
   const accessibilityLabel = [showCode ? block.code : '', block.shortTitle, tintLabel, unread ? t('未读') : '', status, details, ulp && !blocker && !state.stageProgress?.completed_step_ids?.length ? '' : progressLabel,
     block.hasSourceAlignment ? t('原文已对齐') : '', inProjectPath ? t('当前项目路径中的知识块') : '', onAdjust ? t('提出修改意见') : onLocate ? t('打开原文') : canPreview ? t('预览知识块') : actionLabel]
@@ -613,7 +613,7 @@ function CanvasCard({
             : <span className="kb-step-dots" aria-hidden="true">{state.dots.map((dot, index) => <i key={index} data-progress={dot} />)}</span>)}
           {blocker ? <span className="kb-lock" title={progressLabel}>
             <LockSimple size={12} /><span>{blocker.shortTitle}</span>
-          </span> : (!cardMode || (cardMode === 'study' && teachingLabel)) && (stageLabel ? <span className="kb-stage-progress">{[stageLabel, reviewLabel].filter(Boolean).join(' · ')}</span>
+          </span> : (!cardMode || (cardMode === 'study' && teachingLabel)) && (stageLabel ? <span className="kb-stage-progress">{[stageLabel, teachingLabel && (readyForRecall || stageStatus === 'due') ? lessonLabel : reviewLabel].filter(Boolean).join(' · ')}</span>
             : <ProgressTally state={state} label={progressLabel} />)}
           {actionLabel && !separateStudy && <span className="kb-card-action" aria-hidden="true">{action}</span>}
         </span>

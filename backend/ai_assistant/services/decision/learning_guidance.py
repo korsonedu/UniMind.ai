@@ -56,6 +56,9 @@ def teaching_guidance(state, tasks, *, progress_at=None, focus_task_id=None, lan
                 'reason': guidance_text('评价失败或部分完成不代表答错，也不触发重复记分。', language)}
     completed = sorted((task for task in tasks if task['status'] == 'completed'), key=_time)
     ready = sorted((task for task in tasks if task['status'] == 'ready'), key=lambda task: task['created_at'], reverse=True)
+    if not ready and any(task['status'] == 'unavailable' for task in tasks):
+        return {**result, 'feedback': state.feedback,
+                'next_action': guidance_text('有任务内容当前不可用，请和小宇重新安排，已有成绩继续保留。', language)}
     if not completed:
         task = next((task for task in ready if task.get('purpose') == 'diagnostic'), ready[0] if ready else None)
         return {**result, 'task_id': task['id'] if task else None, 'stage_id': task['stage_id'] if task else state.current_stage,
