@@ -1,6 +1,6 @@
 import { useCallback, useState } from 'react';
 import { QueryClientProvider } from '@tanstack/react-query';
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LearningPathSidebarContext, WorkbenchSidebarContext, WorkspaceFocusContext, WorkspaceSidebarHostContext, type WorkbenchSidebarView } from '@/components/WorkspaceContext';
