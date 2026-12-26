@@ -188,13 +188,11 @@ describe('Motion Primitives', () => {
   });
 });
 
-it('复制本地演示 MCP 凭证后可确认收起并移除凭证内容', async () => {
+it('只在弹窗内显示本地演示 MCP 凭证并可复制、关闭', async () => {
   setLocale('zh-CN');
   const sample = 'demo_motion_only_fictional_credential';
   const writeText = vi.fn().mockResolvedValue(undefined);
   const clipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
-  const scrollIntoView = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView');
-  Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: vi.fn() });
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
   const get = vi.spyOn(api, 'get').mockResolvedValue({ data: [] });
@@ -204,20 +202,24 @@ it('复制本地演示 MCP 凭证后可确认收起并移除凭证内容', async
   try {
     fireEvent.change(screen.getByLabelText('连接名称'), { target: { value: '本地动效验证' } });
     fireEvent.click(screen.getByRole('button', { name: '创建连接凭证', exact: true }));
-    const issued = await screen.findByRole('region', { name: '一次性连接凭证' });
+    const issued = await screen.findByRole('dialog', { name: /连接凭证已创建/ });
+    expect(issued.textContent).toContain(sample);
+    expect(view.container.textContent).not.toContain(sample);
     fireEvent.click(within(issued).getByRole('button', { name: '复制 Bearer 凭证' }));
     expect(await within(issued).findByRole('button', { name: '已复制 Bearer 凭证' })).toBeTruthy();
     expect(writeText).toHaveBeenCalledWith(sample);
-    fireEvent.click(within(issued).getByRole('button', { name: '我已保存，完成' }));
+    fireEvent.click(within(issued).getByRole('button', { name: '我已保存，关闭' }));
     expect(issued.querySelector('[data-vanished="true"]')).toBeTruthy();
-    await waitFor(() => expect(screen.queryByRole('region', { name: '一次性连接凭证' })).toBeNull(), { timeout: 1800 });
+    await waitFor(() => expect(issued.getAttribute('data-compact')).toBe('true'));
+    expect(issued.isConnected).toBe(true);
+    expect(issued.textContent).not.toContain(sample);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(document.body.textContent).not.toContain(sample);
   } finally {
     view.unmount();
     get.mockRestore();
     post.mockRestore();
     vi.unstubAllGlobals();
-    if (scrollIntoView) Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', scrollIntoView);
-    else Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
     if (clipboard) Object.defineProperty(navigator, 'clipboard', clipboard);
     else Reflect.deleteProperty(navigator, 'clipboard');
   }

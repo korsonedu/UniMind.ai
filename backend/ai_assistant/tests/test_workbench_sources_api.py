@@ -229,6 +229,11 @@ def test_multipart_documents_return_ready_and_ordered_chunks(workbench, settings
     assert preview['Content-Disposition'].startswith('inline;')
     assert preview['X-Content-Type-Options'] == 'nosniff'
     assert b''.join(preview.streaming_content) == pdf
+    page = client.get(pdf_source['file_preview_url'], {'page': 2})
+    assert page.status_code == 200
+    assert page['Content-Type'] == 'image/png' and page.content.startswith(b'\x89PNG')
+    assert page['Cache-Control'] == 'private, no-store'
+    assert client.get(pdf_source['file_preview_url'], {'page': 3}).status_code == 404
     listed = client.get(url).data
     assert (listed['total_count'], listed['selected_count'], listed['ready_count']) == (4, 4, 4)
     assert all('chunks' not in source for source in listed['sources'])

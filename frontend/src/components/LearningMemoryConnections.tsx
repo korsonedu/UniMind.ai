@@ -1,8 +1,9 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Check, Code, Copy, Key, ShieldCheck } from '@phosphor-icons/react';
+import { Check, Code, Copy } from '@phosphor-icons/react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { MorphButton } from '@/components/ui/morph-button';
 import { SelectField, SelectOption } from '@/components/ui/select';
@@ -11,12 +12,7 @@ import { ExternalMcpServers } from '@/components/ExternalMcpServers';
 import { getLocale, t } from '@/i18n';
 import api from '@/lib/api';
 import { activeWorkspace } from '@/lib/activeWorkspace';
-import {
-  captureRectsByKey,
-  MOTION_SPRING,
-  playFlipFromSnapshot,
-  prefersReducedMotion,
-} from '@/lib/motion';
+import { prefersReducedMotion } from '@/lib/motion';
 import { getServerOrigin } from '@/lib/serverConfig';
 
 type Connection = {
@@ -28,9 +24,7 @@ type Connection = {
   expires_at: string | null;
   last_used_at: string | null;
 };
-type IssuedCredential = { name: string; token: string };
 type CopyField = 'token' | 'endpoint' | 'snippet';
-type DismissPhase = 'idle' | 'masking' | 'collapsing';
 
 function splitSecretToken(token: string): { prefix: string; middle: string[]; suffix: string } {
   if (token.length <= 8) {
@@ -54,7 +48,7 @@ function splitSecretToken(token: string): { prefix: string; middle: string[]; su
   };
 }
 
-async function copyText(value: string): Promise<boolean> {
+async function copyText(value: string, container: HTMLElement): Promise<boolean> {
   if (navigator.clipboard?.writeText) {
     try {
       await navigator.clipboard.writeText(value);
@@ -68,11 +62,17 @@ async function copyText(value: string): Promise<boolean> {
   textarea.setAttribute('readonly', '');
   textarea.style.position = 'fixed';
   textarea.style.opacity = '0';
-  document.body.appendChild(textarea);
-  textarea.select();
-  const ok = document.execCommand('copy');
-  document.body.removeChild(textarea);
-  return ok;
+  const previousFocus = document.activeElement;
+  container.appendChild(textarea);
+  try {
+    textarea.select();
+    return document.execCommand('copy');
+  } catch {
+    return false;
+  } finally {
+    textarea.remove();
+    if (previousFocus instanceof HTMLElement) previousFocus.focus();
+  }
 }
 
 export function LearningMemoryConnections() {
@@ -81,17 +81,17 @@ export function LearningMemoryConnections() {
   const [canWrite, setCanWrite] = useState(false);
   const [shareNotes, setShareNotes] = useState(false);
   const [expiresInDays, setExpiresInDays] = useState('90');
-  const [issuedCredential, setIssuedCredential] = useState<IssuedCredential | null>(null);
+  const [issuedToken, setIssuedToken] = useState<string | null>(null);
+  const [issuedName, setIssuedName] = useState('');
   const [copiedField, setCopiedField] = useState<CopyField | null>(null);
   const [sweepingField, setSweepingField] = useState<CopyField | null>(null);
   const [sweepNonce, setSweepNonce] = useState(0);
-  const [dismissPhase, setDismissPhase] = useState<DismissPhase>('idle');
+  const [dismissPhase, setDismissPhase] = useState<'idle' | 'masking' | 'collapsing'>('idle');
   const [error, setError] = useState(false);
   const [createFailed, setCreateFailed] = useState(false);
 
-  const grantsSectionRef = useRef<HTMLDivElement | null>(null);
-  const issuedCredentialRef = useRef<HTMLDivElement>(null);
-  const flipSnapshotRef = useRef<Map<string, DOMRect>>(new Map());
+  const connectionNameRef = useRef<HTMLInputElement>(null);
+  const credentialDialogRef = useRef<HTMLDivElement>(null);
   const timersRef = useRef<number[]>([]);
 
   const url = '/ai/learning-memory/grants/';
@@ -102,6 +102,8 @@ export function LearningMemoryConnections() {
   const server = getServerOrigin() || window.location.origin;
   const endpoint = new URL('/api/ai/learning-memory/mcp/', server).href;
   const stdioProxyCommand = `npx -y @unimind/mcp-proxy --url ${endpoint}`;
+  const isMasking = dismissPhase !== 'idle';
+  const isCollapsing = dismissPhase === 'collapsing';
 
   function scheduleTimer(fn: () => void, delayMs: number) {
     const id = window.setTimeout(() => {
@@ -119,36 +121,21 @@ export function LearningMemoryConnections() {
   }
 
   useEffect(() => clearAllTimers, []);
-  useEffect(() => {
-    if (issuedCredential) issuedCredentialRef.current?.scrollIntoView({
-      block: 'start', behavior: prefersReducedMotion() ? 'instant' : 'smooth',
-    });
-  }, [issuedCredential]);
-
-  useLayoutEffect(() => {
-    if (flipSnapshotRef.current.size === 0) return;
-    const snapshot = flipSnapshotRef.current;
-    flipSnapshotRef.current = new Map();
-    playFlipFromSnapshot(grantsSectionRef.current, '[data-grant-key]', 'data-grant-key', snapshot, {
-      duration: 380,
-      easing: MOTION_SPRING,
-    });
-  }, [issuedCredential, connections.data]);
 
   const tokenParts = useMemo(
-    () => (issuedCredential ? splitSecretToken(issuedCredential.token) : null),
-    [issuedCredential],
+    () => (issuedToken ? splitSecretToken(issuedToken) : null),
+    [issuedToken],
   );
 
   const mcpConfigSnippet = useMemo(() => {
-    if (!issuedCredential) return '';
+    if (!issuedToken) return '';
     return JSON.stringify(
       {
         mcpServers: {
           unimind: {
             url: endpoint,
             headers: {
-              Authorization: `Bearer ${issuedCredential.token}`,
+              Authorization: `Bearer ${issuedToken}`,
             },
           },
         },
@@ -156,7 +143,7 @@ export function LearningMemoryConnections() {
       null,
       2,
     );
-  }, [endpoint, issuedCredential]);
+  }, [endpoint, issuedToken]);
 
   const snippetLines = useMemo(
     () => (mcpConfigSnippet ? mcpConfigSnippet.split('\n') : []),
@@ -164,7 +151,7 @@ export function LearningMemoryConnections() {
   );
 
   async function handleCopy(field: CopyField, value: string) {
-    const ok = await copyText(value);
+    const ok = await copyText(value, credentialDialogRef.current ?? document.body);
     if (ok) {
       setCopiedField(field);
       setSweepingField(field);
@@ -188,32 +175,25 @@ export function LearningMemoryConnections() {
   }
 
   function handleConfirmSaved() {
-    if (!issuedCredential || dismissPhase !== 'idle') return;
+    if (!issuedToken || isMasking) return;
     clearAllTimers();
 
-    if (prefersReducedMotion()) {
-      setIssuedCredential(null);
+    function finish() {
+      setIssuedToken(null);
       setCopiedField(null);
       setSweepingField(null);
-      setDismissPhase('idle');
-      return;
     }
 
+    if (prefersReducedMotion()) {
+      finish();
+      return;
+    }
     setDismissPhase('masking');
     scheduleTimer(() => {
+      credentialDialogRef.current?.focus({ preventScroll: true });
       setDismissPhase('collapsing');
-    }, 360);
-    scheduleTimer(() => {
-      flipSnapshotRef.current = captureRectsByKey(
-        grantsSectionRef.current,
-        '[data-grant-key]',
-        'data-grant-key',
-      );
-      setIssuedCredential(null);
-      setCopiedField(null);
-      setSweepingField(null);
-      setDismissPhase('idle');
-    }, 680);
+      scheduleTimer(finish, 430);
+    }, 260);
   }
 
   async function create() {
@@ -227,8 +207,9 @@ export function LearningMemoryConnections() {
         expires_in_days: expiresInDays === 'never' ? null : Number(expiresInDays),
       });
       clearAllTimers();
+      setIssuedName(createdName);
+      setIssuedToken(response.data.token);
       setDismissPhase('idle');
-      setIssuedCredential({ name: createdName, token: response.data.token });
       setCopiedField(null);
       setSweepingField(null);
       setName('');
@@ -257,10 +238,6 @@ export function LearningMemoryConnections() {
     }
   }
 
-  const isMasking = dismissPhase === 'masking' || dismissPhase === 'collapsing';
-  const isDetailOpen = dismissPhase !== 'collapsing';
-  const showAuthorizedSection = Boolean(issuedCredential || connections.data?.length);
-
   return <>
     <h3 className="um-settings-group-title um-mcp-first-title">{t('向外部 Agent 开放学习记忆（MCP Server）')}</h3>
     <section className="um-settings-group">
@@ -278,7 +255,7 @@ export function LearningMemoryConnections() {
         </div>
         <div className="um-settings-row">
           <div><label htmlFor="learning-memory-connection-name">{t('连接名称')}</label></div>
-          <Input id="learning-memory-connection-name" required maxLength={80} placeholder="Codex / Claude / Cursor / WorkBuddy" value={name}
+          <Input ref={connectionNameRef} id="learning-memory-connection-name" required maxLength={80} placeholder="Codex / Claude / Cursor / WorkBuddy" value={name}
             onChange={event => { setName(event.target.value); setCreateFailed(false); }} />
         </div>
         <div className="um-settings-row">
@@ -300,44 +277,36 @@ export function LearningMemoryConnections() {
         </div>
         <div className="um-settings-row um-mcp-submit-row">
           <MorphButton type="submit" disabled={!!busy || !name.trim()}
-            status={busy === 'create' ? 'loading' : createFailed ? 'error' : issuedCredential && !name.trim() ? 'success' : 'idle'}
+            status={busy === 'create' ? 'loading' : createFailed ? 'error' : issuedToken && !name.trim() ? 'success' : 'idle'}
             idleLabel={t('创建连接凭证')} loadingLabel={t('正在创建…')}
             successLabel={t('连接凭证已创建')} errorLabel={t('重试创建')} />
         </div>
       </form>
     </section>
     {(error || connections.isError) && <p className="um-desktop-error um-mcp-error" role="alert">{t('连接操作未完成，请重试。')}</p>}
-    {showAuthorizedSection && <div ref={grantsSectionRef}>
-      <h3 className="um-settings-group-title">{t('已授权连接')}</h3>
-      <section className="um-settings-group">
-        {issuedCredential && tokenParts && (
-          <div
-            ref={issuedCredentialRef}
-            className="scroll-mt-4 py-4 border-b border-[hsl(var(--border))] last:border-b-0"
-            role="region"
-            aria-label={t('一次性连接凭证')}
-          >
-            <div className="rounded-xl border border-[hsl(var(--unimind-blue)/0.3)] bg-[hsl(var(--secondary)/0.55)] p-4 space-y-3.5">
-              <div className="flex flex-wrap items-start justify-between gap-2">
-                <div className="min-w-0 space-y-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="inline-flex h-6 w-6 items-center justify-center rounded-md bg-[hsl(var(--unimind-blue)/0.12)] text-[hsl(var(--unimind-blue))] shrink-0">
-                      <Key size={14} weight="bold" aria-hidden="true" />
-                    </span>
-                    <strong className="text-sm font-semibold text-[hsl(var(--foreground))]">
-                      {t('连接凭证已创建')} · {issuedCredential.name}
-                    </strong>
-                    <span className="inline-flex items-center gap-1 rounded-md border border-[hsl(var(--unimind-blue)/0.28)] bg-[hsl(var(--card))] px-2 py-0.5 text-[11px] font-medium text-[hsl(var(--unimind-blue))]">
-                      <ShieldCheck size={12} weight="bold" aria-hidden="true" />
-                      {t('仅显示一次')}
-                    </span>
-                  </div>
-                  <p className="text-xs text-[hsl(var(--muted-foreground))] leading-relaxed">
-                    {t('此 Bearer 凭证仅显示这一次，完成后将收起并隐藏完整密钥，请先复制并妥善保存。')}
-                  </p>
-                </div>
-              </div>
-
+    <Dialog open={!!issuedToken} onOpenChange={open => { if (!open) handleConfirmSaved(); }}>
+      <DialogContent
+        ref={credentialDialogRef}
+        className="um-settings-edit-dialog gap-0 transition-[max-width] duration-300 ease-out sm:data-[compact=true]:max-w-xs"
+        data-compact={isCollapsing}
+        showClose={false}
+        onInteractOutside={event => event.preventDefault()}
+        onCloseAutoFocus={event => {
+          event.preventDefault();
+          connectionNameRef.current?.focus();
+        }}
+      >
+        <DialogHeader className="min-w-0">
+          <DialogTitle className="text-lg break-words">
+            {t('连接凭证已创建')} · {issuedName}
+          </DialogTitle>
+        </DialogHeader>
+        {issuedToken && tokenParts && <div className="um-grid-collapse min-w-0" data-open={!isCollapsing} inert={isCollapsing}>
+          <div className="min-w-0">
+            <div className="space-y-3.5 pt-4">
+              <DialogDescription className="text-center sm:text-left">
+                {t('此 Bearer 凭证仅显示这一次，关闭后将无法再次查看，请先复制并妥善保存。')}
+              </DialogDescription>
               {/* Bearer Token with staggered character-by-character masking + selection sweep */}
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
@@ -350,7 +319,7 @@ export function LearningMemoryConnections() {
                     aria-label={t(copiedField === 'token' ? '已复制 Bearer 凭证' : '复制 Bearer 凭证')}
                     data-copied={copiedField === 'token' ? 'true' : 'false'}
                     className="h-7 px-2.5 text-xs bg-[hsl(var(--card))] border-[hsl(var(--border))] data-[copied=true]:border-[hsl(var(--unimind-blue)/0.45)] data-[copied=true]:text-[hsl(var(--unimind-blue))]"
-                    onClick={() => void handleCopy('token', issuedCredential.token)}
+                    onClick={() => void handleCopy('token', issuedToken)}
                   >
                     <span key={copiedField === 'token' ? 'copied' : 'copy'} className="um-morph-label">
                       {copiedField === 'token'
@@ -362,7 +331,7 @@ export function LearningMemoryConnections() {
                 </div>
                 <div
                   className="rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--card))] px-3 py-2 font-mono text-xs text-[hsl(var(--foreground))] overflow-x-auto"
-                  aria-label={`${t('Bearer 凭证')} ${issuedCredential.name}`}
+                  aria-label={`${t('Bearer 凭证')} ${issuedName}`}
                 >
                   <span className="um-code-line-wrap whitespace-nowrap">
                     <span
@@ -381,7 +350,7 @@ export function LearningMemoryConnections() {
                       >
                         ••••
                       </span>
-                      {tokenParts.middle.map((ch, idx) => (
+                      {!isCollapsing && tokenParts.middle.map((ch, idx) => (
                         <span
                           key={idx}
                           className="um-secret-ch"
@@ -401,100 +370,94 @@ export function LearningMemoryConnections() {
                 </div>
               </div>
 
-              {/* Collapsible details: MCP URL + Claude/Codex JSON snippet + confirm action */}
-              <div className="um-grid-collapse" data-open={isDetailOpen ? 'true' : 'false'}>
-                <div className="space-y-3.5">
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-medium text-[hsl(var(--foreground))]">{t('MCP 地址')}</span>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        disabled={isMasking}
-                        data-copied={copiedField === 'endpoint' ? 'true' : 'false'}
-                        className="h-7 px-2.5 text-xs bg-[hsl(var(--card))] border-[hsl(var(--border))] data-[copied=true]:border-[hsl(var(--unimind-blue)/0.45)] data-[copied=true]:text-[hsl(var(--unimind-blue))]"
-                        onClick={() => void handleCopy('endpoint', endpoint)}
-                      >
-                        <span key={copiedField === 'endpoint' ? 'copied' : 'copy'} className="um-morph-label">
-                          {copiedField === 'endpoint'
-                            ? <Check size={13} weight="bold" aria-hidden="true" />
-                            : <Copy size={13} aria-hidden="true" />}
-                          <span>{copiedField === 'endpoint' ? t('已复制') : t('复制')}</span>
-                        </span>
-                      </Button>
-                    </div>
-                    <div className="rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--card))] px-3 py-2 font-mono text-xs text-[hsl(var(--foreground))] overflow-x-auto">
-                      <span className="um-code-line-wrap whitespace-nowrap">
-                        <span
-                          key={`endpoint-hl-${sweepNonce}`}
-                          className="um-code-line-hl"
-                          data-sweeping={sweepingField === 'endpoint' ? 'true' : 'false'}
-                          aria-hidden="true"
-                        />
-                        <span className="relative z-[1] select-all">{endpoint}</span>
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[hsl(var(--foreground))]">
-                        <Code size={13} weight="bold" aria-hidden="true" className="text-[hsl(var(--muted-foreground))]" />
-                        {t('Claude / Codex 配置 JSON')}
-                      </span>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        disabled={isMasking}
-                        data-copied={copiedField === 'snippet' ? 'true' : 'false'}
-                        className="h-7 px-2.5 text-xs bg-[hsl(var(--card))] border-[hsl(var(--border))] data-[copied=true]:border-[hsl(var(--unimind-blue)/0.45)] data-[copied=true]:text-[hsl(var(--unimind-blue))]"
-                        onClick={() => void handleCopy('snippet', mcpConfigSnippet)}
-                      >
-                        <span key={copiedField === 'snippet' ? 'copied' : 'copy'} className="um-morph-label">
-                          {copiedField === 'snippet'
-                            ? <Check size={13} weight="bold" aria-hidden="true" />
-                            : <Copy size={13} aria-hidden="true" />}
-                          <span>{copiedField === 'snippet' ? t('已复制') : t('复制')}</span>
-                        </span>
-                      </Button>
-                    </div>
-                    <pre className="m-0 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--card))] px-3 py-2.5 font-mono text-[11.5px] leading-relaxed text-[hsl(var(--foreground))] overflow-x-auto">
-                      <code>
-                        {snippetLines.map((line, idx) => (
-                          <span key={idx} className="um-code-line-wrap whitespace-pre">
-                            <span
-                              key={`snippet-hl-${sweepNonce}-${idx}`}
-                              className="um-code-line-hl"
-                              data-sweeping={sweepingField === 'snippet' ? 'true' : 'false'}
-                              style={{ animationDelay: `${idx * 26}ms` }}
-                              aria-hidden="true"
-                            />
-                            <span className="relative z-[1]">{isMasking ? line.replace(issuedCredential.token, '••••') : line}</span>
-                          </span>
-                        ))}
-                      </code>
-                    </pre>
-                  </div>
-
-                  <div className="flex justify-end pt-1">
-                    <Button
-                      type="button"
-                      size="sm"
-                      disabled={dismissPhase !== 'idle'}
-                      onClick={handleConfirmSaved}
-                    >
-                      {t('我已保存，完成')}
-                    </Button>
-                  </div>
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-[hsl(var(--foreground))]">{t('MCP 地址')}</span>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={isMasking}
+                    data-copied={copiedField === 'endpoint' ? 'true' : 'false'}
+                    className="h-7 px-2.5 text-xs bg-[hsl(var(--card))] border-[hsl(var(--border))] data-[copied=true]:border-[hsl(var(--unimind-blue)/0.45)] data-[copied=true]:text-[hsl(var(--unimind-blue))]"
+                    onClick={() => void handleCopy('endpoint', endpoint)}
+                  >
+                    <span key={copiedField === 'endpoint' ? 'copied' : 'copy'} className="um-morph-label">
+                      {copiedField === 'endpoint'
+                        ? <Check size={13} weight="bold" aria-hidden="true" />
+                        : <Copy size={13} aria-hidden="true" />}
+                      <span>{copiedField === 'endpoint' ? t('已复制') : t('复制')}</span>
+                    </span>
+                  </Button>
+                </div>
+                <div className="rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--card))] px-3 py-2 font-mono text-xs text-[hsl(var(--foreground))] overflow-x-auto">
+                  <span className="um-code-line-wrap whitespace-nowrap">
+                    <span
+                      key={`endpoint-hl-${sweepNonce}`}
+                      className="um-code-line-hl"
+                      data-sweeping={sweepingField === 'endpoint' ? 'true' : 'false'}
+                      aria-hidden="true"
+                    />
+                    <span className="relative z-[1] select-all">{endpoint}</span>
+                  </span>
                 </div>
               </div>
+
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[hsl(var(--foreground))]">
+                    <Code size={13} weight="bold" aria-hidden="true" className="text-[hsl(var(--muted-foreground))]" />
+                    {t('Claude / Codex 配置 JSON')}
+                  </span>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={isMasking}
+                    data-copied={copiedField === 'snippet' ? 'true' : 'false'}
+                    className="h-7 px-2.5 text-xs bg-[hsl(var(--card))] border-[hsl(var(--border))] data-[copied=true]:border-[hsl(var(--unimind-blue)/0.45)] data-[copied=true]:text-[hsl(var(--unimind-blue))]"
+                    onClick={() => void handleCopy('snippet', mcpConfigSnippet)}
+                  >
+                    <span key={copiedField === 'snippet' ? 'copied' : 'copy'} className="um-morph-label">
+                      {copiedField === 'snippet'
+                        ? <Check size={13} weight="bold" aria-hidden="true" />
+                        : <Copy size={13} aria-hidden="true" />}
+                      <span>{copiedField === 'snippet' ? t('已复制') : t('复制')}</span>
+                    </span>
+                  </Button>
+                </div>
+                <pre className="m-0 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--card))] px-3 py-2.5 font-mono text-[11.5px] leading-relaxed text-[hsl(var(--foreground))] overflow-x-auto">
+                  <code>
+                    {snippetLines.map((line, idx) => (
+                      <span key={idx} className="um-code-line-wrap whitespace-pre">
+                        <span
+                          key={`snippet-hl-${sweepNonce}-${idx}`}
+                          className="um-code-line-hl"
+                          data-sweeping={sweepingField === 'snippet' ? 'true' : 'false'}
+                          style={{ animationDelay: `${idx * 26}ms` }}
+                          aria-hidden="true"
+                        />
+                        <span className="relative z-[1]">{isMasking ? line.replace(issuedToken, '••••') : line}</span>
+                      </span>
+                    ))}
+                  </code>
+                </pre>
+              </div>
+              <DialogFooter>
+                <Button type="button" size="sm" disabled={isMasking} onClick={handleConfirmSaved}>
+                  {t('我已保存，关闭')}
+                </Button>
+              </DialogFooter>
             </div>
           </div>
-        )}
+        </div>}
+      </DialogContent>
+    </Dialog>
+    {!!connections.data?.length && <>
+      <h3 className="um-settings-group-title">{t('已授权连接')}</h3>
+      <section className="um-settings-group">
         {connections.data?.map(connection => (
-          <div className="um-settings-row" key={connection.id} data-grant-key={String(connection.id)}>
+          <div className="um-settings-row" key={connection.id}>
             <div>
               <strong>{connection.name}</strong>
               <p>
@@ -513,7 +476,7 @@ export function LearningMemoryConnections() {
           </div>
         ))}
       </section>
-    </div>}
+    </>}
     <ExternalMcpServers />
   </>;
 }

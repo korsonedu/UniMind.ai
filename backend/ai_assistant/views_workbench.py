@@ -3,7 +3,7 @@ from pathlib import Path
 from django.db import transaction
 from django.db.models import Case, Count, F, Q, Sum, When
 from django.db.models.functions import Length, Now
-from django.http import FileResponse, Http404
+from django.http import FileResponse, Http404, HttpResponse
 from django.shortcuts import get_object_or_404
 from rest_framework import status
 from rest_framework.exceptions import PermissionDenied, ValidationError
@@ -27,6 +27,7 @@ from .serializers_workbench import (
     StudioPatchSerializer, StudioQuizSubmitSerializer,
 )
 from .services.facts.workbench_ingest import dispatch_project_source_processing
+from .services.facts.workbench_pdf_render import render_pdf_page
 from .services.runtime.workbench_grounding import active_sources, is_personal_space
 from .services.views.workbench_overview import extractive_overview, source_signature, synthesize_overview
 from .services.runtime.workbench_studio import artifact_note_markdown, generate_studio_artifact, grade_studio_quiz
@@ -456,10 +457,20 @@ class ProjectSourceFileView(ProjectSourceView):
             file = source.file.open('rb')
         except FileNotFoundError as exc:
             raise Http404 from exc
-        response = FileResponse(
-            file, content_type=mime_type, as_attachment=not inline,
-            filename=Path(name).name.removeprefix(f'{source.pk}_'),
-        )
+        if 'page' in request.query_params:
+            with file:
+                try:
+                    page = int(request.query_params['page'])
+                except ValueError as exc:
+                    raise Http404 from exc
+                if mime_type != 'application/pdf' or not 1 <= page <= source.unit_count:
+                    raise Http404
+                response = HttpResponse(render_pdf_page(file, page), content_type='image/png')
+        else:
+            response = FileResponse(
+                file, content_type=mime_type, as_attachment=not inline,
+                filename=Path(name).name.removeprefix(f'{source.pk}_'),
+            )
         response['X-Content-Type-Options'] = 'nosniff'
         response['Cache-Control'] = 'private, no-store'
         return response

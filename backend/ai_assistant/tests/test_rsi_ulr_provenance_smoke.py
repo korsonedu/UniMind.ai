@@ -53,6 +53,12 @@ class RuntimeBundleSmoke(TestCase):
             self.assertFalse(content['candidate_activation'])
             self.assertFalse(content['provider_weights_pinned'])
             self.assert_source_hashes(content, modules)
+            if kind == 'G':
+                self.assert_source_hashes(content, ('facts/asset_citations', 'learning_experiments', 'runtime/bridge',
+                    'runtime/project_learning_tools', 'runtime/tool_routing', 'runtime/ulr_continuation'))
+                for prompt in ('bots/xiaoyu/quick_qa', 'workbench/grounded_qa', 'workbench/file_research',
+                               'workbench/asset_citations'):
+                    self.assertIn(f'prompts/ai_assistant/{prompt}.txt', content['sources'])
         self.assertNotIn('ai_assistant/services/task_memory_store.py', content['sources'])
         for change, route, value in (
             ('UNIMIND_LEARNING_RUNTIME', 'ulr_enabled', 'ulr'),
