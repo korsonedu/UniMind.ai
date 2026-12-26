@@ -99,10 +99,35 @@ def read_unit(project, index, unit=UNIT):
     }
 
 
+def teaching_source_scope(project, build, blocks):
+    from django.db.models import F
+    from django.db.models.functions import StrIndex
+
+    refs, sources = {}, {}
+    for pk, quote, title, label, source_id, updated in build.source_alignments.filter(
+            block_id__in=blocks, is_verified=True, source_chunk__in=readable_chunks(project),
+            project_source_id=F('source_chunk__source_id')).exclude(excerpt_quote='').alias(
+                position=StrIndex('source_chunk__content', 'excerpt_quote')).filter(position__gt=0).values_list(
+                'block_id', 'excerpt_quote', 'project_source__title', 'locator',
+                'project_source_id', 'project_source__updated_at'):
+        if pk not in sources:
+            sources[pk] = {'title': title, 'locator': label, 'quote': quote[:700]}
+            refs[str(pk)] = [str(source_id), updated.isoformat(), sha256(quote.encode()).hexdigest()]
+    return sources, {'source_refs': refs, 'legacy_sources': bool(refs) or build.source_alignments.exists()}
+
+
+def teaching_events(project, unit):
+    return records(project, {'version': unit}).exclude(content__has_key='conversation_id', message__isnull=True)
+
+
+def sources_current(refs, state):
+    if refs is None:
+        return not state['legacy_sources']
+    return all(state['source_refs'].get(key) == ref for key, ref in refs.items())
+
+
 def visible_teaching_event(data, state):
-    refs = data.get('source_refs')
-    if (refs is None and not state['legacy_sources']) or (
-            refs is not None and all(state['source_refs'].get(key) == ref for key, ref in refs.items())):
+    if sources_current(data.get('source_refs'), state):
         return data
     # Keep the learner's own words and the event cursor, never the withdrawn answer or its derivatives.
     return {'intent': data['intent'], 'text': data['text'], 'withheld': True, 'turn': {
@@ -112,7 +137,6 @@ def visible_teaching_event(data, state):
 
 def teaching_state(project, build_id):
     """Project-owned ready blocks, active path evidence and the last teaching exchange."""
-    from django.db.models import F
     from django.shortcuts import get_object_or_404
     from ai_assistant.models import ProjectLearning
     from knowledge_builder.models import BlockStepAtom
@@ -140,15 +164,9 @@ def teaching_state(project, build_id):
                 'step__block_id', 'atom__name', 'atom__key_elements', 'atom__common_misconceptions'):
         blocks[pk]['points'].extend(str(v) for v in elements or [name])
         blocks[pk]['pitfalls'].extend(str(v) for v in pitfalls or [])
-    refs = {}
-    for pk, quote, title, label, content, source_id, updated in build.source_alignments.filter(
-            block_id__in=blocks, is_verified=True, source_chunk__in=readable_chunks(project),
-            project_source_id=F('source_chunk__source_id')).exclude(excerpt_quote='').values_list(
-                'block_id', 'excerpt_quote', 'project_source__title', 'locator', 'source_chunk__content',
-                'project_source_id', 'project_source__updated_at'):
-        if not blocks[pk]['source'] and quote in content:
-            blocks[pk]['source'] = {'title': title, 'locator': label, 'quote': quote[:700]}
-            refs[str(pk)] = [str(source_id), updated.isoformat(), sha256(quote.encode()).hexdigest()]
+    sources, scope_info = teaching_source_scope(project, build, blocks)
+    for pk, source in sources.items():
+        blocks[pk]['source'] = source
     for a, b in build.block_edges.filter(is_retained=True, edge_kind='unidirectional').values_list('from_block_id', 'to_block_id'):
         if a in blocks and b in blocks:
             blocks[a]['children'].append(b)
@@ -162,59 +180,66 @@ def teaching_state(project, build_id):
             bridges[pk] = {'id': pk, 'from': a, 'to': b, 'title': blocks[b]['title'], 'use': reason}
     version = graph.get('version_id') if aligned else None
     scope = f'ulp-live:{build.pk}:{build.version}'
-    events = records(project, {'version': scope}).exclude(content__has_key='conversation_id', message__isnull=True)
+    events = teaching_events(project, scope)
     recent = list(events.reverse()[:12])
-    scope_info = {'source_refs': refs, 'legacy_sources': bool(refs) or build.source_alignments.exists()}
     reviews = {}
     for data in events.filter(content__review__block__isnull=False).values_list('content', flat=True):
-        review = visible_teaching_event(data, scope_info).get('review')
+        review = data.get('review') if sources_current(data.get('source_refs'), scope_info) else None
         if review and review['block'] in blocks:
-            reviews[review['block']] = review
+            reviews[review['block']] = {**review, 'source_refs': data.get('source_refs', {})}
     suggested = next((pk for rec in graph.get('recommendations', []) for pk, n in nodes.items()
                       if pk in blocks and rec['node_id'] == n['id']), None)
     entry = next((i for i, block in blocks.items() if block['entry']), next(iter(blocks)))
     return {**scope_info, 'unit': scope, 'version': version, 'goal': build.subject,
             'requirements': {k: build.requirements.get(k) for k in ('baseline_level', 'intent_mode', 'custom_note')},
             'blocks': blocks, 'suggested': suggested or entry, 'bridges': bridges, 'reviews': reviews,
-            'last_at': recent[0].created_at if recent else None,
             'deadline': learning.plan.get('deadline') if aligned and learning.planning_enabled else None,
             'history': [visible_teaching_event(r.content, scope_info) for r in reversed(recent)],
             'revision': recent[0].pk if recent else 0}
 
 
 def teaching_history(project, state):
-    events = records(project, {'version': state['unit']}).filter(pk__lte=state['revision']).exclude(
-        content__has_key='conversation_id', message__isnull=True)
+    events = teaching_events(project, state['unit']).filter(pk__lte=state['revision'])
     for data in events.reverse().values_list('content', flat=True).iterator(chunk_size=32):
         yield visible_teaching_event(data, state)
 
 
 def block_evidence(project, state, block):
     # A reply belongs to the task the learner saw, even when the next turn changes blocks.
-    row = records(project, {'version': state['unit']}).filter(
+    rows = teaching_events(project, state['unit']).filter(
         pk__lte=state['revision'], content__block=block,
         content__observation__result__in=['gap', 'progress', 'unclear', 'help'],
-    ).exclude(content__has_key='conversation_id', message__isnull=True).values_list('content', flat=True).last()
-    return visible_teaching_event(row, state) if row else {}
+    ).reverse().values_list('content', flat=True).iterator(chunk_size=16)
+    return next((row for row in rows if sources_current(row.get('source_refs'), state)), {})
 
 
 def teaching_progress(project, build_id, deadline):
-    version = project.knowledge_tree_builds.filter(pk=build_id).values_list('version', flat=True).first()
-    events = records(project, {'version': f'ulp-live:{build_id}:{version}'})
+    build = project.knowledge_tree_builds.filter(pk=build_id, created_by=project.user,
+                                                 status__in=['COMPLETED', 'STREAMING']).first()
+    if not build:
+        return {}
+    events = teaching_events(project, f'ulp-live:{build.pk}:{build.version}')
+    if not events.exists():
+        return {}
+    ready = build.blocks.filter(materialization_status='ready').values_list('pk', flat=True)
+    _, scope = teaching_source_scope(project, build, ready)
     progress, due = {}, {}
     # The student's answer can concern a different block from the teacher's next step.
-    for shown, answered, result, condition, checked, review_at in events.values_list(
+    for shown, answered, result, condition, checked, reviewed, review_at, refs in events.values_list(
             'content__turn__block', 'content__block', 'content__observation__result',
-            'content__observation__condition', 'content__observation__checked', 'content__review__due_at'):
+            'content__observation__condition', 'content__observation__checked', 'content__review__block',
+            'content__review__due_at', 'content__source_refs').iterator():
+        if not sources_current(refs, scope):
+            continue
         progress.setdefault(shown, {'status': 'exploring'})
         if result:
             applied = result == 'progress' and condition == 'no_in_app_hint' and (checked or review_at)
             progress[answered] = {'status': 'exploring', 'ulp': 'applied' if applied else 'practice'}
-        if review_at:
-            due[answered] = parse_datetime(review_at)
+        if reviewed is not None:
+            due[reviewed] = parse_datetime(review_at) if review_at else None
     now = timezone.now()
     if not deadline or timezone.localdate(now).isoformat() <= deadline:
         for block, when in due.items():
-            if when <= now:
-                progress[block]['ulp'] = 'recheck'
+            if when and when <= now and block in progress:
+                progress[block]['ulp_review_due'] = True
     return progress

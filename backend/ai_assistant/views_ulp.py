@@ -14,7 +14,7 @@ from users.feature_access import has_learning_feature
 from users.permissions import IsMember
 from users.workspaces.access import membership_for
 from .models import ConversationProject, ProjectLearningEvent
-from .services.decision.ulp import POLICY, due_review, last_teaching_turn, next_activity
+from .services.decision.ulp import POLICY, last_teaching_turn, next_activity
 from .services.facts.ulp import check_answers, write_event
 from .services.state.project_state import LearningConflict
 from .services.state.ulp import MATERIALS, UNIT, read_unit, records, readable_chunks, reading_unit, teaching_state
@@ -224,18 +224,9 @@ class TurnInput(serializers.Serializer):
     text = serializers.CharField(allow_blank=True, default='')
 
 
-def resume_review(state, block):
-    if state['history'] and last_teaching_turn(state)['module'] == 'verify':
-        return None
-    return due_review(state, block, resume=True)
-
-
-def teaching_page(state, block_id=None, *, resume=False):
+def teaching_page(state, block_id=None):
     history = state['history']
     last = history[-1]['turn'] if history else None
-    review = resume_review(state, block_id) if resume else None
-    if review:
-        block_id = review['block']
     if block_id is None:
         block_id = last['block'] if last and last['block'] in state['blocks'] else state['suggested']
     if block_id not in state['blocks']:
@@ -244,7 +235,7 @@ def teaching_page(state, block_id=None, *, resume=False):
     def visible(row):
         return {k: v for k, v in row.items() if k not in ('criterion', 'retention_goal', 'recheck_of')}
 
-    turn = visible(last) if not review and last and last['block'] == block_id else None
+    turn = visible(last) if last and last['block'] == block_id else None
 
     verifying = turn and last_teaching_turn(state)['module'] == 'verify'
 
@@ -264,7 +255,7 @@ class TeachingView(APIView):
     def get(self, request, pk, build_id):
         project = get_object_or_404(ConversationProject, pk=pk, user=request.user)
         block = serializers.IntegerField(min_value=1, allow_null=True).run_validation(request.query_params.get('block'))
-        return teaching_page(teaching_state(project, build_id), block, resume=True)
+        return teaching_page(teaching_state(project, build_id), block)
 
     def post(self, request, pk, build_id):
         from users.learning import confirm_ai_call, release_ai_call, reserve_ai_call
@@ -294,7 +285,7 @@ class TeachingView(APIView):
         if not last or last['block'] != block:
             if intent != 'open':
                 raise LearningConflict()
-        elif intent == 'open' and not resume_review(state, block):
+        elif intent == 'open':
             if bot_id:
                 with transaction.atomic():
                     return connected(*load(lock=True))

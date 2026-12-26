@@ -154,12 +154,41 @@ class GraphTeachingSmoke(APITestCase):
             answer['prompt'] = ''
             with self.assertRaises(TeachingUnavailable):
                 propose_turn(context)
+            context.update(current=1, pending_task={'module': 'produce', 'prompt': '复述一遍。'})
+            context['allowed'].append('feedback')
+            answer.update(task_relation='answer', followup='none', prompt='那换成二十人呢？')
+            feedback = propose_turn(context)
+            self.assertEqual((feedback['module'], feedback['message'], feedback['prompt']),
+                             ('feedback', answer['message'], ''))
+            answer['followup'] = 'agreed'
+            self.assertEqual(propose_turn(context)['prompt'], answer['prompt'])
+
+    def test_optional_review_cannot_crowd_out_the_current_request(self):
+        from unittest.mock import patch
+        from ai_assistant.services.runtime.ulp_teach import propose_turn
+
+        context = dict(request='reply', student='只解释半影', candidates=[{'id': 1}], allowed=['explain'],
+                       bridges=[], recheck={'prompt': '旧题' * 20000, 'criterion': '旧标准'})
+        answer = dict(block=1, module='explain', message='半影是部分遮光区。', prompt='', aid='none',
+                      feedback='after', result='unobserved', focus='', variation='', criterion='', bridge_id=0,
+                      retention_goal='', evidence_quote='')
+        with patch('ai_assistant.services.runtime.ulp_teach.model_provider_configured', return_value=True), \
+                patch('ai_assistant.services.runtime.ulp_teach.chat_input_budget', return_value=16000), \
+                patch('ai_engine.service.AIEngine.structured_output', return_value=answer) as generate:
+            used = {}
+            propose_turn(context, used=used, review_refs={'1': ['old', 'version', 'quote']})
+            self.assertFalse(used)
+            generate.assert_called_once()
+            sent = generate.call_args.kwargs['messages'][-1]['content']
+            self.assertIn('只解释半影', sent)
+            self.assertNotIn('旧题', sent)
+            self.assertNotIn('practice_relation', generate.call_args.kwargs['schema']['properties'])
 
     def test_complete_dialogue_is_not_a_grade_or_an_incomplete_tool_call(self):
         from unittest.mock import patch
         from ai_assistant.services.runtime.ulp_teach import TeachingUnavailable, propose_turn
         context = {'request': 'reply', 'current': 1, 'candidates': [{'id': 1}], 'allowed': ['feedback'],
-                   'pending_task': {'prompt': '原题'}, 'bridges': [], 'recheck': None}
+                   'pending_task': {'module': 'verify', 'prompt': '原题'}, 'bridges': [], 'recheck': None}
         reply = {'finish_reason': 'stop', 'message': {'content': 'May I see your reservation?'}}
         with patch('ai_assistant.services.runtime.ulp_teach.model_provider_configured', return_value=True), \
                 patch('ai_assistant.services.ulr_config.standalone_ulr', return_value=True), \
@@ -167,6 +196,9 @@ class GraphTeachingSmoke(APITestCase):
             result = propose_turn(context)
             self.assertEqual(result['result'], 'unobserved')
             self.assertTrue(result['interrupted'])
+            self.assertEqual(result['criterion_status'], 'unchecked')
+            context.update(pending_task=None, recheck={'prompt': '旧题', 'criterion': '核对'})
+            self.assertEqual(propose_turn(context)['practice_relation'], 'no_practice')
             reply['finish_reason'] = 'length'
             with self.assertRaises(TeachingUnavailable):
                 propose_turn(context)
@@ -175,19 +207,54 @@ class GraphTeachingSmoke(APITestCase):
             with self.assertRaises(TeachingUnavailable):
                 propose_turn(context)
 
+    def test_work_is_scoped_to_student_and_visible_help(self):
+        from ai_assistant.services.runtime.ulp_teach import _verify_work
+        from ai_assistant.services.decision.ulp import observation, schedule_review, teaching_context
+
+        text = '以40为分母，14÷40=45%'
+        task = dict(block=1, module='verify', aid='none', prompt='图册占比是多少？', criterion='14÷40=35%')
+        state = dict(history=[dict(turn=task, intent='try')], goal='占比', requirements={}, reviews={},
+                     blocks={1: dict(points=[], pitfalls=[], parents=[], children=[])}, bridges={})
+        ctx = teaching_context(state, 1, 'reply', text, None)
+        method = dict(action='选择分母', quote='以40为分母', basis='attempt', help_quote='', result='progress')
+        calc = dict(action='计算占比', quote='14÷40=45%', basis='attempt', help_quote='', result='gap')
+        answer = dict(criterion_status='valid', task_relation='answer', result='gap', focus='除法', evidence_quote=text)
+
+        def observe(*parts):
+            reply = _verify_work(dict(answer, work=list(parts)), ctx)
+            return observation(state, 'reply', reply, text)
+
+        mixed = observe(method, calc)
+        self.assertFalse(mixed['checked'])
+        self.assertIsNone(schedule_review(state, 1, mixed, timezone.now()))
+        self.assertEqual([p['result'] for p in mixed['work']], ['progress', 'gap'])
+        self.assertEqual(teaching_context(state, 1, 'reply', '继续', mixed)['last_observation'], mixed)
+        self.assertIsNone(observe({**calc, 'quote': '14÷40=35%'}))
+        self.assertIsNone(observe({'quote': text}))
+        copied = {**method, 'basis': 'provided', 'help_quote': '以40为分母'}
+        # An internal criterion or current feedback is not visible prior help.
+        self.assertEqual(observe({**copied, 'help_quote': task['criterion']})['condition'], 'unknown')
+        task['message'] = '以40为分母，自己算。'
+        self.assertIsNone(observe(copied))
+        assisted = observe(copied, calc)
+        self.assertEqual(assisted['condition'], 'assisted')
+        self.assertFalse(assisted['checked'])
+
     def test_pause_preserves_task_and_observations_need_student_evidence(self):
         from ai_assistant.services.decision.ulp import observation, teach
         from ai_assistant.views_ulp import teaching_page
         task = {'block': 1, 'module': 'verify', 'aid': 'none', 'prompt': '哪个更大？', 'criterion': '比较面积'}
         state = {'history': [{'paused_task': task, 'turn': {'block': 1, 'module': 'pause', 'prompt': ''}}]}
         state.update(unit='test', revision=2, blocks={1: {'source': '提示', 'parents': [], 'children': []}})
-        page = teaching_page(state, 1, resume=True).data
+        page = teaching_page(state, 1).data
         self.assertIsNone(page['source'])
         self.assertEqual(page['history'], [])
         self.assertEqual(teach(state, {'module': 'resume'}, {}), task)
-        answer = {'result': 'progress', 'evidence_quote': '左边', 'focus': '比较面积'}
+        answer = {'result': 'progress', 'evidence_quote': '左边', 'focus': '比较面积', 'criterion_status': 'valid'}
         self.assertIsNone(observation(state, 'reply', answer, '先不答'))
         self.assertTrue(observation(state, 'reply', answer, '我选左边')['checked'])
+        invalid = {**answer, 'task_relation': 'answer', 'criterion_status': 'invalid', 'result': 'gap'}
+        self.assertIsNone(observation(state, 'reply', invalid, '我选左边'))
 
     def test_hint_pause_resume_and_source_withdrawal(self):
         from unittest.mock import patch
@@ -221,6 +288,35 @@ class GraphTeachingSmoke(APITestCase):
         state = teaching_state(project, build.pk)
         self.assertNotIn('原始记录', str(state['history'][-1]))
         self.assertEqual(next(teaching_history(project, state))['text'], '继续原题')
+
+    def test_progress_uses_only_visible_evidence(self):
+        from knowledge_builder.models import KnowledgeTreeBuild, SourceAlignment
+        from ai_assistant.services.state.ulp import block_evidence, teaching_progress, teaching_state
+
+        user = User.objects.create_user(username='scope')
+        project = ConversationProject.objects.create(user=user, name='记录')
+        build = KnowledgeTreeBuild.objects.create(project=project, created_by=user, subject='观察', status='COMPLETED')
+        block = build.blocks.create(code='A', short_title='观察').pk
+        source = ProjectSource.objects.create(project=project, user=user, source_type='text', title='日志', status='ready')
+        chunk = ProjectSourceChunk.objects.create(source=source, chunk_index=0, content='清晨，树影在右侧。')
+        SourceAlignment.objects.create(build=build, block_id=block, project_source=source, source_chunk=chunk,
+                                       excerpt_quote='树影在右侧', is_verified=True)
+        state = teaching_state(project, build.pk)
+        data = dict(unit=state['unit'], action='teach', block=block, intent='reply', text='左边',
+                    turn=dict(module='feedback', block=block, prompt=''))
+        project.learning_events.create(kind='ulp_activity', content=dict(data, source_refs={},
+            observation=dict(result='gap', condition='assisted', checked=False)))
+        attempt = project.learning_events.create(kind='ulp_activity', content=dict(data, source_refs=state['source_refs'],
+            observation=dict(result='progress', condition='no_in_app_hint', checked=True)))
+        self.assertEqual(teaching_progress(project, build.pk, None)[block]['ulp'], 'applied')
+        source.is_selected = False
+        source.save(update_fields=['is_selected'])
+        state = teaching_state(project, build.pk)
+        self.assertEqual(block_evidence(project, state, block)['observation']['result'], 'gap')
+        self.assertEqual(teaching_progress(project, build.pk, None)[block]['ulp'], 'practice')
+        attempt.content.update(conversation_id='removed', source_refs={})
+        attempt.save(update_fields=['content'])
+        self.assertEqual(teaching_progress(project, build.pk, None)[block]['ulp'], 'practice')
 
     def test_graph_teaching(self):
         from unittest.mock import patch
@@ -288,10 +384,37 @@ class GraphTeachingSmoke(APITestCase):
             self.assertIsNone(plan_chat_teaching(conversation, messages[-1].metadata['ulp'], question, 'reply'))
         self.assertEqual(self.client.get(url).data['revision'], connect['revision'])
 
+    def test_resume_stays_on_task_when_another_block_is_due(self):
+        from unittest.mock import patch
+        from knowledge_builder.models import KnowledgeTreeBuild
+        from ai_assistant.services.state.ulp import teaching_state
+
+        user = User.objects.create_user(username='resume')
+        CourseStudentStatus.objects.create(user=user, is_course_student=True)
+        self.client.force_authenticate(user)
+        project = ConversationProject.objects.create(user=user, name='写作')
+        build = KnowledgeTreeBuild.objects.create(project=project, created_by=user, subject='写作', status='COMPLETED')
+        old, current = [build.blocks.create(code=c, short_title=c).pk for c in ('旧题', '初稿')]
+        unit = teaching_state(project, build.pk)['unit']
+        due = timezone.now() + timedelta(hours=1)
+        draft = dict(block=current, module='produce', message='继续初稿', prompt='写一句建议。')
+        event = project.learning_events.create(kind='ulp_activity', content=dict(
+            action='teach', intent='reply', text='继续', unit=unit, block=old, turn=draft,
+            review=dict(block=old, due_at=due.isoformat(), criterion='复查标准', prompt='旧题')))
+        url = f'/api/ai/projects/{project.pk}/learning/ulp/teach/{build.pk}/'
+        with patch('ai_assistant.services.decision.ulp.timezone.now', return_value=due + timedelta(days=1)), \
+                patch('users.learning.reserve_ai_call') as reserve:
+            page = self.client.get(url).data
+            self.assertEqual((page['block'], page['turn']), (current, draft))
+            self.assertEqual(self.client.get(url, {'block': old}).data['block'], old)
+            response = self.client.post(url, dict(unit=unit, revision=event.pk, block=current, intent='open'), format='json')
+            self.assertEqual(response.data['turn'], draft)
+            reserve.assert_not_called()
+
     def test_delayed_transfer(self):
         from unittest.mock import patch
         from knowledge_builder.models import KnowledgeTreeBuild
-        from ai_assistant.services.decision.ulp import schedule_review, teach, teaching_context
+        from ai_assistant.services.decision.ulp import observation, schedule_review, teach, teaching_context
         from ai_assistant.services.state.ulp import teaching_progress, teaching_state
         from ai_assistant.views_ulp import teaching_page
 
@@ -304,31 +427,53 @@ class GraphTeachingSmoke(APITestCase):
         task = {'module': 'verify', 'block': block, 'criterion': '影子在右侧，光源应在左侧',
                 'retention_goal': goal, 'aid': 'none', 'prompt': '影子在右侧，光来自哪里？'}
         state['history'] = [{'turn': task}]
-        reply = {'result': 'progress', 'evidence_quote': '左边'}
+
+        def review_for(text, proposal, at):
+            return schedule_review(state, user.pk, observation(state, 'reply', proposal, text), at)
+
+        reply = {'result': 'progress', 'focus': '光源方向', 'evidence_quote': '左边', 'criterion_status': 'valid'}
         now = timezone.now()
-        self.assertIsNone(schedule_review(state, user.pk, '不知道', reply, now))
-        review = schedule_review(state, user.pk, '左边', reply, now)
+        self.assertIsNone(review_for('不知道', reply, now))
+        for status in ('unchecked', 'invalid', None):
+            self.assertIsNone(review_for('左边', {**reply, 'criterion_status': status}, now))
+        review = review_for('左边', reply, now)
         data = {'unit': state['unit'], 'block': block, 'action': 'teach', 'intent': 'reply', 'text': '左边',
                 'turn': {'block': block, 'module': 'feedback', 'prompt': ''}, 'review': review}
         data['observation'] = {'result': 'progress', 'condition': 'no_in_app_hint', 'checked': True}
         project.learning_events.create(kind='ulp_activity', content=data)
         self.assertEqual(teaching_progress(project, build.pk, None)[block]['ulp'], 'applied')
         state = teaching_state(project, build.pk)
-        self.assertIsNotNone(teaching_page(state, resume=True).data['turn'])
+        self.assertIsNotNone(teaching_page(state).data['turn'])
         later = datetime.fromisoformat(review['due_at']) + timedelta(hours=1)
         with patch('ai_assistant.services.decision.ulp.timezone.now', return_value=later):
-            self.assertEqual(teaching_progress(project, build.pk, None)[block]['ulp'], 'recheck')
-            self.assertIsNone(teaching_page(state, resume=True).data['turn'])
-            context = teaching_context(state, block, 'open', '', None)
+            progress = teaching_progress(project, build.pk, None)[block]
+            self.assertEqual(progress['ulp'], 'applied')
+            self.assertTrue(progress['ulp_review_due'])
+            self.assertEqual(teaching_page(state).data['turn'], data['turn'])
+            opened = teaching_context(state, block, 'open', '', None)
+            self.assertIn('explain', opened['allowed'])
+            self.assertIsNone(opened['recheck'])
+            context = teaching_context(state, block, 'try', '', None)
             self.assertEqual(context['allowed'], ['verify'])
             turn = teach(state, {**task, 'variation': '换方向', 'prompt': '影子在左侧呢？', 'message': '再看看。',
                                  'feedback': 'after', 'bridge_id': 0, 'criterion': '影子在左侧，光源应在右侧'}, context)
             self.assertEqual(turn['criterion'], '影子在左侧，光源应在右侧')
             self.assertEqual(turn['recheck_of'], review['last_at'])
+            chat = teaching_context(state, block, 'reply', '换一道方向题', None)
+            self.assertIn('feedback', chat['allowed'])
+            self.assertNotIn('recheck_of', teach(state, {**turn, 'bridge_id': 0, 'practice_relation': 'different_skill'}, chat))
+            self.assertIn('recheck_of', teach(state, {**turn, 'bridge_id': 0, 'practice_relation': 'same_skill'}, chat))
             state['history'].append({'turn': turn, 'text': ''})
-            page = teaching_page(state, resume=True).data
+            self.assertIsNone(teaching_context(state, block, 'reply', '提示一下', None)['recheck'])
+            page = teaching_page(state).data
             self.assertEqual(page['history'], [])
             self.assertNotIn('criterion', page['turn'])
-            self.assertIsNone(schedule_review(state, user.pk, '提示一下', reply, later))
-            updated = schedule_review(state, user.pk, '右边', {**reply, 'evidence_quote': '右边'}, later)
+            self.assertIsNone(review_for('提示一下', reply, later))
+            updated = review_for('右边', {**reply, 'evidence_quote': '右边'}, later)
             self.assertGreater(updated['due_at'], later.isoformat())
+            # An explicit end of scheduling clears the earlier date, not the work.
+            project.learning_events.create(kind='ulp_activity',
+                content={**data, 'review': {**updated, 'due_at': None}})
+            progress = teaching_progress(project, build.pk, None)[block]
+            self.assertEqual(progress['ulp'], 'applied')
+            self.assertNotIn('ulp_review_due', progress)
