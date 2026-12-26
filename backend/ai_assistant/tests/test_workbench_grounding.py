@@ -630,7 +630,7 @@ def test_institution_chat_preserves_its_planning_mode(api_client, user, bot, pla
     assert 'workbench_citations' not in done['metadata']
     url = f'/api/ai/projects/{project.pk}/workbench-overview/'
     assert api_client.get(url).status_code == 403
-    assert api_client.post(url).status_code == 403
+    assert api_client.post(url).status_code == 405
 
 
 def test_overview_reads_existing_summary_and_invalidates_selection(auth_client, project, materials, monkeypatch):
