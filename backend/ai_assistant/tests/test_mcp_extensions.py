@@ -175,7 +175,7 @@ def test_a3_extended_mcp_server_tools_due_reviews_practice_and_notes(settings, u
     assert practice['total_questions'] == 1
     assert practice['session_id']
     assert 'correct_answer' not in practice['questions'][0]
-    assert f"/tests/session?session_id={practice['session_id']}" in practice['href']
+    assert f"/xiaoyu/practice/{practice['session_id']}" in practice['href']
 
     # 3. Note creation + idempotency + conflict + append + cross-user protection
     req_id = str(uuid4())

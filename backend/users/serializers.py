@@ -12,6 +12,34 @@ class UserSerializer(serializers.ModelSerializer):
             data['username'] = identity.account.username
         return data
 
+    avatar_file = serializers.FileField(write_only=True, required=False, source='avatar_photo')
+    remove_avatar = serializers.BooleanField(write_only=True, required=False)
+
+    def validate_avatar_file(self, upload):
+        import base64
+        from io import BytesIO
+        from PIL import Image, ImageOps
+
+        if upload.size > 10 * 1024 * 1024:
+            raise serializers.ValidationError('头像不能超过 10 MB。')
+        try:
+            with Image.open(upload, formats=['JPEG', 'PNG', 'WEBP']) as image:
+                if image.width * image.height > 25_000_000:
+                    raise serializers.ValidationError('图片尺寸过大，请换一张。')
+                photo = ImageOps.fit(ImageOps.exif_transpose(image), (192, 192)).convert('RGBA')
+                background = Image.new('RGB', photo.size, 'white')
+                background.paste(photo, mask=photo.getchannel('A'))
+                result = BytesIO()
+                background.save(result, format='JPEG', quality=86)
+        except (OSError, ValueError, Image.DecompressionBombError):
+            raise serializers.ValidationError('请选择有效的 JPG、PNG 或 WebP 图片。')
+        return 'data:image/jpeg;base64,' + base64.b64encode(result.getvalue()).decode('ascii')
+
+    def update(self, instance, validated_data):
+        if validated_data.pop('remove_avatar', False):
+            validated_data['avatar_photo'] = ''
+        return super().update(instance, validated_data)
+
     avatar_url = serializers.ReadOnlyField()
     is_admin = serializers.SerializerMethodField()
     role = serializers.SerializerMethodField()
@@ -19,7 +47,7 @@ class UserSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = User
-        fields = ('id', 'username', 'nickname', 'role', 'avatar_url', 'avatar_style', 'avatar_seed', 'bio', 'preferred_language', 'has_completed_initial_assessment', 'is_member', 'membership_expires_at', 'membership_source', 'is_admin', 'tour_dismissed_at')
+        fields = ('id', 'username', 'nickname', 'role', 'avatar_url', 'avatar_file', 'remove_avatar', 'avatar_style', 'avatar_seed', 'bio', 'preferred_language', 'has_completed_initial_assessment', 'is_member', 'membership_expires_at', 'membership_source', 'is_admin', 'tour_dismissed_at')
         read_only_fields = ('id', 'username', 'role', 'avatar_url', 'is_member', 'membership_expires_at', 'membership_source', 'is_admin', 'tour_dismissed_at')
 
     def get_is_admin(self, obj):

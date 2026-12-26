@@ -176,7 +176,17 @@ class ReviewView(APIView):
     def get(self, request):
         member = reviewing_member(request.user)
         items = []
-        events = list(pending_reviews(member)[:50])
+        rows = pending_reviews(member)
+        queue = request.query_params.get('queue')
+        if queue in ('new', 'later'):
+            deferred = ProjectLearningEvent.objects.filter(project_id=OuterRef('project_id'),
+                request_key=Concat(Value('ulp-partial:'), Cast(OuterRef('pk'), CharField())))
+            rows = rows.filter(Exists(deferred) if queue == 'later' else ~Exists(deferred))
+        after = request.query_params.get('after', '')
+        if after.isascii() and after.isdigit() and len(after) <= 18:
+            rows = rows.filter(pk__gt=int(after))
+        page = list(rows[:51])
+        events = page[:50]
         partial = ProjectLearningEvent.objects.in_bulk(
             [f'ulp-partial:{event.pk}' for event in events], field_name='request_key')
         for event in events:
@@ -187,7 +197,7 @@ class ReviewView(APIView):
                 'earlier': earlier and {k: earlier.content[k] for k in ('evidence', 'note', 'quote')},
                 'material': MATERIALS[data['material']], 'report': data['report'], 'answers': data['answers'],
                 'checks': data['checks'], 'assisted': data['assisted'], 'support': data['support']})
-        return Response({'items': items, 'rubric': UNIT['rubric']})
+        return Response({'items': items, 'rubric': UNIT['rubric'], 'next': events[-1].pk if len(page) > 50 else None})
 
     @transaction.atomic
     def post(self, request):

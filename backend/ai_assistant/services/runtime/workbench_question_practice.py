@@ -1,5 +1,6 @@
 """Grade workbench questions and persist practice and mock exam results."""
 
+from contextlib import contextmanager
 import json
 import re
 import unicodedata
@@ -9,6 +10,7 @@ from django.utils import timezone
 from jsonschema import Draft202012Validator
 from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 
+from ai_assistant.workbench_receipts import complete
 from ai_assistant.models import (
     ProjectQuestionBank, ProjectQuestionExamAttempt, ProjectQuestionItem, ProjectQuestionProgress,
 )
@@ -29,7 +31,7 @@ _GRADE_SCHEMA = {
     'type': 'object',
     'properties': {
         'score': {'type': 'number', 'minimum': 0, 'maximum': 1},
-        'feedback': {'type': 'string', 'maxLength': 1500},
+        'feedback': {'type': 'string', 'pattern': r'\S', 'maxLength': 1500},
     },
     'required': ['score', 'feedback'],
     'additionalProperties': False,
@@ -98,7 +100,7 @@ def _keyword_grade(item, answer):
     return float(matched), '按参考答案文本匹配。', 'keyword'
 
 
-def qbank_ai_output(user, *, validator, **kwargs):
+def qbank_ai_output(user, *, validator, reservations=None, **kwargs):
     reservation = reserve_ai_call(user)
     try:
         result = AIEngine.structured_output(**kwargs, schema=validator.schema, raise_on_error=True)
@@ -107,18 +109,21 @@ def qbank_ai_output(user, *, validator, **kwargs):
         if error is not None:
             raise InvalidStructuredOutput(f'题库结构化输出未通过 {error.validator} 校验。')
         json.dumps(result, allow_nan=False)
-        confirm_ai_call(reservation)
+        if reservations is None:
+            confirm_ai_call(reservation)
+        else:
+            reservations.append(reservation)
     except Exception:
         release_ai_call(reservation)
         raise
     return result
 
 
-def _grade_subjective(user, item, answer):
+def _grade_subjective(user, item, answer, reservations):
     if answer:
         try:
             result = qbank_ai_output(
-                user, validator=_GRADE_VALIDATOR, tool_name='submit_qbank_grade',
+                user, reservations=reservations, validator=_GRADE_VALIDATOR, tool_name='submit_qbank_grade',
                 operation='quizzes.grade.workbench_qbank', temperature=0, max_tokens=1000,
                 messages=[
                     {'role': 'system', 'content': workbench_prompt('qbank_grade_subjective.txt')},
@@ -139,7 +144,7 @@ def _can_auto_grade(item):
     return item.has_official_answer or (item.question_type == QuestionType.SUBJECTIVE and bool(item.rubric))
 
 
-def _evaluate(user, item, answer, self_correct=None):
+def _evaluate(user, item, answer, reservations, self_correct=None):
     kind = item.question_type
     expected = item.correct_answer
     normalized = normalize_question_answer(kind, answer)
@@ -147,7 +152,7 @@ def _evaluate(user, item, answer, self_correct=None):
     if not item.has_official_answer and self_correct is not None:
         score, method = float(self_correct), 'self_check'
     elif kind == QuestionType.SUBJECTIVE and _can_auto_grade(item):
-        score, feedback, method = _grade_subjective(user, item, normalized)
+        score, feedback, method = _grade_subjective(user, item, normalized, reservations)
     elif not item.has_official_answer:
         score, method = None, 'ungraded'
         feedback = '该题原卷未附标准答案，可核对解析或手动标记对错。'
@@ -196,32 +201,60 @@ def _lock_bank_for_grades(user, bank_id, items, *, whole_bank=False):
     return bank
 
 
-def grade_question_item(user, item, answer, self_correct=None):
-    result = _evaluate(user, item, answer, self_correct)
-    with transaction.atomic():
-        _lock_bank_for_grades(user, item.bank_id, [item])
-        progress = _record_progress(user, item, answer, result)
-    return {**result, 'explanation': item.explanation, 'progress': progress}
+@contextmanager
+def _grading():
+    reservations = []
+    try:
+        yield reservations
+    except Exception:
+        for reservation in reservations:
+            release_ai_call(reservation)
+        raise
 
 
-def submit_question_bank_exam(user, bank, answers, duration_seconds):
+def _settle(reservations):
+    for reservation in reservations:
+        confirmed = confirm_ai_call(reservation)
+        if confirmed.status != 'succeeded' or confirmed.attempt_id != reservation.attempt_id:
+            raise DshUnavailable('批改额度预留已失效，请重试。')
+
+
+def grade_question_item(user, item, answer, self_correct=None, *, receipt=None):
+    from ai_assistant.serializers_workbench_qbank import ProjectQuestionProgressSerializer
+
+    with _grading() as reservations:
+        result = _evaluate(user, item, answer, reservations, self_correct)
+        with transaction.atomic():
+            _lock_bank_for_grades(user, item.bank_id, [item])
+            progress = _record_progress(user, item, answer, result)
+            data = {**result, 'explanation': item.explanation, 'progress': ProjectQuestionProgressSerializer(progress).data}
+            complete(receipt, data)
+            _settle(reservations)
+        return data
+
+
+def submit_question_bank_exam(user, bank, answers, duration_seconds, *, receipt=None):
     items = list(bank.items.all())
     by_id = {item.pk: item for item in items}
     if answers.keys() - by_id.keys():
         raise ValidationError({'answers': '含有不属于该题库的题目。'})
     submitted = [item for item in items if item.pk in answers]
-    results = [{**_evaluate(user, item, answers[item.pk]), 'answer': answers[item.pk]} for item in submitted]
-    with transaction.atomic():
-        bank = _lock_bank_for_grades(user, bank.pk, items, whole_bank=True)
-        for item, result in zip(submitted, results):
-            _record_progress(user, item, answers[item.pk], result)
-        return ProjectQuestionExamAttempt.objects.create(
-            bank=bank, user=user, duration_seconds=duration_seconds,
-            score=round(sum(row['score'] or 0 for row in results), 10),
-            max_score=sum(_can_auto_grade(item) for item in items),
-            correct_count=sum(row['is_correct'] is True for row in results),
-            answered_count=len(results), total_count=len(items), results=results,
-        )
+    with _grading() as reservations:
+        results = [{**_evaluate(user, item, answers[item.pk], reservations), 'answer': answers[item.pk]} for item in submitted]
+        with transaction.atomic():
+            bank = _lock_bank_for_grades(user, bank.pk, items, whole_bank=True)
+            for item, result in zip(submitted, results):
+                _record_progress(user, item, answers[item.pk], result)
+            attempt = ProjectQuestionExamAttempt.objects.create(
+                bank=bank, user=user, duration_seconds=duration_seconds,
+                score=round(sum(row['score'] or 0 for row in results), 10),
+                max_score=sum(_can_auto_grade(item) for item in items),
+                correct_count=sum(row['is_correct'] is True for row in results),
+                answered_count=len(results), total_count=len(items), results=results,
+            )
+            complete(receipt, {'id': str(attempt.pk)})
+            _settle(reservations)
+        return attempt
 
 
 _EXPORT_FIELDS = (

@@ -124,7 +124,7 @@ button.um-wb-dropzone:hover:not(:disabled):not([aria-disabled='true']) { color: 
   white-space: nowrap;
 }
 .um-wb-file-tree svg { flex-shrink: 0; }
-.um-wb-file-unsynced { padding: 4px 4px 4px 27px; }
+.um-wb-file-unsynced { display: flex; align-items: center; gap: 6px; padding: 4px 4px 4px 27px; }
 .um-wb-file-tree li[data-located='true'] { outline: 1px solid var(--um-color-accent); outline-offset: -1px; }
 .um-wb-source { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 7px; align-items: start; min-height: 58px; padding: 8px; border-radius: 10px; }
 .um-wb-source[data-selected='true'] { background: var(--um-color-context); }

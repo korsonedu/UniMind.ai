@@ -25,7 +25,7 @@ it('发送约定的快捷提示词并保存带原链接和时间戳的个人笔�
   fireEvent.click(screen.getByRole('button', { name: '存为笔记' }));
   expect(await screen.findByText('已存为个人笔记')).toBeTruthy();
 
-  expect(fetch.mock.calls[0]?.[0]).toBe('http://localhost:8000/api/notes/');
+  expect(fetch.mock.calls[0]?.[0]).toBe('http://localhost:8000/api/notes/items/');
   const request = fetch.mock.calls[0]?.[1];
   expect(request?.method).toBe('POST');
   const payload = JSON.parse(String(request?.body)) as { title: string; content: string };

@@ -3,7 +3,7 @@ import { useState, type ReactNode } from 'react';
 import { Buildings, CaretDown, Check, User } from '@phosphor-icons/react';
 import { toast } from 'sonner';
 import api from '@/lib/api';
-import { activeWorkspace, setActiveWorkspace } from '@/lib/activeWorkspace';
+import { activeWorkspace, navigateToWorkspace } from '@/lib/activeWorkspace';
 import { formatApiErrorToast } from '@/lib/apiError';
 import { useWorkspace } from '@/lib/workspace';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from './ui/dropdown-menu';
@@ -20,12 +20,10 @@ export function SpaceSwitcher({ leading }: { leading?: ReactNode } = {}) {
     setSwitching(true);
     try {
       await api.post('/users/workspace/select/', { workspace_id: id });
-      setActiveWorkspace(id);
-      window.location.assign('/xiaoyu');
+      navigateToWorkspace(id, '/xiaoyu');
     } catch (error) {
       toast.error(formatApiErrorToast(error, t('空间切换失败，请重试。')));
-      setSwitching(false);
-    }
+    } finally { setSwitching(false); }
   }
 
   return <DropdownMenu open={open} onOpenChange={setOpen} modal={false}>

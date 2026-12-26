@@ -8,14 +8,16 @@ import { SourceTable, SubmittedWork, type Material, type Work } from './UlpUnit'
 
 const verdict = { pass: '通过', revise: '需修订', measure: '需区分统计口径', causality: '因果依据不足', pending: '待评审' };
 const url = '/ai/ulp/reviews/';
-type Queue = { rubric: string[]; items: (Work & {
+type Queue = { next: number | null; rubric: string[]; items: (Work & {
   student: string; material: Material; earlier: { evidence: keyof typeof verdict; note: string; quote: string } | null;
 })[] };
 
 export function UlpReviewQueue({ workspaceId }: { workspaceId: number }) {
+  const [queue, setQueue] = useState('new');
+  const [after, setAfter] = useState(0);
   const { data, error, refetch, isFetching } = useQuery({
-    queryKey: ['ulp-reviews', workspaceId], gcTime: 0, retry: false,
-    queryFn: async ({ signal }) => (await api.get<Queue>(url, { signal })).data,
+    queryKey: ['ulp-reviews', workspaceId, queue, after], gcTime: 0, retry: false,
+    queryFn: async ({ signal }) => (await api.get<Queue>(url, { signal, params: { queue, after } })).data,
   });
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
@@ -31,6 +33,10 @@ export function UlpReviewQueue({ workspaceId }: { workspaceId: number }) {
   }
 
   return <div className="space-y-3 p-4 text-sm leading-6">
+    {['new', 'later'].map(key => <Button key={key} size="sm" disabled={busy} variant={queue === key ? 'default' : 'outline'}
+      onClick={() => { setQueue(key); setAfter(0); setNotice(''); }}>{key === 'new' ? '新提交' : '待补评'}</Button>)}
+    {!!after && <Button size="sm" disabled={busy} onClick={() => setAfter(0)}>首页</Button>}
+    {data?.next && <Button size="sm" disabled={busy} onClick={() => setAfter(data.next!)}>下一页</Button>}
     <Button size="sm" variant="outline" disabled={busy || isFetching} onClick={() => void refetch()}>刷新待评作品</Button>
     {notice && <p role="status">{notice}</p>}
     {error ? <p role="alert">{formatApiErrorToast(error, '无法读取作品。')}</p> :

@@ -21,6 +21,7 @@ import {
 type PendingSelection = { key: string; context: BrowserSelection };
 
 interface Bot { id: number; is_xiaoyu?: boolean; bot_type?: string }
+interface PendingTurn { id: string; conversationId: string; projectId: number | null; text: string }
 interface ConversationSummary { conversation_id: string; title?: string; project_id?: number | null; updated_at?: string }
 interface ChatMessage {
   id: string;
@@ -229,6 +230,8 @@ function LearningPanel({ session, onSettings, selection }: {
   const unknownIdentityScope = useRef(crypto.randomUUID());
   const video = videoTab?.descriptor ?? null;
   const routeKey = `${botId}:${video?.video_key ?? 'generic'}`;
+  const receiptKey = ['unimind:turn', session.serverOrigin, session.user?.id ?? unknownIdentityScope.current, routeKey].join(':');
+  const pendingTurn = useRef<PendingTurn | null>(null);
   const currentRoute = useRef(routeKey);
   currentRoute.current = routeKey;
   conversationRef.current = conversation;
@@ -347,26 +350,53 @@ function LearningPanel({ session, onSettings, selection }: {
     setRestoring(true);
     async function restore() {
       let next = newConversation();
-      if (video) {
+      const saved = (await chrome.storage.session.get(receiptKey))[receiptKey] as PendingTurn | undefined;
+      if (controller.signal.aborted) return;
+      pendingTurn.current = saved ?? null;
+      let latest: ConversationSummary | undefined;
+      let delivered = false;
+      if (saved) {
+        const receipt = await api.request<{ status: string; response?: { conversation_id?: string } }>(
+          '/api/ai/chat-requests/' + saved.id + '/', { signal: controller.signal });
+        if (controller.signal.aborted) return;
+        if (receipt.status === 'pending') {
+          const timer = setTimeout(() => setRestoreRevision(n => n + 1), 2500);
+          controller.signal.addEventListener('abort', () => clearTimeout(timer), { once: true });
+          return;
+        }
+        if (receipt.status === 'completed' && receipt.response?.conversation_id === saved.conversationId) {
+          delivered = true;
+          latest = { conversation_id: saved.conversationId, project_id: saved.projectId };
+        } else {
+          next = { ...next, id: saved.conversationId, projectId: saved.projectId };
+          setInput(saved.text);
+        }
+      }
+      if (video && !latest) {
         const summaries = await readList<ConversationSummary>(api,
           `/api/ai/conversations/?bot_id=${botId}&external_video_key=${encodeURIComponent(video.video_key)}`, controller.signal);
-        const latest = summaries.sort((a, b) => String(b.updated_at ?? '').localeCompare(String(a.updated_at ?? '')))[0];
-        if (latest) {
-          const history = await readList<HistoryMessage>(api,
-            `/api/ai/history/?bot_id=${botId}&conversation_id=${encodeURIComponent(latest.conversation_id)}`, controller.signal);
-          next = {
-            id: latest.conversation_id, title: latest.title || '', projectId: latest.project_id ?? null, persisted: true,
-            messages: history.filter(message => message.role === 'user' || message.role === 'assistant').map((message, index) => {
-              const context = message.metadata?.external_video_context as { video_seconds?: number } | undefined;
-              const quickContext = message.metadata?.quick_context as { source?: string; selected_text?: string } | undefined;
-              return {
-                id: String(message.id ?? `history-${index}`), role: message.role as 'user' | 'assistant',
-                content: message.content ?? '', visuals: extractPracticeVisuals(message), metadata: message.metadata,
-                videoSeconds: context?.video_seconds,
-                selectedText: quickContext?.source === 'browser_selection' ? quickContext.selected_text : undefined,
-              };
-            }),
-          };
+        latest = saved ? summaries.find(row => row.conversation_id === saved.conversationId)
+          : summaries.sort((a, b) => String(b.updated_at ?? '').localeCompare(String(a.updated_at ?? '')))[0];
+      }
+      if (latest) {
+        const history = await readList<HistoryMessage>(api,
+          `/api/ai/history/?bot_id=${botId}&conversation_id=${encodeURIComponent(latest.conversation_id)}`, controller.signal);
+        next = {
+          id: latest.conversation_id, title: latest.title || '', projectId: latest.project_id ?? null, persisted: true,
+          messages: history.filter(message => message.role === 'user' || message.role === 'assistant').map((message, index) => {
+            const context = message.metadata?.external_video_context as { video_seconds?: number } | undefined;
+            const quickContext = message.metadata?.quick_context as { source?: string; selected_text?: string } | undefined;
+            return {
+              id: String(message.id ?? `history-${index}`), role: message.role as 'user' | 'assistant',
+              content: message.content ?? '', visuals: extractPracticeVisuals(message), metadata: message.metadata,
+              videoSeconds: context?.video_seconds,
+              selectedText: quickContext?.source === 'browser_selection' ? quickContext.selected_text : undefined,
+            };
+          }),
+        };
+        if (saved && pendingTurn.current === saved && !controller.signal.aborted && delivered && next.messages.at(-1)?.role === 'assistant') {
+          pendingTurn.current = null;
+          await chrome.storage.session.remove(receiptKey);
         }
       }
       if (!controller.signal.aborted && currentRoute.current === key) {
@@ -407,6 +437,8 @@ function LearningPanel({ session, onSettings, selection }: {
   }
 
   function startNewConversation() {
+    pendingTurn.current = null;
+    void chrome.storage.session.remove(receiptKey);
     streaming.current?.abort();
     pendingProject.current = null;
     sendingRef.current = false;
@@ -454,7 +486,14 @@ function LearningPanel({ session, onSettings, selection }: {
       const context = matchingContext(capture, videoAtSend);
       const projectIdAtRequest = conversationRef.current?.projectId ?? null;
       pendingProject.current = null;
+      const previous = pendingTurn.current;
+      const id = previous?.conversationId === current.id && previous.text === text && previous.projectId === projectIdAtRequest
+        ? previous.id : crypto.randomUUID();
+      pendingTurn.current = { id, conversationId: current.id, projectId: projectIdAtRequest, text };
+      await chrome.storage.session.set({ [receiptKey]: pendingTurn.current });
+      if (!stillCurrent() || controller.signal.aborted) return;
       await streamChat(api, {
+        request_id: id,
         bot_id: botId, conversation_id: current.id, message: text, project_id: projectIdAtRequest,
         ...(context ? { external_video_context: context } : {}),
         ...(pending ? {
@@ -477,11 +516,20 @@ function LearningPanel({ session, onSettings, selection }: {
         },
       });
       serverReady = true;
+      if (stillCurrent() && pendingTurn.current?.id === id) {
+        pendingTurn.current = null;
+        await chrome.storage.session.remove(receiptKey);
+      }
     } catch (failure) {
       keepSelection = failure instanceof ApiError && failure.status === 401;
       if (stillCurrent() && !controller.signal.aborted) {
         expireAuth(failure);
-        setError(errorMessage(failure, '小宇暂时没有连接成功，请重试。'));
+        if (pendingTurn.current && !(failure instanceof ApiError && failure.status < 500 && failure.status !== 409)) {
+          setRestoreRevision(n => n + 1);
+        } else {
+          setInput(text);
+          setError(errorMessage(failure, '小宇暂时没有连接成功，请重试。'));
+        }
       }
     } finally {
       if (pending && !keepSelection && !controller.signal.aborted) {

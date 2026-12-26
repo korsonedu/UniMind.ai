@@ -398,8 +398,10 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
 
   // Another device may still be running the last turn. Read its receipt without submitting it again.
   const last = messages[messages.length - 1];
-  const remoteRequest = last?.role === 'user' && last.id && last.conversation_id === conversationId
-    ? last.metadata?.runtime_request_id : undefined;
+  const [receiptRevision, checkReceipts] = useState(0);
+  const localRequest = pendingSendsRef.current.get(conversationId);
+  const remoteRequest = localRequest?.id ?? (last?.role === 'user' && last.id && last.conversation_id === conversationId
+    ? last.metadata?.runtime_request_id : undefined);
   useEffect(() => {
     if (loading || !userId || typeof remoteRequest !== 'string' || !/^[a-f0-9-]{36}$/i.test(remoteRequest)) return;
     const controller = new AbortController();
@@ -413,20 +415,35 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
         return;
       }
       const reply = data.response;
-      if (data.status !== 'completed' || reply?.conversation_id !== conversationId || !reply.message_id) return;
-      if (pendingSendsRef.current.get(conversationId)?.id === remoteRequest) {
+      if (data.status === 'failed' && localRequest && !localRequest.resume) {
         pendingSendsRef.current.delete(conversationId);
         saveRecovery(scopeRef.current, conversationId, { pending: undefined });
       }
-      updateConversationMessages(conversationId, rows => rows.some(row => row.id === reply.message_id) ? rows : [
-        ...rows, { id: reply.message_id, role: 'assistant', conversation_id: conversationId, visible: true,
+      if (data.status !== 'completed' || reply?.conversation_id !== conversationId || !reply.message_id) return;
+      if (pendingSendsRef.current.get(conversationId)?.id === remoteRequest) {
+        pendingSendsRef.current.delete(conversationId);
+        const saved = readRecovery(scopeRef.current).conversations[conversationId];
+        const restore = saved?.draft === localRequest?.text && inputValueRef.current === localRequest?.text;
+        saveRecovery(scopeRef.current, conversationId, { pending: undefined });
+        if (restore) setInput('');
+      }
+      updateConversationMessages(conversationId, rows => {
+        if (rows.some(row => row.id === reply.message_id)) return rows;
+        const userMessageId = reply.user_message?.message_id ?? localRequest?.serverMessageId;
+        const needsQuestion = localRequest && !rows.some(row =>
+          (userMessageId && row.id === userMessageId) || row.metadata?.runtime_request_id === remoteRequest);
+        return [...rows, ...(needsQuestion ? [{ id: userMessageId, role: 'user' as const,
+          content: localRequest.text, conversation_id: conversationId, visible: true }] : []), { id: reply.message_id, role: 'assistant', conversation_id: conversationId, visible: true,
           content: reply.full_content, metadata: reply.metadata, conversation_title: reply.conversation_title,
           timestamp: new Date().toISOString() },
-      ]);
+        ];
+      });
     };
-    void recover().catch(() => {});
-    return () => { controller.abort(); clearTimeout(timer); };
-  }, [conversationId, loading, remoteRequest, updateConversationMessages, userId]);
+    const resume = () => { clearTimeout(timer); void recover().catch(() => {}); };
+    resume();
+    window.addEventListener('online', resume);
+    return () => { controller.abort(); clearTimeout(timer); window.removeEventListener('online', resume); };
+  }, [conversationId, loading, remoteRequest, localRequest, receiptRevision, setInput, updateConversationMessages, userId]);
 
   const abortStream = useCallback((id: string) => {
     queueRef.current.filter(item => item.conversationId === id).forEach(item => item.start(false));
@@ -716,10 +733,11 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
       pendingSendsRef.current.set(id, record.pending);
       // Keep the original request ID across reloads without resubmitting the draft.
       if (!generatingRef.current.has(id)) {
-        saveRecovery(scope, id, { pending: record.pending.resume ? record.pending : undefined,
+        saveRecovery(scope, id, { pending: record.pending,
           draft: record.draft || record.pending.text });
       }
     }
+    if (pendingSendsRef.current.size) checkReceipts(n => n + 1);
     // Initialization may have fetched history, but it must not overwrite a newly typed draft.
     const lastId = options.enableProjects ? xiaoYuStartupId(saved) : saved.lastConversationId;
     if (!lastId && saved.lastConversationId && !inputRevisionRef.current) return;
@@ -1240,10 +1258,11 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
           const saved = readRecovery(requestScope).conversations[requestConversationId];
           const restoreDraft = !preserveDraft && !onExternalDraftDelivered && saved?.draftRevision === draftRevision && !saved?.draft;
           saveRecovery(requestScope, requestConversationId, {
-            pending: pending.resume ? pending : undefined, ...(restoreDraft ? { draft: text } : {}),
+            pending, ...(restoreDraft ? { draft: text } : {}),
           });
           if (isVisible() && restoreDraft && !inputValueRef.current) setInput(text);
-          if (isVisible() && streamError) toast.error(streamError);
+          checkReceipts(n => n + 1);
+          if (isVisible() && streamError && navigator.onLine && !pending.serverMessageId) toast.error(streamError);
           settle('error');
         } else {
           onExternalDraftDelivered?.();

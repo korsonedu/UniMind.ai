@@ -52,7 +52,7 @@ export function QuickActionsBar({ api, onAsk, latestAnswer, video, videoSeconds,
       const source = video ? `\n\n---\n视频来源：${video.title}${video.part > 1 ? `（P${video.part}）` : ''}\n\n原链接：${video.url}`
         + (timestamps.size ? `\n\n时间戳来源：${Array.from(timestamps).map(seconds => `[${formatTime(seconds)}](${videoTimeUrl(video, seconds)})`).join(' · ')}` : '') : '';
       const heading = latestAnswer.split('\n').map(line => line.replace(/^\s{0,3}#{1,6}\s+/, '').trim()).find(Boolean) || '小宇伴学笔记';
-      await api.request<{ id: number }>('/api/notes/', {
+      await api.request<{ id: number }>('/api/notes/items/', {
         method: 'POST', body: { title: (video ? `${video.title} · 伴学笔记` : heading).slice(0, 300), content: latestAnswer + source },
       });
       setNotice('已存为个人笔记');

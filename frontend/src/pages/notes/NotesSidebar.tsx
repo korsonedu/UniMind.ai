@@ -1,3 +1,4 @@
+import { useNoteFiles } from './useNoteFiles';
 import { slideOut } from '@/lib/mobileDismiss';
 import { MobileDismissHandle } from '@/components/MobileDismissHandle';
 import { NoteSaveStatus } from './NoteSaveStatus';
@@ -8,7 +9,7 @@ import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react'
 import { ArrowLeft, ArrowSquareOut, CaretDown, Check, FileText, MagnifyingGlass, Plus, Star, X } from '@phosphor-icons/react';
 import { useBlocker, useNavigate } from 'react-router-dom';
 import { noteDraft, notesApi, type Note, type NoteDraft } from '@/lib/notes';
-import { cacheNote, cacheNotes, loadOfflineCache } from '@/lib/offlineData';
+import { registerNoteSave, queueNoteSave, offlineCacheSupported, cacheNote, cacheNotes, loadOfflineCache } from '@/lib/offlineData';
 import { useAuthStore } from '@/store/useAuthStore';
 import { isNativeOffline, subscribeOffline } from '@/lib/offlineSession';
 import NoteEditor from './NoteEditor';
@@ -51,6 +52,13 @@ export default function NotesSidebar({ userId, initialNoteId, openRequest, visib
     onSelect(value.id, value.title);
   }, [userId, onSelect]);
   const { note, dirty, status, error, load, change, flush } = useNoteSave(onSaved);
+  const onFileChanged = useCallback((saved: Note) => {
+    setItems(current => current.map(item => item.id === saved.id ? saved : item));
+    if (saved.id === note?.id) {
+      load(saved); setEditorKey(value => value + 1); onSelect(saved.id, saved.title);
+    }
+  }, [note?.id, load, onSelect]);
+  useNoteFiles(visible ? userId : undefined, items, note, dirty || loading || readingNote || switching, onFileChanged);
   const currentId = useRef<number | null>(null);
   const ownsSession = () => active.current && useAuthStore.getState().user?.id === userId;
   useEffect(() => { active.current = true; return () => { active.current = false; }; }, []);
@@ -146,6 +154,16 @@ export default function NotesSidebar({ userId, initialNoteId, openRequest, visib
     if (!currentId.current && (draftRef.current.content.trim() || draftRef.current.title.trim())) await createDraft();
     await flush();
   };
+  useEffect(() => {
+    if (note || (!draft.content.trim() && !draft.title.trim())) return;
+    return registerNoteSave(async () => {
+      try { await save(); }
+      catch (cause) {
+        if (currentId.current || !ownsSession() || !offlineCacheSupported()
+          || !await queueNoteSave(userId, -Date.now(), 0, noteDraft(draftRef.current))) throw cause;
+      }
+    });
+  });
   const run = async (work: () => Promise<void> | void) => {
     if (operation.current || loading || blocker.state !== 'unblocked') return;
     operation.current = true; setSwitching(true); setMessage('');
