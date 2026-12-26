@@ -3,6 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 import api from '@/lib/api';
+import { loadShare, shareText } from '@/lib/messageShare';
 import { normalizeApiError } from '@/lib/apiError';
 import { restoreVisualSteps } from '@/lib/visualHistory';
 import { useAgentConversation, xiaoYuStartupId, type Bot, type Message } from '@/hooks/useAgentConversation';
@@ -210,7 +211,7 @@ export function XiaoYuChatProvider({ children }: { children: ReactNode }) {
     if (!chat.initialized || location.pathname !== '/xiaoyu' || !target || target.userId !== userId) return;
     recoveryProject.current = null;
     const params = new URLSearchParams(location.search);
-    if (params.has('project') || params.has('new') || chat.projectId || chat.input.trim()) return;
+    if (params.has('project') || params.has('new') || params.has('share') || chat.projectId || chat.input.trim()) return;
     void openProject(target.projectId, target.conversationId, undefined, { recoveryInputRevision: chatRef.current.getInputRevision() });
   }, [chat.initialized, chat.projectId, chat.input, userId, location.pathname, location.search, openProject]);
 
@@ -268,6 +269,25 @@ export function XiaoYuChatProvider({ children }: { children: ReactNode }) {
     }).catch(() => { if (!controller.signal.aborted) toast.error(t('对话加载失败')); });
     return () => controller.abort();
   }, [floating, userId, chat.initialized, location.key, location.pathname, location.search, navigate]);
+  useEffect(() => {
+    const token = new URLSearchParams(location.search).get('share');
+    if (!token || floating || !userId || !chat.initialized || !chat.bot || location.pathname !== '/xiaoyu') return;
+    const controller = new AbortController();
+    const selection = chatRef.current.getSelectionVersion();
+    const revision = chatRef.current.getInputRevision();
+    void loadShare(token, controller.signal).then(messages => {
+      const current = chatRef.current;
+      if (controller.signal.aborted || useAuthStore.getState().user?.id !== userId ||
+          selection !== current.getSelectionVersion() || revision !== current.getInputRevision()) return;
+      current.handleReset(false);
+      current.setInput(shareText(messages).split('\n').map(line => '> ' + line).join('\n') + '\n\n');
+      navigate('/xiaoyu', { replace: true });
+    }).catch(() => {
+      if (!controller.signal.aborted) toast.error(t('暂时无法查看分享'));
+    });
+    return () => controller.abort();
+  }, [floating, userId, chat.initialized, chat.bot, location.pathname, location.search, navigate]);
+
   useEffect(() => {
     if (!chat.loading && chat.projectId && userId) {
       void queryClient.invalidateQueries({ queryKey: learningKey(userId, chat.projectId) });
