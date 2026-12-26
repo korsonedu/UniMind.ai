@@ -106,16 +106,14 @@ export function playableLearningTask(task: LearningTask) {
 }
 
 export function findRemedialTask(tasks: LearningTask[], failedTask: LearningTask) {
-  // The task list API orders attempts from oldest to newest.
-  return tasks.slice(tasks.findIndex(task => task.id === failedTask.id) + 1).reverse().find(task =>
-    task.purpose !== 'diagnostic' && playableLearningTask(task) &&
-    (task.source_task_id === failedTask.id || task.stage_id === failedTask.stage_id));
+  return [...tasks].reverse().find(task => task.source_task_id === failedTask.id && playableLearningTask(task));
 }
 
 export interface LearningPlan { knowledge_path?: { version_id: number; targets: string[]; depth: 'apply' | 'transfer' }; goal: string; deadline: string | null; weekly_minutes: number; stages: LearningStage[]; }
 export interface LearningResource { source_kind?: string; domain?: string; topic?: string; level?: string; edition?: string; library_revision?: number; id: string; title: string; url: string; excerpt: string; read_at: string; }
 export interface LearningEvent { id: number; kind: string; content: Record<string, unknown>; delivery: { saved: boolean; read: boolean | null; responded: boolean } | null; source: { id: number; text: string; conversation_id: string } | null; created_at: string; }
 export interface TeachingGuidance {
+  review_stage_ids?: string[]; basis_task_id?: string;
   status: 'inactive' | 'start' | 'awaiting' | 'retry' | 'remediate' | 'recheck' | 'continue' | 'review';
   feedback: string; next_action: string; task_id: string | null; stage_id: string; reason: string; stalled: boolean;
 }

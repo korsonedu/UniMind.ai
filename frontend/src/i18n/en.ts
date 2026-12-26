@@ -1,5 +1,7 @@
 // English messages keyed by their Chinese source text.
 const en: Record<string, string> = {
+  "换题独立复测": "Try a new question independently",
+  "请根据上次作答，换一道题让我独立复测。": "Based on my previous answer, give me a different question to try independently.",
   "保持度 {0}%": "Retention {0}%",
   "生成记忆闪卡": "Generate flashcards",
   "第 {0} 行": "Line {0}",

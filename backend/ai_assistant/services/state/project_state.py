@@ -112,6 +112,26 @@ def _focused_task(project, state, tasks):
     return focused or tasks.order_by('created_at', 'pk').first()
 
 
+def confirmed_mainline(project, state, tasks):
+    """Read confirmed progress independently of the page's recent event limit."""
+    progress = project.learning_events.filter(kind='progress').exclude(
+        content__has_key='mainline', content__mainline=False)
+    unconfirmed = unconfirmed_progress_ids(project.user_id, project.pk)
+    visible = progress.filter(content__stage=state.current_stage).exclude(pk__in=unconfirmed).first()
+    if unconfirmed:
+        latest = progress.first()
+        if latest and latest.pk in unconfirmed:
+            stage = next((row for row in state.plan.get('stages', []) if row['id'] == state.current_stage), {})
+            if state.feedback == latest.content.get('feedback'):
+                state.feedback = visible.content.get('feedback', '') if visible else ''
+            if state.next_action == latest.content.get('next_action'):
+                if state.followup_text == state.next_action:
+                    state.followup_at, state.followup_text = None, ''
+                state.next_action = visible.content.get('next_action', '') if visible else stage.get('task') or stage.get('outcome', '')
+    focused = _focused_task(project, state, tasks)
+    return str(focused.pk) if focused else None, visible.created_at if visible else None, unconfirmed
+
+
 def public_event_content(event):
     content = event.content
     if event.kind == 'probe':
@@ -178,21 +198,10 @@ def learning_data(project, language='zh-CN', *, current_message=None, memory_rea
     )
     hidden_plans = unconfirmed_plan_ids(project)
     event_rows = event_rows.exclude(pk__in=hidden_plans)
-    unconfirmed = unconfirmed_progress_ids(project.user_id, project.pk)
-    if unconfirmed:
-        progress = event_rows.filter(kind='progress').exclude(
-            content__has_key='mainline', content__mainline=False)
-        latest = progress.first()
-        if latest and latest.pk in unconfirmed:
-            prior = progress.filter(content__stage=state.current_stage).exclude(pk__in=unconfirmed).first()
-            stage = next((row for row in state.plan.get('stages', []) if row['id'] == state.current_stage), {})
-            if state.feedback == latest.content.get('feedback'):
-                state.feedback = prior.content.get('feedback', '') if prior else ''
-            if state.next_action == latest.content.get('next_action'):
-                if state.followup_text == state.next_action:
-                    state.followup_at, state.followup_text = None, ''
-                state.next_action = prior.content.get('next_action', '') if prior else stage.get('task') or stage.get('outcome', '')
-        event_rows = event_rows.exclude(pk__in=unconfirmed)
+    from ai_assistant.services.facts.learning_tasks import available_project_tasks, task_data
+    project_tasks = available_project_tasks(project)
+    focus_task_id, progress_at, hidden = confirmed_mainline(project, state, project_tasks)
+    event_rows = event_rows.exclude(pk__in=hidden)
     if not has_learning_feature(project.user, 'quiz.exam'):
         event_rows = event_rows.exclude(kind='assessment')
     events = list(event_rows.select_related('message')[:30])
@@ -201,9 +210,7 @@ def learning_data(project, language='zh-CN', *, current_message=None, memory_rea
         pk__in=[event.content['notification_id'] for event in events if event.content.get('notification_id')]).values_list('pk', 'is_read'))
     from ai_assistant.services.facts.learning_library import project_strategy_uses
     from ai_assistant.services.state.knowledge.learning_knowledge import knowledge_state
-    from ai_assistant.services.facts.learning_tasks import available_project_tasks, task_data
     version_id = (state.plan.get('knowledge_path') or {}).get('version_id')
-    project_tasks = available_project_tasks(project)
     if memory_read is None:
         selected = project_tasks.filter(Q(knowledge_version_id=version_id) | Q(purpose='diagnostic', stage_id=''))
         from ai_assistant.services.state.sdtm.fact_evidence import active
@@ -216,24 +223,19 @@ def learning_data(project, language='zh-CN', *, current_message=None, memory_rea
                 project.learning_tasks.values('id', 'knowledge_version_id', 'node_id', 'stage_id')]
             selected = project_tasks.filter(Q(pk__in=current_task_ids(state.plan, identities, scope)) | Q(purpose='diagnostic', stage_id=''))
         tasks = [task_data(task, scope=scope) for task in selected.select_related('project', 'exam').order_by('created_at', 'pk')]
-        from ai_assistant.services.decision.learning_guidance import teaching_guidance
-        progress_at = next((event.created_at for event in events if event.kind == 'progress' and event.content.get('stage') == state.current_stage and event.content.get('mainline', True)), None)
-        focused = _focused_task(project, state, project_tasks)
-        focus_task_id = str(focused.pk) if focused else None
+        from ai_assistant.services.decision.learning_guidance import path_guidance
         knowledge = knowledge_state(project, state, current_message=current_message,
                                     diagnostic_excluded=diagnostic_excluded, include_observations=True)
         observations = knowledge.pop('observations', {})
-        guidance = teaching_guidance(state, tasks, progress_at=progress_at, focus_task_id=focus_task_id, language=language,
-            block_tasks=knowledge.pop('block_tasks', {}), observations=(row for rows in observations.values() for row in rows))
+        guidance = path_guidance(state, tasks, progress_at=progress_at, focus_task_id=focus_task_id, language=language,
+            block_tasks=knowledge.pop('block_tasks', {}), observations=[row for rows in observations.values()
+                for row in rows if row.get('evidence_type') == 'formal'])
         task_progress = {'completed': sum(task['status'] == 'completed' for task in tasks), 'total': len(tasks),
                          'feedback': guidance['feedback'], 'next_action': guidance['next_action'],
                          'next_task_id': guidance['task_id']}
     else:
         tasks = []
         task_progress = {}
-        focused = project.learning_events.filter(kind='focus', content__version_id=version_id).first()
-        focus_task_id = focused.content.get('task_id') if focused and project_tasks.filter(
-            pk=focused.content.get('task_id'), knowledge_version_id=version_id, stage_id=state.current_stage).exists() else None
         guidance = {'next_action': state.next_action, 'feedback': state.feedback}
         knowledge = knowledge_state(project, state, current_message=current_message,
             estimates=memory_read['packet']['estimates'] if memory_read.get('task_access', True) else None,

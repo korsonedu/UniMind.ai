@@ -294,7 +294,7 @@ def build_context(user, message, recent_messages=None, chat_context=None, *, ulr
                 'status': project['status'], 'goal': plan.get('goal'),
                 'stages': stages, 'stage_progress': stage_progress,
                 'active_stage_id': project['current_stage'] or None,
-                'active_task_id': project['focus_task_id'] or project['task_progress'].get('next_task_id'),
+                'active_task_id': project['task_progress'].get('next_task_id') or project['focus_task_id'],
                 'pending_plan': bool(project['pending_plan']),
                 'reminders_enabled': project['reminders_enabled'], 'followup_at': project['followup_at'],
                 'feedback': project['feedback'], 'next_action': project['next_action'],

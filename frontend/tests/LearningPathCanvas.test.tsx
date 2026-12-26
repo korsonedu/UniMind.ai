@@ -110,6 +110,15 @@ afterEach(() => {
 });
 
 describe('LearningPathCanvas', () => {
+  it('按服务端建议关联原题复测，不从同阶段任取一道题', () => {
+    const { ask } = renderCanvas({ project: { ...project, teaching_guidance: {
+      status: 'recheck', task_id: null, basis_task_id: 'original', stage_id: stage.id, review_stage_ids: [],
+      next_action: '', reason: '', feedback: '', stalled: false,
+    } } });
+    fireEvent.click(screen.getByRole('button', { name: '换题独立复测' }));
+    expect(ask).toHaveBeenCalledWith(expect.any(String), { stage_id: stage.id, task_id: 'original' });
+  });
+
   it('按步骤序号展示核心问题、难度和成员类型，并把选中原子点的上下文发给小宇', () => {
     const { ask } = renderCanvas();
     expect(screen.getByText(node.core_question!)).toBeTruthy();

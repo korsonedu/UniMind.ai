@@ -244,11 +244,36 @@ def verified_knowledge_events(project, version_id):
     return {'events': valid, 'total': len(checks), 'excluded_provenance': excluded_count, 'other_algorithm': other_algorithm}
 
 
+def _formal_evidence(project, version_id, diagnostic_excluded):
+    from ai_assistant.services.facts.learning_task_evidence import formal_observations
+    from django.conf import settings
+    if getattr(settings, 'UNIMIND_SDTM_TASK_MEMORY_MODE', 'off') == 'active':
+        from ai_assistant.services.state.knowledge.learning_continuity import formal_observations as continuous_observations
+        formal, task_provenance, _ = continuous_observations(project, version_id)
+    else:
+        formal, task_provenance = formal_observations(project, version_id)
+    from ai_assistant.services.facts import learning_diagnostics
+    excluded = set()
+    if learning_diagnostics.active():
+        excluded = diagnostic_excluded
+        if excluded is None:
+            excluded = learning_diagnostics.excluded_tasks(learning_diagnostics.read_sources(
+                project, {task for row in formal for task in learning_diagnostics.observation_tasks(row)}))
+    return formal, task_provenance, learning_diagnostics.eligible_observations(formal, excluded)
+
+
 def knowledge_state(project, state, *, compact=False, current_message=None, estimates=None, diagnostic_excluded=None,
                     include_observations=False):
     path = state.plan.get('knowledge_path')
     if not path:
-        return {'algorithm': ALGORITHM_VERSION, 'path': None, 'nodes': [], 'recommendations': [], 'probes': []}
+        empty = {'algorithm': ALGORITHM_VERSION, 'path': None, 'nodes': [], 'recommendations': [], 'probes': []}
+        if include_observations:
+            _, provenance, eligible = _formal_evidence(project, None, diagnostic_excluded)
+            empty['block_tasks'] = provenance['block_tasks']
+            empty['observations'] = {}
+            for row in eligible:
+                empty['observations'].setdefault((row['node_id'], row['mode']), []).append(row)
+        return empty
     version = owned_version(project, path['version_id'])
     nodes = closure(version.snapshot, path['targets'])
     observations = {}
@@ -264,21 +289,8 @@ def knowledge_state(project, state, *, compact=False, current_message=None, esti
         observations.setdefault((check['node_id'], check['mode']), []).append(observed)
         evidence.append({'event_id': event.pk, 'message_id': event.message_id, 'source': event.message.content[:2000], 'conversation_id': str(event.message.conversation_id),
             'at': event.created_at.isoformat(), **check})
-    from ai_assistant.services.facts.learning_task_evidence import formal_observations
-    from django.conf import settings
-    if getattr(settings, 'UNIMIND_SDTM_TASK_MEMORY_MODE', 'off') == 'active':
-        from ai_assistant.services.state.knowledge.learning_continuity import formal_observations as continuous_observations
-        formal, task_provenance, _ = continuous_observations(project, version.pk)
-    else:
-        formal, task_provenance = formal_observations(project, version.pk)
-    from ai_assistant.services.facts import learning_diagnostics
-    excluded = set()
-    if learning_diagnostics.active():
-        excluded = diagnostic_excluded
-        if excluded is None:
-            excluded = learning_diagnostics.excluded_tasks(learning_diagnostics.read_sources(
-                project, {task for row in formal for task in learning_diagnostics.observation_tasks(row)}))
-    for row in learning_diagnostics.eligible_observations(formal, excluded):
+    formal, task_provenance, eligible = _formal_evidence(project, version.pk, diagnostic_excluded)
+    for row in eligible:
         observations.setdefault((row['node_id'], row['mode']), []).append(row)
     evidence.extend(formal)
     evidence.sort(key=lambda row: (row['at'], row['event_id']))

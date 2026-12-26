@@ -397,7 +397,7 @@ def task_data(task, *, sync_results=True, scope=None):
 def task_index(project, *, query='', after_task_id=None):
     from django.db.models import Q
     from ai_assistant.services.state.knowledge.learning_continuity import definition_scope
-    tasks = project.learning_tasks.select_related('project', 'exam').order_by('created_at', 'pk')
+    tasks = available_project_tasks(project).select_related('project', 'exam').order_by('created_at', 'pk')
     if query:
         tasks = tasks.filter(Q(title__icontains=query) | Q(instructions__icontains=query))
     total = tasks.count()
@@ -420,12 +420,13 @@ def task_index(project, *, query='', after_task_id=None):
         'next_after_task_id': items[-1]['id'] if len(selected) > 10 else None}}
 
 
-def task_states(project, state, *, scope=None):
+def task_states(project, state, *, scope=None, available_tasks=None):
     """Read the memory projection without constructing unused exercise/review payloads."""
     from quizzes.models import ExamQuestionResult
     from quizzes.services.practice_results import _exam_result_payload
     authorized = has_learning_feature(_current_user(project), 'quiz.exam')
-    tasks = list(ProjectLearningTask.objects.filter(project=project).select_related('exam').order_by('created_at', 'pk'))
+    available_tasks = available_tasks if available_tasks is not None else available_project_tasks(project)
+    tasks = list(available_tasks.select_related('exam').order_by('created_at', 'pk'))
     question_ids = {pk for task in tasks for pk in task.question_ids}
     available_ids = set(Question.objects.filter(pk__in=question_ids,
         institution_id=get_content_institution_id(project.user)).values_list('pk', flat=True)) if authorized else set()

@@ -1,5 +1,7 @@
 """Cross-domain teaching suggestions from task evidence, not mastery declarations."""
+from collections import Counter, defaultdict
 from datetime import datetime
+from types import SimpleNamespace
 from ai_assistant.services.views.guidance_messages import guidance_text
 
 
@@ -16,6 +18,63 @@ def _fingerprint(task):
     return tuple(''.join(question['text'].split()).casefold() for question in task.get('payload', {}).get('questions', []))
 
 
+def _chain_root(task, by_id, block_tasks):
+    if task['id'] in block_tasks:
+        return block_tasks[task['id']]['block']
+    while task.get('source_task_id') in by_id:
+        task = by_id[task['source_task_id']]
+    return task['id']
+
+
+def path_guidance(state, tasks, *, progress_at, focus_task_id, block_tasks, observations, language='zh-CN'):
+    """Decide the next action and the path's review markers from the same eligible attempts."""
+    counts = Counter(row['task_id'] for row in observations if row['assistance'] == 'independent')
+    by_stage = defaultdict(list)
+    for task in tasks:
+        if not task.get('is_current', True):
+            continue
+        if (task['status'] == 'completed' and task['id'] not in block_tasks
+                and counts[task['id']] != len(task['payload']['questions'])):
+            task = {**task, 'assistance': 'unknown'}
+        by_stage[task['stage_id']].append(task)
+    stages = state.plan.get('stages', [])
+    decisions = {}
+    for stage in stages:
+        key = stage['id']
+        current = key == state.current_stage
+        context = SimpleNamespace(plan=state.plan, current_stage=key, status='active',
+                                  feedback=state.feedback if current else '', next_action=state.next_action if current else '')
+        groups = defaultdict(list)
+        by_id = {task['id']: task for task in by_stage[key]}
+        for task in by_stage[key]:
+            groups[_chain_root(task, by_id, block_tasks)].append(task)
+        if any(task['purpose'] != 'diagnostic' for task in by_stage[key]):
+            groups = {key: chain for key, chain in groups.items()
+                      if any(task['purpose'] != 'diagnostic' or task['status'] != 'completed' for task in chain)}
+        # A completed chain cannot certify another task chain in the same stage.
+        chains = sorted(groups.values(), key=lambda chain: not any(t['id'] == focus_task_id for t in chain))
+        for chain in chains or [[]]:
+            decision = teaching_guidance(context, chain, progress_at=progress_at if current else None,
+                block_tasks=block_tasks, observations=observations, language=language)
+            if decision['status'] in ('remediate', 'recheck'):
+                latest = max((task for task in chain if task['status'] == 'completed'), key=_time, default=None)
+                if latest:
+                    decision['basis_task_id'] = latest['id']
+            decisions[key] = decision
+            if decision['status'] != 'review':
+                break
+    review = [key for key, decision in decisions.items() if decision['status'] == 'review']
+    target = state.current_stage
+    if target in review or target not in decisions:
+        target = next((stage['id'] for stage in stages if stage['id'] not in review
+                       and all(parent in review for parent in stage.get('prerequisites', []))), target)
+    if state.status != 'active' or target not in decisions:
+        decision = teaching_guidance(state, [], language=language)
+    else:
+        decision = decisions[target]
+    return {**decision, 'review_stage_ids': review}
+
+
 def teaching_guidance(state, tasks, *, progress_at=None, focus_task_id=None, language='zh-CN',
                       block_tasks=None, observations=(), legacy=False):
     block_tasks = block_tasks or {}
@@ -24,17 +83,12 @@ def teaching_guidance(state, tasks, *, progress_at=None, focus_task_id=None, lan
     all_tasks = tasks
     tasks = [task for task in tasks if task['stage_id'] == state.current_stage]
     by_id = {task['id']: task for task in all_tasks}
-    def root(task):
-        if task['id'] in block_tasks:
-            return block_tasks[task['id']]['block']
-        while task.get('source_task_id') in by_id:
-            task = by_id[task['source_task_id']]
-        return task['id']
     focus = by_id.get(focus_task_id)
     if not focus and tasks and tasks[0]['id'] in block_tasks:
         focus = tasks[0]
     if focus and focus['stage_id'] == state.current_stage:
-        tasks = [task for task in tasks if root(task) == root(focus)]
+        root = _chain_root(focus, by_id, block_tasks)
+        tasks = [task for task in tasks if _chain_root(task, by_id, block_tasks) == root]
     result = {'status': 'start', 'feedback': '', 'next_action': state.next_action,
               'task_id': None, 'stage_id': state.current_stage, 'reason': '', 'stalled': False}
     if state.status != 'active':
@@ -97,12 +151,8 @@ def teaching_guidance(state, tasks, *, progress_at=None, focus_task_id=None, lan
         feedback += guidance_text('这是模型依据标准的评价，尚未独立复核。', language)
     result.update(feedback=feedback, stage_id=latest['stage_id'])
     by_id = {task['id']: task for task in tasks}
-    def chain_root(task):
-        while task.get('source_task_id') in by_id:
-            task = by_id[task['source_task_id']]
-        return task['id']
     same_stage = [task for task in completed if task['stage_id'] == latest['stage_id'] and (
-        (task.get('node_id') == latest['node_id'] and task.get('mode') == latest.get('mode')) if latest.get('node_id') else chain_root(task) == chain_root(latest))]
+        (task.get('node_id') == latest['node_id'] and task.get('mode') == latest.get('mode')) if latest.get('node_id') else _chain_root(task, by_id, {}) == _chain_root(latest, by_id, {}))]
 
     recent = same_stage[-2:]
     if not _supported(latest):

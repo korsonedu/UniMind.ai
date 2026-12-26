@@ -4,7 +4,7 @@ import { useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import api from '@/lib/api';
 import { normalizeApiError } from '@/lib/apiError';
-import { learningKey, passedLearningTask, useProjectLearning, type LearningTask, type ProjectLearning } from '@/lib/projectLearning';
+import { learningKey, useProjectLearning, type LearningTask, type ProjectLearning } from '@/lib/projectLearning';
 import { queryClient } from '@/lib/queryClient';
 import { t, useLocale } from '@/i18n';
 import { useAuthStore } from '@/store/useAuthStore';
@@ -52,10 +52,10 @@ export function useLearningWorkspace({ autoOpen = true }: { autoOpen?: boolean }
     void queryClient.invalidateQueries({ queryKey: ['learning-tasks', userId, chat.projectId] });
   }, [userId, chat.projectId]);
 
-  const completedStages = new Set(stages.filter(stage => tasks.some(task => task.stage_id === stage.id &&
-    task.is_current !== false && task.purpose !== 'diagnostic' && passedLearningTask(task))).map(stage => stage.id));
+  const guidance = project?.teaching_guidance;
+  const completedStages = new Set(guidance?.review_stage_ids ?? []);
   const allDone = stages.length > 0 && stages.every(stage => completedStages.has(stage.id));
-  const nextStage = stages.find(stage => stage.id === project?.current_stage && !completedStages.has(stage.id))
+  const nextStage = stages.find(stage => stage.id === (guidance?.stage_id || project?.current_stage) && !completedStages.has(stage.id))
     || stages.find(stage => !completedStages.has(stage.id) && stage.prerequisites.every(id => completedStages.has(id)));
 
   useEffect(() => {

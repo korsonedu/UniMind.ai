@@ -27,7 +27,8 @@ from ai_assistant.services.state.sdtm.task_memory_projection import project_sour
 FAMILY = 'unimind-task-v1'
 LEGACY_CODE = 'c127235660fff4054cf910a12533bfa81c631788bb1248548575300939b8f33d'
 PRODUCTION_310 = 'ee02c325b53d2ab2a29c65f3d585172a2b2310ee5fc539514a9247ddbe948839'
-COMPATIBLE_CODES = (PRODUCTION_310, LEGACY_CODE, '5f7ba8d9c6e108cabd659387e25c8407094e498328eb72da827212a4554e7007',
+ROUND_CODE = '5d645f812b397e1948a3203e9ef6112b25488bfb2d513746b3bc977f561b1511'
+COMPATIBLE_CODES = (ROUND_CODE, PRODUCTION_310, LEGACY_CODE, '5f7ba8d9c6e108cabd659387e25c8407094e498328eb72da827212a4554e7007',
     'd035afbcfb42361ddeda3cb501c829d2d148033aa4a07365fffa18f2a6888fe0',
     'ac5461852fb94d9b2987f2bca42b97827a25bef5f08cc548bcd5e3f93c2d2539',
     '0fe6b657568a2b906fd2105688a8298ade0208f2cff03d0a741e9bb6959a4544',
@@ -116,7 +117,7 @@ def _run(source, program, now, *, estimates=None):
     if source['project'].get('task_scope_schema') == 'exact-definition-v1':
         current = learning_continuity.current_task_ids(source['project']['plan'], source['tasks'], source['evidence_continuity'])
         source = {**source, 'tasks':[{**task, 'is_current':task['id'] in current} for task in source['tasks']]}
-    legacy = definition['code'] in COMPATIBLE_CODES
+    legacy = definition['code'] in COMPATIBLE_CODES and definition['code'] != ROUND_CODE
     if estimates is None:
         estimates = estimate_groups(source, now, legacy=legacy)
     packet = task_packet(project_view(source, estimates, definition['threshold']))
@@ -127,11 +128,16 @@ def _run(source, program, now, *, estimates=None):
             task_id: value for task_id, value in source['diagnostic_support'].items() if task_id in visible_tasks})
     state = SimpleNamespace(**source['project'])
     progress_at = datetime.fromisoformat(state.progress_at) if state.progress_at else None
-    packet['teaching_guidance'] = learning_guidance.teaching_guidance(state,
-        [task for task in source['tasks'] if task['is_current']],
-        progress_at=progress_at, focus_task_id=state.focus_task_id,
-        block_tasks=source['project'].get('block_tasks') if not legacy else None,
-        observations=eligible_observations(source) if source['project'].get('block_tasks') else (), legacy=legacy)
+    blocks = source['project'].get('block_tasks', {})
+    if definition['code'] in COMPATIBLE_CODES:
+        packet['teaching_guidance'] = learning_guidance.teaching_guidance(state,
+            [task for task in source['tasks'] if task['is_current']],
+            progress_at=progress_at, focus_task_id=state.focus_task_id, block_tasks=None if legacy else blocks,
+            observations=eligible_observations(source) if blocks else (), legacy=legacy)
+    else:
+        packet['teaching_guidance'] = learning_guidance.path_guidance(state, source['tasks'],
+            progress_at=progress_at, focus_task_id=state.focus_task_id, block_tasks=blocks,
+            observations=eligible_observations(source))
     return packet
 
 
@@ -373,7 +379,7 @@ def apply_projection(data, prepared):
     data['tasks'] = pending
     guidance = packet['teaching_guidance']
     if not permitted:
-        guidance = {**guidance, 'task_id': None, 'feedback': '', 'reason': '',
+        guidance = {**guidance, 'task_id': None, 'feedback': '', 'reason': '', 'review_stage_ids': [],
                     'next_action': '当前无法读取练习任务与结果，保留既有计划并核对权限，不能据此判断任务已完成。'}
     data['task_progress'] = {'completed': packet['completed_tasks'] if permitted else None,
         'total': packet['completed_tasks'] + len(pending) if permitted else None, 'feedback': guidance['feedback'],

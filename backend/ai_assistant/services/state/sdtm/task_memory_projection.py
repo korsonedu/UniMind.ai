@@ -60,7 +60,6 @@ def project_source(project, *, now=None):
     from ai_assistant.services.learning_continuity import formal_observations
     from ai_assistant.services.prism_memory import accessible
     from django.contrib.auth import get_user_model
-    from django.db.models import Q
     from rest_framework.exceptions import PermissionDenied
     current_user=get_user_model().objects.filter(pk=project.user_id,is_active=True).first()
     if current_user is None:raise PermissionDenied('Inactive learner')
@@ -103,16 +102,17 @@ def project_source(project, *, now=None):
                             'reply':answer.content,'occurred_at':turn.get('completed_at')})
     from ai_assistant.services.learning_tasks import task_states
     from ai_assistant.services.memory_core import fact_snapshot
-    tasks=task_states(project,state,scope=continuity)
-    focus=project.learning_events.filter(kind='focus',content__version_id=version).first()
-    progress=project.learning_events.filter(kind='progress',content__stage=state.current_stage).filter(
-        Q(content__mainline=True)|Q(content__mainline__isnull=True)).first()
+    from ai_assistant.services.state.project_state import confirmed_mainline
+    from ai_assistant.services.facts.learning_tasks import available_project_tasks
+    available = available_project_tasks(project)
+    tasks=task_states(project,state,scope=continuity, available_tasks=available)
+    focus_id, progress_at, _ = confirmed_mainline(project, state, available)
     source={'tasks':tasks,'task_replies':task_replies,'facts':fact_snapshot(project.user,project=project,now=now),'project':{'id':project.pk,'owner':project.user_id,'status':state.status,
             'plan':state.plan,'current_stage':state.current_stage,'revision':state.revision,
             'next_action':state.next_action,'pending_plan':state.pending_plan,'resources':state.resources,
             'followup_at':state.followup_at,'resume_at':state.resume_at,'feedback':state.feedback,
-            'focus_task_id':focus.content.get('task_id') if focus else None,
-            'progress_at':progress.created_at if progress else None},'observations':observations,
+            'focus_task_id':focus_id,
+            'progress_at':progress_at},'observations':observations,
             'conversation_observations':conversations_checked,'replies':replies}
     if verified['block_tasks']:
         source['project']['block_tasks'] = verified['block_tasks']
