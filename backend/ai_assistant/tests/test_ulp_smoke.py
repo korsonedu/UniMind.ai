@@ -346,6 +346,31 @@ class GraphTeachingSmoke(APITestCase):
         self.assertEqual(next(history)['text'], '直接讲答案')
         self.assertEqual(next(history)['text'], '继续原题')
 
+    def test_review_keeps_student_conditions_and_visible_corrections(self):
+        import json
+        from unittest.mock import patch
+        from ai_assistant.services.runtime.ulp_review import review_explanation
+
+        state = dict(unit='ulp-live:1:v', revision=2, blocks={1: dict(title='方差', source=None)},
+                     used_sources={}, source_refs={})
+        task = dict(block=1, message='数据为 1、2、3。', prompt='求方差。', criterion='隐藏答案')
+        context = dict(current=1, student='现在除以几？', pending_task=task,
+                       recent=[dict(student='', teacher=dict(block=1, message='先看三个数。')),
+                               dict(student='视作总体。', teacher=task),
+                               dict(student='帮我算均值', teacher=dict(block=1, message='均值为2。'))],
+                       project_dialogue=[dict(role='user', content='改成样本，要求无偏估计。')])
+        draft = dict(block=1, module='explain', prompt='', message='除以2。', result='unobserved')
+        with patch('ai_assistant.services.runtime.ulp_review.teaching_state', return_value=state), \
+                patch('ai_engine.service.AIEngine.structured_output', return_value={'edits': []}) as check:
+            review_explanation(None, state, context, draft)
+        packet = json.loads(check.call_args.kwargs['messages'][-1]['content'])
+        self.assertEqual(packet['earlier'][0], dict(role='assistant', content='先看三个数。'))
+        self.assertEqual(packet['earlier'][1], dict(role='user', content='视作总体。'))
+        self.assertEqual(packet['previous'], '均值为2。')
+        self.assertEqual(packet['pending_task'], '数据为 1、2、3。\n求方差。')
+        self.assertEqual(packet['project_dialogue'], context['project_dialogue'])
+        self.assertNotIn('隐藏答案', str(packet))
+
     def test_explanation_edits_must_match_the_original_once(self):
         from ai_assistant.services.runtime.ulp_review import _apply_edits
 

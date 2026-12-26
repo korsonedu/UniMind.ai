@@ -6,6 +6,7 @@ from ai_engine.config import chat_input_budget, chat_tokens
 from ai_engine.service import AICallError, AIEngine
 from ai_assistant.services.state.project_state import LearningConflict
 from ai_assistant.services.state.ulp import sources_current, teaching_state
+from .ulr_history import fit_history
 from .ulr_structured import InvalidStructuredOutput, StructuredProviderFailure
 from .workbench_grounding import workbench_prompt
 
@@ -34,6 +35,10 @@ def _apply_edits(draft, edits):
     return draft if draft.strip() else None
 
 
+def _visible_text(turn):
+    return '\n'.join(filter(None, (turn.get('message'), turn.get('prompt'))))
+
+
 def review_explanation(project, state, context, proposal):
     if proposal['module'] not in ('explain', 'contrast', 'feedback') or proposal['prompt']:
         return proposal
@@ -44,13 +49,31 @@ def review_explanation(project, state, context, proposal):
             or proposal['block'] not in current['blocks']
             or not sources_current(state['used_sources'], current)):
         raise LearningConflict('教学资料或对话已变化，请重新载入。')
-    previous = current['history'][-1] if current['history'] else {}
-    task = context['pending_task'] or previous.get('turn', {})
-    if task.get('block') != context['current']:
-        task = {}
     block = state['blocks'][proposal['block']]
-    packet = dict(topic=block['title'], previous='\n'.join(filter(None, (task.get('message'), task.get('prompt')))),
-                  student=context['student'], draft=proposal['message'])
+    packet = dict(topic=block['title'], student=context['student'], draft=proposal['message'])
+    recent = context.get('recent', [])
+    previous = recent[-1]['teacher'] if recent else {}
+    if previous.get('block') == context['current']:
+        packet['previous'] = _visible_text(previous)
+    pending = _visible_text(context['pending_task'] or {})
+    if pending and pending != packet.get('previous'):
+        packet['pending_task'] = pending
+    earlier = []
+    for index, row in enumerate(reversed(recent)):
+        if row['teacher'].get('block', context['current']) != context['current']:
+            break
+        if index and row['teacher']:
+            earlier.append(dict(role='assistant', content=_visible_text(row['teacher'])))
+        if row.get('student'):
+            earlier.append(dict(role='user', content=row['student']))
+        if row.get('student_omitted'):
+            break
+    if earlier:
+        # An opening example can precede the first student message.
+        earlier.reverse()
+        packet['earlier'] = earlier if chat_tokens(earlier) <= 2048 else fit_history(earlier, 2048)
+    if context.get('project_dialogue'):
+        packet['project_dialogue'] = fit_history(context['project_dialogue'], 2048)
     if block['source']:
         packet['source'] = block['source']['quote']
     fields = {'edits': _EDITS}

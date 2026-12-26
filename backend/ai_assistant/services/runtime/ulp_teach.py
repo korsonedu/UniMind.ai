@@ -109,7 +109,6 @@ def propose_turn(context, *, history=(), used=None, review_refs=None, previous_c
     schema = {'type': 'object', 'properties': fields, 'required': list(fields), 'additionalProperties': False}
     prompt = workbench_prompt('ulp_teach.txt')
     # Reserve the current request, grading contract and intervening project dialogue before older lessons.
-    context = dict(context)
     prior = context.get('last_observation')
     if prior and prior.get('work'):
         context['last_observation'] = {**prior, 'work': [
@@ -159,7 +158,7 @@ def propose_turn(context, *, history=(), used=None, review_refs=None, previous_c
         recent.append(item)
         if item.get('student_omitted'):
             break
-    context['recent'] = recent[::-1] if recent else context.get('recent', [])
+    context['recent'] = recent[::-1]
 
     # Do not evict the student's task or dialogue to fit an optional review.
     if optional_review:
@@ -293,12 +292,14 @@ def plan_teaching(project, state, data, *, chat=False):
         context['project_dialogue'] = state['project_dialogue']
     if chat and data['intent'] == 'reply':
         context['allowed'].append('agent')
-    proposal = propose_turn(context, history=teaching_history(project, state), used=used,
+    # Both model calls use the same fitted exchanges, separate from the business state.
+    model_context = dict(context)
+    proposal = propose_turn(model_context, history=teaching_history(project, state), used=used,
                             previous_check=evidence.get('previous_check'),
                             review_refs=state['reviews'].get(data['block'], {}).get('source_refs'))
     if proposal['module'] == 'agent':
         return None
-    proposal = review_explanation(project, state, context, proposal)
+    proposal = review_explanation(project, state, model_context, proposal)
     return context, proposal, teach(state, proposal, context)
 
 
