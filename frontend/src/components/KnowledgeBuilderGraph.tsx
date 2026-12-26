@@ -17,7 +17,7 @@ import type { CSSProperties, MouseEvent as ReactMouseEvent, PointerEvent as Reac
 import type { BaselineSummary, BlockRetentionMap, KnowledgeTreeBuildDetail } from '@/types/knowledgeBuilder';
 import type { SourceAnchor } from '@/types/workbench';
 import type { ProjectBlockStageProgress } from '@/lib/projectLearning';
-import { inferAtomDifficultyTier, KNOWLEDGE_MICRO_LESSONS_ENABLED, resolvePublicAssetLink } from '@/lib/knowledgeBuilderApi';
+import { inferAtomDifficultyTier, resolvePublicAssetLink } from '@/lib/knowledgeBuilderApi';
 import {
   adaptKnowledgeTree, computeCanvasGeometry, computeColumnLayout, computeOuterWireRoutes,
   deriveBlockStates, edgeOffset, foldChapters, graphChapters, placeBlockPreview, roundedOrthoPath, toGutter,
@@ -58,8 +58,6 @@ interface KnowledgeBuilderGraphProps extends GraphNavigation {
   renderFeedback?: (viewport: { w: number; h: number }, anchor?: BoxRect) => ReactNode;
   blockRetention?: BlockRetentionMap;
   assessmentDueBlockIds?: ReadonlySet<number>;
-  rechargedBlockIds?: ReadonlySet<number>;
-  onRechargeBlock?: (blockId: number) => void;
   selectedBlockIds?: ReadonlySet<number>;
   pathBlockIds?: ReadonlySet<number>;
   onToggleBlockSelection?: (id: number) => void;
@@ -504,13 +502,6 @@ function PlanButton({ selected, compact, onClick }: { selected: boolean; compact
   </button>;
 }
 
-const RETENTION_LABELS = {
-  fresh: '✓ 满血 {0}%',
-  fading: '⏳ 褪色 {0}%',
-  rusty: '🌫️ 生锈 {0}%',
-} as const;
-
-const RECHARGE_CANVAS_TOP_INSET = 68;
 const tones = {
   done: ['已完成', '#16a079'], started: ['学习中', '#497de0'], weak: ['需巩固', '#df6061'],
   due: ['待复习', '#d89525'], doubt: ['有疑问', '#9570d7'], passed: ['已通过', '#16a079'],
@@ -519,7 +510,7 @@ type Tone = keyof typeof tones;
 
 function CanvasCard({
   block, box, state, interest, progress, blocker, tone, className, cardMode, expanded, selected, inProjectPath,
-  retention, assessmentReviewDue, justRecharged, onRecharge, onToggle, onPlan, onFullscreen, onOpenBlockChat,
+  retention, assessmentReviewDue, onToggle, onPlan, onFullscreen, onOpenBlockChat,
   onHover, previewId, showCode, growingFrom, onAdjust, onLocate, canPreview, feedbackSelected, suggestedNext, unread,
 }: {
   block: AdaptedBlock;
@@ -536,8 +527,6 @@ function CanvasCard({
   inProjectPath: boolean;
   retention?: BlockRetentionMap[number];
   assessmentReviewDue?: boolean;
-  justRecharged?: boolean;
-  onRecharge?: () => void;
   onToggle: () => void;
   onPlan?: () => void;
   onFullscreen: () => void;
@@ -556,12 +545,11 @@ function CanvasCard({
   const stageStatus = state.stageProgress?.status;
   const stageReviewDue = !interest && !!state.stageProgress?.review_atom_id;
   const readyForRecall = stageReviewDue || assessmentReviewDue;
-  const openAssessmentReview = cardMode === 'study' && assessmentReviewDue && !stageReviewDue ? onRecharge : undefined;
   const ulp = state.stageProgress?.ulp;
   const stageLabel = ulp ? t({ practice: '跟练中', applied: '已完成变式', recheck: '待复查' }[ulp])
     : interest ? t(state.status === 'completed' ? '已了解'
     : stageStatus === 'exploring' || state.completedSteps > 0 ? '探索中' : '未探索')
-    : stageStatus === 'exploring' ? t('学习中') : readyForRecall ? t('待闭卷回血') : stageStatus === 'mastered' ? t('长期掌握')
+    : stageStatus === 'exploring' ? t('学习中') : readyForRecall || stageStatus === 'due' ? t('待复习') : stageStatus === 'mastered' ? t('长期掌握')
     : stageStatus === 'initial' ? t('初通完成') : undefined;
   const status = stageLabel ?? t({ completed: '已掌握', ready: '可学', locked: '前置锁定' }[state.status]);
   const progressLabel = blocker
@@ -570,9 +558,9 @@ function CanvasCard({
       0: state.completedSteps, 1: state.totalSteps,
     });
   const canResume = (!!ulp || stageStatus === 'exploring' || !unread) && state.status !== 'completed';
-  const actionLabel = cardMode === 'study' && (openAssessmentReview || onOpenBlockChat) ? t(readyForRecall ? '闭卷回血' : canResume ? '继续学习' : '进入学习')
+  const actionLabel = cardMode === 'study' && onOpenBlockChat ? t(canResume ? '继续学习' : '进入学习')
     : cardMode === 'scope' ? t('选择') : undefined;
-  const onStudy = openAssessmentReview ?? (onOpenBlockChat && (() => onOpenBlockChat(block.id, block)));
+  const onStudy = onOpenBlockChat && (() => onOpenBlockChat(block.id, block));
   const separateStudy = onAdjust ?? onLocate ?? (canPreview ? onToggle : undefined);
   const onActivate = separateStudy ?? (cardMode === 'study' ? onStudy : cardMode === 'scope' ? onPlan : onToggle);
   const ScopeIcon = selected ? Check : Plus;
@@ -583,10 +571,9 @@ function CanvasCard({
   const accessibilityLabel = [showCode ? block.code : '', block.shortTitle, tintLabel, unread ? t('未读') : '', status, reviewLabel, ulp && !blocker ? '' : progressLabel,
     block.hasSourceAlignment ? t('原文已对齐') : '', inProjectPath ? t('当前项目路径中的知识块') : '', onAdjust ? t('提出修改意见') : onLocate ? t('打开原文') : canPreview ? t('预览知识块') : actionLabel]
     .filter(Boolean).join(' · ');
-  const memoryLabel = retention && t(RETENTION_LABELS[retention.state], { 0: retention.retention });
-  const canRecharge = retention && retention.state !== 'fresh' && onRecharge;
+  const memoryLabel = retention && t('保持度 {0}%', { 0: retention.retention });
   return (
-    <article className={`kb-card ${className}${justRecharged && retention?.state === 'fresh' ? ' kb-retention-bloom' : ''}`}
+    <article className={`kb-card ${className}`}
       data-tinted={!!tone || undefined} data-block-id={block.id} data-state={state.status} data-depth={state.lockDepth} data-retention-state={retention?.state}
       data-in-project-path={inProjectPath || undefined} data-card-mode={cardMode} data-materialization-status="ready"
       data-materializing={!!growingFrom || undefined}
@@ -596,7 +583,7 @@ function CanvasCard({
         '--kb-tint': tone && tones[tone][1], '--kb-retention-level': retention && `${retention.retention}%` } as CSSProperties}
       onMouseEnter={() => onHover(block.id)} onMouseLeave={() => onHover(null)}>
       <button type="button" className="kb-toggle" aria-expanded={onAdjust ? !!feedbackSelected : cardMode && !canPreview ? undefined : expanded}
-        aria-haspopup={canPreview || onAdjust || !cardMode || (!onLocate && openAssessmentReview) ? 'dialog' : undefined}
+        aria-haspopup={canPreview || onAdjust || !cardMode ? 'dialog' : undefined}
         aria-controls={(!cardMode || canPreview) && expanded ? previewId : undefined} aria-pressed={cardMode === 'scope' ? selected : undefined}
         title={[block.domainTitle, block.shortTitle, tintLabel, reviewLabel].filter(Boolean).join(' · ')}
         aria-label={accessibilityLabel}
@@ -622,10 +609,7 @@ function CanvasCard({
       {growingFrom && <span className="kb-card-placeholder" aria-hidden="true">
         <span className="kb-toggle"><GrowingCardContent block={growingFrom} label={t('生长中…')} /></span>
       </span>}
-      {memoryLabel && (canRecharge ? <button type="button" className="kb-retention-badge" title={t('10 秒回血')}
-        aria-label={t('10 秒回血：{0} · {1}', { 0: block.shortTitle, 1: memoryLabel })}
-        aria-haspopup="dialog" onClick={onRecharge}>{cardMode ? t('10 秒回血') : memoryLabel}</button>
-        : !cardMode && <span className="kb-retention-badge">{memoryLabel}</span>)}
+      {memoryLabel && !cardMode && <span className="kb-retention-badge">{memoryLabel}</span>}
       {!cardMode && <div className="kb-quick-actions">
         {onPlan && <PlanButton selected={selected} compact onClick={onPlan} />}
         {onOpenBlockChat && <button type="button" className="kb-quick-chat" title={t('进入小宇学习')} aria-label={t('进入小宇学习')}
@@ -680,7 +664,7 @@ function BlockPreview({ block, blockers, id, box, view, selected, onClose, onJum
 }) {
   const ref = useRef<HTMLElement>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
-  const resourceLabel = KNOWLEDGE_MICRO_LESSONS_ENABLED ? '微课件' : '资源与任务';
+  const resourceLabel = '资源与任务';
   useLayoutEffect(() => {
     const el = ref.current!;
     function measure() { setSize({ w: el.offsetWidth, h: el.offsetHeight }); }
@@ -1036,7 +1020,7 @@ function KnowledgeCanvas({
   tree, centerInViewport, canvasControls, guided, blockProgress, stageProgress, headerLeftSlot, headerRightSlot, canvasTopSlot, renderFeedback, selectedBlockIds, onToggleBlockSelection, onStudyBlock,
   pathBlockIds, onLocateBlock, studyLabel, onOpenBlockChat, onAskBlocks, cardMode, canvasStatus,
   onPrioritizeBlock, pendingPriorityBlockIds,
-  blockRetention, assessmentDueBlockIds, rechargedBlockIds, onRechargeBlock,
+  blockRetention, assessmentDueBlockIds,
   onAdjustBlock, feedbackBlockId, viewportKey, returnFocus, graphSource, onSelectBlock, relatedChats, stageTitleByBlock, openedBlockIds, renderRelated, hasRelated, sidePanelOpen,
 }: KnowledgeBuilderGraphProps) {
   const locale = useLocale();
@@ -1106,9 +1090,8 @@ function KnowledgeCanvas({
     [fullLayout, allEdges, chapters, openChapterIds]);
   const [view, setView] = useState<CanvasView>({ left: 0, top: 0, w: 0, h: 0 });
   const { w, h } = view;
-  const rechargeInset = canvasTopSlot && blockRetention && Object.keys(blockRetention).length ? RECHARGE_CANVAS_TOP_INSET : 0;
-  const geometry = useMemo(() => computeCanvasGeometry(layout, rechargeInset, centerInViewport ? { w, h } : undefined, fullLayout.columns.length),
-    [centerInViewport, layout, fullLayout.columns.length, w, h, rechargeInset]);
+  const geometry = useMemo(() => computeCanvasGeometry(layout, 0, centerInViewport ? { w, h } : undefined, fullLayout.columns.length),
+    [centerInViewport, layout, fullLayout.columns.length, w, h]);
   const [zoomView, setZoomView] = useState(savedView);
   const [reading, setReading] = useState<{ id: number; zoom: number; width: number; left: number }>();
   const split = sidePanelOpen && reading && w < reading.width;
@@ -1160,7 +1143,6 @@ function KnowledgeCanvas({
   const states = useMemo(() => deriveBlockStates(adapted.blocks, guided ? [] : allEdges, blockProgress, stageProgress, interest),
     [adapted.blocks, allEdges, guided, blockProgress, stageProgress, interest]);
   const suggestedNextId = returnFocus && states.get(returnFocus.blockId)?.status === 'completed' ? returnFocus.nextBlockId : undefined;
-  const isStagePreview = tree.requirements?.stage_preview === 'finance_431_stage_preview';
 
   const [hoveredBlockId, setHoveredBlockId] = useState<number | null>(null);
   const [relatedId, setRelatedId] = useState(returnFocus?.blockId);
@@ -1474,7 +1456,7 @@ function KnowledgeCanvas({
     viewport.scrollLeft = target.previousX + mapX;
     viewport.scrollTo({
       left: mapX + centerX * zoom - w / 2,
-      top: mapY + (geometry.height + rechargeInset) * zoom / 2 - h / 2,
+      top: mapY + geometry.height * zoom / 2 - h / 2,
       behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
     });
   });
@@ -2020,7 +2002,7 @@ function KnowledgeCanvas({
               note = { element, key: noteKey(element), box: measure(element), peers, from, item: draggedAttachment(from, element) };
             }
             dragRef.current = {
-              active: !!port || !!note || (event.pointerType === 'mouse' && !target.closest('button.kb-retention-badge, .kb-related, .kb-draft')),
+              active: !!port || !!note || (event.pointerType === 'mouse' && !target.closest('.kb-related, .kb-draft')),
               selecting: !!onAskBlocks && !!showRelated && !draft && (event.shiftKey || picking) && !target.closest(canvasItems),
               note, port, moved: false, x: event.clientX, y: event.clientY,
               left: el.scrollLeft, top: el.scrollTop,
@@ -2237,11 +2219,10 @@ function KnowledgeCanvas({
                 progress={interest ? undefined : blockProgress?.[block.id]} blocker={state.status === 'locked' ? adapted.blockById.get(state.blockingPrerequisiteIds[0]) : undefined}
                 className={className} cardMode={cardMode} expanded={popoverBlockId === block.id} previewId={previewId} selected={!!selectedBlockIds?.has(block.id)}
                 inProjectPath={!!pathBlockIds?.has(block.id)} suggestedNext={suggestedNextId === block.id && state.status === 'ready'}
-                retention={interest ? undefined : blockRetention?.[block.id]} justRecharged={rechargedBlockIds?.has(block.id)}
+                retention={interest ? undefined : blockRetention?.[block.id]}
                 assessmentReviewDue={!interest && assessmentDueBlockIds?.has(block.id)}
-                onRecharge={onRechargeBlock && (() => onRechargeBlock(block.id))}
                 onLocate={sourceTool && shared ? () => setTool({ ...sourceTool, blockId: block.id }) : undefined}
-                canPreview={!!showRelated && !tool && !draft && !onAdjustBlock && !(isStagePreview && state.status === 'locked')}
+                canPreview={!!showRelated && !tool && !draft && !onAdjustBlock}
                 onToggle={() => {
                   if (showRelated) {
                     setRelatedId(block.id);
@@ -2252,7 +2233,7 @@ function KnowledgeCanvas({
                 }}
                 onPlan={onToggleBlockSelection && (() => onToggleBlockSelection(block.id))}
                 onFullscreen={() => openFullscreen(block.id)}
-                onOpenBlockChat={isStagePreview && cardMode === 'study' && state.status === 'locked' ? undefined : openBlockChat}
+                onOpenBlockChat={openBlockChat}
                 onHover={setHoveredBlockId} />;
             }))}
           </div>

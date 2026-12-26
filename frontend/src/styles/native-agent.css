@@ -1261,7 +1261,7 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  html.um-phone-ui:not([data-reduce-motion='true']) :is(.um-zen-view-enter-graph, .um-zen-view-enter-study) {
+  html.um-phone-ui:not([data-reduce-motion='true']) .um-zen-view-enter-graph {
     animation: um-mobile-context-in 220ms ease-out;
   }
   html.um-phone-ui:not([data-reduce-motion='true']) .um-app-shell[data-mobile-xiaoyu] {

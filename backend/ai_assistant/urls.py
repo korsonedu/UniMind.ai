@@ -10,7 +10,6 @@ from .views import (
 )
 from .views_share import MessageLinkView, shared_message
 from .views_recovery import ChatRequestStatusView
-from .views_video_rescue import video_rescue
 from .views_dashboard import XiaoYuDashboardView
 from .views_projects import (
     ConversationDetailView, ProjectBlockConversationView, ProjectListCreateView, ProjectDetailView,
@@ -75,7 +74,6 @@ urlpatterns = [
     path('dashboard/', XiaoYuDashboardView.as_view(), name='xiaoyu-dashboard'),
     path('chat/', AIChatView.as_view(), name='ai-chat'),
     path('chat/stream/', AIChatStreamView.as_view(), name='ai-chat-stream'),
-    path('video-rescue/', video_rescue, name='video-rescue'),
     path('external-audio-snippet/', ExternalAudioSnippetView.as_view(), name='external-audio-snippet'),
     path('chat-requests/<uuid:request_id>/', ChatRequestStatusView.as_view(), name='ai-chat-request-status'),
     path('history/', AIChatListView.as_view(), name='ai-chat-history'),

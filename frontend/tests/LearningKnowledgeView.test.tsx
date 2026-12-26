@@ -186,7 +186,7 @@ describe('项目知识关系', () => {
     expect(onOpenBlockChat).toHaveBeenCalledWith(20, expect.objectContaining({ id: 20 }));
 
     view.rerender(graph({ 10: { status: 'due', review_atom_id: 101 } }));
-    expect(screen.getByRole('button', { name: /现金流折现.*待闭卷回血/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /现金流折现.*待复习/ })).toBeTruthy();
     view.rerender(graph({ 10: { status: 'mastered' } }));
     expect(screen.getByRole('button', { name: /现金流折现.*长期掌握/ })).toBeTruthy();
   });

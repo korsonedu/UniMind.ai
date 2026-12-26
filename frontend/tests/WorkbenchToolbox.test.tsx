@@ -156,12 +156,12 @@ it('项目外的工具入口继续打开原来的侧栏工具页', () => {
   expect(tablist.queryByRole('tab', { name: '资料源' })).toBeNull();
 });
 
-it('工具箱平铺六张卡片，知识母树详情返回后恢复原卡片焦点', async () => {
+it('工具箱平铺三张卡片，知识母树详情返回后恢复原卡片焦点', async () => {
   openSidebar({ trees: [tree] });
   const toolbox = within(screen.getByRole('region', { name: '工具入口' }));
   const counts = await toolbox.findByText('3 个块 · 12 个细点');
   const grid = within(counts.closest<HTMLElement>('.um-wb-studio-grid')!);
-  const cardTitles = ['知识母树', '电子题库', '记忆闪卡', '出题自测', '资料导读', '精华简报'];
+  const cardTitles = ['知识母树', '电子题库', '记忆闪卡'];
   expect(grid.getAllByRole('button')).toEqual(
     cardTitles.map(title => grid.getByRole('button', { name: new RegExp(`^${title}( |$)`) })),
   );
@@ -225,22 +225,22 @@ it('生成中重新打开工具箱，结果进入生成记录且继续显示工�
   const generated = new Promise<StudioArtifact>(resolve => { finishGeneration = resolve; });
   const { post } = openSidebar({ sources: [source], generated });
   const toolbox = within(screen.getByRole('region', { name: '工具入口' }));
-  const card = toolbox.getByRole<HTMLButtonElement>('button', { name: /^资料导读/ });
+  const card = toolbox.getByRole<HTMLButtonElement>('button', { name: /^记忆闪卡/ });
   await waitFor(() => expect(card.disabled).toBe(false));
   fireEvent.click(card);
-  expect(await toolbox.findByText('正在生成资料导读…')).toBeTruthy();
-  expect(post).toHaveBeenCalledWith('/ai/projects/8/studio/', { kind: 'study_guide', source_ids: [source.id] }, expect.anything());
+  expect(await toolbox.findByText('正在生成记忆闪卡…')).toBeTruthy();
+  expect(post).toHaveBeenCalledWith('/ai/projects/8/studio/', { kind: 'flashcards', source_ids: [source.id] }, expect.anything());
 
   fireEvent.click(screen.getByRole('button', { name: '工具入口' }));
-  finishGeneration({ ...guide, id: 'guide-2', title: '新生成的导读', source_ids: [source.id] });
+  finishGeneration({ ...guide, id: 'cards-2', kind: 'flashcards', title: '新生成的闪卡', source_ids: [source.id] });
 
-  expect(await toolbox.findByRole('button', { name: /^新生成的导读/ })).toBeTruthy();
-  await waitFor(() => expect(toolbox.queryByText('正在生成资料导读…')).toBeNull());
+  expect(await toolbox.findByRole('button', { name: /^新生成的闪卡/ })).toBeTruthy();
+  await waitFor(() => expect(toolbox.queryByText('正在生成记忆闪卡…')).toBeNull());
   expect(toolbox.getByRole('heading', { name: '工具箱' })).toBeTruthy();
   expect(toolbox.queryByRole('button', { name: '返回工具箱' })).toBeNull();
 });
 
-it('英语工具箱显示英文标题、六张卡片及返回按钮', () => {
+it('英语工具箱显示英文标题、三张卡片及返回按钮', () => {
   setLocale('en');
   openSidebar();
   const toolbox = within(screen.getByRole('region', { name: 'Tools' }));
@@ -248,7 +248,7 @@ it('英语工具箱显示英文标题、六张卡片及返回按钮', () => {
   expect(toolbox.getByRole('heading', { name: 'Generation history' })).toBeTruthy();
   const knowledgeTree = toolbox.getByRole('button', { name: /^Knowledge tree/ });
   const grid = within(knowledgeTree.closest<HTMLElement>('.um-wb-studio-grid')!);
-  const cardTitles = ['Knowledge tree', 'Question bank', 'Flashcards', 'Practice quiz', 'Reading guide', 'Study brief'];
+  const cardTitles = ['Knowledge tree', 'Question bank', 'Flashcards'];
   expect(grid.getAllByRole('button')).toEqual(
     cardTitles.map(title => grid.getByRole('button', { name: new RegExp(`^${title}( |$)`) })),
   );

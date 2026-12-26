@@ -150,22 +150,6 @@ SCHEMAS = {
 
 
 def schema_for(name, context):
-    if name == 'atom_micro_lesson_plan':
-        from .stage_dto_adapter import STAGE_GENERATION_MODELS
-
-        return obj(dict(
-            knowledge_logic=obj(dict(
-                type=enum('整体与部分', '并列比较', '多条件综合判断', '状态变化', '因果传导', '推导', '分类', '分支决策', '概念释义'),
-                elements={**array({**TEXT, 'maxLength': 60}, 1), 'maxItems': 8, 'uniqueItems': True},
-                relation={**TEXT, 'maxLength': 160},
-            )),
-            stage_plan={**array(obj(dict(
-                kind=enum(*STAGE_GENERATION_MODELS),
-                action={**TEXT, 'maxLength': 24},
-                goal={**TEXT, 'maxLength': 160},
-                experiment={**STRING, 'maxLength': 240},
-            )), 1), 'maxItems': 3},
-        ))
     schema = SCHEMAS[name]
     if name == 'streaming_seed' and (block_count := context.get('block_count')):
         minimum, maximum = block_count
@@ -173,19 +157,6 @@ def schema_for(name, context):
             blocks={**schema['properties']['blocks'], 'minItems': minimum, 'maxItems': maximum},
             edges={**schema['properties']['edges'], 'minItems': minimum - 1},
         ))
-    if name == 'streaming_entry' and context.get('requirements', {}).get('teaching_protocol') == 'ulp-v7':
-        return obj({'steps': schema['properties']['steps']})
-    if name == 'streaming_entry' and context.get('intent_mode') == 'quick_concept':
-        return obj({key: value for key, value in schema['properties'].items() if key != 'quick_check'})
-    if name == 'atom_micro_lesson':
-        from .stage_registry import stage_json_schema
-
-        stage = stage_json_schema(context['stage_kind'])
-        definitions = stage.pop('$defs', None)
-        metadata = schema['properties'] if context['stage_index'] == 0 else {}
-        schema = obj({'stage': stage, **metadata})
-        if definitions:
-            schema['$defs'] = definitions
     if name == 'block_atoms_and_edges' and (context.get('draft_grounded') or context.get('chunks') or context.get('source_notes')):
         return obj(GROUNDED_SEMANTIC_ATOMS)
     if name in {'block_internals', 'grounded_block_internals', 'block_plan_and_interfaces'} and context.get('predecessors'):
@@ -217,25 +188,6 @@ SCHEMAS['source_tree_align'] = obj(dict(
     alignments=array(SOURCE_ALIGNMENT_ITEM, 0),
 ))
 
-MICRO_LESSON_KEY_TERMS = {
-    **array(obj(dict(term={**TEXT, 'maxLength': 40}, explanation={**TEXT, 'maxLength': 180}))),
-    'maxItems': 3,
-}
-MICRO_LESSON_DECISION = obj(dict(
-    prompt={**TEXT, 'maxLength': 60},
-    options={**array(obj(dict(
-        label={**TEXT, 'maxLength': 30},
-        feedback={**TEXT, 'maxLength': 90},
-        is_optimal=BOOL,
-    )), 2), 'maxItems': 3},
-))
-
-
-SCHEMAS['atom_micro_lesson'] = obj(dict(
-    hook_summary=TEXT,
-    pitfalls=array(TEXT, 1),
-))
-
 STREAMING_BLOCK_CODE = {**TEXT, 'pattern': r'^B(?:0[1-9]|1[0-9]|20)$'}
 STREAMING_QUESTION = {**TEXT, 'pattern': r'[?？]$'}
 SCHEMAS['streaming_seed'] = obj(dict(
@@ -254,34 +206,4 @@ SCHEMAS['streaming_entry'] = obj(dict(
         explanation={**TEXT, 'maxLength': 220},
         key_elements={**array({**TEXT, 'maxLength': 40}, 2), 'maxItems': 3, 'uniqueItems': True},
     )), 2), 'maxItems': 3},
-    hook_summary={**TEXT, 'maxLength': 50},
-    scenario_decision=MICRO_LESSON_DECISION,
-    comparison_table=obj(dict(
-        title={**TEXT, 'maxLength': 40},
-        columns={**array({**TEXT, 'maxLength': 20}, 2), 'maxItems': 2},
-        rows={**array(obj(dict(
-            dimension={**TEXT, 'maxLength': 20},
-            cells={**array({'type': 'string', 'minLength': 4, 'maxLength': 10}, 2), 'maxItems': 2},
-        )), 2), 'maxItems': 2},
-    )),
-    key_terms=MICRO_LESSON_KEY_TERMS,
-    quick_check=obj(dict(
-        question={**STREAMING_QUESTION, 'maxLength': 120},
-        options={**array(obj(dict(
-            key=enum('A', 'B', 'C'), label={**TEXT, 'maxLength': 80}, feedback={**TEXT, 'maxLength': 120},
-        )), 2), 'maxItems': 3},
-        answer=enum('A', 'B', 'C'),
-        explanation={**TEXT, 'maxLength': 160},
-    )),
-))
-
-SCHEMAS['block_recharge'] = obj(dict(
-    questions={**array(obj(dict(
-        block_id={**INTEGER, 'minimum': 1},
-        prompt={**TEXT, 'maxLength': 160},
-        choices={**array({**TEXT, 'maxLength': 80}, 2), 'maxItems': 3, 'uniqueItems': True},
-        correct_index={**INTEGER, 'maximum': 2},
-        explanation={**TEXT, 'maxLength': 180},
-        choice_feedback={**array({**STRING, 'maxLength': 120}, 2), 'maxItems': 3},
-    ))), 'maxItems': 3},
 ))

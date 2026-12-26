@@ -13,19 +13,10 @@ from ai_engine.transport import provider_scope
 from . import prompts
 from .archetypes import get_profile
 from .canonical_ir import validate_checkpoint_block
-from .comparison_stage import comparison_anatomy_script
 from .exceptions import AIResponseError, InvariantViolationError
 from .graph_math import _block_neighbors, _cycle, _reachable_blocks, layers_for
 from .llm_runtime import _call_with_transport_retry
-from .micro_lesson_service import (
-    resolve_learner_level,
-    sanitize_micro_lesson_comparison,
-    sanitize_micro_lesson_decision,
-    sanitize_micro_lesson_key_terms,
-    sanitize_micro_lesson_quick_check,
-)
-from .models import AtomMicroLesson, BlockEdge, KnowledgeTreeBuild, LearningBlock, TreeModule
-from .public_asset_service import compute_atom_difficulty
+from .models import BlockEdge, KnowledgeTreeBuild, LearningBlock, TreeModule
 from .source_corpus import streaming_source_preview
 
 
@@ -89,22 +80,6 @@ def _request_with_repair(name, context, validate, *, deadline, checkpoint, max_t
             context = {**context, 'validation_errors': issues}
             if previous is not None:
                 context['previous_reply'] = previous
-
-
-def _validate_entry(result, *, interest=False):
-    if interest:
-        return {key: value for key, value in result.items() if key != 'quick_check'}
-    quick_check = result['quick_check']
-    options = quick_check['options']
-    keys = {option['key'] for option in options}
-    labels = {option['label'].strip() for option in options}
-    if len(keys) != len(options):
-        raise InvariantViolationError('B01 快检题的选项编号不能重复')
-    if len(labels) != len(options):
-        raise InvariantViolationError('B01 快检题的选项文本不能重复')
-    if (answer := quick_check['answer']) not in keys:
-        raise InvariantViolationError(f'B01 快检题的答案 {answer!r} 必须在选项编号中')
-    return result
 
 
 def _normalize_and_validate_graph(result, block_count):
@@ -192,8 +167,7 @@ def _entry_content(module, entry, result):
             'granularity_minutes': 3, 'cognitive_level': '理解',
             'key_elements': row['key_elements'], 'order': index - 1,
             'kind': '概念', 'overview_role': 'intro' if index == 1 else 'concrete',
-            'point_question': ((result.get('quick_check') or {}).get('question') or entry.core_question)
-            if index == 1 else f"如何理解{row['atom_name']}？",
+            'point_question': entry.core_question if index == 1 else f"如何理解{row['atom_name']}？",
             'parent_question': entry.core_question,
         })
         steps.append({
@@ -212,34 +186,6 @@ def _entry_content(module, entry, result):
         )},
         'interfaces': [],
     }
-
-
-def _warm_entry_lesson(build, atom, result):
-    comparison = sanitize_micro_lesson_comparison(result['comparison_table'])
-    if comparison is None:
-        raise AIResponseError('入口微课缺少有效的情景对比表。')
-    hook = result['hook_summary'].strip()
-    stage_script = comparison_anatomy_script(comparison['payload'], hook)
-    if stage_script is None:
-        raise AIResponseError('入口微课缺少有效的对比舞台。')
-    tier, _ = compute_atom_difficulty(atom)
-    nodes = [{'id': 'root', 'label': atom.name, 'highlight': True}]
-    edges = []
-    for index, element in enumerate(atom.key_elements, 1):
-        node_id = f'element{index}'
-        nodes.append({'id': node_id, 'label': element})
-        edges.append({'from': 'root', 'to': node_id, 'label': '要点'})
-    AtomMicroLesson.objects.create(
-        build=build, atom=atom, difficulty_tier=tier,
-        learner_level=resolve_learner_level(build), style='balanced',
-        hook_summary=hook, narration_script=atom.goal_statement, stage_script=stage_script,
-        scenario_decision=sanitize_micro_lesson_decision(result['scenario_decision']),
-        quick_check=None if build.is_interest_learning else sanitize_micro_lesson_quick_check(result['quick_check']),
-        key_terms=sanitize_micro_lesson_key_terms(result['key_terms']), visuals=[{
-            'type': 'concept_diagram',
-            'payload': {'title': atom.name, 'layout': 'hierarchy', 'nodes': nodes, 'edges': edges},
-        }, comparison],
-    )
 
 
 @transaction.atomic
@@ -265,9 +211,7 @@ def _publish_entry(checkpoint, entry_id, result):
         }, module={'code': module.code, 'title': module.title, 'path': module.path},
         predecessors=(), chunks=(), profile=profile,
     )
-    atoms = persist_streaming_block_content(build, entry, module, generated)
-    if build.requirements.get('teaching_protocol') != 'ulp-v7':
-        _warm_entry_lesson(build, atoms['B01-A1'], result)
+    persist_streaming_block_content(build, entry, module, generated)
     entry.materialization_status = LearningBlock.MaterializationStatus.READY
     entry.priority = 0
     entry.save(update_fields=['materialization_status', 'priority'])
@@ -332,10 +276,9 @@ def run_streaming_seed(build, checkpoint, stage):
         )
         entry = _persist_skeleton(checkpoint, result)
         stage(ENTRY_STAGE)
-    guided = requirements.get('teaching_protocol') == 'ulp-v7'
     result = _request_with_repair(ENTRY_STAGE, {
         **context, 'block': {'code': entry.code, 'short_title': entry.short_title, 'core_question': entry.core_question},
-    }, lambda reply: reply if guided else _validate_entry(reply, interest=build.is_interest_learning),
+    }, lambda reply: reply,
         deadline=deadline, checkpoint=checkpoint, max_tokens=1500)
     checkpoint.check_window()
     return _publish_entry(checkpoint, entry.pk, result)
