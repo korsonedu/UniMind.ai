@@ -52,6 +52,8 @@ class CardReplyInput(serializers.Serializer):
 
 class ChatInteractionInput(serializers.Serializer):
     card_reply = CardReplyInput(required=False)
+    inline_learning = serializers.BooleanField(required=False)
+    practice_followup = serializers.IntegerField(min_value=1, required=False)
     interaction_mode = serializers.ChoiceField(choices=('quick_qa',), required=False)
     quick_context = QuickContextInput(required=False)
 
@@ -62,10 +64,14 @@ class ChatInteractionInput(serializers.Serializer):
 
 
 def chat_interaction(data):
-    if not any(key in data for key in ('interaction_mode', 'quick_context', 'card_reply')):
+    if not any(key in data for key in ('interaction_mode', 'quick_context', 'card_reply', 'inline_learning', 'practice_followup')):
         return {}
     serializer = ChatInteractionInput(data=data)
     serializer.is_valid(raise_exception=True)
+    if 'practice_followup' in serializer.validated_data and (
+        not serializer.validated_data.get('inline_learning') or data.get('message') not in (
+            '练习已提交，请根据这次评阅继续带我学。', 'Practice submitted. Continue teaching me based on this evaluation.')):
+        raise serializers.ValidationError('请通过练习卡继续学习。')
     return serializer.validated_data
 
 

@@ -909,8 +909,9 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
 
   // ── SSE streaming ──
 
-  const doSend = useCallback(async (text: string, silent = false, { preserveDraft = false, onDraftSent, onExternalDraftDelivered, learningActivity, workbenchSourceIds, cardReply }: {
+  const doSend = useCallback(async (text: string, silent = false, { preserveDraft = false, onDraftSent, onExternalDraftDelivered, learningActivity, workbenchSourceIds, cardReply, practiceFollowup }: {
     cardReply?: CardReply;
+    practiceFollowup?: number;
     workbenchSourceIds?: string[];
     preserveDraft?: boolean;
     onDraftSent?: () => void;
@@ -993,6 +994,7 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
       message: text, bot_id: bot.id, conversation_id: requestConversationId,
       ...(options.enableProjects ? { project_id: requestProjectId } : {}),
       ...(!queuedSend && isVisible() ? getExtraPayloadRef.current?.() ?? {} : initialExtras),
+      ...(practiceFollowup && { practice_followup: practiceFollowup, note_ids: undefined, note_selection: undefined }),
       ...(workbenchSourceIds && { workbench_source_ids: workbenchSourceIds }),
       ...((activity || blockActivity) && {
         learning_activity: activity && blockActivity ? { ...activity, block_id: blockActivity.block_id } : activity ?? blockActivity,

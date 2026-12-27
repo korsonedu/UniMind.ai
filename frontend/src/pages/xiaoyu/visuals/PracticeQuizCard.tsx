@@ -14,6 +14,7 @@ import { useAuthStore } from '@/store/useAuthStore';
 import { useExamActivityStore, isActiveExamStatus, type ExamActivityStatus } from '@/store/useExamActivityStore';
 import { useLearningSession } from '@/hooks/useLearningSession';
 import { learningUrl } from '@/lib/projectLearning';
+import { useAgentReply } from './agentReplyContext';
 import { WorkspaceActiveContext } from '@/components/WorkspaceContext';
 import '@/styles/inline-practice.css';
 
@@ -78,6 +79,8 @@ export function PracticeQuizCard({ payload, onResult }: { payload: PracticePaylo
   });
   const [active, setActive] = useState(true);
   const workspaceActive = useContext(WorkspaceActiveContext);
+  const { mobileLearning, conversationId } = useAgentReply();
+  const submittedHere = useRef<{ examId: number; conversationId?: string } | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const inFlight = useRef(false);
@@ -141,6 +144,21 @@ export function PracticeQuizCard({ payload, onResult }: { payload: PracticePaylo
   useEffect(() => {
     if (resultVersion) onResult?.();
   }, [resultVersion, onResult]);
+  useEffect(() => {
+    const submitted = submittedHere.current;
+    if (!submitted || submitted.examId !== draft.examId || !result || isActiveExamStatus(result.status)) return;
+    const resume = () => {
+      if (submittedHere.current !== submitted) return;
+      submittedHere.current = null;
+      if (workspaceActive && submitted.conversationId === conversationId && result?.status === 'completed'
+        && result.graded_count === questions.length && result.total_questions === questions.length) {
+        mobileLearning?.afterPractice(submitted.examId, payload.learning_task_id);
+      }
+    };
+    if (!document.hidden) return resume();
+    document.addEventListener('visibilitychange', resume, { once: true });
+    return () => document.removeEventListener('visibilitychange', resume);
+  }, [result, draft.examId, workspaceActive, conversationId, mobileLearning, payload.learning_task_id, questions.length]);
   const itemResult = result?.results.find(item => item.position === position);
   const graded = itemResult?.status === 'graded';
   const gradeSource = itemResult?.label_source || result?.label_source || payload.label_source;
@@ -168,6 +186,7 @@ export function PracticeQuizCard({ payload, onResult }: { payload: PracticePaylo
       });
       const examId = Number(data.exam_id);
       if (!Number.isInteger(examId) || examId <= 0) throw new Error(t('未收到练习结果编号，请重试提交。'));
+      if (mobileLearning) submittedHere.current = { examId, conversationId };
       setDraft(previous => ({ ...previous, examId }));
       onResult?.();
       useExamActivityStore.getState().start({ examId, total: questions.length, href: learningUrl(`/tests/results/${examId}`, payload.project_id || null, payload.conversation_id) });
@@ -180,7 +199,7 @@ export function PracticeQuizCard({ payload, onResult }: { payload: PracticePaylo
 
   if (!question) return null;
 
-  return <section data-single-question={questions.length === 1 || undefined} className="um-inline-practice" aria-label={payload.title || t('随堂练习')}
+  return <section data-chat-practice={!!mobileLearning || undefined} data-single-question={questions.length === 1 || undefined} className="um-inline-practice" aria-label={payload.title || t('随堂练习')}
     onFocusCapture={event => {
       if (!(event.target as HTMLElement).closest('[data-practice-toggle]')) activate();
     }}>
@@ -239,7 +258,7 @@ export function PracticeQuizCard({ payload, onResult }: { payload: PracticePaylo
       <div><button type="button" className="um-inline-practice-nav-button" disabled={index === 0} onClick={() => setDraft(previous => ({ ...previous, index: index - 1 }))}><CaretLeft size={14} aria-hidden="true" />{t('上一题')}</button>
         <button type="button" className="um-inline-practice-nav-button" disabled={index === questions.length - 1} onClick={() => setDraft(previous => ({ ...previous, index: index + 1 }))}>{t('下一题')}<CaretRight size={14} aria-hidden="true" /></button></div>
       {!draft.examId && <button type="button" className="um-inline-practice-submit" disabled={locked || answeredCount !== questions.length}
-        onClick={() => void submit()}>{submitting ? t('提交中…') : draft.submitted ? t('重试提交') : t('提交批改')}</button>}
+        onClick={() => void submit()}>{submitting ? t('提交中…') : draft.submitted ? t('重试提交') : t(mobileLearning ? '提交并继续' : '提交批改')}</button>}
     </footer>
   </section>;
 }

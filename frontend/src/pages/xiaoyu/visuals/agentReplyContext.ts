@@ -1,8 +1,11 @@
+import type { VisualData } from '@/pages/xiaoyu/visuals';
+import type { LearningWorkspace } from '@/components/LearningWorkspace';
 import { createContext, useContext } from 'react';
 
 /** Context for reply-type action cards to trigger a chat message send */
 export type CardReply = { message_id: number; card: number; option: number };
 export const AgentReplyContext = createContext<{
+  mobileLearning?: LearningWorkspace;
   onReply?: (value: string) => void;
   quoteMessage?: (quote: string) => void;
   selection?: {
@@ -15,3 +18,9 @@ export const AgentReplyContext = createContext<{
   conversationId?: string;
 }>({});
 export const useAgentReply = () => useContext(AgentReplyContext);
+
+export function taskCardLink(card: VisualData) {
+  if (card.type !== 'data_card') return;
+  const link = (card.payload.cta as { link?: string } | undefined)?.link;
+  return typeof link === 'string' && link.startsWith('/xiaoyu?project=') && link.includes('&learning_task=') ? link : undefined;
+}

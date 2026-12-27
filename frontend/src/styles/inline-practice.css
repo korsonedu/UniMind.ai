@@ -42,3 +42,6 @@
   .um-inline-practice-input { font-size: 16px; }
   .um-inline-practice-result { padding: 12px; }
 }
+
+.um-inline-practice[data-chat-practice][data-single-question] :is(.um-inline-practice-nav, .um-inline-practice-progress, .um-inline-practice-segments, .um-inline-practice-footer > div) { display: none; }
+.um-inline-practice[data-chat-practice] .um-inline-practice-submit { min-height: 44px; flex: 1; font-size: 14px; }

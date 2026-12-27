@@ -15,7 +15,7 @@ import { useInstitutionStore } from '@/store/useInstitutionStore';
 import type { CourseProgress } from './course-center/types';
 import { UlpTeaching } from '@/components/UlpTeaching';
 import { UlpUnit } from '@/components/UlpUnit';
-import { LearningPathCanvas } from '@/components/LearningPathCanvas';
+import { LearningPathCanvas, MobileLearningAction } from '@/components/LearningPathCanvas';
 import { learningComposerId, useLearningWorkspace } from '@/components/LearningWorkspace';
 import { ArrowLeft, ArrowRight, Spinner, NotePencil, Target, CalendarCheck, CheckCircle, ChartBar, BookOpen, Lightbulb, ChatCircleText, Brain, Stethoscope, WarningCircle, PlayCircle, ClockCounterClockwise, X, Graph } from '@phosphor-icons/react';
 import AgentChatLayout, { type AgentChatLayoutProps, type ChatComposerControls } from '@/components/AgentChatLayout';
@@ -967,6 +967,9 @@ function XiaoYuWorkspace({ workbenchProjectId, preferredView, selectView, openPr
       beforeSend={inWorkbench ? beforeSend : undefined}
       toolbarAction={inWorkbench ? undefined : landing.props.toolbarAction}
       landingShortcuts={landing.props.landingShortcuts}
+      mobileLearning={isMobile && !lesson && !boundBlockId && !studying && (!inWorkbench || legacyBlockId === undefined) ? workspace : undefined}
+      mobileLearningAction={isMobile && !lesson && !boundBlockId && !chat.input.trim() && !chat.loading &&
+        (!inWorkbench || (!!query.data && legacyBlockId === undefined)) && <MobileLearningAction workspace={workspace} />}
       selectView={selectView} openProjectGraph={openProjectGraph} projectNavigation={projectNavigation} deleteReflow={deleteReflow}
       onSelectProjectSession={session => {
         if (!inWorkbench) {
@@ -1016,7 +1019,7 @@ function XiaoYuWorkspace({ workbenchProjectId, preferredView, selectView, openPr
 }
 
 function XiaoYuConversation({ selectView, openProjectGraph, deleteReflow, onSelectProjectSession, projectNavigation, ...props }: ProjectNavigationActions &
-  Pick<AgentChatLayoutProps, 'getExtraPayload' | 'toolbarAction' | 'beforeSend' | 'workbench' | 'landingShortcuts'> & {
+  Pick<AgentChatLayoutProps, 'getExtraPayload' | 'toolbarAction' | 'beforeSend' | 'workbench' | 'landingShortcuts' | 'mobileLearningAction' | 'mobileLearning'> & {
     projectNavigation?: ProjectSidebarNavigation;
     onSelectProjectSession?: (session: ConversationSession) => boolean;
   }) {

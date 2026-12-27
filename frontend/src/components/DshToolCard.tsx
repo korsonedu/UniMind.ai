@@ -1,3 +1,7 @@
+import { useState } from 'react';
+import { taskCardLink, useAgentReply } from '@/pages/xiaoyu/visuals/agentReplyContext';
+import { PracticeQuizCard } from '@/pages/xiaoyu/visuals/PracticeQuizCard';
+import { MarkdownContent } from './MarkdownContent';
 import { visibleExposure } from '@/lib/learningExposure';
 import { t, useLocale } from '@/i18n';
 import { DshActionCard, type ActionPayload } from './DshActionCard';
@@ -10,12 +14,36 @@ import { PracticeResultCard, type PracticeResultPayload } from '@/pages/xiaoyu/v
 export type DshCard = VisualData & { tool: string };
 type Question = { id?: number; text: string; kp_name?: string; options?: string[] | Record<string, string>; answer?: string };
 
+function ChatLearningTask({ card }: { card: DshCard }) {
+  const { mobileLearning, conversationId } = useAgentReply();
+  const project = mobileLearning?.project;
+  const [displayed, setDisplayed] = useState(false);
+  if (!project || !mobileLearning) return <InlineVisualCard visual={card} />;
+  const link = taskCardLink(card);
+  const task = mobileLearning.tasks.find(item => link === `/xiaoyu?project=${project.project_id}&learning_task=${item.id}`);
+  if (!task && mobileLearning.taskQuery.isFetching) return <p role="status">{t('正在读取任务…')}</p>;
+  if (!task || task.is_current === false || task.status === 'unavailable' ||
+      (project.status !== 'active' && !(project.status === 'preparing' && task.purpose === 'diagnostic'))) return <InlineVisualCard visual={card} />;
+  if (!displayed && task.status === 'completed') return <button type="button" className="um-agent-button"
+    onClick={() => setDisplayed(true)}>{t('查看作答与结果')} · {task.title}</button>;
+  if (!displayed) setDisplayed(true);
+  return <section className="um-visual-card" data-visual-type="practice_quiz">
+    <div className="um-visual-body">
+      {!!card.payload.note && <p className="um-visual-note">{t(String(card.payload.note))}</p>}
+      {task.instructions && task.instructions !== task.payload.questions[0]?.text && <MarkdownContent content={task.instructions} />}
+      <PracticeQuizCard key={task.id} payload={{ ...task.payload, learning_task_id: task.id, assistance: task.assistance,
+        project_id: project.project_id, conversation_id: conversationId, response_type: task.response_type,
+        label_source: task.summary?.label_source }} onResult={mobileLearning.refresh} />
+    </div>
+  </section>;
+}
+
 export function DshToolCard({ card, messageId }: { card: DshCard; messageId?: number }) {
   useLocale();
-  if (messageId && (card.type === 'practice_quiz' || (card.type === 'data_card' && card.tool === 'manage_learning_tasks'))) {
+  if (taskCardLink(card) || (messageId && (card.type === 'practice_quiz' || (card.type === 'data_card' && card.tool === 'manage_learning_tasks')))) {
     const quiz = card.type === 'practice_quiz';
     return <div ref={visibleExposure(messageId, quiz ? 'practice_card' : 'chat_card', quiz ? card.type : card.tool)}>
-      <InlineVisualCard visual={card} />
+      {quiz ? <InlineVisualCard visual={card} /> : <ChatLearningTask card={card} />}
     </div>;
   }
   if (card.type === 'faq_draft') return null;
