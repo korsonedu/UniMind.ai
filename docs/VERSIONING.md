@@ -1,6 +1,6 @@
 # UniMind.ai 版本管理规范
 
-从 1.4.0「小宇随课问答」开始，产品和桌面客户端共用一个版本序列。`frontend/package.json` 的 `version` 是唯一手动维护的版本来源。已有 `v1.x` 和 `desktop-v0.1.x` 标签、安装包及发布记录保留，不重写历史。
+从 1.4.0「小宇随课问答」开始，产品和桌面客户端共用一个版本序列。`frontend/package.json` 的 `version` 是唯一手动维护的版本来源。历史标签及发布记录保留，安装包按下文的三版规则轮换。
 
 
 ## 一、版本号规则（SemVer 变体）
@@ -136,6 +136,14 @@ git commit -m "feat(quizzes): 新增错题本导出 PDF 功能"
    ↓
 8. 再次迭代时，在 CHANGELOG 顶部开新的 -dev 版本头
 ```
+
+### 客户端安装包保留规则
+
+桌面端和 Android 各保留最近三个已验证的正式版本。按版本号排序，要求产品正式 Release `vX.Y.Z` 与对应的 `desktop-vX.Y.Z` 或 `android-vX.Y.Z` 分发记录均已发布。平台记录可标为预发布。仅发布网页不会占用客户端名额。
+
+生产机的 `unimind-client-retention.timer` 每十分钟检查一次。有多余安装包时，核对正式版本、当前分发接口、健康状态、三版文件的 SHA-256 和下载响应。核验未通过时保留现状，下次重试。只轮换安装包和配套 blockmap，保留构建资料、源码、标签和 Android OTA。运行 `python3 scripts/client_retention.py` 可只读预演。
+
+清理后，`/static/client-retention.json` 记录保留的版本。GitHub Actions 每两小时核对一次，版本吻合才会移除旧平台 Release 的直接下载链接和安装附件。需要立即同步时可手动触发 `client-retention.yml`。
 
 ### 发布 GitHub 正式 Release
 
