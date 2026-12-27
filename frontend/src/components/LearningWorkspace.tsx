@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import api from '@/lib/api';
+import { useIsMobile } from '@/lib/useIsMobile';
 import { normalizeApiError } from '@/lib/apiError';
 import { learningKey, useProjectLearning, type LearningTask, type ProjectLearning } from '@/lib/projectLearning';
 import { queryClient } from '@/lib/queryClient';
@@ -18,12 +19,13 @@ type BlockLocation = { buildId: string; blockId: number };
 type OverviewView = { kind: 'path'; stage?: { id: string } }
   | { kind: Exclude<Overview, 'path'> }
   | { kind: 'block'; block: BlockLocation };
-type View = OverviewView | { kind: 'task'; id: string; back: OverviewView };
+type View = OverviewView | { kind: 'task'; id: string; back: OverviewView; fromChat?: boolean };
 
 const inBlockPath = (view: View) => view.kind === 'block' || (view.kind === 'task' && view.back.kind === 'block');
 
 export function useLearningWorkspace({ autoOpen = true }: { autoOpen?: boolean } = {}) {
   const locale = useLocale();
+  const mobile = useIsMobile();
   const { chat, openingProject } = useXiaoYuChat();
   const userId = useAuthStore(state => state.user?.id);
   const [params, setParams] = useSearchParams();
@@ -34,7 +36,7 @@ export function useLearningWorkspace({ autoOpen = true }: { autoOpen?: boolean }
   const stages = project?.plan.stages || [];
   const taskQuery = useQuery({
     queryKey: ['learning-tasks', userId, chat.projectId],
-    enabled: !!project?.planning_enabled && (autoOpen || sidebar.visible),
+    enabled: !!project?.planning_enabled && (autoOpen || sidebar.visible || mobile),
     queryFn: ({ signal }) => api.get<{ tasks: LearningTask[] }>(`/ai/projects/${chat.projectId}/learning/tasks/`, { signal }).then(response => response.data),
     refetchInterval: query => query.state.data?.tasks.some(task => task.status === 'processing') ? 2500 : false,
   });
@@ -95,10 +97,10 @@ export function useLearningWorkspace({ autoOpen = true }: { autoOpen?: boolean }
   }
   const seenEvent = useRef<string | null>(null);
   useEffect(() => {
-    if (!autoOpen || !eventReady || event === seenEvent.current) return;
+    if (mobile || !autoOpen || !eventReady || event === seenEvent.current) return;
     seenEvent.current = event;
     open();
-  }, [autoOpen, eventReady, event, open]);
+  }, [mobile, autoOpen, eventReady, event, open]);
 
   const deepReady = !explicitProject && !openingProject && !!chat.projectId && (!!deepTask || !!overview);
   const deepKey = deepReady ? `${chat.projectId}:${deepTask || ''}:${deepView || ''}` : null;
@@ -133,7 +135,10 @@ export function useLearningWorkspace({ autoOpen = true }: { autoOpen?: boolean }
     setView(previous => inBlockPath(previous) ? { kind: 'path' } : previous);
   }, []);
   const openTask = (id: string) => {
-    setView(previous => ({ kind: 'task', id, back: previous.kind === 'task' ? previous.back : previous }));
+    setView(previous => ({
+      kind: 'task', id, back: previous.kind === 'task' ? previous.back : previous,
+      fromChat: mobile && (!sidebar.visible || (previous.kind === 'task' && previous.fromChat)),
+    }));
     open();
   };
   const ask = (message: string, payload?: Record<string, unknown>) => {
@@ -148,6 +153,15 @@ export function useLearningWorkspace({ autoOpen = true }: { autoOpen?: boolean }
       if (activity.current === reference) activity.current = null;
     });
   };
+  const afterPractice = (examId: number, taskId?: string) => {
+    if (chat.loading || openingProject || !chat.bot || sidebar.visible || document.hidden) return;
+    if (project?.status === 'paused' || project?.status === 'completed') return;
+    if (taskId && !tasks.some(task => task.id === taskId && task.is_current !== false && task.status !== 'unavailable')) return;
+    chat.followNextReply();
+    void chat.doSend(t('练习已提交，请根据这次评阅继续带我学。'), true, {
+      preserveDraft: true, practiceFollowup: examId, learningActivity: taskId ? { task_id: taskId } : undefined,
+    });
+  };
   const prefill = (text: string) => {
     if (!chat.input.trim()) chat.setInput(text);
     if (window.matchMedia('(max-width: 767px)').matches) sidebar.close();
@@ -157,13 +171,15 @@ export function useLearningWorkspace({ autoOpen = true }: { autoOpen?: boolean }
     if (!project || inFlight.current) return false;
     inFlight.current = true;
     setBusy(true);
+    const selection = chat.getSelectionVersion();
     try {
       const { data } = await api.patch<ProjectLearning>(`/ai/projects/${project.project_id}/learning/`,
         { action, revision: project.revision, ...extra }, { headers: { 'Accept-Language': locale } });
       queryClient.setQueryData(learningKey(userId, project.project_id, locale), data);
-      if (action === 'accept' || action === 'reject' || action === 'resume') show('path');
       refresh();
-      return true;
+      if (selection !== chat.getSelectionVersion() || userId !== useAuthStore.getState().user?.id) return false;
+      if (action === 'accept' || action === 'reject' || action === 'resume') show('path');
+      return data;
     } catch (error) {
       toast.error(normalizeApiError(error, t('学习安排未更新，请重试。')).message);
       refresh();
@@ -187,8 +203,9 @@ export function useLearningWorkspace({ autoOpen = true }: { autoOpen?: boolean }
       setBusy(false);
     }
   };
-  return { sidebar, query, taskQuery, project, tasks, openingProject, completedStages, nextStage, allDone, view, show,
+  return { mobile, afterPractice, sidebar, query, taskQuery, project, tasks, openingProject, completedStages, nextStage, allDone, view, show,
     openLearning: open, locateStage, clearStageFocus, openTask, backFromTask: () => {
+      if (view.kind === 'task' && view.fromChat) sidebar.close();
       setView(previous => previous.kind === 'task' ? previous.back : previous);
     }, ask, prefill, act, busy, refresh, setupSample, getExtraPayload };
 }

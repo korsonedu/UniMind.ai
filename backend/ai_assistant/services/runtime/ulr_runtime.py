@@ -218,10 +218,16 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
     image_request = not quick_qa and settings.UNIMIND_XIAOYU_HTML_ARTIFACTS_ENABLED and (
         image_revision or bool(CODE_IMAGE_REQUEST.search(message)))
     image_review = image_request and settings.UNIMIND_XIAOYU_ARTIFACT_REVIEW_ENABLED
-    task = selected_task(user, chat_context, current)
+    inline = current.metadata.get('inline_learning') and not quick_qa
+    followup = current.metadata.get('practice_followup')
+    task = selected_task(user, chat_context, current) if not followup or current.metadata.get('learning_activity') else None
     if (current.metadata.get('learning_activity') or {}).get('kind') == 'task' and task is None:
         raise ULRTurnUnavailable('原任务的评阅或权限已变化，请重新打开任务。')
     review = task_review(user, task) if task and task.exam_id else None
+    if followup and task and (task.exam_id != followup or review is None or review['status'] != 'completed'
+                              or not current.metadata['learning_activity']['task']['is_current']
+                              or task.project.learning.status not in ('active', 'preparing')):
+        raise ULRTurnUnavailable('本次评阅或学习安排已变化，请重新查看。')
     objective = supports_objective_evidence(user, task)
     teaching = objective and objective_teaching_task(task, review)
     has_review = review is not None and bool(review.get('results'))
@@ -382,14 +388,15 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
         turn_context['instructions'].append(
             'review 是服务端已核验的评阅。使用原作答和已保存分数复盘，部分评阅只讨论已完成项。'
             'model_rubric_grade 是模型按评分标准给出的评价，尚未独立复核。')
-        href = f'/xiaoyu?project={task.project_id}&learning_task={task.pk}'
-        score = sum(row['score'] for row in review['results'])
-        maximum = sum(row['max_score'] for row in review['results'])
-        model_grade = any(row['label_source'] == 'model_rubric_grade' for row in review['results'])
-        provenance = ('Includes model grading, pending independent review.' if english else '含模型评分，尚未独立复核。') if model_grade else ''
-        cards.append(data_card('Saved evaluation' if english else '查看原作答与评阅',
-            [item('Graded items' if english else '已评阅得分', f'{score:g}/{maximum:g}')],
-            ('Open original task' if english else '打开原任务', href), provenance))
+        if not followup:
+            href = f'/xiaoyu?project={task.project_id}&learning_task={task.pk}'
+            score = sum(row['score'] for row in review['results'])
+            maximum = sum(row['max_score'] for row in review['results'])
+            model_grade = any(row['label_source'] == 'model_rubric_grade' for row in review['results'])
+            provenance = ('Includes model grading, pending independent review.' if english else '含模型评分，尚未独立复核。') if model_grade else ''
+            cards.append(data_card('Saved evaluation' if english else '查看原作答与评阅',
+                [item('Graded items' if english else '已评阅得分', f'{score:g}/{maximum:g}')],
+                ('Open original task' if english else '打开原任务', href), provenance))
     memory_items = memory['items'] if include_memory else []
     if memory_items:
         turn_context['memory_items'] = memory_items
@@ -464,7 +471,7 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
         card = data_card('Learning project' if english else '学习项目', [],
                          ('New learning project' if english else '新建学习项目', '/xiaoyu?new=project&planning=1'))
         return text, [{'tool': 'project_entry', **card}], None, None, None, {}
-    if (plan_action or resume) and isinstance(snapshot, dict) and snapshot.get('pending_plan'):
+    if (plan_action or (resume and not inline)) and isinstance(snapshot, dict) and snapshot.get('pending_plan'):
         text = ('A plan is waiting for your review.' if english else '已有一份待确认的方案，请先查看并选择是否采用。')
         card = data_card('Pending plan' if english else '待确认方案', [],
                          ('Review plan' if english else '查看方案', f'/xiaoyu?project={project_id}&learning_view=proposal'))
@@ -526,6 +533,14 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
     question_answers = set()
     history_notes = set(source_context['note_versions'])
     practice_reviews = set()
+    if followup and not task:
+        result = execute_tool(user, 'get_recent_practice_result', {'exam_id': followup, 'review': True},
+                              memory['version'], source=source, chat_context=chat_context, practice_questions=set())
+        if result.get('status') != 'completed' or not result.get('reviewed_items'):
+            raise ULRTurnUnavailable('暂时无法核验本次练习的评阅。')
+        practice_reviews.update(map(tuple, result['_ulr_practice_reviews']))
+        turn_context['review'] = {'results': result['reviewed_items'], 'guidance': result['guidance']}
+        buffer_reply = True
 
     def use_history_entry(entry):
         # Bind only sources consumed by this turn, including earlier tool rounds.
@@ -668,6 +683,11 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
             + '沿用用户最后更正的条件，缺少原话时才查历史。各阶段写明可验证的成果与具体任务，不预设摸底结果。')
     else:
         turn_context['instructions'].extend(project_rules)
+    if inline and not require_plan:
+        turn_context['instructions'].append(
+            (Path(settings.BASE_DIR) / 'prompts/ai_assistant/bots/xiaoyu/inline_learning.txt').read_text())
+        if followup:
+            turn_context['practice_followup'] = True
     if recap:
         next_continuation = continuation
         turn_context['instructions'].append('只简述实际讲到哪里和仍未解决的疑问，缺少原文时先回读。不要新开任务或推进教学。')

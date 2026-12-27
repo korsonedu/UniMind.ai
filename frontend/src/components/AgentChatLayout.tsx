@@ -22,7 +22,8 @@ import { useTypewriter } from '@/hooks/useTypewriter';
 import ChatBubble from '@/components/ChatBubble';
 import { ThinkingSphere } from '@/components/ThinkingSphere';
 import { ToolStepGroup, ToolStepMessage } from '@/components/AgentStepCard';
-import { DshToolCard, type DshCard } from '@/components/DshToolCard';
+import type { LearningWorkspace } from './LearningWorkspace';
+import { DshToolCard, taskCardLink, type DshCard } from '@/components/DshToolCard';
 import { InlineVisualCard } from '@/components/InlineVisualCard';
 import {
   CHAT_FOLLOW_DISTANCE,
@@ -112,6 +113,8 @@ export interface AgentChatLayoutProps {
   // Landing page
   landingTitle: string;
   landingDescription: string;
+  mobileLearning?: LearningWorkspace;
+  mobileLearningAction?: React.ReactNode;
   landingShortcuts?: (loadSession: (session: ConversationSession) => void, fillPrompt: (text: string) => void) => React.ReactNode;
   skillTooltip?: string;
 
@@ -244,7 +247,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
     && (sendShortcut === 'enter' || event.ctrlKey || event.metaKey);
   const {
     skills, typewriterWords, chatPlaceholder,
-    landingTitle, landingDescription, landingShortcuts, skillTooltip = t('技能'),
+    landingTitle, landingDescription, landingShortcuts, mobileLearning, mobileLearningAction, skillTooltip = t('技能'),
     botDisplayName,
     getExtraPayload, beforeSend, enableNoteMentions = false, contextPanel, onDone, onSendReady,
     extractVisualFromStep,
@@ -299,7 +302,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
   const showWorkbenchCanvas = !!workbench?.canvas;
   const showWorkbenchEmpty = !!workbench && messages.length === 0;
   const start = workbench?.hideBefore ? messages.findIndex(message => message.id === workbench.hideBefore) : 0;
-  const visibleMessages = messages.filter((message, i) => i >= start && (message.role === 'user' || message.visible !== false));
+  const visibleMessages = messages.filter((message, i) => i >= start && (message.role === 'user' ? !message.metadata?.practice_followup : message.visible !== false));
   const { selection, bar: selectionBar, exitOnBlank } = useMessageSelection(conversationId,
     workbench ? visibleMessages.map(lessonMessageForDisplay) : visibleMessages, loading ? undefined : chat.deleteMessages);
   const showWorkbenchLanding = appearance === 'native' && showWorkbenchEmpty && !hasConversation && !showWorkbenchCanvas;
@@ -340,7 +343,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
   useLayoutEffect(() => {
     setPageHooks({
       beforeSend: async () => { await beforeSend?.(); await noteMentionsRef.current?.beforeSend(); },
-      getExtraPayload: () => ({ ...getExtraPayload?.(), ...(enableNoteMentions ? noteMentionsRef.current?.payload() : {}) }),
+      getExtraPayload: () => ({ ...getExtraPayload?.(), ...(mobileLayout && { inline_learning: true }), ...(enableNoteMentions ? noteMentionsRef.current?.payload() : {}) }),
       onDone: () => onDone?.(handleRefreshSessions),
       onStepDoneEffect: extractVisualFromStep ? (step) => {
         const v = extractVisualFromStep(step);
@@ -353,7 +356,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
       onStepQuestions: onQuestionsGenerated,
     });
     return () => setPageHooks(null);
-  }, [setPageHooks, beforeSend, getExtraPayload, enableNoteMentions, onDone, handleRefreshSessions, extractVisualFromStep, onQuestionsGenerated]);
+  }, [setPageHooks, beforeSend, getExtraPayload, mobileLayout, enableNoteMentions, onDone, handleRefreshSessions, extractVisualFromStep, onQuestionsGenerated]);
 
   const previousConversationRef = useRef<string | null>(null);
   useEffect(() => {
@@ -695,6 +698,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
     </div>
   </ComposerSlot>;
   const mobileComposer = mobileLayout && <div className="um-agent-mobile-dock">
+    {!selectionBar && (showNativeLanding || mobileLearning?.project?.pending_plan.plan) && mobileLearningAction}
     {showNativeLanding && landingShortcuts?.(wrappedLoadSession, setInput)}
     {selectionBar ?? nativeComposer}
   </div>;
@@ -879,8 +883,15 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
 
   if (layout === 'inline' || (showNativeLanding && !workbench)) {
     const useMobileDock = !!mobileComposer && !showWorkbenchCanvas;
+    const taskCards = new Map<string, DshCard>();
     const choices = new Map<string, number>();
     for (const row of visibleMessages) {
+      if (mobileLearning && row.role === 'assistant' && Array.isArray(row.metadata?.dsh_cards)) {
+        for (const card of row.metadata.dsh_cards) {
+          const link = taskCardLink(card);
+          if (link) taskCards.set(link, card);
+        }
+      }
       const choice = row.role === 'assistant' && row.metadata?.card_reply;
       if (choice) choices.set(`${choice.message_id}:${choice.card}`, choice.option);
     }
@@ -944,8 +955,10 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
       if (msg.role === 'assistant' && Array.isArray(msg.metadata?.dsh_cards)) {
         const tools = msg.metadata.dsh_cards as DshCard[];
         tools.forEach((card, index) => {
+          const link = mobileLearning && taskCardLink(card);
+          if (link && taskCards.get(link) !== card && !card.payload.note) return;
           const messageId = msg.id;
-          const cardKey = `${key}-card-${index}`;
+          const cardKey = `${key}-card-${index}-${link || ''}`;
           if (card.type !== 'action_cards' || !messageId || msg.metadata?.engine !== 'ulr') {
             cards.push(<DshToolCard messageId={msg.id} key={cardKey} card={card} />);
             return;
@@ -1051,7 +1064,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
           </div>
 
           {/* Messages — 内联视觉卡片 */}
-          <AgentReplyContext.Provider value={{ onReply: onActionReply, projectId, conversationId,
+          <AgentReplyContext.Provider value={{ onReply: onActionReply, projectId, conversationId, mobileLearning,
             quoteMessage: !canSend ? undefined : quote => {
               setInput(quote + input);
               nativeInputRef.current?.focus({ preventScroll: true });

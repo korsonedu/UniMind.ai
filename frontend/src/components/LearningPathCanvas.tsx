@@ -3,7 +3,6 @@ import { useQuery } from '@tanstack/react-query';
 import { ArrowLeft, ArrowRight, BookOpen, CaretDown, Check, Clock, NotePencil, Paperclip, PushPin, TreeStructure } from '@phosphor-icons/react';
 import { Link } from 'react-router-dom';
 import { t, useLocale } from '@/i18n';
-import { useIsMobile } from '@/lib/useIsMobile';
 import type { Message } from '@/hooks/useAgentConversation';
 import api from '@/lib/api';
 import { uniqueBlockSourceAlignments } from '@/lib/blockStudyResources';
@@ -217,6 +216,89 @@ function BlockLearningPath({ buildId, blockId, project, visible, onOpenKnowledge
   </>;
 }
 
+const taskAction = (task: LearningTask, readyLabel: string) =>
+  t(task.status === 'processing' || task.status === 'partial' || task.status === 'failed' ? taskActions[task.status] : readyLabel);
+
+function learningActions(workspace: LearningWorkspace, project: ProjectLearning) {
+  const { tasks, ask, act, openTask, nextStage } = workspace;
+  const activeTasks = tasks.filter(task => task.is_current !== false);
+  const diagnostics = tasks.filter(task => task.purpose === 'diagnostic' && (task.is_current !== false || task.exam_id));
+  const latestDiagnostic = [...diagnostics].reverse().find(task => task.is_current !== false && task.status === 'completed' && task.summary?.max_score);
+  const pendingDiagnostic = [...diagnostics].reverse().find(playableLearningTask);
+  const generatePath = (task: LearningTask) => ask(t('根据我的摸底结果制定学习路径吧'), { task_id: task.id });
+  const guidance = project.teaching_guidance;
+  const nextFailure = project.status === 'active' && guidance?.status === 'remediate' && guidance.stage_id === nextStage?.id
+    ? activeTasks.find(task => task.stage_id === guidance.stage_id && task.status === 'completed'
+      && task.id === (guidance.basis_task_id || guidance.task_id)) : undefined;
+  const nextTask = activeTasks.find(task => task.id === guidance?.task_id && task.stage_id === nextStage?.id && playableLearningTask(task));
+  const needsCheck = guidance?.status === 'recheck' || guidance?.status === 'remediate';
+  const nextTaskIsRemedial = nextTask && (nextFailure || nextTask.purpose === 'recheck' || nextTask.source_task_id);
+  const resume = workspace.mobile && guidance?.status === 'continue';
+  const startStage = (stage: LearningStage) =>
+    ask(t(resume ? '接着上次的进度，继续学「{0}」' : '帮我开始「{0}」这一阶段的学习',
+      { 0: stage.title }), { stage_id: stage.id });
+  const acceptAndStart = async () => {
+    const accepted = await act('accept');
+    if (!accepted || accepted.status !== 'active') return;
+    const guidance = accepted.teaching_guidance;
+    const stage = accepted.plan.stages?.find(item => item.id === (guidance?.stage_id || accepted.current_stage));
+    if (!stage || guidance?.review_stage_ids?.includes(stage.id)) return;
+    if (guidance?.task_id && guidance.task_id !== guidance.basis_task_id) openTask(guidance.task_id);
+    else startStage(stage);
+  };
+  const requestRemedialTask = (stage: LearningStage, failedTask: LearningTask) => ask(
+    t('帮我复盘「{0}」刚做错的题，并出一道新的补救题再测一次', { 0: stage.title }),
+    { task_id: failedTask.id, stage_id: stage.id });
+  const continueStage = async () => {
+    if (!nextStage) return;
+    if (nextTask) {
+      if (project.current_stage !== nextTask.stage_id && !(await act('focus', { task_id: nextTask.id }))) return;
+      openTask(nextTask.id);
+    } else if (nextFailure) {
+      requestRemedialTask(nextStage, nextFailure);
+    } else if (needsCheck) {
+      ask(t('请根据上次作答，换一道题让我独立复测。'), { stage_id: nextStage.id, task_id: guidance?.basis_task_id });
+    } else {
+      startStage(nextStage);
+    }
+  };
+  const stageLabel = nextTask ? taskAction(nextTask, nextTaskIsRemedial ? '打开巩固练习' : '打开当前练习')
+    : t(nextFailure ? '复盘并换题再测' : needsCheck ? '换题独立复测'
+      : resume ? '继续学习' : '开始本阶段学习');
+  const canContinue = !!nextStage && project.status === 'active' && (!guidance?.task_id || !!nextTask || !!nextFailure);
+  return { activeTasks, pendingDiagnostic, latestDiagnostic, generatePath, nextFailure, nextTask, requestRemedialTask, canContinue,
+    continueStage, stageLabel, acceptAndStart };
+}
+
+export function MobileLearningAction({ workspace }: { workspace: LearningWorkspace }) {
+  const { project, openingProject, busy, nextStage, taskQuery, show, openLearning, openTask } = workspace;
+  if (!project?.planning_enabled || openingProject || workspace.sidebar.visible) return null;
+  const pending = project.pending_plan.plan;
+  const stages = project.plan.stages;
+  const { acceptAndStart, continueStage, nextTask, canContinue, stageLabel, pendingDiagnostic, latestDiagnostic, generatePath } =
+    learningActions(workspace, project);
+  const viewPath = () => { show(pending ? 'proposal' : 'path'); openLearning(); };
+  const action = (label: string, run: () => void, title?: string) => (
+    <div className="um-mobile-topics scrollbar-none" role="group" aria-label={t('学习快捷入口')}>
+      <button type="button" disabled={busy} onClick={run} className="min-w-0 !shrink">
+        <ArrowRight size={16} className="shrink-0" />{label}{title && <span className="truncate">{title}</span>}
+      </button>
+      {run !== viewPath && <button type="button" onClick={viewPath}>{t('查看路径')}</button>}
+    </div>
+  );
+  if (pending) return stages?.length ? action(t('查看待确认路径'), viewPath)
+    : action(t('确认并开始'), acceptAndStart, pending.stages[0]?.title);
+  if (taskQuery.isError || (project.status !== 'active' && project.status !== 'preparing')) return null;
+  if (!stages?.length) {
+    if (pendingDiagnostic) return action(taskAction(pendingDiagnostic, '打开摸底小测'), () => openTask(pendingDiagnostic.id));
+    return latestDiagnostic ? action(t('生成学习路径'), () => generatePath(latestDiagnostic)) : null;
+  }
+  if (!canContinue || !nextStage) return null;
+  const label = nextTask?.status === 'ready' ? t('去作答')
+    : !nextTask && project.teaching_guidance?.status === 'start' ? t('开始学习') : stageLabel;
+  return action(label, continueStage, nextTask?.title || nextStage.title);
+}
+
 export function LearningPathCanvas({ workspace, messages, conversationId, onOpenKnowledgeGraph, onOpenKnowledgeIntake, onOpenBlock,
   onOpenSources, studyButton, mobileLessonTitle, onOpenChapters, growthStatus }: {
   workspace: LearningWorkspace; messages: Message[]; conversationId: string;
@@ -230,7 +312,7 @@ export function LearningPathCanvas({ workspace, messages, conversationId, onOpen
   growthStatus?: ReactNode;
 }) {
   const locale = useLocale();
-  const mobile = useIsMobile();
+  const mobile = workspace.mobile;
   const userId = useAuthStore(state => state.user?.id);
   const workbenchCitations = useContext(WorkbenchCitationContext);
   const { project, query, taskQuery, tasks, openingProject, busy, view, show, sidebar,
@@ -403,48 +485,22 @@ export function LearningPathCanvas({ workspace, messages, conversationId, onOpen
   };
   const stages = project.plan.stages || [];
   const visibleStages = proposal ? pending.stages : stages;
-  const activeTasks = tasks.filter(task => task.is_current !== false);
-  const diagnostics = tasks.filter(task => task.purpose === 'diagnostic' && (task.is_current !== false || task.exam_id));
+  const { activeTasks, pendingDiagnostic, latestDiagnostic, generatePath, nextFailure, nextTask,
+    requestRemedialTask, continueStage, canContinue, stageLabel, acceptAndStart } = learningActions(workspace, project);
   const assessed = tasks.filter(task => task.status !== 'unavailable' && task.exam_id && task.summary?.graded_count
     && (task.is_current !== false || (task.purpose === 'diagnostic' && !task.stage_id)));
-  const latestDiagnostic = [...diagnostics].reverse().find(task => task.is_current !== false && task.status === 'completed' && task.summary?.max_score);
-  const pendingDiagnostic = [...diagnostics].reverse().find(playableLearningTask);
   const startingTask = !pending && !stages.length ? pendingDiagnostic || latestDiagnostic : undefined;
   const submissions = tasks.filter(hasSubmittedAnswer).reverse();
   const otherSubmissions = submissions.filter(task => task.id !== startingTask?.id && !stages.some(stage => stage.id === task.stage_id));
   const plannedGoal = (proposal ? pending.goal : project.plan.goal) || project.instructions.trim();
   const goal = plannedGoal || project.name;
-  const generatePath = (task: LearningTask) => ask(t('根据我的摸底结果制定学习路径吧'), { task_id: task.id });
   const unassignedResources = project.resources.filter(resource => !stages.some(stage => stage.sources.includes(resource.id)));
-  const guidance = project.teaching_guidance;
-  const nextFailure = project.status === 'active' && guidance?.status === 'remediate' && guidance.stage_id === nextStage?.id
-    ? activeTasks.find(task => task.stage_id === guidance.stage_id && task.status === 'completed'
-      && task.id === (guidance.basis_task_id || guidance.task_id)) : undefined;
-  const nextTask = activeTasks.find(task => task.id === guidance?.task_id && task.stage_id === nextStage?.id && playableLearningTask(task));
-  const needsCheck = guidance?.status === 'recheck' || guidance?.status === 'remediate';
-  const nextTaskIsRemedial = nextTask && (nextFailure || nextTask.purpose === 'recheck' || nextTask.source_task_id);
   const state = (stage: LearningStage): StageState => {
     if (proposal) return 'upcoming';
     if (completedStages.has(stage.id)) return 'passed';
     if (nextFailure?.stage_id === stage.id) return 'remediate';
     if (stage.id === nextStage?.id && project.status === 'active') return 'current';
     return 'upcoming';
-  };
-  const requestRemedialTask = (stage: LearningStage, failedTask: LearningTask) => ask(
-    t('帮我复盘「{0}」刚做错的题，并出一道新的补救题再测一次', { 0: stage.title }),
-    { task_id: failedTask.id, stage_id: stage.id });
-  const continueStage = async () => {
-    if (!nextStage) return;
-    if (nextTask) {
-      if (project.current_stage !== nextTask.stage_id && !(await act('focus', { task_id: nextTask.id }))) return;
-      openTask(nextTask.id);
-    } else if (nextFailure) {
-      requestRemedialTask(nextStage, nextFailure);
-    } else if (needsCheck) {
-      ask(t('请根据上次作答，换一道题让我独立复测。'), { stage_id: nextStage.id, task_id: guidance?.basis_task_id });
-    } else {
-      ask(t('帮我开始「{0}」这一阶段的学习', { 0: nextStage.title }), { stage_id: nextStage.id });
-    }
   };
   const serverNow = project.server_time ? Date.parse(project.server_time) : Number.NaN;
   const now = Number.isFinite(serverNow) ? serverNow : fallbackNow;
@@ -459,10 +515,9 @@ export function LearningPathCanvas({ workspace, messages, conversationId, onOpen
   const task = tasks.find(item => item.id === taskId);
   const loadingTasks = project.planning_enabled && taskQuery.isPending;
   const report = view.kind === 'report';
+  const startOnAccept = mobile && !stages.length;
   const statusLabel = proposal ? '待确认' : project.status === 'completed' ? '已结项'
     : report ? '待结项' : project.status === 'active' ? '学习中' : project.status === 'paused' ? '已暂停' : '准备中';
-  const taskAction = (task: LearningTask, readyLabel: string) =>
-    t(task.status === 'processing' || task.status === 'partial' || task.status === 'failed' ? taskActions[task.status] : readyLabel);
 
   return <section className="um-path-canvas" aria-label={t('学习路径画布')}>
     <div className="um-path-scroll" ref={scroll}>
@@ -475,6 +530,9 @@ export function LearningPathCanvas({ workspace, messages, conversationId, onOpen
           taskQuery.isError ? <p role="alert">{t('任务暂时无法读取。')} <button onClick={() => void taskQuery.refetch()}>{t('重试')}</button></p> : <p>{t('这项任务已不可用。')}</p>}
         {task?.purpose === 'diagnostic' && task.status === 'completed' && project.status === 'preparing' && !pending &&
           <button className="um-agent-button um-agent-button-primary" onClick={() => generatePath(task)}>{t('生成学习路径')}<ArrowRight size={16} /></button>}
+        {mobile && task?.status === 'completed' && task.purpose !== 'diagnostic' && !pending
+          && canContinue && task.id !== nextFailure?.id && !loadingTasks && !taskQuery.isError &&
+          <button className="um-agent-button um-agent-button-primary" disabled={busy} onClick={() => void continueStage()}>{stageLabel}<ArrowRight size={16} /></button>}
         {allDone && <button className="um-agent-button um-agent-button-primary" onClick={() => show('report')}>{t('查看学习成果报告')}<ArrowRight size={16} /></button>}
       </> : view.kind === 'knowledge' ?
         <LearningKnowledgeView project={project} selected={node} onSelect={selectNode} tasks={tasks} tasksLoading={loadingTasks} onStudy={ask} onTask={openTask}
@@ -658,15 +716,15 @@ export function LearningPathCanvas({ workspace, messages, conversationId, onOpen
           <button className="um-agent-button um-agent-button-primary" disabled={busy || loadingTasks || taskQuery.isError} onClick={() => void act('complete', { review_at: reviewAt })}>{t(allDone ? '确认结项' : '确认结束学习')}<Check size={16} /></button>}
         <button className="um-agent-button" onClick={() => show('path')}>{t(project.status === 'completed' ? '回看路径明细' : '返回路径视图')}</button>
       </> : proposal ? <>
-        <button className="um-agent-button um-agent-button-primary" disabled={busy} onClick={() => void act('accept')}>{t(stages.length ? '采用调整' : '采用这条路径')}<ArrowRight size={16} /></button>
+        <button className="um-agent-button um-agent-button-primary" disabled={busy} onClick={() => void (startOnAccept ? acceptAndStart() : act('accept'))}>
+          {t(startOnAccept ? '确认并开始' : stages.length ? '采用调整' : '采用这条路径')}<ArrowRight size={16} /></button>
         <button className="um-agent-button" onClick={() => prefill(t('我想微调一下学习路径：'))}>{t('微调路径')}</button>
         {!!stages.length && <button className="um-agent-button" disabled={busy} onClick={() => void act('reject')}>{t('保留原安排')}</button>}
       </> : pending ? <button className="um-agent-button um-agent-button-primary" onClick={() => show('proposal')}>{t('查看待确认路径')}<ArrowRight size={16} /></button>
         : project.status === 'completed' || allDone ? <button className="um-agent-button um-agent-button-primary" onClick={() => show('report')}>{t('查看学习成果报告')}<ArrowRight size={16} /></button>
         : project.status === 'paused' ? <button className="um-agent-button um-agent-button-primary" disabled={busy} onClick={() => void act('resume')}>{t('恢复学习')}<ArrowRight size={16} /></button>
         : nextStage ? <button className="um-agent-button um-agent-button-primary" disabled={busy || loadingTasks || taskQuery.isError} onClick={() => void continueStage()}>
-          {nextTask ? taskAction(nextTask, nextTaskIsRemedial ? '打开巩固练习' : '打开当前练习')
-            : t(nextFailure ? '复盘并换题再测' : needsCheck ? '换题独立复测' : '开始本阶段学习')}<ArrowRight size={16} /></button>
+          {stageLabel}<ArrowRight size={16} /></button>
         : pendingDiagnostic ? <button className="um-agent-button um-agent-button-primary" onClick={() => openTask(pendingDiagnostic.id)}>{taskAction(pendingDiagnostic, '打开摸底小测')}<ArrowRight size={16} /></button>
         : latestDiagnostic ? <button className="um-agent-button um-agent-button-primary" onClick={() => generatePath(latestDiagnostic)}>{t('生成学习路径')}<ArrowRight size={16} /></button>
         : <button className="um-agent-button um-agent-button-primary" disabled={!!plannedGoal && (loadingTasks || taskQuery.isError)} onClick={() => plannedGoal
