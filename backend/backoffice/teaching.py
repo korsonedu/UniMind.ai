@@ -346,12 +346,14 @@ def require_confirmation(data):
 def review(request, data):
     require_confirmation(data)
     task = task_object(request, data, True)
+    action = serializers.ChoiceField(choices=['approve', 'reject']).run_validation(data.get('action'))
     if task.status in ['completed', 'cancelled']:
+        if (task.status == 'completed') != (action == 'approve'):
+            raise serializers.ValidationError('任务已按另一审核决定结案，请刷新后核对。')
         request.backoffice_no_change = True
         return {'id': task.pk, 'status': task.status, 'saved': (task.result or {}).get('saved', 0)}
     if task.status != 'review':
         raise serializers.ValidationError('该任务尚未进入人工审核。')
-    action = serializers.ChoiceField(choices=['approve', 'reject']).run_validation(data.get('action'))
     if action == 'approve':
         source = (task.result or {}).get('questions') or []
         indices = serializers.ListField(child=serializers.IntegerField(min_value=0), min_length=1).run_validation(data.get('question_indices'))

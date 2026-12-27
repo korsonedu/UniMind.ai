@@ -36,6 +36,7 @@ interface User {
   username: string;
   email?: string;
   has_password?: boolean;
+  email_verified?: boolean;
   nickname: string;
   role: 'student' | 'admin';
   avatar_url: string;

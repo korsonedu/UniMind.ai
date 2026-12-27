@@ -15,7 +15,8 @@ export function QuestionBankProgress({ bank }: { bank: ProjectQuestionBankSummar
   const status = parsing ? t('解析中 {0}/{1}', { 0: bank.processed_units, 1: bank.total_units })
     : partial ? t('部分完成 · {0}/{1}', { 0: bank.processed_units, 1: bank.total_units })
     : bank.status === 'failed' ? t('失败')
-    : t('{0} 题 · 正确率 {1}%', { 0: bank.question_count, 1: accuracyPercent(bank.correct_count, bank.answered_count) });
+    : bank.correct_count + bank.wrong_count === 0 ? t('{0} 题', { 0: bank.question_count })
+    : t('{0} 题 · 正确率 {1}%', { 0: bank.question_count, 1: accuracyPercent(bank.correct_count, bank.correct_count + bank.wrong_count) });
 
   return <div className="qbank-progress" role="status">
     <span className="qbank-badge" data-tone={bank.status === 'failed' ? 'wrong' : partial ? 'warning' : undefined}>{status}</span>

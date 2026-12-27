@@ -34,21 +34,23 @@ def rebuild_subject_edges(subject: str, institution=None, dry_run: bool = False)
 
     edge_filter = {
         'source_type': 'tree',
-        'source_id__in': kp_ids,
     }
+    incident = models.Q(source_id__in=kp_ids) | models.Q(target_id__in=kp_ids)
     if institution:
         edge_filter['institution'] = institution
 
-    old_count = KnowledgeEdge.objects.filter(**edge_filter).count()
+    old_count = KnowledgeEdge.objects.filter(incident, **edge_filter).count()
 
     if not dry_run:
-        KnowledgeEdge.objects.filter(**edge_filter).delete()
+        KnowledgeEdge.objects.filter(incident, **edge_filter).delete()
 
     # 收集父子关系
+    institutions = {}
     parent_of = {}  # kp_id → parent_id
     children_of = {}  # parent_id → [child_id, ...]
     for kp in KnowledgePoint.objects.filter(**kp_filter).select_related('parent'):
-        if kp.parent_id:
+        if kp.parent_id and kp.parent.institution_id == kp.institution_id:
+            institutions[kp.id] = kp.institution_id
             parent_of[kp.id] = kp.parent_id
             children_of.setdefault(kp.parent_id, []).append(kp.id)
 
@@ -60,12 +62,12 @@ def rebuild_subject_edges(subject: str, institution=None, dry_run: bool = False)
             KnowledgeEdge(
                 source_id=child_id, target_id=parent_id,
                 edge_type='contains', weight=0.8,
-                source_type='tree', institution=institution,
+                source_type='tree', institution_id=institutions[child_id],
             ),
             KnowledgeEdge(
                 source_id=parent_id, target_id=child_id,
                 edge_type='contains', weight=0.8,
-                source_type='tree', institution=institution,
+                source_type='tree', institution_id=institutions[child_id],
             ),
         ])
 
@@ -80,7 +82,7 @@ def rebuild_subject_edges(subject: str, institution=None, dry_run: bool = False)
                 source_id=edge.source_id,
                 target_id=edge.target_id,
                 edge_type=edge.edge_type,
-                institution=institution,
+                institution_id=edge.institution_id,
                 defaults={
                     'weight': edge.weight,
                     'source_type': edge.source_type,

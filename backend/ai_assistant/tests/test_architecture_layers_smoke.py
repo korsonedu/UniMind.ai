@@ -219,6 +219,27 @@ def test_service_modules_do_not_import_each_other_in_both_directions():
     assert not sorted((a, b) for a, b in edges if a < b and (b, a) in edges)
 
 
+def test_upward_service_imports_do_not_grow():
+    from collections import Counter
+
+    root = Path(__file__).resolve().parents[1] / 'services'
+    layers = ['facts', 'state', 'decision', 'views']
+    limits = Counter({('facts', 'state'): 24, ('facts', 'decision'): 4,
+                      ('state', 'decision'): 9, ('decision', 'views'): 3})
+    actual = Counter()
+    for index, layer in enumerate(layers):
+        for path in (root / layer).rglob('*.py'):
+            for node in ast.walk(ast.parse(path.read_bytes())):
+                if not isinstance(node, ast.ImportFrom) or not (node.module or '').startswith('ai_assistant.services.'):
+                    continue
+                target = node.module.split('.')[2]
+                if path.name == 'learning_recall.py' and node.module == 'ai_assistant.services.views.recall_projection':
+                    continue  # Compatibility facade, covered separately.
+                if target in layers[index + 1:]:
+                    actual[layer, target] += 1
+    assert not (actual - limits)
+
+
 def test_service_rules_do_not_import_http_views():
     services = Path(__file__).resolve().parents[1] / 'services'
     for path in services.rglob('*.py'):

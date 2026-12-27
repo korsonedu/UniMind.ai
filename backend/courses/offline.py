@@ -27,7 +27,7 @@ GRANT_SALT = 'courses.offline-video'
 
 
 def video_version(course):
-    return hashlib.sha256(f'{course.video_file.name}:{course.updated_at.isoformat()}'.encode()).hexdigest()
+    return hashlib.sha256(f'{course.pk}:{course.video_file.name}'.encode()).hexdigest()
 
 
 class VideoUnavailable(APIException):
@@ -152,7 +152,9 @@ class OfflineProgressView(VideoProgressUpdateView):
         course = visible_courses(request).filter(pk=pk).first()
         if not course or not course.video_file:
             return reject('access_revoked', '课程不可访问。', 404)
-        if data['version'] != grant['version'] or data['version'] != video_version(course):
+        # Honor pre-upgrade grants through their existing upload grace if the course is unchanged.
+        previous = hashlib.sha256(f'{course.video_file.name}:{course.updated_at.isoformat()}'.encode()).hexdigest()
+        if data['version'] != grant['version'] or data['version'] not in (video_version(course), previous):
             return reject('version_changed', '课程视频已更新。', 409)
         now = timezone.now().timestamp()
         # A fixed seven-day upload grace only accepts viewing within the original grant.

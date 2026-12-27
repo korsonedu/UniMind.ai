@@ -33,6 +33,8 @@ def record_trajectory_async(
 
     try:
         trajectory = AITrajectory.objects.create(
+            outcome_metrics={'answer_message_id': messages[-1].get('message_id')}
+            if messages and isinstance(messages[-1], dict) else {},
             user_id=user_id,
             bot_id=bot_id,
             conversation_id=conversation_id,
@@ -101,7 +103,7 @@ def dispatch_pending_memory_extractions():
     from .models import PendingMemoryExtraction
     from .services.ulr_memory import publish_memory_extraction
 
-    ids = list(PendingMemoryExtraction.objects.filter(dispatch_after__lte=timezone.now())
+    ids = list(PendingMemoryExtraction.objects.filter(dispatch_after__lte=timezone.now(), attempts__lt=3)
                .order_by('dispatch_after', 'pk').values_list('pk', flat=True)[:50])
     return sum(publish_memory_extraction(job_id) for job_id in ids)
 
@@ -112,7 +114,7 @@ def dispatch_pending_conversation_titles():
     from .models import PendingConversationTitle
     from .services.title_generator import publish_conversation_title
 
-    ids = list(PendingConversationTitle.objects.filter(dispatch_after__lte=timezone.now())
+    ids = list(PendingConversationTitle.objects.filter(dispatch_after__lte=timezone.now(), attempts__lt=3)
                .order_by('dispatch_after', 'pk').values_list('pk', flat=True)[:50])
     return sum(publish_conversation_title(job_id) for job_id in ids)
 
@@ -673,10 +675,9 @@ def pre_grade_single_question(session_id: str, question_id: int, user_answer: st
     from ai_assistant.services.memory_system import MemorySystem
     from quizzes.models import Question
     from core.utils import get_content_institution_id
-    from ai_assistant.services.practice import practice_grade_cache_key
+    from ai_assistant.services.practice import matches_grading_version, practice_grade_cache_key
 
     User = get_user_model()
-    cache_key = practice_grade_cache_key(session_id, question_id, user_answer)
 
     try:
         session = cache.get(f'practice:session:{session_id}')
@@ -684,6 +685,11 @@ def pre_grade_single_question(session_id: str, question_id: int, user_answer: st
             return
         user = User.objects.get(id=user_id, is_active=True)
         question = Question.objects.get(id=question_id, institution_id=get_content_institution_id(user))
+        if not matches_grading_version(session, question):
+            return
+        cache_key = practice_grade_cache_key(session_id, question, user_answer)
+        if cache.get(cache_key) is not None:
+            return
         ai = AIService()
 
         result = GradingEngine.grade(
@@ -700,7 +706,7 @@ def pre_grade_single_question(session_id: str, question_id: int, user_answer: st
         )
 
         cached = {
-            'score': result.get('score', 0),
+            'score': result['score'],
             'max_score': question.get_max_score(),
             'is_correct': result.get('is_correct', False),
             'feedback': result.get('feedback', ''),
@@ -710,13 +716,12 @@ def pre_grade_single_question(session_id: str, question_id: int, user_answer: st
             'kp_name': question.knowledge_point.name if question.knowledge_point else '',
             'kp_id': question.knowledge_point_id,
         }
-        cache.set(cache_key, cached, timeout=1800)  # 30min
+        cache.add(cache_key, cached, timeout=1800)  # 30min
         logger.info("pre_grade: session=%s qid=%d cached", session_id, question_id)
 
     except Exception as exc:
         logger.warning("pre_grade failed session=%s qid=%d: %s", session_id, question_id, exc)
-        # 缓存错误标记，submit 时 fallback 到同步批改
-        cache.set(cache_key, {'_error': str(exc)}, timeout=300)
+        # A miss falls back to grading on submit. Never replace another worker’s success.
 
 
 @shared_task(ignore_result=True, soft_time_limit=5100, time_limit=5400)

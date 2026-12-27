@@ -75,8 +75,12 @@ def prepare_diagnostic(user, source=None):
     questions = generate_diagnostic_questions(get_content_institution_id(user))
     if not questions:
         return {'error': '暂无可用诊断题，请联系管理员补充题库。'}
-    payload = draft(user, 'diagnostic', {'question_ids': [row['id'] for row in questions]}, source)
+    payload = draft(user, 'diagnostic', {
+        'question_ids': [row['id'] for row in questions],
+        'versions': {str(row['id']): row['version'] for row in questions},
+    }, source)
     payload.pop('question_ids')
+    payload.pop('versions')
     payload.update(questions=questions, time_limit_seconds=DIAGNOSTIC_TIME_LIMIT_SECONDS)
     return {'question_count': len(questions), 'message': '诊断题已准备，请学生在卡片内自行作答并确认提交。',
             'visual': {'type': 'diagnostic_quiz', 'payload': payload}}
@@ -125,6 +129,12 @@ def confirm(user, data):
                 raise Conflict('原提问未完成或已删除，请重新准备草稿。')
         if actor.has_completed_initial_assessment:
             raise Conflict('首次诊断已完成，请到诊断页重新评估。')
+        versions = claims.get('versions', {})
+        for row in answers:
+            version = versions.get(str(row['question']['id']))
+            if not version:
+                raise Conflict('诊断卡片已失效，请让小宇重新准备。')
+            row['question']['version'] = version
         results, scores = grade_diagnostic_answers(answers, user=user)
         initialize_memorix_from_diagnostic(actor, scores, results)
         actor.has_completed_initial_assessment = True

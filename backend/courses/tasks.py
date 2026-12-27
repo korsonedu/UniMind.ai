@@ -7,7 +7,7 @@ logger = logging.getLogger(__name__)
 # 长视频转录实测：56 分钟视频 ≈ 428s（314 chunks × GLM ASR 串行调用）。
 # 660s 硬超时会导致 78 分钟视频卡边被杀（SIGKILL 无清理，transcript 永久卡 processing）。
 @shared_task(bind=True, max_retries=2, default_retry_delay=30, soft_time_limit=5100, time_limit=5400)
-def transcribe_course_task(self, course_id: int, force: bool = False):
+def transcribe_course_task(self, course_id: int, force: bool = False, expected=None):
     from courses.models import Course
     from courses.services.ai_course_service import AICourseService
 
@@ -15,7 +15,9 @@ def transcribe_course_task(self, course_id: int, force: bool = False):
     if not course:
         return None
     try:
-        AICourseService().transcribe_video(course, force=force)
+        if force and expected is None:
+            return None
+        AICourseService().transcribe_video(course, force=force, expected=expected)
     except Exception as exc:
         logger.exception("Celery transcription failed for course %s", course_id)
         raise self.retry(exc=exc)

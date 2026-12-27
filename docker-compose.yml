@@ -41,7 +41,11 @@ services:
     build: .
     restart: unless-stopped
     env_file: .env
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     environment:
+      # Linux hosts must expose the model to the Docker bridge or set a reachable endpoint.
+      AI_EMBEDDING_BASE_URL: ${AI_EMBEDDING_BASE_URL:-http://host.docker.internal:8012/v1}
       DB_HOST: db
       DB_PORT: 5432
       REDIS_URL: redis://:${REDIS_PASSWORD:-}@redis:6379/0
@@ -67,12 +71,16 @@ services:
     build: .
     restart: unless-stopped
     env_file: .env
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     environment:
+      # Linux hosts must expose the model to the Docker bridge or set a reachable endpoint.
+      AI_EMBEDDING_BASE_URL: ${AI_EMBEDDING_BASE_URL:-http://host.docker.internal:8012/v1}
       DB_HOST: db
       DB_PORT: 5432
       REDIS_URL: redis://:${REDIS_PASSWORD:-}@redis:6379/0
       CACHE_REDIS_URL: redis://:${REDIS_PASSWORD:-}@redis:6379/1
-    command: celery -A school_system worker -l info --concurrency=4
+    command: celery -A school_system worker -l info -Q default,low_priority --concurrency=3
     healthcheck:
       disable: true
     depends_on:
@@ -83,6 +91,11 @@ services:
     volumes:
       - media:/app/backend/media
       - ./backend/logs:/app/backend/logs
+
+  celery-interactive:
+    extends:
+      service: celery
+    command: celery -A school_system worker -l info -Q high_priority --concurrency=1
 
   # ── Celery Beat (定时任务) ──
   celery-beat:

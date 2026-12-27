@@ -41,7 +41,7 @@ def markdown(note, paths, files):
         return quote(posixpath.relpath(target, posixpath.dirname(files[note.pk]))) if target else match.group(0)
 
     content = rewrite_note_links(note.content, replace)
-    tags = list(note.tags.values_list('name', flat=True))
+    tags = [tag.name for tag in note.tags.all()]
     return ('---\ntitle: ' + json.dumps(note.title, ensure_ascii=False)
             + '\ntags: ' + json.dumps(tags, ensure_ascii=False)
             + '\nnotebook: ' + json.dumps(paths.get(note.notebook_id, ''), ensure_ascii=False)

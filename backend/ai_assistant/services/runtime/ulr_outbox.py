@@ -5,7 +5,7 @@ from datetime import timedelta
 from threading import BoundedSemaphore
 
 from django.db import connections, transaction
-from django.db.models import Q
+from django.db.models import F, Q
 from django.utils import timezone
 from kombu.exceptions import OperationalError
 
@@ -44,7 +44,7 @@ def publish_job(jobs, send):
     now = timezone.now()
     # Keep a durable record even after the broker acknowledges the message.
     claimed_until = now + _RECOVERY_DELAY
-    if not jobs.filter(dispatch_after__lte=now).update(dispatch_after=claimed_until):
+    if not jobs.filter(dispatch_after__lte=now, attempts__lt=3).update(dispatch_after=claimed_until):
         return False
     claimed = jobs.filter(dispatch_after=claimed_until)
     job = claimed.first()
@@ -57,13 +57,16 @@ def publish_job(jobs, send):
         claimed.update(dispatch_after=timezone.now())
         logger.warning('Could not queue %s job %s', job._meta.model_name, job.pk)
         return False
+    except Exception as exc:
+        claimed.update(attempts=F('attempts') + 1, last_error=type(exc).__name__[:200])
+        raise
     return True
 
 
 def consume_job(jobs, work, *, retry_provider_failure=False):
     now = timezone.now()
     running_until = now + _RECOVERY_DELAY
-    if not jobs.filter(Q(running_until__isnull=True) | Q(running_until__lte=now)).update(
+    if not jobs.filter(attempts__lt=3).filter(Q(running_until__isnull=True) | Q(running_until__lte=now)).update(
             running_until=running_until, dispatch_after=running_until):
         return None
     claimed = jobs.filter(running_until=running_until)
@@ -78,6 +81,10 @@ def consume_job(jobs, work, *, retry_provider_failure=False):
             return None
         # A rejected model response ends this attempt. An interrupted worker leaves a claim to recover.
         claimed.delete()
+        raise
+    except Exception as exc:
+        claimed.update(attempts=F('attempts') + 1, last_error=type(exc).__name__[:200],
+                       running_until=None, dispatch_after=timezone.now() + _RECOVERY_DELAY)
         raise
     claimed.delete()
     return result

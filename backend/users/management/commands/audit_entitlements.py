@@ -27,8 +27,18 @@ class Command(BaseCommand):
             references = actions[operation, pk] + actions['students.status.save', user] + actions['students.access.save', user]
             self.stdout.write(f'{kind} {pk} 账号 {user} {issue} 管理日志 {sorted(set(references))}')
 
+        from users.models import User
+        for pk in User.objects.filter(email_verified=False, password__startswith='!', is_active=True,
+                                      workspace_learner__isnull=True).exclude(email='').values_list('pk', flat=True):
+            report('账号', pk, pk, '旧账号原邮箱待补验，未设置密码')
         orders = Order.objects.select_related('user', 'learning_grant', 'ai_addon_grant')
-        for order in orders.iterator():
+        from users.learning import is_course_student
+        from users.feature_access import learning_features
+        for order in orders.prefetch_related('transactions').iterator(chunk_size=200):
+            states = {item.status for item in order.transactions.all()}
+            if ('success' in states and order.status not in ('paid', 'refunded')) or (
+                    'refund' in states and order.status != 'refunded'):
+                report('订单', order.pk, order.user_id, '收款或退款流水与订单状态不一致，请人工核对')
             addon = order.plan == 'ai_addon'
             grant = getattr(order, 'ai_addon_grant' if addon else 'learning_grant', None)
             if not grant:
@@ -45,6 +55,11 @@ class Command(BaseCommand):
                 report('订单', order.pk, order.user_id, '非已付订单仍在授权期内')
             if order.status == 'paid' and (getattr(grant, 'revoked', False) or not order.user.is_active):
                 report('授权', grant.pk, order.user_id, f'订单 {order.pk} 已付，授权撤销或账号停用', 'grants.revoke')
+            if not addon and current and order.status == 'paid':
+                features = learning_features(order.user)
+                if not is_course_student(order.user) or 'quiz.exam' not in features:
+                    reason = '学员身份或批次未生效' if not is_course_student(order.user) else '习题训练被限制'
+                    report('授权', grant.pk, order.user_id, f'订单 {order.pk} 已付，{reason}', 'grants.revoke')
             if addon and grant.used_calls > grant.ai_calls:
                 report('加量包', grant.pk, order.user_id, '使用量超出包额度')
         for grant in LearningGrant.objects.filter(order__isnull=True).iterator():

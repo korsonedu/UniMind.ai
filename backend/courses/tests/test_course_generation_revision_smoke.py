@@ -62,10 +62,10 @@ def test_revised_transcript_does_not_publish_a_late_outline(course_source):
 
     with patch('ai_engine.service.AIEngine.call_provider', side_effect=model) as provider:
         generate_outline_task.run(course.pk)
-        assert list(outline.items.values_list('title', flat=True)) == ['原有大纲']
-        outline.refresh_from_db()
-        assert outline.status == 'pending'
+        assert not CourseOutline.objects.filter(course=course).exists()
+        assert not OutlineItem.objects.filter(outline_id=outline.pk).exists()
         generate_outline_task.run(course.pk)
+        outline = CourseOutline.objects.get(course=course, status='completed')
         assert list(outline.items.values_list('title', flat=True)) == ['按新讲稿生成的大纲']
         assert not PendingCourseQuestions.objects.exists()
     assert provider.call_count == 2

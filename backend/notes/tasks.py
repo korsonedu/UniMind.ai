@@ -55,6 +55,28 @@ def understand_user_notes(user_id, epoch, after_id=0):
         enqueue(understand_user_notes, user_id, epoch, notes[-1].pk, countdown=20)
 
 
+@shared_task
+def recover_note_understandings():
+    from django.core.cache import cache
+    from django.db.models import F, Q
+
+    cursor = 'notes:recovery:last-id'
+
+    stale = timezone.now() - timedelta(minutes=5)
+    notes = Note.objects.filter(user__noteaisettings__enabled=True, deleted_at__isnull=True).filter(
+        Q(understanding__isnull=True) | ~Q(understanding__epoch=F('user__noteaisettings__epoch'))
+        | ~Q(understanding__version=F('version'))
+        | Q(understanding__status__in=['pending', 'failed'], understanding__attempts__lt=3, updated_at__lt=stale)
+        | Q(understanding__status='processing', understanding__started_at__lt=stale)
+    ).select_related('user').order_by('pk')
+    batch = list(notes.filter(pk__gt=cache.get(cursor, 0))[:100])
+    # Advance even when an earlier note is currently inaccessible.
+    cache.set(cursor, batch[-1].pk if len(batch) == 100 else 0, timeout=3600)
+    for note in batch:
+        if xiaoyu_bot(note.user):
+            schedule_note(note)
+
+
 def current_locked(note_id, version, epoch, signature):
     note = Note.objects.select_for_update().filter(pk=note_id, version=version, deleted_at__isnull=True).select_related('user').first()
     if not note or content_signature(note) != signature:

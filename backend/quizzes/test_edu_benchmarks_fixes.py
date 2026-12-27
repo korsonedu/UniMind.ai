@@ -10,6 +10,29 @@ from quizzes.services.irt_estimator import IRTEstimator, ItemEstimate
 from quizzes.services.misconception_diagnosis import MisconceptionDiagnoser, MisconceptionEntry
 
 
+@pytest.mark.django_db
+def test_field_update_preserves_other_parameters(monkeypatch):
+    from quizzes.memorix import field
+    from quizzes.models import MemorixFieldConfig
+    from users.models import Institution
+    monkeypatch.setattr(field, '_get_redis', lambda: None)
+    institution = Institution.objects.create(name='测试', slug='field-update')
+    config = MemorixFieldConfig.objects.create(institution=institution, beta_e=.01, beta_a=1, eta=.05)
+    field.set_field_params(institution.pk, {'decay': .04})
+    config.refresh_from_db()
+    assert (config.decay, config.beta_e, config.beta_a, config.eta) == (.04, .01, 1, .05)
+
+
+def test_replay_defers_same_exam_and_late_feedback():
+    from quizzes.memorix.mastery import replay_attempts
+    from unittest.mock import Mock
+
+    model = Mock()
+    sequence = [(1, (1,), 0, 10, 30), (2, (1,), 1, 15, 15), (3, (1,), 0, 15, 25),
+                (4, (1,), 1, 20, 40), (5, (1,), 1, 35, 42)]
+    assert [model.update_question.call_count for _ in replay_attempts(model, sequence)] == [0, 0, 0, 1, 3]
+
+
 def test_irt_estimate_user_ability_distinguishes_hard_vs_easy_items():
     items = {
         1: ItemEstimate(1.5, -2.0, 0.1, 100),  # easy

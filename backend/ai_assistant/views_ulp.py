@@ -309,7 +309,9 @@ class TeachingView(APIView):
                 project, current = load(lock=True)
                 event = commit_teaching(project, state, current, data, plan, reservation.request_id, submitted_at)
                 response = connected(project, current) if bot_id else None
-                confirm_ai_call(reservation)
+                confirmed = confirm_ai_call(reservation)
+                if confirmed.status != 'succeeded' or confirmed.attempt_id != reservation.attempt_id:
+                    raise LearningConflict('本轮额度预留已失效，请重新提交。')
         except Exception:
             release_ai_call(reservation)
             raise

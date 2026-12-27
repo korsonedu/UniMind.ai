@@ -111,6 +111,14 @@ def test_offline_grant_interval_version_and_late_upload(auth_client, user, offli
     future = timezone.now() + timedelta(days=2)
     with patch('django.utils.timezone.now', return_value=future):
         assert auth_client.post(url, body, format='json').status_code == 200
+    from core.models import DailyPlatformStats
+    from core.tasks import aggregate_daily_platform_stats
+    occurred = timezone.localdate(timezone.datetime.fromisoformat(body['ended_at']))
+    snapshot = DailyPlatformStats.objects.create(date=occurred)
+    with patch('django.utils.timezone.now', return_value=future + timedelta(days=1)):
+        aggregate_daily_platform_stats()
+    snapshot.refresh_from_db()
+    assert (snapshot.course_views, snapshot.course_completions, snapshot.dau) == (1, 1, 1)
     with patch('django.utils.timezone.now', return_value=future + timedelta(days=7)):
         response = auth_client.post(url, body, format='json')
         assert response.data['code'] == 'grant_expired'
@@ -118,5 +126,9 @@ def test_offline_grant_interval_version_and_late_upload(auth_client, user, offli
             'ended_at': timezone.datetime.fromtimestamp(grant['expires_at'] + 1, tz=timezone.get_default_timezone()).isoformat()}
     assert auth_client.post(url, body, format='json').data['code'] == 'invalid_interval'
     course.title = 'changed video metadata'
+    course.save()
+    assert auth_client.post(url, original, format='json').data['duplicate']
+    from django.core.files.uploadedfile import SimpleUploadedFile
+    course.video_file = SimpleUploadedFile('offline.mp4', b'replacement video')
     course.save()
     assert auth_client.post(url, original, format='json').data['code'] == 'version_changed'

@@ -30,7 +30,9 @@ def process_course(self, link_id):
     from rest_framework import serializers
     with transaction.atomic():
         link = WorkspaceCourse.objects.select_for_update().select_related('course').get(pk=link_id)
-        if link.processing_status == 'completed' and link.transcript_revision == link.course.transcript.revision:
+        if (link.processing_status == 'completed' and link.knowledge and getattr(link.course, 'transcript', None)
+                and link.course.transcript.asr_status == 'completed'
+                and link.transcript_revision == link.course.transcript.revision):
             return
         if link.processing_status == 'processing' and link.updated_at > timezone.now() - timedelta(seconds=5400):
             return
@@ -46,19 +48,18 @@ def process_course(self, link_id):
             raise ValueError('ASR not completed')
         segments = list(transcript.segments.order_by('index').values('id', 'start_time', 'text'))
         source_revision = transcript.revision
-        text = '\n'.join(f"[{s['id']}|{s['start_time']}] {s['text']}" for s in segments)
-        # Bound each model request; long courses are processed by contiguous transcript batches.
-        batches, current = [], ''
-        for line in text.splitlines():
+        batches, current, ids = [], '', set()
+        for segment in segments:
+            line = f"[{segment['id']}|{segment['start_time']}] {segment['text']}\n"
             if len(current) + len(line) > 18000 and current:
-                batches.append(current)
-                current = ''
-            current += line + '\n'
+                batches.append((current, ids))
+                current, ids = '', set()
+            current += line
+            ids.add(segment['id'])
         if current:
-            batches.append(current)
+            batches.append((current, ids))
         topics = []
-        valid_ids = {s['id'] for s in segments}
-        for batch in batches:
+        for batch, valid_ids in batches:
             prompt = AIService.format_template(AIService.get_template('courses', 'workspace_knowledge_prompt.txt'), transcript_text=batch)
             result = AIService.structured_output(system_prompt='', user_prompt=prompt, schema=SCHEMA,
                 tool_name='submit_course_knowledge', tool_description='提交基于讲稿的课程知识结构',

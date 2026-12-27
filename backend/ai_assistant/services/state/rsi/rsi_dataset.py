@@ -102,7 +102,7 @@ def ulp_replay(project, cutoff_at):
     rooms = set(Conversation.objects.filter(project=project, user=project.user).values_list('conversation_id', flat=True))
     rows = []
     for build in project.knowledge_tree_builds.filter(created_by=project.user, status__in=['COMPLETED', 'STREAMING']):
-        unit = f'ulp-live:{build.pk}:{build.version}'
+        unit = f"ulp-live:{build.pk}:{build.checkpoint.get('teaching_version', build.version)}"
         events = teaching_events(project, unit).filter(content__action='teach', created_at__lte=cutoff).select_related('message')
         ready = set(build.blocks.filter(materialization_status='ready').values_list('pk', flat=True))
         _, scope = teaching_source_scope(project, build, ready)

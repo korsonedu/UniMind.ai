@@ -104,8 +104,8 @@ def complete(request, data):
     store = bucket()
     request.backoffice_rollback = lambda: cleanup_upload(store, value['key'], value['upload'])
     if value['field'] == 'video_file' and (
-        VideoTranscript.objects.filter(course=course, asr_status__in=['pending', 'processing']).exists()
-        or CourseOutline.objects.filter(course=course, status='generating').exists()
+        any(row.busy for row in VideoTranscript.objects.select_for_update().filter(course=course))
+        or CourseOutline.objects.filter(course=course, status='generating', updated_at__gt=timezone.now() - CourseOutline.GENERATION_LEASE).exists()
     ):
         raise serializers.ValidationError('当前视频仍在处理中，请处理完成后再替换。')
     try:
@@ -139,6 +139,7 @@ def complete(request, data):
         **({'is_published': False} if value['field'] == 'video_file' else {})})
     delete_files_after_commit([old_file])
     if value['field'] == 'video_file':
+        course.progress_records.update(last_position=0, duration=0, is_finished=False, updated_at=timezone.now())
         VideoTranscript.objects.filter(course=course).delete()
         CourseOutline.objects.filter(course=course).delete()
         course.video_questions.update(is_active=False)

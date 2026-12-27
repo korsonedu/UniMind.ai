@@ -414,9 +414,10 @@ RUN_DIAGNOSTIC_SCHEMA = {
                 "type": "object",
                 "properties": {
                     "question_id": {"type": "integer", "description": "题目ID"},
+                    "version": {"type": "string", "description": "发题时返回的版本"},
                     "answer": {"type": "string", "description": "学生答案（选项字母或文本）"},
                 },
-                "required": ["question_id", "answer"],
+                "required": ["question_id", "version", "answer"],
             },
             "description": "submit 模式下必填，学生答案列表",
         },

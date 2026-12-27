@@ -319,10 +319,13 @@ def _field_rerank(question_ids, user, now):
 
     kp_urgency_fallback = {}
     if kps_without_u:
+        from django.db.models import F, Window
+        from django.db.models.functions import RowNumber
         statuses = list(UserQuestionStatus.objects.filter(
             user=user, reps__gt=0, question__institution_id=get_content_institution_id(user),
             question__knowledge_point_id__in=kps_without_u,
-        ).select_related('question').order_by('-last_review', '-pk'))
+        ).annotate(rank=Window(RowNumber(), partition_by=[F('question__knowledge_point_id')],
+            order_by=[F('last_review').desc(nulls_last=True), F('pk').desc()])).filter(rank=1).select_related('question'))
         optimizer = load_optimizer(user.id) if statuses else None
         for st in statuses:
             kp_id = st.question.knowledge_point_id

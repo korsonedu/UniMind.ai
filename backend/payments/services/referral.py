@@ -1,7 +1,8 @@
 from datetime import timedelta
 
 from django.db import transaction
-from django.db.models import F
+from django.db.models import F, Max
+from users.learning import active_grants
 from django.utils import timezone
 
 from payments.models import ReferralCode, ReferralRecord
@@ -24,6 +25,7 @@ def record_referral_signup(referee, code):
     for user in recipients:
         previous = user.referral_membership_expires_at
         paid_until = user.membership_expires_at if user.is_member else None
-        user.referral_membership_expires_at = max(now, previous or now, paid_until or now) + timedelta(days=3)
+        grant_until = active_grants(user).aggregate(end=Max('expires_at'))['end']
+        user.referral_membership_expires_at = max(now, previous or now, paid_until or now, grant_until or now) + timedelta(days=3)
         user.save(update_fields=['referral_membership_expires_at'])
     ReferralCode.objects.filter(pk=referral.pk).update(signups=F('signups') + 1)

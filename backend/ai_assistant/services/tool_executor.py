@@ -861,32 +861,15 @@ class PlannerToolExecutor(BaseToolExecutor):
             from quizzes.services.diagnostic_service import (
                 grade_diagnostic_answers, initialize_memorix_from_diagnostic,
             )
-            from ai_assistant.services.memory_system import MemorySystem
             from django.db import transaction
 
-            # 将 tool 参数格式转换为 diagnostic_service 期望的格式
-            formatted_answers = []
-            for item in answers:
-                qid = item.get('question_id')
-                q_dict = MemorySystem.query_question(qid, self.institution)
-                if "error" in q_dict:
-                    continue
-                formatted_answers.append({
-                    'question': {
-                        'id': qid,
-                        'question_text': q_dict['text'],
-                        'q_type': q_dict['q_type'],
-                        'answer': q_dict['correct_answer'],
-                        'knowledge_point_id': q_dict['knowledge_point_id'],
-                        '_kp_name': q_dict['kp_name'],
-                    },
-                    'answer': item.get('answer', ''),
-                    'knowledge_point_id': q_dict['knowledge_point_id'],
-                    '_kp_name': q_dict['kp_name'],
-                })
-
-            if not formatted_answers:
-                return {"error": "未找到有效题目"}
+            if any(not item.get('version') for item in answers):
+                return {"error": "题目版本缺失，请重新生成诊断题目"}
+            formatted_answers = [
+                {'question': {'id': item.get('question_id'), 'version': item['version']},
+                 'answer': item.get('answer', '')}
+                for item in answers
+            ]
 
             with transaction.atomic():
                 results, kp_scores = grade_diagnostic_answers(formatted_answers, user=self.user)

@@ -3,7 +3,7 @@ from datetime import timedelta
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.db import transaction
-from django.db.models import F, Q
+from django.db.models import Count, F, Q
 from django.utils import timezone
 from rest_framework.exceptions import APIException, PermissionDenied
 
@@ -121,6 +121,10 @@ def active_addons(user):
     return AIAddonGrant.objects.filter(user=user, starts_at__lte=now, expires_at__gt=now)
 
 
+def _addons_with_pending(user):
+    return active_addons(user).annotate(pending_calls=Count('reservations', filter=Q(reservations__status='pending')))
+
+
 def _release_stale_reservations(user):
     from .workspaces.identity import account_user, account_learner_ids
     user = account_user(user)
@@ -147,8 +151,8 @@ def usage_info(user):
     configured = unlimited or limit is not None
     pending = AIUsageReservation.objects.filter(user_id__in=account_learner_ids(user), week=week, status='pending', addon__isnull=True, unlimited=False).count()
     base_remaining = None if unlimited else max(0, (limit or 0) - used - pending)
-    addon_remaining = sum(max(0, grant.ai_calls - grant.used_calls - grant.reservations.filter(status='pending').count())
-                          for grant in active_addons(user))
+    addon_remaining = sum(max(0, grant.ai_calls - grant.used_calls - grant.pending_calls)
+                          for grant in _addons_with_pending(user))
     remaining = None if unlimited else base_remaining + addon_remaining
     return {'used': used, 'limit': limit, 'remaining': remaining, 'base_remaining': base_remaining,
             'addon_remaining': addon_remaining, 'resets_at': resets_at.isoformat(), 'configured': configured,
@@ -187,8 +191,8 @@ def reserve_ai_call(user, request_id=None, *, fingerprint='', conversation_id=No
     pending = AIUsageReservation.objects.filter(user_id__in=account_learner_ids(user), week=week, status='pending', addon__isnull=True, unlimited=False).count()
     addon = None
     if not unlimited and (limit is None or usage.ai_calls + pending >= limit):
-        for candidate in active_addons(user).order_by('expires_at', 'id'):
-            if candidate.used_calls + candidate.reservations.filter(status='pending').count() < candidate.ai_calls:
+        for candidate in _addons_with_pending(user).order_by('expires_at', 'id'):
+            if candidate.used_calls + candidate.pending_calls < candidate.ai_calls:
                 addon = candidate
                 break
         if addon is None:

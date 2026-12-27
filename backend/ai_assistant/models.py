@@ -331,6 +331,16 @@ class ProjectQuestionItem(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
+    def invalidate_grades(self):
+        affected = self.progress_records.update(
+            is_correct=None, last_score=None, last_grading_method='', last_feedback='', last_answer=None,
+            attempt_count=0, wrong_count=0, last_answered_at=None, updated_at=timezone.now(),
+        )
+        if affected:
+            WorkbenchReceipt.objects.filter(
+                project_id=self.bank.project_id, result__item_id=str(self.pk),
+            ).update(result={'reset': True})
+
     class Meta:
         ordering = ['order_index', 'created_at']
         indexes = [models.Index(fields=['bank', 'order_index'])]
@@ -590,6 +600,7 @@ class AgentMemory(models.Model):
     source = models.CharField(max_length=20, choices=SOURCE_CHOICES, default='auto')
     evidence = models.TextField(blank=True, default='', help_text="触发该记忆的用户原话")
     source_conversation_id = models.CharField(max_length=64, blank=True, default='', db_index=True)
+    source_turn_id = models.PositiveBigIntegerField(null=True)
     confidence = models.FloatField(default=0.5, help_text="置信度 0-1")
     last_used_at = models.DateTimeField(null=True, blank=True)
     use_count = models.IntegerField(default=0)
@@ -615,6 +626,13 @@ class AgentMemory(models.Model):
 
 
 class MemoryWriteState(models.Model):
+    deleted_keys = models.JSONField(default=dict, blank=True, db_default={})
+
+    @staticmethod
+    def key_id(memory_type, key):
+        from hashlib import sha256
+        return sha256(f'{memory_type}:{key}'.encode()).hexdigest()
+
     user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
     revision = models.PositiveBigIntegerField(default=0)
 
@@ -624,6 +642,11 @@ def invalidate_pending_fact_writes(sender, instance, origin, **kwargs):
     if isinstance(origin, AgentMemory) or getattr(origin, 'model', None) is AgentMemory:
         from .services.memory_core import invalidate_fact_writes
         invalidate_fact_writes(instance.user_id)
+        state = MemoryWriteState.objects.select_for_update().get(user_id=instance.user_id)
+        last = AIChatMessage.objects.filter(user_id=instance.user_id, role='user').order_by('-pk').values_list('pk', flat=True).first()
+        if last:
+            state.deleted_keys[state.key_id(instance.memory_type, instance.key)] = last
+            state.save(update_fields=['deleted_keys'])
 
 
 class TaskMemoryProgram(models.Model):
@@ -757,6 +780,8 @@ class MemoryExtractionLog(models.Model):
 
 
 class PendingMemoryExtraction(models.Model):
+    attempts = models.PositiveSmallIntegerField(default=0, db_default=0)
+    last_error = models.CharField(max_length=200, default='', blank=True, db_default='')
     source_message = models.ForeignKey(AIChatMessage, on_delete=models.CASCADE, related_name='+')
     answer_message = models.OneToOneField(AIChatMessage, on_delete=models.CASCADE, related_name='+')
     dispatch_after = models.DateTimeField(default=timezone.now, db_index=True)
@@ -765,6 +790,8 @@ class PendingMemoryExtraction(models.Model):
 
 
 class PendingConversationTitle(models.Model):
+    attempts = models.PositiveSmallIntegerField(default=0, db_default=0)
+    last_error = models.CharField(max_length=200, default='', blank=True, db_default='')
     conversation = models.OneToOneField(Conversation, on_delete=models.CASCADE, related_name='+')
     answer_message = models.OneToOneField(AIChatMessage, on_delete=models.CASCADE, related_name='+')
     expected_title = models.CharField(max_length=120)

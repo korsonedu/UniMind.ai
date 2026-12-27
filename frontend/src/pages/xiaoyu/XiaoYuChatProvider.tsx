@@ -158,7 +158,8 @@ export function XiaoYuChatProvider({ children }: { children: ReactNode }) {
       const draftEntry = explicitConversation ? undefined : Object.entries(saved.conversations)
         .filter(([, value]) => value.projectId === id && value.draft?.trim())
         .sort((a, b) => (b[1].updatedAt || 0) - (a[1].updatedAt || 0))[0];
-      const selectedId = explicitConversation || draftEntry?.[0] || data.conversation_id;
+      const selectedId = explicitConversation || draftEntry?.[0] || data.conversation_id
+        || current.sessions.filter(session => session.projectId === id && session.conversationId).at(-1)?.conversationId;
       const graphReady = prepareGraph && (async () => {
         const trees = await queryClient.ensureQueryData(workbenchMotherTreesQuery(id)).catch(() => undefined);
         const buildId = workbenchGraphBuildId(data, trees);
@@ -169,7 +170,8 @@ export function XiaoYuChatProvider({ children }: { children: ReactNode }) {
         else await queryClient.prefetchQuery(workbenchSourcesQuery(id));
       })();
       const [response] = await Promise.all([
-        api.get<Message[]>('/ai/history/', { params: { bot_id: current.bot.id, ...(selectedId ? { conversation_id: selectedId } : {}) } }),
+        selectedId ? api.get<Message[]>('/ai/history/', { params: { bot_id: current.bot.id, conversation_id: selectedId } })
+          : { data: [] as Message[] },
         graphReady,
       ]);
       if (sequence !== openSequence.current || chatRef.current.getSelectionVersion() !== selectionVersion || useAuthStore.getState().user?.id !== userId) return;

@@ -243,6 +243,7 @@ class ToolRunCoordinator:
         self.strict_arguments = strict_arguments
         self._runtime_observation = runtime_observation.get()
         self._user_llm_config = active_user_llm_config()
+        self._unresolved_writes = set()
         self._seen_call_ids: set[str] = set()
         self._last_failed_by_tool: dict[str, str] = {}
         self._outcomes: list[ToolCallOutcome] = []
@@ -411,11 +412,22 @@ class ToolRunCoordinator:
         round_number: int,
     ):
         timeout = self.tool_timeout_seconds if self.tool_timeout_seconds is not None else TOOL_TIMEOUT_SECONDS
+        writable = call.name not in self.read_only_tools
+        if writable and call.name in self._unresolved_writes:
+            raise TimeoutError('Previous tool write has not been confirmed')
+        cancelled = threading.Event()
         execution = self.execution
         if execution:
             from ai_assistant.services.dsh_scope import check_execution, generation_scope
             check_execution(execution)
             timeout = min(timeout, execution['deadline'] - time.monotonic())
+
+        deadline = time.monotonic() + timeout
+
+        def check_deadline(execute, sql, params, many, context):
+            if cancelled.is_set() or time.monotonic() >= deadline:
+                raise TimeoutError('Tool execution timed out')
+            return execute(sql, params, many, context)
 
         def invoke():
             thread_id = threading.get_ident()
@@ -424,6 +436,7 @@ class ToolRunCoordinator:
                 self._active_progress[thread_id] = (call, round_number)
             try:
                 with (
+                    connections['default'].execute_wrapper(check_deadline),
                     use_user_llm_config(self._user_llm_config),
                     generation_scope(execution) if execution else nullcontext(),
                 ):
@@ -433,13 +446,18 @@ class ToolRunCoordinator:
                 with self._progress_lock:
                     self._active_progress.pop(thread_id, None)
                 connections.close_all()
+                if cancelled.is_set():
+                    logger.info('timed out tool stopped name=%s call_id=%s late_ms=%d',
+                                call.name, call.call_id, (time.monotonic() - deadline) * 1000)
 
         executor = ThreadPoolExecutor(max_workers=1)
         future = executor.submit(invoke)
         try:
             return future.result(timeout=timeout)
         except FutureTimeoutError as exc:
-            future.cancel()
+            cancelled.set()
+            if not future.cancel() and writable:
+                self._unresolved_writes.add(call.name)
             raise TimeoutError('Tool execution timed out') from exc
         finally:
             executor.shutdown(wait=False, cancel_futures=True)
@@ -507,7 +525,8 @@ class ToolRunCoordinator:
             result = self._error_result(error)
         except TimeoutError:
             logger.warning("tool timeout name=%s call_id=%s", call.name, call.call_id)
-            error = {'code': 'timeout', 'message': '工具执行超时，请稍后重试'}
+            message = '工具执行超时，请先核对操作结果，勿重复提交' if call.name in self._unresolved_writes else '工具执行超时，请稍后重试'
+            error = {'code': 'timeout', 'message': message}
             result = self._error_result(error)
         except Exception:
             logger.exception("tool execution error name=%s call_id=%s", call.name, call.call_id)
@@ -519,7 +538,7 @@ class ToolRunCoordinator:
             self._terminal_call_ids.add(call.call_id)
         if error:
             # Generated artifacts and programs need their structured execution diagnostics.
-            if not instruction and call.name not in {'build_learning_experiment', 'compose_learning_component', 'register_session_tool'}:
+            if not instruction and call.name not in {'project_file', 'build_learning_experiment', 'compose_learning_component', 'register_session_tool'}:
                 result = self._error_result(error)
             self._emit(
                 call,

@@ -191,8 +191,6 @@ def schedule_review(state, user_id, evidence, submitted_at):
         stability, difficulty = float(weights[2]), float(weights[W_INIT_D])
     days = max(1, round(optimizer.schedule_next_review(stability, difficulty, use_ema=True)))
     due = submitted_at + timedelta(days=days)
-    if state['deadline'] and timezone.localdate(due).isoformat() > state['deadline']:
-        due = None
     return {'block': task['block'], 'criterion': task['criterion'], 'prompt': task['prompt'], 'goal': goal,
             'quote': evidence['quote'], 'bridge_id': task.get('bridge_id'), 'last_at': submitted_at.isoformat(),
             'stability': float(stability), 'difficulty': float(difficulty), 'due_at': due.isoformat() if due else None}

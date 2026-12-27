@@ -1,5 +1,6 @@
 """Explicit learning operations, split into bounded model-visible groups."""
 from copy import deepcopy
+from ai_assistant.services.facts.learning_receipts import CURRENT_PROGRESS
 
 
 def obj(properties, required=()):
@@ -43,7 +44,6 @@ FIRST_PLAN_TOOL = tool('plan_learning_project', '按 plan_topic 提交首份待�
         ('deadline', 'weekly_minutes', 'stages', 'reason')))
 
 
-CURRENT_PROGRESS = 'current_progress'
 PROGRESS_STRATEGY_TOOL = tool('manage_learning_strategies',
     '用进展工具实际返回的 event_ref 绑定本轮观察。save 保留候选方法，review 核对以前试用的方法。'
     '每种动作限一次，可以同一批提交。通过准备后请答复用户，运行时会用真实写入的观察记录完成绑定。',

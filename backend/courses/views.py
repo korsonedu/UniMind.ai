@@ -46,10 +46,10 @@ OSS_PART_SIZE = 10 * 1024 * 1024  # 10MB per part
 logger = logging.getLogger(__name__)
 
 
-def _get_video_local_path(course) -> str:
+def _get_video_local_path(course) -> tuple[str, bool]:
     """获取视频的本地文件路径。OSS 存储时下载到临时文件。调用者负责清理。"""
     try:
-        return course.video_file.path
+        return course.video_file.path, False
     except NotImplementedError:
         pass
     # OSS 存储：用 requests 下载到临时文件
@@ -64,18 +64,17 @@ def _get_video_local_path(course) -> str:
             with open(tmp.name, 'wb') as f:
                 for chunk in r.iter_content(chunk_size=8192):
                     f.write(chunk)
-        return tmp.name
+        return tmp.name, True
     except BaseException:
         os.remove(tmp.name)
         raise
 
 def _cleanup_temp_video(path: str):
     """清理 _get_video_local_path 创建的临时文件。如果是 OSS 临时文件则删除。"""
-    if path.startswith(tempfile.gettempdir()):
-        try:
-            os.remove(path)
-        except OSError:
-            pass
+    try:
+        os.remove(path)
+    except FileNotFoundError:
+        pass
 
 
 def _extract_first_frame(video_path: str, course_title: str) -> str | None:
@@ -196,11 +195,13 @@ class VideoProgressUpdateView(APIView):
             if prior:
                 return Response({'status': 'ok', 'duplicate': True, 'is_finished': progress.is_finished, 'progress': ProgressSerializer(progress).data})
             if created:
-                record_event('course_view', user=user, properties={'course_id': course.id})
+                record_event('course_view', user=user, properties={'course_id': course.id},
+                             occurred_at=learning_session['ended_at'] if learning_session else None)
             completed = data['is_finished'] and not progress.is_finished
             if completed:
                 progress.is_finished = True
-                record_event('course_complete', user=user, properties={'course_id': course.id})
+                record_event('course_complete', user=user, properties={'course_id': course.id},
+                             occurred_at=learning_session['ended_at'] if learning_session else None)
             update_position = learning_session is None or created or learning_session['ended_at'] >= progress.updated_at
             previous_updated_at = progress.updated_at
             if 'position' in data and update_position:
@@ -217,7 +218,9 @@ class VideoProgressUpdateView(APIView):
                     event['event_id'] = data['event_id']
                 activity = LearningActivity.objects.create(**event)
                 if learning_session is not None:
-                    LearningActivity.objects.filter(pk=activity.pk).update(created_at=learning_session['ended_at'])
+                    LearningActivity.objects.filter(pk=activity.pk).update(
+                        created_at=learning_session['ended_at'], received_at=activity.created_at,
+                    )
                     if int(data['watched_seconds']):
                         LearningSession.objects.create(user=user, session_id=data['event_id'], kind='video', course=course,
                                                        active_seconds=int(data['watched_seconds']), **learning_session)

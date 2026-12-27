@@ -42,7 +42,8 @@ def delete_files_after_commit(files):
         for file in files:
             if file:
                 try:
-                    file.storage.delete(file.name)
+                    from courses.models import Course
+                    Course._delete_unused_file(file.storage, file.name, file.instance._state.db)
                 except Exception:
                     logging.getLogger(__name__).exception('Backoffice file cleanup failed')
     transaction.on_commit(cleanup)

@@ -43,7 +43,7 @@ def _build_dsh_extraction_prompt(conversation_history, *, known_facts=None, obse
 
 
 @transaction.atomic
-def merge_fact(user, *, memory_type, key, value, confidence, source, evidence='', conversation_id='', write_revision=None):
+def merge_fact(user, *, memory_type, key, value, confidence, source, evidence='', conversation_id='', write_revision=None, source_turn_id=None):
     """Atomic automatic merge; user edits and disabled facts always take priority."""
     if memory_type not in dict(AgentMemory.MEMORY_TYPES) or not key or not value:
         return 0
@@ -54,16 +54,21 @@ def merge_fact(user, *, memory_type, key, value, confidence, source, evidence=''
         if state.revision != write_revision:
             return 0
     values = {'value': value, 'confidence': confidence, 'source': source,
-              'evidence': evidence, 'source_conversation_id': conversation_id or ''}
+              'evidence': evidence, 'source_conversation_id': conversation_id or '', 'source_turn_id': source_turn_id}
     row, created = AgentMemory.objects.get_or_create(user=user, memory_type=memory_type, key=key, defaults=values)
     if created:
         return 1
     # Conditional update prevents a late extraction overwriting a concurrent user edit.
-    return AgentMemory.objects.filter(pk=row.pk, user=user, is_active=True, confidence__lt=confidence).exclude(
-        source='manual').update(**values, updated_at=timezone.now())
+    rows = AgentMemory.objects.filter(pk=row.pk, user=user, is_active=True).exclude(source='manual')
+    if source_turn_id:
+        from django.db.models import Q
+        rows = rows.filter(Q(source_turn_id__isnull=True) | Q(source_turn_id__lt=source_turn_id))
+    else:
+        rows = rows.filter(confidence__lt=confidence, source_turn_id__isnull=True)
+    return rows.update(**values, updated_at=timezone.now())
 
 
-def _merge_memory_candidates(user, candidates, user_message, conversation_id, *, ulr=False, write_revision=None, question=None):
+def _merge_memory_candidates(user, candidates, user_message, conversation_id, *, ulr=False, write_revision=None, question=None, deleted_keys=None):
     """Only merge candidates backed by the current user message; manual or disabled entries win."""
     normalized_user = ' '.join(str(user_message or '').split())
     saved = 0
@@ -79,6 +84,8 @@ def _merge_memory_candidates(user, candidates, user_message, conversation_id, *,
             if not bound:
                 continue
             memory_type, key = bound.memory_type, bound.key
+        if deleted_keys and question and question.pk <= deleted_keys.get(MemoryWriteState.key_id(memory_type, key), 0):
+            continue
         value = str(mem.get('value') or '').strip()
         evidence = ' '.join(str(mem.get('evidence') or '').split())
         if not key or not value or not evidence or evidence not in normalized_user:
@@ -99,7 +106,8 @@ def _merge_memory_candidates(user, candidates, user_message, conversation_id, *,
         else:
             saved += merge_fact(user, memory_type=memory_type, key=key, value=value,
                                 confidence=confidence, source='auto' if ulr else 'dsh', evidence=evidence,
-                                conversation_id=conversation_id, write_revision=write_revision)
+                                conversation_id=conversation_id, write_revision=write_revision,
+                                source_turn_id=question.pk if question else None)
     return saved
 
 

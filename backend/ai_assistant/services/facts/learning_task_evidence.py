@@ -18,7 +18,7 @@ def _hash(value):
 
 
 def task_prompt_hash(snapshot):
-    return _hash(''.join(snapshot['text'].split()).casefold())
+    return _hash([''.join(snapshot['text'].split()).casefold(), normalize_options(snapshot.get('options') or [])])
 
 
 def _current_user(project):
@@ -54,7 +54,9 @@ def _personal_snapshot(task):
 
 
 def validate_task_question(task, question):
-    if assessment_snapshot(question) != task.question_snapshot.get(str(question.pk)):
+    original = task.question_snapshot.get(str(question.pk)) or {}
+    if any(original.get(key) != value for key, value in assessment_snapshot(question).items()
+           if key not in {'kp_name', 'kp_code'}):
         raise ValidationError('任务题目已变化，请重新创建任务。')
 
 
@@ -79,7 +81,7 @@ def _task_result_content(task, result):
     if not snapshot or not result.question or result.question.institution_id != get_content_institution_id(task.project.user):
         raise ValidationError('任务题目已不可核验。')
     validate_task_question(task, result.question)
-    if any(result.question_snapshot.get(key) != snapshot.get(key) for key in result.question_snapshot):
+    if any(result.question_snapshot.get(key) != snapshot.get(key) for key in result.question_snapshot if key not in {'kp_name', 'kp_code'}):
         raise ValidationError('原始提交快照已变化。')
     return snapshot
 

@@ -52,7 +52,7 @@ class QuestionListView(generics.ListAPIView):
 
     def get_queryset(self):
         user = self.request.user
-        qs = Question.objects.all().order_by('-created_at')
+        qs = Question.objects.select_related('knowledge_point').order_by('-created_at', '-pk')
 
         qs = apply_institution_filter(qs, user, self.request)
 
@@ -104,17 +104,14 @@ class QuestionListView(generics.ListAPIView):
                 return qs.filter(id__in=ids).order_by(ordering)
             return Question.objects.none()
 
-        if kp_id:
-            return qs
-        # 搜索场景优先返回检索结果，不启用训练抽题策略
-        if q:
-            return qs
-
         try:
             limit = int(self.request.query_params.get('limit', 10))
         except (ValueError, TypeError):
             limit = 10
         limit = max(1, min(limit, 50))
+
+        if kp_id or q:
+            return qs[:limit]
 
         preference = str(self.request.query_params.get('preference', 'balanced')).strip().lower()
         if preference not in {'balanced', 'new_first', 'review_first'}:
@@ -137,7 +134,7 @@ class QuestionListView(generics.ListAPIView):
             *[When(id=qid, then=idx) for idx, qid in enumerate(selected_ids)],
             output_field=IntegerField(),
         )
-        return Question.objects.filter(id__in=selected_ids).order_by(ordering)
+        return Question.objects.select_related('knowledge_point').filter(id__in=selected_ids).order_by(ordering)
 
     def list(self, request, *args, **kwargs):
         queryset = self.filter_queryset(self.get_queryset())

@@ -10,10 +10,9 @@ from urllib.parse import quote, urljoin, urlsplit, urlunsplit
 from uuid import uuid4
 from xml.etree import ElementTree
 
-from django.db import transaction
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
-from ai_assistant.models import ProjectLearning
+from ai_assistant.services.facts.learning_library import store_resource
 
 
 PUBLIC_TEXT_TIMEOUT = 12
@@ -155,28 +154,3 @@ def find_resources(project, arguments):
                 'notice': '仅搜索候选；先使用 url 读取原文，再作为计划来源。'}
     except (OSError, http.client.HTTPException, ValueError, ElementTree.ParseError) as exc:
         raise ValidationError('公开资源暂时无法读取，请更换来源或提供学习材料。') from exc
-
-
-def store_resource(project, resource):
-    url = resource['url']
-    with transaction.atomic():
-        state, _ = ProjectLearning.objects.get_or_create(project=project)
-        state = ProjectLearning.objects.select_for_update().get(pk=state.pk)
-        def matches(item):
-            if resource.get('pinned'):
-                return item.get('pinned') and item.get('library_id') == resource.get('library_id') and item.get('library_revision') == resource.get('library_revision')
-            return item['url'] == url and not item.get('pinned')
-        previous = next((item for item in state.resources if matches(item)), None)
-        if previous:
-            resource['id'] = previous['id']
-        resources = [item for item in state.resources if not matches(item)]
-        used = {source for stage in state.plan.get('stages', []) for source in stage.get('sources', [])}
-        used.update(source for stage in state.pending_plan.get('plan', {}).get('stages', []) for source in stage.get('sources', []))
-        while len(resources) >= 25:
-            removable = next((item for item in resources if item['id'] not in used), None)
-            if removable is None:
-                raise ValidationError('当前项目的来源已满，请先收敛阶段引用再添加新来源。')
-            resources.remove(removable)
-        state.resources = [*resources, resource]
-        state.save(update_fields=['resources', 'updated_at'])
-    return {'resource': resource, 'revision': state.revision}

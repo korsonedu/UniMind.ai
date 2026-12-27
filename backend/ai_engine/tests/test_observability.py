@@ -18,7 +18,7 @@ def test_token_counts_are_summed_per_operation_and_hour(monkeypatch):
     prototype = 'assistant.chat.planner.prototype'
 
     observability.record_ai_operation(planner, True, 10, metadata={
-        'prompt_tokens': 50, 'cached_tokens': 0, 'cache_miss_tokens': 50,
+        'prompt_tokens': 50, 'completion_tokens': 11, 'cached_tokens': 0, 'cache_miss_tokens': 50,
     })
     observability.record_ai_operation(planner, True, 10, metadata={
         'prompt_tokens': 80, 'cached_tokens': 50, 'cache_miss_tokens': 30,
@@ -34,6 +34,7 @@ def test_token_counts_are_summed_per_operation_and_hour(monkeypatch):
         'prompt_tokens': 20, 'cached_tokens': 0, 'cache_miss_tokens': 20,
     })
 
+    assert cache.get(f'ai:ops:{planner}:2026120403:completion_tokens') == 11
     for base, expected_counts in (
         (f'ai:ops:{planner}:2026120403', (130, 50, 80, 2)),
         (f'ai:ops:{learning}:2026120403', (70, 55, 15, 1)),

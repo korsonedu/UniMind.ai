@@ -311,7 +311,7 @@ def exam_status_payload(exam: QuizExam) -> dict:
         summary = summary or '批改未完成，请稍后重试。'
     elif not summary and max_score:
         summary = (f'模型依据评价标准评分 {round(total_score, 1)}/{round(max_score, 1)}；尚未独立复核。'
-                   if label_source == 'model_rubric_grade' else f'正确率 {round(total_score / max_score * 100, 1)}%。')
+                   if label_source == 'model_rubric_grade' else f'得分率 {round(total_score / max_score * 100, 1)}%。')
     return {
         'kind': 'exam',
         'id': exam.id,
@@ -327,6 +327,18 @@ def exam_status_payload(exam: QuizExam) -> dict:
         'label_source': label_source,
         'href': f'/tests/results/{exam.id}',
         'completed_at': exam.grading_completed_at,
+    }
+
+
+def exam_history_summary(exam):
+    pending = max(0, exam.total_questions - exam.graded_count - exam.failed_count)
+    complete = exam.status == 'completed' and not pending and not exam.failed_count and exam.max_score
+    return {
+        'id': exam.pk, 'status': exam.status, 'total_questions': exam.total_questions,
+        'graded_count': exam.graded_count, 'failed_count': exam.failed_count, 'pending_count': pending,
+        'total_score': exam.total_score, 'max_score': exam.max_score,
+        'percentage': round(exam.total_score / exam.max_score * 100, 1) if complete else None,
+        'created_at': exam.created_at.isoformat(),
     }
 
 

@@ -244,7 +244,7 @@ def prepare(project, user, *, now=None, expected_revision=None):
         _bootstrap()
         program = TaskMemoryProgram.objects.filter(definition__family=FAMILY).order_by('-pk').first()
         now = now or timezone.now()
-        source = project_source(project, now=now)
+        source = project_source(project, now=now, reconcile=True)
         packet = _run(source, program, now)
         return persist_readout(project, memory, source, packet, program, now)
 

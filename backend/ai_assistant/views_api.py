@@ -21,7 +21,7 @@ from rest_framework.response import Response
 from ai_service import AIService
 from ai_assistant.services.grading_engine import GradingEngine
 from ai_assistant.services.memory_system import MemorySystem
-from ai_assistant.services.practice import practice_grade_cache_key
+from ai_assistant.services.practice import grading_version, matches_grading_version, practice_grade_cache_key
 from quizzes.models import Question, PracticeSubmission, GradingRecord
 from users.models import User
 from core.utils import get_content_institution, get_content_institution_id
@@ -62,7 +62,7 @@ def practice_start_view(request):
     try:
         result = MemorySystem.query_practice_questions(
             user=user,
-            kp_name=kp_name,
+            kp_name=kp_name, include_versions=True,
             subject=subject,
             difficulty=difficulty,
             limit=count,
@@ -81,7 +81,7 @@ def practice_start_view(request):
 
     session_data = {
         'user_id': user.id,
-        'questions': questions,
+        'questions': questions, 'versions': result.get('versions', {}),
         'created_at': _timezone.now().isoformat(),
     }
     _cache.set(session_key, session_data, timeout=86400)  # 24h TTL
@@ -208,6 +208,8 @@ def practice_submit_view(request):
     if len(questions) != len(ids):
         return Response({'error': '题目不存在或已不在当前内容范围'}, status=403)
 
+    if not all(matches_grading_version(session, q) for q in questions.values()):
+        return Response({'error': '题目已变更，请重新开始练习'}, status=409)
     ai = None
     graded = []
     results = []
@@ -217,7 +219,7 @@ def practice_submit_view(request):
         question = questions[answer['question_id']]
         text = answer['answer']
         maximum = question.get_max_score()
-        cache_key = practice_grade_cache_key(session_id, question.pk, text)
+        cache_key = practice_grade_cache_key(session_id, question, text)
         if not text:
             grade = {'score': 0, 'feedback': '未作答', 'is_correct': False}
         else:
@@ -289,8 +291,10 @@ def practice_submit_view(request):
         current_questions = {question.pk: question for question in Question.objects.select_for_update().filter(
             pk__in=ids, institution_id=scope,
         ).order_by('pk')}
-        if get_content_institution_id(request.user) != scope or len(current_questions) != len(ids):
+        if get_content_institution_id(user) != scope or len(current_questions) != len(ids):
             return Response({'error': '题目内容范围已变更，请重新开始练习'}, status=409)
+        if any(grading_version(q) != grading_version(current_questions[q.pk]) for q in questions.values()):
+            return Response({'error': '题目已变更，请重新开始练习'}, status=409)
         for question, text, grade, score, maximum, is_correct, rating in graded:
             question = current_questions[question.pk]
             if not text:
@@ -310,9 +314,11 @@ def practice_submit_view(request):
             status.save(update_fields=['error_type', 'error_metadata'])
         PracticeSubmission.objects.create(user=request.user, session_id=session_id,
                                           answers_hash=answers_hash, response=response)
+        from core.analytics import record_personal_practice
+        record_personal_practice(user, [{**row, 'answer': answer['answer']} for row, answer in zip(results, answers)], paper=True)
     # A failed cache cleanup must not turn an already committed submission into a 500.
     try:
-        _cache.delete_many([session_key] + [practice_grade_cache_key(session_id, answer['question_id'], answer['answer']) for answer in answers])
+        _cache.delete_many([session_key] + [practice_grade_cache_key(session_id, questions[answer['question_id']], answer['answer']) for answer in answers])
     except Exception:
         logger.warning('Practice cache cleanup failed', exc_info=True)
     return Response(response)
@@ -345,13 +351,13 @@ def feedback_view(request):
     msg.feedback = feedback
     msg.save(update_fields=['feedback'])
 
-    # 同步更新 MUTAR 轨迹 outcome（同一 conversation 内最新反馈覆盖）
+    # Only update a uniquely identified answer.
     try:
         from .models import AITrajectory
         from django.utils import timezone
-        trajectory = AITrajectory.objects.filter(
-            user=request.user, conversation_id=msg.conversation_id,
-        ).order_by('-created_at').first()
+        candidates = list(AITrajectory.objects.filter(user=request.user, bot_id=msg.bot_id,
+            conversation_id=msg.conversation_id, outcome_metrics__answer_message_id=msg.pk)[:2])
+        trajectory = candidates[0] if len(candidates) == 1 else None
         if trajectory and feedback is None:
             if trajectory.outcome_metrics.get('feedback_message_id') == msg.id:
                 trajectory.outcome = 'unknown'

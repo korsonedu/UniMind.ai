@@ -74,6 +74,8 @@ def _request_batch(texts):
     except (httpx.HTTPError, ValueError) as error:
         raise EmbeddingError(f"Embedding HTTP/JSON request failed: {error}") from error
     else:
+        if isinstance(payload, dict) and payload.get('model') not in (None, config.EMBEDDING_MODEL):
+            raise EmbeddingError("Embedding service returned a different model")
         matrix = _validated_matrix(payload, len(texts), expected_dim)
         success = True
         return matrix

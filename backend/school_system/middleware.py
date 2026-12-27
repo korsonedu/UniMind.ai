@@ -105,6 +105,16 @@ class RequestIDMiddleware:
 
         request.request_id = request_id
         response = self.get_response(request)
+        if (hasattr(request, 'scope') and getattr(response, 'streaming', False) and not response.is_async):
+            from asgiref.sync import sync_to_async
+            chunks = iter(response.streaming_content)
+            read_chunk = sync_to_async(next, thread_sensitive=True)
+
+            async def stream():
+                while (chunk := await read_chunk(chunks, None)) is not None:
+                    yield chunk
+
+            response.streaming_content = stream()
         response[self.response_header] = request_id
         if local_instance:
             response['X-UniMind-Compute-Source'] = 'local_codex'

@@ -131,6 +131,10 @@ def generate_studio_artifact(project, *, kind, receipt=None, source_ids=None, cu
             logger.warning('Studio generation failed for %s (%s)', artifact.pk, type(exc).__name__)
         else:
             with transaction.atomic():
+                from .workbench_grounding import require_workbench_source_versions
+                versions = {str(source.pk): source.updated_at.isoformat() for source in sources}
+                require_workbench_source_versions(project.user, project.pk, project.pk, versions,
+                                                  lock=True, selected_only=source_ids is None)
                 if not target.update(**output, status=Status.READY, updated_at=timezone.now()):
                     raise NotFound()
                 _confirm_reservation(reservation)

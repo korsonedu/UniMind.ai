@@ -98,7 +98,7 @@ def _ready_streaming_nodes(build):
 
 
 def _streaming_resource(project, build, nodes):
-    from ai_assistant.services.runtime.learning_resources import store_resource
+    from ai_assistant.services.facts.learning_library import store_resource
 
     url = f'/xiaoyu/knowledge-builder/{build.pk}?cold_start=1&project={project.pk}'
     title = build.subject[:200]

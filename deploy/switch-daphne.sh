@@ -7,18 +7,19 @@ set -euo pipefail
 case "${1:-}" in
     18001) old=8001 ;;
     8001) old=18001 ;;
-    *) echo "Usage: $0 8001|18001" >&2; exit 2 ;;
+    *) echo "Usage: $0 8001|18001 BUILD_ID" >&2; exit 2 ;;
 esac
 port=$1
+export EXPECTED_BUILD="${2:?Provide target UNIMIND_BUILD_ID as second argument}"
 conf=$(realpath /etc/nginx/sites-enabled/unimind-ai.com.conf)
 exec 8>/run/lock/unimind-daphne-switch.lock
 flock -n 8
 
 healthy() {
     curl -fsS --max-time 5 -H 'Host: unimind-ai.com' -H 'X-Forwarded-Proto: https' "$@" |
-        python3 -c 'import json, sys
+        python3 -c 'import json, os, sys
 s = json.load(sys.stdin)
-sys.exit(0 if s.get("status") == "ok" and s.get("database") is True and s.get("cache") is True else 1)'
+sys.exit(0 if s.get("build") == os.environ["EXPECTED_BUILD"] and s.get("status") == "ok" and s.get("database") is True and s.get("cache") is True else 1)'
 }
 
 healthy "http://127.0.0.1:$port/health/"

@@ -100,6 +100,6 @@ def peer_counts(user, now, scope_id, questions, known_kcs):
 def training_attempts(scope_id, as_of):
     rows = graded_results_at(as_of).filter(question_id__isnull=False, question__institution_id=scope_id).order_by(
         'exam__user_id', 'exam__created_at', 'exam_id', 'position', 'id',
-    ).values_list('exam__user_id', 'question_id', *POINT_FIELDS, 'exam__created_at', 'is_correct')
-    for uid, qid, *fields, submitted_at, correct in rows.iterator(chunk_size=5000):
-        yield uid, qid, mastery_points(*fields), submitted_at, correct
+    ).values_list('exam__user_id', 'question_id', *POINT_FIELDS, 'exam__created_at', 'is_correct', 'available_at')
+    for uid, qid, *fields, submitted_at, correct, available_at in rows.iterator(chunk_size=5000):
+        yield uid, qid, mastery_points(*fields), submitted_at, correct, available_at

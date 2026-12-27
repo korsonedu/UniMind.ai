@@ -77,7 +77,8 @@ class FunctionSampleSmoke(APITestCase):
             'assistance':'independent','answers':[{'question_id':question.pk,'answer':question.correct_answer}]}, format='json')
         self.assertEqual(response.status_code, 202, response.data)
         with patch('quizzes.ai_workflow.AIService.grade_question', side_effect=AssertionError('linked objective sample must not call a model')):
-            run_exam_grading(self.user.pk, response.data['exam_id'])
+            with self.captureOnCommitCallbacks(execute=True):
+                run_exam_grading(self.user.pk, response.data['exam_id'])
         exam = QuizExam.objects.get(pk=response.data['exam_id'])
         self.assertEqual(exam.status, 'completed')
         answer = exam.results.get()

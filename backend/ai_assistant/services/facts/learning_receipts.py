@@ -10,6 +10,9 @@ from ai_assistant.services.runtime.ulr_config import ulr_enabled
 from users.models import AIUsageReservation
 
 
+CURRENT_PROGRESS = 'current_progress'
+
+
 class LearningConflict(APIException):
     status_code = 409
     default_detail = '学习安排已更新，请重新读取后再修改。'

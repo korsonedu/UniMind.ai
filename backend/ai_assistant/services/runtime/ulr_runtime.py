@@ -1142,7 +1142,8 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
     def require_current_context():
         require_note_versions(user, current.bot_id, current.conversation_id, history_notes)
         if (((memory_items or 'memory' in turn_context) and not has_learning_feature(user, 'full.report'))
-                or context_memory(user, chat_context)['version'] != memory['version']
+                or ((memory_items or 'memory' in turn_context or project_change)
+                    and context_memory(user, chat_context)['version'] != memory['version'])
                 or (permitted_tools(user, chat_context, ulr=True), planning_for_chat(user, chat_context)) != permission_snapshot):
             raise ULRTurnUnavailable('当前学习权限或记忆已变化，请重新提问。')
 

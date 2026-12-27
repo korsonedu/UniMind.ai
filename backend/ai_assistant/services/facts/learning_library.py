@@ -14,7 +14,31 @@ from ai_assistant.models import (
 from ai_assistant.services.facts.learning_receipts import (
     LearningConflict, assert_learning_turn, unconfirmed_progress_ids, unconfirmed_strategy_use_ids, _adopted_method,
 )
-from ai_assistant.services.runtime.learning_resources import store_resource
+
+
+def store_resource(project, resource):
+    url = resource['url']
+    with transaction.atomic():
+        state, _ = ProjectLearning.objects.get_or_create(project=project)
+        state = ProjectLearning.objects.select_for_update().get(pk=state.pk)
+        def matches(item):
+            if resource.get('pinned'):
+                return item.get('pinned') and item.get('library_id') == resource.get('library_id') and item.get('library_revision') == resource.get('library_revision')
+            return item['url'] == url and not item.get('pinned')
+        previous = next((item for item in state.resources if matches(item)), None)
+        if previous:
+            resource['id'] = previous['id']
+        resources = [item for item in state.resources if not matches(item)]
+        used = {source for stage in state.plan.get('stages', []) for source in stage.get('sources', [])}
+        used.update(source for stage in state.pending_plan.get('plan', {}).get('stages', []) for source in stage.get('sources', []))
+        while len(resources) >= 25:
+            removable = next((item for item in resources if item['id'] not in used), None)
+            if removable is None:
+                raise ValidationError('当前项目的来源已满，请先收敛阶段引用再添加新来源。')
+            resources.remove(removable)
+        state.resources = [*resources, resource]
+        state.save(update_fields=['resources', 'updated_at'])
+    return {'resource': resource, 'revision': state.revision}
 
 
 class LibraryInput(serializers.Serializer):

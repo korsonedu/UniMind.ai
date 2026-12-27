@@ -177,7 +177,7 @@ def record_ai_operation(
     if not success:
         _safe_incr(f'{base}:err:{err}')
     if isinstance(metadata, dict):
-        for token_key in ('prompt_tokens', 'cached_tokens', 'cache_miss_tokens'):
+        for token_key in ('prompt_tokens', 'completion_tokens', 'cached_tokens', 'cache_miss_tokens'):
             value = metadata.get(token_key)
             if type(value) is int and value >= 0:
                 _safe_incr(f'{base}:{token_key}', amount=value)
@@ -199,6 +199,7 @@ def log_ai_operation(operation, success, duration_ms, error_category='none', met
         'credential_source': config['mode'] if config else 'platform',
         **_as_text_dict(runtime_observation.get()),
         **_as_text_dict(metadata),
+        'observed_on': timezone.localdate().isoformat(),
     }
     logger.info(
         "ai.obs operation=%s success=%s duration_ms=%s error=%s meta=%s",

@@ -54,6 +54,20 @@ def test_diagnostic_requires_student_and_grades_once(auth_client, user, settings
 
 
 @pytest.mark.django_db
+def test_changed_diagnostic_card_does_not_grade(auth_client, user, settings, tmp_path):
+    from ai_assistant.services.dsh_actions import prepare_diagnostic
+    enable(settings, user, tmp_path)
+    question = Question.objects.create(text='原题', q_type='objective', options=['甲', '乙'], correct_answer='A')
+    card = prepare_diagnostic(user)['visual']['payload']
+    Question.objects.filter(pk=question.pk).update(options=['乙', '甲'], correct_answer='B')
+    body = {'token': card['token'], 'confirmed': True, 'answers': [{'question': {'id': question.pk}, 'answer': 'A'}]}
+    response = auth_client.post('/api/ai/learning-actions/confirm/', body, format='json')
+    assert response.status_code == 409 and '已更新' in str(response.data)
+    user.refresh_from_db()
+    assert not user.has_completed_initial_assessment and not UserQuestionStatus.objects.filter(user=user).exists()
+
+
+@pytest.mark.django_db
 def test_retired_faq_cannot_create_or_confirm_a_draft(auth_client, user, settings, tmp_path):
     from django.core import signing
     from ai_assistant.services.dsh_actions import SALT

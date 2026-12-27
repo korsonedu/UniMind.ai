@@ -6,7 +6,7 @@ from rest_framework import serializers
 from rest_framework.exceptions import ValidationError
 
 from ai_assistant.models import LearningKnowledgeVersion, LearningResourceVersion
-from ai_assistant.services.runtime.learning_resources import store_resource
+from ai_assistant.services.facts.learning_library import store_resource
 from knowledge_builder.scale import MAX_BLOCKS_HARD_CAP
 
 

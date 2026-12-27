@@ -20,7 +20,9 @@ from .services.learning_experiments import LESSON_EXPERIMENT_PREFIXES
 def _text(message):
     content = message.content
     if message.role == 'assistant':
-        return INLINE_MARKER.sub('', content)
+        import re
+        return re.sub(r'\[(?:[SNAVW]\d+#(?:[CLT]\d+[LT]?\d*)?\s*[,，]\s*)*[SNAVW]\d*(?:#[CLT]?\d*[LT]?\d*)?\Z',
+                      '', INLINE_MARKER.sub('', content))
     # Match lessonMessageForDisplay so lesson materials stay private.
     if content.startswith(('【讲给小宇听】\n知识块：', '【Explain it to XiaoYu】\nBlock: ')):
         marker = '\n\n【我的解释】\n' if content.startswith('【讲给小宇听】') else '\n\n【My explanation】\n'

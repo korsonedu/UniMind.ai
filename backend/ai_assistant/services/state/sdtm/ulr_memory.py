@@ -105,9 +105,10 @@ def extract_answer_memory(question_id, answer_id, *, redelivered=False):
         current = question_for_answer(question_id, answer_id)
         if current is None or current.content != original.content or records.exists():
             return 0
-        write_revision = fact_write_revision(current.user) if fact_evidence_active() else None
+        fact_write_revision(current.user)
+        active = fact_evidence_active()
         known = {}
-        if write_revision is not None:
+        if active:
             view = fact_snapshot(current.user, project=conversation.project, now=current.timestamp)
             known = {row['id']: {key: row[key] for key in ('id', 'memory_type', 'key', 'scope_project_id') if key in row}
                      for row in view['items']}
@@ -127,7 +128,7 @@ def extract_answer_memory(question_id, answer_id, *, redelivered=False):
                 instruction='只提交用户明确陈述的长期事实及原话。没有明确依据时返回空列表。',
                 schema=MEMORY_EXTRACTION_SCHEMA, max_tokens=800, temperature=0.2)
         candidates = result['memories']
-        if write_revision is not None:
+        if active:
             candidates = [c for c in candidates if c.get('_existing_id') is None or (
                 c['_existing_id'] in known and (not known[c['_existing_id']].get('scope_project_id')
                                                 or c.get('scope') == 'project'))]
@@ -142,10 +143,10 @@ def extract_answer_memory(question_id, answer_id, *, redelivered=False):
             })
             if not created:
                 return 0
-            if write_revision is None or MemoryWriteState.objects.select_for_update().get(
-                    user_id=current.user_id).revision == write_revision:
-                log.saved_count = _merge_memory_candidates(current.user, candidates, current.content,
-                    identity['conversation_id'], ulr=True, write_revision=write_revision, question=current)
+            state = MemoryWriteState.objects.select_for_update().get(user_id=current.user_id)
+            log.saved_count = _merge_memory_candidates(current.user, candidates, current.content,
+                identity['conversation_id'], ulr=True, write_revision=state.revision, question=current,
+                deleted_keys=state.deleted_keys)
             log.save(update_fields=['saved_count'])
             return log.saved_count
     finally:

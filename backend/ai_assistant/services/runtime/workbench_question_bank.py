@@ -32,7 +32,7 @@ from ai_assistant.services.facts.workbench_pdf_render import (
 )
 
 from .workbench_grounding import workbench_prompt
-from users.learning import release_ai_call
+from users.learning import release_ai_call, reserve_ai_call
 from .workbench_question_practice import _grading, _settle, AI_OUTPUT_ERRORS, normalize_reference_answer, option_key, qbank_ai_output
 
 logger = logging.getLogger(__name__)
@@ -158,7 +158,7 @@ def _source_units(source):
 def _page_image(source, page):
     if not source.file or not source.file.name.startswith(f'{WORKBENCH_SOURCE_PREFIX}{source.user_id}/'):
         raise ValueError('原始资料文件已不可用。')
-    with source.file.open('rb') as file:
+    with source.file.storage.open(source.file.name, 'rb') as file:
         if source.source_type == ProjectSource.Type.IMAGE:
             return load_uploaded_image(file, IMAGE_FORMATS[Path(source.file.name).suffix.lower()])
         return render_pdf_page(file, page)
@@ -195,28 +195,25 @@ def _extract(bank, unit, png, reservations):
 
 
 def _normalized_label(value):
-    return ''.join(
-        char for char in unicodedata.normalize('NFKC', value).casefold()
-        if char.isalnum()
-    )
+    return ''.join(unicodedata.normalize('NFC', value).split())
 
 
 def _matching_labels(section, number):
-    return _normalized_label(section), _normalized_label(number).removeprefix('第').removesuffix('题')
+    digits = str.maketrans('０１２３４５６７８９．', '0123456789.')
+    label = _normalized_label(number).translate(digits).rstrip('.、:：')
+    return _normalized_label(section), label.removeprefix('第').removesuffix('题')
 
 
-def _prompt_prefix(text):
+def _question_text(text):
     # Preserve mathematical operators, which can distinguish otherwise identical questions.
-    return ''.join(unicodedata.normalize('NFKC', text).casefold().split())[:120]
+    return ''.join(unicodedata.normalize('NFC', text).split())
 
 
-def _question_keys(item):
+def _question_key(item):
     section, number = _matching_labels(item.section_title, item.number_label)
-    if number:
-        yield item.source_id, 'number', section, number
-    prefix = _prompt_prefix(item.prompt)
-    if prefix:
-        yield item.source_id, 'prompt', _prompt_prefix(item.material_stem), prefix
+    options = tuple((opt['key'], _question_text(opt['text'])) for opt in item.options)
+    return (item.source_id, section, number, item.question_type, _question_text(item.material_stem),
+            _question_text(item.prompt), options)
 
 
 def _item_from_row(bank, unit, row):
@@ -268,8 +265,8 @@ def _persist_unit(active, unit, result, png, known, next_order, key, reservation
             added = 0
             for row in rows:
                 candidate = _item_from_row(locked, unit, row)
-                keys = list(_question_keys(candidate))
-                existing_id = next((new_keys.get(key) or known[key] for key in keys if key in new_keys or key in known), None)
+                identity = _question_key(candidate)
+                existing_id = new_keys.get(identity) or known.get(identity)
                 if existing_id is None:
                     candidate.order_index = next_order + added
                     if candidate.has_figure:
@@ -285,24 +282,27 @@ def _persist_unit(active, unit, result, png, known, next_order, key, reservation
                         answer = normalize_reference_answer(existing.question_type, candidate.correct_answer, existing.options)
                         if answer is not None:
                             delivered = True
+                            existing.invalidate_grades()
                             existing.correct_answer = answer
                             existing.has_official_answer = True
                             existing.explanation = candidate.explanation or existing.explanation
                             existing.rubric = candidate.rubric or existing.rubric
                             existing.save(update_fields=['correct_answer', 'has_official_answer', 'explanation',
                                                          'rubric', 'updated_at'])
-                new_keys.update(dict.fromkeys(keys, existing_id))
+                new_keys[identity] = existing_id
 
             answers = result['answer_entries']
-            matched = _backfill(locked, [(unit.source.pk, row) for row in answers]) if answers else False
-            if added or matched or delivered:
+            if rows or answers:
+                locked.checkpoints[key] = answers
+            if added or delivered:
                 _settle(reservations)
                 locked.platform_calls += sum(not r.unlimited for r in reservations)
+            elif answers and reservations:
+                # Only the final match can establish whether this unit delivered an answer.
+                locked.checkpoints[key] = {'answers': answers, 'request_id': str(reservations[0].request_id)}
             else:
                 for reservation in reservations:
                     release_ai_call(reservation)
-            if rows or answers:
-                locked.checkpoints[key] = answers
             locked.processed_units += 1
             locked.question_count += added
             locked.save(update_fields=['processed_units', 'question_count', 'checkpoints', 'platform_calls', 'updated_at'])
@@ -329,15 +329,25 @@ def _backfill(bank, entries):
             by_label[section, number].append(item)
             by_number[number].append(item)
     matches = {}
-    for source_id, row in entries:
+
+    def priority(entry):
+        source_id, row, key = entry
+        return (-bool(row['rubric']), -len(row['explanation']), str(source_id), key,
+                json.dumps(row, sort_keys=True))
+
+    for source_id, row, key in sorted(entries, key=priority):
         section, number = _matching_labels(row['section_title'], row['number_label'])
         if not number:
             continue
         item = _unambiguous(by_label[section, number], source_id)
         exact = item is not None
         if item is None and len(by_number[number]) == 1:
-            item = by_number[number][0]
+            candidate = by_number[number][0]
+            if not section or not _normalized_label(candidate.section_title):
+                item = candidate
         if item is None or item.is_edited:
+            continue
+        if str(source_id) in bank.source_ids and item.source_id != source_id:
             continue
         answer = normalize_reference_answer(item.question_type, row['correct_answer'], item.options)
         if answer is None:
@@ -345,15 +355,22 @@ def _backfill(bank, entries):
         # Prefer an exact label match and a key from the same document.
         rank = (exact, item.source_id == source_id)
         if item.pk not in matches or rank > matches[item.pk][0]:
-            matches[item.pk] = rank, item, answer, row
+            matches[item.pk] = rank, item, answer, row, key
+        elif rank == matches[item.pk][0] and answer != matches[item.pk][2]:
+            matches[item.pk] = rank, item, None, None, None
 
-    changed = False
-    for _, item, answer, row in matches.values():
+    changed = set()
+    for _, item, answer, row, key in matches.values():
+        if answer is None:
+            continue
         if (item.has_official_answer and item.correct_answer == answer
                 and (not row['explanation'] or row['explanation'] == item.explanation)
                 and (not row['rubric'] or row['rubric'] == item.rubric)):
             continue
-        changed = True
+        changed.add(key)
+        if (not item.has_official_answer or item.correct_answer != answer
+                or (row['rubric'] and row['rubric'] != item.rubric)):
+            item.invalidate_grades()
         item.correct_answer = answer
         item.has_official_answer = True
         item.explanation = row['explanation'] or item.explanation
@@ -368,12 +385,27 @@ def _finish(active, entries, failed_units, *, interrupted=False):
         if bank is None:
             return None
         versions = dict(ProjectSource.objects.select_for_update().filter(
-            pk__in={source.pk for source, _ in entries}, project_id=bank.project_id, user_id=bank.user_id,
+            pk__in={source.pk for source, _, _ in entries}, project_id=bank.project_id, user_id=bank.user_id,
             status=ProjectSource.Status.READY).values_list('pk', 'updated_at'))
-        valid = [(source.pk, row) for source, row in entries if versions.get(source.pk) == source.updated_at]
+        valid = [(source.pk, row, key) for source, row, key in entries if versions.get(source.pk) == source.updated_at]
         if len(valid) != len(entries):
             interrupted = True
-        _backfill(bank, valid)
+        pending = {key: value['request_id'] for key, value in bank.checkpoints.items() if isinstance(value, dict)}
+        if valid and not interrupted and not failed_units:
+            try:
+                with transaction.atomic():
+                    changed = _backfill(bank, valid)
+                    calls = [reserve_ai_call(bank.user, request_id=pending[key]) for key in changed & pending.keys()]
+                    _settle(calls)
+            except (PermissionDenied, *AI_OUTPUT_ERRORS):
+                interrupted = True
+            else:
+                bank.platform_calls += sum(not r.unlimited for r in calls)
+                for key in pending:
+                    bank.checkpoints[key] = bank.checkpoints[key]['answers']
+        if pending:
+            bank.user.ai_reservations.filter(request_id__in=pending.values(), status='pending').update(
+                status='released', updated_at=timezone.now())
         bank.question_count = bank.items.count()
         messages = []
         if not bank.question_count:
@@ -385,7 +417,7 @@ def _finish(active, entries, failed_units, *, interrupted=False):
         bank.status = (Status.FAILED if not bank.question_count
                        else Status.PARTIAL if failed_units or interrupted else Status.READY)
         bank.error_message = ''.join(messages)
-        bank.save(update_fields=['question_count', 'status', 'error_message', 'updated_at'])
+        bank.save(update_fields=['question_count', 'status', 'error_message', 'platform_calls', 'checkpoints', 'updated_at'])
     return bank
 
 
@@ -419,7 +451,7 @@ def digitize_project_question_bank(bank_id):
                              updated_at=timezone.now()):
             return None
         pending = list(bank.items.all())
-        known = {key: item.pk for item in pending for key in _question_keys(item)}
+        known = {_question_key(item): item.pk for item in pending}
         next_order = max((item.order_index for item in pending), default=-1) + 1
         for index, unit in enumerate(units, 1):
             if not active.exists():
@@ -431,7 +463,8 @@ def digitize_project_question_bank(bank_id):
                 digest.update(png or b'')
                 key = digest.hexdigest()
                 if key in bank.checkpoints:
-                    answers = bank.checkpoints[key]
+                    checkpoint = bank.checkpoints[key]
+                    answers = checkpoint['answers'] if isinstance(checkpoint, dict) else checkpoint
                     active.update(processed_units=F('processed_units') + 1, updated_at=timezone.now())
                 else:
                     with _grading() as reservations:
@@ -442,7 +475,7 @@ def digitize_project_question_bank(bank_id):
                                 release_ai_call(reservation)
                             return None
                         answers = result['answer_entries']
-                entries.extend((unit.source, row) for row in answers)
+                entries.extend((unit.source, row, key) for row in answers)
             except (PermissionDenied, ValueError, OSError, PdfiumError, Image.DecompressionBombError, *AI_OUTPUT_ERRORS) as exc:
                 logger.warning('Question bank %s trace %s unit %s failed (%s)', bank_id, trace_id, index, type(exc).__name__)
                 failed_units += 1

@@ -28,7 +28,7 @@ from quizzes.services.assessment_policy import EVIDENCE_SCHEMA
 
 from quizzes.memorix.mastery import (
     MasteryConfig,
-    StudentMasteryState,
+    Attempt, replay_attempts,
     UnifiedMasteryEstimator,
 )
 
@@ -137,14 +137,13 @@ def _eval_binary_metrics(y_true: List[int], y_pred: List[float]) -> Dict[str, fl
 
 def _evaluate_sequences(
     model: UnifiedMasteryEstimator,
-    sequences: List[List[Tuple[int, Tuple[int, ...], int, Optional[float]]]],
+    sequences: List[List[Attempt]],
 ) -> Dict[str, float]:
     y_all: List[int] = []
     p_all: List[float] = []
     for seq in sequences:
-        st = StudentMasteryState()
-        for qid, kcs, y, ts in seq:
-            p = model.update_question(st, kcs, bool(y), question_id=qid, ts_sec=ts)
+        for st, qid, kcs, y, ts in replay_attempts(model, seq):
+            p = model.predict_question(st, kcs, question_id=qid, ts_sec=ts)
             y_all.append(y)
             p_all.append(p)
     return _eval_binary_metrics(y_all, p_all)
@@ -182,14 +181,14 @@ def _choose_complexity(n_interactions: int, latent_dim: Optional[int], readout_m
     return d, mode
 
 
-def _load_institution_sequences(scope_id, as_of: datetime) -> Dict[int, List[Tuple[int, Tuple[int, ...], int, float]]]:
+def _load_institution_sequences(scope_id, as_of: datetime) -> Dict[int, List[Tuple[int, Tuple[int, ...], int, float, float]]]:
     """Load chronological graded attempts grouped by student for one content scope."""
     from quizzes.services.assessment_evidence import training_attempts
 
     by_user = defaultdict(list)
-    for uid, qid, points, submitted_at, is_correct in training_attempts(scope_id, as_of):
+    for uid, qid, points, submitted_at, is_correct, available_at in training_attempts(scope_id, as_of):
         kcs = points or (f"q:{qid}",)
-        by_user[int(uid)].append((int(qid), kcs, 1 if is_correct else 0, submitted_at.timestamp()))
+        by_user[int(uid)].append((int(qid), kcs, 1 if is_correct else 0, submitted_at.timestamp(), available_at.timestamp()))
     return by_user
 
 
@@ -241,7 +240,7 @@ def train_institution_snapshot(
 
     # 1. Zero-fit online v3 baseline on the exact same train->val split
     baseline_interactions = [
-        (qid, kc, y) for seq in (*train_seqs, *cal_seqs) for qid, kcs, y, _ in seq for kc in kcs
+        (qid, kc, y) for seq in (*train_seqs, *cal_seqs) for qid, kcs, y, *_ in seq for kc in kcs
     ]
     baseline_model = UnifiedMasteryEstimator.fit_priors(baseline_interactions)
     baseline_metrics = _evaluate_sequences(baseline_model, val_seqs)
@@ -302,7 +301,16 @@ def train_institution_snapshot(
         "baseline_holdout": baseline_metrics,
         "candidate_holdout": cand_metrics,
     }
-    path = final_model.save_snapshot(snapshot_path(scope_id), metadata=metadata)
+    import fcntl
+    path = snapshot_path(scope_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.with_suffix('.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if path.exists():
+            _, current = UnifiedMasteryEstimator.load_snapshot(path)
+            if current.get('trained_cutoff') and datetime.fromisoformat(current['trained_cutoff']) > as_of:
+                return {**result, 'status': 'skipped', 'reason': 'newer_snapshot'}
+        path = final_model.save_snapshot(path, metadata=metadata)
     clear_snapshot_cache()
     result["snapshot_path"] = str(path)
     return result

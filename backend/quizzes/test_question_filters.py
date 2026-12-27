@@ -73,6 +73,9 @@ class PracticeQuestionFilterTests(TestCase):
                 patch('quizzes.memorix.field.get_field_params', return_value={'decay': 0., 'beta_e': .1}):
             diffuse_user(self.user.pk)
         self.assertAlmostEqual(save.call_args.args[1][b], .27)
+        KnowledgeEdge.objects.filter(source_id=a, target_id=b, source_type='manual').update(is_active=False)
+        self.assertFalse(build_outgoing_adjacency([a]).get(a))
+        KnowledgeEdge.objects.filter(source_id=a, target_id=b, source_type='manual').update(is_active=True)
         redis.return_value = None
         self.assertCountEqual(build_outgoing_adjacency([a])[a], [(b, .2), (b, .3)])
 
@@ -88,7 +91,7 @@ class PracticeQuestionFilterTests(TestCase):
         logs.return_value.select_related.return_value.order_by.return_value.only.return_value = [
             SimpleNamespace(user_id=i, knowledge_point_id=kp, grade=grade)
             for i in range(10) for kp, grade in [(a, 4), (b, 4), (b, 1)]]
-        redis.return_value.incr.return_value = 3
+        redis.return_value.scard.return_value = 3
         learn_edge_weights_from_reviews()
         self.assertCountEqual(KnowledgeEdge.objects.filter(**pair).values_list('source_type', 'weight'),
                               [('manual', .2), ('data', 1.)])

@@ -180,6 +180,13 @@ def test_pdf_ingestion_distinguishes_visual_pages_from_blank_and_encrypted(
         assert chunk.section_node_id == 'page-1'
 
 
+def test_question_identity_keeps_significant_punctuation():
+    from ai_assistant.services.runtime.workbench_question_bank import _matching_labels, _question_text
+    assert _matching_labels('', '２．') == _matching_labels('', '第2题')
+    assert _matching_labels('', '1.2') != _matching_labels('', '12')
+    assert _question_text('x²') != _question_text('x2')
+
+
 def test_overlap_live_persistence_and_backfill(
     auth_client, project, monkeypatch, django_capture_on_commit_callbacks,
 ):
@@ -366,6 +373,17 @@ def test_missing_answer_and_self_check(auth_client, bank):
     assert (corrected['is_correct'], corrected['progress']['attempt_count'], corrected['progress']['wrong_count']) == (True, 3, 1)
 
 
+def test_scoring_change_invalidates_attempt_but_preserves_notes(auth_client, bank):
+    item = _item(bank)
+    assert _answer(auth_client, bank, item, 'A').status_code == 200
+    result = auth_client.patch(f'{_url(bank.project, bank.pk)}items/{item.pk}/', {
+        'prompt': '修改题干', 'user_note': '保留',
+    }, format='json')
+    assert result.status_code == 200
+    progress = result.data['progress']
+    assert (progress['attempt_count'], progress['last_answered_at'], progress['user_note']) == (0, None, '保留')
+
+
 def test_item_patch_exam_history_and_reset(auth_client, bank):
     first = _item(bank, number_label='1')
     second = _item(bank, 'fill_blank', ['甲', '乙'], order_index=1)
@@ -480,6 +498,31 @@ def test_authorization_and_project_scoped_sources(auth_client, project, bank):
     assert organization.get(reverse('project-question-bank-list', args=[org_project.data['id']])).status_code == 404
     assert auth_client.get(_url(home, bank.pk)).status_code == 404
     assert ProjectQuestionItem.objects.filter(pk=item.pk).exists()
+
+
+def test_answer_keys_wait_for_all_questions_and_retry(auth_client, project, monkeypatch, django_capture_on_commit_callbacks):
+    first = _text_source(project, '甲卷', '第一卷')
+    second = _text_source(project, '乙卷', '答案' + 'X' * 3600, '第二卷')
+    extract = Mock(side_effect=[
+        {'questions': [_question('1', '哪项正确？'), _question('2', '哪项正确？', options=OPTIONS[:2])],
+         'answer_entries': [_entry('2', '其他章节', 'A')]},
+        {'questions': [], 'answer_entries': [_entry('1', '一、单选题', 'B', '乙卷解析')]},
+        AICallError('interrupted'),
+        {'questions': [_question('1', '另一题')], 'answer_entries': []},
+    ])
+    monkeypatch.setattr(AIEngine, 'structured_output', extract)
+    bank_id = _create(auth_client, project, [first, second], django_capture_on_commit_callbacks)
+    url = _url(project, bank_id)
+    partial = auth_client.get(url).json()
+    assert partial['status'] == 'partial' and partial['platform_calls'] == 1
+    assert [q['correct_answer'] for q in partial['items']] == [None, None]
+    with django_capture_on_commit_callbacks(execute=True):
+        assert auth_client.patch(url, {'action': 'retry'}, format='json').status_code == 200
+    done = auth_client.get(url).json()
+    assert done['status'] == 'ready' and extract.call_count == 4
+    assert [q['correct_answer'] for q in done['items']] == [None, None, 'B']
+    assert [q['explanation'] for q in done['items']] == ['', '', '乙卷解析']
+    assert done['platform_calls'] == usage_info(project.user)['used'] == 3
 
 
 def test_partial_retry_keeps_existing_practice(auth_client, project, monkeypatch, django_capture_on_commit_callbacks):
