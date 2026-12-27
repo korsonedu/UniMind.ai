@@ -34,11 +34,13 @@ def test_historical_teacher_and_owner_have_no_admin_permission():
 
 
 def test_course_tools_follow_feature_switches_and_never_open_workbench():
-    with patch('users.learning.is_course_student', return_value=True), \
+    student = user()
+    with patch('users.learning.is_course_student', return_value=True) as check, \
             patch('users.feature_access.learning_features', return_value=['ai.assistant', 'course.video']):
-        available = tools('search_courses', 'run_diagnostic', 'quick_generate')
-        assert filter_tools('planner', None, available, user=user()) == tools('search_courses')
-        assert filter_tools('exam_generator', None, available, user=user()) == []
+        available = tools('search_courses', 'search_asr', 'run_diagnostic', 'quick_generate')
+        assert filter_tools('planner', None, available, user=student) == tools('search_courses', 'search_asr')
+        check.assert_called_once_with(student)
+        assert filter_tools('exam_generator', None, available, user=student) == []
 
 
 @override_settings(UNIMIND_DIRECTUS_ADMIN_MAP={'00000000-0000-4000-8000-000000000001': 1, '00000000-0000-4000-8000-000000000002': 2})

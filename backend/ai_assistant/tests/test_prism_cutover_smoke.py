@@ -63,6 +63,8 @@ def test_legacy_dispatchers_share_the_same_prism_application(turn):
     from ai_assistant.services.chat_dispatch import dispatch_bot_chat, dispatch_bot_chat_sync
     user, bot, question = turn
     identity = {'message_id': question.pk, 'bot_id': bot.pk, 'conversation_id': str(question.conversation_id)}
+    project = ConversationProject.objects.create(user=user, name='时间换算')
+    Conversation.objects.create(user=user, bot=bot, project=project, conversation_id=question.conversation_id)
     profile = SimpleNamespace(executor_class=lambda **kwargs: Mock(), restore_state=None, tools_factory=lambda: [])
     with patch.object(prism, 'extract', return_value={'features': {}}) as extract, \
          patch('ai_assistant.services.chat_dispatch.get_bot_profile', return_value=profile), \
@@ -73,8 +75,12 @@ def test_legacy_dispatchers_share_the_same_prism_application(turn):
          patch('ai_service.AIService.chat_with_assistant_agent', return_value={}) as model:
         messages, *_ = dispatch_bot_chat_sync(bot, user, question.content, [], chat_context=identity)
         assert 'prism.sdtm.v1' in messages[0]['content']
+        assert len(messages) == 3 and '时间换算' in messages[1]['content']
+        project.name = '下一轮项目名称'
+        project.save(update_fields=['name'])
         dispatch_bot_chat(bot, user, question.content, [], chat_context=identity)
         assert 'prism.sdtm.v1' in model.call_args.kwargs['memory_context']
+        assert model.call_args.kwargs['history_messages'] == [messages[1]]
         extract.assert_called_once()
     assert PrismApplication.objects.filter(question=question).count() == 1
     assert prism.prepare_chat(user, bot, {**identity, 'message_id': 999999}) == {}

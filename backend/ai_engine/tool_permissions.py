@@ -21,6 +21,17 @@ TOOL_FEATURES = {
 }
 
 
+def set_permitted_tools(tool_executor, tools) -> None:
+    """保存意图路由前的用户许可集合及完整参数 Schema。"""
+    definitions = {
+        item['function']['name']: item
+        for item in tools
+        if item.get('function', {}).get('name')
+    }
+    tool_executor._permitted_tool_names = set(definitions)
+    tool_executor._permitted_tool_definitions = definitions
+
+
 def filter_tools(bot_type: str, institution, all_tools: list, user=None) -> list:
     """保留三参数调用兼容；缺少用户身份时不授予工具。"""
     from users.permissions import is_platform_admin
@@ -36,7 +47,8 @@ def filter_tools(bot_type: str, institution, all_tools: list, user=None) -> list
     if bot_type != 'planner':
         return []
     features = set(learning_features(user))
+    course_student = is_course_student(user)
     return [tool for tool in all_tools
             if TOOL_FEATURES.get(tool['function']['name']) in features
-            and (is_course_student(user) or (TOOL_FEATURES.get(tool['function']['name']) == 'ai.assistant'
+            and (course_student or (TOOL_FEATURES.get(tool['function']['name']) == 'ai.assistant'
                  or tool['function']['name'] in ('search_courses', 'search_asr')))]

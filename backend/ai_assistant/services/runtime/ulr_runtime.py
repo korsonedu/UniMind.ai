@@ -410,7 +410,7 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
         tools = [discovery_tool(groups) if t['function']['name'] == 'find_learning_tools' else t for t in tools]
         image_instructions = ''
     buffer_reply = bool(review or scoped_sources or memory_items or continuation or image_request)
-    permission_snapshot = permitted_tools(user, chat_context), planning_for_chat(user, chat_context)
+    permission_snapshot = permitted_tools(user, chat_context, ulr=True), planning_for_chat(user, chat_context)
     project_rules = []
     if not exercise_only and context.get('project_policy'):
         project_rules.append(context['project_policy'])
@@ -1142,7 +1142,7 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
         require_note_versions(user, current.bot_id, current.conversation_id, history_notes)
         if (((memory_items or 'memory' in turn_context) and not has_learning_feature(user, 'full.report'))
                 or context_memory(user, chat_context)['version'] != memory['version']
-                or (permitted_tools(user, chat_context), planning_for_chat(user, chat_context)) != permission_snapshot):
+                or (permitted_tools(user, chat_context, ulr=True), planning_for_chat(user, chat_context)) != permission_snapshot):
             raise ULRTurnUnavailable('当前学习权限或记忆已变化，请重新提问。')
 
     reply_parts = []

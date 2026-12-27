@@ -64,7 +64,7 @@ def definition(item):
 
 
 def refresh(executor, offered=None):
-    from ai_assistant.services.tool_executor import set_permitted_tools
+    from ai_engine.tool_permissions import set_permitted_tools
     items = current_anchor(executor).metadata.get('session_tools', {})
     dynamic = [definition(item) for item in items.values()]
     offered = offered if offered is not None else executor._session_tool_offered

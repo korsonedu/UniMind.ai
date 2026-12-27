@@ -47,6 +47,20 @@ def clarification_result(bot, user, tool_executor):
     return result
 
 
+def _prepare_turn(bot, user, institution, chat_context, workbench_grounding, history, memory_context):
+    from ai_assistant.services.state.project_state import add_project_context
+
+    profile = get_bot_profile(bot.bot_type if bot else 'planner')
+    tool_executor = profile.executor_class(user=user, institution=institution)
+    if chat_context:
+        history = add_project_context(user, chat_context.get('conversation_id'), history, turn=chat_context)
+    tool_executor.learning_context = chat_context
+    if workbench_grounding is not None:
+        tool_executor.workbench_grounding = workbench_grounding
+    memory_context = _memory_for_chat(user, bot, chat_context, memory_context, history)
+    return profile, tool_executor, history, memory_context
+
+
 def dispatch_bot_chat(
     bot,
     user,
@@ -68,15 +82,8 @@ def dispatch_bot_chat(
     """
     from ai_service import AIService
 
-    # Create tool executor
-    profile = get_bot_profile(bot.bot_type if bot else 'planner')
-    tool_executor = profile.executor_class(user=user, institution=institution)
-    from ai_assistant.services.decision.project_learning import turn_project_context
-    turn_project_context(user, chat_context, rank_methods=False)
-    tool_executor.learning_context = chat_context
-    if workbench_grounding is not None:
-        tool_executor.workbench_grounding = workbench_grounding
-    memory_context = _memory_for_chat(user, bot, chat_context, memory_context, history)
+    profile, tool_executor, history, memory_context = _prepare_turn(
+        bot, user, institution, chat_context, workbench_grounding, history, memory_context)
     gated = clarification_result(bot, user, tool_executor)
     if gated:
         return {'result': gated, 'tool_executor': tool_executor, 'prompt_variant': 'baseline'}
@@ -132,14 +139,8 @@ def dispatch_bot_chat_sync(
     """
     from ai_engine.tool_permissions import filter_tools
 
-    profile = get_bot_profile(bot.bot_type if bot else 'planner')
-    tool_executor = profile.executor_class(user=user, institution=institution)
-    from ai_assistant.services.decision.project_learning import turn_project_context
-    turn_project_context(user, chat_context, rank_methods=False)
-    tool_executor.learning_context = chat_context
-    if workbench_grounding is not None:
-        tool_executor.workbench_grounding = workbench_grounding
-    memory_context = _memory_for_chat(user, bot, chat_context, memory_context, history)
+    profile, tool_executor, history, memory_context = _prepare_turn(
+        bot, user, institution, chat_context, workbench_grounding, history, memory_context)
 
     if clarification_result(bot, user, tool_executor):
         return [], [], tool_executor, profile, 'baseline'
@@ -200,7 +201,7 @@ def dispatch_bot_chat_sync(
     tools = profile.tools_factory()
     bot_type = bot.bot_type if bot else 'planner'
     tools = filter_tools(bot_type, institution, tools, user=user)
-    from ai_assistant.services.tool_executor import set_permitted_tools
+    from ai_engine.tool_permissions import set_permitted_tools
     set_permitted_tools(tool_executor, tools)
 
     return messages, tools, tool_executor, profile, variant_name

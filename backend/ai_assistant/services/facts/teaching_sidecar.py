@@ -42,6 +42,7 @@ SOURCES = {
           'ai_assistant/services/learning_experiments.py',
           'ai_assistant/services/runtime/bridge.py',
           'ai_assistant/services/runtime/project_learning_tools.py',
+          'ai_assistant/services/runtime/chat_dispatch.py', 'ai_engine/tool_permissions.py',
           'ai_assistant/services/runtime/tool_routing.py',
           'ai_assistant/services/runtime/ulr_continuation.py',
           'ai_assistant/services/decision/teaching_reply.py',

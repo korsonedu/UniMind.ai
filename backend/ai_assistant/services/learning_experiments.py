@@ -75,7 +75,7 @@ def allows_interaction(current):
 
 
 def attach_to_chat(user, current, messages, tools, executor):
-    from .tool_executor import set_permitted_tools
+    from ai_engine.tool_permissions import set_permitted_tools
     from .session_tools import SESSION_TOOLS, refresh
     executor.experiment_context = {'message_id': current.pk,
         'conversation_id': str(current.conversation_id), 'bot_id': current.bot_id}

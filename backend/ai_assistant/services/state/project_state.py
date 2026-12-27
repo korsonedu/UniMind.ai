@@ -430,6 +430,12 @@ def project_context(user, conversation_id, *, message=None, private_probe_review
     return value
 
 
+def add_project_context(user, conversation_id, history, *, turn=None):
+    value = (turn_project_context(user, turn, rank_methods=False) if turn
+             else project_context(user, conversation_id))
+    return [{'role': 'user', 'content': model_project_context(value)}, *history] if value else history
+
+
 def model_project_context(value):
     if not value.startswith('\n当前项目的学习状态'):
         return value

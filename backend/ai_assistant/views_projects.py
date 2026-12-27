@@ -10,6 +10,7 @@ from rest_framework.views import APIView
 from users.views import IsMember
 from .models import AIChatMessage, Bot, Conversation, ConversationProject, LearningKnowledgeVersion, ProjectLearning, ProjectSection
 from .serializers import ConversationSerializer
+from .services.state.project_state import add_project_context
 
 
 class ProjectSectionSerializer(serializers.ModelSerializer):
@@ -279,16 +280,6 @@ def save_new_conversation_project(request, bot, conversation_id):
             state.save(update_fields=['last_conversation', 'followup_at', 'updated_at'])
             ProjectLearningEvent.objects.create(project=conversation.project, kind='turn', content={})
     return conversation
-
-
-def add_project_context(user, conversation_id, history):
-    conversation = Conversation.objects.filter(
-        user=user, conversation_id=conversation_id, project__user=user,
-    ).select_related('project').first()
-    if not conversation:
-        return history
-    from .services.project_learning import project_context, model_project_context
-    return [{'role': 'user', 'content': model_project_context(project_context(user, conversation_id))}] + history
 
 
 def learning_activity_metadata(request, conversation_id):

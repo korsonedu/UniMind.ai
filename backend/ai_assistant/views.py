@@ -24,12 +24,12 @@ from .services.external_video_context import (
 from .services.language import request_language
 from .services.ulr_config import ulr_enabled
 from .services.runtime.workbench_grounding import (
-    WorkbenchGrounding, active_sources, include_workbench_tools, is_personal_space,
+    WorkbenchGrounding, active_sources, is_personal_space,
     parse_source_ids, workbench_citation_metadata,
 )
 from .serializers import AIChatMessageSerializer, AgentMemorySerializer, BotSerializer, ConversationSerializer, chat_interaction
 from .utils import get_student_academic_context
-from .views_projects import ProjectAssignmentSerializer, add_project_context, save_new_conversation_project, learning_activity_metadata
+from .views_projects import ProjectAssignmentSerializer, save_new_conversation_project, learning_activity_metadata
 from notes.context import prepare_note_context, conversation_uses_notes
 from notes.awareness import note_message_metadata
 from .services.facts.asset_citations import legacy_asset_citations
@@ -209,7 +209,7 @@ def _process_ai_chat(user, bot, user_message, pending_msg_id, conversation_id=No
         limit=history_limit,
     )
 
-    project_history = add_project_context(user, conversation_id, history_msgs)
+    project_history = history_msgs
     if note_context:
         project_history = project_history + [{'role': 'user', 'content': note_context}]
 
@@ -718,7 +718,7 @@ class AIChatStreamView(APIView):
                 exclude_ids=(user_msg.id, pending_msg.id),
             )
 
-            project_history = add_project_context(request.user, conversation_id, history_msgs)
+            project_history = list(history_msgs)
             if note_context:
                 project_history = project_history + [{'role': 'user', 'content': note_context}]
             if course_context:
@@ -744,6 +744,7 @@ class AIChatStreamView(APIView):
                     chat_context={'conversation_id': str(conversation_id), 'message_id': user_msg.pk, 'bot_id': bot.pk})
 
             from ai_assistant.services.chat_dispatch import dispatch_bot_chat_sync
+            from ai_assistant.services.runtime.tool_routing import route_chat_tools
 
             messages, tools, tool_executor, profile, variant_name = dispatch_bot_chat_sync(
                 bot=bot,
@@ -760,14 +761,7 @@ class AIChatStreamView(APIView):
             if getattr(tool_executor, '_prism_clarification', False):
                 return history_msgs, messages, [], tool_executor, profile, variant_name
 
-            # 意图路由（与轮询路径一致）
-            if profile.use_intent_router and user_message:
-                from ai_engine.tool_router import route_tools
-                tools = route_tools(user_message, tools, recent_messages=history_msgs, bot_type=bot.bot_type)
-
-            from .services.project_learning_tools import include_project_tools
-            tools = include_project_tools(tools, tool_executor)
-            tools = include_workbench_tools(tools, tool_executor, bot.bot_type)
+            tools = route_chat_tools(profile, tools, tool_executor, user_message, history_msgs)
 
             # 工具白名单（防止 prompt injection 调用非预期工具）
             if experiment_prototype:

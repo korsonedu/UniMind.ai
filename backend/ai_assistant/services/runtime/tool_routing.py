@@ -20,6 +20,16 @@ NON_REQUIRED_DRAWING = re.compile(
 )
 
 
+def route_chat_tools(profile, tools, executor, message, history):
+    from ai_engine.tool_router import route_tools
+    from .project_learning_tools import include_project_tools
+    from .workbench_grounding import include_workbench_tools
+
+    if profile.use_intent_router and message:
+        tools = route_tools(message, tools, recent_messages=history, bot_type=profile.bot_type)
+    return include_workbench_tools(include_project_tools(tools, executor), executor, profile.bot_type)
+
+
 GROUPS = {
     'workbench': ('项目资料', '检索和阅读本轮选中的项目资料。',
                   ('search_workbench_sources', 'read_workbench_source_chunks')),
