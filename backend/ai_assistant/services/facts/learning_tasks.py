@@ -105,7 +105,7 @@ def _validate_path(project, version_id, node_id, stage_id, purpose):
         return None
     if path.get('version_id') != version_id or node_id not in stage.get('knowledge_nodes', []):
         raise ValidationError('任务需要对应当前生效计划的知识版本与学习阶段。')
-    from ai_assistant.services.state.knowledge.learning_knowledge import owned_version
+    from ai_assistant.services.state.knowledge.knowledge_path import owned_version
     version = owned_version(project, version_id)
     if node_id not in {node['id'] for node in version.snapshot['nodes']}:
         raise ValidationError('知识节点不在该版本中。')

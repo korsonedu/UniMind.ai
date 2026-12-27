@@ -12,14 +12,14 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 from ai_assistant.models import Conversation, ConversationProject, TaskMemoryFrame, TeachingDecisionLog
 from quizzes.models import ExamQuestionResult
 from users.feature_access import has_learning_feature
+from ai_assistant.services.decision.rsi_governance import DECISION_POINTS
 from ai_assistant.services.facts import learning_diagnostics
 from ai_assistant.services.facts.learning_tasks import task_label_source, task_prompt_hash, task_result_snapshot
 from ai_assistant.services.facts.teaching_sidecar import canonical_hash
-from ai_assistant.services.state.prism.prism_memory import accessible
+from ai_assistant.services.state.prism.prism_access import accessible
 from ai_assistant.services.state.rsi import rsi_evidence
 
 TEMPORAL_SPLIT = 'sdtm_temporal_cutoff:'
-DECISION_POINTS = ('recheck_timing', 'method_ranking')
 RANDOMIZED_MODES = {'recheck_timing': 'stratified_random', 'method_ranking': 'bounded_exploration'}
 EXCLUSIONS = ('no_outcome', 'not_randomized', 'disclosed', 'non_independent', 'repeated',
               'unverified_timing', 'source_unavailable')
@@ -50,7 +50,7 @@ def _cutoff(value):
 def _criterion_index(project, cutoff):
     """Match exact standards within a project. A task grade never scores its individual criteria."""
     from ai_assistant.services.facts.learning_task_evidence import formal_observations
-    from ai_assistant.services.state.knowledge.learning_knowledge import verified_knowledge_events
+    from ai_assistant.services.facts.knowledge_checks import verified_knowledge_events
     from ai_assistant.services.state.ulp import UNIT, verified_submissions
     from quizzes.services.assessment_policy import grading_standards
 

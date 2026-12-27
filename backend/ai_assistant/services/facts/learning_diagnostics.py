@@ -11,7 +11,7 @@ from rest_framework.exceptions import ValidationError
 from ai_assistant.models import Conversation, ConversationProject, ProjectLearning, TaskMemoryObject, TaskMemoryProgram
 from users.feature_access import has_learning_feature
 from ai_assistant.services.dsh_cards import build_learning_visual
-from ai_assistant.services.state.prism.prism_memory import accessible
+from ai_assistant.services.state.prism.prism_access import accessible
 from ai_assistant.services.decision.public_methods import validate_catalogue
 from ai_assistant.services.facts.canonical_json import canonical_hash as _digest
 

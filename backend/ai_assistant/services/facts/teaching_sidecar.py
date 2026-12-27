@@ -61,6 +61,7 @@ SOURCES = {
           'ai_assistant/services/runtime/ulp_review.py', 'ai_assistant/services/runtime/ulp_arithmetic.py',
           'prompts/ai_assistant/workbench/ulp_review.txt',
           'ai_assistant/services/state/knowledge/knowledge_path.py', 'ai_assistant/services/runtime/diagnostics_actions.py',
+          'ai_assistant/services/facts/knowledge_checks.py',
           'ai_assistant/services/state/knowledge/learning_knowledge.py', 'knowledge_builder/stage_progress.py',
           'knowledge_builder/block_retention.py',
           'prompts/quizzes/grading_prompt.txt', 'ai_assistant/services/learning_guidance.py',

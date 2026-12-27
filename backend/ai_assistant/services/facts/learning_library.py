@@ -12,7 +12,7 @@ from ai_assistant.models import (
     LearningStrategy, LearningStrategyUse, LearningStrategyReview, LearningResourceVersion,
 )
 from ai_assistant.services.facts.learning_receipts import (
-    LearningConflict, assert_learning_turn, unconfirmed_progress_ids, unconfirmed_strategy_use_ids,
+    LearningConflict, assert_learning_turn, unconfirmed_progress_ids, unconfirmed_strategy_use_ids, _adopted_method,
 )
 from ai_assistant.services.runtime.learning_resources import store_resource
 
@@ -99,25 +99,6 @@ def _review_evidence(event, compact):
         data['source'] = data['source'][:500] if data['source'] else None
         data['observation'] = data['observation'][:500]
     return data
-
-
-def _adopted_method(use):
-    """Read the adopted version without silently adopting changed source content."""
-    from ai_assistant.services.facts.teaching_sidecar import canonical_hash, method_snapshot
-    version = use.method_version
-    state = 'unversioned'
-    if version:
-        state = 'source_changed'
-        if version.strategy_id == use.strategy_id and version.digest == canonical_hash(version.snapshot):
-            try:
-                matches = version.digest == canonical_hash(method_snapshot(use.strategy))
-            except ValidationError:
-                matches = False
-            if matches:
-                state = 'retired' if use.strategy.is_retired else 'available'
-    return {'method': version.snapshot['method'] if state == 'available' else '',
-            'method_version_id': version.pk if version else None,
-            'method_digest': version.digest if version else None, 'method_state': state}
 
 
 def strategy_rows(user, unconfirmed, unconfirmed_uses):

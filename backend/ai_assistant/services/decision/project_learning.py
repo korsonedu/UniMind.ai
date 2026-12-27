@@ -198,7 +198,7 @@ def change_learning(project, data, *, message=None, model=False, language='zh-CN
         serializer = PlanSerializer(data=data.get('plan'))
         serializer.is_valid(raise_exception=True)
         plan = json.loads(json.dumps(serializer.validated_data, default=str))
-        from ai_assistant.services.state.knowledge.learning_knowledge import validate_path
+        from ai_assistant.services.state.knowledge.knowledge_path import validate_path
         validate_path(project, state, plan)
         known_sources = {item['id'] for item in state.resources}
         if any(not set(stage['sources']).issubset(known_sources) for stage in plan['stages']):
@@ -206,7 +206,7 @@ def change_learning(project, data, *, message=None, model=False, language='zh-CN
         if data.get('require_confirmation') or _major(state.plan, plan) or (state.plan and data.get('major_change')):
             state.pending_plan = {'plan': plan, 'reason': event['reason'], 'base_revision': state.revision}
             if plan.get('knowledge_path'):
-                from ai_assistant.services.state.knowledge.learning_knowledge import owned_version
+                from ai_assistant.services.state.knowledge.knowledge_path import owned_version
                 path = plan['knowledge_path']
                 version = owned_version(project, path['version_id'])
                 state.pending_plan['knowledge'] = {'title': version.snapshot['title'], 'revision': version.revision,
@@ -242,7 +242,7 @@ def change_learning(project, data, *, message=None, model=False, language='zh-CN
         event.update(observation=observation, feedback=feedback, mainline=on_mainline, assistance=assistance,
                      strategy=str(data.get('strategy', ''))[:2000], next_action=next_action, stage=stage)
         if data.get('knowledge_check') is not None:
-            from ai_assistant.services.state.knowledge.learning_knowledge import validate_check
+            from ai_assistant.services.facts.knowledge_checks import validate_check
             check = validate_check(project, state, message, data['knowledge_check'], stage_data, assistance)
             if project_ticket is not None:
                 if project_ticket['assessment_key'] != probe_assessment_key(check, message.content):

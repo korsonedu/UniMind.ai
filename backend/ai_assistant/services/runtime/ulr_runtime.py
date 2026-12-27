@@ -37,7 +37,7 @@ from ai_assistant.services.learning_experiments import (
     EXPERIMENT_BUILDERS, EXERCISE_REQUEST, VISUAL_DEMO_REQUEST, experiment_stage_tool,
 )
 from ai_assistant.services.learning_experiment_review import LOCAL_CODEX_VISUAL_TIMEOUT_SECONDS
-from ai_assistant.services.learning_knowledge import probe_question_in_reply
+from ai_assistant.services.facts.knowledge_checks import probe_question_in_reply
 from ai_assistant.services.project_learning_tools import FIRST_PLAN_TOOL, PROGRESS_STRATEGY_TOOL, planning_for_chat
 from ai_assistant.services.views.mechanics_scene import SCENE_PROMPT, is_mechanics_brief, render_mechanics_scene
 from ai_assistant.services.views.cards import learning_path_card

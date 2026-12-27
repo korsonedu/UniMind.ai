@@ -321,7 +321,7 @@ def restore(frame_id, user):
     evidence = list(visible.filter(digest__in=fact_dependencies).select_related('question__user', 'question__bot'))
     if len(evidence) != len(fact_dependencies):
         raise ValidationError('个人事实的原始证据已删除，该历史读出不可恢复。')
-    from ai_assistant.services.state.prism.prism_memory import accessible
+    from ai_assistant.services.state.prism.prism_access import accessible
     from ai_assistant.models import Conversation
     conversations = set(Conversation.objects.filter(user=project.user).values_list('conversation_id', flat=True))
     if any(row.question_id and (not accessible(row.question) or row.question.conversation_id not in conversations)

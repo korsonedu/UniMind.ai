@@ -58,7 +58,7 @@ def packet_from_parts(project,facts,tasks,recent,completed,estimates,threshold):
 def project_source(project, *, now=None):
     from ai_assistant.models import AIChatMessage,Conversation,ProjectLearning
     from ai_assistant.services.learning_continuity import formal_observations
-    from ai_assistant.services.prism_memory import accessible
+    from ai_assistant.services.state.prism.prism_access import accessible
     from django.contrib.auth import get_user_model
     from rest_framework.exceptions import PermissionDenied
     current_user=get_user_model().objects.filter(pk=project.user_id,is_active=True).first()
@@ -77,7 +77,7 @@ def project_source(project, *, now=None):
         try:sync_task_result(result)
         except (PermissionDenied,ValidationError):continue
     observations,verified,continuity=formal_observations(project,version)
-    from ai_assistant.services.learning_knowledge import verified_knowledge_events
+    from ai_assistant.services.facts.knowledge_checks import verified_knowledge_events
     conversations_checked=[]
     if version is not None:
         for event,probe in verified_knowledge_events(project,version,cutoff=now)['events']:
@@ -101,8 +101,8 @@ def project_source(project, *, now=None):
             replies.append({'question_id':question.pk,'reply_id':answer.pk,'question':question.content,
                             'reply':answer.content,'occurred_at':turn.get('completed_at')})
     from ai_assistant.services.learning_tasks import task_states
-    from ai_assistant.services.memory_core import fact_snapshot
-    from ai_assistant.services.state.project_state import confirmed_mainline
+    from .fact_evidence import fact_snapshot
+    from ai_assistant.services.facts.learning_receipts import confirmed_mainline
     from ai_assistant.services.facts.learning_tasks import available_project_tasks
     available = available_project_tasks(project)
     tasks=task_states(project,state,scope=continuity, available_tasks=available)
@@ -121,7 +121,7 @@ def project_source(project, *, now=None):
         source['evidence_continuity']=continuity
         source['project']['task_scope_schema']='exact-definition-v1'
     from ai_assistant.services.decision.public_methods import catalogue
-    from ai_assistant.services.state.knowledge.learning_knowledge import owned_version, closure
+    from ai_assistant.services.state.knowledge.knowledge_path import owned_version, closure
     source['public_methods']=catalogue(project.pk)
     from .method_history import history_source
     from ai_assistant.services.facts import learning_diagnostics

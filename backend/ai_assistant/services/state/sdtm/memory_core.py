@@ -10,6 +10,7 @@ from rest_framework.exceptions import NotFound, ValidationError
 
 from ai_assistant.models import AgentMemory, MemoryWriteState
 from ai_assistant.services.state.prism.prism_access import prism_active
+from .memory_extraction import merge_fact
 from .fact_evidence import active_facts, fact_snapshot, fact_write_revision, question_facts, question_project
 
 reply_completed = Signal()
@@ -61,27 +62,6 @@ def invalidate_fact_writes(user_id):
     state = MemoryWriteState.objects.select_for_update().get(user_id=user_id)
     state.revision += 1
     state.save(update_fields=['revision'])
-
-
-@transaction.atomic
-def merge_fact(user, *, memory_type, key, value, confidence, source, evidence='', conversation_id='', write_revision=None):
-    """Atomic automatic merge; user edits and disabled facts always take priority."""
-    if memory_type not in dict(AgentMemory.MEMORY_TYPES) or not key or not value:
-        return 0
-    if not math.isfinite(confidence) or not 0 <= confidence <= 1:
-        return 0
-    if write_revision is not None:
-        state = MemoryWriteState.objects.select_for_update().get(user=user)
-        if state.revision != write_revision:
-            return 0
-    values = {'value': value, 'confidence': confidence, 'source': source,
-              'evidence': evidence, 'source_conversation_id': conversation_id or ''}
-    row, created = AgentMemory.objects.get_or_create(user=user, memory_type=memory_type, key=key, defaults=values)
-    if created:
-        return 1
-    # Conditional update prevents a late extraction overwriting a concurrent user edit.
-    return AgentMemory.objects.filter(pk=row.pk, user=user, is_active=True, confidence__lt=confidence).exclude(
-        source='manual').update(**values, updated_at=timezone.now())
 
 
 @transaction.atomic

@@ -8,7 +8,9 @@ from django.utils import timezone
 from django.db.models import F
 from ai_engine.observability import observe_background
 from ..models import AgentMemory, MemoryExtractionLog
-from .state.sdtm.memory_extraction import _build_dsh_extraction_prompt, _extraction_hash, _merge_memory_candidates
+from .state.sdtm.memory_extraction import (
+    _build_dsh_extraction_prompt, _extraction_hash, _merge_memory_candidates, store_extracted_facts,
+)
 from .ulr_config import standalone_ulr
 from .memory_core import fact_prompt as get_memories_for_injection, fact_write_revision, merge_fact, prism_active, semantic_writes_allowed
 
@@ -149,30 +151,6 @@ def _extract_memories_via_dsh(user_id, conversation_history, conversation_id, wr
         logger.exception("Server memory extraction error for user %s", user_id)
     finally:
         connections.close_all()
-
-
-def store_extracted_facts(user, candidates, user_message, conversation_id, write_revision, *, source_message_id=None):
-    from django.db import transaction
-    from ..models import Conversation, AIChatMessage
-    with transaction.atomic():
-        conversation = Conversation.objects.select_for_update().filter(user=user, conversation_id=conversation_id).first()
-        questions = AIChatMessage.objects.filter(user=user, conversation_id=conversation_id,
-                role='user', content=user_message)
-        question = (questions.filter(pk=source_message_id) if source_message_id is not None else questions).order_by('-pk').first()
-        if not conversation or not question:
-            return 0
-        log, created = MemoryExtractionLog.objects.get_or_create(user=user, conversation_id=conversation_id,
-            message_hash=_extraction_hash(user_message, question.pk), defaults={'candidate_count': len(candidates)})
-        if not created:
-            return 0
-        from ..models import MemoryWriteState
-        state = MemoryWriteState.objects.select_for_update().get(user=user) if write_revision is not None else None
-        saved = (0 if state and state.revision != write_revision else
-            _merge_memory_candidates(user, candidates, user_message, conversation_id,
-                write_revision=write_revision, question=question))
-        log.saved_count = saved
-        log.save(update_fields=['saved_count'])
-        return saved
 
 
 def _build_extraction_prompt(conversation_history):

@@ -13,6 +13,7 @@ from users.permissions import is_platform_admin
 from ai_assistant.services.decision import public_methods
 
 
+DECISION_POINTS = ('recheck_timing', 'method_ranking')
 RECHECK_DELAYS = {'immediate-v1': 0, 'delayed-v1': 2}
 ACTIVE_STATUSES = ('canary_active', 'active')
 
@@ -147,7 +148,6 @@ def approve_and_activate(run_id, reviewer, *, scope='project_canary', project=No
 
         decision_point = ''
         if run.kind == 'S':
-            from ai_assistant.services.state.rsi.rsi_dataset import DECISION_POINTS
             decision_point = _object(run.protocol).get('decision_point') or run.report.get('decision_point')
             if decision_point not in DECISION_POINTS:
                 raise ValidationError('Invalid S decision point.')

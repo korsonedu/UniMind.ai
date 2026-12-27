@@ -10,37 +10,9 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 
 from ai_assistant.models import AIChatMessage, Conversation, ConversationProject, ProjectLearning, ProjectLearningEvent
 from ai_assistant.services.facts.learning_receipts import (
-    LearningConflict, current_project, message_receipts, model_event_reservation,
+    LearningConflict, current_project, message_receipts, model_event_reservation, _focused_task, confirmed_mainline,
     unconfirmed_pending_plan, unconfirmed_plan_ids, unconfirmed_progress_ids,
 )
-
-
-def _focused_task(project, state, tasks):
-    version_id = (state.plan.get('knowledge_path') or {}).get('version_id')
-    tasks = tasks.filter(knowledge_version_id=version_id, stage_id=state.current_stage)
-    event = project.learning_events.filter(kind='focus', content__version_id=version_id).first()
-    focused = tasks.filter(pk=event.content['task_id']).first() if event else None
-    return focused or tasks.order_by('created_at', 'pk').first()
-
-
-def confirmed_mainline(project, state, tasks):
-    """Read confirmed progress independently of the page's recent event limit."""
-    progress = project.learning_events.filter(kind='progress').exclude(
-        content__has_key='mainline', content__mainline=False)
-    unconfirmed = unconfirmed_progress_ids(project.user_id, project.pk)
-    visible = progress.filter(content__stage=state.current_stage).exclude(pk__in=unconfirmed).first()
-    if unconfirmed:
-        latest = progress.first()
-        if latest and latest.pk in unconfirmed:
-            stage = next((row for row in state.plan.get('stages', []) if row['id'] == state.current_stage), {})
-            if state.feedback == latest.content.get('feedback'):
-                state.feedback = visible.content.get('feedback', '') if visible else ''
-            if state.next_action == latest.content.get('next_action'):
-                if state.followup_text == state.next_action:
-                    state.followup_at, state.followup_text = None, ''
-                state.next_action = visible.content.get('next_action', '') if visible else stage.get('task') or stage.get('outcome', '')
-    focused = _focused_task(project, state, tasks)
-    return str(focused.pk) if focused else None, visible.created_at if visible else None, unconfirmed
 
 
 def public_event_content(event):
@@ -57,7 +29,7 @@ def _rank_context_methods(project, message, data):
     if message is None or rsi_policy.policy_mode(project.pk) == 'off':
         return
     from ai_assistant.models import LearningStrategy
-    from ai_assistant.services.state.prism.prism_memory import accessible
+    from ai_assistant.services.state.prism.prism_access import accessible
     from ai_assistant.services.facts.teaching_sidecar import canonical_hash, method_snapshot
 
     private = []
@@ -196,7 +168,7 @@ def activity_snapshot(project, raw):
     """Viewing an owned task/map supplies context; it never moves the learning focus."""
     from django.shortcuts import get_object_or_404
     from ai_assistant.services.facts.learning_tasks import available_project_tasks, task_data
-    from ai_assistant.services.state.knowledge.learning_knowledge import closure, owned_version, path_target_limit
+    from ai_assistant.services.state.knowledge.knowledge_path import closure, owned_version, path_target_limit
     if not isinstance(raw, dict):
         raise ValidationError('学习内容引用格式无效。')
     if raw.get('task_id'):

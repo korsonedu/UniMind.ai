@@ -1,4 +1,5 @@
 """Guardrail tests for the four-layer service package layout and legacy module-identity aliases."""
+import ast
 import importlib
 from pathlib import Path
 from unittest.mock import patch
@@ -189,6 +190,33 @@ FROZEN_FLAT_LEGACY_AND_WORKER_FILES = frozenset({
     'tool_executor',
     'trajectory_recorder',
 })
+
+
+def test_service_modules_do_not_import_each_other_in_both_directions():
+    """Include local imports and resolve the old flat aliases before comparing edges."""
+    root = Path(__file__).resolve().parents[1] / 'services'
+    prefix = 'ai_assistant.services.'
+    aliases = {prefix + old: f'{prefix}{package}.{name}'
+               for old, (package, name) in MIGRATED_MODULES.items()}
+    files = {prefix + '.'.join(path.relative_to(root).with_suffix('').parts): path
+             for path in root.rglob('*.py') if path.stem != '__init__'}
+    edges = set()
+    for module, path in files.items():
+        if module in aliases:
+            continue
+        for node in ast.walk(ast.parse(path.read_bytes(), filename=str(path))):
+            if isinstance(node, ast.ImportFrom):
+                base = importlib.util.resolve_name('.' * node.level + (node.module or ''), module.rpartition('.')[0])
+                targets = [base] if base in files else [f'{base}.{item.name}' for item in node.names]
+            elif isinstance(node, ast.Import):
+                targets = [item.name for item in node.names]
+            else:
+                continue
+            for target in targets:
+                target = aliases.get(target, target)
+                if target in files and target != module:
+                    edges.add((module, target))
+    assert not sorted((a, b) for a, b in edges if a < b and (b, a) in edges)
 
 
 def test_service_rules_do_not_import_http_views():

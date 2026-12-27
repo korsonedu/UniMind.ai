@@ -69,6 +69,34 @@ def unconfirmed_progress_ids(user_id, project_id=None):
     return hidden
 
 
+def _focused_task(project, state, tasks):
+    version_id = (state.plan.get('knowledge_path') or {}).get('version_id')
+    tasks = tasks.filter(knowledge_version_id=version_id, stage_id=state.current_stage)
+    event = project.learning_events.filter(kind='focus', content__version_id=version_id).first()
+    focused = tasks.filter(pk=event.content['task_id']).first() if event else None
+    return focused or tasks.order_by('created_at', 'pk').first()
+
+
+def confirmed_mainline(project, state, tasks):
+    """Read confirmed progress independently of the page's recent event limit."""
+    progress = project.learning_events.filter(kind='progress').exclude(
+        content__has_key='mainline', content__mainline=False)
+    unconfirmed = unconfirmed_progress_ids(project.user_id, project.pk)
+    visible = progress.filter(content__stage=state.current_stage).exclude(pk__in=unconfirmed).first()
+    if unconfirmed:
+        latest = progress.first()
+        if latest and latest.pk in unconfirmed:
+            stage = next((row for row in state.plan.get('stages', []) if row['id'] == state.current_stage), {})
+            if state.feedback == latest.content.get('feedback'):
+                state.feedback = visible.content.get('feedback', '') if visible else ''
+            if state.next_action == latest.content.get('next_action'):
+                if state.followup_text == state.next_action:
+                    state.followup_at, state.followup_text = None, ''
+                state.next_action = visible.content.get('next_action', '') if visible else stage.get('task') or stage.get('outcome', '')
+    focused = _focused_task(project, state, tasks)
+    return str(focused.pk) if focused else None, visible.created_at if visible else None, unconfirmed
+
+
 def unconfirmed_plan_ids(project):
     if not ulr_enabled():
         return set()
@@ -123,6 +151,24 @@ def method_snapshot(strategy):
     if not snapshot['method'].strip():
         raise ValidationError('教学方法内容为空。')
     return snapshot
+
+
+def _adopted_method(use):
+    """Read the adopted version without silently adopting changed source content."""
+    version = use.method_version
+    state = 'unversioned'
+    if version:
+        state = 'source_changed'
+        if version.strategy_id == use.strategy_id and version.digest == canonical_hash(version.snapshot):
+            try:
+                matches = version.digest == canonical_hash(method_snapshot(use.strategy))
+            except ValidationError:
+                matches = False
+            if matches:
+                state = 'retired' if use.strategy.is_retired else 'available'
+    return {'method': version.snapshot['method'] if state == 'available' else '',
+            'method_version_id': version.pk if version else None,
+            'method_digest': version.digest if version else None, 'method_state': state}
 
 
 def unconfirmed_strategy_use_ids(user_id, uses):

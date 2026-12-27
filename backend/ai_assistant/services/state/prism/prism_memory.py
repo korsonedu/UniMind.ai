@@ -320,7 +320,7 @@ def observe_completion(question_id, answer_id):
             if stored and stored.observation.get('status') != 'pending':
                 return
             if observation.get('collect_facts'):
-                from ai_assistant.services.memory_service import store_extracted_facts
+                from ai_assistant.services.state.sdtm.memory_extraction import store_extracted_facts
                 observation['facts_saved'] = store_extracted_facts(current.user, observation.get('memories', []),
                     current.content, str(current.conversation_id), existing.observation['write_revision'],
                     source_message_id=current.pk)
