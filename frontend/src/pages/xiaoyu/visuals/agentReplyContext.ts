@@ -1,3 +1,4 @@
+import type { VisualData } from '@/pages/xiaoyu/visuals';
 import type { LearningWorkspace } from '@/components/LearningWorkspace';
 import { createContext, useContext } from 'react';
 
@@ -17,3 +18,9 @@ export const AgentReplyContext = createContext<{
   conversationId?: string;
 }>({});
 export const useAgentReply = () => useContext(AgentReplyContext);
+
+export function taskCardLink(card: VisualData) {
+  if (card.type !== 'data_card') return;
+  const link = (card.payload.cta as { link?: string } | undefined)?.link;
+  return typeof link === 'string' && link.startsWith('/xiaoyu?project=') && link.includes('&learning_task=') ? link : undefined;
+}

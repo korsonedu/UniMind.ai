@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useAgentReply } from '@/pages/xiaoyu/visuals/agentReplyContext';
+import { taskCardLink, useAgentReply } from '@/pages/xiaoyu/visuals/agentReplyContext';
 import { PracticeQuizCard } from '@/pages/xiaoyu/visuals/PracticeQuizCard';
 import { MarkdownContent } from './MarkdownContent';
 import { visibleExposure } from '@/lib/learningExposure';
@@ -13,12 +13,6 @@ import { PracticeResultCard, type PracticeResultPayload } from '@/pages/xiaoyu/v
 
 export type DshCard = VisualData & { tool: string };
 type Question = { id?: number; text: string; kp_name?: string; options?: string[] | Record<string, string>; answer?: string };
-
-export function taskCardLink(card: DshCard) {
-  if (card.type !== 'data_card') return;
-  const link = (card.payload.cta as { link?: string } | undefined)?.link;
-  return typeof link === 'string' && link.startsWith('/xiaoyu?project=') && link.includes('&learning_task=') ? link : undefined;
-}
 
 function ChatLearningTask({ card }: { card: DshCard }) {
   const { mobileLearning, conversationId } = useAgentReply();

@@ -23,7 +23,7 @@ import ChatBubble from '@/components/ChatBubble';
 import { ThinkingSphere } from '@/components/ThinkingSphere';
 import { ToolStepGroup, ToolStepMessage } from '@/components/AgentStepCard';
 import type { LearningWorkspace } from './LearningWorkspace';
-import { DshToolCard, taskCardLink, type DshCard } from '@/components/DshToolCard';
+import { DshToolCard, type DshCard } from '@/components/DshToolCard';
 import { InlineVisualCard } from '@/components/InlineVisualCard';
 import {
   CHAT_FOLLOW_DISTANCE,
@@ -37,7 +37,7 @@ import { toolStepGroupKey, type AgentStep } from '@/types/toolRun';
 import type { Icon } from '@phosphor-icons/react';
 import type { VisualData } from '@/pages/xiaoyu/visuals';
 import { useMessageSelection } from '@/components/useMessageSelection';
-import { AgentReplyContext } from '@/pages/xiaoyu/visuals/agentReplyContext';
+import { AgentReplyContext, taskCardLink } from '@/pages/xiaoyu/visuals/agentReplyContext';
 import { NativeAgentShell, type AgentWorkspace } from '@/components/NativeAgentShell';
 import { useConversationProjects, type ConversationProjectControls } from '@/hooks/useConversationProjects';
 import { useChatUnreadStore } from '@/store/useChatUnreadStore';
