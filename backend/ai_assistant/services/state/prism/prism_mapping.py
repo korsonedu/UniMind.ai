@@ -11,7 +11,7 @@ def memory_digest(memory):
 
 
 def valid_mappings(memories):
-    from ai_assistant.services.state.prism.prism_memory import checked_memories
+    from .prism_access import checked_memories
     by_id = {memory.pk: memory for memory in memories}
     result = []
     for proposal in PrismProposal.objects.filter(kind='mapping', status='accepted', memory_id__in=by_id).order_by('id'):
@@ -93,7 +93,7 @@ def review_mapping(source_id, target_id, reviewer, spec):
 
 
 def memory_groups(user):
-    from ai_assistant.services.state.prism.prism_memory import visible_memories
+    from .prism_access import visible_memories
     memories = list(visible_memories(user))
     mappings = valid_mappings(memories)
     incoming, sources = {}, set()

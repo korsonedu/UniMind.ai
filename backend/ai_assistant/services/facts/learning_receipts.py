@@ -5,6 +5,7 @@ from django.db.models import Q
 from rest_framework.exceptions import APIException, PermissionDenied, ValidationError
 
 from ai_assistant.models import AIChatMessage, Conversation, ProjectLearningEvent
+from ai_assistant.services.facts.canonical_json import canonical_hash
 from ai_assistant.services.runtime.ulr_config import ulr_enabled
 from users.models import AIUsageReservation
 
@@ -108,6 +109,20 @@ def assert_learning_turn(project, message):
     if ProjectLearningEvent.objects.filter(project=project, created_at__gt=message.timestamp).filter(
             Q(kind='turn') | Q(message__isnull=True, kind__in=['pause', 'resume', 'complete', 'schedule', 'accept', 'reject', 'focus'])).exists():
         raise LearningConflict('已有新的提问或用户安排，本轮学习写入已失效，请沿最新反馈继续。')
+
+
+def method_snapshot(strategy):
+    if not strategy.source_event.message_id or strategy.source_event.message.user_id != strategy.user_id:
+        raise ValidationError('教学方法原始依据已不可用。')
+    source = strategy.source_event
+    snapshot = {'method': str(source.content.get('strategy', '')), 'domain': strategy.domain,
+                'topic': strategy.topic, 'source_event_id': source.pk,
+                'source_message_id': source.message_id, 'context': source.content.get('context', {})}
+    snapshot['source_message_hash'] = canonical_hash(source.message.content)
+    snapshot['source_event_hash'] = canonical_hash(source.content)
+    if not snapshot['method'].strip():
+        raise ValidationError('教学方法内容为空。')
+    return snapshot
 
 
 def unconfirmed_strategy_use_ids(user_id, uses):

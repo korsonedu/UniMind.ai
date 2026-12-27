@@ -17,7 +17,7 @@ from ai_assistant.models import (
     TaskMemoryObject, TeachingDecisionLog, TeachingMechanismVersion,
 )
 from ai_assistant.services.facts.canonical_json import canonical_hash
-from ai_assistant.services.facts.learning_receipts import unconfirmed_progress_ids, unconfirmed_strategy_use_ids
+from ai_assistant.services.facts.learning_receipts import method_snapshot, unconfirmed_progress_ids, unconfirmed_strategy_use_ids
 from ai_engine.observability import current_trace_id, normalize_trace_id
 from users.feature_access import has_learning_feature
 
@@ -75,6 +75,8 @@ SOURCES = {
 SDTM_SOURCES = [
     'ai_assistant/services/task_memory_store.py', 'ai_assistant/services/task_memory_projection.py',
     'ai_assistant/services/learning_continuity.py', 'ai_assistant/services/fact_evidence.py',
+    'ai_assistant/services/state/prism/prism_access.py', 'ai_assistant/services/state/prism/prism_bindings.py',
+    'ai_assistant/services/state/sdtm/observation_evidence.py',
     'ai_assistant/services/prism_kernel.py', 'ai_assistant/services/prism_memory.py',
     'ai_assistant/services/prism_feedback.py', 'ai_assistant/services/memory_core.py',
     'ai_assistant/services/prism_outcomes.py',
@@ -192,20 +194,6 @@ def freeze_turn(project, message, snapshot):
     return frozen
 
 
-def method_snapshot(strategy):
-    if not strategy.source_event.message_id or strategy.source_event.message.user_id != strategy.user_id:
-        raise ValidationError('教学方法原始依据已不可用。')
-    source = strategy.source_event
-    snapshot = {'method': str(source.content.get('strategy', '')), 'domain': strategy.domain,
-                'topic': strategy.topic, 'source_event_id': source.pk,
-                'source_message_id': source.message_id, 'context': source.content.get('context', {})}
-    snapshot['source_message_hash'] = canonical_hash(source.message.content)
-    snapshot['source_event_hash'] = canonical_hash(source.content)
-    if not snapshot['method'].strip():
-        raise ValidationError('教学方法内容为空。')
-    return snapshot
-
-
 def ensure_method_version(strategy):
     strategy = LearningStrategy.objects.select_related('source_event__message').get(pk=strategy.pk)
     snapshot = method_snapshot(strategy)
@@ -249,7 +237,7 @@ def record_strategy_use(use, *, created):
         candidate = method_assignment(log, kind='private', method_id=use.strategy_id, method_digest=version.digest)
         if candidate and candidate['action'] == log.selected_action and log.propensity is not None:
             use.decision.update(propensity=log.propensity, selection_kind=log.selection_mode)
-    from ai_assistant.services.state.sdtm.memory_core import prism_active
+    from ai_assistant.services.state.prism.prism_access import prism_active
     if prism_active():
         from ai_assistant.services.state.prism.prism_memory import context
         packet = context(use.message)

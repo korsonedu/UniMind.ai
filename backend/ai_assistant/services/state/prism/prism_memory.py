@@ -2,15 +2,15 @@
 import json
 import logging
 import re
-from types import SimpleNamespace
 
 from django.conf import settings
 from django.db import connections, transaction
-from django.db.models import Q
 from rest_framework.exceptions import ValidationError
 
-from ai_assistant.models import AIChatMessage, Conversation, LearningStrategy, PrismApplication, PrismEpisode, PrismMemory, PrismRevision
-from ai_assistant.services.state.prism.prism_kernel import differentiate, digest, induce, transfer
+from ai_assistant.models import AIChatMessage, Conversation, LearningStrategy, PrismApplication, PrismEpisode
+from ai_assistant.services.state.prism.prism_kernel import digest, transfer
+from .prism_access import accessible, allowed, checked_memories, mode, visible_memories
+from .prism_feedback import refine
 
 logger = logging.getLogger(__name__)
 
@@ -58,29 +58,6 @@ def episode_view(packet, history=None):
     return {**packet, 'episodes': episodes}
 
 
-def mode():
-    return getattr(settings, 'UNIMIND_PRISM_MODE', 'off')
-
-
-def allowed(question):
-    from users import feature_access
-    from notes.context import conversation_uses_notes
-    return (question.role == 'user' and question.bot_id and question.bot.bot_type == 'planner'
-            and feature_access.can_use_learning_context(question.user)
-            and not conversation_uses_notes(question.user, question.conversation_id))
-
-
-def accessible(question):
-    if not allowed(question):
-        return False
-    course = question.metadata.get('course_context')
-    if course:
-        from courses.access import visible_courses
-        request = SimpleNamespace(user=question.user, query_params={})
-        return visible_courses(request).filter(pk=course['course_id']).exists()
-    return True
-
-
 def grounded(rows, text, *, context=''):
     result = {}
     for row in rows[:16]:
@@ -126,12 +103,12 @@ def extract(question, answer=None):
             if alias not in aliases:
                 aliases.append(alias)
     aliases = aliases[:8]
-    from ai_assistant.services.memory_core import question_facts
+    from ai_assistant.services.state.sdtm.fact_evidence import question_facts
     snapshot = question_facts(question.user, {'message_id': question.pk, 'bot_id': question.bot_id,
         'conversation_id': str(question.conversation_id)})
     binding_facts = [{key: row[key] for key in ('id', 'memory_type', 'key', 'value', 'source')} for row in snapshot['items']]
     known_behaviors = {key: sorted(values)[:8] for key, values in list(behavior_values.items())[:8]}
-    from ai_assistant.services.decision.prism_gate import canonical_bindings
+    from .prism_bindings import canonical_bindings
     canonical_ids = {row['fact_id'] for row in canonical_bindings(binding_facts, known_behaviors)}
     signature = digest([question.content, material, schema_fields, {key: definitions[key] for key in schema_fields[:8]}, known_values, aliases,
         known_behaviors, snapshot['version']])
@@ -142,7 +119,7 @@ def extract(question, answer=None):
     pending = PrismEpisode.objects.filter(question=question).first() if answer else None
     from ai_assistant.services.fact_evidence import active as task_memory_active
     collect_facts = bool(pending and pending.observation.get('collect_facts')) and not task_memory_active()
-    from ai_assistant.services.memory_core import active_facts
+    from ai_assistant.services.state.sdtm.fact_evidence import active_facts
     known_facts = list(active_facts(question.user).values('id', 'memory_type', 'key')[:20]) if collect_facts else []
     prompt = json.dumps({'question': question.content[:2500], 'material': material,
                          'answer': answer.content[:2500] if answer else '',
@@ -174,7 +151,7 @@ def extract(question, answer=None):
         if reference is not None and reference not in {fact['id'] for fact in known_facts}:
             continue
         facts.append({**row, **({'_existing_id': reference} if reference is not None else {})})
-    from ai_assistant.services.decision.prism_gate import bindings_for, condition_domains
+    from .prism_bindings import bindings_for, condition_domains
     bindings = bindings_for(question, prepared.get('bindings', []) if prepared else result.get('bindings', []), known_behaviors, binding_facts,
                             features, condition_domains(checked))
     return {'features': features, 'feature_sources': feature_sources, 'bindings': bindings,
@@ -185,35 +162,10 @@ def extract(question, answer=None):
             'feedback': result.get('feedback', {}), 'previous_episode_id': previous.pk if previous else None}
 
 
-def visible_memories(user):
-    return PrismMemory.objects.filter(Q(scope='system', owner__isnull=True) |
-                                      Q(scope='student', owner=user), active=True).order_by('scope', 'key')
-
-
-def checked_memories(user, candidates=None):
-    from ai_assistant.services.state.prism.prism_migration import validate_origin
-    for memory in visible_memories(user) if candidates is None else candidates:
-        if memory.provenance.get('kind') == 'objective_outcomes':
-            continue
-        try:
-            validate_origin(memory)
-        except ValidationError:
-            continue
-        cases = [case for case in memory.cases if case.get('verified') is True]
-        if len(cases) != len(memory.cases):
-            continue
-        source_ids = [case['source_message_id'] for case in cases if case.get('source_message_id')]
-        sources = list(AIChatMessage.objects.filter(pk__in=source_ids, user=user).select_related('user', 'bot'))
-        if memory.scope == 'system' and source_ids:
-            continue
-        if len(sources) != len(set(source_ids)) or any(not accessible(source) for source in sources):
-            continue
-        yield memory
-
-
 def method_candidates(question, frame):
     """Reference the owned method library; never copy candidates into verified cases."""
-    from ai_assistant.services.teaching_sidecar import canonical_hash, method_snapshot
+    from ai_assistant.services.facts.canonical_json import canonical_hash
+    from ai_assistant.services.facts.learning_receipts import method_snapshot
     text = ' '.join([question.content, *frame.values()]).casefold()
     rows = LearningStrategy.objects.filter(user=question.user, is_retired=False,
         source_event__project__user=question.user, source_event__message__user=question.user,
@@ -236,7 +188,7 @@ def method_candidates(question, frame):
 
 def packet_for(question, frame, bindings=None):
     from ai_assistant.services.state.prism.prism_mapping import memory_groups, mapped_frame, mapping_version
-    from ai_assistant.services.decision.prism_gate import bindings_for, bind_decision, condition_domains
+    from .prism_bindings import bindings_for, bind_decision, condition_domains
     groups = memory_groups(question.user)
     checked = list(checked_memories(question.user, [memory for memory, _ in groups]))
     memories, candidates, relation_conflicts, domains = [], [], [], {}
@@ -299,7 +251,7 @@ def prepare(question):
         return
     if PrismApplication.objects.filter(question=question).exists():
         return
-    from ai_assistant.services.memory_core import fact_write_revision
+    from ai_assistant.services.state.sdtm.fact_evidence import fact_write_revision
     write_revision = fact_write_revision(question.user)
     observation = extract(question) if mode() == 'active' else {}
     frame = observation.get('features', {})
@@ -333,7 +285,7 @@ def context(question, history=None):
     episode_ids = {entry['question_id'] for entry in fresh['episodes']}
     methods = {(entry['id'], entry['revision'], entry['version']) for entry in fresh['methods']}
     memories = [entry for entry in packet['memories'] if (entry['key'], entry['revision'], entry.get('mapping_version')) in valid]
-    from ai_assistant.services.decision.prism_gate import bind_decision
+    from .prism_bindings import bind_decision
     old_patterns, new_patterns = packet.get('learner_patterns', {}), fresh.get('learner_patterns', {})
     patterns = old_patterns if old_patterns and all(old_patterns.get(key) == new_patterns.get(key) for key in ('key', 'revision')) else {}
     result = {**packet, 'memories': memories, 'bindings': fresh.get('bindings', []), 'learner_patterns': patterns,
@@ -399,7 +351,7 @@ def schedule(question, answer):
             raise ValidationError('PRISM completion must belong to the same learner, bot and conversation.')
         # Bind raw evidence before dispatch: the next question need not wait for
         # the previous background model call to complete.
-        from ai_assistant.services.memory_core import fact_write_revision
+        from ai_assistant.services.state.sdtm.fact_evidence import fact_write_revision
         application = PrismApplication.objects.filter(question=question).first()
         from ai_assistant.services.fact_evidence import active as task_memory_active
         collect_facts = (not task_memory_active() and mode() == 'active'
@@ -412,34 +364,6 @@ def schedule(question, answer):
         if created:
             from ai_assistant.utils import _THREAD_POOL
             _THREAD_POOL.submit(observe_completion, question.pk, answer.pk)
-
-
-def refine(memory_id, expected_revision, training, validation, *, candidate_fields=None, definition=None):
-    """Trusted replay entry point; learner/model observations cannot certify cases."""
-    with transaction.atomic():
-        memory = PrismMemory.objects.select_for_update().get(pk=memory_id)
-        from ai_assistant.services.state.prism.prism_migration import validate_origin
-        validate_origin(memory)
-        if memory.revision != expected_revision:
-            raise ValidationError('PRISM memory revision changed.')
-        report = differentiate(training, validation, memory.fields, candidate_fields=candidate_fields)
-        accepted = report['selected'] is not None
-        PrismRevision.objects.create(memory=memory, before={
-            'fields': memory.fields, 'cases': memory.cases, 'operators': memory.operators,
-            'definitions': memory.definitions, 'active': memory.active,
-            'provenance': memory.provenance,
-            'revision': memory.revision},
-            report=report, accepted=accepted)
-        if accepted:
-            memory.fields = report['selected']['fields']
-            if definition:
-                memory.definitions = {**memory.definitions, report['selected']['added']: definition}
-            memory.cases = training
-            memory.operators = induce(training, memory.fields)
-            memory.active = True
-            memory.revision += 1
-            memory.save(update_fields=['fields', 'definitions', 'cases', 'operators', 'active', 'revision', 'updated_at'])
-        return report
 
 
 def safely(function, *args):

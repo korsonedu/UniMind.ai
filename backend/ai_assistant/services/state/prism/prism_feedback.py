@@ -2,9 +2,10 @@
 import re
 
 from django.db import transaction
-from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.exceptions import ValidationError
 
-from ai_assistant.models import AIChatMessage, PrismEpisode, PrismMemory, PrismProposal
+from ai_assistant.models import PrismEpisode, PrismMemory, PrismProposal, PrismRevision
+from .prism_access import accessible, _reviewer, _sources, validate_origin
 from ai_assistant.services.state.prism.prism_kernel import differentiate, digest, evaluate, induce, validate_splits
 
 
@@ -17,7 +18,6 @@ def previous_episode(question):
 
 
 def propose_relations(question, observation):
-    from ai_assistant.services.state.prism.prism_memory import accessible
     feedback = observation.get('feedback') or {}
     if feedback.get('kind') not in ('clarification', 'correction', 'extension') or not accessible(question):
         return []
@@ -47,27 +47,35 @@ def propose_relations(question, observation):
     return proposals
 
 
-def _reviewer(memory, reviewer, *, shared=False):
-    from users.permissions import is_platform_admin
-    if not reviewer.is_active or (shared and not is_platform_admin(reviewer)):
-        raise PermissionDenied('Shared memory publication requires a platform administrator.')
-    if not shared and memory.owner_id != reviewer.pk and not is_platform_admin(reviewer):
-        raise PermissionDenied('This memory belongs to another learner.')
-
-
-def _sources(memory, cases):
-    from ai_assistant.services.state.prism.prism_memory import accessible
-    from ai_assistant.services.state.prism.prism_migration import validate_origin
-    validate_origin(memory)
-    ids = {case['source_message_id'] for case in cases if case.get('source_message_id')}
-    rows = list(AIChatMessage.objects.filter(pk__in=ids, user_id=memory.owner_id).select_related('user', 'bot'))
-    if len(rows) != len(ids) or any(not accessible(row) for row in rows):
-        raise ValidationError('Reference evidence is unavailable or belongs to another learner.')
+def refine(memory_id, expected_revision, training, validation, *, candidate_fields=None, definition=None):
+    """Trusted replay entry point; learner/model observations cannot certify cases."""
+    with transaction.atomic():
+        memory = PrismMemory.objects.select_for_update().get(pk=memory_id)
+        validate_origin(memory)
+        if memory.revision != expected_revision:
+            raise ValidationError('PRISM memory revision changed.')
+        report = differentiate(training, validation, memory.fields, candidate_fields=candidate_fields)
+        accepted = report['selected'] is not None
+        PrismRevision.objects.create(memory=memory, before={
+            'fields': memory.fields, 'cases': memory.cases, 'operators': memory.operators,
+            'definitions': memory.definitions, 'active': memory.active,
+            'provenance': memory.provenance,
+            'revision': memory.revision},
+            report=report, accepted=accepted)
+        if accepted:
+            memory.fields = report['selected']['fields']
+            if definition:
+                memory.definitions = {**memory.definitions, report['selected']['added']: definition}
+            memory.cases = training
+            memory.operators = induce(training, memory.fields)
+            memory.active = True
+            memory.revision += 1
+            memory.save(update_fields=['fields', 'definitions', 'cases', 'operators', 'active', 'revision', 'updated_at'])
+        return report
 
 
 @transaction.atomic
 def review_relation(proposal_id, reviewer, spec):
-    from ai_assistant.services.state.prism.prism_memory import accessible, refine
     proposal = PrismProposal.objects.select_for_update().get(pk=proposal_id, kind='relation')
     proposal.memory = PrismMemory.objects.select_for_update().get(pk=proposal.memory_id)
     _reviewer(proposal.memory, reviewer)
