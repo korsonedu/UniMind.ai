@@ -1,0 +1,10 @@
+[Unit]
+Description=Verify UniMind.ai releases and retire old client installers
+After=network-online.target
+
+[Service]
+Type=oneshot
+Nice=15
+IOSchedulingClass=idle
+ExecStart=/usr/bin/flock -n /opt/unimind-release.lock /usr/bin/flock -n /opt/unimind-deploy.lock /usr/bin/python3 -I /usr/local/lib/unimind/client_retention.py --apply
+TimeoutStartSec=5min

@@ -1,0 +1,9 @@
+[Unit]
+Description=Check for verified UniMind.ai client releases
+
+[Timer]
+OnBootSec=5min
+OnUnitInactiveSec=10min
+
+[Install]
+WantedBy=timers.target
