@@ -461,11 +461,12 @@ export const MainLayout: React.FC = () => {
   };
 
   const managesInstitution = !!workspace?.enterprise || workspace?.workspaces?.some(item => item.role === 'admin');
+  const teaches = workspace?.workspaces?.some(item => item.role === 'teacher');
   const isLearner = !!workspace?.workspaces?.some(item => item.role === 'student') || !!(user?.is_member && !user.is_admin);
-  const accountType = managesInstitution ? t('机构主用户') : isLearner ? t('学员用户') : t('个人用户');
+  const accountType = managesInstitution ? t('机构主用户') : teaches ? t('机构教师') : isLearner ? t('学员用户') : t('个人用户');
   const accountSection = activeWorkspace() !== 'personal' && workspace?.role === 'admin' && workspace.workspace?.service_active
     ? '/settings/institution'
-    : managesInstitution || isLearner ? '/settings?section=institution' : '/settings?section=account';
+    : managesInstitution || teaches || isLearner ? '/settings?section=institution' : '/settings?section=account';
   const accountName = user?.nickname || user?.username || '';
   const accountMenu = user && (
     <DropdownMenu modal={false}>

@@ -22,7 +22,9 @@ def spaces(settings):
     root = User.objects.create_user(username='space-account', is_member=True, password='SmokePass123!', email='spaces@example.com')
     inst = Institution.objects.create(name='Space school', slug='space-school')
     workspace = Workspace.objects.create(institution=inst, service_ends_on=timezone.localdate() + timedelta(days=30), max_students=3)
+    from users.workspaces.testing import grant_workspace_service
     member = WorkspaceMembership.objects.create(workspace=workspace, user=root)
+    grant_workspace_service(member)
     personal, school = APIClient(), APIClient()
     token = LoginSession.issue(root)
     for client in (personal, school):
@@ -121,7 +123,9 @@ def test_institution_selection_is_per_tab_not_account_current(spaces):
     from users.workspaces.identity import select_learner
     other_inst = Institution.objects.create(name='Second school', slug='second-school')
     other = Workspace.objects.create(institution=other_inst, service_ends_on=workspace.service_ends_on, max_students=3)
-    WorkspaceMembership.objects.create(user=root, workspace=other, is_current=False)
+    from users.workspaces.testing import grant_workspace_service
+    member = WorkspaceMembership.objects.create(user=root, workspace=other, is_current=False)
+    grant_workspace_service(member)
     other_learner = select_learner(root, str(other.pk))
     Note.objects.create(user=learner, title='First school')
     Note.objects.create(user=other_learner, title='Second school')

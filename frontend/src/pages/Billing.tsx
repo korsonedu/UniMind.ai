@@ -25,6 +25,16 @@ function BillingContent() {
   const locale = useLocale();
   const setPageHeader = useSystemStore(state => state.setPageHeader);
   const [access, setAccess] = useState<LearningAccess | null>(null);
+  const [nextPage, setNextPage] = useState(0);
+  const [loadingOrders, setLoadingOrders] = useState(false);
+  async function loadMore() {
+    setLoadingOrders(true);
+    try {
+      const { data } = await api.get<Order[]>('/payments/orders/', { params: { page: nextPage } });
+      setOrders(old => [...old, ...data.filter(order => !old.some(o => o.id === order.id))]);
+      setNextPage(data.length === 20 ? nextPage + 1 : 0);
+    } finally { setLoadingOrders(false); }
+  }
   const [orders, setOrders] = useState<Order[]>([]);
   const [error, setError] = useState('');
   const [contactOpen, setContactOpen] = useState(false);
@@ -33,7 +43,7 @@ function BillingContent() {
   useEffect(() => { setPageHeader(t('我的服务')); return () => setPageHeader(''); }, [setPageHeader, locale]);
   const load = () => {
     void Promise.all([api.get<LearningAccess>('/users/learning/access/'), api.get<Order[]>('/payments/orders/')])
-      .then(([rights, history]) => { setAccess(rights.data); setOrders(history.data); })
+      .then(([rights, history]) => { setAccess(rights.data); setOrders(history.data); setNextPage(history.data.length === 20 ? 2 : 0); })
       .catch(() => setError(t('我的服务加载失败，请重试。')));
   };
   useEffect(load, []);
@@ -57,7 +67,7 @@ function BillingContent() {
         <div className="um-billing-ai-heading flex flex-wrap items-center gap-2">
           <h2 className="font-medium">{t('本周 AI 问答')}</h2>
           {instanceCodex && <Badge variant="secondary">{t('当前使用：本机实例 Codex（免扣周额度）')}</Badge>}
-          {!instanceCodex && llmConfig.mode === 'user_api_key' && <Badge variant="secondary">{t('当前使用：自有 DeepSeek API Key（免扣周额度）')}</Badge>}
+          {!instanceCodex && llmConfig.mode === 'user_api_key' && <Badge variant="secondary">{t('当前使用：自有 DeepSeek API Key（对话、工作室和答题批改免扣周额度）')}</Badge>}
           {!instanceCodex && llmConfig.mode === 'local_codex' && <Badge variant="secondary">{t(
             codexBridgeActive && isLocalCodexBackend() ? '当前使用：本地 Codex 配额（免扣周额度）' : '已选择本地 Codex 配额',
           )}</Badge>}
@@ -79,7 +89,7 @@ function BillingContent() {
         </p>
         <p className="mt-2 text-sm text-muted-foreground">{instanceCodex
           ? t('平台基础额度按上海时间自然周恢复，下次恢复时间为 {0}。', { 0: learningReset(access.ai_usage.resets_at) })
-          : <>{t('基础额度按上海时间自然周恢复，下次恢复：')}{learningReset(access.ai_usage.resets_at)}{t('。一次完整成功答复计一次，失败或取消不扣次。')}</>}</p>
+          : <>{t('基础额度按上海时间自然周恢复，下次恢复：')}{learningReset(access.ai_usage.resets_at)}{t('。对话按成功答复、建库按有效处理单元、批改按有效 AI 评阅题数计次，整卷保存后结算。')}</>}</p>
         {!instanceCodex && !access.ai_usage.configured && <p className="mt-2 text-sm text-muted-foreground">{t('基础周额度尚未配置，请联系我们确认。')}</p>}
         {!instanceCodex && llmConfig.mode === 'platform' && access.ai_usage.remaining === 0 && access.ai_usage.configured && <p className="mt-2 text-sm text-muted-foreground">{t('本周额度已用完，可以等待恢复或联系我们。')}</p>}
         {instanceCodex
@@ -89,8 +99,8 @@ function BillingContent() {
           </section>
           : <ComputeSourceCard config={llmConfig} onConfigChange={setLLMConfig} onCodexBridgeStatusChange={setCodexBridgeActive} usage={access.ai_usage} />}
       </section>
-      {access.addons.length > 0 && <section><h2 className="font-medium mb-3">{t('已购 AI 额度')}</h2><ul className="divide-y">{access.addons.map(addon => <li key={addon.id} className="py-4"><p>{addon.name}</p><p className="text-sm mt-2 text-muted-foreground">{t('剩余 {0} 次，有效至 {1}', { 0: Math.max(0, addon.ai_calls - addon.used_calls), 1: learningDate(addon.expires_at) })}</p></li>)}</ul></section>}
-      <section><h2 className="font-medium mb-3">{t('购买记录')}</h2><ul className="divide-y">{orders.map(order => <li key={order.id} className="flex flex-wrap justify-between gap-3 py-4 text-sm"><div><p>{order.product_name}</p><p className="mt-1 text-muted-foreground">{learningDate(order.created_at)}</p></div><p>{learningPrice(order.amount_cents)} · {status[order.status] || order.status}</p></li>)}</ul>{!orders.length && <p className="text-sm text-muted-foreground">{t('暂无购买记录。线下课程付费不在此生成订单。')}</p>}</section>
+      {access.addons.length > 0 && <section><h2 className="font-medium mb-3">{t('已购 AI 额度')}</h2><ul className="divide-y">{access.addons.map(addon => <li key={addon.id} className="py-4"><p>{addon.name}</p><p className="text-sm mt-2 text-muted-foreground">{t('剩余 {0} 次，有效至 {1}', { 0: Math.max(0, addon.ai_calls - addon.used_calls - (addon.pending || 0)), 1: learningDate(addon.expires_at) })}{!!addon.pending && t('，处理中 {0} 次', { 0: addon.pending })}</p></li>)}</ul></section>}
+      <section><h2 className="font-medium mb-3">{t('购买记录')}</h2><ul className="divide-y">{orders.map(order => <li key={order.id} className="flex flex-wrap justify-between gap-3 py-4 text-sm"><div><p>{order.product_name}</p><p className="mt-1 text-muted-foreground">{learningDate(order.created_at)}</p></div><p>{learningPrice(order.amount_cents)} · {status[order.status] || order.status}</p></li>)}</ul>{nextPage > 0 && <Button variant="ghost" disabled={loadingOrders} onClick={() => void loadMore().catch(() => {})}>{t('加载更多')}</Button>}{!orders.length && <p className="text-sm text-muted-foreground">{t('暂无购买记录。线下课程付费不在此生成订单。')}</p>}</section>
     </>}
     <ContactAdminModal open={contactOpen} onOpenChange={setContactOpen} />
   </main>;

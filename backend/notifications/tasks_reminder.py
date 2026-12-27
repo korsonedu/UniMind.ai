@@ -1,9 +1,12 @@
 import logging
+from uuid import uuid4
+from django.core.cache import cache
+from django.utils import timezone
 
 from celery import shared_task
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import F, Q
 from rest_framework.exceptions import PermissionDenied
 
 from core.utils import get_content_institution_id
@@ -70,7 +73,7 @@ def send_due_review_reminders():
         institution_sent = 0
         send_by_email = config.channel == InstitutionNotificationConfig.Channel.EMAIL
         workspace = getattr(institution, 'learning_workspace', None)
-        link = f'/workspace/reminder/{workspace.pk}' if workspace else '/xiaoyu'
+        space = workspace.pk if workspace else 'personal'
         for student, account in _review_recipients(institution):
             try:
                 due = MemorySystem.query_due_reviews(student, limit=50, institution=institution)
@@ -81,6 +84,36 @@ def send_due_review_reminders():
             if due_count < config.due_threshold:
                 continue
 
+            day = timezone.localdate()
+            key = f'due-review:{student.pk}:{day}'
+            if cache.get(key):
+                continue
+            ids = [row['question_id'] for row in due['reviews'] if row.get('question_id')]
+            from ai_assistant.models import ProjectLearningTask
+            tasks = ProjectLearningTask.objects.filter(project__user=student, project__learning__status='active',
+                project__learning__planning_enabled=True, stage_id=F('project__learning__current_stage'),
+                exam__isnull=True).exclude(purpose='diagnostic').order_by('-created_at')
+            from ai_assistant.services.learning_tasks import task_data
+            try:
+                task = next((t for t in tasks[:50] if t.question_ids and set(t.question_ids).issubset(ids)
+                             and task_data(t)['is_current']), None)
+            except PermissionDenied:
+                continue
+            if task:
+                link = f'/xiaoyu?project={task.project_id}&learning_task={task.pk}&space={space}'
+            else:
+                try:
+                    questions = MemorySystem.query_practice_questions(student, question_ids=ids, limit=10)['questions']
+                except PermissionDenied:
+                    continue
+                if not questions:
+                    continue
+                session = uuid4().hex
+                cache.set(f'practice:session:{session}', {'user_id': student.pk, 'questions': questions,
+                    'created_at': timezone.now().isoformat()}, timeout=86400)
+                link = f'/xiaoyu/practice/{session}?space={space}'
+            if not cache.add(key, True, 86400):
+                continue
             kp_names = list(set(
                 r.get('kp_name', '') for r in due.get('reviews', [])[:5] if r.get('kp_name')
             ))
@@ -91,6 +124,7 @@ def send_due_review_reminders():
             body = ui_text('Hi {0}，\n\n你有 {1} 道到期复习题，涉及 {2}。\n\n打开 UniMind 和小宇对话，他会帮你开始复习。\n\nUniMind.ai', language).format(
                 student.nickname or account.get_full_name() or account.username, due_count, kp_hint)
 
+            body += '\n' + settings.ACCOUNT_UNIMIND_ORIGIN.rstrip('/') + link
             email_sent = False
             if send_by_email and account.email_notifications and account.email:
                 try:
@@ -106,6 +140,8 @@ def send_due_review_reminders():
 
             if email_sent or push_sent > 0:
                 institution_sent += 1
+            else:
+                cache.delete(key)
 
         total_sent += institution_sent
         if institution_sent and send_by_email and institution.contact_email:

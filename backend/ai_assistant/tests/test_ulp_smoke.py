@@ -89,7 +89,10 @@ class UnitSmoke(APITestCase):
 
         def learner(name, workspace, role):
             user = User.objects.create_user(username=name)
-            WorkspaceMembership.objects.create(user=user, workspace=workspace, role=role)
+            from users.workspaces.testing import grant_workspace_service
+            member = WorkspaceMembership.objects.create(user=user, workspace=workspace, role=role)
+            if role != 'admin':
+                grant_workspace_service(member)
             return select_learner(user, workspace.pk)
 
         workspace = space('first')

@@ -118,7 +118,9 @@ def test_ulr_semantic_withdrawal_on_pgvector(user, settings, monkeypatch, tmp_pa
     institution = Institution.objects.create(name='合成语义记忆机构', slug='ulr-semantic-test')
     workspace = Workspace.objects.create(institution=institution, max_students=2,
                                          service_ends_on=timezone.localdate() + timedelta(days=2))
-    WorkspaceMembership.objects.create(user=user, workspace=workspace)
+    from users.workspaces.testing import grant_workspace_service
+    member = WorkspaceMembership.objects.create(user=user, workspace=workspace)
+    grant_workspace_service(member)
     learner = select_learner(user, workspace.pk)
     client = APIClient()
     client.cookies['auth_token'] = LoginSession.issue(user).key

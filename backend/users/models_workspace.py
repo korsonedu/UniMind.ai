@@ -30,7 +30,7 @@ class Workspace(models.Model):
 class WorkspaceMembership(models.Model):
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='workspace_memberships')
     workspace = models.ForeignKey(Workspace, on_delete=models.PROTECT, related_name='memberships')
-    role = models.CharField(max_length=10, choices=[('admin', '管理员'), ('student', '学生')], default='student')
+    role = models.CharField(max_length=10, choices=[('admin', '管理员'), ('student', '学生'), ('teacher', '教师')], default='student')
     is_active = models.BooleanField(default=True)
     is_current = models.BooleanField(default=True)
     joined_at = models.DateTimeField(auto_now_add=True)
@@ -57,7 +57,18 @@ class WorkspaceLearner(models.Model):
         constraints = [models.UniqueConstraint(fields=['account', 'workspace'], name='workspace_learner_account_space')]
 
 
+class WorkspaceDeparture(models.Model):
+    workspace = models.ForeignKey(Workspace, on_delete=models.CASCADE, related_name='departures')
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    grants = models.JSONField()
+    expires_on = models.DateField()
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['workspace', 'user'], name='workspace_departure_once')]
+
+
 class WorkspaceCourse(models.Model):
+    upload_id = models.UUIDField(null=True, editable=False)
     workspace = models.ForeignKey(Workspace, on_delete=models.PROTECT, related_name='course_links')
     course = models.OneToOneField('courses.Course', on_delete=models.CASCADE, related_name='workspace_content')
     size_bytes = models.PositiveBigIntegerField(default=0)
@@ -71,6 +82,7 @@ class WorkspaceCourse(models.Model):
 
 
 class WorkspaceInvite(models.Model):
+    role = models.CharField(max_length=10, choices=[('student', '学生'), ('teacher', '教师')], default='student', db_default='student')
     workspace = models.ForeignKey(Workspace, on_delete=models.PROTECT, related_name='invites')
     code = models.CharField(max_length=32, unique=True, default=workspace_invite_code)
     name = models.CharField(max_length=100)

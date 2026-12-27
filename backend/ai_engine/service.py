@@ -833,11 +833,13 @@ class AIEngine:
                         if strict_request is not None:
                             try:
                                 strict_config, strict_body = strict_request
+                                metadata['outbound_requests'] = metadata.get('outbound_requests', 0) + 1
                                 return cls._perform_provider_request(strict_config, headers, strict_body, attempt,
                                                                      stream=stream, strict=True)
                             except _StrictToolSchemaRejected:
                                 strict_request = None
                                 metadata['strict_schema_fallback'] = True
+                        metadata['outbound_requests'] = metadata.get('outbound_requests', 0) + 1
                         return cls._perform_provider_request(config, headers, body, attempt, stream=stream)
                     except requests.HTTPError as exc:
                         upstream = exc.response.status_code if exc.response is not None else None

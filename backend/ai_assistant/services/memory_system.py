@@ -491,7 +491,7 @@ class MemorySystem:
                                  exclude_mastered: bool = True,
                                  institution=None, q_type: str = '',
                                  subjective_type: str = '', knowledge_point_id: int | None = None,
-                                 include_sources: bool = False) -> Dict:
+                                 include_sources: bool = False, question_ids=None) -> Dict:
         """从题库中抽取练习题。优先返回做错过的题目。"""
         from quizzes.models import Question, UserQuestionStatus
 
@@ -500,6 +500,8 @@ class MemorySystem:
 
         scope_id = get_content_institution_id(user)
         qs = qs.filter(institution_id=scope_id)
+        if question_ids is not None:
+            qs = qs.filter(pk__in=question_ids)
         if include_sources:
             qs = qs.filter(models.Q(knowledge_point__isnull=True) | models.Q(knowledge_point__institution_id=scope_id))
 

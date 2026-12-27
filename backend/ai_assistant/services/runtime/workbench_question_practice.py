@@ -1,6 +1,8 @@
 """Grade workbench questions and persist practice and mock exam results."""
 
 from contextlib import contextmanager
+from types import SimpleNamespace
+from uuid import UUID
 import json
 import re
 import unicodedata
@@ -103,7 +105,8 @@ def _keyword_grade(item, answer):
 def qbank_ai_output(user, *, validator, reservations=None, **kwargs):
     reservation = reserve_ai_call(user)
     try:
-        result = AIEngine.structured_output(**kwargs, schema=validator.schema, raise_on_error=True)
+        result = AIEngine.structured_output(**kwargs, schema=validator.schema, raise_on_error=True,
+                                            request_id=str(reservation.request_id))
         # Legacy structured output can return unvalidated data.
         error = next(validator.iter_errors(result), None)
         if error is not None:
@@ -228,13 +231,26 @@ def grade_question_item(user, item, answer, self_correct=None, *, receipt=None):
             _lock_bank_for_grades(user, item.bank_id, [item])
             progress = _record_progress(user, item, answer, result)
             data = {**result, 'explanation': item.explanation, 'progress': ProjectQuestionProgressSerializer(progress).data}
+            from core.analytics import record_personal_practice
+            record_personal_practice(user, [{**result, 'answer': answer}], paper=False)
             complete(receipt, data)
             _settle(reservations)
         return data
 
 
-def submit_question_bank_exam(user, bank, answers, duration_seconds, *, receipt=None):
-    items = list(bank.items.all())
+def submit_question_bank_exam(user, bank, answers, duration_seconds, *, receipt=None, paper_id=None):
+    paper = None
+    if paper_id:
+        paper = bank.papers.filter(pk=paper_id).first()
+        if not paper:
+            raise NotFound()
+        prior = bank.exam_attempts.filter(paper=paper).first()
+        if prior:
+            complete(receipt, {'id': str(prior.pk)})
+            return prior
+        items = [SimpleNamespace(**row, pk=UUID(row['id'])) for row in paper.items]
+    else:
+        items = list(bank.items.all())
     by_id = {item.pk: item for item in items}
     if answers.keys() - by_id.keys():
         raise ValidationError({'answers': '含有不属于该题库的题目。'})
@@ -242,11 +258,20 @@ def submit_question_bank_exam(user, bank, answers, duration_seconds, *, receipt=
     with _grading() as reservations:
         results = [{**_evaluate(user, item, answers[item.pk], reservations), 'answer': answers[item.pk]} for item in submitted]
         with transaction.atomic():
-            bank = _lock_bank_for_grades(user, bank.pk, items, whole_bank=True)
+            if paper:
+                bank = ProjectQuestionBank.objects.select_for_update().get(pk=bank.pk, user=user)
+                current = bank.items.filter(updated_at__lte=paper.created_at).in_bulk()
+                if bank.exam_attempts.filter(paper=paper).exists():
+                    raise ValidationError('本场考试已经提交。')
+            else:
+                bank = _lock_bank_for_grades(user, bank.pk, items, whole_bank=True)
+                current = by_id
             for item, result in zip(submitted, results):
-                _record_progress(user, item, answers[item.pk], result)
+                if item.pk in current:
+                    _record_progress(user, current[item.pk], answers[item.pk], result)
             attempt = ProjectQuestionExamAttempt.objects.create(
-                bank=bank, user=user, duration_seconds=duration_seconds,
+                bank=bank, user=user, paper=paper, duration_seconds=duration_seconds,
+                platform_calls=sum(not r.unlimited for r in reservations),
                 score=round(sum(row['score'] or 0 for row in results), 10),
                 max_score=sum(_can_auto_grade(item) for item in items),
                 correct_count=sum(row['is_correct'] is True for row in results),

@@ -66,6 +66,7 @@ export const Register: React.FC = () => {
     queryFn: ({ signal }) => api.get<{ valid: boolean }>('/payments/referral/validate/', { params: { code: refCode }, signal }).then(({ data }) => data.valid),
   });
   const loginParams = new URLSearchParams({ next: returnTo });
+  if (searchParams.get('ref')) loginParams.set('ref', searchParams.get('ref')!);
   if (institutionSlug) {
     loginParams.set('institution', institutionSlug);
     loginParams.set('role', institutionRole);

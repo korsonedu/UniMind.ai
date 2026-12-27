@@ -95,6 +95,7 @@ class OperationView(APIView):
                         'admin_action', request=request, user=request.user,
                         detail=json.dumps({'channel': 'directus', 'operator': request.auth, 'operation': operation,
                                            'target': result.get('id'), 'updated': result.get('updated'),
+                                           'changes': getattr(request, 'entitlement_changes', None),
                                            'enabled_features': result.get('enabled_features'),
                                            'is_course_student': result.get('is_course_student'),
                                            'course_student_enabled': result.get('course_student_enabled'),

@@ -30,7 +30,7 @@ def process_course(self, link_id):
     from rest_framework import serializers
     with transaction.atomic():
         link = WorkspaceCourse.objects.select_for_update().select_related('course').get(pk=link_id)
-        if link.processing_status == 'completed':
+        if link.processing_status == 'completed' and link.transcript_revision == link.course.transcript.revision:
             return
         if link.processing_status == 'processing' and link.updated_at > timezone.now() - timedelta(seconds=5400):
             return
@@ -81,7 +81,10 @@ def process_course(self, link_id):
             if locked.updated_at != claim:
                 return
             if transcript.asr_status != 'completed' or transcript.revision != source_revision:
-                raise ValueError('Transcript changed during knowledge construction')
+                locked.processing_status = 'pending'
+                locked.save(update_fields=['processing_status', 'updated_at'])
+                transaction.on_commit(lambda: dispatch_processing(link_id))
+                return
             locked.knowledge = topics
             locked.transcript_revision = transcript.revision
             locked.processing_status = 'completed'
@@ -89,6 +92,8 @@ def process_course(self, link_id):
             locked.save(update_fields=['knowledge', 'transcript_revision', 'processing_status', 'error_message', 'updated_at'])
     except Exception as exc:
         logger.exception('Workspace course processing failed: %s', link_id)
-        WorkspaceCourse.objects.filter(pk=link_id, updated_at=claim).update(
-            processing_status='failed', error_message='ASR 或知识结构构建失败，请重试。', updated_at=timezone.now())
-        raise self.retry(exc=exc)
+        retrying = self.request.retries < self.max_retries
+        if WorkspaceCourse.objects.filter(pk=link_id, updated_at=claim).update(
+                processing_status='pending' if retrying else 'failed',
+                error_message='' if retrying else '课程转写或知识结构构建失败，请重试。', updated_at=timezone.now()):
+            raise self.retry(exc=exc)

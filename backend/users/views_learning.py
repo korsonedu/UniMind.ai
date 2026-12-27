@@ -39,14 +39,15 @@ class MyLearningAccessView(APIView):
     def get(self, request):
         from .workspaces.identity import account_user
         account = account_user(request.user)
-        addons = active_addons(request.user)
+        from django.db.models import Count, Q
+        addons = active_addons(request.user).annotate(pending=Count('reservations', filter=Q(reservations__status='pending')))
         instance_source = {'instance_compute_source': 'local_codex'} if instance_codex_config() else {}
         return Response({**instance_source, 'ai_usage': usage_info(request.user),
                          'is_course_student': is_course_student(request.user),
                          'referral_membership_expires_at': account.referral_membership_expires_at if has_referral_membership(account) else None,
                          'cohort': cohort_info(request.user),
                          'addons': [{'id': grant.id, 'name': grant.snapshot.get('name', ''),
-                                     'ai_calls': grant.ai_calls, 'used_calls': grant.used_calls,
+                                     'ai_calls': grant.ai_calls, 'used_calls': grant.used_calls, 'pending': grant.pending,
                                      'expires_at': grant.expires_at} for grant in addons],
                          'grants': LearningGrantSerializer(active_grants(request.user).select_related('user'), many=True).data})
 

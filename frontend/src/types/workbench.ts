@@ -131,6 +131,7 @@ export interface StudioQuizResult {
 }
 
 export interface StudioQuizAttempt {
+  platform_calls?: number;
   score: number;
   max_score: number;
   results: StudioQuizResult[];
@@ -232,6 +233,8 @@ export interface ProjectQuestionExamResultRow {
 }
 
 export interface ProjectQuestionExamDetail {
+  platform_calls?: number;
+  items?: ProjectQuestionItemDetail[] | null;
   id: string;
   duration_seconds: number;
   score: number;
@@ -244,6 +247,7 @@ export interface ProjectQuestionExamDetail {
 }
 
 export interface ProjectQuestionBankSummary {
+  platform_calls?: number;
   id: string;
   project_id: number;
   title: string;

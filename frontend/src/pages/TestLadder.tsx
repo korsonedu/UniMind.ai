@@ -1,3 +1,4 @@
+import { submitPractice } from '@/lib/learningReceipts';
 import { t, useLocale } from '@/i18n';
 import { SelectField, SelectOption } from '@/components/ui/select';
 import { useSystemStore } from '@/store/useSystemStore';
@@ -38,6 +39,7 @@ export const TestLadder: React.FC = () => {
   const { practiceCount, practicePreference: preference, setExperience } = useSystemStore();
 
   // Data State
+  const [submissionId, setSubmissionId] = useState('');
   const [questions, setQuestions] = useState<QuizQuestion[]>([]);
   const [goals, setGoals] = useState({
     review_goal: 0,
@@ -136,6 +138,7 @@ export const TestLadder: React.FC = () => {
     try {
       const res = await api.get(`/quizzes/questions/?${params.toString()}`);
       if (res.data.length === 0) return toast.error(t('题库暂无可用题目'));
+      setSubmissionId(crypto.randomUUID());
       setQuestions(res.data.map((q: QuizQuestion) => ({ ...q, options: normalizeOptions(q.options) })));
       setIsTestOpen(true);
       setAnswers({});
@@ -160,7 +163,7 @@ export const TestLadder: React.FC = () => {
     setIsSubmitting(true);
     try {
       const payload = unmasteredQuestions.map(q => ({ question_id: q.id, answer: answers[q.id] }));
-      const response = await api.post('/quizzes/submit-exam/', { answers: payload });
+      const response = await submitPractice(submissionId, payload);
       const examId = Number(response.data?.exam_id);
       if (Number.isFinite(examId)) {
         useExamActivityStore.getState().start({

@@ -54,7 +54,7 @@ class RegisterView(generics.CreateAPIView):
         password = self.request.data.get('password', '')
 
         agreed_to_terms = self.request.data.get('agreed_to_terms', False)
-        if not agreed_to_terms:
+        if agreed_to_terms is not True:
             from rest_framework.exceptions import ValidationError
             raise ValidationError({'error': '请先阅读并同意用户协议和隐私政策'})
 
@@ -235,12 +235,14 @@ class LoginByCodeView(APIView):
         if sent_at and timezone.now() > sent_at + datetime.timedelta(minutes=10):
             return Response({'error': '验证码已过期，请重新发送'}, status=status.HTTP_400_BAD_REQUEST)
 
+        user = User.objects.filter(email=email, email_verified=True).first()
+        if not user and request.data.get('agreed_to_terms') is not True:
+            return Response({'registration_required': True, 'error': '首次注册需同意用户协议和隐私政策，请使用新版注册页。'}, status=400)
         cache.delete(f"verification_code:{email}")
 
         client_ip = _get_client_ip(request)
         user_agent = request.META.get('HTTP_USER_AGENT', '')[:255]
 
-        user = User.objects.filter(email=email, email_verified=True).first()
         is_new = False
 
         if not user:
@@ -262,7 +264,13 @@ class LoginByCodeView(APIView):
                     user.set_unusable_password()
                     user.nickname = username_base
                     user.email_verified = True
+                    user.agreed_to_terms = True
+                    user.agreed_to_terms_at = timezone.now()
                     user.save()
+                    referral = str(request.data.get('referral_code') or '').strip().upper()
+                    if 0 < len(referral) <= 20:
+                        from payments.services.referral import record_referral_signup
+                        record_referral_signup(user, referral)
             except IntegrityError as exc:
                 from .accounts.services import is_verified_email_conflict
                 if not is_verified_email_conflict(exc):
@@ -547,16 +555,11 @@ class DiagnosticSubmitView(APIView):
             )
 
             results, kp_scores = grade_diagnostic_answers(answers, user=request.user)
-            initialize_memorix_from_diagnostic(user, kp_scores)
+            initialize_memorix_from_diagnostic(user, kp_scores, results)
 
             # 标记诊断完成
             user.has_completed_initial_assessment = True
             user.save(update_fields=['has_completed_initial_assessment'])
-        record_event('diagnostic_complete', user=user, properties={
-            'total_score': sum(1 for r in results if r['is_correct']),
-            'total_questions': len(results),
-        })
-
         total_correct = sum(1 for r in results if r['is_correct'])
         return Response({
             'total_score': total_correct,
@@ -599,67 +602,81 @@ class AnalyticsExportView(APIView):
     permission_classes = [IsAuthenticated, IsPlatformAdmin]
 
     def get(self, request):
-        import csv
-        from django.http import HttpResponse
-        from core.models import DailyPlatformStats, AnalyticsEvent
-
-        export_type = request.query_params.get('type', 'trends')
-        days = _safe_int(request.query_params.get('days'), 90)
-
-        if export_type == 'trends':
-            return self._export_trends(days)
-        elif export_type == 'events':
-            return self._export_events(days)
-        return Response({'error': '无效的导出类型，支持: trends, events'}, status=400)
-
-    def _export_trends(self, days):
-        import csv
-        from django.http import HttpResponse
-        from core.models import DailyPlatformStats
-
-        stats = DailyPlatformStats.objects.order_by('-date')[:days]
-        response = HttpResponse(content_type='text/csv; charset=utf-8-sig')
-        response['Content-Disposition'] = 'attachment; filename="platform_trends.csv"'
-        writer = csv.writer(response)
-        writer.writerow([
-            '日期', '总用户', '新增用户', 'DAU', 'WAU', 'MAU',
-            '总机构', '新增机构', '活跃机构',
-            '答题次数', '答题正确率', '诊断完成',
-            'AI对话', 'AI调用总量',
-            '课程浏览', '课程完成', 'PDF导出',
-            '次日留存', '7日留存', '30日留存',
-        ])
-        for s in stats:
-            writer.writerow([
-                s.date, s.total_users, s.new_users, s.dau, s.wau, s.mau,
-                s.total_institutions, s.new_institutions, s.active_institutions,
-                s.quiz_attempts, f'{s.quiz_correct_rate:.4f}', s.diagnostic_completions,
-                s.ai_chat_sessions, s.ai_calls_total,
-                s.course_views, s.course_completions, s.pdf_exports,
-                f'{s.day1_retention:.4f}', f'{s.day7_retention:.4f}', f'{s.day30_retention:.4f}',
-            ])
-        return response
-
-    def _export_events(self, days):
-        import csv
-        from django.http import HttpResponse
-        from core.models import AnalyticsEvent
+        from datetime import date, timedelta
         from django.utils import timezone
+        from django.http import StreamingHttpResponse
+        from core.models import AnalyticsEvent, DailyPlatformStats
 
-        since = timezone.now() - timezone.timedelta(days=days)
-        events = AnalyticsEvent.objects.filter(created_at__gte=since).order_by('-created_at')[:10000]
-        response = HttpResponse(content_type='text/csv; charset=utf-8-sig')
-        response['Content-Disposition'] = 'attachment; filename="analytics_events.csv"'
-        writer = csv.writer(response)
-        writer.writerow(['时间', '事件类型', '用户ID', '用户名', '机构ID', '机构名', '属性'])
-        for e in events:
-            writer.writerow([
-                e.created_at, e.get_event_type_display(),
-                e.user_id, getattr(e.user, 'username', ''),
-                e.institution_id, getattr(e.institution, 'name', ''),
-                str(e.properties),
-            ])
+        kind = request.query_params.get('type', 'trends')
+        if kind not in ('events', 'trends'):
+            return Response({'error': '支持 trends 或 events。'}, status=400)
+        last = timezone.localdate() - timedelta(days=int(kind == 'trends'))
+        try:
+            end = min(last, date.fromisoformat(request.query_params.get('end', str(last))))
+            start = date.fromisoformat(request.query_params['start']) if 'start' in request.query_params else (
+                end - timedelta(days=max(1, _safe_int(request.query_params.get('days'), 90)) - 1))
+        except (ValueError, OverflowError):
+            return Response({'error': '日期格式应为 YYYY-MM-DD。'}, status=400)
+        if start > end:
+            return Response({'error': '起始日期晚于可导出的截止日。'}, status=400)
+
+        if kind == 'events':
+            rows = AnalyticsEvent.objects.filter(created_at__date__range=(start, end)).select_related(
+                'user', 'institution').order_by('-created_at', '-pk')
+            dates = rows.dates('created_at', 'day')
+        else:
+            rows = DailyPlatformStats.objects.filter(date__range=(start, end)).order_by('-date')
+            dates = rows.values_list('date', flat=True)
+        dates = set(dates)
+        missing = [start + timedelta(days=i) for i in range((end - start).days + 1)
+                   if start + timedelta(days=i) not in dates]
+
+        def stream():
+            import csv
+            import io
+            buffer = io.StringIO()
+            writer = csv.writer(buffer)
+
+            def line(values):
+                buffer.seek(0)
+                buffer.truncate()
+                writer.writerow(values)
+                return buffer.getvalue()
+
+            yield '\ufeff' + line(['实际首日', min(dates, default=None), '实际末日', max(dates, default=None),
+                '数据行数', rows.count(), '所选起止', start, end, '无记录日期', ' '.join(map(str, missing))])
+            if kind == 'events':
+                yield line(['时间', '事件类型', '用户ID', '用户名', '机构ID', '机构名', '属性'])
+                for event in rows.iterator(chunk_size=1000):
+                    yield line([timezone.localtime(event.created_at), event.get_event_type_display(), event.user_id,
+                        getattr(event.user, 'username', ''), event.institution_id, getattr(event.institution, 'name', ''),
+                        str(event.properties)])
+            else:
+                for row in self._trends(rows, start, end):
+                    yield line(row)
+
+        response = StreamingHttpResponse(stream(), content_type='text/csv; charset=utf-8')
+        response['Content-Disposition'] = f'attachment; filename="{kind}_{start}_{end}.csv"'
         return response
+
+    def _trends(self, rows, start, end):
+        from core.business_metrics import learning_metrics, quiz_metrics
+        columns = {'papers': '交卷数', 'answered': '已答题', 'graded': '已评题', 'passed': '达标题（60%）',
+                   'pending': '待批题', 'failed': '失败题'}
+        yield ['日期', '总用户', '新增用户', 'DAU', 'WAU', 'MAU', '总机构', '新增机构', '活跃机构',
+               '诊断完成', 'AI对话', '成功使用次数', '课程首次建档', '首次完课', 'PDF导出（未采集）',
+               '次日登录留存', '7日登录留存', '30日登录留存',
+               *[space + label for space in ('个人', '机构') for label in columns.values()],
+               '有效播放人数', '同课跨日回访人数', '当日注册', '截至末日有学习结果', '跨日再次学习',
+               '注册次日再次学习', '注册第7天再次学习', '注册第30天再次学习（观察期未满留空）']
+        quizzes = quiz_metrics(start, end)
+        learning = dict(learning_metrics(start, end))
+        for s in rows.iterator():
+            yield [s.date, s.total_users, s.new_users, s.dau, s.wau, s.mau, s.total_institutions,
+                   s.new_institutions, s.active_institutions, s.diagnostic_completions, s.ai_chat_sessions,
+                   s.ai_calls_total, s.course_views, s.course_completions, None,
+                   s.day1_retention, s.day7_retention, s.day30_retention,
+                   *[quizzes[s.date, org][key] for org in (False, True) for key in columns], *learning[s.date]]
 
 
 # ──────────────────────────────────────────────
@@ -705,7 +722,15 @@ class AccountDeleteView(APIView):
         with quota_write_lock(), transaction.atomic():
             from .models import HistoricalFocusSettings, HistoricalUserProfile, PushSubscription
 
+            from users.models_workspace import Workspace, WorkspaceDeparture
+            from users.workspaces.views import audit
             account = user
+            WorkspaceDeparture.objects.filter(user=account).delete()
+            for space in Workspace.objects.select_for_update().filter(
+                    memberships__user=account, memberships__role='admin', memberships__is_active=True).order_by('pk'):
+                if not space.memberships.filter(role='admin', is_active=True, user__is_active=True).exclude(user=account).exists():
+                    audit(account, space, 'workspace.handover.pending', str(space.pk))
+                space.memberships.filter(user=account).update(is_active=False, is_current=False)
             identities = [account, *User.objects.filter(workspace_learner__account=account)]
             for user in identities:
                 # 1. 匿名化个人数据

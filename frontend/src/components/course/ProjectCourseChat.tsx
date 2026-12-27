@@ -6,7 +6,6 @@ import { Sparkle, X } from '@phosphor-icons/react';
 import { useXiaoYuChat } from '@/pages/xiaoyu/xiaoYuChatContext';
 import { companionReturnHref } from '@/lib/companionVideo';
 import { learningUrl, useProjectLearning } from '@/lib/projectLearning';
-import { reportMessageExposure } from '@/lib/learningExposure';
 import ChatBubble from '@/components/ChatBubble';
 import { ToolStepMessage } from '@/components/AgentStepCard';
 import { DshToolCard, type DshCard } from '@/components/DshToolCard';
@@ -62,12 +61,6 @@ export default function ProjectCourseChat({ projectId, linkedConversation, cours
     } });
     return () => setPageHooks(null);
   }, [ready, courseId, videoRef, setPageHooks, workbench]);
-  useEffect(() => {
-    if (!ready || !visible || (floating && !open)) return;
-    for (const message of chat.messages.filter(message => message.role === 'user' || message.visible !== false).slice(-16)) {
-      reportMessageExposure(message, true);
-    }
-  }, [ready, visible, floating, open, chat.messages]);
   useEffect(() => { bottom.current?.scrollIntoView({ block: 'end' }); }, [chat.messages.length, chat.loading]);
   const update = (text: string) => {
     if (!chat.input.trim() && text.trim()) snapshot.current = Math.max(0, videoRef.current?.currentTime || 0);
@@ -86,7 +79,7 @@ export default function ProjectCourseChat({ projectId, linkedConversation, cours
         quoteMessage: quote => { update(quote + chat.input); composer.current?.focus(); }, projectId: chat.projectId === projectId ? projectId : null, conversationId: chat.conversationId }}><div className="um-course-chat-messages" onClick={exitOnBlank}>{!ready ? <p role="status">{(!chat.initialized || openingProject) ? t('正在恢复项目学习…') : t('请返回小宇选择可用的学习项目。')}</p> : visibleMessages.map((message, index) => {
         const visuals = message.toolStep?.visuals?.length ? message.toolStep.visuals : message.toolStep?.visual ? [message.toolStep.visual] : [];
         return <article key={message.id ?? message._id ?? index} className="um-course-project-message" data-role={message.role}><small>{message.role === 'user' ? t('你') : t('小宇')}</small>
-          {(message.metadata?.dsh_cards as DshCard[] | undefined)?.map((card, i) => <DshToolCard key={i} card={card} />)}
+          {(message.metadata?.dsh_cards as DshCard[] | undefined)?.map((card, i) => <DshToolCard messageId={message.id} key={i} card={card} />)}
           {message.toolStep ? message.toolStep.status === 'succeeded' && visuals.length ? visuals.map((visual, i) => <InlineVisualCard key={i} visual={visual as VisualData} />) : <ToolStepMessage step={message.toolStep} /> : <ProjectCourseBubble message={message} index={index} projectId={projectId} conversationId={chat.conversationId} courseId={courseId} onSeek={onSeek} />}
         </article>;
       })}{ready && <QueuedMessages queuedTexts={chat.queuedTexts} />}<div ref={bottom} /></div></AgentReplyContext.Provider>

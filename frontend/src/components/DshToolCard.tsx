@@ -1,3 +1,4 @@
+import { visibleExposure } from '@/lib/learningExposure';
 import { t, useLocale } from '@/i18n';
 import { DshActionCard, type ActionPayload } from './DshActionCard';
 import { Link } from 'react-router-dom';
@@ -9,8 +10,14 @@ import { PracticeResultCard, type PracticeResultPayload } from '@/pages/xiaoyu/v
 export type DshCard = VisualData & { tool: string };
 type Question = { id?: number; text: string; kp_name?: string; options?: string[] | Record<string, string>; answer?: string };
 
-export function DshToolCard({ card }: { card: DshCard }) {
+export function DshToolCard({ card, messageId }: { card: DshCard; messageId?: number }) {
   useLocale();
+  if (messageId && (card.type === 'practice_quiz' || (card.type === 'data_card' && card.tool === 'manage_learning_tasks'))) {
+    const quiz = card.type === 'practice_quiz';
+    return <div ref={visibleExposure(messageId, quiz ? 'practice_card' : 'chat_card', quiz ? card.type : card.tool)}>
+      <InlineVisualCard visual={card} />
+    </div>;
+  }
   if (card.type === 'faq_draft') return null;
   if (card.type === 'diagnostic_quiz') return <DshActionCard payload={card.payload as unknown as ActionPayload} />;
   if (card.type === 'question_preview') {

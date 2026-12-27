@@ -1,3 +1,4 @@
+import { flushLearningReceipts } from './lib/learningReceipts';
 import { activeWorkspace, navigateToWorkspace, spaceStorageKey } from '@/lib/activeWorkspace';
 import { companionProjectId, companionReturnHref } from '@/lib/companionVideo';
 import { useXiaoYuChat } from '@/pages/xiaoyu/xiaoYuChatContext';
@@ -69,6 +70,12 @@ const Legal = lazy(() => import('./pages/Legal'));
 const RequireAuth = ({ children }: { children: ReactNode }) => {
   const userId = useAuthStore(s => s.user?.id);
   const location = useLocation();
+  useEffect(() => {
+    if (!userId) return;
+    flushLearningReceipts();
+    window.addEventListener('online', flushLearningReceipts);
+    return () => window.removeEventListener('online', flushLearningReceipts);
+  }, [userId]);
   useEffect(() => {
     // PWA push subscription — deferred to avoid blocking render
     if (userId !== undefined && !isNativePlatform()) {
@@ -295,7 +302,7 @@ function InstitutionCourses() {
   return <PersonalCourseRedirect />;
 }
 
-function PracticeEntry() {
+function PracticeEntry({ project = false }: { project?: boolean }) {
   const { pathname, search } = useLocation();
   const target = new URLSearchParams(search).get('space');
   const [failed, setFailed] = useState(false);
@@ -306,12 +313,12 @@ function PracticeEntry() {
     if (!switching || invalid) return;
     const controller = new AbortController();
     void api.post(workspacePath + 'select/', { workspace_id: id }, { ...backgroundRequest, signal: controller.signal })
-      .then(() => { if (!controller.signal.aborted) navigateToWorkspace(id, pathname, true); })
+      .then(() => { if (!controller.signal.aborted) navigateToWorkspace(id, pathname + (project ? search : ''), true); })
       .catch(() => { if (!controller.signal.aborted) setFailed(true); });
     return () => controller.abort();
-  }, [id, invalid, pathname, switching]);
+  }, [id, invalid, pathname, project, search, switching]);
   if (switching) return failed || invalid ? <p role="alert">{t('无法进入原练习所在空间。')}</p> : <PageLoader />;
-  return <FeatureGuard feature="ai.assistant">{workspacePage(PracticeSession)}</FeatureGuard>;
+  return <FeatureGuard feature="ai.assistant">{workspacePage(project ? XiaoYu : PracticeSession)}</FeatureGuard>;
 }
 
 function InstitutionPractice() {
@@ -393,7 +400,7 @@ const router = createBrowserRouter([
           { path: "knowledge-tree", element: <FeatureGuard feature="ai.assistant">{workspacePage(ProjectKnowledge)}</FeatureGuard> },
           { path: "xiaoyu/knowledge-builder", element: <FeatureGuard feature="ai.assistant">{workspacePage(KnowledgeBuilder)}</FeatureGuard> },
           { path: "xiaoyu/knowledge-builder/:buildId", element: <FeatureGuard feature="ai.assistant">{workspacePage(KnowledgeBuilder)}</FeatureGuard> },
-          { path: "xiaoyu", element: <FeatureGuard feature="ai.assistant">{workspacePage(XiaoYu)}</FeatureGuard> },
+          { path: "xiaoyu", element: <PracticeEntry project /> },
           { path: "xiaoyu/practice/:sessionId", element: <PracticeEntry /> },
           { path: "settings", element: workspacePage(Settings) },
           { path: "settings/institution", element: workspacePage(InstitutionManagement) },

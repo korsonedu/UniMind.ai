@@ -5,7 +5,6 @@ from rest_framework import serializers
 
 from users.models import LearningGrant, UserAccessProfile, StudentCohort
 from users.feature_access import FEATURE_AREAS
-from users.permissions import get_user_capabilities
 from users.learning import usage_info
 from users.views_learning import LearningGrantSerializer
 from .common import identity, paginate
@@ -37,7 +36,7 @@ def student_detail(request, data):
     user = get_object_or_404(get_user_model(), pk=identity(data))
     return {**person(user), 'ai_usage': usage_info(user),
             'feature_options': FEATURE_AREAS,
-            'enabled_features': [area['key'] for area in FEATURE_AREAS if area['key'] in get_user_capabilities(user)],
+            'enabled_features': [area['key'] for area in FEATURE_AREAS if area['key'] not in (getattr(getattr(user, 'access_profile', None), 'blocked_permissions', None) or [])],
             'grants': LearningGrantSerializer(user.learning_grants.select_related('user')[:100], many=True).data}
 
 
@@ -47,8 +46,12 @@ def save_access(request, data):
     enabled = set(serializers.ListField(child=serializers.ChoiceField(choices=sorted(keys))).run_validation(data.get('enabled_features')))
     profile, _ = UserAccessProfile.objects.get_or_create(user=user)
     unrelated = set(profile.blocked_permissions or []) - keys
-    profile.blocked_permissions = sorted(unrelated | (keys - enabled))
-    profile.save(update_fields=['blocked_permissions'])
+    blocked = sorted(unrelated | (keys - enabled))
+    if set(blocked) == set(profile.blocked_permissions or []):
+        request.backoffice_no_change = True
+    else:
+        profile.blocked_permissions = blocked
+        profile.save(update_fields=['blocked_permissions'])
     return {'id': user.pk, 'enabled_features': sorted(enabled)}
 
 
@@ -97,7 +100,12 @@ def save_cohort(request, data):
     instance = get_object_or_404(StudentCohort.objects.select_for_update(), pk=identity(data)) if data.get('id') else None
     serializer = CohortInput(instance, data=data, partial=bool(instance))
     serializer.is_valid(raise_exception=True)
-    return CohortInput(serializer.save()).data
+    before = CohortInput(instance).data if instance else {}
+    after = CohortInput(serializer.save()).data
+    request.entitlement_changes = {k: [before.get(k), after[k]] for k in ('starts_on', 'ends_on', 'is_active')
+                                   if before.get(k) != after[k]}
+    request.backoffice_no_change = not request.entitlement_changes
+    return after
 
 
 def revoke_grant(request, data):

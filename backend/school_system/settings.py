@@ -723,6 +723,10 @@ if SENTRY_DSN:
         before_send=lambda event, hint: event if IS_PROD else None,
     )
 
+CELERY_BEAT_SCHEDULE['resume-interrupted-materials'] = {
+    'task': 'ai_assistant.tasks_learning.resume_interrupted_materials',
+    'schedule': 300.0,
+}
 CELERY_BEAT_SCHEDULE['project-learning-followups'] = {
     'task': 'ai_assistant.tasks_learning.send_project_learning_followups',
     'schedule': 60.0,

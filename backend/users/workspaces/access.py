@@ -15,7 +15,8 @@ def membership_for(user):
         return None
     member = WorkspaceMembership.objects.select_related('workspace__institution').filter(
         user=identity.account, workspace=identity.workspace).first()
-    if not user.is_active or not identity.account.is_active or not workspace_active(member):
+    if (not user.is_active or not identity.account.is_active or not workspace_active(member)
+            or (member.role != 'admin' and not member.enrollments.filter(service_ends_on__gte=timezone.localdate()).exists())):
         raise PermissionDenied({'detail': '机构空间已暂停或不可访问。', 'code': 'workspace_unavailable'})
     return member
 
@@ -24,6 +25,21 @@ def workspace_active(member):
     return bool(member and member.is_active and member.workspace.is_active
                 and member.workspace.institution.is_active
                 and member.workspace.service_ends_on >= timezone.localdate())
+
+
+def occupied_seats(workspace):
+    return workspace.memberships.filter(role='student', user__is_active=True,
+        enrollments__service_ends_on__gte=timezone.localdate()).distinct()
+
+
+def check_reactivation(user):
+    from django.core.exceptions import ValidationError
+    from users.models_workspace import Workspace
+    ids = user.workspace_memberships.filter(role='student',
+        enrollments__service_ends_on__gte=timezone.localdate()).values('workspace_id')
+    for workspace in Workspace.objects.select_for_update().filter(pk__in=ids).order_by('pk'):
+        if occupied_seats(workspace).count() >= workspace.max_students:
+            raise ValidationError(f'{workspace} 的学生名额已满，请先调整名额。')
 
 
 def active_course_ids(member):

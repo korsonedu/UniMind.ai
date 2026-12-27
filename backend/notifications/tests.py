@@ -52,6 +52,7 @@ class DueReviewReminderSmokeTests(TestCase):
             for name in (*names, f'{slug}-expired', f'{slug}-paused', f'{slug}-no-course', f'{slug}-blocked'):
                 account = get_user_model().objects.create_user(username=name, email=f'{name}@example.invalid')
                 member = WorkspaceMembership.objects.create(user=account, workspace=workspace)
+                grant = WorkspaceEnrollment.objects.create(membership=member, invite=invite, service_ends_on=today)
                 student = select_learner(account, workspace.pk)
                 accounts_by_learner[student.pk] = name
                 if name.endswith('-paused'):
@@ -59,8 +60,9 @@ class DueReviewReminderSmokeTests(TestCase):
                     member.save(update_fields=['is_active'])
                 if name.endswith('-blocked'):
                     UserAccessProfile.objects.create(user=student, blocked_permissions=['memorix.review'])
-                grant = WorkspaceEnrollment.objects.create(membership=member, invite=invite,
-                    service_ends_on=today - timedelta(days=1) if name.endswith('-expired') else today)
+                if name.endswith('-expired'):
+                    grant.service_ends_on = today - timedelta(days=1)
+                    grant.save()
                 if not name.endswith('-no-course'):
                     grant.courses.add(course)
             get_user_model().objects.create_user(username=f'{slug}-old-member',
@@ -73,7 +75,8 @@ class DueReviewReminderSmokeTests(TestCase):
             return 2 if accounts_by_learner[student.pk] in {'both', 'push-fallback', 'browser-only'} else 0
 
         with self.settings(UNIMIND_CONTENT_INSTITUTION_ID=str(platform_scope)), \
-                patch('ai_assistant.services.memory_system.MemorySystem.query_due_reviews', return_value={'due_count': 5}), \
+                patch('ai_assistant.services.memory_system.MemorySystem.query_due_reviews', return_value={'due_count': 5, 'reviews': [{'question_id': 1}]}), \
+                patch('ai_assistant.services.memory_system.MemorySystem.query_practice_questions', return_value={'questions': [{'id': 1}]}), \
                 patch('core.email_service.send_email', side_effect=email_result) as email, \
                 patch('notifications.push.send_push_notification', side_effect=push_result) as push:
             self.assertEqual(send_due_review_reminders(), 'Sent 4 due review reminders')

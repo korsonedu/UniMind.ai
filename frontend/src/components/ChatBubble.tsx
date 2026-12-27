@@ -1,3 +1,4 @@
+import { visibleExposure } from '@/lib/learningExposure';
 import { ProtectedImage } from '@/components/ProtectedImage';
 import { t, useLocale } from '@/i18n';
 import { NoteAttachments } from '@/pages/notes/NoteMentions';
@@ -153,6 +154,10 @@ const ChatBubble: React.FC<ChatBubbleProps> = React.memo(({
   const filePath = !isUser && !isThinking && !streaming && typeof file?.path === 'string' ? file.path : '';
   const bridge = window.unimindDesktop?.projectFiles;
   const projectId = file?.project_id;
+  const teaching = msg.metadata?.ulr_teaching as { presentation?: string; action?: string } | undefined;
+  const surface = !isUser && teaching?.presentation === 'unknown'
+    ? teaching.action === 'offer_recheck' ? (children ? 'recheck_card' : undefined) : msg.content ? 'hint_reply' : undefined
+    : undefined;
   const folderId = file?.folder_id;
   const openFile = bridge && typeof projectId === 'number' && typeof folderId === 'string' && filePath
     ? () => void bridge({ projectId, folderId, action: 'open', path: filePath })
@@ -161,6 +166,7 @@ const ChatBubble: React.FC<ChatBubbleProps> = React.memo(({
 
   return (
     <div
+      ref={visibleExposure(msg.id, surface === 'hint_reply' ? surface : undefined)}
       data-reply-cards={children ? '' : undefined}
       className={cn("um-chat-bubble flex w-full group", selectable && "relative pl-10 min-h-11", native && 'um-native-chat-bubble', compact ? "gap-0" : "gap-2", isUser ? "flex-row-reverse" : "flex-row")}
       style={{ animationDelay: `${Math.min(index * 40, 200)}ms` }}
@@ -311,7 +317,9 @@ const ChatBubble: React.FC<ChatBubbleProps> = React.memo(({
             </div>
           )}
 
-          {children}
+          {surface === 'recheck_card'
+            ? <div ref={visibleExposure(msg.id, surface)}>{children}</div>
+            : children}
 
           {/* Feedback row — 始终占位，hover 时显示，避免 layout shift */}
           {touch ? messageTime : showCopy && <div className={cn(

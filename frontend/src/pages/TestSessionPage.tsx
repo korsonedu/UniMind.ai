@@ -1,3 +1,4 @@
+import { submitPractice } from '@/lib/learningReceipts';
 import { t, useLocale } from '@/i18n';
 import { useSystemStore } from '@/store/useSystemStore';
 import { formatApiErrorToast } from '@/lib/apiError';
@@ -28,6 +29,7 @@ export const TestSessionPage: React.FC = () => {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const { practiceCount, practicePreference } = useSystemStore();
+  const [submissionId, setSubmissionId] = useState('');
   const [questions, setQuestions] = useState<QuizQuestion[]>([]);
   const [loading, setLoading] = useState(true);
   const [currentIdx, setCurrentIdx] = useState(0);
@@ -76,6 +78,7 @@ export const TestSessionPage: React.FC = () => {
           response = await api.get(`/quizzes/questions/?${fallback}`, { signal: controller.signal });
         }
         setEmpty(!response.data?.length);
+        setSubmissionId(crypto.randomUUID());
         setQuestions((response.data || []).map((q: QuizQuestion) => ({ ...q, options: normalizeOptions(q.options) })));
         setAnswers({});
         setSubmitFailed(false);
@@ -149,7 +152,7 @@ export const TestSessionPage: React.FC = () => {
     setIsSubmitting(true);
     try {
       const payload = unmasteredQuestions.map((q) => ({ question_id: q.id, answer: answers[q.id] }));
-      const response = await api.post('/quizzes/submit-exam/', { answers: payload });
+      const response = await submitPractice(submissionId, payload);
       const examId = Number(response.data?.exam_id);
       if (Number.isFinite(examId)) {
         useExamActivityStore.getState().start({

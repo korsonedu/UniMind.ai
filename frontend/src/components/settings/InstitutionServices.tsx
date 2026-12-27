@@ -64,7 +64,7 @@ export function InstitutionServices() {
     setBusy(true); setError(''); setNotice('');
     try {
       const result = await api.post(`${workspacePath}${confirm ? 'join' : 'invite-preview'}/`, { code: code.trim() });
-      if (confirm) { await syncWorkspace(result.data); setInvite(null); setCode(''); setNotice('已加入，课程与学习服务已开通。'); }
+      if (confirm) { await syncWorkspace(result.data); setInvite(null); setCode(''); setNotice('已加入机构。'); }
       else setInvite(result.data);
     } catch (err) { setError(formatApiErrorToast(err, '邀请码暂时无法使用，请核对后重试。')); }
     finally { setBusy(false); }
@@ -74,12 +74,12 @@ export function InstitutionServices() {
   return <div className="iw-settings"><WorkspacePreviewNotice />
     {notice && <p className="iw-success" role="status"><CheckCircle size={18} weight="fill" />{notice}</p>}
     {data.enterprise && <section className="iw-joined-row"><Buildings size={22} /><div><h3>企业版</h3><p>{data.enterprise.can_create ? `服务至 ${serviceDate(data.enterprise.service_ends_at)} · 每家机构 ${data.enterprise.max_students} 个学生名额` : '企业服务已到期或暂停'}</p></div>{data.enterprise.can_create && <Button disabled={busy} onClick={() => { setError(''); setCreating(true); }}>创建机构</Button>}</section>}
-    {[{ title: '我管理的机构', role: 'admin' }, { title: '已加入的机构', role: 'student' }].map(group => {
+    {[{ title: '我管理的机构', role: 'admin' }, { title: '任教的机构', role: 'teacher' }, { title: '已加入的机构', role: 'student' }].map(group => {
       const items = data.workspaces?.filter(item => item.role === group.role) || [];
       return !!items.length && <section className="iw-joined" key={group.role}><h3 className="um-settings-group-title">{group.title}</h3>{items.map(item => <div className="iw-joined-row" key={item.id}>
-      <Buildings size={22} /><div><h3>{item.name}</h3><p>{item.role === 'admin' ? '管理员' : '学生'} · {item.service_active ? `服务至 ${serviceDate(item.service_ends_at)}` : '服务已暂停或到期'}</p></div>
+      <Buildings size={22} /><div><h3>{item.name}</h3><p>{item.role === 'admin' ? '管理员' : item.role === 'teacher' ? '教师' : '学生'} · {item.service_active ? `服务至 ${serviceDate(item.service_ends_at)}` : '服务已暂停或到期'}</p></div>
       {activeWorkspace() === String(item.id) ? <span className="iw-tag">当前机构</span> : <Button size="sm" variant="outline" disabled={busy || !item.service_active} onClick={() => void changeWorkspace('switch', item.id)}>切换到此机构</Button>}
-      {item.role === 'admin' && <Button size="sm" disabled={busy || !item.service_active} onClick={() => void manageInstitution(item.id)}>管理机构<ArrowRight size={16} /></Button>}
+      {item.role !== 'student' && <Button size="sm" disabled={busy || !item.service_active} onClick={() => void manageInstitution(item.id)}>{item.role === 'teacher' ? '作品评审' : '管理机构'}<ArrowRight size={16} /></Button>}
       <Button size="sm" variant="ghost" disabled={busy} onClick={() => setLeaving(item)} aria-label={`退出${item.name}`}>退出机构</Button>
     </div>)}</section>;
     })}
@@ -92,7 +92,7 @@ export function InstitutionServices() {
     </>}
       {data.workspace && <h3 className="um-settings-group-title iw-add-title">加入其他机构</h3>}
       {!data.available ? <p className="iw-feedback" role="status">机构学习服务尚未开放，开放后可在这里输入邀请码加入。</p> : <form className="iw-join-form" onSubmit={e => { e.preventDefault(); void submit(false); }}><label htmlFor="institution-invite">机构邀请码</label><div><Input id="institution-invite" value={code} onChange={e => { setCode(e.target.value); setInvite(null); setError(''); }} placeholder="输入机构提供的邀请码" autoComplete="off" maxLength={80} disabled={busy} /><Button disabled={busy || !code.trim()} type="submit"><Key size={16} />{busy ? '正在验证…' : '验证邀请码'}</Button></div><p>加入前，你可以确认机构、课程和服务期限。</p>{data.demo && <small>预览邀请码：LEARN2027</small>}</form>}
-      {invite && <section className="iw-invite-confirm" aria-label="确认加入机构"><span className="iw-eyebrow">请确认学习服务</span><h3>{invite.name}</h3><p>{invite.service}</p><ul>{invite.courses.map(title => <li key={title}><CheckCircle size={16} />{title}</li>)}</ul><p>服务至 {serviceDate(invite.service_ends_at)}</p><div><Button variant="outline" disabled={busy} onClick={() => setInvite(null)}>取消</Button><Button disabled={busy} onClick={() => void submit(true)}>{busy ? '正在加入…' : '确认加入'}</Button></div></section>}
+      {invite && <section className="iw-invite-confirm" aria-label="确认加入机构"><span className="iw-eyebrow">请确认学习服务</span><h3>{invite.name}</h3><p>{invite.service} · {invite.role === 'teacher' ? '教师' : '学生'}</p><ul>{invite.courses.map(title => <li key={title}><CheckCircle size={16} />{title}</li>)}</ul><p>服务至 {serviceDate(invite.service_ends_at)}</p><div><Button variant="outline" disabled={busy} onClick={() => setInvite(null)}>取消</Button><Button disabled={busy} onClick={() => void submit(true)}>{busy ? '正在加入…' : '确认加入'}</Button></div></section>}
       {error && <p className="iw-error" role="alert">{error}</p>}
       <Dialog open={creating} onOpenChange={open => { if (!busy) setCreating(open); }}>
         <DialogContent compact showClose={!busy}>

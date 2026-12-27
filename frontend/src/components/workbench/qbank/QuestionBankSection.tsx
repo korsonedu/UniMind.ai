@@ -70,6 +70,7 @@ export function QuestionBankSection({ projectId, banks, onOpen }: {
         <QuestionBankProgress bank={bank} />
         {bank.error_message && (bank.status === 'failed' || bank.status === 'partial') && <p className="um-wb-error qbank-list-error">{bank.error_message}</p>}
         <div className="qbank-actions">
+          {!!bank.platform_calls && <span className="um-wb-muted">{t('已用平台额度 {0} 次', { 0: bank.platform_calls })}</span>}
           {bank.question_count > 0 && <button className="um-agent-button" type="button"
             onClick={event => onOpen(bank, event.currentTarget)}>{t('开始刷题')}</button>}
           {(bank.status === 'failed' || bank.status === 'partial') && <button className="um-agent-button" type="button" disabled={busy}

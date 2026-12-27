@@ -45,7 +45,7 @@ class OrderHistoryView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        qs = Order.objects.filter(user=request.user).order_by('-created_at')
+        qs = Order.objects.filter(user=request.user).order_by('-created_at', '-pk')
         try:
             page = int(request.query_params.get('page', 1))
             page_size = int(request.query_params.get('page_size', 20))

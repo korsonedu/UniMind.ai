@@ -23,6 +23,12 @@ def save_quota(request, data):
     field = serializers.IntegerField(min_value=0, allow_null=True)
     experience = field.run_validation(data.get('experience_calls'))
     course = field.run_validation(data.get('course_calls'))
+    config, _ = WeeklyAIQuotaConfig.objects.select_for_update().get_or_create(pk=1)
+    request.entitlement_changes = {key: [getattr(config, key), value] for key, value in
+        (('experience_calls', experience), ('course_calls', course)) if getattr(config, key) != value}
+    if not request.entitlement_changes:
+        request.backoffice_no_change = True
+        return {'id': config.pk, **quota_config(request, data)}
     try:
         config = set_weekly_quota_config(experience_calls=experience, course_calls=course, actor=request.user)
     except ModelValidationError as error:
