@@ -25,7 +25,7 @@ def signatures(snapshot):
 
 def definition_scope(project, version_id):
     from ai_assistant.models import LearningKnowledgeVersion
-    from ai_assistant.services.state.knowledge.learning_knowledge import owned_version
+    from .knowledge_path import owned_version
     if version_id is None:
         return None
     target = owned_version(project, version_id)
@@ -57,7 +57,7 @@ def current_task_ids(plan, tasks, proof):
 
 def formal_observations(project, version_id):
     from ai_assistant.services.facts.learning_task_evidence import formal_observations as verified_observations
-    from ai_assistant.services.learning_tasks import task_prompt_hash
+    from ai_assistant.services.facts.learning_task_evidence import task_prompt_hash
 
     current, checked = verified_observations(project, version_id)
     checked['verified_versions'] = [version_id]

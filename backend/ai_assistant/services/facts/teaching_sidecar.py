@@ -79,6 +79,7 @@ SDTM_SOURCES = [
     'ai_assistant/services/learning_continuity.py', 'ai_assistant/services/fact_evidence.py',
     'ai_assistant/services/state/prism/prism_access.py', 'ai_assistant/services/state/prism/prism_bindings.py',
     'ai_assistant/services/state/sdtm/memory_extraction.py',
+    'ai_assistant/services/state/sdtm/method_history.py', 'ai_assistant/services/state/knowledge/knowledge_path.py',
     'ai_assistant/services/state/sdtm/observation_evidence.py',
     'ai_assistant/services/prism_kernel.py', 'ai_assistant/services/prism_memory.py',
     'ai_assistant/services/prism_feedback.py', 'ai_assistant/services/memory_core.py',

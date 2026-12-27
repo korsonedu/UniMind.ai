@@ -4,10 +4,10 @@ import json
 
 def project_view(source, estimates, threshold):
     from ai_assistant.services.decision.public_methods import route
-    from ai_assistant.services.decision.method_adoption import render_history
+    from .method_history import render_history
     history = {}
     if 'task_replies' in source:
-        from ai_assistant.services.decision.method_adoption import render_task_replies
+        from .method_history import render_task_replies
         task_id = source['project']['focus_task_id'] or next((task['id'] for task in source['tasks']
             if task['is_current'] and task['status'] != 'completed'), None)
         if task_id is None and source['task_replies']['links']:
@@ -86,7 +86,7 @@ def project_source(project, *, now=None):
                 'conversation_id':str(event.message.conversation_id), 'source':event.message.content,
                 'at':event.created_at.isoformat(), 'evidence_type':'conversation'})
     conversations=Conversation.objects.filter(project=project,user_id=project.user_id).values('conversation_id')
-    from ai_assistant.services.decision.method_adoption import task_reply_source
+    from .method_history import task_reply_source
     task_replies=task_reply_source(project)
     artifact_replies={row['reply_id'] for row in task_replies['links']}
     replies=[]
@@ -123,7 +123,7 @@ def project_source(project, *, now=None):
     from ai_assistant.services.decision.public_methods import catalogue
     from ai_assistant.services.state.knowledge.learning_knowledge import owned_version, closure
     source['public_methods']=catalogue(project.pk)
-    from ai_assistant.services.decision.method_adoption import history_source
+    from .method_history import history_source
     from ai_assistant.services.facts import learning_diagnostics
     support = None
     if learning_diagnostics.active():

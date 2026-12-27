@@ -9,7 +9,8 @@ from ai_assistant.models import (
     AIChatMessage, Conversation, LearningStrategyOutcome, LearningStrategyUse, ProjectLearning, TeachingDecisionLog,
 )
 from users.feature_access import has_learning_feature
-from ai_assistant.services.decision import method_adoption, public_methods
+from ai_assistant.services.decision import public_methods
+from ai_assistant.services.state.sdtm import method_history
 from ai_assistant.services.facts import learning_diagnostics
 from ai_assistant.services.facts.learning_library import _adopted_method
 from ai_assistant.services.facts.learning_tasks import (
@@ -161,7 +162,7 @@ def _public_records(project, now):
     tasks = task_states(project, state, scope=scope)
     task_rows = {row['id']: row for row in tasks}
     diagnostic = learning_diagnostics.read_sources(project, set(task_rows), now=now) if learning_diagnostics.active(project.pk) else {}
-    history, versions = method_adoption.history_source(project, verified['events'], tasks, public_methods.catalogue(project.pk),
+    history, versions = method_history.history_source(project, verified['events'], tasks, public_methods.catalogue(project.pk),
         verified['verified_versions'], diagnostic_sources=diagnostic, include_provenance=True)
     definitions = {version['id']: version['definition'] for version in versions}
     decisions = {log.message_id: log for log in TeachingDecisionLog.objects.filter(project=project,

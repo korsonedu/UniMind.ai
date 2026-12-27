@@ -206,7 +206,7 @@ def activity_snapshot(project, raw):
         data = task_data(task)
         from ai_assistant.services.state.sdtm.fact_evidence import active
         if active() and data['status'] != 'unavailable':
-            from ai_assistant.services.decision.method_adoption import read_task_replies, select_task_replies
+            from ai_assistant.services.state.sdtm.method_history import read_task_replies, select_task_replies
             data['reply_history'] = select_task_replies(read_task_replies(project, task))
         result = {'kind': 'task', 'task': data, 'mainline': data['is_current'] and task.stage_id == project.learning.current_stage}
         focused = _focused_task(project, project.learning, tasks)

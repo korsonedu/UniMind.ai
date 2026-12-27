@@ -19,7 +19,7 @@ from users.feature_access import has_learning_feature
 from ai_assistant.services.state.bep import bayesian_evidence
 from ai_assistant.services.decision import learning_guidance
 from ai_assistant.services.decision import public_methods
-from ai_assistant.services.decision import method_adoption
+from . import method_history
 from ai_assistant.services.state.knowledge import learning_continuity
 from ai_assistant.services.facts import learning_diagnostics
 from ai_assistant.services.facts.canonical_json import canonical_hash as digest
@@ -29,7 +29,9 @@ FAMILY = 'unimind-task-v1'
 LEGACY_CODE = 'c127235660fff4054cf910a12533bfa81c631788bb1248548575300939b8f33d'
 PRODUCTION_310 = 'ee02c325b53d2ab2a29c65f3d585172a2b2310ee5fc539514a9247ddbe948839'
 ROUND_CODE = '5d645f812b397e1948a3203e9ef6112b25488bfb2d513746b3bc977f561b1511'
-COMPATIBLE_CODES = (ROUND_CODE, PRODUCTION_310, LEGACY_CODE, '5f7ba8d9c6e108cabd659387e25c8407094e498328eb72da827212a4554e7007',
+# The first path-guidance program predates the read/write split but uses the current replay rule.
+PATH_CODE = '87e91e56f56cce025a72118cf965fc84bd8b525142dae2b5fc8e94b8ce1a78cb'
+COMPATIBLE_CODES = (PATH_CODE, ROUND_CODE, PRODUCTION_310, LEGACY_CODE, '5f7ba8d9c6e108cabd659387e25c8407094e498328eb72da827212a4554e7007',
     'd035afbcfb42361ddeda3cb501c829d2d148033aa4a07365fffa18f2a6888fe0',
     'ac5461852fb94d9b2987f2bca42b97827a25bef5f08cc548bcd5e3f93c2d2539',
     '0fe6b657568a2b906fd2105688a8298ade0208f2cff03d0a741e9bb6959a4544',
@@ -113,7 +115,8 @@ def _run(source, program, now, *, estimates=None):
     if source['project'].get('task_scope_schema') == 'exact-definition-v1':
         current = learning_continuity.current_task_ids(source['project']['plan'], source['tasks'], source['evidence_continuity'])
         source = {**source, 'tasks':[{**task, 'is_current':task['id'] in current} for task in source['tasks']]}
-    legacy = definition['code'] in COMPATIBLE_CODES and definition['code'] != ROUND_CODE
+    pre_path = definition['code'] in COMPATIBLE_CODES and definition['code'] != PATH_CODE
+    legacy = pre_path and definition['code'] != ROUND_CODE
     if estimates is None:
         estimates = estimate_groups(source, now, legacy=legacy)
     packet = task_packet(project_view(source, estimates, definition['threshold']))
@@ -125,7 +128,7 @@ def _run(source, program, now, *, estimates=None):
     state = SimpleNamespace(**source['project'])
     progress_at = datetime.fromisoformat(state.progress_at) if state.progress_at else None
     blocks = source['project'].get('block_tasks', {})
-    if definition['code'] in COMPATIBLE_CODES:
+    if pre_path:
         packet['teaching_guidance'] = learning_guidance.teaching_guidance(state,
             [task for task in source['tasks'] if task['is_current']],
             progress_at=progress_at, focus_task_id=state.focus_task_id, block_tasks=None if legacy else blocks,
@@ -331,7 +334,7 @@ def restore(frame_id, user):
         links = rows(history['links'])
         source['task_replies'] = {'links':links, 'unavailable':history['unavailable'],
             'artifacts':{row['artifact_id']:values[row['artifact_id']] for row in links}}
-        method_adoption.validate_task_reply_source(project, source['task_replies'])
+        method_history.validate_task_reply_source(project, source['task_replies'])
     if 'task_scope' in source:
         current = set(source.pop('task_scope')['current'])
         for task in source['tasks']:
@@ -411,7 +414,7 @@ def apply_projection(data, prepared):
 CODE = hashlib.sha256(('\n'.join(inspect.getsource(f) for f in [project_view, task_packet, _run, eligible_observations, estimate_groups])
     + json.dumps(bayesian_evidence.ASSISTANCE_WEIGHTS, sort_keys=True)
     + Path(bayesian_evidence.__file__).read_text() + Path(learning_guidance.__file__).read_text()
-    + inspect.getsource(public_methods.route) + Path(method_adoption.__file__).read_text()
+    + inspect.getsource(public_methods.route) + Path(method_history.__file__).read_text()
     + Path(learning_continuity.__file__).read_text()
     + '\n'.join(inspect.getsource(fn) for fn in (
         learning_diagnostics.interpret, learning_diagnostics.observation_tasks,

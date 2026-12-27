@@ -219,6 +219,19 @@ class RSIEvidenceSmoke(TestCase):
             self.project.learning_events.create(kind='focus', content={'task_id': str(first.pk), 'version_id': None})
         self.assertEqual(decision()['status'], 'continue')
 
+    def test_path_program_replays_after_method_history_split(self):
+        task = self.task('解释缓存未命中。')
+        with patch.object(task_memory_store, 'CODE', task_memory_store.PATH_CODE):
+            task_memory_store.publish_policy(.61, request_key='previous-path')
+            self.public_use(task)
+            now = timezone.now()
+            frame = task_memory_store.prepare(self.project, self.user, now=now)
+        current = task_memory_store.prepare(self.project, self.user, now=now)
+        self.assertNotEqual(current['program_id'], frame['program_id'])
+        self.assertEqual(task_memory_store._bootstrap().definition['threshold'], .61)
+        self.assertEqual(task_memory_store.restore(frame['frame_id'], self.user), current['packet'])
+        self.assertEqual(current['packet'], frame['packet'])
+
     def test_upgrade_from_310_keeps_the_threshold_and_replays_the_original_frame(self):
         self.task('解释缓存未命中。')
         with patch.object(task_memory_store, 'CODE', 'ee02c325b53d2ab2a29c65f3d585172a2b2310ee5fc539514a9247ddbe948839'):
@@ -250,7 +263,10 @@ class RSIEvidenceSmoke(TestCase):
         new_frame = task_memory_store.prepare(self.project, self.user, now=now)
         self.assertNotEqual(new_frame['program_id'], previous.pk)
         self.assertEqual(task_memory_store._bootstrap().definition['threshold'], .61)
-        self.assertEqual(new_frame['packet'], old_frame['packet'])
+        guidance = old_frame['packet']['teaching_guidance']
+        self.assertEqual(new_frame['packet'], {**old_frame['packet'], 'teaching_guidance': {
+            **guidance, 'basis_task_id': str(task.pk), 'review_stage_ids': [],
+        }})
         self.assertEqual(task_memory_store.prepare(self.project, self.user, now=now), new_frame)
         self.assertEqual(task_memory_store.restore(new_frame['frame_id'], self.user), new_frame['packet'])
         self.public_use(self.task('请解释另一个缓存场景。'))

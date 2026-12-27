@@ -363,7 +363,8 @@ def tool_operation(executor, name, arguments, *, prepare_change=False, project_t
                 data['results'] = [item for item in exam_result_payload(task.exam)['results'] if item['status'] == 'graded']
             from ai_assistant.services.state.sdtm.fact_evidence import active
             if active() and data['status'] != 'unavailable':
-                from ai_assistant.services.decision.method_adoption import read_task_replies, record_task_context, select_task_replies
+                from ai_assistant.services.decision.method_adoption import record_task_context
+                from ai_assistant.services.state.sdtm.method_history import read_task_replies, select_task_replies
                 record_task_context(project, task, message)
                 before = serializers.IntegerField(min_value=1).run_validation(arguments['before_reply_id']) if 'before_reply_id' in arguments else None
                 data['reply_history'] = select_task_replies(read_task_replies(project, task), before)
