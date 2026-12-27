@@ -14,6 +14,7 @@ from users.feature_access import has_learning_feature
 from ai_assistant.services.dsh_cards import build_learning_visual
 from ai_assistant.services.state.prism.prism_memory import accessible
 from ai_assistant.services.decision.public_methods import validate_catalogue
+from ai_assistant.services.facts.canonical_json import canonical_hash as _digest
 
 FAMILY = 'unimind-diagnostic-example-v1'
 BINDING = 'diagnostic_task'
@@ -28,11 +29,6 @@ def active(project_id=None):
     projects = settings.UNIMIND_SDTM_DIAGNOSTIC_PROJECTS
     return (task_memory_active() and settings.UNIMIND_SDTM_STRUCTURED_DIAGNOSTICS
             and (not projects or project_id is None or project_id in projects))
-
-
-def _digest(value):
-    from ai_assistant.services.state.sdtm.task_memory_store import digest
-    return digest(value)
 
 
 def _instance(schema, bindings):

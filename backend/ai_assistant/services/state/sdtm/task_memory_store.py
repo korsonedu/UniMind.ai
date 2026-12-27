@@ -22,6 +22,7 @@ from ai_assistant.services.decision import public_methods
 from ai_assistant.services.decision import method_adoption
 from ai_assistant.services.state.knowledge import learning_continuity
 from ai_assistant.services.facts import learning_diagnostics
+from ai_assistant.services.facts.canonical_json import canonical_hash as digest
 from ai_assistant.services.state.sdtm.task_memory_projection import project_source, project_view, task_packet
 
 FAMILY = 'unimind-task-v1'
@@ -41,11 +42,6 @@ COMPATIBLE_CODES = (ROUND_CODE, PRODUCTION_310, LEGACY_CODE, '5f7ba8d9c6e108cabd
     '2ccde30b158b27e4e6b578d031a461aa2b3fe24050215fa68918cfc4942bca14',
     '672d763b69b0de63d13aad0fe3baab9514565620aca67a241bc24dcb6676ef06',
     '07843ee4012af5627c808894b397b725ce7b5d88d05cae015630bd3fd227ef6e')
-
-
-def digest(value):
-    return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True,
-        separators=(',', ':'), allow_nan=False).encode()).hexdigest()
 
 
 def _definition(threshold):

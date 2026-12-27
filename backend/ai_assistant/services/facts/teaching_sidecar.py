@@ -1,7 +1,6 @@
 """Observational RSI sidecar. No candidate activation or teaching-effect claims."""
 import hashlib
 import importlib
-import json
 import logging
 from pathlib import Path
 
@@ -17,6 +16,7 @@ from ai_assistant.models import (
     LearningStrategyUse, LearningStrategyVersion, ProjectLearningEvent,
     TaskMemoryObject, TeachingDecisionLog, TeachingMechanismVersion,
 )
+from ai_assistant.services.facts.canonical_json import canonical_hash
 from ai_assistant.services.facts.learning_receipts import unconfirmed_progress_ids, unconfirmed_strategy_use_ids
 from ai_engine.observability import current_trace_id, normalize_trace_id
 from users.feature_access import has_learning_feature
@@ -68,7 +68,7 @@ SOURCES = {
           'ai_assistant/services/learning_diagnostics.py', 'quizzes/services/assessment_policy.py',
           'quizzes/services/assessment_evidence.py',
           'quizzes/views_exam.py', 'quizzes/ai_workflow.py', 'quizzes/memorix/snapshot_trainer.py'],
-    'M': ['ai_assistant/services/teaching_sidecar.py', 'ai_assistant/services/teaching_shadow.py',
+    'M': ['ai_assistant/services/facts/canonical_json.py', 'ai_assistant/services/teaching_sidecar.py', 'ai_assistant/services/teaching_shadow.py',
           'ai_assistant/services/state/rsi/rsi_dataset.py', 'ai_assistant/services/decision/rsi_governance.py'],
 }
 SDTM_SOURCES = [
@@ -78,11 +78,6 @@ SDTM_SOURCES = [
     'ai_assistant/services/prism_feedback.py', 'ai_assistant/services/memory_core.py',
     'ai_assistant/services/prism_outcomes.py',
 ]
-
-
-def canonical_hash(value, *, default=None):
-    return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False,
-                                    separators=(',', ':'), allow_nan=False, default=default).encode()).hexdigest()
 
 
 def observe(callback, *args, **kwargs):
