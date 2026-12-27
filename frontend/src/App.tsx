@@ -449,32 +449,55 @@ function App() {
         void useInstitutionStore.getState().fetchFeatures();
       }
     };
+    const exitWindow = 2000;
+    let pendingExit: { until: number; toastId: string | number } | undefined;
+    const cancelExit = () => {
+      if (!pendingExit) return;
+      toast.dismiss(pendingExit.toastId);
+      pendingExit = undefined;
+    };
+    const unsubscribe = router.subscribe(cancelExit);
+    document.addEventListener('click', cancelExit, true);
     const resumeListener = NativeApp.addListener('appStateChange', ({ isActive }) => {
       if (isActive) void refreshSession();
+      else cancelExit();
     });
     window.addEventListener('online', refreshSession);
     const backListener = NativeApp.addListener('backButton', () => {
+      const confirmed = pendingExit && performance.now() < pendingExit.until;
+      cancelExit();
       if (document.fullscreenElement) { void document.exitFullscreen(); return; }
       const active = document.activeElement;
       const keyboardOpen = document.querySelector('.um-app-shell[data-keyboard-open="true"]')
         || (window.visualViewport && window.innerHeight - window.visualViewport.height > 140);
       if (keyboardOpen && active instanceof HTMLElement && active.matches('input, textarea, [contenteditable="true"]')) { active.blur(); return; }
-      const dialog = [...document.querySelectorAll<HTMLElement>('[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]')].at(-1);
-      if (dialog) {
-        dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      const overlay = [...document.querySelectorAll<HTMLElement>('[data-state="open"]:is([role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"])')].at(-1);
+      if (overlay) {
+        overlay.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
         return;
       }
-      const close = document.querySelector<HTMLButtonElement>('[data-native-back-close]');
+      // Nested panels follow their parent controls in the DOM. Ignore inactive tabs and the covered page.
+      const close = [...document.querySelectorAll<HTMLButtonElement>('[data-native-back-close]')]
+        .reverse().find(button => !button.closest('[inert]') && button.getClientRects().length);
       if (close) { close.click(); return; }
       const { pathname } = router.state.location;
-      if (pathname === '/' || pathname === HOME_PATH || pathname === '/login') return;
-      if (window.history.state?.idx > 0) { void router.navigate(-1); return; }
-
-      const parent = document.querySelector('a[data-native-back-target]')?.getAttribute('href');
-      const fallback = useAuthStore.getState().token ? HOME_PATH : '/login';
-      void router.navigate(parent || fallback, { replace: true });
+      if (pathname !== '/' && pathname !== '/login') {
+        if (window.history.state?.idx > 0) { void router.navigate(-1); return; }
+        if (pathname !== HOME_PATH) {
+          void router.navigate(useAuthStore.getState().token ? HOME_PATH : '/login', { replace: true });
+          return;
+        }
+      }
+      if (confirmed) { void NativeApp.exitApp(); return; }
+      pendingExit = {
+        until: performance.now() + exitWindow,
+        toastId: toast(t('再返回一次即可退出应用'), { duration: exitWindow }),
+      };
     });
     return () => {
+      cancelExit();
+      unsubscribe();
+      document.removeEventListener('click', cancelExit, true);
       window.removeEventListener('online', refreshSession);
       void resumeListener.then(handle => handle.remove());
       void backListener.then(handle => handle.remove());

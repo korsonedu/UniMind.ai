@@ -731,6 +731,7 @@ const en: Record<string, string> = {
   "个人设置": "Settings",
   "周报": "Weekly report",
   "退出登录": "Sign out",
+  "再返回一次即可退出应用": "Press back again to exit the app",
   "工作区功能区": "Workspace tools",
   "前进": "Forward",
   "切换导航栏": "Toggle navigation",
