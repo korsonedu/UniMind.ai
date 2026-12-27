@@ -24,7 +24,7 @@ import { KnowledgeGraphAdjust } from '@/components/ProjectKnowledgeGraph';
 import { useXiaoYuChat } from '@/pages/xiaoyu/xiaoYuChatContext';
 import api from '@/lib/api';
 import { normalizeApiError } from '@/lib/apiError';
-import { getProjectGraphState, useProjectKnowledgeBuild } from '@/lib/projectKnowledgeGraph';
+import { getProjectGraphState, useGraphReview, useProjectKnowledgeBuild } from '@/lib/projectKnowledgeGraph';
 import { learningKey, learningUrl, useProjectLearning, type ProjectLearning } from '@/lib/projectLearning';
 import { KnowledgeBuilderGraph } from '@/components/KnowledgeBuilderGraph';
 import { BlockStudyDialog } from '@/components/BlockStudyDialog';
@@ -157,6 +157,7 @@ export default function KnowledgeBuilder() {
   const detailEnabled = Boolean(activeBuildId && (summary?.status === 'COMPLETED' ||
     summary?.status === 'STREAMING' || (streamingBuild && isBuilding(summary?.status))));
   const detailQuery = useProjectKnowledgeBuild(detailEnabled ? activeBuildId ?? undefined : undefined);
+  const review = useGraphReview(userId, projectTab ? undefined : detailQuery.data);
   const effectiveSummary = (detailEnabled ? detailQuery.data : undefined) ?? summary;
   const currentStageLabel = BUILD_STAGE_LABELS.get(effectiveSummary?.current_stage ?? '');
 
@@ -392,6 +393,8 @@ export default function KnowledgeBuilder() {
 
   const complete = effectiveSummary?.status === 'COMPLETED';
   if (detailQuery.data && (complete || (isBuilding(effectiveSummary?.status) && detailQuery.data.blocks.length > 0))) {
+    const project = projectQuery.data;
+    const matchesPath = project?.knowledge?.builder?.build_id === detailQuery.data.id;
     return (
       <div className="kb-unified-workspace">
         <KnowledgeBuilderGraph
@@ -409,8 +412,9 @@ export default function KnowledgeBuilder() {
           </>}
           onPrioritizeBlock={id => priorityMutation.mutate({ buildId: detailQuery.data.id, blockId: id })}
           pendingPriorityBlockIds={new Set(pendingPriorityIds.filter(item => item.buildId === detailQuery.data.id).map(item => item.blockId))}
-          blockProgress={projectQuery.data?.knowledge?.builder?.build_id === detailQuery.data.id
-            ? getProjectGraphState(projectQuery.data.knowledge, undefined).blockProgress : undefined}
+          blockProgress={matchesPath ? getProjectGraphState(project?.knowledge, undefined).blockProgress : undefined}
+          stageProgress={matchesPath || project?.project_id === detailQuery.data.project_id ? project?.stage_progress : undefined}
+          {...review}
           selectedBlockIds={complete ? selectedBlocks : undefined}
           onToggleBlockSelection={complete ? id => setSelection(current => {
             const blocks = new Set(current.blocks);
@@ -485,6 +489,7 @@ export default function KnowledgeBuilder() {
           }}
           onChanged={() => {
             void queryClient.invalidateQueries({ queryKey: queryKeys.knowledgeBuilder.detail(detailQuery.data.id) });
+            void queryClient.invalidateQueries({ queryKey: queryKeys.knowledgeBuilder.retention(userId, detailQuery.data.id) });
             void queryClient.invalidateQueries({ queryKey: ['knowledge-tree-public-assets', userId, detailQuery.data.id] });
           }}
         />)}

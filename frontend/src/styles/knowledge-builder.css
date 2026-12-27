@@ -969,28 +969,9 @@
   margin: 0 0 16px;
 }
 
-.kb-intake { display: grid; gap: 16px; font-size: 14px; }
-.kb-intake-tabs, .kb-workspace-tabs { display: flex; flex-wrap: wrap; gap: 8px; }
-.kb-intake-tabs button, .kb-workspace-tabs button { padding: 8px 12px; border-radius: 8px; border: 1px solid hsl(var(--border)); }
-.kb-intake-tabs [aria-selected="true"], .kb-workspace-tabs [aria-selected="true"] { background: hsl(var(--accent)); font-weight: 600; }
-.kb-intake-catalog, .kb-intake-summary, .kb-intake-diagnostic { padding: 16px; border: 1px solid hsl(var(--border)); border-radius: 12px; background: hsl(var(--muted)); }
-.kb-intake-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 16px; }
-.kb-intake-card { min-width: 0; margin: 8px 0; padding: 12px; border: 1px solid hsl(var(--border)); border-radius: 10px; }
-.kb-intake-card legend, .kb-intake h3 { font-weight: 600; }
-.kb-intake p { margin: 8px 0; line-height: 1.65; }
-.kb-intake-options { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
-.kb-intake-options button { padding: 8px 12px; border: 1px solid hsl(var(--border)); border-radius: 12px; text-align: left; }
-.kb-intake-options [aria-pressed="true"] { background: hsl(var(--accent)); border-color: hsl(var(--primary)); box-shadow: inset 0 0 0 1px hsl(var(--primary)); }
-.kb-intake-options small { display: block; opacity: .7; }
-.kb-intake label { display: grid; gap: 6px; }
-.kb-intake textarea { width: 100%; min-height: 72px; resize: vertical; padding: 10px; border: 1px solid hsl(var(--border)); border-radius: 8px; background: hsl(var(--background)); }
-.kb-intake-summary dl { display: grid; grid-template-columns: 100px minmax(0, 1fr); gap: 8px; margin: 12px 0; }
-.kb-intake-summary dd { overflow-wrap: anywhere; }
-.kb-intake-summary dt { opacity: .7; }
-.kb-intake-summary button { margin: 4px; }
-.kb-intake-messages { max-height: 280px; overflow-y: auto; white-space: pre-wrap; }
-.kb-intake-messages [data-role="user"] { padding: 8px; background: hsl(var(--muted)); border-radius: 8px; }
-.kb-intake-link { text-align: left; text-decoration: underline; }
+.kb-workspace-tabs { display: flex; flex-wrap: wrap; gap: 8px; }
+.kb-workspace-tabs button { padding: 8px 12px; border-radius: 8px; border: 1px solid hsl(var(--border)); }
+.kb-workspace-tabs [aria-selected="true"] { background: hsl(var(--accent)); font-weight: 600; }
 .kb-workspace-tabs {
   padding: 8px 24px;
   border-bottom: 0;

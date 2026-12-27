@@ -53,6 +53,13 @@ export function useLearningWorkspace({ autoOpen = true }: { autoOpen?: boolean }
   }, [userId, chat.projectId]);
 
   const guidance = project?.teaching_guidance;
+  const awaitingId = guidance?.status === 'awaiting' ? guidance.task_id : null;
+  const awaitingStatus = awaitingId && tasks.find(task => task.id === awaitingId)?.status;
+  useEffect(() => {
+    if (awaitingStatus && awaitingStatus !== 'processing' && awaitingStatus !== 'ready') {
+      void queryClient.invalidateQueries({ queryKey: learningKey(userId, chat.projectId) });
+    }
+  }, [awaitingId, awaitingStatus, userId, chat.projectId]);
   const completedStages = new Set(guidance?.review_stage_ids ?? []);
   const allDone = stages.length > 0 && stages.every(stage => completedStages.has(stage.id));
   const nextStage = stages.find(stage => stage.id === (guidance?.stage_id || project?.current_stage) && !completedStages.has(stage.id))

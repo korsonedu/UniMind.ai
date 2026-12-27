@@ -92,21 +92,8 @@ export interface LearningTask {
 export type LearningActivityReference = { task_id?: string; stage_id?: string; node_id?: string; version_id?: number; block_id?: number; atom_id?: number };
 export type LearningStudyRequest = (text: string, activity?: LearningActivityReference) => void;
 
-export function passedLearningTask(task: LearningTask) {
-  const score = task.summary;
-  return task.status === 'completed' && !!score?.max_score && score.total_score / score.max_score >= 0.6;
-}
-
-export function failedLearningTask(task: LearningTask) {
-  return task.status === 'completed' && task.purpose !== 'diagnostic' && !passedLearningTask(task);
-}
-
 export function playableLearningTask(task: LearningTask) {
   return task.is_current !== false && ['ready', 'processing', 'partial', 'failed'].includes(task.status);
-}
-
-export function findRemedialTask(tasks: LearningTask[], failedTask: LearningTask) {
-  return [...tasks].reverse().find(task => task.source_task_id === failedTask.id && playableLearningTask(task));
 }
 
 export interface LearningPlan { knowledge_path?: { version_id: number; targets: string[]; depth: 'apply' | 'transfer' }; goal: string; deadline: string | null; weekly_minutes: number; stages: LearningStage[]; }

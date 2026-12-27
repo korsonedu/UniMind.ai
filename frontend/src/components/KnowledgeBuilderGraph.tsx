@@ -552,9 +552,9 @@ function CanvasCard({
     : readyForRecall || stageStatus === 'due' ? t('待复习') : stageStatus === 'mastered' ? t('长期掌握')
     : stageStatus === 'initial' ? t('初通完成') : stageStatus === 'exploring' && !ulp ? t('学习中') : undefined;
   const stageLabel = teachingLabel || lessonLabel;
-  const status = stageLabel ?? t({ completed: '已掌握', ready: '可学', locked: '前置锁定' }[state.status]);
+  const status = stageLabel ?? t({ completed: '已掌握', ready: '可学', locked: '前置未完成' }[state.status]);
   const progressLabel = blocker
-    ? t('需先学：{0}', { 0: blocker.shortTitle })
+    ? t('建议先学：{0}', { 0: blocker.shortTitle })
     : t(progress === 'review' || progress === 'recheck' ? '按学习状态估算：{0} / {1} 步' : '{0} / {1} 步', {
       0: state.completedSteps, 1: state.totalSteps,
     });

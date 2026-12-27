@@ -1,14 +1,13 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { useMutation, useMutationState, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useMutationState, useQueryClient } from '@tanstack/react-query';
 import { ArrowUp, ArrowsOutSimple, FadersHorizontal, X } from '@phosphor-icons/react';
 import { toast } from 'sonner';
 import { t, useLocale } from '@/i18n';
 import api from '@/lib/api';
 import { normalizeApiError } from '@/lib/apiError';
-import { adjustKnowledgeGraph, getBuildRetention, prioritizeBlock } from '@/lib/knowledgeBuilderApi';
+import { adjustKnowledgeGraph, prioritizeBlock } from '@/lib/knowledgeBuilderApi';
 import type { AdaptedBlock, BoxRect } from '@/lib/knowledgeBuilderLayout';
-import { isInterestLearning } from '@/lib/learningPolicy';
-import { getProjectGraphState, useProjectKnowledgeBuild } from '@/lib/projectKnowledgeGraph';
+import { getProjectGraphState, useGraphReview, useProjectKnowledgeBuild } from '@/lib/projectKnowledgeGraph';
 import { learningKey, type ProjectLearning } from '@/lib/projectLearning';
 import { queryKeys } from '@/lib/queryKeys';
 import { useAuthStore } from '@/store/useAuthStore';
@@ -50,7 +49,6 @@ export function ProjectKnowledgeGraph({
   const detailKey = queryKeys.knowledgeBuilder.detail(buildId);
   const detail = useProjectKnowledgeBuild(buildId, mode !== 'workbench');
   const tree = detail.data;
-  const interest = isInterestLearning(tree);
   const priorityKey = ['knowledge-builder-priority', buildId];
   const priority = useMutation({
     mutationKey: priorityKey,
@@ -61,13 +59,7 @@ export function ProjectKnowledgeGraph({
     filters: { mutationKey: priorityKey, status: 'pending' },
     select: mutation => mutation.state.variables as number,
   }));
-  const retentionKey = queryKeys.knowledgeBuilder.retention(userId, buildId);
-  const retention = useQuery({
-    queryKey: retentionKey,
-    queryFn: ({ signal }) => getBuildRetention(buildId, signal),
-    enabled: !!tree && !interest,
-    staleTime: 0,
-  });
+  const review = useGraphReview(userId, tree);
   const knowledge = project.knowledge?.builder?.build_id === buildId ? project.knowledge : undefined;
   const stages = knowledge ? project.plan.stages : undefined;
   const { blockProgress, pathBlockIds, stageByBlock, stageTitleByBlock, targetBlockIds } =
@@ -154,8 +146,7 @@ export function ProjectKnowledgeGraph({
       blockProgress={blockProgress} stageProgress={project.stage_progress} pathBlockIds={pathBlockIds}
       relatedChats={relatedChats} graphSource={graphSource} onSelectBlock={onSelectBlock}
       stageTitleByBlock={stageTitleByBlock} openedBlockIds={openedBlockIds} renderRelated={renderRelated} hasRelated={hasRelated} sidePanelOpen={sidePanelOpen}
-      blockRetention={interest ? undefined : retention.data?.blocks}
-      assessmentDueBlockIds={new Set(retention.data?.assessment_due_block_ids)}
+      {...review}
       headerLeftSlot={workbench ? <h1 className="um-project-graph-title" title={graphTitle}>{graphTitle}</h1> : undefined}
       headerRightSlot={<><ProjectBlockGrowthStatus tree={tree} />{!showScopeControls && resumeButton}
         {workbench ? useFeedbackComposer && <button type="button"
@@ -202,7 +193,7 @@ export function ProjectKnowledgeGraph({
     {block && <BlockStudyDialog key={`${buildId}:${block.id}`} tree={tree} block={block} project={project} inProjectWorkspace
       initialAtomId={study?.atomId} onClose={() => setStudy(undefined)} onChanged={() => {
         void queryClient.invalidateQueries({ queryKey: detailKey });
-        void queryClient.invalidateQueries({ queryKey: retentionKey });
+        void queryClient.invalidateQueries({ queryKey: queryKeys.knowledgeBuilder.retention(userId, buildId) });
         void queryClient.invalidateQueries({ queryKey: ['knowledge-tree-public-assets', userId, buildId] });
       }} />}
   </div>;

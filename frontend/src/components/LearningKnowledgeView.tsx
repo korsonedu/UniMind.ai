@@ -9,7 +9,7 @@ import api from '@/lib/api';
 import { learningKey, type LearningKnowledge, type ProjectLearning } from '@/lib/projectLearning';
 import { queryClient } from '@/lib/queryClient';
 import { normalizeApiError } from '@/lib/apiError';
-import type { LearningTask } from './LearningTasksPanel';
+import type { LearningTask } from '@/lib/projectLearning';
 import { MarkdownContent } from './MarkdownContent';
 import { useAuthStore } from '@/store/useAuthStore';
 import { ProjectKnowledgeGraph } from './ProjectKnowledgeGraph';

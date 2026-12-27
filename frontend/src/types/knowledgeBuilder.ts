@@ -5,18 +5,6 @@ export type BuildArchetype =
   | 'taskflow_diagnostic_tree'
   | 'case_synthesis_deduction';
 
-export const BUILD_ARCHETYPE_LABELS: Record<BuildArchetype, string> = {
-  auto: '自动识别结构范式（推荐）',
-  institution_mechanism_theory: '制度 · 机制 · 理论辨析型',
-  formula_derivation_chain: '公式 · 推导 · 定量演绎型',
-  taskflow_diagnostic_tree: '流程 · 排障 · 实务作业型',
-  case_synthesis_deduction: '案例 · 要件 · 综合推演型',
-};
-
-export function isBuildArchetype(value: unknown): value is BuildArchetype {
-  return typeof value === 'string' && Object.hasOwn(BUILD_ARCHETYPE_LABELS, value);
-}
-
 export type BuildStatus = 'PENDING' | 'RUNNING' | 'STREAMING' | 'COMPLETED' | 'FAILED' | 'PAUSED' | 'CANCELLED';
 export type MaterializationStatus = 'skeleton' | 'generating' | 'ready' | 'failed';
 export type IntentMode = 'quick_concept' | 'hands_on' | 'deep_exam';
