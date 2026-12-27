@@ -11,9 +11,10 @@ from ai_assistant.models import (
     AIChatMessage, Conversation, ProjectLearning, ProjectLearningEvent, LearningResource,
     LearningStrategy, LearningStrategyUse, LearningStrategyReview, LearningResourceVersion,
 )
-from ai_assistant.services.decision.project_learning import LearningConflict, assert_learning_turn, message_receipts, unconfirmed_progress_ids
+from ai_assistant.services.facts.learning_receipts import (
+    LearningConflict, assert_learning_turn, unconfirmed_progress_ids, unconfirmed_strategy_use_ids,
+)
 from ai_assistant.services.runtime.learning_resources import store_resource
-from ai_assistant.services.runtime.ulr_config import ulr_enabled
 
 
 class LibraryInput(serializers.Serializer):
@@ -55,14 +56,6 @@ def event_data(event):
             'observation': event.content.get('observation', ''), 'assistance': event.content.get('assistance', 'unknown'),
             'source': event.message.content[:2000] if event.message else None,
             'conversation_id': str(event.message.conversation_id) if event.message else None}
-
-
-def unconfirmed_strategy_use_ids(user_id, uses):
-    if not ulr_enabled():
-        return set()
-    return {pk for pk, (status, response) in message_receipts(user_id, uses).items()
-            if status != 'succeeded' or response.get('deleted') or (
-                response.get('engine') == 'ulr' and pk not in (response.get('metadata') or {}).get('ulr_strategy_use_ids', []))}
 
 
 def strategy_data(row, *, compact=False, unconfirmed=(), unconfirmed_uses=()):

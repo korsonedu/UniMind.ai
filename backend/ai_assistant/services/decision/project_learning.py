@@ -8,12 +8,12 @@ import json
 from datetime import timedelta
 
 from django.db import transaction
-from django.db.models import Q
 from django.utils import timezone
 from rest_framework import serializers
 from rest_framework.exceptions import ValidationError
 
 from ai_assistant.models import ProjectLearning, ProjectLearningEvent
+from ai_assistant.services.facts.learning_receipts import assert_learning_turn
 from ai_assistant.services.runtime.project_learning_tools import CURRENT_PROGRESS
 from ai_assistant.services.state.project_state import (
     LearningConflict,
@@ -123,12 +123,6 @@ def _major(old, new):
 
 def completed_learning_turn(message_id):
     return {'message_id': message_id, 'completed': True, 'completed_at': timezone.now().isoformat()}
-
-
-def assert_learning_turn(project, message):
-    if ProjectLearningEvent.objects.filter(project=project, created_at__gt=message.timestamp).filter(
-            Q(kind='turn') | Q(message__isnull=True, kind__in=['pause', 'resume', 'complete', 'schedule', 'accept', 'reject', 'focus'])).exists():
-        raise LearningConflict('已有新的提问或用户安排，本轮学习写入已失效，请沿最新反馈继续。')
 
 
 def probe_assessment_key(check, answer):

@@ -240,7 +240,7 @@ def prepare(project, user, *, now=None, expected_revision=None):
         project, memory = lock_memory(project, user)
         state = ProjectLearning.objects.get(project=project)
         if expected_revision is not None and state.revision != expected_revision:
-            from ai_assistant.services.project_learning import LearningConflict
+            from ai_assistant.services.facts.learning_receipts import LearningConflict
             raise LearningConflict()
         _bootstrap()
         program = TaskMemoryProgram.objects.filter(definition__family=FAMILY).order_by('-pk').first()

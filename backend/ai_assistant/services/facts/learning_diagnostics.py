@@ -80,7 +80,7 @@ def register_example(card, *, schema, bindings, decisions, method_id, method_dig
 def select_example(user, chat_context, arguments):
     """Choose a certified card for an applicable method using current task commitments."""
     from ai_assistant.services.state.knowledge.learning_continuity import current_task_ids, definition_scope
-    from ai_assistant.services.project_learning import current_project
+    from ai_assistant.services.facts.learning_receipts import current_project
     from ai_assistant.services.state.sdtm.task_memory_store import preview
 
     project, _ = current_project(user, chat_context)

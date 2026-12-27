@@ -1,107 +1,18 @@
 """L2 State Layer — project-scoped learning state assembly, receipts, snapshots and read projections."""
 import json
-from uuid import UUID
 
 from django.db import transaction
 from django.db.models import Q
 from django.http import Http404
 from django.utils import timezone
 from rest_framework import serializers
-from rest_framework.exceptions import APIException, PermissionDenied, ValidationError
+from rest_framework.exceptions import PermissionDenied, ValidationError
 
 from ai_assistant.models import AIChatMessage, Conversation, ConversationProject, ProjectLearning, ProjectLearningEvent
-from ai_assistant.services.runtime.ulr_config import ulr_enabled
-
-
-class LearningConflict(APIException):
-    status_code = 409
-    default_detail = '学习安排已更新，请重新读取后再修改。'
-
-
-def model_event_reservation(event):
-    """Distinguish earlier untracked events from events missing their required receipt."""
-    if not event or not event.request_key:
-        return False, None
-    if not event.message_id:
-        return True, None
-    metadata = event.message.metadata
-    if 'runtime_request_id' not in metadata:
-        return False, None
-    try:
-        request_id = UUID(metadata['runtime_request_id'])
-    except (ValueError, TypeError, AttributeError):
-        return True, None
-    from users.models import AIUsageReservation
-    receipt = AIUsageReservation.objects.filter(user_id=event.message.user_id, request_id=request_id).only(
-        'user_id', 'status', 'updated_at', 'response').first()
-    return True, receipt
-
-
-def message_receipts(user_id, rows):
-    rows = rows.filter(
-        message__user_id=user_id, message__role='user', message__metadata__has_key='runtime_request_id')
-    origins = []
-    for pk, raw in rows.values_list('pk', 'message__metadata__runtime_request_id'):
-        try:
-            origins.append((pk, UUID(raw)))
-        except (ValueError, TypeError, AttributeError):
-            continue
-    if not origins:
-        return {}
-    from users.models import AIUsageReservation
-    receipts = {row[0]: row[1:] for row in AIUsageReservation.objects.filter(user_id=user_id,
-        request_id__in={request_id for _, request_id in origins}).values_list('request_id', 'status', 'response')}
-    return {pk: receipts.get(request_id, (None, {})) for pk, request_id in origins}
-
-
-def unconfirmed_progress_ids(user_id, project_id=None):
-    if not ulr_enabled():
-        return set()
-    events = ProjectLearningEvent.objects.filter(project__user_id=user_id, kind='progress', request_key__isnull=False)
-    if project_id is not None:
-        events = events.filter(project_id=project_id)
-    hidden = set()
-    for pk, (status, response) in message_receipts(user_id, events).items():
-        native_event = ((response.get('metadata') or {}).get('ulr_progress') or {}).get('event_id')
-        if status != 'succeeded' or (response.get('engine') == 'ulr' and native_event != pk):
-            hidden.add(pk)
-    return hidden
-
-
-def unconfirmed_plan_ids(project):
-    if not ulr_enabled():
-        return set()
-    events = project.learning_events.filter(kind='plan', content__has_key='proposed_plan', request_key__isnull=False)
-    hidden = set()
-    for pk, (status, response) in message_receipts(project.user_id, events).items():
-        plan = (response.get('metadata') or {}).get('ulr_plan') or {}
-        if (status != 'succeeded' or response.get('deleted')
-                or response.get('engine') == 'ulr' and (plan.get('pending_plan') is not True or plan.get('event_id', pk) != pk)):
-            hidden.add(pk)
-    return hidden
-
-
-def unconfirmed_pending_plan(project, pending, hidden):
-    if not pending.get('plan') or not hidden:
-        return False
-    proposal = project.learning_events.filter(kind='plan', content__proposed_plan=pending['plan']).values_list('pk', flat=True).first()
-    return proposal in hidden
-
-
-def current_project(user, context, *, require_project=True):
-    context = context or {}
-    message = AIChatMessage.objects.filter(pk=context.get('message_id'), user=user, role='user',
-        conversation_id=context.get('conversation_id'), bot_id=context.get('bot_id')).first()
-    if not message:
-        raise PermissionDenied('缺少服务端核验的当前提问。')
-    conversation = Conversation.objects.select_related('project').filter(user=user,
-        conversation_id=message.conversation_id, project__user=user).first()
-    if not conversation and require_project:
-        raise ValidationError('请先在一个学习项目内开始对话。')
-    snapshot = message.metadata.get('learning_snapshot')
-    if snapshot and snapshot.get('project_id') != (conversation.project_id if conversation else None):
-        raise PermissionDenied('对话所属项目已变化，请重新开始本轮学习。')
-    return (conversation.project if conversation else None), message
+from ai_assistant.services.facts.learning_receipts import (
+    LearningConflict, current_project, message_receipts, model_event_reservation,
+    unconfirmed_pending_plan, unconfirmed_plan_ids, unconfirmed_progress_ids,
+)
 
 
 def _focused_task(project, state, tasks):

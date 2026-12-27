@@ -186,9 +186,9 @@ class BlockConversationInput(serializers.Serializer):
 
 def _project_ready_blocks(project):
     from knowledge_builder.models import KnowledgeTreeBuild, LearningBlock
-    from knowledge_builder.views import _visible_builds
+    from knowledge_builder.build_state import visible_builds
 
-    visible = _visible_builds(project.user).filter(
+    visible = visible_builds(project.user).filter(
         Q(status=KnowledgeTreeBuild.Status.COMPLETED)
         | Q(status=KnowledgeTreeBuild.Status.STREAMING, project=project, created_by=project.user),
     )

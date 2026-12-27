@@ -85,6 +85,9 @@ class LearningLibrarySmoke(APITestCase):
             with self.assertRaises(Http404):
                 strategy_operation(self.project, {'action': 'save', 'event_id': failed.pk})
         self.assertTrue(ProjectLearningEvent.objects.filter(pk=failed.pk).exists())
+        message.metadata['runtime_request_id'] = 'invalid'
+        message.save(update_fields=['metadata'])
+        self.assertNotIn(failed.pk, [item['id'] for item in self.client.get(url).data['events']])
 
     @override_settings(UNIMIND_LEARNING_RUNTIME='ulr')
     def test_pending_legacy_progress_cannot_supply_evidence_or_send_a_followup(self):

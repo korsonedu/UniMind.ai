@@ -68,7 +68,7 @@ def revise_with_readouts(project, user, conversation_id, operations):
             source = project_source(project, now=now)
         packet = task_memory_store._run(source, program, now, estimates=estimates)
         prepared = task_memory_store.persist_readout(project, memory, source, packet, program, now)
-        from ai_assistant.services.project_learning import model_project_context, project_context
+        from ai_assistant.services.state.project_state import model_project_context, project_context
         exclusions = learning_diagnostics.excluded_tasks(source.get('diagnostic_support', {})) if consistent else None
         context = model_project_context(project_context(user, conversation_id,
             memory_read=prepared, diagnostic_excluded=exclusions))

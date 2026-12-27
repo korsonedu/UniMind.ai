@@ -64,14 +64,14 @@ def project_stage_progress(project):
         return {}
 
     from .micro_lesson_service import cached_citations_visible, collect_atom_alignments
-    from .views import _visible_builds
+    from .build_state import visible_builds
 
-    visible_builds = _visible_builds(project.user).filter(
+    accessible = visible_builds(project.user).filter(
         status__in=(KnowledgeTreeBuild.Status.COMPLETED, KnowledgeTreeBuild.Status.STREAMING),
     )
     block_ids = {review['block_id'] for review in reviews} | {lesson.get('block_id') for lesson in lessons}
     assignments = BlockStepAtom.objects.filter(
-        step__block_id__in=block_ids, step__block__build__in=visible_builds,
+        step__block_id__in=block_ids, step__block__build__in=accessible,
     ).select_related('step__block__build', 'atom').defer('step__block__build__checkpoint')
     core_atoms = defaultdict(set)
     assignment_by_atom = {}
@@ -120,7 +120,7 @@ def project_stage_progress(project):
         progress[block_id] = result
     if assessment_reviews:
         candidates = LearningBlock.objects.filter(
-            build__in=visible_builds, pk__in=[review['block_id'] for review in assessment_reviews],
+            build__in=accessible, pk__in=[review['block_id'] for review in assessment_reviews],
         ).select_related('build').only('pk', 'build__requirements')
         visible_ids = {block.pk for block in candidates if not block.build.is_interest_learning}
         for review in assessment_reviews:

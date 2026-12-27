@@ -18,13 +18,13 @@ from knowledge_builder.exceptions import InvariantViolationError
 from knowledge_builder.models import KnowledgeTreeBuild, LearningBlock
 from knowledge_builder.public_asset_service import compute_atom_difficulty
 from knowledge_builder.scale import MAX_BLOCKS_HARD_CAP
-from knowledge_builder.views import _visible_builds
+from knowledge_builder.build_state import visible_builds
 
 NOTICE = 'AI 生成的知识结构快照，尚未逐项核验教材依据；前置关系为教学建议。'
 
 
 def available_builds(user):
-    return _visible_builds(user).filter(status='COMPLETED').prefetch_related('blocks').order_by('-completed_at')
+    return visible_builds(user).filter(status='COMPLETED').prefetch_related('blocks').order_by('-completed_at')
 
 
 def _fit_stage_descriptions(plan):

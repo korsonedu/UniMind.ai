@@ -5,7 +5,6 @@ from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
 from django.db.models import Case, F, Q, When
 from django.shortcuts import get_object_or_404
-from django.utils import timezone
 from rest_framework import serializers, status
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.permissions import IsAuthenticated
@@ -20,7 +19,7 @@ from core.authentication import CookieTokenAuthentication
 from users.permissions import is_platform_admin
 from users.workspaces.identity import learner_identity
 from .build_state import (
-    CANCELLABLE_STATUSES, can_resume_build, lock_build_for_resume, reset_for_queue, streaming_inputs,
+    CANCELLABLE_STATUSES, can_resume_build, lock_build_for_resume, reset_for_queue, streaming_inputs, visible_builds,
 )
 from .exceptions import AIResponseError
 from .models import (
@@ -52,22 +51,14 @@ from .serializers import (
     TreeSourceSerializer,
 )
 from . import block_study, intake, public_asset_service, source_alignment, source_corpus
-from .tasks import build_knowledge_tree, dispatch_next_skeleton_blocks
+from .tasks import dispatch_next_skeleton_blocks, enqueue_build
 
 logger = logging.getLogger(__name__)
 
 
-def _visible_builds(user):
-    """Builds created by the user or shared trees with no owner."""
-    return KnowledgeTreeBuild.objects.filter(
-        Q(created_by=user) & (Q(project__isnull=True) | Q(project__user=user))
-        | Q(created_by__isnull=True, project__isnull=True)
-    ).defer('checkpoint')
-
-
 def _listable_builds(user):
     """Show all own builds plus completed shared trees."""
-    return _visible_builds(user).filter(
+    return visible_builds(user).filter(
         Q(created_by=user) | Q(status=KnowledgeTreeBuild.Status.COMPLETED),
     ).order_by(F('completed_at').desc(nulls_last=True), '-created_at')
 
@@ -114,7 +105,7 @@ class BuildCreateView(APIView):
         else:
             project_id = serializers.IntegerField(min_value=1, max_value=2**63 - 1).run_validation(project_param)
             project = _owned_project(request.user, project_id)
-            builds = _visible_builds(request.user).filter(project=project).order_by('-created_at')
+            builds = visible_builds(request.user).filter(project=project).order_by('-created_at')
         builds = builds.prefetch_related('sources')
         return Response(BuildSummarySerializer(builds, many=True, context={'request': request}).data)
 
@@ -164,27 +155,13 @@ class BuildIntakeView(APIView):
         return Response(intake.inquire_requirements(request.user, data, sources=sources))
 
 
-def enqueue_build(build):
-    """Record broker submission failure and preserve the original exception."""
-    try:
-        return build_knowledge_tree.apply_async(args=(str(build.pk),), queue='high_priority')
-    except Exception as exc:
-        KnowledgeTreeBuild.objects.filter(
-            pk=build.pk, status=KnowledgeTreeBuild.Status.PENDING, updated_at=build.updated_at,
-        ).update(
-            status=KnowledgeTreeBuild.Status.FAILED, error_message=f'Task submission failed: {exc}',
-            stop_reason='task_submission_failed', updated_at=timezone.now(),
-        )
-        raise
-
-
 class BuildStatusView(APIView):
     authentication_classes = (CookieTokenAuthentication,)
     permission_classes = (IsAuthenticated,)
     serializer_class = BuildSummarySerializer
 
     def get(self, request, build_id):
-        build = get_object_or_404(_visible_builds(request.user), pk=build_id)
+        build = get_object_or_404(visible_builds(request.user), pk=build_id)
         return Response(self.serializer_class(build, context={'request': request, 'check_build_lock': True}).data)
 
 
@@ -192,7 +169,7 @@ class BuildResumeView(BuildStatusView):
     http_method_names = ['post', 'options']
 
     def post(self, request, build_id):
-        builds = _visible_builds(request.user).filter(created_by=request.user)
+        builds = visible_builds(request.user).filter(created_by=request.user)
         with transaction.atomic():
             build = get_object_or_404(builds, pk=build_id)
             if not (can_resume_build(build) and lock_build_for_resume(build) and reset_for_queue(build)):
@@ -207,7 +184,7 @@ class BuildCancelView(BuildStatusView):
 
     @transaction.atomic
     def post(self, request, build_id):
-        builds = _visible_builds(request.user).filter(created_by=request.user).select_for_update(of=('self',))
+        builds = visible_builds(request.user).filter(created_by=request.user).select_for_update(of=('self',))
         build = get_object_or_404(builds, pk=build_id)
         if build.status in CANCELLABLE_STATUSES:
             build.status = KnowledgeTreeBuild.Status.CANCELLED
@@ -224,7 +201,7 @@ class BuildGraftView(BuildStatusView):
     http_method_names = ('post', 'options')
 
     def post(self, request, build_id):
-        builds = _visible_builds(request.user).filter(created_by=request.user)
+        builds = visible_builds(request.user).filter(created_by=request.user)
         build = get_object_or_404(builds, pk=build_id)
         if build.status != KnowledgeTreeBuild.Status.COMPLETED:
             return Response({'detail': '只有已完成的母树可以增量更新。'}, status=status.HTTP_409_CONFLICT)
@@ -244,7 +221,7 @@ class BuildDetailView(BuildStatusView):
     serializer_class = FullKnowledgeTreeSerializer
 
     def get(self, request, build_id):
-        queryset = _visible_builds(request.user).prefetch_related(
+        queryset = visible_builds(request.user).prefetch_related(
             'modules', 'atoms', 'atom_edges', 'blocks__steps__step_atoms__atom',
             'block_edges', 'cross_block_interfaces', 'blocks__resources', 'sources',
         )
@@ -264,7 +241,7 @@ class PrioritizeBlockView(BuildStatusView):
 
     @transaction.atomic
     def post(self, request, build_id, block_id):
-        builds = _visible_builds(request.user).filter(created_by=request.user).select_for_update(of=('self',))
+        builds = visible_builds(request.user).filter(created_by=request.user).select_for_update(of=('self',))
         build = get_object_or_404(builds, pk=build_id)
         block = get_object_or_404(build.blocks.select_for_update(), pk=block_id)
         states = LearningBlock.MaterializationStatus
@@ -300,7 +277,7 @@ class BuildAdjustView(BuildDetailView):
 
         serializer = AdjustBuildSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        build = get_object_or_404(_visible_builds(request.user).filter(created_by=request.user), pk=build_id)
+        build = get_object_or_404(visible_builds(request.user).filter(created_by=request.user), pk=build_id)
         try:
             adjusted = adjust_knowledge_graph(build, user=request.user, **serializer.validated_data)
         except DjangoValidationError as exc:
@@ -320,13 +297,13 @@ class BuildRetentionView(BuildStatusView):
     def get(self, request, build_id):
         from .block_retention import build_retention
 
-        build = get_object_or_404(_visible_builds(request.user), pk=build_id)
+        build = get_object_or_404(visible_builds(request.user), pk=build_id)
         return Response(build_retention(request.user, build))
 
 
 class BlockResourceView(BuildStatusView):
     def get_block(self, request, build_id, block_id):
-        build = get_object_or_404(_visible_builds(request.user), pk=build_id)
+        build = get_object_or_404(visible_builds(request.user), pk=build_id)
         return get_object_or_404(
             LearningBlock.objects.select_related('build'), build=build, pk=block_id,
             materialization_status=LearningBlock.MaterializationStatus.READY,
@@ -492,7 +469,7 @@ class BlockResourceView(BuildStatusView):
 
 class TreePublicAssetView(BuildStatusView):
     def get(self, request, build_id):
-        build = get_object_or_404(_visible_builds(request.user), pk=build_id)
+        build = get_object_or_404(visible_builds(request.user), pk=build_id)
         region = public_asset_service.get_region_preference(request.user, request)
         catalog = public_asset_service.catalog_candidates_for_build(build, region)
         albums = public_asset_service.album_candidates(build, request.user)
@@ -529,7 +506,7 @@ class TreePublicAssetView(BuildStatusView):
         })
 
     def post(self, request, build_id):
-        build = get_object_or_404(_visible_builds(request.user), pk=build_id)
+        build = get_object_or_404(visible_builds(request.user), pk=build_id)
         if request.data.get('action') == 'auto_discover':
             from . import public_asset_discovery
             result = public_asset_discovery.auto_discover_and_mount_public_assets(
@@ -636,7 +613,7 @@ def _create_project_source(build, user, payload, uploaded):
 
 class TreeSourceView(BuildStatusView):
     def get_build(self, request, build_id, *, write=False, lock=False):
-        builds = _visible_builds(request.user)
+        builds = visible_builds(request.user)
         if write and not is_platform_admin(request.user):
             builds = builds.filter(created_by=request.user)
         if lock:

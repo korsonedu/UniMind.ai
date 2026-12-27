@@ -26,7 +26,7 @@ def knowledge_builder_urls(settings):
 def new_build(auth_client, user, monkeypatch):
     def create(*, project=None, **payload):
         submitted = Mock()
-        monkeypatch.setattr('knowledge_builder.views.build_knowledge_tree.apply_async', submitted)
+        monkeypatch.setattr('knowledge_builder.tasks.build_knowledge_tree.apply_async', submitted)
         data = {'subject': '公司理财', 'intent_mode': 'quick_concept', **payload}
         if project:
             data['project_id'] = project.pk

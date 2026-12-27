@@ -126,6 +126,10 @@ def test_project_learning_split_enforces_one_way_decision_to_state_dependency():
     from ai_assistant.services.decision import project_learning
     from ai_assistant.services.state import project_state
 
+    from ai_assistant.services.facts import learning_library, learning_receipts
+
+    assert project_learning.message_receipts is project_state.message_receipts is learning_receipts.message_receipts
+    assert learning_library.unconfirmed_progress_ids is learning_receipts.unconfirmed_progress_ids
     state_source = Path(project_state.__file__).read_text(encoding='utf-8')
     assert 'decision.project_learning' not in state_source
     assert 'services.project_learning' not in state_source

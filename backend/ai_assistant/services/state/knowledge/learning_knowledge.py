@@ -13,7 +13,7 @@ from ai_assistant.models import (AIChatMessage, Conversation, LearningKnowledgeM
     LearningResourceVersion, ProjectLearningEvent)
 from ai_assistant.services.learning_library import _state
 from ai_assistant.services.runtime.learning_resources import store_resource
-from ai_assistant.services.project_learning import LearningConflict, unconfirmed_progress_ids
+from ai_assistant.services.facts.learning_receipts import LearningConflict, unconfirmed_progress_ids
 from ai_assistant.services.state.bep.bayesian_evidence import ALGORITHM_VERSION, belief
 from knowledge_builder.scale import MAX_BLOCKS_HARD_CAP
 

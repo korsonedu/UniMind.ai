@@ -17,7 +17,7 @@ from quizzes.models import Question, UserQuestionStatus
 from quizzes.services.practice_results import exam_result_payload, question_snapshot
 from quizzes.services.question_normalizer import normalize_objective_answer, normalize_options
 from users.feature_access import has_learning_feature
-from users.models import AIUsageReservation
+from ai_assistant.services.facts.learning_receipts import message_receipts
 from ai_assistant.services.runtime.ulr_config import ulr_enabled
 
 logger = logging.getLogger(__name__)
@@ -28,22 +28,13 @@ def available_project_tasks(project):
     tasks = project.learning_tasks.all()
     if not ulr_enabled():
         return tasks
-    origins = {}
-    events = project.learning_events.filter(kind='task', request_key__isnull=False,
-        message__user_id=project.user_id, message__role='user', message__metadata__has_key='runtime_request_id')
-    for task_id, request_id in events.values_list('content__task_id', 'message__metadata__runtime_request_id'):
+    events = project.learning_events.filter(kind='task', request_key__isnull=False)
+    hidden = []
+    for raw, (status, response) in message_receipts(project.user_id, events, key='content__task_id').items():
         try:
-            origins[UUID(task_id)] = UUID(request_id)
+            task_id = UUID(raw)
         except (TypeError, ValueError, AttributeError):
             continue
-    if not origins:
-        return tasks
-    receipts = {request_id: (status, response) for request_id, status, response in
-        AIUsageReservation.objects.filter(user_id=project.user_id, request_id__in=set(origins.values()))
-        .values_list('request_id', 'status', 'response')}
-    hidden = []
-    for task_id, request_id in origins.items():
-        status, response = receipts.get(request_id, (None, {}))
         if status != 'succeeded' or response.get('deleted'):
             hidden.append(task_id)
             continue

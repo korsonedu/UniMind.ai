@@ -54,7 +54,7 @@ def test_serializers_explicit_fields():
 
 def test_create_without_anchors_initializes_streaming_build(client, user, monkeypatch):
     submissions = Mock()
-    monkeypatch.setattr('knowledge_builder.views.build_knowledge_tree.apply_async', submissions)
+    monkeypatch.setattr('knowledge_builder.tasks.build_knowledge_tree.apply_async', submissions)
     response = client.post('/api/knowledge-builder/', {'subject': ' 微积分极限与连续性 '}, format='json')
     assert response.status_code == 202
     build = models.KnowledgeTreeBuild.objects.get(pk=response.data['id'])
@@ -138,7 +138,7 @@ def test_only_expired_build_safe_for_configured_runtime_can_be_requeued(
     )
     status_url, resume_url = f'/{build.pk}/status/', f'/{build.pk}/resume/'
     submissions = Mock()
-    monkeypatch.setattr('knowledge_builder.views.build_knowledge_tree.apply_async', submissions)
+    monkeypatch.setattr('knowledge_builder.tasks.build_knowledge_tree.apply_async', submissions)
     assert not client.get(status_url).data['can_resume']
     assert client.post(resume_url).status_code == 409
 
@@ -171,7 +171,7 @@ def test_failed_build_resume_preserves_checkpoint_and_worker_requirement(
     )
     status_url, resume_url = f'/{build.pk}/status/', f'/{build.pk}/resume/'
     submissions = Mock()
-    monkeypatch.setattr('knowledge_builder.views.build_knowledge_tree.apply_async', submissions)
+    monkeypatch.setattr('knowledge_builder.tasks.build_knowledge_tree.apply_async', submissions)
     supported = runtime == 'ulr' or not pinned
     assert client.get(status_url).data['can_resume'] is supported
     assert client.post(resume_url).status_code == (202 if supported else 409)
@@ -215,7 +215,7 @@ def test_paused_build_can_resume_without_erasing_progress(client, user, monkeypa
         last_progress_at=saved_at, created_by=user,
     )
     submitted = Mock()
-    monkeypatch.setattr('knowledge_builder.views.build_knowledge_tree.apply_async', submitted)
+    monkeypatch.setattr('knowledge_builder.tasks.build_knowledge_tree.apply_async', submitted)
     status = client.get(f'/{build.pk}/status/').data
     assert status['can_resume'] and status['stop_reason'] == 'worker_time_window'
     resumed = client.post(f'/{build.pk}/resume/')
@@ -239,7 +239,7 @@ def test_historical_build_resumes_with_streaming_defaults(
         requirements={'learning_goal': '掌握极限'},
     )
     submitted = Mock()
-    monkeypatch.setattr('knowledge_builder.views.build_knowledge_tree.apply_async', submitted)
+    monkeypatch.setattr('knowledge_builder.tasks.build_knowledge_tree.apply_async', submitted)
     resumed = client.post(f'/{build.pk}/resume/')
     assert resumed.status_code == 202, resumed.data
     submitted.assert_called_once_with(args=(str(build.pk),), queue='high_priority')
@@ -337,7 +337,7 @@ def test_full_tree_json(client, user):
 @override_settings(ROOT_URLCONF='knowledge_builder.urls')
 def test_broker_failure_marks_failed(client, monkeypatch):
     fail = Mock(side_effect=ConnectionError('broker unavailable'))
-    monkeypatch.setattr('knowledge_builder.views.build_knowledge_tree.apply_async', fail)
+    monkeypatch.setattr('knowledge_builder.tasks.build_knowledge_tree.apply_async', fail)
     with pytest.raises(ConnectionError, match='broker unavailable'):
         client.post('/', {'subject': '主题'}, format='json')
     build = models.KnowledgeTreeBuild.objects.get()
@@ -659,7 +659,7 @@ def test_intake_workspace_content_and_revoked_access(client, user, intake_catalo
 
 @override_settings(ROOT_URLCONF='knowledge_builder.urls')
 def test_create_requirements_persist_and_return(client, monkeypatch):
-    monkeypatch.setattr('knowledge_builder.views.build_knowledge_tree.apply_async', Mock())
+    monkeypatch.setattr('knowledge_builder.tasks.build_knowledge_tree.apply_async', Mock())
     requirements = dict(learning_goal='431应试', scope_inclusions=['公司理财'], baseline_summary={'accuracy': .75}, suggested_entry_topics=['CAPM'])
     response = client.post('/', {'subject': '金融431', 'requirements': requirements}, format='json')
     assert response.status_code == 202
@@ -686,7 +686,7 @@ def test_streaming_build_publishes_requirements_and_step_anchored_interfaces(
     ) if with_requirements else {}
     expected = {**requirements, **DEFAULT_STREAMING_REQUIREMENTS}
     submissions = Mock()
-    monkeypatch.setattr('knowledge_builder.views.build_knowledge_tree.apply_async', submissions)
+    monkeypatch.setattr('knowledge_builder.tasks.build_knowledge_tree.apply_async', submissions)
     submission = client.post('/', {'subject': '微积分极限与连续性', 'requirements': requirements}, format='json')
     assert submission.status_code == 202
     build_id = submission.data['id']

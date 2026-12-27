@@ -17,6 +17,7 @@ from ai_assistant.models import (
     LearningStrategyUse, LearningStrategyVersion, ProjectLearningEvent,
     TaskMemoryObject, TeachingDecisionLog, TeachingMechanismVersion,
 )
+from ai_assistant.services.facts.learning_receipts import unconfirmed_progress_ids, unconfirmed_strategy_use_ids
 from ai_engine.observability import current_trace_id, normalize_trace_id
 from users.feature_access import has_learning_feature
 
@@ -60,7 +61,7 @@ SOURCES = {
           'ai_assistant/services/state/knowledge/learning_knowledge.py', 'knowledge_builder/stage_progress.py',
           'knowledge_builder/block_retention.py',
           'prompts/quizzes/grading_prompt.txt', 'ai_assistant/services/learning_guidance.py',
-          'ai_assistant/services/learning_task_evidence.py', 'ai_assistant/services/learning_tasks.py',
+          'ai_assistant/services/facts/learning_receipts.py', 'ai_assistant/services/learning_task_evidence.py', 'ai_assistant/services/learning_tasks.py',
           'quizzes/services/ai_task_service.py', 'quizzes/services/question_generator.py',
           'ai_assistant/services/dsh_tasks.py', 'ai_assistant/services/dsh_generation.py',
           'ai_assistant/services/ulr_grading.py', 'ai_assistant/services/ulr_structured.py',
@@ -227,7 +228,6 @@ def record_strategy_use(use, *, created):
     version = use.method_version or ensure_method_version(use.strategy)
     frozen = use.message.metadata.get('rsi_sidecar')
     eligible = []
-    from ai_assistant.services.project_learning import unconfirmed_progress_ids
     candidates = (LearningStrategy.objects.filter(user_id=use.project.user_id, is_retired=False,
             source_event__message__isnull=False).exclude(source_event_id__in=unconfirmed_progress_ids(use.project.user_id))
             .select_related('source_event__message').order_by('pk'))
@@ -319,7 +319,6 @@ def record_turn_completion(reply):
         completion.update(_presentation_exposure(receipt))
         decision_exposure.update(completion, presentation_card_type=receipt['card_type'])
     decisions.filter(pending).update(answer=reply, exposure=decision_exposure)
-    from ai_assistant.services.facts.learning_library import unconfirmed_strategy_use_ids
     uses = LearningStrategyUse.objects.filter(message=trigger, project__user_id=reply.user_id)
     for use in uses.exclude(pk__in=unconfirmed_strategy_use_ids(reply.user_id, uses)):
         if use.decision and use.exposure.get('status') == 'assigned':
@@ -338,7 +337,6 @@ def record_exposure_presentation(user, *, message_id, surface='chat_card', card_
     if not isinstance(card_type, str) or len(card_type) > 64:
         raise ValidationError({'card_type': '卡片类型须为最多 64 个字符的字符串。'})
 
-    from ai_assistant.services.facts.learning_library import unconfirmed_strategy_use_ids
     with transaction.atomic():
         replies = AIChatMessage.objects.select_for_update().filter(pk=message_id, user=user, role='assistant')
         if surface == 'ulp_reply':
@@ -393,8 +391,6 @@ def record_exposure_presentation(user, *, message_id, surface='chat_card', card_
 
 
 def validate_strategy_use(project, use_id, *, pending_message_id=None):
-    from ai_assistant.services.learning_library import unconfirmed_strategy_use_ids
-    from ai_assistant.services.project_learning import unconfirmed_progress_ids
     uses = LearningStrategyUse.objects.select_related('strategy__source_event__message', 'message').filter(
         pk=use_id, project=project, strategy__user_id=project.user_id, strategy__is_retired=False,
         strategy__source_event__message__user_id=project.user_id, message__user_id=project.user_id).exclude(
@@ -455,7 +451,6 @@ def record_task_outcome(task, result, event):
     repeated = any((result.question_id is not None and row['question_id'] == result.question_id)
         or (row['question_snapshot'].get('text') and task_prompt_hash(row['question_snapshot']) == task_prompt_hash(question))
         for row in prior)
-    from ai_assistant.services.facts.learning_library import unconfirmed_strategy_use_ids
     trials = LearningStrategyUse.objects.filter(project=task.project, created_at__gte=use.created_at,
         created_at__lte=result.exam.created_at).exclude(pk=use.pk)
     overlaps = trials.exclude(pk__in=unconfirmed_strategy_use_ids(task.project.user_id, trials)).exists()

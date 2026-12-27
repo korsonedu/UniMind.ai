@@ -11,6 +11,7 @@ from celery.worker.request import Request
 from django.conf import settings
 from django.db import connection, transaction
 from django.db.models import F
+from django.utils import timezone
 from kombu.exceptions import OperationalError
 
 from ai_engine.observability import MODEL_TIMEOUT_CATEGORIES, observe_background
@@ -19,6 +20,20 @@ from .pipeline import run_build
 
 
 logger = logging.getLogger(__name__)
+
+
+def enqueue_build(build):
+    """Record broker submission failure and preserve the original exception."""
+    try:
+        return build_knowledge_tree.apply_async(args=(str(build.pk),), queue='high_priority')
+    except Exception as exc:
+        KnowledgeTreeBuild.objects.filter(
+            pk=build.pk, status=KnowledgeTreeBuild.Status.PENDING, updated_at=build.updated_at,
+        ).update(
+            status=KnowledgeTreeBuild.Status.FAILED, error_message=f'Task submission failed: {exc}',
+            stop_reason='task_submission_failed', updated_at=timezone.now(),
+        )
+        raise
 
 
 @shared_task(bind=True, max_retries=0)

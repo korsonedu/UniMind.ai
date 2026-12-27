@@ -11,7 +11,7 @@ from ai_assistant.models import (
 from users.feature_access import has_learning_feature
 from ai_assistant.services.decision import method_adoption, public_methods, rsi_policy
 from ai_assistant.services.facts import learning_diagnostics
-from ai_assistant.services.facts.learning_library import _adopted_method, unconfirmed_strategy_use_ids
+from ai_assistant.services.facts.learning_library import _adopted_method
 from ai_assistant.services.facts.learning_tasks import (
     _hash, task_label_source, task_question_hash, task_result_snapshot, task_states,
 )
@@ -20,7 +20,7 @@ from ai_assistant.services.facts.teaching_sidecar import (
 )
 from ai_assistant.services.state.knowledge import learning_continuity
 from ai_assistant.services.state.prism.prism_memory import accessible
-from ai_assistant.services.state.project_state import unconfirmed_progress_ids
+from ai_assistant.services.facts.learning_receipts import unconfirmed_progress_ids, unconfirmed_strategy_use_ids
 from ai_assistant.services.state.sdtm import fact_evidence
 from ai_assistant.services.state.sdtm.task_memory_store import _project
 
