@@ -26,7 +26,7 @@ class TeachingExecutor(ExamGeneratorToolExecutor):
 
     def _handle_quick_generate(self, args):
         from rest_framework import serializers
-        from quizzes.services.adversarial_pipeline import _author_generate
+        from quizzes.services.question_candidates import _author_generate
         ids = teaching.validate_kps(args.get('kp_ids'))
         count = serializers.IntegerField(min_value=1, max_value=100).run_validation(args.get('count', 5))
         difficulty = serializers.ChoiceField(choices=teaching.DIFFICULTIES).run_validation(args.get('difficulty', 'normal'))
@@ -41,17 +41,6 @@ class TeachingExecutor(ExamGeneratorToolExecutor):
 
     def _handle_save_questions_to_bank(self, args):
         return {'error': '题目须由管理员在待审核面板选择并确认入库。'}
-
-    def _handle_launch_arc_pipeline(self, args):
-        ids = teaching.validate_kps(args.get('kp_ids'))
-        preview = {'kind': 'arc', 'kp_ids': ids, 'count': max(1, int(args.get('questions_per_kp', 3)))*len(ids),
-            'difficulty': args.get('difficulty', 'normal'), 'types': args.get('types') or []}
-        if teaching.ulr_enabled():
-            preview.update(teaching.arc_parameters(preview))
-        from uuid import uuid4
-        preview['request_id'] = str(uuid4())
-        self.confirmations.append({'type': 'arc', 'payload': preview})
-        return {'requires_confirmation': True, 'action': 'launch_arc', 'payload': preview}
 
     def _handle_check_pipeline_status(self, args):
         return teaching.task_detail(self.request, {'id': args.get('task_id')})

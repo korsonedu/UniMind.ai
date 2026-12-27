@@ -11,9 +11,10 @@ from ai_assistant.models import (
     AIChatMessage, Conversation, ProjectLearning, ProjectLearningEvent, LearningResource,
     LearningStrategy, LearningStrategyUse, LearningStrategyReview, LearningResourceVersion,
 )
-from ai_assistant.services.decision.project_learning import LearningConflict, assert_learning_turn, message_receipts, unconfirmed_progress_ids
+from ai_assistant.services.facts.learning_receipts import (
+    LearningConflict, assert_learning_turn, unconfirmed_progress_ids, unconfirmed_strategy_use_ids, _adopted_method,
+)
 from ai_assistant.services.runtime.learning_resources import store_resource
-from ai_assistant.services.runtime.ulr_config import ulr_enabled
 
 
 class LibraryInput(serializers.Serializer):
@@ -57,14 +58,6 @@ def event_data(event):
             'conversation_id': str(event.message.conversation_id) if event.message else None}
 
 
-def unconfirmed_strategy_use_ids(user_id, uses):
-    if not ulr_enabled():
-        return set()
-    return {pk for pk, (status, response) in message_receipts(user_id, uses).items()
-            if status != 'succeeded' or response.get('deleted') or (
-                response.get('engine') == 'ulr' and pk not in (response.get('metadata') or {}).get('ulr_strategy_use_ids', []))}
-
-
 def strategy_data(row, *, compact=False, unconfirmed=(), unconfirmed_uses=()):
     checks = LearningStrategyReview.objects.filter(use__strategy=row).exclude(evidence_event_id__in=unconfirmed).exclude(
         use_id__in=unconfirmed_uses).select_related('evidence_event__message').order_by('-id')
@@ -106,25 +99,6 @@ def _review_evidence(event, compact):
         data['source'] = data['source'][:500] if data['source'] else None
         data['observation'] = data['observation'][:500]
     return data
-
-
-def _adopted_method(use):
-    """Read the adopted version without silently adopting changed source content."""
-    from ai_assistant.services.facts.teaching_sidecar import canonical_hash, method_snapshot
-    version = use.method_version
-    state = 'unversioned'
-    if version:
-        state = 'source_changed'
-        if version.strategy_id == use.strategy_id and version.digest == canonical_hash(version.snapshot):
-            try:
-                matches = version.digest == canonical_hash(method_snapshot(use.strategy))
-            except ValidationError:
-                matches = False
-            if matches:
-                state = 'retired' if use.strategy.is_retired else 'available'
-    return {'method': version.snapshot['method'] if state == 'available' else '',
-            'method_version_id': version.pk if version else None,
-            'method_digest': version.digest if version else None, 'method_state': state}
 
 
 def strategy_rows(user, unconfirmed, unconfirmed_uses):
@@ -243,7 +217,7 @@ def strategy_operation(project, arguments, *, message=None, pending_progress_id=
     evidence = evidence.exclude(pk__in=unconfirmed)
     if action == 'read_public_methods':
         from ai_assistant.services.state.sdtm.fact_evidence import active
-        from ai_assistant.services.state.project_state import rank_task_methods
+        from ai_assistant.services.decision.rsi_policy import rank_task_methods
         from ai_assistant.services.state.sdtm.task_memory_store import preview
         if not active() or not data.get('task_id'):
             raise ValidationError('请在开启统一记忆时提供当前项目任务编号。')

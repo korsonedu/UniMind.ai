@@ -9,7 +9,7 @@ from ai_assistant.services.decision import rsi_policy
 from ai_assistant.services.views.cards import build_tool_card
 from ai_assistant.services.facts.learning_task_evidence import verified_task_events
 from ai_assistant.services.facts.learning_tasks import available_project_tasks
-from ai_assistant.services.decision.project_learning import assert_learning_turn, current_project
+from ai_assistant.services.facts.learning_receipts import assert_learning_turn, current_project
 from ai_assistant.services.runtime.ulr_capabilities import create_recheck
 
 

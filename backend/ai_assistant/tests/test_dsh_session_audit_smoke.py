@@ -21,65 +21,6 @@ def post_pipeline(client, operation, task_id, **data):
     }, format='json')
 
 
-@pytest.mark.django_db
-def test_legacy_arc_settles_its_result_with_the_review_draft(user, settings, django_capture_on_commit_callbacks):
-    from django.test import override_settings
-    from ai_engine.observability import runtime_observation
-    from quizzes.models import ContentPipelineTask, KnowledgePoint
-    from quizzes.services import adversarial_pipeline as pipeline
-    from quizzes.tasks import run_adversarial_pipeline_task
-
-    settings.UNIMIND_LEARNING_RUNTIME = 'ulr'
-    settings.UNIMIND_DSH_ENABLED = False
-    point = KnowledgePoint.objects.create(code='arc-settlement', name='合成考点')
-    other = KnowledgePoint.objects.create(code='arc-outdated', name='旧消息中的考点')
-    failed = ContentPipelineTask.objects.create(created_by=user, title='合成旧 ARC 出题', task_type='ai_generate',
-        status='running', payload={'kp_ids': [point.pk], 'questions_per_kp': 1})
-    with patch.object(run_adversarial_pipeline_task, 'delay') as queued, django_capture_on_commit_callbacks(execute=True):
-        task_id = pipeline.run_adversarial_pipeline([point.pk], user, questions_per_kp=1)
-    completed = ContentPipelineTask.objects.get(pk=task_id)
-    assert completed.payload['requires_ulr'] is True
-    envelope = queued.call_args.kwargs
-    assert envelope['task_id'] == completed.pk
-    outputs = {
-        'pipeline.author': ('submit_questions', {'questions': [{'question': '合成题目', 'q_type': 'subjective',
-            'subjective_type': 'short', 'options': None, 'answer': '合成答案', 'grading_points': ['评分点'],
-            'difficulty_level': 'normal'}]}),
-        'pipeline.reviewer': ('submit_review', {'score': 1, 'feedback': '合成评审',
-            'dimensions': {'clarity': 1, 'coverage': 1, 'discrimination': 1}}),
-        'pipeline.classifier': ('submit_classification', {'detected_difficulty': 'normal', 'difficulty_match': True,
-            'difficulty_mismatch_reason': '', 'knowledge_tags': [point.code], 'question_type': 'subjective',
-            'subjective_type': 'short', 'answer_correct': True, 'answer_accuracy_note': '', 'bloom_level': 'apply'}),
-    }
-
-    def model(messages, **kwargs):
-        name, result = outputs[kwargs['operation']]
-        assert runtime_observation.get()['runtime'] == 'ulr'
-        assert name in {tool['function']['name'] for tool in kwargs['tools']}
-        return {'choices': [{'finish_reason': 'tool_calls', 'message': {'tool_calls': [{
-            'function': {'name': name, 'arguments': json.dumps(result)},
-        }]}}]}
-
-    delayed = {**envelope, 'kp_ids': [other.pk], 'questions_per_kp': 2, 'difficulty': 'hard'}
-    with patch('ai_engine.service.AIEngine.call_provider', side_effect=model) as provider, \
-            patch.object(pipeline, '_execute_pipeline', wraps=pipeline._execute_pipeline) as execute:
-        with patch.object(ContentPipelineTask.objects, 'create', side_effect=RuntimeError('合成待审草稿写入失败')):
-            run_adversarial_pipeline_task(failed.pk, [point.pk], 1)
-        with override_settings(UNIMIND_LEARNING_RUNTIME='legacy', UNIMIND_ULR_PROTOTYPE=False):
-            run_adversarial_pipeline_task(**delayed)
-            run_adversarial_pipeline_task(**envelope)
-        assert execute.call_count == 2
-        assert execute.call_args.args[1:] == ([point], 1)
-        assert execute.call_args.kwargs['difficulty'] == 'normal'
-        assert [call.kwargs['operation'] for call in provider.call_args_list] == list(outputs) * 2
-    failed.refresh_from_db()
-    completed.refresh_from_db()
-    assert failed.status == 'failed' and not failed.result and failed.error_message == '合成待审草稿写入失败'
-    draft = ContentPipelineTask.objects.get(status='review')
-    assert completed.status == 'completed' and draft.payload['source_task_id'] == completed.pk
-    assert draft.result == completed.result and draft.result['questions'][0]['question'] == '合成题目'
-
-
 @pytest.mark.django_db(transaction=True)
 def test_ulr_reuses_legacy_bulk_delivery_and_settles_all_questions_together(admin_client, admin_user, user, settings):
     from concurrent.futures import ThreadPoolExecutor
@@ -282,8 +223,8 @@ def test_dsh_migration_gate_holds_failed_legacy_bulk_after_partial_publication(a
 @pytest.mark.django_db(transaction=True)
 def test_ulr_requeues_a_lost_bulk_delivery_on_the_original_task(admin_client, admin_user, user, settings):
     from quizzes.models import ContentPipelineTask, KnowledgePoint, Question
-    from quizzes.services import adversarial_pipeline, bulk_pipeline
-    from quizzes.tasks import QUESTION_PIPELINE_QUEUE_ERROR, run_adversarial_pipeline_task, run_bulk_pipeline_task
+    from quizzes.services import bulk_pipeline
+    from quizzes.tasks import QUESTION_PIPELINE_QUEUE_ERROR, run_bulk_pipeline_task
     from users.models import Institution
 
     settings.UNIMIND_LEARNING_RUNTIME = 'ulr'
@@ -315,9 +256,6 @@ def test_ulr_requeues_a_lost_bulk_delivery_on_the_original_task(admin_client, ad
         subject='旧消息中的学科', institution=other_scope)
     delayed = {**envelope, 'subject': other.subject, 'kp_code': other.code, 'institution_id': other_scope.pk,
                'institution_only': True, 'total_target': 2}
-    with patch.object(adversarial_pipeline, '_execute_pipeline') as wrong_pipeline:
-        run_adversarial_pipeline_task(task.pk, [other.pk], 2)
-        wrong_pipeline.assert_not_called()
     with patch.object(bulk_pipeline, '_author_generate', return_value=[{'question': '合成恢复题', 'kp_id': point.pk}]) as author, \
             patch.object(bulk_pipeline, '_classifier_tag', return_value={}):
         run_bulk_pipeline_task(**delayed)

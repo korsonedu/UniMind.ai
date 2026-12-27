@@ -35,9 +35,14 @@ class Command(BaseCommand):
                 'question_hash': probe.content['question_hash'], 'at': event.created_at.isoformat(), 'task_at': probe.created_at.isoformat()})
         from ai_assistant.services.learning_task_evidence import formal_observations
         formal, task_provenance = formal_observations(project, options['version_id'])
-        records.extend(formal)
+        from ai_assistant.services.facts import learning_diagnostics
+        ids = {task for row in formal for task in learning_diagnostics.observation_tasks(row)}
+        excluded = learning_diagnostics.excluded_tasks(learning_diagnostics.read_sources(project, ids))
+        eligible = learning_diagnostics.eligible_observations(formal, excluded)
+        records.extend(eligible)
         report = evaluate_records(records, cutoff, options['data_origin'])
-        report['formal_provenance'] = {key: value for key, value in task_provenance.items() if key != 'events'}
+        report['formal_provenance'] = {key: task_provenance[key] for key in ('repeated_questions', 'excluded_provenance')}
+        report['formal_provenance']['excluded_by_help'] = len(formal) - len(eligible)
         report['scope'] = {'project_id': project.pk, 'version_id': options['version_id']}
         report['provenance'] = {key: value for key, value in verified.items() if key != 'events'}
         report['notice'] = ('Offline fixed holdout with separately labelled XiaoYu rubric judgements, objective answer-key results and model rubric grades; knowledge mapping and assistance declarations are unvalidated. '

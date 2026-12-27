@@ -18,13 +18,14 @@ from knowledge_builder.exceptions import InvariantViolationError
 from knowledge_builder.models import KnowledgeTreeBuild, LearningBlock
 from knowledge_builder.public_asset_service import compute_atom_difficulty
 from knowledge_builder.scale import MAX_BLOCKS_HARD_CAP
-from knowledge_builder.views import _visible_builds
+from knowledge_builder.build_state import visible_builds
+from .knowledge_path import prepare_path, validate_path
 
 NOTICE = 'AI 生成的知识结构快照，尚未逐项核验教材依据；前置关系为教学建议。'
 
 
 def available_builds(user):
-    return _visible_builds(user).filter(status='COMPLETED').prefetch_related('blocks').order_by('-completed_at')
+    return visible_builds(user).filter(status='COMPLETED').prefetch_related('blocks').order_by('-completed_at')
 
 
 def _fit_stage_descriptions(plan):
@@ -126,7 +127,6 @@ def sync_streaming_project_path(build, *, activate=False):
     if build.project_id is None:
         return
     from ai_assistant.services.project_learning import PlanSerializer
-    from ai_assistant.services.state.knowledge.learning_knowledge import validate_path
 
     project = build.project
     if project.user_id != build.created_by_id:
@@ -207,7 +207,6 @@ def sync_streaming_project_path(build, *, activate=False):
 
 
 def prepare_build(project, data, state, *, message=None, prepare_change=False, project_ticket=None):
-    from ai_assistant.services.state.knowledge.learning_knowledge import closure, knowledge_operation
     from ai_assistant.services.project_learning import change_learning, LearningConflict
 
     if not state.planning_enabled:
@@ -289,9 +288,8 @@ def prepare_build(project, data, state, *, message=None, prepare_change=False, p
         mapping = LearningKnowledgeMap.objects.create(user=project.user, title=build.subject[:200])
         version = LearningKnowledgeVersion.objects.create(knowledge_map=mapping, revision=1,
             snapshot={'title': mapping.title, 'nodes': nodes, 'builder': {**origin, 'fingerprint': digest}, 'notice': NOTICE})
-    prepared = knowledge_operation(project, {'action': 'prepare', 'version_id': version.pk,
-                                            'targets': targets, 'depth': depth})
-    nodes = closure(version.snapshot, targets)
+    prepared = prepare_path(project, {'version_id': version.pk, 'targets': targets, 'depth': depth}, state)
+    nodes = prepared['nodes']
     # Keep the existing bounded stage interface; adjacent units can share one stage.
     chunk = math.ceil(len(nodes) / 20)
     stages = []

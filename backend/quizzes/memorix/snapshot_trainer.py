@@ -23,8 +23,8 @@ from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 from django.conf import settings
-from django.db.models import F
 from django.utils import timezone
+from quizzes.services.assessment_policy import EVIDENCE_SCHEMA
 
 from quizzes.memorix.mastery import (
     MasteryConfig,
@@ -103,15 +103,14 @@ def load_institution_snapshot(
             return None
         _SNAPSHOT_CACHE[key] = (mtime_ns, base_est, meta)
 
+    if meta.get("evidence_schema") != EVIDENCE_SCHEMA or meta.get("scope_id") != scope_id:
+        return None
     if as_of is not None:
-        cutoff_raw = meta.get("trained_cutoff")
-        if cutoff_raw:
-            try:
-                cutoff = datetime.fromisoformat(cutoff_raw)
-                if cutoff > as_of:
-                    return None
-            except ValueError:
+        try:
+            if datetime.fromisoformat(meta.get("trained_cutoff")) > as_of:
                 return None
+        except (TypeError, ValueError):
+            return None
 
     est = _clone_with_graph(base_est, kc_graph)
     return est, meta
@@ -185,32 +184,11 @@ def _choose_complexity(n_interactions: int, latent_dim: Optional[int], readout_m
 
 def _load_institution_sequences(scope_id, as_of: datetime) -> Dict[int, List[Tuple[int, Tuple[int, ...], int, float]]]:
     """Load chronological graded attempts grouped by student for one content scope."""
-    from ai_assistant.services.state.sdtm.assessment_memory import graded_results_at
+    from quizzes.services.assessment_evidence import training_attempts
 
-    rows = (
-        graded_results_at(as_of)
-        .filter(question_id__isnull=False, question__institution_id=scope_id)
-        .annotate(submitted_at=F("exam__created_at"))
-        .order_by("exam__user_id", "submitted_at", "exam_id", "position", "id")
-        .values_list(
-            "exam__user_id",
-            "question_id",
-            "question__knowledge_point_id",
-            "mastery_knowledge_point_ids",
-            "submitted_at",
-            "is_correct",
-        )
-    )
-    by_user: Dict[int, List[Tuple[int, Tuple[int, ...], int, float]]] = defaultdict(list)
-    for uid, qid, primary_kp, linked, submitted_at, is_correct in rows.iterator(chunk_size=5000):
-        if linked:
-            kcs = tuple(int(p) for p in linked if isinstance(p, int) and p > 0)
-        elif primary_kp:
-            kcs = (int(primary_kp),)
-        else:
-            kcs = (f"q:{qid}",)
-        if not kcs:
-            kcs = (f"q:{qid}",)
+    by_user = defaultdict(list)
+    for uid, qid, points, submitted_at, is_correct in training_attempts(scope_id, as_of):
+        kcs = points or (f"q:{qid}",)
         by_user[int(uid)].append((int(qid), kcs, 1 if is_correct else 0, submitted_at.timestamp()))
     return by_user
 
@@ -314,6 +292,7 @@ def train_institution_snapshot(
     final_model.readout = cal_model.readout
 
     metadata = {
+        "evidence_schema": EVIDENCE_SCHEMA,
         "scope_id": scope_id,
         "trained_cutoff": as_of.isoformat(),
         "n_students": n_students,

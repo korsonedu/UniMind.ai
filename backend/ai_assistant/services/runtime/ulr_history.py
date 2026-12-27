@@ -13,7 +13,7 @@ from rest_framework.exceptions import NotFound, PermissionDenied, ValidationErro
 from ai_engine.config import DEEPSEEK_CONTEXT_TOKENS, chat_tokens
 from ai_assistant.models import AIChatMessage, Conversation
 from ai_assistant.services.facts.asset_citations import INLINE_MARKER
-from ai_assistant.services.facts.source_reader import independent_request
+from ai_assistant.services.facts.learning_receipts import independent_request
 from courses.models import TranscriptSegment
 from quizzes.services.practice_results import practice_question_reviews
 from ai_assistant.services.course_context import current_transcript_sources, require_current_transcript_sources
@@ -34,6 +34,20 @@ SOURCE_FIELDS = {
     'attachments': F('metadata__note_attachments'),
     'note_selection': F('metadata__note_selection'),
 }
+
+
+def chat_history(user, bot, conversation_id, exclude_ids=(), limit=10):
+    qs = AIChatMessage.objects.filter(user=user, bot=bot).select_related('user', 'bot')
+    if conversation_id:
+        qs = qs.filter(conversation_id=conversation_id)
+    valid_exclude_ids = [message_id for message_id in exclude_ids if message_id is not None]
+    if valid_exclude_ids:
+        qs = qs.exclude(id__in=valid_exclude_ids)
+    history_objs = qs.exclude(content='[Thinking...]').order_by('-timestamp', '-id')[:limit]
+    return [
+        {"role": message.role, "content": message.content}
+        for message in reversed(history_objs)
+    ]
 
 
 def conversation_project_id(user, conversation_id):

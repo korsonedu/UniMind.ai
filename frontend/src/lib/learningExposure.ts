@@ -1,7 +1,7 @@
 import api, { backgroundRequest } from './api';
 import { spaceStorageKey } from './activeWorkspace';
 
-type Surface = 'chat_card' | 'hint_reply' | 'recheck_card' | 'practice_card';
+type Surface = 'chat_card' | 'hint_reply' | 'recheck_card' | 'practice_card' | 'ulp_reply';
 const reported = new Set<string>();
 
 export function visibleExposure(messageId?: number, surface?: Surface, cardType = '') {

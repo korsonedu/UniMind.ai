@@ -4,60 +4,10 @@ from django.db import transaction
 from django.db.models import Count
 from rest_framework.exceptions import ValidationError
 
-from ai_assistant.models import (AIChatMessage, AgentMemory, Experience, LearningStrategy,
+from ai_assistant.models import (AgentMemory, Experience, LearningStrategy,
     PrismMemory, PrismProposal, PrismRevision)
+from .prism_access import _reviewer, _sources, source_snapshot, validate_origin
 from ai_assistant.services.state.prism.prism_kernel import differentiate, digest, evaluate, induce, validate_splits
-
-
-def source_snapshot(user, kind, source_id):
-    from ai_assistant.services.state.prism.prism_memory import accessible
-    if kind == 'experience':
-        row = Experience.objects.select_related('trajectory__bot').filter(pk=source_id, user=user, status='active').first()
-        if not row or not row.trajectory or row.trajectory.user_id != user.pk:
-            raise ValidationError('Owned legacy trajectory unavailable.')
-        if row.scope_type == 'student' and row.scope_value.get('student_id') != user.pk:
-            raise ValidationError('Legacy student scope does not match its owner.')
-        trajectory = row.trajectory
-        texts = {item['content'] for item in trajectory.messages[-10:] if item.get('role') == 'user'
-                 and isinstance(item.get('content'), str) and item['content'].strip()}
-        if not texts:
-            raise ValidationError('Legacy trajectory has no identifiable user evidence.')
-        sources = list(AIChatMessage.objects.filter(user=user, bot=trajectory.bot,
-            conversation_id=trajectory.conversation_id, role='user', content__in=texts,
-            timestamp__lte=trajectory.created_at).select_related('user', 'bot'))
-        if {item.content for item in sources} != texts:
-            raise ValidationError('Legacy trajectory evidence is deleted or cannot be matched.')
-        content = {'title': row.title, 'effect': row.effect, 'trigger': row.trigger,
-                   'dimension': row.dimension, 'scope_type': row.scope_type, 'scope_value': row.scope_value,
-                   'trajectory_id': trajectory.pk, 'trajectory_hash': digest(trajectory.messages)}
-    elif kind == 'method':
-        from ai_assistant.services.teaching_sidecar import method_snapshot
-        row = LearningStrategy.objects.select_related('source_event__message__user', 'source_event__message__bot').filter(
-            pk=source_id, user=user, is_retired=False, source_event__project__user=user).first()
-        if not row or not row.source_event.message:
-            raise ValidationError('Owned method source unavailable.')
-        sources = [row.source_event.message]
-        content = method_snapshot(row)
-    else:
-        raise ValidationError('Only experience and method sources are transferable candidates.')
-    if any(item.user_id != user.pk or not accessible(item) for item in sources):
-        raise ValidationError('Legacy evidence is outside current source permissions.')
-    evidence = sorted((item.pk, digest(item.content)) for item in sources)
-    origin = {'kind': kind, 'source_id': source_id, 'owner_id': user.pk,
-              'fingerprint': digest([kind, source_id, content, evidence]),
-              'source_message_ids': sorted(item.pk for item in sources)}
-    return {'origin': origin, 'content': content}
-
-
-def validate_origin(memory):
-    if not memory.provenance:
-        return
-    origin = memory.provenance
-    if memory.scope != 'student' or memory.owner_id != origin.get('owner_id'):
-        raise ValidationError('Migrated evidence must remain private to its owner.')
-    current = source_snapshot(memory.owner, origin['kind'], origin['source_id'])['origin']
-    if current != origin:
-        raise ValidationError('Legacy evidence changed; reviewed migration is stale.')
 
 
 def inventory(user=None):
@@ -71,7 +21,6 @@ def inventory(user=None):
 
 @transaction.atomic
 def stage(user, kind, source_id, reviewer):
-    from ai_assistant.services.state.prism.prism_feedback import _reviewer
     _reviewer(SimpleNamespace(owner_id=user.pk), reviewer)
     source = source_snapshot(user, kind, source_id)
     key = f'student:{user.pk}:legacy:{kind}:{source_id}:{source["origin"]["fingerprint"][:16]}'
@@ -85,7 +34,6 @@ def stage(user, kind, source_id, reviewer):
 
 @transaction.atomic
 def review(proposal_id, reviewer, spec):
-    from ai_assistant.services.state.prism.prism_feedback import _reviewer, _sources
     proposal = PrismProposal.objects.select_for_update().get(pk=proposal_id, kind='migration')
     memory = PrismMemory.objects.select_for_update().get(pk=proposal.memory_id)
     _reviewer(memory, reviewer)

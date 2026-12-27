@@ -482,9 +482,11 @@ def _grade_claimed_exam(user, exam, *, force_ulr):
                         task_result_snapshot(current_task, locked)
                     elif grading_version:
                         validate_grading_question(question, grading_version, scope)
-                    _apply_memorix_status(
-                        user, question, graded['normalized_score'], graded['memorix_rating'],
-                    )
+                    assistance = exam.assistance_for_mastery(current_task)
+                    if assistance == 'independent':
+                        _apply_memorix_status(
+                            user, question, graded['normalized_score'], graded['memorix_rating'],
+                        )
                 error = graded.get('error_analysis') or {}
                 locked.score = graded['score']
                 locked.max_score = graded['max_score']

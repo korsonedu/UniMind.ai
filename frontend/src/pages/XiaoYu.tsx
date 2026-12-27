@@ -662,14 +662,14 @@ function XiaoYuWorkspace({ workbenchProjectId, preferredView, selectView, openPr
   const graphLookupPending = workspace.query.isPending || (!buildId && motherTrees.list.isPending);
   const graphLookupError = (!project && workspace.query.isError) || (projectViewMode === 'graph' && !buildId && motherTrees.list.isError);
   const canTeach = buildId && tree?.project_id === projectId && tree.requirements?.stage_preview !== 'finance_431_stage_preview' && ['STREAMING', 'COMPLETED'].includes(tree.status);
-  const startTeaching = async (block?: number, resume = false) => {
+  const startTeaching = async (block?: number) => {
     if (!buildId || !chat.bot || opening) return;
     const request = ++pendingBlockEntry.current;
     const selection = chat.getSelectionVersion();
     const isCurrent = () => request === pendingBlockEntry.current && selection === chat.getSelectionVersion()
       && useAuthStore.getState().user?.id === userId;
     sidebar.close();
-    const entry = resume || block === undefined ? 'resume' : block;
+    const entry = block ?? 'resume';
     setOpeningEntry(entry);
     try {
       const url = `/ai/projects/${projectId}/learning/ulp/teach/${buildId}/`;
@@ -707,12 +707,21 @@ function XiaoYuWorkspace({ workbenchProjectId, preferredView, selectView, openPr
       setOpeningEntry(undefined);
     }
   };
-  const canResumeTeaching = useMemo(() => projectSessions.some(session =>
-    latestTeaching(session.messages)?.metadata?.ulp?.unit === `ulp-live:${buildId}:${tree?.version}`),
-  [projectSessions, buildId, tree?.version]);
+  const resumeBlock = useMemo(() => {
+    const unit = `ulp-live:${buildId}:${tree?.version}`;
+    let latest: { revision: number; block: number } | undefined;
+    for (const [id, stage] of Object.entries(stageProgressByBlock ?? {})) {
+      if (stage.ulp_resume?.unit === unit) latest = { revision: stage.ulp_resume.revision, block: Number(id) };
+    }
+    for (const session of projectSessions) {
+      const item = latestTeaching(session.messages)?.metadata?.ulp;
+      if (item?.unit === unit && item.revision > (latest?.revision ?? 0)) latest = item;
+    }
+    return latest && adapted?.blockById.get(latest.block);
+  }, [projectSessions, stageProgressByBlock, adapted, buildId, tree?.version]);
   const resumeButton = canTeach && (
     <button type="button" className="um-agent-button um-agent-button-primary um-resume-learning"
-      disabled={!canResumeTeaching || opening} onClick={() => startTeaching()}>{t('继续学习')}</button>
+      disabled={!resumeBlock || opening} onClick={() => startTeaching()}>{t('继续学习')}</button>
   );
   const startExcerptDrag: React.PointerEventHandler<HTMLElement> = event => {
     startGraphDrag(event.nativeEvent, event.currentTarget, chat.conversationId, item => {
@@ -760,11 +769,9 @@ function XiaoYuWorkspace({ workbenchProjectId, preferredView, selectView, openPr
   else if (!tree || ['PENDING', 'RUNNING'].includes(tree.status)) chapterList = <p className="m-auto" role="status">{t('加载中…')}</p>;
   else if (!blocks?.length) chapterList = <p className="m-auto">{t('暂无章节')}</p>;
   else {
-    let current: AdaptedBlock | undefined;
-    for (const session of [...projectSessions].reverse()) {
-      const item = latestTeaching(session.messages)?.metadata?.ulp;
-      if (item && item.unit.split(':')[1] !== buildId) continue;
-      const id = item?.block ?? (!canTeach ? matches.bySession.get(session.id) : undefined);
+    let current = canTeach && resumeBlock?.materializationStatus === 'ready' ? resumeBlock : undefined;
+    if (!canTeach) for (const session of [...projectSessions].reverse()) {
+      const id = matches.bySession.get(session.id);
       const block = id !== undefined && adapted?.blockById.get(id);
       if (block && block.materializationStatus === 'ready') {
         current = block;
@@ -781,7 +788,7 @@ function XiaoYuWorkspace({ workbenchProjectId, preferredView, selectView, openPr
         data-related={!resume && related?.some(item => item.block === block.id) || undefined}
         aria-current={!resume && current?.id === block.id ? 'step' : undefined} onClick={event => {
           chapterPosition.current = { buildId, top: event.currentTarget.closest('.um-chapter-list')!.scrollTop, resume };
-          if (canTeach) void startTeaching(block.id, resume);
+          if (canTeach) void startTeaching(resume ? undefined : block.id);
           else void enterBlockChat(block);
         }}>
         <span>{resume ? t(current ? '继续学习' : '开始学习') : String(number + 1).padStart(2, '0')}</span>

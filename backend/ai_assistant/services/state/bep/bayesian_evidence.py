@@ -6,13 +6,14 @@ The uniform-mixture drift expresses staleness, not an estimated forgetting rate.
 from datetime import datetime
 from math import log
 
+from quizzes.services.assessment_policy import ASSISTANCE_WEIGHTS
+
 
 ALGORITHM_VERSION = 'bep-0.1'
 GRID = tuple((index + .5) / 20 for index in range(20))
 GUESS = .15
 SLIP = .05
 STALE_HALF_LIFE_DAYS = 90
-ASSISTANCE_WEIGHTS = {'independent': 1., 'hint': .35, 'guided': 0., 'unknown': 0.}
 
 
 def _time(value):

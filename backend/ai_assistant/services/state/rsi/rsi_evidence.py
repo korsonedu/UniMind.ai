@@ -9,18 +9,18 @@ from ai_assistant.models import (
     AIChatMessage, Conversation, LearningStrategyOutcome, LearningStrategyUse, ProjectLearning, TeachingDecisionLog,
 )
 from users.feature_access import has_learning_feature
-from ai_assistant.services.decision import method_adoption, public_methods, rsi_policy
+from ai_assistant.services.decision import public_methods
+from ai_assistant.services.state.sdtm import method_history
 from ai_assistant.services.facts import learning_diagnostics
-from ai_assistant.services.facts.learning_library import _adopted_method, unconfirmed_strategy_use_ids
 from ai_assistant.services.facts.learning_tasks import (
     _hash, task_label_source, task_question_hash, task_result_snapshot, task_states,
 )
 from ai_assistant.services.facts.teaching_sidecar import (
-    overlapping_public_use, validate_strategy_use, verified_strategy_reply,
+    method_assignment, overlapping_public_use, validate_strategy_use, verified_strategy_reply,
 )
 from ai_assistant.services.state.knowledge import learning_continuity
-from ai_assistant.services.state.prism.prism_memory import accessible
-from ai_assistant.services.state.project_state import unconfirmed_progress_ids
+from ai_assistant.services.state.prism.prism_access import accessible
+from ai_assistant.services.facts.learning_receipts import _adopted_method, unconfirmed_progress_ids, unconfirmed_strategy_use_ids
 from ai_assistant.services.state.sdtm import fact_evidence
 from ai_assistant.services.state.sdtm.task_memory_store import _project
 
@@ -84,6 +84,7 @@ def _private_outcome(row, use, source_available, reply, completed, excluded):
         return None
     reasons = [reason for reason in saved['reasons'] if excluded is None or reason != DISCLOSURE]
     checks = [
+        (result.exam.assistance_for_mastery(task) != 'independent', 'assistance_not_independent'),
         (not saved['timing_verified'] or not reply or result.exam.created_at <= max(completed, reply.timestamp)
          or result.exam.created_at < max(use.created_at, task.created_at) or result.graded_at < result.exam.created_at,
          'no_completed_prior_teaching'),
@@ -160,7 +161,7 @@ def _public_records(project, now):
     tasks = task_states(project, state, scope=scope)
     task_rows = {row['id']: row for row in tasks}
     diagnostic = learning_diagnostics.read_sources(project, set(task_rows), now=now) if learning_diagnostics.active(project.pk) else {}
-    history, versions = method_adoption.history_source(project, verified['events'], tasks, public_methods.catalogue(project.pk),
+    history, versions = method_history.history_source(project, verified['events'], tasks, public_methods.catalogue(project.pk),
         verified['verified_versions'], diagnostic_sources=diagnostic, include_provenance=True)
     definitions = {version['id']: version['definition'] for version in versions}
     decisions = {log.message_id: log for log in TeachingDecisionLog.objects.filter(project=project,
@@ -182,7 +183,7 @@ def _public_records(project, now):
         definition = definitions.get(row['method_id'], {})
         selection = {'selection_kind': 'model_directed_nonrandom'}
         if available and (log := decisions.get(row['question_id'])):
-            candidate = rsi_policy.method_assignment(log, kind='public', method_id=row['method_id'],
+            candidate = method_assignment(log, kind='public', method_id=row['method_id'],
                 method_digest=row['method_digest'], task_id=row['task_id'])
             if candidate:
                 selection['model_visible_candidate_set'] = log.candidates

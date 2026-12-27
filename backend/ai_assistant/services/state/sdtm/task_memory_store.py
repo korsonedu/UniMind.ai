@@ -19,14 +19,19 @@ from users.feature_access import has_learning_feature
 from ai_assistant.services.state.bep import bayesian_evidence
 from ai_assistant.services.decision import learning_guidance
 from ai_assistant.services.decision import public_methods
-from ai_assistant.services.decision import method_adoption
+from . import method_history
 from ai_assistant.services.state.knowledge import learning_continuity
 from ai_assistant.services.facts import learning_diagnostics
+from ai_assistant.services.facts.canonical_json import canonical_hash as digest
 from ai_assistant.services.state.sdtm.task_memory_projection import project_source, project_view, task_packet
 
 FAMILY = 'unimind-task-v1'
 LEGACY_CODE = 'c127235660fff4054cf910a12533bfa81c631788bb1248548575300939b8f33d'
-COMPATIBLE_CODES = (LEGACY_CODE, '5f7ba8d9c6e108cabd659387e25c8407094e498328eb72da827212a4554e7007',
+PRODUCTION_310 = 'ee02c325b53d2ab2a29c65f3d585172a2b2310ee5fc539514a9247ddbe948839'
+ROUND_CODE = '5d645f812b397e1948a3203e9ef6112b25488bfb2d513746b3bc977f561b1511'
+# The first path-guidance program predates the read/write split but uses the current replay rule.
+PATH_CODE = '87e91e56f56cce025a72118cf965fc84bd8b525142dae2b5fc8e94b8ce1a78cb'
+COMPATIBLE_CODES = (PATH_CODE, ROUND_CODE, PRODUCTION_310, LEGACY_CODE, '5f7ba8d9c6e108cabd659387e25c8407094e498328eb72da827212a4554e7007',
     'd035afbcfb42361ddeda3cb501c829d2d148033aa4a07365fffa18f2a6888fe0',
     'ac5461852fb94d9b2987f2bca42b97827a25bef5f08cc548bcd5e3f93c2d2539',
     '0fe6b657568a2b906fd2105688a8298ade0208f2cff03d0a741e9bb6959a4544',
@@ -39,11 +44,6 @@ COMPATIBLE_CODES = (LEGACY_CODE, '5f7ba8d9c6e108cabd659387e25c8407094e498328eb72
     '2ccde30b158b27e4e6b578d031a461aa2b3fe24050215fa68918cfc4942bca14',
     '672d763b69b0de63d13aad0fe3baab9514565620aca67a241bc24dcb6676ef06',
     '07843ee4012af5627c808894b397b725ce7b5d88d05cae015630bd3fd227ef6e')
-
-
-def digest(value):
-    return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True,
-        separators=(',', ':'), allow_nan=False).encode()).hexdigest()
 
 
 def _definition(threshold):
@@ -88,10 +88,16 @@ def _project(project, user):
     return owned
 
 
-def estimate_groups(source, now, *, previous=None, dirty=None):
-    groups = {}
+def eligible_observations(source, *, legacy=False):
     excluded = learning_diagnostics.excluded_tasks(source.get('diagnostic_support', {}))
-    formal = [row for row in source['observations'] if row['task_id'] not in excluded]
+    if legacy:
+        return [row for row in source['observations'] if row['task_id'] not in excluded]
+    return learning_diagnostics.eligible_observations(source['observations'], excluded)
+
+
+def estimate_groups(source, now, *, previous=None, dirty=None, legacy=False):
+    groups = {}
+    formal = eligible_observations(source, legacy=legacy)
     for row in sorted(formal + source.get('conversation_observations', []), key=lambda row: (row['at'], row['event_id'])):
         groups.setdefault(row['node_id'] + ':' + row['mode'], []).append(row)
     return {key: previous[key] if previous is not None and dirty is not None and key in previous and key not in dirty
@@ -109,8 +115,10 @@ def _run(source, program, now, *, estimates=None):
     if source['project'].get('task_scope_schema') == 'exact-definition-v1':
         current = learning_continuity.current_task_ids(source['project']['plan'], source['tasks'], source['evidence_continuity'])
         source = {**source, 'tasks':[{**task, 'is_current':task['id'] in current} for task in source['tasks']]}
+    pre_path = definition['code'] in COMPATIBLE_CODES and definition['code'] != PATH_CODE
+    legacy = pre_path and definition['code'] != ROUND_CODE
     if estimates is None:
-        estimates = estimate_groups(source, now)
+        estimates = estimate_groups(source, now, legacy=legacy)
     packet = task_packet(project_view(source, estimates, definition['threshold']))
     if 'diagnostic_support' in source:
         visible_tasks = {row['id'] for row in packet['pending_tasks']}
@@ -119,9 +127,16 @@ def _run(source, program, now, *, estimates=None):
             task_id: value for task_id, value in source['diagnostic_support'].items() if task_id in visible_tasks})
     state = SimpleNamespace(**source['project'])
     progress_at = datetime.fromisoformat(state.progress_at) if state.progress_at else None
-    packet['teaching_guidance'] = learning_guidance.teaching_guidance(state,
-        [task for task in source['tasks'] if task['is_current']],
-        progress_at=progress_at, focus_task_id=state.focus_task_id)
+    blocks = source['project'].get('block_tasks', {})
+    if pre_path:
+        packet['teaching_guidance'] = learning_guidance.teaching_guidance(state,
+            [task for task in source['tasks'] if task['is_current']],
+            progress_at=progress_at, focus_task_id=state.focus_task_id, block_tasks=None if legacy else blocks,
+            observations=eligible_observations(source) if blocks else (), legacy=legacy)
+    else:
+        packet['teaching_guidance'] = learning_guidance.path_guidance(state, source['tasks'],
+            progress_at=progress_at, focus_task_id=state.focus_task_id, block_tasks=blocks,
+            observations=eligible_observations(source))
     return packet
 
 
@@ -224,7 +239,7 @@ def prepare(project, user, *, now=None, expected_revision=None):
         project, memory = lock_memory(project, user)
         state = ProjectLearning.objects.get(project=project)
         if expected_revision is not None and state.revision != expected_revision:
-            from ai_assistant.services.project_learning import LearningConflict
+            from ai_assistant.services.facts.learning_receipts import LearningConflict
             raise LearningConflict()
         _bootstrap()
         program = TaskMemoryProgram.objects.filter(definition__family=FAMILY).order_by('-pk').first()
@@ -306,7 +321,7 @@ def restore(frame_id, user):
     evidence = list(visible.filter(digest__in=fact_dependencies).select_related('question__user', 'question__bot'))
     if len(evidence) != len(fact_dependencies):
         raise ValidationError('个人事实的原始证据已删除，该历史读出不可恢复。')
-    from ai_assistant.services.state.prism.prism_memory import accessible
+    from ai_assistant.services.state.prism.prism_access import accessible
     from ai_assistant.models import Conversation
     conversations = set(Conversation.objects.filter(user=project.user).values_list('conversation_id', flat=True))
     if any(row.question_id and (not accessible(row.question) or row.question.conversation_id not in conversations)
@@ -319,7 +334,7 @@ def restore(frame_id, user):
         links = rows(history['links'])
         source['task_replies'] = {'links':links, 'unavailable':history['unavailable'],
             'artifacts':{row['artifact_id']:values[row['artifact_id']] for row in links}}
-        method_adoption.validate_task_reply_source(project, source['task_replies'])
+        method_history.validate_task_reply_source(project, source['task_replies'])
     if 'task_scope' in source:
         current = set(source.pop('task_scope')['current'])
         for task in source['tasks']:
@@ -361,25 +376,10 @@ def apply_projection(data, prepared):
     permitted = prepared.get('task_access', True)
     pending = packet['pending_tasks'] if permitted else []
     data['tasks'] = pending
-    current = [task for task in pending if task['stage_id'] == data['current_stage']]
-    candidates = current or pending
-    focused = next((task for task in candidates if task['id'] == data['focus_task_id']), None)
-    first = (focused or candidates[0]) if candidates and packet['project']['status'] == 'active' else None
-    action = ('继续当前待做任务：' + first['title']) if first else (
-        '保留暂停状态，等待用户恢复。' if packet['project']['status'] == 'paused' else '核对实际完成记录，再决定后续安排。')
-    if first and first['status'] == 'unavailable':
-        action = '任务来源或权限当前不可用，先核对并重新安排任务。'
-    elif first and first['status'] == 'processing':
-        action = '等待当前评价完成，保留已有提交，不重复作答。'
-    if not permitted:
-        action = '当前无法读取练习任务与结果，保留既有计划并核对权限；不能据此判断任务已完成。'
     guidance = packet['teaching_guidance']
-    if first and guidance['status'] in ('start', 'review'):
-        guidance = {**guidance, 'status': 'continue', 'task_id': first['id'],
-            'stage_id': first['stage_id'], 'next_action': action,
-            'reason': '按当前有效任务保留未完成事项。'}
     if not permitted:
-        guidance = {**guidance, 'task_id': None, 'next_action': action}
+        guidance = {**guidance, 'task_id': None, 'feedback': '', 'reason': '', 'review_stage_ids': [],
+                    'next_action': '当前无法读取练习任务与结果，保留既有计划并核对权限，不能据此判断任务已完成。'}
     data['task_progress'] = {'completed': packet['completed_tasks'] if permitted else None,
         'total': packet['completed_tasks'] + len(pending) if permitted else None, 'feedback': guidance['feedback'],
         'next_task_id': guidance['task_id'], 'next_action': guidance['next_action']}
@@ -411,10 +411,12 @@ def apply_projection(data, prepared):
     return data
 
 
-CODE = hashlib.sha256(('\n'.join(inspect.getsource(f) for f in [project_view, task_packet, _run, estimate_groups])
+CODE = hashlib.sha256(('\n'.join(inspect.getsource(f) for f in [project_view, task_packet, _run, eligible_observations, estimate_groups])
+    + json.dumps(bayesian_evidence.ASSISTANCE_WEIGHTS, sort_keys=True)
     + Path(bayesian_evidence.__file__).read_text() + Path(learning_guidance.__file__).read_text()
-    + inspect.getsource(public_methods.route) + Path(method_adoption.__file__).read_text()
+    + inspect.getsource(public_methods.route) + Path(method_history.__file__).read_text()
     + Path(learning_continuity.__file__).read_text()
     + '\n'.join(inspect.getsource(fn) for fn in (
-        learning_diagnostics.interpret, learning_diagnostics.excluded_tasks))).encode()).hexdigest()
+        learning_diagnostics.interpret, learning_diagnostics.observation_tasks,
+        learning_diagnostics.eligible_observations, learning_diagnostics.excluded_tasks))).encode()).hexdigest()
 CONTEXT_CODE = hashlib.sha256(inspect.getsource(apply_projection).encode()).hexdigest()

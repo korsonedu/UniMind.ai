@@ -37,7 +37,7 @@ from ai_assistant.services.learning_experiments import (
     EXPERIMENT_BUILDERS, EXERCISE_REQUEST, VISUAL_DEMO_REQUEST, experiment_stage_tool,
 )
 from ai_assistant.services.learning_experiment_review import LOCAL_CODEX_VISUAL_TIMEOUT_SECONDS
-from ai_assistant.services.learning_knowledge import probe_question_in_reply
+from ai_assistant.services.facts.knowledge_checks import probe_question_in_reply
 from ai_assistant.services.project_learning_tools import FIRST_PLAN_TOOL, PROGRESS_STRATEGY_TOOL, planning_for_chat
 from ai_assistant.services.views.mechanics_scene import SCENE_PROMPT, is_mechanics_brief, render_mechanics_scene
 from ai_assistant.services.views.cards import learning_path_card
@@ -197,7 +197,7 @@ class ULRTurnUnavailable(APIException):
 
 def run_turn(user, message, chat_context, emit, *, source, check_active, workbench=None,
              project_folder_id=None, check_desktop=None):
-    from ai_assistant.services.dsh_xiaoyu import format_task_context, task_context_data, task_course_visual, task_message
+    from .task_context import format_task_context, task_context_data, task_course_visual, task_message
 
     started_at = monotonic()
     deadline = started_at + 120
@@ -290,7 +290,8 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
             }
         include_memory = uses_learning_memory(route_message) and has_learning_feature(user, 'full.report')
         memory = context_memory(user, chat_context)
-        tools = course_tools(user)
+        permission_snapshot = permitted_tools(user, chat_context, ulr=True), planning_for_chat(user, chat_context)
+        tools = course_tools(permission_snapshot[0])
         if quick_qa:
             tools = [tool for tool in tools if tool['function']['name'] in quick_tools]
         available_tools = tools
@@ -308,6 +309,7 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
         context = build_context(user, route_message, recent_messages=recent, chat_context=chat_context, ulr=True,
                                 workbench_tools=workbench_tools, history_window_evicted=history_window_evicted,
                                 exact_history_reference=bool(referenced_source), quick_tools=quick_tools)
+        permission_snapshot = context['permission_snapshot']
         prompt = context['system_prompt']
         turn_context, include_memory = context['turn_context'], context['include_memory']
         mode = teaching_mode(message)
@@ -410,7 +412,6 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
         tools = [discovery_tool(groups) if t['function']['name'] == 'find_learning_tools' else t for t in tools]
         image_instructions = ''
     buffer_reply = bool(review or scoped_sources or memory_items or continuation or image_request)
-    permission_snapshot = permitted_tools(user, chat_context), planning_for_chat(user, chat_context)
     project_rules = []
     if not exercise_only and context.get('project_policy'):
         project_rules.append(context['project_policy'])
@@ -1142,7 +1143,7 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
         require_note_versions(user, current.bot_id, current.conversation_id, history_notes)
         if (((memory_items or 'memory' in turn_context) and not has_learning_feature(user, 'full.report'))
                 or context_memory(user, chat_context)['version'] != memory['version']
-                or (permitted_tools(user, chat_context), planning_for_chat(user, chat_context)) != permission_snapshot):
+                or (permitted_tools(user, chat_context, ulr=True), planning_for_chat(user, chat_context)) != permission_snapshot):
             raise ULRTurnUnavailable('当前学习权限或记忆已变化，请重新提问。')
 
     reply_parts = []

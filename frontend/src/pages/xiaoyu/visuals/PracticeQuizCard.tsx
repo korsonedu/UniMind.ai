@@ -8,6 +8,7 @@ import api from '@/lib/api';
 import { formatApiErrorToast } from '@/lib/apiError';
 import { normalizeOptions, processMathContent } from '@/lib/utils';
 import { queryKeys } from '@/lib/queryKeys';
+import { AnswerAssistance } from '@/components/AnswerAssistance';
 import { MarkdownContent } from '@/components/MarkdownContent';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useExamActivityStore, isActiveExamStatus, type ExamActivityStatus } from '@/store/useExamActivityStore';
@@ -69,11 +70,9 @@ export function PracticeQuizCard({ payload, onResult }: { payload: PracticePaylo
   const userId = useAuthStore(state => state.user?.id);
   const storageKey = `unimind:inline-practice:${userId}:${payload.practice_id}`;
   const [draft, setDraft] = useState<Draft>(() => {
-    const empty: Draft = { answers: {}, notes: {}, index: 0, examId: null, submitted: false, assistance: payload.learning_task_id && (!payload.assistance || payload.assistance === 'unknown') ? 'independent' : payload.assistance || 'unknown' };
+    const empty: Draft = { answers: {}, notes: {}, index: 0, examId: null, submitted: false, assistance: payload.assistance || 'unknown' };
     try {
-      const saved = { ...empty, ...JSON.parse(localStorage.getItem(storageKey) || 'null') } as Draft;
-      if (payload.learning_task_id && !saved.submitted && !saved.examId && saved.assistance === 'unknown') saved.assistance = 'independent';
-      return saved;
+      return { ...empty, ...JSON.parse(localStorage.getItem(storageKey) || 'null') } as Draft;
     }
     catch { return empty; }
   });
@@ -231,11 +230,8 @@ export function PracticeQuizCard({ payload, onResult }: { payload: PracticePaylo
           <Link className="um-inline-practice-text-button" to={learningUrl(`/tests/results/${draft.examId}`, payload.project_id || null, payload.conversation_id)}>{t('打开逐题复盘')}</Link>
         </>}
     </section>}
-    {payload.learning_task_id && <label className="um-inline-practice-assistance">{t('作答方式')}
-      <select aria-label={t('本次作答帮助程度')} disabled={locked} value={draft.assistance} onChange={event => setDraft(previous => ({ ...previous, assistance: event.target.value }))}>
-        {locked && draft.assistance === 'unknown' && <option value="unknown">{t('尚未说明')}</option>}<option value="independent">{t('独立作答')}</option><option value="hint">{t('获得提示')}</option><option value="guided">{t('逐步引导完成')}</option>
-      </select>
-    </label>}
+    {payload.learning_task_id && <AnswerAssistance disabled={locked} value={draft.assistance}
+      onChange={assistance => setDraft(previous => ({ ...previous, assistance }))} />}
     {error && !draft.examId && <p className="um-inline-practice-error" role="alert">{error}</p>}
     {!draft.examId && submission.isPending && <p>{t('正在读取提交状态…')}</p>}
     {!draft.examId && submission.isError && <p role="alert">{t('暂时无法读取提交状态。')}<button type="button" onClick={() => void submission.refetch()}>{t('重试读取')}</button></p>}

@@ -2,23 +2,24 @@
 import hashlib
 import json
 from datetime import datetime
-from uuid import uuid4
 
 from django.db import transaction
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import serializers
 from rest_framework.exceptions import ValidationError
-from ai_assistant.models import (AIChatMessage, Conversation, LearningKnowledgeMap, LearningKnowledgeVersion,
+from ai_assistant.models import (LearningKnowledgeMap, LearningKnowledgeVersion,
     LearningResourceVersion, ProjectLearningEvent)
 from ai_assistant.services.learning_library import _state
-from ai_assistant.services.runtime.learning_resources import store_resource
-from ai_assistant.services.project_learning import LearningConflict, unconfirmed_progress_ids
+from ai_assistant.services.facts.knowledge_checks import (
+    _fingerprint, presented, probe_question_in_reply, validate_check, verified_knowledge_events,
+)
+from ai_assistant.services.facts.learning_receipts import LearningConflict
 from ai_assistant.services.state.bep.bayesian_evidence import ALGORITHM_VERSION, belief
+from .knowledge_path import (
+    MAX_MANUAL_KNOWLEDGE_NODES, PathInput, closure, owned_version, path_target_limit, prepare_path, validate_path,
+)
 from knowledge_builder.scale import MAX_BLOCKS_HARD_CAP
-
-
-MAX_MANUAL_KNOWLEDGE_NODES = 30
 
 
 class CitationInput(serializers.Serializer):
@@ -57,57 +58,6 @@ class KnowledgeInput(serializers.Serializer):
     rubric = serializers.CharField(min_length=8, max_length=1500, required=False)
 
 
-class PathInput(serializers.Serializer):
-    version_id = serializers.IntegerField(min_value=1)
-    targets = serializers.ListField(
-        child=serializers.CharField(max_length=60), min_length=1, max_length=MAX_BLOCKS_HARD_CAP,
-    )
-    depth = serializers.ChoiceField(choices=['apply', 'transfer'])
-
-
-class CheckInput(serializers.Serializer):
-    probe_id = serializers.IntegerField(min_value=1)
-    outcome = serializers.ChoiceField(choices=['success', 'failure', 'unclear'])
-    quote = serializers.CharField(min_length=2, max_length=2000)
-    reason = serializers.CharField(min_length=8, max_length=1500)
-
-
-def owned_version(project, version_id):
-    return get_object_or_404(LearningKnowledgeVersion.objects.select_related('knowledge_map'),
-                            pk=version_id, knowledge_map__user=project.user)
-
-
-def path_target_limit(version):
-    return MAX_BLOCKS_HARD_CAP if version.snapshot.get('builder') else MAX_MANUAL_KNOWLEDGE_NODES
-
-
-def _validated_path(project, data):
-    serializer = PathInput(data=data)
-    serializer.is_valid(raise_exception=True)
-    path = serializer.validated_data
-    version = owned_version(project, path['version_id'])
-    limit = path_target_limit(version)
-    if len(path['targets']) > limit:
-        raise ValidationError({'targets': f'学习目标最多可选 {limit} 个。'})
-    return path, version
-
-
-def closure(snapshot, targets):
-    nodes = {node['id']: node for node in snapshot['nodes']}
-    selected = set()
-    def visit(node_id):
-        if node_id not in nodes:
-            raise ValidationError('目标或前置节点不在这个知识版本中。')
-        if node_id in selected:
-            return
-        selected.add(node_id)
-        for parent in nodes[node_id]['prerequisites']:
-            visit(parent)
-    for node_id in targets:
-        visit(node_id)
-    return [node for node in snapshot['nodes'] if node['id'] in selected]
-
-
 def validate_nodes(user, nodes):
     by_id = {node['id']: node for node in nodes}
     if len(by_id) != len(nodes):
@@ -137,34 +87,6 @@ def validate_nodes(user, nodes):
             citation['source_kind'] = source.snapshot['source_kind']
 
 
-def validate_path(project, state, plan):
-    path = plan.get('knowledge_path')
-    assigned = {key for stage in plan['stages'] for key in stage.get('knowledge_nodes', [])}
-    if not path:
-        if assigned:
-            raise ValidationError('请先选择知识地图版本与目标。')
-        return
-    path, version = _validated_path(project, path)
-    plan['knowledge_path'] = path
-    nodes = closure(version.snapshot, path['targets'])
-    if assigned != {node['id'] for node in nodes}:
-        raise ValidationError('阶段需覆盖所选目标及其全部前置节点，且不能超出范围。')
-    positions = {}
-    for index, stage in enumerate(plan['stages']):
-        for node_id in stage.get('knowledge_nodes', []):
-            positions.setdefault(node_id, index)
-    if any(positions[parent] > positions[node['id']] for node in nodes for parent in node['prerequisites']):
-        raise ValidationError('前置知识应安排在相同或更早的学习阶段。')
-    for stage in plan['stages']:
-        for node in nodes:
-            if node['id'] not in stage.get('knowledge_nodes', []):
-                continue
-            citation = node['citation']
-            if not any(source['id'] in stage['sources'] and source.get('library_id') == citation['resource_id']
-                       and source.get('library_revision') == citation['revision'] for source in state.resources):
-                raise ValidationError('请先 prepare，将该知识版本的实际来源接入阶段引用。')
-
-
 def version_data(version):
     return {'version_id': version.pk, 'map_id': version.knowledge_map_id, 'revision': version.revision,
             'title': version.snapshot['title'], 'nodes': version.snapshot['nodes'],
@@ -172,83 +94,43 @@ def version_data(version):
             'relation_notice': version.snapshot.get('notice') or '前置关系为教学建议；原文引用支持知识内容，关系尚未独立验证。'}
 
 
-def _fingerprint(text):
-    return hashlib.sha256(''.join(text.split()).casefold().encode()).hexdigest()
+def _formal_evidence(project, version_id, diagnostic_excluded):
+    from ai_assistant.services.facts.learning_task_evidence import formal_observations
+    from django.conf import settings
+    if getattr(settings, 'UNIMIND_SDTM_TASK_MEMORY_MODE', 'off') == 'active':
+        from ai_assistant.services.state.knowledge.learning_continuity import formal_observations as continuous_observations
+        formal, task_provenance, _ = continuous_observations(project, version_id)
+    else:
+        formal, task_provenance = formal_observations(project, version_id)
+    from ai_assistant.services.facts import learning_diagnostics
+    excluded = set()
+    if learning_diagnostics.active():
+        excluded = diagnostic_excluded
+        if excluded is None:
+            excluded = learning_diagnostics.excluded_tasks(learning_diagnostics.read_sources(
+                project, {task for row in formal for task in learning_diagnostics.observation_tasks(row)}))
+    return formal, task_provenance, learning_diagnostics.eligible_observations(formal, excluded)
 
 
-def probe_question_in_reply(question, text):
-    return ''.join(question.split()) in ''.join(text.split())
-
-
-def presented(probe, answer):
-    """Only a completed, matching assistant turn that actually contains this task."""
-    replies = AIChatMessage.objects.filter(user=answer.user, bot=answer.bot, conversation_id=answer.conversation_id,
-        role='assistant', timestamp__gt=probe.message.timestamp, timestamp__lt=answer.timestamp,
-        metadata__learning_turn__message_id=probe.message_id, metadata__learning_turn__completed=True)
-    if probe.content.get('reply_bound'):
-        replies = replies.filter(metadata__ulr_probe__probe_id=probe.pk)
-    for reply in replies:
-        completed_at = reply.metadata.get('learning_turn', {}).get('completed_at')
-        if (completed_at and datetime.fromisoformat(completed_at) < answer.timestamp
-                and probe_question_in_reply(probe.content['question'], reply.content)):
-            return True
-    return False
-
-
-def validate_check(project, state, message, raw, stage, assistance):
-    serializer = CheckInput(data=raw)
-    serializer.is_valid(raise_exception=True)
-    check = serializer.validated_data
-    path = state.plan.get('knowledge_path', {})
-    probe = get_object_or_404(ProjectLearningEvent, pk=check['probe_id'], project=project, kind='probe', message__isnull=False)
-    if (probe.message_id == message.pk or probe.created_at >= message.timestamp or
-            probe.content['version_id'] != path.get('version_id') or
-            probe.content['node_id'] not in stage.get('knowledge_nodes', []) or
-            probe.message.conversation_id != message.conversation_id or not presented(probe, message)):
-        raise ValidationError('检查须在本项目实际呈现任务后，由同一对话后续另一轮回答提供依据。')
-    if check['quote'] not in message.content:
-        raise ValidationError('表现摘录必须来自当前用户的真实回答。')
-    # One answer/probe and exact repeated answers cannot inflate accumulated evidence.
-    prior = ProjectLearningEvent.objects.filter(project=project, kind='progress', content__knowledge_check__isnull=False).exclude(
-        pk__in=unconfirmed_progress_ids(project.user_id, project.pk))
-    if prior.filter(content__knowledge_check__probe_id=probe.pk).exists() or prior.filter(message=message).exists():
-        raise ValidationError('这个任务或这条回答已有检查记录，请安排新的独立任务。')
-    answer_hash = _fingerprint(message.content)
-    if prior.filter(content__knowledge_check__version_id=path['version_id'],
-                    content__knowledge_check__node_id=probe.content['node_id'], content__knowledge_check__answer_hash=answer_hash).exists():
-        raise ValidationError('重复的原回答不能作为新的独立证据。')
-    return {**check, 'version_id': path['version_id'], 'node_id': probe.content['node_id'],
-            'mode': probe.content['mode'], 'assistance': assistance, 'answer_hash': answer_hash,
-            'algorithm': ALGORITHM_VERSION, 'question': probe.content['question'], 'rubric': probe.content['rubric']}
-
-
-def verified_knowledge_events(project, version_id):
-    """Share the current provenance rules between the page and read-only evaluation."""
-    checks = list(ProjectLearningEvent.objects.filter(project=project, kind='progress',
-        content__knowledge_check__version_id=version_id).select_related('message').order_by('created_at', 'pk'))
-    probes_by_id = {probe.pk: probe for probe in ProjectLearningEvent.objects.filter(project=project, kind='probe',
-        pk__in=[event.content['knowledge_check']['probe_id'] for event in checks], message__isnull=False).select_related('message')}
-    unconfirmed = unconfirmed_progress_ids(project.user_id, project.pk)
-    excluded_count, other_algorithm = 0, 0
-    valid = []
-    for event in checks:
-        check = event.content['knowledge_check']
-        if check.get('algorithm') != ALGORITHM_VERSION:
-            other_algorithm += 1
-            continue
-        probe = probes_by_id.get(check['probe_id'])
-        if event.pk in unconfirmed or not event.message or not probe or check['quote'] not in event.message.content or not presented(probe, event.message):
-            excluded_count += 1
-            continue
-        valid.append((event, probe))
-    return {'events': valid, 'total': len(checks), 'excluded_provenance': excluded_count, 'other_algorithm': other_algorithm}
+def observation_block(row, blocks):
+    block = row.get('builder_block_id') or row.get('review_block_id')
+    if block is None and len(blocks) == 1:
+        return blocks[0]
+    return block if block in blocks else None
 
 
 def knowledge_state(project, state, *, compact=False, current_message=None, estimates=None, diagnostic_excluded=None,
                     include_observations=False):
     path = state.plan.get('knowledge_path')
     if not path:
-        return {'algorithm': ALGORITHM_VERSION, 'path': None, 'nodes': [], 'recommendations': [], 'probes': []}
+        empty = {'algorithm': ALGORITHM_VERSION, 'path': None, 'nodes': [], 'recommendations': [], 'probes': []}
+        if include_observations:
+            _, provenance, eligible = _formal_evidence(project, None, diagnostic_excluded)
+            empty['block_tasks'] = provenance['block_tasks']
+            empty['observations'] = {}
+            for row in eligible:
+                empty['observations'].setdefault((row['node_id'], row['mode']), []).append(row)
+        return empty
     version = owned_version(project, path['version_id'])
     nodes = closure(version.snapshot, path['targets'])
     observations = {}
@@ -257,32 +139,17 @@ def knowledge_state(project, state, *, compact=False, current_message=None, esti
     for event, probe in verified['events']:
         check = event.content['knowledge_check']
         observed = {**check, 'at': event.created_at.isoformat()}
-        if include_observations:
-            # Use the activity saved when the messages were sent, before a chat can be rebound.
-            activity = probe.message.metadata.get('learning_activity') or {}
-            reply_activity = event.message.metadata.get('learning_activity') or {}
-            observed['review_block_id'] = activity.get('block_id') or reply_activity.get('block_id')
+        # Bind a check to its original block even if the conversation later moves.
+        activity = probe.message.metadata.get('learning_activity') or {}
+        reply_activity = event.message.metadata.get('learning_activity') or {}
+        observed['review_block_id'] = activity.get('block_id') or reply_activity.get('block_id')
         observations.setdefault((check['node_id'], check['mode']), []).append(observed)
         evidence.append({'event_id': event.pk, 'message_id': event.message_id, 'source': event.message.content[:2000], 'conversation_id': str(event.message.conversation_id),
             'at': event.created_at.isoformat(), **check})
-    from ai_assistant.services.facts.learning_task_evidence import formal_observations
-    from django.conf import settings
-    if getattr(settings, 'UNIMIND_SDTM_TASK_MEMORY_MODE', 'off') == 'active':
-        from ai_assistant.services.state.knowledge.learning_continuity import formal_observations as continuous_observations
-        formal, task_provenance, _ = continuous_observations(project, version.pk)
-    else:
-        formal, task_provenance = formal_observations(project, version.pk)
-    from ai_assistant.services.facts import learning_diagnostics
-    excluded = set()
-    if learning_diagnostics.active():
-        excluded = diagnostic_excluded
-        if excluded is None:
-            excluded = learning_diagnostics.excluded_tasks(learning_diagnostics.read_sources(
-                project, {row['task_id'] for row in formal}))
-    for row in formal:
-        if row['task_id'] not in excluded:
-            observations.setdefault((row['node_id'], row['mode']), []).append(row)
-        evidence.append(row)
+    formal, task_provenance, eligible = _formal_evidence(project, version.pk, diagnostic_excluded)
+    for row in eligible:
+        observations.setdefault((row['node_id'], row['mode']), []).append(row)
+    evidence.extend(formal)
     evidence.sort(key=lambda row: (row['at'], row['event_id']))
     for rows in observations.values():
         rows.sort(key=lambda row: row['at'])
@@ -294,30 +161,44 @@ def knowledge_state(project, state, *, compact=False, current_message=None, esti
     states = [{**node, 'beliefs': {mode: estimate(node['id'], mode) for mode in ('apply', 'transfer')}} for node in nodes]
     by_id = {node['id']: node for node in states}
     # Conservative routing heuristic, not a mastery gate or a calibrated probability threshold.
-    def ready(node):
-        if version.snapshot.get('builder'):
-            rows = observations.get((node['id'], 'apply'), [])
-            if rows and all(row.get('builder_block_id') for row in rows):
-                return all(
-                    len(checks := [row for row in rows if row['builder_block_id'] == block_id]) >= 2
-                    and all(row['outcome'] == 'success' and row['assistance'] == 'independent' for row in checks[-2:])
-                    for block_id in node.get('builder_block_ids', [])
-                ) and (node['beliefs']['apply']['stale_days'] or 0) <= 30
-            return (len(rows) >= 2 and all(row['outcome'] == 'success' and row['assistance'] == 'independent' for row in rows[-2:])
-                    and (node['beliefs']['apply']['stale_days'] or 0) <= 30)
-        estimate = node['beliefs']['apply']
-        return estimate['independent_count'] >= 2 and estimate['interval'][0] >= .5
+    def status(rows, supported):
+        if supported:
+            return 'supported'
+        if not rows:
+            return 'unassessed'
+        return 'review' if rows[-1]['outcome'] == 'failure' else 'recheck'
+
+    def block_status(rows):
+        supported = (len(rows) >= 2 and all(row['outcome'] == 'success' and row['assistance'] == 'independent'
+                                             for row in rows[-2:])
+                     and (now - datetime.fromisoformat(rows[-1]['at'])).total_seconds() <= 30 * 86400)
+        return status(rows, supported)
+
     for node in states:
         rows = observations.get((node['id'], 'apply'), [])
-        node['learning_status'] = ('supported' if ready(node) else 'review' if rows and rows[-1]['outcome'] == 'failure'
-                                   else 'recheck' if rows else 'unassessed')
+        blocks = node.get('builder_block_ids', [])
+        if version.snapshot.get('builder') and len(blocks) > 1:
+            # Unscoped observations describe the node but cannot certify each of its members.
+            by_block = {block: [] for block in blocks}
+            for row in rows:
+                block = observation_block(row, blocks)
+                if block is not None:
+                    by_block[block].append(row)
+            members = {block: block_status(items) for block, items in by_block.items()}
+            node['block_status'] = members
+            node['learning_status'] = status(rows, all(value == 'supported' for value in members.values()))
+        elif version.snapshot.get('builder'):
+            node['learning_status'] = block_status([row for row in rows if observation_block(row, blocks) is not None])
+        else:
+            estimate = node['beliefs']['apply']
+            node['learning_status'] = status(rows, estimate['independent_count'] >= 2 and estimate['interval'][0] >= .5)
     recommendations = []
     for node in states:
-        blockers = [parent for parent in node['prerequisites'] if not ready(by_id[parent])]
+        blockers = [parent for parent in node['prerequisites'] if by_id[parent]['learning_status'] != 'supported']
         if blockers:
             continue
-        mode = 'transfer' if path['depth'] == 'transfer' and ready(node) else 'apply'
-        if version.snapshot.get('builder') and ready(node) and mode == 'apply':
+        mode = 'transfer' if path['depth'] == 'transfer' and node['learning_status'] == 'supported' else 'apply'
+        if version.snapshot.get('builder') and node['learning_status'] == 'supported' and mode == 'apply':
             continue
         estimate = node['beliefs'][mode]
         coverage = sum(node['id'] in {item['id'] for item in closure(version.snapshot, [target])} for target in path['targets']) / len(path['targets'])
@@ -356,6 +237,7 @@ def knowledge_state(project, state, *, compact=False, current_message=None, esti
         result['evidence'] = evidence[-20:][::-1]
     if include_observations:
         result['observations'] = observations
+        result['block_tasks'] = task_provenance['block_tasks']
     return result
 
 
@@ -409,25 +291,7 @@ def knowledge_operation(project, arguments, *, message=None, prepare_change=Fals
             content={'version_id': version.pk}, request_key=key if not data.get('map_id') else None)
         return version_data(version)
     if action == 'prepare':
-        path, version = _validated_path(project, data)
-        nodes = closure(version.snapshot, path['targets'])
-        sources = {}
-        for node in nodes:
-            citation = node['citation']
-            key = f"{citation['resource_id']}:{citation['revision']}"
-            if key not in sources:
-                original = get_object_or_404(LearningResourceVersion, resource__user=project.user,
-                    resource_id=citation['resource_id'], revision=citation['revision'], resource__is_archived=False)
-                snapshot = original.snapshot
-                source = {k: snapshot[k] for k in ('url', 'title', 'excerpt', 'read_at', 'domain', 'topic', 'level', 'edition')}
-                source.update({key: snapshot[key] for key in ('source_kind', 'content_version', 'references', 'not_web_read') if key in snapshot})
-                source.update(id=uuid4().hex, library_id=citation['resource_id'], library_revision=citation['revision'], pinned=True)
-                sources[key] = store_resource(project, source)['resource']['id']
-        state.refresh_from_db(fields=['resources'])
-        if not set(sources.values()).issubset({source['id'] for source in state.resources}):
-            raise ValidationError('项目来源空间不足，请缩小本次知识范围后重试。')
-        return {'knowledge_path': path, 'nodes': nodes, 'sources': sources,
-                'notice': '来源已接入，目标尚未改变；请在阶段计划中覆盖这些节点及来源，已有范围调整须用户确认。'}
+        return prepare_path(project, data, state)
     if action == 'probe':
         path = state.plan.get('knowledge_path', {})
         if not message or state.status != 'active' or data.get('node_id') not in {node['id'] for node in closure(owned_version(project, path.get('version_id')).snapshot, path.get('targets', []))}:

@@ -1,116 +1,18 @@
 """L2 State Layer — project-scoped learning state assembly, receipts, snapshots and read projections."""
 import json
-from uuid import UUID
 
 from django.db import transaction
 from django.db.models import Q
 from django.http import Http404
 from django.utils import timezone
 from rest_framework import serializers
-from rest_framework.exceptions import APIException, PermissionDenied, ValidationError
+from rest_framework.exceptions import PermissionDenied, ValidationError
 
 from ai_assistant.models import AIChatMessage, Conversation, ConversationProject, ProjectLearning, ProjectLearningEvent
-from ai_assistant.services.runtime.ulr_config import ulr_enabled
-from ai_assistant.services.views.guidance_messages import guidance_text
-
-
-class LearningConflict(APIException):
-    status_code = 409
-    default_detail = '学习安排已更新，请重新读取后再修改。'
-
-
-def model_event_reservation(event):
-    """Distinguish earlier untracked events from events missing their required receipt."""
-    if not event or not event.request_key:
-        return False, None
-    if not event.message_id:
-        return True, None
-    metadata = event.message.metadata
-    if 'runtime_request_id' not in metadata:
-        return False, None
-    try:
-        request_id = UUID(metadata['runtime_request_id'])
-    except (ValueError, TypeError, AttributeError):
-        return True, None
-    from users.models import AIUsageReservation
-    receipt = AIUsageReservation.objects.filter(user_id=event.message.user_id, request_id=request_id).only(
-        'user_id', 'status', 'updated_at', 'response').first()
-    return True, receipt
-
-
-def message_receipts(user_id, rows):
-    rows = rows.filter(
-        message__user_id=user_id, message__role='user', message__metadata__has_key='runtime_request_id')
-    origins = []
-    for pk, raw in rows.values_list('pk', 'message__metadata__runtime_request_id'):
-        try:
-            origins.append((pk, UUID(raw)))
-        except (ValueError, TypeError, AttributeError):
-            continue
-    if not origins:
-        return {}
-    from users.models import AIUsageReservation
-    receipts = {row[0]: row[1:] for row in AIUsageReservation.objects.filter(user_id=user_id,
-        request_id__in={request_id for _, request_id in origins}).values_list('request_id', 'status', 'response')}
-    return {pk: receipts.get(request_id, (None, {})) for pk, request_id in origins}
-
-
-def unconfirmed_progress_ids(user_id, project_id=None):
-    if not ulr_enabled():
-        return set()
-    events = ProjectLearningEvent.objects.filter(project__user_id=user_id, kind='progress', request_key__isnull=False)
-    if project_id is not None:
-        events = events.filter(project_id=project_id)
-    hidden = set()
-    for pk, (status, response) in message_receipts(user_id, events).items():
-        native_event = ((response.get('metadata') or {}).get('ulr_progress') or {}).get('event_id')
-        if status != 'succeeded' or (response.get('engine') == 'ulr' and native_event != pk):
-            hidden.add(pk)
-    return hidden
-
-
-def unconfirmed_plan_ids(project):
-    if not ulr_enabled():
-        return set()
-    events = project.learning_events.filter(kind='plan', content__has_key='proposed_plan', request_key__isnull=False)
-    hidden = set()
-    for pk, (status, response) in message_receipts(project.user_id, events).items():
-        plan = (response.get('metadata') or {}).get('ulr_plan') or {}
-        if (status != 'succeeded' or response.get('deleted')
-                or response.get('engine') == 'ulr' and (plan.get('pending_plan') is not True or plan.get('event_id', pk) != pk)):
-            hidden.add(pk)
-    return hidden
-
-
-def unconfirmed_pending_plan(project, pending, hidden):
-    if not pending.get('plan') or not hidden:
-        return False
-    proposal = project.learning_events.filter(kind='plan', content__proposed_plan=pending['plan']).values_list('pk', flat=True).first()
-    return proposal in hidden
-
-
-def current_project(user, context, *, require_project=True):
-    context = context or {}
-    message = AIChatMessage.objects.filter(pk=context.get('message_id'), user=user, role='user',
-        conversation_id=context.get('conversation_id'), bot_id=context.get('bot_id')).first()
-    if not message:
-        raise PermissionDenied('缺少服务端核验的当前提问。')
-    conversation = Conversation.objects.select_related('project').filter(user=user,
-        conversation_id=message.conversation_id, project__user=user).first()
-    if not conversation and require_project:
-        raise ValidationError('请先在一个学习项目内开始对话。')
-    snapshot = message.metadata.get('learning_snapshot')
-    if snapshot and snapshot.get('project_id') != (conversation.project_id if conversation else None):
-        raise PermissionDenied('对话所属项目已变化，请重新开始本轮学习。')
-    return (conversation.project if conversation else None), message
-
-
-def _focused_task(project, state, tasks):
-    version_id = (state.plan.get('knowledge_path') or {}).get('version_id')
-    tasks = tasks.filter(knowledge_version_id=version_id, stage_id=state.current_stage)
-    event = project.learning_events.filter(kind='focus', content__version_id=version_id).first()
-    focused = tasks.filter(pk=event.content['task_id']).first() if event else None
-    return focused or tasks.order_by('created_at', 'pk').first()
+from ai_assistant.services.facts.learning_receipts import (
+    LearningConflict, current_project, message_receipts, model_event_reservation, _focused_task, confirmed_mainline,
+    unconfirmed_pending_plan, unconfirmed_plan_ids, unconfirmed_progress_ids,
+)
 
 
 def public_event_content(event):
@@ -127,7 +29,7 @@ def _rank_context_methods(project, message, data):
     if message is None or rsi_policy.policy_mode(project.pk) == 'off':
         return
     from ai_assistant.models import LearningStrategy
-    from ai_assistant.services.state.prism.prism_memory import accessible
+    from ai_assistant.services.state.prism.prism_access import accessible
     from ai_assistant.services.facts.teaching_sidecar import canonical_hash, method_snapshot
 
     private = []
@@ -158,17 +60,6 @@ def _rank_context_methods(project, message, data):
         data['method_candidate_order'] = ranked['method_candidate_order']
 
 
-def rank_task_methods(project, message, task_id, prepared):
-    from ai_assistant.services.decision import rsi_policy
-    public = prepared['packet']['public_methods']
-    if public and rsi_policy.policy_mode(project.pk) != 'off':
-        ranked = rsi_policy.rank_method_candidates(project, message, public_methods=public,
-            task=project.learning_tasks.get(pk=task_id), sdtm_frame_id=prepared.get('frame_id'),
-            sdtm_program_digest=prepared['program_digest'])
-        return ranked['public_methods']
-    return public
-
-
 def stage_verification(tasks):
     from datetime import timedelta
     from quizzes.models import ExamQuestionResult
@@ -187,7 +78,7 @@ def stage_verification(tasks):
         if not key or not row.user_answer.strip():
             continue
         previous[task['id']] = max(previous.get(task['id'], row.graded_at), row.graded_at)
-        if task['assistance'] != 'independent':
+        if (row.exam.mastery_assistance or task['assistance']) != 'independent':
             continue
         passed = row.score >= .6 * row.max_score
         reference = {'task_id': task['id'], 'result_id': row.pk, 'version_id': task['version_id']}
@@ -215,21 +106,10 @@ def learning_data(project, language='zh-CN', *, current_message=None, memory_rea
     )
     hidden_plans = unconfirmed_plan_ids(project)
     event_rows = event_rows.exclude(pk__in=hidden_plans)
-    unconfirmed = unconfirmed_progress_ids(project.user_id, project.pk)
-    if unconfirmed:
-        progress = event_rows.filter(kind='progress').exclude(
-            content__has_key='mainline', content__mainline=False)
-        latest = progress.first()
-        if latest and latest.pk in unconfirmed:
-            prior = progress.filter(content__stage=state.current_stage).exclude(pk__in=unconfirmed).first()
-            stage = next((row for row in state.plan.get('stages', []) if row['id'] == state.current_stage), {})
-            if state.feedback == latest.content.get('feedback'):
-                state.feedback = prior.content.get('feedback', '') if prior else ''
-            if state.next_action == latest.content.get('next_action'):
-                if state.followup_text == state.next_action:
-                    state.followup_at, state.followup_text = None, ''
-                state.next_action = prior.content.get('next_action', '') if prior else stage.get('task') or stage.get('outcome', '')
-        event_rows = event_rows.exclude(pk__in=unconfirmed)
+    from ai_assistant.services.facts.learning_tasks import available_project_tasks, task_data
+    project_tasks = available_project_tasks(project)
+    focus_task_id, progress_at, hidden = confirmed_mainline(project, state, project_tasks)
+    event_rows = event_rows.exclude(pk__in=hidden)
     if not has_learning_feature(project.user, 'quiz.exam'):
         event_rows = event_rows.exclude(kind='assessment')
     events = list(event_rows.select_related('message')[:30])
@@ -238,9 +118,7 @@ def learning_data(project, language='zh-CN', *, current_message=None, memory_rea
         pk__in=[event.content['notification_id'] for event in events if event.content.get('notification_id')]).values_list('pk', 'is_read'))
     from ai_assistant.services.facts.learning_library import project_strategy_uses
     from ai_assistant.services.state.knowledge.learning_knowledge import knowledge_state
-    from ai_assistant.services.facts.learning_tasks import available_project_tasks, task_data
     version_id = (state.plan.get('knowledge_path') or {}).get('version_id')
-    project_tasks = available_project_tasks(project)
     if memory_read is None:
         selected = project_tasks.filter(Q(knowledge_version_id=version_id) | Q(purpose='diagnostic', stage_id=''))
         from ai_assistant.services.state.sdtm.fact_evidence import active
@@ -253,37 +131,29 @@ def learning_data(project, language='zh-CN', *, current_message=None, memory_rea
                 project.learning_tasks.values('id', 'knowledge_version_id', 'node_id', 'stage_id')]
             selected = project_tasks.filter(Q(pk__in=current_task_ids(state.plan, identities, scope)) | Q(purpose='diagnostic', stage_id=''))
         tasks = [task_data(task, scope=scope) for task in selected.select_related('project', 'exam').order_by('created_at', 'pk')]
-        completed_tasks = [task for task in tasks if task['status'] == 'completed']
-        next_task = next((task for task in tasks if task['status'] in ('ready', 'partial', 'failed', 'processing')), None)
-        latest = max(completed_tasks, key=lambda task: str(task['summary'].get('completed_at') or ''), default=None)
-        task_progress = {'completed': len(completed_tasks), 'total': len(tasks),
-            'feedback': guidance_text('最近完成“{0}”，得分 {1}/{2}。', language, latest['title'], latest['summary']['total_score'], latest['summary']['max_score']) if latest else '',
-            'next_action': (guidance_text('先复盘错误与解析，再继续：', language) if latest and latest['summary']['total_score'] < latest['summary']['max_score'] else guidance_text('接下来：', language)) + next_task['title'] if next_task else (guidance_text('本轮任务已完成，按复习时间重新检查，并和小宇核对下一阶段。', language) if latest else ''),
-            'next_task_id': next_task['id'] if next_task else None}
-        from ai_assistant.services.decision.learning_guidance import teaching_guidance
-        progress_at = next((event.created_at for event in events if event.kind == 'progress' and event.content.get('stage') == state.current_stage and event.content.get('mainline', True)), None)
-        focused = _focused_task(project, state, project_tasks)
-        focus_task_id = str(focused.pk) if focused else None
-        guidance = teaching_guidance(state, tasks, progress_at=progress_at, focus_task_id=focus_task_id, language=language)
-        # All learner surfaces follow the same current episode. Other tasks still keep their results.
-        task_progress.update(feedback=guidance['feedback'], next_action=guidance['next_action'], next_task_id=guidance['task_id'])
-        if not next_task and len(completed_tasks) < len(tasks):
-            task_progress['next_action'] = guidance_text('有任务内容当前不可用，请和小宇重新安排，已有成绩继续保留。', language)
+        from ai_assistant.services.decision.learning_guidance import path_guidance
+        knowledge = knowledge_state(project, state, current_message=current_message,
+                                    diagnostic_excluded=diagnostic_excluded, include_observations=True)
+        observations = knowledge.pop('observations', {})
+        guidance = path_guidance(state, tasks, progress_at=progress_at, focus_task_id=focus_task_id, language=language,
+            block_tasks=knowledge.pop('block_tasks', {}), observations=[row for rows in observations.values()
+                for row in rows if row.get('evidence_type') == 'formal'])
+        task_progress = {'completed': sum(task['status'] == 'completed' for task in tasks), 'total': len(tasks),
+                         'feedback': guidance['feedback'], 'next_action': guidance['next_action'],
+                         'next_task_id': guidance['task_id']}
     else:
         tasks = []
         task_progress = {}
-        focused = project.learning_events.filter(kind='focus', content__version_id=version_id).first()
-        focus_task_id = focused.content.get('task_id') if focused and project_tasks.filter(
-            pk=focused.content.get('task_id'), knowledge_version_id=version_id, stage_id=state.current_stage).exists() else None
         guidance = {'next_action': state.next_action, 'feedback': state.feedback}
+        knowledge = knowledge_state(project, state, current_message=current_message,
+            estimates=memory_read['packet']['estimates'] if memory_read.get('task_access', True) else None,
+            diagnostic_excluded=diagnostic_excluded)
     data = {
         'teaching_guidance': guidance, 'focus_task_id': focus_task_id,
         'stage_verification': stage_verification(tasks),
         'task_progress': task_progress,
         'tasks': [{key: task[key] for key in ('id', 'title', 'version_id', 'node_id', 'stage_id', 'status', 'exam_id', 'assistance', 'purpose', 'source_task_id', 'review_due_at', 'summary')} for task in tasks],
-        'knowledge': knowledge_state(project, state, current_message=current_message,
-            estimates=memory_read['packet']['estimates'] if memory_read and memory_read.get('task_access', True) else None,
-            diagnostic_excluded=diagnostic_excluded),
+        'knowledge': knowledge,
         'strategy_uses': project_strategy_uses(project),
         'project_id': project.pk, 'name': project.name, 'instructions': project.instructions,
         'planning_enabled': state.planning_enabled, 'reminders_enabled': state.reminders_enabled,
@@ -314,6 +184,13 @@ def learning_data(project, language='zh-CN', *, current_message=None, memory_rea
             deadline = state.plan.get('deadline') if state.planning_enabled else None
             for block_id, progress in teaching_progress(project, build_id, deadline).items():
                 stage_progress[block_id] = {**progress, **stage_progress.get(block_id, {})}
+            # Only attach practice context to the exact target version. It never contributes a grade.
+            for node in data['knowledge']['nodes']:
+                practice = [dict(observation, block_id=block) for block in node.get('builder_block_ids', [])
+                            if (observation := stage_progress.get(block, {}).get('ulp_observation'))
+                            and observation['version_id'] == data['knowledge']['version_id']]
+                if practice:
+                    node['ulp_practice'] = practice
         if stage_progress:
             data['stage_progress'] = stage_progress
     if memory_read is not None:
@@ -328,7 +205,7 @@ def activity_snapshot(project, raw):
     """Viewing an owned task/map supplies context; it never moves the learning focus."""
     from django.shortcuts import get_object_or_404
     from ai_assistant.services.facts.learning_tasks import available_project_tasks, task_data
-    from ai_assistant.services.state.knowledge.learning_knowledge import closure, owned_version, path_target_limit
+    from ai_assistant.services.state.knowledge.knowledge_path import closure, owned_version, path_target_limit
     if not isinstance(raw, dict):
         raise ValidationError('学习内容引用格式无效。')
     if raw.get('task_id'):
@@ -338,7 +215,7 @@ def activity_snapshot(project, raw):
         data = task_data(task)
         from ai_assistant.services.state.sdtm.fact_evidence import active
         if active() and data['status'] != 'unavailable':
-            from ai_assistant.services.decision.method_adoption import read_task_replies, select_task_replies
+            from ai_assistant.services.state.sdtm.method_history import read_task_replies, select_task_replies
             data['reply_history'] = select_task_replies(read_task_replies(project, task))
         result = {'kind': 'task', 'task': data, 'mainline': data['is_current'] and task.stage_id == project.learning.current_stage}
         focused = _focused_task(project, project.learning, tasks)
@@ -347,7 +224,14 @@ def activity_snapshot(project, raw):
                 while item.source_task_id:
                     item = item.source_task
                 return item.pk
-            result['mainline'] = result['mainline'] and data['is_current'] and root(focused) == root(task)
+            if result['mainline'] and root(focused) != root(task):
+                result['mainline'] = False
+                if focused.knowledge_version_id == task.knowledge_version_id and focused.node_id == task.node_id:
+                    groups = project.learning_events.filter(kind='block_assessment',
+                        content__version_id=task.knowledge_version_id, content__node_id=task.node_id)
+                    blocks = {item['task_id']: group['block_id'] for group in groups.values_list('content', flat=True)
+                              for item in group['items']}
+                    result['mainline'] = str(task.pk) in blocks and blocks[str(task.pk)] == blocks.get(str(focused.pk))
         if data.get('summary') and task.exam_id:
             from quizzes.services.practice_results import exam_result_payload
             result['results'] = exam_result_payload(task.exam)
@@ -453,6 +337,12 @@ def project_context(user, conversation_id, *, message=None, private_probe_review
         observe(project_context_prepared.send, sender=ConversationProject,
                 project=conversation.project, user=user, context=value)
     return value
+
+
+def add_project_context(user, conversation_id, history, *, turn=None):
+    value = (turn_project_context(user, turn, rank_methods=False) if turn
+             else project_context(user, conversation_id))
+    return [{'role': 'user', 'content': model_project_context(value)}, *history] if value else history
 
 
 def model_project_context(value):

@@ -50,7 +50,7 @@ def send_project_learning_followups():
                 state.save(update_fields=['followup_at'])
                 continue
             if ulr_enabled():
-                from .services.project_learning import model_event_reservation, unconfirmed_progress_ids
+                from .services.facts.learning_receipts import model_event_reservation, unconfirmed_progress_ids
                 source = state.project.learning_events.filter(kind__in=(
                     'plan', 'progress', 'pause', 'resume', 'complete', 'schedule', 'accept', 'reminders',
                 )).exclude(kind='plan', content__has_key='proposed_plan').exclude(

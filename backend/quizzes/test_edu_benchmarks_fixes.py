@@ -365,9 +365,14 @@ def test_memorix_snapshot_roundtrip_hotload_causal_guard_and_new_question_merge(
 
     now = timezone.now()
     cutoff = now - timedelta(hours=1)
+    from quizzes.services.assessment_policy import EVIDENCE_SCHEMA
+    from quizzes.memorix.snapshot_trainer import load_institution_snapshot
+    fitted.save_snapshot(snapshot_path(None), metadata={"scope_id": None, "trained_cutoff": cutoff.isoformat()})
+    assert load_institution_snapshot(None, as_of=now) is None
+    clear_snapshot_cache()
     snap_file = fitted.save_snapshot(
         snapshot_path(None),
-        metadata={"scope_id": None, "trained_cutoff": cutoff.isoformat(), "latent_dim": 4},
+        metadata={"evidence_schema": EVIDENCE_SCHEMA, "scope_id": None, "trained_cutoff": cutoff.isoformat(), "latent_dim": 4},
     )
     reloaded, meta = UnifiedMasteryEstimator.load_snapshot(snap_file)
     assert meta["latent_dim"] == 4

@@ -158,7 +158,7 @@ describe('项目知识关系', () => {
     expect(onOpenBlockChat).toHaveBeenCalledWith(tree.blocks[1].id, expect.objectContaining({ shortTitle: '债券久期' }));
   });
 
-  it('用服务端舞台状态解锁后续节点，并区分初通、到期和长期掌握', async () => {
+  it('用服务端阶段状态提示前置进度，保留直接进入带学及复习状态', async () => {
     const previewTree = { ...tree, requirements: { stage_preview: 'finance_431_stage_preview' },
       blocks: [tree.blocks[0], { ...tree.blocks[1], layer: 2 }], block_edges: [{
         id: 1, from_block: 10, to_block: 20, edge_kind: 'unidirectional' as const, is_retained: true,
@@ -173,10 +173,12 @@ describe('项目知识关系', () => {
         mode="workbench" onProposal={vi.fn()} onOpenBlockChat={onOpenBlockChat} />
     </QueryClientProvider>;
     const view = render(graph());
-    const locked = await screen.findByRole<HTMLButtonElement>('button', { name: /债券久期.*前置锁定/ });
-    expect(locked.disabled).toBe(true);
+    const suggested = await screen.findByRole<HTMLButtonElement>('button', { name: /债券久期.*前置未完成.*建议先学：现金流折现/ });
+    fireEvent.click(suggested);
+    expect(onOpenBlockChat).toHaveBeenCalledWith(20, expect.objectContaining({ id: 20 }));
+    onOpenBlockChat.mockClear();
     view.rerender(graph({ 10: { status: 'partial' } }));
-    expect(locked.disabled).toBe(true);
+    expect(screen.getByRole('button', { name: /债券久期.*前置未完成/ })).toBeTruthy();
 
     view.rerender(graph({ 10: { status: 'initial' } }));
     expect(screen.getByRole('button', { name: /现金流折现.*初通完成/ })).toBeTruthy();

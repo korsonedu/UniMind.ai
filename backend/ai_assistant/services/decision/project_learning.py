@@ -8,13 +8,14 @@ import json
 from datetime import timedelta
 
 from django.db import transaction
-from django.db.models import Q
 from django.utils import timezone
 from rest_framework import serializers
 from rest_framework.exceptions import ValidationError
 
 from ai_assistant.models import ProjectLearning, ProjectLearningEvent
+from ai_assistant.services.facts.learning_receipts import assert_learning_turn
 from ai_assistant.services.runtime.project_learning_tools import CURRENT_PROGRESS
+from ai_assistant.services.decision.rsi_policy import rank_task_methods
 from ai_assistant.services.state.project_state import (
     LearningConflict,
     _focused_task,
@@ -28,7 +29,6 @@ from ai_assistant.services.state.project_state import (
     model_project_context,
     project_context,
     public_event_content,
-    rank_task_methods,
     turn_project_context,
     unconfirmed_pending_plan,
     unconfirmed_plan_ids,
@@ -125,12 +125,6 @@ def completed_learning_turn(message_id):
     return {'message_id': message_id, 'completed': True, 'completed_at': timezone.now().isoformat()}
 
 
-def assert_learning_turn(project, message):
-    if ProjectLearningEvent.objects.filter(project=project, created_at__gt=message.timestamp).filter(
-            Q(kind='turn') | Q(message__isnull=True, kind__in=['pause', 'resume', 'complete', 'schedule', 'accept', 'reject', 'focus'])).exists():
-        raise LearningConflict('已有新的提问或用户安排，本轮学习写入已失效，请沿最新反馈继续。')
-
-
 def probe_assessment_key(check, answer):
     inputs = {key: check[key] for key in ('probe_id', 'version_id', 'node_id', 'mode', 'answer_hash', 'question', 'rubric')}
     inputs['answer'] = answer
@@ -204,7 +198,7 @@ def change_learning(project, data, *, message=None, model=False, language='zh-CN
         serializer = PlanSerializer(data=data.get('plan'))
         serializer.is_valid(raise_exception=True)
         plan = json.loads(json.dumps(serializer.validated_data, default=str))
-        from ai_assistant.services.state.knowledge.learning_knowledge import validate_path
+        from ai_assistant.services.state.knowledge.knowledge_path import validate_path
         validate_path(project, state, plan)
         known_sources = {item['id'] for item in state.resources}
         if any(not set(stage['sources']).issubset(known_sources) for stage in plan['stages']):
@@ -212,7 +206,7 @@ def change_learning(project, data, *, message=None, model=False, language='zh-CN
         if data.get('require_confirmation') or _major(state.plan, plan) or (state.plan and data.get('major_change')):
             state.pending_plan = {'plan': plan, 'reason': event['reason'], 'base_revision': state.revision}
             if plan.get('knowledge_path'):
-                from ai_assistant.services.state.knowledge.learning_knowledge import owned_version
+                from ai_assistant.services.state.knowledge.knowledge_path import owned_version
                 path = plan['knowledge_path']
                 version = owned_version(project, path['version_id'])
                 state.pending_plan['knowledge'] = {'title': version.snapshot['title'], 'revision': version.revision,
@@ -248,7 +242,7 @@ def change_learning(project, data, *, message=None, model=False, language='zh-CN
         event.update(observation=observation, feedback=feedback, mainline=on_mainline, assistance=assistance,
                      strategy=str(data.get('strategy', ''))[:2000], next_action=next_action, stage=stage)
         if data.get('knowledge_check') is not None:
-            from ai_assistant.services.state.knowledge.learning_knowledge import validate_check
+            from ai_assistant.services.facts.knowledge_checks import validate_check
             check = validate_check(project, state, message, data['knowledge_check'], stage_data, assistance)
             if project_ticket is not None:
                 if project_ticket['assessment_key'] != probe_assessment_key(check, message.content):
@@ -370,7 +364,8 @@ def tool_operation(executor, name, arguments, *, prepare_change=False, project_t
                 data['results'] = [item for item in exam_result_payload(task.exam)['results'] if item['status'] == 'graded']
             from ai_assistant.services.state.sdtm.fact_evidence import active
             if active() and data['status'] != 'unavailable':
-                from ai_assistant.services.decision.method_adoption import read_task_replies, record_task_context, select_task_replies
+                from ai_assistant.services.decision.method_adoption import record_task_context
+                from ai_assistant.services.state.sdtm.method_history import read_task_replies, select_task_replies
                 record_task_context(project, task, message)
                 before = serializers.IntegerField(min_value=1).run_validation(arguments['before_reply_id']) if 'before_reply_id' in arguments else None
                 data['reply_history'] = select_task_replies(read_task_replies(project, task), before)

@@ -44,6 +44,52 @@ def records(project, unit=UNIT):
         content__unit=unit['version']).order_by('pk')
 
 
+def _reviews(project, attempts, *, cutoff=None):
+    shared = {e.pk: e for e in attempts if e.content.get('workspace_id') and e.content['action'] == 'submit'}
+    if not shared:
+        return
+    events = project.learning_events.filter(kind='ulp_review', content__unit=UNIT['version']).order_by('pk')
+    if cutoff:
+        events = events.filter(created_at__lte=cutoff)
+    for event in events:
+        row = event.content
+        attempt = shared.get(row['attempt'])
+        if (attempt and attempt.content['unit'] == row['unit'] and attempt.created_at <= event.created_at
+                and attempt.content['workspace_id'] == row.get('workspace_id')
+                and (not row.get('quote') or row['quote'] in attempt.content['report'])):
+            yield event
+
+
+def verified_submissions(project, cutoff):
+    from decimal import InvalidOperation
+    from ai_assistant.services.facts.ulp import check_answers
+    from users.workspaces.access import membership_for
+
+    submissions = list(project.learning_events.filter(kind='ulp_activity', content__action='submit',
+        created_at__lte=cutoff).order_by('pk'))
+    units = {UNIT['version']: UNIT}
+    chunks = {e.content['chunk'] for e in submissions if e.content.get('chunk')}
+    member = membership_for(project.user)
+    if chunks and not member:
+        for chunk in readable_chunks(project).filter(pk__in=chunks).select_related('source'):
+            unit = reading_unit(chunk)
+            units[unit['version']] = unit
+    reviews = {e.content['attempt']: e for e in _reviews(project, submissions, cutoff=cutoff)}
+    for event in submissions:
+        data = event.content
+        unit = units.get(data['unit'])
+        if not unit or not 0 <= data['material'] < len(unit['materials']):
+            continue
+        if data.get('workspace_id') and (not member or member.workspace_id != data['workspace_id']):
+            continue
+        try:
+            checks = check_answers(unit['materials'][data['material']], data['answers'])
+        except (InvalidOperation, ValidationError):
+            continue
+        if checks == data['checks']:
+            yield event, unit, reviews.get(event.pk)
+
+
 def read_unit(project, index, unit=UNIT):
     materials = unit['materials']
     events = list(records(project, unit))
@@ -55,8 +101,8 @@ def read_unit(project, index, unit=UNIT):
         raise ValidationError('请先完成当前材料。')
     rows = [event for event in events if event.content['material'] == index]
     reviews = {}
-    review_events = project.learning_events.filter(kind='ulp_review', content__unit=unit['version'])
-    for row in review_events.order_by('pk').values_list('content', flat=True):
+    for event in _reviews(project, rows):
+        row = event.content
         review = {k: row[k] for k in ('evidence', 'decision', 'note', 'quote')}
         review['earlier'] = reviews.get(row['attempt'])
         reviews[row['attempt']] = review
@@ -79,7 +125,7 @@ def read_unit(project, index, unit=UNIT):
         elif action == 'submit':
             review = reviews.get(event.pk)
             attempts.append({
-                'id': event.pk, 'at': event.created_at, 'report': data['report'],
+                'id': event.pk, 'previous': data.get('previous'), 'at': event.created_at, 'report': data['report'],
                 'answers': data['answers'], 'checks': data['checks'], 'assisted': data['assisted'],
                 'self_reported': data['self_reported'], 'shared': bool(data.get('workspace_id')),
                 'review': review, 'support': data['support'],
@@ -154,7 +200,7 @@ def teaching_state(project, build_id):
         blocks[block.pk] = {
             'id': block.pk, 'title': block.short_title, 'question': block.core_question,
             'summary': block.narrative_summary, 'points': [], 'pitfalls': [], 'parents': [], 'children': [],
-            'status': node.get('learning_status', 'unassessed'), 'node': node.get('id'),
+            'status': node.get('block_status', {}).get(block.pk, node.get('learning_status', 'unassessed')), 'node': node.get('id'),
             'source': None, 'entry': block.is_entry_block,
         }
     if not blocks:
@@ -188,7 +234,8 @@ def teaching_state(project, build_id):
         if review and review['block'] in blocks:
             reviews[review['block']] = {**review, 'source_refs': data.get('source_refs', {})}
     suggested = next((pk for rec in graph.get('recommendations', []) for pk, n in nodes.items()
-                      if pk in blocks and rec['node_id'] == n['id']), None)
+                      if pk in blocks and rec['node_id'] == n['id']
+                      and (rec['mode'] == 'transfer' or blocks[pk]['status'] != 'supported')), None)
     entry = next((i for i, block in blocks.items() if block['entry']), next(iter(blocks)))
     return {**scope_info, 'unit': scope, 'version': version, 'goal': build.subject,
             'requirements': {k: build.requirements.get(k) for k in ('baseline_level', 'intent_mode', 'custom_note')},
@@ -231,28 +278,37 @@ def teaching_progress(project, build_id, deadline):
                                                  status__in=['COMPLETED', 'STREAMING']).first()
     if not build:
         return {}
-    events = teaching_events(project, f'ulp-live:{build.pk}:{build.version}')
+    unit = f'ulp-live:{build.pk}:{build.version}'
+    events = teaching_events(project, unit)
     if not events.exists():
         return {}
     ready = build.blocks.filter(materialization_status='ready').values_list('pk', flat=True)
     _, scope = teaching_source_scope(project, build, ready)
     progress, due = {}, {}
+    resume = None
     # The student's answer can concern a different block from the teacher's next step.
-    for shown, answered, result, condition, checked, reviewed, review_at, refs in events.values_list(
+    for pk, version, shown, answered, result, condition, checked, reviewed, review_at, refs in events.values_list(
+            'pk', 'content__version_id',
             'content__turn__block', 'content__block', 'content__observation__result',
             'content__observation__condition', 'content__observation__checked', 'content__review__block',
             'content__review__due_at', 'content__source_refs').iterator():
         if not sources_current(refs, scope):
+            resume = None
             continue
+        resume = (shown, pk)
         progress.setdefault(shown, {'status': 'exploring'})
         if result:
             stage = progress.setdefault(answered, {'status': 'exploring'})
             stage.setdefault('ulp', 'practice')
-            # Asking for help or practising with a hint says nothing about the last unaided attempt.
+            # Keep the displayed result and its source together across subsequent hints.
             if result in ('progress', 'gap') and condition == 'no_in_app_hint' and (checked or review_at):
                 stage['ulp'] = 'applied' if result == 'progress' else 'practice'
+                stage['ulp_observation'] = {'event_id': pk, 'version_id': version,
+                                            'result': result, 'condition': condition}
         if reviewed is not None:
             due[reviewed] = parse_datetime(review_at) if review_at else None
+    if resume and resume[0] in ready:
+        progress[resume[0]]['ulp_resume'] = {'unit': unit, 'revision': resume[1]}
     now = timezone.now()
     if not deadline or timezone.localdate(now).isoformat() <= deadline:
         for block, when in due.items():

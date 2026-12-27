@@ -25,7 +25,7 @@ def signatures(snapshot):
 
 def definition_scope(project, version_id):
     from ai_assistant.models import LearningKnowledgeVersion
-    from ai_assistant.services.state.knowledge.learning_knowledge import owned_version
+    from .knowledge_path import owned_version
     if version_id is None:
         return None
     target = owned_version(project, version_id)
@@ -57,7 +57,7 @@ def current_task_ids(plan, tasks, proof):
 
 def formal_observations(project, version_id):
     from ai_assistant.services.facts.learning_task_evidence import formal_observations as verified_observations
-    from ai_assistant.services.learning_tasks import task_prompt_hash
+    from ai_assistant.services.facts.learning_task_evidence import task_prompt_hash
 
     current, checked = verified_observations(project, version_id)
     checked['verified_versions'] = [version_id]
@@ -71,6 +71,7 @@ def formal_observations(project, version_id):
             continue
         old, provenance = verified_observations(project, int(origin_id))
         checked['events'].extend(provenance['events'])
+        checked['block_tasks'].update(provenance['block_tasks'])
         checked['verified_versions'].append(int(origin_id))
         checked['excluded_provenance'] += provenance['excluded_provenance']
         checked['repeated_questions'] += provenance['repeated_questions']
@@ -78,14 +79,19 @@ def formal_observations(project, version_id):
         matched = [row for row in old if row['node_id'] in target_keys
                    and origin_keys[row['node_id']] == target_keys[row['node_id']]]
         candidates.extend(matched)
+    # Aggregation changes the round hash even if only one question changed.
+    member_prompts = {str(task.pk): task_prompt_hash(task.question_snapshot['0' if task.definition else str(result.question_id)])
+                      for _, task, result in checked['events'] if str(task.pk) in checked['block_tasks']}
     seen, rows = set(), []
     for row in sorted(candidates, key=lambda value: (value['at'], value['result_id'])):
         keys = {(row['node_id'], 'question', row['question_hash']),
                 (row['node_id'], 'prompt', task_prompt_hash({'text': row['question']}))}
-        if keys.intersection(seen):
+        keys.update((row['node_id'], 'prompt', member_prompts[task]) for task in row.get('task_ids', ()))
+        repeated = not seen.isdisjoint(keys)
+        seen.update(keys)
+        if repeated:
             checked['repeated_questions'] += 1
             continue
-        seen.update(keys)
         rows.append(row)
     return rows, checked, proof
 

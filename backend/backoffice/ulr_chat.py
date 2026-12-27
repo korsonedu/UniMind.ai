@@ -12,7 +12,7 @@ from ai_engine.tool_run import ToolRunCoordinator, distinct_batch_calls
 
 
 GROUPS = {
-    'questions': ('search_knowledge', 'quick_generate', 'launch_arc_pipeline', 'check_pipeline_status',
+    'questions': ('search_knowledge', 'quick_generate', 'check_pipeline_status',
                   'get_workbench_stats', 'list_questions'),
     'students': ('get_student_detail', 'send_notification'),
     'content': ('list_courses', 'list_articles'),
@@ -24,7 +24,7 @@ def run_workbench(messages, tools, executor, progress):
     execution = current_execution()
     definitions = {tool['function']['name']: tool for tool in tools}
     discovery = AIEngine._tool_def('find_teaching_tools',
-        '切换教研工具。questions 为出题、审题和题库，students 为学情和通知预览，content 为课程和文章。',
+        '切换教研工具。questions 为出题和题库，students 为学情和通知预览，content 为课程和文章。',
         {'type': 'object', 'properties': {'group': {'type': 'string', 'enum': list(GROUPS)}},
          'required': ['group'], 'additionalProperties': False})
     definitions['find_teaching_tools'] = discovery
@@ -74,7 +74,7 @@ def run_workbench(messages, tools, executor, progress):
             if generation_requested and not executor.generated_batches:
                 raise ValueError('本次未生成可审核的题目，请重试。')
             return response
-        calls = distinct_batch_calls(calls, {'quick_generate', 'launch_arc_pipeline', 'send_notification'})
+        calls = distinct_batch_calls(calls, {'quick_generate', 'send_notification'})
         coordinator.tool_definitions = offered
         outcomes = coordinator.execute_batch(calls, index + 1)
         messages.append({**message, 'role': 'assistant', 'tool_calls': [outcome.call.tool_call for outcome in outcomes]})
@@ -89,7 +89,5 @@ def run_workbench(messages, tools, executor, progress):
                 group = result['group']
             elif name == 'quick_generate':
                 executor.generated_batches.extend(result['questions'])
-            elif name == 'launch_arc_pipeline':
-                executor.confirmations.append({'type': 'arc', 'payload': result['payload']})
             elif name == 'send_notification':
                 executor.confirmations.append({'type': 'notification', 'payload': result['preview']})

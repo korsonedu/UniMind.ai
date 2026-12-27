@@ -36,7 +36,6 @@ class PromptManager:
     # ── 兼容旧调用（无 namespace 的 name 调用）────────────────────────
     _LEGACY_NAME_MAP = {
         "AI_QUESTION_AUTHOR": ("pipeline", "author_generate.txt"),
-        "AI_QUESTION_REVIEWER": ("pipeline", "reviewer_adversarial.txt"),
         "AI_QUESTION_REVIEWER_BATCH": ("pipeline", "reviewer_single.txt"),
         "AI_QUESTION_CLASSIFIER": ("pipeline", "classifier.txt"),
     }

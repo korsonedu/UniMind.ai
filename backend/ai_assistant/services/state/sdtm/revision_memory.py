@@ -6,7 +6,7 @@ from rest_framework.exceptions import PermissionDenied
 
 from ai_assistant.models import Conversation, ConversationProject, TaskMemoryProgram
 from ai_assistant.services.facts import learning_diagnostics
-from ai_assistant.services.decision import method_adoption
+from . import method_history
 from ai_assistant.services.state.sdtm import task_memory_store
 from ai_assistant.services.facts.diagnostic_revisions import revise_text_sources
 from ai_assistant.services.state.sdtm.task_memory_projection import project_source
@@ -26,9 +26,9 @@ def _revise_projection(project, initial, packet, impact, now):
     excluded = learning_diagnostics.excluded_tasks(support)
     changed = learning_diagnostics.excluded_tasks(old) ^ excluded
     source = {**initial, 'diagnostic_support': support,
-              'method_history': list(method_adoption.qualify_diagnostic_outcomes(
+              'method_history': list(method_history.qualify_diagnostic_outcomes(
                   initial['method_history'], excluded, changed=changed))}
-    dirty = {row['node_id'] + ':' + row['mode'] for row in initial['observations'] if row['task_id'] in changed}
+    dirty = {row['node_id'] + ':' + row['mode'] for row in initial['observations'] if not changed.isdisjoint(learning_diagnostics.observation_tasks(row))}
     return source, task_memory_store.estimate_groups(source, now, previous=packet['estimates'], dirty=dirty)
 
 
@@ -68,7 +68,7 @@ def revise_with_readouts(project, user, conversation_id, operations):
             source = project_source(project, now=now)
         packet = task_memory_store._run(source, program, now, estimates=estimates)
         prepared = task_memory_store.persist_readout(project, memory, source, packet, program, now)
-        from ai_assistant.services.project_learning import model_project_context, project_context
+        from ai_assistant.services.state.project_state import model_project_context, project_context
         exclusions = learning_diagnostics.excluded_tasks(source.get('diagnostic_support', {})) if consistent else None
         context = model_project_context(project_context(user, conversation_id,
             memory_read=prepared, diagnostic_excluded=exclusions))

@@ -5,6 +5,18 @@ from ai_assistant.services.learning_guidance import teaching_guidance
 
 
 class TeachingGuidanceSmoke(SimpleTestCase):
+    def test_memory_keeps_the_selected_task_and_excludes_a_supported_block(self):
+        from unittest.mock import patch
+        from ai_assistant.services.state.sdtm.task_memory_store import apply_projection, estimate_groups
+
+        guidance = {'status': 'start', 'task_id': 'new', 'next_action': '新题', 'feedback': ''}
+        packet = {'pending_tasks': [{'id': 'old'}, {'id': 'new'}], 'completed_tasks': 0,
+                  'teaching_guidance': guidance, 'next_checks': [], 'recent_formal_evidence': []}
+        data = apply_projection({}, {'packet': packet})
+        self.assertEqual(data['task_progress']['next_task_id'], 'new')
+        with patch('ai_assistant.services.facts.learning_diagnostics.excluded_tasks', return_value={'b'}):
+            self.assertEqual(estimate_groups({'observations': [{'task_id': 'a', 'task_ids': ['a', 'b']}]}, None), {})
+
     def test_new_linked_activity_replaces_earlier_next_task(self):
         state = SimpleNamespace(status='active', current_stage='s', feedback='', next_action='', plan={'stages': [{'id': 's'}]})
         completed = {'id': 'answer', 'stage_id': 's', 'node_id': 'n', 'mode': 'apply', 'title': '原作答',

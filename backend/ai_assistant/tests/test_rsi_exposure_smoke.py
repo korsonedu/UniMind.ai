@@ -85,6 +85,62 @@ class RSIExposureSmoke(TestCase):
         sync_task_result(result)
         return result
 
+    def test_ulp_replay_requires_a_visible_turn_before_the_response(self):
+        import json
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from django.core.management import call_command
+        from knowledge_builder.models import KnowledgeTreeBuild
+        from ai_assistant.services.state.rsi.rsi_dataset import ulp_replay
+
+        build = KnowledgeTreeBuild.objects.create(project=self.project, created_by=self.user, status='COMPLETED', subject='缓存')
+        block = build.blocks.create(code='A', short_title='命中').pk
+        unit = f'ulp-live:{build.pk}:{build.version}'
+        turn = dict(block=block, module='verify', aid='none', prompt='举例', criterion='说明访问过程')
+        data = dict(unit=unit, block=block, source_refs={}, action='teach', policy_version='trial')
+        reply = self.message('举例', role='assistant')
+        prompt = self.project.learning_events.create(kind='ulp_activity', message=reply, content=dict(data, turn=turn, intent='open'))
+        reply.metadata = {'ulp': {'revision': prompt.pk, 'unit': unit}}
+        reply.save(update_fields=['metadata'])
+        cutoff = timezone.now()
+        self.assertEqual(self.present(self.reply, surface='ulp_reply').status_code, 404)
+        self.assertTrue(self.present(reply, surface='ulp_reply').data['created'])
+        self.assertFalse(self.present(reply, surface='ulp_reply').data['created'])
+        submitted = timezone.now().isoformat()
+        answer = self.project.learning_events.create(kind='ulp_activity', content=dict(data, intent='reply', revision=prompt.pk,
+            submitted_at=submitted, review=dict(block=block, last_at=submitted), turn=dict(turn, module='feedback', prompt=''),
+            criterion_status='valid', content_check='passed',
+            observation=dict(quote='私有原文', condition='no_in_app_hint', result='progress', checked=True)))
+        first, = ulp_replay(self.project, cutoff)['rows']
+        self.assertIsNone(first['presented_at'])
+        self.assess(self.task('解释私有原文中的访问过程'))
+        key = teaching_sidecar.canonical_hash([self.project.pk, turn['criterion']])
+        before = ulp_replay(self.project, cutoff)['criterion_index'][key]
+        self.assertEqual([ref['kind'] for ref in before], ['verify'])
+        self.assertIsNone(first['followup'])
+        self.project.learning_events.create(kind='ulp_activity', content=dict(data, intent='try', revision=answer.pk,
+            turn=dict(turn, recheck_of=submitted)))
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / 'report.json'
+            call_command('research_teaching_mechanisms', '--kind', 'ULP', '--project', str(self.project.pk),
+                         '--cutoff', timezone.now().isoformat(), '--output', str(path))
+            report = json.loads(path.read_text())
+        self.assertNotIn('私有原文', str(report))
+        self.assertNotIn('说明访问过程', str(report))
+        refs = report['criterion_index'][key]
+        self.assertCountEqual([ref['kind'] for ref in refs], ['formal', 'verify', 'verify'])
+        self.assertEqual([ref['verified_response'] for ref in refs if ref['kind'] == 'verify'], [True, False])
+        first, second, review = report['rows']
+        self.assertEqual(review['recheck_of_response'], answer.pk)
+        self.assertTrue(first['verified_response'])
+        self.assertEqual(first['response_id'], second['event_id'])
+        self.assertEqual(first['response_check'], 'passed')
+        answer.content['content_check'] = 'corrected'
+        answer.save(update_fields=['content'])
+        self.assertFalse(ulp_replay(self.project, timezone.now())['rows'][0]['verified_response'])
+        self.assertFalse(second['verified_response'])
+        self.assertFalse(report['candidate_activation'])
+
     def test_owner_receipt_and_duplicate_keep_first_presentation(self):
         teaching_sidecar.record_turn_completion(self.reply)
         rows = [self.decision, self.use]

@@ -104,7 +104,8 @@ class AssistantChatService:
             if role in {'user', 'assistant'} and content:
                 messages.append({'role': role, 'content': content})
 
-        from .runtime.workbench_grounding import include_workbench_tools, inject_workbench_context
+        from .runtime.workbench_grounding import inject_workbench_context
+        from .runtime.tool_routing import route_chat_tools
         inject_workbench_context(messages, tool_executor, user_message)
         messages.append({'role': 'user', 'content': user_message})
 
@@ -119,29 +120,11 @@ class AssistantChatService:
 
         # Apply tool permission sandbox
         tools = filter_tools(bot_type, institution, tools, user=getattr(tool_executor, 'user', None))
-        from ai_assistant.services.tool_executor import set_permitted_tools
+        from ai_engine.tool_permissions import set_permitted_tools
         set_permitted_tools(tool_executor, tools)
 
-        # 意图预筛选（仅启用 use_intent_router 的 bot）
-        if profile.use_intent_router and user_message:
-            from ai_engine.tool_router import route_tools
-            tools = route_tools(user_message, tools, recent_messages=history_messages, bot_type=bot_type)
-
-        from .project_learning_tools import include_project_tools
-        tools = include_project_tools(tools, tool_executor)
-        tools = include_workbench_tools(tools, tool_executor, bot_type)
-
-        # 设置工具白名单，防止 LLM 被注入后调用非预期工具
+        tools = route_chat_tools(profile, tools, tool_executor, user_message, history_messages)
         tool_executor._allowed_tool_names = {t['function']['name'] for t in tools}
-
-        # Force tool usage for agent bots
-        # 意图路由后工具为空时，降级为 auto，让 LLM 自由回复文本
-        # 全部用 auto 而非 required：prompt 规定边界比硬约束更灵活，
-        # required 会导致任务完成后模型无法停止（如命题官无限循环出题）
-        if tools and profile.force_tool_choice:
-            forced_tool_choice = "auto"
-        else:
-            forced_tool_choice = "auto"
 
         if on_step:
             return AIEngine.call_ai_with_streaming_tools(
@@ -150,7 +133,7 @@ class AssistantChatService:
                 tool_executor=tool_executor,
                 on_step=on_step,
                 on_message=on_message,
-                tool_choice=forced_tool_choice,
+                tool_choice="auto",
                 temperature=0.6,
                 max_tokens=2500,
                 operation=f'assistant.chat.{bot_type}',
@@ -161,7 +144,7 @@ class AssistantChatService:
                 messages=messages,
                 tools=tools,
                 tool_executor=tool_executor,
-                tool_choice=forced_tool_choice,
+                tool_choice="auto",
                 temperature=0.6,
                 max_tokens=2500,
                 operation=f'assistant.chat.{bot_type}',

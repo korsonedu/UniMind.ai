@@ -10,8 +10,8 @@ from users.feature_access import has_learning_feature
 from ai_assistant.models import AIChatMessage, Conversation, MemoryExtractionLog, MemoryWriteState, PendingMemoryExtraction
 from ai_assistant.services.dsh_tasks import MEMORY_EXTRACTION_SCHEMA
 from ai_assistant.services.fact_evidence import active as fact_evidence_active
-from ai_assistant.services.memory_core import fact_snapshot, fact_write_revision
-from ai_assistant.services.memory_service import _build_dsh_extraction_prompt, _extraction_hash, _merge_memory_candidates
+from .fact_evidence import fact_snapshot, fact_write_revision
+from .memory_extraction import _build_dsh_extraction_prompt, _extraction_hash, _merge_memory_candidates
 from ai_assistant.services.runtime.ulr_outbox import consume_job, publish_after_commit, publish_job
 from ai_assistant.services.runtime.ulr_structured import DEFAULT_PROMPT_BUDGET_BYTES, run_collector
 

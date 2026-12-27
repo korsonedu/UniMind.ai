@@ -4,6 +4,7 @@ from hashlib import blake2b
 from uuid import UUID
 
 from django.db import connection
+from django.db.models import Q
 from django.utils import timezone
 
 from ai_assistant.services.ulr_config import ulr_enabled
@@ -20,6 +21,14 @@ STREAMING_ANCHOR_DEFAULTS = {
     'baseline_level': 'beginner',
     'custom_note': '',
 }
+
+
+def visible_builds(user):
+    """Builds created by the user or shared trees with no owner."""
+    return KnowledgeTreeBuild.objects.filter(
+        Q(created_by=user) & (Q(project__isnull=True) | Q(project__user=user))
+        | Q(created_by__isnull=True, project__isnull=True)
+    ).defer('checkpoint')
 
 
 def streaming_inputs(requirements, options):

@@ -10,7 +10,7 @@ import { WorkbenchCitationContext } from '@/components/workbench/workbenchCitati
 import { setLocale } from '@/i18n';
 import api from '@/lib/api';
 import { getBlockResources, getKnowledgeBuildDetail } from '@/lib/knowledgeBuilderApi';
-import type { LearningBuilderAtom, LearningKnowledgeNode, LearningStage, ProjectLearning } from '@/lib/projectLearning';
+import type { LearningBuilderAtom, LearningKnowledgeNode, LearningStage, LearningTask, ProjectLearning } from '@/lib/projectLearning';
 import type { KnowledgeTreeBuildDetail, LearningBlock, SourceAlignmentItem } from '@/types/knowledgeBuilder';
 import type { ProjectSourceSummary, SourceAnchor } from '@/types/workbench';
 
@@ -110,6 +110,24 @@ afterEach(() => {
 });
 
 describe('LearningPathCanvas', () => {
+  it('按服务端建议关联原题复测，不从同阶段任取一道题', () => {
+    const { ask } = renderCanvas({ project: { ...project, teaching_guidance: {
+      status: 'recheck', task_id: null, basis_task_id: 'original', stage_id: stage.id, review_stage_ids: [],
+      next_action: '', reason: '', feedback: '', stalled: false,
+    } } });
+    fireEvent.click(screen.getByRole('button', { name: '换题独立复测' }));
+    expect(ask).toHaveBeenCalledWith(expect.any(String), { stage_id: stage.id, task_id: 'original' });
+  });
+
+  it('历史错题可以复盘，但不重开已复查阶段的补练', () => {
+    const task = { id: 'old', stage_id: stage.id, status: 'completed', title: '旧练习', instructions: '练习',
+      summary: { total_score: 0, max_score: 10 }, payload: { questions: [] } } as unknown as LearningTask;
+    renderCanvas({ tasks: [task], completedStages: new Set([stage.id]), nextStage: undefined,
+      view: { kind: 'task', id: task.id, back: { kind: 'path' } } });
+    expect(screen.getByRole('button', { name: '让小宇复盘' })).toBeTruthy();
+    expect(screen.queryByText('复盘错因并换题再测')).toBeNull();
+  });
+
   it('按步骤序号展示核心问题、难度和成员类型，并把选中原子点的上下文发给小宇', () => {
     const { ask } = renderCanvas();
     expect(screen.getByText(node.core_question!)).toBeTruthy();

@@ -25,6 +25,25 @@ SALT = 'unimind.dsh.student-confirmation.v1'
 FEATURES = {'diagnostic': 'quiz.exam'}
 
 
+def select_example(user, chat_context, arguments):
+    """Choose a certified card for an applicable method using current task commitments."""
+    from ai_assistant.services.facts import learning_diagnostics
+    from ai_assistant.services.facts.learning_receipts import current_project
+    from ai_assistant.services.state.sdtm.task_memory_store import preview
+
+    project, _ = current_project(user, chat_context)
+    if not learning_diagnostics.active(project.pk) or not has_learning_feature(user, 'quiz.exam'):
+        raise PermissionDenied('当前账号无法读取学习任务。')
+    payload = arguments['payload']
+    task_id = serializers.UUIDField().run_validation(payload['task_id'])
+    task_view = preview(project, user, task_id=task_id)['packet']
+    method = next((entry for entry in task_view['public_methods'] if entry['method_id'] == payload['method_id']), None)
+    if not method:
+        raise ValidationError('公共方法当前不适用于该任务。')
+
+    return learning_diagnostics.example_for_method(project, method)
+
+
 class Conflict(APIException):
     status_code = 409
     default_detail = '该操作已提交其他内容，请刷新查看原结果。'

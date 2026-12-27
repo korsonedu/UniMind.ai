@@ -22,7 +22,6 @@ def backend_smoke():
     from ai_engine.service import AIEngine
     from backoffice.tasks import run_teaching_task
     from quizzes.models import ContentPipelineTask, KnowledgePoint, Question
-    from quizzes.services.adversarial_pipeline import _reviewer_evaluate
     from users.models import User
     call_command('migrate', interactive=False, verbosity=0)
     admin = User.objects.create_superuser(username='generation-synthetic-admin')
@@ -36,8 +35,6 @@ def backend_smoke():
     task.refresh_from_db()
     assert task.status == 'review' and len(task.result['questions']) == 1, task.error_message
     assert not Question.objects.exists()
-    review = _reviewer_evaluate(task.result['questions'][0], strict_scope=True)
-    assert review['score'] == .8, review
     bot = Bot.objects.create(name='合成教研助手', bot_type='exam_generator')
     conversation = Conversation.objects.create(user=admin, bot=bot, conversation_id=uuid4())
     chat = ContentPipelineTask.objects.create(created_by=admin, title='合成教研', payload={
@@ -50,7 +47,7 @@ def backend_smoke():
     response = AIEngine.call_ai([{'role': 'user', 'content': '内部辅助生成'}], operation='notes.understanding')
     assert response['choices'][0]['message']['content'] == '合成内容已整理'
     assert AIEngine.structured_output([], {'type': 'array', 'items': {'type': 'string'}}, tool_name='submit_result', operation='courses.generate_outline') == ['合成数组']
-    print('RESULT ' + json.dumps({'author_draft': True, 'reviewer_research': True,
+    print('RESULT ' + json.dumps({'author_draft': True,
         'teaching_discovery': True, 'teaching_chat_saved': True, 'internal_text_and_array': True,
         'published_questions': Question.objects.count()}))
 
@@ -69,11 +66,6 @@ def main():
             return [('submit_questions', {'questions': [{'question': '合成久期题', 'q_type': 'subjective',
                 'subjective_type': 'short', 'options': None, 'answer': '合成答案',
                 'grading_points': ['合成要点'], 'difficulty_level': 'normal'}]})]
-        if 'submit_review' in names:
-            if not results:
-                return [('lookup_knowledge_point_definition', {'code': 'SYNTHETIC-DURATION'})]
-            return [('submit_review', {'score': .8, 'feedback': '合成评阅通过',
-                'dimensions': dict(discrimination=.8, clarity=.8, coverage=.8)})]
         if 'find_teaching_tools' in names:
             if not results:
                 return [('find_teaching_tools', {'group': '1'})]
@@ -99,10 +91,9 @@ def main():
                 capture_output=True, text=True, timeout=240)
             if result.returncode:
                 raise RuntimeError(result.stdout + result.stderr)
-            assert len(calls) == 8, len(calls)
+            assert len(calls) == 6, len(calls)
             assert max(len(body['tools']) for body in calls) <= 8
             assert all('render_visual' not in {tool['name'] for tool in body['tools']} for body in calls)
-            assert calls[1]['thinking']['type'] == 'enabled' and calls[1]['output_config']['effort'] == 'high'
             print(next(line for line in result.stdout.splitlines() if line.startswith('RESULT ')))
             print(json.dumps({'native_requests': len(calls), 'max_visible_tools': max(len(body['tools']) for body in calls)}))
     finally:

@@ -8,6 +8,7 @@ import json
 import logging
 from typing import Any, Dict, List
 from django.db import models
+from ai_engine.tool_permissions import set_permitted_tools
 
 logger = logging.getLogger(__name__)
 
@@ -49,17 +50,6 @@ from ai_assistant.services.views.step_formatting import (
     generate_step_label,
     summarize_tool_result,
 )
-
-
-def set_permitted_tools(tool_executor, tools) -> None:
-    """保存意图路由前的用户许可集合及完整参数 Schema。"""
-    definitions = {
-        item['function']['name']: item
-        for item in tools
-        if item.get('function', {}).get('name')
-    }
-    tool_executor._permitted_tool_names = set(definitions)
-    tool_executor._permitted_tool_definitions = definitions
 
 
 class BaseToolExecutor:

@@ -75,7 +75,6 @@ def generate_step_label(tool_name: str, args: dict, *, workbench=None) -> str:
         'run_diagnostic': lambda a: "生成诊断题目" if a.get('mode') == 'generate' else "提交诊断答案",
         'quick_generate': lambda a: f"快速生成{a.get('count', 5)}道题",
         'render_visual': lambda a: f"渲染{a.get('type', '可视化')}",
-        'launch_arc_pipeline': lambda a: "启动 ARC 精修管线",
         'check_pipeline_status': lambda a: "检查管线执行进度",
         'get_workbench_stats': lambda a: "获取题库统计",
         'get_student_detail': lambda a: f"查看「{a.get('student_name', a.get('student_id', '学生'))}」学习数据",

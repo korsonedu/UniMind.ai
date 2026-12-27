@@ -7,7 +7,7 @@ from django.core.management.base import BaseCommand, CommandError
 from django.utils.dateparse import parse_datetime
 from rest_framework.exceptions import APIException
 from ai_assistant.models import ConversationProject
-from ai_assistant.services.state.rsi.rsi_dataset import DECISION_POINTS, build_sdtm_shadow_packet
+from ai_assistant.services.state.rsi.rsi_dataset import DECISION_POINTS, build_sdtm_shadow_packet, ulp_replay
 from ai_assistant.services.state.rsi.teaching_shadow import run_s_offline_replay, run_shadow
 
 
@@ -23,11 +23,11 @@ class Command(BaseCommand):
 
     def add_arguments(self, parser):
         parser.add_argument('--project', type=int, required=True)
-        parser.add_argument('--kind', choices=['G', 'E', 'S'], required=True)
-        source = parser.add_mutually_exclusive_group(required=True)
+        parser.add_argument('--kind', choices=['G', 'E', 'S', 'ULP'], required=True)
+        source = parser.add_mutually_exclusive_group()
         source.add_argument('--packet')
         source.add_argument('--from-sdtm', action='store_true', help='Runs a live G/E temporal holdout or an offline S replay.')
-        parser.add_argument('--cutoff', help='ISO-8601 cutoff with timezone. Required for SDTM G/E.')
+        parser.add_argument('--cutoff', help='ISO-8601 cutoff with timezone. Required for SDTM G/E and ULP.')
         parser.add_argument('--baseline-instruction', help='Required for SDTM G/E.')
         parser.add_argument('--decision-point', choices=DECISION_POINTS)
         parser.add_argument('--target-policy', help='S target policy as JSON or the path to a JSON file.')
@@ -44,11 +44,17 @@ class Command(BaseCommand):
                 raise CommandError('Output already exists; choose a new private report path.')
             kind = options['kind']
             cutoff = None
-            if options['from_sdtm'] and options['cutoff'] is not None:
+            if kind != 'ULP' and not (options['packet'] or options['from_sdtm']):
+                raise CommandError('Select --packet or --from-sdtm.')
+            if (options['from_sdtm'] or kind == 'ULP') and options['cutoff'] is not None:
                 cutoff = parse_datetime(options['cutoff'])
                 if cutoff is None:
                     raise CommandError('Cutoff must be an ISO-8601 datetime with timezone.')
-            if kind == 'S':
+            if kind == 'ULP':
+                if any(options[k] for k in ('packet', 'from_sdtm', 'live_model', 'decision_point', 'target_policy', 'baseline_instruction')):
+                    raise CommandError('Use only --project, --kind ULP, --cutoff and --output for read-only replay.')
+                report = ulp_replay(project, cutoff)
+            elif kind == 'S':
                 if not options['from_sdtm'] or not options['decision_point'] or not options['target_policy'] or options['live_model']:
                     raise CommandError('Use --from-sdtm, --decision-point and --target-policy for offline S replay.')
                 try:

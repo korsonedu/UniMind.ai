@@ -12,14 +12,14 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 from ai_assistant.models import Conversation, ConversationProject, TaskMemoryFrame, TeachingDecisionLog
 from quizzes.models import ExamQuestionResult
 from users.feature_access import has_learning_feature
+from ai_assistant.services.decision.rsi_governance import DECISION_POINTS
 from ai_assistant.services.facts import learning_diagnostics
 from ai_assistant.services.facts.learning_tasks import task_label_source, task_prompt_hash, task_result_snapshot
 from ai_assistant.services.facts.teaching_sidecar import canonical_hash
-from ai_assistant.services.state.prism.prism_memory import accessible
+from ai_assistant.services.state.prism.prism_access import accessible
 from ai_assistant.services.state.rsi import rsi_evidence
 
 TEMPORAL_SPLIT = 'sdtm_temporal_cutoff:'
-DECISION_POINTS = ('recheck_timing', 'method_ranking')
 RANDOMIZED_MODES = {'recheck_timing': 'stratified_random', 'method_ranking': 'bounded_exploration'}
 EXCLUSIONS = ('no_outcome', 'not_randomized', 'disclosed', 'non_independent', 'repeated',
               'unverified_timing', 'source_unavailable')
@@ -45,6 +45,117 @@ def _cutoff(value):
     if not isinstance(value, datetime) or _stamp(value) is None:
         raise ValidationError('cutoff_at 须含明确时区。')
     return value
+
+
+def _criterion_index(project, cutoff):
+    """Match exact standards within a project. A task grade never scores its individual criteria."""
+    from ai_assistant.services.facts.learning_task_evidence import formal_observations
+    from ai_assistant.services.facts.knowledge_checks import verified_knowledge_events
+    from ai_assistant.services.state.ulp import UNIT, verified_submissions
+    from quizzes.services.assessment_policy import grading_standards
+
+    events = project.learning_events.filter(created_at__lte=cutoff).order_by('pk')
+    index = defaultdict(list)
+
+    def add(standard, kind, event, **context):
+        if standard:
+            index[canonical_hash([project.pk, standard])].append(dict(kind=kind, event_id=event.pk, **context))
+
+    for event, unit, review in verified_submissions(project, cutoff):
+        data = event.content
+        ref = dict(unit=data['unit'], material=data['material'], assisted=data['assisted'])
+        for i, check in enumerate(data['checks']):
+            kind = check.get('kind', 'rate')
+            add([kind, data['unit'], data['material'], i], kind, event, correct=check['correct'], **ref)
+        fields = ('evidence', 'decision' if unit is UNIT else 'conditions')
+        for field, standard in zip(fields, unit['rubric']):
+            add(standard, 'report', event, field=field, review_id=review.pk if review else None,
+                verdict=review.content[field] if review else None, **ref)
+
+    versions = set(events.filter(kind='assessment').values_list('content__version_id', flat=True))
+    for version in sorted(versions, key=str):
+        _, verified = formal_observations(project, version, cutoff=cutoff)
+        for event, task, result in verified['events']:
+            snapshot = task.question_snapshot['0' if task.definition else str(result.question_id)]
+            for standard in grading_standards(snapshot, event.content['question_hash']):
+                add(standard, 'formal', event, version_id=version, node=task.node_id,
+                    member=verified['block_tasks'].get(str(task.pk)), label_source=event.content['label_source'],
+                    assistance=task.assistance, mode=task.mode, question_hash=event.content['question_hash'],
+                    mastery_assistance=result.exam.assistance_for_mastery(task))
+    versions = events.filter(kind='progress', content__knowledge_check__isnull=False).values_list(
+        'content__knowledge_check__version_id', flat=True)
+    for version in sorted(set(versions), key=str):
+        for event, probe in verified_knowledge_events(project, version, cutoff=cutoff)['events']:
+            check = event.content['knowledge_check']
+            add(probe.content.get('rubric'), 'probe', event, version_id=version, node=check['node_id'],
+                mode=check['mode'], assistance=check['assistance'], probe_id=probe.pk)
+    return index
+
+
+def ulp_replay(project, cutoff_at):
+    """Observe direct responses only. Never infer exposure, adherence or a causal effect."""
+    from ai_assistant.services.state.ulp import sources_current, teaching_events, teaching_source_scope
+
+    project = authorize(project)
+    cutoff = _cutoff(cutoff_at)
+    criteria = _criterion_index(project, cutoff)
+    rooms = set(Conversation.objects.filter(project=project, user=project.user).values_list('conversation_id', flat=True))
+    rows = []
+    for build in project.knowledge_tree_builds.filter(created_by=project.user, status__in=['COMPLETED', 'STREAMING']):
+        unit = f'ulp-live:{build.pk}:{build.version}'
+        events = teaching_events(project, unit).filter(content__action='teach', created_at__lte=cutoff).select_related('message')
+        ready = set(build.blocks.filter(materialization_status='ready').values_list('pk', flat=True))
+        _, scope = teaching_source_scope(project, build, ready)
+        prior = None
+        reviews = {}
+        for event in events.iterator():
+            data, reply = event.content, event.message
+            turn = data['turn']
+            if turn['block'] not in ready or not sources_current(data.get('source_refs'), scope) or (
+                    reply and (reply.user_id != project.user_id or reply.conversation_id not in rooms
+                               or reply.role != 'assistant' or (reply.metadata.get('ulp') or {}).get('revision') != event.pk)):
+                prior = None
+                continue
+            if prior and data.get('revision') == prior['event_id']:
+                prior['followup'] = data['intent']
+                prior['response_policy_version'] = data.get('policy_version')
+                prior['response_check'] = data.get('content_check')
+                observation = data.get('observation') or {}
+                if (data['intent'] == 'reply' and data['block'] == prior['block']
+                        and data.get('version_id') == prior['version_id'] and observation.get('quote')):
+                    prior.update(response_id=event.pk, condition=observation['condition'], result=observation['result'])
+                    submitted = _stamp(data.get('submitted_at'))
+                    shown = _stamp(prior['presented_at'])
+                    prior['verified_response'] = bool(
+                        shown and submitted and shown <= submitted <= event.created_at
+                        and prior['has_prompt'] and prior['policy_version'] and prior['module'] == 'verify'
+                        and prior['response_policy_version'] and prior['response_check'] == 'passed'
+                        and data.get('criterion_status') == 'valid' and prior['aid'] == 'none' and observation.get('checked')
+                        and observation['condition'] == 'no_in_app_hint' and observation['result'] in ('progress', 'gap'))
+                    review = data.get('review')
+                    if review and review.get('block') == prior['block'] and review.get('last_at'):
+                        reviews[prior['version_id'], prior['block'], review['last_at']] = event.pk
+            receipt = (reply.metadata.get('ulp_presentation') or {}) if reply else {}
+            shown = _stamp(receipt.get('presented_at'))
+            prior = {'event_id': event.pk, 'unit': unit, 'version_id': data.get('version_id'),
+                     'policy_version': data.get('policy_version'), 'block': turn['block'], 'node': turn.get('node'),
+                     'module': turn['module'], 'aid': turn.get('aid'), 'has_prompt': bool(turn.get('prompt')),
+                     'content_check': data.get('content_check'),
+                     'presented_at': shown.isoformat() if shown and event.created_at <= shown <= cutoff else None,
+                     'followup': None, 'verified_response': False}
+            if turn['module'] == 'verify' and turn.get('criterion'):
+                prior['criterion_id'] = canonical_hash([project.pk, turn['criterion']])
+            if turn.get('recheck_of'):
+                prior['recheck_of_response'] = reviews.get((prior['version_id'], prior['block'], turn['recheck_of']))
+            rows.append(prior)
+    for row in rows:
+        if 'criterion_id' in row:
+            criteria[row['criterion_id']].append(dict(kind='verify', event_id=row['event_id'], unit=row['unit'],
+                version_id=row['version_id'], node=row['node'], block=row['block'],
+                response_id=row.get('response_id'), verified_response=row['verified_response']))
+    return {'project': project.pk, 'cutoff': cutoff.isoformat(), 'rows': rows, 'candidate_activation': False,
+            'criterion_index': dict(criteria),
+            'notice': '标准相同仅供追溯，不表示能力等价或逐项得分。图谱仅含当前可核实的版本。回执仅表明进入可见区域。无后续记录不代表退出。无应用内提示不证明独立完成或教学增益。'}
 
 
 def _frame(project, cutoff_at):
@@ -202,7 +313,7 @@ def _recheck_reward(project, log, completed):
         return None, 'unverified_timing'
     if str(task.pk) in learning_diagnostics.excluded_tasks(learning_diagnostics.read_sources(project, {str(task.pk)})):
         return None, 'disclosed'
-    if task.assistance != 'independent':
+    if result.exam.assistance_for_mastery(task) != 'independent':
         return None, 'non_independent'
     try:
         anchor = objective_anchor(task, result)

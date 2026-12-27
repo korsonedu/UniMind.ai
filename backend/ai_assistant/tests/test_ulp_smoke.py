@@ -43,6 +43,9 @@ class UnitSmoke(APITestCase):
         self.assertEqual(self.state['next']['module'], 'contrast')
         self.act('submit', report='二稿', answers=['18', '0'], self_reported='independent')
         self.assertEqual(self.state['next']['module'], 'transfer')
+        first, revised = self.client.get(self.url).data['attempts']
+        self.assertEqual(revised['previous'], first['id'])
+        self.assertTrue(revised['assisted'])
         self.state = self.client.get(self.url + '?material=1').data
         self.assertTrue(self.state['report_first'])
         self.act('seal', report='总量与人数变化方向不同')
@@ -75,9 +78,15 @@ class UnitSmoke(APITestCase):
         self.assertFalse(self.state['attempts'][0]['checks'][0]['correct'])
         self.act('submit', chunk=chunk.pk, report='样本较小', answers=['三十人'])
         self.assertEqual(self.state['next']['module'], 'verify')
+        from ai_assistant.services.state.rsi.rsi_dataset import ulp_replay
+        index = ulp_replay(self.project, timezone.now())['criterion_index']
+        quotes = [ref for refs in index.values() for ref in refs if ref['kind'] == 'quote']
+        self.assertEqual([ref['correct'] for ref in quotes], [False, True])
+        self.assertNotIn('三十人', str(index))
         chunk.content = '换版'
         chunk.save()
         self.assertEqual(self.client.get(url).data['attempts'], [])
+        self.assertEqual(ulp_replay(self.project, timezone.now())['criterion_index'], {})
         source.is_selected = False
         source.save()
         self.assertEqual(self.client.get(url).status_code, 404)
@@ -130,6 +139,16 @@ class UnitSmoke(APITestCase):
         self.assertEqual(first['review']['earlier']['note'], '核对可比条件')
         self.assertEqual(first['review']['note'], '建议可行')
         self.assertIsNone(second['review'])
+        from ai_assistant.services.state.rsi.rsi_dataset import ulp_replay
+        from ai_assistant.services.decision.ulp import next_activity
+        self.assertEqual(next_activity(first['checks'], None, first['review'])['module'], 'contrast')
+        passed = {'evidence': 'pass', 'decision': 'pass'}
+        self.assertEqual(next_activity(first['checks'], None, passed)['module'], 'transfer')
+        self.assertEqual(next_activity(first['checks'], False, passed)['module'], 'complete')
+        index = ulp_replay(self.project, timezone.now())['criterion_index']
+        decisions = [ref for refs in index.values() for ref in refs if ref.get('field') == 'decision']
+        self.assertEqual([(row['event_id'], row['verdict']) for row in decisions],
+                         [(first['id'], 'pass'), (second['id'], None)])
 
 
 class GraphTeachingSmoke(APITestCase):
@@ -476,7 +495,9 @@ class GraphTeachingSmoke(APITestCase):
         self.assertEqual(evidence['observation']['result'], 'progress')
         self.assertEqual(evidence['observation']['condition'], 'assisted')
         self.assertEqual(evidence['previous_check']['source_refs'], state['source_refs'])
-        self.assertEqual(teaching_progress(project, build.pk, None)[block]['ulp'], 'applied')
+        progress = teaching_progress(project, build.pk, None)[block]
+        self.assertEqual(progress['ulp'], 'applied')
+        self.assertEqual(progress['ulp_observation']['event_id'], attempt.pk)
         source.is_selected = False
         source.save(update_fields=['is_selected'])
         state = teaching_state(project, build.pk)
@@ -580,6 +601,10 @@ class GraphTeachingSmoke(APITestCase):
         event = project.learning_events.create(kind='ulp_activity', content=dict(
             action='teach', intent='reply', text='继续', unit=unit, block=old, turn=draft,
             review=dict(block=old, due_at=due.isoformat(), criterion='复查标准', prompt='旧题')))
+        from ai_assistant.services.state.ulp import teaching_progress
+        progress = teaching_progress(project, build.pk, None)
+        self.assertEqual(progress[current]['ulp_resume'], {'unit': unit, 'revision': event.pk})
+        self.assertNotIn('ulp_resume', progress.get(old, {}))
         url = f'/api/ai/projects/{project.pk}/learning/ulp/teach/{build.pk}/'
         with patch('ai_assistant.services.decision.ulp.timezone.now', return_value=due + timedelta(days=1)), \
                 patch('users.learning.reserve_ai_call') as reserve:

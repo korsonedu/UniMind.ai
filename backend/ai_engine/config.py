@@ -219,8 +219,6 @@ _TASK_MODEL_MAP = {
     # ── Question generation pipeline ──
     'pipeline.author':    ('AI_MODEL_GENERATE_AUTHOR',    'fast'),
     'quizzes.bulk_generate': ('AI_MODEL_GENERATE_AUTHOR', 'fast'),
-    'pipeline.reviewer':  ('AI_MODEL_GENERATE_REVIEWER',  'pro'),
-    'pipeline.author_revise': ('AI_MODEL_GENERATE_AUTHOR', 'fast'),
     'pipeline.classifier':('AI_MODEL_GENERATE_CLASSIFIER', 'fast'),
     # ── Knowledge tree generation ──
     'generate_knowledge_tree': ('AI_MODEL_GENERATE_KNOWLEDGE_TREE', 'pro'),
@@ -261,9 +259,7 @@ _TASK_THINKING = {
     'assistant.prism_complete': 'low',
     'memory.analyze_profile': 'low',
     'pipeline.author': 'medium',
-    'pipeline.author_revise': 'medium',
     'quizzes.bulk_generate': 'medium',
-    'pipeline.reviewer': 'high',
     'quizzes.single_pipeline.reviewer': 'high',
     'quizzes.grade': 'high',
     'quizzes.misconception_diagnosis': 'high',

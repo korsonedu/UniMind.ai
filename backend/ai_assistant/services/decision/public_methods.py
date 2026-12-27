@@ -6,6 +6,7 @@ from rest_framework import serializers
 from rest_framework.exceptions import ValidationError
 
 from ai_assistant.models import TaskMemoryProgram
+from ai_assistant.services.facts.canonical_json import canonical_hash as digest
 
 FAMILY = 'unimind-teaching-v1'
 
@@ -30,7 +31,6 @@ class Method(serializers.Serializer):
 
 def publish_method(spec, *, request_key, project_id=None):
     """Trusted server publication only; no student text promotion or public API."""
-    from ai_assistant.services.state.sdtm.task_memory_store import digest
     parser = Method(data=spec)
     parser.is_valid(raise_exception=True)
     if set(spec['requires']) - set(Conditions().fields):
@@ -50,7 +50,6 @@ def publish_method(spec, *, request_key, project_id=None):
 
 
 def catalogue(project_id=None):
-    from ai_assistant.services.state.sdtm.task_memory_store import digest
     scope = Q(definition__project_id__isnull=True)
     if project_id is not None:
         scope |= Q(definition__project_id=project_id)
@@ -68,7 +67,6 @@ def catalogue(project_id=None):
 
 def validate_catalogue(versions):
     """Retirement affects new routing; deleted or altered sources deny historical replay."""
-    from ai_assistant.services.state.sdtm.task_memory_store import digest
     rows = {row.pk: row for row in TaskMemoryProgram.objects.filter(
         pk__in=[version['id'] for version in versions], definition__family=FAMILY)}
     if any(version['id'] not in rows or rows[version['id']].digest != version['digest']

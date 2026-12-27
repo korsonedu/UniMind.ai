@@ -1,5 +1,7 @@
 import { skipToken, useQuery } from '@tanstack/react-query';
-import { getKnowledgeBuildDetail } from '@/lib/knowledgeBuilderApi';
+import type { KnowledgeTreeBuildDetail } from '@/types/knowledgeBuilder';
+import { isInterestLearning } from '@/lib/learningPolicy';
+import { getBuildRetention, getKnowledgeBuildDetail } from '@/lib/knowledgeBuilderApi';
 import type { ProjectLearning } from '@/lib/projectLearning';
 import { queryKeys } from '@/lib/queryKeys';
 
@@ -19,6 +21,16 @@ export function useProjectKnowledgeBuild(buildId?: string, poll = true) {
   });
 }
 
+export function useGraphReview(userId: number | undefined, tree?: KnowledgeTreeBuildDetail) {
+  const buildId = tree && !isInterestLearning(tree) ? tree.id : undefined;
+  const retention = useQuery({
+    queryKey: queryKeys.knowledgeBuilder.retention(userId, buildId ?? ''),
+    queryFn: buildId ? ({ signal }) => getBuildRetention(buildId, signal) : skipToken,
+    staleTime: 0,
+  });
+  return { blockRetention: retention.data?.blocks, assessmentDueBlockIds: new Set(retention.data?.assessment_due_block_ids) };
+}
+
 export function getProjectGraphState(knowledge: ProjectLearning['knowledge'], stages: ProjectLearning['plan']['stages']) {
   const stageByNode = new Map(stages?.flatMap(stage => stage.knowledge_nodes?.map(id => [id, stage] as const) ?? []));
   const targets = new Set(knowledge?.path?.targets);
@@ -29,7 +41,7 @@ export function getProjectGraphState(knowledge: ProjectLearning['knowledge'], st
   for (const node of knowledge?.nodes ?? []) {
     const stage = stageByNode.get(node.id);
     for (const blockId of node.builder_block_ids ?? []) {
-      blockProgress[blockId] = node.learning_status ?? 'unassessed';
+      blockProgress[blockId] = node.block_status?.[blockId] ?? node.learning_status ?? 'unassessed';
       if (stage) {
         stageByBlock.set(blockId, stage.id);
         stageTitleByBlock.set(blockId, stage.title);

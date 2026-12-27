@@ -64,14 +64,14 @@ def project_stage_progress(project):
         return {}
 
     from .micro_lesson_service import cached_citations_visible, collect_atom_alignments
-    from .views import _visible_builds
+    from .build_state import visible_builds
 
-    visible_builds = _visible_builds(project.user).filter(
+    accessible = visible_builds(project.user).filter(
         status__in=(KnowledgeTreeBuild.Status.COMPLETED, KnowledgeTreeBuild.Status.STREAMING),
     )
     block_ids = {review['block_id'] for review in reviews} | {lesson.get('block_id') for lesson in lessons}
     assignments = BlockStepAtom.objects.filter(
-        step__block_id__in=block_ids, step__block__build__in=visible_builds,
+        step__block_id__in=block_ids, step__block__build__in=accessible,
     ).select_related('step__block__build', 'atom').defer('step__block__build__checkpoint')
     core_atoms = defaultdict(set)
     assignment_by_atom = {}
@@ -120,23 +120,22 @@ def project_stage_progress(project):
         progress[block_id] = result
     if assessment_reviews:
         candidates = LearningBlock.objects.filter(
-            build__in=visible_builds, pk__in=[review['block_id'] for review in assessment_reviews],
+            build__in=accessible, pk__in=[review['block_id'] for review in assessment_reviews],
         ).select_related('build').only('pk', 'build__requirements')
         visible_ids = {block.pk for block in candidates if not block.build.is_interest_learning}
         for review in assessment_reviews:
             block_id = review['block_id']
             current = progress.get(block_id, {})
-            if block_id not in visible_ids or current.get('status') == 'mastered':
+            if block_id not in visible_ids:
                 continue
-            if review.get('mastered_at'):
+            # Completing one review cannot settle a different, still scheduled check.
+            if review.get('mastered_at') and not current.get('review_due_at'):
                 progress[block_id] = {'status': 'mastered'}
                 continue
-            due_at = parse_datetime(review['due_at'])
-            status = 'due' if now >= due_at or current.get('status') == 'due' else 'initial'
-            result = {'status': status, 'review_due_at': min(review['due_at'], current.get('review_due_at', review['due_at']))}
-            if 'review_atom_id' in current:
-                result['review_atom_id'] = current['review_atom_id']
-            progress[block_id] = result
+            due_at = min(parse_datetime(value) for value in (
+                current.get('review_due_at'), None if review.get('mastered_at') else review['due_at']) if value)
+            progress[block_id] = {**current, 'status': 'due' if now >= due_at else 'initial',
+                                  'review_due_at': due_at.isoformat()}
     for block_id, step_ids in _completed_steps(lessons, assignment_by_atom).items():
         progress.setdefault(block_id, {'status': 'partial'})['completed_step_ids'] = sorted(step_ids)
     # Keep old review records intact, but do not surface them as interest-course mastery.

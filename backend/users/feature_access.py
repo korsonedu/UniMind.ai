@@ -24,6 +24,10 @@ def has_learning_feature(user, feature):
     return feature in learning_features(user)
 
 
+def can_use_learning_context(user):
+    return has_learning_feature(user, 'full.report')
+
+
 def request_feature(request):
     path = request.path
     for prefix, feature in (

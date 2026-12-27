@@ -4,10 +4,10 @@ import json
 
 def project_view(source, estimates, threshold):
     from ai_assistant.services.decision.public_methods import route
-    from ai_assistant.services.decision.method_adoption import render_history
+    from .method_history import render_history
     history = {}
     if 'task_replies' in source:
-        from ai_assistant.services.decision.method_adoption import render_task_replies
+        from .method_history import render_task_replies
         task_id = source['project']['focus_task_id'] or next((task['id'] for task in source['tasks']
             if task['is_current'] and task['status'] != 'completed'), None)
         if task_id is None and source['task_replies']['links']:
@@ -58,9 +58,8 @@ def packet_from_parts(project,facts,tasks,recent,completed,estimates,threshold):
 def project_source(project, *, now=None):
     from ai_assistant.models import AIChatMessage,Conversation,ProjectLearning
     from ai_assistant.services.learning_continuity import formal_observations
-    from ai_assistant.services.prism_memory import accessible
+    from ai_assistant.services.state.prism.prism_access import accessible
     from django.contrib.auth import get_user_model
-    from django.db.models import Q
     from rest_framework.exceptions import PermissionDenied
     current_user=get_user_model().objects.filter(pk=project.user_id,is_active=True).first()
     if current_user is None:raise PermissionDenied('Inactive learner')
@@ -78,16 +77,16 @@ def project_source(project, *, now=None):
         try:sync_task_result(result)
         except (PermissionDenied,ValidationError):continue
     observations,verified,continuity=formal_observations(project,version)
-    from ai_assistant.services.learning_knowledge import verified_knowledge_events
+    from ai_assistant.services.facts.knowledge_checks import verified_knowledge_events
     conversations_checked=[]
     if version is not None:
-        for event,probe in verified_knowledge_events(project,version)['events']:
+        for event,probe in verified_knowledge_events(project,version,cutoff=now)['events']:
             conversations_checked.append({**event.content['knowledge_check'], 'event_id':event.pk,
                 'message_id':event.message_id, 'probe_message_id':probe.message_id,
                 'conversation_id':str(event.message.conversation_id), 'source':event.message.content,
                 'at':event.created_at.isoformat(), 'evidence_type':'conversation'})
     conversations=Conversation.objects.filter(project=project,user_id=project.user_id).values('conversation_id')
-    from ai_assistant.services.decision.method_adoption import task_reply_source
+    from .method_history import task_reply_source
     task_replies=task_reply_source(project)
     artifact_replies={row['reply_id'] for row in task_replies['links']}
     replies=[]
@@ -102,32 +101,35 @@ def project_source(project, *, now=None):
             replies.append({'question_id':question.pk,'reply_id':answer.pk,'question':question.content,
                             'reply':answer.content,'occurred_at':turn.get('completed_at')})
     from ai_assistant.services.learning_tasks import task_states
-    from ai_assistant.services.memory_core import fact_snapshot
-    tasks=task_states(project,state,scope=continuity)
-    focus=project.learning_events.filter(kind='focus',content__version_id=version).first()
-    progress=project.learning_events.filter(kind='progress',content__stage=state.current_stage).filter(
-        Q(content__mainline=True)|Q(content__mainline__isnull=True)).first()
+    from .fact_evidence import fact_snapshot
+    from ai_assistant.services.facts.learning_receipts import confirmed_mainline
+    from ai_assistant.services.facts.learning_tasks import available_project_tasks
+    available = available_project_tasks(project)
+    tasks=task_states(project,state,scope=continuity, available_tasks=available)
+    focus_id, progress_at, _ = confirmed_mainline(project, state, available)
     source={'tasks':tasks,'task_replies':task_replies,'facts':fact_snapshot(project.user,project=project,now=now),'project':{'id':project.pk,'owner':project.user_id,'status':state.status,
             'plan':state.plan,'current_stage':state.current_stage,'revision':state.revision,
             'next_action':state.next_action,'pending_plan':state.pending_plan,'resources':state.resources,
             'followup_at':state.followup_at,'resume_at':state.resume_at,'feedback':state.feedback,
-            'focus_task_id':focus.content.get('task_id') if focus else None,
-            'progress_at':progress.created_at if progress else None},'observations':observations,
+            'focus_task_id':focus_id,
+            'progress_at':progress_at},'observations':observations,
             'conversation_observations':conversations_checked,'replies':replies}
+    if verified['block_tasks']:
+        source['project']['block_tasks'] = verified['block_tasks']
     source['project']['readout_schema']='task-episodes-v1'
     if continuity is not None:
         source['evidence_continuity']=continuity
         source['project']['task_scope_schema']='exact-definition-v1'
     from ai_assistant.services.decision.public_methods import catalogue
-    from ai_assistant.services.state.knowledge.learning_knowledge import owned_version, closure
+    from ai_assistant.services.state.knowledge.knowledge_path import owned_version, closure
     source['public_methods']=catalogue(project.pk)
-    from ai_assistant.services.decision.method_adoption import history_source
+    from .method_history import history_source
     from ai_assistant.services.facts import learning_diagnostics
     support = None
     if learning_diagnostics.active():
         from ai_assistant.models import TaskMemoryObject
         relevant_tasks = {task['id'] for task in tasks if task['is_current'] and task['status'] == 'ready'}
-        relevant_tasks.update(row['task_id'] for row in observations)
+        relevant_tasks.update(task for row in observations for task in learning_diagnostics.observation_tasks(row))
         relevant_tasks.update(str(pk) for pk in TaskMemoryObject.objects.filter(
             project=project, owner_id=project.user_id, kind='method_use').values_list('task_id', flat=True))
         support = learning_diagnostics.read_sources(project, relevant_tasks, now=now)

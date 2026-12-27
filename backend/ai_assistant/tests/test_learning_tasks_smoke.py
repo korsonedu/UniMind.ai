@@ -1,14 +1,16 @@
 from unittest.mock import patch
 
 from django.test import override_settings
+from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.test import APITestCase
 
 from ai_assistant.models import (ConversationProject, LearningKnowledgeMap, LearningKnowledgeVersion,
     ProjectLearning, ProjectLearningEvent, ProjectLearningTask)
 from ai_assistant.services.learning_tasks import create_task, task_data
+from ai_assistant.services.state.sdtm.assessment_memory import graded_results_at, read_mastery_attempts
 from quizzes.ai_workflow import run_exam_grading
-from quizzes.models import Question, QuizExam, UserQuestionStatus
+from quizzes.models import KnowledgePoint, Question, QuizExam, UserQuestionStatus
 from users.models import User
 
 
@@ -30,7 +32,8 @@ class LearningTasksSmoke(APITestCase):
             'title': '认识输入', 'instructions': '选择输入对应的名称。', 'question_ids': [self.question.pk], 'mode': 'apply'}
         self.client.force_authenticate(self.user)
         for target in ('users.feature_access.has_learning_feature', 'quizzes.ai_workflow.has_learning_feature',
-                       'ai_assistant.services.learning_tasks.has_learning_feature'):
+                       'ai_assistant.services.learning_tasks.has_learning_feature',
+                       'ai_assistant.services.learning_task_evidence.has_learning_feature'):
             allowed = patch(target, return_value=True)
             allowed.start()
             self.addCleanup(allowed.stop)
@@ -67,7 +70,81 @@ class LearningTasksSmoke(APITestCase):
         self.assertEqual(event.content['label_source'], 'objective_answer_key')
         self.assertEqual(event.content['outcome'], 'success')
         self.assertEqual(UserQuestionStatus.objects.get(user=self.user, question=self.question).reps, 1)
+        from quizzes.memorix.snapshot_trainer import _load_institution_sequences
+        self.question.knowledge_point = KnowledgePoint.objects.create(name='后加的考点', level='kp')
+        self.question.save(update_fields=['knowledge_point'])
+        now = timezone.now()
+        attempt, = read_mastery_attempts(self.user, as_of=now)
+        self.assertEqual(attempt.knowledge_point_ids, ())
+        self.assertEqual(_load_institution_sequences(None, now)[self.user.pk][0][1], (f'q:{self.question.pk}',))
         self.assertEqual(self.submit(learning_task_id=None).status_code, 400)
+
+    def test_assisted_grade_is_weighted_only_in_personal_history(self):
+        extra = KnowledgePoint.objects.create(name='函数定义域', level='kp')
+        self.question.additional_knowledge_points.add(extra)
+        response = self.submit(assistance='hint')
+        self.question.additional_knowledge_points.clear()
+        with patch('quizzes.ai_workflow._queue_experience_verification'), self.captureOnCommitCallbacks(execute=True):
+            run_exam_grading(self.user.pk, response.data['exam_id'])
+        event = ProjectLearningEvent.objects.get(kind='assessment')
+        self.assertEqual((event.content['assistance'], event.content['outcome']), ('hint', 'success'))
+        self.assertFalse(UserQuestionStatus.objects.filter(user=self.user).exists())
+        now = timezone.now()
+        attempt, = read_mastery_attempts(self.user, as_of=now)
+        self.assertEqual(attempt.assistance, 'hint')
+        self.assertFalse(graded_results_at(now).exists())
+        self.assertEqual(attempt.knowledge_point_ids, (extra.pk,))
+        self.task.delete()
+        self.assertFalse(graded_results_at(now).exists())
+
+    def test_certified_help_overrides_independent_for_mastery_only(self):
+        with patch('ai_assistant.services.facts.learning_diagnostics.read_sources',
+                   return_value={str(self.task.pk): {'deliveries': {'hint': {}}}}):
+            response = self.submit()
+        self.assertEqual(self.submit().data['exam_id'], response.data['exam_id'])
+        with patch('quizzes.ai_workflow._queue_experience_verification'), self.captureOnCommitCallbacks(execute=True):
+            run_exam_grading(self.user.pk, response.data['exam_id'])
+        self.assertEqual(ProjectLearningEvent.objects.get(kind='assessment').content['assistance'], 'independent')
+        from ai_assistant.services.facts.learning_task_evidence import formal_observations
+        rows, _ = formal_observations(self.project, self.version.pk)
+        self.assertEqual(rows[0]['assistance'], 'unknown')
+        self.assertFalse(UserQuestionStatus.objects.filter(user=self.user).exists())
+        self.assertEqual(read_mastery_attempts(self.user, as_of=timezone.now()), [])
+
+    def test_historical_round_keeps_each_rubric_and_deduplicates_across_versions(self):
+        from ai_assistant.services.facts.learning_tasks import task_states
+        from ai_assistant.services.state.knowledge.learning_continuity import formal_observations
+        self.version.snapshot['nodes'][0]['prerequisites'] = []
+        self.version.save(update_fields=['snapshot'])
+
+        def round_for(version, prompt):
+            self.state.plan['knowledge_path']['version_id'] = version.pk
+            self.state.save(update_fields=['plan'])
+            tasks = [create_task(self.project, {**self.arguments, 'version_id': version.pk, 'question_ids': [],
+                'definition': {'prompt': text, 'response_type': 'objective', 'reference_answer': 'A',
+                               'options': {'A': '自变量', 'B': '函数值'}, 'criteria': ['按标准答案比对。']}})
+                     for text in ('函数输入称为什么？', prompt)]
+            self.project.learning_events.create(kind='block_assessment', content={
+                'version_id': version.pk, 'node_id': 'domain', 'block_id': 7,
+                'items': [{'task_id': str(task.pk), 'membership_type': 'core'} for task in tasks]})
+            for task in reversed(tasks):
+                self.task = task
+                response = self.submit(answers=[{'question_id': 0, 'answer': 'A'}])
+                with patch('quizzes.ai_workflow._queue_experience_verification'), self.captureOnCommitCallbacks(execute=True):
+                    run_exam_grading(self.user.pk, response.data['exam_id'])
+
+        round_for(self.version, '函数中哪些量作为输入？')
+        new = LearningKnowledgeVersion.objects.create(knowledge_map=self.version.knowledge_map,
+            revision=2, snapshot=self.version.snapshot)
+        round_for(new, '哪一个量可以独立变化？')
+        rows, verified, _ = formal_observations(self.project, new.pk)
+        self.assertEqual((len(verified['events']), verified['repeated_questions']), (4, 1))
+        row, = rows
+        self.assertEqual(row['version_id'], self.version.pk)
+        self.assertTrue(row['question'].startswith('函数输入称为什么？'))
+        self.assertIn('第2题', row['rubric'])
+        summaries = [t['summary'] for t in task_states(self.project, self.state) if t['summary']]
+        self.assertEqual({summary['label_source'] for summary in summaries}, {'objective_answer_key'})
 
     def test_snapshot_scope_ownership_and_active_plan(self):
         with patch('ai_assistant.services.learning_tasks.has_learning_feature', return_value=False):

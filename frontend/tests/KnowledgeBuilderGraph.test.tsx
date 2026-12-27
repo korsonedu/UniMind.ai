@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FullscreenBlock, KnowledgeBuilderGraph } from '@/components/KnowledgeBuilderGraph';
@@ -36,6 +37,13 @@ afterEach(() => {
 });
 
 describe('知识图谱的知识块对话入口', () => {
+  it('带学变式、历史进度和复查日程可以并存', () => {
+    render(<QueryClientProvider client={new QueryClient()}><KnowledgeBuilderGraph tree={tree} stageProgress={{ 10: {
+      status: 'initial', completed_step_ids: [101], ulp: 'applied', ulp_review_due: true,
+    } }} /></QueryClientProvider>);
+    expect(screen.getByRole('button', { name: /债券久期.*已完成变式.*初通完成.*待复查/ })).toBeTruthy();
+  });
+
   it('保留块内连线，并直接显示由块间接口指定的先修知识点', () => {
     const makeAtom = (id: number, code: string, name: string): TreeAtomPoint => ({
       id, module: 1, code, name, goal_statement: '', parent_path: '', goal_type: '', granularity_minutes: 5,

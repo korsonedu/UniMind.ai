@@ -16,6 +16,7 @@ from rest_framework.exceptions import NotFound, PermissionDenied, ValidationErro
 from ai_assistant.models import (
     AIChatMessage, Conversation, LearningKnowledgeVersion, ProjectLearning, ProjectLearningEvent,
 )
+from ai_assistant.services.facts.learning_receipts import independent_request
 from courses.access import visible_courses
 from courses.models import VideoProgress
 from users.feature_access import has_learning_feature
@@ -172,13 +173,6 @@ def _project_scope(project, learner, state, visible, messages):
     courses = visible.filter(Q(pk__in=course_ids) | Q(pk__in=attached_ids) |
                              Q(pk__in=links.filter(course__isnull=False).values('course_id')))
     return rooms, messages, courses
-
-
-def independent_request(metadata):
-    # Only a native, text-only request can stand on its own when the answer loses a source.
-    return bool(metadata.get('runtime_request_id')) and metadata.keys() <= {
-        'runtime_request_id', 'trace_id', 'ui_language', 'rsi_sidecar', 'rsi_observations',
-    }
 
 
 def _readable_history(messages, visible, courses, current_message, include_practice):

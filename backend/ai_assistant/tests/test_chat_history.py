@@ -61,10 +61,6 @@ def test_process_chat_keeps_earlier_repeated_message(monkeypatch, user):
         }
 
     monkeypatch.setattr(
-        "ai_assistant.views.add_project_context",
-        lambda user, conversation_id, history: history,
-    )
-    monkeypatch.setattr(
         "ai_assistant.services.memory_service.build_memory_context",
         lambda *args, **kwargs: ("", ""),
     )

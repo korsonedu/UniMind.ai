@@ -97,6 +97,8 @@ def task_item(task, detail=False):
         result.pop('result', None)
         result['payload'] = {key: (task.payload or {}).get(key) for key in
             ('kind', 'current_stage', 'status_text', 'conversation_id', 'stages')}
+        if not result['payload']['kind'] and (task.payload or {}).get('kp_ids') and not task.payload.get('bulk_mode'):
+            result['payload']['kind'] = 'arc'
     return result
 
 
@@ -223,48 +225,17 @@ def request_key(data):
 
 
 def create_task(request, data, kind, payload, title):
-    actor = locked_actor(request)
+    locked_actor(request)
     key = request_key(data)
     existing = scoped(ContentPipelineTask).filter(created_by=request.user, request_id=key).first()
-    if existing and existing.payload.get('arc_confirmation'):
-        _confirm_arc_authority(actor, data)
-        if (kind != 'arc' or (data.get('source_task_id') and
-                identity(data, 'source_task_id') != existing.payload['arc_confirmation'])
-                or any(existing.payload.get(field) != value for field, value in arc_parameters(data).items())):
-            raise serializers.ValidationError('精修参数已改变，请按原草稿确认。')
-        if existing.status == 'cancelled':
-            raise serializers.ValidationError('原精修草稿已取消，请重新准备。')
-        if existing.status != 'draft':
-            request.backoffice_no_change = True
-            return task_item(existing, True)
-        if existing.payload.get('requires_ulr') and not ulr_enabled():
-            raise serializers.ValidationError('这份精修草稿需要 ULR，请在该运行配置恢复后确认。')
-        task = existing
-        if ulr_enabled():
-            task.payload['requires_ulr'] = True
-        task.status = 'pending'
-        task.save(update_fields=['payload', 'status', 'updated_at'])
-    elif existing:
+    if existing:
         request.backoffice_no_change = True
         return task_item(existing, True)
-    else:
-        if kind == 'arc' and payload.get('arc_confirmation'):
-            _confirm_arc_authority(actor, data)
-        elif kind == 'arc' and ulr_enabled() and (
-                'source_task_id' in data or data.get('confirmed') is True):
-            _confirm_arc_authority(actor, data)
-            source_id = identity(data, 'source_task_id')
-            parameters = arc_parameters(data)
-            confirmations = _saved_chat_confirmations(actor, source_id, content_institution(required=True))
-            if not any(item['type'] == 'arc' and item['payload']['request_id'] == key
-                       and arc_parameters(item['payload']) == parameters for item in confirmations):
-                raise serializers.ValidationError('精修参数已改变，请按原草稿确认。')
-            payload = {**parameters, 'arc_confirmation': source_id}
-        if ulr_enabled():
-            payload = {**payload, 'requires_ulr': True}
-        task = ContentPipelineTask.objects.create(created_by=request.user, institution=content_institution(required=True),
-            task_type='ai_generate' if kind in ['quick', 'arc', 'bulk', 'parse'] else 'other',
-            title=title[:200], status='pending', payload={'kind': kind, **payload}, request_id=key)
+    if ulr_enabled():
+        payload = {**payload, 'requires_ulr': True}
+    task = ContentPipelineTask.objects.create(created_by=request.user, institution=content_institution(required=True),
+        task_type='ai_generate' if kind in ['quick', 'bulk', 'parse'] else 'other',
+        title=title[:200], status='pending', payload={'kind': kind, **payload}, request_id=key)
     enqueue_teaching_task(task)
     return task_item(task, True)
 
@@ -297,7 +268,7 @@ def generation_parameters(data, kind):
 
 
 def launch(request, data):
-    kind = serializers.ChoiceField(choices=['quick', 'arc', 'bulk', 'parse']).run_validation(data.get('kind', 'quick'))
+    kind = serializers.ChoiceField(choices=['quick', 'bulk', 'parse']).run_validation(data.get('kind', 'quick'))
     if kind == 'parse':
         if not parse_enabled():
             raise serializers.ValidationError('教研解析尚未开通，可继续人工录入题目。')
@@ -322,7 +293,7 @@ def launch(request, data):
             raise serializers.ValidationError('该学科在科晟内容范围内没有考点。')
     else:
         payload['kp_ids'] = validate_kps(data.get('kp_ids'))
-    return create_task(request, data, kind, payload, str(data.get('title') or {'quick': '快速出题', 'arc': 'ARC 精修', 'bulk': '批量初始化'}[kind]))
+    return create_task(request, data, kind, payload, str(data.get('title') or {'quick': '快速出题', 'bulk': '批量初始化'}[kind]))
 
 
 def distribution(value, choices):
@@ -340,29 +311,6 @@ def validate_kps(value):
     if scoped(KnowledgePoint).filter(pk__in=set(ids), level='kp').count() != len(set(ids)):
         raise serializers.ValidationError('考点不在科晟内容范围内。')
     return list(dict.fromkeys(ids))
-
-
-def arc_parameters(data):
-    parameters = generation_parameters(data, 'arc')
-    ids = validate_kps(data.get('kp_ids'))
-    per_point, remainder = divmod(parameters['count'], len(ids))
-    declared = serializers.IntegerField(min_value=1, max_value=10).run_validation(data.get('questions_per_kp', per_point))
-    if remainder or not 1 <= per_point <= 10 or declared != per_point:
-        raise serializers.ValidationError('精修草稿须为每个考点指定相同题量，每个考点 1 至 10 题。')
-    return {**parameters, 'kp_ids': ids, 'questions_per_kp': per_point}
-
-
-def save_arc_draft(source, preview):
-    ContentPipelineTask.objects.create(created_by_id=source.created_by_id, institution_id=source.institution_id,
-        task_type='ai_generate', title='ARC 精修', status='draft', request_id=preview['request_id'],
-        payload={'kind': 'arc', 'arc_confirmation': source.pk, 'requires_ulr': True, **arc_parameters(preview)})
-
-
-def _confirm_arc_authority(actor, data):
-    from users.permissions import is_platform_admin
-    require_confirmation(data)
-    if not is_platform_admin(actor):
-        raise serializers.ValidationError('管理员权限已变化，请重新登录。')
 
 
 def _saved_chat_confirmations(user, source_id, scope):
@@ -438,6 +386,8 @@ def review(request, data):
 
 def retry(request, data):
     source = task_object(request, data, lock=True)
+    if source.payload.get('kind') == 'arc':
+        raise serializers.ValidationError('精修任务已下线，可查看历史结果。')
     if source.payload.get('kind') == 'report':
         raise serializers.ValidationError('学情报告生成已下线，可查看历史结果。')
     if source.payload.get('legacy_review_reference'):
@@ -471,9 +421,8 @@ def retry(request, data):
     if payload.get('requires_ulr') and not ulr_enabled():
         raise serializers.ValidationError('这条任务需要 ULR，请在该运行配置恢复后重试。')
     kind = payload.get('kind')
-    if kind not in ['quick', 'arc', 'bulk', 'parse', 'chat']:
-        # Legacy ARC/bulk tasks contain enough parameters to rerun the original service.
-        kind = 'bulk' if payload.get('subject') and payload.get('total_target') else 'arc' if payload.get('kp_ids') else None
+    if kind not in ['quick', 'bulk', 'parse', 'chat']:
+        kind = 'bulk' if payload.get('subject') and payload.get('total_target') else None
     if not kind:
         raise serializers.ValidationError('该历史任务缺少可执行参数，不能自动重试。')
     clean = {key: value for key, value in payload.items()
@@ -482,11 +431,8 @@ def retry(request, data):
         return launch(request, {**clean, 'kind': 'parse', 'request_id': data.get('request_id')})
     if kind == 'bulk':
         clean.setdefault('count', clean.get('total_target', 500))
-    elif kind in ['quick', 'arc']:
+    elif kind == 'quick':
         validate_kps(clean.get('kp_ids'))
-        clean.setdefault('count', clean.get('questions_per_kp', 3)*len(clean['kp_ids']))
-        if kind == 'arc' and clean.get('arc_confirmation'):
-            data = {**data, **clean, 'confirmed': True, 'source_task_id': clean['arc_confirmation']}
     return create_task(request, data, kind, clean, '[重试] '+source.title)
 
 

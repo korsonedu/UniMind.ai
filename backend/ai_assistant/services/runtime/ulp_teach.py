@@ -338,6 +338,7 @@ def commit_teaching(project, state, current, data, plan, request_id, submitted_a
     return write_event(project, 'ulp_activity', {**data, 'action': 'teach',
         'version_id': current['version'], 'policy_version': POLICY, 'turn': turn,
         'observation': evidence, 'review': review,
+        'submitted_at': submitted_at.isoformat(),
         **({'content_check': proposal['content_check']} if 'content_check' in proposal else {}),
         'task_relation': relation, 'source_refs': state['used_sources'],
         **({'criterion_status': proposal['criterion_status']} if 'criterion_status' in proposal else {}),

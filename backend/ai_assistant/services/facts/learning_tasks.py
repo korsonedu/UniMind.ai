@@ -1,12 +1,10 @@
 """Owned learning tasks reuse formal exams and frozen grading definitions."""
 import hashlib
-import json
 import logging
 from uuid import UUID
 
 from django.db import transaction
 from django.http import Http404
-from django.contrib.auth import get_user_model
 from django.shortcuts import get_object_or_404
 from rest_framework import serializers
 from rest_framework.exceptions import PermissionDenied, ValidationError
@@ -14,10 +12,14 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 from ai_assistant.models import ProjectLearning, ProjectLearningEvent, ProjectLearningTask
 from core.utils import get_content_institution_id
 from quizzes.models import Question, UserQuestionStatus
-from quizzes.services.practice_results import exam_result_payload, question_snapshot
+from quizzes.services.practice_results import exam_result_payload
 from quizzes.services.question_normalizer import normalize_objective_answer, normalize_options
 from users.feature_access import has_learning_feature
-from users.models import AIUsageReservation
+from ai_assistant.services.facts.learning_receipts import message_receipts
+from ai_assistant.services.facts.learning_task_evidence import (
+    _current_user, _hash, _personal_snapshot, assessment_snapshot, personal_question,
+    task_label_source, task_prompt_hash, task_question_hash, task_result_snapshot, validate_task_question,
+)
 from ai_assistant.services.runtime.ulr_config import ulr_enabled
 
 logger = logging.getLogger(__name__)
@@ -28,22 +30,13 @@ def available_project_tasks(project):
     tasks = project.learning_tasks.all()
     if not ulr_enabled():
         return tasks
-    origins = {}
-    events = project.learning_events.filter(kind='task', request_key__isnull=False,
-        message__user_id=project.user_id, message__role='user', message__metadata__has_key='runtime_request_id')
-    for task_id, request_id in events.values_list('content__task_id', 'message__metadata__runtime_request_id'):
+    events = project.learning_events.filter(kind='task', request_key__isnull=False)
+    hidden = []
+    for raw, (status, response) in message_receipts(project.user_id, events, key='content__task_id').items():
         try:
-            origins[UUID(task_id)] = UUID(request_id)
+            task_id = UUID(raw)
         except (TypeError, ValueError, AttributeError):
             continue
-    if not origins:
-        return tasks
-    receipts = {request_id: (status, response) for request_id, status, response in
-        AIUsageReservation.objects.filter(user_id=project.user_id, request_id__in=set(origins.values()))
-        .values_list('request_id', 'status', 'response')}
-    hidden = []
-    for task_id, request_id in origins.items():
-        status, response = receipts.get(request_id, (None, {}))
         if status != 'succeeded' or response.get('deleted'):
             hidden.append(task_id)
             continue
@@ -98,46 +91,6 @@ class TaskInput(serializers.Serializer):
         return data
 
 
-def _hash(value):
-    return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(',', ':')).encode()).hexdigest()
-
-
-def task_prompt_hash(snapshot):
-    return _hash(''.join(snapshot['text'].split()).casefold())
-
-
-def _current_user(project):
-    return get_user_model().objects.filter(pk=project.user_id, is_active=True).first()
-
-
-def task_question_hash(snapshot):
-    return _hash({key: value for key, value in snapshot.items() if key != 'learning_task_id'})
-
-
-def assessment_snapshot(question):
-    return question_snapshot(question) | {'max_score': question.get_max_score(), 'rubric': question.rubric,
-                                         'institution_id': question.institution_id}
-
-
-def personal_question(definition):
-    """A grading input only: this Question is never inserted into the shared bank."""
-    objective = definition['response_type'] == 'objective'
-    return Question(text=definition['prompt'], q_type='objective' if objective else 'subjective',
-        subjective_type='calculate' if definition['response_type'] == 'calculation' else 'short',
-        options=definition.get('options', []), correct_answer=definition.get('reference_answer', ''),
-        ai_answer=definition.get('explanation', ''),
-        grading_points='\n'.join(definition['criteria']), difficulty_level='normal')
-
-
-def _personal_snapshot(task):
-    return assessment_snapshot(personal_question(task.definition)) | {
-        'learning_task_id': str(task.pk), 'source_kind': 'personal_task',
-        'response_type': task.definition['response_type'], 'criteria': task.definition['criteria'],
-        'sources': task.definition.get('sources', []),
-        'label_source': 'objective_answer_key' if task.definition['response_type'] == 'objective' else 'model_rubric_grade',
-    }
-
-
 def _validate_path(project, version_id, node_id, stage_id, purpose):
     state = get_object_or_404(ProjectLearning.objects.select_for_update(), project=project)
     if _is_preplan_diagnostic(state, stage_id, purpose):
@@ -152,7 +105,7 @@ def _validate_path(project, version_id, node_id, stage_id, purpose):
         return None
     if path.get('version_id') != version_id or node_id not in stage.get('knowledge_nodes', []):
         raise ValidationError('任务需要对应当前生效计划的知识版本与学习阶段。')
-    from ai_assistant.services.state.knowledge.learning_knowledge import owned_version
+    from ai_assistant.services.state.knowledge.knowledge_path import owned_version
     version = owned_version(project, version_id)
     if node_id not in {node['id'] for node in version.snapshot['nodes']}:
         raise ValidationError('知识节点不在该版本中。')
@@ -267,39 +220,10 @@ def validate_task_submission(user, task_id, submission_id, questions_data, assis
     return task, questions
 
 
-def validate_task_question(task, question):
-    if assessment_snapshot(question) != task.question_snapshot.get(str(question.pk)):
-        raise ValidationError('任务题目已变化，请重新创建任务。')
-
-
-def task_result_snapshot(task, result):
-    """Recheck ownership and frozen content for grading, review and BEP replay."""
-    if not has_learning_feature(_current_user(task.project), 'quiz.exam'):
-        raise PermissionDenied('当前账号尚未开放习题训练。')
-    if (result.exam_id != task.exam_id or result.exam.user_id != task.project.user_id
-            or not ProjectLearningTask.objects.filter(pk=task.pk, project__user_id=result.exam.user_id, project__user__is_active=True).exists()):
-        raise ValidationError('任务与实际作答归属不一致。')
-    return _task_result_content(task, result)
-
-
-def _task_result_content(task, result):
-    """Check content after the caller verifies current access and result ownership."""
-    if task.definition:
-        expected = _personal_snapshot(task)
-        if result.question_id is not None or task.question_snapshot != {'0': expected} or result.question_snapshot != expected:
-            raise ValidationError('开放任务原始定义或提交快照已变化。')
-        return expected
-    snapshot = task.question_snapshot.get(str(result.question_id))
-    if not snapshot or not result.question or result.question.institution_id != get_content_institution_id(task.project.user):
-        raise ValidationError('任务题目已不可核验。')
-    validate_task_question(task, result.question)
-    if any(result.question_snapshot.get(key) != snapshot.get(key) for key in result.question_snapshot):
-        raise ValidationError('原始提交快照已变化。')
-    return snapshot
-
-
-def task_label_source(task, result):
-    return 'objective_answer_key' if result.question_snapshot.get('q_type') == 'objective' else 'model_rubric_grade'
+def _summary_label(task):
+    if any(s['q_type'] != 'objective' for s in task.question_snapshot.values()):
+        return 'model_rubric_grade'
+    return 'objective_answer_key'
 
 
 def sync_task_result(result):
@@ -350,7 +274,7 @@ def task_data(task, *, sync_results=True, scope=None):
     if exam and sync_results and owned_exam:
         for item in exam.results.filter(status='graded'):
             sync_exam_task_result(item.pk)
-    label_source = 'model_rubric_grade' if any(s['q_type'] != 'objective' for s in task.question_snapshot.values()) else 'objective_answer_key'
+    label_source = _summary_label(task)
     if summary:
         summary['label_source'] = label_source
     questions = []
@@ -391,7 +315,7 @@ def task_data(task, *, sync_results=True, scope=None):
 def task_index(project, *, query='', after_task_id=None):
     from django.db.models import Q
     from ai_assistant.services.state.knowledge.learning_continuity import definition_scope
-    tasks = project.learning_tasks.select_related('project', 'exam').order_by('created_at', 'pk')
+    tasks = available_project_tasks(project).select_related('project', 'exam').order_by('created_at', 'pk')
     if query:
         tasks = tasks.filter(Q(title__icontains=query) | Q(instructions__icontains=query))
     total = tasks.count()
@@ -407,19 +331,20 @@ def task_index(project, *, query='', after_task_id=None):
         item = {key: data[key] for key in ('id', 'title', 'status', 'is_current', 'version_id', 'node_id',
             'stage_id', 'mode', 'purpose', 'source_task_id', 'created_at', 'exam_id', 'assistance')}
         item['summary'] = {key: data['summary'][key] for key in
-            ('id', 'status', 'total_score', 'max_score') if key in data['summary']} if data['summary'] else None
+            ('id', 'status', 'total_score', 'max_score', 'label_source') if key in data['summary']} if data['summary'] else None
         items.append(item)
     return {'tasks': items, 'task_index': {'total': total, 'scope': 'current_and_historical',
         'order': 'created_at_ascending', 'query': query,
         'next_after_task_id': items[-1]['id'] if len(selected) > 10 else None}}
 
 
-def task_states(project, state, *, scope=None):
+def task_states(project, state, *, scope=None, available_tasks=None):
     """Read the memory projection without constructing unused exercise/review payloads."""
     from quizzes.models import ExamQuestionResult
     from quizzes.services.practice_results import _exam_result_payload
     authorized = has_learning_feature(_current_user(project), 'quiz.exam')
-    tasks = list(ProjectLearningTask.objects.filter(project=project).select_related('exam').order_by('created_at', 'pk'))
+    available_tasks = available_tasks if available_tasks is not None else available_project_tasks(project)
+    tasks = list(available_tasks.select_related('exam').order_by('created_at', 'pk'))
     question_ids = {pk for task in tasks for pk in task.question_ids}
     available_ids = set(Question.objects.filter(pk__in=question_ids,
         institution_id=get_content_institution_id(project.user)).values_list('pk', flat=True)) if authorized else set()
@@ -444,8 +369,7 @@ def task_states(project, state, *, scope=None):
         available = authorized and owned_exam and (bool(task.definition) or len(set(task.question_ids) & available_ids) == len(task.question_ids))
         summary = _exam_result_payload(task.exam, results[task.exam_id], False) if authorized and task.exam_id and owned_exam else None
         if summary:
-            summary['label_source'] = 'model_rubric_grade' if task.definition or any(
-                s['q_type'] != 'objective' for s in task.question_snapshot.values()) else 'objective_answer_key'
+            summary['label_source'] = _summary_label(task)
         status = ('processing' if task.exam.status in ('pending', 'grading') else task.exam.status) if task.exam_id else 'ready'
         current = (str(task.pk) in current_ids if current_ids is not None else
                    task.knowledge_version_id == version_id and task.stage_id in stage_ids)

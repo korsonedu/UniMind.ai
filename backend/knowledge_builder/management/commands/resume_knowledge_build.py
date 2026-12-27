@@ -6,7 +6,7 @@ from django.db import connection, transaction
 from ai_assistant.services.ulr_config import standalone_ulr
 from knowledge_builder.build_state import can_resume_build, lock_build_for_resume, reset_for_queue
 from knowledge_builder.models import KnowledgeTreeBuild
-from knowledge_builder.views import enqueue_build
+from knowledge_builder.tasks import enqueue_build
 
 
 class Command(BaseCommand):

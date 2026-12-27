@@ -34,7 +34,9 @@ def next_activity(checks, assisted, review=None, *, alternative=''):
             return choose('revise', '写出建议以及会让你改变建议的条件', '建议还需要依据。')
         if review['decision'] == 'pending':
             return choose('verify', '检查你的建议依赖哪些条件', '对证据范围的判断合理。')
-    if review and not assisted:
+    if review and assisted is None:
+        return choose('transfer', '在新材料上独立判断', '这份报告已通过复核。本次作答方式尚未说明。')
+    if review and assisted is False:
         return choose('complete', '换一份材料检验自己的判断', '这份报告的计算、论证和建议均符合要求。')
     if assisted:
         return choose('transfer', '在新材料上独立判断', '计算正确。下一次试着自己判断哪些数据最关键。')

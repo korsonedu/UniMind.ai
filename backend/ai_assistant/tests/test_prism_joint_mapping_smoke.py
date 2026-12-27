@@ -15,7 +15,7 @@ from ai_assistant.services.prism_mapping import memory_groups, review_mapping
 @pytest.fixture
 def joint(user, settings, monkeypatch):
     settings.UNIMIND_PRISM_MODE = 'active'
-    monkeypatch.setattr('ai_assistant.views._can_use_learning_context', lambda user: True)
+    monkeypatch.setattr('users.feature_access.can_use_learning_context', lambda user: True)
     bot = Bot.objects.create(name='小宇', bot_type='planner')
     convo = Conversation.objects.create(user=user, bot=bot, conversation_id=uuid4())
     q = AIChatMessage.objects.create(user=user, bot=bot, conversation_id=convo.conversation_id, role='user', content='我长期习惯先看例子。')

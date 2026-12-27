@@ -106,7 +106,7 @@ const ChatBubble: React.FC<ChatBubbleProps> = React.memo(({
   const [hoveredCitationKey, setHoveredCitationKey] = useState<string | null>(null);
   const [citationsOpen, setCitationsOpen] = useState(false);
   const citationsPanelId = useId();
-
+  const ulpId = !isUser && !streaming && msg.metadata?.ulp && msg.content ? msg.id : undefined;
   const savingFeedback = React.useRef(false);
   const handleFeedback = useCallback(async (value: boolean) => {
     if (!msg.id || savingFeedback.current) return;
@@ -210,7 +210,7 @@ const ChatBubble: React.FC<ChatBubbleProps> = React.memo(({
                 <span className="inline-block w-1 h-1 rounded-full bg-foreground/40 animate-bounce" style={{ animationDelay: '300ms' }} />
               </div>
             ) : (
-              <div className={cn(
+              <div ref={visibleExposure(ulpId, 'ulp_reply')} className={cn(
                 "prose prose-sm max-w-full text-left overflow-x-auto",
                 "prose-p:my-2 prose-p:leading-[1.7] prose-li:my-1",
                 !!msg.metadata?.ulp && "um-ulp-reply [&_p]:whitespace-pre-wrap",

@@ -24,7 +24,7 @@ from knowledge_builder.models import (
 pytestmark = pytest.mark.django_db
 
 
-def _record_knowledge_check(project, version, block, at, outcome='success', *, block_scope=None):
+def _record_knowledge_check(project, version, block, at, outcome='success', *, block_scope=None, assistance='independent'):
     conversation_id = uuid4()
 
     def message(role, content, timestamp, **extra):
@@ -53,7 +53,7 @@ def _record_knowledge_check(project, version, block, at, outcome='success', *, b
         project=project, message=answer, kind='progress', content={'knowledge_check': {
             'algorithm': ALGORITHM_VERSION, 'probe_id': probe.pk, 'version_id': version.pk,
             'node_id': f'kb_{block.pk}', 'mode': 'apply', 'outcome': outcome,
-            'assistance': 'independent', 'quote': answer.content,
+            'assistance': assistance, 'quote': answer.content,
         }},
     )
     ProjectLearningEvent.objects.filter(pk=check.pk).update(created_at=at)
@@ -115,6 +115,19 @@ def test_retention_tracks_learning_checks_and_orders_due_blocks(auth_client, lea
     assert response.data['due_block_ids'] == [rusty.pk, fading.pk]
 
 
+def test_assisted_and_failed_checks_do_not_refresh_independent_recall(auth_client, learned_graph):
+    from ai_assistant.services.state.rsi.rsi_dataset import _criterion_index
+    build, (_, _, rusty, _) = learned_graph
+    version = LearningKnowledgeVersion.objects.get(pk=build.project.learning.plan['knowledge_path']['version_id'])
+    url = _url(build, 'retention')
+    before = auth_client.get(url).json()['blocks'][str(rusty.pk)]
+    _record_knowledge_check(build.project, version, rusty, timezone.now() - timedelta(minutes=5), assistance='hint')
+    _record_knowledge_check(build.project, version, rusty, timezone.now(), outcome='failure')
+    assert auth_client.get(url).json()['blocks'][str(rusty.pk)] == before
+    refs, = _criterion_index(build.project, timezone.now()).values()
+    assert any(ref['kind'] == 'probe' and ref['assistance'] == 'hint' for ref in refs)
+
+
 def test_block_chat_refreshes_only_the_assessed_member_of_a_merged_node(auth_client, learned_graph):
     build, (_, _, block, sibling) = learned_graph
     state = build.project.learning
@@ -128,13 +141,24 @@ def test_block_chat_refreshes_only_the_assessed_member_of_a_merged_node(auth_cli
 
     url = _url(build, 'retention')
     before = auth_client.get(url).json()['blocks']
-    assert before[str(block.pk)] == before[str(sibling.pk)]
-    assert before[str(sibling.pk)]['state'] == 'rusty'
+    assert str(block.pk) not in before
+    assert str(sibling.pk) not in before
 
     _record_knowledge_check(build.project, version, block, timezone.now() - timedelta(hours=1), block_scope=block.pk)
     after = auth_client.get(url).json()['blocks']
     assert after[str(block.pk)]['state'] == 'fresh'
-    assert after[str(sibling.pk)] == before[str(sibling.pk)]
+    assert str(sibling.pk) not in after
+
+    from ai_assistant.services.state.knowledge.learning_knowledge import knowledge_state
+    from ai_assistant.services.state.ulp import teaching_state
+    _record_knowledge_check(build.project, version, block, timezone.now(), block_scope=block.pk)
+    graph = knowledge_state(build.project, state)
+    merged = next(node for node in graph['nodes'] if node['id'] == merged_id)
+    assert merged['learning_status'] == 'recheck'
+    assert merged['block_status'] == {block.pk: 'supported', sibling.pk: 'unassessed'}
+    lesson = teaching_state(build.project, build.pk)
+    assert lesson['blocks'][sibling.pk]['status'] == 'unassessed'
+    assert lesson['blocks'][block.pk]['status'] == 'supported'
 
 
 def test_endpoints_require_authentication_and_build_access(auth_client, user, learned_graph):

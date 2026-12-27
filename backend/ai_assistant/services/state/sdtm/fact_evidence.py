@@ -8,12 +8,55 @@ from pathlib import Path
 from django.db.models import Q
 from django.utils import timezone
 
-from ai_assistant.models import AgentMemory, Conversation, TaskMemoryObject
+from ai_assistant.models import AgentMemory, AIChatMessage, Conversation, MemoryWriteState, TaskMemoryObject
+from ai_assistant.services.state.prism.prism_access import accessible, prism_active
 
 
 def active():
     from django.conf import settings
     return getattr(settings, 'UNIMIND_SDTM_TASK_MEMORY_MODE', 'off') == 'active'
+
+
+def active_facts(user, *, include_inactive=False):
+    rows = AgentMemory.objects.filter(user=user)
+    if not include_inactive:
+        rows = rows.filter(is_active=True)
+    # Legacy teaching instructions are not autobiographical facts. Keep user edits.
+    return rows.exclude(source='auto', key__startswith='experience:') if prism_active() or active() else rows
+
+
+def fact_snapshot(user, *, project=None, now=None):
+    if active():
+        snapshot = current(user, project=project, now=now)
+        snapshot['items'] = snapshot['items'][:20]
+        text = json.dumps(snapshot, ensure_ascii=False, sort_keys=True, default=str)
+        return {'version': hashlib.sha256(text.encode()).hexdigest(), **snapshot}
+    # This exact ordering/serialization is also the existing DSH concurrency token.
+    rows = list(active_facts(user).order_by('-confidence', '-updated_at', 'id').values(
+        'id', 'memory_type', 'key', 'value', 'source', 'updated_at')[:20])
+    text = json.dumps(rows, ensure_ascii=False, sort_keys=True, default=str)
+    return {'version': hashlib.sha256(text.encode()).hexdigest(), 'items': rows}
+
+
+def question_project(user, context):
+    """Use the same verified conversation scope across all model readers."""
+    project = None
+    if active() and context:
+        question = AIChatMessage.objects.filter(pk=context.get('message_id'), user=user, role='user',
+            bot_id=context.get('bot_id'), conversation_id=context.get('conversation_id')).first()
+        if question:
+            conversation = Conversation.objects.select_related('project').filter(user=user,
+                conversation_id=question.conversation_id, project__user=user).first()
+            project = conversation.project if conversation else None
+    return project
+
+
+def question_facts(user, context=None):
+    return fact_snapshot(user, project=question_project(user, context))
+
+
+def fact_write_revision(user):
+    return MemoryWriteState.objects.get_or_create(user=user)[0].revision
 
 
 def observation_mode():
@@ -27,10 +70,8 @@ def retrieve_evidence_packets(user, query, *, project=None, now=None, max_packet
     """Retrieve scope-verified observation evidence packets (hybrid_observation)."""
     from ai_assistant.services.state.sdtm.observation_evidence import retrieve_scoped_observations
     return retrieve_scoped_observations(
-        user,
+        current(user, project=project, now=now),
         query,
-        project=project,
-        now=now,
         max_packets=max_packets,
         char_budget=char_budget,
         embed_fn=embed_fn,
@@ -81,7 +122,6 @@ def _put(user, fact, kind, value, *, question=None, project_id=None):
 
 def append(user, candidate, question):
     """Called under the existing fact-write transaction and revision lock."""
-    from ai_assistant.services.state.prism.prism_memory import accessible
     if question.user_id != user.pk or question.role != 'user' or not user.is_active or not accessible(question):
         return 0
     conversation = Conversation.objects.filter(user=user, conversation_id=question.conversation_id).first()
@@ -123,8 +163,6 @@ def append(user, candidate, question):
 
 def current(user, *, project=None, now=None, include_inactive=False):
     """Return public-rule interpretations of this learner's permitted private evidence."""
-    from ai_assistant.services.memory_core import active_facts
-    from ai_assistant.services.state.prism.prism_memory import accessible
     now = now or timezone.now()
     rows = list(active_facts(user, include_inactive=include_inactive))
     objects = list(TaskMemoryObject.objects.filter(owner=user, fact_id__in=[r.pk for r in rows],

@@ -208,7 +208,7 @@ def test_teaching_switch_routes_research_and_preserves_executor(settings):
     executor = lambda name, arguments: '{}'
     schema = {'type': 'object'}
     with patch('ai_assistant.services.dsh_generation.generate', return_value={'score': .8}) as generate:
-        result = AIEngine.agentic_structured_output([], schema, 'submit_review', '评阅', [], executor, operation='pipeline.reviewer')
+        result = AIEngine.agentic_structured_output([], schema, 'submit_review', '评阅', [], executor, operation='quizzes.single_pipeline.reviewer')
         assert result == {'score': .8}
         assert generate.call_args.kwargs['executor'] is executor
     with patch('ai_assistant.services.dsh_generation.generate', return_value={'text': '候选已准备'}) as generate:
@@ -219,11 +219,11 @@ def test_teaching_switch_routes_research_and_preserves_executor(settings):
 def test_generation_budget_and_schema_are_server_owned(settings, tmp_path):
     from ai_assistant.services.dsh_generation import generate
     with patch('ai_assistant.services.dsh_generation.run_structured', return_value={'text': '合成'} ) as run:
-        assert generate([], 'pipeline.reviewer', max_tokens=20000) == {'text': '合成'}
+        assert generate([], 'quizzes.single_pipeline.reviewer', max_tokens=20000) == {'text': '合成'}
         spec = run.call_args.kwargs['internal']
         assert spec['tokens'] == 8192 and spec['max_requests'] == 1
         assert spec['tier'] == 'pro' and spec['thinking'] == 'high'
-        assert spec['operation'] == 'pipeline.reviewer'
+        assert spec['operation'] == 'quizzes.single_pipeline.reviewer'
     with patch('ai_assistant.services.dsh_generation.run_structured', return_value={'text': '合成'}) as run:
         generate([], 'notes.understanding', temperature=0)
         assert run.call_args.kwargs['internal']['temperature'] == 0
@@ -258,13 +258,12 @@ def test_teaching_job_revocation_reaches_reviewer_and_drops_candidates(settings)
     task = ContentPipelineTask.objects.create(created_by=admins[0], title='合成候选', payload={'kind': 'quick', 'kp_ids': [kp.pk], 'count': 1})
     def revoke(*args, **kwargs):
         User.objects.filter(pk=admins[0].pk).update(is_active=False)
-        # Reviewer uses a plain closure, rather than TeachingExecutor.
         with patch('ai_assistant.services.dsh_generation.run_structured') as run:
             with pytest.raises(DshUnavailable):
-                generate([], 'pipeline.reviewer', tools=[{'function': {'name': 'lookup_knowledge_point_definition', 'parameters': {'type': 'object'}}}], executor=lambda *_: '{}')
+                generate([], 'quizzes.single_pipeline.reviewer', tools=[{'function': {'name': 'lookup_knowledge_point_definition', 'parameters': {'type': 'object'}}}], executor=lambda *_: '{}')
             run.assert_not_called()
         return [{'kp_id': kp.pk, 'question': '不应保存的候选'}]
-    with patch('quizzes.services.adversarial_pipeline._author_generate', side_effect=revoke):
+    with patch('quizzes.services.question_candidates._author_generate', side_effect=revoke):
         run_teaching_task(task.pk)
     task.refresh_from_db()
     assert task.status == 'failed' and not task.result.get('questions')

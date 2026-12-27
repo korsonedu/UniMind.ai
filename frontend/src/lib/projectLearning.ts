@@ -32,6 +32,7 @@ export interface LearningKnowledgeNode {
   layer?: number;
   project_source_anchors?: { source_id: string; source_title: string; chunk_id: number; locator: string }[];
   builder_atoms?: LearningBuilderAtom[];
+  block_status?: Record<number, NonNullable<LearningKnowledgeNode['learning_status']>>;
   builder_block_ids?: number[]; learning_status?: 'unassessed' | 'recheck' | 'review' | 'supported';
   id: string; title: string; outcome: string; prerequisites: string[];
   citation: { resource_id: number; revision: number; quote: string; url: string; title: string; read_at: string; source_kind?: string };
@@ -91,36 +92,23 @@ export interface LearningTask {
 export type LearningActivityReference = { task_id?: string; stage_id?: string; node_id?: string; version_id?: number; block_id?: number; atom_id?: number };
 export type LearningStudyRequest = (text: string, activity?: LearningActivityReference) => void;
 
-export function passedLearningTask(task: LearningTask) {
-  const score = task.summary;
-  return task.status === 'completed' && !!score?.max_score && score.total_score / score.max_score >= 0.6;
-}
-
-export function failedLearningTask(task: LearningTask) {
-  return task.status === 'completed' && task.purpose !== 'diagnostic' && !passedLearningTask(task);
-}
-
 export function playableLearningTask(task: LearningTask) {
   return task.is_current !== false && ['ready', 'processing', 'partial', 'failed'].includes(task.status);
-}
-
-export function findRemedialTask(tasks: LearningTask[], failedTask: LearningTask) {
-  // The task list API orders attempts from oldest to newest.
-  return tasks.slice(tasks.findIndex(task => task.id === failedTask.id) + 1).reverse().find(task =>
-    task.purpose !== 'diagnostic' && playableLearningTask(task) &&
-    (task.source_task_id === failedTask.id || task.stage_id === failedTask.stage_id));
 }
 
 export interface LearningPlan { knowledge_path?: { version_id: number; targets: string[]; depth: 'apply' | 'transfer' }; goal: string; deadline: string | null; weekly_minutes: number; stages: LearningStage[]; }
 export interface LearningResource { source_kind?: string; domain?: string; topic?: string; level?: string; edition?: string; library_revision?: number; id: string; title: string; url: string; excerpt: string; read_at: string; }
 export interface LearningEvent { id: number; kind: string; content: Record<string, unknown>; delivery: { saved: boolean; read: boolean | null; responded: boolean } | null; source: { id: number; text: string; conversation_id: string } | null; created_at: string; }
 export interface TeachingGuidance {
+  review_stage_ids?: string[]; basis_task_id?: string;
   status: 'inactive' | 'start' | 'awaiting' | 'retry' | 'remediate' | 'recheck' | 'continue' | 'review';
   feedback: string; next_action: string; task_id: string | null; stage_id: string; reason: string; stalled: boolean;
 }
 export interface ProjectBlockStageProgress {
   ulp?: 'practice' | 'applied' | 'recheck';
   ulp_review_due?: boolean;
+  ulp_resume?: { unit: string; revision: number };
+  ulp_observation?: { event_id: number; version_id: number | null; result: string; condition: string };
   status: 'partial' | 'initial' | 'due' | 'mastered' | 'exploring' | 'explored';
   completed_step_ids?: number[];
   review_due_at?: string;

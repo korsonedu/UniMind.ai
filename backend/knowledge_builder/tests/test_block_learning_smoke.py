@@ -60,6 +60,8 @@ class BlockLearningSmoke(APITestCase):
         })
         data = self.client.get(f'/api/ai/projects/{self.project.pk}/learning/').data
         progress = data['stage_progress'][block]
+        node = next(n for n in data['knowledge']['nodes'] if block in n['builder_block_ids'])
+        self.assertEqual(node['ulp_practice'], [dict(progress['ulp_observation'], block_id=block)])
         self.assertEqual(len(self.project.learning_events.filter(kind='block_quiz_review')), 1)
         self.assertEqual((progress['status'], progress['ulp']), ('initial', 'applied'))
         self.assertTrue(progress['ulp_review_due'])

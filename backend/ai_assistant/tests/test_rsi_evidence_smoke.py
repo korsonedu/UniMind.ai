@@ -189,6 +189,60 @@ class RSIEvidenceSmoke(TestCase):
         with self.assertRaises(PermissionDenied):
             project_method_evidence(self.project)
 
+    def test_path_and_memory_share_eligible_rechecks_and_confirmed_progress(self):
+        from ai_assistant.services.state.project_state import learning_data
+
+        first = self.task('解释缓存未命中。')
+        self.disclose(first)()
+        self.assessment(first, first.question_snapshot['0']['max_score'])
+        second = self.task('用不同场景复查缓存。')
+        second.source_task = first
+        second.save(update_fields=['source_task'])
+        self.assessment(second, second.question_snapshot['0']['max_score'])
+        def decision():
+            live = learning_data(self.project)['teaching_guidance']
+            replay = task_memory_store.preview(self.project, self.user)['packet']['teaching_guidance']
+            self.assertEqual(live, replay)
+            return live
+        guidance = decision()
+        self.assertEqual((guidance['status'], guidance['review_stage_ids']), ('recheck', []))
+        self.assertEqual(guidance['basis_task_id'], str(second.pk))
+        third = self.task('给出一次访问的完整过程。')
+        third.source_task = second
+        third.save(update_fields=['source_task'])
+        self.assertEqual(decision()['task_id'], str(third.pk))
+        self.assessment(third, third.question_snapshot['0']['max_score'])
+        self.assertEqual(decision()['review_stage_ids'], ['start'])
+        ProjectLearning.objects.filter(project=self.project).update(feedback='已有更新')
+        self.project.learning_events.create(kind='progress', content={'stage': 'start'})
+        for _ in range(31):
+            self.project.learning_events.create(kind='focus', content={'task_id': str(first.pk), 'version_id': None})
+        self.assertEqual(decision()['status'], 'continue')
+
+    def test_path_program_replays_after_method_history_split(self):
+        task = self.task('解释缓存未命中。')
+        with patch.object(task_memory_store, 'CODE', task_memory_store.PATH_CODE):
+            task_memory_store.publish_policy(.61, request_key='previous-path')
+            self.public_use(task)
+            now = timezone.now()
+            frame = task_memory_store.prepare(self.project, self.user, now=now)
+        current = task_memory_store.prepare(self.project, self.user, now=now)
+        self.assertNotEqual(current['program_id'], frame['program_id'])
+        self.assertEqual(task_memory_store._bootstrap().definition['threshold'], .61)
+        self.assertEqual(task_memory_store.restore(frame['frame_id'], self.user), current['packet'])
+        self.assertEqual(current['packet'], frame['packet'])
+
+    def test_upgrade_from_310_keeps_the_threshold_and_replays_the_original_frame(self):
+        self.task('解释缓存未命中。')
+        with patch.object(task_memory_store, 'CODE', 'ee02c325b53d2ab2a29c65f3d585172a2b2310ee5fc539514a9247ddbe948839'):
+            task_memory_store.publish_policy(.61, request_key='production-310')
+            old = task_memory_store.prepare(self.project, self.user)
+        new = task_memory_store.prepare(self.project, self.user)
+        self.assertNotEqual(new['program_id'], old['program_id'])
+        self.assertEqual(task_memory_store._bootstrap().definition['threshold'], .61)
+        for frame in (old, new):
+            self.assertEqual(task_memory_store.restore(frame['frame_id'], self.user), frame['packet'])
+
     def test_compatible_bootstrap_preserves_old_and_new_frame_replay(self):
         previous_code = '672d763b69b0de63d13aad0fe3baab9514565620aca67a241bc24dcb6676ef06'
         task = self.task('请解释缓存命中的执行过程。')
@@ -209,7 +263,10 @@ class RSIEvidenceSmoke(TestCase):
         new_frame = task_memory_store.prepare(self.project, self.user, now=now)
         self.assertNotEqual(new_frame['program_id'], previous.pk)
         self.assertEqual(task_memory_store._bootstrap().definition['threshold'], .61)
-        self.assertEqual(new_frame['packet'], old_frame['packet'])
+        guidance = old_frame['packet']['teaching_guidance']
+        self.assertEqual(new_frame['packet'], {**old_frame['packet'], 'teaching_guidance': {
+            **guidance, 'basis_task_id': str(task.pk), 'review_stage_ids': [],
+        }})
         self.assertEqual(task_memory_store.prepare(self.project, self.user, now=now), new_frame)
         self.assertEqual(task_memory_store.restore(new_frame['frame_id'], self.user), new_frame['packet'])
         self.public_use(self.task('请解释另一个缓存场景。'))

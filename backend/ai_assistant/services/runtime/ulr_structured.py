@@ -27,7 +27,7 @@ DEFAULT_PROMPT_BUDGET_BYTES = 48_000
 DEFAULT_REQUEST_BUDGET_BYTES = 64 * 1024
 
 TEACHING_COLLECTORS = KNOWLEDGE_TREE_COLLECTORS | {
-    'pipeline.author', 'pipeline.author_revise', 'pipeline.reviewer', 'pipeline.classifier',
+    'pipeline.author', 'pipeline.classifier',
     'quizzes.bulk_generate', 'quizzes.single_pipeline.reviewer',
 }
 _ulr_question_pipeline = ContextVar('ulr_question_pipeline', default=False)

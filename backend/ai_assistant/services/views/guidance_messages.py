@@ -1,6 +1,11 @@
 """Translations of fixed teaching suggestions; learner content is passed as values."""
 
 EN = {
+    "继续本轮检测，下一题是“{0}”。": "Continue this assessment with “{0}”.",
+    "本轮检测缺少可核实的完整记录，请先核对作答。": "Check the answers first. This assessment cannot be verified in full.",
+    "先复盘本轮检测未通过的知识点，再重新练习。": "Review the gaps in this assessment before practising again.",
+    "本轮检测已通过，请换一组题独立复测。": "This assessment passed. Try a different set independently.",
+    "已连续通过两轮独立检测，按计划复习本块。": "You passed two consecutive assessments independently. Review this block as planned.",
     "该复习“{0}”了。回顾本次学习记录，再做一次简短复测。": "Time to review “{0}”. Revisit your work and try a short reassessment.",
     "恢复学习后再根据实际情况继续。": "Resume learning, then continue based on your current situation.",
     "与小宇核对当前目标和接下来的学习。": "Review your current goal and next steps with XiaoYu.",

@@ -262,89 +262,23 @@ def get_memorix_session_plan(user, minutes: int = 25, preferred_limit: Optional[
 # Memorix-Field: Graph Diffusion Scheduling
 # ═══════════════════════════════════════════
 
-MEMORIX_ADJ_CACHE_KEY = "memorix:adj"
-MEMORIX_ADJ_CACHE_TTL = 3600  # 1 hour
-MEMORIX_DYNAMIC_EDGE_PREFIX = "memorix:edge"  # Redis hash: memorix:edge:{source}:{target}
+MEMORIX_ADJ_CACHE_KEY = "memorix:adj:v2"
 
 
 def invalidate_adjacency_cache():
-    """KnowledgeEdge 变更时调用，清除邻接表缓存。"""
     from django.core.cache import cache
-    cache.delete(MEMORIX_ADJ_CACHE_KEY)
-    # 同步清除 Field 的入边缓存
-    cache.delete("memorix:field:adj_in")
+    # Invalidate earlier workers' caches during a rolling upgrade.
+    cache.delete_many([MEMORIX_ADJ_CACHE_KEY, "memorix:adj", "memorix:field:adj_in"])
 
 
 def _build_adjacency_from_edges():
-    """
-    构建邻接表 {kp_id: [(neighbor_kp_id, weight)]}。
-    
-    两层合并：
-    1. KnowledgeEdge 表（固定边：树结构、LLM 生成、手工标注）
-    2. Redis 动态边缓存（ReviewLog 学出来的 co_occur/confusion）
-    
-    结果缓存在 Django cache（Redis），TTL 1 小时。
-    """
     from django.core.cache import cache
-    from collections import defaultdict
+    from quizzes.memorix.field import build_outgoing_adjacency
 
-    cached = cache.get(MEMORIX_ADJ_CACHE_KEY)
-    if cached is not None:
-        # cache 存的是 list-of-tuples，转回 defaultdict
-        adj = defaultdict(list)
-        for kp_id, neighbors in cached:
-            adj[kp_id] = neighbors
-        return adj
-
-    # ── 层 1：DB 固定边 ──
-    from quizzes.models import KnowledgeEdge
-    adj = defaultdict(list)
-    for edge in KnowledgeEdge.objects.filter(is_active=True).only(
-        'source_id', 'target_id', 'weight'
-    ):
-        adj[edge.source_id].append((edge.target_id, float(edge.weight)))
-
-    # ── 层 2：Redis 动态边 ──
-    try:
-        from core.redis import get_redis_connection
-        redis_conn = get_redis_connection("default")
-        # 扫描所有 memorix:edge:* 键
-        cursor = 0
-        dynamic_count = 0
-        while True:
-            cursor, keys = redis_conn.scan(
-                cursor, match=f"{MEMORIX_DYNAMIC_EDGE_PREFIX}:*", count=100
-            )
-            for key in keys:
-                # key 格式: memorix:edge:123:456
-                data = redis_conn.hgetall(key)
-                if not data:
-                    continue
-                try:
-                    source_id = int(data.get(b'source_id', 0))
-                    target_id = int(data.get(b'target_id', 0))
-                    weight = float(data.get(b'weight', 0))
-                except (ValueError, TypeError):
-                    continue
-                if weight <= 0:
-                    continue
-                adj[source_id].append((target_id, weight))
-                dynamic_count += 1
-            if cursor == 0:
-                break
-    except Exception:
-        # Redis 不可用时静默降级，只用 DB 固定边
-        pass
-
-    # ── 缓存结果 ──
-    # 转为可 pickle 的 list-of-tuples 结构
-    cache_payload = [(kp_id, list(neighbors)) for kp_id, neighbors in adj.items()]
-    cache.set(MEMORIX_ADJ_CACHE_KEY, cache_payload, MEMORIX_ADJ_CACHE_TTL)
-
-    return adj
+    return cache.get_or_set(MEMORIX_ADJ_CACHE_KEY, build_outgoing_adjacency, 3600)
 
 
-def _field_rerank(question_ids, user, now, _alpha_unused=None):
+def _field_rerank(question_ids, user, now):
     """
     对候选题目列表进行 Memorix-Field 图扩散重排。
 
@@ -356,21 +290,21 @@ def _field_rerank(question_ids, user, now, _alpha_unused=None):
 
     乘性形式（论文 §5.1）：u_i 高的 KP 不会被邻居拖到前面。
     """
-    from quizzes.models import UserQuestionStatus, Question
     from quizzes.memorix.service import estimate_user_mastery, load_optimizer, predict_retrievability
     from quizzes.memorix.field import get_u_vector, compute_field_score, ensure_u_entry, get_field_params
 
-    adj = _build_adjacency_from_edges()
-    if not adj:
+    if len(question_ids) < 2:
         return question_ids
-
-    q_to_kp = dict(Question.objects.filter(
-        id__in=question_ids
-    ).values_list('id', 'knowledge_point_id'))
-
-    kp_ids = set(q_to_kp.values())
+    adj = _build_adjacency_from_edges()
     mastery_snapshot = estimate_user_mastery(user, question_ids, now=now, kc_graph=adj)
-    calibrated_preds = mastery_snapshot.get('predictions', {})
+    calibrated_preds = mastery_snapshot['predictions']
+    has_history = mastery_snapshot['history_count'] > 0
+    points = mastery_snapshot['knowledge_points']
+    kp_ids = {kp for linked in points.values() for kp in linked}
+    if not any(adj.get(kp) for kp in kp_ids):
+        if not has_history:
+            return question_ids
+        return sorted(question_ids, key=lambda qid: calibrated_preds.get(qid, 0.5))
 
     # 加载 u 向量（扩散状态估计器）
     u = get_u_vector(user.id)
@@ -386,12 +320,14 @@ def _field_rerank(question_ids, user, now, _alpha_unused=None):
     kp_urgency_fallback = {}
     if kps_without_u:
         statuses = list(UserQuestionStatus.objects.filter(
-            user=user,
+            user=user, reps__gt=0, question__institution_id=get_content_institution_id(user),
             question__knowledge_point_id__in=kps_without_u,
-        ).select_related('question'))
+        ).select_related('question').order_by('-last_review', '-pk'))
         optimizer = load_optimizer(user.id) if statuses else None
         for st in statuses:
             kp_id = st.question.knowledge_point_id
+            if kp_id in kp_urgency_fallback:
+                continue
             elapsed = (now - st.last_review).total_seconds() / 86400 if st.last_review else 999
             R = predict_retrievability(st.stability, elapsed, optimizer=optimizer)
             kp_urgency_fallback[kp_id] = max(0.0, 1.0 - R)
@@ -400,20 +336,19 @@ def _field_rerank(question_ids, user, now, _alpha_unused=None):
 
     # 评分：将校准的 1 - P(correct) 与图扩散分融合，优先攻克低掌握且高中心性节点
     scored = []
-    has_history = mastery_snapshot.get('history_count', 0) > 0
     for qid in question_ids:
-        kp_id = q_to_kp.get(qid)
-        if kp_id and kp_id in u:
-            # 有扩散状态 → 乘性评分（机构参数）
-            field_score = compute_field_score(u, kp_id, adj, params)
+        linked = points.get(qid, ())
+        field_scores = [compute_field_score(u, kp, adj, params) for kp in linked if kp in u]
+        if field_scores:
+            field_score = sum(field_scores) / len(field_scores)
             if has_history and qid in calibrated_preds:
                 score = 0.5 * field_score + 0.5 * (1.0 - calibrated_preds[qid])
             else:
                 score = field_score
         elif has_history and qid in calibrated_preds:
             score = max(0.0, 1.0 - calibrated_preds[qid])
-        elif kp_id and kp_id in kp_urgency_fallback:
-            score = kp_urgency_fallback[kp_id]
+        elif fallback := [kp_urgency_fallback[kp] for kp in linked if kp in kp_urgency_fallback]:
+            score = sum(fallback) / len(fallback)
         else:
             # 全新 KP（无 u 条目、无复习记录）→ 中性分，不挤到最末
             score = 0.5

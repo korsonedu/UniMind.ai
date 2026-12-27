@@ -1,16 +1,16 @@
 """L3 Decision Layer — Versioned teaching assignments over the candidates available to this turn."""
 from hashlib import sha256
-from math import fsum, isclose
 
 from django.conf import settings
 from rest_framework.exceptions import ValidationError
 
 from ai_assistant.models import TeachingDecisionLog
-from ai_assistant.services.decision.rsi_governance import active_s_policy
+from ai_assistant.services.decision.rsi_governance import (
+    RECHECK_DELAYS, _exploration_rate, _policy_weights, _target_policy, active_s_policy,
+)
 from ai_assistant.services.facts.teaching_sidecar import _message_trace_id, current_bundle
 
 
-RECHECK_DELAYS = {'immediate-v1': 0, 'delayed-v1': 2}
 RECHECK_VERSION = 'recheck-timing-s1'
 METHOD_VERSION = 'method-ranking-s1'
 
@@ -30,27 +30,6 @@ def _draw(key, probabilities):
             return index
         draw -= probability
     return max(index for index, probability in enumerate(probabilities) if probability > 0)
-
-
-def _target_policy(mechanism):
-    content = mechanism.content
-    return content.get('target_policy', content.get('probabilities')) if isinstance(content, dict) else None
-
-
-def _policy_weights(policy, actions):
-    if not isinstance(policy, dict) or not policy or not all(
-            isinstance(action, str) and action.strip() and action in actions
-            and type(weight) in (int, float) and 0 <= weight <= 1 for action, weight in policy.items()):
-        return None
-    total = fsum(policy.values())
-    if not isclose(total, 1.0, rel_tol=0, abs_tol=1e-9):
-        return None
-    return [policy.get(action, 0) / total for action in actions]
-
-
-def _exploration_rate(policy):
-    rate = policy['exploration_rate'] if isinstance(policy, dict) and policy.keys() == {'exploration_rate'} else None
-    return rate if type(rate) in (int, float) and 0 <= rate <= 0.5 else None
 
 
 def _decisions(project, message, point):
@@ -134,10 +113,14 @@ def _candidate_key(candidate):
     return candidate['action'], candidate['method_digest']
 
 
-def method_assignment(log, *, kind, method_id, method_digest, task_id=None):
-    return next((candidate for candidate in log.candidates if candidate['kind'] == kind
-        and candidate['method_id'] == method_id and candidate['method_digest'] == method_digest
-        and candidate['task_id'] == (str(task_id) if task_id is not None else None)), None)
+def rank_task_methods(project, message, task_id, prepared):
+    public = prepared['packet']['public_methods']
+    if public and policy_mode(project.pk) != 'off':
+        ranked = rank_method_candidates(project, message, public_methods=public,
+            task=project.learning_tasks.get(pk=task_id), sdtm_frame_id=prepared.get('frame_id'),
+            sdtm_program_digest=prepared['program_digest'])
+        return ranked['public_methods']
+    return public
 
 
 def rank_method_candidates(project, current_message, *, public_methods=(), private_strategies=(), task=None,

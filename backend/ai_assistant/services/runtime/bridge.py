@@ -8,7 +8,7 @@ from pathlib import Path
 from django.conf import settings
 from rest_framework.exceptions import APIException, PermissionDenied, ValidationError
 
-from ai_engine.tool_permissions import filter_tools
+from ai_engine.tool_permissions import filter_tools, set_permitted_tools
 from ai_engine.tool_router import classify_intent_keywords, route_tools
 from ai_engine.tool_run import validate_arguments
 from ai_engine.config import get_model_for_task
@@ -17,7 +17,7 @@ from ai_assistant.models import AIChatMessage, Conversation
 from ai_assistant.prompt_sync import load_xiaoyu_image_prompt
 from ai_assistant.services.learning_experiments import EXPERIMENT_BUILDERS
 from ai_assistant.services.state.sdtm.memory_core import fact_snapshot
-from ai_assistant.services.tool_executor import PlannerToolExecutor, set_permitted_tools
+from ai_assistant.services.tool_executor import PlannerToolExecutor
 from ai_assistant.services.views.cards import build_tool_card, build_learning_visual, PRESENTATION_TOOL
 from ai_assistant.services.runtime.tool_routing import grouped_tools
 from ai_assistant.services.facts import learning_diagnostics
@@ -112,14 +112,18 @@ def _runtime_tool_names(ulr):
 
 
 def permitted_tools(user, chat_context=None, *, ulr=False):
+    return _permitted_catalog(user, chat_context, student_catalog(user, ulr=ulr), ulr)
+
+
+def _permitted_catalog(user, chat_context, catalog, ulr):
     names = _runtime_tool_names(ulr)
-    allowed = [t for t in student_catalog(user, ulr=ulr) if t['function']['name'] in names]
+    allowed = [t for t in catalog if t['function']['name'] in names]
     return [*allowed, presentation_tool(user, chat_context)] if allowed else []
 
 
 def prototype_executor(user, chat_context, *, artifacts=None, ulr=False):
-    from ai_assistant.services.learning_experiments import available_to, interaction_request, EXPERIMENT_TOOLS, ULR_EXPERIMENT_TOOLS
-    from ai_assistant.services.runtime.session_tools import SESSION_TOOLS, refresh
+    from ai_assistant.services.learning_experiments import available_to, interaction_request
+    from ai_assistant.services.runtime.session_tools import prototype_tools, refresh
     if not chat_context or not available_to(user):
         return None
     current = AIChatMessage.objects.filter(user=user, pk=chat_context.get('message_id'), role='user',
@@ -130,9 +134,7 @@ def prototype_executor(user, chat_context, *, artifacts=None, ulr=False):
     executor.experiment_context = chat_context
     executor.turn_artifacts = artifacts
     executor.interaction_request = interaction_request(current)
-    experiments = [tool for tool in (ULR_EXPERIMENT_TOOLS if ulr else EXPERIMENT_TOOLS)
-        if tool['function']['name'] not in EXPERIMENT_BUILDERS or executor.interaction_request]
-    set_permitted_tools(executor, [*experiments, *SESSION_TOOLS])
+    set_permitted_tools(executor, prototype_tools(executor.interaction_request, ulr=ulr))
     executor._allowed_tool_names = set(executor._permitted_tool_definitions)
     refresh(executor, [])
     return executor
@@ -186,10 +188,8 @@ def build_context(user, message, recent_messages=None, chat_context=None, *, ulr
     from ai_assistant.services.learning_experiments import VISUAL_DEMO_REQUEST
     cohort = cohort_info(user)
     catalog = student_catalog(user, ulr=ulr)
-    names = _runtime_tool_names(ulr)
-    allowed = [t for t in catalog if t['function']['name'] in names]
-    if allowed:
-        allowed.append(presentation_tool(user, chat_context))
+    account_tools = _permitted_catalog(user, chat_context, catalog, ulr)
+    allowed = account_tools.copy()
     executor = prototype_executor(user, chat_context, ulr=ulr) if quick_tools is None else None
     if executor:
         allowed.extend(executor._permitted_tool_definitions.values())
@@ -211,8 +211,8 @@ def build_context(user, message, recent_messages=None, chat_context=None, *, ulr
         allowed.extend(external_mcp_tools)
     allowed.extend(workbench_tools)
     authorization = [t for t in allowed if not t['function']['name'].startswith('session_')]
-    planning = ((quick_tools is None or 'read_learning_project' in quick_tools)
-                and planning_for_chat(user, chat_context))
+    can_plan = planning_for_chat(user, chat_context)
+    planning = can_plan and (quick_tools is None or 'read_learning_project' in quick_tools)
     if not planning:
         allowed = [tool for tool in allowed if tool['function']['name'] not in PROJECT_LEARNING_NAMES]
     if quick_tools is not None:
@@ -222,8 +222,6 @@ def build_context(user, message, recent_messages=None, chat_context=None, *, ulr
     if learning and chat_context:
         _, current_message = current_project(user, chat_context)
         learning_activity = current_message.metadata.get('learning_activity')
-    candidates = route_tools(message, catalog, recent_messages=recent_messages,
-                             bot_type='planner', intent_classifier=classify_intent_keywords, use_semantic=False)
     visual_request = executor.interaction_request if executor else ''
     routing_message = visual_request if VISUAL_DEMO_REQUEST.search(visual_request) else message
     available = allowed
@@ -232,6 +230,22 @@ def build_context(user, message, recent_messages=None, chat_context=None, *, ulr
         history_window_evicted=history_window_evicted, exact_history_reference=exact_history_reference,
         reading_only=quick_tools is not None and 'read_learning_project' not in quick_tools,
     )
+    routing = {'initial_group': initial}
+    if not ulr:
+        # Only the DSH comparison report consumes the legacy intent candidates.
+        candidates = route_tools(message, catalog, recent_messages=recent_messages,
+                                 bot_type='planner', intent_classifier=classify_intent_keywords, use_semantic=False)
+        routing = {
+            'catalog_count': len(catalog), 'candidate_count': len(candidates),
+            'candidate_names': [t['function']['name'] for t in candidates],
+            'pending_names': [t['function']['name'] for t in candidates if t['function']['name'] not in M0_TOOLS],
+            'candidate_schema_bytes': len(json.dumps(candidates, ensure_ascii=False).encode()),
+            'executable_schema_bytes': len(json.dumps(selected, ensure_ascii=False).encode()),
+            'available_schema_bytes': len(json.dumps(available, ensure_ascii=False).encode()),
+            'initial_group': initial, 'max_visible_tools': 8,
+            'model_intent': 'native-tool-discovery-quality-pending',
+            'semantic_retrieval': 'not-used-grouped-discovery',
+        }
     prompt_dir = Path(settings.BASE_DIR) / 'prompts/ai_assistant/bots/xiaoyu'
     context = {
         'protocol': 'unimind.dsh.m0.v1',
@@ -242,17 +256,7 @@ def build_context(user, message, recent_messages=None, chat_context=None, *, ulr
         'permitted_tool_count': len(available),
         'permissions_version': hashlib.sha256(json.dumps({'tools': authorization, 'cohort': cohort}, sort_keys=True).encode()).hexdigest(),
         'route': 'grouped-native-tool-discovery',
-        'routing': {
-            'catalog_count': len(catalog), 'candidate_count': len(candidates),
-            'candidate_names': [t['function']['name'] for t in candidates],
-            'pending_names': [t['function']['name'] for t in candidates if t['function']['name'] not in M0_TOOLS],
-            'candidate_schema_bytes': len(json.dumps(candidates, ensure_ascii=False).encode()),
-            'executable_schema_bytes': len(json.dumps(selected, ensure_ascii=False).encode()),
-            'available_schema_bytes': len(json.dumps(available, ensure_ascii=False).encode()),
-            'initial_group': initial, 'max_visible_tools': 8,
-            'model_intent': 'native-tool-discovery-quality-pending',
-            'semantic_retrieval': 'not-used-grouped-discovery',
-        },
+        'routing': routing,
         'model_policy': {
             'operation': 'assistant.chat.planner', 'tier': 'fast',
             'model': get_model_for_task('assistant.chat.planner')['model'],
@@ -266,7 +270,8 @@ def build_context(user, message, recent_messages=None, chat_context=None, *, ulr
     include_memory = ((not ulr or (not can_recall and uses_learning_memory(message)))
                       and has_learning_feature(user, 'full.report'))
     if ulr:
-        context.update(turn_context=turn_context, include_memory=include_memory, prototype_prompts={})
+        context.update(turn_context=turn_context, include_memory=include_memory, prototype_prompts={},
+                       permission_snapshot=(account_tools, can_plan))
     if include_memory:
         from ai_assistant.utils import recent_learning_context
         recent_learning = recent_learning_context(user)
@@ -294,7 +299,7 @@ def build_context(user, message, recent_messages=None, chat_context=None, *, ulr
                 'status': project['status'], 'goal': plan.get('goal'),
                 'stages': stages, 'stage_progress': stage_progress,
                 'active_stage_id': project['current_stage'] or None,
-                'active_task_id': project['focus_task_id'] or project['task_progress'].get('next_task_id'),
+                'active_task_id': project['task_progress'].get('next_task_id') or project['focus_task_id'],
                 'pending_plan': bool(project['pending_plan']),
                 'reminders_enabled': project['reminders_enabled'], 'followup_at': project['followup_at'],
                 'feedback': project['feedback'], 'next_action': project['next_action'],
@@ -481,7 +486,8 @@ def execute_tool(user, name, arguments, memory_version, source=None, chat_contex
             from jsonschema import Draft202012Validator
             if not Draft202012Validator(definition['function']['parameters']).is_valid(arguments):
                 raise ValidationError({'arguments': '认证示例需要原任务和公共方法编号。'})
-            presentation = learning_diagnostics.select_example(user, chat_context, arguments)
+            from .diagnostics_actions import select_example
+            presentation = select_example(user, chat_context, arguments)
         else:
             presentation = {'visual': build_learning_visual(arguments)}
         return observed({'presented': True, **presentation})

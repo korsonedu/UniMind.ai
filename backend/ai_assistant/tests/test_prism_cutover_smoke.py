@@ -12,7 +12,7 @@ from ai_assistant.services import memory_core as core, prism_memory as prism
 @pytest.fixture
 def turn(user, settings, monkeypatch):
     settings.UNIMIND_PRISM_MODE = 'active'
-    monkeypatch.setattr('ai_assistant.views._can_use_learning_context', lambda user: True)
+    monkeypatch.setattr('users.feature_access.can_use_learning_context', lambda user: True)
     bot = Bot.objects.create(name='小宇', bot_type='planner')
     question = AIChatMessage.objects.create(user=user, bot=bot, role='user', content='时间单位怎么换算？')
     return user, bot, question
@@ -63,6 +63,8 @@ def test_legacy_dispatchers_share_the_same_prism_application(turn):
     from ai_assistant.services.chat_dispatch import dispatch_bot_chat, dispatch_bot_chat_sync
     user, bot, question = turn
     identity = {'message_id': question.pk, 'bot_id': bot.pk, 'conversation_id': str(question.conversation_id)}
+    project = ConversationProject.objects.create(user=user, name='时间换算')
+    Conversation.objects.create(user=user, bot=bot, project=project, conversation_id=question.conversation_id)
     profile = SimpleNamespace(executor_class=lambda **kwargs: Mock(), restore_state=None, tools_factory=lambda: [])
     with patch.object(prism, 'extract', return_value={'features': {}}) as extract, \
          patch('ai_assistant.services.chat_dispatch.get_bot_profile', return_value=profile), \
@@ -73,8 +75,12 @@ def test_legacy_dispatchers_share_the_same_prism_application(turn):
          patch('ai_service.AIService.chat_with_assistant_agent', return_value={}) as model:
         messages, *_ = dispatch_bot_chat_sync(bot, user, question.content, [], chat_context=identity)
         assert 'prism.sdtm.v1' in messages[0]['content']
+        assert len(messages) == 3 and '时间换算' in messages[1]['content']
+        project.name = '下一轮项目名称'
+        project.save(update_fields=['name'])
         dispatch_bot_chat(bot, user, question.content, [], chat_context=identity)
         assert 'prism.sdtm.v1' in model.call_args.kwargs['memory_context']
+        assert model.call_args.kwargs['history_messages'] == [messages[1]]
         extract.assert_called_once()
     assert PrismApplication.objects.filter(question=question).count() == 1
     assert prism.prepare_chat(user, bot, {**identity, 'message_id': 999999}) == {}
@@ -102,9 +108,9 @@ def test_both_answer_entries_project_the_validated_packet_without_changing_it(tu
         'episodes': [{'answer': 'unverified answer'}], 'methods': [{'method': 'unverified method'}]}
     original = copy.deepcopy(packet)
     with patch.object(prism, 'prepare_chat', return_value=packet), patch.object(prism, 'context', return_value=packet), \
-            patch('ai_assistant.services.dsh_xiaoyu.task_message', return_value=question), \
-            patch('ai_assistant.views._get_chat_history', return_value=[]), \
-            patch('ai_assistant.services.dsh_xiaoyu.prepare_note_context', return_value=('', {})):
+            patch('ai_assistant.services.runtime.task_context.task_message', return_value=question), \
+            patch('ai_assistant.services.runtime.ulr_history.chat_history', return_value=[]), \
+            patch('ai_assistant.services.runtime.task_context.prepare_note_context', return_value=('', {})):
         legacy = _memory_for_chat(user, bot, {}, '')
         native = task_context(user, {}, question.content)
     for rendered in (legacy, native):

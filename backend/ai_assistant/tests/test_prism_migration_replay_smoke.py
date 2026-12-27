@@ -17,7 +17,7 @@ from quizzes.models import Question
 def legacy(user, settings, monkeypatch):
     settings.UNIMIND_PRISM_MODE = 'active'
     settings.UNIMIND_CONTENT_INSTITUTION_ID = 'global'
-    monkeypatch.setattr('ai_assistant.views._can_use_learning_context', lambda user: True)
+    monkeypatch.setattr('users.feature_access.can_use_learning_context', lambda user: True)
     monkeypatch.setattr('ai_assistant.services.prism_replay.has_learning_feature', lambda user, feature: True)
     bot = Bot.objects.create(name='小宇', bot_type='planner', is_active=True)
     question = AIChatMessage.objects.create(user=user, bot=bot, role='user', content='请解释时间和比例的区别')

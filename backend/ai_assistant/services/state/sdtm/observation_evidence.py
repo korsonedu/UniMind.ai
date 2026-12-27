@@ -375,21 +375,14 @@ class HybridObservationRetriever:
 
 
 def retrieve_scoped_observations(
-    user,
+    snapshot: Mapping[str, object],
     query: str,
     *,
-    project=None,
-    now=None,
     max_packets: int = 5,
     char_budget: int = 2400,
     embed_fn: Optional[Callable[[List[str]], List[List[float]]]] = None,
 ) -> Dict[str, object]:
-    """Retrieve scope-verified, non-retracted observation evidence packets for a learner."""
-    from django.utils import timezone
-    from ai_assistant.services.state.sdtm import fact_evidence
-
-    as_of = now or timezone.now()
-    snapshot = fact_evidence.current(user, project=project, now=as_of)
+    """Rank a single authorized snapshot without reopening learner state."""
     # Build observations strictly from active, resolved `known` items (retracted/conflict/unknown excluded)
     records: List[ObservationRecord] = []
     for seq, item in enumerate(snapshot.get("items", []), 1):

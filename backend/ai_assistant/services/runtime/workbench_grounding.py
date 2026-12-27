@@ -497,7 +497,7 @@ def include_workbench_tools(tools, executor, bot_type):
     if bot_type != 'planner' or getattr(executor, 'workbench_grounding', None) is None:
         return tools
     from ai_engine.tool_permissions import filter_tools
-    from ai_assistant.services.tool_executor import set_permitted_tools
+    from ai_engine.tool_permissions import set_permitted_tools
 
     definitions = filter_tools('planner', executor.institution, WORKBENCH_TOOLS, user=executor.user)
     set_permitted_tools(executor, [*executor._permitted_tool_definitions.values(), *definitions])
