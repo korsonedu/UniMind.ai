@@ -180,6 +180,7 @@ def test_native_restore_and_retirement_gate(user, settings, tmp_path):
     expired = backup.parent / 'files_expired.tar.gz'
     unpublished.parent.mkdir()
     expired_at = timezone.now().timestamp() - 9 * 86400
+    os.utime(archive, (expired_at, expired_at))
     for path in (unpublished, expired):
         path.write_bytes(b'synthetic archive')
         os.utime(path, (expired_at, expired_at))
@@ -224,14 +225,20 @@ def test_native_restore_and_retirement_gate(user, settings, tmp_path):
         return subprocess.run(['psql', '-XAtv', 'ON_ERROR_STOP=1', *pg_options, '-d', database, '-c', query],
                               env=pg_env, capture_output=True, text=True, timeout=10, check=True).stdout.strip()
 
+    test_databases = [target, failed_target]
     try:
         for database in (target, failed_target):
             with connection.cursor() as cursor:
                 cursor.execute(sql.SQL('CREATE DATABASE {}').format(sql.Identifier(database)))
             sql_probe(database, 'CREATE TABLE old_record AS SELECT 19 AS value')
+        previous_oid = int(sql_probe(target, "SELECT oid FROM pg_database WHERE datname = current_database()"))
         restored = subprocess.run(['bash', str(script), str(backup)], input='YES\n', text=True,
                                   env=restored_env, capture_output=True, timeout=60)
         assert restored.returncode == 0, restored.stderr
+        previous = sql_probe(target, f'SELECT datname FROM pg_database WHERE oid = {previous_oid}')
+        assert previous.startswith('ulr_previous_')
+        test_databases.append(previous)
+        assert sql_probe(previous, 'SELECT value FROM old_record') == '19'
         assert sql_probe(target, "SELECT to_regclass('old_record') IS NULL") == 't'
         assert sql_probe(failed_target, 'SELECT value FROM old_record') == '19'
         imported = subprocess.run([*command, '--import-verified'], env=restored_env, capture_output=True,
@@ -324,5 +331,5 @@ def test_native_restore_and_retirement_gate(user, settings, tmp_path):
                                                         'original_connection_preserved': True}}))
     finally:
         with connection.cursor() as cursor:
-            for database in (target, failed_target):
+            for database in test_databases:
                 cursor.execute(sql.SQL('DROP DATABASE IF EXISTS {}').format(sql.Identifier(database)))

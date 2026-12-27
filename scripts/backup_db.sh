@@ -114,6 +114,17 @@ while IFS= read -r -d '' old_file; do
     DELETED_COUNT=$((DELETED_COUNT + 1))
 done < <(find "${BACKUP_DIR}" -maxdepth 1 -ignore_readdir_race -type f -name "${DB_NAME}_*.sql.gz" -mtime +${RETENTION_DAYS} -print0)
 
+# Retain a published archive for as long as its matching database dump exists.
+# Unpaired archives keep the previous seven-day retention period.
+while IFS= read -r -d '' archive; do
+    stamp="${archive##*/files_}"
+    stamp="${stamp%.tar.gz}"
+    pairs=("${BACKUP_DIR}"/*_"$stamp".sql.gz)
+    if [ ! -e "${pairs[0]}" ]; then
+        rm -f "$archive" "$archive.sha256"
+    fi
+done < <(find "${BACKUP_DIR}" -maxdepth 1 -ignore_readdir_race -type f -name 'files_*.tar.gz' -mtime +7 -print0)
+
 if [ "${DELETED_COUNT}" -gt 0 ]; then
     echo "[$(date)] 已清理 ${DELETED_COUNT} 个超过 ${RETENTION_DAYS} 天的备份"
 fi
