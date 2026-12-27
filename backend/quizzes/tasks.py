@@ -196,11 +196,6 @@ def run_bulk_pipeline_task(
 # Memorix-Field: 边权重学习
 # ═══════════════════════════════════════════
 
-import logging
-from datetime import timedelta
-from collections import defaultdict
-
-MEMORIX_DYNAMIC_EDGE_PREFIX = "memorix:edge"
 MIN_PAIR_SAMPLES = 10          # 最少样本量
 DELTA_THRESHOLD = 0.10         # Δ 显著性阈值
 DYNAMIC_EDGE_TTL = 86400 * 7   # Redis TTL 7 天
@@ -221,6 +216,8 @@ def learn_edge_weights_from_reviews():
     显著边写入 Redis memorix:edge:{source}:{target}，TTL 7 天。
     连续 3 次稳定出现的边同步回 KnowledgeEdge 表。
     """
+    from collections import defaultdict
+    from quizzes.memorix.field import MEMORIX_DYNAMIC_EDGE_PREFIX
     from quizzes.models import ReviewLog, KnowledgeEdge
 
     now = timezone.now()
@@ -305,7 +302,6 @@ def learn_edge_weights_from_reviews():
     # 稳定边同步回 DB
     stable_count = 0
     for source_id, target_id, edge_type, weight in dynamic_edges:
-        edge_key = f"{MEMORIX_DYNAMIC_EDGE_PREFIX}:{source_id}:{target_id}"
         run_count_key = f"memorix:edge_rc:{source_id}:{target_id}"
         new_run_count = redis_conn.incr(run_count_key)
         redis_conn.expire(run_count_key, DYNAMIC_EDGE_TTL)

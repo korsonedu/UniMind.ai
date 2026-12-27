@@ -24,7 +24,7 @@ logger = logging.getLogger(__name__)
 # ── Redis key patterns ──
 FIELD_U_PREFIX = "memorix:field:u"             # per-user hash: {kp_id: u_value}
 FIELD_LAST_DIFFUSION = "memorix:field:last"     # hash: {user_id: iso_timestamp}
-FIELD_ADJ_IN_KEY = "memorix:field:adj_in"       # incoming adjacency cache
+MEMORIX_DYNAMIC_EDGE_PREFIX = "memorix:edge"
 FIELD_PARAMS_KEY = "memorix:field:params"        # hash: {inst_id|'global': json}
 
 # ── 默认参数（论文 §4.1 最优值）──
@@ -197,10 +197,9 @@ def set_u_vector(user_id: int, u: dict):
 # 邻接表（incoming + outgoing）
 # ═══════════════════════════════════════════
 
-def _get_dynamic_edges(redis_conn) -> dict:
-    """从 Redis 读取动态边 → {source_id: [(target_id, weight)]}。"""
-    from quizzes.tasks import MEMORIX_DYNAMIC_EDGE_PREFIX
-    dyn = defaultdict(list)
+def _get_dynamic_edges(redis_conn, sources) -> dict:
+    """Redis stores one current estimate per ordered pair."""
+    dyn = {}
     cursor = 0
     while True:
         cursor, keys = redis_conn.scan(cursor, match=f"{MEMORIX_DYNAMIC_EDGE_PREFIX}:*", count=100)
@@ -214,8 +213,8 @@ def _get_dynamic_edges(redis_conn) -> dict:
                 w = float(data.get(b'weight', 0))
             except (ValueError, TypeError):
                 continue
-            if w > 0:
-                dyn[src].append((tgt, w))
+            if w > 0 and (sources is None or src in sources):
+                dyn[src, tgt] = w
         if cursor == 0:
             break
     return dyn
@@ -230,56 +229,30 @@ def build_outgoing_adjacency(source_ids: list[int] | None = None) -> dict:
     """
     from quizzes.models import KnowledgeEdge
 
-    qs = KnowledgeEdge.objects.filter(is_active=True).only('source_id', 'target_id', 'weight')
-    if source_ids:
-        qs = qs.filter(source_id__in=source_ids)
-
-    adj = defaultdict(list)
-    for edge in qs:
-        adj[edge.source_id].append((edge.target_id, float(edge.weight)))
-
-    r = _get_redis()
-    if r:
+    sources = None if source_ids is None else set(source_ids)
+    if sources == set():
+        return {}
+    dynamic = {}
+    redis = _get_redis()
+    if redis:
         try:
-            for src, neighbors in _get_dynamic_edges(r).items():
-                adj[src].extend(neighbors)
+            dynamic = _get_dynamic_edges(redis, sources)
         except Exception:
             logger.warning("Field: Redis unavailable, using static edges only")
 
+    edges = KnowledgeEdge.objects.filter(is_active=True)
+    if sources is not None:
+        edges = edges.filter(source_id__in=sources)
+    adj = defaultdict(list)
+    for src, tgt, weight, kind, institution in edges.values_list(
+            'source_id', 'target_id', 'weight', 'source_type', 'institution_id'):
+        # A persisted global estimate is a fallback for its live Redis copy.
+        if kind == 'data' and institution is None and (src, tgt) in dynamic:
+            continue
+        adj[src].append((tgt, float(weight)))
+    for (src, tgt), weight in dynamic.items():
+        adj[src].append((tgt, weight))
     return dict(adj)
-
-
-def build_incoming_adjacency() -> dict:
-    """
-    构建入边邻接表 {kp_id: [(source_kp_id, weight)]}。
-    用于每日扩散步的 Laplacian 计算，缓存 1 小时。
-    """
-    cached = cache.get(FIELD_ADJ_IN_KEY)
-    if cached is not None:
-        adj_in = defaultdict(list)
-        for kp_id, sources in cached:
-            adj_in[kp_id] = sources
-        return dict(adj_in)
-
-    from quizzes.models import KnowledgeEdge
-
-    adj_in = defaultdict(list)
-    for edge in KnowledgeEdge.objects.filter(is_active=True).only('source_id', 'target_id', 'weight'):
-        adj_in[edge.target_id].append((edge.source_id, float(edge.weight)))
-
-    r = _get_redis()
-    if r:
-        try:
-            for src, neighbors in _get_dynamic_edges(r).items():
-                for tgt, w in neighbors:
-                    adj_in[tgt].append((src, w))
-        except Exception:
-            pass
-
-    payload = [(kp_id, list(sources)) for kp_id, sources in adj_in.items()]
-    cache.set(FIELD_ADJ_IN_KEY, payload, 3600)
-
-    return dict(adj_in)
 
 
 # ═══════════════════════════════════════════
@@ -367,15 +340,16 @@ def diffuse_user(user_id: int, institution_id=None) -> int:
                 pass
 
     adj_out = build_outgoing_adjacency(source_ids=list(u.keys()))
-    adj_in = build_incoming_adjacency()
+    # Only active sources can contribute to the incoming sum.
+    incoming = defaultdict(float)
+    for src, neighbors in adj_out.items():
+        for target, weight in neighbors:
+            incoming[target] += weight * u[src]
 
     u_new = {}
     for kp_id, u_i in u.items():
         deg_out = sum(w for _, w in adj_out.get(kp_id, []))
-        incoming = 0.0
-        for src_id, w in adj_in.get(kp_id, []):
-            incoming += w * u.get(src_id, 0.0)
-        u_new_i = (1.0 - alpha - beta_e * deg_out) * u_i + beta_e * incoming
+        u_new_i = (1.0 - alpha - beta_e * deg_out) * u_i + beta_e * incoming[kp_id]
         u_new[kp_id] = max(0.0, min(1.0, u_new_i))
 
     set_u_vector(user_id, u_new)

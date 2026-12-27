@@ -53,5 +53,27 @@ class PracticeQuestionFilterTests(TestCase):
         estimate.return_value['history_count'] = 1
         self.assertEqual(_field_rerank(ids, self.user, timezone.now()), ids[::-1])
 
+    @patch('quizzes.memorix.field._get_redis')
+    def test_live_edge_replaces_its_persisted_copy_only(self, redis):
+        from quizzes.memorix.field import build_outgoing_adjacency, diffuse_user
+        from quizzes.models import KnowledgeEdge
+
+        a, b = [KnowledgePoint.objects.create(name=label).pk for label in ('单利', '复利')]
+        KnowledgeEdge.objects.create(source_id=a, target_id=b, source_type='data', edge_type='co_occur', weight=.3)
+        KnowledgeEdge.objects.create(source_id=a, target_id=b, source_type='manual', edge_type='similar', weight=.2)
+        conn = redis.return_value
+        conn.scan.return_value = (0, [b'forward', b'reverse'])
+        conn.hgetall.side_effect = lambda key: {b'source_id': a if key == b'forward' else b,
+            b'target_id': b if key == b'forward' else a, b'weight': b'0.4'}
+        self.assertEqual(build_outgoing_adjacency([a]), {a: [(b, .2), (b, .4)]})
+        conn.hget.return_value = None
+        with patch('quizzes.memorix.field.get_u_vector', return_value={a: .5, b: .25}), \
+                patch('quizzes.memorix.field.set_u_vector') as save, \
+                patch('quizzes.memorix.field.get_field_params', return_value={'decay': 0., 'beta_e': .1}):
+            diffuse_user(self.user.pk)
+        self.assertAlmostEqual(save.call_args.args[1][b], .27)
+        redis.return_value = None
+        self.assertCountEqual(build_outgoing_adjacency([a])[a], [(b, .2), (b, .3)])
+
     def test_empty_difficulty_keeps_mixed_questions(self):
         self.assertCountEqual(self.queryset('search=题&difficulty_level='), [self.normal, self.hard, self.other])

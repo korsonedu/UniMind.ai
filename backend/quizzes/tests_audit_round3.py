@@ -204,11 +204,14 @@ class AdjacencyCacheAuditTests(AuditRound3Base):
         self.client.force_authenticate(user=self.admins[0])
 
     def test_b28_tree_change_invalidates_adjacency_cache(self):
+        from quizzes.services.memorix_scheduler import MEMORIX_ADJ_CACHE_KEY
         parent = self.make_kp("SEC-1", level="sec")
+        cache.set(MEMORIX_ADJ_CACHE_KEY, {}, 300)
         cache.set("memorix:adj", [("cached", [])], 300)
         cache.set("memorix:field:adj_in", [("cached", [])], 300)
         with self.captureOnCommitCallbacks(execute=True):
             self.make_kp("KP-1", parent=parent)
+        self.assertIsNone(cache.get(MEMORIX_ADJ_CACHE_KEY))
         self.assertIsNone(cache.get("memorix:adj"))
         self.assertIsNone(cache.get("memorix:field:adj_in"))
 
