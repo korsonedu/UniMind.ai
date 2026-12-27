@@ -108,9 +108,9 @@ def test_both_answer_entries_project_the_validated_packet_without_changing_it(tu
         'episodes': [{'answer': 'unverified answer'}], 'methods': [{'method': 'unverified method'}]}
     original = copy.deepcopy(packet)
     with patch.object(prism, 'prepare_chat', return_value=packet), patch.object(prism, 'context', return_value=packet), \
-            patch('ai_assistant.services.dsh_xiaoyu.task_message', return_value=question), \
+            patch('ai_assistant.services.runtime.task_context.task_message', return_value=question), \
             patch('ai_assistant.services.runtime.ulr_history.chat_history', return_value=[]), \
-            patch('ai_assistant.services.dsh_xiaoyu.prepare_note_context', return_value=('', {})):
+            patch('ai_assistant.services.runtime.task_context.prepare_note_context', return_value=('', {})):
         legacy = _memory_for_chat(user, bot, {}, '')
         native = task_context(user, {}, question.content)
     for rendered in (legacy, native):

@@ -1248,7 +1248,7 @@ def test_ulr_fits_long_history_without_dropping_the_question_or_notes(
     async def consume(response):
         return [json.loads(frame[6:]) async for frame in response.streaming_content if frame.startswith(b'data: ')]
 
-    with patch('ai_assistant.services.dsh_xiaoyu.task_course_visual', return_value=course_visual if with_visual else []), \
+    with patch('ai_assistant.services.runtime.task_context.task_course_visual', return_value=course_visual if with_visual else []), \
             patch('ai_engine.service.AIEngine.call_provider', side_effect=model) as provider:
         response = auth_client.post('/api/ai/chat/stream/', {'bot_id': bot.pk,
             'conversation_id': str(conversation.conversation_id), 'request_id': str(uuid4()),

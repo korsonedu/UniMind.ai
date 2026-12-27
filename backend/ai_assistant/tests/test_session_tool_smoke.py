@@ -8,7 +8,7 @@ from asgiref.sync import async_to_sync
 import pytest
 
 from ai_assistant.models import AIChatMessage, Bot, Conversation
-from ai_assistant.services.learning_experiments import attach_to_chat
+from ai_assistant.services.runtime.session_tools import attach_to_chat
 from ai_assistant.services.tool_executor import PlannerToolExecutor, set_permitted_tools
 
 

@@ -122,8 +122,8 @@ def _permitted_catalog(user, chat_context, catalog, ulr):
 
 
 def prototype_executor(user, chat_context, *, artifacts=None, ulr=False):
-    from ai_assistant.services.learning_experiments import available_to, interaction_request, EXPERIMENT_TOOLS, ULR_EXPERIMENT_TOOLS
-    from ai_assistant.services.runtime.session_tools import SESSION_TOOLS, refresh
+    from ai_assistant.services.learning_experiments import available_to, interaction_request
+    from ai_assistant.services.runtime.session_tools import prototype_tools, refresh
     if not chat_context or not available_to(user):
         return None
     current = AIChatMessage.objects.filter(user=user, pk=chat_context.get('message_id'), role='user',
@@ -134,9 +134,7 @@ def prototype_executor(user, chat_context, *, artifacts=None, ulr=False):
     executor.experiment_context = chat_context
     executor.turn_artifacts = artifacts
     executor.interaction_request = interaction_request(current)
-    experiments = [tool for tool in (ULR_EXPERIMENT_TOOLS if ulr else EXPERIMENT_TOOLS)
-        if tool['function']['name'] not in EXPERIMENT_BUILDERS or executor.interaction_request]
-    set_permitted_tools(executor, [*experiments, *SESSION_TOOLS])
+    set_permitted_tools(executor, prototype_tools(executor.interaction_request, ulr=ulr))
     executor._allowed_tool_names = set(executor._permitted_tool_definitions)
     refresh(executor, [])
     return executor

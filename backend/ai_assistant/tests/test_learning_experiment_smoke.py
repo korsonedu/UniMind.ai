@@ -13,6 +13,7 @@ import pytest
 from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 
 from ai_assistant.models import AIChatMessage, Bot
+from ai_assistant.services.runtime.session_tools import attach_to_chat
 from ai_assistant.services import learning_experiments as experiments
 
 
@@ -218,7 +219,7 @@ def test_experiment_attachment_and_disabled_default(user, settings):
     executor = PlannerToolExecutor(user)
     set_permitted_tools(executor, [])
     messages = [{'role': 'system', 'content': '小宇'}]
-    tools = experiments.attach_to_chat(user, current, messages, [], executor)
+    tools = attach_to_chat(user, current, messages, [], executor)
     assert {item['function']['name'] for item in tools} == {
         'build_learning_experiment', 'compose_learning_component', 'read_learning_experiment',
         'register_session_tool', 'read_session_tool'}
@@ -239,7 +240,7 @@ def test_experiment_attachment_and_disabled_default(user, settings):
     current.content = '不要交互，解释久期'
     set_permitted_tools(executor, [])
     messages = [{'role': 'system', 'content': '小宇'}]
-    tools = experiments.attach_to_chat(user, current, messages, [], executor)
+    tools = attach_to_chat(user, current, messages, [], executor)
     assert {item['function']['name'] for item in tools} == {
         'read_learning_experiment', 'register_session_tool', 'read_session_tool'}
     assert '自主交互讲解' not in messages[0]['content']

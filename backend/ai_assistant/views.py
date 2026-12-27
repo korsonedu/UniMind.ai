@@ -580,7 +580,8 @@ class AIChatStreamView(APIView):
             return response(request, bot, conversation_id, user_message, course_context=course_context,
                             external_video_context=external_video_context, ulr=ulr)
 
-        from .services.learning_experiments import available_to, attach_to_chat
+        from .services.learning_experiments import available_to
+        from .services.runtime.session_tools import attach_to_chat
         experiment_prototype = available_to(request.user)
         reservation = _reserve_chat_request(
             request.user, request.data, bot, conversation_id=conversation_id if user_llm_config else None,

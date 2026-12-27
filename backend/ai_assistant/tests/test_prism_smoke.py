@@ -217,5 +217,5 @@ class PrismSmoke(TestCase):
             from ai_assistant.services.dsh_xiaoyu import task_context
             claims = {'message_id': self.question.pk, 'conversation_id': str(self.question.conversation_id),
                       'bot_id': self.bot.pk}
-            with patch('ai_assistant.services.dsh_xiaoyu.prepare_note_context', return_value=('', [])):
+            with patch('ai_assistant.services.runtime.task_context.prepare_note_context', return_value=('', [])):
                 self.assertNotIn('"prism"', task_context(self.user, claims, self.question.content))

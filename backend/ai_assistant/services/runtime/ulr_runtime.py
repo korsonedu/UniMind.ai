@@ -197,7 +197,7 @@ class ULRTurnUnavailable(APIException):
 
 def run_turn(user, message, chat_context, emit, *, source, check_active, workbench=None,
              project_folder_id=None, check_desktop=None):
-    from ai_assistant.services.dsh_xiaoyu import format_task_context, task_context_data, task_course_visual, task_message
+    from .task_context import format_task_context, task_context_data, task_course_visual, task_message
 
     started_at = monotonic()
     deadline = started_at + 120
