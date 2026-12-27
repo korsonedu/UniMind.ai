@@ -62,7 +62,6 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
   const [query, setQuery] = useState('');
   const [matches, setMatches] = useState<string[]>([]);
   useEffect(() => {
-    setMatches([]);
     if (!query.trim()) return;
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
@@ -247,6 +246,7 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
                   results.current.scrollTop = 0;
                   captureResults();
                 }
+                setMatches([]);
                 setQuery(event.target.value);
               }} placeholder={t('搜索标题或对话内容…')} aria-label={t('搜索标题或对话内容')} />
             </label>
