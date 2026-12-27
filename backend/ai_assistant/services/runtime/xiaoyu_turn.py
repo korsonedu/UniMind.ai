@@ -88,12 +88,13 @@ def complete_turn(request, bot, conversation_id, message, emit, *, course_contex
     interaction = chat_interaction(request.data)
     if 'card_reply' in interaction and (not ulr or request.data.get('ulp') or interaction.get('interaction_mode')):
         raise ValidationError('请返回原对话重新选择。')
-    if ulr and standalone_ulr() and connection.vendor == 'sqlite' and request.data.get('request_id'):
+    if ulr and connection.vendor == 'sqlite' and request.data.get('request_id'):
         try:
             request_id = UUID(str(request.data['request_id']))
         except ValueError:
             raise ValidationError({'request_id': '请求标识必须为 UUID。'}) from None
-        receipt = AIUsageReservation.objects.filter(user=user, request_id=request_id, status='succeeded').first()
+        with quota_write_lock():
+            receipt = AIUsageReservation.objects.filter(user=user, request_id=request_id, status='succeeded').first()
         if receipt is not None:
             if receipt.fingerprint != _chat_request_fingerprint(user, request.data, bot):
                 raise ValidationError({'request_id': '该请求标识已用于另一条提问。'})
