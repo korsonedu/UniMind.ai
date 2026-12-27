@@ -14,6 +14,13 @@ class LearningConflict(APIException):
     default_detail = '学习安排已更新，请重新读取后再修改。'
 
 
+def independent_request(metadata):
+    # Only a native, text-only request can stand on its own when the answer loses a source.
+    return bool(metadata.get('runtime_request_id')) and metadata.keys() <= {
+        'runtime_request_id', 'trace_id', 'ui_language', 'rsi_sidecar', 'rsi_observations',
+    }
+
+
 def model_event_reservation(event):
     """Distinguish earlier untracked events from events missing their required receipt."""
     if not event or not event.request_key:

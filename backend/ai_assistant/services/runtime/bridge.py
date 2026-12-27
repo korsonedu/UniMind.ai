@@ -190,7 +190,8 @@ def build_context(user, message, recent_messages=None, chat_context=None, *, ulr
     from ai_assistant.services.learning_experiments import VISUAL_DEMO_REQUEST
     cohort = cohort_info(user)
     catalog = student_catalog(user, ulr=ulr)
-    allowed = _permitted_catalog(user, chat_context, catalog, ulr)
+    account_tools = _permitted_catalog(user, chat_context, catalog, ulr)
+    allowed = account_tools.copy()
     executor = prototype_executor(user, chat_context, ulr=ulr) if quick_tools is None else None
     if executor:
         allowed.extend(executor._permitted_tool_definitions.values())
@@ -212,8 +213,8 @@ def build_context(user, message, recent_messages=None, chat_context=None, *, ulr
         allowed.extend(external_mcp_tools)
     allowed.extend(workbench_tools)
     authorization = [t for t in allowed if not t['function']['name'].startswith('session_')]
-    planning = ((quick_tools is None or 'read_learning_project' in quick_tools)
-                and planning_for_chat(user, chat_context))
+    can_plan = planning_for_chat(user, chat_context)
+    planning = can_plan and (quick_tools is None or 'read_learning_project' in quick_tools)
     if not planning:
         allowed = [tool for tool in allowed if tool['function']['name'] not in PROJECT_LEARNING_NAMES]
     if quick_tools is not None:
@@ -271,7 +272,8 @@ def build_context(user, message, recent_messages=None, chat_context=None, *, ulr
     include_memory = ((not ulr or (not can_recall and uses_learning_memory(message)))
                       and has_learning_feature(user, 'full.report'))
     if ulr:
-        context.update(turn_context=turn_context, include_memory=include_memory, prototype_prompts={})
+        context.update(turn_context=turn_context, include_memory=include_memory, prototype_prompts={},
+                       permission_snapshot=(account_tools, can_plan))
     if include_memory:
         from ai_assistant.utils import recent_learning_context
         recent_learning = recent_learning_context(user)

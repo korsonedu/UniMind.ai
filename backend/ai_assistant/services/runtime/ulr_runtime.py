@@ -290,7 +290,8 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
             }
         include_memory = uses_learning_memory(route_message) and has_learning_feature(user, 'full.report')
         memory = context_memory(user, chat_context)
-        tools = course_tools(user)
+        permission_snapshot = permitted_tools(user, chat_context, ulr=True), planning_for_chat(user, chat_context)
+        tools = course_tools(permission_snapshot[0])
         if quick_qa:
             tools = [tool for tool in tools if tool['function']['name'] in quick_tools]
         available_tools = tools
@@ -308,6 +309,7 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
         context = build_context(user, route_message, recent_messages=recent, chat_context=chat_context, ulr=True,
                                 workbench_tools=workbench_tools, history_window_evicted=history_window_evicted,
                                 exact_history_reference=bool(referenced_source), quick_tools=quick_tools)
+        permission_snapshot = context['permission_snapshot']
         prompt = context['system_prompt']
         turn_context, include_memory = context['turn_context'], context['include_memory']
         mode = teaching_mode(message)
@@ -410,7 +412,6 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
         tools = [discovery_tool(groups) if t['function']['name'] == 'find_learning_tools' else t for t in tools]
         image_instructions = ''
     buffer_reply = bool(review or scoped_sources or memory_items or continuation or image_request)
-    permission_snapshot = permitted_tools(user, chat_context, ulr=True), planning_for_chat(user, chat_context)
     project_rules = []
     if not exercise_only and context.get('project_policy'):
         project_rules.append(context['project_policy'])

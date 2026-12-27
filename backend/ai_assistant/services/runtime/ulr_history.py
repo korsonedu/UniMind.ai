@@ -13,7 +13,7 @@ from rest_framework.exceptions import NotFound, PermissionDenied, ValidationErro
 from ai_engine.config import DEEPSEEK_CONTEXT_TOKENS, chat_tokens
 from ai_assistant.models import AIChatMessage, Conversation
 from ai_assistant.services.facts.asset_citations import INLINE_MARKER
-from ai_assistant.services.facts.source_reader import independent_request
+from ai_assistant.services.facts.learning_receipts import independent_request
 from courses.models import TranscriptSegment
 from quizzes.services.practice_results import practice_question_reviews
 from ai_assistant.services.course_context import current_transcript_sources, require_current_transcript_sources
