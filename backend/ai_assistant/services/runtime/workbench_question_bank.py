@@ -1,5 +1,6 @@
 """Digitize workbench questions in ordered units, then resolve printed answer keys."""
 
+import hashlib
 import json
 import logging
 import re
@@ -31,7 +32,8 @@ from ai_assistant.services.facts.workbench_pdf_render import (
 )
 
 from .workbench_grounding import workbench_prompt
-from .workbench_question_practice import AI_OUTPUT_ERRORS, normalize_reference_answer, option_key, qbank_ai_output
+from users.learning import release_ai_call
+from .workbench_question_practice import _grading, _settle, AI_OUTPUT_ERRORS, normalize_reference_answer, option_key, qbank_ai_output
 
 logger = logging.getLogger(__name__)
 Status = ProjectQuestionBank.Status
@@ -162,7 +164,7 @@ def _page_image(source, page):
         return render_pdf_page(file, page)
 
 
-def _extract(bank, unit, png):
+def _extract(bank, unit, png, reservations):
     source_id = str(unit.source.pk)
     answer_only = source_id not in bank.source_ids
     context = {
@@ -182,7 +184,7 @@ def _extract(bank, unit, png):
             {'type': 'image_url', 'image_url': {'url': image_data_uri(png)}},
         ]
     extraction = qbank_ai_output(
-        bank.user, validator=_EXTRACT_VALIDATOR,
+        bank.user, validator=_EXTRACT_VALIDATOR, reservations=reservations,
         messages=[{'role': 'system', 'content': workbench_prompt(prompt)}, {'role': 'user', 'content': content}],
         tool_name='submit_qbank_extraction', operation='assistant.chat.planner.workbench.qbank_extract',
         temperature=0, max_tokens=8192,
@@ -248,7 +250,8 @@ def _save_figure(item, bbox, images):
     item.figure_image.save('figure.png', ContentFile(figure), save=False)
 
 
-def _persist_unit(active, unit, rows, png, known, next_order):
+def _persist_unit(active, unit, result, png, known, next_order, key, reservations):
+    rows = result['questions']
     images = {unit.page: png} if png is not None else {}
     new_keys, stored_files = {}, []
     try:
@@ -257,10 +260,11 @@ def _persist_unit(active, unit, rows, png, known, next_order):
             if locked is None:
                 return None
             if not ProjectSource.objects.select_for_update().filter(
-                pk=unit.source.pk, project_id=locked.project_id, user_id=locked.user_id, status=ProjectSource.Status.READY,
+                pk=unit.source.pk, updated_at=unit.source.updated_at, project_id=locked.project_id, user_id=locked.user_id, status=ProjectSource.Status.READY,
             ).exists():
                 raise ValueError('来源已删除或正在重新解析。')
 
+            delivered = False
             added = 0
             for row in rows:
                 candidate = _item_from_row(locked, unit, row)
@@ -280,6 +284,7 @@ def _persist_unit(active, unit, rows, png, known, next_order):
                     if existing and not existing.has_official_answer and candidate.has_official_answer:
                         answer = normalize_reference_answer(existing.question_type, candidate.correct_answer, existing.options)
                         if answer is not None:
+                            delivered = True
                             existing.correct_answer = answer
                             existing.has_official_answer = True
                             existing.explanation = candidate.explanation or existing.explanation
@@ -288,9 +293,19 @@ def _persist_unit(active, unit, rows, png, known, next_order):
                                                          'rubric', 'updated_at'])
                 new_keys.update(dict.fromkeys(keys, existing_id))
 
+            answers = result['answer_entries']
+            matched = _backfill(locked, [(unit.source.pk, row) for row in answers]) if answers else False
+            if added or matched or delivered:
+                _settle(reservations)
+                locked.platform_calls += sum(not r.unlimited for r in reservations)
+            else:
+                for reservation in reservations:
+                    release_ai_call(reservation)
+            if rows or answers:
+                locked.checkpoints[key] = answers
             locked.processed_units += 1
             locked.question_count += added
-            locked.save(update_fields=['processed_units', 'question_count', 'updated_at'])
+            locked.save(update_fields=['processed_units', 'question_count', 'checkpoints', 'platform_calls', 'updated_at'])
     except Exception:
         for figure in stored_files:
             figure.storage.delete(figure.name)
@@ -332,12 +347,19 @@ def _backfill(bank, entries):
         if item.pk not in matches or rank > matches[item.pk][0]:
             matches[item.pk] = rank, item, answer, row
 
+    changed = False
     for _, item, answer, row in matches.values():
+        if (item.has_official_answer and item.correct_answer == answer
+                and (not row['explanation'] or row['explanation'] == item.explanation)
+                and (not row['rubric'] or row['rubric'] == item.rubric)):
+            continue
+        changed = True
         item.correct_answer = answer
         item.has_official_answer = True
         item.explanation = row['explanation'] or item.explanation
         item.rubric = row['rubric'] or item.rubric
         item.save(update_fields=['correct_answer', 'has_official_answer', 'explanation', 'rubric', 'updated_at'])
+    return changed
 
 
 def _finish(active, entries, failed_units, *, interrupted=False):
@@ -345,7 +367,13 @@ def _finish(active, entries, failed_units, *, interrupted=False):
         bank = active.select_for_update().first()
         if bank is None:
             return None
-        _backfill(bank, entries)
+        versions = dict(ProjectSource.objects.select_for_update().filter(
+            pk__in={source.pk for source, _ in entries}, project_id=bank.project_id, user_id=bank.user_id,
+            status=ProjectSource.Status.READY).values_list('pk', 'updated_at'))
+        valid = [(source.pk, row) for source, row in entries if versions.get(source.pk) == source.updated_at]
+        if len(valid) != len(entries):
+            interrupted = True
+        _backfill(bank, valid)
         bank.question_count = bank.items.count()
         messages = []
         if not bank.question_count:
@@ -398,11 +426,23 @@ def digitize_project_question_bank(bank_id):
                 return None
             try:
                 png = _page_image(unit.source, unit.page) if unit.page is not None else None
-                result = _extract(bank, unit, png)
-                next_order = _persist_unit(active, unit, result['questions'], png, known, next_order)
-                if next_order is None:
-                    return None
-                entries.extend((unit.source.pk, row) for row in result['answer_entries'])
+                digest = hashlib.sha256(str((unit.source.pk, unit.page, [
+                    (chunk.pk, text) for chunk, text in unit.excerpts])).encode())
+                digest.update(png or b'')
+                key = digest.hexdigest()
+                if key in bank.checkpoints:
+                    answers = bank.checkpoints[key]
+                    active.update(processed_units=F('processed_units') + 1, updated_at=timezone.now())
+                else:
+                    with _grading() as reservations:
+                        result = _extract(bank, unit, png, reservations)
+                        next_order = _persist_unit(active, unit, result, png, known, next_order, key, reservations)
+                        if next_order is None:
+                            for reservation in reservations:
+                                release_ai_call(reservation)
+                            return None
+                        answers = result['answer_entries']
+                entries.extend((unit.source, row) for row in answers)
             except (PermissionDenied, ValueError, OSError, PdfiumError, Image.DecompressionBombError, *AI_OUTPUT_ERRORS) as exc:
                 logger.warning('Question bank %s trace %s unit %s failed (%s)', bank_id, trace_id, index, type(exc).__name__)
                 failed_units += 1
@@ -417,7 +457,7 @@ def digitize_project_question_bank(bank_id):
 
 def question_bank_can_retry(bank):
     return bank.status in (Status.PARTIAL, Status.FAILED) or (
-        bank.status == Status.PROCESSING
+        bank.status in (Status.PENDING, Status.PROCESSING)
         and bank.updated_at <= timezone.now() - timedelta(seconds=QBANK_TASK_TIME_LIMIT)
     )
 

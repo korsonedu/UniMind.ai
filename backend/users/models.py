@@ -75,6 +75,9 @@ class User(AbstractUser):
                 previous = type(self).objects.select_for_update().only('password', 'is_active', 'account_session_version').get(pk=self.pk)
                 changed = ((fields is None or 'password' in fields) and previous.password != self.password
                            or (fields is None or 'is_active' in fields) and previous.is_active and not self.is_active)
+                if (fields is None or 'is_active' in fields) and self.is_active and not previous.is_active:
+                    from .workspaces.access import check_reactivation
+                    check_reactivation(self)
                 self.account_session_version = previous.account_session_version
                 super().save(*args, **kwargs)
                 if changed:

@@ -183,7 +183,7 @@ class GeneralLearningTasksSmoke(APITestCase):
         task = create_task(self.project, arguments)
         waiting = create_task(self.project, arguments)
         url = '/api/quizzes/submit-exam/'
-        payload = {'learning_task_id': str(task.pk), 'submission_id': str(task.pk), 'assistance': 'hint',
+        payload = {'learning_task_id': str(task.pk), 'submission_id': str(task.pk), 'assistance': 'independent',
                    'answers': [{'question_id': question.pk, 'answer': '先查缓存。'}]}
         with patch('quizzes.views_exam.dispatch_exam_grading'), self.captureOnCommitCallbacks(execute=True):
             response = self.client.post(url, payload, format='json')
@@ -202,7 +202,7 @@ class GeneralLearningTasksSmoke(APITestCase):
         with patch('quizzes.views_exam.dispatch_exam_grading') as dispatch, self.captureOnCommitCallbacks(execute=True):
             replayed = self.client.post(url, payload, format='json')
             self.assertEqual((replayed.status_code, replayed.data), (202, response.data))
-            self.assertEqual(self.client.post(url, {**payload, 'assistance': 'independent'}, format='json').status_code, 400)
+            self.assertEqual(self.client.post(url, {**payload, 'assistance': 'hint'}, format='json').status_code, 400)
             changed = {**payload, 'answers': [{'question_id': question.pk, 'answer': '替换原答案'}]}
             self.assertEqual(self.client.post(url, changed, format='json').status_code, 409)
             first = {**payload, 'learning_task_id': str(waiting.pk), 'submission_id': str(waiting.pk)}

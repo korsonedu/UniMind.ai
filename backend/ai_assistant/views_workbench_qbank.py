@@ -1,3 +1,5 @@
+import json
+
 from django.db import transaction
 from django.db.models import Count, Q
 from django.http import FileResponse, Http404, HttpResponse, JsonResponse
@@ -87,7 +89,7 @@ class ProjectQuestionBankDetailView(ProjectQuestionBankView):
         return Response({
             **self.summary(bank),
             'items': self.serialize_items(bank, list(bank.items.all()), many=True),
-            'recent_exams': ProjectQuestionExamSerializer(bank.exam_attempts.filter(user=request.user)[:5], many=True).data,
+            'recent_exams': ProjectQuestionExamSerializer(bank.exam_attempts.filter(user=request.user).select_related('paper')[:5], many=True).data,
         })
 
     def patch(self, request, pk, bank_id):
@@ -104,6 +106,8 @@ class ProjectQuestionBankDetailView(ProjectQuestionBankView):
             if action == 'retry':
                 if not question_bank_can_retry(bank):
                     raise ValidationError('仅可重试部分完成、失败或中断的题库。')
+                bank.metadata.pop('requeued', None)
+                fields.append('metadata')
                 bank.status = ProjectQuestionBank.Status.PENDING
                 bank.error_message = ''
                 bank.total_units = bank.processed_units = 0
@@ -111,6 +115,8 @@ class ProjectQuestionBankDetailView(ProjectQuestionBankView):
             elif action == 'reset_progress':
                 bank.progress_records.filter(user=request.user).delete()
                 bank.exam_attempts.filter(user=request.user).delete()
+                bank.papers.all().delete()
+                bank.archived_figures.all().delete()
             if fields:
                 bank.save(update_fields=[*fields, 'updated_at'])
             if action == 'retry':
@@ -148,7 +154,13 @@ class ProjectQuestionItemView(ProjectQuestionBankView):
     def delete(self, request, pk, bank_id, item_id):
         with transaction.atomic():
             bank = self.get_bank(pk, bank_id, for_update=True)
-            get_object_or_404(bank.items, pk=item_id).delete()
+            item = get_object_or_404(bank.items, pk=item_id)
+            if item.source_id and item.figure_image and any(
+                    row['id'] == str(item.pk) and row.get('figure_url')
+                    for paper in bank.papers.iterator() for row in paper.items):
+                bank.archived_figures.create(pk=item.pk, source_id=item.source_id, figure_image=item.figure_image.name)
+                item.figure_image = None
+            item.delete()
             bank.question_count = bank.items.count()
             bank.save(update_fields=['question_count', 'updated_at'])
         return Response(status=status.HTTP_204_NO_CONTENT)
@@ -169,7 +181,7 @@ class ProjectQuestionItemAnswerView(ProjectQuestionBankView):
 class ProjectQuestionItemFigureView(ProjectQuestionBankView):
     def get(self, request, pk, bank_id, item_id):
         bank = self.get_bank(pk, bank_id)
-        item = get_object_or_404(bank.items, pk=item_id)
+        item = bank.items.filter(pk=item_id).first() or get_object_or_404(bank.archived_figures, pk=item_id)
         figure = item.figure_image
         if item.source_id is None or not figure or not figure.name.startswith(f'{WORKBENCH_FIGURE_PREFIX}{bank.pk}/'):
             raise Http404
@@ -184,8 +196,27 @@ class ProjectQuestionItemFigureView(ProjectQuestionBankView):
 
 
 class ProjectQuestionBankExamView(ProjectQuestionBankView):
+    def get(self, request, pk, bank_id):
+        bank = self.get_bank(pk, bank_id)
+        paper_id = ProjectQuestionExamSubmitSerializer().fields['paper_id'].run_validation(request.query_params.get('paper_id'))
+        paper = bank.papers.filter(pk=paper_id).first()
+        if not paper:
+            return Response({'paper': None})
+        attempt = getattr(paper, 'attempt', None)
+        if attempt:
+            return Response({'attempt': ProjectQuestionExamSerializer(attempt).data})
+        return Response({'paper': {'id': str(paper.pk), 'items': paper.items}})
+
     def post(self, request, pk, bank_id):
         bank = self.get_bank(pk, bank_id)
+        if request.data.get('start_exam') is True:
+            with transaction.atomic():
+                bank = self.get_bank(pk, bank_id, for_update=True)
+                items = self.serialize_items(bank, list(bank.items.all()), many=True)
+                if not items:
+                    raise ValidationError('题库暂无题目。')
+                paper = bank.papers.create(items=json.loads(JSONRenderer().render(items)))
+            return Response({'id': str(paper.pk), 'items': items})
         payload = ProjectQuestionExamSubmitSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
         with operation(request, pk) as receipt:

@@ -1,4 +1,3 @@
-import hashlib
 import json
 import uuid
 from datetime import datetime, timedelta, timezone as dt_timezone
@@ -14,6 +13,7 @@ from ai_assistant.models import (AIChatMessage, Bot, Conversation, ConversationP
     LearningKnowledgeMap, LearningKnowledgeVersion)
 from ai_assistant.services.bayesian_evidence import ALGORITHM_VERSION, belief, GUESS, SLIP
 from ai_assistant.services.bayesian_evaluation import evaluate_records
+from ai_assistant.services.facts.knowledge_checks import _fingerprint
 
 
 class EvaluationMathSmoke(SimpleTestCase):
@@ -84,13 +84,13 @@ class EvaluationCommandSmoke(TestCase):
         question = f'解释第 {day} 个程序里变量的变化和执行顺序。'
         probe = ProjectLearningEvent.objects.create(project=self.project, message=trigger, kind='probe', content={
             'version_id':self.version.pk,'node_id':'n','mode':'apply','question':question,'rubric':'解释先后顺序',
-            'question_hash':hashlib.sha256(question.encode()).hexdigest()})
+            'question_hash':_fingerprint(question)})
         ProjectLearningEvent.objects.filter(pk=probe.pk).update(created_at=at+timedelta(minutes=1))
         message('assistant', question, 2, metadata={'learning_turn':{'message_id':trigger.pk,'completed':True,'completed_at':(at+timedelta(minutes=2)).isoformat()}})
         answer = message('user', f'我独立说明第 {day} 个程序的变量先后变化。', 3)
         event = ProjectLearningEvent.objects.create(project=self.project, message=answer, kind='progress', content={'knowledge_check':{
             'algorithm':ALGORITHM_VERSION,'probe_id':probe.pk,'version_id':self.version.pk,'node_id':'n','mode':'apply',
-            'outcome':'success','assistance':'independent','quote':answer.content,'answer_hash':hashlib.sha256(answer.content.encode()).hexdigest()}})
+            'outcome':'success','assistance':'independent','quote':answer.content,'answer_hash':_fingerprint(answer.content)}})
         ProjectLearningEvent.objects.filter(pk=event.pk).update(created_at=at+timedelta(minutes=4))
 
     def evaluate(self, **overrides):

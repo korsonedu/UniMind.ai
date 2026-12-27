@@ -1,3 +1,7 @@
+import { getLLMConfig, hasInstanceLocalCodex } from '@/lib/llmConfig';
+import { spaceStorageKey } from '@/lib/activeWorkspace';
+import { getServerOrigin } from '@/lib/serverConfig';
+import { useAuthStore } from '@/store/useAuthStore';
 import { MobileDismissHandle } from '@/components/MobileDismissHandle';
 import { DeferredDelete } from '@/components/ui/deferred-delete';
 import { useDeferredDelete } from '@/components/ui/use-deferred-delete';
@@ -88,14 +92,26 @@ export function QuestionBankModal({ projectId, bankId, title, onClose, onSelectS
   onSelectSource: (anchor: SourceAnchor) => void;
   onAskXiaoYu: (prompt: string) => void;
 }) {
-  const bankQuery = useWorkbenchQuestionBank(projectId, bankId);
   const deletion = useDeferredDelete(`${projectId}:${bankId}`);
+  const draftKey = spaceStorageKey(['exam', getServerOrigin(), useAuthStore.getState().user?.id, projectId, bankId].join(':'));
+  type Paper = { id: string; items: ProjectQuestionItemDetail[] };
+  const [resume] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(draftKey) || 'null');
+      if (saved?.paperId) {
+        return saved as { paperId: string; answers: QuestionDrafts; elapsed: number; currentId?: string };
+      }
+    } catch { /* Storage may be unavailable. */ }
+  });
+  const bankQuery = useWorkbenchQuestionBank(projectId, bankId, resume?.paperId);
   const { data: bank } = bankQuery.detail;
-  const items = bank?.items ?? [];
-  const [mode, setMode] = useState<QuestionMode>('practice');
+  const [newPaper, setPaper] = useState<Paper | null>();
+  const restored = bankQuery.resumeExam.data;
+  const restoring = !!resume && !restored;
+  const [mode, setMode] = useState<QuestionMode>(resume ? 'exam' : 'practice');
   const [filter, setFilter] = useState<QuestionFilter>('all');
   const [type, setType] = useState<ProjectQuestionType | ''>('');
-  const [currentId, setCurrentId] = useState<string>();
+  const [currentId, setCurrentId] = useState<string | undefined>(resume?.currentId);
   const [jump, setJump] = useState<{ id: string }>();
   const [favoriteFeedback, setFavoriteFeedback] = useState<{ id: string; active: boolean }>();
   const [practiceDraft, setPracticeDraft] = useState<{ id: string; answer: QuestionAnswerValue }>();
@@ -107,18 +123,50 @@ export function QuestionBankModal({ projectId, bankId, title, onClose, onSelectS
   const [sheetOpen, setSheetOpen] = useState(() => !isMobile());
   const [editorId, setEditorId] = useState<string>();
   const [editorError, setEditorError] = useState<string>();
-  const [clock, setClock] = useState<ExamClock>();
-  const [examDrafts, setExamDrafts] = useState<QuestionDrafts>({});
-  const [exam, setExam] = useState<ProjectQuestionExamDetail>();
+  const [examClock, setClock] = useState<ExamClock | undefined>(resume && { elapsed: resume.elapsed, startedAt: null });
+  const [examDrafts, setExamDrafts] = useState<QuestionDrafts>(resume?.answers ?? {});
+  const [selectedExam, setExam] = useState<ProjectQuestionExamDetail>();
   const [confirmExam, setConfirmExam] = useState(false);
   const [review, setReview] = useState(false);
-  const [leaveExam, setLeaveExam] = useState<QuestionMode | 'close'>();
+  const [leaveExam, setLeaveExam] = useState<QuestionMode>();
   const scroll = useRef<HTMLDivElement>(null);
   const sheetToggle = useRef<HTMLButtonElement>(null);
+
+  const paper = newPaper === undefined ? restored?.paper : newPaper;
+  const clock = paper ? examClock : undefined;
+  const exam = selectedExam ?? (newPaper === undefined ? restored?.attempt : undefined);
+  useEffect(() => {
+    if (restored && !restored.paper && newPaper === undefined) {
+      try { localStorage.removeItem(draftKey); } catch { /* Storage unavailable. */ }
+    }
+  }, [restored, newPaper, draftKey]);
 
   const examActive = mode === 'exam' && !!clock;
   const examSummary = mode === 'exam' && !examActive && !review;
   const examReview = mode === 'exam' && review;
+  const items = examActive ? paper?.items ?? [] : (examReview ? exam?.items : undefined) ?? bank?.items ?? [];
+  const estimated = confirmExam && getLLMConfig().mode === 'platform' && !hasInstanceLocalCodex()
+    ? examAnswers(items, examDrafts).filter(answer => items.some(row => row.id === answer.item_id &&
+      row.question_type === 'subjective' && (row.has_official_answer || row.rubric.length))).length : 0;
+
+  useEffect(() => {
+    if (!paper || !clock) return;
+    const save = () => {
+      try {
+        localStorage.setItem(draftKey, JSON.stringify({ paperId: paper.id, answers: examDrafts, currentId,
+          elapsed: elapsedMilliseconds(clock, performance.now()) }));
+      } catch { /* Continue the exam in memory. */ }
+    };
+    save();
+    window.addEventListener('pagehide', save);
+    return () => window.removeEventListener('pagehide', save);
+  }, [draftKey, paper, clock, currentId, examDrafts]);
+
+  function clearDraft() {
+    setPaper(null);
+    try { localStorage.removeItem(draftKey); } catch { /* Unavailable storage. */ }
+  }
+
   const viewItems = mode === 'exam' ? items : filterQuestions(items, filter, type);
   const item = items.find(row => row.id === currentId) ?? viewItems[0];
   const editorItem = items.find(row => row.id === editorId);
@@ -133,7 +181,7 @@ export function QuestionBankModal({ projectId, bankId, title, onClose, onSelectS
   const types = [...new Set(items.map(row => row.question_type))];
   const processing = bank && isQuestionBankProcessing(bank);
   const busy = bankQuery.answer.isPending || bankQuery.edit.isPending || bankQuery.remove.isPending ||
-    bankQuery.submitExam.isPending || bankQuery.reset.isPending || !!deletion.pending;
+    bankQuery.startExam.isPending || bankQuery.submitExam.isPending || bankQuery.reset.isPending || !!deletion.pending;
   const willGrade = item && (item.has_official_answer || item.rubric.length > 0);
   const saved = item && item.progress.attempt_count > 0 && redoId !== item.id;
   const answered = mode === 'practice' && saved;
@@ -189,8 +237,7 @@ export function QuestionBankModal({ projectId, bankId, title, onClose, onSelectS
 
   function requestClose() {
     if (busy) return;
-    if (examActive) setLeaveExam('close');
-    else onClose();
+    onClose();
   }
 
   function reportError(cause: unknown, message: string) {
@@ -266,20 +313,27 @@ export function QuestionBankModal({ projectId, bankId, title, onClose, onSelectS
     else grade(option.key);
   }
 
-  function startExam(startedAt: number) {
-    bankQuery.submitExam.reset();
-    selectQuestion();
-    setExamDrafts({});
-    setReview(false);
-    setClock({ elapsed: 0, startedAt });
+  function startExam() {
+    bankQuery.startExam.mutate(undefined, {
+      onSuccess: snapshot => {
+        bankQuery.submitExam.reset();
+        setPaper(snapshot);
+        selectQuestion();
+        setExamDrafts({});
+        setReview(false);
+        setClock({ elapsed: 0, startedAt: performance.now() });
+      },
+      onError: cause => reportError(cause, '暂时无法开考，请重试。'),
+    });
   }
 
   function submitExam() {
-    if (!clock || busy) return;
+    if (!clock || !paper || busy) return;
     const elapsed = elapsedMilliseconds(clock, performance.now());
     setClock({ elapsed, startedAt: null });
-    bankQuery.submitExam.mutate({ duration_seconds: Math.floor(elapsed / 1000), answers: examAnswers(items, examDrafts) }, {
+    bankQuery.submitExam.mutate({ paper_id: paper.id, duration_seconds: Math.floor(elapsed / 1000), answers: examAnswers(items, examDrafts) }, {
       onSuccess: attempt => {
+        clearDraft();
         setConfirmExam(false);
         setClock(undefined);
         setExam(attempt);
@@ -294,6 +348,7 @@ export function QuestionBankModal({ projectId, bankId, title, onClose, onSelectS
     bankQuery.reset.mutate(undefined, {
       onSuccess: () => {
         changeMode('practice');
+        clearDraft();
         setExam(undefined);
         if (mobile) setSheetOpen(false);
       },
@@ -341,7 +396,7 @@ export function QuestionBankModal({ projectId, bankId, title, onClose, onSelectS
               <Dialog.Title>{bank?.title ?? title}</Dialog.Title>
               {bank && <small>{t('{0} 道题', { 0: items.length })}</small>}
             </div>
-            {bank && <SegmentedControl className="qbank-mode-switch" ariaLabel={t('答题模式')}
+            {bank && !restoring && <SegmentedControl className="qbank-mode-switch" ariaLabel={t('答题模式')}
               value={mode} onChange={requestMode}
               options={(Object.keys(modes) as QuestionMode[]).map(value => ({ value, label: t(modes[value]), disabled: busy }))} />}
             {bank && !examActive && <QuestionBankExport projectId={projectId} bank={bank} />}
@@ -351,7 +406,7 @@ export function QuestionBankModal({ projectId, bankId, title, onClose, onSelectS
           <QuestionBankProgress bank={bank} />
           <span>{processing ? t('解析完成的题目已可练习。') : bank.error_message || t('可在工具箱中重试解析。')}</span>
         </div>}
-        {examActive && <div className="qbank-exam-bar">
+        {examActive && paper && <div className="qbank-exam-bar">
           <ExamTimer clock={clock} />
           <button type="button" className="um-agent-button" disabled={busy} onClick={() => {
             const now = performance.now();
@@ -366,7 +421,7 @@ export function QuestionBankModal({ projectId, bankId, title, onClose, onSelectS
             <AlertDialogContent onEscapeKeyDown={event => { if (bankQuery.submitExam.isPending) event.preventDefault(); }}>
               <AlertDialogHeader>
                 <AlertDialogTitle>{t('现在交卷？')}</AlertDialogTitle>
-                <AlertDialogDescription>{t('已作答 {0}/{1} 题，交卷后可查看成绩和解析。', { 0: examAnswers(items, examDrafts).length, 1: items.length })}</AlertDialogDescription>
+                <AlertDialogDescription>{t('已作答 {0}/{1} 题，交卷后可查看成绩和解析。', { 0: examAnswers(items, examDrafts).length, 1: items.length })}{estimated > 0 && t('本次最多使用 {0} 次平台额度。', { 0: estimated })}</AlertDialogDescription>
               </AlertDialogHeader>
               {bankQuery.submitExam.isError && <p role="alert" className="text-sm text-destructive">
                 {t('交卷失败，作答已保留，请重试。')}
@@ -382,12 +437,14 @@ export function QuestionBankModal({ projectId, bankId, title, onClose, onSelectS
         <div className="qbank-layout" data-sheet-open={!examSummary && !mobile && sheetOpen && items.length > 0}>
           <div className="qbank-reading" ref={scroll}>
             <div className="qbank-reading-inner">
-              {bankQuery.detail.isPending && <p role="status" className="qbank-empty">{t('正在读取题库…')}</p>}
+              {restoring && bankQuery.resumeExam.isError && <button type="button" className="um-agent-button"
+                onClick={() => void bankQuery.resumeExam.refetch()}>{t('重新读取本场模考')}</button>}
+              {(bankQuery.detail.isPending || (restoring && bankQuery.resumeExam.isPending)) && <p role="status" className="qbank-empty">{t('正在读取题库…')}</p>}
               {bankQuery.detail.isError && <div className="qbank-empty">
                 <p role="alert">{t('题库读取失败。')}</p>
                 <button className="um-agent-button" type="button" onClick={() => void bankQuery.detail.refetch()}>{t('重试')}</button>
               </div>}
-              {bank && (examSummary ? <ExamSummaryView exam={exam} recentExams={bank.recent_exams} items={items}
+              {bank && !restoring && (examSummary ? <ExamSummaryView exam={exam} recentExams={bank.recent_exams} items={exam?.items ?? items}
                 onReview={id => { jumpToQuestion(id); setReview(true); }} onSelect={setExam} onRestart={startExam}
                 canStart={items.length > 0 && !processing} busy={busy} />
                 : <>
@@ -534,8 +591,9 @@ export function QuestionBankModal({ projectId, bankId, title, onClose, onSelectS
           action={t('退出模考')} onCancel={() => setLeaveExam(undefined)} onConfirm={() => {
             setClock(undefined);
             setExamDrafts({});
-            if (leaveExam === 'close') onClose();
-            else changeMode(leaveExam);
+            clearDraft();
+            setLeaveExam(undefined);
+            changeMode(leaveExam);
           }} />}
       </Dialog.Content>
     </Dialog.Portal>

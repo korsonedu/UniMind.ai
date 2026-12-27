@@ -52,9 +52,12 @@ def test_grading_uses_database_answer_and_knowledge_point(api_client, diagnostic
     }, format='json')
     assert response.status_code == 200
     assert response.data['total_score'] == 0
-    state = UserKnowledgeState.objects.get(user=diagnostic_user)
-    assert state.knowledge_point_id == diagnostic_question.knowledge_point_id
-    assert state.mastery_score == 0
+    from core.models import AnalyticsEvent
+    event = AnalyticsEvent.objects.get(user=diagnostic_user, event_type='diagnostic_complete')
+    assert event.properties['estimates'] == {str(diagnostic_question.knowledge_point_id): 0}
+    assert not UserKnowledgeState.objects.filter(user=diagnostic_user).exists()
+    state = UserQuestionStatus.objects.get(user=diagnostic_user)
+    assert state.question_id == diagnostic_question.pk and state.wrong_count == 1
 
 
 @pytest.mark.django_db

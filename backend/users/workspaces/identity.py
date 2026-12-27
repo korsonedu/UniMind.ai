@@ -46,7 +46,9 @@ def select_learner(user, space):
     from rest_framework import serializers
     space = serializers.IntegerField(min_value=1).run_validation(space)
     member = account_membership_for(account, space)
-    if not member or str(member.workspace_id) != str(space) or not workspace_active(member):
+    from django.utils import timezone
+    if (not member or str(member.workspace_id) != str(space) or not workspace_active(member)
+            or (member.role != 'admin' and not member.enrollments.filter(service_ends_on__gte=timezone.localdate()).exists())):
         raise PermissionDenied({'detail': '你没有访问此空间的权限，或机构服务已暂停。', 'code': 'workspace_unavailable'})
     # Serialize first-time provisioning across tabs. Never issue a login session
     # for this identity, and never duplicate memberships or purchased allowances.

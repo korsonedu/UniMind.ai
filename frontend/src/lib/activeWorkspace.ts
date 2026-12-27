@@ -26,7 +26,8 @@ export function spaceStorageKey(name: string) {
 // Commit in the new document. Cancelling beforeunload keeps the editor and its requests in the old space.
 const pendingKey = key + ':navigation';
 export function navigateToWorkspace(id: number | null, path: string, replace = false) {
-  const target = path + '?space-switch=' + crypto.getRandomValues(new Uint32Array(2)).join('-');
+  const [base, search] = path.split('?');
+  const target = base + '?space-switch=' + crypto.getRandomValues(new Uint32Array(2)).join('-') + (search ? '&' + search : '');
   sessionStorage.setItem(pendingKey, JSON.stringify({ id, target }));
   if (replace) window.location.replace(target);
   else window.location.assign(target);
@@ -37,6 +38,8 @@ if (typeof window !== 'undefined' && window.location.search.startsWith('?space-s
   if (pending?.target === window.location.pathname + window.location.search) {
     sessionStorage.removeItem(pendingKey);
     setActiveWorkspace(pending.id);
-    window.history.replaceState(window.history.state, '', window.location.pathname);
+    const url = new URL(window.location.href);
+    url.searchParams.delete('space-switch');
+    window.history.replaceState(window.history.state, '', url.pathname + url.search);
   }
 }

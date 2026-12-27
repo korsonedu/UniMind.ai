@@ -155,14 +155,16 @@ class AccountTests(TestCase):
         cache.set('verification_code:student@example.com', {'code_hash': make_password('123456'), 'sent_at': timezone.now().isoformat()})
         response = self.client.post('/api/users/register/', {
             'email': 'student@example.com', 'code': '123456', 'password': 'Pass12345', 'agreed_to_terms': True,
-        })
+        }, content_type='application/json')
         self.assertEqual(response.status_code, 400)
         self.assertFalse(User.objects.exists())
 
     @patch('users.models.User.objects.create_user', side_effect=IntegrityError("users_verified_email_ci_unique"))
     def test_legacy_code_creation_email_conflict_is_not_500(self, create):
         cache.set('verification_code:student@example.com', {'code_hash': make_password('123456'), 'sent_at': timezone.now().isoformat()})
-        response = self.client.post('/api/users/login-by-code/', {'email': 'student@example.com', 'code': '123456'})
+        response = self.client.post('/api/users/login-by-code/', {
+            'email': 'student@example.com', 'code': '123456', 'agreed_to_terms': True,
+        }, content_type='application/json')
         self.assertEqual(response.status_code, 400)
         self.assertFalse(User.objects.exists())
 

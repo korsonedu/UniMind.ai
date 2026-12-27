@@ -153,7 +153,7 @@ class ReviewInput(serializers.Serializer):
 
 def reviewing_member(user):
     member = membership_for(user)
-    if not member or member.role != 'admin':
+    if not member or member.role not in ('admin', 'teacher'):
         raise PermissionDenied('请在有评审权限的机构空间内操作。')
     return member
 

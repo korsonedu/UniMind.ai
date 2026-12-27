@@ -1,3 +1,4 @@
+import { getLLMConfig, hasInstanceLocalCodex } from '@/lib/llmConfig';
 import { useId, useState } from 'react';
 import { ArrowClockwise } from '@phosphor-icons/react';
 import { MorphButton } from '@/components/ui/morph-button';
@@ -25,6 +26,8 @@ export function StudioQuizView({ questions, attempt, submitting, submissionFaile
   const results = retaking ? undefined : attempt;
   const answers = studioQuizAnswers(questions, drafts);
 
+  const estimated = getLLMConfig().mode === 'platform' && !hasInstanceLocalCodex()
+    ? answers.filter(a => questions.some(q => q.id === a.question_id && q.type === 'subjective')).length : 0;
   return <form className="um-wb-quiz" onSubmit={async event => {
     event.preventDefault();
     if (submitting || !answers.length || results) return;
@@ -32,6 +35,7 @@ export function StudioQuizView({ questions, attempt, submitting, submissionFaile
   }}>
     {results && <div className="um-wb-quiz-score" role="status">
       <span>{t('本次得分')}</span>
+      {!!results.platform_calls && <span>{t('已用平台额度 {0} 次', { 0: results.platform_calls })}</span>}
       <strong>{results.score} / {results.max_score}</strong>
     </div>}
     {questions.map((question, index) => {
@@ -62,6 +66,7 @@ export function StudioQuizView({ questions, attempt, submitting, submissionFaile
           <ArrowClockwise size={15} />{t('重新作答')}
         </button>
       </> : <>
+        {estimated > 0 && <span>{t('最多使用 {0} 次平台额度', { 0: estimated })}</span>}
         <MorphButton type="submit" className="um-agent-button um-agent-button-primary" disabled={!answers.length}
           status={submitting ? 'loading' : submissionFailed ? 'error' : 'idle'}
           idleLabel={t('提交批改')} loadingLabel={t('正在批改…')} errorLabel={t('重试提交')} />

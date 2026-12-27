@@ -4,7 +4,6 @@
 """
 
 from celery import shared_task
-from django.db.models import F
 from django.utils import timezone
 from datetime import timedelta
 
@@ -16,7 +15,7 @@ def aggregate_daily_platform_stats():
     """聚合昨日平台数据，写入 DailyPlatformStats。"""
     from core.models import DailyPlatformStats, AnalyticsEvent
     from users.models import User, Workspace
-    from quizzes.models import QuizExam, ExamQuestionResult
+    from quizzes.models import ExamQuestionResult
     from ai_assistant.models import AIChatMessage
     from users.models_learning import AIUsageReservation
 
@@ -41,17 +40,18 @@ def aggregate_daily_platform_stats():
     )
     active_institutions = Workspace.objects.filter(pk__in=active_workspaces).count()
 
-    # ── 学习 ──
-    quiz_attempts = QuizExam.objects.filter(created_at__date=yesterday).count()
-
-    # 正确率：从 ExamQuestionResult 聚合
-    day_results = ExamQuestionResult.objects.filter(exam__created_at__date=yesterday)
-    total_q = day_results.count()
-    if total_q > 0:
-        correct_q = day_results.filter(score__gte=F('max_score') * 0.6).count()
-        quiz_correct_rate = correct_q / total_q
-    else:
-        quiz_correct_rate = 0
+    from core.business_metrics import quiz_metrics
+    # Recompute the submission day after a late grade.
+    dates = set(ExamQuestionResult.objects.filter(graded_at__date=yesterday,
+        exam__created_at__date__lt=yesterday).values_list('exam__created_at__date', flat=True))
+    for day in sorted(dates | {yesterday}):
+        metrics = quiz_metrics(day, day)
+        totals = metrics[day, True] + metrics[day, False]
+        quiz_attempts = totals['papers']
+        quiz_correct_rate = totals['passed'] / (totals['graded'] or 1)
+        if day != yesterday:
+            DailyPlatformStats.objects.filter(date=day).update(quiz_attempts=quiz_attempts,
+                quiz_correct_rate=round(quiz_correct_rate, 4))
 
     diagnostic_completions = (
         AnalyticsEvent.objects

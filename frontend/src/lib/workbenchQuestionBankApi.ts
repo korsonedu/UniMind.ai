@@ -17,7 +17,7 @@ export type QuestionItemPatch = Partial<Pick<ProjectQuestionItemDetail,
   'prompt' | 'material_stem' | 'question_type' | 'options' | 'correct_answer' | 'explanation' | 'section_title' | 'number_label'
 > & Pick<ProjectQuestionItemDetail['progress'], 'is_favorite' | 'user_note'>>;
 type QuestionAnswer = { answer: QuestionAnswerValue; self_correct?: boolean };
-type ExamSubmission = { duration_seconds: number; answers: { item_id: string; answer: string | string[] }[] };
+type ExamSubmission = { paper_id: string; duration_seconds: number; answers: { item_id: string; answer: string | string[] }[] };
 
 export function isQuestionBankProcessing(bank: ProjectQuestionBankSummary) {
   return bank.status === 'pending' || bank.status === 'processing';
@@ -63,7 +63,9 @@ export function useWorkbenchQuestionBanks(projectId: number) {
   return { list, create, patch, remove };
 }
 
-export function useWorkbenchQuestionBank(projectId: number, bankId: string) {
+type Paper = { id: string; items: ProjectQuestionItemDetail[] };
+
+export function useWorkbenchQuestionBank(projectId: number, bankId: string, paperId?: string) {
   const client = useQueryClient();
   const key = queryKeys.workbench.questionBank(projectId, bankId);
   const url = bankUrl(projectId, bankId);
@@ -98,6 +100,16 @@ export function useWorkbenchQuestionBank(projectId: number, bankId: string) {
     mutationFn: (id: string) => api.delete(itemUrl(id)),
     onSuccess: (_response, id) => update(bank => ({ ...bank, items: bank.items.filter(item => item.id !== id) })),
   });
+  const resumeExam = useQuery({
+    queryKey: [...key, 'resume', paperId],
+    enabled: !!paperId, gcTime: 0, staleTime: Infinity,
+    queryFn: async ({ signal }) => (await api.get<{ paper?: Paper; attempt?: ProjectQuestionExamDetail }>(
+      url + 'exam-submit/', { signal, params: { paper_id: paperId } })).data,
+  });
+  const startExam = useMutation({
+    mutationFn: async () => (await api.post<Paper>(
+      url + 'exam-submit/', { start_exam: true })).data,
+  });
   const submitExam = useMutation({
     mutationFn: async (body: ExamSubmission) =>
       workbenchRequest<ProjectQuestionExamDetail>(`${url}exam-submit/`, body),
@@ -113,7 +125,7 @@ export function useWorkbenchQuestionBank(projectId: number, bankId: string) {
       ]);
     },
   });
-  return { detail, answer, edit, remove, submitExam, reset };
+  return { detail, answer, edit, remove, resumeExam, startExam, submitExam, reset };
 }
 
 export async function downloadQuestionBank(projectId: number, bank: ProjectQuestionBankSummary, format: 'json' | 'markdown') {

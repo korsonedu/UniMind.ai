@@ -615,7 +615,9 @@ def test_intake_workspace_content_and_revoked_access(client, user, intake_catalo
     workspace = Workspace.objects.create(
         institution=institution, service_ends_on=timezone.localdate(), max_students=10,
     )
+    from users.workspaces.testing import grant_workspace_service
     membership = WorkspaceMembership.objects.create(user=user, workspace=workspace)
+    grant_workspace_service(membership)
     from users.workspaces.identity import select_learner
     user = select_learner(user, str(workspace.pk))
     client.force_authenticate(user)

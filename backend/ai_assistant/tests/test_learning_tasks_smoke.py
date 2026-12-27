@@ -32,7 +32,8 @@ class LearningTasksSmoke(APITestCase):
             'title': '认识输入', 'instructions': '选择输入对应的名称。', 'question_ids': [self.question.pk], 'mode': 'apply'}
         self.client.force_authenticate(self.user)
         for target in ('users.feature_access.has_learning_feature', 'quizzes.ai_workflow.has_learning_feature',
-                       'ai_assistant.services.learning_tasks.has_learning_feature'):
+                       'ai_assistant.services.learning_tasks.has_learning_feature',
+                       'ai_assistant.services.learning_task_evidence.has_learning_feature'):
             allowed = patch(target, return_value=True)
             allowed.start()
             self.addCleanup(allowed.stop)
@@ -105,14 +106,12 @@ class LearningTasksSmoke(APITestCase):
             run_exam_grading(self.user.pk, response.data['exam_id'])
         self.assertEqual(ProjectLearningEvent.objects.get(kind='assessment').content['assistance'], 'independent')
         from ai_assistant.services.facts.learning_task_evidence import formal_observations
-        with patch('ai_assistant.services.learning_task_evidence.has_learning_feature', return_value=True):
-            rows, _ = formal_observations(self.project, self.version.pk)
+        rows, _ = formal_observations(self.project, self.version.pk)
         self.assertEqual(rows[0]['assistance'], 'unknown')
         self.assertFalse(UserQuestionStatus.objects.filter(user=self.user).exists())
         self.assertEqual(read_mastery_attempts(self.user, as_of=timezone.now()), [])
 
-    @patch('ai_assistant.services.learning_task_evidence.has_learning_feature', return_value=True)
-    def test_historical_round_keeps_each_rubric_and_deduplicates_across_versions(self, access):
+    def test_historical_round_keeps_each_rubric_and_deduplicates_across_versions(self):
         from ai_assistant.services.facts.learning_tasks import task_states
         from ai_assistant.services.state.knowledge.learning_continuity import formal_observations
         self.version.snapshot['nodes'][0]['prerequisites'] = []

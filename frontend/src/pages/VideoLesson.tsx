@@ -8,6 +8,7 @@ import { createPortal, flushSync } from 'react-dom';
 import { useLocation, useParams, useSearchParams } from 'react-router-dom';
 import { isAxiosError } from 'axios';
 import { Play, Pause, Star, FileText, Download, ArrowsOut, ArrowsIn, ClosedCaptioning, SpeakerHigh, SpeakerX } from '@phosphor-icons/react';
+import { saveCompletion } from '@/lib/learningReceipts';
 import api from '@/lib/api';
 import { useInstitutionStore } from '@/store/useInstitutionStore';
 import { useAuthStore } from '@/store/useAuthStore';
@@ -280,9 +281,8 @@ export const VideoLesson: React.FC<VideoLessonProps> = ({
   const handleVideoEnd = async () => {
     if (privateCompanion || completionSaved) return;
     try {
-      await api.post(`/courses/${courseId}/progress/`, { is_finished: true });
+      await saveCompletion(courseId);
       setCompletionSaved(true);
-      toast.success(t('已看完'));
     } catch (e) {
       console.error("Failed to save course completion", e);
     }

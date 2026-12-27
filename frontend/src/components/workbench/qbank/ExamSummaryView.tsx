@@ -24,6 +24,7 @@ export function ExamSummaryView({ exam, recentExams, items, onReview, onSelect, 
     </header>
     {exam ? <>
       <div className="qbank-score">
+        {!!exam.platform_calls && <span>{t('已用平台额度 {0} 次', { 0: exam.platform_calls })}</span>}
         <span>{t('总分')}</span><strong>{exam.score} <small>/ {exam.max_score}</small></strong>
       </div>
       <dl className="qbank-stats">

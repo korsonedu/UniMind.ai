@@ -323,7 +323,8 @@ def change_learning(project, data, *, message=None, model=False, language='zh-CN
                 and task['status'] == 'completed' and task['purpose'] != 'diagnostic' and task['summary']['max_score']]
             best = max(scores, key=lambda score: score['total_score'] / score['max_score'], default=None)
             stages.append({'title': stage['title'], 'score': best['total_score'] if best else None,
-                'max_score': best['max_score'] if best else None})
+                'max_score': best['max_score'] if best else None,
+                'verification': data['stage_verification'].get(stage['id'])})
         record.content['summary'] = {'goal': state.plan.get('goal') or project.name, 'stages': stages}
         record.save(update_fields=['content'])
         # The response was serialized to derive the archived grades.

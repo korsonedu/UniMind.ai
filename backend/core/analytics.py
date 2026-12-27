@@ -44,3 +44,12 @@ def active_account_ids(start, end):
     return events.annotate(account=account).values_list('account', flat=True).union(
         sessions.annotate(account=account).values_list('account', flat=True),
     )
+
+
+def record_personal_practice(user, results, *, paper):
+    answered = [r for r in results if r.get('answer') is not None and r['answer'] != '']
+    graded = [r for r in answered if r.get('max_score') and r.get('score') is not None]
+    record_event('personal_practice', user=user, properties={
+        'papers': int(paper), 'answered': len(answered), 'graded': len(graded),
+        'passed': sum(r['score'] >= r['max_score'] * .6 for r in graded),
+    })

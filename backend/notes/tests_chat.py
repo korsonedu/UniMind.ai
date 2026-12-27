@@ -71,7 +71,7 @@ class NoteChatSmoke(TransactionTestCase):
         self.assert_saved()
 
     def test_sse_uses_and_persists_read_only_sources(self):
-        profile = SimpleNamespace(use_intent_router=False)
+        profile = SimpleNamespace(use_intent_router=False, bot_type=self.bot.bot_type)
         setup = self.stack.enter_context(patch('ai_assistant.services.chat_dispatch.dispatch_bot_chat_sync',
             return_value=([], [], self.executor, profile, 'baseline')))
         self.stack.enter_context(patch('ai_engine.service.AIEngine.call_ai_with_streaming_tools', return_value=self.result))

@@ -220,7 +220,7 @@ def test_overlap_live_persistence_and_backfill(
     }
     assert set(listed['banks'][0]) == {
         'id', 'project_id', 'title', 'status', 'error_message', 'source_ids', 'answer_source_ids', 'total_units',
-        'processed_units', 'question_count', 'answered_count', 'correct_count', 'wrong_count', 'favorite_count',
+        'processed_units', 'platform_calls', 'question_count', 'answered_count', 'correct_count', 'wrong_count', 'favorite_count',
         'schema_version', 'metadata', 'created_at', 'updated_at',
     }
     assert set(detail['items'][0]) == {
@@ -487,7 +487,6 @@ def test_partial_retry_keeps_existing_practice(auth_client, project, monkeypatch
     extract = Mock(side_effect=[
         {'questions': [_question('1', '题干 A', correct_answer='A')], 'answer_entries': []},
         AICallError('no provider'),
-        {'questions': [_question('1', '题干 A', correct_answer='A')], 'answer_entries': []},
         {'questions': [_question('1', '题干 B')], 'answer_entries': []},
     ])
     monkeypatch.setattr(AIEngine, 'structured_output', extract)
@@ -502,6 +501,7 @@ def test_partial_retry_keeps_existing_practice(auth_client, project, monkeypatch
         assert auth_client.patch(url, {'action': 'retry'}, format='json').status_code == 200
     detail = auth_client.get(url).json()
     assert (detail['status'], detail['processed_units'], detail['question_count']) == ('ready', 2, 2)
+    assert extract.call_count == 3
     assert detail['items'][0]['id'] == item_id
     assert detail['items'][0]['progress']['attempt_count'] == 1
     assert AIUsageReservation.objects.filter(user=project.user, status='released').count() == 1

@@ -138,7 +138,7 @@ def test_pause_revokes_video_transcript_and_course_context(setup_workspace, user
     assert client.patch(BASE+f'members/{member.pk}/', {'active': True}, format='json').status_code == 200
     assert auth_client.get(f'/api/courses/{course.pk}/').status_code == 200
     WorkspaceEnrollment.objects.filter(membership=member).update(service_ends_on=timezone.localdate()-timedelta(days=1))
-    assert auth_client.get(f'/api/courses/{course.pk}/transcript/').status_code == 404
+    assert auth_client.get(f'/api/courses/{course.pk}/transcript/').status_code == 403
 
 
 def test_cross_workspace_admin_and_invite_validation(setup_workspace):

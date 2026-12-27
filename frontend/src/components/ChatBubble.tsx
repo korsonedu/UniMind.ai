@@ -1,4 +1,4 @@
-import { reportLearningExposure } from '@/lib/learningExposure';
+import { visibleExposure } from '@/lib/learningExposure';
 import { ProtectedImage } from '@/components/ProtectedImage';
 import { t, useLocale } from '@/i18n';
 import { NoteAttachments } from '@/pages/notes/NoteMentions';
@@ -106,28 +106,7 @@ const ChatBubble: React.FC<ChatBubbleProps> = React.memo(({
   const [hoveredCitationKey, setHoveredCitationKey] = useState<string | null>(null);
   const [citationsOpen, setCitationsOpen] = useState(false);
   const citationsPanelId = useId();
-  const bubble = React.useRef<HTMLDivElement>(null);
   const ulpId = !isUser && !streaming && msg.metadata?.ulp && msg.content ? msg.id : undefined;
-  React.useEffect(() => {
-    if (!ulpId || !bubble.current || typeof IntersectionObserver === 'undefined') return;
-    const observer = new IntersectionObserver(([entry]) => {
-      if (!entry?.isIntersecting || document.hidden) return;
-      reportLearningExposure(ulpId, 'ulp_reply');
-      observer.disconnect();
-    });
-    const element = bubble.current;
-    const observe = () => {
-      observer.disconnect();
-      if (!document.hidden) observer.observe(element);
-    };
-    observe();
-    document.addEventListener('visibilitychange', observe);
-    return () => {
-      observer.disconnect();
-      document.removeEventListener('visibilitychange', observe);
-    };
-  }, [ulpId]);
-
   const savingFeedback = React.useRef(false);
   const handleFeedback = useCallback(async (value: boolean) => {
     if (!msg.id || savingFeedback.current) return;
@@ -175,6 +154,10 @@ const ChatBubble: React.FC<ChatBubbleProps> = React.memo(({
   const filePath = !isUser && !isThinking && !streaming && typeof file?.path === 'string' ? file.path : '';
   const bridge = window.unimindDesktop?.projectFiles;
   const projectId = file?.project_id;
+  const teaching = msg.metadata?.ulr_teaching as { presentation?: string; action?: string } | undefined;
+  const surface = !isUser && teaching?.presentation === 'unknown'
+    ? teaching.action === 'offer_recheck' ? (children ? 'recheck_card' : undefined) : msg.content ? 'hint_reply' : undefined
+    : undefined;
   const folderId = file?.folder_id;
   const openFile = bridge && typeof projectId === 'number' && typeof folderId === 'string' && filePath
     ? () => void bridge({ projectId, folderId, action: 'open', path: filePath })
@@ -183,7 +166,7 @@ const ChatBubble: React.FC<ChatBubbleProps> = React.memo(({
 
   return (
     <div
-      ref={bubble}
+      ref={visibleExposure(msg.id, surface === 'hint_reply' ? surface : undefined)}
       data-reply-cards={children ? '' : undefined}
       className={cn("um-chat-bubble flex w-full group", selectable && "relative pl-10 min-h-11", native && 'um-native-chat-bubble', compact ? "gap-0" : "gap-2", isUser ? "flex-row-reverse" : "flex-row")}
       style={{ animationDelay: `${Math.min(index * 40, 200)}ms` }}
@@ -227,7 +210,7 @@ const ChatBubble: React.FC<ChatBubbleProps> = React.memo(({
                 <span className="inline-block w-1 h-1 rounded-full bg-foreground/40 animate-bounce" style={{ animationDelay: '300ms' }} />
               </div>
             ) : (
-              <div className={cn(
+              <div ref={visibleExposure(ulpId, 'ulp_reply')} className={cn(
                 "prose prose-sm max-w-full text-left overflow-x-auto",
                 "prose-p:my-2 prose-p:leading-[1.7] prose-li:my-1",
                 !!msg.metadata?.ulp && "um-ulp-reply [&_p]:whitespace-pre-wrap",
@@ -334,7 +317,9 @@ const ChatBubble: React.FC<ChatBubbleProps> = React.memo(({
             </div>
           )}
 
-          {children}
+          {surface === 'recheck_card'
+            ? <div ref={visibleExposure(msg.id, surface)}>{children}</div>
+            : children}
 
           {/* Feedback row — 始终占位，hover 时显示，避免 layout shift */}
           {touch ? messageTime : showCopy && <div className={cn(

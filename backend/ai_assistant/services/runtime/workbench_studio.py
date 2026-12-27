@@ -67,7 +67,7 @@ def artifact_note_markdown(artifact):
     return artifact.content_markdown
 
 
-def _generate(grounding, excerpts, focus):
+def _generate(grounding, excerpts, focus, request_id):
     context = {
         'custom_focus': focus,
         'sources': {grounding.aliases[source.pk]: source.title for source in grounding.sources.values()},
@@ -75,6 +75,7 @@ def _generate(grounding, excerpts, focus):
     }
     instruction = workbench_prompt('studio_grounding.txt') + '\n\n' + workbench_prompt('studio_flashcards.txt')
     result = AIEngine.structured_output(
+        request_id=str(request_id),
         messages=[
             {'role': 'system', 'content': instruction},
             {'role': 'user', 'content': json.dumps(context, ensure_ascii=False)},
@@ -125,7 +126,7 @@ def generate_studio_artifact(project, *, kind, receipt=None, source_ids=None, cu
     error_message = '生成失败，请重新生成。'
     try:
         try:
-            output = _generate(grounding, excerpts, custom_focus)
+            output = _generate(grounding, excerpts, custom_focus, reservation.request_id)
         except (*_OUTPUT_ERRORS, InvalidStructuredOutput, StructuredProviderFailure) as exc:
             logger.warning('Studio generation failed for %s (%s)', artifact.pk, type(exc).__name__)
         else:
@@ -163,8 +164,9 @@ def _fallback_grade(question, answer):
     return len(points), feedback, 'keyword'
 
 
-def _grade_subjective(question, answer, citation):
+def _grade_subjective(question, answer, citation, request_id):
     result = AIEngine.structured_output(
+        request_id=str(request_id),
         messages=[
             {'role': 'system', 'content': workbench_prompt('studio_quiz_grade.txt')},
             {'role': 'user', 'content': json.dumps({
@@ -217,7 +219,7 @@ def grade_studio_quiz(artifact, answers, *, receipt=None):
                     points, feedback, method = _fallback_grade(question, answer)
                 else:
                     try:
-                        points, feedback, method = _grade_subjective(question, answer, citation)
+                        points, feedback, method = _grade_subjective(question, answer, citation, reservation.request_id)
                     except _OUTPUT_ERRORS:
                         release_ai_call(reservation)
                         points, feedback, method = _fallback_grade(question, answer)
@@ -235,7 +237,7 @@ def grade_studio_quiz(artifact, answers, *, receipt=None):
 
         attempt = {
             'score': round(sum(row['score'] for row in results), 2),
-            'max_score': len(questions), 'results': results, 'submitted_at': timezone.now().isoformat(),
+            'max_score': len(questions), 'platform_calls': sum(not r.unlimited for r in reservations), 'results': results, 'submitted_at': timezone.now().isoformat(),
         }
         with transaction.atomic():
             target = ProjectStudioArtifact.objects.filter(pk=artifact.pk, project_id=artifact.project_id,
@@ -243,6 +245,8 @@ def grade_studio_quiz(artifact, answers, *, receipt=None):
             if not target.update(structured_payload={**artifact.structured_payload, 'latest_attempt': attempt},
                                  updated_at=timezone.now()):
                 raise NotFound()
+            from core.analytics import record_personal_practice
+            record_personal_practice(artifact.user, results, paper=True)
             complete(receipt, attempt)
             for reservation in reservations:
                 _confirm_reservation(reservation)

@@ -107,6 +107,7 @@ class AnalyticsEvent(models.Model):
     """轻量级业务事件，用于平台统计分析（仅超管可见）。"""
     EVENT_TYPES = [
         ('user_login', '用户登录'),
+        ('personal_practice', '个人题库或自测作答'),
         ('diagnostic_start', '诊断开始'),
         ('diagnostic_complete', '诊断完成'),
         ('quiz_attempt', '刷题'),

@@ -890,7 +890,7 @@ class PlannerToolExecutor(BaseToolExecutor):
 
             with transaction.atomic():
                 results, kp_scores = grade_diagnostic_answers(formatted_answers, user=self.user)
-                initialize_memorix_from_diagnostic(self.user, kp_scores)
+                initialize_memorix_from_diagnostic(self.user, kp_scores, results)
 
                 self.user.has_completed_initial_assessment = True
                 self.user.save(update_fields=['has_completed_initial_assessment'])

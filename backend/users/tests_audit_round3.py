@@ -3,6 +3,7 @@ from unittest.mock import patch
 from django.test import override_settings
 from rest_framework.test import APIClient, APITestCase
 
+from core.models import AnalyticsEvent
 from quizzes.models import (
     KnowledgePoint,
     Question,
@@ -101,7 +102,9 @@ class DiagnosticContentScopeTests(DiagnosticAuditBase):
         self.assertEqual(response.status_code, 200, response.data)
         self.assertEqual(response.data["total_score"], 1)
         self.assertTrue(UserQuestionStatus.objects.filter(user=user, question=content_q).exists())
-        self.assertTrue(UserKnowledgeState.objects.filter(user=user, knowledge_point=content_q.knowledge_point).exists())
+        event = AnalyticsEvent.objects.get(user=user, event_type="diagnostic_complete")
+        self.assertEqual(event.properties["estimates"], {str(content_q.knowledge_point_id): 1})
+        self.assertFalse(UserKnowledgeState.objects.filter(user=user, knowledge_point=content_q.knowledge_point).exists())
         user.refresh_from_db()
         self.assertTrue(user.has_completed_initial_assessment)
 
