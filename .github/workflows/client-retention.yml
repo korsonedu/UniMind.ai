@@ -1,0 +1,21 @@
+name: Sync retired client downloads
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '27 */2 * * *'
+
+permissions:
+  contents: write
+concurrency: client-retention
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 scripts/retire_client_links.py --apply
+        env:
+          GH_TOKEN: ${{ github.token }}
