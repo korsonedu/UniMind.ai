@@ -105,7 +105,7 @@ export function QuestionBankModal({ projectId, bankId, title, onClose, onSelectS
   });
   const bankQuery = useWorkbenchQuestionBank(projectId, bankId, resume?.paperId);
   const { data: bank } = bankQuery.detail;
-  const [paper, setPaper] = useState<Paper>();
+  const [newPaper, setPaper] = useState<Paper | null>();
   const restored = bankQuery.resumeExam.data;
   const restoring = !!resume && !restored;
   const [mode, setMode] = useState<QuestionMode>(resume ? 'exam' : 'practice');
@@ -123,26 +123,23 @@ export function QuestionBankModal({ projectId, bankId, title, onClose, onSelectS
   const [sheetOpen, setSheetOpen] = useState(() => !isMobile());
   const [editorId, setEditorId] = useState<string>();
   const [editorError, setEditorError] = useState<string>();
-  const [clock, setClock] = useState<ExamClock | undefined>(resume && { elapsed: resume.elapsed, startedAt: null });
+  const [examClock, setClock] = useState<ExamClock | undefined>(resume && { elapsed: resume.elapsed, startedAt: null });
   const [examDrafts, setExamDrafts] = useState<QuestionDrafts>(resume?.answers ?? {});
-  const [exam, setExam] = useState<ProjectQuestionExamDetail>();
+  const [selectedExam, setExam] = useState<ProjectQuestionExamDetail>();
   const [confirmExam, setConfirmExam] = useState(false);
   const [review, setReview] = useState(false);
   const [leaveExam, setLeaveExam] = useState<QuestionMode>();
   const scroll = useRef<HTMLDivElement>(null);
   const sheetToggle = useRef<HTMLButtonElement>(null);
 
+  const paper = newPaper === undefined ? restored?.paper : newPaper;
+  const clock = paper ? examClock : undefined;
+  const exam = selectedExam ?? (newPaper === undefined ? restored?.attempt : undefined);
   useEffect(() => {
-    if (!restored) return;
-    if (restored.paper) {
-      setPaper(restored.paper);
-    } else {
+    if (restored && !restored.paper && newPaper === undefined) {
       try { localStorage.removeItem(draftKey); } catch { /* Storage unavailable. */ }
-      setClock(undefined);
-      setExam(restored.attempt);
-      setExamDrafts({});
     }
-  }, [restored, draftKey]);
+  }, [restored, newPaper, draftKey]);
 
   const examActive = mode === 'exam' && !!clock;
   const examSummary = mode === 'exam' && !examActive && !review;
@@ -166,7 +163,7 @@ export function QuestionBankModal({ projectId, bankId, title, onClose, onSelectS
   }, [draftKey, paper, clock, currentId, examDrafts]);
 
   function clearDraft() {
-    setPaper(undefined);
+    setPaper(null);
     try { localStorage.removeItem(draftKey); } catch { /* Unavailable storage. */ }
   }
 
@@ -351,6 +348,7 @@ export function QuestionBankModal({ projectId, bankId, title, onClose, onSelectS
     bankQuery.reset.mutate(undefined, {
       onSuccess: () => {
         changeMode('practice');
+        clearDraft();
         setExam(undefined);
         if (mobile) setSheetOpen(false);
       },
