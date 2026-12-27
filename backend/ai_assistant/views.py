@@ -13,8 +13,9 @@ from rest_framework.parsers import MultiPartParser
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from ai_engine.config import active_user_llm_config, use_user_llm_config
+from users import feature_access
 from users.workspaces.identity import selected_institution
-from .models import AIChatMessage, AgentMemory, Bot, Conversation, ProjectSource, chat_receipt_deleted, mark_runtime_requests_deleted
+from .models import AIChatMessage, AgentMemory, Bot, Conversation, ProjectSource, mark_runtime_requests_deleted
 from .services.external_audio_asr import ExternalAudioSnippetInput, transcribe_external_snippet
 from .services.external_video_context import (
     external_video_context_text,
@@ -23,13 +24,14 @@ from .services.external_video_context import (
 )
 from .services.language import request_language
 from .services.ulr_config import ulr_enabled
-from .services.runtime.workbench_grounding import (
-    WorkbenchGrounding, active_sources, is_personal_space,
-    parse_source_ids, workbench_citation_metadata,
+from .services.runtime.chat_request import (
+    ProjectAssignmentSerializer, save_new_conversation_project, learning_activity_metadata,
+    _chat_workbench_grounding, _reserve_chat_request, _workbench_source_ids, _workbench_user,
 )
+from .services.runtime.workbench_grounding import workbench_citation_metadata
+from .services.runtime.ulr_history import chat_history
 from .serializers import AIChatMessageSerializer, AgentMemorySerializer, BotSerializer, ConversationSerializer, chat_interaction
 from .utils import get_student_academic_context
-from .views_projects import ProjectAssignmentSerializer, save_new_conversation_project, learning_activity_metadata
 from notes.context import prepare_note_context, conversation_uses_notes
 from notes.awareness import note_message_metadata
 from .services.facts.asset_citations import legacy_asset_citations
@@ -43,35 +45,6 @@ logger = logging.getLogger(__name__)
 _AI_CHAT_SEMAPHORE = threading.Semaphore(
     int(os.getenv('AI_MAX_CONCURRENT_CHATS', '50'))
 )
-
-
-def _get_chat_history(user, bot, conversation_id, exclude_ids=(), limit=10):
-    qs = AIChatMessage.objects.filter(user=user, bot=bot).select_related('user', 'bot')
-    if conversation_id:
-        qs = qs.filter(conversation_id=conversation_id)
-    valid_exclude_ids = [message_id for message_id in exclude_ids if message_id is not None]
-    if valid_exclude_ids:
-        qs = qs.exclude(id__in=valid_exclude_ids)
-    history_objs = qs.exclude(content='[Thinking...]').order_by('-timestamp', '-id')[:limit]
-    return [
-        {"role": message.role, "content": message.content}
-        for message in reversed(history_objs)
-    ]
-
-
-def _can_use_learning_context(user):
-    from users.feature_access import has_learning_feature
-    return has_learning_feature(user, 'full.report')
-
-
-def _workbench_user(user, bot):
-    return bot.bot_type == 'planner' and is_personal_space(user)
-
-
-def _workbench_source_ids(request, bot):
-    if 'workbench_source_ids' in request.data and _workbench_user(request.user, bot):
-        return parse_source_ids(request.data['workbench_source_ids'])
-    return None
 
 
 def _requires_workbench_runtime(request, bot, conversation_id, source_ids):
@@ -106,59 +79,6 @@ def _save_chat_project(request, bot, conversation_id, source_ids):
     with transaction.atomic():
         conversation = save_new_conversation_project(request, bot, conversation_id)
         return _chat_workbench_grounding(conversation, source_ids)
-
-
-def _chat_workbench_grounding(conversation, source_ids):
-    project = conversation.project
-    if project is not None and project.user_id == conversation.user_id:
-        return WorkbenchGrounding(project, active_sources(project, source_ids), precise=True)
-    if source_ids:
-        raise serializers.ValidationError({'workbench_source_ids': '请在当前资料所属的项目会话中选择资料。'})
-    return None
-
-
-def _chat_request_fingerprint(user, data, bot):
-    import hashlib
-    import json
-    request_content = {
-        'message': data.get('message', '').strip(), 'bot_id': bot.pk,
-        'conversation_id': str(data.get('conversation_id') or ''),
-        'note_ids': data.get('note_ids'), 'note_selection': data.get('note_selection', ''),
-    }
-    request_content.update(chat_interaction(data))
-    if 'ulp' in data:
-        request_content.update(ulp=data['ulp'], ulp_intent=data.get('ulp_intent', 'reply'))
-    if 'course_context' in data:
-        request_content['course_context'] = data['course_context']
-    if external_context := data.get('external_video_context'):
-        # Keep the images distinguishable without serializing their base64 into the fingerprint JSON.
-        external_context = dict(external_context)
-        if visual := external_context.get('visual'):
-            external_context['visual'] = {
-                name: {**frame, 'image': hashlib.sha256(frame['image'].encode()).hexdigest()}
-                if name in ('current', 'previous') and isinstance(frame, dict)
-                and isinstance(frame.get('image'), str) else frame
-                for name, frame in visual.items()
-            }
-        request_content['external_video_context'] = external_context
-    if 'learning_activity' in data:
-        request_content['learning_activity'] = data['learning_activity']
-    if 'workbench_source_ids' in data and _workbench_user(user, bot):
-        request_content['workbench_source_ids'] = data['workbench_source_ids']
-    return hashlib.sha256(json.dumps(request_content, sort_keys=True).encode()).hexdigest()
-
-
-def _reserve_chat_request(user, data, bot, *, conversation_id=None):
-    from users.learning import reserve_ai_call
-    reservation = reserve_ai_call(user, data.get('request_id'), fingerprint=_chat_request_fingerprint(user, data, bot),
-                                  conversation_id=conversation_id)
-    if not reservation.acquired:
-        if chat_receipt_deleted(reservation):
-            reservation.response = {'deleted': True}
-        elif reservation.status == 'succeeded':
-            from .services.ulr_history import require_receipt_sources
-            require_receipt_sources(user, reservation.response)
-    return reservation
 
 
 def _duplicate_chat_response(reservation, *, stream=False):
@@ -201,7 +121,7 @@ def process_ai_chat(*args, reservation=None, user_llm_config=None, **kwargs):
 def _process_ai_chat(user, bot, user_message, pending_msg_id, conversation_id=None,
                     history_limit=10, current_user_message_id=None, reservation=None,
                     note_context='', note_sources=None, external_video_context=None, workbench_grounding=None):
-    history_msgs = _get_chat_history(
+    history_msgs = chat_history(
         user,
         bot,
         conversation_id,
@@ -216,7 +136,7 @@ def _process_ai_chat(user, bot, user_message, pending_msg_id, conversation_id=No
     # 获取学情与记忆上下文
     from ai_assistant.services.memory_service import build_memory_context
     student_context, memory_context, adaptive_directives = '', '', ''
-    if _can_use_learning_context(user):
+    if feature_access.can_use_learning_context(user):
         student_context = get_student_academic_context(user)
         memory_context, adaptive_directives = build_memory_context(user, user_message, bot_type=bot.bot_type if bot else 'planner',
             chat_context={'conversation_id': str(conversation_id), 'message_id': current_user_message_id, 'bot_id': bot.pk if bot else None})
@@ -320,7 +240,7 @@ def _process_ai_chat(user, bot, user_message, pending_msg_id, conversation_id=No
                 extract_memories_with_mem0,
             )
             full_history = history_msgs + [{'role': 'user', 'content': user_message}]
-            if _can_use_learning_context(user) and not conversation_uses_notes(user, conversation_id):
+            if feature_access.can_use_learning_context(user) and not conversation_uses_notes(user, conversation_id):
                 extract_memories_async(user, full_history, str(conversation_id),
                                        source_message_id=current_user_message_id, answer_message_id=pending_msg_id)
                 extract_memories_with_mem0(user, full_history)
@@ -711,7 +631,7 @@ class AIChatStreamView(APIView):
 
         def _sync_setup():
             """All sync DB/ORM work — called once via sync_to_async."""
-            history_msgs = _get_chat_history(
+            history_msgs = chat_history(
                 request.user,
                 bot,
                 conversation_id,
@@ -738,7 +658,7 @@ class AIChatStreamView(APIView):
 
             from ai_assistant.services.memory_service import build_memory_context
             student_context, memory_context, adaptive_directives = '', '', ''
-            if _can_use_learning_context(request.user):
+            if feature_access.can_use_learning_context(request.user):
                 student_context = get_student_academic_context(request.user)
                 memory_context, adaptive_directives = build_memory_context(request.user, user_message, bot_type=bot.bot_type,
                     chat_context={'conversation_id': str(conversation_id), 'message_id': user_msg.pk, 'bot_id': bot.pk})
@@ -1037,7 +957,7 @@ class AIChatStreamView(APIView):
                         extract_memories_with_mem0,
                     )
                     full_history = history_msgs + [{'role': 'user', 'content': user_message}]
-                    if (await sync_to_async(_can_use_learning_context)(request.user)
+                    if (await sync_to_async(feature_access.can_use_learning_context)(request.user)
                             and not await sync_to_async(conversation_uses_notes)(request.user, conversation_id)):
                         await sync_to_async(extract_memories_async)(request.user, full_history, str(conversation_id),
                             source_message_id=user_msg.pk, answer_message_id=pending_msg.pk)

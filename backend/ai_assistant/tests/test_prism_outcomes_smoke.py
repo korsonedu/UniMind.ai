@@ -81,7 +81,7 @@ def test_actual_grading_sync_learns_and_injects_private_forecasts(formal,monkeyp
     # Predictions are never teaching behaviors or clarification choices.
     from ai_assistant.services import prism_memory as prism
     from ai_assistant.services.prism_execution import execution_view
-    monkeypatch.setattr('ai_assistant.views._can_use_learning_context',lambda user:True)
+    monkeypatch.setattr('users.feature_access.can_use_learning_context',lambda user:True)
     with patch.object(prism,'extract',return_value={'features':{}}):prism.prepare(question)
     packet=prism.context(question)
     assert not packet['decision']['behavior'] and not packet['decision']['conflicts']

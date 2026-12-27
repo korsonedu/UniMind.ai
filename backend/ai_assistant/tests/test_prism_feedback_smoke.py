@@ -24,7 +24,7 @@ def learning(db, monkeypatch, settings):
     user = User.objects.create_user(username='feedback-learner')
     other = User.objects.create_user(username='other-learner')
     admin = User.objects.create_user(username='feedback-reviewer')
-    monkeypatch.setattr('ai_assistant.views._can_use_learning_context', lambda user: True)
+    monkeypatch.setattr('users.feature_access.can_use_learning_context', lambda user: True)
     monkeypatch.setattr('users.permissions.is_platform_admin', lambda user: user.pk == admin.pk)
     bot = Bot.objects.create(name='小宇', bot_type='planner', system_prompt='smoke')
     question = AIChatMessage.objects.create(user=user, bot=bot, role='user', content='为什么要折现？')

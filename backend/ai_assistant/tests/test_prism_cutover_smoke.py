@@ -12,7 +12,7 @@ from ai_assistant.services import memory_core as core, prism_memory as prism
 @pytest.fixture
 def turn(user, settings, monkeypatch):
     settings.UNIMIND_PRISM_MODE = 'active'
-    monkeypatch.setattr('ai_assistant.views._can_use_learning_context', lambda user: True)
+    monkeypatch.setattr('users.feature_access.can_use_learning_context', lambda user: True)
     bot = Bot.objects.create(name='小宇', bot_type='planner')
     question = AIChatMessage.objects.create(user=user, bot=bot, role='user', content='时间单位怎么换算？')
     return user, bot, question
@@ -109,7 +109,7 @@ def test_both_answer_entries_project_the_validated_packet_without_changing_it(tu
     original = copy.deepcopy(packet)
     with patch.object(prism, 'prepare_chat', return_value=packet), patch.object(prism, 'context', return_value=packet), \
             patch('ai_assistant.services.dsh_xiaoyu.task_message', return_value=question), \
-            patch('ai_assistant.views._get_chat_history', return_value=[]), \
+            patch('ai_assistant.services.runtime.ulr_history.chat_history', return_value=[]), \
             patch('ai_assistant.services.dsh_xiaoyu.prepare_note_context', return_value=('', {})):
         legacy = _memory_for_chat(user, bot, {}, '')
         native = task_context(user, {}, question.content)

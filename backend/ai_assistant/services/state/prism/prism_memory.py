@@ -63,10 +63,10 @@ def mode():
 
 
 def allowed(question):
-    from ai_assistant.views import _can_use_learning_context
+    from users import feature_access
     from notes.context import conversation_uses_notes
     return (question.role == 'user' and question.bot_id and question.bot.bot_type == 'planner'
-            and _can_use_learning_context(question.user)
+            and feature_access.can_use_learning_context(question.user)
             and not conversation_uses_notes(question.user, question.conversation_id))
 
 

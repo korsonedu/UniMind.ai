@@ -191,6 +191,14 @@ FROZEN_FLAT_LEGACY_AND_WORKER_FILES = frozenset({
 })
 
 
+def test_service_rules_do_not_import_http_views():
+    services = Path(__file__).resolve().parents[1] / 'services'
+    for path in services.rglob('*.py'):
+        source = path.read_text(encoding='utf-8')
+        for view in ('ai_assistant.views', 'ai_assistant.views_projects', 'knowledge_builder.views'):
+            assert f'from {view} import' not in source, path
+
+
 def test_no_unregistered_flat_service_modules():
     """Enforce PR Redline #1: new services must live in facts/state/decision/views/runtime."""
     services_dir = Path(__file__).resolve().parents[1] / 'services'

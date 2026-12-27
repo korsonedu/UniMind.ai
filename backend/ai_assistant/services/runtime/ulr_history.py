@@ -36,6 +36,20 @@ SOURCE_FIELDS = {
 }
 
 
+def chat_history(user, bot, conversation_id, exclude_ids=(), limit=10):
+    qs = AIChatMessage.objects.filter(user=user, bot=bot).select_related('user', 'bot')
+    if conversation_id:
+        qs = qs.filter(conversation_id=conversation_id)
+    valid_exclude_ids = [message_id for message_id in exclude_ids if message_id is not None]
+    if valid_exclude_ids:
+        qs = qs.exclude(id__in=valid_exclude_ids)
+    history_objs = qs.exclude(content='[Thinking...]').order_by('-timestamp', '-id')[:limit]
+    return [
+        {"role": message.role, "content": message.content}
+        for message in reversed(history_objs)
+    ]
+
+
 def conversation_project_id(user, conversation_id):
     return Conversation.objects.filter(user=user, conversation_id=conversation_id, project__user=user).values_list(
         'project_id', flat=True,

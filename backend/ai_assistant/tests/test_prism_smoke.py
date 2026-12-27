@@ -49,7 +49,7 @@ class PrismSmoke(TestCase):
         self.question = AIChatMessage.objects.create(user=self.user, bot=self.bot, role='user', content='这里为什么这样算？')
         self.answer = AIChatMessage.objects.create(user=self.user, bot=self.bot, role='assistant',
             conversation_id=self.question.conversation_id, content='先检查时间单位。')
-        check = patch('ai_assistant.views._can_use_learning_context', return_value=True)
+        check = patch('users.feature_access.can_use_learning_context', return_value=True)
         check.start()
         self.addCleanup(check.stop)
         self.train = [reference('a', 'time'), reference('b', 'ratio')]

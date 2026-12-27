@@ -24,7 +24,11 @@ from ai_assistant.serializers import chat_interaction
 from ai_assistant.services.language import request_language
 from ai_assistant.services.title_generator import schedule_conversation_title, sync_generate_title
 from ai_assistant.services.memory_service import extract_memories_async
-from ai_assistant.views_projects import save_new_conversation_project, learning_activity_metadata
+from ai_assistant.services.runtime.chat_request import (
+    save_new_conversation_project, learning_activity_metadata, _chat_request_fingerprint,
+    _chat_workbench_grounding, _reserve_chat_request, _workbench_source_ids, _workbench_user,
+)
+from users import feature_access
 from ai_engine import AIExecutionCancelled
 from ai_engine.config import active_user_llm_config, chat_input_budget, chat_tokens, use_user_llm_config
 from ai_engine.observability import log_ai_operation, normalize_trace_id, resolve_trace_id, runtime_observation
@@ -72,11 +76,6 @@ def dsh_handoff_enabled(user, bot, conversation_id):
     return has_handoff_history(user, bot, conversation_id)
 
 
-def can_use_learning_context(user):
-    from ai_assistant.views import _can_use_learning_context
-    return _can_use_learning_context(user)
-
-
 def task_message(user, claims, message):
     """Resolve the exact question authorized by the server-signed identity."""
     current = AIChatMessage.objects.select_related('bot').filter(
@@ -102,8 +101,7 @@ def task_course_visual(user, claims, message):
 
 def task_context_data(user, claims, message, *, history_limit, reauthorize=False):
     """Resolve history and sources only for the authenticated product turn."""
-    from ai_assistant.services.runtime.ulr_history import fit_history, scoped_history
-    from ai_assistant.views import _get_chat_history
+    from ai_assistant.services.runtime.ulr_history import chat_history, fit_history, scoped_history
     current = task_message(user, claims, message)
     notes, sources = prepare_note_context(user, current.bot, current.conversation_id, message,
                                           selection=current.metadata.get('note_selection', ''))
@@ -127,7 +125,7 @@ def task_context_data(user, claims, message, *, history_limit, reauthorize=False
             'transcripts': sorted(transcripts),
         }
     else:
-        history = _get_chat_history(user, current.bot, current.conversation_id, exclude_ids=(current.pk,), limit=history_limit)
+        history = chat_history(user, current.bot, current.conversation_id, exclude_ids=(current.pk,), limit=history_limit)
     if history_limit and not reauthorize:
         from ai_assistant.services.decision.prism_execution import execution_view
         from ai_assistant.services.state.prism.prism_memory import context as prism_context, safely
@@ -173,10 +171,6 @@ def _request_trace_id(request, *, fallback=None):
 
 
 def complete_turn(request, bot, conversation_id, message, emit, *, course_context=None, external_video_context=None, ulr=False, closed=None):
-    from ai_assistant.views import (
-        _chat_request_fingerprint, _chat_workbench_grounding, _reserve_chat_request,
-        _workbench_source_ids, _workbench_user,
-    )
     user = request.user
     interaction = chat_interaction(request.data)
     if 'card_reply' in interaction and (not ulr or request.data.get('ulp') or interaction.get('interaction_mode')):
@@ -492,7 +486,7 @@ def complete_turn(request, bot, conversation_id, message, emit, *, course_contex
                 if needs_title and native_only:
                     schedule_conversation_title(conversation, answer.pk, title)
                 if (ulr and (native_only or getattr(settings, 'UNIMIND_DSH_MEMORY_ENABLED', False))
-                        and can_use_learning_context(user) and not conversation_uses_notes(user, conversation_id)):
+                        and feature_access.can_use_learning_context(user) and not conversation_uses_notes(user, conversation_id)):
                     extract_memories_async(user, [{'role': 'user', 'content': message}], str(conversation_id),
                                            ulr=True, source_message_id=current.pk, answer_message_id=answer.pk)
                 if native_only or handoff:
@@ -512,7 +506,7 @@ def complete_turn(request, bot, conversation_id, message, emit, *, course_contex
                     payload['conversation_title'] = Conversation.objects.get(user=user, conversation_id=conversation_id).title
                     AIUsageReservation.objects.filter(pk=reservation.pk, status='succeeded',
                         response__message_id=answer.pk).update(response=payload)
-                if (not gated and not ulr and getattr(settings, 'UNIMIND_DSH_MEMORY_ENABLED', False) and can_use_learning_context(user)
+                if (not gated and not ulr and getattr(settings, 'UNIMIND_DSH_MEMORY_ENABLED', False) and feature_access.can_use_learning_context(user)
                         and not conversation_uses_notes(user, conversation_id)):
                     extract_memories_async(user, [{'role': 'user', 'content': message}], str(conversation_id),
                                            source_message_id=current.pk, answer_message_id=answer.pk)

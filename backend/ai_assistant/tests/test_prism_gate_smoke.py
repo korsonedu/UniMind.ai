@@ -15,7 +15,7 @@ from ai_assistant.services.prism_kernel import induce
 def conflict(user, settings, monkeypatch):
     settings.UNIMIND_PRISM_MODE = 'active'
     settings.UNIMIND_LEARNING_RUNTIME = 'legacy'
-    monkeypatch.setattr('ai_assistant.views._can_use_learning_context', lambda user: True)
+    monkeypatch.setattr('users.feature_access.can_use_learning_context', lambda user: True)
     bot, _ = Bot.objects.get_or_create(is_xiaoyu=True, defaults={'name': '小宇', 'bot_type': 'planner'})
     conversation = Conversation.objects.create(user=user, bot=bot, conversation_id=uuid4())
     q = AIChatMessage.objects.create(user=user, bot=bot, conversation_id=conversation.conversation_id,

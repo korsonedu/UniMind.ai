@@ -55,7 +55,7 @@ def test_official_turn_persists_once_and_uses_auxiliary_tasks(user, settings, tm
     with patch('ai_assistant.services.dsh_xiaoyu.run_site_action', return_value=native) as runtime, \
             patch('ai_assistant.services.dsh_xiaoyu.sync_generate_title', return_value='学习偏好') as title, \
             patch('ai_assistant.services.dsh_xiaoyu.extract_memories_async') as memories, \
-            patch('ai_assistant.services.dsh_xiaoyu.can_use_learning_context', return_value=True):
+            patch('users.feature_access.can_use_learning_context', return_value=True):
         result = complete_turn(req, bot, cid, body['message'], lambda event: None)
         assert result['done'] and result['engine'] == 'dsh'
         assert AIChatMessage.objects.filter(user=user, conversation_id=cid).count() == 2
