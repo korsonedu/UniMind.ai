@@ -265,6 +265,7 @@ jobs:
           tags: |
             ${{ env.COMPOSE_PROJECT_NAME }}-web
             ${{ env.COMPOSE_PROJECT_NAME }}-celery
+            ${{ env.COMPOSE_PROJECT_NAME }}-celery-interactive
             ${{ env.COMPOSE_PROJECT_NAME }}-celery-beat
 
       - name: Start the release containers
@@ -292,13 +293,13 @@ jobs:
           ENV
           docker compose up --wait --wait-timeout 90 db redis
           docker compose run --rm --no-deps web python manage.py migrate --noinput
-          docker compose up -d --no-build celery celery-beat
+          docker compose up -d --no-build celery celery-interactive celery-beat
           docker compose up --no-build --wait --wait-timeout 90 web
 
       - name: Verify the packaged ULR services
         if: steps.scope.outputs.run == 'true'
         run: |
-          for service in web celery celery-beat; do
+          for service in web celery celery-interactive celery-beat; do
             image=$(docker compose images -q "$service")
             revision=$(docker image inspect "$image" --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}')
             [ "$revision" = "$GITHUB_SHA" ]

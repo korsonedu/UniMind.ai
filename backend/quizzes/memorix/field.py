@@ -250,9 +250,8 @@ def build_outgoing_adjacency(source_ids: list[int] | None = None, *, dynamic_edg
     overridden = set()
     for src, tgt, weight, kind, institution, updated, pk, enabled in edges.values_list(
             'source_id', 'target_id', 'weight', 'source_type', 'institution_id', 'updated_at', 'pk', 'is_active'):
-        if kind == 'manual' or not enabled:
-            overridden.add((src, tgt))
         if not enabled:
+            overridden.add((src, tgt))
             continue
         if kind == 'data' and institution is None:
             pair = (src, tgt)

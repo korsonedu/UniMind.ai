@@ -97,7 +97,10 @@ class DiagnosticContentScopeTests(DiagnosticAuditBase):
         user = self.make_student(institution=self.other_inst)
         content_q = self.make_question(self.content_inst, suffix="content")
 
-        response = self.submit(content_q, answer="A")
+        question = self.client.post("/api/users/me/diagnostic/generate/", {}, format="json").data["questions"][0]
+        self.assertEqual(question["id"], content_q.pk)
+        response = self.client.post("/api/users/me/diagnostic/submit/",
+            {"answers": [{"question": question, "answer": "A"}]}, format="json")
 
         self.assertEqual(response.status_code, 200, response.data)
         self.assertEqual(response.data["total_score"], 1)

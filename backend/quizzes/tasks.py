@@ -308,7 +308,7 @@ def learn_edge_weights_from_reviews():
         redis_conn.expire(run_count_key, DYNAMIC_EDGE_TTL)
         if new_run_count >= 3:
             if KnowledgeEdge.objects.filter(source_id=source_id, target_id=target_id, institution_id=None,
-                    edge_type=edge_type).exclude(source_type='data', is_active=True).exists():
+                    edge_type=edge_type, is_active=False).exists():
                 continue
             KnowledgeEdge.objects.update_or_create(
                 source_id=source_id,

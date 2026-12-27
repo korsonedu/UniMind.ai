@@ -68,9 +68,10 @@ def health_check(request):
         cache_ok = False
 
     status = 200 if (db_ok and cache_ok) else 503
+    build = os.environ.get('UNIMIND_BUILD_ID')
     return JsonResponse({
         'status': 'ok' if status == 200 else 'degraded',
-        'build': os.environ.get('UNIMIND_BUILD_ID', ''),
+        **({'build': build} if build else {}),
         'database': db_ok,
         'cache': cache_ok,
     }, status=status)

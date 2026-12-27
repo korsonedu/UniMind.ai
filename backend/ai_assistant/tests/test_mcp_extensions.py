@@ -130,6 +130,7 @@ def test_a3_extended_mcp_server_tools_due_reviews_practice_and_notes(settings, u
     UserQuestionStatus.objects.create(
         user=user,
         question=q1,
+        reps=4,
         wrong_count=4,
         lapses=3,
         difficulty=7.5,
