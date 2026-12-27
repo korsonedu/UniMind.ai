@@ -147,7 +147,7 @@ export function WorkbenchStudioPane({ projectId, sources, selected, motherTrees,
 
   return <>
     <header className="um-wb-pane-header">
-      {view ? <button ref={backButton} type="button" className="um-agent-button" disabled={busy} onClick={backToToolbox}>
+      {view ? <button ref={backButton} type="button" data-native-back-close className="um-agent-button" disabled={busy} onClick={backToToolbox}>
         <ArrowLeft size={16} aria-hidden="true" />{t('返回工具箱')}
       </button> : <h2 ref={title} tabIndex={-1}>{t('工具箱')}</h2>}
     </header>
