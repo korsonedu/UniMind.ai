@@ -82,7 +82,7 @@ class WorkspaceCourse(models.Model):
 
 
 class WorkspaceInvite(models.Model):
-    role = models.CharField(max_length=10, choices=[('student', '学生'), ('teacher', '教师')], default='student')
+    role = models.CharField(max_length=10, choices=[('student', '学生'), ('teacher', '教师')], default='student', db_default='student')
     workspace = models.ForeignKey(Workspace, on_delete=models.PROTECT, related_name='invites')
     code = models.CharField(max_length=32, unique=True, default=workspace_invite_code)
     name = models.CharField(max_length=100)

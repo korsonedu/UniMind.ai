@@ -20,7 +20,7 @@ class Migration(migrations.Migration):
         migrations.AddField(
             model_name='workspaceinvite',
             name='role',
-            field=models.CharField(choices=[('student', '学生'), ('teacher', '教师')], default='student', max_length=10),
+            field=models.CharField(choices=[('student', '学生'), ('teacher', '教师')], db_default='student', default='student', max_length=10),
         ),
         migrations.AlterField(
             model_name='workspacemembership',
