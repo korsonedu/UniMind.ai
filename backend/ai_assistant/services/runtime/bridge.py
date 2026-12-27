@@ -486,7 +486,8 @@ def execute_tool(user, name, arguments, memory_version, source=None, chat_contex
             from jsonschema import Draft202012Validator
             if not Draft202012Validator(definition['function']['parameters']).is_valid(arguments):
                 raise ValidationError({'arguments': '认证示例需要原任务和公共方法编号。'})
-            presentation = learning_diagnostics.select_example(user, chat_context, arguments)
+            from .diagnostics_actions import select_example
+            presentation = select_example(user, chat_context, arguments)
         else:
             presentation = {'visual': build_learning_visual(arguments)}
         return observed({'presented': True, **presentation})

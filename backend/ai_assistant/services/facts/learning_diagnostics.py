@@ -6,8 +6,7 @@ from itertools import batched
 from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
-from rest_framework import serializers
-from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.exceptions import ValidationError
 
 from ai_assistant.models import Conversation, ConversationProject, ProjectLearning, TaskMemoryObject, TaskMemoryProgram
 from users.feature_access import has_learning_feature
@@ -73,22 +72,8 @@ def register_example(card, *, schema, bindings, decisions, method_id, method_dig
     return program
 
 
-def select_example(user, chat_context, arguments):
-    """Choose a certified card for an applicable method using current task commitments."""
+def example_for_method(project, method):
     from ai_assistant.services.state.knowledge.learning_continuity import current_task_ids, definition_scope
-    from ai_assistant.services.facts.learning_receipts import current_project
-    from ai_assistant.services.state.sdtm.task_memory_store import preview
-
-    project, _ = current_project(user, chat_context)
-    if not active(project.pk) or not has_learning_feature(user, 'quiz.exam'):
-        raise PermissionDenied('当前账号无法读取学习任务。')
-    payload = arguments['payload']
-    task_id = serializers.UUIDField().run_validation(payload['task_id'])
-    task_view = preview(project, user, task_id=task_id)['packet']
-    method = next((entry for entry in task_view['public_methods'] if entry['method_id'] == payload['method_id']), None)
-    if not method:
-        raise ValidationError('公共方法当前不适用于该任务。')
-
     state = ProjectLearning.objects.get(project=project)
     version_id = (state.plan.get('knowledge_path') or {}).get('version_id')
     ready = project.learning_tasks.filter(exam__isnull=True).values('id', 'knowledge_version_id', 'stage_id', 'node_id')
