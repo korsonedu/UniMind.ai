@@ -15,6 +15,7 @@ from rest_framework.exceptions import ValidationError
 from ai_assistant.models import ProjectLearning, ProjectLearningEvent
 from ai_assistant.services.facts.learning_receipts import assert_learning_turn
 from ai_assistant.services.runtime.project_learning_tools import CURRENT_PROGRESS
+from ai_assistant.services.decision.rsi_policy import rank_task_methods
 from ai_assistant.services.state.project_state import (
     LearningConflict,
     _focused_task,
@@ -28,7 +29,6 @@ from ai_assistant.services.state.project_state import (
     model_project_context,
     project_context,
     public_event_content,
-    rank_task_methods,
     turn_project_context,
     unconfirmed_pending_plan,
     unconfirmed_plan_ids,

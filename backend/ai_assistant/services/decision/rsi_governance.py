@@ -1,4 +1,5 @@
 """L3 Decision Layer — Explicit platform-admin approval and replay-preserving teaching rollout."""
+from math import fsum, isclose
 from sys import float_info
 from uuid import uuid4
 
@@ -12,7 +13,29 @@ from users.permissions import is_platform_admin
 from ai_assistant.services.decision import public_methods
 
 
+RECHECK_DELAYS = {'immediate-v1': 0, 'delayed-v1': 2}
 ACTIVE_STATUSES = ('canary_active', 'active')
+
+
+def _target_policy(mechanism):
+    content = mechanism.content
+    return content.get('target_policy', content.get('probabilities')) if isinstance(content, dict) else None
+
+
+def _policy_weights(policy, actions):
+    if not isinstance(policy, dict) or not policy or not all(
+            isinstance(action, str) and action.strip() and action in actions
+            and type(weight) in (int, float) and 0 <= weight <= 1 for action, weight in policy.items()):
+        return None
+    total = fsum(policy.values())
+    if not isclose(total, 1.0, rel_tol=0, abs_tol=1e-9):
+        return None
+    return [policy.get(action, 0) / total for action in actions]
+
+
+def _exploration_rate(policy):
+    rate = policy['exploration_rate'] if isinstance(policy, dict) and policy.keys() == {'exploration_rate'} else None
+    return rate if type(rate) in (int, float) and 0 <= rate <= 0.5 else None
 
 
 def _object(value):
@@ -125,10 +148,6 @@ def approve_and_activate(run_id, reviewer, *, scope='project_canary', project=No
         decision_point = ''
         if run.kind == 'S':
             from ai_assistant.services.state.rsi.rsi_dataset import DECISION_POINTS
-            from ai_assistant.services.decision.rsi_policy import (
-                RECHECK_DELAYS, _exploration_rate, _policy_weights, _target_policy,
-            )
-
             decision_point = _object(run.protocol).get('decision_point') or run.report.get('decision_point')
             if decision_point not in DECISION_POINTS:
                 raise ValidationError('Invalid S decision point.')

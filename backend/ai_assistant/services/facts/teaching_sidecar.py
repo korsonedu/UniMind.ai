@@ -194,6 +194,12 @@ def freeze_turn(project, message, snapshot):
     return frozen
 
 
+def method_assignment(log, *, kind, method_id, method_digest, task_id=None):
+    return next((candidate for candidate in log.candidates if candidate['kind'] == kind
+        and candidate['method_id'] == method_id and candidate['method_digest'] == method_digest
+        and candidate['task_id'] == (str(task_id) if task_id is not None else None)), None)
+
+
 def ensure_method_version(strategy):
     strategy = LearningStrategy.objects.select_related('source_event__message').get(pk=strategy.pk)
     snapshot = method_snapshot(strategy)
@@ -232,7 +238,6 @@ def record_strategy_use(use, *, created):
     log = TeachingDecisionLog.objects.filter(message=use.message, project=use.project,
         owner_id=use.project.user_id, decision_point='method_ranking').first()
     if log:
-        from ai_assistant.services.decision.rsi_policy import method_assignment
         use.decision.update(model_visible_candidate_set=log.candidates, decision_log_id=log.pk)
         candidate = method_assignment(log, kind='private', method_id=use.strategy_id, method_digest=version.digest)
         if candidate and candidate['action'] == log.selected_action and log.propensity is not None:
@@ -412,7 +417,7 @@ def overlapping_public_use(task, assigned_at, submitted_at):
 def record_task_outcome(task, result, event):
     if not task.strategy_use_id or result.status != 'graded':
         return
-    from ai_assistant.services.facts.learning_tasks import task_result_snapshot, task_label_source, task_question_hash, task_prompt_hash, _hash
+    from ai_assistant.services.facts.learning_task_evidence import task_result_snapshot, task_label_source, task_question_hash, task_prompt_hash, _hash
     use = validate_strategy_use(task.project, task.strategy_use_id)
     question = task_result_snapshot(task, result)  # Current permission and frozen-content revalidation.
     if event.project_id != task.project_id or event.kind != 'assessment' or event.content.get('result_id') != result.pk:

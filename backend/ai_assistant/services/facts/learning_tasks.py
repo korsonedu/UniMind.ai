@@ -1,12 +1,10 @@
 """Owned learning tasks reuse formal exams and frozen grading definitions."""
 import hashlib
-import json
 import logging
 from uuid import UUID
 
 from django.db import transaction
 from django.http import Http404
-from django.contrib.auth import get_user_model
 from django.shortcuts import get_object_or_404
 from rest_framework import serializers
 from rest_framework.exceptions import PermissionDenied, ValidationError
@@ -14,10 +12,14 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 from ai_assistant.models import ProjectLearning, ProjectLearningEvent, ProjectLearningTask
 from core.utils import get_content_institution_id
 from quizzes.models import Question, UserQuestionStatus
-from quizzes.services.practice_results import exam_result_payload, question_snapshot
+from quizzes.services.practice_results import exam_result_payload
 from quizzes.services.question_normalizer import normalize_objective_answer, normalize_options
 from users.feature_access import has_learning_feature
 from ai_assistant.services.facts.learning_receipts import message_receipts
+from ai_assistant.services.facts.learning_task_evidence import (
+    _current_user, _hash, _personal_snapshot, assessment_snapshot, personal_question,
+    task_label_source, task_prompt_hash, task_question_hash, task_result_snapshot, validate_task_question,
+)
 from ai_assistant.services.runtime.ulr_config import ulr_enabled
 
 logger = logging.getLogger(__name__)
@@ -87,46 +89,6 @@ class TaskInput(serializers.Serializer):
                 or data['node_id'] or data.get('source_task_id') or data.get('strategy_use_id') or len(data['question_ids']) > 3):
             raise ValidationError('起点小测限三题，不引用学习阶段、知识节点或此前任务。')
         return data
-
-
-def _hash(value):
-    return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(',', ':')).encode()).hexdigest()
-
-
-def task_prompt_hash(snapshot):
-    return _hash(''.join(snapshot['text'].split()).casefold())
-
-
-def _current_user(project):
-    return get_user_model().objects.filter(pk=project.user_id, is_active=True).first()
-
-
-def task_question_hash(snapshot):
-    return _hash({key: value for key, value in snapshot.items() if key != 'learning_task_id'})
-
-
-def assessment_snapshot(question):
-    return question_snapshot(question) | {'max_score': question.get_max_score(), 'rubric': question.rubric,
-                                         'institution_id': question.institution_id}
-
-
-def personal_question(definition):
-    """A grading input only: this Question is never inserted into the shared bank."""
-    objective = definition['response_type'] == 'objective'
-    return Question(text=definition['prompt'], q_type='objective' if objective else 'subjective',
-        subjective_type='calculate' if definition['response_type'] == 'calculation' else 'short',
-        options=definition.get('options', []), correct_answer=definition.get('reference_answer', ''),
-        ai_answer=definition.get('explanation', ''),
-        grading_points='\n'.join(definition['criteria']), difficulty_level='normal')
-
-
-def _personal_snapshot(task):
-    return assessment_snapshot(personal_question(task.definition)) | {
-        'learning_task_id': str(task.pk), 'source_kind': 'personal_task',
-        'response_type': task.definition['response_type'], 'criteria': task.definition['criteria'],
-        'sources': task.definition.get('sources', []),
-        'label_source': 'objective_answer_key' if task.definition['response_type'] == 'objective' else 'model_rubric_grade',
-    }
 
 
 def _validate_path(project, version_id, node_id, stage_id, purpose):
@@ -258,45 +220,10 @@ def validate_task_submission(user, task_id, submission_id, questions_data, assis
     return task, questions
 
 
-def validate_task_question(task, question):
-    if assessment_snapshot(question) != task.question_snapshot.get(str(question.pk)):
-        raise ValidationError('任务题目已变化，请重新创建任务。')
-
-
-def task_result_snapshot(task, result):
-    """Recheck ownership and frozen content for grading, review and BEP replay."""
-    if not has_learning_feature(_current_user(task.project), 'quiz.exam'):
-        raise PermissionDenied('当前账号尚未开放习题训练。')
-    if (result.exam_id != task.exam_id or result.exam.user_id != task.project.user_id
-            or not ProjectLearningTask.objects.filter(pk=task.pk, project__user_id=result.exam.user_id, project__user__is_active=True).exists()):
-        raise ValidationError('任务与实际作答归属不一致。')
-    return _task_result_content(task, result)
-
-
-def _task_result_content(task, result):
-    """Check content after the caller verifies current access and result ownership."""
-    if task.definition:
-        expected = _personal_snapshot(task)
-        if result.question_id is not None or task.question_snapshot != {'0': expected} or result.question_snapshot != expected:
-            raise ValidationError('开放任务原始定义或提交快照已变化。')
-        return expected
-    snapshot = task.question_snapshot.get(str(result.question_id))
-    if not snapshot or not result.question or result.question.institution_id != get_content_institution_id(task.project.user):
-        raise ValidationError('任务题目已不可核验。')
-    validate_task_question(task, result.question)
-    if any(result.question_snapshot.get(key) != snapshot.get(key) for key in result.question_snapshot):
-        raise ValidationError('原始提交快照已变化。')
-    return snapshot
-
-
 def _summary_label(task):
     if any(s['q_type'] != 'objective' for s in task.question_snapshot.values()):
         return 'model_rubric_grade'
     return 'objective_answer_key'
-
-
-def task_label_source(task, result):
-    return 'objective_answer_key' if result.question_snapshot.get('q_type') == 'objective' else 'model_rubric_grade'
 
 
 def sync_task_result(result):

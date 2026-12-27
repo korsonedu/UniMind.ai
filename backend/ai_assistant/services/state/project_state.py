@@ -88,17 +88,6 @@ def _rank_context_methods(project, message, data):
         data['method_candidate_order'] = ranked['method_candidate_order']
 
 
-def rank_task_methods(project, message, task_id, prepared):
-    from ai_assistant.services.decision import rsi_policy
-    public = prepared['packet']['public_methods']
-    if public and rsi_policy.policy_mode(project.pk) != 'off':
-        ranked = rsi_policy.rank_method_candidates(project, message, public_methods=public,
-            task=project.learning_tasks.get(pk=task_id), sdtm_frame_id=prepared.get('frame_id'),
-            sdtm_program_digest=prepared['program_digest'])
-        return ranked['public_methods']
-    return public
-
-
 def learning_data(project, language='zh-CN', *, current_message=None, memory_read=None, diagnostic_excluded=None):
     state, _ = ProjectLearning.objects.get_or_create(project=project)
     from users.feature_access import has_learning_feature

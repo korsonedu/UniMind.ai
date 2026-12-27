@@ -9,14 +9,14 @@ from ai_assistant.models import (
     AIChatMessage, Conversation, LearningStrategyOutcome, LearningStrategyUse, ProjectLearning, TeachingDecisionLog,
 )
 from users.feature_access import has_learning_feature
-from ai_assistant.services.decision import method_adoption, public_methods, rsi_policy
+from ai_assistant.services.decision import method_adoption, public_methods
 from ai_assistant.services.facts import learning_diagnostics
 from ai_assistant.services.facts.learning_library import _adopted_method
 from ai_assistant.services.facts.learning_tasks import (
     _hash, task_label_source, task_question_hash, task_result_snapshot, task_states,
 )
 from ai_assistant.services.facts.teaching_sidecar import (
-    overlapping_public_use, validate_strategy_use, verified_strategy_reply,
+    method_assignment, overlapping_public_use, validate_strategy_use, verified_strategy_reply,
 )
 from ai_assistant.services.state.knowledge import learning_continuity
 from ai_assistant.services.state.prism.prism_memory import accessible
@@ -183,7 +183,7 @@ def _public_records(project, now):
         definition = definitions.get(row['method_id'], {})
         selection = {'selection_kind': 'model_directed_nonrandom'}
         if available and (log := decisions.get(row['question_id'])):
-            candidate = rsi_policy.method_assignment(log, kind='public', method_id=row['method_id'],
+            candidate = method_assignment(log, kind='public', method_id=row['method_id'],
                 method_digest=row['method_digest'], task_id=row['task_id'])
             if candidate:
                 selection['model_visible_candidate_set'] = log.candidates

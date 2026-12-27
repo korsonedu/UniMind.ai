@@ -236,7 +236,7 @@ def strategy_operation(project, arguments, *, message=None, pending_progress_id=
     evidence = evidence.exclude(pk__in=unconfirmed)
     if action == 'read_public_methods':
         from ai_assistant.services.state.sdtm.fact_evidence import active
-        from ai_assistant.services.state.project_state import rank_task_methods
+        from ai_assistant.services.decision.rsi_policy import rank_task_methods
         from ai_assistant.services.state.sdtm.task_memory_store import preview
         if not active() or not data.get('task_id'):
             raise ValidationError('请在开启统一记忆时提供当前项目任务编号。')
