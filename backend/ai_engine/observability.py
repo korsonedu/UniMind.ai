@@ -177,7 +177,7 @@ def record_ai_operation(
     if not success:
         _safe_incr(f'{base}:err:{err}')
     if isinstance(metadata, dict):
-        for token_key in ('prompt_tokens', 'cached_tokens', 'cache_miss_tokens'):
+        for token_key in ('prompt_tokens', 'completion_tokens', 'cached_tokens', 'cache_miss_tokens'):
             value = metadata.get(token_key)
             if type(value) is int and value >= 0:
                 _safe_incr(f'{base}:{token_key}', amount=value)

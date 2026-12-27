@@ -23,6 +23,16 @@ def test_field_update_preserves_other_parameters(monkeypatch):
     assert (config.decay, config.beta_e, config.beta_a, config.eta) == (.04, .01, 1, .05)
 
 
+def test_replay_defers_same_exam_and_late_feedback():
+    from quizzes.memorix.mastery import replay_attempts
+    from unittest.mock import Mock
+
+    model = Mock()
+    sequence = [(1, (1,), 0, 10, 30), (2, (1,), 1, 15, 15), (3, (1,), 0, 15, 25),
+                (4, (1,), 1, 20, 40), (5, (1,), 1, 35, 42)]
+    assert [model.update_question.call_count for _ in replay_attempts(model, sequence)] == [0, 0, 0, 1, 3]
+
+
 def test_irt_estimate_user_ability_distinguishes_hard_vs_easy_items():
     items = {
         1: ItemEstimate(1.5, -2.0, 0.1, 100),  # easy

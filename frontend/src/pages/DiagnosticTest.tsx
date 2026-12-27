@@ -123,6 +123,7 @@ export function DiagnosticTest() {
     setLoading(true);
     try {
       const { data } = await api.post('/users/me/diagnostic/reassess/');
+      if (data.notice) toast.info(data.notice);
       setQuestions(data.questions);
       setTimeLeft(data.time_limit_seconds || 300);
       setDeadline(Date.now() + (data.time_limit_seconds || 300) * 1000);

@@ -331,6 +331,16 @@ class ProjectQuestionItem(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
+    def invalidate_grades(self):
+        affected = self.progress_records.update(
+            is_correct=None, last_score=None, last_grading_method='', last_feedback='', last_answer=None,
+            attempt_count=0, wrong_count=0, last_answered_at=None, updated_at=timezone.now(),
+        )
+        if affected:
+            WorkbenchReceipt.objects.filter(
+                project_id=self.bank.project_id, result__item_id=str(self.pk),
+            ).update(result={'reset': True})
+
     class Meta:
         ordering = ['order_index', 'created_at']
         indexes = [models.Index(fields=['bank', 'order_index'])]

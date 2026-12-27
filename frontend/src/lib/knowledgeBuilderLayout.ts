@@ -710,9 +710,9 @@ export function deriveBlockStates(
     let completedSteps = 0;
 
     if (interest) {
-      const visited = new Set(stageProgress?.[block.id]?.completed_step_ids);
-      completedSteps = block.steps.filter(step => visited.has(step.id)).length;
-      status = totalSteps > 0 && completedSteps === totalSteps ? 'completed' : 'ready';
+      const explored = stageProgress?.[block.id]?.status === 'explored';
+      completedSteps = explored ? totalSteps : 0;
+      status = explored ? 'completed' : 'ready';
     } else if (progress === 'supported' || completedThroughStages(block.id)) {
       status = 'completed';
       completedSteps = totalSteps;

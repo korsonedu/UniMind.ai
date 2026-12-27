@@ -28,7 +28,7 @@ from quizzes.services.assessment_policy import EVIDENCE_SCHEMA
 
 from quizzes.memorix.mastery import (
     MasteryConfig,
-    StudentMasteryState,
+    Attempt, replay_attempts,
     UnifiedMasteryEstimator,
 )
 
@@ -137,20 +137,13 @@ def _eval_binary_metrics(y_true: List[int], y_pred: List[float]) -> Dict[str, fl
 
 def _evaluate_sequences(
     model: UnifiedMasteryEstimator,
-    sequences: List[List[Tuple[int, Tuple[int, ...], int, Optional[float]]]],
+    sequences: List[List[Attempt]],
 ) -> Dict[str, float]:
     y_all: List[int] = []
     p_all: List[float] = []
     for seq in sequences:
-        st = StudentMasteryState()
-        import heapq
-        pending = []
-        for i, (qid, kcs, y, ts, *availability) in enumerate(seq):
-            while pending and pending[0][0] < ts:
-                _, _, old_qid, points, outcome, submitted = heapq.heappop(pending)
-                model.update_question(st, points, bool(outcome), question_id=old_qid, ts_sec=submitted)
+        for st, qid, kcs, y, ts in replay_attempts(model, seq):
             p = model.predict_question(st, kcs, question_id=qid, ts_sec=ts)
-            heapq.heappush(pending, (availability[0] if availability else ts, i, qid, kcs, y, ts))
             y_all.append(y)
             p_all.append(p)
     return _eval_binary_metrics(y_all, p_all)
@@ -228,9 +221,9 @@ def train_institution_snapshot(
     for uid, seq in sorted(by_user.items()):
         bucket = _student_bucket(uid)
         if bucket < 70:
-            train_seqs.append([row[:4] for row in seq])
+            train_seqs.append(seq)
         elif bucket < 85:
-            cal_seqs.append([row[:4] for row in seq])
+            cal_seqs.append(seq)
         else:
             val_seqs.append(seq)
 
@@ -247,7 +240,7 @@ def train_institution_snapshot(
 
     # 1. Zero-fit online v3 baseline on the exact same train->val split
     baseline_interactions = [
-        (qid, kc, y) for seq in (*train_seqs, *cal_seqs) for qid, kcs, y, _ in seq for kc in kcs
+        (qid, kc, y) for seq in (*train_seqs, *cal_seqs) for qid, kcs, y, *_ in seq for kc in kcs
     ]
     baseline_model = UnifiedMasteryEstimator.fit_priors(baseline_interactions)
     baseline_metrics = _evaluate_sequences(baseline_model, val_seqs)
@@ -288,7 +281,7 @@ def train_institution_snapshot(
         return result
 
     # 4. Refit final population representation on 100% of students, carrying OOF-calibrated readout
-    all_seqs = [[row[:4] for row in seq] for seq in by_user.values()]
+    all_seqs = list(by_user.values())
     final_model = UnifiedMasteryEstimator.fit_population(
         all_seqs,
         latent_dim=d,

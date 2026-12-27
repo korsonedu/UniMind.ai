@@ -256,7 +256,7 @@ export const ExamResultPage = () => {
         <section className="um-exam-result-summary" aria-label={t('本轮总结')}>
           <div className="um-exam-result-metrics">
             <div><span>{t('得分')}</span><strong>{data.max_score ? `${data.total_score} / ${data.max_score}` : '—'}</strong></div>
-            <div><span>{modelEvaluation ? t('模型参考得分率') : t('正确率')}</span><strong>{data.max_score ? `${data.correct_rate}%` : '—'}</strong></div>
+            <div><span>{modelEvaluation ? t('模型参考得分率') : t('得分率')}</span><strong>{data.max_score ? `${data.correct_rate}%` : '—'}</strong></div>
             <div><span>{t('已批改')}</span><strong>{data.graded_count} / {data.total_questions}</strong></div>
             <div><span>{t('未完成')}</span><strong>{data.failed_count + (data.pending_count ?? 0)}</strong></div>
           </div>

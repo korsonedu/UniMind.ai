@@ -242,17 +242,22 @@ def grade_question_item(user, item, answer, self_correct=None, *, bank, receipt=
         return data
 
 
+def _reuse_paper(bank, paper, answers, receipt):
+    prior = bank.exam_attempts.filter(paper=paper).first()
+    if prior:
+        if {UUID(row['item_id']): row['answer'] for row in prior.results} != answers:
+            raise ValidationError('本场考试已提交其他答案，请保留草稿并查看原成绩。')
+        complete(receipt, {'id': str(prior.pk)})
+    return prior
+
+
 def submit_question_bank_exam(user, bank, answers, duration_seconds, *, receipt=None, paper_id=None):
     paper = None
     if paper_id:
         paper = bank.papers.filter(pk=paper_id).first()
         if not paper:
             raise NotFound()
-        prior = bank.exam_attempts.filter(paper=paper).first()
-        if prior:
-            if {UUID(row['item_id']): row['answer'] for row in prior.results} != answers:
-                raise ValidationError('本场考试已提交其他答案，请保留草稿并查看原成绩。')
-            complete(receipt, {'id': str(prior.pk)})
+        if prior := _reuse_paper(bank, paper, answers, receipt):
             return prior
         items = [SimpleNamespace(**row, pk=UUID(row['id'])) for row in paper.items]
     else:
@@ -268,9 +273,11 @@ def submit_question_bank_exam(user, bank, answers, duration_seconds, *, receipt=
                 bank = ProjectQuestionBank.objects.select_for_update().get(pk=bank.pk, user=user)
                 if not bank.papers.filter(pk=paper.pk).exists():
                     raise ValidationError('试卷已重置，请重新开考。')
+                if prior := _reuse_paper(bank, paper, answers, receipt):
+                    for reservation in reservations:
+                        release_ai_call(reservation)
+                    return prior
                 current = bank.items.filter(updated_at__lte=paper.created_at).in_bulk()
-                if bank.exam_attempts.filter(paper=paper).exists():
-                    raise ValidationError('本场考试已经提交。')
             else:
                 bank = _lock_bank_for_grades(user, bank, items, whole_bank=True)
                 current = by_id

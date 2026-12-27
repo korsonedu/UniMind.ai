@@ -57,7 +57,10 @@ def understand_user_notes(user_id, epoch, after_id=0):
 
 @shared_task
 def recover_note_understandings():
+    from django.core.cache import cache
     from django.db.models import F, Q
+
+    cursor = 'notes:recovery:last-id'
 
     stale = timezone.now() - timedelta(minutes=5)
     notes = Note.objects.filter(user__noteaisettings__enabled=True, deleted_at__isnull=True).filter(
@@ -66,7 +69,10 @@ def recover_note_understandings():
         | Q(understanding__status__in=['pending', 'failed'], understanding__attempts__lt=3, updated_at__lt=stale)
         | Q(understanding__status='processing', understanding__started_at__lt=stale)
     ).select_related('user').order_by('pk')
-    for note in notes[:100]:
+    batch = list(notes.filter(pk__gt=cache.get(cursor, 0))[:100])
+    # Advance even when an earlier note is currently inaccessible.
+    cache.set(cursor, batch[-1].pk if len(batch) == 100 else 0, timeout=3600)
+    for note in batch:
         if xiaoyu_bot(note.user):
             schedule_note(note)
 

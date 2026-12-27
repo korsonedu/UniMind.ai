@@ -75,7 +75,7 @@ def grade_diagnostic_answers(answers, user=None):
     for item in answers:
         question = questions[item['question']['id']]
         version = item['question'].get('version')
-        if version and version != _version(question):
+        if version != _version(question):
             error = APIException('诊断题目已更新，请重新生成后作答。', code='diagnostic_changed')
             error.status_code = 409
             raise error

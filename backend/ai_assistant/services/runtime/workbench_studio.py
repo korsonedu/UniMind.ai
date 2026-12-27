@@ -132,9 +132,9 @@ def generate_studio_artifact(project, *, kind, receipt=None, source_ids=None, cu
         else:
             with transaction.atomic():
                 from .workbench_grounding import require_workbench_source_versions
-                cited = {row['source_id'] for row in output['citations']}
-                versions = {str(source.pk): source.updated_at.isoformat() for source in sources if str(source.pk) in cited}
-                require_workbench_source_versions(project.user, project.pk, project.pk, versions, lock=True)
+                versions = {str(source.pk): source.updated_at.isoformat() for source in sources}
+                require_workbench_source_versions(project.user, project.pk, project.pk, versions,
+                                                  lock=True, selected_only=source_ids is None)
                 if not target.update(**output, status=Status.READY, updated_at=timezone.now()):
                     raise NotFound()
                 _confirm_reservation(reservation)

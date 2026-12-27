@@ -1,8 +1,8 @@
 from pathlib import Path
 
 from django.db import transaction
-from django.db.models import Case, Count, F, Q, Sum, When
-from django.db.models.functions import Length, Now
+from django.db.models import Count, F, Q, Sum
+from django.db.models.functions import Length
 from django.http import FileResponse, Http404, HttpResponse
 from django.shortcuts import get_object_or_404
 from rest_framework import status
@@ -416,13 +416,7 @@ class ProjectSourceBatchSelectView(ProjectSourceView):
         if source_ids is not None:
             affected = sources.filter(pk__in=source_ids)
         with transaction.atomic():
-            updated = affected.update(
-                is_selected=data['is_selected'],
-                updated_at=Case(
-                    When(Q(status=ProjectSource.Status.PROCESSING) | Q(is_selected=data['is_selected']),
-                         then=F('updated_at')), default=Now(),
-                ),
-            )
+            updated = affected.update(is_selected=data['is_selected'])
             if source_ids is not None and updated != len(set(source_ids)):
                 raise Http404
             counts = sources.aggregate(

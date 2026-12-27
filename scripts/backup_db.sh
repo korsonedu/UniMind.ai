@@ -18,7 +18,7 @@ RETENTION_DAYS=30
 # .env 提供默认值，调用方指定的数据库与 DSH 状态目录优先。
 if [ -f "${PROJECT_DIR}/backend/.env" ]; then
     backup_overrides=()
-    for key in DB_NAME DB_HOST DB_PORT DB_USER DB_PASSWORD UNIMIND_DSH_STATE_DIR BACKUP_MEDIA_DIR; do
+    for key in DB_NAME DB_HOST DB_PORT DB_USER DB_PASSWORD UNIMIND_DSH_STATE_DIR BACKUP_MEDIA_DIR OSS_BUCKET_NAME; do
         if [[ ${!key+x} ]]; then
             backup_overrides+=("${key}=${!key}")
         fi
@@ -100,10 +100,6 @@ mv "${SNAPSHOT_DIR}/${ARCHIVE_NAME}" "${SNAPSHOT_DIR}/${ARCHIVE_NAME}.sha256" \
     "${SNAPSHOT_DIR}/${DUMP_NAME}.sha256" "${BACKUP_DIR}/"
 mv "${SNAPSHOT_DIR}/${DUMP_NAME}" "${BACKUP_FILE}"
 
-# Keep paired archives for the same interval as database dumps.
-# Only scan published files. Other runs may remove their staging directories or expire the same files.
-find "${BACKUP_DIR}" -maxdepth 1 -ignore_readdir_race -type f -name 'files_*.tar.gz*' -mtime +${RETENTION_DAYS} -delete
-
 FILE_SIZE="$(du -h "${BACKUP_FILE}" | cut -f1)"
 echo "[$(date)] 备份完成: ${BACKUP_FILE} (${FILE_SIZE})"
 
@@ -111,6 +107,10 @@ echo "[$(date)] 备份完成: ${BACKUP_FILE} (${FILE_SIZE})"
 DELETED_COUNT=0
 while IFS= read -r -d '' old_file; do
     rm -f "${old_file}" "${old_file}.sha256"
+    if [[ "${old_file}" =~ _([0-9]{8}_[0-9]{6}_[[:alnum:]]+)\.sql\.gz$ ]]; then
+        bundle="${BACKUP_DIR}/files_${BASH_REMATCH[1]}.tar.gz"
+        rm -f "${bundle}" "${bundle}.sha256"
+    fi
     DELETED_COUNT=$((DELETED_COUNT + 1))
 done < <(find "${BACKUP_DIR}" -maxdepth 1 -ignore_readdir_race -type f -name "${DB_NAME}_*.sql.gz" -mtime +${RETENTION_DAYS} -print0)
 

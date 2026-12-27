@@ -248,10 +248,12 @@ def sync_task_result(result):
         'question_hash': task_question_hash(snapshot),
         'answer_hash': _hash(result.user_answer.strip()),
     }
-    event, _ = ProjectLearningEvent.objects.get_or_create(
+    event, created = ProjectLearningEvent.objects.get_or_create(
         request_key=hashlib.sha256(f'exam_result:{result.pk}'.encode()).hexdigest(),
         defaults={'project': task.project, 'kind': 'assessment', 'content': content},
     )
+    if not created:
+        return
     if task.strategy_use_id:
         from ai_assistant.services.facts.teaching_sidecar import observe, record_task_outcome
         observe(record_task_outcome, task, result, event)

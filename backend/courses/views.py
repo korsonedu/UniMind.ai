@@ -218,7 +218,9 @@ class VideoProgressUpdateView(APIView):
                     event['event_id'] = data['event_id']
                 activity = LearningActivity.objects.create(**event)
                 if learning_session is not None:
-                    LearningActivity.objects.filter(pk=activity.pk).update(created_at=learning_session['ended_at'])
+                    LearningActivity.objects.filter(pk=activity.pk).update(
+                        created_at=learning_session['ended_at'], received_at=activity.created_at,
+                    )
                     if int(data['watched_seconds']):
                         LearningSession.objects.create(user=user, session_id=data['event_id'], kind='video', course=course,
                                                        active_seconds=int(data['watched_seconds']), **learning_session)

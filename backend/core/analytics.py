@@ -49,13 +49,17 @@ def active_account_ids(start, end):
     )
 
 
-def record_personal_practice(user, results, *, paper, supplement=False, occurred_at=None):
+def practice_counts(results, *, paper, supplement=False):
     answered = [r for r in results if r.get('answer') is not None and r['answer'] != '']
     graded = [r for r in answered if r.get('max_score') and r.get('score') is not None]
-    counts = {
+    return {
         'papers': int(paper), 'answered': 0 if supplement else len(answered), 'graded': len(graded),
         'passed': sum(r['score'] >= r['max_score'] * .6 for r in graded),
     }
+
+
+def record_personal_practice(user, results, *, paper, supplement=False, occurred_at=None):
+    counts = practice_counts(results, paper=paper, supplement=supplement)
     if occurred_at:
         event = AnalyticsEvent.objects.create(event_type='personal_practice', user=user, properties=counts)
         AnalyticsEvent.objects.filter(pk=event.pk).update(created_at=occurred_at)

@@ -19,6 +19,7 @@ Rebuilds UniMind's mastery engine from first principles to unify:
 
 from collections import defaultdict
 from dataclasses import asdict, dataclass, field
+import heapq
 import json
 import math
 import os
@@ -281,6 +282,27 @@ class MLPReadout:
         return preds
 
 
+Attempt = (Tuple[Hashable, Tuple[Hashable, ...], int, Optional[float]]
+           | Tuple[Hashable, Tuple[Hashable, ...], int, float, float])
+
+
+def replay_attempts(model, sequence):
+    """Expose only outcomes visible before the next submission, including during calibration."""
+    state = StudentMasteryState()
+    pending = []
+    for index, (item, kcs, y, submitted, *available) in enumerate(sequence):
+        if not kcs:
+            continue
+        while pending and pending[0][0] < submitted:
+            _, _, question, points, result, ts = heapq.heappop(pending)
+            model.update_question(state, points, bool(result), question_id=question, ts_sec=ts)
+        yield state, item, kcs, y, submitted
+        if available:
+            heapq.heappush(pending, (available[0], index, item, kcs, y, submitted))
+        else:
+            model.update_question(state, kcs, bool(y), question_id=item, ts_sec=submitted)
+
+
 class UnifiedMasteryEstimator:
     """Calibrated online mastery predictor unifying 2PL/MIRT, AKT-Kernel, Weibull decay & BEP."""
 
@@ -388,7 +410,7 @@ class UnifiedMasteryEstimator:
     @classmethod
     def fit_population(
         cls,
-        sequences: Sequence[Sequence[Tuple[Hashable, Tuple[Hashable, ...], int, Optional[float]]]],
+        sequences: Sequence[Sequence[Attempt]],
         *,
         config: Optional[MasteryConfig] = None,
         kc_graph: Optional[Dict[Hashable, List[Tuple[Hashable, float]]]] = None,
@@ -398,13 +420,13 @@ class UnifiedMasteryEstimator:
         fit_pair_transitions: bool = True,
         readout_mode: Optional[str] = "linear",
         calibration_sequences: Optional[
-            Sequence[Sequence[Tuple[Hashable, Tuple[Hashable, ...], int, Optional[float]]]]
+            Sequence[Sequence[Attempt]]
         ] = None,
         seed: int = 20261203,
     ) -> "UnifiedMasteryEstimator":
         """Fit joint deconfounded 2PL IRT + d-dim MIRT + pair transitions + optional readout.
 
-        Each sequence is a chronological list of `(question_id, kc_ids_tuple, correct_01, ts_sec)`
+        Each sequence is a chronological list of `(question_id, kc_ids_tuple, correct_01, ts_sec[, available_at])`
         belonging to one training student. If `calibration_sequences` is supplied, the readout
         is fitted strictly out-of-fold on those students; otherwise readout is skipped unless
         explicitly requested on a held-out calibration split.
@@ -421,12 +443,13 @@ class UnifiedMasteryEstimator:
         kc0_list: List[int] = []
         y_list: List[float] = []
         ts_list: List[float] = []
+        available_list: List[float] = []
         bounds: List[int] = [0]
 
         for u_id, seq in enumerate(sequences):
             if not seq:
                 continue
-            for item, kcs, y, ts in seq:
+            for item, kcs, y, ts, *available in seq:
                 if not kcs:
                     continue
                 qi = q_to_idx.get(item)
@@ -449,6 +472,7 @@ class UnifiedMasteryEstimator:
                 kc0_list.append(ki)
                 y_list.append(1.0 if y else 0.0)
                 ts_list.append(float(ts) if ts is not None else -1.0)
+                available_list.append(available[0] if available else -1.0)
             bounds.append(len(q_list))
 
         n_events = len(y_list)
@@ -596,6 +620,7 @@ class UnifiedMasteryEstimator:
         dt[1:] = ts_arr[1:] - ts_arr[:-1]
         valid_prev = np.ones(n_events, dtype=bool)
         valid_prev[bounds_arr[:-1][bounds_arr[:-1] < n_events]] = False
+        valid_prev[1:] &= np.asarray(available_list[:-1]) < ts_arr[1:]
         dt[~valid_prev] = -1.0
         dt0_mask = valid_prev & (ts_arr >= 0) & (dt == 0.0)
 
@@ -656,7 +681,7 @@ class UnifiedMasteryEstimator:
 
     def fit_readout(
         self,
-        sequences: Sequence[Sequence[Tuple[Hashable, Tuple[Hashable, ...], int, Optional[float]]]],
+        sequences: Sequence[Sequence[Attempt]],
         *,
         mode: str = "linear",
         l2: float = 150.0,
@@ -669,16 +694,10 @@ class UnifiedMasteryEstimator:
         self.readout = None
         try:
             for seq in sequences:
-                st = StudentMasteryState()
-                for item, kcs, y, ts in seq:
-                    if not kcs:
-                        continue
+                for st, item, kcs, y, ts in replay_attempts(self, seq):
                     f, _ = self._extract_features_and_cache(st, kcs, question_id=item, ts_sec=ts)
                     feats.append(f)
                     labels.append(1.0 if y else 0.0)
-                    self._apply_observation(
-                        st, kcs, bool(y), question_id=item, ts_sec=ts, assistance="independent"
-                    )
         finally:
             self.readout = saved_readout
 

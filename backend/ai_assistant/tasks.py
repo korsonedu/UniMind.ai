@@ -675,7 +675,7 @@ def pre_grade_single_question(session_id: str, question_id: int, user_answer: st
     from ai_assistant.services.memory_system import MemorySystem
     from quizzes.models import Question
     from core.utils import get_content_institution_id
-    from ai_assistant.services.practice import practice_grade_cache_key
+    from ai_assistant.services.practice import matches_grading_version, practice_grade_cache_key
 
     User = get_user_model()
 
@@ -685,6 +685,8 @@ def pre_grade_single_question(session_id: str, question_id: int, user_answer: st
             return
         user = User.objects.get(id=user_id, is_active=True)
         question = Question.objects.get(id=question_id, institution_id=get_content_institution_id(user))
+        if not matches_grading_version(session, question):
+            return
         cache_key = practice_grade_cache_key(session_id, question, user_answer)
         if cache.get(cache_key) is not None:
             return
@@ -704,7 +706,7 @@ def pre_grade_single_question(session_id: str, question_id: int, user_answer: st
         )
 
         cached = {
-            'score': result.get('score', 0),
+            'score': result['score'],
             'max_score': question.get_max_score(),
             'is_correct': result.get('is_correct', False),
             'feedback': result.get('feedback', ''),
@@ -714,7 +716,7 @@ def pre_grade_single_question(session_id: str, question_id: int, user_answer: st
             'kp_name': question.knowledge_point.name if question.knowledge_point else '',
             'kp_id': question.knowledge_point_id,
         }
-        cache.set(cache_key, cached, timeout=1800)  # 30min
+        cache.add(cache_key, cached, timeout=1800)  # 30min
         logger.info("pre_grade: session=%s qid=%d cached", session_id, question_id)
 
     except Exception as exc:

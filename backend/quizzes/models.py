@@ -1,5 +1,6 @@
 from django.db import models
 from django.conf import settings
+from django.utils import timezone
 
 class KnowledgePoint(models.Model):
     LEVEL_CHOICES = (
@@ -368,11 +369,12 @@ class MemorixProfile(models.Model):
 class ReviewLog(models.Model):
     GRADE_CHOICES = [(1, "Again"), (2, "Hard"), (3, "Good"), (4, "Easy")]
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="review_logs")
-    knowledge_point = models.ForeignKey(KnowledgePoint, on_delete=models.CASCADE)
+    knowledge_point = models.ForeignKey(KnowledgePoint, on_delete=models.SET_NULL, null=True)
+    question_ref = models.PositiveBigIntegerField(null=True)
     grade = models.IntegerField(choices=GRADE_CHOICES)
-    review_time = models.DateTimeField(auto_now_add=True, db_index=True)
+    review_time = models.DateTimeField(default=timezone.now, db_index=True)
     elapsed_days = models.FloatField(help_text="距离上次复习过去的天数")
-    predicted_retrievability = models.FloatField()
+    predicted_retrievability = models.FloatField(null=True)
 
 
 class UserKnowledgeState(models.Model):

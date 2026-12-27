@@ -29,7 +29,7 @@ export function PracticeResultCard({ payload, snapshot = false }: { payload: Pra
     <header className="um-visual-result-heading"><h3>{t('最近一次练习')}</h3><span><StatusIcon size={15} />{payload.status_text || t('练习结果')}</span></header>
     <dl className="um-visual-result-metrics">
       <div><dt>{t('得分')}</dt><dd>{active ? '—' : score}</dd></div>
-      <div><dt>{active ? t('批改进度') : t('正确率')}</dt><dd>{active ? `${payload.graded_count}/${payload.total_questions}` : `${payload.correct_rate}%`}</dd></div>
+      <div><dt>{active ? t('批改进度') : t('得分率')}</dt><dd>{active ? `${payload.graded_count}/${payload.total_questions}` : `${payload.correct_rate}%`}</dd></div>
     </dl>
     {active && <div>
       <Progress className="um-visual-result-progress" aria-label={t('批改进度')} max={payload.total_questions || 1}

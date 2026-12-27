@@ -55,7 +55,7 @@ def packet_from_parts(project,facts,tasks,recent,completed,estimates,threshold):
     return packet
 
 
-def project_source(project, *, now=None):
+def project_source(project, *, now=None, reconcile=False):
     from ai_assistant.models import AIChatMessage,Conversation,ProjectLearning
     from ai_assistant.services.learning_continuity import formal_observations
     from ai_assistant.services.state.prism.prism_access import accessible
@@ -66,16 +66,22 @@ def project_source(project, *, now=None):
     project.user=current_user
     state=ProjectLearning.objects.get(project=project)
     version=(state.plan.get('knowledge_path') or {}).get('version_id')
-    from ai_assistant.models import ProjectLearningEvent
-    from quizzes.models import ExamQuestionResult
-    from ai_assistant.services.learning_tasks import sync_task_result
-    from rest_framework.exceptions import ValidationError
-    known=[pk for pk in ProjectLearningEvent.objects.filter(project=project,kind='assessment').values_list('content__result_id',flat=True) if isinstance(pk,int)]
-    missing=ExamQuestionResult.objects.filter(status='graded',exam__user_id=project.user_id,
-        exam__learning_task__project=project,exam__learning_task__knowledge_version_id=version).exclude(pk__in=known).select_related('exam','question__knowledge_point')
-    for result in missing:
-        try:sync_task_result(result)
-        except (PermissionDenied,ValidationError):continue
+    if reconcile:
+        from ai_assistant.models import ProjectLearningEvent
+        from quizzes.models import ExamQuestionResult
+        from ai_assistant.services.learning_tasks import sync_task_result
+        from rest_framework.exceptions import ValidationError
+        known = [pk for pk in ProjectLearningEvent.objects.filter(project=project, kind='assessment')
+                 .values_list('content__result_id', flat=True) if isinstance(pk, int)]
+        missing = ExamQuestionResult.objects.filter(
+            status='graded', exam__user_id=project.user_id,
+            exam__learning_task__project=project, exam__learning_task__knowledge_version_id=version,
+        ).exclude(pk__in=known).select_related('exam', 'question__knowledge_point')
+        for result in missing:
+            try:
+                sync_task_result(result)
+            except (PermissionDenied, ValidationError):
+                continue
     observations,verified,continuity=formal_observations(project,version)
     from ai_assistant.services.facts.knowledge_checks import verified_knowledge_events
     conversations_checked=[]

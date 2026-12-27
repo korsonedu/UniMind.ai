@@ -95,6 +95,10 @@ class Course(models.Model):
             file_fields = tuple(field for field in file_fields if field in update_fields)
         pending = [getattr(self, field) for field in file_fields
                    if getattr(self, field) and not getattr(self, field)._committed]
+        for upload in pending:
+            if upload.field.name == 'video_file':
+                # Use a new object key even on storage backends that overwrite equal filenames.
+                upload.name = f'{uuid.uuid4().hex}/{upload.name}'
         old_files = []
         try:
             with transaction.atomic(using=using):
@@ -273,6 +277,7 @@ class LearningActivity(models.Model):
     watched_seconds = models.FloatField(default=0)
     completed = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    received_at = models.DateTimeField(null=True, db_index=True)
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=['user', 'event_id'], name='unique_course_learning_event')]

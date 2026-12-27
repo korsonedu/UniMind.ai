@@ -299,7 +299,7 @@ def teaching_progress(project, build_id, deadline):
         progress.setdefault(shown, {'status': 'exploring'})
         if result:
             stage = progress.setdefault(answered, {'status': 'exploring'})
-            if build.is_interest_learning:
+            if build.is_interest_learning and result in ('progress', 'gap'):
                 stage['status'] = 'explored'
             stage.setdefault('ulp', 'practice')
             # Keep the displayed result and its source together across subsequent hints.

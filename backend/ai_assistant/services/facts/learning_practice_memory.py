@@ -55,7 +55,9 @@ def _practice_page(learner, source, words, offset, size, key=None):
             'wrong_count': row.wrong_count, 'last_correct': row.last_correct, 'error_type': row.error_type,
             'mastered': row.is_mastered, 'last_review_at': row.last_review, 'next_review_at': row.next_review_at,
         }, offset, size)
-    rows = ReviewLog.objects.filter(user=learner, knowledge_point__institution_id=institution).select_related('knowledge_point')
+    rows = ReviewLog.objects.filter(
+        user=learner, knowledge_point__isnull=False, knowledge_point__institution_id=institution,
+    ).select_related('knowledge_point')
     if key is not None:
         rows = rows.filter(pk=key)
     rows = _matching(rows, words, 'knowledge_point__name').order_by('-review_time', '-pk')

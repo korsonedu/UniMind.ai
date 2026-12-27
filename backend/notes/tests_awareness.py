@@ -36,6 +36,17 @@ class NoteAwarenessSmoke(TestCase):
         self.batch_queue = patch('notes.tasks.understand_user_notes.apply_async').start()
         self.addCleanup(patch.stopall)
 
+    def test_recovery_reaches_notes_after_an_unavailable_batch(self):
+        from .tasks import recover_note_understandings
+        NoteAISettings.objects.create(user=self.user, enabled=True, acknowledged=True)
+        Note.objects.bulk_create([Note(user=self.user, title=str(i), content='测试') for i in range(100)])
+        with patch('notes.tasks.xiaoyu_bot', return_value=None):
+            recover_note_understandings()
+        with patch('notes.tasks.xiaoyu_bot', return_value=self.bot), patch('notes.tasks.schedule_note') as schedule:
+            recover_note_understandings()
+        schedule.assert_called_once()
+        self.assertEqual(schedule.call_args.args[0].title, '99')
+
     def enable(self):
         response = self.client.patch('/api/notes/ai-settings/', {'enabled': True}, format='json')
         self.assertEqual(response.status_code, 200, response.data)

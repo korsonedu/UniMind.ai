@@ -315,7 +315,7 @@ def commit_teaching(project, state, current, data, plan, request_id, submitted_a
     if state['used_sources']:
         from .workbench_grounding import current_workbench_source_versions
         versions = {source: stamp for source, stamp, _ in state['used_sources'].values()}
-        if current_workbench_source_versions(project.user, project.pk, versions, lock=True) != versions:
+        if current_workbench_source_versions(project.user, project.pk, versions, lock=True, selected_only=True) != versions:
             raise LearningConflict('教学资料已变化，请重新载入。')
     if any(current['source_refs'].get(key) != ref for key, ref in state['used_sources'].items()):
         raise LearningConflict('教学资料已变化，请重新载入。')

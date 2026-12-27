@@ -21,7 +21,7 @@ from rest_framework.response import Response
 from ai_service import AIService
 from ai_assistant.services.grading_engine import GradingEngine
 from ai_assistant.services.memory_system import MemorySystem
-from ai_assistant.services.practice import grading_version, practice_grade_cache_key
+from ai_assistant.services.practice import grading_version, matches_grading_version, practice_grade_cache_key
 from quizzes.models import Question, PracticeSubmission, GradingRecord
 from users.models import User
 from core.utils import get_content_institution, get_content_institution_id
@@ -208,8 +208,7 @@ def practice_submit_view(request):
     if len(questions) != len(ids):
         return Response({'error': '题目不存在或已不在当前内容范围'}, status=403)
 
-    versions = session.get('versions') or {}
-    if versions and any(versions.get(q.pk, versions.get(str(q.pk))) != grading_version(q) for q in questions.values()):
+    if not all(matches_grading_version(session, q) for q in questions.values()):
         return Response({'error': '题目已变更，请重新开始练习'}, status=409)
     ai = None
     graded = []
@@ -292,7 +291,7 @@ def practice_submit_view(request):
         current_questions = {question.pk: question for question in Question.objects.select_for_update().filter(
             pk__in=ids, institution_id=scope,
         ).order_by('pk')}
-        if get_content_institution_id(request.user) != scope or len(current_questions) != len(ids):
+        if get_content_institution_id(user) != scope or len(current_questions) != len(ids):
             return Response({'error': '题目内容范围已变更，请重新开始练习'}, status=409)
         if any(grading_version(q) != grading_version(current_questions[q.pk]) for q in questions.values()):
             return Response({'error': '题目已变更，请重新开始练习'}, status=409)

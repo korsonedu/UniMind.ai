@@ -30,6 +30,7 @@ class Command(BaseCommand):
             row = totals[scope, '平台' if platform else '个人算力', '请求']
             row['requests'] += 1
             row[status] += 1
+            row['quota'] += int(platform and status == 'succeeded')
 
         tokens = ('prompt_tokens', 'completion_tokens', 'cached_tokens', 'cache_miss_tokens')
         unmatched = 0
@@ -47,7 +48,11 @@ class Command(BaseCommand):
                         unmatched += 1
                         continue
                     observed = data.get('observed_on')
-                    if observed and not start.isoformat() <= observed <= end.isoformat():
+                    days = data.get('outbound_days', '').split(',') if data.get('outbound_days') else []
+                    in_range = sum(start.isoformat() <= day <= end.isoformat() for day in days)
+                    if days and not in_range:
+                        continue
+                    if not days and observed and not start.isoformat() <= observed <= end.isoformat():
                         continue
                     key = data.get('request_id')
                     if observed and key and key not in requests:
@@ -69,9 +74,12 @@ class Command(BaseCommand):
                         continue
                     row = totals[scope, source, model]
                     if 'outbound_requests' in data:
-                        row['calls'] += int(data['outbound_requests'])
+                        row['calls'] += in_range if days else int(data['outbound_requests'])
                     elif 'attempts' in data:
                         row['unknown'] += 1
+                    # Only the last outbound request can supply this attempt's response usage.
+                    if days and not start.isoformat() <= days[-1] <= end.isoformat():
+                        continue
                     for field in tokens:
                         if str(data.get(field)).isdigit():
                             row[field] += int(data[field])
@@ -80,10 +88,10 @@ class Command(BaseCommand):
 
         writer = csv.writer(self.stdout, lineterminator='\n')
         writer.writerow(['空间', '算力', '口径或模型', '总请求', '成功使用', '处理中', '释放', '模型外发',
-                         '旧日志未知调用数的记录', '输入', '输出', '命中缓存', '未命中缓存'])
+                         '旧日志未知调用数的记录', '输入', '输出', '命中缓存', '未命中缓存', '平台额度记账次数'])
         for key, row in totals.items():
             writer.writerow([*key, *[row.get(k) for k in ('requests', 'succeeded', 'pending', 'released',
-                                                          'calls', 'unknown', *tokens)]])
+                                                          'calls', 'unknown', *tokens, 'quota')]])
         self.stderr.write(f'范围外、无法解析或未关联的日志 {unmatched} 条。空值表示缺少记录。')
         if bill:
             writer.writerow(['供应商模型', '平台已关联输入减账单输入', '平台已关联输出减账单输出'])

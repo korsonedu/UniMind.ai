@@ -88,20 +88,22 @@ def workbench_prompt(filename):
     return (Path(settings.BASE_DIR) / 'prompts' / 'ai_assistant' / 'workbench' / filename).read_text(encoding='utf-8')
 
 
-def current_workbench_source_versions(user, project_id, source_ids, *, lock=False):
+def current_workbench_source_versions(user, project_id, source_ids, *, lock=False, selected_only=False):
     if not project_id or not source_ids or not is_personal_space(user):
         return {}
     sources = ProjectSource.objects.filter(
         pk__in=source_ids, project_id=project_id, project__user=user, user=user, status=ProjectSource.Status.READY,
     )
+    if selected_only:
+        sources = sources.filter(is_selected=True)
     if lock:
         sources = sources.order_by('pk').select_for_update(of=('self',))
     return {str(pk): updated_at.isoformat() for pk, updated_at in sources.values_list('pk', 'updated_at')}
 
 
-def require_workbench_source_versions(user, project_id, expected_project, versions, *, lock=False):
+def require_workbench_source_versions(user, project_id, expected_project, versions, *, lock=False, selected_only=False):
     if (project_id != expected_project or not is_personal_space(user)
-            or current_workbench_source_versions(user, project_id, versions, lock=lock) != versions):
+            or current_workbench_source_versions(user, project_id, versions, lock=lock, selected_only=selected_only) != versions):
         raise ValidationError('当前项目资料已变化，请重新选择资料后提问。')
 
 

@@ -45,8 +45,9 @@ def test_generation_does_not_disclose_answer(api_client, diagnostic_user, diagno
 @pytest.mark.django_db
 def test_grading_uses_database_answer_and_knowledge_point(api_client, diagnostic_user, diagnostic_question):
     api_client.force_authenticate(user=diagnostic_user)
+    question = api_client.post('/api/users/me/diagnostic/generate/').data['questions'][0]
     response = api_client.post('/api/users/me/diagnostic/submit/', {
-        'answers': [{'question': {'id': diagnostic_question.pk, 'answer': 'FAKE',
+        'answers': [{'question': {**question, 'answer': 'FAKE',
                                  'knowledge_point_id': 999999, 'q_type': 'subjective'},
                      'answer': 'FAKE'}],
     }, format='json')
@@ -63,11 +64,22 @@ def test_grading_uses_database_answer_and_knowledge_point(api_client, diagnostic
 @pytest.mark.django_db
 def test_option_text_from_web_ui_is_graded_correctly(api_client, diagnostic_user, diagnostic_question):
     api_client.force_authenticate(user=diagnostic_user)
+    question = api_client.post('/api/users/me/diagnostic/generate/').data['questions'][0]
     response = api_client.post('/api/users/me/diagnostic/submit/', {
-        'answers': [{'question': {'id': diagnostic_question.pk}, 'answer': 'B. 货币供给增加'}],
+        'answers': [{'question': question, 'answer': 'B. 货币供给增加'}],
     }, format='json')
     assert response.status_code == 200
     assert response.data['total_score'] == 1
+
+
+@pytest.mark.django_db
+def test_missing_version_requires_regeneration(api_client, diagnostic_user, diagnostic_question):
+    api_client.force_authenticate(user=diagnostic_user)
+    response = api_client.post('/api/users/me/diagnostic/submit/', {
+        'answers': [{'question': {'id': diagnostic_question.pk}, 'answer': 'B'}],
+    }, format='json')
+    assert response.status_code == 409
+    assert not UserQuestionStatus.objects.filter(user=diagnostic_user).exists()
 
 
 @pytest.mark.django_db

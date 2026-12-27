@@ -574,17 +574,19 @@ class DiagnosticReassessView(APIView):
         user = request.user
 
         from quizzes.services.diagnostic_service import (
-            generate_reassessment, DIAGNOSTIC_TIME_LIMIT_SECONDS,
+            generate_reassessment, DIAGNOSTIC_QUESTION_COUNT, DIAGNOSTIC_TIME_LIMIT_SECONDS,
         )
         questions = generate_reassessment(user)
 
         if not questions:
-            return Response({'error': '暂无可用题目'}, status=400)
+            return Response({'error': '复测已排除已掌握的知识点，当前题库暂无可用题目。'}, status=400)
 
         return Response({
             'questions': questions,
             'time_limit_seconds': DIAGNOSTIC_TIME_LIMIT_SECONDS,
             'is_reassessment': True,
+            'notice': ('复测已排除已掌握的知识点，剩余题量不足，已按可用题目生成。'
+                       if len(questions) < DIAGNOSTIC_QUESTION_COUNT else ''),
         })
 
 
@@ -1124,23 +1126,33 @@ def _build_report_data(user, date_from=None, date_to=None):
     if date_to and timezone.is_naive(date_to):
         date_to = timezone.make_aware(date_to)
 
+    anchor = timezone.localdate(date_to or now)
     review_logs_qs = ReviewLog.objects.filter(user=user)
     if date_from and date_to:
-        review_logs_qs = review_logs_qs.filter(review_time__range=(date_from, date_to))
-
-    stats = build_learning_stats(user)
-    if date_from and date_to:
         from django.db.models import Q
-        counts = review_logs_qs.aggregate(total=Count('pk'), correct=Count('pk', filter=Q(grade__gte=2)))
+        review_logs_qs = review_logs_qs.filter(review_time__range=(date_from, date_to))
+        counts = review_logs_qs.aggregate(
+            total=Count('pk'), correct=Count('pk', filter=Q(grade__gte=2)),
+            known=Count('question_ref'), distinct=Count('question_ref', distinct=True),
+            unclassified=Count('question_ref', distinct=True, filter=Q(knowledge_point__isnull=True)),
+        )
         total, correct = counts['total'], counts['correct']
-        stats.update(total_attempts=total, last_correct_count=correct, wrong_question_count=total - correct,
+        complete = counts['known'] == total
+        # Historical mastery snapshots and question ids for legacy events are unavailable.
+        stats = dict(total_attempts=total, last_correct_count=correct, wrong_question_count=total - correct,
                      last_accuracy=round(100 * correct / total, 1) if total else None,
-                     attempted_questions=None if total else 0, has_attempts=bool(total), accuracy_basis='review_events')
+                     attempted_questions=counts['distinct'] if complete else None, has_attempts=bool(total),
+                     unclassified_questions=counts['unclassified'] if complete else None,
+                     accuracy_basis='review_events', mastered_question_count=None, lifetime_accuracy=None,
+                     mastery={'kp_count': None, 'mastered_kp_count': None}, study_streak_days=0)
+        mastery_qs = UserKnowledgeState.objects.none()
+    else:
+        stats = build_learning_stats(user)
+        mastery_qs = UserKnowledgeState.objects.filter(user=user)
 
     # 知识点雷达 — 按 subject 聚合 mastery 平均分
     mastery_qs = (
-        UserKnowledgeState.objects.filter(user=user)
-        .select_related('knowledge_point')
+        mastery_qs.select_related('knowledge_point')
         .values('knowledge_point__subject')
         .annotate(avg_score=Avg('mastery_score'), kp_count=Count('id'))
         .order_by('knowledge_point__subject')
@@ -1155,18 +1167,20 @@ def _build_report_data(user, date_from=None, date_to=None):
     ]
 
     # 近 7 天每日活动（有日期范围时基于 range 终点往前推 7 天）
+    days = dict(review_logs_qs.filter(review_time__date__gte=anchor - datetime.timedelta(days=6))
+                .values('review_time__date').annotate(n=Count('pk')).values_list('review_time__date', 'n'))
     daily = []
-    if date_to:
-        anchor = date_to if isinstance(date_to, datetime.datetime) else now
-    else:
-        anchor = now
     for i in range(6, -1, -1):
-        d = (anchor.date() if isinstance(anchor, datetime.datetime) else anchor) - datetime.timedelta(days=i)
-        cnt = review_logs_qs.filter(review_time__date=d).count()
-        daily.append({'date': d.isoformat(), 'count': cnt})
+        d = anchor - datetime.timedelta(days=i)
+        daily.append({'date': d.isoformat(), 'count': days.get(d, 0)})
+    if date_from and date_to:
+        for day in review_logs_qs.values_list('review_time__date', flat=True).order_by('-review_time__date').distinct():
+            if day != anchor - datetime.timedelta(days=stats['study_streak_days']):
+                break
+            stats['study_streak_days'] += 1
 
     # 签到 streak
-    today_checkin = DailyCheckIn.objects.filter(user=user, date=now.date()).first()
+    today_checkin = DailyCheckIn.objects.filter(user=user, date=anchor).first()
     checkin_streak = today_checkin.streak if today_checkin else 0
 
     # 最近 10 次考试

@@ -225,7 +225,7 @@ def learn_edge_weights_from_reviews():
 
     logs = list(
         ReviewLog.objects
-        .filter(review_time__gte=window_start)
+        .filter(review_time__gte=window_start, knowledge_point__isnull=False)
         .select_related('knowledge_point')
         .order_by('user_id', 'review_time')
         .only('user_id', 'knowledge_point_id', 'grade', 'review_time')
@@ -379,7 +379,7 @@ def evaluate_field_brier_daily():
     # 按机构聚合
     institution_stats = (
         ReviewLog.objects
-        .filter(review_time__gte=window_start)
+        .filter(review_time__gte=window_start, predicted_retrievability__isnull=False)
         .values('user__institution_id')
         .annotate(
             review_count=Count('id'),
@@ -396,13 +396,13 @@ def evaluate_field_brier_daily():
         # 逐条算 Brier（SQL 不直接支持幂运算，走 Python）
         logs = ReviewLog.objects.filter(
             user__institution_id=inst_id,
-            review_time__gte=window_start,
+            review_time__gte=window_start, predicted_retrievability__isnull=False,
         ).only('predicted_retrievability', 'grade')
 
         total = 0.0
         count = 0
         for log in logs:
-            pred = log.predicted_retrievability or 0.5
+            pred = log.predicted_retrievability
             actual = 1.0 if (log.grade or 0) >= 2 else 0.0
             total += (pred - actual) ** 2
             count += 1

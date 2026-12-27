@@ -195,19 +195,18 @@ def _extract(bank, unit, png, reservations):
 
 
 def _normalized_label(value):
-    return ''.join(
-        char for char in unicodedata.normalize('NFKC', value).casefold()
-        if char.isalnum()
-    )
+    return ''.join(unicodedata.normalize('NFC', value).split())
 
 
 def _matching_labels(section, number):
-    return _normalized_label(section), _normalized_label(number).removeprefix('第').removesuffix('题')
+    digits = str.maketrans('０１２３４５６７８９．', '0123456789.')
+    label = _normalized_label(number).translate(digits).rstrip('.、:：')
+    return _normalized_label(section), label.removeprefix('第').removesuffix('题')
 
 
 def _question_text(text):
     # Preserve mathematical operators, which can distinguish otherwise identical questions.
-    return ''.join(unicodedata.normalize('NFKC', text).split())
+    return ''.join(unicodedata.normalize('NFC', text).split())
 
 
 def _question_key(item):
@@ -283,6 +282,7 @@ def _persist_unit(active, unit, result, png, known, next_order, key, reservation
                         answer = normalize_reference_answer(existing.question_type, candidate.correct_answer, existing.options)
                         if answer is not None:
                             delivered = True
+                            existing.invalidate_grades()
                             existing.correct_answer = answer
                             existing.has_official_answer = True
                             existing.explanation = candidate.explanation or existing.explanation
@@ -329,7 +329,13 @@ def _backfill(bank, entries):
             by_label[section, number].append(item)
             by_number[number].append(item)
     matches = {}
-    for source_id, row, key in entries:
+
+    def priority(entry):
+        source_id, row, key = entry
+        return (-bool(row['rubric']), -len(row['explanation']), str(source_id), key,
+                json.dumps(row, sort_keys=True))
+
+    for source_id, row, key in sorted(entries, key=priority):
         section, number = _matching_labels(row['section_title'], row['number_label'])
         if not number:
             continue
@@ -362,6 +368,9 @@ def _backfill(bank, entries):
                 and (not row['rubric'] or row['rubric'] == item.rubric)):
             continue
         changed.add(key)
+        if (not item.has_official_answer or item.correct_answer != answer
+                or (row['rubric'] and row['rubric'] != item.rubric)):
+            item.invalidate_grades()
         item.correct_answer = answer
         item.has_official_answer = True
         item.explanation = row['explanation'] or item.explanation

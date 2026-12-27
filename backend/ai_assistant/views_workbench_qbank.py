@@ -153,8 +153,7 @@ class ProjectQuestionItemView(ProjectQuestionBankView):
             if content:
                 scoring = {'correct_answer', 'prompt', 'material_stem', 'options', 'rubric', 'question_type'}
                 if any(getattr(item, key) != content[key] for key in scoring & content.keys()):
-                    item.progress_records.filter(user=request.user).update(
-                        is_correct=None, last_score=None, last_grading_method='', last_feedback='', last_answer=None)
+                    item.invalidate_grades()
                 for field, value in content.items():
                     setattr(item, field, value)
                 if 'correct_answer' in content:

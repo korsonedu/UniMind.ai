@@ -311,7 +311,7 @@ def exam_status_payload(exam: QuizExam) -> dict:
         summary = summary or '批改未完成，请稍后重试。'
     elif not summary and max_score:
         summary = (f'模型依据评价标准评分 {round(total_score, 1)}/{round(max_score, 1)}；尚未独立复核。'
-                   if label_source == 'model_rubric_grade' else f'正确率 {round(total_score / max_score * 100, 1)}%。')
+                   if label_source == 'model_rubric_grade' else f'得分率 {round(total_score / max_score * 100, 1)}%。')
     return {
         'kind': 'exam',
         'id': exam.id,

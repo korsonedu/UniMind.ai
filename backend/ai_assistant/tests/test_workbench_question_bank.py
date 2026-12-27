@@ -180,6 +180,13 @@ def test_pdf_ingestion_distinguishes_visual_pages_from_blank_and_encrypted(
         assert chunk.section_node_id == 'page-1'
 
 
+def test_question_identity_keeps_significant_punctuation():
+    from ai_assistant.services.runtime.workbench_question_bank import _matching_labels, _question_text
+    assert _matching_labels('', '２．') == _matching_labels('', '第2题')
+    assert _matching_labels('', '1.2') != _matching_labels('', '12')
+    assert _question_text('x²') != _question_text('x2')
+
+
 def test_overlap_live_persistence_and_backfill(
     auth_client, project, monkeypatch, django_capture_on_commit_callbacks,
 ):
@@ -364,6 +371,17 @@ def test_missing_answer_and_self_check(auth_client, bank):
     assert wrong['progress']['wrong_count'] == 1
     corrected = _answer(auth_client, bank, item, None, self_correct=True).json()
     assert (corrected['is_correct'], corrected['progress']['attempt_count'], corrected['progress']['wrong_count']) == (True, 3, 1)
+
+
+def test_scoring_change_invalidates_attempt_but_preserves_notes(auth_client, bank):
+    item = _item(bank)
+    assert _answer(auth_client, bank, item, 'A').status_code == 200
+    result = auth_client.patch(f'{_url(bank.project, bank.pk)}items/{item.pk}/', {
+        'prompt': '修改题干', 'user_note': '保留',
+    }, format='json')
+    assert result.status_code == 200
+    progress = result.data['progress']
+    assert (progress['attempt_count'], progress['last_answered_at'], progress['user_note']) == (0, None, '保留')
 
 
 def test_item_patch_exam_history_and_reset(auth_client, bank):

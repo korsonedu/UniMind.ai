@@ -66,7 +66,9 @@ class Command(BaseCommand):
             rows = {} if user.pk in already else {model._meta.label: model.objects.filter(**{field: user}).count() for model, field in fields}
             report['members'].append({'id': user.pk, 'username': user.username, 'role': 'admin' if user.username == options['owner'] else 'student',
                                       'skipped_existing': user.pk in already, 'learning_rows': {label: count for label, count in rows.items() if count}})
-        if not options['apply']:
+        if not options['apply'] or len(already) == len(users):
+            if already:
+                report['workspace_id'] = Workspace.objects.get(institution=inst).pk
             self.stdout.write(json.dumps(report, ensure_ascii=False))
             return
         end = timezone.localdate(inst.plan_expires_at) if inst.plan_expires_at else date.max
