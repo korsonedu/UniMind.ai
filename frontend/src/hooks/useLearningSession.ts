@@ -1,4 +1,5 @@
 import { useEffect, type RefObject } from 'react';
+import { activeWorkspace } from '@/lib/activeWorkspace';
 import { getCsrfToken } from '@/lib/api';
 import { getApiBaseUrl, getRegisteredAuthToken, isNativePlatform } from '@/lib/serverConfig';
 import { getLocale } from '@/i18n';
@@ -19,6 +20,7 @@ export function useLearningSession({ enabled, kind, courseId, questionIds, video
     if (!enabled) return;
     const video = videoRef?.current;
     if (kind === 'video' && !video) return;
+    const space = activeWorkspace();
     const native = isNativePlatform();
     if (!native) void getCsrfToken().catch(() => {});
     const isActive = () => kind === 'video'
@@ -46,7 +48,7 @@ export function useLearningSession({ enabled, kind, courseId, questionIds, video
       // keepalive 尽量保留切页和关闭页面前的最后一段；累计快照可安全重试。
       const url = `${getApiBaseUrl().replace(/\/$/, '')}/users/me/learning-sessions/`;
       if (native) {
-        const headers: Record<string, string> = { 'Content-Type': 'application/json', 'Accept-Language': getLocale() };
+        const headers: Record<string, string> = { 'Content-Type': 'application/json', 'X-UniMind-Workspace': space, 'Accept-Language': getLocale() };
         const token = getRegisteredAuthToken();
         if (token) headers['Authorization'] = `Token ${token}`;
         void fetch(url, {
@@ -60,7 +62,7 @@ export function useLearningSession({ enabled, kind, courseId, questionIds, video
         return;
       }
       void getCsrfToken().then(csrfToken => fetch(url, { method: 'POST', credentials: 'include', keepalive: true,
-        headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrfToken, 'Accept-Language': getLocale() }, body,
+        headers: { 'Content-Type': 'application/json', 'X-UniMind-Workspace': space, 'X-CSRFToken': csrfToken, 'Accept-Language': getLocale() }, body,
       })).then(response => { if (!response.ok && lastSent === body) lastSent = ''; })
         .catch(() => { if (lastSent === body) lastSent = ''; });
     };

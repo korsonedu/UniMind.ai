@@ -275,6 +275,8 @@ class ProjectQuestionBank(models.Model):
     answer_source_ids = models.JSONField(default=list, blank=True)
     total_units = models.PositiveIntegerField(default=0)
     processed_units = models.PositiveIntegerField(default=0)
+    checkpoints = models.JSONField(default=dict, blank=True)
+    platform_calls = models.PositiveIntegerField(default=0)
     question_count = models.PositiveIntegerField(default=0)
     schema_version = models.CharField(max_length=16, default='1.0')
     metadata = models.JSONField(default=dict, blank=True)
@@ -334,6 +336,15 @@ class ProjectQuestionItem(models.Model):
         indexes = [models.Index(fields=['bank', 'order_index'])]
 
 
+class ArchivedQuestionFigure(models.Model):
+    # Only needed when a live question is removed while a paper still refers to its figure.
+    id = models.UUIDField(primary_key=True)
+    bank = models.ForeignKey(ProjectQuestionBank, on_delete=models.CASCADE, related_name='archived_figures')
+    source = models.ForeignKey(ProjectSource, on_delete=models.CASCADE)
+    figure_image = models.FileField(max_length=255)
+
+
+@receiver(post_delete, sender=ArchivedQuestionFigure)
 @receiver(post_delete, sender=ProjectQuestionItem)
 def delete_workbench_qbank_figure(sender, instance, using, **kwargs):
     figure = instance.figure_image
@@ -343,6 +354,14 @@ def delete_workbench_qbank_figure(sender, instance, using, **kwargs):
 
 @receiver(pre_delete, sender=ProjectSource)
 def clear_workbench_question_provenance(sender, instance, using, **kwargs):
+    papers = ProjectQuestionPaper.objects.using(using).select_for_update().filter(bank__project_id=instance.project_id)
+    for paper in papers.iterator():
+        affected = [row for row in paper.items if row.get('source_id') == str(instance.pk)]
+        if affected:
+            for row in affected:
+                row.update(source_id=None, source_chunk_id=None, source_page=None, source_locator='',
+                           source_quote='', has_figure=False, figure_url=None, figure_caption='')
+            paper.save(update_fields=['items'])
     items = ProjectQuestionItem.objects.using(using).filter(source=instance)
     for item in items.exclude(figure_image__isnull=True).exclude(figure_image='').only('bank_id', 'figure_image'):
         delete_workbench_qbank_figure(ProjectQuestionItem, item, using)
@@ -374,7 +393,16 @@ class ProjectQuestionProgress(models.Model):
         ]
 
 
+class ProjectQuestionPaper(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    bank = models.ForeignKey(ProjectQuestionBank, on_delete=models.CASCADE, related_name='papers')
+    items = models.JSONField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+
 class ProjectQuestionExamAttempt(models.Model):
+    paper = models.OneToOneField(ProjectQuestionPaper, null=True, on_delete=models.CASCADE, related_name='attempt')
+    platform_calls = models.PositiveIntegerField(null=True)
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     bank = models.ForeignKey(ProjectQuestionBank, on_delete=models.CASCADE, related_name='exam_attempts')
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE,

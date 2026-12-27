@@ -72,6 +72,8 @@ def grade_diagnostic_answers(answers, user=None):
     for item in answers:
         question = questions[item['question']['id']]
         user_answer = item['answer']
+        if not str(user_answer or '').strip():
+            continue
         kp_id = question.knowledge_point_id
         kp_name = question.knowledge_point.name if kp_id else ''
         correct_answer = question.correct_answer
@@ -79,6 +81,7 @@ def grade_diagnostic_answers(answers, user=None):
         score = 1.0 if is_correct else 0.0
 
         result = {
+            'question_id': question.pk,
             'question_text': question.text,
             'user_answer': user_answer,
             'correct_answer': correct_answer,
@@ -108,45 +111,23 @@ def _check_objective_answer(user_answer, correct_answer):
 
 
 @transaction.atomic
-def initialize_memorix_from_diagnostic(user, kp_scores):
-    """根据诊断结果初始化 Memorix 状态。"""
+def initialize_memorix_from_diagnostic(user, kp_scores, results):
+    from core.analytics import record_event
+    if not results:
+        raise serializers.ValidationError({'answers': '请先作答。'})
     now = timezone.now()
-
-    for kp_id, scores in kp_scores.items():
-        accuracy = scores['correct'] / max(scores['total'], 1)
-
-        # 获取该知识点下的题目
-        from quizzes.models import Question
-        qs = Question.objects.filter(
-            knowledge_point_id=kp_id,
-            institution_id=get_content_institution_id(user),
+    for row in results:
+        correct = row['is_correct']
+        state, _ = UserQuestionStatus.objects.get_or_create(user=user, question_id=row['question_id'])
+        UserQuestionStatus.objects.filter(pk=state.pk, reps=0).update(
+            stability=5.0 if correct else 1.0, difficulty=5.0, reps=1,
+            lapses=int(not correct), last_review=now, next_review_at=now + timedelta(days=3 if correct else 1),
+            last_correct=correct, wrong_count=int(not correct),
         )
-        questions = qs[:5]
-
-        for q in questions:
-            status, created = UserQuestionStatus.objects.get_or_create(
-                user=user, question=q,
-                defaults={
-                    'stability': 5.0 if accuracy >= 0.6 else 1.0,
-                    'difficulty': 5.0,
-                    'reps': 1,
-                    'lapses': 0 if accuracy >= 0.6 else 1,
-                    'last_review': now,
-                    'next_review_at': now + timedelta(days=3 if accuracy >= 0.6 else 1),
-                    'last_correct': accuracy >= 0.6,
-                    'wrong_count': 0 if accuracy >= 0.6 else 1,
-                }
-            )
-
-    # 更新知识点掌握度
-    for kp_id, scores in kp_scores.items():
-        accuracy = scores['correct'] / max(scores['total'], 1)
-        mastery_score = accuracy * 100
-
-        UserKnowledgeState.objects.update_or_create(
-            user=user, knowledge_point_id=kp_id,
-            defaults={'mastery_score': mastery_score}
-        )
+    record_event('diagnostic_complete', user=user, properties={
+        'total_score': sum(row['is_correct'] for row in results), 'total_questions': len(results),
+        'estimates': {str(k): v['correct'] / v['total'] for k, v in kp_scores.items()},
+    })
 
 
 def generate_reassessment(user, previous_diagnostic_id=None):
@@ -155,9 +136,14 @@ def generate_reassessment(user, previous_diagnostic_id=None):
 
     # 获取用户知识点掌握状态
     weak_kp_ids = set()
+    from core.models import AnalyticsEvent
+    latest = AnalyticsEvent.objects.filter(user=user, event_type='diagnostic_complete').first()
+    if latest:
+        weak_kp_ids.update(int(pk) for pk, ratio in latest.properties.get('estimates', {}).items() if ratio < .8)
     known_states = UserKnowledgeState.objects.filter(user=user)
     for state in known_states:
         if state.mastery_score is not None and state.mastery_score >= 80:
+            weak_kp_ids.discard(state.knowledge_point_id)
             continue  # 已掌握，跳过
         if state.mastery_score is not None:
             weak_kp_ids.add(state.knowledge_point_id)

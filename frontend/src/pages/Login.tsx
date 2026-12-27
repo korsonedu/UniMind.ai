@@ -62,6 +62,7 @@ const WebLogin: React.FC = () => {
   const institutionSlug = getInstitutionSlug();
   const institutionRole = getInstitutionRole();
   const registerParams = new URLSearchParams({ next: returnTo });
+  if (searchParams.get('ref')) registerParams.set('ref', searchParams.get('ref')!);
   if (institutionSlug) {
     registerParams.set('institution', institutionSlug);
     registerParams.set('role', institutionRole);

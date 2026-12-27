@@ -609,7 +609,9 @@ def test_institution_chat_preserves_its_planning_mode(api_client, user, bot, pla
     workspace = Workspace.objects.create(
         institution=institution, service_ends_on=timezone.localdate() + timedelta(days=7), max_students=5,
     )
-    WorkspaceMembership.objects.create(workspace=workspace, user=user)
+    from users.workspaces.testing import grant_workspace_service
+    member = WorkspaceMembership.objects.create(workspace=workspace, user=user)
+    grant_workspace_service(member)
     learner = User.objects.create_user(username='workbench-learner', institution=institution)
     WorkspaceLearner.objects.create(account=user, workspace=workspace, user=learner)
     api_client.force_authenticate(learner)

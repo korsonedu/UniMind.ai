@@ -18,6 +18,13 @@ class ProjectQuestionProgressSerializer(serializers.ModelSerializer):
 
 
 class ProjectQuestionBankSummarySerializer(serializers.ModelSerializer):
+    def to_representation(self, bank):
+        from .services.runtime.workbench_question_bank import question_bank_can_retry
+        data = super().to_representation(bank)
+        if bank.status in ('pending', 'processing') and question_bank_can_retry(bank):
+            data.update(status='partial' if bank.question_count else 'failed', error_message='任务中断，可从上次进度继续。')
+        return data
+
     answered_count = serializers.IntegerField()
     correct_count = serializers.IntegerField()
     wrong_count = serializers.IntegerField()
@@ -27,7 +34,7 @@ class ProjectQuestionBankSummarySerializer(serializers.ModelSerializer):
         model = ProjectQuestionBank
         fields = (
             'id', 'project_id', 'title', 'status', 'error_message', 'source_ids', 'answer_source_ids', 'total_units',
-            'processed_units', 'question_count', 'answered_count', 'correct_count', 'wrong_count', 'favorite_count',
+            'processed_units', 'platform_calls', 'question_count', 'answered_count', 'correct_count', 'wrong_count', 'favorite_count',
             'schema_version', 'metadata', 'created_at', 'updated_at',
         )
         read_only_fields = fields
@@ -60,11 +67,13 @@ class ProjectQuestionItemDetailSerializer(serializers.ModelSerializer):
 
 
 class ProjectQuestionExamSerializer(serializers.ModelSerializer):
+    items = serializers.JSONField(source='paper.items', default=None)
+
     class Meta:
         model = ProjectQuestionExamAttempt
         fields = (
             'id', 'duration_seconds', 'score', 'max_score', 'correct_count', 'answered_count', 'total_count',
-            'results', 'created_at',
+            'results', 'created_at', 'items', 'platform_calls',
         )
         read_only_fields = fields
 
@@ -105,6 +114,7 @@ class _ExamAnswerSerializer(serializers.Serializer):
 
 
 class ProjectQuestionExamSubmitSerializer(serializers.Serializer):
+    paper_id = serializers.UUIDField(required=False)
     duration_seconds = serializers.IntegerField(min_value=0, max_value=2_147_483_647)
     answers = _ExamAnswerSerializer(many=True)
 

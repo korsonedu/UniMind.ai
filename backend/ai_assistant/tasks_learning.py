@@ -1,4 +1,5 @@
 """Durable, idempotent follow-ups; delivery does not consume a model request."""
+from rest_framework.exceptions import PermissionDenied
 from celery import shared_task
 from django.db import transaction
 from django.db.models import F
@@ -31,7 +32,11 @@ def send_project_learning_followups():
             if not state:
                 continue
             user = state.project.user
-            if not user.is_active or not has_learning_feature(user, 'ai.assistant'):
+            try:
+                available = user.is_active and has_learning_feature(user, 'ai.assistant')
+            except PermissionDenied:
+                available = False
+            if not available:
                 state.followup_at = None
                 state.save(update_fields=['followup_at'])
                 continue
@@ -89,3 +94,36 @@ def send_project_learning_followups():
             state.save(update_fields=['status', 'resume_at', 'followup_at', 'revision', 'updated_at'])
             sent += 1
     return {'sent': sent}
+
+
+@shared_task
+def resume_interrupted_materials():
+    from datetime import timedelta
+    from users.models_workspace import WorkspaceCourse
+    from users.workspaces.tasks import dispatch_processing
+    from .models import ProjectQuestionBank
+    from .services.runtime.workbench_question_bank import QBANK_TASK_TIME_LIMIT, dispatch_question_bank_digitization
+
+    now = timezone.now()
+    stale = WorkspaceCourse.objects.filter(processing_status='completed',
+        course__transcript__asr_status='completed').exclude(transcript_revision=F('course__transcript__revision'))
+    for pk in stale.values_list('pk', flat=True)[:50]:
+        if stale.filter(pk=pk).update(processing_status='pending', updated_at=now):
+            dispatch_processing(pk)
+
+    # The worker hard limit has elapsed since the last committed unit. Only one automatic redelivery.
+    interrupted = ProjectQuestionBank.objects.filter(status__in=['pending', 'processing'],
+        updated_at__lt=now - timedelta(seconds=QBANK_TASK_TIME_LIMIT + 60))
+    for pk in interrupted.values_list('pk', flat=True)[:50]:
+        with transaction.atomic():
+            bank = interrupted.select_for_update().filter(pk=pk).first()
+            if not bank:
+                continue
+            if bank.metadata.get('requeued'):
+                bank.status = 'partial' if bank.question_count else 'failed'
+                bank.error_message = '任务中断，可从上次进度继续。'
+            else:
+                bank.metadata = {**bank.metadata, 'requeued': True}
+                bank.status = 'pending'
+                dispatch_question_bank_digitization(bank)
+            bank.save(update_fields=['status', 'metadata', 'error_message', 'updated_at'])

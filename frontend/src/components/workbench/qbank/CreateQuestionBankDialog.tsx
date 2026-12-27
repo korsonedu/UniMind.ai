@@ -54,6 +54,7 @@ export function CreateQuestionBankDialog({ sources, selected, busy, error, onClo
           {!ready.some(source => !questions.includes(source.id)) && <p className="um-wb-muted">{t('暂无其他已就绪的资料')}</p>}
         </fieldset>
       </div>
+      <p className="um-wb-muted">{t('后台建库使用平台额度，每个有效提取单元计一次，重试跳过已完成部分。')}</p>
       {error && <p className="um-wb-error" role="alert">{error}</p>}
       <footer className="qbank-dialog-actions">
         <button type="button" className="um-agent-button" disabled={busy} onClick={onClose}>{t('取消')}</button>

@@ -17,7 +17,6 @@ import { ArrowLeft, PaperPlaneTilt, Spinner, ArrowCounterClockwise, Lightbulb, C
 import api from '@/lib/api';
 import { MOTION_SPRING, prefersReducedMotion } from '@/lib/motion';
 import { useIsMobile } from '@/lib/useIsMobile';
-import { reportMessageExposure } from '@/lib/learningExposure';
 import { cn } from '@/lib/utils';
 import { useTypewriter } from '@/hooks/useTypewriter';
 import ChatBubble from '@/components/ChatBubble';
@@ -295,10 +294,6 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
   } = chat;
 
   useEffect(() => { activate(); }, [activate]);
-  useEffect(() => {
-    if (!initialized || !hasConversation) return;
-    for (const message of messages) reportMessageExposure(message, layout === 'inline');
-  }, [initialized, hasConversation, messages, layout]);
 
   const sidebarChat = !!workbench?.sidebarChat;
   const showWorkbenchCanvas = !!workbench?.canvas;
@@ -952,7 +947,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
           const messageId = msg.id;
           const cardKey = `${key}-card-${index}`;
           if (card.type !== 'action_cards' || !messageId || msg.metadata?.engine !== 'ulr') {
-            cards.push(<DshToolCard key={cardKey} card={card} />);
+            cards.push(<DshToolCard messageId={msg.id} key={cardKey} card={card} />);
             return;
           }
           const singleChoice = {
@@ -963,7 +958,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
             },
           };
           cards.push(<AgentReplyContext.Provider key={cardKey} value={{ onReply: onActionReply, singleChoice, projectId, conversationId }}>
-            <DshToolCard card={card} />
+            <DshToolCard messageId={msg.id} card={card} />
           </AgentReplyContext.Provider>);
         });
       }

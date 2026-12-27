@@ -1,3 +1,4 @@
+import { isAxiosError } from 'axios';
 import { queryClient } from '@/lib/queryClient';
 import { queryKeys } from '@/lib/queryKeys';
 import { t, useLocale } from '@/i18n';
@@ -32,11 +33,12 @@ export const VerifyCode: React.FC = () => {
   const email = searchParams.get('email') || '';
   const returnTo = getReturnTo(searchParams.get('next'));
   const loginParams = new URLSearchParams({ next: returnTo });
-  for (const key of ['institution', 'role']) {
+  for (const key of ['institution', 'role', 'ref']) {
     const value = searchParams.get(key);
     if (value) loginParams.set(key, value);
   }
 
+  const [register, setRegister] = useState(false);
   const [code, setCode] = useState('');
   const [phase, setPhase] = useState<Phase>('entry');
   const [error, setError] = useState('');
@@ -68,7 +70,7 @@ export const VerifyCode: React.FC = () => {
 
   useEffect(() => () => verification.current?.abort(), []);
 
-  const handleLogin = async (otp: string) => {
+  const handleLogin = async (otp: string, agreed = false) => {
     if (verification.current || resending) return;
     const controller = new AbortController();
     verification.current = controller;
@@ -80,7 +82,7 @@ export const VerifyCode: React.FC = () => {
     }
     setPhase('verifying');
     const [result] = await Promise.allSettled([
-      api.post('/users/login-by-code/', { email, code: otp, ...(isNativePlatform() && { remember_device: true }) }, { signal: controller.signal }),
+      api.post('/users/login-by-code/', { email, code: otp, agreed_to_terms: agreed, referral_code: searchParams.get('ref'), ...(isNativePlatform() && { remember_device: true }) }, { signal: controller.signal }),
       pause(reducedMotion ? 0 : 800),
     ]);
     if (controller.signal.aborted) return;
@@ -95,6 +97,13 @@ export const VerifyCode: React.FC = () => {
       setPhase('retry');
     };
 
+    if (result.status === 'rejected' && isAxiosError(result.reason) && result.reason.response?.data?.registration_required) {
+      verification.current = null;
+      setRegister(true);
+      setPhase('entry');
+      return;
+    }
+    setRegister(false);
     if (result.status === 'rejected') {
       await retry(result.reason, t('验证码错误，请重试'));
       return;
@@ -133,6 +142,7 @@ export const VerifyCode: React.FC = () => {
     try {
       await api.post('/users/send-verification-code/', { email, purpose: 'login_by_code' });
       setCode('');
+      setRegister(false);
       setPhase('entry');
       setCountdown(60);
     } catch (err: unknown) {
@@ -162,7 +172,11 @@ export const VerifyCode: React.FC = () => {
         {t('返回修改邮箱')}
       </Link>
 
-      <div className="um-code-stage" data-open={open} data-phase={phase}>
+      {register && <div className="space-y-3 text-center text-sm">
+        <p>{t('首次注册，请阅读')} <Link className="underline" to="/terms" target="_blank">{t('用户协议')}</Link> {t('和')} <Link className="underline" to="/privacy" target="_blank">{t('隐私政策')}</Link></p>
+        <button type="button" className="um-agent-button um-agent-button-primary" disabled={!editable} onClick={() => void handleLogin(code, true)}>{t('同意并注册')}</button>
+      </div>}
+      <div style={register ? { display: 'none' } : undefined} className="um-code-stage" data-open={open} data-phase={phase}>
         <div className="um-code-capsule">
           <div className="um-code-status" aria-hidden="true" lang="en">
             <span data-status="verifying"><span className="um-code-spinner" />Verifying</span>

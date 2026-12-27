@@ -107,7 +107,7 @@ def confirm(user, data):
         if actor.has_completed_initial_assessment:
             raise Conflict('首次诊断已完成，请到诊断页重新评估。')
         results, scores = grade_diagnostic_answers(answers, user=user)
-        initialize_memorix_from_diagnostic(actor, scores)
+        initialize_memorix_from_diagnostic(actor, scores, results)
         actor.has_completed_initial_assessment = True
         actor.save(update_fields=['has_completed_initial_assessment'])
         result = {'kind': kind, 'total_score': sum(row['is_correct'] for row in results),

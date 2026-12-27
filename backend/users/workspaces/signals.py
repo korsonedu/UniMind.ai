@@ -1,4 +1,5 @@
 """Internal learning identities have the same account lifecycle as their owner."""
+from django.db import transaction
 from django.db.models.signals import post_delete, post_save, pre_delete
 from django.dispatch import receiver
 
@@ -21,3 +22,20 @@ def delete_learners(sender, instance, **kwargs):
 def sync_account_status(sender, instance, created, update_fields, **kwargs):
     if not created and (update_fields is None or 'is_active' in update_fields):
         User.objects.filter(workspace_learner__account=instance).update(is_active=instance.is_active)
+
+
+@receiver(post_save, sender='courses.VideoTranscript')
+def refresh_course_knowledge(sender, instance, **kwargs):
+    if instance.asr_status != 'completed':
+        return
+    from django.utils import timezone
+    from users.models_workspace import WorkspaceCourse
+    from .tasks import dispatch_processing
+
+    def enqueue():
+        links = WorkspaceCourse.objects.filter(course_id=instance.course_id, processing_status='completed').exclude(
+            transcript_revision=instance.revision)
+        for pk in links.values_list('pk', flat=True):
+            if links.filter(pk=pk).update(processing_status='pending', updated_at=timezone.now()):
+                dispatch_processing(pk)
+    transaction.on_commit(enqueue, robust=True)

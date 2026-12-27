@@ -33,7 +33,7 @@ import '@/styles/learning-path-canvas.css';
 type StageState = 'passed' | 'current' | 'remediate' | 'upcoming';
 type CourseLink = { href: string; title: string; stageId?: string };
 
-const stageLabels = { passed: '已通过', current: '当前阶段', remediate: '待巩固', upcoming: '待学习' };
+const stageLabels = { passed: '训练达标', current: '当前阶段', remediate: '待巩固', upcoming: '待学习' };
 const taskLabels = { ready: '待作答', processing: '批改中', completed: '已批改', partial: '批改未全部完成', failed: '批改待重试', unavailable: '内容不可用' };
 const taskActions = { processing: '查看批改进度', partial: '查看批改情况', failed: '查看批改情况' } as const;
 const knowledgeLabels = { supported: '已有支持观察', review: '待复习', recheck: '待换题检验', unassessed: '待检查' };
@@ -453,7 +453,7 @@ export function LearningPathCanvas({ workspace, messages, conversationId, onOpen
     <Switch checked={project.reminders_enabled && (!report || project.status !== 'completed' || !!project.followup_at)} disabled={busy}
       onCheckedChange={enabled => void act('reminders', { enabled, ...(report ? { review_at: reviewAt } : {}) })} />
   </label>;
-  const progressLabel = t('已通过 {0} / {1} 个阶段', { 0: completedStages.size, 1: stages.length });
+  const progressLabel = t('训练达标 {0} / {1} 个阶段', { 0: completedStages.size, 1: stages.length });
   const task = tasks.find(item => item.id === taskId);
   const loadingTasks = project.planning_enabled && taskQuery.isPending;
   const report = view.kind === 'report';
@@ -503,7 +503,13 @@ export function LearningPathCanvas({ workspace, messages, conversationId, onOpen
             <ol className="um-path-summary-list">{stages.map(stage => {
               const scores = assessed.filter(task => task.stage_id === stage.id && task.purpose !== 'diagnostic' && task.status === 'completed' && task.summary?.max_score);
               const best = scores.reduce<LearningTask | undefined>((best, task) => !best || task.summary!.total_score / task.summary!.max_score > best.summary!.total_score / best.summary!.max_score ? task : best, undefined);
-              return <li key={stage.id}><span>{stage.title}</span><strong>{completedStages.has(stage.id) ? t('已通过') : t(best ? '待巩固' : '暂无通过记录')}{best && ` · ${t('最佳')} ${best.summary!.total_score}/${best.summary!.max_score}`}</strong></li>;
+              const verification = project?.stage_verification?.[stage.id];
+              const independent = verification?.independent;
+              const delayed = verification?.delayed;
+              return <li key={stage.id}><span>{stage.title}
+                <small>{t(independent === 'passed' ? '独立验证通过' : independent === 'review' ? '独立作答待巩固' : '待独立验证')}
+                  · {t(delayed === 'passed' ? '延迟复测通过' : delayed === 'review' ? '复测待巩固' : '待延迟复测')}</small>
+              </span><strong>{completedStages.has(stage.id) ? t('训练达标') : t(best ? '待巩固' : '暂无通过记录')}{best && ` · ${t('最佳')} ${best.summary!.total_score}/${best.summary!.max_score}`}</strong></li>;
             })}</ol>
           </section>
           <section className="um-path-block"><h3>{t('作答复盘')}</h3>
