@@ -277,6 +277,13 @@ def _formal_evidence(project, version_id, diagnostic_excluded):
     return formal, task_provenance, learning_diagnostics.eligible_observations(formal, excluded)
 
 
+def observation_block(row, blocks):
+    block = row.get('builder_block_id') or row.get('review_block_id')
+    if block is None and len(blocks) == 1:
+        return blocks[0]
+    return block if block in blocks else None
+
+
 def knowledge_state(project, state, *, compact=False, current_message=None, estimates=None, diagnostic_excluded=None,
                     include_observations=False):
     path = state.plan.get('knowledge_path')
@@ -337,12 +344,16 @@ def knowledge_state(project, state, *, compact=False, current_message=None, esti
         blocks = node.get('builder_block_ids', [])
         if version.snapshot.get('builder') and len(blocks) > 1:
             # Unscoped observations describe the node but cannot certify each of its members.
-            members = {block: block_status([row for row in rows if
-                       (row.get('builder_block_id') or row.get('review_block_id')) == block]) for block in blocks}
+            by_block = {block: [] for block in blocks}
+            for row in rows:
+                block = observation_block(row, blocks)
+                if block is not None:
+                    by_block[block].append(row)
+            members = {block: block_status(items) for block, items in by_block.items()}
             node['block_status'] = members
             node['learning_status'] = status(rows, all(value == 'supported' for value in members.values()))
         elif version.snapshot.get('builder'):
-            node['learning_status'] = block_status(rows)
+            node['learning_status'] = block_status([row for row in rows if observation_block(row, blocks) is not None])
         else:
             estimate = node['beliefs']['apply']
             node['learning_status'] = status(rows, estimate['independent_count'] >= 2 and estimate['interval'][0] >= .5)

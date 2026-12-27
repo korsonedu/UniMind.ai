@@ -8,6 +8,11 @@ ASSISTANCE_WEIGHTS = {
 }
 
 
+def block_assessment_passed(manifest, ratios):
+    core = [ratios[item['task_id']] for item in manifest if item['membership_type'] == 'core']
+    return bool(core and min(core) >= .75 and sum(ratios.values()) / len(ratios) >= .75)
+
+
 def format_rubric(rubric):
     if rubric and isinstance(rubric, list) and len(rubric) > 0:
         lines = []

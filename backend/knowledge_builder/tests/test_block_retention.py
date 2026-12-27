@@ -141,13 +141,13 @@ def test_block_chat_refreshes_only_the_assessed_member_of_a_merged_node(auth_cli
 
     url = _url(build, 'retention')
     before = auth_client.get(url).json()['blocks']
-    assert before[str(block.pk)] == before[str(sibling.pk)]
-    assert before[str(sibling.pk)]['state'] == 'rusty'
+    assert str(block.pk) not in before
+    assert str(sibling.pk) not in before
 
     _record_knowledge_check(build.project, version, block, timezone.now() - timedelta(hours=1), block_scope=block.pk)
     after = auth_client.get(url).json()['blocks']
     assert after[str(block.pk)]['state'] == 'fresh'
-    assert after[str(sibling.pk)] == before[str(sibling.pk)]
+    assert str(sibling.pk) not in after
 
     from ai_assistant.services.state.knowledge.learning_knowledge import knowledge_state
     from ai_assistant.services.state.ulp import teaching_state

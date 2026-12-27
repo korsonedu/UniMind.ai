@@ -55,7 +55,7 @@ SOURCES = {
           'quizzes/memorix/service.py', 'quizzes/memorix/field.py', 'quizzes/memorix/mastery.py'],
     'E': ['ai_assistant/services/state/ulp.py', 'ai_assistant/services/facts/ulp.py',
           'ai_assistant/services/runtime/ulp_review.py', 'ai_assistant/services/runtime/ulp_arithmetic.py',
-          'prompts/ai_assistant/workbench/ulp_review.txt', 'knowledge_builder/block_assessments.py',
+          'prompts/ai_assistant/workbench/ulp_review.txt',
           'ai_assistant/services/state/knowledge/learning_knowledge.py', 'knowledge_builder/stage_progress.py',
           'knowledge_builder/block_retention.py',
           'prompts/quizzes/grading_prompt.txt', 'ai_assistant/services/learning_guidance.py',

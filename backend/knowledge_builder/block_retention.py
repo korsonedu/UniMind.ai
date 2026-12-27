@@ -15,33 +15,23 @@ from ai_assistant.models import (
     ProjectLearningEvent,
     ProjectLearningTask,
 )
-from ai_assistant.services.state.knowledge.learning_knowledge import knowledge_state
+from ai_assistant.services.state.knowledge.learning_knowledge import knowledge_state, observation_block
 from quizzes.models import UserQuestionStatus
 
 
 INITIAL_STABILITY_DAYS = 5.0
 FRESH_RETENTION = 80
 FADING_RETENTION = 55
-BATCH_SIZE = 3
 LEARNED_STATES = {'supported', 'review', 'recheck'}
 RECHARGE_EVENT = 'block_recharge'
 ASSESSMENT_REVIEW_EVENT = 'block_quiz_review'
 
 
-def assessment_review(project, build_id, block_id):
-    return project.learning_events.filter(kind=ASSESSMENT_REVIEW_EVENT,
-        content__build_id=build_id, content__block_id=block_id).first()
-
-
 @dataclass
 class BlockMemory:
-    project_id: int
-    version_id: int
     last_reviewed_at: datetime
     stability_days: float = INITIAL_STABILITY_DAYS
-    difficulty: float | None = None
     stability_updated_at: datetime | None = None
-    recharged: bool = False
     assessment_review_due_at: datetime | None = None
 
     def elapsed_days(self, now):
@@ -63,54 +53,46 @@ class BlockMemory:
         }
 
 
-def _assessment_reviews(user, build):
-    return ProjectLearningEvent.objects.filter(project__user=user,
+def _latest_block_reviews(user, build):
+    reviews = ProjectLearningEvent.objects.filter(project__user=user,
         kind=ASSESSMENT_REVIEW_EVENT, content__build_id=str(build.pk))
-
-
-def _latest_block_reviews(reviews):
     latest = {}
     for review in reviews:
         latest.setdefault(review.content['block_id'], review)
     return latest
 
 
-def _learning_states(user, build, *, lock):
+def _learning_states(user, build):
     version_ids = list(LearningKnowledgeVersion.objects.filter(
         knowledge_map__user=user, snapshot__builder__build_id=str(build.pk),
     ).values_list('pk', flat=True))
-    states = ProjectLearning.objects.filter(
+    return ProjectLearning.objects.filter(
         project__user=user, plan__knowledge_path__version_id__in=version_ids,
     ).select_related('project').order_by('pk')
-    return states.select_for_update(of=('self',)) if lock else states
 
 
-def _observed_blocks(user, build, *, lock):
+def _observed_blocks(user, build):
     memories = {}
     task_blocks = defaultdict(set)
     build_blocks = set(build.blocks.values_list('pk', flat=True))
-    for state in _learning_states(user, build, lock=lock):
+    for state in _learning_states(user, build):
         knowledge = knowledge_state(state.project, state, include_observations=True)
         for node in knowledge['nodes']:
             if node['learning_status'] not in LEARNED_STATES:
                 continue
-            block_ids = build_blocks.intersection(node['builder_block_ids'])
             for evidence in knowledge['observations'].get((node['id'], 'apply'), ()):
                 if evidence['assistance'] != 'independent' or evidence['outcome'] != 'success':
                     continue
-                # Explicit block assessments and block-chat activity narrow a merged node's evidence.
-                specific_block_id = evidence.get('builder_block_id') or evidence.get('review_block_id')
-                related = block_ids & {specific_block_id} if specific_block_id else block_ids
-                task_ids = evidence.get('task_ids') or ([evidence['task_id']] if 'task_id' in evidence else [])
-                # A bank question can seed a block only when its task identifies that block.
-                if len(related) == 1:
-                    for task_id in task_ids:
-                        task_blocks[task_id].update(related)
+                block_id = observation_block(evidence, node['builder_block_ids'])
+                if block_id not in build_blocks:
+                    continue
+                for task_id in evidence.get('task_ids') or [evidence.get('task_id')]:
+                    if task_id:
+                        task_blocks[task_id].add(block_id)
                 observed_at = datetime.fromisoformat(evidence['at'])
-                for block_id in related:
-                    earlier = memories.get(block_id)
-                    if earlier is None or observed_at > earlier.last_reviewed_at:
-                        memories[block_id] = BlockMemory(state.project_id, knowledge['version_id'], observed_at)
+                earlier = memories.get(block_id)
+                if earlier is None or observed_at > earlier.last_reviewed_at:
+                    memories[block_id] = BlockMemory(observed_at)
     return memories, task_blocks
 
 
@@ -128,7 +110,6 @@ def _seed_from_quiz_memory(user, memories, task_blocks):
         for block_id in question_blocks[status.question_id]:
             memory = memories[block_id]
             memory.stability_days = status.stability
-            memory.difficulty = status.difficulty
             memory.stability_updated_at = status.last_review
             if status.last_correct:
                 memory.last_reviewed_at = max(memory.last_reviewed_at, status.last_review)
@@ -140,16 +121,16 @@ def _recharge_events(user, build):
     )
 
 
-def _block_memories(user, build, *, lock=False):
+def _block_memories(user, build):
     if build.is_interest_learning:
         return {}
-    memories, task_blocks = _observed_blocks(user, build, lock=lock)
+    memories, task_blocks = _observed_blocks(user, build)
     _seed_from_quiz_memory(user, memories, task_blocks)
-    reviews = _latest_block_reviews(_assessment_reviews(user, build))
+    reviews = _latest_block_reviews(user, build)
     for block_id, review in reviews.items():
         content = review.content
         passed_at = parse_datetime(content['passed_at'])
-        memory = memories.setdefault(block_id, BlockMemory(review.project_id, content['version_id'], passed_at))
+        memory = memories.setdefault(block_id, BlockMemory(passed_at))
         if not content.get('mastered_at'):
             memory.assessment_review_due_at = parse_datetime(content['due_at'])
     # An unchanged block keeps its recharge history when a new path still has evidence for it.
@@ -166,8 +147,6 @@ def _block_memories(user, build, *, lock=False):
         memory.last_reviewed_at = max(memory.last_reviewed_at, reviewed_at)
         if memory.stability_updated_at is None or memory.stability_updated_at <= event.created_at:
             memory.stability_days = content['stability_days']
-            memory.difficulty = content['difficulty']
-            memory.recharged = content['passed'] and memory.last_reviewed_at == reviewed_at
     return memories
 
 
