@@ -310,11 +310,9 @@ def learn_edge_weights_from_reviews():
                 source_id=source_id,
                 target_id=target_id,
                 edge_type=edge_type,
-                defaults={
-                    'weight': weight,
-                    'source_type': 'data',
-                    'is_active': True,
-                },
+                institution_id=None,
+                source_type='data',
+                defaults={'weight': weight, 'is_active': True},
             )
             stable_count += 1
 

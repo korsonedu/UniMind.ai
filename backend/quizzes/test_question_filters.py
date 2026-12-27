@@ -59,6 +59,7 @@ class PracticeQuestionFilterTests(TestCase):
         from quizzes.models import KnowledgeEdge
 
         a, b = [KnowledgePoint.objects.create(name=label).pk for label in ('单利', '复利')]
+        KnowledgeEdge.objects.create(source_id=a, target_id=b, source_type='data', edge_type='confusion', weight=.1)
         KnowledgeEdge.objects.create(source_id=a, target_id=b, source_type='data', edge_type='co_occur', weight=.3)
         KnowledgeEdge.objects.create(source_id=a, target_id=b, source_type='manual', edge_type='similar', weight=.2)
         conn = redis.return_value
@@ -74,6 +75,23 @@ class PracticeQuestionFilterTests(TestCase):
         self.assertAlmostEqual(save.call_args.args[1][b], .27)
         redis.return_value = None
         self.assertCountEqual(build_outgoing_adjacency([a])[a], [(b, .2), (b, .3)])
+
+    @patch('core.redis.get_redis_connection')
+    @patch('quizzes.models.ReviewLog.objects.filter')
+    def test_learned_weight_preserves_manual_relation(self, logs, redis):
+        from quizzes.models import KnowledgeEdge
+        from quizzes.tasks import learn_edge_weights_from_reviews
+
+        a, b = [KnowledgePoint.objects.create(name=label).pk for label in ('单利', '复利')]
+        pair = dict(source_id=a, target_id=b, edge_type='co_occur')
+        KnowledgeEdge.objects.create(**pair, source_type='manual', weight=.2)
+        logs.return_value.select_related.return_value.order_by.return_value.only.return_value = [
+            SimpleNamespace(user_id=i, knowledge_point_id=kp, grade=grade)
+            for i in range(10) for kp, grade in [(a, 4), (b, 4), (b, 1)]]
+        redis.return_value.incr.return_value = 3
+        learn_edge_weights_from_reviews()
+        self.assertCountEqual(KnowledgeEdge.objects.filter(**pair).values_list('source_type', 'weight'),
+                              [('manual', .2), ('data', 1.)])
 
     def test_empty_difficulty_keeps_mixed_questions(self):
         self.assertCountEqual(self.queryset('search=题&difficulty_level='), [self.normal, self.hard, self.other])

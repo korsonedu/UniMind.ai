@@ -244,12 +244,18 @@ def build_outgoing_adjacency(source_ids: list[int] | None = None) -> dict:
     if sources is not None:
         edges = edges.filter(source_id__in=sources)
     adj = defaultdict(list)
-    for src, tgt, weight, kind, institution in edges.values_list(
-            'source_id', 'target_id', 'weight', 'source_type', 'institution_id'):
-        # A persisted global estimate is a fallback for its live Redis copy.
-        if kind == 'data' and institution is None and (src, tgt) in dynamic:
-            continue
-        adj[src].append((tgt, float(weight)))
+    # Type may flip between co-occurrence and confusion. Keep one estimate per pair.
+    persisted = {}
+    for src, tgt, weight, kind, institution, updated, pk in edges.values_list(
+            'source_id', 'target_id', 'weight', 'source_type', 'institution_id', 'updated_at', 'pk'):
+        if kind == 'data' and institution is None:
+            pair = (src, tgt)
+            if pair not in persisted or (updated, pk) > persisted[pair][:2]:
+                persisted[pair] = (updated, pk, weight)
+        else:
+            adj[src].append((tgt, float(weight)))
+    for pair, (_, _, weight) in persisted.items():
+        dynamic.setdefault(pair, float(weight))
     for (src, tgt), weight in dynamic.items():
         adj[src].append((tgt, weight))
     return dict(adj)
