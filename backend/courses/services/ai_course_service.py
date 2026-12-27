@@ -31,10 +31,15 @@ class AICourseService:
 
     # ── 转录 ──────────────────────────────────────────────────────────
 
-    def transcribe_video(self, course: Course, force: bool = False) -> VideoTranscript:
+    def transcribe_video(self, course: Course, force: bool = False, expected=None) -> VideoTranscript:
         with transaction.atomic():
             course = Course.objects.select_for_update().get(pk=course.pk)
-            transcript, _ = VideoTranscript.objects.get_or_create(course=course)
+            if expected:
+                transcript = VideoTranscript.objects.select_for_update().filter(course=course).first()
+                if not transcript or [transcript.pk, transcript.revision] != expected:
+                    return transcript
+            else:
+                transcript, _ = VideoTranscript.objects.select_for_update().get_or_create(course=course)
             if transcript.is_manually_edited and not force:
                 return transcript
 
@@ -64,11 +69,12 @@ class AICourseService:
                     raise ValueError("Qwen URL ASR 需要配置 OSS：视频文件必须是 HTTP(S) 可访问 URL")
                 result = provider.transcribe_url(video_url)
             else:
-                local_path = _get_video_local_path(course)
+                local_path, temporary = _get_video_local_path(course)
                 try:
                     result = provider.transcribe(local_path)
                 finally:
-                    _cleanup_temp_video(local_path)
+                    if temporary:
+                        _cleanup_temp_video(local_path)
 
             if not isinstance(result.full_text, str) or not result.full_text.strip() or not result.segments:
                 raise ValueError("转录结果为空，等待重试")
@@ -106,6 +112,7 @@ class AICourseService:
                 transcript.manual_edited_by = None
                 transcript.revision = (locked.revision or 0) + 1
                 transcript.save()
+                CourseOutline.objects.filter(course=course).delete()
                 transcript.segments.all().delete()
                 TranscriptSegment.objects.bulk_create(segments)
                 transaction.on_commit(lambda: self._schedule_outline_generation(course.id), robust=True)

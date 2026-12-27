@@ -571,7 +571,7 @@ CELERY_BROKER_TRANSPORT_OPTIONS = {
 #   celery -A school_system worker -Q high_priority,default,low_priority -c 4
 #   celery -A school_system worker -Q high_priority -c 8  (专用高优 worker)
 CELERY_TASK_QUEUES = (
-    # high_priority: 短任务 (< 30s) — 知识树冷启动 / 对话轨迹和标题 / 用户画像
+    # high_priority: 短任务 (< 30s) — 对话轨迹和标题 / 用户画像
     Queue("high_priority", routing_key="high_priority"),
     # default: 中等任务 (30s-10min) — AI 批改 / PDF 生成 / 批量操作
     Queue("default", routing_key="default"),
@@ -581,7 +581,7 @@ CELERY_TASK_QUEUES = (
 
 CELERY_TASK_ROUTES = {
     # ── high_priority ──
-    "knowledge_builder.tasks.build_knowledge_tree": {"queue": "high_priority"},
+    "knowledge_builder.tasks.build_knowledge_tree": {"queue": "low_priority"},
     "ai_assistant.tasks.record_trajectory_async": {"queue": "high_priority"},
     "ai_assistant.tasks.generate_conversation_title": {"queue": "high_priority"},
     "ai_assistant.tasks.extract_memory_turn": {"queue": "high_priority"},
@@ -723,6 +723,9 @@ if SENTRY_DSN:
         before_send=lambda event, hint: event if IS_PROD else None,
     )
 
+CELERY_BEAT_SCHEDULE['recover-note-understandings'] = {
+    'task': 'notes.tasks.recover_note_understandings', 'schedule': 300,
+}
 CELERY_BEAT_SCHEDULE['resume-interrupted-materials'] = {
     'task': 'ai_assistant.tasks_learning.resume_interrupted_materials',
     'schedule': 300.0,

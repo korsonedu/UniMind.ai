@@ -33,7 +33,13 @@ def confirm_order(order_id: int, gateway_txn_id: str, raw_callback: dict, amount
             raise ValueError(f"Payment amount mismatch: expected {order.amount_cents}, got {amount_cents}")
 
         if order.status in {'cancelled', 'refunded'}:
-            logger.info("Ignoring confirmation for %s order %s", order.status, order.pk)
+            receipt, _ = PaymentTransaction.objects.get_or_create(gateway_txn_id=gateway_txn_id, defaults={
+                'order': order, 'gateway': order.gateway, 'raw_callback': raw_callback,
+                'amount_cents': amount_cents, 'status': 'success',
+            })
+            if receipt.order_id != order.pk:
+                raise ValueError('Payment transaction mismatch')
+            logger.warning("Reconcile payment confirmation for %s order %s", order.status, order.pk)
             return False
 
         if order.status == 'paid':

@@ -1,3 +1,4 @@
+import api from '@/lib/api';
 import { MobileDismissHandle } from '@/components/MobileDismissHandle';
 import { getLocale, t, useLocale } from '@/i18n';
 import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState, type RefObject } from 'react';
@@ -59,6 +60,17 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
   const [droppingExcerpt, setDroppingExcerpt] = useState(false);
   const searchHost = useWorkspaceSidebarHost()?.searchHost;
   const [query, setQuery] = useState('');
+  const [matches, setMatches] = useState<string[]>([]);
+  useEffect(() => {
+    setMatches([]);
+    if (!query.trim()) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      void api.get<string[]>('/ai/history/', { params: { summary: 1, search: query.trim() }, signal: controller.signal })
+        .then(({ data }) => { if (!controller.signal.aborted) setMatches(data); }).catch(() => {});
+    }, 250);
+    return () => { controller.abort(); window.clearTimeout(timer); };
+  }, [query]);
   const [searchOpen, setSearchOpen] = useState(false);
   const results = useRef<HTMLElement>(null);
   const captureResults = useListReflow(isMobile && searchOpen ? results : undefined, query);
@@ -143,7 +155,7 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
       else historyGroups.set(key, [session]);
     }
   }
-  const filtered = ordered.filter(session => [session.title, session.label, ...session.messages.map(message => message.content)].join(' ').toLowerCase().includes(query.trim().toLowerCase()));
+  const filtered = ordered.filter(session => matches.includes(session.conversationId ?? '') || [session.title, session.label, ...session.messages.map(message => message.content)].join(' ').toLowerCase().includes(query.trim().toLowerCase()));
   const uncategorized = ordered.filter(session => !controls.projects.some(project => project.id === session.projectId));
   const select = (session: ConversationSession) => {
     if (searchOpen && session.projectId) setExpanded(session.projectId, true);
@@ -188,7 +200,7 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
     return <>
         <Item disabled={updating || !session.conversationId} onSelect={() => { setSearchOpen(false); setRenaming({ session, name: session.title || session.label }); }}><PencilSimple size={15} />{t('重命名')}</Item>
         <Item disabled={updating || !session.conversationId} onSelect={() => void updatePin(session)}><PushPin size={15} />{session.isPinned ? t('取消置顶') : t('置顶')}</Item>
-        <Sub><SubTrigger disabled={updating || controls.error || !session.conversationId || !!latestTeaching(session.messages)}><Folder size={15} className="mr-2" />{t('移动到项目')}</SubTrigger><SubContent className="um-native-menu">
+        <Sub><SubTrigger disabled={updating || controls.error || !session.conversationId || !!session.hasTeaching || !!latestTeaching(session.messages)}><Folder size={15} className="mr-2" />{t('移动到项目')}</SubTrigger><SubContent className="um-native-menu">
           <Item disabled={!session.projectId} onSelect={() => void update(session, { project_id: null })}>{t('自由对话')}</Item>
           {controls.projects.map(project => <Item key={project.id} disabled={session.projectId === project.id} onSelect={() => { setExpanded(project.id, true); void update(session, { project_id: project.id }); }}>{project.name}</Item>)}
         </SubContent></Sub>
@@ -208,7 +220,7 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
       ? controls.projects.find(project => project.id === session.projectId)?.name : undefined;
     return <ContextMenu key={session.id}><ContextMenuTrigger asChild><li data-active={active} data-session-row-id={search ? undefined : session.id} data-reflow-row={`session:${session.id}`}
       data-motion-highlight={!search && pinnedFeedback === session.id || undefined}>
-    <button data-session-select aria-current={active ? 'page' : undefined} onClick={() => select(session)} title={t('{0} · {1} 条', { 0: title, 1: session.messages.length })}>
+    <button data-session-select aria-current={active ? 'page' : undefined} onClick={() => select(session)} title={t('{0} · {1} 条', { 0: title, 1: session.messageCount ?? session.messages.length })}>
       <span className="um-agent-session-title">{session.isPinned && <PushPin size={12} className="inline-block mr-1" aria-label={t('已置顶')} />}<span className="um-agent-session-name">{title}</span>{thinking ? <span className="um-agent-session-thinking" role="status" aria-label={t('正在思考')} title={t('正在思考')} /> : unread ? <span className="um-agent-unread-dot" role="status" aria-label={t('有新回复')} title={t('有新回复')} /> : null}</span>
       {search ? <span className="um-agent-session-meta">{projectName || t('自由对话')} · {session.lastTime ? new Date(session.lastTime).toLocaleDateString(getLocale()) : ''}</span>
         : projectName && <span className="um-agent-session-meta">{projectName}</span>}

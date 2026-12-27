@@ -136,17 +136,6 @@ def project_stage_progress(project):
                 current.get('review_due_at'), None if review.get('mastered_at') else review['due_at']) if value)
             progress[block_id] = {**current, 'status': 'due' if now >= due_at else 'initial',
                                   'review_due_at': due_at.isoformat()}
-    for block_id, step_ids in _completed_steps(lessons, assignment_by_atom).items():
-        progress.setdefault(block_id, {'status': 'partial'})['completed_step_ids'] = sorted(step_ids)
-    # Keep old review records intact, but do not surface them as interest-course mastery.
-    for lesson in lessons:
-        block_id = lesson.get('block_id')
-        if block_id not in exploration_steps:
-            continue
-        assignment = assignment_by_atom.get(lesson.get('atom_id'))
-        if not assignment or assignment.step.block_id != block_id or str(assignment.atom.build_id) != lesson.get('build_id'):
-            continue
-        state = progress.setdefault(block_id, {})
-        done = exploration_steps[block_id].issubset(state.get('completed_step_ids', []))
-        state['status'] = 'explored' if done else 'exploring'
+    for block_id in exploration_steps:
+        progress.pop(block_id, None)
     return progress

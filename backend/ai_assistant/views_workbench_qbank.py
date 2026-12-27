@@ -1,4 +1,5 @@
 import json
+from uuid import uuid4
 
 from django.db import transaction
 from django.db.models import Count, Q
@@ -10,7 +11,7 @@ from rest_framework.exceptions import ValidationError
 from rest_framework.renderers import JSONRenderer
 from rest_framework.response import Response
 
-from .models import WORKBENCH_FIGURE_PREFIX, ProjectQuestionBank, ProjectQuestionProgress
+from .models import WorkbenchReceipt, WORKBENCH_FIGURE_PREFIX, ProjectQuestionBank, ProjectQuestionProgress
 from .serializers_workbench_qbank import (
     ProjectQuestionAnswerSerializer, ProjectQuestionBankCreateSerializer, ProjectQuestionBankPatchSerializer,
     ProjectQuestionBankSummarySerializer, ProjectQuestionExamSerializer, ProjectQuestionExamSubmitSerializer,
@@ -113,6 +114,13 @@ class ProjectQuestionBankDetailView(ProjectQuestionBankView):
                 bank.total_units = bank.processed_units = 0
                 fields.extend(('status', 'error_message', 'total_units', 'processed_units'))
             elif action == 'reset_progress':
+                from core.analytics import record_personal_practice
+                bank.metadata['progress_version'] = uuid4().hex
+                fields.append('metadata')
+                item_ids = [str(i) for i in bank.items.values_list('pk', flat=True)]
+                WorkbenchReceipt.objects.filter(project=bank.project, result__item_id__in=item_ids).update(result={'reset': True})
+                for attempt in bank.exam_attempts.filter(user=request.user).iterator():
+                    record_personal_practice(request.user, attempt.results, paper=True, occurred_at=attempt.created_at)
                 bank.progress_records.filter(user=request.user).delete()
                 bank.exam_attempts.filter(user=request.user).delete()
                 bank.papers.all().delete()
@@ -143,6 +151,10 @@ class ProjectQuestionItemView(ProjectQuestionBankView):
                     user=request.user, bank=bank, item=item, defaults=progress_fields,
                 )
             if content:
+                scoring = {'correct_answer', 'prompt', 'material_stem', 'options', 'rubric', 'question_type'}
+                if any(getattr(item, key) != content[key] for key in scoring & content.keys()):
+                    item.progress_records.filter(user=request.user).update(
+                        is_correct=None, last_score=None, last_grading_method='', last_feedback='', last_answer=None)
                 for field, value in content.items():
                     setattr(item, field, value)
                 if 'correct_answer' in content:
@@ -174,8 +186,10 @@ class ProjectQuestionItemAnswerView(ProjectQuestionBankView):
         payload.is_valid(raise_exception=True)
         with operation(request, pk) as receipt:
             if receipt and receipt.result:
+                if receipt.result.get('reset'):
+                    raise ValidationError('题库进度已重置，请重新作答。')
                 return Response(receipt.result)
-            return Response(grade_question_item(request.user, item, receipt=receipt, **payload.validated_data))
+            return Response(grade_question_item(request.user, item, bank=bank, receipt=receipt, **payload.validated_data))
 
 
 class ProjectQuestionItemFigureView(ProjectQuestionBankView):

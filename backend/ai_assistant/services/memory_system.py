@@ -33,7 +33,7 @@ class MemorySystem:
 
         # 收集所有有 review 记录的题目，在 Python 层计算固定间隔是否到期
         all_statuses = UserQuestionStatus.objects.filter(
-            user=user, question__institution_id=get_content_institution_id(user)
+            user=user, reps__gt=0, is_mastered=False, question__institution_id=get_content_institution_id(user)
         ).select_related('question__knowledge_point').order_by('last_review')
 
         due_list = []
@@ -214,7 +214,7 @@ class MemorySystem:
                            | models.Q(question__knowledge_point__code__icontains=topic))
 
         aggregated = (
-            qs.values('question__knowledge_point__name', 'question__knowledge_point__code')
+            qs.values('question__knowledge_point_id', 'question__knowledge_point__name', 'question__knowledge_point__code')
             .annotate(total_wrong=Sum('wrong_count'))
             .order_by('-total_wrong')[:5]
         )
@@ -222,6 +222,7 @@ class MemorySystem:
         return {
             "weak_points": [
                 {
+                    "kp_id": item['question__knowledge_point_id'],
                     "kp_name": item['question__knowledge_point__name'] or '未知',
                     "kp_code": item['question__knowledge_point__code'] or '',
                     "total_wrong": item['total_wrong'],
@@ -240,7 +241,7 @@ class MemorySystem:
 
         limit = min(int(limit), 50)
         now = timezone.now()
-        due_qs = UserQuestionStatus.objects.filter(user=user, next_review_at__lte=now)
+        due_qs = UserQuestionStatus.objects.filter(user=user, reps__gt=0, is_mastered=False, next_review_at__lte=now)
         due_qs = due_qs.filter(question__institution_id=get_content_institution_id(user))
         due_qs = due_qs.select_related('question__knowledge_point').order_by('next_review_at')
         due_count = due_qs.count()
@@ -314,7 +315,7 @@ class MemorySystem:
             kp = status.question.knowledge_point
             if not kp:
                 continue
-            kp_name = kp.name
+            kp_name = (kp.pk, kp.name)
             if kp_name not in kp_stats:
                 kp_stats[kp_name] = {
                     "difficulties": [],
@@ -329,7 +330,7 @@ class MemorySystem:
 
         # 计算统计
         knowledge_points = []
-        for kp_name, stats in kp_stats.items():
+        for (kp_id, kp_name), stats in kp_stats.items():
             avg_diff = sum(stats["difficulties"]) / len(stats["difficulties"])
             avg_stab = sum(stats["stabilities"]) / len(stats["stabilities"])
             total_lapses = sum(stats["lapse_counts"])
@@ -491,7 +492,7 @@ class MemorySystem:
                                  exclude_mastered: bool = True,
                                  institution=None, q_type: str = '',
                                  subjective_type: str = '', knowledge_point_id: int | None = None,
-                                 include_sources: bool = False, question_ids=None) -> Dict:
+                                 include_sources: bool = False, question_ids=None, include_versions=False) -> Dict:
         """从题库中抽取练习题。优先返回做错过的题目。"""
         from quizzes.models import Question, UserQuestionStatus
 
@@ -544,9 +545,13 @@ class MemorySystem:
             new_list = list(new_qs)
 
         all_questions = wrong_list + new_list
+        from .practice import grading_version
+        reviewed = set(UserQuestionStatus.objects.filter(user=user, reps__gt=0,
+            question_id__in=[q.pk for q in all_questions]).values_list('question_id', flat=True))
 
         return {
             "total_found": qs.count(),
+            **({'versions': {q.pk: grading_version(q) for q in all_questions}} if include_versions else {}),
             **({'_ulr_practice_points': [q.knowledge_point_id for q in all_questions]} if include_sources else {}),
             "questions": [
                 {
@@ -558,16 +563,13 @@ class MemorySystem:
                     "difficulty_level": q.difficulty_level,
                     "kp_name": q.knowledge_point.name if q.knowledge_point else '',
                     "kp_code": q.knowledge_point.code if q.knowledge_point else '',
-                    "is_review": q.id in wrong_qids,
+                    "is_review": q.id in reviewed,
                 }
                 for q in all_questions
             ],
             "practice_url": "/quiz/practice",
             "message": f"已从题库抽取 {len(all_questions)} 道题目" + (
-                f"（{len(wrong_list)} 道错题复习 + {len(new_list)} 道新题）"
-                if wrong_list and new_list else
-                f"（{len(wrong_list)} 道错题复习）" if wrong_list else
-                f"（{len(new_list)} 道新题）"
+                f"（{len(reviewed)} 道复习题 + {len(all_questions) - len(reviewed)} 道新题）"
             ),
         }
 
@@ -576,20 +578,9 @@ class MemorySystem:
         """查询用户考试历史。"""
         from quizzes.models import QuizExam
 
-        limit = min(int(limit), 20)
-        exams = QuizExam.objects.filter(user=user).order_by('-created_at')[:limit]
-        return {
-            "exams": [
-                {
-                    "id": e.id,
-                    "total_score": e.total_score,
-                    "max_score": e.max_score,
-                    "percentage": round(e.total_score / e.max_score * 100, 1) if e.max_score else 0,
-                    "created_at": e.created_at.isoformat(),
-                }
-                for e in exams
-            ],
-        }
+        from quizzes.services.practice_results import exam_history_summary
+        exams = QuizExam.objects.filter(user=user).order_by('-created_at')[:max(0, min(int(limit), 20))]
+        return {'exams': [exam_history_summary(exam) for exam in exams]}
 
     @staticmethod
     def write_grading_record(user, question_id: int, score: float, max_score: float,

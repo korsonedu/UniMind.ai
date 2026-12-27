@@ -199,6 +199,7 @@ def log_ai_operation(operation, success, duration_ms, error_category='none', met
         'credential_source': config['mode'] if config else 'platform',
         **_as_text_dict(runtime_observation.get()),
         **_as_text_dict(metadata),
+        'observed_on': timezone.localdate().isoformat(),
     }
     logger.info(
         "ai.obs operation=%s success=%s duration_ms=%s error=%s meta=%s",

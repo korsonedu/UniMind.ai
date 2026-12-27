@@ -26,12 +26,12 @@ class TeachingExecutor(ExamGeneratorToolExecutor):
 
     def _handle_quick_generate(self, args):
         from rest_framework import serializers
-        from quizzes.services.question_candidates import _author_generate
+        from quizzes.services.question_candidates import quick_questions
         ids = teaching.validate_kps(args.get('kp_ids'))
         count = serializers.IntegerField(min_value=1, max_value=100).run_validation(args.get('count', 5))
         difficulty = serializers.ChoiceField(choices=teaching.DIFFICULTIES).run_validation(args.get('difficulty', 'normal'))
         kps = list(teaching.scoped(teaching.KnowledgePoint).filter(pk__in=ids))
-        questions = _author_generate(kps, q_per_kp=max(1, -(-count//len(kps))), difficulty=difficulty, types=args.get('types'))[:count]
+        questions = quick_questions(kps, count, difficulty, args.get('types'))
         if not questions:
             return {'error': '未生成有效题目，请调整出题要求后重试。'}
         for question in questions:

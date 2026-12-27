@@ -154,7 +154,7 @@ export default function SessionSidebar({
                         {session.title || session.label}
                       </p>
                       <p className="text-[10px] text-muted-foreground/45 mt-0.5 whitespace-nowrap">
-                        {session.messages.length} {t('条消息')}{session.lastTime && (
+                        {session.messageCount ?? session.messages.length} {t('条消息')}{session.lastTime && (
                           <> · {formatTime(session.lastTime)}</>
                         )}
                       </p>

@@ -60,6 +60,8 @@ def record_trajectory(
         return None
     try:
         trajectory = AITrajectory.objects.create(
+            outcome_metrics={'answer_message_id': messages[-1].get('message_id')}
+            if messages and isinstance(messages[-1], dict) else {},
             user_id=user_id,
             bot_id=bot_id,
             conversation_id=conversation_id,

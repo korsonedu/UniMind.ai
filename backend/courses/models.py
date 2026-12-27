@@ -103,6 +103,8 @@ class Course(models.Model):
                     if old:
                         old_files = [getattr(old, field) for field in file_fields if getattr(old, field)]
                 super().save(*args, **kwargs)
+                if file_fields and any(f.field.name == 'video_file' and f.name != self.video_file.name for f in old_files):
+                    self.progress_records.update(last_position=0, duration=0, is_finished=False, updated_at=timezone.now())
                 current_names = {getattr(self, field).name for field in file_fields}
                 for old_file in old_files:
                     if old_file.name not in current_names:
@@ -120,20 +122,6 @@ class Course(models.Model):
                         import logging
                         logging.getLogger(__name__).exception("Failed to clean uploaded course file")
             raise
-
-    def delete(self, using=None, keep_parents=False):
-        using = using or router.db_for_write(type(self), instance=self)
-        files = [getattr(self, field) for field in
-                 ('video_file', 'cover_image', 'courseware', 'reference_materials')
-                 if getattr(self, field)]
-        with transaction.atomic(using=using):
-            result = super().delete(using=using, keep_parents=keep_parents)
-            for file in files:
-                transaction.on_commit(
-                    lambda f=file: self._delete_unused_file(f.storage, f.name, using),
-                    using=using, robust=True,
-                )
-        return result
 
 
 class CourseOutline(models.Model):
@@ -161,6 +149,10 @@ class OutlineItem(models.Model):
 
 
 class VideoTranscript(models.Model):
+    @property
+    def busy(self):
+        return self.asr_status in {'processing', 'pending'} and self.updated_at > timezone.now() - timedelta(seconds=5400)
+
     ASR_STATUS_CHOICES = [
         ('pending', '待处理'), ('processing', '转录中'),
         ('completed', '已完成'), ('failed', '失败'),

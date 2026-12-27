@@ -23,6 +23,14 @@ class ConversationOrganizingSmokeTests(APITestCase):
         self.url = f'/api/ai/conversations/{self.conversation.conversation_id}/'
         self.client.force_authenticate(self.user)
 
+    def test_summary_counts_messages_without_loading_the_transcript(self):
+        response = self.client.get('/api/ai/history/', {'bot_id': self.bot.pk, 'summary': '1'})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(response.data), 1)
+        self.assertEqual(response.data[0]['message_count'], 2)
+        self.assertEqual(response.data[0]['content'], '利率')
+        self.assertNotIn('metadata', response.data[0])
+
     def test_rename_pin_move_and_remove_assignment_preserve_messages(self):
         response = self.client.patch(self.url, {'title': '利率复习', 'is_pinned': True, 'project_id': self.project.id}, format='json')
         self.assertEqual(response.status_code, 200, response.data)

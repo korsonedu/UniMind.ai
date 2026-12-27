@@ -27,7 +27,7 @@ GRANT_SALT = 'courses.offline-video'
 
 
 def video_version(course):
-    return hashlib.sha256(f'{course.video_file.name}:{course.updated_at.isoformat()}'.encode()).hexdigest()
+    return hashlib.sha256(f'{course.pk}:{course.video_file.name}'.encode()).hexdigest()
 
 
 class VideoUnavailable(APIException):

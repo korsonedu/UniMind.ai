@@ -77,6 +77,11 @@ export function DiagnosticTest() {
       setPhase('results');
     } catch (err: unknown) {
       submittedRef.current = false;
+      if (isAxiosError(err) && err.response?.status === 409) {
+        setAnswers({});
+        setCurrentIndex(0);
+        setPhase('welcome');
+      }
       toast.error(formatApiErrorToast(err, t('提交失败')));
     } finally {
       setLoading(false);
@@ -185,7 +190,7 @@ export function DiagnosticTest() {
             </div>
           </div>
 
-          <Button className="w-full rounded-full py-6 text-base" size="lg" onClick={startDiagnostic}>
+          <Button className="w-full rounded-full py-6 text-base" size="lg" onClick={isReassessment ? handleReassess : startDiagnostic}>
             {t('开始测试')}<ArrowRight className="w-5 h-5 ml-2" />
           </Button>
         </div>
@@ -233,11 +238,11 @@ export function DiagnosticTest() {
                   <button
                     key={i}
                     className={`w-full text-left p-4 rounded-xl border transition-all duration-[180ms] ${
-                      answers[currentIndex] === opt
+                      answers[currentIndex] === String.fromCharCode(65 + i)
                         ? 'border-primary bg-primary/5 shadow-sm'
                         : 'border-border/50 hover:bg-muted/50 hover:border-border'
                     }`}
-                    onClick={() => setAnswers(prev => ({ ...prev, [currentIndex]: opt }))}
+                    onClick={() => setAnswers(prev => ({ ...prev, [currentIndex]: String.fromCharCode(65 + i) }))}
                   >
                     <span className="font-semibold mr-2 text-muted-foreground">{String.fromCharCode(65 + i)}.</span>
                     {opt.replace(/^[A-Z][.．、:：)）]\s*/i, '')}

@@ -134,6 +134,8 @@ def register_account(*, email, code, password, nickname, agreed_to_terms):
         raise ValidationError('请先同意用户协议和隐私政策。')
     email = email.strip().lower()
     clean_account_password(password)
+    if User.objects.filter(email__iexact=email, email_verified=False, is_active=True, password__startswith='!').exists():
+        raise ValidationError('该邮箱关联待验证的旧账号，请在已登录设备的设置中验证原邮箱，或联系管理员。')
     if User.objects.filter(email__iexact=email, email_verified=True).exists():
         raise ValidationError('该邮箱已有账号，请直接登录。')
     consume_account_code(email, code, purpose='register')

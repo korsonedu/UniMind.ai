@@ -9,6 +9,17 @@ User = get_user_model()
 
 
 @pytest.mark.django_db
+def test_nickname_save_preserves_newly_verified_email(user):
+    from users.serializers import UserSerializer
+    profile = UserSerializer(user, data={'nickname': '新昵称'}, partial=True)
+    profile.is_valid(raise_exception=True)
+    User.objects.filter(pk=user.pk).update(email='new@example.com', email_verified=True)
+    profile.save()
+    user.refresh_from_db()
+    assert (user.nickname, user.email, user.email_verified) == ('新昵称', 'new@example.com', True)
+
+
+@pytest.mark.django_db
 @pytest.mark.django_db
 class TestAccountDeletion:
     @pytest.fixture(autouse=True)
@@ -32,8 +43,15 @@ class TestAccountDeletion:
         assert resp.status_code == 400
 
     def test_delete_success(self, auth_client, user):
+        from uuid import uuid4
+        from django.utils import timezone
+        from ai_assistant.models import Bot, Conversation
         from rest_framework.authtoken.models import Token
         Token.objects.create(user=user)
+        conversation = Conversation.objects.create(user=user, bot=Bot.objects.create(name='小宇'),
+            conversation_id=uuid4(), title='私人标题')
+        receipt = user.ai_reservations.create(request_id=uuid4(), attempt_id=uuid4(), week=timezone.localdate(),
+            conversation_id=conversation.conversation_id, status='succeeded', response={'full_content': '私人回答'})
 
         resp = auth_client.post('/api/users/me/delete/', {'password': 'TestPass123!'})
         assert resp.status_code == 200
@@ -45,6 +63,9 @@ class TestAccountDeletion:
         assert user.username.startswith('deleted_')
         assert not user.has_usable_password()
         assert Token.objects.filter(user=user).count() == 0
+        assert not Conversation.objects.filter(user=user).exists()
+        receipt.refresh_from_db()
+        assert receipt.status == 'succeeded' and receipt.response == {'deleted': True}
 
 
 @pytest.mark.django_db
@@ -54,8 +75,13 @@ class TestDataExport:
         assert resp.status_code in (401, 403)
 
     def test_export_returns_json(self, auth_client, user):
+        from quizzes.models import Question, UserQuestionStatus
+        question = Question.objects.create(text='收藏题', q_type='objective')
+        UserQuestionStatus.objects.create(user=user, question=question, is_favorite=True)
         resp = auth_client.get('/api/users/me/data-export/')
         assert resp.status_code == 200
+        row, = resp.json()['quiz_history']
+        assert row['is_favorite'] and row['reps'] == 0 and row['last_correct'] is None
         assert 'application/json' in resp['Content-Type']
         assert 'attachment' in resp.get('Content-Disposition', '')
 

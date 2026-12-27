@@ -330,6 +330,18 @@ def exam_status_payload(exam: QuizExam) -> dict:
     }
 
 
+def exam_history_summary(exam):
+    pending = max(0, exam.total_questions - exam.graded_count - exam.failed_count)
+    complete = exam.status == 'completed' and not pending and not exam.failed_count and exam.max_score
+    return {
+        'id': exam.pk, 'status': exam.status, 'total_questions': exam.total_questions,
+        'graded_count': exam.graded_count, 'failed_count': exam.failed_count, 'pending_count': pending,
+        'total_score': exam.total_score, 'max_score': exam.max_score,
+        'percentage': round(exam.total_score / exam.max_score * 100, 1) if complete else None,
+        'created_at': exam.created_at.isoformat(),
+    }
+
+
 def exam_history_items(user, limit: int = 20) -> list[dict]:
     limit = max(1, min(int(limit or 20), 50))
     exams = QuizExam.objects.filter(user=user).order_by('-created_at')[:limit]

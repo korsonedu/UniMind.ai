@@ -26,6 +26,24 @@ def allowed(question):
             and not conversation_uses_notes(question.user, question.conversation_id))
 
 
+def accessible_ids(user, questions):
+    from users.feature_access import can_use_learning_context
+    candidates = [q for q in questions if q and q.user_id == user.pk and q.role == 'user'
+                  and q.bot_id and q.bot.bot_type == 'planner']
+    if not candidates or not can_use_learning_context(user):
+        return set()
+    private = set(AIChatMessage.objects.filter(user=user, conversation_id__in={q.conversation_id for q in candidates},
+        metadata__notes_context_used=True).values_list('conversation_id', flat=True))
+    course_ids = {q.metadata['course_context']['course_id'] for q in candidates if q.metadata.get('course_context')}
+    visible = set()
+    if course_ids:
+        from courses.access import visible_courses
+        visible = set(visible_courses(SimpleNamespace(user=user, query_params={})).filter(
+            pk__in=course_ids).values_list('pk', flat=True))
+    return {q.pk for q in candidates if q.conversation_id not in private and (
+        not q.metadata.get('course_context') or q.metadata['course_context']['course_id'] in visible)}
+
+
 def accessible(question):
     if not allowed(question):
         return False

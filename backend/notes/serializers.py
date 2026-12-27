@@ -27,7 +27,7 @@ class NotebookSerializer(OwnedRelationsMixin, serializers.ModelSerializer):
 
 class TagNamesField(serializers.ListField):
     def get_attribute(self, instance):
-        return list(instance.tags.values_list('name', flat=True))
+        return [tag.name for tag in instance.tags.all()]
 
 
 class NoteSerializer(OwnedRelationsMixin, serializers.ModelSerializer):
@@ -46,7 +46,9 @@ class NoteSerializer(OwnedRelationsMixin, serializers.ModelSerializer):
         read_only_fields = ['deleted_at', 'updated_at']
 
     def get_backlinks(self, note):
-        return list(Note.objects.filter(user=note.user, deleted_at__isnull=True, outgoing_links__target=note).values('id', 'title'))
+        if hasattr(note, 'visible_backlinks'):
+            return [{'id': link.source_id, 'title': link.source.title} for link in note.visible_backlinks]
+        return list(Note.objects.filter(user_id=note.user_id, deleted_at__isnull=True, outgoing_links__target=note).values('id', 'title'))
 
     def validate_tags(self, tags):
         return list(dict.fromkeys(tag.strip() for tag in tags if tag.strip()))

@@ -95,15 +95,17 @@ def prepare_note_context(user, bot, conversation_id, message, note_ids=None, sel
 
     sources, sections = [], []
     remaining = 12000 - len(selection) - 500
-    for note in ordered:
-        if remaining - len(note.title) - 100 < 250:
+    for index, note in enumerate(ordered):
+        budget = min(3100, remaining // max(1, len(explicit) - index))
+        title = note.title[:max(0, budget - 100)]
+        if budget < 100:
             break
         paragraphs = []
         line_number = 1
         for paragraph in note.content.replace('\r\n', '\n').replace('\r', '\n').split('\n\n'):
             paragraphs.append((line_number, paragraph))
             line_number += paragraph.count('\n') + 2
-        excerpt, limit = '', min(2980, remaining - len(note.title) - 100)
+        excerpt, limit = '', min(2980, budget - len(title) - 60)
         if note.pk not in explicit or len(note.content) > limit:
             paragraphs.sort(key=lambda item: score(item[1]), reverse=True)
         citation_lines = []
@@ -118,25 +120,37 @@ def prepare_note_context(user, bot, conversation_id, message, note_ids=None, sel
             citation_lines.extend(enumerate(paragraph.split('\n'), first_line))
         if len(excerpt) < len(note.content) and '片段已截断' not in excerpt:
             excerpt += '\n（仅提供部分段落）'
+        source_id = f'N{len(sources) + 1}'
+        header = f'[{source_id}] {title}（版本 {note.version}）\n'
+        free = budget - len(header) - 2
+        visible = []
+        for number, line in citation_lines:
+            if not line.strip():
+                continue
+            size = free - len(f' [{source_id}#L{number}]\n')
+            if size <= 0:
+                break
+            visible.append((number, line[:size]))
+            free = size - len(line[:size])
+        citation_lines = visible
+        annotated = '\n'.join(f'{line} [{source_id}#L{number}]' for number, line in visible)
+        excerpt = '\n'.join(line for _, line in visible)
         clues = []
         for kind, items in understandings.get(note.pk, {}).items():
             for item in items:
-                if item['evidence'] in excerpt or item['evidence'] in note.title:
+                if item['evidence'] in excerpt or item['evidence'] in title:
                     clues.append(f"{kind}: {item['text']}（原文依据：{item['evidence']}）")
         derived = ('\n后台理解线索（AI概括，不代表已掌握）：\n' + '\n'.join(clues))[:600] if clues else ''
-        if len(excerpt) + len(derived) + len(note.title) + 100 > remaining:
+        if len(derived) > free:
             derived = ''
-        source_id = f'N{len(sources) + 1}'
-        citation_lines = [(number, line) for number, line in citation_lines if line.strip()]
         sources.append({
             'source_id': source_id, 'note_id': note.pk, 'title': note.title,
             'version': note.version, 'excerpt': excerpt, 'citation_lines': citation_lines,
             'kind': 'temporary' if note.pk in explicit else 'automatic',
             **({'understanding': derived} if derived else {}),
         })
-        annotated = '\n'.join(f'{line} [{source_id}#L{number}]' for number, line in citation_lines)
-        sections.append(f'[{source_id}] {note.title}（版本 {note.version}）\n{annotated}{derived}')
-        remaining -= len(annotated) + len(derived) + len(note.title) + 100
+        sections.append(header + annotated + derived)
+        remaining -= len(sections[-1]) + 2
 
     if not sources and not selection:
         return '', []

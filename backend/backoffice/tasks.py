@@ -75,9 +75,8 @@ def _run_teaching_task(task_id):
         if kind == 'quick':
             ids = validate_kps(args.get('kp_ids'))
             kps = list(KnowledgePoint.objects.filter(institution=scope, pk__in=ids))
-            count_per_kp = max(1, -(-args.get('count', 5)//len(ids)))
-            from quizzes.services.question_candidates import _author_generate
-            questions = _author_generate(kps, q_per_kp=count_per_kp, difficulty=args.get('difficulty', 'normal'), types=args.get('types'))[:args.get('count', 5)]
+            from quizzes.services.question_candidates import quick_questions
+            questions = quick_questions(kps, args.get('count', 5), args.get('difficulty', 'normal'), args.get('types'))
             if not questions:
                 raise ValueError('生成未返回有效题目。')
             for question in questions:

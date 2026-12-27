@@ -67,6 +67,16 @@ def _difficulty_label(d: str) -> str:
     return {"entry": "入门", "easy": "简单", "normal": "适中", "hard": "困难", "extreme": "极限"}.get(d, d)
 
 
+def quick_questions(kps, count, difficulty, types):
+    base, extra = divmod(count, len(kps))
+    questions = []
+    for index, kp in enumerate(kps):
+        size = base + int(index < extra)
+        if size:
+            questions.extend(_author_generate([kp], q_per_kp=size, difficulty=difficulty, types=types)[:size])
+    return questions
+
+
 def _author_generate(kps: List[KnowledgePoint], q_per_kp: int, difficulty: str = "normal", types: Optional[List[str]] = None) -> List[Dict]:
     """按人工指定的难度和题型从知识点资料生成候选题目。"""
     system_prompt = PromptManager.get_prompt("AI_QUESTION_AUTHOR", AUTHOR_SYSTEM_PROMPT)

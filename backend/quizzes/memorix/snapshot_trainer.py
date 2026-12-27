@@ -143,8 +143,14 @@ def _evaluate_sequences(
     p_all: List[float] = []
     for seq in sequences:
         st = StudentMasteryState()
-        for qid, kcs, y, ts in seq:
-            p = model.update_question(st, kcs, bool(y), question_id=qid, ts_sec=ts)
+        import heapq
+        pending = []
+        for i, (qid, kcs, y, ts, *availability) in enumerate(seq):
+            while pending and pending[0][0] < ts:
+                _, _, old_qid, points, outcome, submitted = heapq.heappop(pending)
+                model.update_question(st, points, bool(outcome), question_id=old_qid, ts_sec=submitted)
+            p = model.predict_question(st, kcs, question_id=qid, ts_sec=ts)
+            heapq.heappush(pending, (availability[0] if availability else ts, i, qid, kcs, y, ts))
             y_all.append(y)
             p_all.append(p)
     return _eval_binary_metrics(y_all, p_all)
@@ -182,14 +188,14 @@ def _choose_complexity(n_interactions: int, latent_dim: Optional[int], readout_m
     return d, mode
 
 
-def _load_institution_sequences(scope_id, as_of: datetime) -> Dict[int, List[Tuple[int, Tuple[int, ...], int, float]]]:
+def _load_institution_sequences(scope_id, as_of: datetime) -> Dict[int, List[Tuple[int, Tuple[int, ...], int, float, float]]]:
     """Load chronological graded attempts grouped by student for one content scope."""
     from quizzes.services.assessment_evidence import training_attempts
 
     by_user = defaultdict(list)
-    for uid, qid, points, submitted_at, is_correct in training_attempts(scope_id, as_of):
+    for uid, qid, points, submitted_at, is_correct, available_at in training_attempts(scope_id, as_of):
         kcs = points or (f"q:{qid}",)
-        by_user[int(uid)].append((int(qid), kcs, 1 if is_correct else 0, submitted_at.timestamp()))
+        by_user[int(uid)].append((int(qid), kcs, 1 if is_correct else 0, submitted_at.timestamp(), available_at.timestamp()))
     return by_user
 
 
@@ -222,9 +228,9 @@ def train_institution_snapshot(
     for uid, seq in sorted(by_user.items()):
         bucket = _student_bucket(uid)
         if bucket < 70:
-            train_seqs.append(seq)
+            train_seqs.append([row[:4] for row in seq])
         elif bucket < 85:
-            cal_seqs.append(seq)
+            cal_seqs.append([row[:4] for row in seq])
         else:
             val_seqs.append(seq)
 
@@ -282,7 +288,7 @@ def train_institution_snapshot(
         return result
 
     # 4. Refit final population representation on 100% of students, carrying OOF-calibrated readout
-    all_seqs = list(by_user.values())
+    all_seqs = [[row[:4] for row in seq] for seq in by_user.values()]
     final_model = UnifiedMasteryEstimator.fit_population(
         all_seqs,
         latent_dim=d,
@@ -302,7 +308,16 @@ def train_institution_snapshot(
         "baseline_holdout": baseline_metrics,
         "candidate_holdout": cand_metrics,
     }
-    path = final_model.save_snapshot(snapshot_path(scope_id), metadata=metadata)
+    import fcntl
+    path = snapshot_path(scope_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.with_suffix('.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if path.exists():
+            _, current = UnifiedMasteryEstimator.load_snapshot(path)
+            if current.get('trained_cutoff') and datetime.fromisoformat(current['trained_cutoff']) > as_of:
+                return {**result, 'status': 'skipped', 'reason': 'newer_snapshot'}
+        path = final_model.save_snapshot(path, metadata=metadata)
     clear_snapshot_cache()
     result["snapshot_path"] = str(path)
     return result

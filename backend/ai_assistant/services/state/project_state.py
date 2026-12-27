@@ -68,29 +68,32 @@ def stage_verification(tasks):
                  and t['is_current'] and t['purpose'] != 'diagnostic'}
     evidence, previous, delayed = {}, {}, {}
     rows = ExamQuestionResult.objects.filter(exam_id__in=completed, status='graded', max_score__gt=0,
-        graded_at__isnull=False).select_related('exam').order_by('exam__created_at', 'pk')
-    for row in rows:
-        task = completed[row.exam_id]
+        graded_at__isnull=False).select_related('exam').order_by('exam__created_at', 'exam_id', 'pk')
+    from itertools import groupby
+    from ai_assistant.services.facts.learning_task_evidence import task_prompt_hash
+    for exam_id, group in groupby(rows, key=lambda item: item.exam_id):
+        results = list(group)
+        row = results[0]
+        task = completed[exam_id]
         stage = task['stage_id']
         questions = task['payload']['questions']
-        text = next((q['text'] for q in questions if q['id'] == (row.question_id or 0)), '')
-        key = ''.join(text.casefold().split())
-        if not key or not row.user_answer.strip():
+        keys = frozenset(task_prompt_hash(q) for q in questions if q.get('text'))
+        if not keys or len(results) != len(questions) or any(not item.user_answer.strip() for item in results):
             continue
-        previous[task['id']] = max(previous.get(task['id'], row.graded_at), row.graded_at)
+        previous[task['id']] = max(item.graded_at for item in results)
         if (row.exam.mastery_assistance or task['assistance']) != 'independent':
             continue
-        passed = row.score >= .6 * row.max_score
+        passed = sum(item.score for item in results) >= .6 * sum(item.max_score for item in results)
         reference = {'task_id': task['id'], 'result_id': row.pk, 'version_id': task['version_id']}
         recent = evidence.setdefault(stage, [])
-        recent.append((key, passed, reference))
+        recent.append((keys, passed, reference))
         source = previous.get(task['source_task_id'])
         if source and task['purpose'] == 'recheck' and row.exam.created_at >= source + timedelta(days=1):
             delayed[stage] = {'delayed': 'passed' if passed else 'review',
                               'recheck': reference, 'source_task_id': task['source_task_id']}
     return {stage: {
         'independent': 'review' if not rows[-1][1] else 'passed' if len(rows) >= 2 and rows[-2][1]
-            and rows[-2][0] != rows[-1][0] else 'pending',
+            and rows[-2][0].isdisjoint(rows[-1][0]) else 'pending',
         'evidence': [row[2] for row in rows[-2:]],
         **delayed.get(stage, {'delayed': 'pending'}),
     } for stage, rows in evidence.items()}

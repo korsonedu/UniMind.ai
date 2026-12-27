@@ -103,7 +103,7 @@ class MemorixService:
 
     @staticmethod
     @transaction.atomic
-    def update_status(user_id: int, status: UserQuestionStatus, rating: int) -> UserQuestionStatus:
+    def update_status(user_id: int, status: UserQuestionStatus, rating: int, *, review_time=None) -> UserQuestionStatus:
         """
         Update a UserQuestionStatus using MemorixOptimizer's unified Weibull-90
         stability/difficulty transition & regret-minimizing schedule, then perform
@@ -118,8 +118,18 @@ class MemorixService:
         profile = MemorixProfile.objects.select_for_update().get(pk=profile.pk)
         opt = _get_optimizer(user_id, profile=profile)
         w_serve = opt.serving_weights()
-        now = timezone.now()
+        now = review_time or timezone.now()
         rating = max(1, min(4, rating))
+
+        if status.last_review and status.last_review > now:
+            status.reps += 1
+            status.lapses += int(rating == 1)
+            status.save(update_fields=['reps', 'lapses'])
+            if status.question.knowledge_point_id:
+                log = ReviewLog.objects.create(user_id=user_id, knowledge_point_id=status.question.knowledge_point_id,
+                    grade=rating, elapsed_days=0, predicted_retrievability=0)
+                ReviewLog.objects.filter(pk=log.pk).update(review_time=now)
+            return status
 
         # ── Compute elapsed days since last review ──
         if status.reps == 0 or not status.last_review:
@@ -167,13 +177,16 @@ class MemorixService:
 
         kp_id = status.question.knowledge_point_id
         if kp_id:
-            ReviewLog.objects.create(
+            log = ReviewLog.objects.create(
                 user_id=user_id,
                 knowledge_point_id=kp_id,
                 grade=rating,
                 elapsed_days=elapsed_days,
                 predicted_retrievability=retrievability,
             )
+
+            if review_time:
+                ReviewLog.objects.filter(pk=log.pk).update(review_time=review_time)
 
         if not first_review:
             opt.update(

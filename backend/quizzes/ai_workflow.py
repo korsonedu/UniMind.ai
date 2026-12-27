@@ -60,16 +60,19 @@ def _apply_memorix_status(user: User, question: Question, normalized_score: floa
     reconciled_rating = _reconcile_memorix_rating(
         normalized_score, memorix_rating, is_objective=(question.q_type == 'objective'),
     )
-    status_obj = MemorixService.update_status(user_id=user.id, status=status_obj, rating=reconciled_rating)
+    status_obj = MemorixService.update_status(user_id=user.id, status=status_obj, rating=reconciled_rating, review_time=review_time)
 
     if normalized_score < 0.6:
         UserQuestionStatus.objects.filter(pk=status_obj.pk).update(wrong_count=F('wrong_count') + 1)
-        status_obj.wrong_count = F('wrong_count') + 1
+        status_obj.wrong_count += 1
         status_obj.last_correct = False
     else:
         status_obj.last_correct = True
 
-    status_obj.save(update_fields=['last_correct', 'last_review'])
+    if not review_time or status_obj.last_review == review_time:
+        status_obj.save(update_fields=['last_correct'])
+    else:
+        status_obj.refresh_from_db(fields=['last_correct'])
     return status_obj
 
 
@@ -269,7 +272,7 @@ def _create_exam_notification(exam: QuizExam) -> None:
     if exam.status == 'completed':
         title = '练习批改完成'
         rate = exam.total_score / exam.max_score * 100 if exam.max_score else 0
-        content = f'得分：{exam.total_score}/{exam.max_score}，正确率 {round(rate, 1)}%。点击查看逐题复盘。'
+        content = f'得分：{exam.total_score}/{exam.max_score}，得分率 {round(rate, 1)}%。点击查看逐题复盘。'
     elif exam.status == 'partial':
         title = '练习部分完成'
         content = f'还有 {exam.failed_count} 题未完成，已完成 {exam.graded_count}/{exam.total_questions} 题。点击查看。'
@@ -485,7 +488,7 @@ def _grade_claimed_exam(user, exam, *, force_ulr):
                     assistance = exam.assistance_for_mastery(current_task)
                     if assistance == 'independent':
                         _apply_memorix_status(
-                            user, question, graded['normalized_score'], graded['memorix_rating'],
+                            user, question, graded['normalized_score'], graded['memorix_rating'], review_time=exam.created_at,
                         )
                 error = graded.get('error_analysis') or {}
                 locked.score = graded['score']

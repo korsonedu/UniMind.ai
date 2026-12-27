@@ -16,7 +16,7 @@ def send_project_learning_followups():
     now = timezone.now()
     sent = 0
     # Timed pauses still expire when notifications are muted.
-    ProjectLearning.objects.filter(status='paused', planning_enabled=True, reminders_enabled=False,
+    ProjectLearning.objects.filter(status='paused', planning_enabled=True,
         resume_at__lte=now).update(status='active', resume_at=None, revision=F('revision') + 1)
     due = ProjectLearning.objects.filter(planning_enabled=True, reminders_enabled=True, followup_at__lte=now,
         status__in=['active', 'paused', 'completed']).values_list('pk', 'last_conversation_id')[:100]
@@ -98,6 +98,7 @@ def send_project_learning_followups():
 
 @shared_task
 def resume_interrupted_materials():
+    from django.db.models import Q
     from datetime import timedelta
     from users.models_workspace import WorkspaceCourse
     from users.workspaces.tasks import dispatch_processing
@@ -106,10 +107,29 @@ def resume_interrupted_materials():
 
     now = timezone.now()
     stale = WorkspaceCourse.objects.filter(processing_status='completed',
-        course__transcript__asr_status='completed').exclude(transcript_revision=F('course__transcript__revision'))
+        course__transcript__asr_status='completed').filter(
+            ~Q(transcript_revision=F('course__transcript__revision')) | Q(knowledge=[]))
     for pk in stale.values_list('pk', flat=True)[:50]:
         if stale.filter(pk=pk).update(processing_status='pending', updated_at=now):
             dispatch_processing(pk)
+
+    from .models import ProjectSource
+    from .services.facts.workbench_ingest import SOURCE_TASK_TIME_LIMIT, dispatch_project_source_processing
+    interrupted_sources = ProjectSource.objects.filter(status__in=['pending', 'processing'],
+        updated_at__lt=now - timedelta(seconds=SOURCE_TASK_TIME_LIMIT + 60))
+    for pk in interrupted_sources.values_list('pk', flat=True)[:50]:
+        with transaction.atomic():
+            source = interrupted_sources.select_for_update().filter(pk=pk).first()
+            if not source:
+                continue
+            if source.metadata.get('auto_requeued'):
+                source.status = 'failed'
+                source.error_message = '资料解析中断，请重新解析。'
+            else:
+                source.metadata = {**source.metadata, 'auto_requeued': True}
+                source.status = 'pending'
+                dispatch_project_source_processing(source)
+            source.save(update_fields=['status', 'metadata', 'error_message', 'updated_at'])
 
     # The worker hard limit has elapsed since the last committed unit. Only one automatic redelivery.
     interrupted = ProjectQuestionBank.objects.filter(status__in=['pending', 'processing'],

@@ -18,7 +18,7 @@ RETENTION_DAYS=30
 # .env 提供默认值，调用方指定的数据库与 DSH 状态目录优先。
 if [ -f "${PROJECT_DIR}/backend/.env" ]; then
     backup_overrides=()
-    for key in DB_NAME DB_HOST DB_PORT DB_USER DB_PASSWORD UNIMIND_DSH_STATE_DIR; do
+    for key in DB_NAME DB_HOST DB_PORT DB_USER DB_PASSWORD UNIMIND_DSH_STATE_DIR BACKUP_MEDIA_DIR; do
         if [[ ${!key+x} ]]; then
             backup_overrides+=("${key}=${!key}")
         fi
@@ -56,7 +56,12 @@ trap cleanup EXIT
 trap 'echo "[$(date -u +%FT%TZ)] backup FAILED" >&2' ERR
 trap 'exit 1' INT TERM
 
-for path in "${PROJECT_DIR}/backend/.env" "${PROJECT_DIR}/backend/media" "${PROJECT_DIR}/backend/logs"; do
+MEDIA_DIR="${BACKUP_MEDIA_DIR:-${PROJECT_DIR}/backend/media}"
+if [ -n "${OSS_BUCKET_NAME:-}" ] && [ -z "${BACKUP_MEDIA_DIR:-}" ]; then
+    echo '警告：本批仅备份本机文件，OSS 媒体需独立快照，或设置 BACKUP_MEDIA_DIR。' >&2
+    echo 'OSS media not included' > "${SNAPSHOT_DIR}/EXTERNAL_MEDIA_REQUIRED"
+fi
+for path in "${PROJECT_DIR}/backend/.env" "${MEDIA_DIR}" "${PROJECT_DIR}/backend/logs"; do
     test -e "$path"
 done
 
@@ -73,7 +78,10 @@ PGPASSWORD="${DB_PASSWORD:-}" pg_dump \
 
 # Snapshot active logs first so tar never archives a file being appended by workers.
 cp -R "${PROJECT_DIR}/backend/logs" "${SNAPSHOT_DIR}/logs"
-paths=("${PROJECT_DIR}/backend/.env" "${PROJECT_DIR}/backend/media" "${SNAPSHOT_DIR}/logs")
+paths=("${PROJECT_DIR}/backend/.env" "${MEDIA_DIR}" "${SNAPSHOT_DIR}/logs")
+if [ -f "${SNAPSHOT_DIR}/EXTERNAL_MEDIA_REQUIRED" ]; then
+    paths+=("${SNAPSHOT_DIR}/EXTERNAL_MEDIA_REQUIRED")
+fi
 for path in "${ACCOUNT_RSA_KEY_PATH:-}" "${UNIMIND_DSH_STATE_DIR:-}"; do
     [ -n "$path" ] || continue
     test -e "$path"
@@ -92,9 +100,9 @@ mv "${SNAPSHOT_DIR}/${ARCHIVE_NAME}" "${SNAPSHOT_DIR}/${ARCHIVE_NAME}.sha256" \
     "${SNAPSHOT_DIR}/${DUMP_NAME}.sha256" "${BACKUP_DIR}/"
 mv "${SNAPSHOT_DIR}/${DUMP_NAME}" "${BACKUP_FILE}"
 
-# File archives retain seven days; database dumps retain thirty days.
+# Keep paired archives for the same interval as database dumps.
 # Only scan published files. Other runs may remove their staging directories or expire the same files.
-find "${BACKUP_DIR}" -maxdepth 1 -ignore_readdir_race -type f -name 'files_*.tar.gz*' -mtime +7 -delete
+find "${BACKUP_DIR}" -maxdepth 1 -ignore_readdir_race -type f -name 'files_*.tar.gz*' -mtime +${RETENTION_DAYS} -delete
 
 FILE_SIZE="$(du -h "${BACKUP_FILE}" | cut -f1)"
 echo "[$(date)] 备份完成: ${BACKUP_FILE} (${FILE_SIZE})"

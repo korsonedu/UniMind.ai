@@ -38,7 +38,11 @@ class UserSerializer(serializers.ModelSerializer):
     def update(self, instance, validated_data):
         if validated_data.pop('remove_avatar', False):
             validated_data['avatar_photo'] = ''
-        return super().update(instance, validated_data)
+        for field, value in validated_data.items():
+            setattr(instance, field, value)
+        if validated_data:
+            instance.save(update_fields=list(validated_data))
+        return instance
 
     avatar_url = serializers.ReadOnlyField()
     is_admin = serializers.SerializerMethodField()

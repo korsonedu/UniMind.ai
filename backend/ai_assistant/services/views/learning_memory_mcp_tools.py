@@ -249,16 +249,18 @@ def run_due_reviews(user, *, limit=10):
 def run_start_practice(user, *, topic='', subject='', difficulty='', count=5):
     institution = get_content_institution(user)
     target_kp = topic.strip()
+    target_id = None
     weak_points_used = []
     if not target_kp and not subject.strip():
         weak = MemorySystem.query_weak_points(user, institution=institution).get('weak_points', [])
         if weak:
             weak_points_used = [item['kp_name'] for item in weak[:3] if item.get('kp_name')]
             target_kp = weak[0].get('kp_name') or ''
+            target_id = weak[0].get('kp_id')
 
     result = MemorySystem.query_practice_questions(
         user=user,
-        kp_name=target_kp,
+        kp_name=target_kp if not target_id else '', knowledge_point_id=target_id, include_versions=True,
         subject=subject.strip(),
         difficulty=difficulty.strip(),
         limit=count,
@@ -268,7 +270,7 @@ def run_start_practice(user, *, topic='', subject='', difficulty='', count=5):
     if not questions and target_kp and not topic.strip():
         result = MemorySystem.query_practice_questions(
             user=user,
-            kp_name='',
+            kp_name='', include_versions=True,
             subject=subject.strip(),
             difficulty=difficulty.strip(),
             limit=count,
@@ -293,7 +295,7 @@ def run_start_practice(user, *, topic='', subject='', difficulty='', count=5):
         f'practice:session:{session_id}',
         {
             'user_id': user.id,
-            'questions': questions,
+            'questions': questions, 'versions': result.get('versions', {}),
             'created_at': timezone.now().isoformat(),
         },
         timeout=86400,

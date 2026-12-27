@@ -207,7 +207,7 @@ def learn_edge_weights_from_reviews():
     从 ReviewLog 学习知识点间的转移概率，生成动态边写入 Redis。
     
     方法：对每个用户，按时间排序其复习记录。对于连续复习对 (A→B)，
-    在 A 答对 (grade ≥ 3) 的前提下，计算：
+    在 A 答对 (grade ≥ 2) 的前提下，计算：
       Δ = P(B_correct | A_good) - P(B_baseline)
     
     Δ >  +threshold → co_occur 边（A 帮助 B）
@@ -240,7 +240,7 @@ def learn_edge_weights_from_reviews():
     prev_log = None
     for log in logs:
         kp_id = log.knowledge_point_id
-        is_correct = log.grade >= 3
+        is_correct = log.grade >= 2
 
         kp_total[kp_id] += 1
         if is_correct:
@@ -248,7 +248,7 @@ def learn_edge_weights_from_reviews():
 
         if prev_log is not None and prev_log.user_id == log.user_id:
             prev_kp = prev_log.knowledge_point_id
-            prev_good = prev_log.grade >= 3
+            prev_good = prev_log.grade >= 2
             if prev_kp != kp_id and prev_good:
                 t = transitions[prev_kp][kp_id]
                 t[1] += 1
@@ -302,10 +302,14 @@ def learn_edge_weights_from_reviews():
     # 稳定边同步回 DB
     stable_count = 0
     for source_id, target_id, edge_type, weight in dynamic_edges:
-        run_count_key = f"memorix:edge_rc:{source_id}:{target_id}"
-        new_run_count = redis_conn.incr(run_count_key)
+        run_count_key = f"memorix:edge_days:{source_id}:{target_id}:{edge_type}"
+        redis_conn.sadd(run_count_key, timezone.localdate(now).isoformat())
+        new_run_count = redis_conn.scard(run_count_key)
         redis_conn.expire(run_count_key, DYNAMIC_EDGE_TTL)
         if new_run_count >= 3:
+            if KnowledgeEdge.objects.filter(source_id=source_id, target_id=target_id, institution_id=None,
+                    edge_type=edge_type).exclude(source_type='data', is_active=True).exists():
+                continue
             KnowledgeEdge.objects.update_or_create(
                 source_id=source_id,
                 target_id=target_id,
@@ -362,7 +366,7 @@ def evaluate_field_brier_daily():
 
     Brier = mean((predicted_R - actual_binary)²)
     predicted_R 取 ReviewLog.predicted_retrievability，
-    actual 取 grade≥3 → 1 else 0。
+    actual 取 grade≥2 → 1 else 0。
 
     结果写入 MemorixFieldConfig.brier_score，供每周扰动对比。
     """
@@ -399,7 +403,7 @@ def evaluate_field_brier_daily():
         count = 0
         for log in logs:
             pred = log.predicted_retrievability or 0.5
-            actual = 1.0 if (log.grade or 0) >= 3 else 0.0
+            actual = 1.0 if (log.grade or 0) >= 2 else 0.0
             total += (pred - actual) ** 2
             count += 1
 
@@ -455,7 +459,8 @@ def perturb_field_params_weekly():
         if cfg.perturbation_param and cfg.last_perturbed_at:
             # 需要至少 6 天数据积累
             days_since = (now - cfg.last_perturbed_at).days
-            if days_since < 6:
+            if (days_since < 6 or not cfg.last_evaluated_at or cfg.last_evaluated_at <= cfg.last_perturbed_at
+                    or cfg.brier_score is None or cfg.perturbation_brier_before is None):
                 continue
 
             brier_now = cfg.brier_score
@@ -508,6 +513,7 @@ def perturb_field_params_weekly():
             # 清缓存让下次读取生效
             from quizzes.memorix.field import invalidate_param_cache
             invalidate_param_cache(cfg.institution_id)
+            cfg.refresh_from_db()
 
         # ── 步骤 2：发起新扰动 ──
         if not cfg.perturbation_param:

@@ -38,7 +38,7 @@ class Command(BaseCommand):
             KnowledgePoint.objects.exclude(subject__isnull=True)
             .exclude(subject='')
             .filter(level='kp')
-            .values_list('subject', flat=True)
+            .order_by('subject').values_list('subject', flat=True)
             .distinct()
         )
 

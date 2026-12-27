@@ -103,7 +103,7 @@ export const Settings: React.FC = () => {
   const noPassword = user?.has_password === false;
   const [code, setCode] = useState('');
   const [sentTo, setSentTo] = useState('');
-  const unchangedEmail = email.trim().toLowerCase() === user?.email?.toLowerCase();
+  const unchangedEmail = user?.email_verified !== false && email.trim().toLowerCase() === user?.email?.toLowerCase();
   const [deletePassword, setDeletePassword] = useState('');
   const contentRef = useRef<HTMLElement>(null);
   const [nav, setNav] = useState<HTMLDivElement | null>(null);
@@ -225,7 +225,7 @@ export const Settings: React.FC = () => {
     const value = email.trim();
     try {
       const { data } = await api.patch('/users/me/email/', { email: value, code });
-      updateUser({ email: data.email });
+      updateUser({ email: data.email, email_verified: true });
       void queryClient.invalidateQueries({ queryKey: queryKeys.user.me });
       setEmailSave('success');
       await new Promise(resolve => window.setTimeout(resolve, 700));

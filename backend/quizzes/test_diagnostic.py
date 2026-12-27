@@ -71,6 +71,18 @@ def test_option_text_from_web_ui_is_graded_correctly(api_client, diagnostic_user
 
 
 @pytest.mark.django_db
+def test_unlabelled_option_from_legacy_page(api_client, diagnostic_user, diagnostic_question):
+    diagnostic_question.options = ['减少', '增加']
+    diagnostic_question.save()
+    api_client.force_authenticate(user=diagnostic_user)
+    question = api_client.post('/api/users/me/diagnostic/generate/').data['questions'][0]
+    response = api_client.post('/api/users/me/diagnostic/submit/', {
+        'answers': [{'question': question, 'answer': '增加'}],
+    }, format='json')
+    assert response.status_code == 200 and response.data['total_score'] == 1
+
+
+@pytest.mark.django_db
 def test_foreign_question_is_rejected_without_completing_diagnostic(api_client, diagnostic_user):
     foreign_question = Question.objects.create(
         text='Other school question', q_type='objective', correct_answer='A',

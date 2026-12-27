@@ -652,7 +652,10 @@ def adjust_knowledge_graph(build, instruction, *, user, block_code=None, ask_fn=
         changed = [block for code, block in blocks.items() if block.layer != layers[code] or code in titles]
         for block in changed:
             block.layer = layers[block.code]
-            block.short_title = titles.get(block.code, block.short_title)
+            if block.code in titles:
+                TreeModule.objects.filter(build=locked, code=block.code, title=block.short_title,
+                                          path=block.short_title).update(title=titles[block.code], path=titles[block.code])
+                block.short_title = titles[block.code]
         LearningBlock.objects.bulk_update(changed, ['layer', 'short_title'])
         for source, target in removed_edges:
             locked.block_edges.filter(from_block=blocks[source], to_block=blocks[target]).delete()
@@ -676,6 +679,10 @@ def adjust_knowledge_graph(build, instruction, *, user, block_code=None, ask_fn=
             locked.current_stage = 'streaming_blocks'
             locked.completed_at = None
             locked.last_progress_at = timezone.now()
+        if graph_changed:
+            locked.checkpoint.pop('teaching_version', None)
+        else:
+            locked.checkpoint.setdefault('teaching_version', locked.version)
         locked.version += 1
         locked.save(update_fields=[
             'checkpoint', 'priority_block_codes', 'planned_blocks', 'completed_blocks', 'status', 'current_stage', 'completed_at',

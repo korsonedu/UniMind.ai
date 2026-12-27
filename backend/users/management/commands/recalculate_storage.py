@@ -54,7 +54,7 @@ class Command(BaseCommand):
 
     def _calc_storage(self, inst) -> int | None:
         """只有全部文件均可计量时才校准旧机构台账。"""
-        from courses.models import Course
+        from courses.models import Album, Course, StartupMaterial
         from articles.models import Article
         from faq_system.models import Question
 
@@ -62,6 +62,8 @@ class Command(BaseCommand):
 
         for model, fields in (
             (Course, ('video_file', 'cover_image', 'courseware', 'reference_materials')),
+            (Album, ('cover_image',)),
+            (StartupMaterial, ('file',)),
             (Article, ('cover_image',)),
             (Question, ('attachment',)),
         ):

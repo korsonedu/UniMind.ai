@@ -9,7 +9,7 @@ from users.models import AIUsageReservation
 
 
 class Command(BaseCommand):
-    help = '按请求日期对账。--log 指定覆盖该期间的 ai.obs 日志，可重复。--bill 接收供应商汇总 CSV（model,prompt_tokens,completion_tokens）。'
+    help = '请求按创建日、外发按日志发生日对账。--log 指定覆盖该期间的 ai.obs 日志，可重复。--bill 接收供应商汇总 CSV（model,prompt_tokens,completion_tokens）。'
 
     def add_arguments(self, parser):
         parser.add_argument('start', type=date.fromisoformat)
@@ -43,7 +43,24 @@ class Command(BaseCommand):
                     except (ValueError, SyntaxError):
                         unmatched += 1
                         continue
-                    scope = requests.get(data.get('request_id'))
+                    if not isinstance(data, dict):
+                        unmatched += 1
+                        continue
+                    observed = data.get('observed_on')
+                    if observed and not start.isoformat() <= observed <= end.isoformat():
+                        continue
+                    key = data.get('request_id')
+                    if observed and key and key not in requests:
+                        from uuid import UUID
+                        try:
+                            rid = UUID(str(key))
+                        except ValueError:
+                            unmatched += 1
+                            continue
+                        matches = list(AIUsageReservation.objects.filter(request_id=rid).values_list(
+                            'workspace_id', flat=True)[:2])
+                        requests[key] = (matches[0] or '个人') if len(matches) == 1 else None
+                    scope = requests.get(key)
                     if not scope:
                         unmatched += 1
                         continue

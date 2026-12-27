@@ -25,7 +25,7 @@ logger = logging.getLogger(__name__)
 FIELD_U_PREFIX = "memorix:field:u"             # per-user hash: {kp_id: u_value}
 FIELD_LAST_DIFFUSION = "memorix:field:last"     # hash: {user_id: iso_timestamp}
 MEMORIX_DYNAMIC_EDGE_PREFIX = "memorix:edge"
-FIELD_PARAMS_KEY = "memorix:field:params"        # hash: {inst_id|'global': json}
+FIELD_PARAMS_KEY = "memorix:field:params"        # Per-institution cache key prefix
 
 # ── 默认参数（论文 §4.1 最优值）──
 DEFAULT_DECAY = 0.02       # α:  自然衰减率/天
@@ -86,11 +86,11 @@ def get_field_params(institution_id=None) -> dict:
         return _global_params()
 
     r = _get_redis()
-    cache_key = str(institution_id)
+    cache_key = f'{FIELD_PARAMS_KEY}:{institution_id}'
 
     # 1. Redis 热缓存
     if r:
-        raw = r.hget(FIELD_PARAMS_KEY, cache_key)
+        raw = r.get(cache_key)
         if raw:
             try:
                 return json.loads(raw.decode() if isinstance(raw, bytes) else raw)
@@ -114,7 +114,7 @@ def get_field_params(institution_id=None) -> dict:
 
     # 3. 写回 Redis 缓存
     if r:
-        r.hset(FIELD_PARAMS_KEY, cache_key, json.dumps(params))
+        r.setex(cache_key, PARAMS_CACHE_TTL, json.dumps(params))
 
     return params
 
@@ -131,19 +131,15 @@ def _global_params() -> dict:
 def set_field_params(institution_id: int, params: dict):
     """更新机构参数：DB 持久化 + 清除 Redis 缓存。"""
     # 安全裁剪
-    for key, (lo, hi) in SAFE_BOUNDS.items():
-        if key in params:
-            params[key] = max(lo, min(hi, params[key]))
+    updates = {key: max(lo, min(hi, params[key]))
+               for key, (lo, hi) in SAFE_BOUNDS.items() if key in params}
+    if not updates:
+        return
 
     from quizzes.models import MemorixFieldConfig
     MemorixFieldConfig.objects.update_or_create(
         institution_id=institution_id,
-        defaults={
-            'decay': params.get('decay', DEFAULT_DECAY),
-            'beta_e': params.get('beta_e', DEFAULT_BETA_E),
-            'beta_a': params.get('beta_a', DEFAULT_BETA_A),
-            'eta': params.get('eta', DEFAULT_ETA),
-        },
+        defaults=updates,
     )
 
     # 清除 Redis 缓存
@@ -156,9 +152,10 @@ def invalidate_param_cache(institution_id=None):
     if not r:
         return
     if institution_id:
-        r.hdel(FIELD_PARAMS_KEY, str(institution_id))
+        r.delete(f'{FIELD_PARAMS_KEY}:{institution_id}')
     else:
-        r.delete(FIELD_PARAMS_KEY)
+        for key in r.scan_iter(match=f'{FIELD_PARAMS_KEY}:*'):
+            r.delete(key)
 
 
 # ═══════════════════════════════════════════
@@ -220,7 +217,7 @@ def _get_dynamic_edges(redis_conn, sources) -> dict:
     return dyn
 
 
-def build_outgoing_adjacency(source_ids: list[int] | None = None) -> dict:
+def build_outgoing_adjacency(source_ids: list[int] | None = None, *, dynamic_edges=None, institution_id=None) -> dict:
     """
     构建出边邻接表 {kp_id: [(neighbor_kp_id, weight)]}。
     合并 KnowledgeEdge 固定边 + Redis 动态边。
@@ -234,20 +231,29 @@ def build_outgoing_adjacency(source_ids: list[int] | None = None) -> dict:
         return {}
     dynamic = {}
     redis = _get_redis()
-    if redis:
+    if dynamic_edges is not None:
+        selected = dynamic_edges if sources is None else sources
+        dynamic = {(src, tgt): weight for src in selected for tgt, weight in dynamic_edges.get(src, ())}
+    elif redis:
         try:
             dynamic = _get_dynamic_edges(redis, sources)
         except Exception:
             logger.warning("Field: Redis unavailable, using static edges only")
 
-    edges = KnowledgeEdge.objects.filter(is_active=True)
+    from django.db.models import Q
+    edges = KnowledgeEdge.objects.filter(Q(institution_id=None) | Q(institution_id=institution_id))
     if sources is not None:
         edges = edges.filter(source_id__in=sources)
     adj = defaultdict(list)
     # Type may flip between co-occurrence and confusion. Keep one estimate per pair.
     persisted = {}
-    for src, tgt, weight, kind, institution, updated, pk in edges.values_list(
-            'source_id', 'target_id', 'weight', 'source_type', 'institution_id', 'updated_at', 'pk'):
+    overridden = set()
+    for src, tgt, weight, kind, institution, updated, pk, enabled in edges.values_list(
+            'source_id', 'target_id', 'weight', 'source_type', 'institution_id', 'updated_at', 'pk', 'is_active'):
+        if kind == 'manual' or not enabled:
+            overridden.add((src, tgt))
+        if not enabled:
+            continue
         if kind == 'data' and institution is None:
             pair = (src, tgt)
             if pair not in persisted or (updated, pk) > persisted[pair][:2]:
@@ -257,7 +263,8 @@ def build_outgoing_adjacency(source_ids: list[int] | None = None) -> dict:
     for pair, (_, _, weight) in persisted.items():
         dynamic.setdefault(pair, float(weight))
     for (src, tgt), weight in dynamic.items():
-        adj[src].append((tgt, weight))
+        if (src, tgt) not in overridden:
+            adj[src].append((tgt, weight))
     return dict(adj)
 
 
@@ -265,6 +272,20 @@ def build_outgoing_adjacency(source_ids: list[int] | None = None) -> dict:
 # 复习时传播
 # ═══════════════════════════════════════════
 
+def _serialize_vector_update(update):
+    from functools import wraps
+
+    @wraps(update)
+    def locked(user_id, *args, **kwargs):
+        redis = _get_redis()
+        if not redis:
+            return update(user_id, *args, **kwargs)
+        with redis.lock(f'memorix:vector-lock:{user_id}', timeout=120, blocking_timeout=5):
+            return update(user_id, *args, **kwargs)
+    return locked
+
+
+@_serialize_vector_update
 def ensure_u_entry(user_id: int, kp_id: int, retrievability: float):
     """确保 KP 在用户 u 向量中有条目。首次出现时用 Weibull R(t) 初始化。"""
     u = get_u_vector(user_id)
@@ -273,6 +294,7 @@ def ensure_u_entry(user_id: int, kp_id: int, retrievability: float):
         set_u_vector(user_id, u)
 
 
+@_serialize_vector_update
 def update_u_on_review(
     user_id: int,
     kp_id: int,
@@ -298,7 +320,7 @@ def update_u_on_review(
         params = get_field_params(institution_id)
         eta = params['eta']
         if eta > 0 and u_i > 0.01:
-            adj_out = build_outgoing_adjacency(source_ids=[kp_id])
+            adj_out = build_outgoing_adjacency(source_ids=[kp_id], institution_id=institution_id)
             for neighbor_kp, w in adj_out.get(kp_id, []):
                 if w <= 0:
                     continue
@@ -314,7 +336,8 @@ def update_u_on_review(
 # 每日扩散
 # ═══════════════════════════════════════════
 
-def diffuse_user(user_id: int, institution_id=None) -> int:
+@_serialize_vector_update
+def diffuse_user(user_id: int, institution_id=None, *, dynamic_edges=None) -> int:
     """
     对单个用户执行一次扩散步（按机构参数）。
 
@@ -345,7 +368,7 @@ def diffuse_user(user_id: int, institution_id=None) -> int:
             except (ValueError, TypeError):
                 pass
 
-    adj_out = build_outgoing_adjacency(source_ids=list(u.keys()))
+    adj_out = build_outgoing_adjacency(source_ids=list(u.keys()), dynamic_edges=dynamic_edges, institution_id=institution_id)
     # Only active sources can contribute to the incoming sum.
     incoming = defaultdict(float)
     for src, neighbors in adj_out.items():
@@ -397,7 +420,9 @@ def diffuse_all_active_users() -> dict:
     if not r:
         return {"error": "Redis unavailable"}
 
-    # 预加载所有机构参数（减少重复查询）
+    dynamic_edges = defaultdict(list)
+    for (src, tgt), weight in _get_dynamic_edges(r, None).items():
+        dynamic_edges[src].append((tgt, weight))
     processed = 0
     skipped = 0
 
@@ -410,7 +435,7 @@ def diffuse_all_active_users() -> dict:
             except (ValueError, IndexError):
                 continue
             inst_id = _resolve_user_institution(uid)
-            count = diffuse_user(uid, institution_id=inst_id)
+            count = diffuse_user(uid, institution_id=inst_id, dynamic_edges=dynamic_edges)
             if count > 0:
                 processed += 1
             else:

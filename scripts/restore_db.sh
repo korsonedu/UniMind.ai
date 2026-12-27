@@ -35,6 +35,15 @@ if [ -f "${BACKUP_FILE}.sha256" ]; then
     fi
 fi
 gzip -t -- "${BACKUP_FILE}"
+if [[ "${BACKUP_FILE}" =~ _([0-9]{8}_[0-9]{6}_[[:alnum:]]+)\.sql\.gz$ ]]; then
+    bundle="$(dirname "${BACKUP_FILE}")/files_${BASH_REMATCH[1]}.tar.gz"
+    if [ -f "$bundle" ] && [ -f "$bundle.sha256" ]; then
+        test "$(shasum -a 256 < "$bundle" | awk '{print $1}')" = "$(awk 'NR == 1 {print $1}' "$bundle.sha256")"
+        echo "已校验配对文件包 $bundle，恢复前另行核对媒体快照。"
+    else
+        echo "警告：未找到同批媒体包或校验文件，本操作只能恢复数据库。" >&2
+    fi
+fi
 
 # .env 提供默认值，调用方指定的连接参数优先。
 if [ -f "${PROJECT_DIR}/backend/.env" ]; then
@@ -146,8 +155,6 @@ ALTER DATABASE :"staged_database" RENAME TO :"target_database";
 SQL
 RESTORE_STAGED=false
 
-psql_restore -d postgres --quiet --set="previous_database=${PREVIOUS_DATABASE}" --file=- <<'SQL'
-DROP DATABASE IF EXISTS :"previous_database";
-SQL
+echo "若目标库原先存在，原库已保留为 ${PREVIOUS_DATABASE}。验收完成前请勿清理。"
 
 echo "[$(date)] 恢复完成!"

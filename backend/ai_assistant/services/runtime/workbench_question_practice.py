@@ -180,23 +180,27 @@ def _evaluate(user, item, answer, reservations, self_correct=None):
 
 def _record_progress(user, item, answer, result):
     progress, _ = ProjectQuestionProgress.objects.get_or_create(user=user, bank_id=item.bank_id, item=item)
+    supplement = (result['grading_method'] == 'self_check' and progress.last_grading_method == 'ungraded'
+                  and progress.last_answer == answer)
     progress.last_answer = answer
     progress.is_correct = result['is_correct']
     progress.last_score = result['score']
     progress.last_feedback = result['feedback']
     progress.last_grading_method = result['grading_method']
-    progress.attempt_count += 1
+    progress.attempt_count += int(not supplement)
     progress.wrong_count += int(result['is_correct'] is False)
     progress.last_answered_at = timezone.now()
     progress.save()
-    return progress
+    return progress, supplement
 
 
-def _lock_bank_for_grades(user, bank_id, items, *, whole_bank=False):
+def _lock_bank_for_grades(user, original, items, *, whole_bank=False):
     # All practice mutations and digitization writes acquire the bank row first.
-    bank = ProjectQuestionBank.objects.select_for_update().filter(pk=bank_id, user=user).first()
+    bank = ProjectQuestionBank.objects.select_for_update().filter(pk=original.pk, user=user).first()
     if bank is None:
         raise NotFound()
+    if bank.metadata.get('progress_version') != original.metadata.get('progress_version'):
+        raise ValidationError('题库进度已重置，请重新作答。')
     expected = {item.pk: item.updated_at for item in items}
     current = bank.items.all() if whole_bank else bank.items.filter(pk__in=expected)
     if dict(current.values_list('pk', 'updated_at')) != expected:
@@ -222,17 +226,17 @@ def _settle(reservations):
             raise DshUnavailable('批改额度预留已失效，请重试。')
 
 
-def grade_question_item(user, item, answer, self_correct=None, *, receipt=None):
+def grade_question_item(user, item, answer, self_correct=None, *, bank, receipt=None):
     from ai_assistant.serializers_workbench_qbank import ProjectQuestionProgressSerializer
 
     with _grading() as reservations:
         result = _evaluate(user, item, answer, reservations, self_correct)
         with transaction.atomic():
-            _lock_bank_for_grades(user, item.bank_id, [item])
-            progress = _record_progress(user, item, answer, result)
+            _lock_bank_for_grades(user, bank, [item])
+            progress, supplement = _record_progress(user, item, answer, result)
             data = {**result, 'explanation': item.explanation, 'progress': ProjectQuestionProgressSerializer(progress).data}
             from core.analytics import record_personal_practice
-            record_personal_practice(user, [{**result, 'answer': answer}], paper=False)
+            record_personal_practice(user, [{**result, 'answer': answer}], paper=False, supplement=supplement)
             complete(receipt, data)
             _settle(reservations)
         return data
@@ -246,6 +250,8 @@ def submit_question_bank_exam(user, bank, answers, duration_seconds, *, receipt=
             raise NotFound()
         prior = bank.exam_attempts.filter(paper=paper).first()
         if prior:
+            if {UUID(row['item_id']): row['answer'] for row in prior.results} != answers:
+                raise ValidationError('本场考试已提交其他答案，请保留草稿并查看原成绩。')
             complete(receipt, {'id': str(prior.pk)})
             return prior
         items = [SimpleNamespace(**row, pk=UUID(row['id'])) for row in paper.items]
@@ -260,11 +266,13 @@ def submit_question_bank_exam(user, bank, answers, duration_seconds, *, receipt=
         with transaction.atomic():
             if paper:
                 bank = ProjectQuestionBank.objects.select_for_update().get(pk=bank.pk, user=user)
+                if not bank.papers.filter(pk=paper.pk).exists():
+                    raise ValidationError('试卷已重置，请重新开考。')
                 current = bank.items.filter(updated_at__lte=paper.created_at).in_bulk()
                 if bank.exam_attempts.filter(paper=paper).exists():
                     raise ValidationError('本场考试已经提交。')
             else:
-                bank = _lock_bank_for_grades(user, bank.pk, items, whole_bank=True)
+                bank = _lock_bank_for_grades(user, bank, items, whole_bank=True)
                 current = by_id
             for item, result in zip(submitted, results):
                 if item.pk in current:

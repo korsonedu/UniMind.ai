@@ -75,6 +75,28 @@ def test_join_is_explicit_idempotent_and_course_scoped(setup_workspace, user, au
     assert auth_client.post(BASE+'join/', data).status_code == 400
 
 
+def test_restore_after_rejoining_with_another_invite(setup_workspace, user, auth_client):
+    from users.workspaces.access import active_course_ids
+    workspace, owner, course, _, invite, admin = setup_workspace
+    workspace.max_students = 1
+    workspace.save()
+    other = Course.objects.create(institution=workspace.institution, module=course.module, title='第二课', is_published=True)
+    WorkspaceCourse.objects.create(workspace=workspace, course=other)
+    new = workspace.invites.create(created_by=owner, name='第二期', expires_on=workspace.service_ends_on,
+        service_ends_on=workspace.service_ends_on, max_uses=1)
+    new.courses.add(other)
+    assert auth_client.post(BASE+'join/', {'code': invite.code}).status_code == 200
+    assert auth_client.post(BASE+'leave/', {'workspace_id': workspace.pk}).status_code == 200
+    row = workspace.departures.get(user=user)
+    assert auth_client.post(BASE+'join/', {'code': new.code}).status_code == 200
+    member = workspace.memberships.get(user=user)
+    assert set(active_course_ids(member)) == {other.pk}
+    assert admin.post(BASE+f'departures/{row.pk}/restore/').status_code == 200
+    assert set(active_course_ids(member)) == {course.pk, other.pk}
+    assert not workspace.departures.exists()
+    assert list(workspace.invites.values_list('used_count', flat=True)) == [1, 1]
+
+
 def test_workspace_name_is_managed_by_its_admin(setup_workspace, user, auth_client):
     workspace, owner, course, link, invite, client = setup_workspace
     payload = {'workspace_id': workspace.pk, 'name': '机构自定学习空间'}

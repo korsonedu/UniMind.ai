@@ -24,14 +24,14 @@ def aggregate_daily_platform_stats():
 
     # ── 用户 ──
     accounts = User.objects.filter(workspace_learner__isnull=True)
-    total_users = accounts.count()
+    total_users = accounts.filter(date_joined__date__lte=yesterday).count()
     new_users = accounts.filter(date_joined__date=yesterday).count()
 
     dau = active_account_ids(yesterday, yesterday).count()
     wau = active_account_ids(yesterday - timedelta(days=6), yesterday).count()
     mau = active_account_ids(yesterday - timedelta(days=29), yesterday).count()
 
-    total_institutions = Workspace.objects.count()
+    total_institutions = Workspace.objects.filter(created_at__date__lte=yesterday).count()
     new_institutions = Workspace.objects.filter(created_at__date=yesterday).count()
     events, sessions = learning_activity(yesterday, yesterday)
     workspace_field = 'user__workspace_learner__workspace_id'
@@ -63,7 +63,7 @@ def aggregate_daily_platform_stats():
     ai_chat_sessions = AIChatMessage.objects.filter(
         bot__is_xiaoyu=True, role='user', timestamp__date=yesterday,
     ).order_by().values('user_id', 'conversation_id').distinct().count()
-    ai_calls_total = AIUsageReservation.objects.filter(status='succeeded', updated_at__date=yesterday).count()
+    ai_calls_total = AIUsageReservation.objects.filter(status='succeeded', conversation_id__isnull=False, updated_at__date=yesterday).count()
 
     # ── 课程 ──
     course_views = (

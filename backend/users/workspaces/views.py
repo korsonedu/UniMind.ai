@@ -87,12 +87,13 @@ def processing_stalled(link):
 def course_row(link, include_content=True):
     course = link.course
     transcript = getattr(course, 'transcript', None)
-    seconds = transcript.segments.aggregate(end=Max('end_time'))['end'] if transcript else None
+    seconds = link.duration_seconds if hasattr(link, 'duration_seconds') else (
+        transcript.segments.aggregate(end=Max('end_time'))['end'] if transcript else None)
     processing_status = 'failed' if processing_stalled(link) else link.processing_status
     ready = bool(transcript and transcript.asr_status == 'completed' and link.processing_status == 'completed'
-                 and link.transcript_revision == transcript.revision)
+                 and link.knowledge and link.transcript_revision == transcript.revision)
     if processing_status == 'completed' and not ready:
-        processing_status = 'failed' if not transcript or transcript.asr_status == 'failed' else 'pending'
+        processing_status = 'failed'
     result = {'id': course.pk, 'title': course.title, 'module': course.module.name if course.module else '',
               'duration': f'{int(seconds) // 60}:{int(seconds) % 60:02d}' if seconds else '待处理',
               'filename': Path(course.video_file.name).name if course.video_file else '',
@@ -134,7 +135,8 @@ def snapshot(user):
     summary = membership_summary(member)
     active = summary['service_active']
     result.update(role=member.role, workspace=summary)
-    links = workspace.course_links.select_related('course__module', 'course__transcript').order_by('course__sort_order', 'id')
+    links = workspace.course_links.select_related('course__module', 'course__transcript').annotate(
+        duration_seconds=Max('course__transcript__segments__end_time')).order_by('course__sort_order', 'id')
     if member.role != 'admin':
         links = links.filter(course_id__in=active_course_ids(member), course__is_published=True)
     elif not active:
@@ -163,10 +165,9 @@ def snapshot(user):
             'state_label': '已停用' if not invite.is_active else '已过期' if invite.expires_on < today else '已领完' if invite.used_count >= invite.max_uses else '可领取'} for invite in workspace.invites.prefetch_related('courses').order_by('-id')]
         totals = workspace.course_links.aggregate(size=Sum('size_bytes'))
         from users.models_learning import AIUsageReservation
-        used = AIUsageReservation.objects.filter(workspace=workspace, status='succeeded').count()
+        used = AIUsageReservation.objects.filter(workspace=workspace, status='succeeded', conversation_id__isnull=False).count()
         result['usage'] = [
-            {'label': '课程处理时长', 'used': round(sum((link.course.transcript.segments.aggregate(end=Max('end_time'))['end'] or 0)
-                for link in links if getattr(link.course, 'transcript', None)) / 60, 1), 'limit': None, 'unit': '分钟'},
+            {'label': '课程处理时长', 'used': round(sum(link.duration_seconds or 0 for link in links) / 60, 1), 'limit': None, 'unit': '分钟'},
             {'label': '学生服务名额', 'used': occupied_seats(workspace).count(), 'limit': workspace.max_students, 'unit': '人'},
             {'label': '学习问答', 'used': used, 'limit': None, 'unit': '次'},
             {'label': '文件存储', 'used': round((totals['size'] or 0) / 1024 ** 3, 3), 'limit': None, 'unit': 'GB'},
@@ -190,6 +191,8 @@ def find_invite(request, lock=False):
             or invite.workspace.service_ends_on < today or invite.service_ends_on < today
             or (not existing and (not invite.is_active or invite.expires_on < today or invite.used_count >= invite.max_uses))):
         raise ValidationError('邀请码无效、已停用、过期或已领完，请联系机构。')
+    if member and member.role != invite.role:
+        raise ValidationError('当前机构身份与邀请码不一致，请使用相同身份的邀请码或联系机构管理员。')
     if member and not member.is_active and member.enrollments.filter(service_ends_on__gte=today).exists():
         raise PermissionDenied('机构学习服务已暂停，请联系机构管理员。')
     return invite
@@ -263,7 +266,6 @@ class JoinView(APIView):
         if not member:
             member = WorkspaceMembership.objects.create(user=request.user, workspace=workspace,
                 role=invite.role, is_current=False)
-            workspace.departures.filter(user=request.user).delete()
         elif not member.is_active:
             member.is_active = True
             member.save(update_fields=['is_active'])
@@ -273,8 +275,18 @@ class JoinView(APIView):
             if member.role == 'student' and occupied_seats(workspace).count() > workspace.max_students:
                 raise ValidationError('机构学生名额已用完，请联系机构。')
             grant.courses.set(invite.courses.all())
-            invite.used_count += 1
-            invite.save(update_fields=['used_count'])
+            today = timezone.localdate()
+            departure = workspace.departures.filter(user=request.user, expires_on__gte=today).first()
+            if departure and any(g[0] == invite.pk and date.fromisoformat(g[1]) >= today for g in departure.grants):
+                departure.grants = [g for g in departure.grants if g[0] != invite.pk and date.fromisoformat(g[1]) >= today]
+                if departure.grants:
+                    departure.expires_on = max(date.fromisoformat(g[1]) for g in departure.grants)
+                    departure.save(update_fields=['grants', 'expires_on'])
+                else:
+                    departure.delete()
+            else:
+                invite.used_count += 1
+                invite.save(update_fields=['used_count'])
             audit(request.user, workspace, 'workspace.join', str(invite.pk))
         WorkspaceMembership.objects.filter(user=request.user, is_current=True).update(is_current=False)
         WorkspaceMembership.objects.filter(pk=member.pk).update(is_current=True)
@@ -316,11 +328,15 @@ class LeaveView(APIView):
         was_current = member.is_current
         audit(request.user, workspace, 'workspace.leave')
         if member.role == 'student' and member.is_active:
-            grants = list(member.enrollments.filter(service_ends_on__gte=timezone.localdate()).prefetch_related('courses'))
+            today = timezone.localdate()
+            pending = workspace.departures.filter(user=member.user, expires_on__gte=today).first()
+            grants = {g[0]: g for g in pending.grants if date.fromisoformat(g[1]) >= today} if pending else {}
+            for grant in member.enrollments.filter(service_ends_on__gte=today).prefetch_related('courses'):
+                grants[grant.invite_id] = [grant.invite_id, grant.service_ends_on.isoformat(), [c.pk for c in grant.courses.all()]]
             if grants:
                 WorkspaceDeparture.objects.update_or_create(user=member.user, workspace=workspace, defaults={
-                    'expires_on': max(g.service_ends_on for g in grants),
-                    'grants': [[g.invite_id, g.service_ends_on.isoformat(), [c.pk for c in g.courses.all()]] for g in grants]})
+                    'expires_on': max(date.fromisoformat(g[1]) for g in grants.values()),
+                    'grants': list(grants.values())})
         member.delete()
         if getattr(request.user, '_selected_workspace_id', None) == workspace.pk:
             request.user._selected_workspace_id = None
@@ -395,14 +411,18 @@ class RestoreMemberView(APIView):
         workspace = Workspace.objects.select_for_update().get(pk=actor.workspace_id)
         today = timezone.localdate()
         row = get_object_or_404(workspace.departures, pk=pk, user__is_active=True, expires_on__gte=today)
-        if occupied_seats(workspace).count() >= workspace.max_students:
-            raise ValidationError('机构学生名额已用完。')
-        member = workspace.memberships.create(user=row.user, role='student', is_current=False)
+        member, _ = workspace.memberships.get_or_create(user=row.user, defaults={'role': 'student', 'is_current': False})
+        if member.role != 'student' or not member.is_active:
+            raise ValidationError('仅可为未暂停的学生恢复课程。')
         for invite_id, expires, courses in row.grants:
             end = date.fromisoformat(expires)
             if end >= today:
-                grant = member.enrollments.create(invite_id=invite_id, service_ends_on=min(end, workspace.service_ends_on))
-                grant.courses.set(Course.objects.filter(pk__in=courses, workspace_content__workspace=workspace))
+                grant, created = member.enrollments.get_or_create(invite_id=invite_id,
+                    defaults={'service_ends_on': min(end, workspace.service_ends_on)})
+                if created:
+                    grant.courses.set(Course.objects.filter(pk__in=courses, workspace_content__workspace=workspace))
+        if occupied_seats(workspace).count() > workspace.max_students:
+            raise ValidationError('机构学生名额已用完。')
         row.delete()
         audit(request.user, workspace, 'workspace.restore', str(member.pk))
         return Response({'id': member.pk})

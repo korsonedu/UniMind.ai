@@ -208,9 +208,9 @@ function saveCandidate() {
 async function reviewTask(action: 'approve' | 'reject') {
   const id = candidateTask.value;
   if (!id) return;
-  await write('pipeline.review', { id, action, confirmed: true, question_indices: selected.value, edited_questions: changes.value });
+  const decision = await write<{status: string; saved: number}>('pipeline.review', { id, action, confirmed: true, question_indices: selected.value, edited_questions: changes.value });
   confirmation.value = undefined; candidates.value = []; candidateTask.value = undefined; changes.value = {}; current.value = undefined;
-  success.value = action === 'approve' ? '所选题目已入库。' : '任务已拒绝。';
+  success.value = decision.status === 'completed' ? `已入库 ${decision.saved} 道题。` : '任务已拒绝。';
   await loadJobs(); stats.value = await props.api('teaching.stats');
 }
 function confirmReview(action: 'approve' | 'reject') {

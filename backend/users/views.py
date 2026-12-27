@@ -68,7 +68,8 @@ class RegisterView(generics.CreateAPIView):
             from rest_framework.exceptions import ValidationError
             raise ValidationError({'error': '密码需包含大写字母和数字'})
 
-        if User.objects.filter(email=email, email_verified=True).exists():
+        if User.objects.filter(email__iexact=email, email_verified=True).exists() or User.objects.filter(
+                email__iexact=email, email_verified=False, is_active=True, password__startswith='!').exists():
             from rest_framework.exceptions import ValidationError
             raise ValidationError({'error': '该邮箱已被注册'})
 
@@ -113,14 +114,7 @@ class UpdateProfileView(generics.UpdateAPIView):
     permission_classes = [permissions.IsAuthenticated]
     def get_object(self):
         return self.request.user
-    
-    def perform_update(self, serializer):
-        if set(serializer.validated_data) == {'preferred_language'}:
-            user = self.request.user
-            user.preferred_language = serializer.validated_data['preferred_language']
-            user.save(update_fields=['preferred_language'])
-        else:
-            serializer.save()
+
 
 def is_native_login_request(request):
     return (request.headers.get('Origin') in settings.CAPACITOR_ALLOWED_ORIGINS
@@ -235,7 +229,10 @@ class LoginByCodeView(APIView):
         if sent_at and timezone.now() > sent_at + datetime.timedelta(minutes=10):
             return Response({'error': '验证码已过期，请重新发送'}, status=status.HTTP_400_BAD_REQUEST)
 
-        user = User.objects.filter(email=email, email_verified=True).first()
+        user = User.objects.filter(email__iexact=email, email_verified=True).first()
+        if not user and User.objects.filter(email__iexact=email, email_verified=False, is_active=True,
+                                            password__startswith='!').exists():
+            return Response({'error': '该邮箱关联待验证的旧账号，请在已登录设备的设置中验证原邮箱，或联系管理员。'}, status=409)
         if not user and request.data.get('agreed_to_terms') is not True:
             return Response({'registration_required': True, 'error': '首次注册需同意用户协议和隐私政策，请使用新版注册页。'}, status=400)
         cache.delete(f"verification_code:{email}")
@@ -357,6 +354,7 @@ class UserDetailView(generics.RetrieveAPIView):
         account = account_user(request.user)
         response.data['email'] = account.email
         response.data['has_password'] = account.has_usable_password()
+        response.data['email_verified'] = account.email_verified
         return response
 
     def get_object(self):
@@ -664,7 +662,7 @@ class AnalyticsExportView(APIView):
         columns = {'papers': '交卷数', 'answered': '已答题', 'graded': '已评题', 'passed': '达标题（60%）',
                    'pending': '待批题', 'failed': '失败题'}
         yield ['日期', '总用户', '新增用户', 'DAU', 'WAU', 'MAU', '总机构', '新增机构', '活跃机构',
-               '诊断完成', 'AI对话', '成功使用次数', '课程首次建档', '首次完课', 'PDF导出（未采集）',
+               '诊断完成', 'AI对话', '成功对话请求数', '课程首次建档', '首次完课', 'PDF导出（未采集）',
                '次日登录留存', '7日登录留存', '30日登录留存',
                *[space + label for space in ('个人', '机构') for label in columns.values()],
                '有效播放人数', '同课跨日回访人数', '当日注册', '截至末日有学习结果', '跨日再次学习',
@@ -764,12 +762,20 @@ class AccountDeleteView(APIView):
                 # 3. 匿名化关联数据
                 # 项目、笔记与 AI 对话历史
                 from ai_assistant.models import (
-                    AIChatMessage, AgentMemory, ActionCardInteraction, ConversationProject,
+                    AIChatMessage, AgentMemory, ActionCardInteraction, Conversation, ConversationProject, DshSubmission,
                     PrismMemory, TaskMemoryState, TaskMemoryObject,
                     UserProfile as AIUserProfile,
                 )
                 from notes.models import HistoricalAgentNoteBinding, Note, Notebook, NoteAISettings, Tag
+                from .models import LearningSession
                 ConversationProject.objects.filter(user=user).delete()
+                from ai_assistant.models import AITrajectory
+                AITrajectory.objects.filter(user=user).delete()
+                Conversation.objects.filter(user=user).delete()
+                DshSubmission.objects.filter(user=user).delete()
+                user.ai_reservations.filter(status='pending').update(status='released')
+                user.ai_reservations.update(response={'deleted': True})
+                LearningSession.objects.filter(user=user).update(question_ids=[], course=None)
                 HistoricalAgentNoteBinding.objects.filter(user=user).delete()
                 Note.objects.filter(user=user).delete()
                 Notebook.objects.filter(user=user).delete()
@@ -916,8 +922,10 @@ class DataExportView(APIView):
             {
                 'question_id': s.question_id,
                 'workspace_id': spaces.get(s.user_id),
-                'status': s.status,
-                'correct_count': s.correct_count,
+                'is_favorite': s.is_favorite,
+                'is_mastered': s.is_mastered,
+                'reps': s.reps,
+                'last_correct': s.last_correct if s.reps else None,
                 'wrong_count': s.wrong_count,
                 'last_review': str(s.last_review) if s.last_review else None,
                 'stability': s.stability,
@@ -1120,7 +1128,14 @@ def _build_report_data(user, date_from=None, date_to=None):
     if date_from and date_to:
         review_logs_qs = review_logs_qs.filter(review_time__range=(date_from, date_to))
 
-    stats = build_learning_stats(user, date_from=date_from, date_to=date_to)
+    stats = build_learning_stats(user)
+    if date_from and date_to:
+        from django.db.models import Q
+        counts = review_logs_qs.aggregate(total=Count('pk'), correct=Count('pk', filter=Q(grade__gte=2)))
+        total, correct = counts['total'], counts['correct']
+        stats.update(total_attempts=total, last_correct_count=correct, wrong_question_count=total - correct,
+                     last_accuracy=round(100 * correct / total, 1) if total else None,
+                     attempted_questions=None if total else 0, has_attempts=bool(total), accuracy_basis='review_events')
 
     # 知识点雷达 — 按 subject 聚合 mastery 平均分
     mastery_qs = (
@@ -1159,14 +1174,8 @@ def _build_report_data(user, date_from=None, date_to=None):
     if date_from and date_to:
         exams_qs = exams_qs.filter(created_at__range=(date_from, date_to))
     exams = exams_qs.order_by('-created_at')[:10]
-    exam_list = [
-        {
-            'id': e.id, 'total_score': e.total_score, 'max_score': e.max_score,
-            'percentage': round(e.total_score / e.max_score * 100, 1) if e.max_score else 0,
-            'created_at': e.created_at.isoformat(),
-        }
-        for e in exams
-    ]
+    from quizzes.services.practice_results import exam_history_summary
+    exam_list = [exam_history_summary(exam) for exam in exams]
 
     return {
         'student': {
@@ -1179,7 +1188,8 @@ def _build_report_data(user, date_from=None, date_to=None):
             'correct_count': stats['last_correct_count'],
             'wrong_count': stats['wrong_question_count'],
             'mastered_count': stats['mastered_question_count'],
-            'accuracy': stats['last_accuracy'] or 0,
+            'accuracy': stats['last_accuracy'] if date_from and date_to else (stats['last_accuracy'] or 0),
+            'accuracy_basis': stats['accuracy_basis'],
             'last_accuracy': stats['last_accuracy'],
             'lifetime_accuracy': stats['lifetime_accuracy'],
             'attempted_questions': stats['attempted_questions'],

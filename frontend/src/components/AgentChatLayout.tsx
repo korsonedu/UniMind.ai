@@ -843,7 +843,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
                               className="flex-1 flex flex-col gap-0.5 text-left min-w-0">
                               <span className="text-[12px] font-medium truncate">{session.label}</span>
                               <span className="text-[10px] text-muted-foreground/50">
-                                {session.messages.length} {t('条消息')}
+                                {session.messageCount ?? session.messages.length} {t('条消息')}
                                 {session.lastTime && ` · ${new Date(session.lastTime).toLocaleDateString(getLocale(), { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}`}
                               </span>
                             </button>
@@ -1027,7 +1027,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
                           className="flex-1 flex flex-col gap-0.5 text-left min-w-0">
                           <span className="text-[11px] font-medium truncate">{session.label}</span>
                           <span className="text-[10px] text-muted-foreground/55">
-                            {session.messages.length} {t('条消息')}
+                            {session.messageCount ?? session.messages.length} {t('条消息')}
                             {session.lastTime && ` · ${new Date(session.lastTime).toLocaleDateString(getLocale(), { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}`}
                           </span>
                         </button>
@@ -1217,7 +1217,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
                           className="flex-1 flex flex-col gap-0.5 text-left min-w-0">
                           <span className="text-[11px] font-medium truncate">{session.label}</span>
                           <span className="text-[10px] text-muted-foreground/55">
-                            {session.messages.length} {t('条消息')}
+                            {session.messageCount ?? session.messages.length} {t('条消息')}
                             {session.lastTime && ` · ${new Date(session.lastTime).toLocaleDateString(getLocale(), { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}`}
                           </span>
                         </button>

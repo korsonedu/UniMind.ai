@@ -482,6 +482,31 @@ def test_authorization_and_project_scoped_sources(auth_client, project, bank):
     assert ProjectQuestionItem.objects.filter(pk=item.pk).exists()
 
 
+def test_answer_keys_wait_for_all_questions_and_retry(auth_client, project, monkeypatch, django_capture_on_commit_callbacks):
+    first = _text_source(project, '甲卷', '第一卷')
+    second = _text_source(project, '乙卷', '答案' + 'X' * 3600, '第二卷')
+    extract = Mock(side_effect=[
+        {'questions': [_question('1', '哪项正确？'), _question('2', '哪项正确？', options=OPTIONS[:2])],
+         'answer_entries': [_entry('2', '其他章节', 'A')]},
+        {'questions': [], 'answer_entries': [_entry('1', '一、单选题', 'B', '乙卷解析')]},
+        AICallError('interrupted'),
+        {'questions': [_question('1', '另一题')], 'answer_entries': []},
+    ])
+    monkeypatch.setattr(AIEngine, 'structured_output', extract)
+    bank_id = _create(auth_client, project, [first, second], django_capture_on_commit_callbacks)
+    url = _url(project, bank_id)
+    partial = auth_client.get(url).json()
+    assert partial['status'] == 'partial' and partial['platform_calls'] == 1
+    assert [q['correct_answer'] for q in partial['items']] == [None, None]
+    with django_capture_on_commit_callbacks(execute=True):
+        assert auth_client.patch(url, {'action': 'retry'}, format='json').status_code == 200
+    done = auth_client.get(url).json()
+    assert done['status'] == 'ready' and extract.call_count == 4
+    assert [q['correct_answer'] for q in done['items']] == [None, None, 'B']
+    assert [q['explanation'] for q in done['items']] == ['', '', '乙卷解析']
+    assert done['platform_calls'] == usage_info(project.user)['used'] == 3
+
+
 def test_partial_retry_keeps_existing_practice(auth_client, project, monkeypatch, django_capture_on_commit_callbacks):
     first, second = [_text_source(project, label, label) for label in ['题目 A', '题目 B']]
     extract = Mock(side_effect=[

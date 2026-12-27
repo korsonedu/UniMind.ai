@@ -193,11 +193,11 @@ def normalize_options(options: Any) -> Dict[str, str]:
     if isinstance(options, list):
         for idx, value in enumerate(options[:4]):
             text = str(value or '').strip()
-            match = re.match(r'^([A-Da-d])[\.、\s:：-]*(.*)$', text)
-            if match:
-                normalized[match.group(1).upper()] = match.group(2).strip()
-            elif idx < 4:
-                normalized[letters[idx]] = text
+            match = re.match(r'^([A-Da-d])[\.、\s:：-]+(.*)$', text)
+            letter = match.group(1).upper() if match else letters[idx]
+            if normalized[letter]:
+                letter = next(key for key in letters if not normalized[key])
+            normalized[letter] = match.group(2).strip() if match else text
         return normalized
 
     return normalized

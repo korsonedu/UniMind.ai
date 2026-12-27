@@ -1,3 +1,4 @@
+import os
 import re
 from django.contrib import admin
 from django.urls import path, include, re_path
@@ -69,6 +70,7 @@ def health_check(request):
     status = 200 if (db_ok and cache_ok) else 503
     return JsonResponse({
         'status': 'ok' if status == 200 else 'degraded',
+        'build': os.environ.get('UNIMIND_BUILD_ID', ''),
         'database': db_ok,
         'cache': cache_ok,
     }, status=status)

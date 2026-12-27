@@ -6,7 +6,7 @@ from rest_framework import serializers
 from courses.models import Course, CourseModule, Album, LearningActivity, VideoTranscript
 from courses.serializers import CourseModuleSerializer
 from quizzes.models import KnowledgePoint
-from .common import content_institution, managed, identity, paginate, delete_files_after_commit
+from .common import content_institution, managed, identity, paginate
 
 
 def module_knowledge_point(module):
@@ -126,10 +126,7 @@ def delete_course(request, data):
     if course.progress_records.exists() or LearningActivity.objects.filter(course=course).exists():
         raise serializers.ValidationError('课程已有学习记录，不能直接删除。')
     try:
-        # Bypass Course.delete(), which removes files before database protection checks.
-        files = [course.video_file, course.cover_image, course.courseware, course.reference_materials]
-        Course.objects.filter(pk=course.pk).delete()
-        delete_files_after_commit(files)
+        course.delete()
     except ProtectedError:
         raise serializers.ValidationError('课程仍有业务引用，暂不能删除。')
     return {'id': data['id'], 'deleted': True}

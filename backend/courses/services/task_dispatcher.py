@@ -7,13 +7,13 @@ from django.conf import settings
 logger = logging.getLogger(__name__)
 
 
-def _start_thread_transcribe(course_id: int, force: bool = False) -> None:
+def _start_thread_transcribe(course_id: int, force: bool = False, expected=None) -> None:
     def _run():
         from courses.models import Course
         from courses.services.ai_course_service import AICourseService
         try:
             course = Course.objects.get(pk=course_id)
-            AICourseService().transcribe_video(course, force=force)
+            AICourseService().transcribe_video(course, force=force, expected=expected)
         except Exception as e:
             logger.exception("Threaded transcription failed for course %s", course_id)
 
@@ -44,9 +44,14 @@ def _has_active_celery_worker(timeout: float = 1.0) -> bool:
 
 
 def dispatch_transcription(course_id: int, force: bool = False) -> None:
+    from courses.models import VideoTranscript
+    transcript, _ = VideoTranscript.objects.get_or_create(course_id=course_id)
+    if force and transcript.asr_status != 'pending':
+        return
+    expected = [transcript.pk, transcript.revision]
     use_celery = bool(getattr(settings, "COURSE_AI_USE_CELERY", False))
     if not use_celery:
-        _start_thread_transcribe(course_id, force=force)
+        _start_thread_transcribe(course_id, force=force, expected=expected)
         return
 
     # 生产环境不允许静默回退到 daemon 线程（部署重启会丢任务）。
@@ -55,7 +60,7 @@ def dispatch_transcription(course_id: int, force: bool = False) -> None:
     from courses.tasks import transcribe_course_task
 
     try:
-        transcribe_course_task.delay(course_id, force=force)
+        transcribe_course_task.delay(course_id, force=force, expected=expected)
     except Exception as exc:
         logger.error(
             "Celery dispatch transcribe failed for course %s: %s",

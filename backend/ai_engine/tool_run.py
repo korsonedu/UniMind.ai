@@ -439,7 +439,9 @@ class ToolRunCoordinator:
         try:
             return future.result(timeout=timeout)
         except FutureTimeoutError as exc:
-            future.cancel()
+            if not future.cancel() and call.name not in self.read_only_tools:
+                # A running write cannot be cancelled. Resolve it before allowing a retry.
+                return future.result()
             raise TimeoutError('Tool execution timed out') from exc
         finally:
             executor.shutdown(wait=False, cancel_futures=True)
@@ -519,7 +521,7 @@ class ToolRunCoordinator:
             self._terminal_call_ids.add(call.call_id)
         if error:
             # Generated artifacts and programs need their structured execution diagnostics.
-            if not instruction and call.name not in {'build_learning_experiment', 'compose_learning_component', 'register_session_tool'}:
+            if not instruction and call.name not in {'project_file', 'build_learning_experiment', 'compose_learning_component', 'register_session_tool'}:
                 result = self._error_result(error)
             self._emit(
                 call,

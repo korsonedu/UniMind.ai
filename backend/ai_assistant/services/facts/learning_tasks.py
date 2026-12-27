@@ -32,6 +32,11 @@ def available_project_tasks(project):
         return tasks
     events = project.learning_events.filter(kind='task', request_key__isnull=False)
     hidden = []
+    for raw in events.filter(message__isnull=True).values_list('content__task_id', flat=True):
+        try:
+            hidden.append(UUID(raw))
+        except (TypeError, ValueError, AttributeError):
+            continue
     for raw, (status, response) in message_receipts(project.user_id, events, key='content__task_id').items():
         try:
             task_id = UUID(raw)
@@ -165,7 +170,7 @@ def create_task(project, arguments, *, prepare=False, pending_message_id=None):
     if data['purpose'] == 'recheck' and source:
         prompts = {task_prompt_hash(snapshot) for snapshot in snapshots.values()}
         if definition:
-            prompts.add(task_prompt_hash({'text': definition['prompt']}))
+            prompts.add(task_prompt_hash({'text': definition['prompt'], 'options': definition.get('options')}))
         if prompts.intersection(task_prompt_hash(snapshot) for snapshot in source.question_snapshot.values()):
             raise ValidationError('再次检验请准备不同的题目，不能重复原任务。')
     task = ProjectLearningTask(project=project, knowledge_version=version,
@@ -264,7 +269,7 @@ def sync_exam_task_result(result_id):
         logger.exception('Learning task result sync failed for result=%s', result_id)
 
 
-def task_data(task, *, sync_results=True, scope=None):
+def task_data(task, *, sync_results=False, scope=None):
     authorized = has_learning_feature(_current_user(task.project), 'quiz.exam')
     exam = task.exam if task.exam_id else None
     owned_exam = exam is None or exam.user_id == task.project.user_id

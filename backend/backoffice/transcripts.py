@@ -3,7 +3,7 @@ from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import serializers
 
-from courses.models import Course, TranscriptSegment, VideoTranscript
+from courses.models import Course, CourseOutline, TranscriptSegment, VideoTranscript
 from .common import managed, identity
 
 MAX_SEGMENTS = 2000
@@ -87,7 +87,7 @@ def save_transcript(request, data):
     transcript = VideoTranscript.objects.select_for_update().filter(course=course).first()
     if not transcript:
         raise serializers.ValidationError('该课程暂无字幕，无法保存。')
-    if transcript.asr_status in {'pending', 'processing'}:
+    if transcript.busy:
         raise serializers.ValidationError('字幕正在重新识别，请稍后再保存。')
     if transcript.revision != revision:
         raise serializers.ValidationError('字幕已被其他人更新，请刷新后重试')
@@ -97,6 +97,8 @@ def save_transcript(request, data):
     by_id = {segment.pk: segment for segment in segments}
     for segment_id, text in updates.items():
         by_id[segment_id].text = text
+    if not any(segment.text.strip() for segment in segments):
+        raise serializers.ValidationError('讲稿正文不能为空。')
     if updates:
         TranscriptSegment.objects.bulk_update([by_id[segment_id] for segment_id in updates], ['text'])
 
@@ -111,6 +113,9 @@ def save_transcript(request, data):
     transcript.updated_at = now
     transcript.save(update_fields=['full_text', 'asr_status', 'error_message', 'is_manually_edited',
                                    'manual_edited_at', 'manual_edited_by', 'revision', 'updated_at'])
+    CourseOutline.objects.filter(course=course).delete()
+    from courses.services.task_dispatcher import dispatch_outline_generation
+    transaction.on_commit(lambda: dispatch_outline_generation(course.pk), robust=True)
     return {'id': course.pk, 'updated': len(updates), 'revision': transcript.revision,
             'manual_edited_at': transcript.manual_edited_at}
 
@@ -120,7 +125,7 @@ def retranscribe_course(request, data):
     if not course.video_file:
         raise serializers.ValidationError('请先上传视频。')
     transcript, _ = VideoTranscript.objects.select_for_update().get_or_create(course=course)
-    if transcript.asr_status == 'processing':
+    if transcript.asr_status == 'processing' and transcript.busy:
         raise serializers.ValidationError('字幕正在识别中，请稍后再试。')
     course.is_published = False
     course.save(update_fields=['is_published', 'updated_at'])
@@ -132,7 +137,7 @@ def retranscribe_course(request, data):
         try:
             dispatch_transcription(course.pk, force=True)
         except Exception:
-            VideoTranscript.objects.filter(course=course, asr_status='pending').update(
+            VideoTranscript.objects.filter(pk=transcript.pk, revision=transcript.revision, asr_status='pending').update(
                 asr_status='failed', error_message='转写任务提交失败，请重试。', updated_at=timezone.now())
             raise
 

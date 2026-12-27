@@ -149,7 +149,7 @@ def append(user, candidate, question):
     fact, created = AgentMemory.objects.get_or_create(user=user, memory_type=memory_type, key=key,
         defaults={'value': value, 'source': 'dsh', 'confidence': confidence, 'evidence': evidence,
                   'source_conversation_id': str(question.conversation_id)})
-    if not fact.is_active:
+    if not fact.is_active or fact.source == 'manual':
         return 0
     if not TaskMemoryObject.objects.filter(owner=user, fact=fact, kind='fact_base').exists():
         baseline = None if created else {'value': fact.value, 'confidence': fact.confidence,
@@ -170,7 +170,14 @@ def current(user, *, project=None, now=None, include_inactive=False):
         .select_related('question__user', 'question__bot'))
     # A project-only slot has no global fallback, even when read from another project.
     managed = {obj.fact_id for obj in objects if obj.kind == 'fact_base'}
-    conversations = {str(cid): pid for cid, pid in Conversation.objects.filter(user=user).values_list('conversation_id', 'project_id')}
+    from ai_assistant.services.state.prism.prism_access import accessible_ids
+    permitted = accessible_ids(user, (obj.question for obj in objects))
+    by_fact = {}
+    for obj in objects:
+        by_fact.setdefault(obj.fact_id, []).append(obj)
+    conversation_ids = {obj.question.conversation_id for obj in objects if obj.question}
+    conversations = {str(cid): pid for cid, pid in Conversation.objects.filter(
+        user=user, conversation_id__in=conversation_ids).values_list('conversation_id', 'project_id')}
     items, conflicts, unavailable, provenance = [], [], [], []
     for row in rows:
         fields = {key: getattr(row, key) for key in ['id', 'memory_type', 'key', 'value', 'source', 'confidence', 'updated_at']}
@@ -178,9 +185,7 @@ def current(user, *, project=None, now=None, include_inactive=False):
             items.append(fields)
             continue
         claims = []
-        for obj in objects:
-            if obj.fact_id != row.pk:
-                continue
+        for obj in by_fact.get(row.pk, ()):
             if obj.kind == 'fact_base':
                 base = obj.value['baseline']
                 if base:
@@ -188,7 +193,7 @@ def current(user, *, project=None, now=None, include_inactive=False):
                         'event_at': _time(base['event_at']), 'valid_from': _time(base['event_at']),
                         'identity': obj.digest, 'source_message_id': None})
                 continue
-            if (not obj.question or not accessible(obj.question)
+            if (obj.question_id not in permitted
                     or str(obj.question.conversation_id) not in conversations
                     or obj.project_id is not None and conversations[str(obj.question.conversation_id)] != obj.project_id
                     or obj.value['evidence'] not in ' '.join(obj.question.content.split())):

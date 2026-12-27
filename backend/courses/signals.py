@@ -1,4 +1,5 @@
 import logging
+from django.db import transaction
 from django.db.models.signals import post_delete
 from django.dispatch import receiver
 
@@ -18,6 +19,12 @@ def _get_file_size(field) -> int:
 @receiver(post_delete, sender='courses.Course')
 def _on_course_deleted(sender, instance, **kwargs):
     """课程删除时递减机构存储用量。"""
+    using = kwargs['using']
+    for field in ('video_file', 'cover_image', 'courseware', 'reference_materials'):
+        file = getattr(instance, field)
+        if file:
+            transaction.on_commit(lambda f=file: sender._delete_unused_file(f.storage, f.name, using),
+                                  using=using, robust=True)
     inst = instance.institution
     if not inst:
         return

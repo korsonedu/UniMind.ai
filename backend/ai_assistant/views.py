@@ -252,7 +252,7 @@ def _process_ai_chat(user, bot, user_message, pending_msg_id, conversation_id=No
             from ai_assistant.services.trajectory_recorder import record_trajectory
             all_msgs = history_msgs + [
                 {'role': 'user', 'content': user_message},
-                {'role': 'assistant', 'content': ai_content if 'ai_content' in dir() else ''},
+                {'role': 'assistant', 'content': ai_content if 'ai_content' in dir() else '', 'message_id': pending_msg_id},
             ]
             if not getattr(tool_executor, '_prism_clarification', False):
                 record_trajectory(
@@ -426,6 +426,36 @@ class ConversationListView(generics.ListAPIView):
 
 
 class AIChatListView(generics.ListAPIView):
+    def list(self, request, *args, **kwargs):
+        if request.query_params.get('summary') != '1':
+            return super().list(request, *args, **kwargs)
+        from django.db.models import Count, Max, Min, Q
+        from django.db.models.functions import Substr
+        messages = self.get_queryset().order_by().exclude(content='[Thinking...]')
+        if term := request.query_params.get('search', '').strip():
+            return Response(list(messages.filter(content__icontains=term).values_list(
+                'conversation_id', flat=True).distinct()))
+        rows = list(messages.values('conversation_id').annotate(
+            count=Count('pk'), first=Min('pk', filter=Q(role='user')), last=Max('timestamp'),
+            teaching=Count('pk', filter=Q(role='assistant', metadata__has_key='ulp')),
+        ).order_by('last', 'conversation_id'))
+        previews = dict(messages.filter(pk__in=[row['first'] for row in rows if row['first']]).values_list(
+            'pk', Substr('content', 1, 31)))
+        details = {row.conversation_id: row for row in Conversation.objects.filter(
+            user=request.user, conversation_id__in=[item['conversation_id'] for item in rows]
+        ).only('conversation_id', 'title', 'project_id', 'is_pinned')}
+        summaries = []
+        for row in rows:
+            conversation = details.get(row['conversation_id'])
+            summaries.append({
+                'conversation_id': row['conversation_id'], 'role': 'user', 'timestamp': row['last'],
+                'content': previews.get(row['first'], ''), 'message_count': row['count'],
+                'has_teaching': bool(row['teaching']), 'conversation_title': conversation.title if conversation else '',
+                'conversation_pinned': bool(conversation and conversation.is_pinned),
+                'conversation_project': conversation.project_id if conversation else None,
+            })
+        return Response(summaries)
+
     serializer_class = AIChatMessageSerializer
     permission_classes = [IsMember]
     def get_queryset(self):
@@ -455,9 +485,11 @@ class AIChatListView(generics.ListAPIView):
             project_ids = Conversation.objects.filter(user=self.request.user, project__isnull=False).values('conversation_id')
             qs = qs.filter(~Q(metadata__has_key='course_context') | Q(conversation_id__in=project_ids))
 
+        if self.request.query_params.get('summary') == '1':
+            return qs
         # 注解 conversation_title
         title_subquery = Conversation.objects.filter(
-            conversation_id=OuterRef('conversation_id'),
+            user=self.request.user, conversation_id=OuterRef('conversation_id'),
         ).values('title')[:1]
         qs = qs.annotate(_conversation_title=Subquery(title_subquery))
         project_subquery = Conversation.objects.filter(user=self.request.user, conversation_id=OuterRef('conversation_id')).values('project_id')[:1]
@@ -971,7 +1003,7 @@ class AIChatStreamView(APIView):
                     from ai_assistant.services.trajectory_recorder import record_trajectory
                     all_msgs = history_msgs + [
                         {'role': 'user', 'content': user_message},
-                        {'role': 'assistant', 'content': ai_content},
+                        {'role': 'assistant', 'content': ai_content, 'message_id': pending_msg.pk},
                     ]
                     if not getattr(tool_executor, '_prism_clarification', False):
                         record_trajectory(

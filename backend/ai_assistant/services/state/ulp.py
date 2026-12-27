@@ -225,7 +225,7 @@ def teaching_state(project, build_id):
         if b in blocks[a]['children']:
             bridges[pk] = {'id': pk, 'from': a, 'to': b, 'title': blocks[b]['title'], 'use': reason}
     version = graph.get('version_id') if aligned else None
-    scope = f'ulp-live:{build.pk}:{build.version}'
+    scope = f"ulp-live:{build.pk}:{build.checkpoint.get('teaching_version', build.version)}"
     events = teaching_events(project, scope)
     recent = list(events.reverse()[:12])
     reviews = {}
@@ -278,7 +278,7 @@ def teaching_progress(project, build_id, deadline):
                                                  status__in=['COMPLETED', 'STREAMING']).first()
     if not build:
         return {}
-    unit = f'ulp-live:{build.pk}:{build.version}'
+    unit = f"ulp-live:{build.pk}:{build.checkpoint.get('teaching_version', build.version)}"
     events = teaching_events(project, unit)
     if not events.exists():
         return {}
@@ -299,6 +299,8 @@ def teaching_progress(project, build_id, deadline):
         progress.setdefault(shown, {'status': 'exploring'})
         if result:
             stage = progress.setdefault(answered, {'status': 'exploring'})
+            if build.is_interest_learning:
+                stage['status'] = 'explored'
             stage.setdefault('ulp', 'practice')
             # Keep the displayed result and its source together across subsequent hints.
             if result in ('progress', 'gap') and condition == 'no_in_app_hint' and (checked or review_at):

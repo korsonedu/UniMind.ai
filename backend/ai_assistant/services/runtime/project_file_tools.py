@@ -100,6 +100,9 @@ class DocumentDraft:
             return {'error': '表格需要包含列数相同的各行。'}
         if action == 'create_document':
             if self.data:
+                digest = sha256(json.dumps(blocks, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+                if blocks and self.data['parts'][:1] != [digest]:
+                    return {'error': '同名草稿的起始正文不同，请核对草稿后续写。', **self.progress()}
                 return self.progress()
             self.data = {'path': path, 'parts': [], 'blocks': []}
         elif not self.data:

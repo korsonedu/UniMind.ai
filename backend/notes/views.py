@@ -1,5 +1,5 @@
 from django.db import transaction
-from django.db.models import F, Q
+from django.db.models import F, Prefetch, Q
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import generics, serializers, status
@@ -14,7 +14,7 @@ from .access import accessible_bot, notebook_ids
 from .awareness import after_note_save, enqueue, xiaoyu_bot
 from .exports import export_note, export_notebook
 from .links import index_links
-from .models import ConversationNoteReference, Note, Notebook, Tag, NoteAISettings, NoteUnderstanding
+from .models import ConversationNoteReference, Note, Notebook, NoteLink, Tag, NoteAISettings, NoteUnderstanding
 from .serializers import NoteSerializer, NotebookSerializer
 
 
@@ -79,7 +79,10 @@ class NoteListView(PrivateNotesView, generics.ListCreateAPIView):
             qs = qs.filter(tags__user=self.request.user, tags__name=params['tag'])
         if params.get('favorite') in ('1', 'true'):
             qs = qs.filter(is_favorite=True)
-        return qs.prefetch_related('tags').distinct()
+        links = NoteLink.objects.filter(source__user=self.request.user, source__deleted_at__isnull=True
+                                        ).select_related('source').order_by('-source__updated_at', '-source_id')
+        return qs.prefetch_related('tags', Prefetch('incoming_links', queryset=links,
+                                                    to_attr='visible_backlinks')).distinct()
 
     @transaction.atomic
     def perform_create(self, serializer):
@@ -100,13 +103,17 @@ class CourseReplyNoteView(PrivateNotesView, APIView):
             raise serializers.ValidationError('请等待课程回答完成后再保存。')
         course = get_object_or_404(visible_courses(request), pk=context['course_id'])
         if note_id := message.metadata.get('saved_note_id'):
-            note = get_object_or_404(Note, pk=note_id, user=request.user, deleted_at__isnull=True)
-            return Response(NoteSerializer(note, context={'request': request}).data)
-        question = AIChatMessage.objects.filter(user=request.user, bot=message.bot,
-            conversation_id=message.conversation_id, role='user', id__lt=message.pk,
-            metadata__course_context__course_id=course.pk).order_by('-id').first()
-        if question is None:
-            raise serializers.ValidationError('没有找到这条回答对应的课程提问。')
+            note = Note.objects.filter(pk=note_id, user=request.user).first()
+            if note and note.deleted_at:
+                raise NotFound('笔记在回收站中，请先恢复。')
+            if note:
+                return Response(NoteSerializer(note, context={'request': request}).data)
+        previous = AIChatMessage.objects.filter(user=request.user, bot=message.bot,
+            conversation_id=message.conversation_id, id__lt=message.pk)
+        question_id = (message.metadata.get('learning_turn') or {}).get('message_id')
+        if not question_id:
+            question_id = previous.order_by('-id').values_list('pk', flat=True).first()
+        question = previous.filter(pk=question_id, role='user', metadata__course_context__course_id=course.pk).first()
 
         def clock(seconds):
             seconds = int(seconds)
@@ -117,7 +124,8 @@ class CourseReplyNoteView(PrivateNotesView, APIView):
         content = (f'{ui_text("课程：")}{context["course_title"]}\n\n'
             f'{ui_text("提问位置：")}[{clock(position)}](/course/{course.pk}?t={position:g})\n\n'
             f'{ui_text("讲稿参考：")}[{clock(start)}–{clock(end)}](/course/{course.pk}?t={start:g})\n\n'
-            f'## {ui_text("问题")}\n\n{question.content}\n\n## {ui_text("小宇讲解")}\n\n{message.content}')
+            + (f'## {ui_text("问题")}\n\n{question.content}\n\n' if question else '')
+            + f'## {ui_text("小宇讲解")}\n\n{message.content}')
         serializer = NoteSerializer(data={'title': f'{context["course_title"]} · {clock(position)}',
             'content': content}, context={'request': request})
         serializer.is_valid(raise_exception=True)
@@ -164,6 +172,10 @@ class NoteDetailView(PrivateNotesView, generics.RetrieveAPIView):
         if request.query_params.get('permanent') == '1':
             if note.deleted_at is None:
                 raise serializers.ValidationError('只能永久删除回收站中的笔记。')
+            for message in AIChatMessage.objects.select_for_update().filter(
+                    user=request.user, metadata__saved_note_id=note.pk):
+                message.metadata.pop('saved_note_id', None)
+                message.save(update_fields=['metadata'])
             note.delete()
         else:
             Note.objects.filter(pk=note.pk, deleted_at__isnull=True).update(

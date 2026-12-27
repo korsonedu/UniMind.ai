@@ -382,12 +382,13 @@ class ProjectSourceDetailView(ProjectSourceView):
             retry = data.pop('action', None) == 'retry'
             if retry:
                 self.require_personal_space()
-                data.update(status=ProjectSource.Status.PENDING, error_message='')
+                data.update(status=ProjectSource.Status.PENDING, error_message='',
+                            metadata={k: v for k, v in source.metadata.items() if k != 'auto_requeued'})
             if 'title' in data and source.source_type in (ProjectSource.Type.WEB_URL, ProjectSource.Type.EXTERNAL_VIDEO):
-                data['metadata'] = {**source.metadata, 'title': data['title']}
+                data['metadata'] = {**data.get('metadata', source.metadata), 'title': data['title']}
             # updated_at identifies the active ingestion attempt until it publishes.
             fields = list(data)
-            if retry or source.status != ProjectSource.Status.PROCESSING:
+            if retry or ('title' in data and data['title'] != source.title and source.status != ProjectSource.Status.PROCESSING):
                 fields.append('updated_at')
             for field, value in data.items():
                 setattr(source, field, value)
@@ -418,7 +419,8 @@ class ProjectSourceBatchSelectView(ProjectSourceView):
             updated = affected.update(
                 is_selected=data['is_selected'],
                 updated_at=Case(
-                    When(status=ProjectSource.Status.PROCESSING, then=F('updated_at')), default=Now(),
+                    When(Q(status=ProjectSource.Status.PROCESSING) | Q(is_selected=data['is_selected']),
+                         then=F('updated_at')), default=Now(),
                 ),
             )
             if source_ids is not None and updated != len(set(source_ids)):

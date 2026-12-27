@@ -66,6 +66,8 @@ export interface Message {
   feedback?: boolean | null;  // 用户反馈：true=赞 false=踩 null=未评价
   conversation_id?: string;
   conversation_title?: string;
+  message_count?: number;
+  has_teaching?: boolean;
   conversation_project?: number | null;
   conversation_pinned?: boolean;
   metadata?: Record<string, unknown> & { card_reply?: CardReply; visual?: VisualData; all_visuals?: VisualData[]; ulp?: TeachingMarker };
@@ -77,6 +79,8 @@ export interface ConversationSession {
   label: string;
   title?: string;
   messages: Message[];
+  messageCount?: number;
+  hasTeaching?: boolean;
   lastTime: string;
   conversationId?: string;
   projectId?: number | null;
@@ -315,7 +319,7 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
       const firstUser = msgs.find(m => m.role === 'user');
       const label = title || (firstUser ? firstUser.content.slice(0, 30) + (firstUser.content.length > 30 ? '...' : '') : t('对话'));
       const lastMsg = msgs[msgs.length - 1];
-      return { id: sessionIdsRef.current.get(key)!, label, title, messages: msgs, lastTime: lastMsg.timestamp || '', conversationId: lastMsg.conversation_id, projectId: metadata?.project_id !== undefined ? metadata.project_id : lastMsg.conversation_project ?? null, isPinned: metadata?.is_pinned ?? msgs.some(message => message.conversation_pinned), learningActivity: metadata?.learning_activity };
+      return { id: sessionIdsRef.current.get(key)!, label, title, messages: lastMsg.message_count ? [] : msgs, messageCount: lastMsg.message_count, hasTeaching: lastMsg.has_teaching, lastTime: lastMsg.timestamp || '', conversationId: lastMsg.conversation_id, projectId: metadata?.project_id !== undefined ? metadata.project_id : lastMsg.conversation_project ?? null, isPinned: metadata?.is_pinned ?? msgs.some(message => message.conversation_pinned), learningActivity: metadata?.learning_activity };
     }).sort((a, b) => (Date.parse(a.lastTime) || 0) - (Date.parse(b.lastTime) || 0));
   }, []);
 
@@ -331,6 +335,8 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
       title: row.title,
       isPinned: row.is_pinned,
       messages: session?.messages ?? [],
+      messageCount: session?.messageCount,
+      hasTeaching: session?.hasTeaching,
       lastTime: session?.lastTime || row.updated_at,
       learningActivity: row.learning_activity,
     };
@@ -338,15 +344,24 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
 
   const fetchHistorySessions = useCallback(async (botId: number, config?: { timeout?: number }) => {
     const [history, blockConversations] = await Promise.all([
-      api.get<Message[]>('/ai/history/', { ...config, params: { bot_id: botId, course_id: options.courseId } }),
+      api.get<Message[]>('/ai/history/', { ...config, params: { bot_id: botId, course_id: options.courseId, summary: 1 } }),
       options.enableProjects
         ? api.get<BlockConversationMetadata[]>('/ai/conversations/', { ...config, params: { bot_id: botId, block_bound: 1 } })
         : null,
     ]);
+    if (userId && options.recoverDrafts !== false) {
+      const saved = readRecovery(recoveryScope(userId, botId) + (options.courseId ? `:course:${options.courseId}` : ''));
+      const id = options.enableProjects ? xiaoYuStartupId(saved) : saved.lastConversationId;
+      const index = history.data.findIndex(row => row.message_count && row.conversation_id === id && !row.conversation_project);
+      if (id && index >= 0) {
+        const { data } = await api.get<Message[]>('/ai/history/', { ...config, params: { bot_id: botId, course_id: options.courseId, conversation_id: id } });
+        history.data = history.data.filter((_, i) => i !== index).concat(data);
+      }
+    }
     const messages = restoreVisualSteps(history.data.filter(message => message.content !== '[Thinking...]')
       .map(message => ({ ...message, visible: true })));
     return { messages, blockConversations: blockConversations?.data ?? [] };
-  }, [options.courseId, options.enableProjects]);
+  }, [options.courseId, options.enableProjects, options.recoverDrafts, userId]);
 
   const groupHistorySessions = useCallback(({ messages, blockConversations }: Awaited<ReturnType<typeof fetchHistorySessions>>) => {
     const grouped = groupIntoSessions(messages);
@@ -514,7 +529,21 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
 
   // ── Session management ──
 
-  const handleLoadSession = useCallback((session: ConversationSession, initial = false, preferRemote = false) => {
+  const handleLoadSession = useCallback(async (session: ConversationSession, initial = false, preferRemote = false) => {
+    const version = ++selectionVersionRef.current;
+    if (session.conversationId && session.messageCount && !session.messages.length && !messageBuffersRef.current.get(session.conversationId)?.length) {
+      const epoch = recoveryEpochRef.current;
+      try {
+        const { data } = await api.get<Message[]>('/ai/history/', { params: { bot_id: bot?.id, course_id: options.courseId, conversation_id: session.conversationId } });
+        if (epoch !== recoveryEpochRef.current || version !== selectionVersionRef.current || userId !== useAuthStore.getState().user?.id) return;
+        session = { ...session, messages: restoreVisualSteps(data.filter(row => row.content !== '[Thinking...]')), messageCount: undefined };
+        setSessions(rows => rows.map(row => row.id === session.id ? session : row));
+        preferRemote = true;
+      } catch {
+        if (version === selectionVersionRef.current) toast.error(t('对话加载失败，请重试。'));
+        return;
+      }
+    }
     if (!initial) messageBuffersRef.current.set(conversationIdRef.current, messagesRef.current);
     const id = session.conversationId || session.messages.find(message => message.conversation_id)?.conversation_id || crypto.randomUUID();
     setConversationId(id);
@@ -528,7 +557,7 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
     setActiveSessionId(session.id);
     setProjectId(session.projectId ?? null);
     setSessionOpen(false);
-  }, [setConversationId, setProjectId]);
+  }, [setConversationId, setProjectId, bot?.id, userId, options.courseId]);
 
   const handleRefreshSessions = useCallback(async () => {
     if (!bot) return;

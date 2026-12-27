@@ -36,10 +36,10 @@ def quiz_metrics(start, end):
         graded = [r for r in rows if r.get('score') is not None and r.get('max_score')]
         metrics[day, False].update(papers=1, answered=len(rows), graded=len(graded),
             passed=sum(r['score'] >= r['max_score'] * .6 for r in graded))
-    for day, counts in AnalyticsEvent.objects.filter(event_type='personal_practice',
+    for day, org, counts in AnalyticsEvent.objects.filter(event_type='personal_practice',
             created_at__date__range=(start, end)).annotate(day=TruncDate('created_at')).values_list(
-            'day', 'properties').iterator():
-        metrics[day, False].update(counts)
+            'day', 'user__workspace_learner__workspace_id', 'properties').iterator():
+        metrics[day, bool(org)].update(counts)
     return metrics
 
 
