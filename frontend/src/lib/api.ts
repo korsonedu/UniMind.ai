@@ -273,7 +273,8 @@ api.interceptors.response.use(
         }
       }
       localStorage.removeItem(spaceStorageKey('auth-storage'));
-      window.dispatchEvent(new Event('auth:logout'));
+      // RootRedirect clears the cache after React Query has delivered the 401.
+      if (!error.config.rootIdentity) window.dispatchEvent(new Event('auth:logout'));
       if (isNativePlatform()) {
         // Let the queued Preferences removal finish before a full-page redirect.
         const { flushNativeToken } = await import('@/store/useAuthStore');

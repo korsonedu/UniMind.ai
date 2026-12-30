@@ -160,7 +160,10 @@ const RootRedirect = () => {
 
   const { data: userData, isLoading, isFetched, isError, error, refetch } = useQuery({
     queryKey: queryKeys.user.me,
-    queryFn: ({ signal }) => api.get('/users/me/', { signal }).then(r => r.data),
+    queryFn: ({ signal }) => {
+      const config = { signal, rootIdentity: !isNativePlatform() && !window.unimindDesktop };
+      return api.get('/users/me/', config).then(r => r.data);
+    },
     enabled: hasHydrated && (!isNativePlatform() || !!nativeToken),
     networkMode: 'always',
     retry: false,
@@ -186,6 +189,10 @@ const RootRedirect = () => {
     if (!isError || temporaryWebError) return;
     if (keepNativeSession(isNativePlatform(), !!storeUser, !!nativeToken, status)) return;
     const desktop = window.unimindDesktop;
+    if (status === 401 && !isNativePlatform() && !desktop) {
+      window.dispatchEvent(new Event('auth:logout'));
+      return;
+    }
     if (status === 401 || !desktop || !storeUser) {
       logout({ preserveDesktop: true });
       return;
