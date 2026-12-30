@@ -320,7 +320,8 @@ export function LearningPathCanvas({ workspace, messages, conversationId, onOpen
   const history = useQuery({
     queryKey: ['learning-history', userId, project?.project_id, project?.revision],
     enabled: !!project && view.kind === 'report' && sidebar.visible,
-    queryFn: ({ signal }) => api.get<{ id: number; created_at: string; plan?: LearningPlan; reflection?: string; goal?: string; outcome?: string }[]>(
+    queryFn: ({ signal }) => api.get<{ id: number; created_at: string; plan?: LearningPlan; reflection?: string; goal?: string; outcome?: string;
+      excluded: boolean; summary?: { stages: { title: string; score: number | null; max_score: number | null }[] } }[]>(
       '/ai/projects/' + project!.project_id + '/learning/?history=plans', { signal }).then(response => response.data),
   });
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
@@ -588,9 +589,17 @@ export function LearningPathCanvas({ workspace, messages, conversationId, onOpen
               <button disabled={busy} className="um-agent-button">{t('保存我的判断')}</button>
             </form>
             {history.isError && <button onClick={() => void history.refetch()}>{t('重新读取历史记录')}</button>}
-            {history.data?.map(row => (row.reflection || row.outcome) && <p key={row.id}>
-              {new Date(row.created_at).toLocaleDateString(locale)} · {row.goal} · {row.reflection || t(row.outcome === 'achieved' ? '已达成目标' : '提前结束')}
-            </p>)}
+            {history.data?.map(row => (row.reflection || row.summary) && <div key={row.id}>
+              <p>{new Date(row.created_at).toLocaleDateString(locale)} · {row.goal} · {row.reflection ||
+                t(row.outcome === 'achieved' ? '已达成目标' : row.outcome === 'ended' ? '提前结束' : '已结项')}</p>
+              {row.summary && <details><summary>{t('查看结项时的记录')}</summary>
+                {row.summary.stages.map((stage, index) => <p key={index}>{stage.title} · {stage.score == null
+                  ? t('暂无评分') : stage.score + '/' + stage.max_score}</p>)}
+                {row.outcome !== 'ended' && <button className="um-agent-button" disabled={busy}
+                  onClick={() => void act('recall', { outcome_id: row.id, excluded: !row.excluded })}>
+                  {t(row.excluded ? '允许新项目参考这条成果' : '新项目不再参考这条成果')}</button>}
+              </details>}
+            </div>)}
           </section>
           <section className="um-path-block"><h3>{t('系统判断与作答依据')}</h3>
             {project.feedback && <p>{project.feedback}</p>}
@@ -604,7 +613,7 @@ export function LearningPathCanvas({ workspace, messages, conversationId, onOpen
               const delayed = verification?.delayed;
               return <li key={stage.id}><span>{stage.title}
                 <small className="block text-muted-foreground">{t(independent === 'passed' ? '独立验证通过' : independent === 'review' ? '独立作答待巩固' : '待独立验证')}
-                  · {t(delayed === 'passed' ? '延迟复测通过' : delayed === 'review' ? '复测待巩固' : '待延迟复测')}</small>
+                  {delayed === 'passed' ? ' · ' + t('延迟复测通过') : delayed === 'review' ? ' · ' + t('复测待巩固') : ''}</small>
               </span><strong>{completedStages.has(stage.id) ? t('训练达标') : t(best ? '待巩固' : '暂无通过记录')}{best && ` · ${t('最佳')} ${best.summary!.total_score}/${best.summary!.max_score}`}</strong></li>;
             })}</ol>
           </section>
@@ -696,6 +705,9 @@ export function LearningPathCanvas({ workspace, messages, conversationId, onOpen
                     node={item} multipleNodes={structuredNodes.length > 1} tree={tree}
                     onPractice={(atom, step) => ask(atomPracticePrompt(stage.title, step, atom),
                       { stage_id: stage.id, node_id: item.id, version_id: visibleVersionId })} />)}
+                  {isCurrent && (nextTask || nextFailure || project.teaching_guidance?.status === 'recheck') &&
+                    <button className="um-agent-button" disabled={busy} onClick={() => ask(
+                      t('先不做额外练习，继续讲「{0}」，遇到新例子时再检验我的理解。', { 0: stage.title }), { stage_id: stage.id })}>{t('先继续听讲')}</button>}
                   {(proposal || !isCurrent) && <button className="um-agent-button" disabled={busy}
                     onClick={() => ask(t('我想先试学「{0}」。请从一个具体例子开始，保留原来的学习安排。', { 0: stage.title }))}>{t('先试学')}</button>}
                   {stage.task && <section><h4>{t('学习与练习')}</h4><MarkdownContent content={stage.task} /></section>}

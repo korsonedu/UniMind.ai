@@ -145,7 +145,7 @@ def progress_prepared(assistance, check=None, *, answer=None, committed=False):
 @transaction.atomic
 def change_learning(project, data, *, message=None, model=False, language='zh-CN', prepare_change=False, project_ticket=None):
     action = data.get('action')
-    if project.is_archived:
+    if project.is_archived and action != 'recall':
         raise ValidationError('请先重新启用已归档的项目。')
     if prepare_change:
         if not model or action not in ('plan', 'progress', 'pause', 'resume', 'complete', 'schedule'):
@@ -175,6 +175,17 @@ def change_learning(project, data, *, message=None, model=False, language='zh-CN
         state.planning_enabled = True
     elif not state.planning_enabled:
         raise ValidationError('当前项目使用自由对话。')
+    elif action == 'recall' and not model:
+        from django.shortcuts import get_object_or_404
+        event['outcome_id'] = serializers.IntegerField(min_value=1).run_validation(data.get('outcome_id'))
+        outcome = get_object_or_404(project.learning_events.select_for_update(), pk=event['outcome_id'],
+                                    kind='complete', content__has_key='summary')
+        event['excluded'] = serializers.BooleanField().run_validation(data.get('excluded'))
+        if event['excluded']:
+            outcome.content['exclude_from_recall'] = True
+        else:
+            outcome.content.pop('exclude_from_recall', None)
+        outcome.save(update_fields=['content'])
     elif action == 'reflection' and not model:
         event['reason'] = serializers.CharField(max_length=2000).run_validation(data.get('reason'))
         event['goal'] = state.plan.get('goal') or project.name
@@ -317,7 +328,7 @@ def change_learning(project, data, *, message=None, model=False, language='zh-CN
                 'followup_at': state.followup_at.isoformat() if state.followup_at else None,
                 'resume_at': state.resume_at.isoformat() if state.resume_at else None,
                 'notice': '安排通过校验，将随本轮成功答复保存。请简短说明拟采用的安排。'}
-    if action not in ('plan', 'accept', 'reject', 'reminders', 'focus', 'enable_planning', 'reflection') and state.pending_plan:
+    if action not in ('plan', 'accept', 'reject', 'reminders', 'focus', 'enable_planning', 'reflection', 'recall') and state.pending_plan:
         state.pending_plan = {}
     state.revision += 1
     state.save()
