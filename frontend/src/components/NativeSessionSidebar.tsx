@@ -181,6 +181,7 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
     const today = day.setHours(0, 0, 0, 0);
     const yesterday = day.setDate(day.getDate() - 1);
     for (const session of ordered) {
+      if (session.projectArchived) continue;
       if (queuedDelete && 'session' in queuedDelete && queuedDelete.session.id === session.id) continue;
       const time = Date.parse(session.lastTime);
       const key = session.isPinned ? t('已置顶') : time >= today ? t('今天') : time >= yesterday ? t('昨天') : t('更早');
@@ -416,6 +417,9 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
                 }}><MapTrifold size={15} />{t('生成知识图谱')}</ProjectItem>}
                 <ProjectItem onSelect={() => navigate('/xiaoyu?project=' + project.id + '&learning_view=path')}>{t('学习路径')}</ProjectItem>
                 <ProjectItem onSelect={() => setEditing({ id: project.id, name: project.name, instructions: project.instructions || '', files: [] })}><PencilSimple size={15} />{t('项目设置')}</ProjectItem>
+                <ProjectItem disabled={controls.pending} onSelect={() => void controls.archive(project.id, !project.is_archived)}>
+                  {t(project.is_archived ? '重新启用项目' : '归档项目')}
+                </ProjectItem>
                 {moveMenu}
                 <ProjectSeparator /><ProjectItem className="um-agent-menu-danger" disabled={controls.pending || !!queuedDelete} onSelect={() => setDeleting({ projectId: project.id, name: project.name })}><Trash size={15} />{t('删除项目')}</ProjectItem>
               </ProjectContent>

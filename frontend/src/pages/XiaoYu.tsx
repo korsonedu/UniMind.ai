@@ -195,10 +195,13 @@ function useXiaoYuLanding(workspace: ReturnType<typeof useLearningWorkspace>, en
   const draft = Object.entries(saved?.conversations ?? {}).filter(([id, row]) =>
     id !== chat.conversationId && row.draft?.trim() && !chat.sessions.some(item => item.conversationId === id)
   ).sort((a, b) => (b[1].updatedAt || 0) - (a[1].updatedAt || 0))[0];
-  const recent = showTopics ? chat.sessions.filter(session => !session.isArchived && (session.messages.length || session.messageCount)).reverse() : [];
+  const lastVisit = (session: typeof chat.sessions[number]) => Math.max(Date.parse(session.lastTime) || 0,
+    Date.parse(session.reading?.at || '') || 0,
+    session.conversationId && session.conversationId === saved?.lastConversationId
+      ? saved.conversations[session.conversationId]?.updatedAt || 0 : 0);
+  const recent = showTopics ? chat.sessions.filter(session => !session.isArchived && !session.projectArchived &&
+    (session.messages.length || session.messageCount)).sort((a, b) => lastVisit(b) - lastVisit(a)) : [];
   const resumeCourse = showTopics && progress?.find(course => !course.is_finished && course.last_position > 0);
-  const last = recent.findIndex(row => row.conversationId === saved?.lastConversationId);
-  if (last > 0) recent.unshift(...recent.splice(last, 1));
   const topics = recent.slice(0, isMobile ? (resumeCourse ? 2 : 3) : 1);
   const props: Pick<AgentChatLayoutProps, 'workbench' | 'toolbarAction' | 'landingShortcuts'> = {
     workbench: knowledgeCanvas ? { canvas: knowledgeCanvas, canSend: true, renderEmpty: () => null } : undefined,

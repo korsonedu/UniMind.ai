@@ -445,7 +445,8 @@ class AIChatListView(generics.ListAPIView):
             'pk', Substr('content', 1, 31)))
         details = {row.conversation_id: row for row in Conversation.objects.filter(
             user=request.user, conversation_id__in=[item['conversation_id'] for item in rows]
-        ).only('conversation_id', 'title', 'project_id', 'is_pinned', 'is_archived', 'subject')}
+        ).select_related('project').only('conversation_id', 'title', 'project_id', 'is_pinned', 'is_archived',
+                                         'subject', 'reading_position', 'project__is_archived')}
         summaries = []
         for row in rows:
             conversation = details.get(row['conversation_id'])
@@ -455,6 +456,8 @@ class AIChatListView(generics.ListAPIView):
                 'has_teaching': bool(row['teaching']), 'conversation_title': conversation.title if conversation else '',
                 'conversation_pinned': bool(conversation and conversation.is_pinned),
                 'conversation_archived': bool(conversation and conversation.is_archived),
+                'project_archived': bool(conversation and conversation.project_id and conversation.project.is_archived),
+                'reading_position': conversation.reading_position if conversation and conversation.reading_position else None,
                 'conversation_subject': conversation.subject if conversation else '',
                 'conversation_project': conversation.project_id if conversation else None,
             })

@@ -67,7 +67,7 @@ export function useLearningWorkspace({ autoOpen = true }: { autoOpen?: boolean }
   const nextStage = stages.find(stage => stage.id === (guidance?.stage_id || project?.current_stage) && !completedStages.has(stage.id))
     || stages.find(stage => !completedStages.has(stage.id) && stage.prerequisites.every(id => completedStages.has(id)));
 
-  const hasPath = !!(chat.projectId || stages.length || project?.pending_plan.plan || tasks.length || params.has('learning_task') || params.has('learning_view'));
+  const hasPath = !!(project?.planning_enabled || (chat.projectId && sidebar.visible) || stages.length || project?.pending_plan.plan || tasks.length || params.has('learning_task') || params.has('learning_view'));
   useEffect(() => {
     setAvailable(hasPath);
     return () => setAvailable(false);

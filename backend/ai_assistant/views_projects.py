@@ -66,7 +66,7 @@ class ProjectSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = ConversationProject
-        fields = ('id', 'name', 'section_id', 'instructions', 'created_at', 'learning_summary', 'source_count', 'has_knowledge_graph')
+        fields = ('id', 'name', 'section_id', 'instructions', 'is_archived', 'created_at', 'learning_summary', 'source_count', 'has_knowledge_graph')
         read_only_fields = ('id', 'created_at')
 
 
@@ -131,13 +131,19 @@ class ProjectDetailView(generics.RetrieveUpdateDestroyAPIView):
             super().perform_destroy(instance)
 
 
+class ReadingPositionSerializer(serializers.Serializer):
+    message = serializers.IntegerField(min_value=1, max_value=2**63 - 1)
+    offset = serializers.FloatField(min_value=0, max_value=1)
+
+
 class ConversationUpdateSerializer(serializers.ModelSerializer):
+    reading_position = ReadingPositionSerializer(required=False, write_only=True)
     title = serializers.CharField(max_length=120, required=False)
     project_id = serializers.PrimaryKeyRelatedField(source='project', queryset=ConversationProject.objects.none(), allow_null=True, required=False)
 
     class Meta:
         model = Conversation
-        fields = ('conversation_id', 'title', 'is_pinned', 'is_archived', 'project_id', 'subject')
+        fields = ('conversation_id', 'title', 'is_pinned', 'is_archived', 'project_id', 'subject', 'reading_position')
         read_only_fields = ('conversation_id',)
 
     def __init__(self, *args, **kwargs):
@@ -145,6 +151,17 @@ class ConversationUpdateSerializer(serializers.ModelSerializer):
         self.fields['project_id'].queryset = ConversationProject.objects.filter(user=self.context['request'].user)
 
     def update(self, instance, validated_data):
+        if position := validated_data.get('reading_position'):
+            from django.utils import timezone
+            if not 0 <= position['offset'] <= 1 or not AIChatMessage.objects.filter(
+                    pk=position['message'], conversation_id=instance.conversation_id,
+                    user=instance.user, bot=instance.bot).exists():
+                raise ValidationError('阅读位置不属于这段对话。')
+            position['at'] = timezone.now().isoformat()
+            if len(validated_data) == 1:
+                instance.reading_position = position
+                instance.save(update_fields=['reading_position'])
+                return instance
         project = validated_data.get('project', instance.project)
         if project != instance.project:
             validated_data['subject'] = ''

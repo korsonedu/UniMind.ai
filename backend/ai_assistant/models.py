@@ -50,6 +50,7 @@ class ConversationProject(models.Model):
     section = models.ForeignKey(ProjectSection, null=True, blank=True, on_delete=models.SET_NULL)
     name = models.CharField(max_length=60)
     instructions = models.TextField(max_length=4000, blank=True, default='')
+    is_archived = models.BooleanField(default=False, db_default=False)
     workbench_overview = models.JSONField(default=dict, blank=True)
     local_folder_id = models.UUIDField(null=True, blank=True, editable=False)
     workbench_notebook = models.OneToOneField(
@@ -439,6 +440,7 @@ class Conversation(models.Model):
     title = models.CharField(max_length=120, blank=True, default='')
     auto_title = models.BooleanField(default=False, db_default=False)
     subject = models.CharField(max_length=60, blank=True, default='', db_default='')
+    reading_position = models.JSONField(default=dict, blank=True, db_default={})
     previous_titles = models.TextField(blank=True, default='', db_default='')
     is_archived = models.BooleanField(default=False, db_default=False)
     is_pinned = models.BooleanField(default=False)

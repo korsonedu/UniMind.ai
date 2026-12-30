@@ -317,6 +317,12 @@ export function LearningPathCanvas({ workspace, messages, conversationId, onOpen
   const workbenchCitations = useContext(WorkbenchCitationContext);
   const { project, query, taskQuery, tasks, openingProject, busy, view, show, sidebar,
     completedStages, nextStage, allDone, act, ask, locateStage, openTask, backFromTask, prefill, refresh, setupSample } = workspace;
+  const history = useQuery({
+    queryKey: ['learning-history', userId, project?.project_id, project?.revision],
+    enabled: !!project && view.kind === 'report' && sidebar.visible,
+    queryFn: ({ signal }) => api.get<{ id: number; created_at: string; plan?: LearningPlan; reflection?: string; goal?: string; outcome?: string }[]>(
+      '/ai/projects/' + project!.project_id + '/learning/?history=plans', { signal }).then(response => response.data),
+  });
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [hoveredStageKey, setHoveredStageKey] = useState<string | null>(null);
   const [highlightedStageKey, setHighlightedStageKey] = useState<string | null>(null);
@@ -506,7 +512,7 @@ export function LearningPathCanvas({ workspace, messages, conversationId, onOpen
   };
   const serverNow = project.server_time ? Date.parse(project.server_time) : Number.NaN;
   const now = Number.isFinite(serverNow) ? serverNow : fallbackNow;
-  const nextReview = activeTasks.map(task => task.review_due_at).filter((date): date is string => !!date && Date.parse(date) > now).sort((a, b) => Date.parse(a) - Date.parse(b))[0];
+  const nextReview = project.reminders_enabled ? activeTasks.map(task => task.review_due_at).filter((date): date is string => !!date && Date.parse(date) > now).sort((a, b) => Date.parse(a) - Date.parse(b))[0] : undefined;
   const reviewAt = project.status === 'completed' && project.followup_at ? project.followup_at : nextReview;
   const reminder = (report = false) => <label className="um-path-reminder">
     {t(report ? '到期主动提醒' : '主动提醒')}
@@ -517,10 +523,7 @@ export function LearningPathCanvas({ workspace, messages, conversationId, onOpen
   const task = tasks.find(item => item.id === taskId);
   const loadingTasks = project.planning_enabled && taskQuery.isPending;
   const report = view.kind === 'report';
-  const previousPlans = report ? project.events.flatMap(event => {
-    const plan = event.content.previous_plan as LearningPlan | undefined;
-    return plan?.goal ? [{ id: event.id, plan }] : [];
-  }) : [];
+  const previousPlans = history.data?.flatMap(row => row.plan?.goal ? [{ id: row.id, plan: row.plan }] : []) || [];
   const startOnAccept = mobile && !stages.length;
   const statusLabel = proposal ? '待确认' : project.status === 'completed' ? '已结项'
     : project.status === 'active' ? '学习中' : project.status === 'paused' ? '已暂停' : '准备中';
@@ -572,7 +575,25 @@ export function LearningPathCanvas({ workspace, messages, conversationId, onOpen
             <p>{nextStage.outcome}</p>
             {nextStage.task && <p>{nextStage.task}</p>}
           </section>}
-          <section className="um-path-block"><h3>{t('摸底与阶段成果')}</h3>
+          <section className="um-path-block">
+            <h3>{t('我的判断')}</h3>
+            <form key={project.project_id} onSubmit={async event => {
+              event.preventDefault();
+              const form = event.currentTarget;
+              const reason = String(new FormData(form).get('reason')).trim();
+              if (reason && await act('reflection', { reason })) form.reset();
+            }}>
+              <textarea className="w-full rounded border p-2" name="reason" required maxLength={2000}
+                placeholder={t('哪些已经能独立完成？还有哪些疑问，或需要更正的判断？')} />
+              <button disabled={busy} className="um-agent-button">{t('保存我的判断')}</button>
+            </form>
+            {history.isError && <button onClick={() => void history.refetch()}>{t('重新读取历史记录')}</button>}
+            {history.data?.map(row => (row.reflection || row.outcome) && <p key={row.id}>
+              {new Date(row.created_at).toLocaleDateString(locale)} · {row.goal} · {row.reflection || t(row.outcome === 'achieved' ? '已达成目标' : '提前结束')}
+            </p>)}
+          </section>
+          <section className="um-path-block"><h3>{t('系统判断与作答依据')}</h3>
+            {project.feedback && <p>{project.feedback}</p>}
             {assessed.filter(task => task.purpose === 'diagnostic').map(task => <TaskReview key={task.id} task={task} diagnostics openTask={openTask} />)}
             {!assessed.some(task => task.purpose === 'diagnostic') && <p>{t('本轮没有已评分的摸底小测。')}</p>}
             <ol className="um-path-summary-list">{stages.map(stage => {
@@ -722,10 +743,12 @@ export function LearningPathCanvas({ workspace, messages, conversationId, onOpen
             {project.status === 'active' && <div className="um-path-actions">
               <button className="um-agent-button" disabled={busy} onClick={() => void act('pause')}>{t('暂停学习')}</button>
             </div>}
-            {!allDone && ['active', 'paused'].includes(project.status) && <details className="um-path-setting-section">
+            {!allDone && ['active', 'paused'].includes(project.status) && <button className="um-agent-button" disabled={busy}
+              onClick={() => void act('complete', { outcome: 'achieved' })}>{t('确认已达成目标')}</button>}
+            {['active', 'paused'].includes(project.status) && <details className="um-path-setting-section">
               <summary>{t('提前结束学习')}<CaretDown size={14} /></summary>
               <button className="um-agent-button" disabled={busy || loadingTasks || taskQuery.isError}
-                onClick={() => void act('complete', { review_at: reviewAt })}>{t('确认结束学习')}</button>
+                onClick={() => void act('complete', { outcome: 'ended' })}>{t('确认结束学习')}</button>
             </details>}
             {!!unassignedResources.length && <details className="um-path-setting-section">
               <summary>{t('项目资料')}<CaretDown size={14} /></summary>
@@ -743,7 +766,7 @@ export function LearningPathCanvas({ workspace, messages, conversationId, onOpen
     {(view.kind === 'path' || view.kind === 'proposal' || report) && <footer className="um-path-footer">
       {report ? <>
         {project.status === 'completed' ? <button className="um-agent-button" disabled={busy} onClick={() => void act('resume')}>{t('恢复继续学习')}</button> :
-          allDone && <button className="um-agent-button um-agent-button-primary" disabled={busy || loadingTasks || taskQuery.isError} onClick={() => void act('complete', { review_at: reviewAt })}>{t('确认结项')}<Check size={16} /></button>}
+          allDone && <button className="um-agent-button um-agent-button-primary" disabled={busy || loadingTasks || taskQuery.isError} onClick={() => void act('complete', { outcome: 'achieved', review_at: reviewAt })}>{t('确认已达成目标')}<Check size={16} /></button>}
         <button className="um-agent-button" onClick={() => show('path')}>{t(project.status === 'completed' ? '回看路径明细' : '返回路径视图')}</button>
       </> : proposal ? <>
         <button className="um-agent-button um-agent-button-primary" disabled={busy} onClick={() => void (startOnAccept ? acceptAndStart() : act('accept'))}>

@@ -145,6 +145,8 @@ def progress_prepared(assistance, check=None, *, answer=None, committed=False):
 @transaction.atomic
 def change_learning(project, data, *, message=None, model=False, language='zh-CN', prepare_change=False, project_ticket=None):
     action = data.get('action')
+    if project.is_archived:
+        raise ValidationError('请先重新启用已归档的项目。')
     if prepare_change:
         if not model or action not in ('plan', 'progress', 'pause', 'resume', 'complete', 'schedule'):
             raise ValidationError('只能准备模型提出的计划、进展或跟进。')
@@ -173,6 +175,9 @@ def change_learning(project, data, *, message=None, model=False, language='zh-CN
         state.planning_enabled = True
     elif not state.planning_enabled:
         raise ValidationError('当前项目使用自由对话。')
+    elif action == 'reflection' and not model:
+        event['reason'] = serializers.CharField(max_length=2000).run_validation(data.get('reason'))
+        event['goal'] = state.plan.get('goal') or project.name
     elif action == 'focus' and not model:
         from django.shortcuts import get_object_or_404
         from ai_assistant.services.facts.learning_tasks import available_project_tasks
@@ -264,6 +269,9 @@ def change_learning(project, data, *, message=None, model=False, language='zh-CN
             state.followup_at = state.resume_at if state.reminders_enabled else None
             state.followup_text = state.next_action
         elif action == 'complete':
+            if model:
+                raise ValidationError('请由学习者在学习路径中确认结束或达成目标。')
+            event['outcome'] = serializers.ChoiceField(choices=['ended', 'achieved']).run_validation(data.get('outcome', 'ended'))
             state.status = 'completed'
             _clear_followup(state)
             if state.reminders_enabled and review_at:
@@ -309,7 +317,7 @@ def change_learning(project, data, *, message=None, model=False, language='zh-CN
                 'followup_at': state.followup_at.isoformat() if state.followup_at else None,
                 'resume_at': state.resume_at.isoformat() if state.resume_at else None,
                 'notice': '安排通过校验，将随本轮成功答复保存。请简短说明拟采用的安排。'}
-    if action not in ('plan', 'accept', 'reject', 'reminders', 'focus', 'enable_planning') and state.pending_plan:
+    if action not in ('plan', 'accept', 'reject', 'reminders', 'focus', 'enable_planning', 'reflection') and state.pending_plan:
         state.pending_plan = {}
     state.revision += 1
     state.save()

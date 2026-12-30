@@ -71,6 +71,8 @@ export interface Message {
   has_teaching?: boolean;
   conversation_project?: number | null;
   conversation_subject?: string;
+  project_archived?: boolean;
+  reading_position?: { message: number; offset: number; at: string };
   conversation_pinned?: boolean;
   conversation_archived?: boolean;
   metadata?: Record<string, unknown> & { board_step?: number | null; lesson_step?: number | null; card_reply?: CardReply; visual?: VisualData; all_visuals?: VisualData[]; ulp?: TeachingMarker };
@@ -90,6 +92,8 @@ export interface ConversationSession {
   projectId?: number | null;
   isPinned?: boolean;
   isArchived?: boolean;
+  projectArchived?: boolean;
+  reading?: Message['reading_position'];
   subject?: string;
   learningActivity?: LearningActivityReference;
 }
@@ -199,6 +203,7 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
   const readingBranch = useRef(false);
   const stoppedRequests = useRef(new Set<string>());
   const smoothTarget = useRef<number | undefined>(undefined);
+  const resumeReading = useRef<Message['reading_position']>(undefined);
   const readingPositions = useRef(new Map<string, number>());
   const lastScrollTop = useRef(0);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -328,7 +333,10 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
       const firstUser = msgs.find(m => m.role === 'user');
       const label = title || (firstUser ? firstUser.content.slice(0, 30) + (firstUser.content.length > 30 ? '...' : '') : t('对话'));
       const lastMsg = msgs[msgs.length - 1];
-      return { id: sessionIdsRef.current.get(key)!, label, title, subject: metadata?.subject ?? lastMsg.conversation_subject, messages: lastMsg.message_count ? [] : msgs, messageCount: lastMsg.message_count, hasTeaching: lastMsg.has_teaching, lastTime: lastMsg.timestamp || '', conversationId: lastMsg.conversation_id, projectId: metadata?.project_id !== undefined ? metadata.project_id : lastMsg.conversation_project ?? null, isArchived: metadata?.is_archived ?? msgs.some(message => message.conversation_archived), isPinned: metadata?.is_pinned ?? msgs.some(message => message.conversation_pinned), learningActivity: metadata?.learning_activity };
+      return { id: sessionIdsRef.current.get(key)!, label, title,
+        ...(lastMsg.project_archived !== undefined && { projectArchived: lastMsg.project_archived }),
+        ...(lastMsg.reading_position && { reading: lastMsg.reading_position }),
+        subject: metadata?.subject ?? lastMsg.conversation_subject, messages: lastMsg.message_count ? [] : msgs, messageCount: lastMsg.message_count, hasTeaching: lastMsg.has_teaching, lastTime: lastMsg.timestamp || '', conversationId: lastMsg.conversation_id, projectId: metadata?.project_id !== undefined ? metadata.project_id : lastMsg.conversation_project ?? null, isArchived: metadata?.is_archived ?? msgs.some(message => message.conversation_archived), isPinned: metadata?.is_pinned ?? msgs.some(message => message.conversation_pinned), learningActivity: metadata?.learning_activity };
     }).sort((a, b) => (Date.parse(a.lastTime) || 0) - (Date.parse(b.lastTime) || 0));
   }, []);
 
@@ -343,6 +351,8 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
       label: row.title || session?.label || t('对话'),
       title: row.title,
       isPinned: row.is_pinned,
+      projectArchived: session?.projectArchived,
+      reading: session?.reading,
       messages: session?.messages ?? [],
       messageCount: session?.messageCount,
       hasTeaching: session?.hasTeaching,
@@ -364,6 +374,7 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
       const index = history.data.findIndex(row => row.message_count && row.conversation_id === id && !row.conversation_project);
       if (id && index >= 0) {
         const { data } = await api.get<Message[]>('/ai/history/', { ...config, params: { bot_id: botId, course_id: options.courseId, conversation_id: id } });
+        if (data.length) data[data.length - 1].reading_position = history.data[index].reading_position;
         history.data = history.data.filter((_, i) => i !== index).concat(data);
       }
     }
@@ -600,6 +611,7 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
     }
     if (!initial) messageBuffersRef.current.set(conversationIdRef.current, messagesRef.current);
     const id = session.conversationId || session.messages.find(message => message.conversation_id)?.conversation_id || crypto.randomUUID();
+    resumeReading.current = !initial && openedAfter === undefined ? session.reading : undefined;
     setConversationId(id);
     const next = (preferRemote && !streamsRef.current.has(id) ? session.messages : messageBuffersRef.current.get(id) ?? session.messages)
       .map(message => ({ ...message, conversation_id: id, visible: true }));
@@ -854,6 +866,7 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
         && (!options.initialConversationId || (!saved.conversations[options.initialConversationId]
           && !sessions.some(row => row.conversationId === options.initialConversationId)))) {
       const id = lastId;
+      resumeReading.current = lastSession?.reading;
       setConversationId(id);
       const session = lastSession;
       const next = session?.messages ?? [];
@@ -893,6 +906,28 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
     scrollEndRef.current = getScrollEnd;
     if (followScrollRef.current) pane.scrollTop = getLatestScrollTop(true);
     lastScrollTop.current = pane.scrollTop;
+    let timer: number | undefined;
+    let manual: string | undefined;
+    const markReading = () => { manual = conversationIdRef.current; };
+    const remember = () => {
+      if (!manual || manual !== conversationIdRef.current || !pane.clientHeight || readingBranch.current) return;
+      manual = undefined;
+      const id = conversationIdRef.current;
+      const top = pane.getBoundingClientRect().top;
+      const bubbles = pane.querySelectorAll<HTMLElement>('[data-message-key]');
+      const bubble = followScrollRef.current ? bubbles[bubbles.length - 1]
+        : Array.from(bubbles).find(node => node.getBoundingClientRect().bottom > top);
+      const message = Number(bubble?.dataset.messageKey);
+      if (!bubble || !message || !messagesRef.current.some(row => row.id === message)) return;
+      const rect = bubble.getBoundingClientRect();
+      const offset = followScrollRef.current ? 1 : Math.max(0, Math.min(1, (top - rect.top) / rect.height));
+      void api.patch('/ai/conversations/' + id + '/', { reading_position: { message, offset } }).catch(() => {});
+    };
+    const inputs = ['wheel', 'touchmove', 'pointerdown', 'keydown'];
+    if (!getScrollEnd && options.enableProjects) {
+      inputs.forEach(type => pane.addEventListener(type, markReading, { passive: true }));
+      window.addEventListener('pagehide', remember);
+    }
     const onScroll = () => {
       if (!pane.clientHeight) return;
       const target = smoothTarget.current;
@@ -906,6 +941,10 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
         const id = conversationIdRef.current;
         if (followScrollRef.current) readingPositions.current.delete(id);
         else readingPositions.current.set(id, pane.scrollTop);
+        if (manual) {
+          window.clearTimeout(timer);
+          timer = window.setTimeout(remember, 600);
+        }
       }
     };
     pane.addEventListener('scroll', onScroll, { passive: true });
@@ -916,6 +955,9 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
     resize?.observe(pane);
     return () => {
       smoothTarget.current = undefined;
+      window.clearTimeout(timer);
+      inputs.forEach(type => pane.removeEventListener(type, markReading));
+      window.removeEventListener('pagehide', remember);
       resize?.disconnect();
       pane.removeEventListener('scroll', onScroll);
       if (scrollRef.current === pane) {
@@ -963,8 +1005,17 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
     smoothTarget.current = undefined;
     followScrollRef.current = !scrollEndRef.current;
     lastScrollTop.current = 0;
-    const position = readingPositions.current.get(conversationId);
     const pane = scrollRef.current;
+    const reading = resumeReading.current;
+    resumeReading.current = undefined;
+    let position = readingPositions.current.get(conversationId);
+    if (pane && reading && position === undefined && reading.offset < 1) {
+      const node = pane.querySelector<HTMLElement>('[data-message-key="' + reading.message + '"]');
+      if (node) {
+        const rect = node.getBoundingClientRect();
+        position = pane.scrollTop + rect.top - pane.getBoundingClientRect().top + rect.height * reading.offset;
+      }
+    }
     if (position !== undefined && pane && !scrollEndRef.current) {
       followScrollRef.current = false;
       pane.scrollTop = position;

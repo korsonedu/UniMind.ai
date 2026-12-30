@@ -7,7 +7,7 @@ import { uploadWorkbenchSources } from '@/lib/workbenchApi';
 import type { ConversationSession } from './useAgentConversation';
 
 export interface ProjectSection { id: number; name: string; }
-export interface ConversationProject { id: number; name: string; instructions: string; section_id: number | null; has_knowledge_graph?: boolean; }
+export interface ConversationProject { id: number; is_archived?: boolean; name: string; instructions: string; section_id: number | null; has_knowledge_graph?: boolean; }
 export interface ConversationProjectControls {
   projects: ConversationProject[];
   sections: ProjectSection[];
@@ -19,6 +19,7 @@ export interface ConversationProjectControls {
   reload: () => void;
   create: (name: string, instructions: string, planning: boolean, files: File[], sectionId?: number, conversationId?: string, folder?: boolean) => Promise<boolean>;
   update: (id: number, name: string, instructions: string) => Promise<boolean>;
+  archive: (id: number, archived: boolean) => Promise<boolean>;
   remove: (id: number) => Promise<boolean>;
   saveSection: (name: string, id?: number) => Promise<boolean>;
   removeSection: (id: number) => Promise<boolean>;
@@ -68,9 +69,11 @@ export function useConversationProjects(enabled: boolean, projectId: number | nu
     } catch { toast.error(errorMessage); return false; }
     finally { setPending(false); }
   };
-  const patchProject = (id: number, patch: Partial<Pick<ConversationProject, 'name' | 'instructions' | 'section_id'>>) => mutate(async () => {
+  const patchProject = (id: number, patch: Partial<Pick<ConversationProject, 'name' | 'instructions' | 'section_id' | 'is_archived'>>) => mutate(async () => {
     const { data } = await api.patch<ConversationProject>(`/ai/projects/${id}/`, patch);
     setProjects(previous => previous.map(project => project.id === id ? data : project));
+    if ('is_archived' in patch) setSessions(rows => rows.map(row =>
+      row.projectId === id ? { ...row, projectArchived: data.is_archived } : row));
   }, t('项目保存失败，请重试'));
 
   return {
@@ -94,6 +97,7 @@ export function useConversationProjects(enabled: boolean, projectId: number | nu
       if (!name.trim()) return false;
       return patchProject(id, { name: name.trim(), instructions: instructions.trim() });
     },
+    archive: (id, archived) => patchProject(id, { is_archived: archived }),
     moveProject: (id, sectionId) => patchProject(id, { section_id: sectionId }),
     remove: id => mutate(async () => {
       await api.delete(`/ai/projects/${id}/`);

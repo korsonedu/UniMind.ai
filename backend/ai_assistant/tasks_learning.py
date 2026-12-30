@@ -16,9 +16,9 @@ def send_project_learning_followups():
     now = timezone.now()
     sent = 0
     # Timed pauses still expire when notifications are muted.
-    ProjectLearning.objects.filter(status='paused', planning_enabled=True,
+    ProjectLearning.objects.filter(project__is_archived=False, status='paused', planning_enabled=True,
         resume_at__lte=now).update(status='active', resume_at=None, revision=F('revision') + 1)
-    due = ProjectLearning.objects.filter(planning_enabled=True, reminders_enabled=True, followup_at__lte=now,
+    due = ProjectLearning.objects.filter(project__is_archived=False, planning_enabled=True, reminders_enabled=True, followup_at__lte=now,
         status__in=['active', 'paused', 'completed']).values_list('pk', 'last_conversation_id')[:100]
     for pk, conversation_pk in list(due):
         with transaction.atomic():
@@ -27,7 +27,7 @@ def send_project_learning_followups():
             if conversation_pk is not None:
                 conversation = Conversation.objects.select_for_update(of=('self',)).select_related('bot').filter(pk=conversation_pk).first()
             state = ProjectLearning.objects.select_for_update(of=('self',)).select_related('project__user').filter(
-                pk=pk, last_conversation_id=conversation_pk, planning_enabled=True, reminders_enabled=True,
+                pk=pk, project__is_archived=False, last_conversation_id=conversation_pk, planning_enabled=True, reminders_enabled=True,
                 followup_at__lte=now).first()
             if not state:
                 continue
