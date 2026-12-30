@@ -66,7 +66,7 @@
   gap: 14px;
   padding: 14px 16px;
   border: 1px solid color-mix(in srgb, var(--um-color-accent, #2563eb) 24%, transparent);
-  border-radius: var(--um-radius-lg, 14px);
+  border-radius: var(--um-radius-panel);
   background: color-mix(in srgb, var(--um-color-accent, #2563eb) 6%, var(--um-color-surface, #fff));
   color: var(--um-color-text, #1c1c1c);
   font-size: 13px;
@@ -99,7 +99,7 @@
   gap: 14px;
   padding: 18px;
   border: 1px solid var(--um-color-border, #e5e5e5);
-  border-radius: var(--um-radius-lg, 14px);
+  border-radius: var(--um-radius-panel);
   background: var(--um-color-surface, #fff);
 }
 
@@ -226,11 +226,22 @@
 .um-exam-result-filters button {
   padding: 7px 11px;
   border: 1px solid var(--um-color-border, #e5e5e5);
-  border-radius: 999px;
+  border-radius: var(--um-radius-control);
   background: var(--um-color-surface, #fff);
   color: var(--um-color-muted-foreground, #737373);
   font-size: 12px;
   cursor: pointer;
+}
+
+@media (hover: hover) {
+  .um-exam-result-filters button[aria-pressed="false"]:hover {
+    background: var(--um-color-hover);
+    color: var(--um-color-text);
+  }
+}
+.um-exam-result-filters button[aria-pressed="false"]:active {
+  background: var(--um-color-selected);
+  color: var(--um-color-accent);
 }
 
 .um-exam-result-filters button[aria-pressed="true"] {
@@ -491,13 +502,6 @@
   line-height: 1.15;
 }
 
-.um-exam-history-lead {
-  margin: 0;
-  color: var(--um-color-muted-foreground, #737373);
-  font-size: 13px;
-  line-height: 1.7;
-}
-
 .um-exam-history-list {
   display: flex;
   flex-direction: column;
@@ -615,7 +619,6 @@
   }
   .um-exam-history-heading { display: contents; }
   .um-exam-history-heading > div { display: none; }
-  .um-exam-history-lead { grid-column: 1; grid-row: 1; }
   .um-exam-history-heading > button { grid-column: 2; grid-row: 1; }
   .um-exam-result-heading > div + *,
   .um-exam-history-title > strong + * {
@@ -623,7 +626,7 @@
     font-size: 11.5px;
     font-weight: 500;
     padding: 2px 8px;
-    border-radius: var(--m-radius-pill);
+    border-radius: 5px;
   }
   .um-exam-result-heading [class*="emerald"],
   .um-exam-result-heading [class*="green"],
@@ -639,8 +642,7 @@
     background: rgb(74 222 128 / 14%);
     color: #4ade80;
   }
-  .um-exam-result-time,
-  .um-exam-history-lead {
+  .um-exam-result-time {
     font-size: 12.5px;
     line-height: 1.5;
     color: var(--m-ink-muted);
@@ -715,6 +717,7 @@
     background: var(--m-surface-inset);
   }
   .um-exam-result-filters button {
+    position: relative;
     flex: 1;
     height: 32px;
     min-height: 32px;
@@ -797,7 +800,7 @@
     min-height: 32px;
     padding: 0 13px;
     border: 0;
-    border-radius: var(--m-radius-pill);
+    border-radius: var(--m-radius-control);
     background: var(--m-surface-inset);
     color: var(--m-ink-secondary);
     font-size: 12.5px;
@@ -805,13 +808,20 @@
   }
 
   /* ── Exam History Page (/tests/history) ── */
+  .um-exam-history-heading > button::after,
+  .um-exam-result-filters button::after {
+    content: '';
+    position: absolute;
+    inset: min(0px, 50% - 22px) 0;
+  }
   .um-exam-history-heading > button {
+    position: relative;
     height: 32px;
     min-height: 32px;
     min-width: 0;
     padding: 0 13px;
     border: 0;
-    border-radius: var(--m-radius-pill);
+    border-radius: var(--m-radius-control);
     background: var(--m-accent-wash);
     color: var(--m-accent);
     font-size: 12.5px;

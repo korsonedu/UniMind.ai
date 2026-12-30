@@ -32,7 +32,6 @@ import { TreePublicAssetModal } from '@/components/TreePublicAssetModal';
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
@@ -298,12 +297,9 @@ export default function KnowledgeBuilder() {
 
   const createModal = (
     <Dialog open={createOpen} onOpenChange={setCreateOpen}>
-      <DialogContent className="sm:max-w-[900px] max-h-[90dvh] overflow-y-auto">
+      <DialogContent aria-describedby={undefined} className="sm:max-w-[900px] max-h-[90dvh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>{t('新建知识结构图谱')}</DialogTitle>
-          <DialogDescription>
-            {t('选好学习目标和已有基础，即可开始。')}
-          </DialogDescription>
         </DialogHeader>
 
         <form className="space-y-4" onSubmit={event => { event.preventDefault(); submitBuild(); }}>
@@ -527,7 +523,6 @@ export default function KnowledgeBuilder() {
           <div className="kb-state-card">
             <Spinner size={28} className="animate-spin mx-auto mb-3 opacity-80" />
             <h2>{t('正在载入知识结构列表…')}</h2>
-            <p>{t('正在同步已构建完成的学科知识块与依赖关系。')}</p>
           </div>
         ) : listQuery.isError ? (
           <div className="kb-state-card">
@@ -554,7 +549,7 @@ export default function KnowledgeBuilder() {
             <p>
               {streamingBuild
                 ? t(currentStageLabel ?? '正在勾画图谱…')
-                : t('当前阶段：{0}（每 3 秒自动刷新进度）', {
+                : t('当前阶段：{0}（进度自动刷新）', {
                   0: t(currentStageLabel ?? (effectiveSummary.status === 'PENDING' ? '等待后台任务启动' : '正在构建知识图谱…')),
                 })}
             </p>
@@ -611,7 +606,6 @@ export default function KnowledgeBuilder() {
           <div className="kb-state-card">
             <Spinner size={28} className="animate-spin mx-auto mb-3 opacity-80" />
             <h2>{t('正在展开《{0}》结构图…', { 0: effectiveSummary.subject })}</h2>
-            <p>{t('正在获取学习块、步骤与跨块接口点数据。')}</p>
           </div>
         )}
       </div>

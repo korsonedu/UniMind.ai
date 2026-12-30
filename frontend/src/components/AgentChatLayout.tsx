@@ -285,6 +285,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
   const [quotaError, setQuotaError] = useState(false);
   const [quotaOpen, setQuotaOpen] = useState(false);
   const [contactOpen, setContactOpen] = useState(false);
+  const latestReplyRef = useRef<HTMLButtonElement>(null);
   const [awayFromLatestConversation, setAwayFromLatestConversation] = useState<string | null>(null);
 
   const {
@@ -318,20 +319,32 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
   useEffect(() => {
     const pane = scrollRef.current;
     if (!hasNativeTimeline || !pane) return;
+    const jump = latestReplyRef.current;
     const update = () => {
       if (!pane.clientHeight) return;
       const distance = getLatestScrollTop() - pane.scrollTop;
       setAwayFromLatestConversation(smoothTarget.current === undefined && distance >= CHAT_FOLLOW_DISTANCE ? conversationId : null);
+      if (jump && isMobile) {
+        const bounds = jump.getBoundingClientRect();
+        const controls = pane.querySelectorAll('.um-inline-practice :is(button, textarea, summary, a, select)');
+        const overlaps = Array.from(controls).some(control => {
+          const rect = control.getBoundingClientRect();
+          return rect.top < bounds.bottom && rect.bottom > bounds.top && rect.left < bounds.right && rect.right > bounds.left;
+        });
+        jump.style.visibility = overlaps ? 'hidden' : '';
+      }
     };
     const observer = new ResizeObserver(update);
     observer.observe(pane);
+    if (jump) observer.observe(jump);
     if (pane.firstElementChild) observer.observe(pane.firstElementChild);
     pane.addEventListener('scroll', update, { passive: true });
     return () => {
       observer.disconnect();
+      if (jump) jump.style.visibility = '';
       pane.removeEventListener('scroll', update);
     };
-  }, [hasNativeTimeline, timelineInSidebar, conversationId, scrollRef, getLatestScrollTop, smoothTarget]);
+  }, [hasNativeTimeline, timelineInSidebar, conversationId, scrollRef, getLatestScrollTop, smoothTarget, awayFromLatestConversation, isMobile]);
 
   const jumpToLatestReply = () => {
     const pane = scrollRef.current;
@@ -1081,7 +1094,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
               {inlineMessages}
             </div>
             {hasNativeTimeline && awayFromLatestConversation === conversationId && (
-              <button type="button" className="um-agent-latest-reply" data-generating={loading}
+              <button ref={latestReplyRef} type="button" className="um-agent-latest-reply" data-generating={loading}
                 aria-label={loading ? t('正在生成，跳到最新回复') : t('跳到最新回复')} onClick={jumpToLatestReply}>
                 <ArrowDown size={14} weight="bold" className="um-agent-latest-arrow" aria-hidden="true" />
               </button>

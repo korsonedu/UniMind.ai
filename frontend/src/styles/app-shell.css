@@ -215,8 +215,7 @@ html:has(.um-app-shell), body:has(.um-app-shell) { overscroll-behavior: none; }
   }
   .um-desktop-primary-nav a:not([aria-current='page']):hover { background: var(--um-color-hover); color: var(--um-color-text); }
   .um-desktop-primary-nav a[aria-current='page'] {
-    background: var(--um-surface-1); color: var(--um-color-text); font-weight: 600;
-    box-shadow: 0 1px 2px rgb(15 23 42 / 6%), 0 0 0 1px var(--um-color-border);
+    background: var(--um-color-selected); color: var(--um-color-accent); font-weight: 600;
   }
   .um-desktop-primary-nav [aria-current='page'] svg { color: var(--um-color-accent); }
   .um-desktop-sidebar-context { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }

@@ -245,7 +245,7 @@ export function PracticeQuizCard({ payload, onResult }: { payload: PracticePaylo
             {itemResult.correct_answer && <div><span className="um-inline-practice-caption">{t('参考答案')}</span><MarkdownContent content={processMathContent(itemResult.correct_answer)} /></div>}
             {itemResult.feedback && <MarkdownContent content={processMathContent(itemResult.feedback)} />}
             {itemResult.analysis && <div><span className="um-inline-practice-caption">{t('解析')}</span><MarkdownContent content={processMathContent(itemResult.analysis)} /></div>}
-          </> : <p>{itemResult?.status === 'failed' ? t('本题批改未完成，可在逐题复盘中重试。') : t('本题正在批改，请稍候。')}</p>}
+          </> : <p>{itemResult?.status === 'failed' ? t('本题批改未完成，可在逐题复盘中重试。') : t('本题正在批改。')}</p>}
           <Link className="um-inline-practice-text-button" to={learningUrl(`/tests/results/${draft.examId}`, payload.project_id || null, payload.conversation_id)}>{t('打开逐题复盘')}</Link>
         </>}
     </section>}

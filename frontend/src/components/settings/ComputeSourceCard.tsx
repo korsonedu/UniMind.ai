@@ -21,7 +21,6 @@ import {
   type LLMComputeConfig,
   type LLMComputeMode,
 } from '@/lib/llmConfig';
-import type { AIUsage } from '@/types/learning';
 
 const choices: { mode: LLMComputeMode; label: string }[] = [
   { mode: 'platform', label: '平台基础额度（默认）' },
@@ -33,7 +32,6 @@ interface Props {
   config: LLMComputeConfig;
   onConfigChange: (config: LLMComputeConfig) => void;
   onCodexBridgeStatusChange: (active: boolean) => void;
-  usage: AIUsage;
 }
 
 interface CodexStatus {
@@ -55,7 +53,7 @@ function diagnostic(error: unknown, fallback: string): string {
   return isAxiosError(error) && error.response ? formatApiErrorToast(error, fallback) : t(fallback);
 }
 
-export function ComputeSourceCard({ config, onConfigChange, onCodexBridgeStatusChange, usage }: Props) {
+export function ComputeSourceCard({ config, onConfigChange, onCodexBridgeStatusChange }: Props) {
   const [mode, setMode] = useState(config.mode);
   const [apiKey, setApiKey] = useState(config.apiKey);
   const [remember, setRemember] = useState(!!config.remember);
@@ -229,10 +227,6 @@ export function ComputeSourceCard({ config, onConfigChange, onCodexBridgeStatusC
         {t(choice.label)}
       </label>)}
     </fieldset>
-
-    {mode === 'platform' && <p className="mt-4 text-sm text-muted-foreground">
-      {usage.unlimited ? t('本周平台额度不限。') : t('本周平台额度剩余 {0} 次。', { 0: usage.remaining ?? 0 })}
-    </p>}
 
     {mode === 'user_api_key' && <fieldset disabled={busy} className="mt-4 space-y-3">
       <legend className="sr-only">{t('自有 DeepSeek API Key')}</legend>

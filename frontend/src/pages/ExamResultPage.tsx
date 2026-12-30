@@ -264,7 +264,9 @@ export const ExamResultPage = () => {
             <span style={{ width: `${data.total_questions ? Math.min(100, (data.graded_count / data.total_questions) * 100) : 0}%` }} />
           </div>
           {modelEvaluation && <p className="text-sm text-muted-foreground">{t('本页包含模型依据标准的参考评价，尚未独立复核，不代表已验证正确或已经掌握。')}</p>}
-          <p className="um-exam-result-summary-text">{data.summary_text || t('完成批改后，这里会显示本轮总结。')}</p>
+          {(data.summary_text || (active && !canResume)) && (
+            <p className="um-exam-result-summary-text">{data.summary_text || t('完成批改后，这里会显示本轮总结。')}</p>
+          )}
           {data.kp_breakdown.length > 0 && (
             <div className="um-exam-result-kps">
               <h2>{modelEvaluation ? t('按知识点的参考评价') : t('知识点表现')}</h2>
@@ -294,7 +296,6 @@ export const ExamResultPage = () => {
           {visibleResults.length === 0 ? (
             <EmptyState
               title={filter === 'wrong' ? (modelEvaluation ? t('没有标记需再核对的项目') : t('本轮没有错题')) : filter === 'pending' ? t('所有题目都已批改') : t('还没有逐题结果')}
-              description={filter === 'pending' ? t('完成批改后，这里会显示每一题的解析。') : undefined}
             />
           ) : (
             <div className="um-exam-result-list">
@@ -317,7 +318,7 @@ export const ExamResultPage = () => {
                       <span className="um-exam-result-item-index">{String(item.position).padStart(2, '0')}</span>
                       <span className="um-exam-result-item-title">
                         <strong>{item.kp_name || t('题目')}</strong>
-                        <span>{item.q_type === 'objective' ? t('客观题') : (item.subjective_type || t('主观题'))}</span>
+                        <span>{item.q_type === 'objective' ? t('客观题') : item.subjective_type === 'short' ? t('简答题') : item.subjective_type || t('主观题')}</span>
                       </span>
                       <span className={`um-exam-result-item-status is-${item.status}`}>
                         {item.status === 'graded' && item.is_correct && <CheckCircle size={14} weight="fill" />}
@@ -333,7 +334,7 @@ export const ExamResultPage = () => {
                       <div className="um-exam-result-item-body">
                         <div className="um-exam-result-question">
                           <MarkdownContent content={processMathContent(item.question_text)} />
-                          {item.label_source === 'model_rubric_grade' && <p className="text-sm text-muted-foreground">{t('模型依据冻结标准的参考评价，尚未独立复核。')}{item.response_type === 'code' && t('代码仅作文本审阅，未经执行。')}</p>}
+                          {item.label_source === 'model_rubric_grade' && <p className="text-sm text-muted-foreground">{t('模型参考评价，尚未独立复核。')}{item.response_type === 'code' && t('代码仅作文本审阅，未经执行。')}</p>}
                         </div>
                         {item.options.length > 0 && (
                           <ol className="um-exam-result-options">
@@ -384,7 +385,7 @@ export const ExamResultPage = () => {
                             )}
                           </>
                         )}
-                        {item.status === 'pending' && <p className="um-exam-result-pending">{t('这题还在批改中，完成后会自动显示。')}</p>}
+                        {item.status === 'pending' && <p className="um-exam-result-pending">{t('批改完成后会自动显示。')}</p>}
                         {item.status === 'failed' && (
                           <p className="um-exam-result-pending">
                             {item.error_metadata?.error || t('这题批改未完成，可以回到上方重试。')}

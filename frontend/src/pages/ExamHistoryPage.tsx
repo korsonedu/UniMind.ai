@@ -72,7 +72,6 @@ export const ExamHistoryPage = () => {
             </div>
             <Button variant="outline" onClick={() => navigate('/tests')}>{t('开始新练习')}</Button>
           </div>
-          <p className="um-exam-history-lead">{t('每次提交后的批改进度、得分和逐题复盘都在这里。')}</p>
         </header>
 
         {history.isLoading ? (

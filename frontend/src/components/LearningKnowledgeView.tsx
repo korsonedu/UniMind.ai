@@ -121,7 +121,7 @@ export function LearningKnowledgeView({ project, selected, tasks, tasksLoading, 
       {maps.data && !maps.data.maps.some(map => map.versions.length) && <div className="um-work-knowledge-empty">
         <span className="um-work-knowledge-illustration"><TreeStructure size={24} /></span>
         <h3>{t('暂无可选知识地图')}</h3>
-        <p>{t('选择已有知识结构，或生成一份来设定学习范围。')}</p>
+        {onOpenIntake && <p>{t('生成知识结构来设定学习范围。')}</p>}
       </div>}
       {!!maps.data?.maps.some(map => map.versions.length) && <label>{t('知识地图版本')}<select aria-label={t('知识地图版本')} value={versionId} onChange={event => { setVersionId(event.target.value); setTargets([]); }}><option value="">{t('请选择')}</option>{maps.data.maps.flatMap(map => map.versions.map(v => <option key={v.id} value={v.id}>{map.title} {t('· 版本')} {v.revision}</option>))}</select></label>}
       {version.isFetching && !!versionId && <p role="status">{t('正在读取版本…')}</p>}

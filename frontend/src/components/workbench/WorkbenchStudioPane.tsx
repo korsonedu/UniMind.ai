@@ -28,7 +28,7 @@ import { WorkbenchKnowledgeTreePanel } from './WorkbenchKnowledgeTreePanel';
 import { WorkbenchCitationContext, workbenchCitationMarkdown } from './workbenchCitations';
 
 const creationCards = [
-  { kind: 'flashcards', icon: Cards, title: '记忆闪卡', description: '翻转问答闪卡，标记掌握情况' },
+  { kind: 'flashcards', icon: Cards, title: '记忆闪卡', description: '标记掌握情况' },
 ] as const;
 const studioKindTitle = (kind: StudioKind) => ({ flashcards: '记忆闪卡', quiz: '出题自测', study_guide: '资料导读', briefing: '精华简报', faq: '核心问答' })[kind];
 
@@ -49,7 +49,7 @@ export function WorkbenchStudioPane({ projectId, sources, selected, motherTrees,
   const studio = useWorkbenchStudio(projectId);
   const publishedTree = motherTrees.list.data?.find(tree => tree.status === 'COMPLETED' || tree.status === 'STREAMING');
   const treeStats = publishedTree?.stats;
-  let treeDescription = t('基于已选资料或主题构建知识图谱');
+  let treeDescription = onChooseSources ? t('根据所选资料或主题生成') : t('基于已选资料或主题构建知识图谱');
   if (publishedTree?.status === 'STREAMING') {
     treeDescription = t('已保存 {0} / {1} 个知识块', {
       0: publishedTree.completed_blocks ?? 0,
@@ -231,7 +231,7 @@ export function WorkbenchStudioPane({ projectId, sources, selected, motherTrees,
               setCreatingBank(true);
             }}>
               <Exam size={20} weight="duotone" aria-hidden="true" /><strong>{t(onChooseSources ? '创建题库' : '电子题库')}</strong>
-              <small>{t('将上传的题库/试卷资料 1:1 电子化，支持刷题、背题、模考与错题重刷')}</small>
+              <small>{t('用上传的试卷或题库生成电子题库')}</small>
             </button>
           </div>
           {onChooseSources && generateHint ? <div className="um-wb-studio-action">

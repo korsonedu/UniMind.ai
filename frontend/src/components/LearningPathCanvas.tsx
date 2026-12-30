@@ -582,7 +582,7 @@ export function LearningPathCanvas({ workspace, messages, conversationId, onOpen
             {reminder(true)}
             <p>{project.status !== 'completed' ? t('完成目标后，小宇会在新的学习项目中参考本次成果。')
               : project.events.some(event => event.kind === 'complete' && event.content.summary) ? t('本次学习成果已归档，小宇会在后续学习项目中参考这些记录。')
-              : t('阶段任务与反馈已保存在项目中，随时可以回来复盘。')}</p>
+              : t('阶段任务与反馈已保存在项目中。')}</p>
           </section>
         </> : <>
           {!proposal && !pending && !stages.length && <section className="um-path-block">

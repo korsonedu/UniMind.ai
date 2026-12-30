@@ -13,7 +13,7 @@
     --m-dock-bg: rgb(255 255 255 / 94%);
     --m-ink: #18181b;
     --m-ink-secondary: #585e6a;
-    --m-ink-muted: #8b919e;
+    --m-ink-muted: #626978;
     --m-hairline: rgb(15 23 42 / 7%);
     --m-hairline-strong: rgb(15 23 42 / 12%);
     --m-accent: #4659bd;
@@ -33,14 +33,14 @@
     --m-danger: #cf3438;
     --m-danger-soft: rgb(207 52 56 / 10%);
     /* Optical hairline + soft ambient depth */
-    --m-shadow-card: 0 0 0 0.5px rgb(15 23 42 / 6%), 0 1px 2px rgb(15 23 42 / 3%), 0 4px 12px -4px rgb(15 23 42 / 4%);
+    --m-shadow-card: inset 0 0 0 0.5px var(--m-hairline);
     --m-shadow-pill: 0 0 0 0.5px rgb(15 23 42 / 7%), 0 1px 2px rgb(15 23 42 / 3%);
     --m-shadow-dock: 0 0 0 0.5px rgb(15 23 42 / 8%), 0 6px 20px -4px rgb(15 23 42 / 8%), 0 1px 3px rgb(15 23 42 / 3%);
     --m-shadow-drawer: 0 0 0 0.5px rgb(15 23 42 / 6%), 12px 0 36px rgb(15 23 42 / 12%);
     --m-backdrop: rgb(15 20 30 / 28%);
-    --m-radius-card: 16px;
+    --m-radius-card: 12px;
     --m-radius-inset: 10px;
-    --m-radius-control: 12px;
+    --m-radius-control: 8px;
     --m-radius-pill: 999px;
     --m-gutter: 16px;
     --m-toolbar-h: calc(52px + var(--safe-area-inset-top, env(safe-area-inset-top, 0px)));
@@ -61,7 +61,7 @@
     --m-dock-bg: rgb(24 27 35 / 92%);
     --m-ink: #f2f3f6;
     --m-ink-secondary: #9fa6b5;
-    --m-ink-muted: #6c7486;
+    --m-ink-muted: #929bad;
     --m-hairline: rgb(255 255 255 / 7.5%);
     --m-hairline-strong: rgb(255 255 255 / 13%);
     --m-accent: #8fa1f2;
@@ -80,7 +80,7 @@
     --m-user-bubble-bg: #1f2330;
     --m-danger: #f87171;
     --m-danger-soft: rgb(248 113 113 / 14%);
-    --m-shadow-card: inset 0 0.5px 0 rgb(255 255 255 / 5%), 0 0 0 0.5px rgb(255 255 255 / 7.5%), 0 2px 10px rgb(0 0 0 / 28%);
+    --m-shadow-card: inset 0 0 0 0.5px var(--m-hairline);
     --m-shadow-pill: inset 0 0.5px 0 rgb(255 255 255 / 5%), 0 0 0 0.5px rgb(255 255 255 / 8.5%), 0 1px 4px rgb(0 0 0 / 22%);
     --m-shadow-dock: inset 0 0.5px 0 rgb(255 255 255 / 7%), 0 0 0 0.5px rgb(255 255 255 / 10%), 0 8px 28px rgb(0 0 0 / 48%);
     --m-shadow-drawer: 0 0 0 0.5px rgb(255 255 255 / 8%), 12px 0 42px rgb(0 0 0 / 58%);

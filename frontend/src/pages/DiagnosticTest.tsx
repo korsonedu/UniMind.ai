@@ -158,7 +158,7 @@ export function DiagnosticTest() {
     return (
       <div className="min-h-screen flex items-center justify-center p-4">
         <div className="max-w-md w-full text-center">
-          <div className="w-20 h-20 rounded-2xl bg-primary/10 flex items-center justify-center mx-auto mb-6">
+          <div className="w-20 h-20 rounded-xl bg-primary/5 flex items-center justify-center mx-auto mb-6">
             <Brain className="w-10 h-10 text-primary" />
           </div>
           <h1 className="text-3xl font-bold tracking-tight mb-3">{t('诊断测试')}</h1>
@@ -191,7 +191,7 @@ export function DiagnosticTest() {
             </div>
           </div>
 
-          <Button className="w-full rounded-full py-6 text-base" size="lg" onClick={isReassessment ? handleReassess : startDiagnostic}>
+          <Button className="w-full py-6 text-base" size="lg" onClick={isReassessment ? handleReassess : startDiagnostic}>
             {t('开始测试')}<ArrowRight className="w-5 h-5 ml-2" />
           </Button>
         </div>
@@ -215,8 +215,8 @@ export function DiagnosticTest() {
         {/* Header */}
         <div className="flex items-center justify-between mb-4">
           <div className="flex items-center gap-2">
-            <Badge variant="outline" className="rounded-full">{currentIndex + 1} / {questions.length}</Badge>
-            {q._kp_name && <Badge variant="secondary" className="rounded-full">{q._kp_name}</Badge>}
+            <Badge variant="outline">{currentIndex + 1} / {questions.length}</Badge>
+            {q._kp_name && <Badge variant="secondary">{q._kp_name}</Badge>}
           </div>
           <div className={`font-mono text-lg font-semibold ${timeLeft < 60 ? 'text-red-500' : 'text-muted-foreground'}`}>
             {formatTime(timeLeft)}
@@ -229,7 +229,7 @@ export function DiagnosticTest() {
         </div>
 
         {/* Question */}
-        <Card className="border-border/50 shadow-sm mb-8">
+        <Card className="border-border/50 shadow-none mb-8">
           <CardContent className="p-6 md:p-8">
             <div className="text-base md:text-lg whitespace-pre-wrap leading-relaxed mb-6">{q.question_text}</div>
 
@@ -238,9 +238,9 @@ export function DiagnosticTest() {
                 {q.options.map((opt, i) => (
                   <button
                     key={i}
-                    className={`w-full text-left p-4 rounded-xl border transition-all duration-[180ms] ${
+                    className={`w-full text-left p-4 rounded-[var(--um-radius-control)] border transition-all duration-[180ms] ${
                       answers[currentIndex] === String.fromCharCode(65 + i)
-                        ? 'border-primary bg-primary/5 shadow-sm'
+                        ? 'border-primary bg-primary/5'
                         : 'border-border/50 hover:bg-muted/50 hover:border-border'
                     }`}
                     onClick={() => setAnswers(prev => ({ ...prev, [currentIndex]: String.fromCharCode(65 + i) }))}
@@ -252,7 +252,7 @@ export function DiagnosticTest() {
               </div>
             ) : (
               <textarea
-                className="w-full p-4 border border-border/50 rounded-xl min-h-[140px] resize-y focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all"
+                className="w-full p-4 border border-border/50 rounded-[var(--um-radius-control)] min-h-[140px] resize-y focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all"
                 placeholder={t('输入你的答案...')}
                 value={answers[currentIndex] || ''}
                 onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) => setAnswers(prev => ({ ...prev, [currentIndex]: e.target.value }))}
@@ -265,18 +265,17 @@ export function DiagnosticTest() {
         <div className="flex justify-between">
           <Button
             variant="outline"
-            className="rounded-full"
             disabled={currentIndex === 0}
             onClick={() => setCurrentIndex(i => i - 1)}
           >
             <ArrowLeft className="w-4 h-4 mr-1" />
             {t('上一题')}</Button>
           {currentIndex < questions.length - 1 ? (
-            <Button className="rounded-full" onClick={() => setCurrentIndex(i => i + 1)}>
+            <Button onClick={() => setCurrentIndex(i => i + 1)}>
               {t('下一题')}<ArrowRight className="w-4 h-4 ml-1" />
             </Button>
           ) : (
-            <Button className="rounded-full" onClick={handleSubmit} disabled={loading}>
+            <Button onClick={handleSubmit} disabled={loading}>
               {loading ? t('提交中...') : t('提交答卷')}
             </Button>
           )}
@@ -292,7 +291,7 @@ export function DiagnosticTest() {
     return (
       <div className="min-h-screen p-4 max-w-2xl mx-auto">
         <div className="text-center py-8">
-          <div className="w-20 h-20 rounded-2xl bg-primary/10 flex items-center justify-center mx-auto mb-6">
+          <div className="w-20 h-20 rounded-xl bg-primary/5 flex items-center justify-center mx-auto mb-6">
             <CheckCircle className="w-10 h-10 text-primary" />
           </div>
           <h1 className="text-3xl font-bold tracking-tight mb-2">{t('诊断完成')}</h1>
@@ -300,15 +299,15 @@ export function DiagnosticTest() {
           <p className="text-muted-foreground mb-4">
             {t('答对 {0} / {1} 题', { 0: result.total_score, 1: result.total_questions })}
           </p>
-          <Button onClick={handleReassess} variant="outline" className="rounded-full">
+          <Button onClick={handleReassess} variant="outline">
             {t('重新评估（聚焦弱项）')}</Button>
         </div>
 
         <div className="flex gap-3">
-          <Button className="flex-1 rounded-full py-6 text-base" size="lg" onClick={() => navigate('/')}>
+          <Button className="flex-1 py-6 text-base" size="lg" onClick={() => navigate('/')}>
             <House className="w-5 h-5 mr-2" />
             {t('回到首页')}</Button>
-          <Button className="flex-1 rounded-full py-6 text-base" size="lg" variant="outline" onClick={() => navigate('/tests')}>
+          <Button className="flex-1 py-6 text-base" size="lg" variant="outline" onClick={() => navigate('/tests')}>
             {t('开始练习')}<ArrowRight className="w-5 h-5 ml-2" />
           </Button>
         </div>

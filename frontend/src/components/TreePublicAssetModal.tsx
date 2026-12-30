@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import { t } from '@/i18n';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
@@ -525,11 +526,6 @@ export function TreePublicAssetModal({ tree, onClose, onChanged }: Props) {
               <div className="lg:col-span-4 space-y-2">
                 <h3 className="font-semibold text-sm">② 已绑定主线资料（{sources.length}）</h3>
                 {sourcesQuery.isLoading && <p className="text-xs text-muted-foreground">正在加载主线资料…</p>}
-                {!sourcesQuery.isLoading && sources.length === 0 && (
-                  <p className="rounded-xl border border-dashed p-4 text-xs text-muted-foreground">
-                    尚未绑定主线资料。导入资料后，可以把原文切片对齐到知识树。
-                  </p>
-                )}
                 {sources.map(src => {
                   const active = selectedSource?.id === src.id;
                   return (
@@ -649,7 +645,7 @@ export function TreePublicAssetModal({ tree, onClose, onChanged }: Props) {
                   </>
                 ) : (
                   <div className="rounded-xl border border-dashed p-8 text-center text-sm text-muted-foreground">
-                    在上方导入一份主线教材 / 讲义 / B站合集后，这里将展示目录树预览与树对树对齐结果。
+                    {t('导入主线资料后，可预览目录和知识点对齐结果。')}
                   </div>
                 )}
               </div>

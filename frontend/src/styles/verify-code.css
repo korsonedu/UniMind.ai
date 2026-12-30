@@ -40,8 +40,7 @@
   overflow: clip;
   border-radius: 23px;
   background: var(--code-well);
-  box-shadow: inset 0 2px 5px #0002, inset 0 -1px 2px #fff1,
-    inset 0 0 0 var(--rim-width) var(--code-rim);
+  box-shadow: inset 0 0 0 var(--rim-width) var(--code-rim);
   color: var(--code-ink);
   animation: um-code-settle .62s ease;
   transition: width var(--morph), height var(--morph), border-radius var(--morph),

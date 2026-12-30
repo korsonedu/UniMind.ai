@@ -142,7 +142,8 @@
   .um-agent-first-xiaoyu svg { transform: rotate(-13deg); }
 }
 .um-native-agent .um-agent-project-picker-trigger { display: inline; padding: 0; font: inherit; text-decoration: underline dashed var(--um-color-text-muted); text-underline-offset: 7px; text-decoration-thickness: 1px; border-radius: 3px; cursor: pointer; }
-.um-agent-project-picker-trigger:hover { color: var(--um-color-accent); }
+.um-agent-project-picker-trigger:is(:hover, :focus-visible, [aria-expanded='true']) { color: var(--um-color-accent); text-decoration-color: currentColor; }
+.um-native-agent .um-agent-project-picker-trigger:focus-visible { outline: 2px solid var(--um-color-focus); outline-offset: 3px; }
 .um-agent-project-picker { width: min(300px,calc(100vw - 32px)); padding: 6px; }
 .um-agent-project-picker-search { display: flex; align-items: center; gap: 8px; margin: 0 6px 6px; padding: 8px 0; border-bottom: 1px solid var(--um-color-border); color: var(--um-color-text-muted); }
 .um-agent-project-picker-search input { min-width: 0; width: 100%; background: transparent; outline: 0; }
@@ -409,6 +410,7 @@
 .um-native-chat-bubble .um-agent-feedback { color: var(--um-color-text-muted); }
 .um-native-chat-bubble .um-agent-feedback button:not([aria-pressed='true']) { color: var(--um-color-text-muted); }
 .um-native-chat-bubble .um-agent-feedback button { min-width: 28px; min-height: 28px; }
+.um-native-chat-bubble .um-agent-feedback button:is(:hover, :focus-visible):not(:disabled) { color: var(--um-color-accent); background: var(--um-color-hover); }
 .um-native-chat-bubble .um-agent-feedback button:not([hidden]) { display: inline-flex; align-items: center; justify-content: center; }
 .um-native-menu { z-index: 142; color: var(--um-color-text); background: var(--um-color-surface); border-color: var(--um-color-border); font-size: 13px; border-radius: var(--um-radius-dialog); box-shadow: var(--um-shadow-overlay); }
 .um-native-menu button { font-size: 13px; }
@@ -910,8 +912,7 @@
     align-items: center;
     justify-content: center;
     border-radius: 8px;
-    color: var(--m-ink-muted);
-    opacity: 0.72;
+    color: var(--m-ink-secondary);
   }
 
   .um-agent-mobile-dock {

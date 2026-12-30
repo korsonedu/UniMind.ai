@@ -41,7 +41,7 @@
   --kb-stage-due-ink: #92400e;
   --kb-step-pending: #cbd5e1;
   --kb-locked-ink: #64748b;
-  --kb-ready-shadow: 0 4px 16px rgb(37 99 235 / 12%);
+  --kb-ready-shadow: 0 1px 4px color-mix(in srgb, var(--kb-accent) 10%, transparent);
   --kb-glass: color-mix(in srgb, var(--kb-surface) 88%, transparent);
   position: relative;
   display: flex;
@@ -80,10 +80,9 @@
   --kb-stage-due-ink: #fde68a;
   --kb-step-pending: #657288;
   --kb-locked-ink: #a5b1c4;
-  --kb-ready-shadow: 0 4px 16px rgb(7 11 23 / 38%);
 }
 
-:is(.kb-workspace, .kb-fullscreen) button {
+:is(.kb-workspace, .kb-fullscreen) button:where(:not(.um-motion-control)) {
   font: inherit;
   cursor: pointer;
   color: inherit;
@@ -218,7 +217,6 @@
   background: var(--kb-surface);
   border: 1px solid var(--kb-border);
   border-radius: 9px;
-  box-shadow: var(--um-shadow-panel);
   transition: border-color .15s, opacity .15s, box-shadow .15s;
 }
 

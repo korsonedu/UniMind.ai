@@ -293,7 +293,7 @@ function PracticeQuiz({ payload, api, storageKey, onResult }: PracticeQuizCardPr
             {itemResult.correct_answer && <div><p className="um-inline-practice-caption">参考答案</p><MarkdownMessage content={itemResult.correct_answer} /></div>}
             {itemResult.feedback && <MarkdownMessage content={itemResult.feedback} />}
             {itemResult.analysis && <div><p className="um-inline-practice-caption">解析</p><MarkdownMessage content={itemResult.analysis} /></div>}
-          </> : <p className="text-xs">{itemResult?.status === 'failed' ? '本题批改未完成。' : '本题正在批改，请稍候。'}</p>}
+          </> : <p className="text-xs">{itemResult?.status === 'failed' ? '本题批改未完成。' : '本题正在批改。'}</p>}
         </>}
       </section>}
       <footer className="um-inline-practice-footer">

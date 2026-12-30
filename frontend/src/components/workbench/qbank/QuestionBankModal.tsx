@@ -421,7 +421,7 @@ export function QuestionBankModal({ projectId, bankId, title, onClose, onSelectS
             <AlertDialogContent onEscapeKeyDown={event => { if (bankQuery.submitExam.isPending) event.preventDefault(); }}>
               <AlertDialogHeader>
                 <AlertDialogTitle>{t('现在交卷？')}</AlertDialogTitle>
-                <AlertDialogDescription>{t('已作答 {0}/{1} 题，交卷后可查看成绩和解析。', { 0: examAnswers(items, examDrafts).length, 1: items.length })}{estimated > 0 && t('本次最多使用 {0} 次平台额度。', { 0: estimated })}</AlertDialogDescription>
+                <AlertDialogDescription>{t('已作答 {0}/{1} 题。', { 0: examAnswers(items, examDrafts).length, 1: items.length })}{estimated > 0 && t('本次最多使用 {0} 次平台额度。', { 0: estimated })}</AlertDialogDescription>
               </AlertDialogHeader>
               {bankQuery.submitExam.isError && <p role="alert" className="text-sm text-destructive">
                 {t('交卷失败，作答已保留，请重试。')}

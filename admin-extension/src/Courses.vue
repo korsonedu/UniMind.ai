@@ -126,7 +126,7 @@ function toggleAll(event: Event) {
             <label v-for="item in media" :key="item.field">{{ item.name }}<span class="filename">{{ files[item.field]?.name || String(courseForm[item.existing] || '未上传').split('/').pop() }}</span><input type="file" :accept="item.accept" @change="pick(item.field, $event)" /><progress v-if="progress[item.field] !== undefined" :value="progress[item.field]" max="100" :aria-label="`${item.name}上传进度`" /></label>
           </fieldset>
         </div>
-        <footer class="dialog-actions"><span v-if="busy" role="status">保存中，请稍候</span><button type="button" :disabled="busy" @click="courseForm = undefined">取消</button><button class="primary" :disabled="busy">保存课程</button></footer>
+        <footer class="dialog-actions"><span v-if="busy" role="status">保存中…</span><button type="button" :disabled="busy" @click="courseForm = undefined">取消</button><button class="primary" :disabled="busy">保存课程</button></footer>
       </form>
     </Dialog>
     <Dialog v-if="publication" :title="publication.is_published ? '下架课程' : '发布课程'" :busy="busy" @close="publication = undefined">

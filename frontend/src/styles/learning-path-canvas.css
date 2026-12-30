@@ -182,7 +182,7 @@ button.um-path-directory-row:enabled:hover, .um-path-directory-bind:hover { back
 .um-path-stop[data-current="true"] .um-path-stage > summary { background: var(--um-color-accent-subtle); }
 .um-path-stage-heading { display: flex; align-items: baseline; gap: 2px 10px; flex-wrap: wrap; min-width: 0; }
 .um-path-stage-heading strong { overflow-wrap: anywhere; font-size: 14px; font-weight: 650; }
-.um-path-stage-heading small { color: var(--path-node-color); font-size: 11px; }
+.um-path-stage-heading small { color: var(--path-node-color); font-size: 12px; }
 .um-path-stage-content { padding: 12px; }
 .um-path-stage-content > section { display: grid; gap: 6px; min-width: 0; }
 .um-path-stage-content > section + section, .um-path-review > div + div { border-top: 1px solid var(--um-color-border); margin-top: 12px; padding-top: 12px; }
@@ -210,9 +210,9 @@ button.um-path-directory-row:enabled:hover, .um-path-directory-bind:hover { back
 .um-path-atom-heading, .um-path-atom-tags, .um-path-atom-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
 .um-path-atom-heading { justify-content: space-between; }
 .um-path-atom-heading strong { overflow-wrap: anywhere; min-width: 0; }
-.um-path-atom-tags > span { background: var(--um-color-context); border-radius: 4px; padding: 0 4px; font-size: 10px; }
+.um-path-atom-tags > span { color: var(--um-color-text-muted); font-size: 12px; }
 .um-path-atom > p { color: var(--um-color-text-muted); font-size: 12px; }
-.um-app-shell .um-path-atom-actions .um-agent-button { min-height: 28px; padding: 2px 6px; font-size: 11px; }
+.um-app-shell .um-path-atom-actions .um-agent-button { min-height: 28px; padding: 2px 6px; font-size: 12px; }
 .um-path-task, .um-path-links a {
   display: flex;
   width: 100%;
@@ -230,6 +230,7 @@ button.um-path-directory-row:enabled:hover, .um-path-directory-bind:hover { back
 .um-path-links a span { flex: 1; overflow-wrap: anywhere; }
 .um-path-links .um-path-task > span { min-width: 0; overflow-wrap: anywhere; }
 .um-path-summary-list li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px; padding-block: 6px; border-bottom: 1px solid var(--um-color-border); }
+.um-path-summary-list small { display: block; margin-top: 2px; font-size: 12px; color: var(--um-color-text-muted); }
 .um-path-summary-list strong { font-variant-numeric: tabular-nums; }
 .um-path-review { display: grid; gap: 8px; }
 .um-path-sample, .um-path-reason { padding: 8px 4px; }

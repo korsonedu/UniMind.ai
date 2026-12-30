@@ -268,7 +268,7 @@ export const ActionCardsRenderer: React.FC<{ payload: ActionCardsPayload }> = ({
                   disabled={ratingSent}
                   aria-pressed={isSelected}
                   className={cn(
-                    'um-visual-choice w-9 h-8 rounded-lg text-sm font-bold transition-colors border',
+                    'um-visual-choice w-9 h-8 rounded-[var(--um-radius-control)] text-sm font-bold transition-colors border',
                     isActive && 'border-border/60 hover:border-foreground/20 hover:bg-muted/30',
                     isSelected && 'border-foreground/20 bg-muted/50',
                     ratingSent && !isSelected && 'opacity-40',
@@ -308,7 +308,7 @@ export const ActionCardsRenderer: React.FC<{ payload: ActionCardsPayload }> = ({
                     disabled={isLocked}
                     aria-pressed={isChosen}
                     className={cn(
-                      'um-visual-choice w-full flex items-center gap-2 px-3 py-1 rounded-lg text-left',
+                      'um-visual-choice w-full flex items-center gap-2 px-3 py-1 rounded-[var(--um-radius-control)] text-left',
                       'border transition-colors duration-150',
                       isChosen && 'border-foreground/20 bg-muted/50',
                       isLocked && 'opacity-50 pointer-events-none',
@@ -334,7 +334,7 @@ export const ActionCardsRenderer: React.FC<{ payload: ActionCardsPayload }> = ({
                     onClick={() => handleClick(card)}
                     aria-pressed={isMultiChecked}
                     className={cn(
-                      'um-visual-choice w-full flex items-start gap-2 px-3 py-1 rounded-lg text-left',
+                      'um-visual-choice w-full flex items-start gap-2 px-3 py-1 rounded-[var(--um-radius-control)] text-left',
                       'border transition-colors duration-150',
                       isLocked && 'opacity-50 pointer-events-none',
                       isMultiChecked && !isLocked && 'border-foreground/20 bg-muted/50',
@@ -366,7 +366,7 @@ export const ActionCardsRenderer: React.FC<{ payload: ActionCardsPayload }> = ({
                   disabled={isLocked}
                     aria-pressed={isChosen}
                   className={cn(
-                    'um-visual-choice w-full flex items-start gap-2 px-3 py-2 rounded-lg text-left',
+                    'um-visual-choice w-full flex items-start gap-2 px-3 py-2 rounded-[var(--um-radius-control)] text-left',
                     'border transition-colors duration-150',
                     isChosen && 'border-foreground/20 bg-muted/50',
                     isLocked && !isChosen && 'opacity-40 pointer-events-none border-border/30',
@@ -397,7 +397,7 @@ export const ActionCardsRenderer: React.FC<{ payload: ActionCardsPayload }> = ({
                 aria-pressed={isReply ? isChosen : undefined}
                 className={cn(
                   'um-visual-choice group w-full flex items-start gap-2.5 px-3 py-2.5 text-left',
-                  numberedTasks ? 'items-center rounded-lg border border-border/50' : 'border-b border-border/40 last:border-0',
+                  numberedTasks ? 'items-center rounded-[var(--um-radius-control)] border border-border/25' : 'border-b border-border/40 last:border-0',
                   isCompleted && 'opacity-70',
                 )}
               >
@@ -421,7 +421,7 @@ export const ActionCardsRenderer: React.FC<{ payload: ActionCardsPayload }> = ({
                       {card.title}
                     </span>
                     {isCompleted && (
-                      <span className="text-[10px] font-medium text-emerald-600 bg-emerald-500/10 px-1.5 py-0.5 rounded-full">
+                      <span className="text-[11px] font-medium text-emerald-700 dark:text-emerald-300 bg-emerald-500/10 px-1.5 py-0.5 rounded-[5px]">
                         {t('已完成')}</span>
                     )}
                   </div>
@@ -456,7 +456,7 @@ export const ActionCardsRenderer: React.FC<{ payload: ActionCardsPayload }> = ({
             placeholder={replyCards[0]?.action.label || t('输入内容...')}
             disabled={chosenUrl !== null}
             className={cn(
-              'flex-1 px-3 py-2 rounded-lg border text-sm bg-transparent',
+              'flex-1 px-3 py-2 rounded-[var(--um-radius-control)] border text-sm bg-transparent',
               'border-border/60 focus:border-foreground/20 focus:outline-none',
               'placeholder:text-muted-foreground/40',
               chosenUrl && 'opacity-50 pointer-events-none',
@@ -465,7 +465,7 @@ export const ActionCardsRenderer: React.FC<{ payload: ActionCardsPayload }> = ({
           <button
             onClick={() => handleInputSend(replyCards[0])}
             disabled={!inputValue.trim() || chosenUrl !== null}
-            className="px-4 py-2 rounded-lg border border-border/60 text-sm font-bold hover:border-foreground/20 hover:bg-muted/30 transition-colors disabled:opacity-30 disabled:pointer-events-none"
+            className="px-4 py-2 rounded-[var(--um-radius-control)] border border-border/60 text-sm font-bold hover:border-foreground/20 hover:bg-muted/30 transition-colors disabled:opacity-30 disabled:pointer-events-none"
           >
             {t('发送')}</button>
         </div>
@@ -475,7 +475,7 @@ export const ActionCardsRenderer: React.FC<{ payload: ActionCardsPayload }> = ({
       {replyMode === 'multi' && !chosenUrl && multiSelected.size > 0 && (
         <button
           onClick={handleMultiConfirm}
-          className="w-full py-2 rounded-lg border border-foreground/20 text-sm font-bold hover:bg-muted/30 transition-colors"
+          className="w-full py-2 rounded-[var(--um-radius-control)] border border-foreground/20 text-sm font-bold hover:bg-muted/30 transition-colors"
         >
           {t('确认 (')}{multiSelected.size})
         </button>

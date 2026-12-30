@@ -435,7 +435,7 @@ export function BlockStudyDialog({
                     <p className="text-sm leading-relaxed">{activeAtom.goal_statement}</p>
                     {activeDiff.tier === 'L3' && (
                       <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50/50 px-4 py-2.5 dark:border-rose-900 dark:bg-rose-950/30">
-                        <span className="text-xs font-medium">🔴 硬核攻坚点：建议结合分步板书，让右侧小宇手把手带练推导</span>
+                        <span className="text-xs font-medium">{t('建议跟小宇分步推导。')}</span>
                         <Button
                           size="sm"
                           variant="outline"
@@ -601,10 +601,8 @@ export function BlockStudyDialog({
                   followTranscript.current = list.scrollHeight - list.scrollTop - list.clientHeight < 48;
                 }}
               >
-                {transcript.length === 0 && (
-                  <p className="text-sm text-muted-foreground">
-                    {t(connecting ? '正在打开项目对话…' : '输入问题，或从上方选择一个问题。')}
-                  </p>
+                {transcript.length === 0 && connecting && (
+                  <p className="text-sm text-muted-foreground">{t('正在打开项目对话…')}</p>
                 )}
                 {transcript.map(message => (message.content || message.dshCards?.length || message.visuals?.length) && (
                   <div
