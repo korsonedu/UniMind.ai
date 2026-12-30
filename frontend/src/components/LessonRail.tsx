@@ -2,13 +2,13 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { t } from '@/i18n';
 import { useAgentReply } from '@/pages/xiaoyu/visuals/agentReplyContext';
 
-export function LessonRail({ children, message, presenting }: {
-  children: ReactNode; message: number; presenting?: boolean;
+export function LessonRail({ children, message, presenting, saved }: {
+  children: ReactNode; message: number; presenting?: boolean; saved?: number | null;
 }) {
   const root = useRef<HTMLDivElement>(null);
-  const { explainStep } = useAgentReply();
+  const { explainStep, chooseLessonStep } = useAgentReply();
   const [steps, setSteps] = useState<{ y: number; text: string; node: HTMLElement }[]>([]);
-  const [review, setReview] = useState<number>();
+  const [review, setReview] = useState<number | undefined>(saved ?? undefined);
   const visits = useRef(new Map<number, number>());
   useLayoutEffect(() => {
     const rail = root.current!;
@@ -28,6 +28,7 @@ export function LessonRail({ children, message, presenting }: {
   const choose = (index: number) => {
     if (index !== active && index < last) visits.current.set(index, (visits.current.get(index) ?? 0) + 1);
     setReview(index < last ? index : undefined);
+    chooseLessonStep?.(message, index < last ? index : null);
     steps[index].node.scrollIntoView({ block: index === last ? 'nearest' : 'center' });
   };
   return <div className="um-lesson-track" ref={root} data-board-review={presenting && active < last || undefined}>

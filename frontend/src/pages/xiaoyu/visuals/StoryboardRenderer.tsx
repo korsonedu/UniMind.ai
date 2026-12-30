@@ -20,14 +20,17 @@ export interface StoryboardPayload {
 export const StoryboardRenderer: React.FC<{ payload: StoryboardPayload }> = ({ payload }) => {
   const frames = Array.isArray(payload?.frames) ? payload.frames : [];
   const [viewAll, setViewAll] = useState(false);
-  const { boardText, presenting } = useAgentReply();
-  const [review, setReview] = useState<number>();
+  const { boardText, presenting, boardStep, chooseBoardStep } = useAgentReply();
+  const [review, setReview] = useState<number | undefined>(boardStep);
 
   if (!frames.length) return null;
   const current = frames.reduce((step, frame, i) => boardText && (boardText.includes(frame.heading)
     || boardText.includes(frame.board) || (frame.formula && boardText.includes(frame.formula))) ? i : step, 0);
   const safeIndex = Math.min(review ?? current, frames.length - 1);
-  const selectFrame = (index: number) => setReview(index === current ? undefined : index);
+  const selectFrame = (index: number) => {
+    setReview(index === current ? undefined : index);
+    chooseBoardStep?.(index === current ? null : index);
+  };
   const visibleFrames = viewAll ? frames : [frames[safeIndex]];
 
   return (
@@ -38,7 +41,7 @@ export const StoryboardRenderer: React.FC<{ payload: StoryboardPayload }> = ({ p
           {payload.subtitle && <p>{payload.subtitle}</p>}
         </div>
         {presenting && (viewAll || safeIndex !== current) && <button type="button" className="um-storyboard-mode-btn"
-          onClick={() => { setReview(undefined); setViewAll(false); }}>回到当前步骤</button>}
+          onClick={() => { selectFrame(current); setViewAll(false); }}>回到当前步骤</button>}
         <button
           type="button"
           className="um-storyboard-mode-btn"

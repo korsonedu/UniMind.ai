@@ -282,6 +282,8 @@ def change_learning(project, data, *, message=None, model=False, language='zh-CN
         if action == 'accept':
             event['previous_plan'] = state.plan
             state.plan = pending['plan']
+            if event['previous_plan'].get('goal') != state.plan['goal']:
+                state.feedback = ''
             ids = [s['id'] for s in state.plan['stages']]
             if state.current_stage not in ids:
                 state.current_stage = ids[0]

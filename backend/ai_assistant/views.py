@@ -509,12 +509,19 @@ class AIChatMessageDeleteView(APIView):
     @transaction.atomic
     def patch(self, request, pk):
         from django.shortcuts import get_object_or_404
-        important = serializers.BooleanField().run_validation(request.data.get('important'))
         row = get_object_or_404(AIChatMessage.objects.select_for_update(), user=request.user, pk=pk,
                                 bot__is_xiaoyu=True, role__in=['user', 'assistant'])
-        row.metadata = {**row.metadata, 'important': important}
+        if 'important' in request.data:
+            patch = {'important': serializers.BooleanField().run_validation(request.data['important'])}
+        else:
+            field = serializers.ChoiceField(choices=['board_step', 'lesson_step']).run_validation(request.data.get('field'))
+            if row.role != 'assistant':
+                raise serializers.ValidationError('请在原讲解中选择步骤。')
+            step = serializers.IntegerField(min_value=0, max_value=10000, allow_null=True)
+            patch = {field: step.run_validation(request.data.get('step'))}
+        row.metadata = {**row.metadata, **patch}
         row.save(update_fields=['metadata'])
-        return Response({'important': important})
+        return Response(patch)
 
     def delete(self, request, pk):
         return self._delete(request, {pk})

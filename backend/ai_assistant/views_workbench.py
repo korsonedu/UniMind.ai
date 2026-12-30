@@ -31,7 +31,7 @@ from .services.facts.workbench_pdf_render import render_pdf_page
 from .services.runtime.workbench_grounding import active_sources, is_personal_space
 from .services.views.workbench_overview import extractive_overview, source_signature
 from .workbench_receipts import operation
-from .services.runtime.workbench_studio import artifact_note_markdown, generate_studio_artifact, grade_studio_quiz
+from .services.runtime.workbench_studio import artifact_note_markdown, grade_studio_quiz
 
 
 class ProjectWorkbenchView(APIView):
@@ -139,7 +139,7 @@ class ProjectStudioListView(ProjectStudioView):
             if receipt and receipt.result:
                 artifact = self.get_artifact(project, receipt.result['id'])
             else:
-                artifact = generate_studio_artifact(project, receipt=receipt, **serializer.validated_data)
+                return Response({'detail': '已停止新建闪卡，原有记录仍可查看。'}, status=status.HTTP_410_GONE)
         return Response(ProjectStudioArtifactSerializer(artifact).data, status=status.HTTP_201_CREATED)
 
 

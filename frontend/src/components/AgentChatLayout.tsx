@@ -1075,7 +1075,9 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
           const messageId = msg.id;
           const cardKey = `${key}-card-${index}-${link || ''}`;
           if (card.type === 'storyboard') {
-            cards.push(<AgentReplyContext.Provider key={cardKey} value={{ boardText: msg.content, presenting: msg.presenting }}>
+            cards.push(<AgentReplyContext.Provider key={cardKey} value={{ boardText: msg.content, presenting: msg.presenting,
+              boardStep: msg.metadata?.board_step ?? undefined,
+              chooseBoardStep: messageId && enableNoteMentions ? step => void chat.updateMessage(messageId, { field: 'board_step', step }) : undefined }}>
               <DshToolCard messageId={msg.id} card={card} />
             </AgentReplyContext.Provider>);
             return;
@@ -1203,7 +1205,8 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
               void doSend(prerequisite ? t('先补充这一步用到的基础知识，再回到这一步。') : t('请用一个更简单的例子解释这一步。'),
                 false, { preserveDraft: true, extras: { chat_materials: { origin } } });
             },
-            markImportant: enableNoteMentions ? chat.markImportant : undefined,
+            markImportant: enableNoteMentions ? (id, important) => void chat.updateMessage(id, { important }) : undefined,
+            chooseLessonStep: enableNoteMentions ? (id, step) => void chat.updateMessage(id, { field: 'lesson_step', step }) : undefined,
             locate: (id, conversation = conversationId, quote) => {
               const session = sessions.find(row => row.conversationId === conversation);
               if (conversation !== conversationId && session) wrappedLoadSession(session);

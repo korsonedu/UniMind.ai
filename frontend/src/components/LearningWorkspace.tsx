@@ -75,7 +75,7 @@ export function useLearningWorkspace({ autoOpen = true }: { autoOpen?: boolean }
 
   const deepTask = params.get('learning_task');
   const deepView = params.get('learning_view');
-  const overview = deepView === 'knowledge' || deepView === 'proposal' || deepView === 'path' ? deepView : null;
+  const overview = deepView === 'knowledge' || deepView === 'report' || deepView === 'proposal' || deepView === 'path' ? deepView : null;
   const explicitProject = params.has('project');
   const proposalRevision = project?.pending_plan.plan ? project.pending_plan.base_revision ?? project.revision : null;
   const diagnostic = [...tasks].reverse().find(task => task.purpose === 'diagnostic');

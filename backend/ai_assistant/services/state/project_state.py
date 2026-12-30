@@ -418,6 +418,9 @@ def model_learning_data(project, user, *, language='zh-CN', current_message=None
 
 
 def compact_learning(data):
+    plan = data.get('plan') or {}
+    if plan.get('deadline') and plan['deadline'] < timezone.localdate().isoformat():
+        data['plan'] = {**plan, 'deadline': None}
     knowledge = data.get('knowledge', {})
     knowledge.pop('evidence', None)
     knowledge['nodes'] = [{'id': node['id'], 'title': node['title'], 'beliefs': node['beliefs'], 'learning_status': node['learning_status']} for node in knowledge.get('nodes', [])]

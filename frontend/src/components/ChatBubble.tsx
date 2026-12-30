@@ -65,7 +65,7 @@ export interface ChatBubbleMessage {
   presenting?: boolean;
   timestamp?: string;
   feedback?: boolean | null;
-  metadata?: Record<string, unknown>;
+  metadata?: Record<string, unknown> & { lesson_step?: number | null };
 }
 
 interface ChatBubbleProps {
@@ -280,7 +280,7 @@ const ChatBubble: React.FC<ChatBubbleProps> = React.memo(({
                     {imageStream?.pending && <DarkroomImagePending />}
                   </>
                 ) : msg.id && !isUser && (lesson || (msg.metadata?.dsh_cards as { type: string }[] | undefined)?.some(card => card.type === 'storyboard'))
-                  ? <LessonRail message={msg.id} presenting={msg.presenting}>
+                  ? <LessonRail message={msg.id} presenting={msg.presenting} saved={msg.metadata?.lesson_step}>
                     <MarkdownContent content={msg.content} components={markdownComponents} {...citedMarkdown} />
                   </LessonRail>
                   : <MarkdownContent content={msg.content} components={isUser && markdownComponents?.strong ? { ...markdownComponents, strong: undefined } : markdownComponents} {...citedMarkdown} />}

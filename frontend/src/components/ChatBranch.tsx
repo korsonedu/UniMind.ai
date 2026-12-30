@@ -7,6 +7,8 @@ import { t } from '@/i18n';
 import { Popover, PopoverContent, PopoverTrigger } from './ui/popover';
 import { MarkdownContent } from './MarkdownContent';
 import api from '@/lib/api';
+import { recoveryScope, saveRecovery } from '@/lib/conversationRecovery';
+import { useAuthStore } from '@/store/useAuthStore';
 
 export type Excerpt = { message: number; text: string; range: Range; top: number; left: number };
 
@@ -94,6 +96,13 @@ export function ChatBranch({ excerpt, explain, bot, projectId, close, sessions, 
   const branch = useAgentConversation({ recoverDrafts: false, getExtraPayload: () => ({
     project_id: projectId, chat_materials: { origin: { message: excerpt.message, action: 'branch', excerpt: excerpt.text } },
   }) });
+  const userId = useAuthStore(state => state.user?.id);
+  useEffect(() => {
+    if (!userId || !branch.messages.some(row => row.id)) return;
+    const remember = () => saveRecovery(recoveryScope(userId, bot.id), branch.conversationId, { projectId, draft: branch.input }, true);
+    window.addEventListener('pagehide', remember);
+    return () => window.removeEventListener('pagehide', remember);
+  }, [userId, bot.id, branch.conversationId, branch.messages, branch.input, projectId]);
   const started = useRef(false);
   const [related, setRelated] = useState<{ id: string; conversation_id: string; title: string }[]>([]);
   const [history, setHistory] = useState(false);

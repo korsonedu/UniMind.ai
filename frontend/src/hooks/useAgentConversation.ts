@@ -72,7 +72,7 @@ export interface Message {
   conversation_project?: number | null;
   conversation_pinned?: boolean;
   conversation_archived?: boolean;
-  metadata?: Record<string, unknown> & { card_reply?: CardReply; visual?: VisualData; all_visuals?: VisualData[]; ulp?: TeachingMarker };
+  metadata?: Record<string, unknown> & { board_step?: number | null; lesson_step?: number | null; card_reply?: CardReply; visual?: VisualData; all_visuals?: VisualData[]; ulp?: TeachingMarker };
   streaming?: boolean;
   presenting?: boolean;
 }
@@ -751,14 +751,14 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
     }
   }, [abortStream, setConversationId, setProjectId]);
 
-  const markImportant = useCallback(async (messageId: number, important: boolean) => {
+  const updateMessage = useCallback(async (messageId: number, change: { important: boolean } | { field: 'board_step' | 'lesson_step'; step: number | null }) => {
     const id = conversationIdRef.current;
     const epoch = recoveryEpochRef.current;
     try {
-      await api.patch('/ai/messages/' + messageId + '/', { important });
+      const { data } = await api.patch('/ai/messages/' + messageId + '/', change);
       if (epoch !== recoveryEpochRef.current) return;
       const next = updateConversationMessages(id, rows => rows.map(row => row.id !== messageId ? row :
-        { ...row, metadata: { ...row.metadata, important } }));
+        { ...row, metadata: { ...row.metadata, ...data } }));
       syncSession(id, next);
     } catch { toast.error(t('标记保存失败，请重试。')); }
   }, [updateConversationMessages, syncSession]);
@@ -928,7 +928,7 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
     const remember = () => {
       const id = conversationIdRef.current;
       if (messagesRef.current.length || inputValueRef.current) {
-        saveRecovery(scopeRef.current, id, { scrollTop: readingPositions.current.get(id) }, true);
+        saveRecovery(scopeRef.current, id, { scrollTop: readingPositions.current.get(id) }, !readingBranch.current);
       }
     };
     window.addEventListener('pagehide', remember);
@@ -1522,7 +1522,7 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
     handleRefreshSessions,
     handleDeleteSession,
     deleteMessages,
-    syncFeedback, markImportant,
+    syncFeedback, updateMessage,
     handleUpdateSession,
     handleReset,
     recoverMissingConversation,
