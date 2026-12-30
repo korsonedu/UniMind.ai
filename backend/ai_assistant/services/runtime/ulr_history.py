@@ -131,6 +131,9 @@ def require_receipt_sources(user, receipt):
         raise ValidationError('原答复已不可用。')
     project_id = conversation_project_id(user, answer['conversation_id'])
     answer_sources = answer['sources'] or {}
+    if refs := answer_sources.get('chat_references'):
+        from .chat_materials import resolve
+        resolve(user, answer['bot_id'], {'references': refs})
     if 'workbench_sources' in answer_sources:
         require_workbench_source_versions(user, project_id, answer_sources['workbench_project'],
                                           answer_sources['workbench_sources'])

@@ -67,6 +67,9 @@ def _chat_request_fingerprint(user, data, bot):
         'conversation_id': str(data.get('conversation_id') or ''),
         'note_ids': data.get('note_ids'), 'note_selection': data.get('note_selection', ''),
     }
+    for key in ('chat_materials', 'images'):
+        if data.get(key):
+            request_content[key] = data[key]
     request_content.update(chat_interaction(data))
     if 'ulp' in data:
         request_content.update(ulp=data['ulp'], ulp_intent=data.get('ulp_intent', 'reply'))

@@ -31,7 +31,6 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { useWorkspace } from '@/lib/workspace';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
-import GuidedTour, { type TourStep } from '@/components/GuidedTour';
 import { ExamActivityBar } from '@/components/ExamActivityBar';
 import { WorkspaceTrail } from '@/components/WorkspaceTrail';
 import { LearningPathSidebarContext, ProjectChatSidebarContext, CourseSidebarContext, type SidebarView, type SidebarRecentItem, NotesSidebarContext, RightSidebarLayoutContext, WorkbenchSidebarContext, WorkspaceActiveContext, WorkspaceFocusContext, WorkspaceSidebarHostContext, WorkspaceToolbarHostContext } from '@/components/WorkspaceContext';
@@ -69,16 +68,9 @@ const DESKTOP_SIDEBAR_WIDTH_KEY = 'unimind-desktop-sidebar-width';
 const DESKTOP_SIDEBAR_COMPACT_QUERY = '(width < 1024px)';
 const clampDesktopSidebarWidth = (width: number) => Math.min(DESKTOP_SIDEBAR_MAX, Math.max(DESKTOP_SIDEBAR_MIN, width));
 
-const TOUR_STEPS: TourStep[] = [
-  { target: '[data-tour="xiaoyu-input"]', title: '跟小宇对话', content: '问知识点、刷题、看分析。试试「帮我复习一下三角函数」', placement: 'bottom' },
-  { target: '[data-tour="sidebar"]', title: '你的学习空间', content: '从这里打开笔记和习题训练。', placement: 'right' },
-  { target: '#avatar-btn', title: '账户菜单', content: '修改资料', placement: 'right' },
-];
-
 export const MainLayout: React.FC = () => {
   useLocale();
   const navItems = NAV_ITEMS.map(item => ({ ...item, label: t(item.label), mobileLabel: t(item.mobileLabel) }));
-  const tourSteps = TOUR_STEPS.map(step => ({ ...step, title: t(step.title), content: t(step.content) }));
   const location = useLocation();
   const { chat: projectChat, initError } = useXiaoYuChat();
   const routeFor = (path: string) => ['/notes', '/xiaoyu'].includes(path)
@@ -231,7 +223,6 @@ export const MainLayout: React.FC = () => {
   }, [user?.id, offlineUser]);
   const pendingLearningRecords = useDesktopStore(state => state.state?.learningSync?.pending ?? 0);
   const logout = useAuthStore(state => state.logout);
-  const updateUser = useAuthStore(state => state.updateUser);
   const { primaryColor, pageTitle } = useSystemStore();
   const { fetchFeatures, hasFeature, loading: featuresLoading, hasCourseCatalog } = useInstitutionStore();
   const handleLogout = async () => {
@@ -245,8 +236,6 @@ export const MainLayout: React.FC = () => {
   };
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [showLogoutAlert, setShowLogoutAlert] = useState(false);
-  const [showTour, setShowTour] = useState(false);
-  const [pendingTourDismiss, setPendingTourDismiss] = useState(false);
   const isPersonalVideo = activeWorkspace() === 'personal' && /^\/course\/\d+/.test(location.pathname);
   const isMobileImmersivePage = isMobile && ((location.pathname.startsWith('/tests/session') && hasFeature('quiz.exam')) || (location.pathname.startsWith('/xiaoyu/practice') && hasFeature('ai.assistant')));
   const hasWorkspaceToolbar = ['/xiaoyu', '/courses', '/notes'].includes(location.pathname) || location.pathname.startsWith('/notes/') || /^\/course\/\d+/.test(location.pathname) || isMobileImmersivePage;
@@ -289,8 +278,6 @@ export const MainLayout: React.FC = () => {
       if (shell) delete shell.dataset.keyboardOpen;
     };
   }, [isMobile]);
-  const isTourPage = location.pathname === '/xiaoyu' && activeWorkspace() === 'personal';
-  if (showTour && !isTourPage) { setShowTour(false); setPendingTourDismiss(true); }
   const xiaoyuVisible = location.pathname === '/xiaoyu';
   const focusMode = xiaoyuVisible && focusActive;
   const focusNavigationVisible = focusMode && focusNavigationOpen;
@@ -323,9 +310,9 @@ export const MainLayout: React.FC = () => {
   const projectChatAvailable = xiaoyuVisible && projectChatAvailability.key === location.key && projectChatAvailability.available;
   const inProjectChat = xiaoyuVisible && projectChat.projectId !== null;
   const workbenchAvailable = inProjectChat && personalWorkbenchProjectId(projectChat.projectId) !== null;
-  const learningPathAvailable = workbenchAvailable || (xiaoyuVisible && learningPathAvailability);
+  const learningPathAvailable = xiaoyuVisible && learningPathAvailability;
   const workbenchView = sidebarView === 'project-sources' || sidebarView === 'studio' ? sidebarView : null;
-  const sidebarAvailable = workbenchAvailable || learningPathAvailable || projectChatAvailable || notesAvailable || courseSidebarAvailable || savedCoursesAvailable;
+  const sidebarAvailable = xiaoyuVisible || workbenchAvailable || learningPathAvailable || projectChatAvailable || notesAvailable || courseSidebarAvailable || savedCoursesAvailable;
   const sidebarVisible = notesOpen && sidebarAvailable && (!workbenchView || workbenchAvailable);
   const activeSidebarView = workbenchView ? (workbenchAvailable ? workbenchView : 'home') : sidebarView === 'learning-path' ? (learningPathAvailable ? sidebarView : 'home') : (projectChatAvailable && sidebarView === 'chat') || courseSidebarAvailable || sidebarView === 'notes' || (savedCoursesAvailable && sidebarView === 'saved-courses') ? sidebarView : 'home';
   const toolboxActive = activeSidebarView === 'home' || activeSidebarView === 'studio';
@@ -419,35 +406,6 @@ export const MainLayout: React.FC = () => {
     window.addEventListener('focus', refresh);
     return () => window.removeEventListener('focus', refresh);
   }, [fetchFeatures]);
-
-  const handleTourDismiss = useCallback(async () => {
-    setShowTour(false);
-    try {
-      await api.patch('/users/me/tour-dismiss/');
-      updateUser({ tour_dismissed_at: new Date().toISOString() });
-    } catch {
-      // Retry on a later visit when the account update is unavailable.
-    }
-  }, [updateUser]);
-
-  useEffect(() => {
-    if (!isTourPage || isMobile || user?.tour_dismissed_at) return;
-    let attempts = 0;
-    const poll = setInterval(() => {
-      if (document.querySelector(TOUR_STEPS[0].target)) {
-        clearInterval(poll);
-        setShowTour(true);
-      } else if (++attempts >= 20) clearInterval(poll);
-    }, 300);
-    return () => clearInterval(poll);
-  }, [isTourPage, isMobile, user?.tour_dismissed_at]);
-
-  useEffect(() => {
-    if (!pendingTourDismiss) return;
-    void api.patch('/users/me/tour-dismiss/').then(() => {
-      updateUser({ tour_dismissed_at: new Date().toISOString() });
-    }).catch(() => {}).finally(() => setPendingTourDismiss(false));
-  }, [pendingTourDismiss, updateUser]);
 
   const personalSpace = activeWorkspace() === 'personal';
   const visibleNavItems = personalSpace ? navItems.filter(item => item.to !== '/courses' && item.to !== '/tests') : navItems;
@@ -815,7 +773,6 @@ export const MainLayout: React.FC = () => {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-      {showTour && isTourPage && <GuidedTour steps={tourSteps} onDismiss={handleTourDismiss} />}
     </div>
     </WorkspaceSidebarHostContext.Provider>
     </WorkspaceFocusContext.Provider>

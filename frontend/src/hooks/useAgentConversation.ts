@@ -8,7 +8,7 @@ import { notifyDesktop } from '@/lib/desktop';
 import { useAuthStore } from '@/store/useAuthStore';
 import { prefersReducedMotion } from '@/lib/motion';
 import { readIsMobile } from '@/lib/useIsMobile';
-import { deleteRecovery, readRecovery, recoveryScope, saveRecovery, type PendingChatRequest } from '@/lib/conversationRecovery';
+import { recentVisit, deleteRecovery, readRecovery, recoveryScope, saveRecovery, type PendingChatRequest } from '@/lib/conversationRecovery';
 import { upsertChatMessage } from '@/lib/chatMessages';
 import { readChatStream } from '@/lib/chatStream';
 import { createRevealQueue, createStreamSmoother } from '@/lib/chatReveal';
@@ -46,7 +46,7 @@ export type TeachingMarker = {
 export function xiaoYuStartupId(saved: ReturnType<typeof readRecovery>) {
   const id = saved.lastConversationId;
   const last = id ? saved.conversations[id] : undefined;
-  return readIsMobile() && !last?.draft?.trim() && !last?.pending ? undefined : id;
+  return recentVisit(last?.updatedAt) ? id : undefined;
 }
 
 export function latestTeaching(messages: Message[]) {
@@ -190,6 +190,8 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const scrollEndRef = useRef<() => HTMLElement | null>(undefined);
   const followScrollRef = useRef(true);
+  const readingBranch = useRef(false);
+  const stoppedRequests = useRef(new Set<string>());
   const smoothTarget = useRef<number | undefined>(undefined);
   const readingPositions = useRef(new Map<string, number>());
   const lastScrollTop = useRef(0);
@@ -254,6 +256,7 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
     setThinkingStage(thinkingStagesRef.current.get(id) ?? null);
     if (scopeRef.current) {
       const saved = readRecovery(scopeRef.current).conversations[id];
+      if (saved?.scrollTop !== undefined) readingPositions.current.set(id, saved.scrollTop);
       const draft = saved?.draft ?? '';
       updateCoursePosition(saved?.coursePosition ?? null);
       inputValueRef.current = draft;
@@ -266,13 +269,13 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
   const getSelectionVersion = useCallback(() => selectionVersionRef.current, []);
   const getInputRevision = useCallback(() => inputRevisionRef.current, []);
 
-  const markGenerating = useCallback((id: string, prefix: string | null) => {
+  const markGenerating = useCallback((id: string, prefix: string | null, advance = true) => {
     if ((prefix !== null) === generatingRef.current.has(id)) return;
     const runs = new Map(generatingRef.current);
     if (prefix !== null) runs.set(id, prefix); else runs.delete(id);
     generatingRef.current = runs;
     setGeneratingRuns(runs);
-    if (prefix === null) {
+    if (prefix === null && advance) {
       const next = queueRef.current.find(item => item.conversationId === id);
       if (next) {
         queueRef.current = queueRef.current.filter(item => item !== next);
@@ -419,7 +422,7 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
   useEffect(() => {
     const localRequest = pendingSendsRef.current.get(conversationId);
     const remoteRequest = localRequest?.id ?? historyRequest;
-    if (loading || !userId || typeof remoteRequest !== 'string' || !/^[a-f0-9-]{36}$/i.test(remoteRequest)) return;
+    if (loading || !userId || typeof remoteRequest !== 'string' || stoppedRequests.current.has(remoteRequest) || !/^[a-f0-9-]{36}$/i.test(remoteRequest)) return;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
     const recover = async () => {
@@ -431,7 +434,7 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
         return;
       }
       const reply = data.response;
-      if (data.status === 'failed' && localRequest && !localRequest.resume) {
+      if (data.status === 'failed' && localRequest && !localRequest.resume && !localRequest.serverMessageId && !options.enableProjects) {
         pendingSendsRef.current.delete(conversationId);
         saveRecovery(scopeRef.current, conversationId, { pending: undefined });
       }
@@ -445,6 +448,7 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
       }
       updateConversationMessages(conversationId, rows => {
         if (rows.some(row => row.id === reply.message_id)) return rows;
+        rows = rows.filter(row => row.metadata?.partialRequest !== remoteRequest);
         const userMessageId = reply.user_message?.message_id ?? localRequest?.serverMessageId;
         const needsQuestion = localRequest && !rows.some(row =>
           (userMessageId && row.id === userMessageId) || row.metadata?.runtime_request_id === remoteRequest);
@@ -460,6 +464,25 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
     window.addEventListener('online', resume);
     return () => { controller.abort(); clearTimeout(timer); window.removeEventListener('online', resume); };
   }, [conversationId, loading, historyRequest, receiptRevision, setInput, updateConversationMessages, userId]);
+
+  const stopReply = useCallback((priority = false) => {
+    const id = conversationIdRef.current;
+    if (!generatingRef.current.has(id)) return;
+    const entry = streamsRef.current.get(id);
+    entry?.controller.abort();
+    entry?.reveal.dispose();
+    entry?.smoother?.dispose();
+    streamsRef.current.delete(id);
+    sendCountsRef.current.set(id, (sendCountsRef.current.get(id) ?? 0) + 1);
+    const request = pendingSendsRef.current.get(id);
+    if (request) stoppedRequests.current.add(request.id);
+    pendingSendsRef.current.delete(id);
+    saveRecovery(scopeRef.current, id, { pending: undefined });
+    updateConversationMessages(id, rows => rows.map(row => row.streaming ? { ...row, streaming: false } : row));
+    setConversationThinkingStage(id, null);
+    setTaskList(null);
+    markGenerating(id, null, !priority);
+  }, [markGenerating, setConversationThinkingStage, updateConversationMessages]);
 
   const abortStream = useCallback((id: string) => {
     queueRef.current.filter(item => item.conversationId === id).forEach(item => item.start(false));
@@ -730,6 +753,7 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
     taskListsRef.current.clear();
     thinkingStagesRef.current.clear();
     pendingSendsRef.current.clear();
+    stoppedRequests.current.clear();
     queueRef.current.forEach(item => item.start(false));
     queueRef.current = [];
     setQueued(queueRef.current);
@@ -825,7 +849,7 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
       smoothTarget.current = undefined;
       const distance = getLatestScrollTop() - pane.scrollTop;
       followScrollRef.current = (getScrollEnd ? Math.abs(distance) : distance) < CHAT_FOLLOW_DISTANCE;
-      if (!getScrollEnd && options.enableProjects && readIsMobile()) {
+      if (!getScrollEnd && options.enableProjects) {
         const id = conversationIdRef.current;
         if (followScrollRef.current) readingPositions.current.delete(id);
         else readingPositions.current.set(id, pane.scrollTop);
@@ -847,6 +871,18 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
       }
     };
   }, [getLatestScrollTop, options.enableProjects]);
+
+  useEffect(() => {
+    if (!options.enableProjects || !initialized) return;
+    const remember = () => {
+      const id = conversationIdRef.current;
+      if (messagesRef.current.length || inputValueRef.current) {
+        saveRecovery(scopeRef.current, id, { scrollTop: readingPositions.current.get(id) }, true);
+      }
+    };
+    window.addEventListener('pagehide', remember);
+    return () => window.removeEventListener('pagehide', remember);
+  }, [initialized, options.enableProjects]);
 
   const scrollToStart = useCallback(() => {
     const pane = scrollRef.current;
@@ -876,7 +912,7 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
     lastScrollTop.current = 0;
     const position = readingPositions.current.get(conversationId);
     const pane = scrollRef.current;
-    if (position !== undefined && pane && !scrollEndRef.current && readIsMobile()) {
+    if (position !== undefined && pane && !scrollEndRef.current) {
       followScrollRef.current = false;
       pane.scrollTop = position;
       lastScrollTop.current = pane.scrollTop;
@@ -885,7 +921,7 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
 
   useLayoutEffect(() => {
     const pane = scrollRef.current;
-    if (!pane?.clientHeight || !followScrollRef.current) return;
+    if (!pane?.clientHeight || !followScrollRef.current || readingBranch.current) return;
     const bottom = getLatestScrollTop(true);
     // A new stream chunk can arrive before the browser dispatches the user's scroll event.
     if (Math.min(lastScrollTop.current, bottom) - pane.scrollTop >= CHAT_FOLLOW_DISTANCE) {
@@ -909,12 +945,15 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
 
   // ── SSE streaming ──
 
-  const doSend = useCallback(async (text: string, silent = false, { preserveDraft = false, onDraftSent, onExternalDraftDelivered, learningActivity, workbenchSourceIds, cardReply, practiceFollowup }: {
+  const doSend = useCallback(async (text: string, silent = false, { preserveDraft = false, onDraftSent, onDraftFailed, onDelivered, extras, onExternalDraftDelivered, learningActivity, workbenchSourceIds, cardReply, practiceFollowup }: {
     cardReply?: CardReply;
     practiceFollowup?: number;
     workbenchSourceIds?: string[];
     preserveDraft?: boolean;
     onDraftSent?: () => void;
+    onDraftFailed?: () => void;
+    onDelivered?: () => void;
+    extras?: Record<string, unknown>;
     // A study activity can own its own draft while sharing the conversation and composer.
     onExternalDraftDelivered?: () => void;
     learningActivity?: LearningActivityReference;
@@ -968,6 +1007,7 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
       if (isRequestActive()) {
         setConversationThinkingStage(requestConversationId, null);
         markGenerating(requestConversationId, null);
+        if (queuedSend) onDraftFailed?.();
         if (queuedSend && !preserveDraft && !onExternalDraftDelivered && !inputValueRef.current && isVisible()) setInput(text);
         toast.error(error instanceof Error ? error.message : t('笔记尚未保存，问题已保留，请重试。'));
       }
@@ -994,6 +1034,7 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
       message: text, bot_id: bot.id, conversation_id: requestConversationId,
       ...(options.enableProjects ? { project_id: requestProjectId } : {}),
       ...(!queuedSend && isVisible() ? getExtraPayloadRef.current?.() ?? {} : initialExtras),
+      ...extras,
       ...(practiceFollowup && { practice_followup: practiceFollowup, note_ids: undefined, note_selection: undefined }),
       ...(workbenchSourceIds && { workbench_source_ids: workbenchSourceIds }),
       ...((activity || blockActivity) && {
@@ -1003,12 +1044,16 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
     const key = JSON.stringify(body);
     const pending: PendingSend = existingPending?.key === key ? existingPending : { key, id: crypto.randomUUID(), text, resume: !!body.project_folder_id };
     pendingSendsRef.current.set(requestConversationId, pending);
+    if (existingPending && existingPending === pending) {
+      previousMessages = previousMessages.filter(row => row.metadata?.partialRequest !== pending.id);
+      updateConversationMessages(requestConversationId, () => previousMessages);
+    }
     const userMessageId = pending.userMessageId || nextId();
     pending.userMessageId = userMessageId;
     saveRecovery(requestScope, requestConversationId, { pending }, isVisible());
     if (!silent) {
       const userMsg: Message = { _id: userMessageId, role: 'user', content: text, timestamp: new Date().toISOString(), conversation_id: requestConversationId,
-        metadata: { course_context: body.course_context, learning_activity: body.learning_activity } };
+        metadata: { course_context: body.course_context, learning_activity: body.learning_activity, chat_images: body.images, chat_materials: body.chat_materials, runtime_request_id: pending.id } };
       updateConversationMessages(requestConversationId, previous => previous.some(row => row._id === userMessageId || (pending.serverMessageId && row.id === pending.serverMessageId)) ? previous : [...previous, userMsg]);
       syncSession(requestConversationId, messageBuffersRef.current.get(requestConversationId) ?? [], requestProjectId);
     }
@@ -1037,7 +1082,7 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
             if (!streamingId || !isRequestActive()) return;
             const id = streamingId;
             updateConversationMessages(requestConversationId, previous => upsertChatMessage(previous, {
-              _id: id, role: 'assistant', content,
+              _id: id, role: 'assistant', content, metadata: { partialRequest: pending.id },
               visible: true, streaming: true, timestamp: new Date().toISOString(),
               conversation_id: requestConversationId,
             }));
@@ -1071,6 +1116,7 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
         try {
           if (payload.type === 'previous_reply') {
             const reply = payload.reply;
+            if (stoppedRequests.current.has(reply.request_id)) continue;
             const last = previousMessages.at(-1);
             if (last?.role === 'user' && last.id && last.id === reply.user_message?.message_id && reply.message_id) {
               const answer: Message = { id: reply.message_id, role: 'assistant', content: reply.full_content,
@@ -1220,6 +1266,25 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
             saveRecovery(requestScope, requestConversationId, { pending: undefined });
             updateTaskList(previous => completeToolRun(previous, payload.run_id));
             const finalContent = payload.full_content || '';
+            if (payload.metadata?.ulp && finalContent && !streamingId && isVisible() && !prefersReducedMotion()) {
+              const parts = finalContent.split(/\n\n+(?!\s*\|)/);
+              streamingId = nextId();
+              for (let index = 1; index < parts.length; index++) {
+                const content = parts.slice(0, index).join('\n\n');
+                if ((content.match(/\$\$|\x60\x60\x60/g)?.length ?? 0) % 2) continue;
+                const id = streamingId;
+                updateConversationMessages(requestConversationId, rows => upsertChatMessage(rows, {
+                  _id: id, role: 'assistant', content, visible: true, streaming: false, id: payload.message_id,
+                  metadata: payload.metadata, conversation_id: requestConversationId,
+                }));
+                await new Promise(resolve => setTimeout(resolve, Math.min(4500, 850 + parts[index - 1].length * 35)));
+                while (isRequestActive() && isVisible() && (readingBranch.current || !followScrollRef.current || document.hidden)) {
+                  await new Promise(resolve => setTimeout(resolve, 250));
+                }
+                if (!isRequestActive()) return;
+                if (!isVisible()) break;
+              }
+            }
             if (finalContent && streamingId) {
               const id = streamingId;
               // 先补全逐字泵，再写 metadata，避免残留帧覆盖最终内容。
@@ -1282,21 +1347,20 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
         markGenerating(requestConversationId, null);
         if (!completed) {
           updateTaskList(() => null);
-          updateConversationMessages(requestConversationId, () => previousMessages);
-          if (!previousMessages.length && !blockActivity) {
-            setSessions(previous => previous.filter(session => session.conversationId !== requestConversationId));
-            if (isVisible()) setActiveSessionId(null);
-          }
+          onDraftFailed?.();
+          updateConversationMessages(requestConversationId, rows => rows.map(row =>
+            row.streaming ? { ...row, streaming: false } : row));
           const saved = readRecovery(requestScope).conversations[requestConversationId];
           const restoreDraft = !preserveDraft && !onExternalDraftDelivered && saved?.draftRevision === draftRevision && !saved?.draft;
           saveRecovery(requestScope, requestConversationId, {
             pending, ...(restoreDraft ? { draft: text } : {}),
           });
-          if (isVisible() && restoreDraft && !inputValueRef.current) setInput(text);
+          if (isVisible() && !inputValueRef.current && (restoreDraft || (!requestScope && !preserveDraft))) setInput(text);
           checkReceipts(n => n + 1);
-          if (isVisible() && streamError && navigator.onLine && !pending.serverMessageId) toast.error(streamError);
+          if (isVisible()) toast.error(streamError || t('回复流已中断。'));
           settle('error');
         } else {
+          onDelivered?.();
           onExternalDraftDelivered?.();
           updateConversationMessages(requestConversationId, previous => previous.map(message =>
             message.visible === false || message.streaming ? { ...message, visible: true, streaming: false } : message
@@ -1385,7 +1449,7 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
     conversationId,
     taskList,
     // Refs
-    scrollRef,
+    scrollRef, readingBranch,
     bindScrollPane,
     getLatestScrollTop,
     smoothTarget,
@@ -1419,7 +1483,7 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
     handleReset,
     recoverMissingConversation,
     handleSkillSelect,
-    doSend,
+    doSend, stopReply,
     groupIntoSessions,
     fetchHistorySessions,
     groupHistorySessions,

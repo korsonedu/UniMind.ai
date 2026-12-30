@@ -211,6 +211,17 @@ export default function NotesSidebar({ userId, initialNoteId, openRequest, visib
   }, [blocker, switching]);
   const disabled = loading || switching || creating || blocker.state !== 'unblocked';
   const displayed = note ?? draft;
+  useEffect(() => {
+    if (!visible || disabled || pickerOpen || readingNote) return;
+    const append = (event: Event) => {
+      const { content, accept } = (event as CustomEvent).detail;
+      edit({ content: [displayed.content, content].filter(Boolean).join('\n\n') });
+      setEditorKey(key => key + 1);
+      accept(save());
+    };
+    window.addEventListener('unimind:append-excerpt', append);
+    return () => window.removeEventListener('unimind:append-excerpt', append);
+  });
   const togglePicker = () => {
     setPickerOpen(!pickerOpen);
     if (!pickerOpen) setRefresh(value => value + 1);

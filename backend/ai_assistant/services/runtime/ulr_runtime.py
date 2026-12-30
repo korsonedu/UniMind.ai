@@ -403,7 +403,7 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
     course_visual = task_course_visual(user, chat_context, message)
     course_context = current.metadata.get('course_context')
     current_course_id = course_context['course_id'] if course_context else None
-    scoped_sources = source_context['notes'] or course_context
+    scoped_sources = source_context['notes'] or course_context or source_context.get('chat_materials')
     requests_options = bool(REQUESTS_OPTIONS.search(message))
     experiment_candidate = initial_group in ('authoring', 'interactive') and VISUAL_DEMO_REQUEST.search(message)
     artifact_candidate = image_request and bool(local_codex or xiaoyu_artifact_glm_key()) and not (
@@ -443,7 +443,7 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
             for block in question['content']
         ]}
     tool_transcript = []
-    local_practice = compile_practice_request(message) if not task and not source_context['notes'] else None
+    local_practice = compile_practice_request(message) if not task and not source_context['notes'] and not source_context.get('chat_materials') else None
     practice_request = not task and (
         (quick_qa and 'get_practice_questions' in quick_tools)
         or local_practice is not None or practice_card_request(message) is not None or (
@@ -492,7 +492,7 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
                           and (name != CURRENT_COURSE_NAME or current_course_id is not None)
                           and (name != PRACTICE_NAME or practice_request)}
     local_program, local_instruction = None, None
-    if not task and not source_context['notes'] and not (course_context and course_context.get('workbench_project')):
+    if not task and not source_context['notes'] and not source_context.get('chat_materials') and not (course_context and course_context.get('workbench_project')):
         if CURRENT_COURSE_NAME in available_programs and (local_instruction := compile_current_course_locator(message)):
             local_program = CURRENT_COURSE_NAME
         elif PROGRAM_NAME in available_programs and (local_instruction := compile_named_course_locator(message)):

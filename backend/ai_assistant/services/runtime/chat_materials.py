@@ -1,0 +1,102 @@
+"""Resolve a user-selected excerpt from the same authorized data at lookup and send."""
+from hashlib import sha256
+from uuid import UUID
+
+from django.db.models import Q
+from rest_framework import serializers
+from rest_framework.exceptions import PermissionDenied, ValidationError
+
+from ai_assistant.models import AIChatMessage, ProjectSource, ProjectStudioArtifact
+from courses.access import visible_courses_for
+from knowledge_builder.build_state import visible_builds
+from knowledge_builder.models import TreeAtomPoint
+from .workbench_grounding import is_personal_space
+
+
+class Document(serializers.Serializer):
+    title = serializers.CharField(max_length=240)
+    text = serializers.CharField(max_length=12000)
+    truncated = serializers.BooleanField(default=False)
+
+
+class Reference(serializers.Serializer):
+    kind = serializers.ChoiceField(choices=['对话', '分支', '资料', '知识点', '学习成果', '课程'])
+    id = serializers.CharField(max_length=64)
+    version = serializers.CharField(max_length=64)
+
+
+class Origin(serializers.Serializer):
+    message = serializers.IntegerField(min_value=1)
+    action = serializers.ChoiceField(choices=['branch', 'edit', 'explain', 'regenerate'])
+    excerpt = serializers.CharField(max_length=3000, required=False, allow_blank=True)
+
+
+class ChatMaterials(serializers.Serializer):
+    documents = Document(many=True, max_length=3, required=False)
+    references = Reference(many=True, max_length=5, required=False)
+    origin = Origin(required=False)
+
+
+def lookup(user, kind, term='', pk=None):
+    if kind in ('对话', '分支'):
+        rows = AIChatMessage.objects.filter(user=user, bot__is_xiaoyu=True, role='user').exclude(content='[Thinking...]')
+        if kind == '分支':
+            rows = rows.filter(metadata__chat_materials__origin__action='branch')
+        rows = rows.order_by('-pk')
+        title = body = 'content'
+    elif kind == '课程':
+        rows = visible_courses_for(user)
+        title, body = 'title', 'description'
+    elif not is_personal_space(user):
+        return
+    elif kind == '知识点':
+        rows = TreeAtomPoint.objects.filter(build__in=visible_builds(user).filter(created_by=user))
+        title, body = 'name', 'goal_statement'
+    elif kind in ('资料', '学习成果'):
+        model = ProjectSource if kind == '资料' else ProjectStudioArtifact
+        rows = model.objects.filter(user=user, project__user=user, status='ready')
+        if kind == '资料':
+            rows = rows.filter(source_type__in=['pdf', 'docx', 'pptx', 'text'])
+        title, body = 'title', 'summary' if kind == '资料' else 'content_markdown'
+    else:
+        raise ValidationError('请选择引用类型。')
+    if pk:
+        try:
+            rows = rows.filter(pk=UUID(pk) if kind in ('资料', '学习成果') else int(pk))
+        except (ValueError, OverflowError) as exc:
+            raise ValidationError('引用标识无效。') from exc
+    if term:
+        rows = rows.filter(Q(**{title + '__icontains': term}) | Q(**{body + '__icontains': term}))
+    for row in rows[:10]:
+        name, text = getattr(row, title)[:120], getattr(row, body) or ''
+        if kind == '资料':
+            text = '\n'.join(row.chunks.values_list('content', flat=True)[:5])
+        if kind == '学习成果' and row.source_ids:
+            available = row.project.workbench_sources.filter(user=user, status='ready', pk__in=row.source_ids)
+            if available.count() != len(set(row.source_ids)) or available.filter(updated_at__gt=row.updated_at).exists():
+                continue
+        text = text[:3000]
+        yield {'kind': kind, 'title': name, 'text': text, 'id': str(row.pk),
+               'version': sha256((name + '\n' + text).encode()).hexdigest()}
+
+
+def resolve(user, bot_id, materials):
+    result = {}
+    if documents := materials.get('documents'):
+        result['documents'] = documents
+    if origin := materials.get('origin'):
+        row = AIChatMessage.objects.filter(user=user, bot_id=bot_id, pk=origin['message']).first()
+        if not row:
+            raise ValidationError('原消息已不存在。')
+        if row.role == 'assistant':
+            from .ulr_history import require_receipt_sources
+            require_receipt_sources(user, {'done': True, 'engine': row.metadata.get('engine', 'dsh'), 'message_id': row.pk})
+        excerpt = origin.get('excerpt') or ''
+        at = max(0, row.content.find(excerpt) - 800) if excerpt else 0
+        result['origin'] = {**origin, 'role': row.role, 'content': row.content[at:at + 4000]}
+    for ref in materials.get('references', []):
+        found = next(lookup(user, ref['kind'], pk=ref['id']), None)
+        if not found or found['version'] != ref['version']:
+            raise PermissionDenied('引用已更新或不可用，请重新选择。')
+        result.setdefault('references', []).append(found)
+    return result

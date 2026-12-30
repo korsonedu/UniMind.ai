@@ -1,5 +1,8 @@
+import { toast } from 'sonner';
 import { flushSync } from 'react-dom';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
+import { ChatBranch, ExcerptActions, type Excerpt } from './ChatBranch';
+import { useChatMaterials, type Origin } from './ChatMaterials';
 import { QueuedMessages } from '@/components/QueuedMessages';
 import { focusComposerInput } from '@/lib/composerFocus';
 import { getLocale, t, useLocale } from '@/i18n';
@@ -13,7 +16,7 @@ import { Button } from '@/components/ui/button';
 import { Portal as TooltipPortal } from '@radix-ui/react-tooltip';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
-import { ArrowLeft, PaperPlaneTilt, Spinner, ArrowCounterClockwise, Lightbulb, ClockCounterClockwise, Trash, Sparkle, Plus, ArrowUp, ArrowDown, MagnifyingGlass, Folder, Check, CaretDown, PencilSimpleLine } from '@phosphor-icons/react';
+import { ArrowLeft, PaperPlaneTilt, Spinner, Stop, Queue, ArrowCounterClockwise, Lightbulb, ClockCounterClockwise, Trash, Sparkle, Plus, ArrowUp, ArrowDown, MagnifyingGlass, Folder, Check, CaretDown, PencilSimpleLine } from '@phosphor-icons/react';
 import api from '@/lib/api';
 import { MOTION_SPRING, prefersReducedMotion } from '@/lib/motion';
 import { useIsMobile } from '@/lib/useIsMobile';
@@ -115,7 +118,7 @@ export interface AgentChatLayoutProps {
   landingDescription: string;
   mobileLearning?: LearningWorkspace;
   mobileLearningAction?: React.ReactNode;
-  landingShortcuts?: (loadSession: (session: ConversationSession) => void, fillPrompt: (text: string) => void) => React.ReactNode;
+  landingShortcuts?: (loadSession: (session: ConversationSession) => void) => React.ReactNode;
   skillTooltip?: string;
 
   // Chat header
@@ -311,6 +314,49 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
     && (showWorkbenchLanding || (!workbench && projectId === null && activeWorkspace() === 'personal'));
   const personalLanding = showLandingXiaoyu && !workbench && !contextPanel;
   const { input, setInput } = chat;
+  const [params, setParams] = useSearchParams();
+  const [branch, setBranch] = useState<{ excerpt: Excerpt; explain: boolean; scroll: number }>();
+  const [edit, setEdit] = useState<Origin>();
+  const [jump, setJump] = useState<{ id: number; conversation: string }>();
+  useLayoutEffect(() => {
+    chat.readingBranch.current = !!branch;
+    return () => { chat.readingBranch.current = false; };
+  }, [branch, chat.readingBranch]);
+  useEffect(() => {
+    const id = Number(params.get('message'));
+    if (!id || params.has('conversation') || params.has('project') || !messages.some(row => row.id === id)) return;
+    setJump({ id, conversation: conversationId });
+    const next = new URLSearchParams(params);
+    next.delete('message');
+    setParams(next, { replace: true });
+  }, [params, setParams, conversationId, messages]);
+  useLayoutEffect(() => {
+    setEdit(undefined);
+    setBranch(undefined);
+  }, [conversationId]);
+  useLayoutEffect(() => {
+    if (!jump || jump.conversation !== conversationId) return;
+    const target = scrollRef.current?.querySelector<HTMLElement>('[data-message-key="' + jump.id + '"]');
+    if (!target) return;
+    setJump(undefined);
+    target.scrollIntoView({ block: 'center' });
+    if (!prefersReducedMotion()) target.animate([{ backgroundColor: 'var(--um-color-selected)' }, { backgroundColor: 'transparent' }], 1500);
+  }, [jump, messages, conversationId, scrollRef]);
+  const closeBranch = () => {
+    if (!branch) return;
+    setBranch(undefined);
+    const pane = scrollRef.current;
+    const range = branch.excerpt.range;
+    requestAnimationFrame(() => {
+      if (pane) pane.scrollTop = branch.scroll;
+      if (range.startContainer.isConnected && CSS.highlights) {
+        const highlight = new Highlight(range);
+        CSS.highlights.set('um-return', highlight);
+        window.setTimeout(() => { if (CSS.highlights.get('um-return') === highlight) CSS.highlights.delete('um-return'); }, 2500);
+      }
+    });
+    void chat.handleRefreshSessions();
+  };
 
   const hasNativeTimeline = initialized && appearance === 'native' && layout === 'inline' && (!showWorkbenchCanvas || sidebarChat)
     && messages.length > 0 && (hasConversation || !!workbench);
@@ -372,10 +418,26 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
     input, setInput, textareaRef: nativeInputRef, onMissingConversation: recoverMissingConversation,
   });
   useLayoutEffect(() => { noteMentionsRef.current = noteMentions; }, [noteMentions]);
+  const materials = useChatMaterials(conversationId, mobileLayout, () => {
+    const value = input + (input && !/\s$/.test(input) ? ' @' : '@');
+    setInput(value);
+    noteMentions.updateQuery(value, value.length);
+    nativeInputRef.current?.focus();
+  });
   const projectControls = useConversationProjects(appearance === 'native', projectId, setProjectId, setSessions, openProject, workbench?.hasGraph);
   const selectedProjectName = projectControls.projects.find(project => project.id === projectId)?.name;
   const markdownComponents = useMemo(() => {
     const components = projectCourseLinks(projectId, conversationId);
+    if (enableNoteMentions) {
+      components.strong = ({ children }) => <strong onClick={event => {
+        const element = event.currentTarget;
+        if (!element.closest('[data-native-message=assistant]') || !window.getSelection()?.isCollapsed) return;
+        window.getSelection()?.selectAllChildren(element);
+      }} onMouseEnter={event => {
+        const element = event.currentTarget;
+        element.title = element.closest('p,li')?.textContent?.split(/[。！？]/).find(sentence => sentence.includes(element.textContent || ''))?.slice(0, 140) || '';
+      }}>{children}</strong>;
+    }
     if (mobileLayout) {
       components.table = input => {
         const tableProps = { ...input };
@@ -384,7 +446,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
       };
     }
     return components;
-  }, [projectId, conversationId, mobileLayout]);
+  }, [projectId, conversationId, mobileLayout, enableNoteMentions]);
 
   useEffect(() => {
     if (appearance !== 'native' || generatingIds.length > 0) return;
@@ -599,12 +661,20 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
   const compactComposer = appearance === 'native';
   const queue = <QueuedMessages queuedTexts={queuedTexts} />;
   const canSend = !!bot && (workbench?.canSend ?? true);
-  const sendDraft = () => {
-    if (!canSend || !input.trim()) return;
+  const sendDraft = (enqueue = false) => {
+    if (!canSend || !input.trim() || materials.busy || (loading && !chat.messages.some(row => row.role === 'user'))) return;
+    if (loading && !enqueue) chat.stopReply(true);
     followNextReply();
     const context = sidebarChat && workbench?.graphContext;
     void doSend(context ? t('当前知识块「{block}」\n{question}', { block: context, question: input }) : input, false, {
+      extras: { ...materials.payload, ...noteMentions.payload(),
+        ...(edit && { chat_materials: { ...materials.payload.chat_materials, origin: edit } }) },
+      onDraftFailed: () => { if (edit) setEdit(edit); materials.restore(); noteMentions.restore(); },
+      onDelivered: noteMentions.delivered,
       onDraftSent: () => {
+        setEdit(undefined);
+        materials.clear();
+        noteMentions.clear();
         if (mobileLayout && !loading && !prefersReducedMotion()) {
           sendOrigin.current = nativeInputRef.current?.getBoundingClientRect() ?? null;
         }
@@ -612,10 +682,17 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
       },
     });
   };
-  const compactSendButton = <button type="button" className="um-agent-compact-send" disabled={!canSend || !input.trim()}
-    onMouseDown={mobileLayout ? event => event.preventDefault() : undefined} onClick={sendDraft} aria-label={t('发送消息')}>
-    <span aria-hidden="true">{loading && !input.trim() ? <Spinner size={18} className="animate-spin motion-reduce:animate-none" /> : <ArrowUp size={18} weight="bold" />}</span>
-  </button>;
+  const compactSendButton = <>
+    {loading && input.trim() && <button type="button" className="um-agent-icon-button" disabled={materials.busy}
+      aria-label={t('排队发送')} title={t('排队发送')} onClick={() => sendDraft(true)}><Queue size={18} /></button>}
+    {loading && <button type="button" className="um-agent-compact-send" onClick={() => chat.stopReply()} aria-label={t('停止回答')}>
+      <span><Stop size={15} weight="fill" /></span>
+    </button>}
+    {(!loading || input.trim()) && <button type="button" className="um-agent-compact-send" disabled={!canSend || !input.trim() || materials.busy}
+      onMouseDown={mobileLayout ? event => event.preventDefault() : undefined} onClick={() => sendDraft()} aria-label={t('发送消息')}>
+      <span aria-hidden="true"><ArrowUp size={18} weight="bold" /></span>
+    </button>}
+  </>;
   const quotaText = quotaError ? t('AI 额度暂时无法读取，请稍后查看。') : !aiUsage ? t('正在读取 AI 额度…') : aiUsage.unlimited ? t('AI 问答不限次数') : (
     (aiUsage.configured ? t('本周 AI 剩余 {0} 次', { 0: aiUsage.base_remaining }) : t('基础周额度待配置'))
     + (aiUsage.addon_remaining > 0 ? t(' · 已购额度剩余 {0} 次', { 0: aiUsage.addon_remaining }) : '')
@@ -627,7 +704,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
   </>;
   const quotaPercent = quotaError || !aiUsage ? 0 : aiUsage.unlimited ? 100 : aiUsage.limit && aiUsage.base_remaining !== null
     ? Math.min(100, Math.max(0, aiUsage.base_remaining / aiUsage.limit * 100)) : 0;
-  const quotaIndicator = compactComposer && (!mobileLayout || quotaLow || quotaExhausted) && <Popover open={quotaOpen} onOpenChange={setQuotaOpen}>
+  const quotaIndicator = compactComposer && (quotaLow || quotaExhausted) && <Popover open={quotaOpen} onOpenChange={setQuotaOpen}>
     <Tooltip>
       <TooltipTrigger asChild><PopoverTrigger asChild>
         <button type="button" className={cn('um-agent-quota', quotaLow && 'um-agent-quota-low')} aria-label={t('AI 额度')}>
@@ -661,6 +738,10 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
     input: {
       id: composerId, ref: nativeInputRef, rows: 1, value: input, 'aria-label': t('和{0}对话', { 0: botDisplayName }),
       enterKeyHint: mobileLayout ? (sendShortcut === 'enter' ? 'send' : 'enter') : undefined,
+      onPaste: event => {
+        const file = event.clipboardData.files[0];
+        if (file && enableNoteMentions) { event.preventDefault(); void materials.upload(file); }
+      },
       onChange: event => { setInput(event.target.value); noteMentions.updateQuery(event.target.value, event.target.selectionStart); },
       onCompositionStart: () => setIsComposition(true), onCompositionEnd: () => setIsComposition(false),
       onKeyDown: event => {
@@ -684,8 +765,8 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
         </fieldset>
       </div>
     ),
-    panel: <>{queue}{noteMentions.panel}{quotaContact}</>,
-    actions: <>{quotaIndicator}{compactSendButton}</>,
+    panel: <>{queue}{edit && <button className="text-sm text-muted-foreground" onClick={() => setEdit(undefined)}>{t('取消编辑')} ×</button>}{materials.panel}{noteMentions.panel}{quotaContact}</>,
+    actions: <>{enableNoteMentions && materials.button}{quotaIndicator}{compactSendButton}</>,
   };
   const renderComposer = showWorkbenchCanvas ? undefined : workbench?.renderComposer;
   const nativeComposer = <ComposerSlot controls={composerControls} render={renderComposer}>
@@ -699,7 +780,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
   </ComposerSlot>;
   const mobileComposer = mobileLayout && <div className="um-agent-mobile-dock">
     {!selectionBar && (showNativeLanding || mobileLearning?.project?.pending_plan.plan) && mobileLearningAction}
-    {showNativeLanding && landingShortcuts?.(wrappedLoadSession, setInput)}
+    {showNativeLanding && landingShortcuts?.(wrappedLoadSession)}
     {selectionBar ?? nativeComposer}
   </div>;
 
@@ -752,7 +833,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
         <h2 className="um-agent-start-title">{projectTitle ?? t('今天想学什么？')}</h2>
       </section> : <section className="um-agent-start" data-project={!!selectedProjectName} aria-label={t('开始对话')}>
         <h2 className="um-agent-start-title">{projectTitle ?? (contextPanel ? landingTitle : personalLanding ? t('今天想学什么？') : t('我们要做些什么？'))}</h2>
-        <div className="w-full max-w-[720px]">{nativeComposer}</div>
+        <div className="w-full max-w-[720px]">{nativeComposer}{landingShortcuts?.(wrappedLoadSession)}</div>
       </section>}
       {projectOverview && <div className="mx-auto max-w-[740px] px-6 pb-5">{projectOverview}</div>}
     </div>
@@ -1070,6 +1151,24 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
               nativeInputRef.current?.focus({ preventScroll: true });
             },
             selection,
+            locate: (id, conversation = conversationId) => {
+              const session = sessions.find(row => row.conversationId === conversation);
+              if (conversation !== conversationId && session) wrappedLoadSession(session);
+              setJump({ id, conversation });
+            },
+            revise: !canSend ? undefined : (message, action, text) => {
+              const origin = { message, action };
+              if (action === 'edit') {
+                if (input.trim()) return toast.info(t('请先保存或发送输入框中的内容。'));
+                setEdit(origin);
+                setInput(text);
+                if (!mobileLayout) nativeInputRef.current?.focus();
+                return;
+              }
+              followNextReply();
+              void doSend(action === 'explain' ? t('请换一种讲法，重新解释这段内容。') : t('请根据原问题重新生成回答。'),
+                false, { preserveDraft: true, extras: { chat_materials: { origin }, note_ids: undefined } });
+            },
           }}>
             <div className="relative flex min-h-0 flex-1 flex-col">
             {mobileLesson && <h2 className="um-mobile-lesson-title">
@@ -1139,7 +1238,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
                     </Tooltip>
                   )}
                   <div className="flex-1" />
-                  <Button aria-label={t('发送消息')} onClick={sendDraft} disabled={!canSend || !input.trim()} size="icon"
+                  <Button aria-label={t('发送消息')} onClick={() => sendDraft()} disabled={!canSend || !input.trim()} size="icon"
                     className="um-agent-send rounded-full h-9 w-9 bg-primary text-primary-foreground shadow-none um-motion-control active:scale-[0.98] transition-[color,background-color,border-color,opacity,transform,scale] duration-150 shrink-0 hover:opacity-90">
                     {loading && !input.trim() ? <Spinner className="h-4 w-4 animate-spin" /> : <ArrowUp className="h-4 w-4" />}
                   </Button>
@@ -1173,6 +1272,18 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
           </section>
             : showNativeLanding ? <>{contextPanel?.({ bot, conversationId })}{nativeLanding}</> : inlineChat}
         </NativeAgentShell>
+        {hasNativeTimeline && !branch && !selectionBar && <ExcerptActions pane={scrollRef.current}
+          open={(excerpt, explain) => {
+            setBranch({ excerpt, explain, scroll: scrollRef.current?.scrollTop ?? 0 });
+            window.getSelection()?.removeAllRanges();
+          }} />}
+        {branch && bot && <ChatBranch {...branch} bot={bot} projectId={projectId} close={closeBranch}
+          revisit={id => {
+            const target = sessions.find(row => row.conversationId === id);
+            if (target && id !== conversationId) { setBranch(undefined); wrappedLoadSession(target); }
+            else closeBranch();
+          }}
+          useReply={text => { setInput(value => '> ' + text.slice(0, 1000).replaceAll('\n', '\n> ') + '\n\n' + value); closeBranch(); }} />}
       </TooltipProvider>
     );
   }

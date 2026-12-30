@@ -1,3 +1,7 @@
+import { spaceStorageKey } from './activeWorkspace';
+
+export const recentVisit = (time?: number) => !!time && Date.now() - time < 30 * 60 * 1000;
+
 /** Desktop recovery stores identities and drafts; restoring never submits a chat. */
 export interface PendingChatRequest {
   key: string;
@@ -12,6 +16,7 @@ export interface SavedConversation {
   updatedAt?: number;
   draft?: string;
   draftRevision?: string;
+  scrollTop?: number;
   coursePosition?: number | null;
   pending?: PendingChatRequest;
 }
@@ -20,7 +25,7 @@ export interface SavedConversations {
   conversations: Record<string, SavedConversation>;
 }
 const prefix = 'unimind:chat-recovery:';
-export function recoveryScope(userId: number, botId: number) { return `${prefix}${userId}:${botId}`; }
+export function recoveryScope(userId: number, botId: number) { return spaceStorageKey(`${prefix}${userId}:${botId}`); }
 export function readRecovery(scope: string | null): SavedConversations {
   try {
     const value = scope && localStorage.getItem(scope);

@@ -1,5 +1,5 @@
 import { useRef, useState, type ReactElement } from 'react';
-import { ArrowUUpLeft, CursorText, Export, ThumbsDown, ThumbsUp, Trash } from '@phosphor-icons/react';
+import { ArrowUUpLeft, CursorText, ThumbsDown, ThumbsUp, Trash } from '@phosphor-icons/react';
 import { Trigger } from '@radix-ui/react-context-menu';
 import { toast } from 'sonner';
 import { t } from '@/i18n';
@@ -57,7 +57,6 @@ export function TouchMessageMenu({ children, text, messageId, feedback, onFeedba
           </ContextMenuItem>
         </>}
         {messageId && selection && <>
-          <ContextMenuItem onSelect={() => selection.start(messageId, true)}><Export />{t('分享')}</ContextMenuItem>
           <ContextMenuItem className="um-agent-menu-danger" onSelect={() => selection.start(messageId, false)}>
             <Trash />{t('删除')}
           </ContextMenuItem>

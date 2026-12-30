@@ -1343,3 +1343,7 @@
   from, 55% { background: var(--m-surface); box-shadow: 0 0 0 8px var(--m-surface), 0 8px 22px rgb(0 0 0 / 12%); }
   to { background: transparent; box-shadow: none; }
 }
+
+::highlight(um-return) { background-color: color-mix(in srgb, var(--um-color-accent) 18%, transparent); }
+.um-native-chat-bubble [data-native-message='assistant'] .prose strong { cursor: pointer; text-decoration: underline dotted var(--um-color-text-muted); text-underline-offset: 4px; }
+.um-agent-compact-composer textarea { overflow-y: auto; }

@@ -317,7 +317,7 @@ class AIChatView(APIView):
         from .services.course_context import prepare_course_context
         from .services.dsh_xiaoyu import dsh_handoff_enabled, polling_response
         external_video_context = prepare_external_video_context(request, bot, conversation_id)
-        ulr = ulr_enabled() or interaction.get('interaction_mode') == 'quick_qa' or bool(request.data.get('ulp'))
+        ulr = ulr_enabled() or interaction.get('interaction_mode') == 'quick_qa' or bool(request.data.get('ulp') or request.data.get('chat_materials'))
         user_llm_config = active_user_llm_config()
         if ulr or (not user_llm_config and dsh_handoff_enabled(request.user, bot, conversation_id)
                    and not _requires_workbench_runtime(request, bot, conversation_id, source_ids)):
@@ -602,7 +602,7 @@ class AIChatStreamView(APIView):
         course_context = (prepare_course_context(request, bot, conversation_id)
                           if external_video_context is None else None)
 
-        ulr = ulr_enabled() or interaction.get('interaction_mode') == 'quick_qa' or bool(request.data.get('ulp'))
+        ulr = ulr_enabled() or interaction.get('interaction_mode') == 'quick_qa' or bool(request.data.get('ulp') or request.data.get('chat_materials'))
         # Legacy DSH does not carry the per-turn workbench source registry.
         user_llm_config = active_user_llm_config()
         if ulr or (not user_llm_config and settings.UNIMIND_DSH_XIAOYU_ENABLED

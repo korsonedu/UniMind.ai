@@ -1,3 +1,4 @@
+import { readRecovery, recoveryScope } from '@/lib/conversationRecovery';
 import { isInterestLearning } from '@/lib/learningPolicy';
 import { t, useLocale } from '@/i18n';
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
@@ -188,25 +189,30 @@ function useXiaoYuLanding(workspace: ReturnType<typeof useLearningWorkspace>, en
     staleTime: 0,
     retry: false,
   });
-  const showTopics = enabled && isMobile && !chat.projectId && !chat.hasConversation && !chat.input.trim();
-  const recent = showTopics ? chat.sessions.filter(session => session.messages.length).reverse() : [];
-  const lesson = recent.find(session => session.projectId && latestTeaching(session.messages));
-  const resumeCourse = !lesson && progress?.find(course => !course.is_finished && course.last_position > 0);
-  const slots = resumeCourse ? 2 : 3;
-  const topics = lesson ? [lesson, ...recent.filter(session => session !== lesson).slice(0, 2)] : recent.slice(0, slots);
-  const starters = [SKILLS[6], SKILLS[7], SKILLS[11]].slice(0, slots - topics.length);
+  const showTopics = enabled && !chat.projectId && !chat.hasConversation && !chat.input.trim();
+  const user = useAuthStore(state => state.user?.id);
+  const saved = showTopics && user && chat.bot ? readRecovery(recoveryScope(user, chat.bot.id)) : null;
+  const draft = Object.entries(saved?.conversations ?? {}).filter(([id, row]) =>
+    id !== chat.conversationId && row.draft?.trim() && !row.projectId && !chat.sessions.some(item => item.conversationId === id)
+  ).sort((a, b) => (b[1].updatedAt || 0) - (a[1].updatedAt || 0))[0];
+  const recent = showTopics ? chat.sessions.filter(session => session.messages.length || session.messageCount).reverse() : [];
+  const resumeCourse = showTopics && progress?.find(course => !course.is_finished && course.last_position > 0);
+  const last = recent.findIndex(row => row.conversationId === saved?.lastConversationId);
+  if (last > 0) recent.unshift(...recent.splice(last, 1));
+  const topics = recent.slice(0, isMobile ? (resumeCourse ? 2 : 3) : 1);
   const props: Pick<AgentChatLayoutProps, 'workbench' | 'toolbarAction' | 'landingShortcuts'> = {
     workbench: knowledgeCanvas ? { canvas: knowledgeCanvas, canSend: true, renderEmpty: () => null } : undefined,
-    toolbarAction: !isMobile ? { icon: BookOpen, label: t('学习路径'), tooltip: t('在右侧查看学习路径'), onClick: workspace.openLearning } : undefined,
-    landingShortcuts: showTopics ? (loadSession, fillPrompt) => (
-      <div className="um-mobile-topics scrollbar-none" role="group" aria-label={t('学习快捷入口')}>
+    toolbarAction: !isMobile && workspace.hasPath ? { icon: BookOpen, label: t('学习路径'), tooltip: t('在右侧查看学习路径'), onClick: workspace.openLearning } : undefined,
+    landingShortcuts: topics.length || resumeCourse || draft ? loadSession => (
+      <div className={isMobile ? 'um-mobile-topics scrollbar-none' : 'mt-4 flex justify-center text-sm text-muted-foreground'} role="group" aria-label={t('学习快捷入口')}>
+        {draft && <button type="button" className="mr-3" onClick={() => chat.setConversationId(draft[0])}>{t('恢复草稿')}</button>}
         {resumeCourse && <Link to={learningUrl(`/course/${resumeCourse.course}?view=video`, chat.projectId)}>
           <PlayCircle size={16} />{t('继续观看')}
         </Link>}
         {topics.map(session => {
           const title = latestTeaching(session.messages)?.metadata?.ulp?.title || session.label;
-          return <button key={session.id} type="button" aria-label={`${t('继续学习')} ${title}`} onClick={event => {
-            if (!latestTeaching(session.messages) || prefersReducedMotion() || !document.startViewTransition) return loadSession(session);
+          return <button key={session.id} className="inline-flex max-w-[75vw] items-center gap-1 hover:text-foreground" type="button" aria-label={`${t('继续学习')} ${title}`} onClick={event => {
+            if (!isMobile || !latestTeaching(session.messages) || prefersReducedMotion() || !document.startViewTransition) return loadSession(session);
             const origin = event.currentTarget.querySelector('span')!;
             origin.style.viewTransitionName = 'um-lesson';
             let target: HTMLElement | null;
@@ -220,17 +226,9 @@ function useXiaoYuLanding(workspace: ReturnType<typeof useLearningWorkspace>, en
               target?.style.removeProperty('view-transition-name');
             });
           }}>
-            <ClockCounterClockwise size={16} /><span>{title}</span>
+            <ClockCounterClockwise size={16} /><span className="truncate">{!isMobile && t('继续学习') + ' · '}{title}</span>
           </button>;
         })}
-        {starters.map(({ label, prompt }) => (
-          <button key={label} type="button" onClick={event => {
-            fillPrompt(t(prompt));
-            event.currentTarget.closest('.um-agent-mobile-dock')?.querySelector('textarea')?.focus({ preventScroll: true });
-          }}>
-            {t(label)}
-          </button>
-        ))}
       </div>
     ) : undefined,
   };

@@ -4,17 +4,17 @@ import { Link } from 'react-router-dom';
 import { readIsMobile } from '@/lib/useIsMobile';
 import { MOTION_SPRING, prefersReducedMotion } from '@/lib/motion';
 import { useChipExit } from '@/components/ui/use-chip-exit';
-import { FileText, X } from '@phosphor-icons/react';
+import { FileText, X, PushPin } from '@phosphor-icons/react';
 import { isAxiosError } from 'axios';
 import { notesApi, notebookPath, type Notebook, type NoteSummary } from '@/lib/notes';
 import '@/styles/note-mentions.css';
 
 interface SessionReferences {
-  key: string; notes: NoteSummary[]; ready: boolean; error: string;
+  key: string; notes: NoteSummary[]; pinned: number[]; ready: boolean; error: string;
   pending?: Promise<void>;
 }
 function createReferenceSession(key: string) {
-  let snapshot: SessionReferences = { key, notes: [], ready: false, error: '' };
+  let snapshot: SessionReferences = { key, notes: [], pinned: [], ready: false, error: '' };
   const listeners = new Set<() => void>();
   return {
     getSnapshot: () => snapshot,
@@ -59,7 +59,7 @@ export function useNoteMentions({ enabled, disabled, botId, conversationId, inpu
       try {
         const [ids, folders] = await Promise.all([notesApi.references(botId, conversationId, controller.signal), notesApi.notebooks()]);
         const notes = ids.length ? await notesApi.lookup({ ids: ids.join(',') }, controller.signal) : [];
-        if (!controller.signal.aborted && current()) { store.update({ notes, ready: true }); setBooks(folders); }
+        if (!controller.signal.aborted && current()) { store.update({ notes, pinned: ids, ready: true }); setBooks(folders); }
       } catch (error) {
         if (controller.signal.aborted || !current()) return;
         if (isAxiosError<{ detail?: string }>(error) && error.response?.status === 404
@@ -154,7 +154,10 @@ export function useNoteMentions({ enabled, disabled, botId, conversationId, inpu
         data-chip-exiting={leaving || undefined}
         data-motion-highlight={!leaving && addedChip?.key === key && addedChip.id === note.id || undefined}>
         <FileText size={14} /><Link to={`/notes/${note.id}`} title={notebookPath(note.notebook, books)}>{note.title || t('未命名笔记')}</Link>
-        <button type="button" aria-label={t('移除引用 {0}', { 0: note.title })} disabled={leaving || disabled || !!session.pending} onClick={event => {
+        <button type="button" aria-label={t('持续引用')} aria-pressed={session.pinned.includes(note.id)} onClick={() =>
+          store.update({ pinned: session.pinned.includes(note.id) ? session.pinned.filter(id => id !== note.id) : [...session.pinned, note.id] })}>
+          <PushPin size={14} weight={session.pinned.includes(note.id) ? 'fill' : 'regular'} /></button>
+        <button type="button" aria-label={t('移除引用 {0}',  { 0: note.title })} disabled={leaving || disabled || !!session.pending} onClick={event => {
           chips.remove(note, event.currentTarget, () => persist(session.notes.filter(item => item.id !== note.id)));
           textareaRef.current?.focus();
         }}><X size={13} /></button>
@@ -163,5 +166,16 @@ export function useNoteMentions({ enabled, disabled, botId, conversationId, inpu
     {session.error && <div className="note-mention-error" role="alert">{session.error}<button type="button" onClick={() => session.ready ? persist(session.notes) : setRetry(value => value + 1)}>{t('重试')}</button></div>}
     {query && <div ref={menu} className="note-mention-menu" role="listbox" aria-busy={searchState === 'loading'} inert={mobile && searchState === 'loading' && matches.length > 0} aria-label={t('选择笔记')}>{searchState === 'error' || (searchState === 'loading' && !matches.length) ? <div role="status">{searchState === 'loading' ? t('搜索中…') : t('搜索失败，请重新输入')}</div> : !matches.length ? <div role="status">{t('没有匹配的笔记')}</div> : matches.map((note, index) => <button type="button" key={note.id} role="option" aria-selected={index === active} disabled={disabled || !session.ready || !!session.pending || session.notes.length >= 30 && !session.notes.some(item => item.id === note.id)} onMouseDown={event => event.preventDefault()} onClick={() => choose(note)} onMouseEnter={() => setActive(index)}><FileText size={18} /><span><strong>{note.title || t('未命名笔记')}</strong><small>{notebookPath(note.notebook, books)}</small></span></button>)}</div>}
   </div>;
-  return { panel, beforeSend, onKeyDown, updateQuery, payload: () => ({ note_ids: store.getSnapshot().notes.map(note => note.id) }) };
+  const temporary = session.notes.filter(note => !session.pinned.includes(note.id));
+  const clear = () => {
+    if (temporary.length) store.update({ notes: store.getSnapshot().notes.filter(note => !temporary.some(item => item.id === note.id)) });
+  };
+  const restore = () => {
+    const notes = store.getSnapshot().notes;
+    store.update({ notes: [...notes, ...temporary.filter(item => !notes.some(note => item.id === note.id))] });
+  };
+  const delivered = () => {
+    if (temporary.length && current()) persist(store.getSnapshot().notes);
+  };
+  return { panel, beforeSend, onKeyDown, updateQuery, clear, restore, delivered, payload: () => ({ note_ids: store.getSnapshot().notes.map(note => note.id) }) };
 }

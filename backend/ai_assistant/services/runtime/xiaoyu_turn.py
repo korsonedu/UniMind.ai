@@ -45,6 +45,7 @@ from ai_assistant.services.facts.course_context import (
 )
 from ai_assistant.services.facts.asset_citations import asset_citations, note_citation_rows
 from ai_assistant.services.facts.chat_images import prepare_chat_images
+from .chat_materials import ChatMaterials, resolve
 from .task_context import history_digest, task_context, task_context_data, task_course_visual
 from ai_assistant.services.runtime.ulr_config import standalone_ulr
 
@@ -86,6 +87,9 @@ def _request_trace_id(request, *, fallback=None):
 def complete_turn(request, bot, conversation_id, message, emit, *, course_context=None, external_video_context=None, ulr=False, closed=None):
     user = request.user
     interaction = chat_interaction(request.data)
+    materials = ChatMaterials(data=request.data.get('chat_materials', {}))
+    materials.is_valid(raise_exception=True)
+    selected = materials.validated_data
     if 'card_reply' in interaction and (not ulr or request.data.get('ulp') or interaction.get('interaction_mode')):
         raise ValidationError('请返回原对话重新选择。')
     if ulr and connection.vendor == 'sqlite' and request.data.get('request_id'):
@@ -172,6 +176,14 @@ def complete_turn(request, bot, conversation_id, message, emit, *, course_contex
                 chat_images = prepare_chat_images(request.data.get('images'))
                 if chat_images:
                     metadata['chat_images'] = chat_images
+                if selected:
+                    resolved = resolve(user, bot.pk, selected)
+                    metadata['chat_materials'] = selected
+                    metadata['chat_references'] = [{k: v for k, v in ref.items() if k != 'text'}
+                                                   for ref in resolved.get('references', [])]
+                    if origin := selected.get('origin'):
+                        metadata['origin_conversation'] = str(AIChatMessage.objects.get(
+                            user=user, bot=bot, pk=origin['message']).conversation_id)
                 stored_user_metadata = metadata
                 if ulr:
                     prior = current.metadata if current else getattr(reservation, 'previous_response', {})
@@ -234,7 +246,7 @@ def complete_turn(request, bot, conversation_id, message, emit, *, course_contex
 
                     folder_options = {'project_folder_id': folder_id, 'check_desktop': check_desktop} if folder_id else {}
                     if (request.data.get('ulp') and _workbench_user(user, bot) and conversation.project_id
-                            and not (notes or chat_images or course_context or external_video_context
+                            and not (selected or notes or chat_images or course_context or external_video_context
                                      or metadata.get('learning_activity') or metadata.get('note_selection'))):
                         from .ulp_teach import plan_chat_teaching
                         teaching = plan_chat_teaching(conversation, request.data['ulp'], current,
@@ -306,6 +318,12 @@ def complete_turn(request, bot, conversation_id, message, emit, *, course_contex
                     raise ConversationDeleted()
                 if not AIUsageReservation.objects.filter(pk=reservation.pk, status='pending', attempt_id=reservation.attempt_id).exists():
                     raise DshUnavailable('本轮运行已失效，请恢复当前请求。')
+                if selected:
+                    if resolve(user, bot.pk, selected) != resolved:
+                        raise ValidationError('引用发生变化，请重试。')
+                    if selected.get('references'):
+                        context_sources['selection'] = True
+                        context_sources['chat_references'] = selected['references']
                 if ulr or handoff:
                     from ai_assistant.services.runtime.ulr_history import require_note_versions
                     require_note_versions(user, current.bot_id, current.conversation_id,

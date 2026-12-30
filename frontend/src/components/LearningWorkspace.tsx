@@ -67,10 +67,11 @@ export function useLearningWorkspace({ autoOpen = true }: { autoOpen?: boolean }
   const nextStage = stages.find(stage => stage.id === (guidance?.stage_id || project?.current_stage) && !completedStages.has(stage.id))
     || stages.find(stage => !completedStages.has(stage.id) && stage.prerequisites.every(id => completedStages.has(id)));
 
+  const hasPath = !!(stages.length || project?.pending_plan.plan || tasks.length || params.has('learning_task') || params.has('learning_view'));
   useEffect(() => {
-    setAvailable(true);
+    setAvailable(hasPath);
     return () => setAvailable(false);
-  }, [setAvailable]);
+  }, [setAvailable, hasPath]);
 
   const deepTask = params.get('learning_task');
   const deepView = params.get('learning_view');
@@ -97,10 +98,10 @@ export function useLearningWorkspace({ autoOpen = true }: { autoOpen?: boolean }
   }
   const seenEvent = useRef<string | null>(null);
   useEffect(() => {
-    if (mobile || !autoOpen || !eventReady || event === seenEvent.current) return;
+    if (mobile || !autoOpen || !hasPath || !eventReady || event === seenEvent.current) return;
     seenEvent.current = event;
     open();
-  }, [mobile, autoOpen, eventReady, event, open]);
+  }, [mobile, autoOpen, hasPath, eventReady, event, open]);
 
   const deepReady = !explicitProject && !openingProject && !!chat.projectId && (!!deepTask || !!overview);
   const deepKey = deepReady ? `${chat.projectId}:${deepTask || ''}:${deepView || ''}` : null;
@@ -203,7 +204,7 @@ export function useLearningWorkspace({ autoOpen = true }: { autoOpen?: boolean }
       setBusy(false);
     }
   };
-  return { mobile, afterPractice, sidebar, query, taskQuery, project, tasks, openingProject, completedStages, nextStage, allDone, view, show,
+  return { mobile, hasPath, afterPractice, sidebar, query, taskQuery, project, tasks, openingProject, completedStages, nextStage, allDone, view, show,
     openLearning: open, locateStage, clearStageFocus, openTask, backFromTask: () => {
       if (view.kind === 'task' && view.fromChat) sidebar.close();
       setView(previous => previous.kind === 'task' ? previous.back : previous);

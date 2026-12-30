@@ -48,6 +48,9 @@ def task_context_data(user, claims, message, *, history_limit, reauthorize=False
     course_text = course_context_text(SimpleNamespace(user=user, query_params={}), course) if course else ''
     note_versions = [(source['note_id'], source['version']) for source in sources]
     scope = {}
+    if materials := current.metadata.get('chat_materials'):
+        from .chat_materials import resolve
+        scope['chat_materials'] = resolve(user, current.bot_id, materials)
     if reauthorize:
         recent = scoped_history(user, current)[-history_limit:]
         history = [row for row, *_ in recent]

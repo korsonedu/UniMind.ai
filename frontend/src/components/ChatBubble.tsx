@@ -1,10 +1,13 @@
 import { visibleExposure } from '@/lib/learningExposure';
 import { ProtectedImage } from '@/components/ProtectedImage';
 import { t, useLocale } from '@/i18n';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from './ui/dropdown-menu';
+import { notesApi } from '@/lib/notes';
+import { SentMaterials, type Origin } from './ChatMaterials';
 import { NoteAttachments } from '@/pages/notes/NoteMentions';
 import { ProjectSourceChip, type ProjectAttachment } from './workbench/ProjectSourceChip';
 import React, { useState, useCallback, useContext, useId, useMemo } from 'react';
-import { CaretDown, CheckCircle, Circle, Copy, DotsSixVertical, Sparkle, ThumbsUp, ThumbsDown } from '@phosphor-icons/react';
+import { CaretDown, CheckCircle, Circle, Copy, DotsThree, ArrowUUpLeft, PencilSimple, DotsSixVertical, Sparkle, ThumbsUp, ThumbsDown } from '@phosphor-icons/react';
 import { CopyButton } from '@/components/ui/copy-button';
 import { useAgentReply } from '@/pages/xiaoyu/visuals/agentReplyContext';
 import { TouchMessageMenu } from './TouchMessageMenu';
@@ -141,7 +144,23 @@ const ChatBubble: React.FC<ChatBubbleProps> = React.memo(({
   const attachments = msg.metadata?.workbench_attachments as ProjectAttachment[] | undefined;
   const showCopy = !isThinking && !streaming && !!msg.content.trim();
   const touch = window.matchMedia('(any-pointer: coarse)').matches;
-  const { selection } = useAgentReply();
+  const { selection, quoteMessage, revise, locate, conversationId, projectId: chatProject } = useAgentReply();
+  const origin = (msg.metadata?.chat_materials as { origin?: Origin })?.origin;
+  const savingNote = React.useRef(false);
+  const saveExcerpt = async () => {
+    if (savingNote.current || !conversationId || !msg.id) return;
+    savingNote.current = true;
+    const url = '/xiaoyu?' + (chatProject ? 'project=' + chatProject + '&' : '') + 'conversation=' + conversationId + '&message=' + msg.id;
+    const content = '> ' + msg.content.replaceAll('\n', '\n> ') + '\n\n[原对话](' + url + ')';
+    try {
+      let save: Promise<void> | undefined;
+      window.dispatchEvent(new CustomEvent('unimind:append-excerpt', { detail: { content, accept: (result: Promise<void>) => { save = result; } } }));
+      if (save) await save;
+      else await notesApi.create(null, { title: msg.content.slice(0, 40), content });
+      toast.success(t('已添加到笔记'));
+    } catch { toast.error(t('笔记保存失败，请重试。')); }
+    finally { savingNote.current = false; }
+  };
   const selectable = touch && showCopy && msg.id && selection?.ids ? msg.id : undefined;
   const checked = selectable && selection?.ids?.includes(selectable);
   const copyText = showCopy && !isUser ? stripStreamingCitations(msg.content) : msg.content;
@@ -187,6 +206,10 @@ const ChatBubble: React.FC<ChatBubbleProps> = React.memo(({
       )}
       <CitationHighlightProvider hoveredKey={hoveredCitationKey} onHoverChange={setHoveredCitationKey}>
         <div className={cn("flex flex-col max-w-[85%]", isUser ? "items-end" : "items-start")}>
+          {origin && locate && <button className="mb-1 text-xs text-muted-foreground hover:underline"
+            onClick={() => locate(origin.message, msg.metadata?.origin_conversation as string | undefined)}>
+            {t(origin.action === 'edit' ? '查看原问题' : origin.action === 'branch' ? '返回原句' : '查看原讲解')}
+          </button>}
           <TouchMessageMenu text={touch && showCopy ? copyText : undefined} messageId={msg.id}
             feedback={feedback} onFeedback={showFeedback ? handleFeedback : undefined}>
           <div onClickCapture={selectable ? event => {
@@ -249,6 +272,7 @@ const ChatBubble: React.FC<ChatBubbleProps> = React.memo(({
           {isUser && !!attachments?.length && <div className="mt-1.5 flex max-w-full flex-wrap justify-end gap-1.5">
             {attachments.map(source => <ProjectSourceChip key={source.id} source={source} />)}
           </div>}
+          {isUser && <SentMaterials metadata={msg.metadata} />}
           {isUser && <NoteAttachments attachments={msg.metadata?.note_attachments} />}
           {!isUser && !isThinking && <NoteSources sources={msg.metadata?.note_sources} content={msg.content} />}
           {workbench && citations.length > 0 && (
@@ -322,11 +346,12 @@ const ChatBubble: React.FC<ChatBubbleProps> = React.memo(({
             : children}
 
           {/* Feedback row — 始终占位，hover 时显示，避免 layout shift */}
-          {touch ? messageTime : showCopy && <div className={cn(
+          {touch && messageTime}
+          {showCopy && (!touch || (revise && !selection?.ids)) && <div className={cn(
             "um-agent-feedback flex items-center gap-0.5 mt-0.5 h-7 text-muted-foreground transition-opacity duration-150",
             isUser && "pr-1",
           )}>
-            {messageTime}
+            {!touch && <>{messageTime}
             {!isUser && graphDrag && <span className="kb-reply-grip" title={t('拖到画布')}><DotsSixVertical size={16} /></span>}
             <CopyButton text={copyText} iconLabel={isUser ? t('复制') : t('复制回答')}
               label={<Copy aria-hidden="true" />} className="size-7 p-0 [&_svg]:size-4"
@@ -360,10 +385,26 @@ const ChatBubble: React.FC<ChatBubbleProps> = React.memo(({
               aria-pressed={feedback === false}
             >
               <ThumbsDown className="size-4" weight={feedback === false ? "fill" : "regular"} />
-            </button>
+            </button></>}
+            {revise && msg.id && (isUser ?
+              <button aria-label={t('编辑问题')} onClick={() => revise(msg.id!, 'edit', msg.content)}><PencilSimple size={16} /></button>
+              : <DropdownMenu>
+                <DropdownMenuTrigger asChild><button aria-label={t('更多操作')}><DotsThree size={20} /></button></DropdownMenuTrigger>
+                <DropdownMenuContent align="start">
+                  <DropdownMenuItem onSelect={saveExcerpt}>{t('添加到笔记')}</DropdownMenuItem>
+                  {msg.metadata?.ulp || teaching || msg.content.length > 80 || /(?:因为|原理|推导|例如|步骤)/.test(msg.content)
+                    ? <DropdownMenuItem onSelect={() => revise(msg.id!, 'explain', msg.content)}>{t('换一种讲法')}</DropdownMenuItem>
+                    : <DropdownMenuItem onSelect={() => revise(msg.id!, 'regenerate', msg.content)}>{t('重新生成')}</DropdownMenuItem>}
+                </DropdownMenuContent>
+              </DropdownMenu>)}
           </div>}
         </div>
       </CitationHighlightProvider>
+      {showCopy && !selectable && !!quoteMessage && <button type="button" aria-label={t('回复')}
+        className="um-agent-feedback mt-1 flex size-8 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-muted"
+        onClick={() => quoteMessage('> ' + copyText.slice(0, 240).replaceAll('\n', '\n> ') + '\n\n')}>
+        <ArrowUUpLeft size={16} />
+      </button>}
     </div>
   );
 });
